@@ -36,7 +36,12 @@ final class LoomSegmentAccessibilityItem: NSAccessibilityElement {
     }
     override func accessibilityPerformPress() -> Bool {
         guard let view, let element, let index else { return false }
-        if let tab { guard tab.press else { return false }; view.pickSegment(element, index, changed: !tab.selected); return true }
+        if let tab, let rust {
+            guard tab.press else { return false }
+            view.rustPage?.requestSegment(rust.item.identity, index)
+            view.pickSegment(element, index, changed: !tab.selected)
+            return true
+        }
         guard isAccessibilityEnabled(), !view.isBusy(element), let layer = element.renderObject as? SegmentsLayer else { return false }
         view.pickSegment(element, index, changed: index != layer.selectedIndex); return true
     }
@@ -304,7 +309,10 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
                     else { while !answer.isAtEnd { guard let id = answer.text() else { return false }; ids.append(id) }; view.runtime.writeChartVisible(e, ids) }
                     view.updateNow(); return true
                 }
-                if kind <= 2 { return (e.reorderableRow ?? view.rustPage?.builtElement(item.identity)?.reorderableRow).map { view.accessibilityMove($0.row, by: kind == 1 ? -1 : 1) } ?? false }
+                if kind <= 2 {
+                    guard (view.runtime.pageSession as? LoomRustSession)?.accept([.string("followTold"), .int(Int(truncatingIfNeeded: item.identity)), .int(index)]) != nil else { return false }
+                    view.updateNow(); view.postLayoutChange(); return true
+                }
                 guard let action, !target.style.disabled, !target.style.hidden,
                       kind == 3 ? (Int(target.node) == index && target.style.onReveal == action) : target.style.onAccessibilityAction == action else { return false }
                 view.runtime.perform(action: action, on: target, arguments: [kind == 3 ? .string(key) : .int(index)])
@@ -385,7 +393,7 @@ extension LoomView {
         return window.convertToScreen(convert(local, to: nil))
     }
 
-    public override func accessibilityChildren() -> [Any]? { hostAccessibilityChildren?(defaultAccessibilityChildren) ?? defaultAccessibilityChildren() }
+    public override func accessibilityChildren() -> [Any]? { if let hostAccessibilityChildren { return hostAccessibilityChildren(defaultAccessibilityChildren) }; return defaultAccessibilityChildren() }
     private func defaultAccessibilityChildren() -> [Any]? {
         if usesAppKitAccessibility || documentTextInput != nil { return super.accessibilityChildren() }
         if let list = activeHostedAccessibilityList { return list.rows() + NSAccessibility.unignoredChildren(from: list.supplementaryViews()) }
@@ -395,7 +403,7 @@ extension LoomView {
     public override func accessibilityRows() -> [Any]? { activeHostedAccessibilityList.map { $0.rows().compactMap { $0 as? NSAccessibilityRow } } ?? super.accessibilityRows() }
     public override func accessibilityVisibleRows() -> [Any]? { activeHostedAccessibilityList == nil ? super.accessibilityVisibleRows() : accessibilityRows() }
     public override func accessibilitySelectedRows() -> [Any]? { activeHostedAccessibilityList == nil ? super.accessibilitySelectedRows() : [] }
-    public override func accessibilityParent() -> Any? { hostAccessibilityParent?(defaultAccessibilityParent) ?? defaultAccessibilityParent() }
+    public override func accessibilityParent() -> Any? { if let hostAccessibilityParent { return hostAccessibilityParent(defaultAccessibilityParent) }; return defaultAccessibilityParent() }
     private func defaultAccessibilityParent() -> Any? {
         if documentTextInput != nil { return window != nil ? superview.flatMap { NSAccessibility.unignoredAncestor(of: $0) } : nil }
         return hostedListHidesAccessibilityParent ? nil : super.accessibilityParent()
@@ -462,7 +470,11 @@ extension LoomView {
                     ax.groupChildren = actions + links.map { LoomAccessibilityElement().adopted(by: self, element, parent: ax, link: $0) }
                 }
                 live[id] = ax.adopted(by: self, element, parent: group ?? area ?? self)
-                if let group { group.groupChildren = (group.groupChildren ?? []) + [child] } else { roots.append(child) }
+                if let group { group.groupChildren = (group.groupChildren ?? []) + [child] }
+                else if element.kind == .segments, element.style.overlapping, let tabs = ax.groupChildren as? [LoomSegmentAccessibilityItem] {
+                    for tab in tabs { tab.setAccessibilityParent(segmentAccessibilityParent ?? area ?? self) }
+                    roots.append(contentsOf: tabs)
+                } else { roots.append(child) }
             }
             nodes.append(ax)
         }
@@ -523,9 +535,9 @@ extension LoomView {
     }
 
     public override func accessibilityHitTest(_ point: NSPoint) -> Any? {
-        hostAccessibilityHitTest?(point, { defaultAccessibilityHitTest(point) }) ?? defaultAccessibilityHitTest(point)
+        if let hostAccessibilityHitTest { return hostAccessibilityHitTest(point) { defaultAccessibilityHitTest(point) } }
+        return defaultAccessibilityHitTest(point)
     }
-
     private func defaultAccessibilityHitTest(_ point: NSPoint) -> Any? {
         if usesAppKitAccessibility || documentTextInput != nil { return super.accessibilityHitTest(point) }
         guard let window else { return self }

@@ -188,6 +188,13 @@ impl Matrix {
     pub fn rotated(self, angle: f64, axis: [f64; 3]) -> Self {
         Self::rotation(angle, axis).concat(self)
     }
+    pub fn scaled_about(self, factor: f64, pivot: Point) -> Self {
+        Matrix::IDENTITY
+            .translated(pivot.x, pivot.y, 0.)
+            .scaled(factor, factor, 1.)
+            .translated(-pivot.x, -pivot.y, 0.)
+            .concat(self)
+    }
     #[inline]
     pub fn anchored(self, anchor: Point, z: f64, r: Rect) -> Self {
         let x = r.origin.x + anchor.x * r.size.width;
@@ -230,6 +237,26 @@ impl Matrix {
             self.0[13] = -self.0[13]
         }
         Some(self)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PixelPivot {
+    pub point: Point,
+}
+
+impl PixelPivot {
+    pub fn new(size: Size, scale: f64, anchor: Point) -> Self {
+        Self {
+            point: Point {
+                x: (size.width / 2. * scale).floor() / scale - size.width * anchor.x,
+                y: (size.height / 2. * scale).floor() / scale - size.height * anchor.y,
+            },
+        }
+    }
+
+    pub fn scaled(self, factor: f64) -> Matrix {
+        Matrix::IDENTITY.scaled_about(factor, self.point)
     }
 }
 #[derive(Debug, Copy, Clone)]

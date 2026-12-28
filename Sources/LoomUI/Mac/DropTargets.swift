@@ -57,10 +57,7 @@ extension LoomView {
     }
 
     func syncDropShield() {
-        let plan = rustPage?.shield(in: bounds) ?? renderer.raised.values.reduce(into: LoomDropShieldPlan()) { plan, anchor in
-            if let e = anchor.element, LoomDropShieldPlan.covers(e, isShown: e.rendered) { plan.cover(rect(of: e), kinds: e.style.dropKinds) }
-        }
-        guard let area = plan.area(in: bounds) else {
+        guard let plan = rustPage?.shield(in: bounds), let area = plan.area(in: bounds) else {
             if let shield = dropShield {
                 dropShield = nil
                 shield.unregisterDraggedTypes()

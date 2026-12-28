@@ -36,21 +36,9 @@ final class ShaderFastPathTests: XCTestCase {
         view.updateNow()
         XCTAssertEqual(view.renderer.renders, renders)
         XCTAssertEqual(state.refreshes, refreshes)
-        #if !LOOM_NO_SWIFT_ENGINE
-        view.renderer.repaintsTextAlone = false
-        #endif
         set(view, "label", .string("b"))
-        #if !LOOM_NO_SWIFT_ENGINE
-        XCTAssertEqual(view.renderer.renders, renders + 1)
-        #endif
         XCTAssertEqual(state.draws, draws, "an unrelated change doesn't redraw the MetalView")
-        #if !LOOM_NO_SWIFT_ENGINE
-        view.renderer.repaintsTextAlone = true
-        #endif
         set(view, "label", .string("c"))
-        #if !LOOM_NO_SWIFT_ENGINE
-        XCTAssertEqual(view.renderer.renders, renders + 1, "a words-only change repaints just the text")
-        #endif
         XCTAssertEqual(state.draws, draws, "nor does the text path")
     }
 
@@ -143,14 +131,8 @@ final class ShaderFastPathTests: XCTestCase {
         let state = try shader(view, "metal")
         let renders = view.renderer.renders
         let draws = state.draws
-        #if !LOOM_NO_SWIFT_ENGINE
-        let motion = view.renderer.motionRenders
-        #endif
         set(view, "fade", .double(0.5))
         XCTAssertEqual(view.renderer.renders, renders)
-        #if !LOOM_NO_SWIFT_ENGINE
-        XCTAssertEqual(view.renderer.motionRenders, motion + 1)
-        #endif
         let dot = view.rustPage?.isLive == true ? view.rustPage?.layers(id: "dot").first : view.element(id: "dot")?.renderObject as? CALayer
         XCTAssertEqual(dot?.opacity, 0.5)
         XCTAssertEqual(state.draws, draws)
@@ -171,15 +153,9 @@ final class ShaderFastPathTests: XCTestCase {
         let state = try shader(view, "metal")
         let renders = view.renderer.renders
         let measures = view.layoutEngine.measureCount
-        #if !LOOM_NO_SWIFT_ENGINE
-        let uniform = view.renderer.uniformRenders
-        #endif
         var draws = state.draws
         set(view, "x", .int(9))
         XCTAssertEqual(view.renderer.renders, renders)
-        #if !LOOM_NO_SWIFT_ENGINE
-        XCTAssertEqual(view.renderer.uniformRenders, uniform + 1)
-        #endif
         XCTAssertEqual(view.layoutEngine.measureCount, measures)
         XCTAssertEqual(state.draws, draws + 1)
         XCTAssertEqual(state.instances?.first?.values.first, 9)
@@ -189,17 +165,8 @@ final class ShaderFastPathTests: XCTestCase {
         XCTAssertEqual(state.draws, draws + 1)
         XCTAssertEqual(state.args[2], 1)
         XCTAssertEqual(state.args[0], 0)
-        #if !LOOM_NO_SWIFT_ENGINE
-        view.renderer.repaintsTextAlone = false
-        #endif
         set(view, "label", .string("b"))
-        #if !LOOM_NO_SWIFT_ENGINE
-        XCTAssertGreaterThan(view.renderer.renders, renders, "without the text path a text change takes the full render")
-        #endif
         XCTAssertEqual(state.draws, draws + 1, "an unrelated change doesn't redraw the MetalView")
-        #if !LOOM_NO_SWIFT_ENGINE
-        view.renderer.repaintsTextAlone = true
-        #endif
         let full = view.renderer.renders
         set(view, "label", .string("c"))
         XCTAssertEqual(view.renderer.renders, full, "a words-only change repaints just the text")

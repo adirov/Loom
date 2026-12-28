@@ -124,8 +124,10 @@ def local(swift, folder):
     fixture = ROOT / "Tests/Fixtures/demos/message-finder.mock.json"
     shutil.copyfile(fixture, generated / "gallery/game-message-finder/page.mock.json")
     yield from sorted(generated.glob("gallery/*/page.loom"))
-    for item in sorted(generated.glob("fuzz-*.loom")):
-        yield item
+    for item in sorted((ROOT / "rust/tools/src/fuzz/samples").glob("fuzz-*.loom.txt")):
+        target = generated / item.stem
+        shutil.copyfile(item, target)
+        yield target
     for name in sorted(subprocess.check_output(["git", "ls-files", "*.loom", "*.loomb"], cwd=ROOT, text=True).splitlines()):
         source = ROOT / name
         if not page(source):

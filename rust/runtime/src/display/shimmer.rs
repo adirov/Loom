@@ -93,8 +93,8 @@ impl Shimmer {
         }
     }
 
-    pub(super) fn draw(&self, theme: &Theme, shell: Shell, time: Option<f64>, pen: &mut Pen<'_>) {
-        self.band(theme, shell, time, pen);
+    pub(super) fn draw(&self, theme: &Theme, shell: Shell, time: Option<f64>, moving: bool, pen: &mut Pen<'_>) {
+        self.band(theme, shell, time, moving, pen);
         if let Some(ink) = self.outside.and_then(Ink::shown)
             && shell.radii != [0.; 4]
             && shell.frame.width > 0. && shell.frame.height > 0.
@@ -128,7 +128,7 @@ impl Shimmer {
         }
     }
 
-    fn band(&self, theme: &Theme, shell: Shell, time: Option<f64>, pen: &mut Pen<'_>) {
+    fn band(&self, theme: &Theme, shell: Shell, time: Option<f64>, moving: bool, pen: &mut Pen<'_>) {
         let shell = if self.outside.is_some() { Shell { radii: [0.0; 4], ..shell } } else { shell };
         let [base, shine, fill] = [self.base, self.shine, self.fill].map(|ink| theme.color(ink, "clear"));
         if base[3] > 0.0 {
@@ -150,7 +150,12 @@ impl Shimmer {
             return;
         }
         let (way, until_next) = match moment {
-            Moment::Resting(seconds) => return pen.again(seconds),
+            Moment::Resting(seconds) => {
+                if moving {
+                    pen.again(seconds);
+                }
+                return;
+            }
             Moment::Moving { way, until_next } => (way, until_next),
         };
         let area = self.area.unwrap_or(size);
@@ -164,10 +169,14 @@ impl Shimmer {
         };
         if !(x + width > 0.0 && x < size[0] && y + height > 0.0 && y < size[1]) {
             let passed = if self.vertical { y >= size[1] } else { x >= size[0] };
-            pen.again(if passed { until_next } else { FRAME });
+            if moving {
+                pen.again(if passed { until_next } else { FRAME });
+            }
             return;
         }
-        pen.again(FRAME);
+        if moving {
+            pen.again(FRAME);
+        }
         let lit = if self.vertical { [x, 0.0, x + width, size[1]] } else { [0.0, y, size[0], y + height] };
         let above = pen.level();
         if lit[0] > 0.0 || lit[1] > 0.0 || lit[2] < size[0] || lit[3] < size[1] {
@@ -294,7 +303,7 @@ fn unreachable_or_transparent_shimmer_band_requests_no_frames() {
     };
     let mut scene = Scene::default();
     let mut pen = scene.pen(0, 0);
-    off_cross.draw(&theme, shell, Some(1.2), &mut pen);
+    off_cross.draw(&theme, shell, Some(1.2), true, &mut pen);
     assert_eq!(scene.wake, None);
 
     let off_sweep = Shimmer {
@@ -305,7 +314,7 @@ fn unreachable_or_transparent_shimmer_band_requests_no_frames() {
     };
     let mut scene = Scene::default();
     let mut pen = scene.pen(0, 0);
-    off_sweep.draw(&theme, shell, Some(1.2), &mut pen);
+    off_sweep.draw(&theme, shell, Some(1.2), true, &mut pen);
     assert_eq!(scene.wake, None);
 
     let off_sweep_right = Shimmer {
@@ -316,7 +325,7 @@ fn unreachable_or_transparent_shimmer_band_requests_no_frames() {
     };
     let mut scene = Scene::default();
     let mut pen = scene.pen(0, 0);
-    off_sweep_right.draw(&theme, shell, Some(1.2), &mut pen);
+    off_sweep_right.draw(&theme, shell, Some(1.2), true, &mut pen);
     assert_eq!(scene.wake, None);
 
     let clear_shine = Shimmer {
@@ -329,7 +338,7 @@ fn unreachable_or_transparent_shimmer_band_requests_no_frames() {
     };
     let mut scene = Scene::default();
     let mut pen = scene.pen(0, 0);
-    clear_shine.draw(&theme, shell, Some(1.2), &mut pen);
+    clear_shine.draw(&theme, shell, Some(1.2), true, &mut pen);
     assert_eq!(scene.wake, None);
 
     let visible = Shimmer {
@@ -339,7 +348,7 @@ fn unreachable_or_transparent_shimmer_band_requests_no_frames() {
     };
     let mut scene = Scene::default();
     let mut pen = scene.pen(0, 0);
-    visible.draw(&theme, shell, Some(1.2), &mut pen);
+    visible.draw(&theme, shell, Some(1.2), true, &mut pen);
     assert_eq!(scene.wake, Some(FRAME));
 
     let wide = Shimmer {
@@ -351,6 +360,6 @@ fn unreachable_or_transparent_shimmer_band_requests_no_frames() {
     };
     let mut scene = Scene::default();
     let mut pen = scene.pen(0, 0);
-    wide.draw(&theme, shell, Some(2.0), &mut pen);
+    wide.draw(&theme, shell, Some(2.0), true, &mut pen);
     assert!(scene.wake.is_some_and(|w| (w - 1.0).abs() < 1e-6));
 }

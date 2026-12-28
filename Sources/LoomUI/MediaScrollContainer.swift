@@ -38,17 +38,6 @@ extension LoomView {
         return container
     }
 
-    func scrollRaisedLayerHost(_ x: Element) -> CALayer? {
-        guard let s = x.renderObject as? ScrollLayer, LoomMediaScrollContainerPolicy.allowsRaisedHost(
-            isVerticalScroll: x.kind == .scroll && !s.horizontal, attached: s.superlayer != nil,
-            mediaFollowsScroll: mediaFollowsScroll, hostedViewsFollowScroll: hostedViewsFollowScroll
-        ) else { return nil }
-        let container = mediaContainer(scroll: x, layer: s)
-        container.place(frame: mediaContainerFrame(x), content: s.content)
-        applyContainerScale(container, scroll: x)
-        return container.document.raisedLayer(owner: self, scroll: x)
-    }
-
     func syncScrollRaised(animation: Double) {
         renderer.syncScrollRaised(animation: animation)
         for container in mediaContainers.values {

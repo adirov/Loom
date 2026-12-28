@@ -52,12 +52,17 @@ impl Grid {
         if width <= 0.0 { 0.0 } else { width.max(1.0 / self.density()) }
     }
 
+    pub(super) fn line(self, width: f64) -> f64 {
+        if width <= 0.0 {
+            return width;
+        }
+        let pixels = if width <= 1.0 / self.backing { 1.0 } else { (width * self.density() - 0.501).ceil().max(1.0) };
+        pixels / self.density()
+    }
+
     fn divider(self, mut ink: Frame, vertical: bool) -> Frame {
         let side = if vertical { &mut ink.width } else { &mut ink.height };
-        if *side > 0.0 {
-            let pixels = if *side <= 1.0 / self.backing { 1.0 } else { (*side * self.density() - 0.501).ceil().max(1.0) };
-            *side = pixels / self.density();
-        }
+        *side = self.line(*side);
         ink
     }
 }
@@ -382,7 +387,16 @@ pub(super) const NOWHERE: [f32; 4] = [f32::INFINITY, f32::INFINITY, f32::NEG_INF
 pub(super) const EVERYWHERE: [f32; 4] = [f32::NEG_INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::INFINITY];
 
 fn is_dyadic(value: f64) -> bool {
-    value.abs() < 1e9 && (value * 1024.0).trunc() == value * 1024.0
+    let bits = value.to_bits() & !(1 << 63);
+    if bits < (1.0_f64 / 1024.0).to_bits() {
+        return bits == 0;
+    }
+    if bits >= 1e9_f64.to_bits() {
+        return false;
+    }
+    let exponent = (bits >> 52) as u32;
+    let fractional = 1023 + 52 - 10 - exponent;
+    bits.trailing_zeros() >= fractional
 }
 
 fn below(value: f64) -> f32 {
@@ -1170,12 +1184,41 @@ impl PageLayout {
         } else {
             self.gather_children(e, 0, order);
         }
-        order[first..].sort_by(|&a, &b| {
-            let depth = |id: u32| self.paints[id as usize].depth;
-            depth(a).partial_cmp(&depth(b)).unwrap_or(std::cmp::Ordering::Equal)
-        });
-        if self.has_lifts() {
-            order[first..].sort_by_key(|&id| self.is_lifted(id));
+        let slice = &mut order[first..];
+        if slice.len() > 1 {
+            let mut needs_depth_sort = false;
+            let mut prev = self.paints[slice[0] as usize].depth;
+            for &id in &slice[1..] {
+                let d = self.paints[id as usize].depth;
+                if d != prev {
+                    if !matches!(prev.partial_cmp(&d), Some(std::cmp::Ordering::Less)) {
+                        needs_depth_sort = true;
+                        break;
+                    }
+                    prev = d;
+                }
+            }
+            if needs_depth_sort {
+                slice.sort_by(|&a, &b| {
+                    let depth = |id: u32| self.paints[id as usize].depth;
+                    depth(a).partial_cmp(&depth(b)).unwrap_or(std::cmp::Ordering::Equal)
+                });
+            }
+            if self.has_lifts() {
+                let mut seen_lifted = false;
+                let mut needs_lift_sort = false;
+                for &id in slice.iter() {
+                    if self.is_lifted(id) {
+                        seen_lifted = true;
+                    } else if seen_lifted {
+                        needs_lift_sort = true;
+                        break;
+                    }
+                }
+                if needs_lift_sort {
+                    slice.sort_by_key(|&id| self.is_lifted(id));
+                }
+            }
         }
     }
 

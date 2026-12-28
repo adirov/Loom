@@ -68,7 +68,7 @@ impl Tooltip {
         let Some((text, tip)) = Key::of(snapshot) else { return Ok(()) };
         let [color, fill, border] = tip.colors;
         let face = Face {
-            family: ".SystemUIFont",
+            family: super::family(400.),
             size: 11.,
             weight: 400.,
             flags: 0,

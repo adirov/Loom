@@ -31,7 +31,7 @@ public final class FlightPicture {
         (canvas.scale, canvas.frame, canvas.isFlat) = (screen.scale, Affine(), true)
         let bounds = CGRect(origin: .zero, size: withPadding ? e.frame.size : e.layerFrame.size)
         loom_snapshot_begin()
-        screen.betweenFrames { _ = painter.glass.capture { painter.draw(e, painter.look(e), canvas, Area(bounds), raised: true) } }
+        screen.betweenFrames(documentOnly: true) { _ = painter.glass.capture { painter.draw(e, painter.look(e), canvas, Area(bounds), raised: true) } }
         return loom_snapshot_end(picture.id, 0, 0, Float(bounds.width), Float(bounds.height)) ? picture : nil
     }
 }
@@ -355,7 +355,10 @@ extension Screen {
         return shownDocument(Painter.source(e)).map { [$0] } ?? painter.layers[ObjectIdentifier(e)]?.parts.compactMap { $0.document.flatMap { inLayers[$0.name] } } ?? []
     }
 
-    public func betweenFrames(holdingRaised: Bool = false, holdingContent: Bool = false, _ draw: () -> Void) {
+    public func betweenFrames(holdingRaised: Bool = false, holdingContent: Bool = false, documentOnly: Bool = false, _ draw: () -> Void) {
+        let media = painter.drawnMedia
+        if documentOnly { painter.drawnMedia = [] }
+        defer { painter.drawnMedia = media }
         painter.betweenFrames(holdingRaised: holdingRaised, holdingContent: holdingContent, embed: { [unowned self] name, element, canvas, rect, radii, _ in
             if let child = raised[name] {
                 paint(child, in: rect, radii, on: canvas, betweenFrames: true)

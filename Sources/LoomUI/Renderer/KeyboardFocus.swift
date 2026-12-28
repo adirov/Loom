@@ -14,12 +14,14 @@ extension Screen {
     }
 
     var focusRing: (frame: CGRect, radius: CGFloat)? {
-        focused.flatMap { LoomFocusTraversal.ring(around: $0, in: runtime) { self.stableWindow($0).bounds(CGRect(origin: .zero, size: $0.frame.size)) } }
+        if focused != nil { wakeForReading() }
+        return focused.flatMap { LoomFocusTraversal.ring(around: $0, in: runtime) { self.stableWindow($0).bounds(CGRect(origin: .zero, size: $0.frame.size)) } }
     }
 
     public func wantFirstField() {
         guard wantedFocus == nil, !holdsKeyboard else { return }
-        if runtime.hasPendingChanges || !focusFirstField() { wantedFocus = (nil, false) }
+        if !asksRust { wakeHostedPage() }
+        if runtime.hasPendingChanges || asksRust || !focusFirstField() { wantedFocus = (nil, false) }
         loom_host_redraw()
     }
 

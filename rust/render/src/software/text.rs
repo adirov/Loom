@@ -9,6 +9,7 @@ use crate::{
     quote_bar,
     selection_shape::{self, Step},
     runtime::{Align, DisplayLayer, Rgba},
+    word_dust::{SIDE, specks, visible_words},
 };
 use loom_pixels::{Area, Element, Image, Outline, Place, Run, Runs};
 
@@ -161,18 +162,13 @@ impl Painter<'_> {
                 clip: resources.text_clip(layer)?,
             },
         };
-        if !entry.spoilers.is_empty() {
-            return Err(Unsupported("text spoiler"));
-        }
         if !entry.attachments.is_empty() && self.pictures.is_none() {
             return Err(Unsupported("text attachment"));
         }
         if !entry.turns.is_empty() {
             return Err(Unsupported("turned text"));
         }
-        if resources.search_shift(layer)? != 0. {
-            return Err(Unsupported("shifted text"));
-        }
+        let shift = resources.search_shift(layer)?;
         if !resources.text_parts(layer)?.parts.is_empty() {
             return Err(Unsupported("changing text"));
         }
@@ -188,12 +184,13 @@ impl Painter<'_> {
         }
         let cost = entry.lines.len()
             + entry.backgrounds.len()
+            + entry.spoilers.len()
             + 3 * entry.quotes.len()
             + entry.attachments.len()
             + entry.icons.len();
-        let remaining = MAX_COMMANDS.checked_sub(cost).ok_or(Error::Limit)?;
+        let mut remaining = MAX_COMMANDS.checked_sub(cost).ok_or(Error::Limit)?;
         if !entry.quotes.is_empty() {
-            self.quotes(image, entry.quotes, layer.opacity, clip, remaining)?;
+            self.quotes(image, entry.quotes, layer.opacity, clip, &mut remaining)?;
         }
         let media = !entry.icons.is_empty() || !entry.attachments.is_empty() || entry.emoji != 0;
         let mut words = clip;
@@ -201,6 +198,10 @@ impl Painter<'_> {
             .layout()
             .and_then(|layout| field_clip(layout, layer, frame, entry.attachments, entry.icons))
         {
+            let bounds = Frame {
+                x: bounds.x + shift,
+                ..bounds
+            };
             words = words.intersect(Edges::frame(bounds).device(self.scale, false));
         }
         if !entry.backgrounds.is_empty() {
@@ -213,8 +214,91 @@ impl Painter<'_> {
         if !entry.backgrounds.is_empty() {
             self.backgrounds(image, entry.backgrounds, true, layer.opacity, words)?;
         }
+        if !entry.spoilers.is_empty() {
+            let shown = resources
+                .layout()
+                .map_or(0., |layout| layout.uncovered(layer.element));
+            self.dust(
+                image,
+                entry.spoilers,
+                color,
+                layer.opacity * (1. - shown),
+                clip,
+                remaining,
+            )?;
+        }
         if media {
             self.inline_content(image, layer, entry, clip, outer)?;
+        }
+        Ok(())
+    }
+
+    fn dust(
+        &self,
+        image: &mut PictureLayer,
+        words: &[Frame],
+        color: Rgba,
+        opacity: f64,
+        clip: Edges,
+        mut remaining: usize,
+    ) -> Result<(), PaintError> {
+        let display = self
+            .runtime
+            .resources
+            .text_display()
+            .unwrap_or(self.runtime.display);
+        let (size, _) = display
+            .surface()
+            .ok_or(PaintError::Unsupported("text spoiler viewport"))?;
+        let time = display.drawing().map_or(0., |scene| scene.dust_time());
+        if !time.is_finite() || words.iter().any(|&word| !frame_ok(word)) {
+            return Err(Error::Geometry.into());
+        }
+        if !clip.positive() || opacity <= 0. || color[3] <= 0. {
+            return Ok(());
+        }
+        let mut transform = Affine::IDENTITY;
+        if self.transformed {
+            let mut parent = self.behind;
+            while let Some(group) = parent {
+                transform = transform.then(group.place);
+                parent = group.parent;
+            }
+            transform.tx /= self.scale;
+            transform.ty /= self.scale;
+        }
+        let (visible, _, rate) = visible_words(words, transform, size);
+        let rgb = packed(color, 1.) & !255;
+        let mut rows = Runs::default();
+        for (index, word) in visible.enumerate() {
+            specks(word, index as u64 + 1, rate, time, |x, y, alpha| {
+                remaining = remaining.checked_sub(1).ok_or(Error::Limit)?;
+                let part = Edges::frame(Frame {
+                    x,
+                    y,
+                    width: SIDE,
+                    height: SIDE,
+                })
+                .device(self.scale, false)
+                .intersect(clip);
+                if !part.positive() {
+                    return Ok(());
+                }
+                let run = Run {
+                    start: part.left.round() as i64,
+                    end: part.right.round() as i64,
+                    value: 1.,
+                };
+                rows.top = part.top.round() as i64;
+                let height = (part.bottom.round() as i64 - rows.top) as usize;
+                rows.runs.clear();
+                rows.runs.resize(height, run);
+                rows.ends.clear();
+                rows.ends.extend(1..=height);
+                let ink = rgb | u32::from((color[3] * (alpha * opacity) * 255.).round() as u8);
+                image.ink().canvas_mut().fill(bgra(ink), &rows);
+                Ok(())
+            })?;
         }
         Ok(())
     }
@@ -365,7 +449,7 @@ impl Painter<'_> {
         quotes: &[QuoteBox],
         opacity: f64,
         clip: Edges,
-        mut remaining: usize,
+        remaining: &mut usize,
     ) -> Result<(), PaintError> {
         let mut path = Vec::new();
         for quote in quotes {
@@ -404,7 +488,7 @@ impl Painter<'_> {
             )?;
             let visible = (clip.top / self.scale - bar.y)..(clip.bottom / self.scale - bar.y);
             quote.bar.stripes_in(bar, 3., visible, |ink, points| {
-                remaining = remaining.checked_sub(1).ok_or(Error::Limit)?;
+                *remaining = remaining.checked_sub(1).ok_or(Error::Limit)?;
                 if let Some((&start, rest)) = points.split_first() {
                     path.clear();
                     path.push(Element::Move(start));

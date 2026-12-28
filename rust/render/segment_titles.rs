@@ -19,7 +19,7 @@ impl Label {
     pub fn new(text: &str, size: f32) -> Result<Self, Error> {
         let text = if text.is_empty() { "\u{200b}" } else { text };
         let face = Face {
-            family: ".SystemUIFont",
+            family: super::super::desktop_page::family(500.),
             size,
             weight: 500.,
             flags: 0,

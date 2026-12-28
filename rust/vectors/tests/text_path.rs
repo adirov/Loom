@@ -82,3 +82,18 @@ fn numbers_without_an_end_stay_bounded() {
         assert_eq!(wrapped_start(offset, length), start, "{offset} {length}");
     }
 }
+
+#[test]
+fn start_offsets_wrap_to_positive_distances() {
+    for (offset, length, start) in [
+        (10.0, 0.0, 0.0_f64),
+        (10.0, -50.0, 0.0),
+        (0.0, 100.0, 0.0),
+        (100.0, 100.0, 0.0),
+        (-100.0, 100.0, 0.0),
+        (-25.0, 100.0, 75.0),
+        (235.5, 100.0, 35.5),
+    ] {
+        assert_eq!(wrapped_start(offset, length).to_bits(), start.to_bits());
+    }
+}

@@ -50,7 +50,7 @@ impl Painter<'_> {
         let full = |t: Affine| if zoom == 1. { t } else { t.then(scaled(zoom)) };
         let mut count = 0usize;
         let mut panels = std::array::from_fn::<_, 16, _>(|_| Panel { frame: Frame::default(), radius: 0., path: None });
-        let mut boxes = [glass::LensBox { frame: [0; 4], radius: 0 }; 16];
+        let mut boxes = [glass::LensBox { frame: [0; 4], radius: 0, stretch: [0; 2] }; 16];
         let mut paths = [None; 16];
         let mut members = Vec::new();
         let (mut transforms, mut blocked, mut common, mut nested, mut cursor) = (Vec::<(usize, Affine)>::new(), HashSet::new(), None, index + 1, at);
@@ -144,6 +144,7 @@ impl Painter<'_> {
             boxes[count] = glass::LensBox {
                 frame: [panel.frame.x, panel.frame.y, panel.frame.width, panel.frame.height].map(f64::to_bits),
                 radius: panel.radius.to_bits(),
+                stretch: [0; 2],
             };
             paths[count] = panel.path;
             panels[count] = panel;
@@ -169,6 +170,7 @@ impl Painter<'_> {
             let single = [glass::LensBox {
                 frame: [lens.frame.x, lens.frame.y, lens.frame.width, lens.frame.height].map(f64::to_bits),
                 radius: lens.radius.to_bits(),
+                stretch: lens.stretch.map(f64::to_bits),
             }];
             glass::resolve_lens(head, &single, &[lens.path.as_deref()], || lens.program(1.))
         } else {

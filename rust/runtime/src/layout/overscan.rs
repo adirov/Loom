@@ -119,8 +119,7 @@ impl PageLayout {
                 continue;
             }
             if self.has_headers(rows) {
-                let (views, holds) = self.pin_holds(rows, &seen)?;
-                pinned.extend(views);
+                let holds = self.pin_holds(rows, &seen, &mut pinned)?;
                 range = [range[0].max(holds[0]), range[1].min(holds[1])];
             }
             let offsets = &self.layout.tree.rows(rows).offsets;

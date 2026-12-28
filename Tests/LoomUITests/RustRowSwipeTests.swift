@@ -31,52 +31,42 @@ final class RustRowSwipeTests: RustPageTestCase {
 
     private func check(_ row: String, file: StaticString = #filePath, line: UInt = #line) throws {
         let place = CGPoint(x: 200, y: 90), size = CGSize(width: 300, height: 300)
-        for isRust in [false, true] {
-            let engine = isRust ? "Rust" : "Swift"
-            _ = try playInEngine(isRust: isRust, page(row), size: size, at: [CGPoint(x: 290, y: 90)]) { hand in
-                XCTAssertNotNil(hand.view.revealElement(at: place), "\(engine) finds no row", file: file, line: line)
-                try swipe(hand, by: -120, at: place)
-                try hand.look("open", after: 0.6)
-                XCTAssertTrue(hand.view.isRevealOpen, "\(engine): the buttons do not stay open", file: file, line: line)
-                XCTAssertNotEqual(hand.seen.last?.colors, hand.seen.first?.colors, "\(engine): the buttons are not drawn", file: file, line: line)
-                try swipe(hand, by: 160, at: place)
-                try hand.look("closed", after: 0.6)
-                XCTAssertFalse(hand.view.isRevealOpen, engine, file: file, line: line)
-                XCTAssertEqual(hand.seen.last?.colors, hand.seen.first?.colors, "\(engine): closed", file: file, line: line)
-                try swipe(hand, by: -290, at: place)
-                try hand.look("full", after: 0.6)
-                XCTAssertEqual(hand.view.runtime.value(of: "picked")?.asString, "archive", engine, file: file, line: line)
-            }
+        let engine = "Rust"
+        _ = try playPage(page(row), size: size, at: [CGPoint(x: 290, y: 90)]) { hand in
+            XCTAssertNotNil(hand.view.revealElement(at: place), "\(engine) finds no row", file: file, line: line)
+            try swipe(hand, by: -120, at: place)
+            try hand.look("open", after: 0.6)
+            XCTAssertTrue(hand.view.isRevealOpen, "\(engine): the buttons do not stay open", file: file, line: line)
+            XCTAssertNotEqual(hand.seen.last?.colors, hand.seen.first?.colors, "\(engine): the buttons are not drawn", file: file, line: line)
+            try swipe(hand, by: 160, at: place)
+            try hand.look("closed", after: 0.6)
+            XCTAssertFalse(hand.view.isRevealOpen, engine, file: file, line: line)
+            XCTAssertEqual(hand.seen.last?.colors, hand.seen.first?.colors, "\(engine): closed", file: file, line: line)
+            try swipe(hand, by: -290, at: place)
+            try hand.look("full", after: 0.6)
+            XCTAssertEqual(hand.view.runtime.value(of: "picked")?.asString, "archive", engine, file: file, line: line)
         }
     }
 
     func testAViewSwipeReachesARowOfALongList() throws {
         let page = "state picked = \"\"\nScrollView { List(spacing: 0) { for i in range(20) key i { Rect().fill(\"#dddddd\").frame(height: 60).fillWidth().onSwipe { picked = str(i) + \" \" + str(direction) } }.rowHeight(60) } }"
-        for isRust in [false, true] {
-            _ = try playInEngine(isRust: isRust, page, size: CGSize(width: 300, height: 300)) { hand in
-                try swipe(hand, by: -120, at: CGPoint(x: 200, y: 90))
-                XCTAssertEqual(hand.view.runtime.value(of: "picked")?.asString, "1 1", isRust ? "Rust" : "Swift")
-            }
+        _ = try playPage(page, size: CGSize(width: 300, height: 300)) { hand in
+            try swipe(hand, by: -120, at: CGPoint(x: 200, y: 90))
+            XCTAssertEqual(hand.view.runtime.value(of: "picked")?.asString, "1 1", "Rust")
         }
     }
 
-    private func handled(_ row: String, loop: String = "", _ play: (RustPageTestCase.Hand) throws -> Void) throws -> [String] {
+    private func handled(_ row: String, loop: String = "", _ play: (RustPageTestCase.Hand) throws -> Void) throws -> String {
         let page = "state picked = \"\"\nScrollView { List(spacing: 0) { for i in range(60) key i { \(row).frame(height: 60).fillWidth() }\(loop).rowHeight(60) } }"
-        var answers: [String] = []
-        for isRust in [false, true] {
-            _ = try playInEngine(isRust: isRust, page, size: CGSize(width: 300, height: 300)) { hand in
-                try play(hand)
-                answers.append(hand.view.runtime.value(of: "picked")?.asString ?? "")
-            }
-        }
-        return answers
+        let hand = try playPage(page, size: CGSize(width: 300, height: 300), play)
+        return hand.view.runtime.value(of: "picked")?.asString ?? ""
     }
 
     func testAPinchAndATurnReachARowOfALongList() throws {
         let p = CGPoint(x: 200, y: 90), row = "Rect().fill(\"#dddddd\")", tail = " + str(i) + \" \" + str(x) + \" \" + str(y) + \" \" + str(ended) + \"|\" }"
         for (kind, action) in [(LoomEventKind.magnify, ".onMagnify { picked += str(magnification > 0) + \" \""), (.rotate, ".onRotate { picked += str(degrees > 0) + \" \"")] {
             for isDisabled in [false, true] {
-                let answers = try handled(row + action + tail + (isDisabled ? ".disabled(true)" : "")) { hand in
+                let answer = try handled(row + action + tail + (isDisabled ? ".disabled(true)" : "")) { hand in
                     XCTAssertEqual(hand.view.capturesGesture(kind, at: p), !isDisabled)
                     for (phase, amount) in [(LoomEventPhase.began, 0), (.changed, 1), (.ended, 0)] as [(LoomEventPhase, CGFloat)] {
                         let taken = kind == .magnify ? hand.view.gestureMagnify(at: p, phase: phase, magnification: amount) : hand.view.gestureRotate(at: p, phase: phase, degrees: amount)
@@ -84,27 +74,27 @@ final class RustRowSwipeTests: RustPageTestCase {
                     }
                 }
                 let expected = isDisabled ? "" : "false 1 200 30 false|true 1 200 30 false|false 1 200 30 true|"
-                XCTAssertEqual(answers, [expected, expected])
+                XCTAssertEqual(answer, expected)
             }
         }
     }
 
     func testAScrollHandlerOfARowOfALongListTakesTheWheel() throws {
-        let answers = try handled("Rect().fill(\"#dddddd\").onScroll { picked += str(i) + \" \" + str(x) + \" \" + str(y) + \" \" + str(dx < 0) + phase + \"|\" }") { try swipe($0, by: -120, at: CGPoint(x: 200, y: 90)) }
-        XCTAssertEqual(answers.first?.split(separator: "|").count, 8)
-        XCTAssertEqual(answers.first, answers.last)
+        let answer = try handled("Rect().fill(\"#dddddd\").onScroll { picked += str(i) + \" \" + str(x) + \" \" + str(y) + \" \" + str(dx < 0) + phase + \"|\" }") { try swipe($0, by: -120, at: CGPoint(x: 200, y: 90)) }
+        XCTAssertEqual(answer.split(separator: "|").count, 8)
+        XCTAssertEqual(answer, try swiftDrawing("row-wheel"))
     }
 
     func testVoiceOverMovesARowOfALongList() throws {
         func spoken(_ items: [Any]) -> [LoomAccessibilityElement] { items.flatMap { item in (item as? LoomAccessibilityElement).map { [$0] + spoken($0.accessibilityChildren() ?? []) } ?? [] } }
         for (index, moved) in [(0, "2>1 "), (1, "2>3 ")] {
-            let answers = try handled("Text(\"Row \" + str(i))", loop: ".onMove { picked += str(from) + \">\" + str(to) + \" \" }") { hand in
+            let answer = try handled("Text(\"Row \" + str(i))", loop: ".onMove { picked += str(from) + \">\" + str(to) + \" \" }") { hand in
                 let row = try XCTUnwrap(spoken(hand.view.accessibilityChildren() ?? []).last { $0.accessibilityLabel() == "Row 2" })
                 let actions = row.accessibilityCustomActions() ?? []
                 XCTAssertEqual(actions.count, 2)
                 XCTAssertEqual(actions[index].handler?(), true)
             }
-            XCTAssertEqual(answers, [moved, moved])
+            XCTAssertEqual(answer, moved)
         }
     }
 
@@ -132,15 +122,13 @@ final class RustRowSwipeTests: RustPageTestCase {
                           ("Text(\"[Terms and conditions](terms)\").markdown().selectable()", 40), ("Text(\"[الشروط والأحكام الخاصة](terms)\").markdown()", 40), ("Text(\"[الشروط والأحكام الخاصة](terms)\").markdown().fillWidth().textAlign(.trailing)", 270),
                           ("Text(spans: [[\"text\": \"Terms and conditions\", \"link\": \"terms\"]])", 40)] as [(String, CGFloat)] {
             for page in pages(text + link) {
-                for isRust in [false, true] {
-                    let name = "\(isRust ? "Rust" : "Swift") \(text) \(page.contains("List") ? "list" : "page")"
-                    _ = try playInEngine(isRust: isRust, page, size: CGSize(width: 300, height: 300)) { hand in
-                        XCTAssertEqual(try cursor(hand, x, 68), .pointingHand, name)
-                        XCTAssertEqual(try click(hand, x, 68), "terms1 ", name)
-                        XCTAssertEqual(try click(hand, x, 128), "terms2 ", name)
-                        XCTAssertEqual(try click(hand, 150, 110), "row1 ", name)
-                        XCTAssertNotEqual(try cursor(hand, 150, 110), .pointingHand, name)
-                    }
+                let name = "\(text) \(page.contains("List") ? "list" : "page")"
+                _ = try playPage(page, size: CGSize(width: 300, height: 300)) { hand in
+                    XCTAssertEqual(try cursor(hand, x, 68), .pointingHand, name)
+                    XCTAssertEqual(try click(hand, x, 68), "terms1 ", name)
+                    XCTAssertEqual(try click(hand, x, 128), "terms2 ", name)
+                    XCTAssertEqual(try click(hand, 150, 110), "row1 ", name)
+                    XCTAssertNotEqual(try cursor(hand, 150, 110), .pointingHand, name)
                 }
             }
         }
@@ -148,11 +136,9 @@ final class RustRowSwipeTests: RustPageTestCase {
 
     func testASelectableTextShowsTheTextCursor() throws {
         for page in pages("Text(\"Terms and conditions\").selectable()") {
-            for isRust in [false, true] {
-                _ = try playInEngine(isRust: isRust, page, size: CGSize(width: 300, height: 300)) { hand in
-                    XCTAssertEqual(try cursor(hand, 40, 68), .iBeam, "\(isRust ? "Rust" : "Swift") \(page.contains("List") ? "list" : "page")")
-                    XCTAssertNotEqual(try cursor(hand, 150, 110), .iBeam, "\(isRust ? "Rust" : "Swift")")
-                }
+            _ = try playPage(page, size: CGSize(width: 300, height: 300)) { hand in
+                XCTAssertEqual(try cursor(hand, 40, 68), .iBeam, "\(page.contains("List") ? "list" : "page")")
+                XCTAssertNotEqual(try cursor(hand, 150, 110), .iBeam)
             }
         }
     }

@@ -128,8 +128,7 @@ final class DocumentMenu {
         rows = Self.read(values, on: opener, under: [], &origins)
         self.origins = origins
         let state: [String: Value] = ["room": .double(Double(max(60, (host.stage?.window.root.bounds.width ?? 0) - 150))), "least": .double(Double(least))]
-        let style = LoomMenuPresenter.Style(backdrop: .veil, dark: palette.isDark, fill: .ink(palette.ink(ColorRef(string: "card"), "card").opaque(1)), consumeOutsideClick: true, keyboardSubmenus: true)
-        presenter = LoomMenuPresenter(entries: rows, style: style) { items in
+        presenter = LoomMenuPresenter(entries: rows, style: Self.style(palette)) { items in
             do { return try .chrome(chrome, for: opener, state: state.merging(["items": items]) { $1 }) } catch { preconditionFailure("\(error)") }
         }
         (presenter.rootSource, presenter.blocksParentInput) = (root, true)
@@ -144,6 +143,16 @@ final class DocumentMenu {
         presenter.onEvent = { [weak self] name, arguments in self?.hears(name, arguments) == true }
         if let hovered = answers.hovered { presenter.onHover = { hovered($1.id) } }
         if let more = answers.more { presenter.onLoadMore = { more(($0 as? Origin)?.id ?? .null) } }
+    }
+
+    private static func style(_ palette: Palette) -> LoomMenuPresenter.Style {
+        LoomMenuPresenter.Style(backdrop: .veil, dark: palette.isDark, fill: .ink(palette.ink(ColorRef(string: "card"), "card").opaque(1)), consumeOutsideClick: true, keyboardSubmenus: true)
+    }
+
+    func followTheme() {
+        guard let opener, opener.type.palette.isDark != presenter.style.dark else { return }
+        presenter.wear(Self.style(opener.type.palette))
+        for level in levels { level.view?.screen?.takeTheme(of: opener) }
     }
 
     private func hears(_ name: String, _ arguments: [Value]) -> Bool {

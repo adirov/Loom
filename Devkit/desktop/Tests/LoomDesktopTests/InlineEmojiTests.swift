@@ -153,6 +153,20 @@ final class InlineEmojiTests: OpenStageTestCase {
         XCTAssertEqual(color(try screenshot(), CGPoint(x: rect.minX + rect.width / 4, y: rect.midY)), Self.blue)
     }
 
+    func testAnOpenedSpoilerShowsAPictureEmojiAndKeepsTheOthers() throws {
+        let view = try show(##"VStack(alignment: "leading") { Text { Span("W").emoji("42").spoiler(); Span("W").emoji("42") }.font(size: 20).id("span") }.background("#ffffff").fillWidth().fillHeight()"##)
+        let text = try XCTUnwrap(view.element(id: "span")), screen = try XCTUnwrap(view.surface as? Screen), rect = view.rect(of: text)
+        let first = CGPoint(x: rect.minX + 8, y: rect.midY), second = CGPoint(x: rect.minX + 30, y: rect.midY)
+        var picture = try screenshot()
+        XCTAssertNotEqual(color(picture, first), Self.green)
+        XCTAssertEqual(color(picture, second), Self.green)
+        screen.type.spoilers.reveal(text)
+        for _ in 0..<6 { draw() }
+        picture = try screenshot()
+        XCTAssertEqual(color(picture, first), Self.green)
+        XCTAssertEqual(color(picture, second), Self.green)
+    }
+
     func testAPlayingEmojiTakesTheInkThatTheHostNames() throws {
         let red = LoomColor.loomSRGB(red: 1, green: 0, blue: 0, alpha: 1), view = try show(host, text: try hostText("play", tint: red)), place = try emojiCenter(view)
         XCTAssertEqual(color(try screenshot(), place), Self.blue)

@@ -22,7 +22,7 @@ pub(super) struct EditMenus {
 }
 
 fn face(color: u32) -> Face<'static> {
-    Face { family: ".SystemUIFont", size: 13., weight: 400., flags: 0, color }
+    Face { family: super::family(400.), size: 13., weight: 400., flags: 0, color }
 }
 
 fn look(snapshot: &Snapshot<'_, '_>) -> (EditMenuColors, (u64, u64)) {

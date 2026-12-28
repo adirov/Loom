@@ -42,6 +42,7 @@ final class RowRecording {
     var record = LoomStretch()
     var age = 0
     var pictures: [Picture] = []
+    var media: [ObjectIdentifier: Bool] = [:]
     var notes: [Images.Note] = []
     var emoji: [(pictures: () -> [InlineEmoji.Picture?], shown: [InlineEmoji.Picture?])] = []
     var blocks: [TextBlock] = []
@@ -138,6 +139,7 @@ extension Painter {
         let x = Double(origin.x - row.origin.x), y = Double(origin.y - row.origin.y), dx = x * c.scale, dy = y * c.scale
         guard row.visible.moved(x, y) == visible || !row.isCut && row.visible == visible else { return false }
         guard abs(dx - dx.rounded()) < 0.001, abs(dy - dy.rounded()) < 0.001 else { return false }
+        for (element, drawn) in row.media where drawnMedia.contains(element) != drawn { return false }
         for emoji in row.emoji where emoji.pictures() != emoji.shown { return false }
         for picture in row.pictures {
             if let hosted = picture.hosted {
@@ -172,7 +174,7 @@ extension Painter {
 
     func record(_ row: RowRecording, _ setting: RowRecording.Setting, at origin: CGPoint, on c: Canvas, _ visible: Area, _ paint: () -> Void) {
         let before = (spoils, culls)
-        (row.setting, row.age, row.pictures, row.emoji) = (nil, 0, [], [])
+        (row.setting, row.age, row.pictures, row.emoji, row.media) = (nil, 0, [], [], [:])
         recording = row
         images.recorded = []
         type.recorded = []

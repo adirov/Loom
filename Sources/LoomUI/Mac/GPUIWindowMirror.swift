@@ -226,9 +226,6 @@ extension LoomGPUIHost {
         GPUIFlatScene.enabled = false
         func visit(_ view: NSView) {
             if let view = view as? LoomView {
-                #if !LOOM_NO_SWIFT_ENGINE
-                if view.rustPage?.isLive != true { view.renderer.rescale(view.runtime.root) }
-                #endif
                 view.update(force: true)
             }
             view.subviews.forEach(visit)

@@ -8,6 +8,7 @@ struct Ancestry {
     unsupported: bool,
     tracks: Vec<u32>,
     raised: bool,
+    own: [f64; 2],
     opacity: f64,
     shift: [f64; 2],
     scrolls: Vec<u32>,
@@ -30,9 +31,9 @@ fn text<'a>(session: &'a Session<'_>, at: usize, key: u16) -> Option<&'a str> {
 }
 
 pub(super) fn skip(page: &Snapshot<'_, '_>, at: usize) -> bool {
-    page.session.instances().get(at).is_some_and(|item| item.kind == Kind::Media as u8)
-        && (text(page.session, at, 29).is_some_and(|source| source.starts_with("layer:"))
-            || page.layout.element(at).is_some_and(|e| page.layout.is_hidden(e)))
+    page.layout.element(at).is_some_and(|e| page.layout.is_hidden(e))
+        || page.session.instances().get(at).is_some_and(|item| item.kind == Kind::Media as u8)
+            && text(page.session, at, 29).is_some_and(|source| source.starts_with("layer:"))
 }
 
 pub(super) fn is_slot(page: &Snapshot<'_, '_>, at: usize) -> bool { ancestry(page, at).is_some() }
@@ -77,7 +78,7 @@ fn shows_ancestor(page: &mut Page<'_>, at: u32, name: &str, mut visible: Rect, s
 fn ancestry(page: &Snapshot<'_, '_>, at: usize) -> Option<Ancestry> {
     let session = page.session;
     let instances = session.instances();
-    if instances.get(at)?.kind != Kind::Media as u8 { return None }
+    instances.get(at)?;
     let values = session.values();
     let stays = text(session, at, 29).is_some_and(|key| !key.is_empty() && text(session, at, 48) == Some(key));
     let mut found = Ancestry { opacity: 1., ..Default::default() };
@@ -130,16 +131,16 @@ fn ancestry(page: &Snapshot<'_, '_>, at: usize) -> Option<Ancestry> {
                 _ => {}
             }
         }
-        let inside = found.shift;
+        let (inside, mut shown) = (found.shift, opacity);
         if let Some(e) = page.layout.element(i) {
-            opacity = page.layout.moving_opacity(e).unwrap_or(opacity);
+            shown = page.layout.moving_opacity(e).unwrap_or(opacity);
             if found.tracks.last() != Some(&(i as u32)) {
                 let [dx, dy] = page.layout.moving_offset_delta(e);
                 found.shift[0] += dx;
                 found.shift[1] += dy;
             }
         }
-        found.opacity *= opacity;
+        if i == at { found.own = [opacity, shown]; } else { found.opacity *= shown; }
         let kind = Kind::from_code(parent.kind);
         if kind == Some(Kind::Fits) { return None }
         if clips && i != at { found.clips.push(Clip { inside, depth: found.scrolls.len() as u32, kind: 0, owner: i as u32, corners, path, radius }) }
@@ -176,14 +177,27 @@ fn pin(session: &Session<'_>, at: usize) -> u64 {
     0
 }
 
-pub(super) fn write(page: &mut Page<'_>, w: &mut Writer) -> Option<()> {
+pub(super) fn requested(kinds: &[Input<'_>]) -> Option<[bool; 256]> {
+    let mut wanted = [false; 256];
+    for kind in kinds {
+        let Input::Int(code) = kind else { return None };
+        *wanted.get_mut(usize::try_from(*code).ok()?)? = true;
+    }
+    Some(wanted)
+}
+
+pub(super) fn write(page: &mut Page<'_>, kinds: &[Input<'_>], w: &mut Writer) -> Option<()> {
+    let mut wanted = requested(kinds)?;
+    wanted[Kind::TextField as usize] = true;
     let snapshot = page.snapshot().ok()?;
-    let instances = snapshot.session.instances();
-    let mut order = if instances.iter().filter(|i| matches!(Kind::from_code(i.kind), Some(Kind::Media | Kind::TextField))).take(2).count() > 1 {
-        snapshot.layout.platform_paint_order()
-    } else {
-        instances.iter().enumerate().filter(|(_, i)| matches!(Kind::from_code(i.kind), Some(Kind::Media | Kind::TextField))).map(|(i, _)| i as u32).collect()
-    };
+    let mut order: Vec<u32> = snapshot.session.instances().iter().enumerate()
+        .filter(|(_, item)| wanted[item.kind as usize]).map(|(at, _)| at as u32).take(2).collect();
+    if order.len() > 1 {
+        order.clear();
+        snapshot.layout.visit_paint_order(|kind, at| {
+            if wanted[kind as usize] { order.push(at) }
+        });
+    }
     order.retain(|&at| !skip(&snapshot, at as usize));
     let order: Vec<_> = order.into_iter().filter(|&at| !page.is_on_hidden_page(at)).collect();
     w.count(order.len())?;
@@ -191,11 +205,21 @@ pub(super) fn write(page: &mut Page<'_>, w: &mut Writer) -> Option<()> {
         let at = at as usize;
         let item = page.snapshot().ok()?.session.instances().get(at)?;
         w.byte(item.kind)?; w.put(&item.identity.0.to_le_bytes())?;
-        if item.kind != Kind::Media as u8 { continue }
-        let found = ancestry(&page.snapshot().ok()?, at)?;
+        if item.kind == Kind::TextField as u8 { continue }
+        let mut found = ancestry(&page.snapshot().ok()?, at)?;
         let mut frame = page.inspected_frame(at as u32).ok()?;
-        frame.x += found.shift[0];
-        frame.y += found.shift[1];
+        let layout = page.snapshot().ok()?.layout;
+        let element = layout.element(at)?;
+        let pad = layout.insets(element);
+        let lift = layout.lifted_offset(element);
+        if let Some(offset) = lift {
+            found.shift[0] += offset.x;
+            found.shift[1] += offset.y;
+        }
+        frame.x += found.shift[0] + pad.leading;
+        frame.y += found.shift[1] + pad.top;
+        frame.width = (frame.width - pad.horizontal()).max(0.);
+        frame.height = (frame.height - pad.vertical()).max(0.);
         let transform = if found.moves && !found.unsupported { Some(motion(page, &found)?) } else { None };
         let clips = found.clips.iter().map(|clip| page.inspected_frame(clip.owner)).collect::<Result<Vec<_>, _>>().ok()?;
         let session = page.snapshot().ok()?.session;
@@ -203,7 +227,7 @@ pub(super) fn write(page: &mut Page<'_>, w: &mut Writer) -> Option<()> {
         w.u32(item.node.0)?;
         w.put(&pin(session, at).to_le_bytes())?;
         w.floats(&[frame.x, frame.y, frame.width, frame.height, found.opacity])?;
-        w.byte(u8::from(found.unsupported) | u8::from(found.raised) << 1 | u8::from(transform.is_some()) << 2)?;
+        w.byte(u8::from(found.unsupported) | u8::from(found.raised) << 1 | u8::from(transform.is_some()) << 2 | u8::from(lift.is_some()) << 3)?;
         w.count(found.scrolls.len())?;
         for scroll in found.scrolls { w.u32(scroll)?; }
         w.count(clips.len())?;
@@ -216,6 +240,7 @@ pub(super) fn write(page: &mut Page<'_>, w: &mut Writer) -> Option<()> {
             w.value(session.values(), clip.path, 0)?;
         }
         if let Some(t) = transform { w.floats(&[t.tx, t.ty, t.a, t.d])?; }
+        w.floats(&found.own)?;
         let locals = session.instance_locals(at as u32)?;
         w.count(locals.len())?;
         for &v in locals { w.value(session.values(), v, 0)?; }
@@ -243,6 +268,43 @@ fn hidden_controls_leave_the_other_platform_slots_live() {
             assert_eq!(native, Some(vec![if count == 0 { 0 } else { 3 }]));
             let slots = queries::query(id, &[Input::Text("mediaSlots")]).unwrap();
             assert_eq!(u32::from_le_bytes(slots[..4].try_into().unwrap()), count);
+        }
+        assert!(crate::free(id));
+    }
+}
+
+#[test]
+fn a_slot_tells_its_own_opacity_apart_from_the_one_of_its_parents() {
+    use super::{Output, motion_tests::{packet, test_page}, queries, step};
+    for (fade, middle) in [("", 0.), (r#".animation(duration: 1, curve: "linear")"#, 0.5)] {
+        let id = test_page(&format!(r#"state silent = false
+            ZStack {{ ZStack {{
+                Media("on").opacity(silent ? 0 : 1){fade}.id("on")
+                Media("off").opacity(silent ? 1 : 0).id("off")
+            }}.opacity(0.5) }}.opacity(0.4)"#));
+        let opacities = || {
+            let handle = super::find::<super::PageHandle>(id).unwrap();
+            let mut guard = handle.lock().unwrap();
+            let page = &mut guard.as_mut().unwrap().page;
+            ["on", "off"].map(|name| {
+                let at = page.named_instance(name).unwrap();
+                let found = ancestry(&page.snapshot().unwrap(), at as usize).unwrap();
+                assert!((found.opacity - 0.2).abs() < 1e-9);
+                found.own
+            })
+        };
+        let sent = || {
+            let slots = queries::query(id, &[Input::Text("mediaSlots")]).unwrap();
+            opacities().iter().all(|own| slots.windows(16).any(|bytes| bytes == own.map(f64::to_le_bytes).concat()))
+        };
+        assert_eq!(opacities(), [[1., 1.], [0., 0.]]);
+        assert!(sent());
+        assert_eq!(step(id, Some(&packet(Some(true), None)), Output::Advance).state, crate::DONE);
+        for (time, level) in [(0., if fade.is_empty() { 0. } else { 1. }), (0.5, middle), (1.5, 0.)] {
+            let time = [b"LPI0".as_slice(), &f64::to_le_bytes(time)].concat();
+            assert_eq!(step(id, Some(&time), Output::Advance).state, crate::DONE);
+            assert_eq!(opacities(), [[0., level], [1., 1.]], "{fade}");
+            assert!(sent());
         }
         assert!(crate::free(id));
     }
@@ -333,5 +395,26 @@ fn native_results_follow_the_displayed_keyframe_geometry_and_opacity() {
     assert!(start.0.width > mid.0.width && mid.0.width > end.0.width, "{start:?} {mid:?} {end:?}");
     assert!(start.1 < mid.1 && mid.1 < end.1, "{start:?} {mid:?} {end:?}");
     assert_eq!(end.0.y, 30.);
+    assert!(crate::free(id));
+}
+
+#[test]
+fn requested_platform_controls_share_the_media_order_and_content_bounds() {
+    use super::{motion_tests::test_page, queries};
+    let id = test_page(r#"VStack { Media("card").frame(width: 100, height: 50).padding(h: 10).id("card")
+        Segments(titles: ["A", "B"], selected: 0).padding(h: 10).fillWidth().id("tabs") }"#);
+    let kinds = [Input::Int(Kind::Media as i64), Input::Int(Kind::Segments as i64)];
+    assert_eq!(queries::query(id, &[Input::Text("native"), Input::List(&kinds)]), Some(vec![3]));
+    for (name, kind) in [("card", kinds[0]), ("tabs", kinds[1])] {
+        let frame = queries::query(id, &[Input::Text("frame"), Input::Text(name)]).unwrap();
+        let slot = queries::query(id, &[Input::Text("mediaSlots"), Input::List(&[kind])]).unwrap();
+        assert_eq!(slot[..4], 1u32.to_le_bytes());
+        let coord = |b: &[u8], index: usize| f64::from_le_bytes(b[index..index + 8].try_into().unwrap());
+        assert_eq!(coord(&slot, 25), coord(&frame, 0) + 10.);
+        assert_eq!(coord(&slot, 41), coord(&frame, 16) - 20.);
+    }
+    let slots = queries::query(id, &[Input::Text("mediaSlots"), Input::List(&kinds)]).unwrap();
+    assert_eq!(slots[..4], 2u32.to_le_bytes());
+    assert_eq!(slots[4], Kind::Media as u8);
     assert!(crate::free(id));
 }

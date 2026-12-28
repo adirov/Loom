@@ -167,7 +167,7 @@ package final class LoomRustSession: LoomPageSession {
     package func evaluate(_ expression: Int32, _ locals: [Value]) -> Value { shared([.string("evalShared"), .int(Int(expression)), .list(locals)]) }
     package func send(_ event: [Value]) -> [Int] {
         if event.first == .int(7) { owner?.captureMoves(event) }
-        if event.first == .int(0), let slot = event[1].asInt, case let .list(rows) = event[2], Self.edited.contains(rows.count) { return set(slot, rows) }
+        if event.first == .int(0), let slot = event[1].asInt, case let .list(rows) = event[2], Self.edited.contains(rows.count) { return set(slot, rows, event[3...]) }
         return deliver(event) ?? []
     }
     private func deliver(_ event: [Value], reply: ((inout LoomRustReader) -> Void)? = nil) -> [Int]? {
@@ -179,12 +179,12 @@ package final class LoomRustSession: LoomPageSession {
         let tail = (0 ..< rest).first { old[oldEnd - $0] != new[newEnd - $0] }
         return (head, tail ?? rest)
     }
-    private func set(_ slot: Int, _ rows: [Value]) -> [Int] {
+    private func set(_ slot: Int, _ rows: [Value], _ asked: ArraySlice<Value>) -> [Int] {
         var changed: [Int] = []
         func edit(_ known: Int?, _ head: Int, _ tail: Int) -> Bool {
             var revision = 0
             let items = Value.list(head + tail == 0 ? rows : Array(rows[head ..< rows.count - tail]))
-            changed += deliver([.int(12), .int(slot), known.map(Value.int) ?? .null, .int(head), .int(tail), items]) { revision = $0.integer(8).flatMap(Int.init(exactly:)) ?? 0 } ?? []
+            changed += deliver([.int(12), .int(slot), known.map(Value.int) ?? .null, .int(head), .int(tail), items] + asked) { revision = $0.integer(8).flatMap(Int.init(exactly:)) ?? 0 } ?? []
             if revision != 0, revision != known { sent[slot] = (revision, rows) }
             return revision != 0
         }

@@ -117,7 +117,13 @@ impl FieldSpelling {
         let (old, new) = (&self.letters[start..], &letters[start..]);
         let end = old.iter().rev().zip(new.iter().rev()).take_while(same).count();
         let (last, next) = (start + old.len() - end, start + new.len() - end);
-        self.letters = letters.to_vec();
+        if end == 0 && last == self.letters.len() {
+            self.letters.truncate(start);
+            self.letters.extend_from_slice(&letters[start..]);
+        } else {
+            self.letters
+                .splice(start..last, letters[start..next].iter().copied());
+        }
         let untouched = |range: Range<usize>| {
             if range.end < start {
                 Some(range)
@@ -125,7 +131,17 @@ impl FieldSpelling {
                 (range.start > last).then(|| range.start - last + next..range.end - last + next)
             }
         };
-        self.marks = std::mem::take(&mut self.marks).into_iter().filter_map(untouched).collect();
+        self.marks.retain_mut(|range| {
+            if range.end < start {
+                true
+            } else if range.start > last {
+                range.start = range.start - last + next;
+                range.end = range.end - last + next;
+                true
+            } else {
+                false
+            }
+        });
         self.pending.replace(start..last, next);
         self.add(start..next);
         if let Some(kept) = self.skipped.take().and_then(untouched) {

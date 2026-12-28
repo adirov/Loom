@@ -255,11 +255,13 @@ impl<'a> Leaving<'a> {
                 let (id, node) = &former.nodes[at];
                 let mut node = Node { identity: 0, instance: u32::MAX, is_leaving: true, ..node.clone() };
                 node.children.retain(|child| own.contains(child));
-                if !inner.contains(id) {
+                let protected = former.protected(at);
+                if !inner.contains(id) && !protected {
                     node.style.shift = [0.; 2];
                     let _ = tree.push_child(holder, *id);
                 }
-                tree.add(*id, node, ((OWN, KEPT, ordinal), Some(at)));
+                let kind = if protected { KEPT | super::PROTECTED } else { KEPT };
+                tree.add(*id, node, ((OWN, kind, ordinal), Some(at)));
                 ordinal += 1;
             }
             tree.left.push(Left { id, plane: part.plane, around: part.around, holder: tree.nodes[holder].0, nodes: start..tree.nodes.len() });

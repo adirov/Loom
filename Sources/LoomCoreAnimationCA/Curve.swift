@@ -179,49 +179,6 @@ public extension CATransform3D {
 }
 
 public enum LoomBlobLayers {
-    private static let noActions: [String: CAAction] = ["position": NSNull(), "bounds": NSNull(), "path": NSNull(), "transform": NSNull(), "fillColor": NSNull(), "hidden": NSNull(), "onOrderIn": NSNull(), "onOrderOut": NSNull(), "sublayers": NSNull()]
-    private static let easeOut = CAMediaTimingFunction(name: .easeOut)
-    private static let linear = CAMediaTimingFunction(name: .linear)
-
-    public static func prepareContainer(_ layer: CALayer) {
-        layer.anchorPoint = .zero
-        layer.actions = noActions
-    }
-
-    public static func makeShape() -> CAShapeLayer {
-        let shape = CAShapeLayer()
-        shape.actions = noActions
-        shape.strokeColor = nil
-        return shape
-    }
-
-    public static func setScale(_ scale: CGFloat, on shape: CAShapeLayer) {
-        shape.transform = CATransform3DMakeScale(scale, scale, 1)
-    }
-
-    public static func morph(on shape: CAShapeLayer, paths: [CGPath], begin: Double?, duration: Double) -> CAKeyframeAnimation {
-        let a = CAKeyframeAnimation("path", values: paths, seconds: duration, curve: easeOut)
-        if let begin { a.beginTime = shape.convertTime(begin, from: nil) }
-        a.fillMode = .both
-        a.isRemovedOnCompletion = true
-        return a
-    }
-
-    public static func animateLevel(
-        on shape: CAShapeLayer,
-        key: String,
-        scales: [CGFloat],
-        timings: [CAMediaTimingFunction],
-        duration: Double,
-        target: CGFloat
-    ) {
-        let anim = CAKeyframeAnimation("transform.scale", values: scales.map { NSNumber(value: Double($0)) }, seconds: duration)
-        anim.timingFunctions = timings
-        anim.fillMode = .both
-        setScale(target, on: shape)
-        shape.add(anim, forKey: key)
-    }
-
     public static func settlingDuration(mass: CGFloat, stiffness: CGFloat, damping: CGFloat) -> Double {
         let a = CASpringAnimation()
         a.mass = mass

@@ -118,11 +118,16 @@ fn page(id: u32) -> Option<Rc<Page>> {
     PAGES.with_borrow(|pages| pages.get(&id).cloned())
 }
 
+fn pages() -> Vec<Rc<Page>> {
+    PAGES.with_borrow(|pages| pages.values().cloned().collect())
+}
+
 pub fn moved() {
-    let pages: Vec<_> = PAGES.with_borrow(|pages| pages.values().cloned().collect());
-    for page in pages {
-        page.moved();
-    }
+    pages().iter().for_each(|page| page.moved());
+}
+
+pub fn seen(window: u64, seen: bool) {
+    pages().iter().for_each(|page| page.seen(window, seen));
 }
 
 #[derive_ReprC]
@@ -314,11 +319,14 @@ mod tests {
 
     async fn knows_its_place(window: &HWND, cx: &mut AsyncApp) -> bool {
         let Ok(corner) = window.ClientToScreen(POINT::with(INSET, INSET)) else { return false };
-        let near = format!("Math.hypot(screenX*devicePixelRatio-{},screenY*devicePixelRatio-{})<3", corner.x, corner.y);
+        finds(&format!("Math.hypot(screenX*devicePixelRatio-{},screenY*devicePixelRatio-{})<3", corner.x, corner.y), cx).await
+    }
+
+    async fn finds(truth: &str, cx: &mut AsyncApp) -> bool {
         for _ in 0..50 {
             let (send, receive) = oneshot::channel();
             let Some(page) = page(PAGE) else { return false };
-            page.call("Runtime.evaluate", &format!("{{\"expression\":\"{near}\"}}"), move |answer| {
+            page.call("Runtime.evaluate", &format!("{{\"expression\":\"{truth}\"}}"), move |answer| {
                 let _ = send.send(answer);
             });
             if receive.await.ok().flatten().is_some_and(|answer| answer.contains("true")) {
@@ -329,14 +337,11 @@ mod tests {
         false
     }
 
-    #[test]
-    fn a_page_learns_that_its_window_moved() {
-        thread_local! { static KNOWN: Cell<Option<(bool, bool)>> = const { Cell::new(None) }; }
-        if !available() {
-            return;
-        }
-        let folder = std::env::temp_dir().join(format!("loom_web_moved_{}", std::process::id()));
+    fn in_a_window<T: 'static>(name: &str, check: impl AsyncFnOnce(HWND, &mut AsyncApp) -> T + 'static) -> Option<T> {
+        let folder = std::env::temp_dir().join(format!("loom_web_{name}_{}", std::process::id()));
         let name = char_p::Box::try_from(folder.to_string_lossy().into_owned()).unwrap();
+        let known = Rc::new(Cell::new(None));
+        let found = known.clone();
         gpui_platform::application().run(move |cx| {
             let bounds = Bounds::new(point(px(100.), px(100.)), size(px(600.), px(400.)));
             let options = WindowOptions { show: false, focus: false, window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() };
@@ -348,11 +353,7 @@ mod tests {
                     let area = WebArea { x: INSET, y: INSET, width: 300, height: 200 };
                     loom_web_open(PAGE, name.as_ref(), c"".into(), c"".into(), true, false, false);
                     loom_web_place(PAGE, handle, area, area, f64::from(window.GetDpiForWindow()) / 96., [area; 0][..].into(), true);
-                    let before = knows_its_place(&window, cx).await;
-                    let flags = co::SWP::NOSIZE | co::SWP::NOACTIVATE | co::SWP::NOZORDER;
-                    let moved = window.SetWindowPos(HwndPlace::None, POINT::with(400, 250), SIZE::default(), flags).is_ok();
-                    let after = moved && knows_its_place(&window, cx).await;
-                    KNOWN.set(Some((before, after)));
+                    found.set(Some(check(window, cx).await));
                     loom_web_close(PAGE);
                 }
                 cx.update(|cx| cx.quit());
@@ -365,6 +366,35 @@ mod tests {
             }
             thread::sleep(Duration::from_millis(100));
         }
-        assert_eq!(KNOWN.get(), Some((true, true)));
+        known.take()
+    }
+
+    #[test]
+    fn a_page_learns_that_its_window_moved() {
+        if available() {
+            let known = in_a_window("moved", async |window, cx| {
+                let before = knows_its_place(&window, cx).await;
+                let flags = co::SWP::NOSIZE | co::SWP::NOACTIVATE | co::SWP::NOZORDER;
+                let moved = window.SetWindowPos(HwndPlace::None, POINT::with(400, 250), SIZE::default(), flags).is_ok();
+                (before, moved && knows_its_place(&window, cx).await)
+            });
+            assert_eq!(known, Some((true, true)));
+        }
+    }
+
+    #[test]
+    fn a_page_rests_while_its_window_cannot_be_seen() {
+        if available() {
+            let states = [(co::SW::SHOWNOACTIVATE, false), (co::SW::SHOWMINNOACTIVE, true), (co::SW::SHOWNOACTIVATE, false), (co::SW::HIDE, true), (co::SW::SHOWNA, false)];
+            let known = in_a_window("rests", async move |window, cx| {
+                let mut known = Vec::new();
+                for (state, rests) in states {
+                    window.ShowWindow(state);
+                    known.push(finds(&format!("document.hidden=={rests}"), cx).await);
+                }
+                known
+            });
+            assert_eq!(known, Some(vec![true; states.len()]));
+        }
     }
 }

@@ -150,8 +150,8 @@ func set(_ view: LoomView, _ name: String, _ value: Value) {
     view.updateNow()
 }
 
-func picture(of layer: CALayer, _ frame: CGRect, scale: CGFloat = 2) throws -> Data {
-    let context = try XCTUnwrap(CGContext(data: nil, width: Int(frame.width * scale), height: Int(frame.height * scale), bitsPerComponent: 8, bytesPerRow: 0,
+func picture(of layer: CALayer, _ frame: CGRect, scale: CGFloat = 2, bytesPerRow: Int = 0) throws -> Data {
+    let context = try XCTUnwrap(CGContext(data: nil, width: Int(frame.width * scale), height: Int(frame.height * scale), bitsPerComponent: 8, bytesPerRow: bytesPerRow,
                                           space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
     context.translateBy(x: -frame.minX * scale, y: frame.maxY * scale)
     context.scaleBy(x: scale, y: -scale)

@@ -12,10 +12,10 @@ public extension LoomView {
     func element(id: String) -> Element? {
         #if os(macOS) && !LOOM_PORTABLE
         if let page = rustPage, let field = page.inputField(id: id) {
-            if rustOnly, rustDeferredLayout, !id.isEmpty, field.parent != nil { _ = page.lendRow([.string(id)]) }
+            if rustDeferredLayout, !id.isEmpty, field.parent != nil { _ = page.lendRow([.string(id)]) }
             return field
         }
-        if rustOnly, rustDeferredLayout, !id.isEmpty { return rustPage?.lendRow([.string(id)]) }
+        if rustDeferredLayout, !id.isEmpty { return rustPage?.lendRow([.string(id)]) }
         if !id.isEmpty, rustPage?.excludesElement(id, built: true) == true { return nil }
         if LoomSwiftTrial.enabled { prepareInput(id: id) } else { wakeSwiftLayout(id: id) }
         #endif
@@ -31,18 +31,20 @@ public extension LoomView {
         return LoomInputLookup.element(id: id, in: root)
     }
 
-    func elements(where match: (Element) -> Bool, limit: Int = 256) -> [Element] {
+    func elements(where match: (Element) -> Bool, limit: Int = 256) -> [Element] { elements(in: nil, where: match, limit: limit) }
+    func elements(in id: String?, where match: (Element) -> Bool, limit: Int = 256) -> [Element] {
         #if os(macOS) && !LOOM_PORTABLE
         if rustDeferredLayout, let page = rustPage, page.isLive {
             guard limit > 0 else { return [] }
             var elements: [Element] = []
-            page.inspect(false) { element, _, _ in
+            page.inspect(false, in: id) { element, _, _ in
                 if match(element) { elements.append(element) }; return elements.count < limit
             }
             return elements
         }
         wakeSwiftLayout()
         #endif
+        if let id { return element(id: id).map { RenderedInspection.elements(in: $0, limit: limit, where: match) } ?? [] }
         return RenderedInspection.elements(in: runtime.root, limit: limit, where: match)
     }
 
@@ -77,9 +79,7 @@ enum RenderedInspection {
     static func hit(in root: Element, at point: CGPoint, frame: (Element) -> CGRect, isRendered: (Element) -> Bool = \.rendered, where match: (Element) -> Bool) -> Element? {
         func visit(_ element: Element) -> Element? {
             if element.style.hidden { return nil }
-            for child in element.children.reversed() {
-                if let hit = visit(child) { return hit }
-            }
+            for child in element.children.reversed() { if let hit = visit(child) { return hit } }
             guard !element.kind.isTransparent, element === root || isRendered(element), match(element) else { return nil }
             return frame(element).contains(point) ? element : nil
         }
@@ -88,19 +88,15 @@ enum RenderedInspection {
 
     static func childBounds(_ element: Element, frame: (Element) -> CGRect) -> CGRect? {
         guard element.kind.isTransparent else { return nil }
-        let drawn = element.layoutChildren.reduce(CGRect.null) { union, child in
-            let rect = frame(child)
-            return rect.isEmpty ? union : union.union(rect)
-        }
+        var drawn = CGRect.null
+        for child in element.layoutChildren { let rect = frame(child); if !rect.isEmpty { drawn = drawn.union(rect) } }
         return drawn.isNull ? nil : drawn
     }
 
     static func frame(_ element: Element, presentation: (LoomHostLayer) -> CGRect?) -> CGRect {
         if let drawn = childBounds(element, frame: { frame($0, presentation: presentation) }) { return drawn }
         if let layer = element.renderObject as? LoomHostLayer, let rect = presentation(layer),
-           rect.width.isFinite, rect.height.isFinite, rect.minX.isFinite, rect.minY.isFinite {
-            return rect
-        }
+           rect.width.isFinite, rect.height.isFinite, rect.minX.isFinite, rect.minY.isFinite { return rect }
         let laid = LoomFocusTraversal.absoluteFrame(element)
         var parent = element.parent
         while let ancestor = parent {

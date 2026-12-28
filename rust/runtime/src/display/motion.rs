@@ -928,18 +928,37 @@ impl Motion {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PauseLoops {
+    #[default]
+    FollowWindow,
+    None,
+    All,
+    Below(u32),
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Stage {
     pub time: f64,
     pub media_offset: f64,
     pub reduces_motion: bool,
+    pub rests: bool,
     pub is_tracking: bool,
     pub active: bool,
+    pub pause_loops: PauseLoops,
 }
 
 impl Stage {
     pub fn at(time: f64) -> Self {
-        Self { time, media_offset: 0.0, reduces_motion: false, is_tracking: false, active: true }
+        Self {
+            time,
+            media_offset: 0.0,
+            reduces_motion: false,
+            rests: false,
+            is_tracking: false,
+            active: true,
+            pause_loops: PauseLoops::FollowWindow,
+        }
     }
 }
 
@@ -966,6 +985,7 @@ pub(crate) struct Movers {
     pub(super) painted: usize,
     pub(super) runs: usize,
     pub(super) glides: bool,
+    pub(super) fades: bool,
     pub(super) is_turned: bool,
     size: [f64; 2],
     pub is_still: bool,
@@ -977,6 +997,8 @@ pub(crate) struct Movers {
     pub lag: f64,
     pub tail: f64,
     pub is_calm: bool,
+    pub is_active: bool,
+    pub pause_loops: PauseLoops,
     pub hands_loops: bool,
     pub(super) restless: usize,
     pub begins_loops: bool,
@@ -1030,6 +1052,7 @@ impl Movers {
         self.restless = 0;
         self.runs = 0;
         self.glides = false;
+        self.fades = false;
         self.is_turned = false;
         self.lettered = false;
         self.paint = self.paint.wrapping_add(1);
@@ -1123,6 +1146,12 @@ impl Movers {
             }
             _ => None,
         }
+    }
+
+    pub(super) fn opacity_track(&self, tree: &Tree, e: u32) -> Option<Track<f64>> {
+        let motion = self.motions.get(&e).filter(|motion| motion.paint == self.paint)?;
+        let is_driven = motion.settling.is_some() || motion.playing.as_ref().is_some_and(|playing| playing.has(|channel| channel == Channel::Opacity));
+        (motion.opacity.runs() && !is_driven && !self.clocks.above(tree, e)).then_some(motion.opacity)
     }
 
     pub fn shown_path(&self, e: u32) -> Option<&Arc<str>> {
@@ -1356,6 +1385,49 @@ fn keyframe_turn(turn: &mut Turn, sample: impl Fn(Channel) -> Option<f64>, flips
     }
 }
 
+#[test]
+fn exiting_keyframe_scale_matches_the_live_sample() {
+    use super::paint::Pose;
+
+    let mut page = PageLayout::default();
+    let element = page.layout.tree.create_default(Kind::ZStack);
+    page.paints.push(Default::default());
+    page.poses.insert(element, Pose { scale: [1., 2., 3.], ..Default::default() });
+    let traits = page.traits_with(element, Kind::ZStack, None);
+    let mut shown = page.model(
+        element,
+        Kind::ZStack,
+        &page.paints[element as usize],
+        Effects::empty(),
+        Frame { width: 100., height: 100., ..Default::default() },
+    );
+    let mut movers = Movers::default();
+    movers.add(element, &shown, &traits, false);
+    let options = KeyframeOptions { duration: 2., repeat_count: 3., ..Default::default() };
+    let playing = Playing::tween(Channel::ScaleX, [1., 0.], 10., options);
+    let time = 11.;
+    let progress = playing.progress(time).unwrap();
+    assert!(play_sample(&playing, &traits, &mut shown, &page.theme, 1., progress));
+    movers.motions.get_mut(&element).unwrap().playing = Some(playing);
+    let exit = movers.exit_geometry(&page.layout.tree, element, &traits).unwrap();
+    assert_eq!(exit.at(time).1.scale, shown.turn.scale);
+}
+
+#[test]
+fn exiting_keyframe_scale_remains_flipped_in_rtl() {
+    let mut flipped = Turn { scale: [2., 3.], angle: 0., offset: [0., 0.] };
+    keyframe_turn(
+        &mut flipped,
+        |channel| match channel {
+            Channel::Scale => Some(0.5),
+            _ => None,
+        },
+        true,
+        false,
+    );
+    assert_eq!(flipped.scale, [-0.5, 0.5]);
+}
+
 pub(super) fn play_sample(
     playing: &Playing,
     traits: &Traits<'_>,
@@ -1580,6 +1652,15 @@ impl PageLayout {
         if !owns && !self.movers.covers(e) {
             return None;
         }
+        if stage.rests {
+            let effects = self.effects.get(&e);
+            let motions = effects.and_then(|effects| effects.motions.as_ref());
+            let scales_path = effects.is_some_and(|effects| effects.path().is_some())
+                && motions.and_then(|motions| motions.keyframes.as_ref()).is_some_and(|keys| keys.scales());
+            if motions.and_then(|motions| motions.scrub).is_none() && !scales_path {
+                return None;
+            }
+        }
         let mut moving = self.advance(e, kind, model, stage);
         if self.movers.is_timed && let Some((_, wake)) = &mut moving {
             *wake = self.movers.paced(&self.layout.tree, e, *wake);
@@ -1593,13 +1674,44 @@ impl PageLayout {
         moving
     }
 
+    pub(crate) fn pauses_loops(&self, e: u32) -> bool {
+        if self.native_loops {
+            return false;
+        }
+        match self.movers.pause_loops {
+            PauseLoops::FollowWindow => !self.movers.is_active,
+            PauseLoops::None => false,
+            PauseLoops::All => true,
+            PauseLoops::Below(root) => root != NIL && (e == root || self.is_inside(e, root)),
+        }
+    }
+
+    fn has_paused_loop_ancestor(&self, mut e: u32) -> bool {
+        while e != NIL {
+            if self.movers.motions.get(&e).and_then(|m| m.playing.as_ref()).is_some_and(Playing::is_paused) {
+                return true;
+            }
+            e = self.layout.tree.n(e).parent;
+        }
+        false
+    }
+
     fn advance(&mut self, e: u32, kind: Kind, model: &Shown, stage: &Stage) -> Option<(Shown, Option<f64>)> {
         let now = stage.time;
         let (lag, tail) = (self.movers.lag, self.movers.tail);
         let local = |time| self.movers.clocks.local(&self.layout.tree, e, time);
         let played = local(now - lag);
-        let trail = if tail == 0.0 { 0.0 } else { (played - local(now - tail)).max(0.0) };
-        let lands = self.movers.is_still || stage.is_tracking;
+        let local_now = local(now);
+        let pauses = self.pauses_loops(e);
+        if let Some(playing) = self.movers.motions.get_mut(&e).and_then(|m| m.playing.as_mut())
+            && pauses != playing.is_paused()
+        {
+            playing.follow(pauses, local_now);
+        }
+        let is_paused = pauses && self.has_paused_loop_ancestor(e);
+        let track_time = if is_paused { f64::INFINITY } else { played };
+        let trail = if tail == 0.0 || is_paused { 0.0 } else { (played - local(now - tail)).max(0.0) };
+        let lands = self.movers.is_still || stage.is_tracking || is_paused;
         let known = self.movers.motions.contains_key(&e);
         let left = if known { None } else { self.movers.updates.left.get(&e).copied() };
         let is_new = !known && left.is_none();
@@ -1646,20 +1758,20 @@ impl PageLayout {
         let mut is_turned = is_new;
         if lag == 0.0 && self.matching.moving() && let Some(radii) = self.matching.take_radii(e, model.corners()) {
             (motion.radii, motion.lent) = (radii, motions.moves().is_none());
-            let Radii { values, smooth } = radii.value(played);
+            let Radii { values, smooth } = radii.value(track_time);
             (shown.radii, shown.smooth_corners) = (values, smooth);
         }
         if !is_new {
             if lag != 0.0 {
-                shown = motion.look(model, played);
+                shown = motion.look(model, track_time);
                 if let Some(path) = motion.path.as_mut() {
-                    path.look(played);
+                    path.look(track_time);
                 }
                 if let Some(sides) = motion.sides.as_mut() {
-                    sides.look(played);
+                    sides.look(track_time);
                 }
                 if let Some(shader) = motion.shader.as_mut() {
-                    shader.look(played);
+                    shader.look(track_time);
                 }
             } else {
                 let own = motions.moves();
@@ -1681,13 +1793,13 @@ impl PageLayout {
                 }
                 let stands = is_hollow && motion.lent && !motion.runs() && is_near(motion.origin(), [x, y]);
                 let dresses = own.is_some() || update.is_some_and(|update| !update.only_moves);
-                let pace = Paces::of(curve.filter(|_| !stands || dresses), played);
+                let pace = Paces::of(curve.filter(|_| !stands || dresses), track_time);
                 let dress = pace.filter(|_| dresses);
-                let tint = Paces::of(motions.color.as_deref().copied().filter(|_| !lands), played).or(dress);
+                let tint = Paces::of(motions.color.as_deref().copied().filter(|_| !lands), track_time).or(dress);
                 let has_state = model.fill.has_state || motion.fill.target.has_state;
                 let fill = if has_state {
-                    let eases = motions.duration > 0.0 && !movers.is_still;
-                    Paces::of(eases.then(|| Curve::named("easeOut", motions.duration, 0.0)), played)
+                    let eases = motions.duration > 0.0 && !movers.is_still && !is_paused;
+                    Paces::of(eases.then(|| Curve::named("easeOut", motions.duration, 0.0)), track_time)
                 } else {
                     tint
                 };
@@ -1700,10 +1812,10 @@ impl PageLayout {
                 };
                 is_turned = by.keeps && by.slide.is_none()
                     && (motion.center.target != center || motion.size.target.0 != [width, height] || motion.radii.target.values != model.radii || motion.turn.target.offset != model.turn.offset);
-                shown = motion.aim(model, &traits, &by, played, trail);
+                shown = motion.aim(model, &traits, &by, track_time, trail);
                 if let Some(data) = traits.path {
                     let path = motion.path.get_or_insert_with(|| path_motion::Outline::new(data));
-                    path.aim_after(data, !effects.original_size, shown.frame, by.dress, by.keeps, played, trail);
+                    path.aim_after(data, !effects.original_size, shown.frame, by.dress, by.keeps, track_time, trail);
                 } else {
                     motion.path = None;
                 }
@@ -1711,11 +1823,11 @@ impl PageLayout {
                     let sides = traits.sides.unwrap_or_default();
                     let size = [model.frame.width, model.frame.height];
                     let moving = motion.sides.get_or_insert_with(|| Box::new(MovingSides::new([0.; 4], size)));
-                    moving.aim(sides, size, by.dress, by.keeps, played, trail);
+                    moving.aim(sides, size, by.dress, by.keeps, track_time, trail);
                 }
                 if let Some(shader) = traits.shader {
                     let glide = motion.shader.get_or_insert_with(|| Box::new(ShaderGlide::new(shader)));
-                    glide.aim(shader, by.dress, stage.reduces_motion, played, trail);
+                    glide.aim(shader, by.dress, stage.reduces_motion, track_time, trail);
                 } else {
                     motion.shader = None;
                 }
@@ -1728,16 +1840,17 @@ impl PageLayout {
         let moving = motion.runs_besides_trim();
         let mut wake = (moving || motion.trim.runs()).then_some(FRAME);
         movers.runs += usize::from(wake.is_some() || motion.playing.is_some());
+        movers.fades |= motion.opacity.runs();
         if motion.glides() {
             movers.glides = true;
-            movers.is_turned |= is_turned || motion.starts(played);
+            movers.is_turned |= is_turned || motion.starts(track_time);
         }
         let looped = motion.looped.take();
         motion.keyed_path = None;
         motion.mask_progress = None;
         motion.shade_progress = None;
         motion.angle_progress = None;
-        let depth = motion.depth.as_ref().filter(|depth| depth.runs()).map(|depth| depth.value(played));
+        let depth = motion.depth.as_ref().filter(|depth| depth.runs()).map(|depth| depth.value(track_time));
         motion.matrix = depth.map(|depth| depth.whole().map(Box::new));
         if stage.reduces_motion {
             (motion.playing, motion.settling, motion.settled, motion.letters) = (None, None, false, None);
@@ -1748,7 +1861,7 @@ impl PageLayout {
             return wake.is_some().then_some((shown, wake));
         }
         let aimed = shown;
-        if motion.settling.is_some_and(|settling| !settle(&settling, &mut shown, played)) {
+        if motion.settling.is_some_and(|settling| !settle(&settling, &mut shown, track_time)) {
             motion.settling = None;
         }
         let next = motions.keyframes.as_ref();
@@ -1775,13 +1888,14 @@ impl PageLayout {
                 });
                 shown = aimed;
                 if let Some(settling) = &motion.settling {
-                    settle(settling, &mut shown, played);
+                    settle(settling, &mut shown, track_time);
                 }
             }
             motion.playing = next.map(|next| {
-                Playing::new(next, moves_mask || traits.is_line, traits.is_svg || effects.line().dash_set, now, stage.media_offset, |time| {
-                    movers.clocks.local(&self.layout.tree, e, time)
-                })
+                let has_dash = traits.is_svg || effects.line().dash_set;
+                let mut playing = Playing::new(next, moves_mask || traits.is_line, has_dash, now, stage.media_offset, |time| movers.clocks.local(&self.layout.tree, e, time));
+                playing.follow(pauses, local_now);
+                playing
             });
         }
         motion.letters = None;
@@ -1813,7 +1927,9 @@ impl PageLayout {
                 }
                 if glides || letters.is_some() {
                     is_scrubbed = motions.scrub.is_some();
-                    if !is_scrubbed {
+                    if playing.is_paused() {
+                        keeps_shown = true;
+                    } else if !is_scrubbed {
                         let next = playing.next_letter(progress, played).filter(|_| wake.is_none() && lag == 0.0);
                         wake = Some(next.unwrap_or(0.0).max(FRAME));
                     }
@@ -1847,7 +1963,7 @@ impl PageLayout {
                     || shown.reveal.is_some())
             {
                 is_scrubbed = motions.scrub.is_some();
-                if playing.is_still() {
+                if playing.is_still() || playing.is_paused() {
                     keeps_shown = true;
                 } else if !is_scrubbed && wake.is_none() && lag == 0.0 {
                     let rest = playing.rest(played, |channel| traits.sees(channel, has_shadow));

@@ -6,7 +6,7 @@ public final class LoomLayoutPlan {
     private var recent: [String: (arguments: [Value], result: LoomRecord)] = [:]
 
     public init(document: Document, tokens: Value = .null, reusesResults: Bool = false) {
-        runtime = LoomRuntime(document: document, initialState: ["tokens": tokens], trust: .app)
+        runtime = LoomRuntime(document: document, initialState: ["tokens": tokens], trust: .app, openSession: { LoomRustSession($0) })
         planSlot = reusesResults ? document.slot(named: "plan") : nil
     }
 

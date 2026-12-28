@@ -45,9 +45,9 @@ class RecordedEventsTestCase: RustPageTestCase {
         addTeardownBlock { LoomControlLens.enabled = lens }
     }
 
-    func play(_ tape: [RecordedEvent], on page: Page, isRust: Bool, settles: Bool = false) throws -> [Moment] {
+    func play(_ tape: [RecordedEvent], on page: Page, settles: Bool = false) throws -> [Moment] {
         var moments: [Moment] = [], calls: [String] = []
-        _ = try playInEngine(isRust: isRust, page.source, size: page.size, state: page.state) { hand in
+        _ = try playPage(page.source, size: page.size, state: page.state) { hand in
             let view = hand.view, start = ProcessInfo.processInfo.systemUptime
             view.onEmit = { [weak view] name, arguments in
                 calls.append("\(name)(\(arguments.map(\.text).joined(separator: ", ")))")
@@ -78,21 +78,11 @@ class RecordedEventsTestCase: RustPageTestCase {
     }
 
     func compare(_ tape: String, on page: Page, recording name: String, settles: Bool = false, known: [String] = [], because reason: String = "", file: StaticString = #filePath, line: UInt = #line) throws {
-        let tape = try RecordedEvent.tape(tape), environment = ProcessInfo.processInfo.environment, isSwiftAlone = !loomRustControls
+        let tape = try RecordedEvent.tape(tape)
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../Fixtures/events/drags/\(name).json").standardized
-        let swift = try play(tape, on: page, isRust: false, settles: settles)
-        XCTAssertTrue(swift.contains { $0.places != swift[0].places }, "nothing moves", file: file, line: line)
-        if environment["LOOM_RECORD_EVENTS"] == "1" {
-            XCTAssertTrue(isSwiftAlone, "record with TG_RUST_UI=0, so that Swift's own rules answer", file: file, line: line)
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-            let lines = try swift.map { String(decoding: try encoder.encode($0), as: UTF8.self) }
-            return try Data("[\n\(lines.joined(separator: ",\n"))\n]\n".utf8).write(to: url)
-        }
         let recorded = try JSONDecoder().decode([Moment].self, from: Data(contentsOf: url))
-        let ruled = differences(of: swift, from: recorded)
-        XCTAssertEqual(ruled.map(\.name), [], "the Swift page differs from its recording\n\(ruled.map(\.text).joined(separator: "\n"))", file: file, line: line)
-        let found = differences(of: try play(tape, on: page, isRust: true, settles: settles), from: recorded), names = found.map(\.name)
+        XCTAssertTrue(recorded.contains { $0.places != recorded[0].places }, "nothing moves", file: file, line: line)
+        let found = differences(of: try play(tape, on: page, settles: settles), from: recorded), names = found.map(\.name)
         let expected = known.flatMap { line in
             let parts = line.components(separatedBy: ": ")
             return parts[1].components(separatedBy: ", ").map { "\(parts[0]): \($0)" }

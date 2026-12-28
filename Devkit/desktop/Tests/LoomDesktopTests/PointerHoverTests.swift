@@ -75,9 +75,10 @@ final class PointerHoverTests: ScreenTestCase {
 
     func testADragThatPressesNoViewLightsUpNoOther() throws {
         let screen = try open("""
+        state gone = false
         VStack(spacing: 0) {
             Rect().frame(width: 200, height: 40)
-            for name in ["a", "b"] key name { Rect().frame(width: 200, height: 40).id(name).hoverColor(.highlight).onTap {} }
+            for name in gone ? ["b"] : ["a", "b"] key name { Rect().frame(width: 200, height: 40).id(name).hoverColor(.highlight).onTap {} }
             Rect().frame(width: 200, height: 80)
         }
         """)
@@ -96,6 +97,14 @@ final class PointerHoverTests: ScreenTestCase {
         XCTAssertEqual(screen.highlighted?.style.id, "a")
         press(60)
         XCTAssertEqual(drag(100), "b")
+        press(20)
+        XCTAssertNil(drag(60))
+        screen.show(["gone": .bool(true)])
+        for step in 1...3 { screen.frame(size, scale: 1, time: Double(step)) }
+        XCTAssertNil(screen.highlighted)
+        screen.up(CGPoint(x: 20, y: 60), button: 0, clicks: 1, modifiers: 0)
+        screen.frame(size, scale: 1, time: 4)
+        XCTAssertEqual(screen.highlighted?.style.id, "b")
     }
 
     func testBusyFieldsAndChartPreviewsKeepTheArrowCursor() throws {

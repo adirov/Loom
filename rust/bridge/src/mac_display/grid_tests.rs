@@ -153,3 +153,133 @@ fn a_partially_visible_row_keeps_its_bottom_divider() {
         assert_eq!(ys, expected);
     });
 }
+
+#[test]
+fn capture_groups_keep_empty_surfaces_and_own_their_shape() {
+    let source = r##"state shown = false
+    VStack {
+        Rect().frame(width: 10, height: 10).preventsCapture()
+        Rect().fill("#00ff00").frame(width: 80, height: 80).mask("circle").preventsCapture()
+    }.frame(width: 300, height: 100)"##;
+    shown(source, |nodes| {
+        let mut groups = nodes.iter().map(|(_, node)| node).filter(|n| n.style.kind == super::CAPTURE);
+        assert!(groups.next().unwrap().children.is_empty());
+        let ring = groups.next().unwrap();
+        assert_eq!(ring.style.flags, 1);
+        assert_eq!(ring.style.radii, [40.; 4]);
+        assert_eq!(ring.children.len(), 1);
+        assert!(groups.next().is_none());
+    });
+}
+
+#[test]
+fn a_page_shows_protected_pictures_only_inside_separate_capture_masks() {
+    let source = r##"state shown = false
+VStack {
+    Rect().fill("#ff0000").frame(width: 36, height: 20)
+    ZStack { Rect().fill("#00ff00").frame(width: 30, height: 20) }.preventsCapture()
+    Rect().fill("#0000ff").frame(width: 24, height: 20).preventsCapture()
+}.frame(width: 300, height: 100)"##;
+    shown(source, |nodes| {
+        let mut masks = Vec::new();
+        for (color, width) in [([1., 0., 0., 1.], 36.), ([0., 1., 0., 1.], 30.), ([0., 0., 1., 1.], 24.)] {
+            let ink: Vec<_> = nodes.iter().filter(|(_, node)| node.style.color == color.map(|part| part as _)).collect();
+            assert_eq!(ink.len(), 1);
+            let (id, node) = ink[0];
+            let (parent, group) = nodes.iter().find(|(_, owner)| owner.children.contains(id)).unwrap();
+            assert_eq!(group.style.kind == super::CAPTURE, width != 36.);
+            if width != 36. {
+                assert_eq!(group.style.frame, node.style.frame);
+                assert_eq!(group.children.len(), 1);
+                masks.push(*parent);
+            }
+        }
+        assert_ne!(masks[0], masks[1]);
+    });
+}
+
+#[test]
+fn a_reused_row_cannot_crossfade_a_protected_picture_onto_a_public_layer() {
+    let source = r##"state shown = false
+VStack {
+    for row in [1, 2] key row {
+        Image(shown ? "photo" : "poster").frame(width: 30, height: 20).crossfade(0.2).preventsCapture(row == 1 && shown)
+    }
+}.frame(width: 300, height: 100)"##;
+    let document = motion_tests::test_document(source);
+    let hex = document.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let page = motion_tests::hosted(crate::page::host::tests::hosted(&hex, 1));
+    let id = open();
+    let state = crate::find::<Mutex<Presenter>>(id.id).unwrap();
+    let draw = |guarded| {
+        let packet = motion_tests::packet(Some(guarded), None);
+        assert_eq!(step(page, Some(&packet), Output::Host).state, crate::DONE);
+        assert_eq!(present(id.id, page, 2., 0, accept), Some(1));
+        let locked = state.lock().unwrap();
+        let tree = &locked.previous;
+        let mut pictures = Vec::new();
+        for (at, (id, node)) in tree.nodes.iter().enumerate().filter(|(_, (_, n))| n.style.kind == 10) {
+            let masked = tree.nodes.iter().any(|(_, n)| n.style.kind == super::CAPTURE && n.children.contains(id));
+            assert_eq!(tree.protected(at), masked);
+            assert_eq!(masked, guarded && pictures.is_empty());
+            pictures.push((*id, node.identity));
+        }
+        assert_eq!(pictures.len(), 2);
+        pictures
+    };
+    let masked = draw(true);
+    let public = draw(false);
+    let again = draw(true);
+    assert_eq!(masked[0].1, public[0].1 | super::PROTECTED_PICTURE);
+    assert_ne!(public[0].1, again[0].1);
+    assert_eq!(masked[0].1, again[0].1);
+    assert_ne!(masked[0].0, public[0].0);
+    assert_ne!(public[0].0, again[0].0);
+    assert_eq!(masked[1], public[1]);
+    assert_eq!(public[1], again[1]);
+    drop(state);
+    assert!(crate::free(id.id) && crate::free(page));
+}
+
+#[test]
+fn a_border_the_host_cannot_paint_does_not_erase_the_page() {
+    let source = r##"state shown = false
+VStack {
+    Rect().frame(width: 20, height: 10).fill("#ff0000")
+    Rect().frame(width: 20, height: 10).fill("#00ff00").border("#1199ff", 2, dash: [6, 4])
+    Rect().frame(width: 20, height: 10).fill("#0000ff")
+}"##;
+    shown(source, |nodes| {
+        for color in [[1., 0., 0., 1.], [0., 1., 0., 1.], [0., 0., 1., 1.]] {
+            assert!(nodes.iter().any(|(_, n)| n.style.color == color));
+        }
+    });
+}
+
+#[test]
+fn a_rejected_layer_is_isolated_and_recovers_on_a_resource_update() {
+    extern "C" fn reject_green(_: usize, event: u32, _: u64, _: u64, _: u32, style: &super::Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
+        event != 0 || style.color != [0., 1., 0., 1.]
+    }
+    let source = r##"state shown = false
+VStack {
+    Rect().frame(width: 20, height: 10).fill("#ff0000")
+    Rect().frame(width: 20, height: 10).fill(shown ? "#00ff00" : "#112233")
+    Rect().frame(width: 20, height: 10).fill("#0000ff")
+}"##;
+    let page = motion_tests::hosted(motion_tests::test_page(source));
+    let id = open();
+    let state = crate::find::<Mutex<Presenter>>(id.id).unwrap();
+    let colors = || state.lock().unwrap().previous.nodes.iter().map(|(_, n)| n.style.color).collect::<Vec<_>>();
+    for (on, reject) in [(true, true), (true, false), (false, false), (true, true)] {
+        let packet = motion_tests::packet(Some(on), None);
+        assert_eq!(step(page, Some(&packet), Output::Host).state, crate::DONE);
+        state.lock().unwrap().stamp = None;
+        let sink: super::Sink = if reject { reject_green } else { accept };
+        assert_eq!(present(id.id, page, 2., 0, sink), Some(1));
+        let shown = colors();
+        assert!(shown.contains(&[1., 0., 0., 1.]) && shown.contains(&[0., 0., 1., 1.]));
+        assert_eq!(shown.contains(&[0., 1., 0., 1.]), on && !reject);
+    }
+    assert!(crate::free(id.id) && crate::free(page));
+}

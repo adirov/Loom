@@ -167,6 +167,10 @@ fn stop(w: &mut Writer, key: &str, fade: f64) -> Option<()> {
 }
 
 impl Audio {
+    pub(super) fn emitter_key(&self, id: u64) -> Option<&str> {
+        self.emitters.get(&id).map(|e| e.key.as_str())
+    }
+
     fn frame(&mut self, snapshot: Snapshot<'_, '_>, permission: Option<bool>) -> Option<Vec<u8>> {
         let allowed = permission.unwrap_or_else(|| self.revision.is_some_and(|(_, old)| old));
         let stamp = (snapshot.revision, allowed);
@@ -224,8 +228,10 @@ impl Audio {
             origin[2] = -1.;
         }
         w.floats(&origin)?;
-        if let Some((axes, paused)) = camera {
-            w.byte(paused.into())?;
+        let paused = camera.is_some_and(|(_, paused)| paused)
+            || snapshot.display.drawing().is_some_and(|scene| scene.physics_paused());
+        w.byte(paused.into())?;
+        if let Some((axes, _)) = camera {
             for vector in axes {
                 w.floats(&vector.map(f64::from))?;
             }
@@ -631,7 +637,7 @@ fn loops_stop_when_muted_or_removed_and_one_shots_only_play_on_trigger_edges() {
         r#"
 state show = true
 VStack {
-    if show { Rect().frame(width: 18, height: 18).sound("loop", loop: true) }
+    if show { Rect().frame(width: 18, height: 18).sound("loop", loop: true).id("motor") }
     Rect().frame(width: 8, height: 8).sound("pop", trigger: show)
 }
 "#,
@@ -652,14 +658,17 @@ VStack {
     };
     assert_eq!(&**probe(), &[255]);
     let first = read(true);
-    assert_eq!(first[25], 2);
+    let emitter = || super::queries::query(page, &[Input::Text("audioEmitter"), Input::Text("motor")]);
+    let key = emitter().unwrap();
+    assert!(first.windows(key.len()).any(|bytes| bytes == key));
+    assert_eq!(&first[25..27], &[0, 2]);
     assert!(first.windows(4).any(|b| b == b"loop"));
     assert!(!first.windows(3).any(|b| b == b"pop"));
     assert!(read(true).is_empty());
     assert_eq!(&**probe(), &[255]);
-    assert_eq!(read(false)[25], 0);
+    assert_eq!(read(false)[26], 0);
     assert_eq!(&**probe(), &[255]);
-    assert_eq!(read(true)[25], 2);
+    assert_eq!(read(true)[26], 2);
     let changed = super::step(
         page,
         Some(&motion_tests::packet(Some(false), None)),
@@ -668,6 +677,7 @@ VStack {
     assert_eq!(changed.state, crate::DONE);
     assert_eq!(&**probe(), &[255]);
     let removed = read(true);
+    assert!(emitter().is_none());
     assert!(removed.windows(3).any(|b| b == b"pop"));
     assert_eq!(removed[removed.len() - 16], 0);
     assert!(read(true).is_empty());

@@ -41,6 +41,22 @@ impl Launch {
         })
     }
 
+    pub fn run_command(mut self) -> u8 {
+        if crate::fuzz::handles(&self.arguments) {
+            if !self.arguments.iter().any(|s| s == "--repo")
+                && let Some(root) = self.host.string("root")
+            {
+                self.arguments.extend(["--repo".into(), root.into()]);
+            }
+            return crate::fuzz::command::run_host(&self.arguments, self.host.string("corpus"), self.host.string("prelude"));
+        }
+        if self.arguments.first().is_none_or(|command| command != "lsp") {
+            return 2;
+        }
+        self.arguments.remove(0);
+        self.run()
+    }
+
     pub fn run(&self) -> u8 {
         match self.server() {
             Ok(server) => stream::serve(io::stdin(), io::stdout().lock(), server).unwrap_or(1),

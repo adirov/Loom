@@ -139,6 +139,9 @@ pub trait Bindings {
     fn text_spoilers(&self, _layer: &DisplayLayer) -> Result<&[crate::Frame], Error> {
         Ok(&[])
     }
+    fn text_display(&self) -> Option<&Display> {
+        None
+    }
     fn text_quotes(&self, _layer: &DisplayLayer) -> Result<&[crate::page_text::QuoteBox], Error> {
         Ok(&[])
     }
@@ -178,6 +181,16 @@ pub trait Bindings {
         _tint: Option<Rgba>,
     ) -> Result<DisplayList<'_>, Error> {
         Err(Error::Resource)
+    }
+    fn segment_label(
+        &self,
+        _text: &str,
+        _font: f32,
+        _point: [f32; 2],
+        _light: bool,
+        _read: bool,
+    ) -> Option<(f32, Option<crate::scene_lens::Coverage>)> {
+        None
     }
 }
 

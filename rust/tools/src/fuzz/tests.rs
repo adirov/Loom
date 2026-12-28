@@ -36,13 +36,13 @@ fn target_list_parsing_and_validation() {
 #[test]
 fn ported_targets_produce_deterministic_inputs_and_execute_cleanly() {
     let counts = [
-        (Target::Decoder, 40),
-        (Target::Compiler, 40),
-        (Target::Vm, 60),
-        (Target::Runtime, 20),
-        (Target::Json, 40),
-        (Target::Regex, 40),
-        (Target::Date, 40),
+        (Target::Decoder, 1500),
+        (Target::Compiler, 1500),
+        (Target::Vm, 3000),
+        (Target::Runtime, 120),
+        (Target::Json, 500),
+        (Target::Regex, 500),
+        (Target::Date, 500),
         (Target::AudioPayload, 40),
         (Target::Shader, 400),
         (Target::Spelling, 200),
@@ -55,9 +55,11 @@ fn ported_targets_produce_deterministic_inputs_and_execute_cleanly() {
     for (target, count) in counts {
         assert!(target.ported());
         assert_eq!(input(target, 7, 3), input(target, 7, 3), "{}", target.name());
+        let start = Instant::now();
         for i in 0..count {
             run_case(target, 0x10AD, i);
         }
+        assert!(start.elapsed() < Duration::from_secs(120), "{}", target.name());
     }
     for target in Target::ALL.into_iter().filter(|target| !target.ported()) {
         assert_eq!(input(target, 7, 3), None, "{}", target.name());

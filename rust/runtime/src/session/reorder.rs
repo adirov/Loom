@@ -17,7 +17,7 @@ impl Order {
 }
 
 impl Session<'_> {
-    pub(crate) fn display_order(&self, list: InstanceId) -> Option<&[u32]> {
+    pub fn display_order(&self, list: InstanceId) -> Option<&[u32]> {
         self.frame.orders.get(&list).map(|order| order.indices.as_slice())
     }
 

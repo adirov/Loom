@@ -75,6 +75,34 @@ fn segments_paint_their_glass_only_once() {
 }
 
 #[test]
+fn an_unblended_group_leaves_the_covered_pane_in_paint_order() {
+    let tree = collect(r#"ZStack(alignment: .topLeading) {
+        Rect().fill(.accent).frame(width: 60, height: 24)
+        ZStack {}.frame(width: 40, height: 20).glass(radius: 10)
+        ZStack {}.frame(width: 40, height: 20).glass(radius: 10).offsetY(40)
+    }.frame(width: 160, height: 100).glassGroup()"#);
+    let group = &tree.nodes.iter().find(|(_, n)| n.style.kind == GLASS_GROUP).unwrap().1;
+    assert_eq!(group.children.len(), 1);
+    let pane = tree.nodes.iter().find(|(id, _)| group.children.contains(id)).unwrap();
+    assert_eq!(pane.1.style.frame[1], 40.);
+    assert_eq!(tree.nodes.iter().filter(|(_, n)| n.style.kind == 40).count(), 2);
+}
+
+#[test]
+fn only_plain_ancestors_share_their_glass_group_with_nested_panes() {
+    let tree = collect(r#"ZStack {
+        ZStack {}.frame(width: 40, height: 40).glass(radius: 16).aboveNatives()
+        ZStack { ZStack {}.frame(width: 20, height: 20).glass(radius: 10) }
+            .frame(width: 40, height: 40).glass(radius: 16, interactive: true)
+        ZStack { ZStack {}.frame(width: 20, height: 20).glass(radius: 10) }
+            .frame(width: 40, height: 40).glass(radius: 16)
+    }.glassGroup(spacing: 5)"#);
+    let group = &tree.nodes.iter().find(|(_, n)| n.style.kind == GLASS_GROUP).unwrap().1;
+    assert_eq!(group.children.len(), 3);
+    assert_eq!(tree.nodes.iter().filter(|(_, n)| n.style.kind == 40).count(), 5);
+}
+
+#[test]
 fn no_container_for_empty_or_baked_glass() {
     for source in [
         "Rect().fill(.accent).frame(width: 10, height: 10)",
@@ -182,4 +210,21 @@ fn a_held_or_pinned_row_stays_in_the_content_of_its_mask() {
         assert!(crate::free(id));
     }
     assert!(crate::free(plain) && crate::free(pinned));
+}
+
+#[test]
+fn a_forced_blur_sits_above_the_panels_background_and_below_its_children() {
+    let tree = collect(r##"
+        ZStack {
+            Rect().fill("#ff0000").frame(width: 10, height: 10)
+        }.frame(width: 340, height: 138).background("#ffffff80").cornerRadius(20)
+            .backdrop(["material": "glass", "radius": 20, "tint": "card@0.35", "appearance": "dark", "shadow": false, "border": false, "forceBlur": true])
+    "##);
+    let node = |id| &tree.nodes.iter().find(|n| n.0 == id).unwrap().1;
+    let layers = node(0).children.iter().map(|&id| node(id)).collect::<Vec<_>>();
+    assert_eq!(layers.len(), 3);
+    assert_eq!(layers[1].style.kind, 40);
+    assert_eq!(layers[0].style.frame, layers[1].style.frame);
+    assert_eq!(&layers[0].style.color[..3], &[1.; 3]);
+    assert_eq!(layers[2].style.color, [1., 0., 0., 1.]);
 }

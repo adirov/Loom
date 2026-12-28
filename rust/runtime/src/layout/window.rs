@@ -283,6 +283,7 @@ fn wanted_step(tree: &Tree, rows: u32, seen: &Window, now: &Range<u32>, ahead: f
 
 pub(super) struct Asked {
     id: InstanceId,
+    rows: u32,
     range: Range<u32>,
     retained: Vec<u32>,
 }
@@ -723,7 +724,7 @@ impl PageLayout {
             let retained = session.retained_rows(id).unwrap_or_default();
             if let Some(host) = self.host_rows(rows) {
                 if now != host.range || retained != host.retained {
-                    asked.push(Asked { id, range: host.range.clone(), retained: host.retained.clone() });
+                    asked.push(Asked { id, rows, range: host.range.clone(), retained: host.retained.clone() });
                 }
                 continue;
             }
@@ -818,7 +819,7 @@ impl PageLayout {
                 continue;
             }
             let (range, retained) = split_slice(&built, &next);
-            asked.push(Asked { id, range, retained });
+            asked.push(Asked { id, rows, range, retained });
         }
         self.scratch.asked = asked;
         self.scratch.kept = kept;
@@ -881,7 +882,13 @@ impl PageLayout {
     fn has_rows_to_scroll(&self, session: &Session<'_>, viewport: Size) -> bool {
         let Some((scroll, [above, below])) = self.scrolled_sides() else { return false };
         !self.awaits_rows() && self.scratch.asked.iter().all(|asked| {
-            let Some(&rows) = self.lists.iter().find(|&&rows| self.identity(rows) == asked.id) else { return false };
+            let rows = if asked.rows < self.layout.tree.nodes.len() as u32 && self.identity(asked.rows) == asked.id {
+                asked.rows
+            } else if let Some(&found) = self.lists.iter().find(|&&r| self.identity(r) == asked.id) {
+                found
+            } else {
+                return false;
+            };
             let Some(seen) = self.window(rows, viewport).filter(|seen| seen.scroll == Some(scroll) && !seen.across) else { return false };
             let Some((_, built)) = session.lazy_rows(asked.id) else { return false };
             let offsets = &self.layout.tree.rows(rows).offsets;

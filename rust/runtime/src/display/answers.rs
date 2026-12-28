@@ -1,13 +1,15 @@
+use super::glass_pull::GlassPulls;
 use super::effects::{Fields, key as effect_key};
 use super::motion::{FRAME, Stage};
 use super::theme::Ink;
 use crate::builtins::color::Color;
+use crate::controls::Point;
 use crate::layout::page::{PageLayout, input};
 use crate::layout::tree::{Kind, NIL};
 use crate::model::Value;
 use crate::session::{EvaluatedProperty, Session};
 use crate::values::Result;
-use loom_motion::{PressFade, PressScale, RippleWave};
+use loom_motion::{ripple_radius, PressFade, PressScale, RippleWave};
 
 const PLAIN_PRESS_OPACITY: f64 = 0.6;
 
@@ -76,7 +78,25 @@ pub(super) struct Ripple {
 pub(super) struct Look {
     pub dim: f64,
     pub scale: f64,
+    pub pull: Option<[f64; 4]>,
     pub wake: Option<f64>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum AnswerTargets {
+    None,
+    One(u32),
+    Many,
+}
+
+impl AnswerTargets {
+    pub(super) fn includes(self, element: u32) -> bool {
+        match self {
+            Self::None => false,
+            Self::One(target) => target == element,
+            Self::Many => true,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -88,6 +108,7 @@ pub(crate) struct Answers {
     interrupted: Option<(u32, PressFade)>,
     scales: Vec<Scale>,
     ripples: Vec<Ripple>,
+    pulls: GlassPulls,
     pub is_due: bool,
     pub is_paused: bool,
 }
@@ -110,7 +131,16 @@ impl Answers {
     }
 
     pub fn shows(&self) -> bool {
-        !self.fades.is_empty() || !self.scales.is_empty() || !self.ripples.is_empty()
+        !self.fades.is_empty() || !self.scales.is_empty() || !self.ripples.is_empty() || !self.pulls.is_empty()
+    }
+
+    pub(super) fn targets(&self) -> AnswerTargets {
+        let mut elements = self.fades.iter().map(|fade| fade.0)
+            .chain(self.scales.iter().map(|scale| scale.element))
+            .chain(self.ripples.iter().map(|ripple| ripple.element))
+            .chain(self.pulls.elements());
+        let Some(first) = elements.next() else { return AnswerTargets::None };
+        if elements.any(|element| element != first) { AnswerTargets::Many } else { AnswerTargets::One(first) }
     }
 
     pub fn forget(&mut self, e: u32) {
@@ -123,6 +153,7 @@ impl Answers {
         self.interrupted = self.interrupted.filter(|old| old.0 != e);
         self.scales.retain(|scale| scale.element != e);
         self.ripples.retain(|ripple| ripple.element != e);
+        self.pulls.forget(e);
     }
 
     fn release(&mut self, time: f64) {
@@ -145,9 +176,11 @@ impl Answers {
         {
             return;
         }
-        let dx = center[0].abs().max((size[0] - center[0]).abs());
-        let dy = center[1].abs().max((size[1] - center[1]).abs());
-        let reach = dx.hypot(dy).max(1.0);
+        let reach = ripple_radius(
+            loom_motion::Point { x: center[0], y: center[1] },
+            loom_motion::Rect::new(0.0, 0.0, size[0], size[1]),
+        )
+        .max(1.0);
         self.ripples.push(Ripple {
             element,
             center,
@@ -216,25 +249,26 @@ impl Answers {
         }
         self.scales.retain(|scale| scale.change.to != 1.0 || scale.change.is_moving(time - scale.start));
         self.ripples.retain(|ripple| ripple.wave.opacity(time) > 0.0);
+        self.pulls.settle(time);
     }
 
     pub(super) fn look(&self, e: u32) -> Option<Look> {
-        if !self.moves() {
-            return None;
-        }
         let time = self.now;
         let fade = self.fades.iter().find(|fade| fade.0 == e).map(|fade| fade.1);
         let scale = self.scales.iter().find(|scale| scale.element == e);
         let has_ripple = self.ripples.iter().any(|ripple| ripple.element == e);
-        if fade.is_none() && scale.is_none() && !has_ripple {
+        let pull = self.pulls.look(e, time);
+        if fade.is_none() && scale.is_none() && !has_ripple && pull.is_none() {
             return None;
         }
         let runs = fade.is_some_and(|fade| fade.is_running(time, false))
             || scale.is_some_and(|scale| scale.change.is_moving(time - scale.start))
+            || pull.is_some_and(|(_, moves)| moves)
             || self.ripples.iter().any(|ripple| ripple.element == e && ripple.wave.is_moving(time));
         Some(Look {
             dim: fade.map_or(1.0, |fade| fade.opacity(time, false)),
             scale: scale.map_or(1.0, |scale| scale.change.value(time - scale.start)),
+            pull: pull.map(|(pose, _)| pose),
             wake: runs.then_some(FRAME),
         })
     }
@@ -260,6 +294,10 @@ fn is_busy(session: &Session<'_>, instance: u32) -> Result<bool> {
 }
 
 impl PageLayout {
+    pub fn press_scale(&self, element: u32) -> Option<(PressScale, f64)> {
+        self.answers.scales.iter().find(|s| s.element == element).map(|s| (s.change, s.start))
+    }
+
     fn ancestor_pressed(&self, session: &Session<'_>, e: u32) -> Result<Option<u32>> {
         for &child in self.layout.tree.children(e) {
             let at = self.instance_of(child);
@@ -348,6 +386,25 @@ impl PageLayout {
         Ok(())
     }
 
+    pub(crate) fn press_glass(&mut self, instance: u32, start: Point, time: f64) {
+        if let Some(e) = self.element(instance as usize) {
+            let frame = self.layout.tree.n(e).frame;
+            self.answers.pulls.press(e, [frame.width, frame.height], start, time);
+            self.answers.is_due = true;
+        }
+    }
+
+    pub(crate) fn drag_glass(&mut self, point: Option<Point>, time: f64) -> bool {
+        let holds = self.answers.pulls.holds();
+        match point {
+            _ if !holds => return false,
+            Some(point) => self.answers.pulls.drag(point, time),
+            None => self.answers.pulls.release(time),
+        }
+        self.answers.is_due = true;
+        true
+    }
+
     pub(crate) fn follow_press(&mut self, session: &Session<'_>, time: f64) -> Result<()> {
         let Some((e, old)) = self.answers.press else { return Ok(()) };
         let style = self.answer_style(session, e)?;
@@ -372,7 +429,7 @@ impl PageLayout {
                 let held = self.answers.press.iter().map(|held| held.0);
                 let scales = self.answers.scales.iter().map(|scale| scale.element);
                 let ripples = self.answers.ripples.iter().map(|ripple| ripple.element);
-                for e in held.chain(scales).chain(ripples) {
+                for e in held.chain(scales).chain(ripples).chain(self.answers.pulls.elements()) {
                     self.layout.tree.forget_reach(e);
                 }
                 self.passes += 1;

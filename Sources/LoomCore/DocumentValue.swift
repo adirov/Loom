@@ -15,7 +15,7 @@ public final class LoomDocumentValue<Result> {
     public init(document: @escaping () -> Document?, handler: String, value name: String, trust: LoomTrust = .app, _ transform: @escaping (Value?) -> Result) {
         make = {
             guard let document = document() else { return transform(nil) }
-            let runtime = LoomRuntime(document: document, trust: trust)
+            let runtime = LoomRuntime(document: document, trust: trust, openSession: { $0.trust == .app ? LoomRustSession($0) : nil })
             runtime.handle(handler)
             return transform(runtime.value(of: name))
         }
@@ -93,7 +93,7 @@ public final class LoomDocumentEvaluator {
 
         init(_ owner: LoomDocumentEvaluator, document: Document) {
             self.owner = owner
-            runtime = LoomRuntime(document: document, environment: owner.environment(), libraries: owner.libraries, trust: owner.trust)
+            runtime = LoomRuntime(document: document, environment: owner.environment(), libraries: owner.libraries, trust: owner.trust, openSession: { $0.trust == .app ? LoomRustSession($0) : nil })
         }
     }
 

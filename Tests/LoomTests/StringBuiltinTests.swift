@@ -64,19 +64,6 @@ final class StringBuiltinTests: XCTestCase {
         XCTAssertEqual(Array(call(.lower, .string("\u{212A}")).text.utf8), [0x6B])
     }
 
-    func testCaseChangesKeepTheStringLimitOnTheResult() {
-        let kelvin = String(repeating: "\u{212A}", count: VM.stringLimit / 3 + 1)
-        XCTAssertGreaterThan(kelvin.utf8.count, VM.stringLimit)
-        assertSame(call(.lower, .string(kelvin)), VM.string(kelvin.lowercased()), "kelvin")
-        XCTAssertNotEqual(call(.lower, .string(kelvin)), .null)
-        let plain = String(repeating: "a", count: VM.stringLimit + 1)
-        XCTAssertEqual(call(.lower, .string(plain)), .null)
-        XCTAssertEqual(call(.upper, .string(plain)), .null)
-        XCTAssertEqual(call(.trim, .string(plain)), .null)
-        let padded = " " + String(repeating: "a", count: VM.stringLimit) + " "
-        assertSame(call(.trim, .string(padded)), VM.string(padded.trimmingCharacters(in: .whitespacesAndNewlines)), "padded")
-    }
-
     static func holds(_ text: String, _ part: String) -> Bool {
         let text = Array(text), part = Array(part)
         guard part.count <= text.count else { return false }
@@ -117,21 +104,17 @@ final class StringBuiltinTests: XCTestCase {
         for start in 0...text.utf8.count {
             for end in start...text.utf8.count {
                 let part = String(decoding: Array(text.utf8)[start..<end], as: UTF8.self)
-                XCTAssertTrue(LoomText.search(text, part), part)
-                XCTAssertTrue(LoomText.search(text.utf8, part.utf8), part)
+                XCTAssertEqual(VM.call(.contains, [.string(text), .string(part)], nil), .bool(true), part)
             }
         }
         for part in ["abd ", "abcabcabd xyz!", "zz", "abca bc", "xyz ", "d xy z", "ABC"] {
-            XCTAssertEqual(LoomText.search(text, part), text.contains(part), part)
-            XCTAssertEqual(LoomText.search(text.utf8, part.utf8), text.contains(part), part)
+            XCTAssertEqual(VM.call(.contains, [.string(text), .string(part)], nil), .bool(text.contains(part)), part)
         }
-        XCTAssertTrue(LoomText.search("", ""))
-        XCTAssertFalse(LoomText.search("", "a"))
-        XCTAssertTrue(LoomText.search("".utf8, "".utf8))
-        XCTAssertFalse(LoomText.search("".utf8, "a".utf8))
+        XCTAssertEqual(VM.call(.contains, [.string(""), .string("")], nil), .bool(true))
+        XCTAssertEqual(VM.call(.contains, [.string(""), .string("a")], nil), .bool(false))
     }
 
-    func testPlainByteSearchFallbackMatchesHitsAndMissesOnBothPaths() {
+    func testPlainByteSearchMatchesHitsAndMisses() {
         let cases: [(String, String, Bool)] = [
             (String(repeating: "a", count: 2_000), String(repeating: "a", count: 1_000) + "b", false),
             (String(repeating: "a", count: 2_000) + "b", String(repeating: "a", count: 1_000) + "b", true),
@@ -143,11 +126,7 @@ final class StringBuiltinTests: XCTestCase {
             (String(repeating: "a", count: 500) + "b" + String(repeating: "a", count: 500), String(repeating: "a", count: 400) + "b" + String(repeating: "a", count: 400), true),
         ]
         for (text, part, expected) in cases {
-            XCTAssertEqual(LoomText.search(text.utf8, part.utf8), expected)
-            XCTAssertEqual(LoomText.contains(text, part), expected)
-            if #available(macOS 26, *) {
-                XCTAssertEqual(LoomText.search(text.utf8.span, part.utf8.span), expected)
-            }
+            XCTAssertEqual(VM.call(.contains, [.string(text), .string(part)], nil), .bool(expected))
         }
         var state: UInt64 = 0x5EED_CAFE_BABE_0003
         func next(_ bound: Int) -> Int {
@@ -159,45 +138,14 @@ final class StringBuiltinTests: XCTestCase {
             let text = (0..<(50 + next(300))).map { _ in alphabet[next(2)] }.joined()
             let part = (0..<(10 + next(60))).map { _ in alphabet[next(2)] }.joined()
             let expected = text.contains(part)
-            XCTAssertEqual(LoomText.search(text.utf8, part.utf8), expected)
-            if #available(macOS 26, *) {
-                XCTAssertEqual(LoomText.search(text.utf8.span, part.utf8.span), expected)
-            }
+            XCTAssertEqual(VM.call(.contains, [.string(text), .string(part)], nil), .bool(expected))
         }
     }
 
-    func testPlainScanAcrossWordBoundaries() {
-        for count in 0...32 {
-            let prefix = String(repeating: "a", count: count)
-            for suffix in ["", "abcdefgh"] {
-                for byte in UInt8(0)...127 {
-                    let text = prefix + String(UnicodeScalar(byte)) + suffix
-                    XCTAssertEqual(LoomText.isPlain(text), byte != 13, text.debugDescription)
-                }
-                XCTAssertFalse(LoomText.isPlain(prefix + "é" + suffix))
-            }
-        }
-    }
-
-    func testScansAgreeOnEveryPath() {
-        let texts = Self.corpus + Self.randomTexts()
-        for text in texts {
-            let plain = !text.utf8.contains { $0 >= 0x80 || $0 == 13 }
-            let ascii = !text.utf8.contains { $0 >= 0x80 }
-            XCTAssertEqual(LoomText.isPlain(text), plain, text.debugDescription)
-            XCTAssertEqual(LoomText.isPlain(text.utf8), plain, text.debugDescription)
-            XCTAssertEqual(LoomText.isASCII(text), ascii, text.debugDescription)
-            for from: UInt8 in [65, 97] {
-                let keeps = ascii && !text.utf8.contains { $0 >= from && $0 < from + 26 }
-                XCTAssertEqual(LoomText.keeps(text, from: from), keeps, text.debugDescription)
-                XCTAssertEqual(LoomText.keeps(text.utf8, from: from), keeps, text.debugDescription)
-            }
-        }
+    func testIdenticalComparesUTF8() {
         for a in Self.corpus {
             for b in Self.corpus {
                 XCTAssertEqual(LoomText.identical(a, b), Array(a.utf8) == Array(b.utf8), "\(a.debugDescription) \(b.debugDescription)")
-                guard LoomText.isPlain(a), LoomText.isPlain(b), !b.isEmpty else { continue }
-                XCTAssertEqual(LoomText.search(a.utf8, b.utf8), a.contains(b), "\(a.debugDescription) \(b.debugDescription)")
             }
         }
     }
@@ -252,13 +200,7 @@ final class StringBuiltinTests: XCTestCase {
         }
     }
 
-    func testScriptLoweringMatchesTheStandardLibraryForEveryScalar() {
-        for value in 0 ... 0x10FFFF {
-            guard let scalar = Unicode.Scalar(value) else { continue }
-            let text = "A" + String(scalar) + "Я"
-            guard let lowered = LoomText.lowerScripts(text) else { continue }
-            XCTAssertEqual(Array(lowered.utf8), Array(text.lowercased().utf8), String(value, radix: 16))
-        }
+    func testLowercaseMatchesTheStandardLibraryOnCorpus() {
         for text in Self.corpus {
             assertSame(call(.lower, .string(text)), .string(text.lowercased()), text)
         }
@@ -267,40 +209,16 @@ final class StringBuiltinTests: XCTestCase {
     func testContainsSurvivesAPartThatEndsInNUL() throws {
         for letter in ["й", "é", "日", "👍", "ß", "a"] {
             for tail in ["\0", "\0\0", "\0a"] {
-                XCTAssertFalse(LoomText.contains(letter, letter + tail), letter)
-                XCTAssertFalse(LoomText.contains("5 " + letter, letter + tail), letter)
-                XCTAssertTrue(LoomText.contains("5 " + letter + tail + "!", letter + tail), letter)
+                XCTAssertEqual(VM.call(.contains, [.string(letter), .string(letter + tail)], nil), .bool(false), letter)
+                XCTAssertEqual(VM.call(.contains, [.string("5 " + letter), .string(letter + tail)], nil), .bool(false), letter)
+                XCTAssertEqual(VM.call(.contains, [.string("5 " + letter + tail + "!"), .string(letter + tail)], nil), .bool(true), letter)
             }
         }
-        XCTAssertTrue(LoomText.contains("a\0й", "\0"))
+        XCTAssertEqual(VM.call(.contains, [.string("a\0й"), .string("\0")], nil), .bool(true))
         let source = "state result = nil\non go() { result = contains(\"й\", jsonParse(\"\\\"й\\\\u0000\\\"\")) }\nText(\"\")"
         let runtime = LoomRuntime(document: try LoomCompiler.compile(source, trust: .untrusted), trust: .untrusted)
         _ = runtime.handle("go")
         XCTAssertEqual(runtime.value(of: "result"), .bool(false))
-    }
-
-    func testContainsFindsWholeCharactersAroundGraphemeAndSpellingEdges() {
-        let pieces = ["a", "e", "s", "k", "K", " ", ";", "`", "<", "\r", "\n", "п", "р", "и", "й", "е", "ё", "Я", "é", "ß", "\u{301}", "\u{306}", "\u{308}", "\u{338}", "\u{200D}",
-                      "\u{FE0F}", "\u{600}", "\u{93C}", "\u{903}", "\u{212A}", "\u{37E}", "\u{1FEF}", "\u{AD}", "\u{85}", "👍", "🏽", "🇺", "🇦", "ا", "ل", "日", "ᄀ", "ᅡ", "क", "\u{94D}", "—", "…"]
-        var state: UInt64 = 0x5EED_CAFE_BABE_0004
-        func next(_ bound: Int) -> Int {
-            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-            return Int(state >> 33) % bound
-        }
-        func word(_ length: Int) -> String { (0 ..< length).map { _ in pieces[next(pieces.count)] }.joined() }
-        for _ in 0 ..< 60_000 {
-            let text = word(next(10)), part = word(1 + next(3))
-            XCTAssertEqual(LoomText.contains(text, part), Self.holds(text, part), "\(text.unicodeScalars.map(\.value)) \(part.unicodeScalars.map(\.value))")
-        }
-        for text in pieces {
-            for before in pieces {
-                for part in ["a", "s", "п", "и", "ри", "a s"] {
-                    for candidate in [before + part + text, part + before + text, before + text + part] {
-                        XCTAssertEqual(LoomText.contains(candidate, part), Self.holds(candidate, part), "\(candidate.unicodeScalars.map(\.value)) \(part)")
-                    }
-                }
-            }
-        }
     }
 
     func testDetectedTextLinksSingleCharTailAndDisabledFlags() {

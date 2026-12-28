@@ -2,9 +2,11 @@ use super::{
     Affine, Area, CornerClip, Edges, Error, Frame, PaintError, Painter, PictureLayer, integral,
 };
 use crate::{
+    TableRange,
     list::{Command, Picture, frame_ok},
-    runtime::{DisplayLayer, Pose, layer_pose},
+    runtime::{DisplayLayer, Op, Pose},
 };
+use std::ops::Range;
 pub use loom_pixels::Image as Bitmap;
 
 pub trait PictureSource {
@@ -29,10 +31,10 @@ impl Painter<'_> {
             return Err(Unsupported("picture"));
         }
         let resources = self.runtime.resources;
+        if self.own_pose(layer) != Pose::default() {
+            return Err(Unsupported("transformed picture"));
+        }
         if let Some(layout) = resources.layout() {
-            if layer_pose(layout, layer) != Pose::default() {
-                return Err(Unsupported("transformed picture"));
-            }
             if crate::clip::fractional_layer(layout, layer.element, frame, self.scale) {
                 return Err(Unsupported("picture between pixels"));
             }
@@ -42,7 +44,15 @@ impl Painter<'_> {
             match list.commands {
                 [Command::Picture(index)] => list.pictures[*index as usize],
                 [] => return Ok(()),
-                _ => return Err(Unsupported("complex picture placement")),
+                _ => {
+                    return Self {
+                        list,
+                        shades: None,
+                        fade: self.fade * layer.opacity as f32,
+                        ..*self
+                    }
+                    .draw(image, list.commands, clip);
+                }
             }
         } else {
             let mut picture = resources.picture(layer, frame)?;
@@ -57,6 +67,21 @@ impl Painter<'_> {
         self.picture(image, picture, clip)
     }
 
+    pub(super) fn has_pieces(&self, commands: &[Command]) -> Result<bool, PaintError> {
+        let [Command::Layers(TableRange { start, count: 1 })] = *commands else {
+            return Ok(false);
+        };
+        let (index, runtime) = (start as usize, self.runtime);
+        let Some(layer) = runtime.display.layers.get(index) else {
+            return Ok(false);
+        };
+        if !matches!(runtime.display.ops(index), [Op::Picture { .. }]) || runtime.has_hosted_content(layer.instance) {
+            return Ok(false);
+        }
+        let list = runtime.resources.placed_picture(layer)?;
+        Ok(list.is_some_and(|list| list.commands.len() > 1))
+    }
+
     pub(super) fn paint_bitmap(
         &self,
         image: &mut PictureLayer,
@@ -68,7 +93,7 @@ impl Painter<'_> {
         pixels: Bitmap<'_>,
     ) -> Result<(), PaintError> {
         use PaintError::Unsupported;
-        if self.transformed {
+        if self.projected {
             return Err(Unsupported("transformed picture"));
         }
         let bounds = Edges::frame(shape.frame).device(self.scale, true);
@@ -76,8 +101,12 @@ impl Painter<'_> {
         if !frame_ok(bounds.points(1.)) || !frame_ok(rect.points(1.)) {
             return Err(Error::Geometry.into());
         }
-        let visible = clip.intersect(bounds).intersect(rect);
-        if visible.positive() && !integral(visible) {
+        let clipped = clip.intersect(bounds);
+        let visible = clipped.intersect(rect);
+        let partial = visible.positive() && !integral(visible);
+        if partial
+            && (opacity < 1. || shape.radii != [0.; 4] || !integral(clipped))
+        {
             return Err(Unsupported("picture between pixels"));
         }
         if !visible.positive() || opacity == 0. {
@@ -88,54 +117,49 @@ impl Painter<'_> {
             rows: visible.top as i64..visible.bottom as i64,
         };
         let place = [rect.left, rect.top, rect.right, rect.bottom].map(|v| v as f32);
-        let tint = tint.map(|rgba| {
-            let [r, g, b, a] = rgba.to_be_bytes().map(|v| f32::from(v) / 255.);
-            [b * a * opacity, g * a * opacity, r * a * opacity, a * opacity]
-        });
         let side = picture_image.width.max(picture_image.height) as f32 * self.scale as f32;
-        let draw = |layer: &mut PictureLayer| {
-            if let Some(tint) = tint {
-                let mut result = Ok(());
-                pixels.with_reduction(side, |pixels| {
-                    result = layer.draw_pixels(
-                        pixels,
-                        Frame {
-                            x: f64::from(place[0]),
-                            y: f64::from(place[1]),
-                            width: f64::from(place[2] - place[0]),
-                            height: f64::from(place[3] - place[1]),
-                        },
-                        Affine::IDENTITY,
-                        false,
-                        Some(tint),
-                        None,
-                    );
-                });
-                result
+        let sampled = |canvas: &mut loom_pixels::Canvas, pixels: Bitmap<'_>| {
+            let [left, top, right, bottom] = place;
+            let [width, height] = pixels.size().map(|side| side as f32);
+            let (pixels, place) = if right - left == width && bottom - top == height {
+                let [x, y] = [left, top].map(|edge| (edge - 0.5).ceil());
+                (pixels, [x, y, x + width, y + height])
+            } else if partial || bounds.intersect(rect) == rect {
+                (pixels, place)
             } else {
-                pixels.with_reduction(side, |pixels| {
-                    let [left, top, right, bottom] = place;
-                    let [width, height] = pixels.size().map(|side| side as f32);
-                    let place = if right - left == width && bottom - top == height {
-                        let [x, y] = [left, top].map(|edge| (edge - 0.5).ceil());
-                        [x, y, x + width, y + height]
-                    } else {
-                        place
-                    };
-                    layer
-                        .ink()
-                        .canvas_mut()
-                        .draw_bilinear(pixels, &area, place, opacity);
-                });
-                Ok(())
+                let part = whole_texels(shape.frame, picture_image, pixels.size())
+                    .and_then(|[columns, rows]| pixels.part(columns, rows));
+                let (pixels, Edges { left, top, right, bottom }) = match part {
+                    Some(part) => (part, bounds.intersect(rect)),
+                    None => (pixels, Edges::frame(picture_image).device(self.scale, false)),
+                };
+                (pixels, [left, top, right, bottom].map(|edge| edge as f32))
+            };
+            if partial {
+                draw_fitted(canvas, pixels, visible, place);
+            } else {
+                canvas.draw_bilinear(pixels, &area, place, opacity);
             }
+        };
+        let draw = |layer: &mut PictureLayer| {
+            pixels.with_reduction(side, |pixels| {
+                let canvas = layer.ink().canvas_mut();
+                let Some(tint) = tint else {
+                    return sampled(canvas, pixels);
+                };
+                let [width, height] = pixels.size();
+                let tinted = pixels.tinted(tint);
+                if let Some(pixels) = Bitmap::new(&tinted, width, height, width * 4) {
+                    sampled(canvas, pixels);
+                }
+            });
         };
         let radius = shape.radii[0];
         if shape.radii == [0.; 4] {
-            draw(image)?;
+            draw(image);
         } else {
             let mut rounded = PictureLayer::covering(visible.points(1.))?;
-            draw(&mut rounded)?;
+            draw(&mut rounded);
             if shape.radii == [radius; 4] {
                 rounded.keep_corners(
                     CornerClip {
@@ -211,5 +235,63 @@ impl Painter<'_> {
         let n = side as usize;
         let bitmap = Bitmap::new(&pixels, n, n, n * 4).ok_or(Error::Geometry)?;
         self.paint_bitmap(image, fill.shape, fill.shape.frame, 1., None, clip, bitmap)
+    }
+}
+
+fn whole_texels(shown: Frame, image: Frame, size: [usize; 2]) -> Option<[Range<usize>; 2]> {
+    let axes = |frame: Frame| [[frame.x, frame.width], [frame.y, frame.height]].map(|axis| axis.map(|v| v as f32));
+    let ([columns, rows], [across, down]) = (axes(shown), axes(image));
+    let inside = |shown: [f32; 2], image: [f32; 2]| shown[0] >= image[0] && shown[0] + shown[1] <= image[0] + image[1];
+    let whole = inside(columns, across) && inside(rows, down);
+    let part = |shown: [f32; 2], image: [f32; 2], count: usize| {
+        let first = shown[0].max(image[0]);
+        let length = if whole { shown[1].min(image[1]) } else { (shown[0] + shown[1]).min(image[0] + image[1]) - first };
+        let begin = (first - image[0]) / image[1] * count as f32;
+        let share = length / image[1] * count as f32;
+        let end = begin + share;
+        if begin < count as f32 - 0.5 && end > 0.5 && (begin.fract() != 0. || end.fract() != 0.) {
+            return None;
+        }
+        let first = (begin.round() as usize).min(count - 1);
+        Some(first..first + (share.round() as usize).clamp(1, count - first))
+    };
+    Some([part(columns, across, size[0])?, part(rows, down, size[1])?])
+}
+
+fn draw_fitted(
+    canvas: &mut loom_pixels::Canvas,
+    pixels: Bitmap<'_>,
+    visible: Edges,
+    place: [f32; 4],
+) {
+    fn spans(from: f64, to: f64) -> [(std::ops::Range<i64>, i64, bool); 3] {
+        let [start, end] = [from, to].map(|edge| (edge * 4. + 0.5).floor() as i64);
+        let first = start.div_euclid(4);
+        let last = end.div_euclid(4);
+        let offset = start.rem_euclid(4);
+        let whole = first + i64::from(offset != 0);
+        [
+            (first..whole.min(last), 4 - offset, true),
+            (whole..last, 4, true),
+            (last..last + 1, end - start.max(last * 4), false),
+        ]
+    }
+    let across = spans(visible.left, visible.right);
+    for (rows, height, includes_fourth) in spans(visible.top, visible.bottom) {
+        if rows.is_empty() || height == 0 {
+            continue;
+        }
+        for (columns, width, _) in &across {
+            if columns.is_empty() || *width == 0 {
+                continue;
+            }
+            let area = Area {
+                columns: columns.clone(),
+                rows: rows.clone(),
+            };
+            let alpha = width * height * 16 - i64::from(*width == 4 && includes_fourth);
+            let coverage = alpha as f32 * (1. / 255.);
+            canvas.draw_bilinear(pixels, &area, place, coverage);
+        }
     }
 }

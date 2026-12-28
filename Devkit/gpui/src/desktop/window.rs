@@ -365,6 +365,32 @@ pub fn loom_host_page_draw(handle:u64, width:f32, height:f32, scale:f32) -> bool
 }
 
 #[cfg(feature = "desktop")]
+#[derive_ReprC]
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct LoomMediaEvent {
+    pub instance: u32,
+    pub kind: u32,
+    pub value: i64,
+}
+
+#[cfg(feature = "desktop")]
+#[ffi_export]
+pub fn loom_host_page_take_media_event(handle: u64) -> LoomMediaEvent {
+    use loom_render::motion::MediaEvent;
+    let Some((instance, event)) = RUST_PAGE.with_borrow_mut(|pages| pages.take_media_event(handle)) else {
+        return LoomMediaEvent::default();
+    };
+    let (kind, value) = match event {
+        MediaEvent::Loaded { frames } => (1, frames as i64),
+        MediaEvent::Reached { frame } => (2, frame as i64),
+        MediaEvent::Looped { frame } => (3, frame as i64),
+        MediaEvent::Ended { frame } => (4, frame as i64),
+    };
+    LoomMediaEvent { instance, kind, value }
+}
+
+#[cfg(feature = "desktop")]
 #[ffi_export]
 pub fn loom_host_page_place(handle: u64, width: f32, height: f32, scale: f32, x: f32, y: f32, zoom: f32, opacity: f64, is_flat: bool, background: u32) -> bool {
     let surface = stage::runtime_render::Surface { width, height, scale, effects: glass::loom_glass_supported() };
@@ -568,8 +594,7 @@ fn turn_scene(window: &mut Window, cx: &mut App) {
     else {
         return restage(window, cx);
     };
-    let Some(scene) = shown.scene.step(time) else { return restage(window, cx) };
-    stage::sweep(cx, window);
+    let Some(scene) = stage::turn_parts(&shown.scene, time, cx, window) else { return restage(window, cx) };
     let steps = shown.steps.clone().filter(|steps| !steps.is_whole()).unwrap_or_else(|| Rc::new(stage::Steps::new(&shown.scene, shown.scale, cx)));
     cx.notify(shown.view);
     NEXT.set(Some(Shown { scene, steps: Some(steps), ..shown }));
@@ -938,6 +963,28 @@ fn canonical(stroke: &Keystroke, shift_held: bool, shifted: impl Fn(&str) -> Str
     }
 }
 
+#[cfg(target_os = "windows")]
+fn pressed_digits() -> impl Iterator<Item = &'static str> {
+    use winsafe::{GetKeyState, co::VK};
+    let keys = [VK::CHAR_0, VK::CHAR_1, VK::CHAR_2, VK::CHAR_3, VK::CHAR_4, VK::CHAR_5, VK::CHAR_6, VK::CHAR_7, VK::CHAR_8, VK::CHAR_9];
+    NAMED[39..49].iter().copied().zip(keys).filter(|(_, key)| GetKeyState(*key).0).map(|(digit, _)| digit)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn pressed_digits() -> impl Iterator<Item = &'static str> {
+    std::iter::empty()
+}
+
+fn number_key(stroke: &Keystroke, shift_held: bool, mut pressed: impl Iterator<Item = &'static str>, typed: impl Fn(&str, bool) -> String) -> Option<&'static str> {
+    if shift_held || stroke.modifiers.shift || !secondary(stroke.modifiers) {
+        return None;
+    }
+    pressed.find(|digit| {
+        let sign = typed(digit, false);
+        sign == stroke.key && sign != *digit && typed(digit, true) != *digit
+    })
+}
+
 fn covered(window: &Window) -> Pixels {
     #[cfg(test)]
     if let Some(covered) = TEST_COVERED.get() {
@@ -1024,10 +1071,16 @@ impl Render for Screen {
                     cx.stop_propagation();
                     return settle(window, cx);
                 }
-                let (key, modifiers) = canonical(&event.keystroke, window.modifiers().shift, |base| {
-                    let stroke = Keystroke { key: base.into(), key_char: None, modifiers: Modifiers::control_shift() };
-                    cx.keyboard_mapper().map_key_equivalent(stroke, false).inner().key.clone()
-                });
+                let shift_held = window.modifiers().shift;
+                let mapped = |key: &str, shift, is_place| {
+                    let stroke = Keystroke { key: key.into(), key_char: None, modifiers: Modifiers { shift, ..Modifiers::control() } };
+                    cx.keyboard_mapper().map_key_equivalent(stroke, is_place).inner().key.clone()
+                };
+                let digit = number_key(&event.keystroke, shift_held, pressed_digits(), |digit, shift| mapped(digit, shift, true));
+                let (key, modifiers) = digit.map_or_else(
+                    || canonical(&event.keystroke, shift_held, |base| mapped(base, true, false)),
+                    |digit| (digit, event.keystroke.modifiers),
+                );
                 let is_character = event.prefer_character_input;
                 if !is_character && key == "v" && letter_shortcut(modifiers) {
                     paste(modifiers.shift, cx);
@@ -1385,6 +1438,8 @@ pub(super) fn pane_view(pane: u32, window: &mut Window, cx: &mut Context<Screen>
     let visibility = window.observe_window_visibility(|visibility, window, _| {
         panes::enter(window);
         surface::set_visible(visibility.is_visible());
+        #[cfg(target_os = "windows")]
+        super::web::seen(super::window_handle::loom_window_handle(panes::current()), visibility.is_visible());
         report_presence(window);
         if visibility.is_visible() {
             window.refresh();
@@ -2103,6 +2158,14 @@ pub fn loom_host_activate_main() {
     activate(stay::comes_back(!drops::lands()));
 }
 
+#[ffi_export]
+pub fn loom_host_activation_token(token: char_p::Ref<'_>) {
+    #[cfg(target_os = "linux")]
+    super::activation::clicked(token.to_str());
+    #[cfg(not(target_os = "linux"))]
+    let _ = token;
+}
+
 fn activate(comes_back: bool) {
     PENDING.with_borrow_mut(|p| (p.activate, p.hide) = (!comes_back, false));
     loom_host_signal();
@@ -2724,6 +2787,7 @@ mod tests {
     const RING: &str = "4c4f4f4d04000300086665746368696e6707236666666666660000000000011f000500000501760004333333333333d33f120005020a0003500b000350000000000700";
     const LIGHT: &str = "4c4f4f4d0600060006636f6c6f72730474797065072333303330333009236666666666663430077368696d6d6572010201020000000000011100040a000390030b000378130003104b000800060205030504050500000000070000";
     const SWEEP: &str = "4c4f4f4d04000200072366666666666600000000000120000476000302120005010a0003500b000350000000000700";
+    const HALF_SPINNER: &str = "4c4f4f4d04000300092332303830323066660a746f704c656164696e67000000000003110003110005010a00033c0b00033c001500020a0003500b0003500002000202000502160004000000000000e03f0200010200000700";
     const SPINNER: &str = "4c4f4f4d040001000000000000011500020a0003280b000328000000000700";
     const PLAY: &str = "4c4f4f4d0400030004706c617907236666666666660000000000011f00050000050176000300120005020a0003500b000350000000000700";
     const HOLDER: &str = "4c4f4f4d04000400056669727374067365636f6e640562656c6f770000000000061700031d0005010a000390030b000364001700031d0005020a000390030b000364001100020a000390030b0003a006001700031d0005030a000390030b000364000000010100030004000102030c000001040500000700";
@@ -2735,23 +2799,28 @@ mod tests {
         x: f32,
         is_software: bool,
         is_still: bool,
+        is_inactive: bool,
         touches: &'static [i32],
         steps_when_touched: bool,
         is_hidden: bool,
     }
 
-    const SHOWN: Shown = Shown { children: &[], every: 1001. / 120_000., x: 0., is_software: false, is_still: false, touches: &[], steps_when_touched: true, is_hidden: false };
+    const SHOWN: Shown = Shown { children: &[], every: 1001. / 120_000., x: 0., is_software: false, is_still: false, is_inactive: false, touches: &[], steps_when_touched: true, is_hidden: false };
 
     thread_local! {
         static TRACK_HELD_PICTURES: Cell<bool> = const { Cell::new(false) };
         static PEAK_HELD_PICTURES: Cell<usize> = const { Cell::new(0) };
     }
 
-    fn open_page(document: &str, scale: f64, is_still: bool) -> u64 {
+    fn open_page(document: &str, scale: f64, is_still: bool, is_inactive: bool) -> u64 {
+        open_page_with(document, scale, if is_still { 4 } else { 0 } | if is_inactive { 64 } else { 0 })
+    }
+
+    pub(super) fn open_page_with(document: &str, scale: f64, flags: u8) -> u64 {
         let config = [
             b"LPI1\x06\x04\0\0\0\x06\x08\0\0\0".to_vec(),
             [200., 100., 10., scale, scale].iter().flat_map(|n: &f64| [vec![4], n.to_le_bytes().to_vec()].concat()).collect(),
-            [vec![3, if is_still { 4 } else { 0 }], vec![0; 8], vec![3], vec![0; 8], [6, 0, 0, 0, 0].repeat(3)].concat(),
+            [vec![3, flags], vec![0; 8], vec![3], vec![0; 8], [6, 0, 0, 0, 0].repeat(3)].concat(),
         ]
         .concat();
         let document: Vec<_> = (0..document.len()).step_by(2).map(|at| u8::from_str_radix(&document[at..at + 2], 16).unwrap()).collect();
@@ -2791,7 +2860,7 @@ mod tests {
         let _guard = media::tests::exclusive();
         forget();
         surface::recycle();
-        PAGES.set((std::iter::once(document).chain(shown.children.iter().map(|child| child.1)).map(|page| open_page(page, 2., shown.is_still)).collect(), shown));
+        PAGES.set((std::iter::once(document).chain(shown.children.iter().map(|child| child.1)).map(|page| open_page(page, 2., shown.is_still, shown.is_inactive)).collect(), shown));
         TEST_TIME.set(Some(10.));
         install_hooks(page_frame, touched, scroll, key);
         let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
@@ -2847,9 +2916,11 @@ mod tests {
         assert_eq!(frames_of_page(SWEEP, SHOWN), [1; 8]);
         assert_eq!(frames_of_page(SWEEP, Shown { touches: &[1, 2, 3, 4, 5, 6, 7, 8], ..SHOWN }), [1; 8]);
         assert_eq!(frames_of_page(SWEEP, Shown { every: 0.1, ..SHOWN }), [1, 1, 1, 1, 1, 1, 1, 0]);
-        assert_eq!(frames_of_page(SPINNER, SHOWN), [0, 0, 0, 0, 1, 0, 0, 0]);
+        assert_eq!(frames_of_page(SPINNER, SHOWN), [0; 8]);
+        assert_eq!(frames_of_page(HALF_SPINNER, SHOWN), [0, 0, 0, 0, 1, 0, 0, 0]);
         for steps_when_touched in [true, false] {
-            assert_eq!(frames_of_page(SPINNER, Shown { touches: &[3], steps_when_touched, ..SHOWN }), [0, 0, 1, 0, 1, 0, 0, 0]);
+            assert_eq!(frames_of_page(SPINNER, Shown { touches: &[3], steps_when_touched, ..SHOWN }), [0, 0, 1, 0, 0, 0, 0, 0]);
+            assert_eq!(frames_of_page(HALF_SPINNER, Shown { touches: &[3], steps_when_touched, ..SHOWN }), [0, 0, 1, 0, 1, 0, 0, 0]);
         }
         assert_eq!(stage::runtime_render::DAMAGE_CHECKS.get(), 0);
     }
@@ -2867,6 +2938,10 @@ mod tests {
         assert_eq!(frames_of_page(PLAY, SHOWN), [0; 8]);
         assert_eq!(frames_of_page(RING, Shown { is_still: true, ..SHOWN }), [0; 8]);
         assert_eq!(frames_of_page(LIGHT, Shown { x: 900., ..SHOWN }), [0; 8]);
+        for page in [LIGHT, SWEEP, SPINNER] {
+            assert_eq!(frames_of_page(page, Shown { is_inactive: true, ..SHOWN }), [0; 8]);
+        }
+        assert_eq!(frames_of_page(RING, Shown { every: 0.1, is_inactive: true, ..SHOWN })[4..], [0; 4]);
     }
 
     #[test]
@@ -2875,9 +2950,10 @@ mod tests {
         assert_eq!(frames(&[]), [0; 8]);
         assert_eq!(frames(&[("first", PLAY), ("second", PLAY)]), [0; 8]);
         assert_eq!(frames(&[("first", PLAY), ("second", LIGHT)]), [0, 1, 0, 1, 0, 1, 0, 1]);
-        assert_eq!(frames(&[("first", SPINNER), ("second", PLAY)]), [0, 0, 0, 0, 1, 0, 0, 0]);
-        assert_eq!(frames(&[("first", SPINNER), ("second", RING)]), [0, 1, 0, 1, 1, 1, 0, 1]);
-        assert_eq!(frames(&[("first", SPINNER), ("below", RING)]), [0, 0, 0, 0, 1, 0, 0, 0]);
+        assert_eq!(frames(&[("first", SPINNER), ("second", PLAY)]), [0; 8]);
+        assert_eq!(frames(&[("first", SPINNER), ("second", HALF_SPINNER)]), [0, 0, 0, 0, 1, 0, 0, 0]);
+        assert_eq!(frames(&[("first", SPINNER), ("second", RING)]), [0, 1, 0, 1, 0, 1, 0, 1]);
+        assert_eq!(frames(&[("first", SPINNER), ("below", RING)]), [0; 8]);
         assert_eq!(frames(&[("below", RING), ("elsewhere", LIGHT)]), [0; 8]);
     }
 
@@ -3166,6 +3242,38 @@ mod tests {
                 assert_eq!(sent(true, none), (sign.clone(), none));
             }
         }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn control_and_a_number_key_send_the_digit_that_the_layout_never_types() {
+        let control = Modifiers::control();
+        let kazakh = ("\"2345,.890", "!@#$%;:*()");
+        let thai = ("1/-4567890", "+@#$%^&*()");
+        let vietnamese = ("ăâêô\u{300}\u{309}\u{303}\u{301}\u{323}đ", "ĂÂÊÔ\u{300}\u{309}\u{303}\u{301}\u{323}Đ");
+        for ((plain, shifted), digits) in [
+            (kazakh, "1....67..."), (thai, ".23......."), (vietnamese, "1234567890"),
+            (("1234567890", "!@#$%^&*()"), ".........."), (("&é\"'(-è_çà", "1234567890"), ".........."),
+        ] {
+            let typed = |digit: &str, shift| {
+                let at = "1234567890".find(digit).unwrap();
+                (if shift { shifted } else { plain }).chars().nth(at).unwrap().to_string()
+            };
+            for ((sign, digit), expected) in plain.chars().zip(NAMED[40..49].iter().chain(&NAMED[39..40])).zip(digits.chars()) {
+                let sent = |shift_held, modifiers, pressed: Option<&'static str>| {
+                    number_key(&Keystroke { key: sign.into(), key_char: None, modifiers }, shift_held, pressed.into_iter(), typed)
+                };
+                let expected = Some(*digit).filter(|_| expected != '.');
+                assert_eq!(sent(false, control, Some(digit)), expected, "{sign}");
+                assert_eq!(sent(false, control, None), None, "{sign} of another key");
+                assert_eq!(sent(true, control, Some(digit)), None);
+                assert_eq!(sent(false, Modifiers::control_shift(), Some(digit)), None);
+                assert_eq!(sent(false, Modifiers::none(), Some(digit)), None);
+                assert_eq!(sent(false, Modifiers::alt(), Some(digit)), None);
+            }
+        }
+        let letter = Keystroke { key: "b".into(), key_char: None, modifiers: control };
+        assert_eq!(number_key(&letter, false, ["6"].into_iter(), |_, _| ",".into()), None, "a letter while a number key is down");
     }
 
     #[test]
@@ -3829,7 +3937,7 @@ mod tests {
     #[test]
     fn a_refused_page_cannot_replace_the_host_frame() {
         let _guard = media::tests::exclusive();
-        let page = open_page("4c4f4f4d0600020004626c75720101010000000000011100030a0003500b00033c57000800030800000000070000", 1., false);
+        let page = open_page("4c4f4f4d0600020004626c75720101010000000000011100030a0003500b00033c57000800030800000000070000", 1., false, false);
         let effects = glass::loom_glass_supported();
         glass::set_window_effects(false);
         stage::begin(stage::rect(0., 0., 200., 100.), 1.);
@@ -3881,7 +3989,7 @@ mod tests {
         let most = |a: &image::RgbaImage, b: &image::RgbaImage| a.iter().zip(b.iter()).map(|(a, b)| a.abs_diff(*b)).max();
         for (scale, is_software) in [(1., false), (1.5, false), (1.5, true)] {
             let picture = |page: Option<&str>, place: [f32; 4], background: u32| {
-                let page = page.map(|page| open_page(page, scale.into(), false));
+                let page = page.map(|page| open_page(page, scale.into(), false, false));
                 PLACED.set((page, place, background, is_software));
                 IS_DRAWN.set(page.is_none());
                 assert!(loom_host_capture(path.as_c_str().into(), 240., 120., scale, placed, mouse, scroll, key, stop));

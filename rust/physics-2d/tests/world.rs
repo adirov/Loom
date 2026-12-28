@@ -114,6 +114,41 @@ fn bullet_stops_at_a_thin_wall() {
 }
 
 #[test]
+fn bullet_sweeps_match_across_wall_types_and_workers() {
+    let shoot = |workers, obstacle: BodyDef| {
+        let mut world = World::new(WorldDef { gravity: V2::ZERO, workers, ..WorldDef::default() });
+        let shots: [_; 64] = std::array::from_fn(|i| {
+            let shot = world.create_body(&BodyDef {
+                linear_velocity: at(300.0, 0.0),
+                bullet: true,
+                ..BodyDef::new(BodyType::Dynamic, at(-3.0, i as f32 - 32.0))
+            });
+            world.add_shape(shot, &Geometry::circle(0.1), &ShapeDef::default());
+            shot
+        });
+        let wall = world.create_body(&obstacle);
+        world.add_shape(wall, &Geometry::rectangle(0.02, 80.0), &ShapeDef::default());
+        world.step(DT, 4);
+        shots.map(|shot| {
+            let p = world.position(shot);
+            [p.x.to_bits(), p.y.to_bits(), world.angle(shot).to_bits()]
+        })
+    };
+    let fixed = BodyDef::new(BodyType::Static, V2::ZERO);
+    let dynamic = BodyDef::new(BodyType::Dynamic, V2::ZERO);
+    let kinematic = BodyDef::new(BodyType::Kinematic, V2::ZERO);
+    let expected = shoot(1, fixed);
+    assert!(expected.iter().all(|p| (-0.2..0.0).contains(&f32::from_bits(p[0]))));
+    let sleeping = BodyDef { awake: false, ..dynamic };
+    let flagged = BodyDef { bullet: true, ..kinematic };
+    for wall in [fixed, dynamic, sleeping, kinematic, flagged] {
+        for workers in [1, 4] {
+            assert_eq!(shoot(workers, wall), expected, "{wall:?}, {workers} workers");
+        }
+    }
+}
+
+#[test]
 fn one_way_platform_lets_bodies_up_and_holds_them_from_above() {
     let mut world = World::new(WorldDef { gravity: at(0.0, 10.0), ..WorldDef::default() });
     let platform = world.create_body(&BodyDef::new(BodyType::Static, V2::ZERO));

@@ -84,6 +84,14 @@ pub fn enlarged(draw: &Draw, window: &Window) -> Option<(Bounds<Pixels>, Arc<Ren
     HELD.with_borrow_mut(|held| held.enlarged.find(&draw.data, draw.bounds, draw.image, window))
 }
 
+pub fn ask_renderer(window: &Window) {
+    HELD.with_borrow_mut(|held| held.enlarged.ask(window));
+}
+
+pub fn enlarges() -> bool {
+    HELD.with_borrow(|held| held.enlarged.is_wanted())
+}
+
 #[cfg(test)]
 pub fn with_enlarged<T>(read: impl FnOnce(&mut Enlarged) -> T) -> T {
     HELD.with_borrow_mut(|held| read(&mut held.enlarged))

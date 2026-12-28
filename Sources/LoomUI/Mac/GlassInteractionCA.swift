@@ -225,22 +225,20 @@ enum LoomGlassTouch {
 extension LoomView {
     private func pressGlass(on page: LoomRustPage, id: String, transform: CATransform3D?, spring: LoomSpring?) -> Bool {
         page.flushPendingSync()
+        let shown = page.layers(id: id)
+        if let pane = page.pane(id), let tier = pane.surface?.hostedGlass?.group, !shown.contains(where: { $0.rustGlassLayer === pane }) {
+            LoomGlassMemberPress.apply(to: pane, in: tier, transform: transform ?? CATransform3DIdentity, spring: spring)
+            return true
+        }
         guard let frame = page.rect(of: id, skipHidden: true, awake: true) else { return false }
-        return pressRustGlass(page.layers(id: id), frame: viewRect(fromProjection: frame), press: transform, spring: spring)
+        return pressRustGlass(shown, frame: viewRect(fromProjection: frame), press: transform, spring: spring)
     }
 
     @discardableResult
     public func pressGlass(id: String, transform: CATransform3D, spring: LoomSpring?) -> Bool {
         let transform = reducesControlMotion ? CATransform3DIdentity : transform
-        if let page = rustPage, page.isLive {
-            return glassLayer(id: id) != nil && pressGlass(on: page, id: id, transform: transform, spring: spring)
-        }
-        guard let element = glassElement(id: id), let layer = element.renderObject as? LoomLayer, let glass = layer.surface?.hostedGlass else { return false }
-        GlassPressDispatchPolicy.dispatch(transform, identity: CATransform3DIsIdentity(transform), tier: glass.group,
-            members: { LoomGlassMemberPress.apply(to: layer, in: $0, transform: $1, spring: spring) },
-            apply: { LoomGlassTouch.apply(layer, $0, spring: spring) },
-            follow: { followGlassPress(element, press: $0, spring: spring) })
-        return true
+        guard let page = rustPage, glassLayer(id: id) != nil else { return false }
+        return pressGlass(on: page, id: id, transform: transform, spring: spring)
     }
 
     static func pressSpring(keyPath: String, on: Bool) -> CASpringAnimation {
@@ -260,11 +258,7 @@ extension LoomView {
     @discardableResult
     public func pressGlass(id: String, transform: CATransform3D?, motion: LoomGlassPressMotion) -> Bool {
         let transform = reducesControlMotion ? nil : transform
-        if let page = rustPage, page.isLive { return pressGlass(on: page, id: id, transform: transform, spring: motion.spring) }
-        guard let l = glassElement(id: id)?.renderObject as? LoomLayer else { return false }
-        GlassPressDispatchPolicy.dispatchMotion(transform, hasPress: l.pressTransform != nil) {
-            LoomGlassTouch.apply(l, $0, spring: motion.spring)
-        }
-        return true
+        guard let page = rustPage else { return false }
+        return pressGlass(on: page, id: id, transform: transform, spring: motion.spring)
     }
 }

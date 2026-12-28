@@ -653,6 +653,38 @@ fn placed_sprite_shader_nodes_composite_in_order_in_each_depth_layer() {
 }
 
 #[test]
+fn a_mesh_switches_between_a_shader_and_the_default_for_unknown_materials() {
+    let document = compile(
+        r#"state mode = 0
+shader stripe """
+LOOM_MATERIAL(stripe) { return half4(1, 0, 0, 1); }
+"""
+Scene3D(camera: .ortho(size: 2, position: [0, 0, 5])) {
+    Light(.ambient, intensity: 0.8)
+    Mesh(.box).material(mode == 0 ? .shader("stripe") : (mode == 1 ? .lit : .unknown))
+}"#,
+    );
+    let mut session = Session::open(
+        decode(&document, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let root = session.instances().iter().position(|e| e.kind == 24).unwrap();
+    let mut scene = DocumentScene::new(Trust::App);
+    let mut renderer = loom_raster_3d::Renderer::default();
+    for mode in [0, 1, 0, 2, 0] {
+        session.step(&[Event::Set(SlotId(0), Input::Int(mode))]).unwrap();
+        let frame = scene
+            .frame_session(&session, 1, root, 0., [64.; 2], &mut NoPhysics, &mut Rest)
+            .unwrap();
+        let pixels = renderer.draw(frame.picture, 64, 64).unwrap().pixels;
+        let center = (32 * 64 + 32) * 4;
+        let expected = if mode == 0 { [255, 0, 0, 255] } else { [163, 163, 163, 255] };
+        assert_eq!(&pixels[center..center + 4], expected, "mode {mode}");
+    }
+}
+
+#[test]
 fn material_fragments_share_code_but_keep_their_own_arguments() {
     let document = compile(
         r##"

@@ -142,15 +142,9 @@ final class ImageResizeTests: XCTestCase {
         XCTAssertGreaterThan(waiting.count, 2)
         let scroll = try XCTUnwrap(view.element(id: "scroll"))
         let renders = view.renderer.renders
-        #if !LOOM_NO_SWIFT_ENGINE
-        let scoped = view.renderer.scopedRenders
-        #endif
         images.loads = []
         view.scroll(scroll, by: 60)
         XCTAssertEqual(view.renderer.renders, renders)
-        #if !LOOM_NO_SWIFT_ENGINE
-        XCTAssertEqual(view.renderer.scopedRenders, scoped)
-        #endif
         XCTAssertEqual(names(images), names(Array(waiting.prefix(2))))
         XCTAssertTrue(images.loads.allSatisfy { $0.size.width == 80 })
     }

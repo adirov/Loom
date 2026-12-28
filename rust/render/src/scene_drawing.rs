@@ -1,6 +1,6 @@
 use crate::list::*;
 use crate::runtime::{Display, DisplayLayer, Op, PageLayout, RuntimeFrame, packed};
-use crate::{Frame, TableRange};
+use crate::{Frame, TableRange, geometry::Edges, mask_strips};
 use loom_runtime::display::{
     BackdropFilter, Cover, Effect, GradientShape, MaskKind, Mixing, Scene, Shell, Step,
 };
@@ -19,6 +19,7 @@ pub struct SceneDrawing {
     pictures: Vec<Picture>,
     shader_fills: Vec<ShaderFill>,
     text: Vec<TextLine>,
+    pixels: Vec<PixelPicture>,
     shadows: Vec<Shadow>,
     glass: Vec<Glass>,
     backdrops: Vec<Backdrop>,
@@ -126,6 +127,23 @@ fn plate(
     }
 }
 
+struct GlassGroupContext<'a> {
+    scene: &'a Scene,
+    layout: Option<&'a PageLayout>,
+    anchors: &'a super::scene_strokes::AnchoredPaths,
+    viewport: Frame,
+    scale: f64,
+    active: bool,
+}
+
+fn is_drawn(scene: &Scene, (element, key): (u32, u16)) -> bool {
+    const MASK: u16 = 79;
+    key == MASK && scene.commands.iter().any(|item| item.element == element && matches!(
+        item.step,
+        Step::Group { effect: Effect::Mask { kind: MaskKind::Sweep | MaskKind::Shimmer, .. }, .. }
+    ))
+}
+
 impl SceneDrawing {
     pub fn new(
         scene: &Scene,
@@ -136,19 +154,65 @@ impl SceneDrawing {
         if !scene.is_complete() || scene.commands.len() > MAX_COMMANDS {
             return Err(Error::Limit);
         }
-        if scene.guarded || !scene.missing.is_empty() {
+        if scene.guarded || scene.missing.iter().any(|&lost| !is_drawn(scene, lost)) {
             return Err(Error::Effect);
         }
         let fields = super::scene_content::FieldLabels::read(scene, display)?;
+        let allows_lenses = scene.allows_lenses();
+        let has_groups = allows_lenses && !scene.glass_groups.is_empty();
+        let has_tabs = allows_lenses && !scene.tabs.is_empty();
+        let (scale, active) = if has_groups || has_tabs || !scene.glass.is_empty() {
+            (
+                scene
+                    .backing()
+                    .or_else(|| display.surface().map(|(_, grid)| grid.backing))
+                    .unwrap_or(1.),
+                scene.window_active().unwrap_or(true),
+            )
+        } else {
+            (1., true)
+        };
         let mut drawing = Self::default();
+        let mut preceding = Vec::new();
         let mut following = Vec::new();
+        let mask_scale = display.surface().map_or(1., |(_, grid)| grid.backing.max(1.));
         let mut extra_stencils: Vec<(usize, Vec<Command>)> = Vec::new();
         let mut anchors = super::scene_strokes::PathAnchors::default();
+        let group_anchors = has_groups.then(|| {
+            super::scene_strokes::AnchoredPaths::new(scene, RuntimeFrame { display, resources })
+        });
         let mut glass_index = 0usize;
+        let mut group_index = 0usize;
+        let mut joined = Vec::new();
         let mut skip_glass_until = 0usize;
         let mut baked_rim: Option<(usize, BoxShape, f64, bool)> = None;
         for (at, item) in scene.commands.iter().enumerate() {
             let step = anchors.place(at, item, resources.layout(), display);
+            if has_groups && !joined.contains(&at) {
+                while scene
+                    .glass_groups
+                    .get(group_index)
+                    .is_some_and(|(range, _)| (range.start as usize) < at)
+                {
+                    group_index += 1;
+                }
+                while scene
+                    .glass_groups
+                    .get(group_index)
+                    .is_some_and(|(range, _)| range.start as usize == at)
+                {
+                    let ctx = GlassGroupContext {
+                        scene,
+                        layout: resources.layout(),
+                        anchors: group_anchors.as_ref().unwrap(),
+                        viewport,
+                        scale,
+                        active,
+                    };
+                    drawing.glass_group(&ctx, at, group_index, &mut joined, &mut preceding)?;
+                    group_index += 1;
+                }
+            }
             if at < skip_glass_until {
                 let empty = drawing.quad(Quad::default());
                 drawing.commands.push(empty);
@@ -168,8 +232,70 @@ impl SceneDrawing {
             {
                 glass_index += 1;
                 let end = at + range.count as usize;
+                if style.lens
+                    && let Some(control) = scene.commands.get(end)
+                    && control.element == item.element
+                    && let Step::Control { kind: Kind::Segments, frame } = control.step
+                    && let Some(page) = resources.layout()
+                    && let Some(color) = page.segment_plate(control.element)
+                {
+                    let plate = page.paint(control.element).background.shown().is_none().then(|| {
+                        let index = drawing.quads.len() as u32;
+                        drawing.quads.push(Quad {
+                            shape: BoxShape::segment(frame),
+                            color: packed(color, 1.),
+                            ..Quad::default()
+                        });
+                        index
+                    });
+                    drawing.commands.push(Command::SegmentPlate(plate));
+                    skip_glass_until = end;
+                    continue;
+                }
                 let lens = style.lens && scene.allows_lenses();
                 let baked = style.baked && scene.allows_lenses();
+                if lens && joined.binary_search(&at).is_ok() && end <= scene.commands.len() {
+                    let empty = drawing.quad(Quad::default());
+                    drawing.commands.push(empty);
+                    skip_glass_until = end;
+                    continue;
+                }
+                if lens
+                    && end < scene.commands.len()
+                    && scene.commands[end].element == item.element
+                    && let Step::Control {
+                        kind: Kind::Segments,
+                        frame,
+                    } = scene.commands[end].step
+                    && let Some((titles, _)) = resources
+                        .layout()
+                        .and_then(|layout| layout.segment_titles(item.element))
+                    && crate::scene_lens::has_segment_size(titles)
+                    && let Some(bytes) = crate::scene_lens::segment_program(
+                        titles,
+                        frame,
+                        viewport,
+                        scale,
+                        1.,
+                        style.dark,
+                        active,
+                        |text, font, point, light, read| {
+                            resources.segment_label(text, font, point, light, read)
+                        },
+                    )
+                {
+                    let program = drawing.push_program(bytes)?;
+                    let index = drawing.glass.len() as u32;
+                    drawing.glass.push(Glass {
+                        shadow: false,
+                        frost: None,
+                        program,
+                        panel: Quad::default(),
+                    });
+                    drawing.commands.push(Command::Glass(index));
+                    skip_glass_until = end + 1;
+                    continue;
+                }
                 if baked && end <= scene.commands.len() && style.border
                     && let Some(radius) = style.radius
                 {
@@ -188,12 +314,23 @@ impl SceneDrawing {
                 } else if !baked && end <= scene.commands.len() && (lens || !matches!(step, Step::Path { .. })) {
                     let mut shadow = false;
                     let mut panel = Quad::default();
-                    for command in &scene.commands[at..end] {
-                        match command.step {
+                    let mut lens_shape: Option<(Frame, f64, Option<&str>)> = None;
+                    for (offset, command) in scene.commands[at..end].iter().enumerate() {
+                        let current = if offset == 0 { step } else { command.step };
+                        match current {
                             Step::Shadow { .. } => shadow = true,
                             Step::Fill { shell, color } => {
                                 panel.shape = shape(shell);
                                 panel.color = packed(color, 1.);
+                                lens_shape.get_or_insert((
+                                    shell.frame,
+                                    style.radius.unwrap_or(shell.radii[0]),
+                                    None,
+                                ));
+                            }
+                            Step::Path { frame, path, .. } => {
+                                let text = scene.paths.get(path as usize).and_then(|p| p.text()).map(|t| t.as_ref());
+                                lens_shape.get_or_insert((frame, 0., text));
                             }
                             Step::Border { stroke, .. } => {
                                 panel.border = stroke.width as f32;
@@ -213,14 +350,23 @@ impl SceneDrawing {
                                 style.tint.filter(|_| style.custom_tint),
                             )
                         });
-                    let program = if lens {
-                        if drawing.programs.is_empty() {
-                            drawing.programs.push(0);
+                    let mut program = TableRange::default();
+                    let mut clip_frame = None;
+                    if lens && let Some((bounds, radius, path)) = lens_shape {
+                        let tint = if style.clear {
+                            style.tint
+                        } else {
+                            scene.glass_tint(style)
+                        };
+                        if let Some(bytes) = crate::scene_lens::program_with_path(
+                            style, tint, bounds, radius, [1.; 2], viewport, scale, 1., active, 1., path,
+                        ) {
+                            program = drawing.push_program(bytes)?;
+                            if style.clip && path.is_none() {
+                                clip_frame = Some(bounds);
+                            }
                         }
-                        TableRange { start: 0, count: 1 }
-                    } else {
-                        TableRange::default()
-                    };
+                    }
                     let index = drawing.glass.len() as u32;
                     drawing.glass.push(Glass {
                         shadow,
@@ -228,10 +374,52 @@ impl SceneDrawing {
                         program,
                         panel,
                     });
-                    drawing.commands.push(Command::Glass(index));
+                    if let Some(bounds) = clip_frame {
+                        let clip_layer = drawing.layers.len() as u32;
+                        drawing.layers.push(Layer::Clip(bounds));
+                        following.push((at, Command::Glass(index)));
+                        drawing.commands.push(Command::Group {
+                            layer: clip_layer,
+                            children: 1,
+                        });
+                    } else {
+                        drawing.commands.push(Command::Glass(index));
+                    }
                     skip_glass_until = end;
                     continue;
                 }
+            }
+            if has_tabs
+                && matches!(step, Step::Fill { .. })
+                && let Ok(found) = scene.tabs.binary_search_by_key(&(at as u32), |look| look.command)
+                && let Some(programs) = crate::scene_lens::tab_programs(
+                    &scene.tabs[found],
+                    crate::geometry::Affine::IDENTITY,
+                    viewport,
+                    scale,
+                    1.,
+                )
+                && !programs.is_empty()
+            {
+                let mut first = None;
+                for bytes in programs {
+                    let program = drawing.push_program(bytes)?;
+                    let index = drawing.glass.len() as u32;
+                    drawing.glass.push(Glass {
+                        shadow: false,
+                        frost: None,
+                        program,
+                        panel: Quad::default(),
+                    });
+                    let command = Command::Glass(index);
+                    if first.is_none() {
+                        first = Some(command);
+                    } else {
+                        following.push((at, command));
+                    }
+                }
+                drawing.commands.push(first.unwrap());
+                continue;
             }
             if let Some((border_at, panel, radius, dark)) = baked_rim
                 && at == border_at
@@ -383,7 +571,7 @@ impl SceneDrawing {
                 Step::Group {
                     effect:
                         Effect::Mask {
-                            kind: MaskKind::Sweep | MaskKind::Shimmer,
+                            kind: kind @ (MaskKind::Sweep | MaskKind::Shimmer),
                             bounds,
                             operand,
                             ..
@@ -397,55 +585,30 @@ impl SceneDrawing {
                         .find(|(group, _)| *group as usize == at)
                         .map(|(_, band)| *band)
                         .or_else(|| entry.at(bounds.width, 0.));
-                    let layer = match band {
-                        None => Layer::Opacity(1.),
-                        Some(band) if !(bounds.width > 0. && band.reach > 0.) => {
-                            Layer::Opacity(band.rest.clamp(0., 1.) as f32)
+                    let layer = if let Some(band) = band {
+                        let mut area = Edges::frame(bounds);
+                        if kind == MaskKind::Sweep {
+                            area.left = area.left.min(viewport.x);
+                            area.right = area.right.max(viewport.x + viewport.width);
                         }
-                        Some(band) => {
-                            let mut positions = Vec::with_capacity(5);
-                            positions.push(0.0_f64);
-                            for x in [
-                                band.center - band.reach,
-                                band.center,
-                                band.center + band.reach,
-                            ] {
-                                let t = x / bounds.width;
-                                if t.is_finite() && t > 0. && t < 1. {
-                                    positions.push(t);
-                                }
-                            }
-                            positions.push(1.0_f64);
-                            positions.sort_by(f64::total_cmp);
-                            positions.dedup();
-                            if drawing.stops.len() + positions.len() > 1 << 20 {
-                                return Err(Error::Limit);
-                            }
-                            let range = TableRange {
-                                start: drawing.stops.len() as u32,
-                                count: positions.len() as u32,
-                            };
-                            drawing.stops.extend(positions.into_iter().map(|t| {
-                                let alpha = band.alpha(t * bounds.width).clamp(0., 1.);
-                                ColorStop {
-                                    at: t as f32,
-                                    color: packed([1., 1., 1., alpha], 1.),
-                                }
-                            }));
-                            let stencil = drawing.quad(Quad {
-                                shape: BoxShape {
-                                    frame: bounds,
+                        let stencil: Vec<_> = mask_strips::cut(band, area, mask_scale, [1., bounds.x])
+                            .into_iter()
+                            .map(|(frame, alpha)| {
+                                drawing.quad(Quad {
+                                    shape: BoxShape { frame, ..Default::default() },
+                                    color: packed([1., 1., 1., alpha.clamp(0., 1.)], 1.),
                                     ..Default::default()
-                                },
-                                gradient: Some(Gradient {
-                                    angle: 90.,
-                                    stops: range,
-                                }),
-                                ..Default::default()
-                            });
-                            extra_stencils.push((at, vec![stencil]));
-                            Layer::Mask { bounds, content: 0 }
+                                })
+                            })
+                            .collect();
+                        if stencil.is_empty() {
+                            Layer::Opacity(0.)
+                        } else {
+                            extra_stencils.push((at, stencil));
+                            Layer::Strips { content: 0 }
                         }
+                    } else {
+                        Layer::Opacity(1.)
                     };
                     let index = drawing.layers.len() as u32;
                     drawing.layers.push(layer);
@@ -711,6 +874,49 @@ impl SceneDrawing {
                                 .is_ok()) =>
                 {
                     drawing.content(item.instance, item.element, frame, viewport, None)
+                }
+                Step::Pixels { shell, picture, frame } => {
+                    let source = scene.pixels.get(picture as usize).ok_or(Error::Index)?;
+                    let pixels = Command::Pixels(drawing.pixels.len() as u32);
+                    drawing.pixels.push(PixelPicture {
+                        frame,
+                        source: source.clone(),
+                    });
+                    if shell.frame == frame && shell.radii == [0.; 4] {
+                        pixels
+                    } else {
+                        let layer = drawing.layers.len() as u32;
+                        drawing.layers.push(clip(shell));
+                        following.push((at, pixels));
+                        Command::Group { layer, children: 1 }
+                    }
+                }
+                Step::Control { kind: Kind::Segments, frame } => {
+                    let page = resources.layout().ok_or(Error::Resource)?;
+                    let (titles, _) = page.segment_titles(item.element).ok_or(Error::Resource)?;
+                    if crate::scene_lens::has_segment_size(titles) {
+                        return Err(Error::SegmentsGlass);
+                    }
+                    let list = if titles.labels.is_empty() {
+                        DisplayList::default()
+                    } else {
+                        resources.step_fills(item.instance).ok_or(Error::Resource)?
+                    };
+                    if drawing.commands.len() + following.len() + list.commands.len() > MAX_COMMANDS {
+                        return Err(Error::Limit);
+                    }
+                    let mut commands = drawing.embed(list)?.into_iter();
+                    let first = if let Some(back) = page.paint(item.element).background.shown() {
+                        drawing.quad(Quad {
+                            shape: BoxShape::segment(frame),
+                            color: packed(page.theme.rgba(back), 1.),
+                            ..Quad::default()
+                        })
+                    } else {
+                        commands.next().unwrap_or_else(|| drawing.quad(Quad::default()))
+                    };
+                    following.extend(commands.map(|command| (at, command)));
+                    first
                 }
                 Step::Control {
                     kind: Kind::Scene3D,
@@ -1513,7 +1719,8 @@ impl SceneDrawing {
             };
             drawing.commands.push(cmd);
         }
-        if !following.is_empty()
+        if !preceding.is_empty()
+            || !following.is_empty()
             || !extra_stencils.is_empty()
             || scene
                 .masks
@@ -1524,6 +1731,7 @@ impl SceneDrawing {
                 scene,
                 &mut drawing.commands,
                 &mut drawing.layers,
+                &preceding,
                 &following,
                 &extra_stencils,
             )?;
@@ -1531,7 +1739,287 @@ impl SceneDrawing {
         drawing
             .list()
             .validate_layers(drawing.content.layers.len())?;
+        if !drawing.pixels.is_empty() && !drawing.layers.is_empty() {
+            drawing.place_pixels()?;
+        }
         Ok(drawing)
+    }
+
+    fn place_pixels(&mut self) -> Result<(), Error> {
+        use crate::geometry::Affine;
+
+        for (at, &cmd) in self.commands.iter().enumerate().rev() {
+            let Command::Group { layer, children } = cmd else {
+                continue;
+            };
+            let Layer::Transform(t) = self.layers[layer as usize] else {
+                continue;
+            };
+            if t == Affine::IDENTITY || !t.straight() {
+                continue;
+            }
+            let group = &self.commands[at + 1..][..children as usize];
+            if !group.iter().all(|&child| match child {
+                Command::Pixels(_) => true,
+                Command::Group { layer, .. } => {
+                    matches!(self.layers[layer as usize], Layer::Transform(t) if t == Affine::IDENTITY)
+                }
+                _ => false,
+            }) {
+                continue;
+            }
+            for &child in group {
+                if let Command::Pixels(i) = child {
+                    let picture = &mut self.pixels[i as usize];
+                    picture.frame = t.bounds(picture.frame);
+                    if !frame_ok(picture.frame) {
+                        return Err(Error::Geometry);
+                    }
+                }
+            }
+            self.layers[layer as usize] = Layer::Transform(Affine::IDENTITY);
+        }
+        Ok(())
+    }
+
+    fn push_program(&mut self, bytes: Vec<u8>) -> Result<TableRange, Error> {
+        if self.programs.len() + bytes.len() > 64 << 20 {
+            return Err(Error::Limit);
+        }
+        let start = self.programs.len() as u32;
+        let count = bytes.len() as u32;
+        self.programs.extend_from_slice(&bytes);
+        Ok(TableRange { start, count })
+    }
+
+    fn glass_group(
+        &mut self,
+        ctx: &GlassGroupContext<'_>,
+        at: usize,
+        index: usize,
+        joined: &mut Vec<usize>,
+        preceding: &mut Vec<(usize, Command)>,
+    ) -> Result<(), Error> {
+        let GlassGroupContext {
+            scene,
+            layout,
+            anchors,
+            viewport,
+            scale,
+            active,
+        } = *ctx;
+        let (range, spacing) = scene.glass_groups[index];
+        let Some(limit) = at
+            .checked_add(range.count as usize)
+            .filter(|&last| last <= scene.commands.len())
+        else {
+            return Ok(());
+        };
+        if !(spacing.is_finite() && spacing > 0.) {
+            return Ok(());
+        }
+        let mut panels = Vec::new();
+        let mut starts = Vec::new();
+        let mut transforms: Vec<(usize, crate::geometry::Affine)> = Vec::new();
+        let mut blocked = Vec::<u32>::new();
+        let mut common = None;
+        let mut nested = index + 1;
+        let mut cursor = at;
+        let is_blocked = |element: u32, blocked: &[u32]| {
+            if blocked.is_empty() {
+                return false;
+            }
+            if blocked.contains(&element) {
+                return true;
+            }
+            let Some(layout) = layout else { return false };
+            let nodes = &layout.layout.tree.nodes;
+            let mut current = nodes.get(element as usize).map_or(u32::MAX, |n| n.parent);
+            for _ in 0..nodes.len() {
+                if blocked.contains(&current) {
+                    return true;
+                }
+                let Some(node) = nodes.get(current as usize) else {
+                    return false;
+                };
+                current = node.parent;
+            }
+            false
+        };
+        while cursor < limit {
+            while transforms.last().is_some_and(|(last, _)| *last <= cursor) {
+                transforms.pop();
+            }
+            while scene
+                .glass_groups
+                .get(nested)
+                .is_some_and(|(r, _)| (r.start as usize) < cursor)
+            {
+                nested += 1;
+            }
+            if let Some(&(sub, _)) = scene
+                .glass_groups
+                .get(nested)
+                .filter(|(r, _)| r.start as usize == cursor)
+            {
+                let Some(end) = cursor
+                    .checked_add(sub.count as usize)
+                    .filter(|&end| end <= limit)
+                else {
+                    return Ok(());
+                };
+                nested += 1;
+                if sub.count > 0 {
+                    cursor = end;
+                }
+                continue;
+            }
+            let t = transforms
+                .last()
+                .map_or(crate::geometry::Affine::IDENTITY, |v| v.1);
+            let Some(command) = scene.commands.get(cursor) else {
+                return Ok(());
+            };
+            if is_blocked(command.element, &blocked) {
+                if let Step::Group { end, .. } = command.step {
+                    if end as usize <= cursor || end as usize > limit {
+                        return Ok(());
+                    }
+                    cursor = end as usize;
+                } else {
+                    cursor += 1;
+                }
+                continue;
+            }
+            if let Step::Group {
+                effect: Effect::Transform(tr),
+                end,
+            } = command.step
+            {
+                if end as usize <= cursor || end as usize > limit {
+                    return Ok(());
+                }
+                let next = crate::geometry::Affine {
+                    a: tr.a,
+                    b: tr.b,
+                    c: tr.c,
+                    d: tr.d,
+                    tx: tr.tx,
+                    ty: tr.ty,
+                };
+                transforms.push((end as usize, next.then(t)));
+                cursor += 1;
+                continue;
+            }
+            let Ok(i) = scene
+                .glass
+                .binary_search_by_key(&(cursor as u32), |(r, _)| r.start)
+            else {
+                if matches!(command.step, Step::Group { .. }) {
+                    return Ok(());
+                }
+                if matches!(
+                    command.step,
+                    Step::Fill { .. }
+                        | Step::Shade { .. }
+                        | Step::Shadow { .. }
+                        | Step::Path { fill: Some(_), .. }
+                        | Step::Path {
+                            stroke: Some(_),
+                            ..
+                        }
+                ) {
+                    if layout.is_none() {
+                        return Ok(());
+                    }
+                    blocked.push(command.element);
+                }
+                cursor += 1;
+                continue;
+            };
+            let (g_range, style) = scene.glass[i];
+            let Some(last) = (g_range.count > 0)
+                .then(|| cursor.checked_add(g_range.count as usize))
+                .flatten()
+                .filter(|&v| v <= limit)
+            else {
+                return Ok(());
+            };
+            let is_segment = scene.commands.get(last).is_some_and(|next| {
+                next.element == command.element
+                    && matches!(next.step, Step::Control { kind: Kind::Segments, .. })
+            }) && layout
+                .and_then(|p| p.segment_titles(command.element))
+                .is_some_and(|(titles, _)| crate::scene_lens::has_segment_size(titles));
+            if !style.lens
+                || style.baked
+                || style.clip
+                || is_segment
+                || !t.straight()
+                || (t.a - t.d).abs() >= 1e-6
+                || t.a <= 0.
+            {
+                if let Some(layout) = layout
+                    && !layout.layout.tree.children(command.element).is_empty()
+                {
+                    blocked.push(command.element);
+                }
+                cursor = last;
+                continue;
+            }
+            if panels.len() >= 16 {
+                break;
+            }
+            let Some(slice) = scene.commands.get(cursor..last) else {
+                return Ok(());
+            };
+            let Some(panel) = slice.iter().enumerate().find_map(|(offset, c)| match c.step {
+                Step::Fill { shell, .. } => Some(crate::scene_lens::Panel {
+                    frame: t.bounds(shell.frame),
+                    radius: style.radius.unwrap_or(shell.radii[0]) * t.magnitude(),
+                    path: None,
+                }),
+                Step::Path { frame, path, .. } => Some(crate::scene_lens::Panel {
+                    frame: t.bounds(anchors.frame(cursor + offset, frame)),
+                    radius: 0.,
+                    path: Some(scene.paths.get(path as usize)?.text()?.as_ref()),
+                }),
+                _ => None,
+            }) else {
+                return Ok(());
+            };
+            panels.push(panel);
+            starts.push(cursor);
+            common.get_or_insert(style);
+            cursor = last;
+        }
+        if panels.len() < 2 {
+            return Ok(());
+        }
+        let Some(style) = common else {
+            return Ok(());
+        };
+        let tint = if style.clear {
+            style.tint
+        } else {
+            scene.glass_tint(style)
+        };
+        if let Some(bytes) = crate::scene_lens::group_program(
+            style, tint, &panels, spacing, viewport, scale, 1., active, 1.,
+        ) {
+            let program = self.push_program(bytes)?;
+            let idx = self.glass.len() as u32;
+            self.glass.push(Glass {
+                shadow: false,
+                frost: None,
+                program,
+                panel: Quad::default(),
+            });
+            preceding.push((at, Command::Glass(idx)));
+            joined.extend(starts);
+            joined.sort_unstable();
+        }
+        Ok(())
     }
 
     fn quad(&mut self, quad: Quad) -> Command {
@@ -1577,6 +2065,7 @@ impl SceneDrawing {
             pictures: &self.pictures,
             shader_fills: &self.shader_fills,
             text: &self.text,
+            pixels: &self.pixels,
             gradients: &self.gradients,
             stops: &self.stops,
             shaders: &self.shaders,

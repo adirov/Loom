@@ -5,13 +5,6 @@ import XCTest
 @testable import LoomUI
 
 final class StepSliderTests: StepSliderTestCase {
-    private struct Hosted {
-        let view: LoomView
-        let element: Element
-        let layer: StepSliderLayer
-        var pending: [(TimeInterval, DispatchWorkItem)]
-    }
-
     private func makeView(value: Int = 1, steps: String = "[\"1h\", \"1d\", \"1w\", \"Never\"]", markers: String = "[]", extra: String = "") throws -> (LoomView, Element, StepSliderLayer) {
         let source = """
         state v = \(value)

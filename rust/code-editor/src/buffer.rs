@@ -1,6 +1,6 @@
 use crate::lines::LineOffsetIndex;
 use crate::range::NsRange;
-use crate::text::{CR, LF, composed, string, units};
+use crate::text::{CR, character_at, composed, string, units};
 use crate::typing::{CodeEdit, CodeTyping, Syntax};
 use std::ops::Range;
 
@@ -369,7 +369,7 @@ impl CodeBuffer {
         let removed = self.text[range.location..range.max()].to_vec();
         let before = self.selection;
         self.write(inserted, range);
-        let after = next.unwrap_or(NsRange::new(start + inserted.len(), 0));
+        let after = next.unwrap_or_else(|| NsRange::new(self.boundary(start + inserted.len(), true), 0));
         let merges = typed
             && removed.is_empty()
             && self.done.last().is_some_and(|last| last.is_typed && last.written().max() == start);
@@ -468,15 +468,30 @@ impl CodeBuffer {
     }
 
     fn character(&self, offset: usize) -> NsRange {
-        let unit = self.text[offset];
-        if unit == CR && offset + 1 < self.length() && self.text[offset + 1] == LF {
-            return NsRange::new(offset, 2);
+        let splits = |at: usize| {
+            character_at(&self.text, at - 1)
+                .zip(character_at(&self.text, at))
+                .is_some_and(|(before, after)| loom_strings::splits_between(before, after))
+        };
+        let mut start = offset;
+        while start > 0 && !splits(start) {
+            start -= 1;
         }
-        if unit == LF && offset > 0 && self.text[offset - 1] == CR {
-            return NsRange::new(offset - 1, 2);
+        let mut end = offset + 1;
+        while end < self.length() && !splits(end) {
+            end += 1;
         }
-        let range = composed(&self.text, offset);
-        NsRange::new(range.start, range.len())
+        if end == start + 1 {
+            return NsRange::new(start, 1);
+        }
+        for character in loom_strings::characters(&string(&self.text[start..end])) {
+            let length = character.encode_utf16().count();
+            if offset < start + length {
+                return NsRange::new(start, length);
+            }
+            start += length;
+        }
+        NsRange::new(end, 0)
     }
 
     fn step(&self, offset: usize, forward: bool) -> usize {

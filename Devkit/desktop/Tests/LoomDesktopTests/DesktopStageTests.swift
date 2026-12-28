@@ -1,5 +1,5 @@
 @testable import LoomDesktop
-@testable import LoomRenderer
+@_spi(PixelProof) @testable import LoomRenderer
 import CLoomHost
 import LoomAudio
 import LoomCompiler
@@ -2897,11 +2897,15 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
     #endif
 
-    private func sampledColors(at points: [(Int, Int)], channels: Int = 4, settled: Bool = false) throws -> [[UInt8]] {
+    private func sampledColors(at points: [(Int, Int)], settled: Bool = false) throws -> [[UInt8]] {
         if settled { settle() } else { draw() }
-        let root = try XCTUnwrap(stage.screen.runtime.root)
-        let image = try XCTUnwrap(stage.screen.picture(of: root, scale: 1))
-        return points.map { x, y in Array(image.pixels[(y * image.bytesPerRow + x * 4)...].prefix(channels)) }
+        let image = try XCTUnwrap(stage.screen.picture(of: XCTUnwrap(stage.screen.runtime.root), scale: 1))
+        return points.map { x, y in Array(image.pixels[(y * image.bytesPerRow + x * 4)...].prefix(4)) }
+    }
+
+    private func windowColors(at points: [(Int, Int)]) throws -> [[UInt8]] {
+        let shot = try XCTUnwrap(TestPNG.decode(paintedData(size) { _ in self.settle() }))
+        return points.map { let ink = shot.rgb($0, $1); return [ink.b, ink.g, ink.r, 255].map(UInt8.init) }
     }
 
     func testRaisedPartsAreDrawnOverAHostedViewThatHasTheCornersOfItsPlace() throws {
@@ -2924,15 +2928,14 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual([content.cornerRadius, content.masksToBounds ? 1 : 0], [20, 1])
         let points = [(1, 1), (40, 10), (40, 40), (40, 75), (1, 78)]
         let paper: [UInt8] = [255, 255, 255, 255], red: [UInt8] = [0, 0, 255, 255], blue: [UInt8] = [255, 0, 0, 255]
-        XCTAssertEqual(try sampledColors(at: points), [paper, red, blue, blue, paper])
-        XCTAssertEqual(try sampledColors(at: points), [paper, red, blue, blue, paper])
+        for _ in 0 ..< 2 { XCTAssertEqual(try windowColors(at: points), [paper, red, blue, blue, paper]) }
         view.runtime.set("title", .bool(false))
         settle()
-        XCTAssertEqual(try sampledColors(at: points), [paper, blue, blue, blue, paper])
+        XCTAssertEqual(try windowColors(at: points), [paper, blue, blue, blue, paper])
         view.runtime.set("corner", .double(0))
         settle()
         XCTAssertEqual(content.cornerRadius, 0)
-        XCTAssertEqual(try sampledColors(at: points), [blue, blue, blue, blue, blue])
+        XCTAssertEqual(try windowColors(at: points), [blue, blue, blue, blue, blue])
     }
 
     func testADocumentIsDrawnOverAViewSunkUnderItAndItsLoweredPartsStayBelow() throws {
@@ -2958,11 +2961,10 @@ final class DesktopStageTests: LayerWindowTestCase {
         view.media = { slot, _ in LoomViewSlot(slot.style.image == "sunk" ? sunk : field) }
         try show(view)
         let points = [(10, 10), (10, 40), (70, 40), (70, 65), (10, 75)]
-        let red: [UInt8] = [0, 0, 255], blue: [UInt8] = [255, 0, 0], yellow: [UInt8] = [0, 255, 255], green: [UInt8] = [0, 255, 0], cyan: [UInt8] = [255, 255, 0]
-        XCTAssertEqual(try sampledColors(at: points, channels: 3), [blue, blue, yellow, green, cyan])
+        let red: [UInt8] = [0, 0, 255, 255], blue: [UInt8] = [255, 0, 0, 255], yellow: [UInt8] = [0, 255, 255, 255], green: [UInt8] = [0, 255, 0, 255], cyan: [UInt8] = [255, 255, 0, 255]
+        XCTAssertEqual(try windowColors(at: points), [blue, blue, yellow, green, cyan])
         sunk.layer?.zPosition = -1
-        func window() throws -> [[UInt8]] { let shot = try XCTUnwrap(TestPNG.decode(paintedData(size) { _ in self.draw() })); return points.map { let ink = shot.rgb($0, $1); return [ink.b, ink.g, ink.r].map(UInt8.init) } }
-        for _ in 0 ..< 2 { XCTAssertEqual(try window(), [red, blue, yellow, green, cyan]) }
+        for _ in 0 ..< 2 { XCTAssertEqual(try windowColors(at: points), [red, blue, yellow, green, cyan]) }
         for y in [Float(10), 40, 65] { press(40, y) }
         XCTAssertEqual(heard, ["header", "history", "field"])
     }
@@ -2974,35 +2976,36 @@ final class DesktopStageTests: LayerWindowTestCase {
         return parts[0] > 220 && parts[1] < 80 && parts[2] < 60 && parts.dropFirst(3).allSatisfy { $0 == 255 }
     }
 
-    private func blue(_ contents: String, _ hosting: Hosting, of page: String = "Rect().fill(\"#0000ff\").fillWidth().fillHeight()", overflows: Bool = false, at points: [(Int, Int)], after change: (LoomView) -> Void = { _ in }) throws -> [Bool] {
+    private func checkBlue(_ source: String, _ expected: [Bool], at points: [(Int, Int)], hosts: [Hosting] = Hosting.allCases,
+                            of page: String = "Rect().fill(\"#0000ff\").fillWidth().fillHeight()", overflows: Bool = false, scroll: CGFloat? = nil) throws {
         hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
-        let source = "ZStack(alignment: .topLeading) {\n\(contents)\n}.fillWidth().fillHeight()"
-        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 200, height: 200), trust: .app)
-        let content = LoomView(document: try LoomCompiler.compile(page), context: context(.standard), trust: .app)
-        switch hosting {
-        case .view: view.media = { _, _ in LoomViewSlot(content) }
-        case .layer:
-            let wash = LoomHostedArtwork()
-            wash.layer.backgroundColor = LoomColor(red: 0, green: 0, blue: 1, alpha: 1)
-            view.hostedLayers = { $0.kind == .media ? wash : nil }
-        case .document:
-            let host = LoomLayerHost(document: content.runtime.document, trust: .app)
-            if overflows { (host.view.masksToBounds, host.view.backgroundColor) = (false, LoomColor(red: 0, green: 0, blue: 1, alpha: 1)) }
-            view.hostedLayers = { e in
-                host.size = e.frame.size
-                return e.kind == .media ? LoomHostedArtwork(host.layer, playsMedia: false) : nil
+        for hosting in hosts {
+            let view = try hosted("ZStack(alignment: .topLeading) {\n\(source)\n}.fillWidth().fillHeight()", CGRect(x: 0, y: 0, width: 200, height: 200))
+            let content = LoomView(document: try LoomCompiler.compile(page), context: context(.standard), trust: .app)
+            switch hosting {
+            case .view: view.media = { _, _ in LoomViewSlot(content) }
+            case .layer:
+                let wash = LoomHostedArtwork()
+                wash.layer.backgroundColor = LoomColor(red: 0, green: 0, blue: 1, alpha: 1)
+                view.hostedLayers = { $0.kind == .media ? wash : nil }
+            case .document:
+                let host = LoomLayerHost(document: content.runtime.document, trust: .app)
+                if overflows { (host.view.masksToBounds, host.view.backgroundColor) = (false, LoomColor(red: 0, green: 0, blue: 1, alpha: 1)) }
+                view.hostedLayers = { e in
+                    host.size = e.frame.size
+                    return e.kind == .media ? LoomHostedArtwork(host.layer, playsMedia: false) : nil
+                }
             }
+            try show(view)
+            if let scroll { _ = view.scroll(id: "list", toOffset: scroll, animated: false) }
+            XCTAssertEqual(try sampledColors(at: points, settled: true).map { isBlue($0) }, expected, "\(hosting) \(source)")
+            window.root.subviews.forEach { $0.removeFromSuperview() }
         }
-        try show(view)
-        change(view)
-        let samples = try sampledColors(at: points, settled: true)
-        window.root.subviews.forEach { $0.removeFromSuperview() }
-        return samples.map { isBlue($0) }
     }
 
     func testAHostedDocumentThatDoesNotClipKeepsItsColorInItsFrame() throws {
         let slot = "Media(\"slot\").frame(width: 80, height: 80).margin(leading: 20, top: 20)", part = "ZStack(alignment: .topLeading) { Rect().fill(\"#0000ff\").frame(width: 20, height: 20).margin(leading: 90) }.fillWidth().fillHeight()"
-        XCTAssertEqual(try blue(slot, .document, of: part, overflows: true, at: [(10, 10), (30, 30), (90, 90), (120, 30), (120, 90)]), [false, true, true, true, false])
+        try checkBlue(slot, [false, true, true, true, false], at: [(10, 10), (30, 30), (90, 90), (120, 30), (120, 90)], hosts: [.document], of: part, overflows: true)
     }
 
     func testAHostedLayerLiesWhereThePageNamesIt() throws {
@@ -3011,25 +3014,17 @@ final class DesktopStageTests: LayerWindowTestCase {
         Media("slot").frame(width: 80, height: 80).margin(leading: 20, top: 20)
         Rect().fill("#00ff00").frame(width: 20, height: 20).margin(leading: 50, top: 50)
         """
-        for hosting in [Hosting.layer, .document] {
-            XCTAssertEqual(try blue(source, hosting, at: [(10, 10), (30, 30), (60, 60), (90, 90), (110, 110)]), [false, true, false, true, false], "\(hosting)")
-        }
+        try checkBlue(source, [false, true, false, true, false], at: [(10, 10), (30, 30), (60, 60), (90, 90), (110, 110)], hosts: [.layer, .document])
     }
 
     func testARoundedCardCutsTheCornersOfAHostedViewThatCoversOnlyItsTop() throws {
-        let source = """
-        VStack(spacing: 0, alignment: .leading) { Media("slot").id("slot").frame(width: 80, height: 50); Rect().fill("#00ff00").frame(width: 80, height: 30) }.frame(width: 80, height: 80).cornerRadius(20).clip()
-        """
-        for hosting in Hosting.allCases {
-            XCTAssertEqual(try blue(source, hosting, at: [(1, 1), (78, 1), (40, 1), (1, 25), (1, 48), (78, 48), (40, 55)]), [false, false, true, true, true, true, false], "\(hosting)")
-        }
+        let source = ##"VStack(spacing: 0, alignment: .leading) { Media("slot").id("slot").frame(width: 80, height: 50); Rect().fill("#00ff00").frame(width: 80, height: 30) }.frame(width: 80, height: 80).cornerRadius(20).clip()"##
+        try checkBlue(source, [false, false, true, true, true, true, false], at: [(1, 1), (78, 1), (40, 1), (1, 25), (1, 48), (78, 48), (40, 55)])
     }
 
     func testEachCornerOfACardCutsAHostedViewByItsOwnRadius() throws {
-        let source = """
-        ZStack { Media("slot").id("slot").frame(width: 80, height: 80) }.frame(width: 80, height: 80).cornerRadius(topLeading: 30, topTrailing: 0, bottomLeading: 0, bottomTrailing: 12).clip()
-        """
-        for hosting in Hosting.allCases { XCTAssertEqual(try blue(source, hosting, at: [(5, 5), (12, 12), (78, 1), (1, 78), (78, 78), (74, 74)]), [false, true, true, true, false, true], "\(hosting)") }
+        let source = ##"ZStack { Media("slot").id("slot").frame(width: 80, height: 80) }.frame(width: 80, height: 80).cornerRadius(topLeading: 30, topTrailing: 0, bottomLeading: 0, bottomTrailing: 12).clip()"##
+        try checkBlue(source, [false, true, true, true, false, true], at: [(5, 5), (12, 12), (78, 1), (1, 78), (78, 78), (74, 74)])
     }
 
     func testAHostedViewIsCutByTwoRoundedCardsAtOnce() throws {
@@ -3038,9 +3033,7 @@ final class DesktopStageTests: LayerWindowTestCase {
             ZStack(alignment: .topLeading) { Media("slot").id("slot").frame(width: 100, height: 100) }.frame(width: 100, height: 60).cornerRadius(topLeading: 0, topTrailing: 0, bottomLeading: 20, bottomTrailing: 20).clip()
         }.frame(width: 80, height: 80).cornerRadius(20).clip()
         """
-        for hosting in Hosting.allCases {
-            XCTAssertEqual(try blue(source, hosting, at: [(1, 1), (78, 1), (1, 58), (78, 58), (40, 30), (40, 70)]), [false, false, false, true, true, false], "\(hosting)")
-        }
+        try checkBlue(source, [false, false, false, true, true, false], at: [(1, 1), (78, 1), (1, 58), (78, 58), (40, 30), (40, 70)])
     }
 
     func testARoundedListCutsAHostedViewAsItScrollsUnderTheEdge() throws {
@@ -3050,10 +3043,8 @@ final class DesktopStageTests: LayerWindowTestCase {
         }.id("list").frame(width: 80, height: 80).cornerRadius(20).clip()
         """
         let points = [(1, 1), (1, 31), (1, 78), (40, 78), (40, 1), (40, 45)]
-        for hosting in Hosting.allCases {
-            XCTAssertEqual(try blue(source, hosting, at: points), [false, true, false, true, false, true], "\(hosting)")
-            XCTAssertEqual(try blue(source, hosting, at: points) { _ = $0.scroll(id: "list", toOffset: 40, animated: false) }, [false, true, false, false, true, false], "\(hosting)")
-        }
+        try checkBlue(source, [false, true, false, true, false, true], at: points)
+        try checkBlue(source, [false, true, false, false, true, false], at: points, scroll: 40)
     }
 
     func testAHostedViewKeepsItsOwnCornersWhilePartOfItIsScrolledAway() throws {
@@ -3062,10 +3053,8 @@ final class DesktopStageTests: LayerWindowTestCase {
             VStack(spacing: 0, alignment: .leading) { Media("slot").id("slot").frame(width: 80, height: 60).cornerRadius(20).clip(); Rect().fill("#00ff00").frame(width: 80, height: 100) }
         }.id("list").frame(width: 80, height: 80)
         """
-        for hosting in Hosting.allCases {
-            XCTAssertEqual(try blue(source, hosting, at: [(1, 1), (1, 30), (1, 58), (78, 58)]), [false, true, false, false], "\(hosting)")
-            XCTAssertEqual(try blue(source, hosting, at: [(1, 1), (78, 1), (1, 38), (78, 38), (40, 38)]) { _ = $0.scroll(id: "list", toOffset: 20, animated: false) }, [true, true, false, false, true], "\(hosting)")
-        }
+        try checkBlue(source, [false, true, false, false], at: [(1, 1), (1, 30), (1, 58), (78, 58)])
+        try checkBlue(source, [true, true, false, false, true], at: [(1, 1), (78, 1), (1, 38), (78, 38), (40, 38)], scroll: 20)
     }
 
     func testARoundedHostViewCutsAViewThatFillsOnlyItsTop() throws {
@@ -3083,6 +3072,7 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     private func filmPage(_ source: String, heard: @escaping (String) -> Void) throws -> LoomView {
+        hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
         let inks = ["film": "#0000ff", "bar": "#00ff00"]
         let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 80), trust: .app)
         view.onEmit = { name, _ in heard(name) }
@@ -3098,15 +3088,9 @@ final class DesktopStageTests: LayerWindowTestCase {
         return view
     }
 
-    private func inks(_ points: [(Int, Int)]) throws -> [String] {
-        let names: [[UInt8]: String] = [[0, 0, 255]: "red", [255, 0, 0]: "blue", [0, 255, 0]: "green", [0, 255, 255]: "yellow", [255, 0, 255]: "pink", [255, 255, 255]: "paper"]
-        return try sampledColors(at: points, channels: 3, settled: true).map { names[$0] ?? "\($0)" }
-    }
-
     private func press(_ x: Float, _ y: Float) { for kind: UInt32 in 0...2 { mouse(kind, x, y, 0, kind == 0 ? 0 : 1, 0) } }
 
     func testContentOverAHostedViewOfAScrollLiesOverItAndTakesItsPresses() throws {
-        hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
         var heard: [String] = []
         let view = try filmPage("""
         ZStack(alignment: .topLeading) {
@@ -3125,18 +3109,18 @@ final class DesktopStageTests: LayerWindowTestCase {
         }.fillWidth().fillHeight()
         """) { heard.append($0) }
         let points = [(10, 30), (40, 30), (10, 52), (10, 62)]
-        XCTAssertEqual(try inks(points), ["blue", "blue", "blue", "green"])
+        XCTAssertEqual(try colors(points, settled: true), ["blue", "blue", "blue", "green"])
         press(10, 30)
         XCTAssertEqual(heard, ["film"])
         view.mediaFollowsScroll = true
-        XCTAssertEqual(try inks(points), ["blue", "blue", "blue", "green"])
+        XCTAssertEqual(try colors(points, settled: true), ["blue", "blue", "blue", "green"])
         view.liftsContentOverMedia = true
-        XCTAssertEqual(try inks(points), ["red", "blue", "pink", "green"])
+        XCTAssertEqual(try colors(points, settled: true), ["red", "blue", "pink", "green"])
         heard = []
         for (x, y) in [(10, 30), (40, 30), (10, 52), (10, 62)] as [(Float, Float)] { press(x, y) }
         XCTAssertEqual(heard, ["label", "film", "bar"])
         view.scroll(id: "page", toOffset: 15, animated: false)
-        XCTAssertEqual(try inks([(10, 5), (10, 15), (10, 30), (10, 40), (10, 62)]), ["paper", "red", "blue", "pink", "green"])
+        XCTAssertEqual(try colors([(10, 5), (10, 15), (10, 30), (10, 40), (10, 62)], settled: true), ["paper", "red", "blue", "pink", "green"])
         heard = []
         press(10, 5)
         press(10, 15)
@@ -3144,11 +3128,10 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(heard, ["label", "film"])
         view.scroll(id: "page", toOffset: 0, animated: false)
         view.liftsContentOverMedia = false
-        XCTAssertEqual(try inks(points), ["blue", "blue", "blue", "green"])
+        XCTAssertEqual(try colors(points, settled: true), ["blue", "blue", "blue", "green"])
     }
 
     func testRowsDrawnBeforeAreLiftedOverTheirHostedViewsToo() throws {
-        hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
         let view = try filmPage("""
         state rows = [1, 2, 3, 4]
         state shown = true
@@ -3164,20 +3147,19 @@ final class DesktopStageTests: LayerWindowTestCase {
         }.id("page").frame(width: 80, height: 80)
         """) { _ in }
         let points = [(10, 5), (40, 5), (10, 45), (40, 45)]
-        XCTAssertEqual(try inks(points), ["blue", "blue", "blue", "blue"])
+        XCTAssertEqual(try colors(points, settled: true), ["blue", "blue", "blue", "blue"])
         view.mediaFollowsScroll = true
         view.liftsContentOverMedia = true
-        XCTAssertEqual(try inks(points), ["red", "blue", "red", "blue"])
+        XCTAssertEqual(try colors(points, settled: true), ["red", "blue", "red", "blue"])
         view.scroll(id: "page", toOffset: 20, animated: false)
-        XCTAssertEqual(try inks([(10, 5), (10, 25), (10, 65)]), ["blue", "red", "red"])
+        XCTAssertEqual(try colors([(10, 5), (10, 25), (10, 65)], settled: true), ["blue", "red", "red"])
         view.runtime.set("shown", .bool(false))
-        XCTAssertEqual(try inks([(10, 25), (40, 25)]), ["red", "paper"])
+        XCTAssertEqual(try colors([(10, 25), (40, 25)], settled: true), ["red", "paper"])
         view.runtime.set("shown", .bool(true))
-        XCTAssertEqual(try inks([(10, 25), (40, 25)]), ["red", "blue"])
+        XCTAssertEqual(try colors([(10, 25), (40, 25)], settled: true), ["red", "blue"])
     }
 
     func testAPartAboveTheNativesOfAScrollIsRaisedOnlyWhenTheViewAllowsIt() throws {
-        hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
         var heard: [String] = []
         let view = try filmPage("""
         ZStack(alignment: .topLeading) {
@@ -3193,15 +3175,15 @@ final class DesktopStageTests: LayerWindowTestCase {
         }.fillWidth().fillHeight()
         """) { heard.append($0) }
         let points = [(10, 15), (40, 15), (10, 5), (75, 5)]
-        XCTAssertEqual(try inks(points), ["blue", "blue", "green", "pink"])
+        XCTAssertEqual(try colors(points, settled: true), ["blue", "blue", "green", "pink"])
         press(10, 15)
         view.aboveNativesInScrolls = true
-        XCTAssertEqual(try inks(points), ["red", "blue", "green", "pink"])
+        XCTAssertEqual(try colors(points, settled: true), ["red", "blue", "green", "pink"])
         press(10, 15)
         press(40, 15)
         XCTAssertEqual(heard, ["film", "label", "film"])
         view.scroll(id: "page", toOffset: 10, animated: false)
-        XCTAssertEqual(try inks([(10, 5), (10, 15), (10, 25)]), ["green", "red", "blue"])
+        XCTAssertEqual(try colors([(10, 5), (10, 15), (10, 25)], settled: true), ["green", "red", "blue"])
     }
 
     func testAViewRoundsOnlyTheCornersItsMaskNames() throws {
@@ -3293,18 +3275,24 @@ final class DesktopStageTests: LayerWindowTestCase {
         return (view, content, try XCTUnwrap(view.element(id: "part")))
     }
 
-    private func colors(_ points: [(x: Int, y: Int)]) throws -> [String] {
-        let names: [[UInt8]: String] = [[0, 255, 255, 255]: "yellow", [0, 255, 0, 255]: "green", [0, 0, 255, 255]: "red", [255, 0, 0, 255]: "blue", [255, 255, 255, 255]: "paper"]
-        return try sampledColors(at: points).map { names[$0] ?? "\($0)" }
+    private func colors(_ points: [(x: Int, y: Int)], settled: Bool = false) throws -> [String] {
+        let names: [[UInt8]: String] = [[0, 0, 255, 255]: "red", [255, 0, 0, 255]: "blue", [0, 255, 0, 255]: "green", [0, 255, 255, 255]: "yellow", [255, 0, 255, 255]: "pink", [255, 255, 255, 255]: "paper"]
+        return try (settled ? windowColors(at: points) : sampledColors(at: points)).map { names[$0] ?? "\($0)" }
+    }
+
+    @discardableResult
+    private func present(_ part: Element, in view: LoomView, _ order: LoomHostView.Order = .above, frame: CGRect = CGRect(x: 100, y: 210, width: 40, height: 40)) throws -> LoomPresentationHost {
+        let host = LoomPresentationHost(frame: frame)
+        try XCTUnwrap(view.superview).addSubview(host, positioned: order, relativeTo: view)
+        view.setPresentationHosts([(part, host)])
+        return host
     }
 
     func testAPresentedElementIsDrawnOnceInItsHostWithItsHostedViewUnderItsForeground() throws {
-        let (view, content, part) = try presented(), page = try XCTUnwrap(view.superview)
+        let (view, content, part) = try presented()
         let here = [(x: 15, y: 40), (x: 15, y: 15), (x: 40, y: 40), (x: 40, y: 15)], there = here.map { (x: $0.x + 90, y: $0.y + 200) }
         XCTAssertEqual(try colors(here + there), ["green", "red", "blue", "red", "paper", "paper", "paper", "paper"])
-        let host = LoomPresentationHost(frame: CGRect(x: 100, y: 210, width: 40, height: 40))
-        page.addSubview(host)
-        view.setPresentationHosts([(part, host)])
+        let host = try present(part, in: view)
         XCTAssertTrue(content.superview?.superview === host || content.superview === host)
         XCTAssertEqual(try colors(here + there), ["yellow", "yellow", "yellow", "yellow", "green", "red", "blue", "red"])
         host.frame.origin.x = 60
@@ -3318,12 +3306,11 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     func testAnElementOverOrBesideASunkViewIsStillDrawnOnlyInItsHost() throws {
         for extra in ["", ".aboveNatives()"] {
-            let (view, _, part) = try presented(extra), page = try XCTUnwrap(view.superview), sunk = LoomHostView(frame: CGRect(x: 150, y: 150, width: 10, height: 10)), host = LoomPresentationHost(frame: CGRect(x: 100, y: 210, width: 40, height: 40))
+            let (view, _, part) = try presented(extra), sunk = LoomHostView(frame: CGRect(x: 150, y: 150, width: 10, height: 10))
             sunk.wantsLayer = true
             sunk.layer?.zPosition = -1
             view.addSubview(sunk)
-            page.addSubview(host)
-            view.setPresentationHosts([(part, host)])
+            try present(part, in: view)
             settle()
             XCTAssertEqual(try colors([(x: 15, y: 40), (x: 15, y: 15), (x: 105, y: 240), (x: 105, y: 215)]), ["yellow", "yellow", "green", "red"], extra)
         }
@@ -3343,9 +3330,8 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testAHostBelowItsViewAndAHostWhoseViewIsHiddenAreDrawnToo() throws {
-        let (view, _, part) = try presented(), page = try XCTUnwrap(view.superview), host = LoomPresentationHost(frame: CGRect(x: 100, y: 210, width: 40, height: 40))
-        page.addSubview(host, positioned: .below, relativeTo: view)
-        view.setPresentationHosts([(part, host)])
+        let (view, _, part) = try presented()
+        try present(part, in: view, .below)
         let points = [(x: 105, y: 240), (x: 105, y: 215), (x: 130, y: 240)]
         XCTAssertEqual(try colors(points), ["green", "red", "blue"])
         view.isHidden = true
@@ -3361,11 +3347,10 @@ final class DesktopStageTests: LayerWindowTestCase {
             ZStack(alignment: .topLeading) { \(text).counter().id("word") }.frame(width: 100, height: 40).background("#00ff00").id("part")
         }.frame(width: 200, height: 200, alignment: .topLeading)
         """), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 200, height: 200), trust: .app)
-        let page = LoomHostView(frame: CGRect(x: 0, y: 0, width: 200, height: 300)), host = LoomPresentationHost(frame: CGRect(x: 50, y: 210, width: 100, height: 40))
+        let page = LoomHostView(frame: CGRect(x: 0, y: 0, width: 200, height: 300))
         page.addSubview(view)
-        page.addSubview(host, positioned: order, relativeTo: view)
         try show(page)
-        view.setPresentationHosts([(try XCTUnwrap(view.element(id: "part")), host)])
+        try present(XCTUnwrap(view.element(id: "part")), in: view, order, frame: CGRect(x: 50, y: 210, width: 100, height: 40))
         settle()
         return (view, try XCTUnwrap(view.surface as? Screen), try XCTUnwrap(view.element(id: "word")))
     }
@@ -3438,9 +3423,8 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testAnAnimationRunsInAHostThatIsDrawnBeforeItsDocumentOrWithoutIt() throws {
-        let (view, _, part) = try presented(".opacity(log > 0 ? 0.2 : 1)"), page = try XCTUnwrap(view.superview), host = LoomPresentationHost(frame: CGRect(x: 100, y: 210, width: 40, height: 40))
-        page.addSubview(host, positioned: .below, relativeTo: view)
-        view.setPresentationHosts([(part, host)])
+        let (view, _, part) = try presented(".opacity(log > 0 ? 0.2 : 1)")
+        try present(part, in: view, .below)
         let painter = try XCTUnwrap(view.surface as? Screen).painter
         var asked: [Double] = []
         painter.asksFrame = { asked.append($0) }
@@ -3465,11 +3449,8 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     private func forEachPlace(of part: Element, in view: LoomView, _ body: (String) throws -> Void) throws {
-        let page = try XCTUnwrap(view.superview)
         for (place, order, hides) in [("above", LoomHostView.Order.above, false), ("below", .below, false), ("hidden", .above, true)] {
-            let host = LoomPresentationHost(frame: CGRect(x: 100, y: 210, width: 40, height: 40))
-            page.addSubview(host, positioned: order, relativeTo: view)
-            view.setPresentationHosts([(part, host)])
+            try present(part, in: view, order)
             view.isHidden = hides
             settle()
             try body(place)
@@ -3511,12 +3492,8 @@ final class DesktopStageTests: LayerWindowTestCase {
         let media = "if shows { Media(\"\(LoomMediaData.source(id: id)):once\").frame(width: 10, height: 10).onChange { emit(\"media\", newValue.event) } }"
         let (view, _, part) = try presented(states: "state shows = false", inside: media)
         var events: [String] = []
-        let picture = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
         let (ahead, capturing) = (Desktop.ahead, GlassHost.capturing)
-        defer {
-            try? FileManager.default.removeItem(at: picture)
-            (Desktop.ahead, GlassHost.capturing) = (ahead, capturing)
-        }
+        defer { (Desktop.ahead, GlassHost.capturing) = (ahead, capturing) }
         try XCTUnwrap(view.surface as? Screen).painter.glass.keyWindow = { true }
         view.onEmit = { events += $1.map(\.text) }
         try forEachPlace(of: part, in: view) { place in
@@ -3524,7 +3501,7 @@ final class DesktopStageTests: LayerWindowTestCase {
             view.runtime.set("shows", .bool(true))
             view.updateNow()
             Desktop.ahead += LoomHostClock.now
-            XCTAssertTrue(try Desktop.run(stage.screen, Options(["media.loom", "--scale", "1", "--wait", "0.3", "--wait", "0.3", "--shot", picture.path])), place)
+            _ = try pictureData(stage.screen, ["--scale", "1", "--wait", "0.3", "--wait", "0.3"])
             XCTAssertEqual(events, ["load", "end"], place)
             view.runtime.set("shows", .bool(false))
             view.updateNow()
@@ -3607,11 +3584,9 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testAProtectedPresentedElementKeepsTheWindowOutOfCaptures() throws {
-        let (view, _, part) = try presented(), page = try XCTUnwrap(view.superview)
+        let (view, _, part) = try presented()
         for order in [LoomHostView.Order.above, .below] {
-            let host = LoomPresentationHost(frame: CGRect(x: 100, y: 210, width: 40, height: 40))
-            page.addSubview(host, positioned: order, relativeTo: view)
-            view.setPresentationHosts([(part, host)])
+            let host = try present(part, in: view, order)
             draw()
             XCTAssertFalse(stage.screen.showsGuarded)
             view.runtime.set("protects", .bool(true))
@@ -3679,9 +3654,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         try show(page)
         settle()
         XCTAssertFalse(try ["yellow", "paper"].contains(colors([(x: 30, y: 30)])[0]))
-        let host = LoomPresentationHost(frame: CGRect(x: 100, y: 210, width: 40, height: 40))
-        page.addSubview(host)
-        view.setPresentationHosts([(try XCTUnwrap(view.element(id: "part")), host)])
+        try present(XCTUnwrap(view.element(id: "part")), in: view)
         settle()
         draw()
         let image = try XCTUnwrap(stage.screen.picture(of: XCTUnwrap(stage.screen.runtime.root), scale: 1))
@@ -3692,9 +3665,8 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testAPictureOfThePresentedElementStillShowsIt() throws {
-        let (view, _, part) = try presented(), page = try XCTUnwrap(view.superview), host = LoomPresentationHost(frame: CGRect(x: 100, y: 210, width: 40, height: 40))
-        page.addSubview(host)
-        view.setPresentationHosts([(part, host)])
+        let (view, _, part) = try presented()
+        try present(part, in: view)
         draw()
         let image = try XCTUnwrap(view.snapshot(id: "part"))
         XCTAssertEqual(Array(image.pixels[(30 * image.bytesPerRow + 5 * 4)...].prefix(4)), [0, 255, 0, 255])
@@ -5188,6 +5160,45 @@ final class DesktopStageTests: LayerWindowTestCase {
         for ring in alarms { ring() }
         XCTAssertEqual(answers, [true])
         XCTAssertEqual(scroll.scrollOffset.y, 0)
+    }
+
+    func testAStillLastsUntilTheMountedBadgeDrawsItsFirstFrame() throws {
+        hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
+        let view = try hosted("""
+        VStack(spacing: 0) {
+            for i in [1] key i { ZStack { Media("plain").frame(width: 40, height: 12).id("badge") } }
+            ZStack { Media("raised").frame(width: 40, height: 12) }.aboveNatives()
+            Media("layer").frame(width: 40, height: 12)
+        }.frame(width: 40, height: 40).background("#ffffff").id("part")
+        """, CGRect(x: 0, y: 0, width: 40, height: 40))
+        let child = try hosted("state filled = false\nif filled { Rect().fill(\"#ffffff\").opacity(0.5).fillWidth().fillHeight() }")
+        child.backgroundToken = "clear"
+        let pane = TestSheet(), layer = LoomHostedArtwork()
+        view.media = { slot, _ in slot.style.image == "plain" ? LoomViewSlot(child) : slot.style.image == "raised" ? LoomViewSlot(pane) : nil }
+        view.hostedLayers = { $0.style.image == "layer" ? layer : nil }
+        try show(view)
+        let screen = try XCTUnwrap(view.surface as? Screen), id = loom_image_create(), part = try XCTUnwrap(view.element(id: "part")), badge = try XCTUnwrap(view.element(id: "badge"))
+        defer { loom_image_close(id) }
+        XCTAssertTrue(loom_image_show(id, 1, 1, [0, 255, 0, 255], 4))
+        screen.images.host = { _, _ in HostPicture(id: id) }
+        let points = [(30, 8), (30, 20), (30, 32)]
+        XCTAssertEqual(try colors(points), ["green", "green", "green"])
+        child.runtime.set("filled", .bool(true))
+        child.updateNow()
+        pane.backgroundColor = LoomColor(red: 1, green: 1, blue: 1, alpha: 0.5)
+        layer.layer.backgroundColor = LoomColor(red: 1, green: 0, blue: 0, alpha: 0.5)
+        let filled = try colors(points)
+        XCTAssertEqual(filled.prefix(2), ["paper", "paper"])
+        XCTAssertNotEqual(filled.last, "green")
+        XCTAssertEqual(try screen.picture(of: badge, scale: 1).map { pixel($0, 0, 0) }, [0, 255, 0, 255])
+        try present(part, in: view, frame: view.frame)
+        view.isHidden = true
+        XCTAssertEqual(try colors(points), filled)
+        (layer.layer.backgroundColor, pane.backgroundColor) = (.clear, .clear)
+        XCTAssertEqual(try colors(points), ["paper", "green", "green"])
+        screen.images.host = { _, _ in nil }
+        screen.images.unboundMedia = { XCTFail($0) }
+        draw()
     }
 
     func testAPartFilledByTheHostHasNoGreyStandInBehindIt() throws {

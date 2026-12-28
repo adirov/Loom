@@ -11,6 +11,7 @@ use crate::crew::{Shift, Work};
 use crate::joints::Joint;
 use crate::pair_map::{PairMap, pair_key};
 use crate::physics_buffer::empty;
+use crate::physics_world::body_flags::{BULLET, DYNAMIC, KINEMATIC};
 use crate::polygons::Polygons;
 use crate::quad_tree::QuadTree;
 use crate::shared_state::SharedState;
@@ -20,6 +21,7 @@ use crate::world::{Bodies, World, should_collide};
 
 const SHAPES: usize = 32;
 const SWEEPS: usize = 16;
+const MAX_STATES_PER_SWEEP: usize = 4;
 const MANY_FAST: usize = 64;
 const MANY_SHAPES: usize = 256;
 const MANY_CONTACTS: usize = 1024;
@@ -28,6 +30,7 @@ const MANY_MOVES: usize = 8;
 const SEARCH: u32 = 0;
 const UPDATE: u32 = 1;
 const SWEEP: u32 = 2;
+const SWEEP_STATIC: u32 = 3;
 
 #[derive(Debug, Default)]
 struct Search {
@@ -130,9 +133,22 @@ impl Contacting {
                 continue;
             }
             let mut candidate = |t: i32| {
-                if t != s
-                    && self.pairs.find(pair_key(s, t)) == -1
-                    && should_collide(shape, &self.shapes[t as usize], &self.sims, &self.joints)
+                if t == s {
+                    return;
+                }
+                let other = &self.shapes[t as usize];
+                // When two dynamic shapes both moved this step, emit the symmetric pair once
+                // from the lower shape index so parallel search doesn't duplicate candidates.
+                if !shape.in_static_tree
+                    && !other.in_static_tree
+                    && t < s
+                    && other.has(shape_flags::MOVED)
+                    && other.has(shape_flags::ALIVE)
+                {
+                    return;
+                }
+                if self.pairs.find(pair_key(s, t)) == -1
+                    && should_collide(shape, other, &self.sims, &self.joints)
                     && found.len() < MAX_CONTACTS
                 {
                     found.push((s, t));
@@ -171,7 +187,7 @@ impl Work for Contacting {
             UPDATE => self.update(&mut self.updates[part - 1].lock().unwrap_or_else(PoisonError::into_inner)),
             _ => {
                 for (&body, sweep) in self.fast.iter().zip(&self.sweeps).skip(part * SWEEPS).take(SWEEPS) {
-                    sweep.store(self.sweep(body).to_bits(), Ordering::Relaxed);
+                    sweep.store(self.sweep(body, task != SWEEP_STATIC).to_bits(), Ordering::Relaxed);
                 }
             }
         }
@@ -244,7 +260,13 @@ impl World {
         if work.sweeps.len() < count {
             work.sweeps.resize_with(count, AtomicU32::default);
         }
-        Shift::run(&mut self.contacting, workers, count.div_ceil(SWEEPS), |shift| shift.stage(SWEEP));
+        let only_bullets = work.states.len() <= MAX_STATES_PER_SWEEP * count
+            && work.states.iter().all(|state| {
+                let flags = state.flags();
+                flags & KINEMATIC == 0 && (flags & DYNAMIC == 0 || flags & BULLET != 0)
+            });
+        let task = if only_bullets { SWEEP_STATIC } else { SWEEP };
+        Shift::run(&mut self.contacting, workers, count.div_ceil(SWEEPS), |shift| shift.stage(task));
         self.lend();
     }
 }

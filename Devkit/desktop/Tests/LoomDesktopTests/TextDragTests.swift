@@ -38,9 +38,13 @@ final class TextDragTests: DesktopTextTestCase {
         return screen.window(e).apply(CGPoint(x: caret.minX + shift, y: caret.midY))
     }
 
-    private func drag(_ screen: Screen, _ start: CGPoint, to end: CGPoint, modifiers: UInt32 = 0) {
+    private func lift(_ screen: Screen, _ start: CGPoint, to end: CGPoint, modifiers: UInt32 = 0) {
         screen.down(start, button: 0, clicks: 1, modifiers: 0)
         screen.move(end, held: true, modifiers: modifiers)
+    }
+
+    private func drag(_ screen: Screen, _ start: CGPoint, to end: CGPoint, modifiers: UInt32 = 0) {
+        lift(screen, start, to: end, modifiers: modifiers)
         screen.frame(size, scale: 1, time: 0)
         screen.up(end, button: 0, clicks: 1, modifiers: modifiers)
         screen.frame(size, scale: 1, time: 0)
@@ -50,8 +54,7 @@ final class TextDragTests: DesktopTextTestCase {
         for options in ["", ".lineLimit(4)"] {
             let (screen, field) = try note(options)
             let start = try place(screen, "note", 1), end = try place(screen, "note", 8)
-            screen.down(start, button: 0, clicks: 1, modifiers: 0)
-            screen.move(end, held: true)
+            lift(screen, start, to: end)
             screen.frame(size, scale: 1, time: 0)
             XCTAssertEqual(field.edit.selection, 0..<4, options)
             XCTAssertEqual(field.edit.text, "one two three", options)
@@ -71,11 +74,24 @@ final class TextDragTests: DesktopTextTestCase {
         }
     }
 
+    func testHeldTextLightsUpNoButtonThatMovesUnderIt() throws {
+        let screen = try open("TextField(\"Note\", text: $note).id(\"note\"); if other != \"\" { Rect().frame(width: 300, height: 90) }; Rect().frame(width: 300, height: 250).hoverColor(.red).onTap {}")
+        XCTAssertTrue(screen.focus(on: "note"))
+        try XCTUnwrap(screen.painter.field).edit.select(0..<4)
+        screen.frame(size, scale: 1, time: 0)
+        let end = CGPoint(x: 150, y: 110)
+        lift(screen, try place(screen, "note", 1), to: end)
+        screen.runtime.set("other", .string(""))
+        for step in 1...3 { screen.frame(size, scale: 1, time: Double(step)) }
+        XCTAssertNil(screen.highlighted)
+        screen.up(end, button: 0, clicks: 1, modifiers: 0)
+        XCTAssertNotNil(screen.highlighted)
+    }
+
     func testControlCopiesTheText() throws {
         let (screen, field) = try note()
         let end = try place(screen, "note", 8)
-        screen.down(try place(screen, "note", 1), button: 0, clicks: 1, modifiers: 0)
-        screen.move(end, held: true, modifiers: control)
+        lift(screen, try place(screen, "note", 1), to: end, modifiers: control)
         XCTAssertEqual(screen.painter.textDrag?.cursor, UInt32(LOOM_CURSOR_DRAG_COPY))
         screen.move(end, held: true)
         XCTAssertEqual(screen.painter.textDrag?.cursor, UInt32(LOOM_CURSOR_ARROW))
@@ -87,8 +103,7 @@ final class TextDragTests: DesktopTextTestCase {
     func testAClickInsideTheSelectionStillSetsTheCaret() throws {
         let (screen, field) = try note(selecting: 0..<7)
         let start = try place(screen, "note", 5)
-        screen.down(start, button: 0, clicks: 1, modifiers: 0)
-        screen.move(CGPoint(x: start.x + 2, y: start.y), held: true)
+        lift(screen, start, to: CGPoint(x: start.x + 2, y: start.y))
         XCTAssertEqual(field.edit.selection, 0..<7)
         screen.up(CGPoint(x: start.x + 2, y: start.y), button: 0, clicks: 1, modifiers: 0)
         XCTAssertEqual(field.edit.selection, 5..<5)
@@ -114,8 +129,7 @@ final class TextDragTests: DesktopTextTestCase {
         let (screen, field) = try note(selecting: 0..<7)
         let start = try place(screen, "note", 1)
         for (end, cursor) in [(try place(screen, "note", 5), LOOM_CURSOR_ARROW), (CGPoint(x: 150, y: 390), LOOM_CURSOR_NOT_ALLOWED)] {
-            screen.down(start, button: 0, clicks: 1, modifiers: 0)
-            screen.move(end, held: true)
+            lift(screen, start, to: end)
             XCTAssertEqual(screen.painter.textDrag?.cursor, UInt32(cursor))
             XCTAssertNil(screen.painter.textDrag?.target)
             screen.up(end, button: 0, clicks: 1, modifiers: 0)
@@ -133,8 +147,7 @@ final class TextDragTests: DesktopTextTestCase {
             XCTAssertEqual(try text(screen, "note"), "one two three")
             XCTAssertEqual(field.edit.selection, 4..<8)
             let start = try place(screen, "note", 6), end = try place(screen, "note", edge, by: shift)
-            screen.down(start, button: 0, clicks: 1, modifiers: 0)
-            screen.move(end, held: true)
+            lift(screen, start, to: end)
             XCTAssertEqual(screen.painter.textDrag?.target?.spot.offset, edge)
             screen.up(end, button: 0, clicks: 1, modifiers: 0)
             XCTAssertEqual(try text(screen, "note"), "one two three")
@@ -148,8 +161,7 @@ final class TextDragTests: DesktopTextTestCase {
     func testEscapeAndAChangeByTheProgramCancelTheDrag() throws {
         let (screen, field) = try note()
         let start = try place(screen, "note", 1), end = try place(screen, "note", 8)
-        screen.down(start, button: 0, clicks: 1, modifiers: 0)
-        screen.move(end, held: true)
+        lift(screen, start, to: end)
         XCTAssertTrue(screen.takes("escape", modifiers: 0))
         XCTAssertNil(screen.painter.textDrag)
         screen.move(start, held: true)
@@ -157,8 +169,7 @@ final class TextDragTests: DesktopTextTestCase {
         XCTAssertEqual(field.edit.text, "one two three")
         XCTAssertEqual(field.edit.selection, 0..<4)
         XCTAssertTrue(screen.painter.field === field)
-        screen.down(start, button: 0, clicks: 1, modifiers: 0)
-        screen.move(end, held: true)
+        lift(screen, start, to: end)
         screen.change(0) { $0.set("note", .string("four five six")) }
         screen.frame(size, scale: 1, time: 0)
         XCTAssertNil(screen.painter.textDrag)
@@ -172,8 +183,7 @@ final class TextDragTests: DesktopTextTestCase {
         RenderWindows.current = window
         let (screen, field) = try note()
         let start = try place(screen, "note", 1), end = try place(screen, "note", 8)
-        screen.down(start, button: 0, clicks: 1, modifiers: 0)
-        screen.move(CGPoint(x: start.x + 1, y: start.y), held: true)
+        lift(screen, start, to: CGPoint(x: start.x + 1, y: start.y))
         XCTAssertEqual(window.offers, [])
         screen.move(end, held: true)
         screen.move(CGPoint(x: -1, y: -1), held: true)
@@ -282,8 +292,7 @@ final class TextDragTests: DesktopTextTestCase {
                 let e = try element(screen, "note"), rect = screen.window(e).bounds(CGRect(origin: .zero, size: e.frame.size))
                 let start = try place(screen, focused ? "note" : "other", 0, by: 2)
                 func offset() -> Int? { screen.painter.textDrag?.target?.spot.offset }
-                screen.down(start, button: 0, clicks: 1, modifiers: 0)
-                screen.move(options.isEmpty ? CGPoint(x: rect.maxX - 13, y: rect.midY) : CGPoint(x: rect.minX + 40, y: rect.maxY - 3), held: true)
+                lift(screen, start, to: options.isEmpty ? CGPoint(x: rect.maxX - 13, y: rect.midY) : CGPoint(x: rect.minX + 40, y: rect.maxY - 3))
                 var last = try XCTUnwrap(offset())
                 for step in 1...20 { screen.frame(size, scale: 1, time: Double(step) * 0.06) }
                 XCTAssertGreaterThan(try XCTUnwrap(offset()), last + 8, "\(options) \(focused)")

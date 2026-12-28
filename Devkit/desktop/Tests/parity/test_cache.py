@@ -58,6 +58,32 @@ for line in sys.stdin:
     rows.append({"name": name, "far": different, "near": different, "tiles": 1, "worst": "0,0"})
 print(json.dumps(rows))
 """
+SHIM = r"""import json, os, shutil, subprocess, sys
+programs = os.environ.get("PARITY_FAKE_PROGRAMS")
+if programs:
+    fakes = {os.path.normcase(os.path.realpath(p)) for p in json.loads(programs)}
+
+    def resolve(name, search):
+        candidates = [name] if os.path.dirname(name) else [os.path.join(d, name) for d in (search or "").split(os.pathsep) if d]
+        for candidate in candidates:
+            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                return candidate if os.path.normcase(os.path.realpath(candidate)) in fakes else None
+        return None
+
+    real_which, real_run = shutil.which, subprocess.run
+
+    def which(cmd, *args, **kwargs):
+        return resolve(cmd, os.environ.get("PATH")) or real_which(cmd, *args, **kwargs)
+
+    def run(args, *rest, **kwargs):
+        if isinstance(args, (list, tuple)) and args:
+            program = resolve(os.fspath(args[0]), (kwargs.get("env") or os.environ).get("PATH"))
+            if program:
+                args = [sys.executable, program, *args[1:]]
+        return real_run(args, *rest, **kwargs)
+
+    shutil.which, subprocess.run = which, run
+"""
 
 
 class ReferenceCacheTests(unittest.TestCase):
@@ -70,6 +96,9 @@ class ReferenceCacheTests(unittest.TestCase):
         self.work = self.root / "work"
         self.work.mkdir()
         self.log = self.root / "calls"
+        self.shim = self.root / "shim"
+        self.shim.mkdir()
+        (self.shim / "sitecustomize.py").write_text(SHIM)
         self.app, self.screen, self.cli = self.fixture("app")
         self.desktop = self.root / "desktop"
         self.executable(self.desktop, RENDERER)
@@ -112,6 +141,11 @@ class ReferenceCacheTests(unittest.TestCase):
         for key in ("LOOM_LAYOUT_RESOURCES", "LOOM_PRELUDE_PATH", "LOOM_SKIN_SOURCE", "LOOM_SHOT_SYMBOLS", "TG_LOOM_GLASS_BACKEND", "LOOM_GPUI_BUNDLE", "LOOM_GLASS_BUNDLE", "REFERENCE_MODE", "DESKTOP_MODE"):
             env.pop(key, None)
         env["LOOM_LAYOUT_RESOURCES"] = str((app or self.app) / "packages/LoomTelegram/Sources/LoomTelegram/Resources")
+        env.pop("PARITY_FAKE_PROGRAMS", None)
+        if os.name == "nt":
+            fakes = [self.desktop, self.work / "compare", self.cli, *([cli] if isinstance(cli, pathlib.Path) else [])]
+            env["PARITY_FAKE_PROGRAMS"] = json.dumps([str(path) for path in fakes])
+            env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(self.shim), os.environ.get("PYTHONPATH")]))
         env.update(modes or {})
         args = [sys.executable, "-B", str(CHECK), str(app or self.app), "--cli", str(cli or self.cli), "--desktop",
                 str(self.desktop), "--work", str(self.work), "--screens", *names, "--theme", "light", "--jobs", str(jobs)]
@@ -217,11 +251,14 @@ class ReferenceCacheTests(unittest.TestCase):
         self.assertEqual(self.count(), 2)
 
     def test_external_prelude_and_parallel_duplicate_names(self):
-        self.run_tool(0, names=("demo", "demo"), jobs=2)
+        rows = self.run_tool(0, names=("demo", "demo"), jobs=2)
         count = self.count()
-        self.assertIn(count, (1, 2))
+        self.assertEqual(count, 1)
+        self.assertEqual(rows[0], rows[1])
+        self.assertEqual(self.log.read_text().splitlines().count("desktop"), 1)
         self.run_tool(0, names=("demo", "demo"), jobs=2)
         self.assertEqual(self.count(), count)
+        self.assertEqual(self.log.read_text().splitlines().count("desktop"), 2)
         prelude = self.home / "other.loom"
         prelude.write_bytes(b"old")
         modes = {"LOOM_PRELUDE_PATH": str(prelude)}
@@ -231,6 +268,22 @@ class ReferenceCacheTests(unittest.TestCase):
         self.rewrite(prelude, b"new")
         self.run_tool(0, modes=modes)
         self.assertEqual(self.count(), count + 2)
+
+    def test_duplicate_failures_keep_both_rows_and_no_bad_reference(self):
+        rows = self.run_tool(1, names=("demo", "demo"), jobs=2, modes={"REFERENCE_MODE": "malformed"})
+        self.assertEqual([row["error"] for row in rows], ["unreadable PNG", "unreadable PNG"])
+        self.assertEqual(self.count(), 1)
+        self.assertEqual(list(self.work.glob("reference-*/*.png")), [])
+        rows = self.run_tool(0, names=("demo", "demo"), jobs=2)
+        self.assertEqual(rows[0], rows[1])
+        self.assertEqual(self.count(), 2)
+
+    def test_duplicate_names_do_not_drop_other_screens(self):
+        self.screen.with_name("other.loom").write_bytes(b"other")
+        rows = self.run_tool(0, names=("demo", "other", "demo"), jobs=3)
+        self.assertEqual(sorted(row["name"] for row in rows), ["demo.light", "demo.light", "other.light"])
+        self.assertEqual(self.count(), 2)
+        self.assertEqual(self.log.read_text().splitlines().count("desktop"), 2)
 
     def test_an_edit_during_the_run_leaves_no_reference(self):
         self.run_tool(0, modes={"EDIT": str(self.screen)})

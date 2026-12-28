@@ -81,8 +81,7 @@ final class DocumentModalTests: XCTestCase {
             \(motion)
         }.fillWidth().fillHeight()
         """))
-        content.modalSize = CGSize(width: width, height: height)
-        content.view.frame.size = content.modalSize
+        content.modalSize = CGSize(width: width, height: height); content.view.frame.size = content.modalSize
         return content
     }
 
@@ -137,6 +136,7 @@ final class DocumentModalTests: XCTestCase {
             XCTAssertEqual(modal.rootView.containerFrame, page)
             XCTAssertEqual(modal.rootView.containerHost.frame, page)
             XCTAssertEqual(content.view.frame, page)
+            XCTAssertTrue(window.contentView?.hitTest(content.view.convert(CGPoint(x: page.midX, y: page.midY), to: nil)) === content.view)
         }
     }
 

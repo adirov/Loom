@@ -17,6 +17,7 @@ fn captures_a_page_to_png_at_two_times_backing() {
     fs::remove_file(file).unwrap();
     let shot = result.unwrap();
     assert_eq!((shot.width, shot.height), (240, 180));
+    assert!(shot.layers > 0);
     assert_eq!(&shot.png[..8], b"\x89PNG\r\n\x1a\n");
     let chunk_size = u32::from_be_bytes(shot.png[33..37].try_into().unwrap()) as usize;
     assert_eq!(&shot.png[37..41], b"IDAT");
@@ -56,6 +57,7 @@ Rect().fill(picked ? "#266ac4" : "#dc4242").fillWidth().fillHeight().id("tile").
     let result = capture(&file, &Environment::default(), &scenario);
     fs::remove_file(file).unwrap();
     let shot = result.unwrap();
+    assert!(shot.layers > 0);
     let size = u32::from_be_bytes(shot.png[33..37].try_into().unwrap()) as usize;
     let row_size = 1 + 4 * shot.width as usize;
     let rgba =
@@ -275,6 +277,7 @@ Rect().background(picked ? "#266ac4" : "#dc4242").frame(width: 12, height: 8)
     assert_eq!(single.string("theme"), Some("dark"));
     assert_eq!(single.integer("width"), Some(24));
     assert_eq!(single.integer("height"), Some(16));
+    assert!(single.integer("layers").is_some_and(|layers| layers > 0));
     let single_png = std::path::Path::new(single.string("png").unwrap());
     assert!(single_png.ends_with("single.png"));
 
@@ -540,4 +543,71 @@ VStack(spacing: 0) {{
     }
     fs::remove_dir_all(folder).unwrap();
     assert_eq!(shown, [(false, vec![0., 1.]), (true, vec![0., 1.])]);
+}
+
+#[test]
+fn hosted_shot_json_reports_display_layer_count() {
+    use loom_render::{list::DisplayList, runtime::Display, software::paint};
+    use loom_runtime::layout::{
+        box_model::Size,
+        engine::TextAnswer,
+        page::{TextHost, TextItem},
+    };
+
+    struct Host;
+    impl TextHost for Host {
+        fn text(&mut self, _: TextItem<'_>, _: f64) -> TextAnswer {
+            TextAnswer {
+                size: Size {
+                    width: 40.,
+                    height: 15.,
+                },
+                reusable: true,
+            }
+        }
+
+        fn image(&mut self, _: &str) -> Size {
+            Size::default()
+        }
+    }
+
+    let folder = std::env::temp_dir().join(format!("loom-shot-host-layers-{}", std::process::id()));
+    fs::create_dir(&folder).unwrap();
+    let source = folder.join("layers.loom");
+    let output = folder.join("layers.png");
+    fs::write(
+        &source,
+        r##"
+VStack(spacing: 0) {
+    Rect().fill("#dc4242").frame(width: 40, height: 20)
+    Text("hello")
+}
+"##,
+    )
+    .unwrap();
+    fs::write(
+        folder.join("layers.mock.json"),
+        r#"{"width": 64, "height": 48}"#,
+    )
+    .unwrap();
+
+    let mut expected_layers = None;
+    let args = [
+        source.display().to_string(),
+        output.display().to_string(),
+        "--json".into(),
+    ];
+    let result = loom_tools::runner::shot::command_with_host(&args, |shot| {
+        shot.capture(&mut Host, |surface, frame| {
+            expected_layers = Some(frame.display.layers.len() as i64);
+            paint(surface, DisplayList::default(), &Display::default())
+                .map_err(|error| format!("{error:?}"))
+        })
+    });
+    fs::remove_dir_all(folder).unwrap();
+
+    let payload = json::parse(&result.unwrap()).unwrap();
+    let expected = expected_layers.unwrap();
+    assert!(expected > 0);
+    assert_eq!(payload.integer("layers"), Some(expected));
 }

@@ -2,7 +2,6 @@ import Foundation
 import LoomCompiler
 import LoomCore
 import LoomUI
-import LoomFuzz
 import LoomLanguageServer
 import LoomTools
 
@@ -84,7 +83,7 @@ public struct LoomCommandLine {
     private mutating func run() -> Never {
         LoomHostProfile.current = host.profile
         LoomCompilation.useInProcessCompiler()
-        if args.count > 1, args[1] == "lsp" { exit(LoomLanguageServer.serve(Array(args.dropFirst(2)), host: host.profile, command: host.command)) }
+        if args.count > 1, ["lsp", "fuzz", "fuzz-run", "fuzz-input"].contains(args[1]) { exit(LoomLanguageServer.run(Array(args.dropFirst()), host: host.profile, command: host.command)) }
         let docsWords = LoomPortableCommandLine.docsWords(in: args)
         let developerCLI = ProcessInfo.processInfo.environment["LOOM_DEVELOPER_CLI"] == "1"
         let developerCommand = args.count > 1 && LoomDeveloperCommand.commands.contains(args[1]) &&
@@ -93,8 +92,6 @@ public struct LoomCommandLine {
             let result = LoomDeveloperCommand(program: developerCLI ? "loom" : host.command).run(Array(args.dropFirst()))
             LoomPortableCommandLine.exitWith(LoomPortableCommandLine.format(result, wantsJSON: args.contains("--json")))
         }
-
-        if let code = LoomFuzzCommand.run(args, repositoryRoot: repositoryRoot(), corpusDirectory: host.profile.tooling.fuzzCorpusDirectory, screens: LoomPortableCheck.repositoryScreens) { exit(code) }
 
         switch args.dropFirst().first {
         case "docs":

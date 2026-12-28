@@ -12,23 +12,17 @@ package struct LoomScrollPin {
 
     package init(_ scroll: Element, held: Bool) {
         (self.scroll, self.held, offset, maxBefore) = (scroll, held, scroll.scrollPosition, scroll.furthestScrollOffset)
-        if loomRustControls {
-            let plan = loom_pin_state(held, scroll.anchorsBottom, scroll.sticksToBottom, scroll.startsAtRight, offset, maxBefore, scroll.contentSize.height,
-                                      scroll.contentLead, scroll.contentInsetTop, scroll.contentInsetBottom, scroll.style.padding.vertical)
-            (edge, populated) = (plan.edge, plan.populated)
-            return
-        }
-        edge = !held && (scroll.anchorsBottom ? scroll.sticksToBottom : scroll.startsAtRight ? offset >= maxBefore - 0.5 : offset <= 0.5)
-        populated = scroll.contentSize.height - scroll.contentLead > scroll.contentInsetTop + scroll.contentInsetBottom + scroll.style.padding.vertical + 0.5
+        let plan = loom_pin_state(held, scroll.anchorsBottom, scroll.sticksToBottom, scroll.startsAtRight, offset, maxBefore, scroll.contentSize.height,
+                                  scroll.contentLead, scroll.contentInsetTop, scroll.contentInsetBottom, scroll.style.padding.vertical)
+        (edge, populated) = (plan.edge, plan.populated)
     }
 
-    package var takesRows: Bool { loomRustControls ? loom_pin_rows(edge, held) : !edge && !held }
-    package var staysAtBottom: Bool { loomRustControls ? loom_pin_bottom(edge, scroll.anchorsBottom, populated) : edge && scroll.anchorsBottom && populated }
-    package var shift: CGFloat { loomRustControls ? loom_pin_shift(scroll.scrollPosition, offset) : scroll.scrollPosition - offset }
+    package var takesRows: Bool { loom_pin_rows(edge, held) }
+    package var staysAtBottom: Bool { loom_pin_bottom(edge, scroll.anchorsBottom, populated) }
+    package var shift: CGFloat { loom_pin_shift(scroll.scrollPosition, offset) }
 
     package static func hasPlacedRows(_ list: Element) -> Bool {
-        if loomRustControls { return loom_pin_placed(list.rowCount, list.offsetsLaidOut, list.rowOffsets.count, list.rowHeightList.count) }
-        return list.rowCount > 0 && list.offsetsLaidOut && list.rowOffsets.count == list.rowCount && list.rowHeightList.count == list.rowCount
+        loom_pin_placed(list.rowCount, list.offsetsLaidOut, list.rowOffsets.count, list.rowHeightList.count)
     }
 
     package mutating func pinRows(of list: Element, top: CGFloat, shownOffset: CGFloat, settled: Element?, sticky pinned: Element? = nil, limit: Int, unmeasured: Bool = false) {
@@ -40,22 +34,21 @@ package struct LoomScrollPin {
             return
         }
         let heights = list.rowHeightList, across = scroll.kind == .hscroll
-        let window = loomRustControls ? loom_pin_window(shownOffset, top, scroll.startsAtRight, scroll.frame.width, scroll.frame.height, across) : nil
-        let visibleTop = window.map { CGFloat($0.x) } ?? ((scroll.startsAtRight ? -shownOffset : shownOffset) - top)
-        let visibleBottom = window.map { CGFloat($0.y) } ?? (visibleTop + (across ? scroll.frame.width : scroll.frame.height))
+        let window = loom_pin_window(shownOffset, top, scroll.startsAtRight, scroll.frame.width, scroll.frame.height, across)
+        let visibleTop = CGFloat(window.x)
+        let visibleBottom = CGFloat(window.y)
         let low = offsets.prefixEnd { $0 < visibleTop }
         var index = list.gridRowStart(max(0, low - 1))
         while index < offsets.count && offsets[index] < visibleBottom && rows.count < limit {
             let height = heights[index]
-            if let row = built[index], loomRustControls ? loom_pin_visible(offsets[index], height, visibleTop, row === sticky, list.isLazyGrid && list.gridSectionStart(index).header)
-                : row !== sticky && height > 0.5 && offsets[index] + height > visibleTop + 0.5 && (!list.isLazyGrid || !list.gridSectionStart(index).header) {
+            if let row = built[index], loom_pin_visible(offsets[index], height, visibleTop, row === sticky, list.isLazyGrid && list.gridSectionStart(index).header) {
                 rows.append((row, list, top + offsets[index]))
             }
             index += 1
         }
-        let pick = loomRustControls ? loom_pin_unmeasured(unmeasured, rows.isEmpty, visibleTop, list.totalHeight) : nil
-        guard pick.map({ $0 != 0 }) ?? (unmeasured && rows.isEmpty && visibleTop >= 0) else { return }
-        if pick.map({ $0 == 1 }) ?? (visibleTop >= list.totalHeight) {
+        let pick = loom_pin_unmeasured(unmeasured, rows.isEmpty, visibleTop, list.totalHeight)
+        guard pick != 0 else { return }
+        if pick == 1 {
             rows = [(list, list, top + list.totalHeight)]
         } else if case let index = list.gridRowStart(max(0, offsets.prefixEnd { $0 <= visibleTop } - 1)), let row = built[index], row !== sticky {
             rows = [(row, list, top + offsets[index])]
@@ -69,10 +62,7 @@ package struct LoomScrollPin {
     }
 
     package func target(keeping index: Int, at y: CGFloat) -> CGFloat {
-        if loomRustControls { return loom_pin_target(offset, maxBefore, scroll.furthestScrollOffset, scroll.elasticOffsets, scroll.startsAtRight, rows[index].y, y) }
-        let overscrolled = scroll.elasticOffsets && (offset < 0 || offset > maxBefore + 0.5)
-        let target = offset + (scroll.startsAtRight ? rows[index].y - y : y - rows[index].y)
-        return overscrolled ? target : scroll.clampedScrollOffset(target)
+        loom_pin_target(offset, maxBefore, scroll.furthestScrollOffset, scroll.elasticOffsets, scroll.startsAtRight, rows[index].y, y)
     }
 
     var drift: CGFloat? {

@@ -62,8 +62,6 @@ public struct LoomShaderType: Hashable, Sendable, CustomStringConvertible {
 
 public enum LoomShaderLimits {
     public static let arrayLength = 256
-    public static let loopIterations = 1024
-    public static let nestedIterations = 65_536
     public static let functions = 128
     public static let locals = 1024
     public static let nodes = 200_000
@@ -74,17 +72,6 @@ public enum LoomShaderKind: String, CaseIterable, Sendable {
     case color, distortion, layer, fill, instance, material, place
 
     public var returnType: LoomShaderType { self == .distortion ? .float2 : self == .place ? .matrix(4) : .float4 }
-    public var macro: String {
-        switch self {
-        case .color: "COLOR_EFFECT"
-        case .distortion: "DISTORTION_EFFECT"
-        case .layer: "LAYER_EFFECT"
-        case .fill: "FILL"
-        case .instance: "INSTANCE"
-        case .material: "MATERIAL"
-        case .place: "PLACE"
-        }
-    }
 }
 
 public enum LoomShaderInput: Int, CaseIterable, Sendable {

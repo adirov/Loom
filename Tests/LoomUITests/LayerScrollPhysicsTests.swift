@@ -278,15 +278,9 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
         let scroll = try XCTUnwrap(view.firstScroll())
         let layer = try XCTUnwrap(scroll.renderObject as? ScrollLayer)
         view.scroll(scroll, toOffset: 2000, animated: false)
-        #if !LOOM_NO_SWIFT_ENGINE
-        let scoped = view.renderer.scopedRenders
-        #endif
         try flick(view, speed: 6000)
         XCTAssertTrue(view.layerScrollMotion.glide.owned)
         for _ in 0..<120 { advance(view) }
-        #if !LOOM_NO_SWIFT_ENGINE
-        XCTAssertGreaterThan(view.renderer.scopedRenders, scoped, "the glide renders only the scroll")
-        #endif
         func rows() -> [Int: CGRect] {
             guard let list = view.runtime.lazyForEaches.first else { return [:] }
             var frames: [Int: CGRect] = [:]

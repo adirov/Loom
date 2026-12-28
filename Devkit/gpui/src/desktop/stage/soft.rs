@@ -25,7 +25,7 @@ use crate::desktop::{
     turn::{MAX_CLIPS, Placement, Turned},
     window::loom_host_redraw,
 };
-use gpui::{BgraImage, Bounds, CornerCurve, Corners, DevicePixels, Edges, EffectContents, EffectFormat, EffectImage, EffectTexture, GlyphCorrection, Hsla, ImageFrame, Pixels, RenderGlyphParams, RenderImage, Rgba, point, px, rgba};
+use gpui::{BgraImage, Bounds, CornerCurve, Corners, DevicePixels, Edges, EffectContents, EffectFormat, EffectImage, EffectTexture, GlyphCorrection, Hsla, ImageFrame, ImageId, Pixels, RenderGlyphParams, RenderImage, Rgba, point, px, rgba};
 use safer_ffi::prelude::*;
 use std::{
     array::from_fn,
@@ -202,6 +202,7 @@ pub(super) struct Layers {
     lenses: lens::Lenses,
     drawn: Vec<Drawn>,
     held: FastMap<Vec<u32>, Held<Arc<RenderImage>>>,
+    fills: FastMap<ImageId, below::Fill>,
     turned: FastMap<Vec<u32>, Held<(u64, Rc<EffectImage>)>>,
     stencils: blend::soft::Stencils,
     canvases: FastMap<Vec<u32>, Canvas>,
@@ -229,6 +230,20 @@ pub(super) struct Layers {
 const MAX_SCRATCH_KEY: usize = 4096;
 
 impl Layers {
+    #[cfg(test)]
+    pub(super) fn held_pictures(&self) -> Vec<gpui::ImageId> {
+        self.held.values().map(|held| held.image.id).collect()
+    }
+
+    #[cfg(test)]
+    pub(super) fn cached_things(&self) -> [usize; 13] {
+        let sources = &self.sources;
+        [
+            self.held.len(), self.turned.len(), self.lenses.len(), self.stencils.len(), self.canvases.len(), self.flats.len(), sources.pictures.len(),
+            sources.stretched.len(), sources.shadows.len(), sources.alpha_shadows.len(), self.glyphs.len(), self.sprites.len(), self.slid.len(),
+        ]
+    }
+
     #[cfg(test)]
     pub(super) fn cached_held_pictures(&self) -> usize {
         self.held.len()
@@ -320,6 +335,16 @@ impl Layers {
         self.clips.clear();
     }
 
+    pub(super) fn begin_step(&mut self, page: &mut Self) {
+        self.begin();
+        (self.turns, self.softened) = Default::default();
+        std::mem::swap(&mut self.read_areas, &mut page.read_areas);
+    }
+
+    pub(super) fn end_step(&mut self, page: &mut Self) {
+        std::mem::swap(&mut self.read_areas, &mut page.read_areas);
+    }
+
     pub(super) fn record(&mut self, holds: bool, item: usize, contours: &Rc<Contours>) {
         if holds || !self.open.is_empty() {
             self.drawn.push(Drawn { item, contours: Rc::clone(contours) });
@@ -337,6 +362,7 @@ impl Layers {
 
     pub(super) fn sweep(&mut self, mut retire: impl FnMut(Arc<RenderImage>)) {
         for (_, held) in self.held.extract_if(|_, held| !std::mem::take(&mut held.painted)) {
+            self.fills.remove(&held.image.id);
             retire(held.image);
         }
         self.slid.retain_mut(|slid| std::mem::take(&mut slid.painted));

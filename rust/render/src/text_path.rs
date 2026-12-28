@@ -1,6 +1,5 @@
 use crate::page_text::TextBody;
 pub use loom_runtime::display::TextPath;
-use loom_vectors::{geometry::Rect, text_path::{Glyph, Pen, TextBox, layouts as arrange}};
 
 pub struct Letter {
     pub line: usize,
@@ -12,26 +11,59 @@ pub struct Letter {
 }
 
 pub fn layouts(path: &TextPath, body: &TextBody, starts: &[f64], letters: &[Letter]) -> Vec<(usize, usize, [f64; 2], f64)> {
-    let pens: Vec<_> = letters.iter().map(|letter| Pen {
-        line: letter.line as i64,
-        location: letter.start as i64,
-        x: letter.left,
-        advance: letter.right - letter.left,
-        line_start: starts.get(letter.line).copied().unwrap_or(0.),
-    }).collect();
-    let glyphs: Vec<_> = letters.iter().map(|letter| {
-        let size = if letter.is_drawn { 1. } else { 0. };
-        Glyph {
-            line: letter.line as i64,
-            location: letter.start as i64,
-            frame: Rect { x: letter.origin[0], y: letter.origin[1], width: size, height: size },
-            origin: [letter.origin[0], letter.origin[1] - body.top],
+    if path.copies == 0 || letters.is_empty() {
+        return Vec::new();
+    }
+    let line_start = |line: usize| starts.get(line).copied().unwrap_or(0.);
+    let place = |letter: &Letter| line_start(letter.line) + letter.left + 0.0;
+    let cmp = |a: &Letter, b: &Letter| {
+        place(a)
+            .total_cmp(&place(b))
+            .then(a.start.cmp(&b.start))
+    };
+    let already_sorted = letters
+        .windows(2)
+        .all(|pair| cmp(&pair[0], &pair[1]) != std::cmp::Ordering::Greater);
+    let ranks = if already_sorted {
+        None
+    } else {
+        let mut order: Vec<usize> = (0..letters.len()).collect();
+        order.sort_by(|&a, &b| cmp(&letters[a], &letters[b]));
+        let mut ranks = vec![0usize; letters.len()];
+        for (rank, index) in order.into_iter().enumerate() {
+            ranks[index] = rank;
         }
-    }).collect();
-    let text = TextBox { lines: starts.len() as i64, height: body.height, origin: [0., body.top], is_centered: path.is_centered };
-    arrange(&text, &pens, &glyphs, path.copies, path.tracking).into_iter()
-        .map(|place| (place.glyph, place.copy, place.center, place.distance))
-        .collect()
+        Some(ranks)
+    };
+    let line_height = if starts.is_empty() {
+        0.0
+    } else {
+        body.height / starts.len() as f64
+    };
+    let mut result = Vec::with_capacity(letters.len() * path.copies);
+    for (glyph, letter) in letters.iter().enumerate() {
+        if !letter.is_drawn {
+            continue;
+        }
+        let rank = ranks.as_ref().map_or(glyph, |ranks| ranks[glyph]);
+        let advance = letter.right - letter.left;
+        let y = if path.is_centered {
+            body.top + letter.line as f64 * line_height + line_height / 2.0
+        } else {
+            letter.origin[1]
+        };
+        let center = [letter.origin[0] + letter.left + advance / 2.0, y];
+        let distance = line_start(letter.line) + letter.left + advance / 2.0 + path.tracking * (rank as f64 + 0.5);
+        result.push((glyph, 0, center, distance));
+    }
+    let count = result.len();
+    for copy in 1..path.copies {
+        result.extend_from_within(..count);
+        for item in &mut result[copy * count..] {
+            item.1 = copy;
+        }
+    }
+    result
 }
 
 #[cfg(test)]

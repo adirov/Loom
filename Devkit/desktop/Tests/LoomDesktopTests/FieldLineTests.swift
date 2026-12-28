@@ -9,6 +9,7 @@ final class FieldLineTests: DesktopTextTestCase {
         let source = "state text = \"\(text)\"\nVStack { TextField(\"Name\", text: $text)\(modifiers).id(\"name\").frame(width: 200) }"
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 240, height: 300), state: [:])
         screen.frame(screen.size, scale: 1, time: 0)
+        screen.wakeHostedPage()
         let element = try XCTUnwrap(screen.element(withId: "name"))
         return (element, FieldLayout(element, screen.type, field: nil, texts: screen.painter.texts))
     }

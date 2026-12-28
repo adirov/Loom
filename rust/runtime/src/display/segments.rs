@@ -21,6 +21,7 @@ pub(crate) const DISABLED_OPACITY: f64 = 0.45;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SegmentTitles {
     pub labels: Vec<String>,
+    pub keys: Vec<Option<crate::model::StringId>>,
     pub glass: Option<String>,
     pub icons: Vec<Vec<String>>,
     pub compact: bool,
@@ -47,12 +48,14 @@ impl SegmentTitles {
                 30 | 37 => output.value = v.double().unwrap_or_default(),
                 65 => {
                     output.labels.clear();
+                    output.keys.clear();
                     output.icons.clear();
                     if let Value::List(range) = p.value {
                         for &record in values.list(range)? {
                             let fields = Fields { values, record };
                             let mut icons = Vec::new();
-                            let title = match (fields.find("id")?, fields.find("title")?) {
+                            let key = fields.find("id")?;
+                            let title = match (key, fields.find("title")?) {
                                 (Some(Value::String(_)), Some(t @ Value::String(_))) => {
                                     let mut add = |v: Value| -> Result<()> {
                                         if let Value::String(_) = v {
@@ -74,6 +77,10 @@ impl SegmentTitles {
                                 }
                                 _ => record,
                             };
+                            output.keys.push(match key.unwrap_or(title) {
+                                Value::String(id) => Some(id),
+                                _ => None,
+                            });
                             output.labels.push(values.text(title)?);
                             output.icons.push(icons);
                         }
@@ -365,7 +372,7 @@ impl Strip {
         }
         let options = overlaps.then(|| {
             let mut options = DefaultHasher::new();
-            (&titles.labels, &titles.icons).hash(&mut options);
+            (&titles.keys, &titles.labels, &titles.icons).hash(&mut options);
             options.finish()
         });
         let (resets, change) = self.state.follow(options, overlaps, index, count);
@@ -383,7 +390,7 @@ impl Strip {
             resets,
             SegmentSelection::allows_none(titles.value, overlaps),
         );
-        self.perform(change, time);
+        self.perform(change, time.filter(|_| !resets));
         self.state.fit_viewport();
         self.position = self
             .track
@@ -444,8 +451,7 @@ impl super::Scene {
     }
 
     pub(crate) fn strip_limit(&self, id: InstanceId) -> Option<f64> {
-        let strip = self.strips.get(id)?;
-        self.strips.is_drawn(id).then_some(strip.state.layout.maximum)
+        Some(self.strip_state(id)?.layout.maximum)
     }
 
     pub(crate) fn turn_strip(&mut self, id: InstanceId, x: f64, y: f64, shift: bool) -> Option<bool> {
@@ -459,6 +465,15 @@ impl super::Scene {
     pub(crate) fn strip_slot(&self, id: InstanceId, x: f64) -> Option<usize> {
         let strip = self.strips.get(id).filter(|_| self.strips.is_drawn(id))?;
         strip.state.layout.slots(strip.state.scroll_offset).position(|s| x >= s.x && x < s.x + s.width)
+    }
+
+    pub(crate) fn request_segment(&mut self, id: InstanceId, key: crate::model::StringId) -> Option<()> {
+        self.strips.get_mut(id)?.state.request(Some(key));
+        Some(())
+    }
+
+    pub fn strip_state(&self, id: InstanceId) -> Option<&Segments> {
+        self.strips.get(id).filter(|_| self.strips.is_drawn(id)).map(|strip| &strip.state)
     }
 
     pub fn strip_selection(&self, id: InstanceId) -> Option<(Option<usize>, Option<Frame>, bool)> {

@@ -93,7 +93,7 @@ impl TextDrag {
         Ok(Some(Self::new(source, layout.spot_at(rules, local)?, start, layout.edit)))
     }
 
-    fn new(source: InstanceId, pressed: FieldSpot, start: Point, edit: &TextEdit) -> Self {
+    pub(super) fn new(source: InstanceId, pressed: FieldSpot, start: Point, edit: &TextEdit) -> Self {
         Self {
             source,
             pressed,

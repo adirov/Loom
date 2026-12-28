@@ -1,0 +1,7 @@
+state taps = 0
+state twice = -1
+ScrollView { List(spacing: 0) {
+    for i in range(60) key i {
+        Rect().fillWidth().frame(height: 44).id("r\(i)").onTap { taps += 1 }.onDoubleTap { twice = i }
+    }.rowHeight(44)
+} }

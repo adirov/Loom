@@ -48,14 +48,6 @@ import Foundation
     V.zero.replacing(with: 1, where: v .> .zero).replacing(with: -1, where: v .< .zero)
 }
 
-@inlinable public func simd_step<V: SIMD>(_ edge: V, _ x: V) -> V where V.Scalar: FloatingPoint {
-    V(repeating: 1).replacing(with: 0, where: x .< edge)
-}
-
-@inlinable public func simd_mix<V: SIMD>(_ x: V, _ y: V, _ t: V) -> V where V.Scalar: FloatingPoint {
-    x + t * (y - x)
-}
-
 @inlinable public func simd_equal<V: SIMD>(_ a: V, _ b: V) -> Bool {
     a == b
 }
@@ -63,10 +55,6 @@ import Foundation
 @inlinable public func simd_min<Scalar: FloatingPoint>(_ a: Scalar, _ b: Scalar) -> Scalar { Swift.min(a, b) }
 @inlinable public func simd_max<Scalar: FloatingPoint>(_ a: Scalar, _ b: Scalar) -> Scalar { Swift.max(a, b) }
 @inlinable public func simd_clamp<Scalar: FloatingPoint>(_ x: Scalar, _ low: Scalar, _ high: Scalar) -> Scalar { Swift.min(Swift.max(x, low), high) }
-@inlinable public func simd_abs<Scalar: FloatingPoint>(_ x: Scalar) -> Scalar { Swift.abs(x) }
-@inlinable public func simd_mix<Scalar: FloatingPoint>(_ x: Scalar, _ y: Scalar, _ t: Scalar) -> Scalar { x + t * (y - x) }
-@inlinable public func simd_sign<Scalar: FloatingPoint>(_ x: Scalar) -> Scalar { x > 0 ? 1 : (x < 0 ? -1 : 0) }
-@inlinable public func simd_step<Scalar: FloatingPoint>(_ edge: Scalar, _ x: Scalar) -> Scalar { x < edge ? 0 : 1 }
 
 public struct simd_quatf: Equatable, Sendable {
     public var vector: SIMD4<Float>

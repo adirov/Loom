@@ -741,6 +741,11 @@ pub(super) struct Cache {
 }
 
 impl Cache {
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.entries.len()
+    }
+
     fn get(
         &mut self,
         fill: LoomConic,

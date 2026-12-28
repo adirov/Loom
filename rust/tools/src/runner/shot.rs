@@ -33,6 +33,7 @@ mod png;
 pub struct Snapshot {
     pub width: u32,
     pub height: u32,
+    pub layers: usize,
     pub png: Vec<u8>,
     inspection: Option<Inspection>,
 }
@@ -149,13 +150,16 @@ fn capture_page(
                 PaintError::Unsupported(feature) => format!("screenshot cannot draw {feature}"),
                 PaintError::Invalid(error) => format!("could not draw screenshot: {error:?}"),
             })?;
-        snapshot(&image, screen, include_tree)
+        let mut display = Display::default();
+        screen.draw_at(grid, &mut display);
+        snapshot(&image, screen, display.layers.len(), include_tree)
     })
 }
 
 fn snapshot(
     image: &PictureLayer,
     screen: &mut Screen<'_>,
+    layers: usize,
     include_tree: bool,
 ) -> Result<Snapshot, String> {
     let area = image.area();
@@ -166,9 +170,108 @@ fn snapshot(
     Ok(Snapshot {
         width,
         height,
+        layers,
         png,
         inspection,
     })
+}
+
+pub(super) enum CaptureError {
+    EmptyArea,
+    Failed(String),
+}
+
+pub(super) fn capture_screen(
+    screen: &mut Screen<'_>,
+    scale: f32,
+    crop: Option<Frame>,
+) -> Result<(u32, u32, Vec<u8>), CaptureError> {
+    let size = screen.viewport.size;
+    let frame = Frame {
+        width: size.width,
+        height: size.height,
+        ..Frame::default()
+    };
+    let surface = Surface {
+        width: size.width as f32,
+        height: size.height as f32,
+        scale,
+        effects: true,
+    };
+    let grid = Grid {
+        backing: f64::from(surface.scale),
+        ..Grid::default()
+    };
+    let mut scene = Scene::default();
+    screen.snapshot_scene(grid, &mut scene);
+    let drawing = SceneDrawing::new(&scene, frame, &(), &Display::default())
+        .map_err(|error| CaptureError::Failed(format!("could not prepare screenshot: {error:?}")))?;
+    let image = paint(surface, drawing.list(), &drawing.content).map_err(|error| match error {
+        PaintError::Unsupported(feature) => {
+            CaptureError::Failed(format!("screenshot cannot draw {feature}"))
+        }
+        PaintError::Invalid(error) => {
+            CaptureError::Failed(format!("could not draw screenshot: {error:?}"))
+        }
+    })?;
+    let area = image.area();
+    let img_w = area.columns.end - area.columns.start;
+    let img_h = area.rows.end - area.rows.start;
+    if img_w <= 0 || img_h <= 0 {
+        return Err(CaptureError::EmptyArea);
+    }
+    if let Some(f) = crop {
+        if !f.x.is_finite()
+            || !f.y.is_finite()
+            || !f.width.is_finite()
+            || !f.height.is_finite()
+            || f.width <= 0.
+            || f.height <= 0.
+        {
+            return Err(CaptureError::EmptyArea);
+        }
+        let scale = f64::from(scale);
+        let ox = area.columns.start as f64;
+        let oy = area.rows.start as f64;
+        let x0 = ((f.x * scale).floor() - ox).clamp(0., img_w as f64) as usize;
+        let y0 = ((f.y * scale).floor() - oy).clamp(0., img_h as f64) as usize;
+        let x1 = (((f.x + f.width) * scale).ceil() - ox).clamp(0., img_w as f64) as usize;
+        let y1 = (((f.y + f.height) * scale).ceil() - oy).clamp(0., img_h as f64) as usize;
+        if x1 <= x0 || y1 <= y0 {
+            return Err(CaptureError::EmptyArea);
+        }
+        let crop_w = x1 - x0;
+        let crop_h = y1 - y0;
+        let stride = usize::try_from(img_w)
+            .ok()
+            .and_then(|width| width.checked_mul(4))
+            .ok_or_else(|| CaptureError::Failed("screenshot dimensions overflow".into()))?;
+        let bgra = image.bgra();
+        let mut cropped = Vec::with_capacity(crop_w * crop_h * 4);
+        for row in y0..y1 {
+            let start = row * stride + x0 * 4;
+            let end = row * stride + x1 * 4;
+            let Some(slice) = bgra.get(start..end) else {
+                return Err(CaptureError::Failed("screenshot buffer is truncated".into()));
+            };
+            cropped.extend_from_slice(slice);
+        }
+        let w = u32::try_from(crop_w)
+            .map_err(|_| CaptureError::Failed("screenshot dimensions overflow".into()))?;
+        let h = u32::try_from(crop_h)
+            .map_err(|_| CaptureError::Failed("screenshot dimensions overflow".into()))?;
+        let png = png::encode(w, h, &cropped)
+            .ok_or_else(|| CaptureError::Failed("could not encode screenshot PNG".into()))?;
+        Ok((w, h, png))
+    } else {
+        let w = u32::try_from(img_w)
+            .map_err(|_| CaptureError::Failed("screenshot dimensions overflow".into()))?;
+        let h = u32::try_from(img_h)
+            .map_err(|_| CaptureError::Failed("screenshot dimensions overflow".into()))?;
+        let png = png::encode(w, h, image.bgra())
+            .ok_or_else(|| CaptureError::Failed("could not encode screenshot PNG".into()))?;
+        Ok((w, h, png))
+    }
 }
 
 pub(super) fn encode_picture(image: &PictureLayer) -> Option<Vec<u8>> {
@@ -292,8 +395,8 @@ impl<'a> HostedShot<'a> {
         paint: impl FnOnce(Surface, PageSnapshot<'_, '_>) -> Result<PictureLayer, String>,
     ) -> Result<Snapshot, String> {
         let include_tree = self.include_tree;
-        self.rasterize(host, paint, |screen, image| {
-            snapshot(&image, screen, include_tree)
+        self.rasterize(host, paint, |screen, layers, image| {
+            snapshot(&image, screen, layers, include_tree)
         })
     }
 
@@ -302,7 +405,7 @@ impl<'a> HostedShot<'a> {
         host: &mut impl TextHost,
         paint: impl FnOnce(Surface, PageSnapshot<'_, '_>) -> Result<PictureLayer, String>,
     ) -> Result<PreviewRaster, String> {
-        self.rasterize(host, paint, |screen, pixels| {
+        self.rasterize(host, paint, |screen, _, pixels| {
             let size = screen.viewport.size;
             Ok(PreviewRaster {
                 pixels,
@@ -320,7 +423,7 @@ impl<'a> HostedShot<'a> {
         self,
         host: &mut impl TextHost,
         paint: impl FnOnce(Surface, PageSnapshot<'_, '_>) -> Result<PictureLayer, String>,
-        finish: impl FnOnce(&mut Screen<'_>, PictureLayer) -> Result<T, String>,
+        finish: impl FnOnce(&mut Screen<'_>, usize, PictureLayer) -> Result<T, String>,
     ) -> Result<T, String> {
         static NEXT_ID: AtomicU64 = AtomicU64::new(0);
         let Self {
@@ -380,7 +483,8 @@ impl<'a> HostedShot<'a> {
                 tooltip: None,
                 edit_menus: Default::default(),
             };
-            finish(screen, paint(surface, frame)?)
+            let layers = display.layers.len();
+            finish(screen, layers, paint(surface, frame)?)
         })
     }
 }
@@ -401,7 +505,7 @@ fn command_using(
 ) -> Result<String, String> {
     let mut options = OPTIONS.to_vec();
     options.extend(["--scenario", "--all"]);
-    let parsed = Arguments::parse("shot", args, &options, &["--dark", "--rtl"])?;
+    let parsed = Arguments::parse("shot", args, &options, &["--dark", "--rtl", "--tree"])?;
     let all = parsed.values.get("--all");
     let selected = parsed.values.get("--scenario").copied();
     let dark = parsed.flags.contains("--dark");
@@ -412,7 +516,8 @@ fn command_using(
             "--all renders every scenario in both themes; leave out --scenario and --dark".into(),
         );
     }
-    let include_tree = std::env::var("LOOM_SHOT_TREE").as_deref() == Ok("1");
+    let include_tree =
+        parsed.flags.contains("--tree") || std::env::var("LOOM_SHOT_TREE").as_deref() == Ok("1");
     let configured = parsed.runtime_environment()?;
     let file = files::screen(configured.root.as_deref(), parsed.words[0])
         .ok_or_else(|| format!("screen or path not found: {}", parsed.words[0]))?;
@@ -554,6 +659,7 @@ fn command_using(
             ("height", Value::Int(i64::from(shot.height))),
             ("scenario", Value::string(name)),
             ("theme", Value::string(theme)),
+            ("layers", Value::Int(shot.layers as i64)),
         ])));
     }
     Ok(format!(

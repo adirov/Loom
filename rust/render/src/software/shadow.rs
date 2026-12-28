@@ -186,32 +186,8 @@ impl Painter<'_> {
             color: 0xffffffff,
             ..upright
         }, Edges::frame(bounds))?;
-        let mask_area = stencil.area();
-        let mask_width = (mask_area.columns.end - mask_area.columns.start) as usize;
-        let width = (area.columns.end - area.columns.start) as usize;
-        let height = (area.rows.end - area.rows.start) as usize;
-        let x = (area.columns.start - mask_area.columns.start) as usize;
-        let y = (area.rows.start - mask_area.rows.start) as usize;
-        let mut pixels = body.bgra().to_vec();
-        for (row, line) in pixels.chunks_exact_mut(width * 4).enumerate() {
-            let start = ((y + row) * mask_width + x) * 4;
-            let alpha = &stencil.bgra()[start..start + width * 4];
-            for (pixel, mask) in line.chunks_exact_mut(4).zip(alpha.chunks_exact(4)) {
-                let remain = 255 - u16::from(mask[3]);
-                for channel in pixel {
-                    *channel = ((u16::from(*channel) * remain + 127) / 255) as u8;
-                }
-            }
-        }
-        let source = loom_pixels::Image::new(&pixels, width, height, width * 4).ok_or(Error::Geometry)?;
-        let mut shown = body.empty();
-        shown.draw_pixels(source, Frame {
-            x: area.columns.start as f64,
-            y: area.rows.start as f64,
-            width: width as f64,
-            height: height as f64,
-        }, Affine::IDENTITY, true, None, None)?;
-        image.composite(&shown, 1.)?;
+        body.ink().canvas_mut().drop_alpha(stencil.ink().canvas());
+        image.composite(&body, 1.)?;
         Ok(())
     }
 }

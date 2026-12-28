@@ -45,7 +45,6 @@ use loom_render::{
 
 const BLACK: Rgba = [0., 0., 0., 1.];
 const SOFT_LIGHT: u32 = 8;
-const SWEEP_STEPS: i32 = 12;
 
 pub(super) struct Sweep {
     pub record: std::rc::Rc<host::Frame>,
@@ -73,23 +72,7 @@ impl Sweep {
             area.left = area.left.min(0.);
             area.right = area.right.max(whole);
         }
-        if !area.positive() {
-            return Vec::new();
-        }
-        let (by, from) = (self.by * size, self.from * size + x);
-        let mut edges = vec![area.left];
-        for step in 0..=2 * SWEEP_STEPS {
-            let at = band.center + band.reach * (f64::from(step) / f64::from(SWEEP_STEPS) - 1.);
-            let edge = ((at * by + from) * scale).round() / scale;
-            if edge > edges[edges.len() - 1] && edge < area.right {
-                edges.push(edge);
-            }
-        }
-        edges.push(area.right);
-        edges.windows(2).map(|pair| {
-            let [left, right] = [pair[0], pair[1]];
-            (Edges { left, right, ..area }.points(1.), band.alpha(((left + right) / 2. - from) / by))
-        }).collect()
+        loom_render::mask_strips::cut(band, area, scale, [self.by * size, self.from * size + x])
     }
 }
 
@@ -774,7 +757,7 @@ impl<'a> Painter<'a> {
             masked_by_keyframes: None,
             departing: vec![false; frame.resources.departing_before().len()],
             blurs: 0,
-            slides: !scene.exits.slides.is_empty(),
+            slides: !scene.exits.slides.is_empty() || !scene.exits.fades.is_empty(),
         };
         let canvas = Canvas {
             t,
@@ -1070,6 +1053,7 @@ impl Painter<'_> {
             .motion
             .filter(|m| m.movement == loom_render::drawing::SwapMove::Flip)
             .map(|_| card());
+        let turned = std::mem::replace(&mut batch.turned_swap, canvas.flat || !canvas.t.straight());
         let result = super::swap_groups::draw(
             batch,
             swap,
@@ -1099,6 +1083,7 @@ impl Painter<'_> {
                 drawn
             },
         );
+        batch.turned_swap = turned;
         self.swap = outer;
         result.map(|()| Some(end))
     }
@@ -1196,7 +1181,7 @@ impl Painter<'_> {
             let look = Look { fades: settled.alpha < outer.alpha * 0.999 && !self.is_plain(at, end, own), blur: 0., ..look };
             let (departing, joined) = (self.departing.clone(), self.joined.clone());
             self.is_settling = true;
-            let kept = super::exit_groups::keep_settled(batch, scene, first..end, outer.alpha, |batch| self.mixed(batch, at..end, settled, look));
+            let kept = super::exit_groups::keep_settled(batch, scene, first..end, outer.alpha, |batch| self.dimmed(batch, at..end, settled, look));
             self.is_settling = false;
             (self.departing, self.joined) = (departing, joined);
             kept?;
@@ -1262,7 +1247,7 @@ impl Painter<'_> {
         {
             let previous = self.image_blur.replace((scene.commands[first].instance, look.blur));
             look.blur = blur;
-            let result = self.mixed(batch, at..end, canvas, look);
+            let result = self.dimmed(batch, at..end, canvas, look);
             self.image_blur = previous;
             return result;
         }
@@ -1275,7 +1260,14 @@ impl Painter<'_> {
                 return Ok(());
             }
         }
-        self.mixed(batch, at..end, canvas, look)
+        self.dimmed(batch, at..end, canvas, look)
+    }
+
+    fn dimmed(&mut self, batch: &mut Batch<'_>, body: std::ops::Range<usize>, canvas: Canvas, look: Look) -> Result<(), Error> {
+        let (own, layer) = (look.own, batch.marks.here());
+        self.mixed(batch, body.clone(), canvas, look)?;
+        super::exit_groups::note_fade(batch, self.scene, (own, body), layer, false);
+        Ok(())
     }
 
     fn is_plain(&self, at: usize, end: usize, own: u32) -> bool {
@@ -1396,10 +1388,12 @@ impl Painter<'_> {
                     fades: false,
                     ..look
                 };
-                let (before, layer) = (batch.sources.len(), batch.marks.here());
+                let (before, layer, body) = (batch.sources.len(), batch.marks.here(), range.clone());
                 self.softened(batch, range, inner, &plain)?;
                 super::exit_groups::preserve(&mut batch.sources[before..]);
-                Marks::close_layer(batch, layer, |_| layer::loom_mix_end(index, linear, canvas.alpha as f32));
+                if Marks::close_layer(batch, layer, |_| layer::loom_mix_end(index, linear, canvas.alpha as f32)) {
+                    super::exit_groups::note_fade(batch, self.scene, (look.own, body), layer, true);
+                }
                 Ok(())
             }
             Some(mix) => {
@@ -1552,6 +1546,7 @@ impl Painter<'_> {
             self.dressed(batch, look.own, range.clone(), inner)?;
             super::exit_groups::preserve(&mut batch.sources[before..]);
             if Marks::close_layer(batch, layer, |batch| layer::fade_end(canvas.alpha as f32, batch.keeps_wholes)) {
+                super::exit_groups::note_fade(batch, self.scene, (look.own, range), layer, true);
                 return Ok(());
             }
             self.joined = joined;
@@ -1760,6 +1755,7 @@ impl Painter<'_> {
             return self.walk(batch, last..end, canvas);
         }
         match effect {
+            Effect::Capture(_) => return Err(Error::Effect),
             Effect::Composite(frame) => {
                 let (area, layer) = (canvas.t.bounds(frame), batch.marks.here());
                 let is_radial = self.layout.is_some_and(|layout| layout.layout.tree.n(command.element).kind == Kind::RadialProgress);
@@ -2523,6 +2519,9 @@ impl Painter<'_> {
         match step {
             Step::Group { .. } => Err(Error::Group),
             Step::Fill { shell, color } => {
+                let alpha = color[3] * canvas.alpha;
+                let record = batch.keeps_wholes && alpha != 1. && (alpha * 255.).fract() != 0.;
+                let start = record.then(|| stage(|s| s.frame.items.len()));
                 if self.between(command.element, shell.frame, canvas) {
                     let color = packed(color, canvas.alpha);
                     if color & 255 != 0 && shell.frame.width > 0. && shell.frame.height > 0. {
@@ -2530,10 +2529,16 @@ impl Painter<'_> {
                         super::transform::contour(quad, 0., canvas.t);
                         host::loom_path_fill(color, false);
                     }
-                    Ok(())
                 } else {
-                    fill(batch, canvas, shape(shell), color)
+                    fill(batch, canvas, shape(shell), color)?;
                 }
+                if let Some(start) = start {
+                    let end = stage(|s| s.frame.items.len());
+                    for at in start..end {
+                        batch.exit_alphas.insert(at, super::exit_groups::Alpha::Fill(alpha));
+                    }
+                }
+                Ok(())
             }
             Step::Shadow {
                 shell,
@@ -2567,7 +2572,7 @@ impl Painter<'_> {
                     1.,
                 )?;
                 if let Some(at) = start && stage(|s| s.frame.items.len()) > at {
-                    batch.exit_shadows.insert(at, alpha);
+                    batch.exit_alphas.insert(at, super::exit_groups::Alpha::Shadow(alpha));
                 }
                 Ok(())
             }
@@ -2601,9 +2606,16 @@ impl Painter<'_> {
                     .map(|node| node.kind);
                 let offset = loom_render::scene_strokes::path_offset(kind, data, fits, &mut frame, &mut canvas.t);
                 let item = stage(|s| s.frame.items.len());
-                let Some(result) = with_path(data, offset, frame, fits, |place, verbs, points| {
+                batch.turn.set(scene.fin_at(at).map(|fin| super::Turn {
+                    ahead: fin.ahead,
+                    every: fin.every,
+                    colors: fin.colors.map(|color| packed(color, canvas.alpha)),
+                }));
+                let result = with_path(data, offset, frame, fits, |place, verbs, points| {
                     self.path(batch, canvas, place, fill, even_odd, stroke, verbs, points)
-                }) else {
+                });
+                batch.turn.take();
+                let Some(result) = result else {
                     return Ok(());
                 };
                 result?;
@@ -3189,16 +3201,18 @@ impl Painter<'_> {
         if !flat && self.lens(batch, canvas, range.clone(), style) {
             return Ok(());
         }
-        if style.lens && (!batch.effects || flat || !self.scene.allows_lenses())
+        let plain = !batch.effects || flat || !self.scene.allows_lenses();
+        if style.lens && (plain || canvas.flat || !canvas.t.straight())
             && let Some(control) = self.scene.commands.get(range.end)
             && let Step::Control { kind: Kind::Segments, frame } = control.step
             && control.element == self.scene.commands[range.start].element
             && let Some(page) = self.layout
             && let Some(color) = page.segment_plate(control.element)
         {
-            if page.paint(control.element).background.shown().is_some() {
+            if plain && page.paint(control.element).background.shown().is_some() {
                 return Ok(());
             }
+            let color = if plain { color } else { page.theme.token("surface") };
             return fill(batch, canvas, BoxShape { frame, radii: [(frame.height / 2.) as f32; 4], smooth: false }, color);
         }
         let mut panel = Quad::default();
@@ -3494,6 +3508,32 @@ fn segments_without_a_backdrop_use_the_surface_when_effects_are_off() {
     let host::Shape::Quad(bounds, radii, host::Fill::Solid(ink), ..) = &item.shape else { panic!("expected a solid plate") };
     assert_eq!(radii.top_left, bounds.size.height / 2.);
     assert_eq!(u32::from(gpui::Rgba::from(*ink)), packed(snapshot.layout.theme.token("surface"), 1.));
+}
+
+#[cfg(feature = "capture")]
+#[test]
+fn rotated_segments_use_the_surface_when_the_lens_cannot_be_drawn() {
+    let _guard = crate::desktop::media::tests::exclusive();
+    desktop_lens::tests::with_page(include_str!("../runtime/tests/fixtures/choices.txt"), 180., 300., |page| {
+        let snapshot = page.snapshot().unwrap();
+        let mut drawing = Scene::default();
+        let scene = snapshot.layout.native_display_scene(snapshot.display, &mut drawing).unwrap();
+        let (range, style) = scene.glass[0];
+        let start = range.start as usize;
+        let input = RuntimeFrame { display: snapshot.display, resources: snapshot.layout };
+        let turn = Affine { a: 0., b: 1., c: -1., d: 0., tx: 180., ty: 0. };
+        let (mut painter, canvas) = Painter::new(input, scene, turn, 1.).unwrap();
+        let mut local = host::Stage::default();
+        host::swap(&mut local);
+        host::begin(host::rect(0., 0., 180., 300.), 1.);
+        painter.glass(&mut Batch::new(DisplayList::default(), true), canvas, start..start + range.count as usize, style).unwrap();
+        let built = host::end();
+        host::swap(&mut local);
+        let [item] = built.items() else { panic!("expected a single rotated plate") };
+        let host::Shape::Path(_, host::Fill::Solid(ink)) = &item.shape else { panic!("expected a solid path") };
+        assert_eq!(u32::from(gpui::Rgba::from(*ink)), packed(snapshot.layout.theme.token("surface"), 1.));
+        Some(())
+    }).unwrap();
 }
 
 #[cfg(feature = "capture")]

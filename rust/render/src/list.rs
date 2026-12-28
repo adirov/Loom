@@ -88,6 +88,12 @@ pub struct Picture {
     pub grows: f32,
 }
 
+#[derive(Debug)]
+pub struct PixelPicture {
+    pub frame: Frame,
+    pub source: std::sync::Arc<loom_runtime::display::Pixels>,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Glass {
     pub shadow: bool,
@@ -137,6 +143,9 @@ pub enum Layer {
     RoundedClip(BoxShape),
     Mask {
         bounds: Frame,
+        content: u32,
+    },
+    Strips {
         content: u32,
     },
     CrossFade {
@@ -203,8 +212,10 @@ pub enum Command {
     Shadow(u32),
     Text(u32),
     Picture(u32),
+    Pixels(u32),
     ShaderFill(u32),
     Glass(u32),
+    SegmentPlate(Option<u32>),
     Backdrop(u32),
     GradientPicture(u32),
     Group { layer: u32, children: u32 },
@@ -221,6 +232,7 @@ pub struct DisplayList<'a> {
     pub shadows: &'a [Shadow],
     pub text: &'a [TextLine],
     pub pictures: &'a [Picture],
+    pub pixels: &'a [PixelPicture],
     pub shader_fills: &'a [ShaderFill],
     pub sampling: crate::sampling::Sampling,
     pub attached: &'a [(usize, Frame)],
@@ -243,6 +255,7 @@ pub enum Error {
     Group,
     Geometry,
     Effect,
+    SegmentsGlass,
     Resource,
 }
 
@@ -284,6 +297,14 @@ fn shape_ok(shape: BoxShape) -> bool {
 }
 
 impl BoxShape {
+    pub(crate) fn segment(frame: Frame) -> Self {
+        Self {
+            frame,
+            radii: [(frame.height / 2.) as f32; 4],
+            smooth: false,
+        }
+    }
+
     pub fn valid(self) -> bool {
         shape_ok(self)
     }
@@ -350,7 +371,7 @@ impl DisplayList<'_> {
                     }
                     let layer = *self.layers.get(layer as usize).ok_or(Error::Index)?;
                     let first = match layer {
-                        Layer::Mask { content, .. } => content,
+                        Layer::Mask { content, .. } | Layer::Strips { content } => content,
                         Layer::CrossFade { before, .. } => before,
                         _ => 0,
                     };
@@ -362,6 +383,9 @@ impl DisplayList<'_> {
                     depth += 1;
                     match layer {
                         Layer::Mask { bounds, .. } | Layer::Cut { bounds, .. } => frame_ok(bounds),
+                        Layer::Strips { .. } => self.commands[index + 1 + first as usize..end]
+                            .iter()
+                            .all(|strip| matches!(strip, Command::Quad(_))),
                         Layer::CrossFade { progress, .. } => opacity_ok(progress),
                         Layer::Composite(frame) | Layer::Clip(frame) => frame_ok(frame),
                         Layer::RoundedClip(shape) => shape_ok(shape),
@@ -402,7 +426,8 @@ impl DisplayList<'_> {
                     path.validate(self, &mut path_work)?
                         && self.brush_ok(path.gradient, &mut stop_work)?
                 }
-                Command::Quad(i) => self.quad_ok(
+                Command::SegmentPlate(None) => true,
+                Command::Quad(i) | Command::SegmentPlate(Some(i)) => self.quad_ok(
                     *self.quads.get(i as usize).ok_or(Error::Index)?,
                     &mut stop_work,
                 )?,
@@ -421,6 +446,9 @@ impl DisplayList<'_> {
                 Command::Picture(i) => {
                     let p = self.pictures.get(i as usize).ok_or(Error::Index)?;
                     p.valid()
+                }
+                Command::Pixels(i) => {
+                    frame_ok(self.pixels.get(i as usize).ok_or(Error::Index)?.frame)
                 }
                 Command::ShaderFill(i) => {
                     let fill = self.shader_fills.get(i as usize).ok_or(Error::Index)?;

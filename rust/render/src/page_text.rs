@@ -53,6 +53,7 @@ pub fn icon_clip(
 
 pub struct TextRequest<'a> {
     kind: u8,
+    pub host_texts: Option<&'a std::collections::HashSet<String>>,
     pub identity: InstanceId,
     pub instance: u32,
     pub text: String,
@@ -190,6 +191,7 @@ fn owned<T>(
         .with_markdown_runs(style, text, spans, |text, spans, span_values| {
             visit(TextRequest {
                 kind,
+                host_texts: None,
                 identity,
                 instance,
                 text,
@@ -425,7 +427,13 @@ fn text_outset(bounds: Frame, lines: impl Iterator<Item = (f64, f64)>, backgroun
     }).ceil()
 }
 
-fn text_clip(view: Frame, bounds: Frame, lines: impl Iterator<Item = (f64, f64)>, backgrounds: &[TextBackground]) -> Option<Frame> {
+fn text_clip_with_pad<L: Iterator<Item = (f64, f64)>>(
+    view: Frame,
+    bounds: Frame,
+    lines: impl FnOnce() -> L,
+    backgrounds: &[TextBackground],
+    pad: Option<f64>,
+) -> Option<Frame> {
     if view.width <= 0. || view.height <= 0. {
         return Some(Frame::default());
     }
@@ -435,13 +443,18 @@ fn text_clip(view: Frame, bounds: Frame, lines: impl Iterator<Item = (f64, f64)>
     {
         return None;
     }
-    let pad = text_outset(bounds, lines, backgrounds);
+    let pad = pad.unwrap_or_else(|| text_outset(bounds, lines(), backgrounds));
     Some(Frame {
         x: view.x - OUTSET[0],
         y: view.y - pad,
         width: view.width + 2. * OUTSET[0],
         height: view.height + 2. * pad,
     })
+}
+
+#[cfg(test)]
+fn text_clip(view: Frame, bounds: Frame, lines: impl Iterator<Item = (f64, f64)>, backgrounds: &[TextBackground]) -> Option<Frame> {
+    text_clip_with_pad(view, bounds, || lines, backgrounds, None)
 }
 
 impl<'a> TextOutput<'a> {
@@ -580,10 +593,12 @@ impl<'a> TextOutput<'a> {
 
     pub fn fit<L: Iterator<Item = (f64, f64)>>(&mut self, bounds: Frame, lines: impl Fn() -> L, streams: bool) {
         let backgrounds = &self.backgrounds[self.first_background..];
-        if streams {
-            self.outset = text_outset(bounds, lines(), backgrounds);
-        }
-        *self.clip = text_clip(self.view, bounds, lines(), backgrounds);
+        let pad = streams.then(|| {
+            let pad = text_outset(bounds, lines(), backgrounds);
+            self.outset = pad;
+            pad
+        });
+        *self.clip = text_clip_with_pad(self.view, bounds, lines, backgrounds, pad);
     }
 
     pub fn outset(&self) -> f64 {
@@ -1111,6 +1126,7 @@ impl PageText {
                     reveal,
                 };
                 requested_with_font(s.session, layer.instance, props, font, text, spans, place, |request| {
+                    let request = TextRequest { host_texts: Some(&s.layout.host_texts), ..request };
                     shape(cache, layer, None, request, Some(&key), &mut output)
                 })??;
             } else {
@@ -1165,6 +1181,7 @@ impl PageText {
                     reveal: None,
                 };
                 requested_with_font(s.session, layer.instance, props, font, text, spans, place, |request| {
+                    let request = TextRequest { host_texts: Some(&s.layout.host_texts), ..request };
                     shape(
                         cache,
                         layer,
@@ -1260,6 +1277,7 @@ impl PageText {
                     let padding = s.layout.insets(element);
                     let request = TextRequest {
                         kind: item.kind,
+                        host_texts: None,
                         identity: item.identity,
                         instance,
                         text: scene.letters.get(text as usize).ok_or(Error::Index)?.to_string(),

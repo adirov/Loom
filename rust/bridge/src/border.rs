@@ -355,9 +355,8 @@ extern "C" fn loom_compiler_run(call: Option<crate::page::host::Call>) -> LoomBr
     }))
 }
 
-#[cfg(feature = "language-server")]
 crate::border! {
-    fill loom_language_server_run = crate::language_server::run;
+    fill loom_cli_run = crate::language_server::run;
 }
 
 #[unsafe(no_mangle)]
@@ -2461,8 +2460,18 @@ extern "C" fn loom_ca_bitmap_info(handle: u64, page: u64, element: u32, width: u
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn loom_ca_pattern_fit(width: f64, height: f64, w: usize, h: usize, flags: u32) -> fits::PatternFit {
+    guard(fits::PatternFit::default(), || fits::pattern_fit(width, height, [w, h], flags).unwrap_or_default())
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn loom_ca_path_fit(x: f64, y: f64, width: f64, height: f64, w: f64, h: f64) -> Placement {
     guard(Placement::default(), || fits::path_fit([x, y, width, height], [w, h]))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_ca_raise_in_scrolls(handle: u64, enabled: bool) -> bool {
+    guard(false, || crate::mac_display::raise_in_scrolls(handle, enabled).is_some())
 }
 
 #[unsafe(no_mangle)]

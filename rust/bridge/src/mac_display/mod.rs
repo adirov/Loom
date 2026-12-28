@@ -16,7 +16,7 @@ mod shader_tests;
 #[cfg(test)]
 mod grid_tests;
 #[cfg(test)]
-mod slide_tests;
+pub(crate) mod slide_tests;
 mod particles;
 pub(crate) mod panels;
 pub(crate) mod files;
@@ -197,7 +197,7 @@ impl Tree {
 
 impl Node {
     fn is_plain(&self) -> bool {
-        matches!(self.style.kind, 1..=8 | 14..=17 | 19..=28 | 30..=35 | FIN_CYCLE | ROTATING_ARC | VECTOR_BITMAP)
+        matches!(self.style.kind, 1..=8 | 14..=17 | 19..=28 | 30..=35 | FIN_CYCLE | ROTATING_ARC | VECTOR_BITMAP | CAPTURE)
     }
 
     fn keeps_its_look(&self) -> bool {
@@ -208,6 +208,7 @@ impl Node {
 #[derive(Default)]
 struct Presenter {
     direct_controls: bool,
+    raises_in_scrolls: bool,
     stamp: Option<(u64, u64, u64, u64)>,
     keys: LayerKeys,
     next: u64,
@@ -224,6 +225,7 @@ struct Presenter {
     spare: Tree,
     counts: tree::Ordinals,
     routes: Vec<u64>,
+    flight_origins: Vec<(u64, f64)>,
     held: Vec<u64>,
     first_child: Map<(usize, u32), (usize, u64)>,
     by_place: Map<tree::Key, usize>,
@@ -594,10 +596,13 @@ fn uniform_radius(radii: [f64; 4]) -> Option<f64> {
     Some(value)
 }
 
+const ANIMATED_TEXT: u32 = 1 << 11;
+const TEXT_EDITS: u32 = 12;
+const LIFT_ROOT: u64 = u64::MAX - 130;
 const LOWER_ROOT: u64 = u64::MAX;
 const UPPER_ROOT: u64 = u64::MAX - 1;
 const ROOTS: [u64; 3] = [0, LOWER_ROOT, UPPER_ROOT];
-const MOST_ROUTES: usize = 64;
+pub(crate) const MOST_ROUTES: usize = 64;
 const LAYER_BLUR: u32 = 2;
 const PINNED: u32 = 43;
 const DISPLACEMENT: u32 = 44;
@@ -607,6 +612,8 @@ const ROTATING_ARC: u32 = 48;
 const ARC_ROW: f64 = 9.;
 const VECTOR_BITMAP: u32 = 49;
 const HELD: u32 = 50;
+const CAPTURE: u32 = 51;
+const PROTECTED: u32 = 1 << 31;
 const BELOW_NATIVES: u16 = 237;
 const ABOVE_NATIVES: u16 = 201;
 const ROW_PIN: u16 = 292;
@@ -638,7 +645,7 @@ pub(crate) fn name(list: &[loom_runtime::session::Instance], at: usize) -> u32 {
 }
 
 fn is_root(id: u64) -> bool {
-    id == 0 || id > UPPER_ROOT - 2 * MOST_ROUTES as u64 - 1
+    id == 0 || id >= LIFT_ROOT
 }
 
 fn roots(routes: usize) -> impl Iterator<Item = u64> {
@@ -648,17 +655,18 @@ fn roots(routes: usize) -> impl Iterator<Item = u64> {
 #[derive(Default)]
 struct Planes {
     routes: Vec<u64>,
-    known: Map<u32, usize>,
+    raises_in_scrolls: bool,
+    known: Map<u32, (usize, bool)>,
     copies: Map<(usize, usize), Option<usize>>,
 }
 
 impl Planes {
     fn of(&mut self, session: &loom_runtime::session::Session<'_>, instance: u32, path: &mut Vec<u32>) -> usize {
         let mut next = Some(instance);
-        let mut plane = 0;
+        let (mut plane, mut scrolled) = (0, false);
         while let Some(index) = next.filter(|_| path.len() <= session.instances().len()) {
             if let Some(&known) = self.known.get(&index) {
-                plane = known;
+                (plane, scrolled) = known;
                 break;
             }
             let Some(item) = session.instances().get(index as usize) else { break };
@@ -681,13 +689,15 @@ impl Planes {
                     let last = props.iter().rev().find(|p| p.action.is_none() && p.key == key);
                     last.is_some_and(|p| session.values().truth(p.value) == Ok(true))
                 };
+                let raise = (!scrolled || self.raises_in_scrolls) && shown(ABOVE_NATIVES);
                 if hosted {
-                    plane += usize::from(shown(ABOVE_NATIVES));
+                    plane += usize::from(raise);
                 } else {
-                    plane = if shown(ABOVE_NATIVES) { 2 } else { usize::from(shown(BELOW_NATIVES)) };
+                    plane = if raise { 2 } else { usize::from(shown(BELOW_NATIVES)) };
                 }
             }
-            self.known.insert(index, plane);
+            scrolled |= item.kind == Kind::Scroll as u8 || item.kind == Kind::HScroll as u8;
+            self.known.insert(index, (plane, scrolled));
         }
         plane
     }
@@ -741,7 +751,7 @@ impl Planes {
                 style.color = [0.; 4];
                 style.args = [0.; 6];
             }
-            5 | 6 | 8 | 14 | 24 => {}
+            5 | 6 | 8 | 14 | 24 | CAPTURE => {}
             _ => return None,
         }
         Some(style)
@@ -750,6 +760,7 @@ impl Planes {
 
 const COPY_SHIFT: u32 = 32;
 const MOST_COPIES: u32 = (1 << 15) - 1;
+const PROTECTED_PICTURE: u64 = (MOST_COPIES as u64 + 1) << COPY_SHIFT;
 
 #[derive(Default)]
 struct Copies {
@@ -855,6 +866,29 @@ struct OwnBlur {
     shadow: Option<([f64; 2], f64, [f64; 4])>,
 }
 
+fn grouped_panel(tree: &Tree, groups: &[(usize, usize, usize)], parent: usize, owner: usize, first: usize, mut frame: [f64; 4], spacing: f64) -> Option<[f64; 4]> {
+    if parent != owner {
+        if groups.last()?.1 != parent { return None; }
+        let at = groups.iter().rposition(|g| g.1 == owner)?;
+        for &(_, layer, _) in &groups[at + 1..] {
+            let node = &tree.nodes[layer].1;
+            let t = node.style.args;
+            if node.style.kind != 6 || t[..4] != [1., 0., 0., 1.] || node.looped.is_some() { return None; }
+            frame[0] += t[4];
+            frame[1] += t[5];
+        }
+    }
+    if spacing == 0. {
+        let [left, top, width, height] = frame;
+        for (_, node) in &tree.nodes[first..] {
+            if matches!(node.style.kind, GLASS_GROUP | 40 | 6) { continue; }
+            let [x, y, w, h] = node.style.frame;
+            if x < left + width && y < top + height && x + w > left && y + h > top { return None; }
+        }
+    }
+    Some(frame)
+}
+
 fn local_transform([a, b, c, d, tx, ty]: [f64; 6], x: f64, y: f64) -> [f64; 6] {
     let local = |v: f64| (v * 1e6).round() / 1e6;
     [a, b, c, d, local(tx + x * a + y * c - x), local(ty + x * b + y * d - y)]
@@ -952,18 +986,9 @@ impl Presenter {
         command: &mut Option<(usize, u32, u32)>,
         mut labels: Option<&mut crate::page::ControlResources<'_>>,
     ) -> Option<Tree> {
-        let Some(scene) = s.layout.native_display_scene(s.display, &mut self.scene) else {
-            self.reason = "Incomplete display scene".into();
-            return None;
-        };
-        if !scene.is_complete() {
-            self.reason = "Incomplete display scene".into();
-            return None;
-        }
-        if scene.guarded {
-            self.reason = "Scene requires capture protection".into();
-            return None;
-        }
+        let (size, grid) = s.display.surface()?;
+        let scene = s.layout.native_display_scene(s.display, &mut self.scene)?;
+        let mut masked = Set::default();
         let mut gradient_tracks = Set::default();
         if !scene.missing.is_empty() {
             const KEYFRAMES: u16 = 72;
@@ -1006,8 +1031,10 @@ impl Presenter {
                     continue;
                 }
                 if !native.contains(&(element, key)) {
-                    self.reason = format!("Missing display operands {key:#x} at element {element}");
-                    return None;
+                    if key == MASK {
+                        masked.insert(element);
+                    }
+                    continue;
                 }
                 if key == KEYFRAMES {
                     gradient_tracks.insert(element);
@@ -1019,9 +1046,7 @@ impl Presenter {
             if self.files.enabled { self.panels.texture(&s, instance, factor) } else { Ok(None) }
         }, |name| self.files.sprites.get(name).cloned(), |_| Ok(None)).is_err() {
             self.reason = "3D scene picture unavailable".into();
-            return None;
         }
-        let (size, grid) = s.display.surface()?;
         let metrics = loom_motion::scale::InterfaceScale { factor: grid.factor, backing: grid.backing };
         let canvas = Frame {
             x: 0.,
@@ -1030,8 +1055,10 @@ impl Presenter {
             height: size.height,
         };
         let mut tree = std::mem::take(&mut self.spare);
-        for (index, id) in roots(self.routes.len()).enumerate() {
-            tree.add(id, Node::default(), self.previous.root(index));
+        let lift = scene.lifted.map(|_| ROOTS.len() + self.routes.len() * 2);
+        for (index, id) in roots(self.routes.len()).chain(lift.map(|_| LIFT_ROOT)).enumerate() {
+            let (key, before) = self.previous.root(index);
+            tree.add(id, Node::default(), (key, before.filter(|&at| self.previous.nodes[at].0 == id)));
         }
         if self.keys.session != Some(s.session_id) {
             self.keys = LayerKeys { session: Some(s.session_id), ..LayerKeys::default() };
@@ -1050,7 +1077,7 @@ impl Presenter {
         } else {
             Vec::new()
         };
-        let mut planes = Planes { routes: self.routes.clone(), ..Planes::default() };
+        let mut planes = Planes { routes: self.routes.clone(), raises_in_scrolls: self.raises_in_scrolls, ..Planes::default() };
         let mut pins = Pins { held: &self.held, ..Pins::default() };
         let mut groups = std::mem::take(&mut self.groups);
         groups.clear();
@@ -1060,7 +1087,10 @@ impl Presenter {
         let mut all = std::mem::take(&mut self.by_place);
         self.looks.begin(&s);
         let mut copies = Copies::default();
+        let protected = std::cell::Cell::new(false);
+        let mut capture_end = 0;
         let mut reserve = |identity: u64, kind: u32| -> Option<(Place, u64)> {
+            let kind = if protected.get() { kind | PROTECTED } else { kind };
             let key = (identity, kind, self.counts.next(identity, kind));
             let before = self.previous.find(key, near, &mut all);
             let id = if let Some(at) = before {
@@ -1099,9 +1129,10 @@ impl Presenter {
         let mut around_blurs = Set::default();
         for (at, cmd) in scene.commands.iter().enumerate().filter(|(_, cmd)| plain_blur(cmd).is_some()) {
             last_blur = at;
-            let mut around = s.session.instances().get(cmd.instance as usize)?.parent;
+            let parent = |id: u32| s.session.instances().get(id as usize).and_then(|item| item.parent);
+            let mut around = parent(cmd.instance);
             while let Some(instance) = around.filter(|&instance| around_blurs.insert(instance)) {
-                around = s.session.instances().get(instance as usize)?.parent;
+                around = parent(instance);
             }
         }
         let mut marks = std::mem::take(&mut self.marks);
@@ -1109,8 +1140,7 @@ impl Presenter {
         let blank = Tree::default();
         let known = if initial { &blank } else { &self.previous };
         let mut leaving = leaving::Leaving::of(scene, known, if self.keys.planes || !self.routes.is_empty() { tree.nodes.len() } else { 1 });
-        scene.commands.iter().enumerate().try_for_each(|(i, cmd)| {
-            *command = Some((i, cmd.element, cmd.instance));
+        let mut draw = |i: usize, cmd: &loom_runtime::display::Command, omitted: bool| -> Option<()> {
             if marked > 0 && i <= marked {
                 marks.push(tree.nodes.len() as u32);
             }
@@ -1127,12 +1157,20 @@ impl Presenter {
             while groups.last().is_some_and(|p| p.0 == i) {
                 groups.pop();
             }
+            protected.set(i < capture_end);
             if leaving.waits(i) {
                 leaving.open(i, true, &mut tree, &mut planes, &groups, canvas, &mut reserve, &stencil_starts)?;
             }
             let copy = u64::from(copies.at(i)) << COPY_SHIFT;
-            if i < painted || absorbed.remove(&i) {
+            if omitted || i < painted || absorbed.remove(&i) {
                 return Some(());
+            }
+            if !masked.is_empty() {
+                let mut element = cmd.element;
+                while element != loom_runtime::layout::tree::NIL {
+                    if masked.contains(&element) { return None; }
+                    element = s.layout.layout.tree.nodes.get(element as usize)?.parent;
+                }
             }
             if matches!(cmd.step, Step::Shadow { .. } | Step::Group { .. })
                 && let Some(own) = own_blur(&scene.commands, i)
@@ -1157,7 +1195,10 @@ impl Presenter {
                 });
             }
             let &(_, mut parent, mut plane) = groups.last()?;
-            if !self.routes.is_empty() || (plane == 0 && self.keys.planes) {
+            if scene.lifted == Some(i) {
+                plane = lift?;
+                parent = plane;
+            } else if Some(plane) != lift && (!self.routes.is_empty() || (plane == 0 && self.keys.planes)) {
                 let inside = std::mem::replace(&mut plane, planes.of(s.session, cmd.instance, &mut path));
                 if plane >= ROOTS.len() && plane != inside {
                     parent = plane;
@@ -1196,7 +1237,8 @@ impl Presenter {
             }
             while let Some((range, _)) = scene.glass_groups.get(containers.len()) {
                 if range.start as usize > i { break; }
-                containers.push((parent, tree.nodes.get(parent)?.1.children.len(), None));
+                let root = groups.last()?.1;
+                containers.push((root, tree.nodes.get(root)?.1.children.len(), tree.nodes.len(), None));
             }
             let item = s.session.instances().get(cmd.instance as usize)?;
             debug_assert_eq!(item.identity.0 >> COPY_SHIFT, 0);
@@ -1446,10 +1488,12 @@ impl Presenter {
                     style.rect(snap_frame(panel?.frame));
                     node.resource = s.resources;
                     if let Some((_, glass)) = surface
-                        && let Some(index) = scene.blending_group(s.session, i, glass)
-                        && let Some((owner, start, container)) = containers.get_mut(index)
-                        && *owner == parent
+                        && let Some(index) = scene.hosted_glass_group(s.session, i, glass)
+                        && let Some((owner, start, first, container)) = containers.get_mut(index)
+                        && let Some(placed) = grouped_panel(&tree, &groups, parent, *owner, *first, style.frame, scene.glass_groups[index].1)
                     {
+                        style.frame = placed;
+                        parent = *owner;
                         let (instance, frame) = scene.glass_group_hosts[index];
                         let frame = snapped(frame, scale);
                         parent = if let Some(at) = *container {
@@ -2142,6 +2186,11 @@ impl Presenter {
                                 style.args[5] = a;
                             }
                         }
+                        Effect::Capture(frame) => {
+                            style.kind = CAPTURE;
+                            style.rect(snap_frame(frame));
+                            capture_end = capture_end.max(stop as usize);
+                        }
                         Effect::Composite(frame) if s.layout.displaces_backdrop(cmd.element) => {
                             style.kind = DISPLACEMENT;
                             style.rect(snap_frame(frame));
@@ -2229,6 +2278,9 @@ impl Presenter {
                         }
                         Effect::Transform(t) => {
                             style.kind = 6;
+                            if s.layout.press_scale(cmd.element).is_some() {
+                                style.flags |= 4;
+                            }
                             let [dx, dy] = pivot_shift(i);
                             let t = Affine::moved(-dx, -dy).then(t).then(Affine::moved(dx, dy));
                             style.args = [t.a, t.b, t.c, t.d, t.tx, t.ty];
@@ -2296,6 +2348,16 @@ impl Presenter {
                             } else if let Some(shell) = kind.shell(bounds) {
                                 style.kind = 14;
                                 style.shell(shell);
+                                if let Some(next) = scene.commands.get(i + 1)
+                                    && next.instance == cmd.instance
+                                    && let Step::Group { effect: Effect::Capture(frame), end } = next.step
+                                    && stop == end && bounds == snap_frame(frame)
+                                {
+                                    style.kind = CAPTURE;
+                                    style.flags = 1;
+                                    capture_end = capture_end.max(stop as usize);
+                                    absorbed.insert(i + 1);
+                                }
                             } else if let Some(loom_runtime::display::MaskOperand::Image {
                                 name,
                                 slice,
@@ -2468,6 +2530,7 @@ impl Presenter {
                             let rolls = last(173) != Value::Null;
                             let roll = if rolls { s.layout.text_roll(cmd.element) } else { None };
                             let counter = !rolls && last(131) != Value::Null && values.truth(last(131)).ok()?;
+                            if counter || rolls || shown_letters.is_some() { style.flags |= ANIMATED_TEXT; }
                             if (counter || roll.is_some())
                                 && shown_letters.is_none() && spans == Value::Null
                                 && [244, 265, 272].into_iter().all(|key| last(key) == Value::Null)
@@ -2523,6 +2586,10 @@ impl Presenter {
                                 node.name = slot.source.into_owned();
                             } else {
                                 style.kind = 10;
+                                if protected.get() {
+                                    node.identity |= PROTECTED_PICTURE;
+                                }
+                                style.args[1] = s.layout.image_fade_duration(cmd.element);
                                 let values = s.session.values();
                                 if loom_render::page_paint::checkmark_name(values, props).is_some() {
                                     style.flags |= 128;
@@ -2768,15 +2835,6 @@ impl Presenter {
                 }
                 Step::Pattern { shell, pattern, frame } => {
                     let pattern = scene.patterns.get(pattern as usize)?;
-                    let Some(size) = pattern.size else {
-                        self.reason = format!("Missing wallpaper image size at element {}", cmd.element);
-                        return None;
-                    };
-                    let tiles = pattern.tiles(size, frame);
-                    if tiles.is_empty() {
-                        self.reason = format!("Invalid wallpaper size at element {}", cmd.element);
-                        return None;
-                    }
                     let shell = snap_shell(shell);
                     style.kind = 42;
                     style.shell(shell);
@@ -2791,16 +2849,21 @@ impl Presenter {
                     if let Some(name) = &pattern.name {
                         node.name = name.to_string();
                     }
-                    if node.operands.capacity() == 0 {
-                        node.operands = tree.take_operands();
-                    }
-                    for tile in tiles {
-                        node.operands.extend([
-                            tile.x - shell.frame.x,
-                            tile.y - shell.frame.y,
-                            tile.width,
-                            tile.height,
-                        ]);
+                    if let Some(size) = pattern.size {
+                        let tiles = pattern.tiles(size, frame);
+                        if tiles.is_empty() {
+                            self.reason = format!("Invalid wallpaper size at element {}", cmd.element);
+                            return None;
+                        }
+                        if node.operands.capacity() == 0 {
+                            node.operands = tree.take_operands();
+                        }
+                        for tile in tiles {
+                            node.operands.extend([tile.x - shell.frame.x, tile.y - shell.frame.y, tile.width, tile.height]);
+                        }
+                    } else {
+                        style.flags |= 128 | u32::from(pattern.tiled) << 8 | u32::from(pattern.from_bottom) << 9;
+                        style.args[2..].copy_from_slice(&[frame.x - shell.frame.x, frame.y - shell.frame.y, frame.width, frame.height]);
                     }
                 }
             }
@@ -2979,11 +3042,20 @@ impl Presenter {
             }
             tree.add(id, node, place);
             Some(())
-        })?;
+        };
+        let mut omitted_until = 0;
+        for (i, cmd) in scene.commands.iter().enumerate() {
+            if draw(i, cmd, i < omitted_until).is_none() {
+                command.get_or_insert((i, cmd.element, cmd.instance));
+                if let Step::Group { end, .. } = cmd.step {
+                    omitted_until = omitted_until.max(end as usize);
+                }
+            }
+        }
         let last = scene.commands.len();
         if leaving.waits(last) {
-            leaving.open(last, false, &mut tree, &mut planes, &groups, canvas, &mut reserve, &stencil_starts)?;
-            leaving.open(last, true, &mut tree, &mut planes, &groups[..1], canvas, &mut reserve, &stencil_starts)?;
+            let _ = leaving.open(last, false, &mut tree, &mut planes, &groups, canvas, &mut reserve, &stencil_starts);
+            let _ = leaving.open(last, true, &mut tree, &mut planes, &groups[..1], canvas, &mut reserve, &stencil_starts);
         }
         marks.resize(marked + 1, tree.nodes.len() as u32);
         tree.remember(scene, &marks);
@@ -3030,10 +3102,17 @@ fn picker_paint(scene: &Scene, at: usize) -> Option<(Step, Option<Shell>)> {
 }
 
 fn named(page: u64, node: u32, ordinal: u32) -> Option<u64> {
+    with_named(page, node, ordinal, |s, at| s.session.instances()[at].identity.0)
+}
+
+fn with_named<T>(
+    page: u64, node: u32, ordinal: u32,
+    read: impl FnOnce(&loom_runtime::page::Snapshot<'_, '_>, usize) -> T,
+) -> Option<T> {
     with_page_snapshot(page, |s| {
         let list = s.session.instances();
         let mut same = (0..list.len()).filter(|&at| list[at].node.0 == node);
-        same.find(|&at| name(list, at) == ordinal).map(|at| list[at].identity.0)
+        same.find(|&at| name(list, at) == ordinal).map(|at| read(&s, at))
     })?
 }
 
@@ -3045,7 +3124,7 @@ pub(crate) fn letters(handle: u64, page: u64, node: u32, ordinal: u32) -> Option
     nodes.find(|(_, node)| node.style.kind == 9 && node.identity == identity).map(|(id, _)| *id)
 }
 
-fn frame_on_page(tree: &loom_runtime::layout::tree::Tree, element: u32) -> Frame {
+pub(crate) fn frame_on_page(tree: &loom_runtime::layout::tree::Tree, element: u32) -> Frame {
     let mut frame = tree.n(element).frame;
     let mut at = tree.n(element).parent;
     while at != loom_runtime::layout::tree::NIL {
@@ -3084,6 +3163,16 @@ pub(crate) fn last_layer(handle: u64, page: u64, scroll: u32) -> Option<u64> {
     })?
 }
 
+pub(crate) fn raise_in_scrolls(handle: u64, enabled: bool) -> Option<()> {
+    let state = find::<Mutex<Presenter>>(handle)?;
+    let mut state = state.try_lock().ok()?;
+    if state.raises_in_scrolls != enabled {
+        state.raises_in_scrolls = enabled;
+        state.stamp = None;
+    }
+    Some(())
+}
+
 pub(crate) fn route(handle: u64, page: u64, index: usize, element: Option<(u32, u32)>) -> Option<()> {
     let state = find::<Mutex<Presenter>>(handle)?;
     let mut state = state.try_lock().ok()?;
@@ -3093,11 +3182,18 @@ pub(crate) fn route(handle: u64, page: u64, index: usize, element: Option<(u32, 
         if index >= MOST_ROUTES {
             return None;
         }
-        let identity = named(page, node, ordinal).unwrap_or(u64::MAX);
+        let identity = with_named(page, node, ordinal, |s, at| {
+            let id = s.session.instances()[at].identity.0;
+            if !state.routes.contains(&id) && let Some(y) = crate::page::flights::origin(s, at) {
+                state.flight_origins.push((id, y));
+            }
+            id
+        }).unwrap_or(u64::MAX);
         routes.resize(routes.len().max(index + 1), u64::MAX);
         routes[index] = identity;
     }
     if state.routes != routes {
+        state.flight_origins.retain(|(id, _)| routes.contains(id));
         state.routes = routes;
         state.stamp = None;
     }
@@ -3164,11 +3260,15 @@ pub(crate) fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink
     state.moves.clear();
     state.orders.clear();
     state.slides.clear();
-    for (idx, ((id, n), place)) in next.nodes.iter().zip(&next.places).enumerate() {
+    for (idx, ((id, n), place)) in next.nodes.iter_mut().zip(&next.places).enumerate() {
         let before = place.1.map(|at| {
             state.gone[at] = false;
             &old[at].1
         });
+        if n.style.kind == 9 && n.style.flags & ANIMATED_TEXT == 0 && let Some(prior) = before.filter(|o| o.style.kind == 9) {
+            let edits = (prior.style.flags >> TEXT_EDITS) & 3;
+            n.style.flags |= (edits + u32::from(n.name != prior.name)).min(2) << TEXT_EDITS;
+        }
         if is_root(*id) {
             if slid(*id) || before.map_or([0.; 2], |o| o.style.inner) != n.style.inner {
                 state.slides.push(idx);
@@ -3204,23 +3304,50 @@ pub(crate) fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink
     let changed = !(state.slides.is_empty() && state.changes.is_empty() && state.moves.is_empty() && state.orders.is_empty() && !any_gone);
     let empty = Node::default();
     if changed {
+        let mut replaced = Set::default();
         for &idx in &state.changes {
-            let (id, n) = &next.nodes[idx];
+            let (id, n) = &mut next.nodes[idx];
             if !send(sink, ctx, 0, *id, n) {
-                send(sink, ctx, 6, 0, &empty);
-                return None;
+                *n = Node {
+                    style: Style { kind: 5, frame: n.style.frame, ..Style::default() },
+                    identity: n.identity,
+                    instance: n.instance,
+                    children: std::mem::take(&mut n.children),
+                    ..Node::default()
+                };
+            }
+            if let Some(at) = next.places[idx].1 && old[at].1.style.kind != n.style.kind {
+                state.gone[at] = true;
+                replaced.insert(*id);
             }
         }
+        if !replaced.is_empty() {
+            for (idx, (id, node)) in next.nodes.iter().enumerate() {
+                if replaced.contains(id) || node.children.iter().any(|id| replaced.contains(id)) {
+                    state.orders.push(idx);
+                }
+            }
+            state.orders.sort_unstable();
+            state.orders.dedup();
+        }
         send(sink, ctx, 1, 0, &empty);
-        if any_gone {
-            for ((id, _), &removed) in old.iter().zip(&state.gone) {
+        if any_gone || !replaced.is_empty() {
+            let protected = Style { kind: CAPTURE, ..Style::default() };
+            for (at, ((id, _), &removed)) in old.iter().zip(&state.gone).enumerate() {
                 if removed {
-                    send(sink, ctx, 4, *id, &empty);
+                    let style = if state.previous.protected(at) { &protected } else { &empty.style };
+                    send_style(sink, ctx, 4, *id, style);
                 }
             }
         }
         for &idx in &state.changes {
             let (id, n) = &next.nodes[idx];
+            if n.style.kind == 9 && !renewed
+                && let Some(before) = next.places[idx].1
+                && let Some(roll) = counters::transition(&old[before].1, n)
+            {
+                send_style(sink, ctx, 11, *id, &roll);
+            }
             if n.pixels.is_some() && next.places[idx].1.is_some_and(|at| old[at].1.pixels == n.pixels) {
                 send_style(sink, ctx, 2, *id, &n.style);
             } else {
@@ -3379,6 +3506,26 @@ fn uniform_radius_accepts_masked_corners_and_rejects_mixed_radii() {
     assert_eq!(uniform_radius([0., 4., 4., 0.]), Some(4.));
     assert_eq!(uniform_radius([10., 10., 0., 0.]), Some(10.));
     assert_eq!(uniform_radius([12., 12., 4., 12.]), None);
+}
+
+#[test]
+fn scroll_overlays_follow_the_display_policy_without_moving_outer_overlays() {
+    use crate::page::motion_tests;
+    extern "C" fn accept(_: usize, _: u32, _: u64, _: u64, _: u32, _: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool { true }
+    let page = motion_tests::test_page(r##"VStack {
+        Rect().frame(width: 10, height: 10).fill("#ff0000").aboveNatives()
+        ScrollView { Rect().frame(width: 40, height: 110).fill("#00ff00").aboveNatives() }.frame(width: 100, height: 90)
+    }"##);
+    let handle = open();
+    for (enabled, count) in [(false, 1), (true, 2), (false, 1)] {
+        assert_eq!(raise_in_scrolls(handle.id, enabled), Some(()));
+        assert_eq!(present(handle.id, page, 2., 0, accept), Some(1));
+        let state = find::<Mutex<Presenter>>(handle.id).unwrap();
+        let shown = state.lock().unwrap();
+        let upper = shown.previous.nodes.iter().find(|(id, _)| *id == UPPER_ROOT).unwrap();
+        assert_eq!(upper.1.children.len(), count);
+    }
+    assert!(crate::free(handle.id) && crate::free(page));
 }
 
 #[test]

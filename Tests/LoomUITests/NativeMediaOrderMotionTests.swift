@@ -4,14 +4,9 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-private final class OrderedMedia: LoomNativeControl {
-    let view = NSView()
+private final class OrderedMedia: EmptyControl {
     let source: String
-    init(_ source: String) {
-        self.source = source
-        view.wantsLayer = true
-    }
-    func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+    init(_ source: String) { self.source = source; super.init(layerBacked: true) }
 }
 
 private final class CurvedMedia: LoomNativeMotionControl {

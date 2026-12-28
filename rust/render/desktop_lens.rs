@@ -35,7 +35,9 @@ impl Painter<'_> {
         range: std::ops::Range<usize>,
         style: GlassStyle,
     ) -> bool {
-        let Some(zoom) = self.lens_zoom(batch, canvas).filter(|_| style.lens) else {
+        let least = canvas.t.a.min(canvas.t.d);
+        let even = Canvas { t: Affine { a: least, d: least, ..canvas.t }, ..canvas };
+        let Some(zoom) = self.lens_zoom(batch, even).filter(|_| style.lens) else {
             return false;
         };
         let Some((lens, screen)) = self.single_lens(canvas.t, canvas.alpha, zoom, range, style) else {
@@ -59,6 +61,7 @@ impl Painter<'_> {
             frame: [lens.frame.x, lens.frame.y, lens.frame.width, lens.frame.height]
                 .map(f64::to_bits),
             radius: lens.radius.to_bits(),
+            stretch: lens.stretch.map(f64::to_bits),
         }];
         let paths = [lens.path.as_deref()];
         let Some(resolved) = glass::resolve_lens(head, &boxes, &paths, || lens.program(1.)) else {
@@ -132,6 +135,7 @@ impl Painter<'_> {
             tint,
             frame,
             radius,
+            stretch: [unzoomed.a, unzoomed.d].map(|n| if (n - 1.).abs() < 1e-6 { 1. } else { n }),
             viewport,
             scale,
             zoom,

@@ -47,27 +47,10 @@ public struct LoomSwipeParameters {
     }
 
     public var armedDistance: Double { isDestructive ? confirmationDistance : max(confirmationDistance, width * 0.75) }
-
-    public var edgeZone: Double { width >= 414 ? 90 : (width == 375 ? 75 : 50) }
-
-    public func edgeFraction(velocity: Double) -> Double {
-        min(width >= 414 ? 0.75 : 0.8, max(width >= 414 ? 0.5 : 0.66, abs(velocity) / 2500))
-    }
-
-    public func resisted(_ distance: Double, inverse: Bool = false) -> Double {
-        let exponent = inverse ? 1 / 0.7 : 0.7
-        if distance < 0 { return -pow(-distance, exponent) }
-        if distance > confirmationDistance { return confirmationDistance + pow(distance - confirmationDistance, exponent) }
-        return distance
-    }
 }
 
 public struct LoomSwipeGeometry {
     public var center: Double, width: Double, scale: Double, opacity: Double
-
-    public static func calculate(reveal: Double, expansion: Double, parameters p: LoomSwipeParameters) -> [LoomSwipeGeometry] {
-        (0..<p.count).map { at($0, reveal: reveal, expansion: expansion, parameters: p) }
-    }
 
     public static func at(_ index: Int, reveal: Double, expansion: Double, parameters p: LoomSwipeParameters) -> LoomSwipeGeometry {
         let distance = max(0, reveal)
@@ -106,7 +89,7 @@ public struct LoomSwipeMotion {
         case closed, dragging, settling(open: Bool), open, filling
     }
 
-    fileprivate var driver = loomRustControls ? try? LoomBridgeObject(loom_swipe_open(0)) : nil
+    fileprivate var driver = try? LoomBridgeObject(loom_swipe_open(0))
     package var object: LoomBridgeObject? { driver }
     init() {}
     init(_ object: LoomBridgeObject) { driver = object }
@@ -119,35 +102,27 @@ public struct LoomSwipeMotion {
         let s = loom_swipe_sample(driver?.id ?? 0, index, track)
         return .init(value: s.value, velocity: s.velocity, target: s.target, response: s.response, damping: s.damping)
     }
-    private var settings = LoomSwipeParameters(), phase = State.closed, armed = false
-    private var row = LoomSwipeSpring(), background = LoomSwipeSpring(response: 0.66, damping: 0.95)
-    private var alpha = LoomSwipeSpring(response: 0.66, damping: 0.95), confirmation = LoomSwipeSpring()
-    private var sizes: [LoomSwipeSpring] = [], fades: [LoomSwipeSpring] = []
     public var parameters: LoomSwipeParameters {
         get {
-            guard let driver else { return settings }
+            guard let driver else { return LoomSwipeParameters() }
             let p = loom_swipe_parameters(driver.id)
             return .init(width: p.width, buttonWidth: p.button_width, spacing: p.spacing, edgeInset: p.edge, sideInset: p.side, count: p.count, isDestructive: p.destructive, displayScale: p.scale)
         }
         set {
-            guard loomRustControls else { settings = newValue; return }
             let p = newValue
             _ = loom_swipe_configure(writing(), .init(width: p.width, button_width: p.buttonWidth, spacing: p.spacing, edge: p.edgeInset, side: p.sideInset, count: p.count, destructive: p.isDestructive, scale: p.displayScale))
         }
     }
-    public private(set) var state: State {
-        get { info.map { [State.closed, .dragging, .settling(open: false), .settling(open: true), .open, .filling][Int($0.state)] } ?? phase }
-        set { phase = newValue }
+    public var state: State {
+        info.map { [State.closed, .dragging, .settling(open: false), .settling(open: true), .open, .filling][Int($0.state)] } ?? .closed
     }
-    public private(set) var isArmed: Bool { get { info?.armed ?? armed } set { armed = newValue } }
-    public private(set) var body: LoomSwipeSpring { get { loomRustControls ? sample(0) : row } set { row = newValue } }
-    public private(set) var surface: LoomSwipeSpring { get { loomRustControls ? sample(1) : background } set { background = newValue } }
-    public private(set) var surfaceOpacity: LoomSwipeSpring { get { loomRustControls ? sample(2) : alpha } set { alpha = newValue } }
-    public private(set) var expansion: LoomSwipeSpring { get { loomRustControls ? sample(3) : confirmation } set { confirmation = newValue } }
-    public private(set) var scales: [LoomSwipeSpring] { get { info.map { (0..<$0.count).map { sample(4, $0) } } ?? sizes } set { sizes = newValue } }
-    public private(set) var opacities: [LoomSwipeSpring] { get { info.map { (0..<$0.count).map { sample(5, $0) } } ?? fades } set { fades = newValue } }
-    private var initial = 0.0, confirmationAdjustment = 0.0, gestureOriginAdjustment = 0.0
-    private var continuingSpring = false, lastFingerTarget: Double?
+    public var isArmed: Bool { info?.armed ?? false }
+    public var body: LoomSwipeSpring { sample(0) }
+    public var surface: LoomSwipeSpring { sample(1) }
+    public var surfaceOpacity: LoomSwipeSpring { sample(2) }
+    public var expansion: LoomSwipeSpring { sample(3) }
+    public var scales: [LoomSwipeSpring] { info.map { (0..<$0.count).map { sample(4, $0) } } ?? [] }
+    public var opacities: [LoomSwipeSpring] { info.map { (0..<$0.count).map { sample(5, $0) } } ?? [] }
 
     public var isAtRest: Bool {
         if let info { return info.rest }
@@ -158,82 +133,22 @@ public struct LoomSwipeMotion {
 
     public mutating func configure(_ parameters: LoomSwipeParameters) {
         self.parameters = parameters
-        if loomRustControls { return }
-        if scales.count != parameters.count {
-            scales = Array(repeating: LoomSwipeSpring(response: 0.5, damping: 0.7), count: parameters.count)
-            opacities = Array(repeating: LoomSwipeSpring(), count: parameters.count)
-        }
-        retargetButtons()
     }
 
     public mutating func begin(highlightAlpha: Double = 0) {
-        if loomRustControls { _ = loom_swipe_command(writing(), 0, highlightAlpha, 0, 0, false, false); return }
-        let settling: Bool
-        if case .settling = state {
-            settling = abs(body.value - body.target) > 0.5 || abs(body.velocity) > 5
-        } else {
-            settling = false
-        }
-        continuingSpring = settling
-        let advance = state == .filling ? 0 : parameters.armedDistance - parameters.confirmationDistance
-        let trackingPosition = body.value - advance * expansion.value
-        let trackingTarget = body.target - advance * expansion.target
-        initial = parameters.resisted(trackingPosition, inverse: true)
-        gestureOriginAdjustment = settling ? parameters.resisted(trackingTarget, inverse: true) - initial : 0
-        confirmationAdjustment = 0; lastFingerTarget = nil
-        isArmed = false; state = .dragging
-        surface.target = 1
-        if highlightAlpha > surfaceOpacity.value { surfaceOpacity.snap(to: highlightAlpha) }
-        surfaceOpacity.target = 1
+        _ = loom_swipe_command(writing(), 0, highlightAlpha, 0, 0, false, false)
     }
 
     public mutating func change(translation: Double, velocity: Double, distanceFromCommitEdge: Double, reduceMotion: Bool = false) {
-        if loomRustControls { _ = loom_swipe_command(writing(), 1, translation, velocity, distanceFromCommitEdge, reduceMotion, false); return }
-        guard state == .dragging else { return }
-        var proposed = initial + translation + gestureOriginAdjustment + confirmationAdjustment
-        let confirmation = parameters.confirmationDistance
-        var armed = proposed >= confirmation
-        if !armed && proposed > confirmation * parameters.edgeFraction(velocity: velocity) && distanceFromCommitEdge < parameters.edgeZone {
-            armed = true
-            if confirmationAdjustment == 0 {
-                confirmationAdjustment = confirmation - proposed
-                proposed = confirmation
-            }
-        }
-        isArmed = armed
-        if armed && !reduceMotion { continuingSpring = true }
-        let fingerTarget = parameters.resisted(proposed)
-        let target = fingerTarget + (armed ? parameters.armedDistance - confirmation : 0)
-        if (armed || continuingSpring) && !reduceMotion {
-            if let lastFingerTarget = lastFingerTarget { body.value += fingerTarget - lastFingerTarget }
-            body.target = target
-        } else {
-            body.snap(to: target)
-        }
-        lastFingerTarget = fingerTarget
-        retargetButtons()
-        if reduceMotion { snapToTargets() }
+        _ = loom_swipe_command(writing(), 1, translation, velocity, distanceFromCommitEdge, reduceMotion, false)
     }
 
     @discardableResult public mutating func end(translation: Double, velocity: Double, cancelled: Bool, animated: Bool = true) -> Bool {
-        if loomRustControls { return loom_swipe_command(writing(), 2, translation, velocity, 0, cancelled, animated) }
-        guard state == .dragging else { return false }
-        let commit = !cancelled && isArmed
-        let open = commit || (abs(velocity) > 50 ? velocity > 50 : initial + translation + gestureOriginAdjustment > parameters.openDistance / 2)
-        settle(to: open ? parameters.openDistance : 0, velocity: velocity, animated: animated)
-        return commit
+        loom_swipe_command(writing(), 2, translation, velocity, 0, cancelled, animated)
     }
 
     public mutating func settle(to target: Double, velocity: Double, animated: Bool, filling: Bool = false) {
-        if loomRustControls { _ = loom_swipe_command(writing(), 3, target, velocity, 0, animated, filling); return }
-        state = filling ? .filling : .settling(open: target > 0)
-        isArmed = false; continuingSpring = false
-        body.target = target
-        body.velocity = Self.transferredVelocity(velocity, position: body.value, target: target)
-        surface.target = target > 0 ? 1 : 0
-        surfaceOpacity.target = surface.target
-        retargetButtons()
-        if !animated { snapToTargets(); didSettle() }
+        _ = loom_swipe_command(writing(), 3, target, velocity, 0, animated, filling)
     }
 
     public static func transferredVelocity(_ velocity: Double, position: Double, target: Double) -> Double {
@@ -242,46 +157,16 @@ public struct LoomSwipeMotion {
         return min(100, max(0, velocity / remaining)) * remaining
     }
 
-    private mutating func retargetButtons() {
-        expansion.target = isExpanded ? 1 : 0
-        for i in scales.indices {
-            let g = LoomSwipeGeometry.at(i, reveal: body.target, expansion: expansion.target, parameters: parameters)
-            scales[i].target = g.scale
-            opacities[i].target = g.opacity
-            opacities[i].response = state == .dragging ? 0.25 : 0.5
-        }
-    }
-
     public mutating func snapToTargets() {
-        if loomRustControls { _ = loom_swipe_command(writing(), 4, 0, 0, 0, false, false); return }
-        body.snap(to: body.target); surface.snap(to: surface.target)
-        surfaceOpacity.snap(to: surfaceOpacity.target); expansion.snap(to: expansion.target)
-        for i in scales.indices {
-            scales[i].snap(to: scales[i].target); opacities[i].snap(to: opacities[i].target)
-        }
+        _ = loom_swipe_command(writing(), 4, 0, 0, 0, false, false)
     }
 
     public mutating func advance(by dt: Double) {
-        if loomRustControls { _ = loom_swipe_command(writing(), 5, dt, 0, 0, false, false); return }
-        if state != .dragging || isArmed || continuingSpring { body.advance(by: dt) }
-        surface.advance(by: dt); surfaceOpacity.advance(by: dt)
-        retargetButtons()
-        expansion.advance(by: dt)
-        for i in scales.indices {
-            scales[i].advance(by: dt); opacities[i].advance(by: dt)
-        }
-        if isAtRest { snapToTargets(); didSettle() }
-    }
-
-    private mutating func didSettle() {
-        if case let .settling(open) = state { state = open ? .open : .closed }
+        _ = loom_swipe_command(writing(), 5, dt, 0, 0, false, false)
     }
 
     public mutating func reset() {
-        if loomRustControls { _ = loom_swipe_command(writing(), 6, 0, 0, 0, false, false); return }
-        let parameters = self.parameters
-        self = Self()
-        configure(parameters)
+        _ = loom_swipe_command(writing(), 6, 0, 0, 0, false, false)
     }
 }
 
@@ -366,7 +251,6 @@ public struct LoomSwipeLayout {
 
     public init(metrics: LoomSwipeMetrics, buttons: [Button], direction: CGFloat, size: CGSize, scale: CGFloat) {
         (self.metrics, self.buttons, self.direction, self.size, self.scale) = (metrics, buttons, direction, size, scale)
-        guard loomRustControls else { placed = nil; return }
         let m = metrics, p = LoomSwipePlacement(scale: m.scale, shape_w: m.shapeSize.width, shape_h: m.shapeSize.height, slot: m.slotWidth, title: m.titleWidth,
             icon: m.iconMaxSide, radius: m.cornerRadius, expansion: m.expandedIconInset, spacing: m.spacing, edge: m.edgeInset, direction: direction, width: size.width, height: size.height, pixels: scale)
         let labels = buttons.map { b in LoomSwipeLabel(title_w: b.titleSize.width, title_h: b.titleSize.height, icon_w: Double(b.icon?.size.width ?? 0), icon_h: Double(b.icon?.size.height ?? 0),

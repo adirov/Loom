@@ -191,15 +191,8 @@ final class RollTests: LoomUITestCase {
         for line in source.variants(at: 2, through: 9).lines { XCTAssertEqual(colors(line), [view.theme.colors["accent"]]) }
     }
 
-    func testMorphMatchesCounterLayerAcrossDistancesAndClamps() {
+    func testMorphAcrossDistancesAndClamps() {
         let height: CGFloat = 20
-        let distances: [CGFloat] = [-2.5, -1, -0.5, 0, 0.5, 1, 2.5]
-        for distance in distances {
-            let roll = TextRoll.morph(distance, height: height)
-            let counter = CounterLayer.morph(distance, height: height)
-            XCTAssertTrue(CATransform3DEqualToTransform(roll.0, counter.transform))
-            XCTAssertEqual(roll.1, counter.opacity, accuracy: 1e-6)
-        }
         let rest = TextRoll.morph(0, height: height)
         XCTAssertTrue(CATransform3DEqualToTransform(rest.0, CATransform3DIdentity))
         XCTAssertEqual(rest.1, 1, accuracy: 1e-6)

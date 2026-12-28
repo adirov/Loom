@@ -33,7 +33,7 @@ struct LoomCapturedProperties {
     private var blend: Any?
 
     init?(_ layer: CALayer, presentation: Bool, drawsMissingContents: Bool = true, blends: Bool = false) {
-        guard let classified = LoomCaptureNodePolicy.classify(
+        guard !LoomCaptureMask.blocks(layer), let classified = LoomCaptureNodePolicy.classify(
             isSkippedLayer: layer is CAReplicatorLayer || layer is CAEmitterLayer || layer is CAMetalLayer || layer is CATransformLayer,
             isShapeLayer: layer is CAShapeLayer,
             isGradientLayer: layer is CAGradientLayer
@@ -273,7 +273,6 @@ public enum LoomLayerSnapshot {
             }
             return hasContent
         }
-        #if LOOM_NO_SWIFT_ENGINE
         guard rect.size.width >= 1, rect.size.height >= 1, let size = LoomRuntimeLimits.bitmap(width: rect.width, height: rect.height, scale: scale) else { return nil }
         var picture = LoomPictureDrawing(size: CGSize(width: size.width, height: size.height))
         picture.transform = CGAffineTransform(scaleX: scale, y: scale)
@@ -284,10 +283,6 @@ public enum LoomLayerSnapshot {
             return grid
         }
         return readable ? pixels?.grid.image : nil
-        #else
-        guard let context = bitmap(rect.size, scale: scale) else { return nil }
-        return composite { context.setAlpha($2); context.draw($0, in: $1) } ? context.makeImage() : nil
-        #endif
     }
 
     public static func containsMask(_ layer: CALayer) -> Bool { layer.mask != nil || layer.sublayers?.contains(where: containsMask) == true }
@@ -302,6 +297,7 @@ public enum LoomLayerSnapshot {
     }
 
     private static func draw(_ layer: CALayer, in context: CGContext, scale: CGFloat, documentOrigin: CGPoint? = nil) {
+        guard !LoomCaptureMask.blocks(layer) else { return }
         let document = documentOrigin != nil
         guard document || containsMask(layer) else { return renderAlone(layer, in: context) }
         if let text = layer as? TextLayer, text.showingOneImage({ draw(text, in: context, scale: scale, documentOrigin: documentOrigin) }) { return }

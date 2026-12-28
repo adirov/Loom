@@ -494,11 +494,12 @@ public final class LoomRowMotion {
             let previous = captured[id]
             let destination = LoomRowMotionRuntimePlan.shiftedFrame(target.frame, held: held)
             let step = policy.step(of: id, in: motion, captured: previous, target: destination, hosted: target.hostedView != nil, down: down)
-            let entering = step.entry.contains(.enters)
-            let fades = step.entry.contains(.fades)
+            let entering = step.entry.contains(.enters), fades = step.entry.contains(.fades)
+            let movesParts = step.start != destination || destination.intersection(root.bounds).height > 0
             for layer in target.layers {
+                if motion.resizes, previous?.wasClipping == true, step.clipsFrom == nil, layer.mask?.name == Self.clipKey { layer.mask = nil }
                 if let old = step.start {
-                    if let from = previous?.drawnFrames[ObjectIdentifier(layer)],
+                    if movesParts, let from = previous?.drawnFrames[ObjectIdentifier(layer)],
                        let to = settled(layer) {
                         moveDrawnLayer(layer, from: from, to: to, in: root, resizes: motion.resizes)
                     } else {
@@ -549,13 +550,12 @@ public final class LoomRowMotion {
         LoomLayerTransaction.commit()
     }
 
-    private func fadeIn(_ layer: CALayer) {
-        layer.add(Self.opacity(from: 0, to: layer.opacity, duration: policy.duration), forKey: Self.fadeKey)
-    }
+    private func fadeIn(_ layer: CALayer) { layer.add(Self.opacity(from: 0, to: layer.opacity, duration: policy.duration), forKey: Self.fadeKey) }
 
-    package static func cancelEntrance(of element: Element, in view: some LoomRowMotionHost, shownBy shown: [CALayer]?) {
-        let layers = shown ?? renderLayers(in: element)
-        for layer in layers + nativeLayers(in: element, view: view, rowLayers: layers) {
+    package static func cancelEntrance(of element: Element? = nil, in view: some LoomRowMotionHost, shownBy shown: [CALayer]?) {
+        let layers = shown ?? element.map { renderLayers(in: $0) } ?? []
+        let native = element.map { nativeLayers(in: $0, view: view, rowLayers: layers) } ?? []
+        for layer in layers + native {
             for key in [fadeKey, positionKey, enterKey, boundsKey] { layer.removeAnimation(forKey: key) }
         }
     }
@@ -706,23 +706,21 @@ public final class LoomRowMotion {
 
     public static func frame(of layer: CALayer, presented: Bool, in root: CALayer) -> CGRect? {
         guard let superlayer = layer.superlayer else { return nil }
-        if presented, !LoomLayerPresentation.evaluatesAnimations, let presentation = layer.presentation(), let ancestor = root.presentation() {
-            if let content = gliding(above: layer, below: root), let moving = content.presentation() {
+        guard presented else { return root.convert(layer.frame, from: superlayer) }
+        let key = LoomRowMotionRuntimePlan.glideKey, content = gliding(above: layer, below: root)
+        if !LoomLayerPresentation.evaluatesAnimations, layer.animation(forKey: key) == nil, let presentation = layer.presentation(), let ancestor = root.presentation() {
+            if let content, let moving = content.presentation() {
                 return root.convert(presentation.convert(presentation.bounds, to: moving), from: content)
             }
             return presentation.convert(presentation.bounds, to: ancestor)
         }
-        return presented ? LoomLayerPresentation.frame(of: layer, in: root, through: gliding(above: layer, below: root)) : root.convert(layer.frame, from: superlayer)
+        return LoomLayerPresentation.frame(of: layer, in: root, through: content, excluding: key)
     }
 
     private static func gliding(above layer: CALayer, below root: CALayer) -> CALayer? {
-        let key = LoomRowMotionRuntimePlan.glideKey
         var node = layer.superlayer
-        while let current = node, current !== root {
-            if current.animation(forKey: key) != nil { return current }
-            node = current.superlayer
-        }
-        return nil
+        while let current = node, current !== root, current.animation(forKey: LoomRowMotionRuntimePlan.glideKey) == nil { node = current.superlayer }
+        return node === root ? nil : node
     }
 
     public static func drawnTarget(of element: Element, view: some LoomRowMotionHost, root: CALayer, presented: Bool, shownBy shown: [CALayer]? = nil) -> Target? {
@@ -743,7 +741,7 @@ public final class LoomRowMotion {
             }
         }
         guard !layers.isEmpty || !natives.isEmpty else { return nil }
-        return Target(layers: layers, frame: frame, isLayerless: rowLayer == nil, natives: natives, isClipping: isClipping)
+        return Target(layers: layers, frame: frame, isLayerless: shown == nil ? rowLayer == nil : element.kind == .scroll || !element.needsLayer, natives: natives, isClipping: isClipping)
     }
 
     public static func renderLayers(in element: Element) -> [CALayer] {

@@ -10,11 +10,7 @@ enum LoomLazyTextFindSupport {
         let measured = layout.measurePage(runtime, CGSize(width: width, height: .infinity))
         guard loomRustControls ? loom_find_measure(measured.width, measured.height) : (measured.width.isFinite && measured.height.isFinite && measured.height > 0 && measured.height <= maxRowHeight) else { return nil }
         let size = CGSize(width: width, height: measured.height)
-        #if LOOM_NO_SWIFT_ENGINE
         guard layout.placePage(runtime, in: size) else { return nil }
-        #else
-        layout.place(runtime.root, CGRect(origin: .zero, size: size))
-        #endif
         return size
     }
 

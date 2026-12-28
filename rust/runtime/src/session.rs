@@ -234,6 +234,13 @@ pub enum Event<'a> {
     Refresh,
     Animate(Curve),
     Clock(f64),
+    #[cfg(feature = "probe")]
+    ClockLimited {
+        time: f64,
+        limit: usize,
+        before_order: Option<u64>,
+        remaining: &'a std::sync::atomic::AtomicUsize,
+    },
     Reply {
         request: u64,
         branch: u8,
@@ -791,11 +798,15 @@ impl<'a> Turn<'a, '_> {
                     .max(previous.map_or(floor, |(list, _)| highest(list)))
                     .checked_add(1)
                     .ok_or(Error::Limit("subscription generation"))?;
+                #[cfg(feature = "probe")]
+                let clock_order = self.next_clock_order()?;
                 self.state.effects.push(Effect::Subscribe {
                     slot: source.slot,
                     function: call.function,
                     args: args.clone(),
                     generation,
+                    #[cfg(feature = "probe")]
+                    clock_order,
                 });
                 let before = self.state.written.len();
                 let env = self.hosts.environment.as_deref();
@@ -1265,12 +1276,21 @@ impl<'a> Turn<'a, '_> {
                     return Ok(ActionStep::Suspended);
                 }
                 ActionOp::Host(ref call) => {
-                    self.hosts.get(
+                    match self.hosts.get(
                         call.function,
                         Kind::Action,
                         call.arguments.count as usize,
                         self.trust,
-                    )?;
+                    ) {
+                        Ok(_) => {}
+                        Err(Error::UnboundFunction(id))
+                            if self.trust == Trust::App
+                                && (id as usize) < self.doc.functions.len()
+                                && self.hosts.environment.as_ref()
+                                    .and_then(|env| env.library_host.as_ref())
+                                    .is_some_and(|host| host.allows_missing_actions()) => continue,
+                        Err(error) => return Err(error),
+                    }
                     let args = self.arguments(call.arguments, locals)?;
                     if let Some(name) = self.doc.functions.get(call.function as usize).and_then(|id| self.doc.constants.string(*id)) {
                         self.journal(Moment::Called { name, arguments: &args });
@@ -1278,9 +1298,13 @@ impl<'a> Turn<'a, '_> {
                             self.cancel_awaits();
                         }
                     }
+                    #[cfg(feature = "probe")]
+                    let clock_order = self.next_clock_order()?;
                     self.state.effects.push(Effect::Action {
                         function: call.function,
                         args,
+                        #[cfg(feature = "probe")]
+                        clock_order,
                     });
                 }
                 ActionOp::Emit(name, args) => {
@@ -1814,12 +1838,15 @@ impl<'a> Session<'a> {
 
     pub fn next_deadline(&self) -> Option<f64> {
         self.frame
-            .timers
-            .next()
-            .map(|(_, t)| t)
-            .into_iter()
-            .chain(self.frame.pending.deadline())
-            .min_by(f64::total_cmp)
+            .next_clock_delivery()
+            .map(|delivery| delivery.time)
+    }
+
+    #[cfg(feature = "probe")]
+    pub fn test_clock_deadline(&self) -> Option<(f64, u64)> {
+        self.frame
+            .next_clock_delivery()
+            .map(|delivery| (delivery.time, delivery.order))
     }
 
     fn set_scalar_tree(&mut self, slot: SlotId, input: Write<'_>) -> Result<bool> {
@@ -1910,13 +1937,19 @@ impl<'a> Session<'a> {
     }
     pub fn animation(&self) -> Option<Curve> {
         let duration = f64::from(self.frame.animation_ms) / 1000.0;
-        (duration > 0.0).then(|| self.frame.asked_curve.unwrap_or_else(|| Curve::named("easeOut", duration, 0.0)))
+        (duration > 0.0).then(|| match self.frame.asked_curve {
+            Some(curve) => Curve { duration: if curve.duration > duration - 0.001 { curve.duration } else { duration }, ..curve },
+            None => Curve::named("easeOut", duration, 0.0),
+        })
     }
     pub fn effects(&self) -> &[Effect] {
         &self.frame.effects
     }
-    pub(crate) fn keep_animation(&mut self, ms: u32) {
-        self.frame.animation_ms = self.frame.animation_ms.max(ms);
+    pub(crate) fn keep_animation(&mut self, curve: Curve) {
+        let ms = (curve.duration * 1000.0).ceil() as u32;
+        if ms > self.frame.animation_ms {
+            (self.frame.animation_ms, self.frame.asked_curve) = (ms, Some(curve));
+        }
     }
     pub fn step(&mut self, events: &[Event<'_>]) -> Result<()> {
         self.dispatch(events, &[])
@@ -2182,7 +2215,7 @@ impl<'a> Session<'a> {
             self.spare = Tables::of(next);
             self.revision = revision;
             for effect in self.frame.effects.iter().skip(previous) {
-                if let Effect::Action { function, args } = effect
+                if let Effect::Action { function, args, .. } = effect
                     && let Some(id) = self.document.functions.get(*function as usize)
                     && let Some(name) = self.document.constants.string(*id)
                 {
@@ -2383,7 +2416,18 @@ impl<'a> Session<'a> {
                         turn.action(action, &mut view.locals, 0)?;
                     }
                 }
-                Event::Clock(time) => turn.advance(time)?,
+                Event::Clock(time) => turn.advance(time, None, None)?,
+                #[cfg(feature = "probe")]
+                Event::ClockLimited {
+                    time,
+                    limit,
+                    before_order,
+                    remaining,
+                } => {
+                    let mut budget = limit;
+                    turn.advance(time, before_order, Some(&mut budget))?;
+                    remaining.store(budget, std::sync::atomic::Ordering::Relaxed);
+                }
                 Event::Reply {
                     request,
                     branch,

@@ -22,9 +22,19 @@ pub fn tool(
     tokens: Option<i64>,
     width: Option<f64>,
 ) -> Result<crate::Record, String> {
+    inspect(file, env, selector, tokens, width).map_err(String::from)
+}
+
+pub(crate) fn inspect(
+    file: &std::path::Path,
+    env: &super::Environment,
+    selector: &str,
+    tokens: Option<i64>,
+    width: Option<f64>,
+) -> Result<crate::Record, super::InspectionError> {
     let rows = super::chosen_at(file, env, width, "default", |screen| everything(screen, true))?;
     let rows = rows.into_iter().map(|row| row.fields).collect::<Vec<_>>();
-    find(&rows, selector, tokens.unwrap_or(TOKENS))
+    Ok(find(&rows, selector, tokens.unwrap_or(TOKENS))?)
 }
 
 pub fn command(args: &[String], fonts: Fonts) -> Result<String, String> {

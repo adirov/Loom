@@ -44,35 +44,29 @@ package struct LoomRustPlace {
         guard let element, element.rendered else { return nil }
         if !deferred, shift == 0, let rows, let row, rows.offsetsLaidOut, let place = rows.verticalListPlace, place.scroll === element, row.index <= rows.rowOffsets.count {
             let top = row.index < rows.rowOffsets.count ? rows.rowOffsets[row.index] : rows.totalHeight
-            if loomRustControls { return loom_slide_delta(element.scrollPosition, offset.x, offset.y, false, row.place, top, place.top) }
-            return row.place - (top + place.top - element.scrollPosition)
+            return loom_slide_delta(element.scrollPosition, offset.x, offset.y, false, row.place, top, place.top)
         }
-        if loomRustControls { return loom_slide_delta(element.scrollPosition - shift, offset.x, offset.y, element.kind == .hscroll, .nan, 0, 0) }
-        return element.kind == .hscroll ? element.scrollOffset.x - offset.x : element.scrollPosition - offset.y
+        return loom_slide_delta(element.scrollPosition - shift, offset.x, offset.y, element.kind == .hscroll, .nan, 0, 0)
     }
 
     package func request(deferred: Bool, holdsPull: Bool = false) -> Value? {
         let bounce = holdsPull ? 0 : bounce
-        guard let distance = distance(deferred: deferred).map({ loomRustControls ? CGFloat(loom_slide_request($0, bounce)) : $0 - bounce }), distance != 0, loomRustControls || abs(distance) > 0.01 else { return nil }
+        guard let distance = distance(deferred: deferred).map({ CGFloat(loom_slide_request($0, bounce)) }), distance != 0 else { return nil }
         return .list([.int(instance), .double(Double(distance))])
     }
 
-    package mutating func align(to lists: @autoclosure () -> [Element], shift: CGFloat, settled: () -> Void) -> Bool {
+    package mutating func align(to lists: @autoclosure () -> [Element], shift: CGFloat, settled _: () -> Void) -> Bool {
         guard let element, element.rendered else { return false }
         rows = row.flatMap { row in lists().first { $0.node == row.node && $0.verticalListPlace?.scroll === element } }
-        var moved = false
-        for _ in 0 ..< (loomRustControls ? 1 : 4) {
-            guard let distance = distance(deferred: false) else { break }
-            let target = loomRustControls ? CGFloat(loom_slide_wake(element.scrollPosition, element.furthestScrollOffset, distance, shift)) : element.clampedScrollOffset(element.scrollPosition - distance + shift)
-            if loomRustControls ? target.isNaN : abs(element.scrollPosition - target) <= 0.01 { break }
-            element.settleScroll(at: target); element.touchToRoot(); moved = true
-            if !loomRustControls { settled() }
-        }
-        return moved
+        guard let distance = distance(deferred: false) else { return false }
+        let target = CGFloat(loom_slide_wake(element.scrollPosition, element.furthestScrollOffset, distance, shift))
+        guard !target.isNaN else { return false }
+        element.settleScroll(at: target); element.touchToRoot()
+        return true
     }
 
     package mutating func hold(shown: CGFloat) {
-        guard loomRustControls, row != nil, let element, element.rendered else { return }
+        guard row != nil, let element, element.rendered else { return }
         shift = element.scrollPosition - offset.y - shown
     }
 

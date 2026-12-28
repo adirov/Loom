@@ -42,26 +42,28 @@ pub(super) struct Marks {
     pub follows_layers: bool,
     pub found: Vec<(usize, usize, usize)>,
     pub cuts: Vec<super::exit_groups::Cut>,
+    pub fades: Vec<super::exit_groups::Fade>,
 }
 
 impl Marks {
-    pub(super) fn count(&self) -> [usize; 2] {
-        [self.found.len(), self.cuts.len()]
+    pub(super) fn count(&self) -> [usize; 3] {
+        [self.found.len(), self.cuts.len(), self.fades.len()]
     }
 
-    pub(super) fn truncate(&mut self, [found, cuts]: [usize; 2]) {
+    pub(super) fn truncate(&mut self, [found, cuts, fades]: [usize; 3]) {
         self.found.truncate(found);
         self.cuts.truncate(cuts);
+        self.fades.truncate(fades);
     }
 
-    pub(super) fn drop_layer(&mut self, from: [usize; 2]) {
+    pub(super) fn drop_layer(&mut self, from: [usize; 3]) {
         if self.follows_layers {
             self.truncate(from);
         }
     }
 
-    pub(super) fn close_layer<T>(batch: &mut Batch<'_>, ([found, cuts], start): ([usize; 2], usize), close: impl FnOnce(&mut Batch<'_>) -> T) -> T {
-        if !batch.marks.follows_layers || batch.marks.count() == [found, cuts] {
+    pub(super) fn close_layer<T>(batch: &mut Batch<'_>, (from, start): ([usize; 3], usize), close: impl FnOnce(&mut Batch<'_>) -> T) -> T {
+        if !batch.marks.follows_layers || batch.marks.count() == from {
             return close(batch);
         }
         let look = || stage(|s| {
@@ -74,14 +76,14 @@ impl Marks {
         let (left, after) = look();
         let added = after.saturating_sub(before);
         if left < inside + added {
-            batch.marks.truncate([found, cuts]);
+            batch.marks.truncate(from);
             return closed;
         }
-        batch.marks.shift([found, cuts], added);
+        batch.marks.shift(from, added);
         closed
     }
 
-    pub(super) fn close_group(batch: &mut Batch<'_>, (from, _): ([usize; 2], usize), close: impl FnOnce() -> bool) -> bool {
+    pub(super) fn close_group(batch: &mut Batch<'_>, (from, _): ([usize; 3], usize), close: impl FnOnce() -> bool) -> bool {
         let inside = count();
         let closed = close();
         if count() != inside + 1 {
@@ -90,7 +92,7 @@ impl Marks {
         closed
     }
 
-    pub(super) fn close_shadow(batch: &mut Batch<'_>, (from, _): ([usize; 2], usize), close: impl FnOnce() -> bool) {
+    pub(super) fn close_shadow(batch: &mut Batch<'_>, (from, _): ([usize; 3], usize), close: impl FnOnce() -> bool) {
         let inside = count();
         close();
         if batch.marks.follows_layers {
@@ -98,16 +100,19 @@ impl Marks {
         }
     }
 
-    fn shift(&mut self, [found, cuts]: [usize; 2], by: usize) {
+    fn shift(&mut self, [found, cuts, fades]: [usize; 3], by: usize) {
         for (.., items) in &mut self.found[found..] {
             *items += by;
         }
         for cut in &mut self.cuts[cuts..] {
             cut.shift(by);
         }
+        for fade in &mut self.fades[fades..] {
+            fade.shift(by);
+        }
     }
 
-    pub(super) fn here(&self) -> ([usize; 2], usize) {
+    pub(super) fn here(&self) -> ([usize; 3], usize) {
         (self.count(), count())
     }
 
@@ -316,17 +321,18 @@ impl Picture {
             }
             Ok::<_, Error>(())
         };
-        let first = parts.iter().map(|part| part.items.start).min().unwrap_or(now.items.len());
-        let last = parts.iter().map(|part| part.items.end).max().unwrap_or(now.items.len());
-        add(now, 0..first, 0, &[], [0.; 2], share)?;
+        let end = self.items.len();
+        let first = old.iter().map(|part| part.items.start).min().unwrap_or(end);
+        let last = old.iter().map(|part| part.items.end).max().unwrap_or(end);
+        let moved = [0, 1].map(|axis| origin[axis] - self.origin[axis]);
+        add(&self.record, 0..first, self.items.start, &[], moved, strength / self.alpha)?;
         let mut drawn = Vec::new();
         for part in old.iter().filter(|part| !part.guarded) {
             let shift = |shown: [f64; 2]| turn([part.place[0] - shown[0], part.place[1] - shown[1]]);
             let mut live = parts.iter().filter(|next| next.id == part.id && !next.guarded).peekable();
             if live.peek().is_none() {
                 let by = shift(part.shown);
-                let moved = [0, 1].map(|axis| origin[axis] - self.origin[axis] + by[axis]);
-                add(&self.record, part.items.clone(), self.items.start, old, moved, strength / self.alpha)?;
+                add(&self.record, part.items.clone(), self.items.start, old, [moved[0] + by[0], moved[1] + by[1]], strength / self.alpha)?;
             } else if !drawn.contains(&part.id) {
                 drawn.push(part.id);
                 for next in live {
@@ -334,7 +340,7 @@ impl Picture {
                 }
             }
         }
-        add(now, last..now.items.len(), 0, &[], [0.; 2], share)?;
+        add(&self.record, last..end, self.items.start, &[], moved, strength / self.alpha)?;
         Ok(Self {
             items: 0..record.items.len(),
             record: Rc::new(record),
@@ -455,21 +461,19 @@ impl Picture {
                 return true;
             };
             for item in items {
-                let Ok(mut shape) = copy_shape(&item.shape, &self.record, &mut s.frame, 0, by, s.scale)
-                else {
-                    return false;
+                let clip = (item.clip + by).intersect(&outer);
+                if clip.is_empty() {
+                    continue;
+                }
+                let shape = match &item.shape {
+                    Shape::Path(path, fill) if !batch.turned_swap => s.placed_path(path, fill, by, &self.record.stops),
+                    shape => copy_shape(shape, &self.record, &mut s.frame, 0, by, s.scale).ok(),
                 };
+                let Some(mut shape) = shape else { return false };
                 if share != 1. && !adjust_opacity(&mut shape, &mut s.frame.stops, share) && share < 1. {
                     return false;
                 }
-                let clip = (item.clip + by).intersect(&outer);
-                if !clip.is_empty() {
-                    s.frame.items.push(Item {
-                        clip,
-                        shape,
-                        curve: item.curve,
-                    });
-                }
+                s.frame.items.push(Item { clip, shape, curve: item.curve });
             }
             true
         });
@@ -1093,6 +1097,35 @@ mod tests {
         draw(&mut third, &running, std::iter::empty(), [0., 0.], bounds, 1., |v| v, None, |_, _, _, _| Ok(())).unwrap();
         assert!(third.swapped_media.is_empty());
         let _ = super::super::super::end();
+    }
+
+    #[test]
+    fn a_fade_keeps_the_old_path_away_from_the_origin() {
+        use super::super::super as host;
+        let _guard = super::super::media::tests::exclusive();
+        let viewport = host::rect(0., 0., 88., 68.);
+        host::begin(viewport, 1.);
+        host::loom_path_begin();
+        host::loom_path_move(24., 19.);
+        host::loom_path_line(64., 19.);
+        host::loom_path_line(64., 49.);
+        host::loom_path_line(24., 49.);
+        host::loom_path_close();
+        host::loom_path_fill(0xff0000ff, false);
+        let record = host::end().frame.clone().unwrap();
+        let mut old = Picture {
+            record, items: 0..1, origin: [0.; 2],
+            bounds: super::super::Frame { x: 24., y: 19., width: 40., height: 30. },
+            background: false, frozen: None, parts: None, live: false, alpha: 1., own: None,
+            unbound: Rc::new([]),
+        };
+        host::begin(viewport, 1.);
+        let mut batch = Batch::new(Default::default(), true);
+        old.freeze(&mut batch).unwrap();
+        old.show(&mut batch, old.origin, [0.; 2], 1.).unwrap();
+        let shown = host::end();
+        let [item] = shown.items() else { panic!("expected the outgoing path") };
+        assert!(item.shape == old.record.items[0].shape);
     }
 
     #[test]

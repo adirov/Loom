@@ -11,7 +11,7 @@ public struct LoomMenuShadow: Equatable {
     public static let glassMenu = LoomMenuShadow(radius: 8, opacity: 0.32, drop: 3)
 
     package static func under(_ backdrop: LoomMenuBackdrop, supportsGlass: Bool) -> LoomMenuShadow {
-        (loomRustControls ? loom_menu_shadow(backdrop == .glass, supportsGlass) : (backdrop == .glass && supportsGlass)) ? .glassMenu : .menu
+        loom_menu_shadow(backdrop == .glass, supportsGlass) ? .glassMenu : .menu
     }
 }
 
@@ -19,22 +19,22 @@ public struct LoomMenuPanelLook: Equatable {
     public struct Edge: Equatable { public let width: CGFloat, gray: CGFloat, alpha: CGFloat, outset: CGFloat }
 
     public static func glassEdges(dark: Bool) -> (rim: Edge, hairline: Edge) {
-        let panel = loomRustControls ? loom_panel_look(true, false, true, dark, false, false) : nil
-        return (Edge(width: 1, gray: 1, alpha: CGFloat(panel?.rim ?? (dark ? 0.1 : 0.5)), outset: 0),
-                Edge(width: 0.5, gray: 0, alpha: CGFloat(panel?.hairline ?? (dark ? 0.85 : 0.2)), outset: 0.5))
+        let panel = loom_panel_look(true, false, true, dark, false, false)
+        return (Edge(width: 1, gray: 1, alpha: CGFloat(panel.rim), outset: 0),
+                Edge(width: 0.5, gray: 0, alpha: CGFloat(panel.hairline), outset: 0.5))
     }
 
     package let backdrop: LoomMenuBackdrop, hostsContentInGlass: Bool, rasterizes: Bool, rasterizationScale: CGFloat?
     package let rim: Edge, hairline: Edge, ground: CGFloat
 
     package init(_ wanted: LoomMenuBackdrop, hasGlass: Bool, dark: Bool, scale: CGFloat, glassHostsContent: Bool, rasterizesVeil: Bool) {
-        let panel = loomRustControls ? loom_panel_look(wanted == .glass, wanted == .veil, hasGlass, dark, glassHostsContent, rasterizesVeil) : nil
-        backdrop = panel.map { $0.glass ? .glass : ($0.veiled ? .veil : .blur) } ?? (wanted == .glass && !hasGlass ? .blur : wanted)
-        hostsContentInGlass = panel?.hosts ?? (backdrop == .glass && glassHostsContent)
-        rasterizes = panel?.raster ?? (backdrop == .veil && rasterizesVeil)
+        let panel = loom_panel_look(wanted == .glass, wanted == .veil, hasGlass, dark, glassHostsContent, rasterizesVeil)
+        backdrop = panel.glass ? .glass : (panel.veiled ? .veil : .blur)
+        hostsContentInGlass = panel.hosts
+        rasterizes = panel.raster
         rasterizationScale = backdrop == .glass ? nil : scale
         (rim, hairline) = Self.glassEdges(dark: dark)
-        ground = CGFloat(panel?.ground ?? (dark ? 0.16 : 1))
+        ground = CGFloat(panel.ground)
     }
 
     package var clipsParts: Bool { !hostsContentInGlass }

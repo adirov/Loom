@@ -3,7 +3,7 @@ mod scrubber;
 use crate::{
     geometry::Affine,
     list::{DisplayList, Error, MAX_COMMANDS, Picture, Revision},
-    page_paint::{ImageRequest, PagePaint, visible_ops},
+    page_paint::{First, ImageRequest, PagePaint, visible_ops},
     placement::ImageDrawing,
     runtime::{DisplayLayer, Op, Size, layer_pose, transform},
 };
@@ -19,6 +19,14 @@ pub struct ImageAsset {
     pub time: f64,
     pub grows: f32,
     pub viewport: Option<Affine>,
+}
+
+/// The picture that an app replaces with a fade, and how far the new one has come.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LeavingPicture {
+    pub handle: u32,
+    pub size: Size,
+    pub progress: f32,
 }
 
 pub const THEME_WALLPAPER: &str = "\u{1f}wallpaper";
@@ -44,6 +52,7 @@ fn named<'a>(snapshot: &Snapshot<'_, '_>, name: &'a str) -> ImageRequest<'a> {
         optional: false,
         bitmap: false,
         placeholder_gradient: None,
+        first: None,
     }
 }
 
@@ -133,7 +142,7 @@ impl PageImages {
         parent: Affine,
         mut resolve: impl FnMut(&mut ImageRequest<'_>, Option<u32>) -> Result<Option<ImageAsset>, Error>,
     ) -> Result<bool, Error> {
-        self.prepare_kept(snapshot, parent, &[], &mut (), |_, _| None, |_, request, instance| {
+        self.prepare_kept(snapshot, parent, &[], &mut (), |_, _| None, |_, _| None, |_, request, instance| {
             Ok(resolve(request, instance)?.map(|asset| (asset, None)))
         })
     }
@@ -145,6 +154,7 @@ impl PageImages {
         kept: &[KeptRange],
         source: &mut C,
         mut keep: impl FnMut(&mut C, u32) -> Option<u32>,
+        leaving: impl Fn(&C, u32) -> Option<LeavingPicture>,
         mut resolve: impl FnMut(&mut C, &mut ImageRequest<'_>, Option<u32>) -> Result<Option<(ImageAsset, Option<u32>)>, Error>,
     ) -> Result<bool, Error> {
         self.keeps = false;
@@ -273,6 +283,7 @@ impl PageImages {
                         optional: false,
                         bitmap: false,
                         placeholder_gradient: None,
+                        first: None,
                     };
                     if let Some((asset, _)) = resolve(source, &mut request, None)? {
                         self.masks.insert(operand, asset);
@@ -340,6 +351,7 @@ impl PageImages {
                         optional: false,
                         bitmap: false,
                         placeholder_gradient: None,
+                        first: None,
                     };
                     if let Some((asset, _)) = resolve(source, &mut request, None)? {
                         self.segment_icons.insert((command.element, index), asset);
@@ -440,6 +452,7 @@ impl PageImages {
                     let mut face = page.image(snapshot.layout, layer, op)?;
                     if leaving {
                         face.name = old.into();
+                        face.first = face.first.map(|_| First::Leaving);
                         face.tint_rgba = tint.map(|ink| crate::runtime::packed(ink, 1.));
                     }
                     if let Some((asset, _)) = resolve(source, &mut face, Some(layer.instance))? {
@@ -511,14 +524,14 @@ impl PageImages {
                 if let Some(colors) = request.placeholder_gradient {
                     drawing.prepare_gradient(request.shape, colors)?;
                 } else {
-                    drawing.prepare(
-                        picture,
-                        request.placement,
-                        asset.size,
-                        place,
-                        snapshot.layout.layout.scale,
-                        asset.viewport,
-                    )?;
+                    let scale = snapshot.layout.layout.scale;
+                    match leaving(source, asset.handle) {
+                        Some(old) => drawing.crossfade(old.progress, |drawing, leaves| {
+                            let (handle, size) = if leaves { (old.handle, old.size) } else { (asset.handle, asset.size) };
+                            drawing.append(Picture { handle, ..picture }, request.placement, size, place, scale, asset.viewport)
+                        })?,
+                        None => drawing.prepare(picture, request.placement, asset.size, place, scale, asset.viewport)?,
+                    }
                     drawing.sample(request.sampling, request.placement);
                 }
                 if let Some((name, selected, _)) = mark
@@ -528,6 +541,7 @@ impl PageImages {
                     && opacity > 0.
                 {
                     request.name = name.into();
+                    request.first = request.first.map(|_| First::Leaving);
                     request.shape = crate::list::BoxShape { frame, ..Default::default() };
                     if let Some((overlay, _)) = resolve(source, &mut request, Some(layer.instance))? {
                         drawing.push_checkmark(request, overlay, opacity, scale)?;

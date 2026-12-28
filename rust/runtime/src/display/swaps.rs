@@ -368,6 +368,7 @@ impl PageLayout {
         if !self.swaps_children(container) {
             return;
         }
+        let [x, y] = into.table.get(swap).map_or([0.; 2], |swap| [swap.shell.frame.x - swap.base[0], swap.shell.frame.y - swap.base[1]]);
         let mut last = [None::<(usize, u32)>; 2];
         for (at, command) in commands.iter().enumerate().skip(first) {
             let owner = self.swapped_owner(command.element, container);
@@ -391,8 +392,8 @@ impl PageLayout {
                     id: self.identity(child).0,
                     range: TableRange { start: at as u32, count: 1 },
                     guarded: hidden,
-                    place: [layer.x, layer.y],
-                    shown: [shown.x, shown.y],
+                    place: [x + layer.x, y + layer.y],
+                    shown: [x + shown.x, y + shown.y],
                 });
             }
         }

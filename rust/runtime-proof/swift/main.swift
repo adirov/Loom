@@ -1,7 +1,6 @@
 import Foundation
 import Loom3D
 import LoomBenchScenes
-import LoomFuzz
 import LoomGalleryDemos
 import LoomCompiler
 @_spi(LoomTools) @_spi(PixelProof) import LoomCore
@@ -426,9 +425,6 @@ do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             try Data(page.source.utf8).write(to: dir.appendingPathComponent("page.loom"))
             for (key, text) in page.modules { try Data(text.utf8).write(to: dir.appendingPathComponent(key)) }
-        }
-        for (i, source) in LoomFuzz.samples.enumerated() {
-            try Data(source.utf8).write(to: folder.appendingPathComponent("fuzz-\(i).loom"))
         }
         for scene in Scenario.all {
             var seed = SeededData(seed: scene.seed)

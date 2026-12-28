@@ -286,6 +286,7 @@ impl ScenePaths {
         scene: &Scene,
         commands: &mut Vec<Command>,
         layers: &mut Vec<Layer>,
+        preceding: &[(usize, Command)],
         following: &[(usize, Command)],
         extra_stencils: &[(usize, Vec<Command>)],
     ) -> Result<(), Error> {
@@ -295,6 +296,8 @@ impl ScenePaths {
             split: Option<usize>,
             stencil: Vec<Command>,
         }
+        let has_preceding = !preceding.is_empty();
+        let mut preceding = preceding.iter().peekable();
         let mut following = following.iter().peekable();
         let mut extra_stencils = extra_stencils.iter().peekable();
         let mut stack = Vec::<Group>::new();
@@ -310,7 +313,7 @@ impl ScenePaths {
                     return Err(Error::Group);
                 };
                 *children = count as u32;
-                if let Layer::Mask { content, .. } = &mut layers[*layer as usize] {
+                if let Layer::Mask { content, .. } | Layer::Strips { content } = &mut layers[*layer as usize] {
                     let split = match group.split {
                         Some(i) if i != at => *offsets.get(i).ok_or(Error::Group)?,
                         _ => after_body,
@@ -319,6 +322,11 @@ impl ScenePaths {
                 }
             }
             let Some(&command) = input.get(at) else { break };
+            if has_preceding {
+                while let Some(&(_, before)) = preceding.next_if(|(index, _)| *index == at) {
+                    commands.push(before);
+                }
+            }
             offsets.push(commands.len());
             if let Step::Group { effect, end } = scene.commands[at].step {
                 let end = end as usize;

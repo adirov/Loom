@@ -7,11 +7,14 @@ public enum LoomLayerPresentation {
     }
 
     public static func geometry(of layer: CALayer, at time: CFTimeInterval = CACurrentMediaTime()) -> Geometry {
-        var geometry = Geometry(position: layer.position, bounds: layer.bounds)
-        let model = geometry
+        geometry(of: layer, at: time, excluding: nil)
+    }
+    private static func geometry(of layer: CALayer, at time: CFTimeInterval, excluding ignored: String?) -> Geometry {
+        let model = Geometry(position: layer.position, bounds: layer.bounds)
+        var geometry = model
         guard let keys = layer.animationKeys(), !keys.isEmpty else { return geometry }
         let local = layer.convertTime(time, from: nil)
-        for key in keys {
+        for key in keys where key != ignored {
             guard let animation = layer.animation(forKey: key) else { continue }
             apply(animation, parentTime: local, model: model, to: &geometry)
         }
@@ -24,9 +27,9 @@ public enum LoomLayerPresentation {
         evaluatesAnimations ? geometry(of: layer, at: time).bounds : layer.presentation()?.bounds
     }
 
-    public static func frame(of layer: CALayer, in root: CALayer, through stop: CALayer? = nil, at time: CFTimeInterval = CACurrentMediaTime()) -> CGRect? {
+    public static func frame(of layer: CALayer, in root: CALayer, through stop: CALayer? = nil, excluding key: String? = nil, at time: CFTimeInterval = CACurrentMediaTime()) -> CGRect? {
         guard let superlayer = layer.superlayer else { return nil }
-        let own = geometry(of: layer, at: time)
+        let own = geometry(of: layer, at: time, excluding: key)
         var local = layer.frame
         local.origin.x += own.position.x - layer.position.x - layer.anchorPoint.x * (own.bounds.width - layer.bounds.width)
         local.origin.y += own.position.y - layer.position.y - layer.anchorPoint.y * (own.bounds.height - layer.bounds.height)
@@ -40,13 +43,11 @@ public enum LoomLayerPresentation {
             let scrolled = CGPoint(x: current.bounds.minX - presented.bounds.minX, y: current.bounds.minY - presented.bounds.minY)
             if moved != .zero {
                 let delta = vector(moved, from: parent, to: root)
-                rect.origin.x += delta.x
-                rect.origin.y += delta.y
+                rect = rect.offsetBy(dx: delta.x, dy: delta.y)
             }
             if scrolled != .zero {
                 let delta = vector(scrolled, from: current, to: root)
-                rect.origin.x += delta.x
-                rect.origin.y += delta.y
+                rect = rect.offsetBy(dx: delta.x, dy: delta.y)
             }
             current = parent
         }

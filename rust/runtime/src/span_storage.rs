@@ -107,7 +107,26 @@ impl<'a> Values<'a> {
         let Value::String(text) = self.transfer(Value::String(spans.text), into, depth + 1)? else {
             return Err(Error::InvalidReference);
         };
-        let mut runs = Vec::new();
+        if spans.runs.is_empty() {
+            return into.store_spans(self.constants, text, &[], spans.plain);
+        }
+        const INLINE: usize = 4;
+        if spans.runs.len() <= INLINE {
+            let mut inline = [SpanRun {
+                location: 0,
+                length: 0,
+                attributes: Value::Null,
+                attribute_bytes: 0,
+            }; INLINE];
+            for (dst, &run) in inline.iter_mut().zip(spans.runs) {
+                *dst = SpanRun {
+                    attributes: self.transfer(run.attributes, into, depth + 1)?,
+                    ..run
+                };
+            }
+            return into.store_spans(self.constants, text, &inline[..spans.runs.len()], spans.plain);
+        }
+        let mut runs = Vec::with_capacity(spans.runs.len());
         for &run in spans.runs {
             runs.push(SpanRun {
                 attributes: self.transfer(run.attributes, into, depth + 1)?,

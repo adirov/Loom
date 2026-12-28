@@ -119,12 +119,34 @@ struct Shown {
     voice: Voice,
     frame: Frame,
     layers: [bool; 2],
+    color: Rgba,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LeavingWave {
     pub id: u64,
     pub paths: [Option<u32>; 2],
+}
+
+pub struct VoiceBand {
+    pub circle: bool,
+    pub scale: [f64; 2],
+    pub fill: Rgba,
+    pub path: bool,
+    pub cycle: Option<(f64, f64)>,
+    pub changing_level: bool,
+}
+
+pub struct VoicePlayback {
+    pub bands: [VoiceBand; 3],
+    pub spring: Option<(f64, Curve, f64)>,
+}
+
+const CIRCLE: usize = 2;
+
+fn band_color(mut color: Rgba, index: usize) -> Rgba {
+    color[3] *= [0.15, 0.3, 1.][index];
+    color
 }
 
 pub(super) struct Motion {
@@ -158,15 +180,15 @@ impl Motion {
         }
     }
 
-    pub(super) fn show(&mut self, voice: Voice, frame: Frame, now: f64, still: bool) -> Sample {
+    pub(super) fn show(&mut self, voice: Voice, frame: Frame, color: Rgba, now: f64, still: bool) -> Sample {
         let sample = self.sample(voice, frame, now, still);
         let layers = [0, 1].map(|i| sample.path(i).is_some());
-        self.shown = Some(Shown { voice, frame, layers });
+        self.shown = Some(Shown { voice, frame, layers, color });
         sample
     }
 
     pub(super) fn leave(&mut self, now: f64, traces: &mut Traces, paths: &mut Vec<PathSource>) -> [Option<u32>; 2] {
-        let Some(Shown { voice, frame, layers }) = self.shown else { return [None; 2] };
+        let Some(Shown { voice, frame, layers, .. }) = self.shown else { return [None; 2] };
         let sample = self.sample(voice, frame, now, false);
         let mut drawn = [0, 1].into_iter().filter(|&i| layers[i]);
         std::array::from_fn(|_| {
@@ -181,14 +203,35 @@ impl Motion {
         self.value * k + self.target * (1. - k)
     }
 
-    fn spread(&self, time: f64) -> f64 {
-        let Some(start) = self.spring else { return 1. };
+    pub(super) fn playback(&self) -> Option<VoicePlayback> {
+        let shown = self.shown?;
+        Some(VoicePlayback {
+            bands: std::array::from_fn(|i| {
+                let scale = self.ranges[CIRCLE - i];
+                let wave = self.waves.get(i);
+                VoiceBand {
+                    circle: i == CIRCLE,
+                    scale,
+                    fill: band_color(shown.color, i),
+                    path: shown.layers.get(i).copied().unwrap_or(false),
+                    cycle: wave.and_then(|w| w.to.map(|_| (w.begin, w.duration))),
+                    changing_level: self.moving && self.value != self.target && scale[0] != scale[1],
+                }
+            }),
+            spring: self.spring.filter(|start| start.is_finite()).map(|start| {
+                let curve = self.curve();
+                (start, curve, self.spread(start + curve.duration))
+            }),
+        })
+    }
+
+    fn curve(&self) -> Curve {
         let (mass, stiffness, damping, spring_duration) = if self.moving {
             (5., 900., 88., Curve::stiff(5., 900., 88., 0.).duration)
         } else {
             (3., 1000., 500., 0.5)
         };
-        let t = Curve::new(
+        Curve::new(
             CurveKind::Spring {
                 mass,
                 stiffness,
@@ -198,7 +241,12 @@ impl Motion {
             0.6,
             0.,
         )
-        .progress(time - start);
+    }
+
+    fn spread(&self, time: f64) -> f64 {
+        let Some(start) = self.spring else { return 1. };
+        let curve = self.curve();
+        let t = if time >= start + curve.duration { 1. } else { curve.progress(time - start) };
         if self.moving {
             mix(0.1, 1., t)
         } else {
@@ -240,7 +288,7 @@ impl Motion {
             self.spring = (!voice.animated).then_some(f64::NEG_INFINITY);
         }
         for (i, w) in self.waves.iter_mut().enumerate() {
-            let [low, high] = voice.ranges[2 - i];
+            let [low, high] = voice.ranges[CIRCLE - i];
             if low <= 0. && high <= 0. {
                 continue;
             }
@@ -276,13 +324,13 @@ impl Motion {
         let bouncing = self.spring.is_some_and(|s| now < s + 0.6);
         let mut moving = false;
         let shapes = std::array::from_fn(|i| {
-            let [low, high] = voice.ranges[2 - i];
+            let [low, high] = voice.ranges[CIRCLE - i];
             if low <= 0. && high <= 0. {
                 return None;
             }
             let scale = mix(low, high, level);
             moving |= low != high && settling;
-            if i == 2 {
+            if i == CIRCLE {
                 return (scale > 0.).then_some((scale, None));
             }
             let w = &self.waves[i];
@@ -342,12 +390,11 @@ impl Sample {
                         radii: [width.min(height) / 2.; 4],
                         smooth: false,
                     },
-                    color,
+                    color: band_color(color, i),
                 });
                 continue;
             };
-            let mut fill = color;
-            fill[3] *= if i == 0 { 0.15 } else { 0.3 };
+            let fill = band_color(color, i);
             let path = pen.trace(|tracer| outline(&points, scale, frame, tracer));
             pen.put(Step::Path {
                 frame,

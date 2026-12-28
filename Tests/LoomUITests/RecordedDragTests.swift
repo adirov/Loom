@@ -76,12 +76,10 @@ final class RecordedDragTests: RecordedEventsTestCase {
 
     func testAPressThatEndsBeforeADragMovesNothing() throws {
         let page = rows(in: "List"), tape = try RecordedEvent.tape("0.000 down 200 20\n0.050 drag 200 21\n0.100 up 200 21")
-        for isRust in [false, true] {
-            let moments = try play(tape, on: page, isRust: isRust)
-            XCTAssertEqual(moments.last?.places, moments.first?.places)
-            XCTAssertEqual(moments.last?.state, moments.first?.state)
-            XCTAssertEqual(moments.last?.calls, [])
-        }
+        let moments = try play(tape, on: page)
+        XCTAssertEqual(moments.last?.places, moments.first?.places)
+        XCTAssertEqual(moments.last?.state, moments.first?.state)
+        XCTAssertEqual(moments.last?.calls, [])
     }
 
     private func slider(_ style: String) -> Page {

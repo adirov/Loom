@@ -170,6 +170,7 @@ pub trait SceneHost: LibraryHost {
 }
 
 pub trait LibraryHost: Send + Sync {
+    fn allows_missing_actions(&self) -> bool { false }
     fn prepare_row(&self, _node: u32, _row: u64, _key: Value, _item: Value, _values: Values<'_>) -> Result<()> { Ok(()) }
     fn resolve(&self, name: &str, args: &[Value], call: &mut LibraryCall<'_, '_>) -> Result<()>;
     fn builtin(&self, _: u8, _: &[Value], _: &mut LibraryCall<'_, '_>) -> Result<()> {
@@ -279,7 +280,12 @@ pub(crate) struct Hosts<'a> {
 impl<'a> Hosts<'a> {
     pub(crate) fn deadline(&self, start: f64, seconds: f64) -> f64 {
         if self.environment.as_deref().is_some_and(|e| e.millisecond_clock) {
-            (start * 1000.0 + seconds * 1000.0) / 1000.0
+            let milliseconds = |seconds: f64| {
+                let scaled = seconds * 1000.0;
+                let whole = scaled.round();
+                if whole / 1000.0 == seconds { whole } else { scaled }
+            };
+            (milliseconds(start) + milliseconds(seconds)) / 1000.0
         } else {
             start + seconds
         }
@@ -491,6 +497,8 @@ pub enum Effect {
         function: u32,
         args: Vec<Value>,
         deadline: f64,
+        #[cfg(feature = "probe")]
+        clock_order: u64,
     },
     CancelAwait {
         request: u64,
@@ -499,6 +507,8 @@ pub enum Effect {
     Action {
         function: u32,
         args: Vec<Value>,
+        #[cfg(feature = "probe")]
+        clock_order: u64,
     },
     Emit {
         name: StringId,
@@ -509,7 +519,21 @@ pub enum Effect {
         function: u32,
         args: Vec<Value>,
         generation: u64,
+        #[cfg(feature = "probe")]
+        clock_order: u64,
     },
+}
+
+#[cfg(feature = "probe")]
+impl Effect {
+    pub fn clock_order(&self) -> u64 {
+        match self {
+            Self::Action { clock_order, .. }
+            | Self::Await { clock_order, .. }
+            | Self::Subscribe { clock_order, .. } => *clock_order,
+            _ => 0,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -561,17 +585,28 @@ impl Effect {
                 function,
                 ref args,
                 deadline,
+                #[cfg(feature = "probe")]
+                clock_order,
             } => Self::Await {
                 request,
                 branch,
                 function,
                 args: copy(args)?,
                 deadline,
+                #[cfg(feature = "probe")]
+                clock_order,
             },
             Self::CancelAwait { request, branch } => Self::CancelAwait { request, branch },
-            Self::Action { function, ref args } => Self::Action {
+            Self::Action {
+                function,
+                ref args,
+                #[cfg(feature = "probe")]
+                clock_order,
+            } => Self::Action {
                 function,
                 args: copy(args)?,
+                #[cfg(feature = "probe")]
+                clock_order,
             },
             Self::Emit { name, ref args } => Self::Emit {
                 name,
@@ -582,11 +617,15 @@ impl Effect {
                 function,
                 ref args,
                 generation,
+                #[cfg(feature = "probe")]
+                clock_order,
             } => Self::Subscribe {
                 slot,
                 function,
                 args: copy(args)?,
                 generation,
+                #[cfg(feature = "probe")]
+                clock_order,
             },
         })
     }

@@ -482,43 +482,6 @@ final class SyntaxAPITests: XCTestCase {
         XCTAssertEqual(LoomSyntax.components(source), [LoomComponentInfo(name: "Chat", parameters: ["name"])])
     }
 
-    func testStateSlotsParsesMultilineDeclarations() {
-        let source = """
-        state count = 0
-          let title = "hello"
-        \tvar _hidden2 = false
-        Text("state ignored")
-          state inline1 = 1 let inline2 = 2
-        stateX notKeyword = 1
-        state 1invalid = 2
-        state
-        nextLineName = 3
-        state state = 4
-
-          let afterBlank = 5
-        var café_3 = 6
-        """
-
-        XCTAssertEqual(LoomSyntax.stateSlots(source), [
-            "count",
-            "title",
-            "_hidden2",
-            "inline1",
-            "nextLineName",
-            "state",
-            "afterBlank",
-            "café_3"
-        ])
-    }
-
-    func testStateSlotsHandlesCRLFAndLeadingBlankLines() {
-        let source = "\r\n\r\n  state first = 1\r\nfoo\r\n\tlet second = 2\rvar third = 3\n  var\t\tfourth = 4"
-        XCTAssertEqual(LoomSyntax.stateSlots(source), ["first", "second", "third", "fourth"])
-        XCTAssertEqual(LoomSyntax.stateSlots(""), [])
-        XCTAssertEqual(LoomSyntax.stateSlots("   "), [])
-        XCTAssertEqual(LoomSyntax.stateSlots("state\n1invalid\nlet recovered = 1"), ["recovered"])
-    }
-
     func testDiagnosticRangesMatchCompilerLocationsAcrossLineEndings() throws {
         let lines = ["VStack {", #"  Text("👩🏽‍💻")"#, "  Text(unknownValue)", "}"]
         let mixed = "\(lines[0])\n\(lines[1])\r\n\(lines[2])\n\(lines[3])"

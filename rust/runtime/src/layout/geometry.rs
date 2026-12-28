@@ -5,6 +5,7 @@ use crate::identity::InstanceId;
 use crate::model::{SlotId, Value};
 use crate::session::{EvaluatedProperty, Event, Input, Kept, Session};
 use crate::values::{Error, Result};
+use std::collections::HashMap;
 use std::ops::Range;
 
 const SCROLL_BINDING: u16 = 228;
@@ -140,16 +141,77 @@ impl PageLayout {
         }
         let mut old = std::mem::take(&mut self.targets);
         let instances = session.instances();
+        let use_index = old.len() > 8;
+        let place = |bound: &[Bound], target: &Target| bound[target.element as usize].instance as usize;
+        if !use_index {
+            let (mut next, mut kept) = (0, kept.iter().peekable());
+            while let Some(instance) = instances.get(next) {
+                let index = next;
+                if let Some(rows) = kept.next_if(|rows| rows.start == index) {
+                    next += rows.count;
+                    let first = self.targets.len();
+                    let bound = &self.bound;
+                    self.targets.extend(old.extract_if(.., |target| (index..next).contains(&place(bound, target))));
+                    self.targets[first..].sort_unstable_by_key(|target| place(bound, target));
+                    continue;
+                }
+                next += 1;
+                let props = instance
+                    .properties
+                    .slice(session.properties())
+                    .ok_or(Error::InvalidReference)?;
+                let [scroll, geometry] = slots(props);
+                if scroll.is_none() && geometry.is_none() {
+                    continue;
+                }
+                let known = old.iter().position(|t| t.identity == instance.identity);
+                let (published, previous) = known.map_or((None, None), |at| {
+                    let target = old.swap_remove(at);
+                    (target.published, target.previous)
+                });
+                self.targets.push(Target {
+                    identity: instance.identity,
+                    element: self.element(index).ok_or(Error::InvalidReference)?,
+                    scroll,
+                    geometry,
+                    published,
+                    previous,
+                });
+            }
+            return Ok(());
+        }
+        let mut old: Vec<Option<Target>> = old.into_iter().map(Some).collect();
+        let by_place = if !kept.is_empty() {
+            let bound = &self.bound;
+            let mut order: Vec<usize> = (0..old.len()).collect();
+            order.sort_unstable_by_key(|&i| place(bound, old[i].as_ref().unwrap()));
+            order
+        } else {
+            Vec::new()
+        };
+        let mut place_cursor = 0;
+        let mut by_identity: Option<HashMap<InstanceId, usize>> = None;
         let (mut next, mut kept) = (0, kept.iter().peekable());
         while let Some(instance) = instances.get(next) {
             let index = next;
             if let Some(rows) = kept.next_if(|rows| rows.start == index) {
                 next += rows.count;
-                let first = self.targets.len();
-                let place = |bound: &[Bound], target: &Target| bound[target.element as usize].instance as usize;
                 let bound = &self.bound;
-                self.targets.extend(old.extract_if(.., |target| (index..next).contains(&place(bound, target))));
-                self.targets[first..].sort_unstable_by_key(|target| place(bound, target));
+                while place_cursor < by_place.len() {
+                    let idx = by_place[place_cursor];
+                    let Some(target) = old[idx].as_ref() else {
+                        place_cursor += 1;
+                        continue;
+                    };
+                    let at = place(bound, target);
+                    if at >= next {
+                        break;
+                    }
+                    if at >= index {
+                        self.targets.push(old[idx].take().unwrap());
+                    }
+                    place_cursor += 1;
+                }
                 continue;
             }
             next += 1;
@@ -161,11 +223,19 @@ impl PageLayout {
             if scroll.is_none() && geometry.is_none() {
                 continue;
             }
-            let known = old.iter().position(|t| t.identity == instance.identity);
-            let (published, previous) = known.map_or((None, None), |at| {
-                let target = old.swap_remove(at);
-                (target.published, target.previous)
+            let map = by_identity.get_or_insert_with(|| {
+                let mut map = HashMap::with_capacity(old.len());
+                for (i, target) in old.iter().enumerate() {
+                    if let Some(target) = target {
+                        map.entry(target.identity).or_insert(i);
+                    }
+                }
+                map
             });
+            let (published, previous) = map
+                .remove(&instance.identity)
+                .and_then(|at| old[at].take())
+                .map_or((None, None), |target| (target.published, target.previous));
             self.targets.push(Target {
                 identity: instance.identity,
                 element: self.element(index).ok_or(Error::InvalidReference)?,

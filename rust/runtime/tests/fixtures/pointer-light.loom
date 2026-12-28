@@ -1,0 +1,4 @@
+ZStack(alignment: .topLeading) {
+    MetalView("aurora", 0, [0.3, 0.3, 0.3, 0.3]).frame(width: 100, height: 100)
+        .pointerTransform(reference: "card", shaderArgument: 1, roll: 0.25)
+}.frame(width: 200, height: 100).id("card")

@@ -46,11 +46,10 @@ extension LoomAudioPlugin: LoomPageAudio {
     package func receiveAudio(_ reader: inout LoomRustReader) {
         guard let value = reader.value(), let x = reader.double(), let y = reader.double(), let range = reader.double() else { return }
         page3D = range < 0
-        var paused = false
+        guard let paused = reader.byte() else { return }
         if page3D {
-            guard let flag = reader.byte(), let eye = reader.audioPoint(), let front = reader.audioPoint(), let up = reader.audioPoint() else { return }
+            guard let eye = reader.audioPoint(), let front = reader.audioPoint(), let up = reader.audioPoint() else { return }
             session.setListener3D(LoomAudioListener(position: eye, forward: front, up: up))
-            paused = flag != 0
         }
         if value != configValue { applyConfig(value) }
         if config.range == nil {
@@ -59,7 +58,7 @@ extension LoomAudioPlugin: LoomPageAudio {
             if settings != session.settings { session.update(settings: settings) }
         }
         pageListener = SIMD3(Float(x), Float(y), 0)
-        session.setGamePaused(config.paused || paused)
+        session.setGamePaused(config.paused || paused != 0)
         updateListener()
         receiveEffects(&reader)
     }

@@ -236,7 +236,8 @@ fn time_cancel_awaits_works_standalone_and_cancels_pending_groups_and_ignores_la
         standalone.effects(),
         [Effect::Action {
             function: 0,
-            args
+            args,
+            ..
         }] if args.is_empty()
     ));
 
@@ -281,7 +282,8 @@ fn time_cancel_awaits_works_standalone_and_cancels_pending_groups_and_ignores_la
                 },
                 Effect::Action {
                     function: 1,
-                    args
+                    args,
+                    ..
                 }
             ] if args.is_empty()
         ));
@@ -337,7 +339,8 @@ fn time_cancel_awaits_inside_exclusive_handler_preserves_its_own_lock() {
             },
             Effect::Action {
                 function: 1,
-                args
+                args,
+                ..
             },
             Effect::Await {
                 request: 2,
@@ -359,7 +362,8 @@ fn time_cancel_awaits_inside_exclusive_handler_preserves_its_own_lock() {
         [
             Effect::Action {
                 function: 1,
-                args
+                args,
+                ..
             },
             Effect::Await {
                 request: 3,

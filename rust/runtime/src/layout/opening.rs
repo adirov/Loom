@@ -28,10 +28,32 @@ impl Opening {
     }
 }
 
+fn retained_covers(retained: &[u32], range: Range<u32>) -> bool {
+    if range.is_empty() {
+        return true;
+    }
+    let start = retained.partition_point(|&row| row < range.start);
+    let len = (range.end - range.start) as usize;
+    let Some(slice) = retained.get(start..start.saturating_add(len)) else {
+        return false;
+    };
+    slice.iter().zip(range).all(|(&got, expected)| got == expected)
+}
+
 fn is_built(session: &Session<'_>, id: InstanceId, rows: &Range<u32>) -> bool {
+    if rows.is_empty() {
+        return true;
+    }
     let Some((_, now)) = session.lazy_rows(id) else { return true };
+    if now.start <= rows.start && rows.end <= now.end {
+        return true;
+    }
     let retained = session.retained_rows(id).unwrap_or_default();
-    rows.clone().all(|row| now.contains(&row) || retained.binary_search(&row).is_ok())
+    if now.is_empty() || rows.end <= now.start || rows.start >= now.end {
+        return retained_covers(retained, rows.clone());
+    }
+    retained_covers(retained, rows.start..now.start)
+        && retained_covers(retained, now.end..rows.end)
 }
 
 fn has_rows(session: &Session<'_>, id: InstanceId) -> bool {
@@ -144,5 +166,24 @@ impl PageLayout {
 impl Plan {
     fn overlaps(&self, rows: &Range<u32>) -> bool {
         !rows.is_empty() && self.rows.start < rows.end && rows.start < self.rows.end
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::retained_covers;
+
+    #[test]
+    fn retained_covers_checks_contiguous_ranges() {
+        assert!(retained_covers(&[], 5..5));
+        assert!(!retained_covers(&[], 5..6));
+        let retained = [1, 2, 4, 5, 6, 9];
+        assert!(retained_covers(&retained, 1..3));
+        assert!(retained_covers(&retained, 4..7));
+        assert!(!retained_covers(&retained, 1..4));
+        assert!(!retained_covers(&retained, 3..6));
+        assert!(!retained_covers(&retained, 6..8));
+        assert!(retained_covers(&retained, 9..10));
+        assert!(!retained_covers(&retained, 9..11));
     }
 }

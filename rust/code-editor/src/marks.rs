@@ -70,13 +70,7 @@ fn pieces(character: &str) -> usize {
 }
 
 fn is_identifier_part(character: &str) -> bool {
-    let mut letters = character.chars();
-    match (letters.next(), letters.next()) {
-        (Some(letter), None) if letter.is_ascii() => letter.is_ascii_alphanumeric() || letter == '_' || letter == '@',
-        (Some('\r'), Some('\n')) => false,
-        (Some(letter), _) => !letter.is_ascii() && (letter.is_alphabetic() || letter.is_numeric()),
-        _ => false,
-    }
+    matches!(character, "_" | "@") || character.chars().next().is_some_and(char::is_alphanumeric)
 }
 
 fn diagnostic_range(suffix: &str, start_offset: usize, column: usize) -> NsRange {

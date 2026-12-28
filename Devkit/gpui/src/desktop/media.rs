@@ -3,6 +3,7 @@ use crate::budget::CLOSED_PICTURES_BUDGET;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui::{App, BgraImage, Bounds, Corners, ImageFrame, ImageId, Pixels, RenderImage, Window};
 use loom_media::{MAX_LOTTIE_JSON_BYTES, STICKER_REST, loom_media_close, loom_media_duration, loom_media_frame_count, loom_media_frame_index, loom_media_frame_starts, loom_media_height, loom_media_open_lottie_json, loom_media_open_path, loom_media_refusal, loom_media_rest, loom_media_scales, loom_media_take_frame, loom_media_take_png_path, loom_media_take_still, loom_media_width};
+use loom_render::software::Bitmap;
 use safer_ffi::prelude::*;
 use std::{
     cell::RefCell,
@@ -17,11 +18,12 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-mod enlarged;
+pub(super) mod enlarged;
 mod extent;
 mod hosted;
 mod pattern;
 mod pixels;
+pub use {enlarged::Ground, pixels::enlarges};
 mod soft;
 mod still;
 pub mod strips;
@@ -621,6 +623,10 @@ pub fn is_opaque(image: &RenderImage) -> bool {
     })
 }
 
+pub fn know_opaque(image: &RenderImage) {
+    OPAQUE.with_borrow_mut(|known| known.insert(image.id.0, true));
+}
+
 pub struct Draw {
     pub bounds: Bounds<Pixels>,
     pub image: Bounds<Pixels>,
@@ -871,6 +877,7 @@ fn remove_live_retirements(store: &Store, retired: &mut Vec<Arc<RenderImage>>) {
 }
 
 pub fn sweep(cx: &mut App, window: &mut Window) {
+    pixels::ask_renderer(window);
     let done = POOL.done.lock().map(|mut s| std::mem::take(&mut s.1)).unwrap_or_default();
     let mut retired = apply(done);
     STORE.with_borrow_mut(|s| {
@@ -922,16 +929,11 @@ fn kept_side((width, height): (u32, u32), shown: [f32; 2]) -> u32 {
 }
 
 fn prepare(pixels: &Pixmap, tint: u32) -> Option<Arc<RenderImage>> {
-    let [tr, tg, tb, ta] = tint.to_be_bytes();
-    if ta == 0 {
+    if seen(tint) == 0 {
         return Some(Arc::clone(&pixels.image));
     }
-    let tinted: [[u8; 4]; 256] = std::array::from_fn(|alpha| {
-        let alpha = alpha as u32;
-        let channel = |color| (u32::from(color) * alpha / 255 * u32::from(ta) / 255) as u8;
-        [channel(tb), channel(tg), channel(tr), (alpha * u32::from(ta) / 255) as u8]
-    });
-    let data = pixels.bytes().as_chunks::<4>().0.iter().map(|p| tinted[usize::from(p[3])]).collect::<Vec<_>>().into_flattened();
+    let (width, height) = (pixels.width as usize, pixels.height as usize);
+    let data = Bitmap::new(pixels.bytes(), width, height, width * 4)?.tinted(tint);
     let image = BgraImage::keep_premultiplied(pixels.width, pixels.height, data).ok()?;
     Some(Arc::new(RenderImage::from_frames([ImageFrame { image, delay: Duration::ZERO }])))
 }

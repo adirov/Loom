@@ -33,24 +33,11 @@ public enum LoomShownTextSelection {
     }
 
     public static func word(in string: NSString, atUTF16 offset: Int) -> NSRange? {
-        if loomRustControls { return range(string as String, offset, utf16: true, paragraph: false).map { NSRange($0) } }
-        let length = string.length
-        guard offset >= 0, offset < length else { return nil }
-        let single = NSRange(location: offset, length: 1)
-        let initial = string.character(at: offset), alphanumerics = CharacterSet.alphanumerics
-        lazy var text = string as String
-        func matches(_ at: Int) -> Bool {
-            let unit = string.character(at: at)
-            return isWordUnit(unit, alphanumerics: alphanumerics) || mayJoinWords(unit) && joinsWords(text, text.utf16.index(text.startIndex, offsetBy: at))
-        }
-        guard matches(offset) else { return single }
-        if Unicode.Scalar(initial) == nil, string.substring(with: single).isEmpty { return nil }
-        let found = span(at: offset, in: 0..<length, before: { $0 - 1 }, after: { $0 + 1 }, matches: matches)
-        return NSRange(location: found.lowerBound, length: found.count)
+        return range(string as String, offset, utf16: true, paragraph: false).map { NSRange($0) }
     }
 
     public static func word(in text: String, atUTF8 offset: Int) -> Range<Int> {
-        if loomRustControls, let word = range(text, offset, utf16: false, paragraph: false) { return word }
+        if let word = range(text, offset, utf16: false, paragraph: false) { return word }
         let bytes = text.utf8
         let at = bytes.index(bytes.startIndex, offsetBy: min(max(offset, 0), bytes.count))
         guard at < bytes.endIndex else { return bytes.count..<bytes.count }
@@ -75,13 +62,13 @@ public enum LoomShownTextSelection {
     }
 
     public static func paragraph(in text: String, atUTF16 offset: Int) -> NSRange {
-        if loomRustControls, let span = range(text, offset, utf16: true, paragraph: true) { return NSRange(span) }
+        if let span = range(text, offset, utf16: true, paragraph: true) { return NSRange(span) }
         let units = text.utf16, found = paragraph(in: units, at: offset)
         return NSRange(location: units.distance(from: units.startIndex, to: found.lowerBound), length: units.distance(from: found.lowerBound, to: found.upperBound))
     }
 
     public static func paragraph(in text: String, atUTF8 offset: Int) -> Range<Int> {
-        if loomRustControls, let span = range(text, offset, utf16: false, paragraph: true) { return span }
+        if let span = range(text, offset, utf16: false, paragraph: true) { return span }
         let units = text.utf8, found = paragraph(in: units, at: offset)
         return units.distance(from: units.startIndex, to: found.lowerBound)..<units.distance(from: units.startIndex, to: found.upperBound)
     }
@@ -100,29 +87,17 @@ public enum LoomShownTextSelection {
     }
 
     public static func holds(_ range: NSRange, length: Int) -> Bool {
-        if loomRustControls { return loom_shown_holds(range.location, range.length, length) }
-        return range.location >= 0 && range.location <= length && range.length >= 0 && range.length <= length - range.location
+        loom_shown_holds(range.location, range.length, length)
     }
 
     public static func copy(in string: NSString, utf16 range: NSRange) -> String? {
         let length = string.length
         guard holds(range, length: length) else { return nil }
         let end = range.location + range.length
-        if loomRustControls { return copied(string as String, range.location..<end, utf16: true) }
-        func scalarBoundary(_ offset: Int) -> Bool {
-            offset == 0 || offset == length || !UTF16.isTrailSurrogate(string.character(at: offset))
-        }
-        guard scalarBoundary(range.location), scalarBoundary(end) else { return nil }
-        return string.substring(with: range)
+        return copied(string as String, range.location..<end, utf16: true)
     }
 
     public static func copy(in text: String, utf8 range: Range<Int>) -> String? {
-        if loomRustControls { return copied(text, range, utf16: false) }
-        let units = text.utf8
-        guard range.lowerBound >= 0, range.upperBound <= units.count else { return nil }
-        let low = units.index(units.startIndex, offsetBy: range.lowerBound)
-        let high = units.index(low, offsetBy: range.count)
-        guard low == units.endIndex || units[low] & 0xc0 != 0x80, high == units.endIndex || units[high] & 0xc0 != 0x80 else { return nil }
-        return String(decoding: units[low..<high], as: UTF8.self)
+        return copied(text, range, utf16: false)
     }
 }

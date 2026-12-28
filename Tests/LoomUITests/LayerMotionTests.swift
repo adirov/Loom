@@ -72,16 +72,8 @@ final class LayerMotionTests: XCTestCase {
         let (view, window) = try host(LayerMotionTests.shine)
         defer { window.close() }
         let renders = view.renderer.renders
-        #if !LOOM_NO_SWIFT_ENGINE
-        let motion = view.renderer.motionRenders
-        let recolors = view.renderer.recolorRenders
-        #endif
         set(view, "tint", .string("#00FF00"))
         XCTAssertEqual(view.renderer.renders, renders)
-        #if !LOOM_NO_SWIFT_ENGINE
-        XCTAssertEqual(view.renderer.motionRenders, motion + 1)
-        XCTAssertEqual(view.renderer.recolorRenders, recolors + 1)
-        #endif
         XCTAssertEqual(try layer(view, "shine").backgroundColor, view.renderer.theme.colorOrNil(.rgba(0x00FF00FF)))
     }
 
@@ -141,15 +133,9 @@ final class LayerMotionTests: XCTestCase {
         let (view, window) = try host(LayerMotionTests.shine)
         defer { window.close() }
         let renders = view.renderer.renders
-        #if !LOOM_NO_SWIFT_ENGINE
-        let motion = view.renderer.motionRenders
-        #endif
         view.runtime.set("angle", .double(1.1))
         set(view, "fade", .double(0.5))
         XCTAssertEqual(view.renderer.renders, renders)
-        #if !LOOM_NO_SWIFT_ENGINE
-        XCTAssertEqual(view.renderer.motionRenders, motion + 1)
-        #endif
         let (fresh, freshWindow) = try host(LayerMotionTests.shine.replacingOccurrences(of: "angle = 0.25", with: "angle = 1.1").replacingOccurrences(of: "fade = 1", with: "fade = 0.5"))
         defer { freshWindow.close() }
         let moved = try layer(view, "box"), expected = try layer(fresh, "box")

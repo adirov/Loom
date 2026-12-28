@@ -64,12 +64,15 @@ pub(crate) fn count(text: &str) -> Option<usize> {
     (text.len() <= MAX_BYTES).then(|| characters(text).count())
 }
 
+pub fn letter_has_one_spelling(c: char) -> bool {
+    match c {
+        '\n' | '\r' | ';' | 'K' | '`' | '\u{419}' | '\u{439}' => false,
+        _ => matches!(c, '\0'..='\u{7f}' | '\u{410}'..='\u{44f}'),
+    }
+}
+
 fn has_one_spelling(part: &str) -> bool {
-    part.len() <= MAX_BYTES
-        && part.chars().all(|c| match c {
-            '\n' | '\r' | ';' | 'K' | '`' | '\u{419}' | '\u{439}' => false,
-            _ => matches!(c, '\0'..='\u{7f}' | '\u{410}'..='\u{44f}'),
-        })
+    part.len() <= MAX_BYTES && part.chars().all(letter_has_one_spelling)
 }
 
 fn position(text: &str, part: &str) -> Option<usize> {

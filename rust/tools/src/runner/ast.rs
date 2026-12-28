@@ -41,7 +41,7 @@ pub fn command(args: &[String]) -> Result<String> {
         lints: false,
         pixels: false,
     };
-    loom_compiler::compile(&source, &options).map_err(|e| e.to_string())?;
+    files::compile_file(&source, &options, false).map_err(|e| e.to_string())?;
     let change = Change::new(&file, base, source);
     if let Some(output) = args.values.get("--output") {
         let target = Path::new(output);
@@ -149,6 +149,39 @@ mod tests {
         let diff = crate::diff::short(&old, &new, "screen.loom");
         assert!(diff.ends_with("more diff lines"));
         assert_eq!(diff.split('\n').count(), 81)
+    }
+
+    #[test]
+    fn edit_compiles_with_local_svg_assets_and_rejects_missing_svg() {
+        let root = std::env::temp_dir().join(format!("loom-ast-assets-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let path = root.join("card.loom");
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16"/></svg>"#;
+        fs::write(root.join("icon.svg"), svg).unwrap();
+        fs::write(&path, "VStack {\n    Svg(\"icon.svg\").id(\"icon\")\n}\n").unwrap();
+        let out = root.join("edited.loom");
+        let diff = command(&[
+            path.display().to_string(),
+            r#"[{"op":"addModifier","element":"icon","value":"padding(4)"}]"#.into(),
+            "--output".into(),
+            out.display().to_string(),
+        ])
+        .unwrap();
+        assert!(diff.contains("padding(4)"));
+        assert!(fs::read_to_string(&out).unwrap().contains(".padding(4)"));
+
+        let missing_out = root.join("never.loom");
+        let err = command(&[
+            path.display().to_string(),
+            r#"[{"op":"set","element":"icon","parameter":"0","value":"\"missing.svg\""}]"#.into(),
+            "--output".into(),
+            missing_out.display().to_string(),
+        ])
+        .unwrap_err();
+        assert!(err.contains("missing.svg"), "{err}");
+        assert!(!missing_out.exists());
+
+        fs::remove_dir_all(root).unwrap()
     }
 
     #[test]

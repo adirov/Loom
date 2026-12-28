@@ -29,9 +29,7 @@ package struct LoomScrollFlight {
     }
 
     package func destination(in scroll: Element, aim: CGFloat? = nil) -> CGFloat {
-        if loomRustControls { return loom_scroll_destination(to, shown, scroll.scrollPosition, scroll.furthestScrollOffset, endsAtBottom, aim ?? 0, aim != nil) }
-        if endsAtBottom, aim == nil { return scroll.furthestScrollOffset }
-        return scroll.clampedScrollOffset(aim ?? to + (scroll.scrollPosition - shown))
+        loom_scroll_destination(to, shown, scroll.scrollPosition, scroll.furthestScrollOffset, endsAtBottom, aim ?? 0, aim != nil)
     }
 
     package mutating func follow(_ scroll: Element, aim: CGFloat? = nil, at now: Double) {

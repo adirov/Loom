@@ -28,7 +28,7 @@ final class HostedAccessibilityChildrenTests: XCTestCase {
         view.hostAccessibilityChildren = { _ in ordered }
         XCTAssertEqual(labels(view.accessibilityChildren()), ["Toolbar", "History"])
         XCTAssertTrue((view.accessibilityHitTest(point) as AnyObject?) === (nativeHit as AnyObject?))
-
+        view.hostAccessibilityChildren = { _ in nil }; XCTAssertNil(view.accessibilityChildren())
         view.hostAccessibilityChildren = { _ in [] }
         XCTAssertEqual(view.accessibilityChildren()?.count, 0)
         view.hostAccessibilityChildren = { fallback in fallback().map { Array($0.reversed()) } }

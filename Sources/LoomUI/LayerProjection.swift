@@ -5,7 +5,7 @@ extension LoomView {
         let host = host?.appKitLayer
         guard let destination = host ?? layer, content.superlayer !== destination else { return }
         cancelPressForReorder()
-        LoomLayerTransaction.still { destination.addSublayer(content) }
+        LoomLayerTransaction.still { destination.addSublayer(content); if let page = rustPage, page.isLive { page.attach() } }
         renderLayerHost = host
         refreshProjectedTooltips()
     }

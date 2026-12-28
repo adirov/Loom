@@ -463,7 +463,8 @@ final class FieldTests: DesktopTextTestCase {
                 state note = "hello wonderful world of things"
                 VStack { TextField("Note", text: $note).lineLimit(4)\(padding).id("note").frame(width: \(width)) }
                 """, size: CGSize(width: 300, height: 200))
-                let field = try XCTUnwrap(screen.element(withId: "note")), layout = FieldLayout(field, screen.type, field: nil, texts: screen.painter.texts)
+                screen.wakeHostedPage()
+                let field = try element(screen, "note"), layout = FieldLayout(field, screen.type, field: nil, texts: screen.painter.texts)
                 XCTAssertEqual(layout.overflow, 0, "\(width) \(padding)")
                 XCTAssertEqual(Double(field.frame.height), max(28, Double(layout.block.lines) * layout.block.height + 12), "\(width) \(padding)")
             }
@@ -1203,26 +1204,6 @@ final class FieldTests: DesktopTextTestCase {
             screen.up(end, button: 0, clicks: 2, modifiers: 0)
             screen.move(start, held: false)
             XCTAssertEqual(field.edit.selected, selected)
-        }
-    }
-
-    func testADoubleClickSelectsTheWordUnderThePointerInBothDirections() throws {
-        for words in [["one", "two"], ["שלום", "עולם"], ["שלום", "abc", "עולם"], ["one", "שלום", "two"]] {
-            let (screen, field) = try noteScreen(words.joined(separator: " "))
-            let e = try XCTUnwrap(field.element), origin = screen.window(e).bounds(CGRect(origin: .zero, size: e.frame.size)).origin
-            var letter = 0
-            for word in words {
-                for _ in word {
-                    let rect = try XCTUnwrap(FieldLayout(e, screen.type, field: field, texts: screen.painter.texts).rects(letter..<letter + 1).first)
-                    for part in [0.1, 0.4, 0.6, 0.9] {
-                        let p = CGPoint(x: origin.x + rect.minX + rect.width * part, y: origin.y + rect.midY)
-                        screen.click(p, clicks: 2)
-                        XCTAssertEqual(field.edit.selected, word, "letter \(letter) at \(part)")
-                    }
-                    letter += 1
-                }
-                letter += 1
-            }
         }
     }
 

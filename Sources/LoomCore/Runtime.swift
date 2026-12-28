@@ -577,6 +577,7 @@ public final class Element {
     }
 
     func updateOpacity(_ v: Value) { styleValue.opacity = Style.opacity(v) }
+    package func attach(to parent: Element) { self.parent = parent; parent.storedChildren.append(self) }
     var storedChildren: [Element] = []
     private var storedParent: UnownedElement?
     public internal(set) var children: [Element] {
@@ -1620,7 +1621,7 @@ public final class LoomRuntime {
     var storedHoverHandlers = false, storedScrubHandlers = false, storedDropTargets = false, storedPressHandlers = false, storedPinchHandlers = false, storedScrollHandlers = false, storedLookHandlers = false
     public private(set) var hoverHandlers: Bool { get { storedHoverHandlers } set { storedHoverHandlers = newValue } }
     public private(set) var scrubHandlers: Bool { get { storedScrubHandlers } set { storedScrubHandlers = newValue } }
-    public private(set) var dropTargets: Bool { get { storedDropTargets } set { storedDropTargets = newValue } }
+    public package(set) var dropTargets: Bool { get { storedDropTargets } set { storedDropTargets = newValue } }
     public private(set) var pressHandlers: Bool { get { storedPressHandlers } set { storedPressHandlers = newValue } }
     public private(set) var pinchHandlers: Bool { get { storedPinchHandlers } set { storedPinchHandlers = newValue } }
     public private(set) var scrollHandlers: Bool { get { storedScrollHandlers } set { storedScrollHandlers = newValue } }
@@ -1978,28 +1979,6 @@ public final class LoomRuntime {
         mark(e, .children, sameRowOrder: true)
         addDepsUp(e, from: row)
         noteLazyRowWindow(e)
-        return row
-    }
-
-    package func borrowRow(_ e: Element, row i: Int) -> Element? {
-        let node = nodes[Int(e.node)], kept = pending
-        guard !isPreparingLazyRowResource else { return nil }
-        let current: Value?
-        if pageSession != nil, case let .expr(expr)? = node.props.first(where: { $0.key == .items })?.value {
-            current = item(of: eval(expr, e.scope), at: i)
-        } else {
-            current = forEachItem(e, node: node, at: i)
-        }
-        guard let item = current else { return nil }
-        meterEnter()
-        defer { pending = kept; meterLeave() }
-        let row = Element(node: e.node, kind: .group, scope: rowScope(e, node: node, item: item, index: i))
-        row.parent = e
-        row.key = rowKey(node, scope: row.scope, item: item)
-        liveElements += 1
-        row.children = buildElements(node.children) { instantiate($0, scope: row.scope, parent: row) }
-        dropGeometryTargets(in: row)
-        liveElements -= unregisterSubtree(row)
         return row
     }
 
@@ -2976,7 +2955,7 @@ public final class LoomRuntime {
     @discardableResult
     public func set(slot: Int, _ value: Value) -> Bool {
         guard !isPreparingLazyRowResource, document.state.indices.contains(slot) else { return false }
-        if let pageSession { return pageSession.send([.int(0), .int(slot), value]).contains(slot) }
+        if let pageSession { return pageSession.send([.int(0), .int(slot), value] + (askedCurve?.event ?? [])).contains(slot) }
         var size: Int?
         if trust < .app {
             guard !running || lastActionError == nil else { return false }
@@ -3118,7 +3097,7 @@ public final class LoomRuntime {
                 case let .move(key, to, from): return .list([.int(4), key, .int(to), from.map(Value.int) ?? .null])
                 }
             }
-            return pageSession.send([.int(7), .int(slot), field.map(Value.string) ?? .null, .null, .list(changes)]).contains(slot)
+            return pageSession.send([.int(7), .int(slot), field.map(Value.string) ?? .null, .null, .list(changes)] + (askedCurve?.event ?? [])).contains(slot)
         }
         let target = ListTarget(slot: slot, field: field)
         let needsFullReconcile = changedSlots.contains(slot) && pendingListOps[target] == nil
@@ -3801,7 +3780,7 @@ public final class LoomRuntime {
     }
 
     private func dispatchAction(_ action: Int32, on element: Element?, locals: [Value]) {
-        if let pageSession { pageSession.send([.int(9), .int(Int(action)), .list(locals)]); return }
+        if let pageSession { pageSession.send([.int(9), .int(Int(action)), .list(locals)] + (askedCurve?.event ?? [])); return }
         let act = document.actions[Int(action)]
         if act.isAsync { performAsync(action: action, on: element, initialLocals: locals) }
         else { runTurn(act.ops, locals: locals) }
@@ -4538,7 +4517,7 @@ public final class LoomRuntime {
     package func takeRustEvents() -> [Value] {
         defer { setRustSync(rustSyncing) }
         guard rustRefreshes || !rustDirtySlots.isEmpty else { return [] }
-        let time: [Value] = rustCurve.map { [.list([.int(11), .double($0.duration), .double($0.delay)] + $0.kind.values)] } ?? []
+        let time: [Value] = rustCurve.map { [.list($0.event)] } ?? []
         let edits = rustListOps.compactMap { rustFullSlots.contains($0.slot) ? nil : Value.list([.int(7), .int($0.slot), $0.field.map(Value.string) ?? .null, .null, .list($0.ops)]) }
         return time + edits + rustFullSlots.slots.filter(slots.indices.contains).map { .list([.int(0), .int($0), slots[$0]]) } + (rustRefreshes ? [.list([.int(10)])] : [])
     }
@@ -4650,12 +4629,18 @@ public final class LoomRuntime {
         return result
     }
 
+    private var askedCurve: LoomCurve? {
+        guard pendingAnimation > 0 else { return nil }
+        var curve = LoomUpdateChange.curve(pendingAnimationCurve, duration: pendingAnimation)
+        curve.duration = pendingAnimation
+        return curve
+    }
+
     private func takeAnimation() -> (duration: Double, curve: LoomCurve?) {
         defer { (pendingAnimation, pendingAnimationCurve) = (0, nil) }
-        guard pendingAnimation > 0 else { return (0, nil) }
-        pendingAnimationCurve?.duration = pendingAnimation
-        if rustSyncing || pageSession != nil, pendingAnimation > rustCurve?.duration ?? 0 { rustCurve = LoomUpdateChange.curve(pendingAnimationCurve, duration: pendingAnimation) }
-        return (pendingAnimation, pendingAnimationCurve)
+        guard let curve = askedCurve else { return (0, nil) }
+        if rustSyncing || pageSession != nil, curve.duration > rustCurve?.duration ?? 0 { rustCurve = curve }
+        return (curve.duration, pendingAnimationCurve == nil ? nil : curve)
     }
 
     private func beginMarks() -> UInt32 {
@@ -5129,15 +5114,15 @@ public final class LoomRuntime {
     }
 
     public func lazyIndex(of key: Value, in fe: Element, hint: Int? = nil) -> Int? {
+        if rustOnly, trust == .app, let page = pageSession as? LoomRustSession {
+            var reply = page.handle?.observe([.string("rowIndex"), .int(Int(fe.node)), key, hint.flatMap(UInt32.init(exactly:)).map { .int(Int($0)) } ?? .null])
+            return reply?.count()
+        }
         guard fe.isLazy, let rows = fe.lazyRows else { return nil }
         if let h = hint, h >= 0, h < rows.count, let r = rows[h], rowKey(of: r) == key { return h }
         for r in fe.children where rowKey(of: r) == key { return r.locals.last?.asInt }
-        let node = nodes[Int(fe.node)]
-        let items = forEachItems(fe, node: node)
-        for (i, item) in items.enumerated() where rows.count > i && rows[i] == nil {
-            if rowKey(node, locals: rowLocals(fe, node: node, item: item, index: i), item: item) == key { return i }
-        }
-        return nil
+        let node = nodes[Int(fe.node)], items = forEachItems(fe, node: node)
+        return items.indices.first { i in i < rows.count && rows[i] == nil && rowKey(node, locals: rowLocals(fe, node: node, item: items[i], index: i), item: items[i]) == key }
     }
 
     public func textExpr(of e: Element) -> Expr? { contentExpr(.text, of: e) }
@@ -6412,7 +6397,7 @@ public final class LoomRuntime {
             }
             for instruction in exprs[Int(x)].code {
                 switch instruction {
-                case let .local(local), let .localField(local, _), let .localIndex(local, _):
+                case let .local(local):
                     if local <= LoomRuntime.lastLocal { template.reads.insert(Int(local)) }
                 case let .each(_, body, _):
                     scan(body, depth: depth + 1)
@@ -8242,7 +8227,6 @@ final class HostEnvironment: LoomEnvironment, LoomSeedObserver {
     func seed(_ value: Int) { (inner as? LoomSeedObserver)?.seed(value) }
     var inner: LoomEnvironment?
     let pure: [(([Value]) -> Value)?]
-    let regexPrograms = LoomRegex.ProgramCache()
 
     init(inner: LoomEnvironment?, pure: [(([Value]) -> Value)?]) {
         self.inner = inner

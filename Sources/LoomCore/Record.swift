@@ -540,12 +540,6 @@ extension Value {
     }
 
     @inline(__always)
-    func listElement(_ i: Int) -> Value? {
-        if case let .list(l) = self { return i < l.count ? l[i] : .null }
-        return nil
-    }
-
-    @inline(__always)
     func recordField(_ i: Int) -> Value {
         if case let .record(r) = self { return i < r.values.count ? r.values[i] : .null }
         return .null

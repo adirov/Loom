@@ -7,15 +7,20 @@
 //! Time is the fixture clock of `drive`: `wait` and `fling` advance it by the time they
 //! would take, they don't sleep.
 
-use super::{Environment, Row, Screen, open, rows};
+use super::{Environment, Row, Screen, located, open, rows};
 use crate::{
     Record, Value,
     arguments::{Arguments, OPTIONS},
     files,
     inspector::{Command, Error, Incoming, Server},
     runner::Fonts,
+    scenario::Scenario,
 };
-use loom_compiler::{NodeKind, PropKey};
+use loom_compiler::{
+    Compiled, NodeKind, PropKey, Trust,
+    libraries::{Function, FunctionKind, Libraries, Library},
+};
+use loom_mockups::{MockupFolder, Presentation};
 use std::{
     collections::HashMap,
     io::Read,
@@ -34,11 +39,28 @@ const DISABLED_RECORDING: &str = "Enable local recording on an unlocked screen";
 struct Entry {
     name: String,
     modal: bool,
+    mockup: Option<String>,
+    file: PathBuf,
+    scenario: Scenario,
+    recording: Option<super::record::LiveRecording>,
 }
 
-#[derive(PartialEq)]
+struct PreparedMockup {
+    name: String,
+    source: PathBuf,
+    compiled: Compiled,
+    libraries: Libraries,
+    scenario: Scenario,
+    presentation: Presentation,
+}
+
 enum Exit {
     Back,
+    Reload {
+        pending: Incoming,
+        reloaded: usize,
+        prepared: PreparedMockup,
+    },
     Stop,
 }
 
@@ -48,6 +70,7 @@ pub struct Host<'a> {
     env: &'a Environment,
     root: Option<&'a Path>,
     setup: Record,
+    allow_recording: bool,
     stack: Vec<Entry>,
 }
 
@@ -74,6 +97,57 @@ fn failed(message: String) -> Error {
     Error::new("failed", message)
 }
 
+fn mock_library() -> Library {
+    Library {
+        name: "mock".into(),
+        summary: "Fake data and harmless actions for Debug mockups. Mockups never reach the account.".into(),
+        binding: None,
+        functions: vec![
+            Function {
+                name: "mock.state".into(),
+                parameters: vec!["name".into()],
+                optional: 0,
+                kind: FunctionKind::Pure,
+                waits: false,
+                return_type: None,
+                refusal: None,
+                access: Trust::Untrusted,
+            },
+            Function {
+                name: "mock.toast".into(),
+                parameters: vec!["text".into()],
+                optional: 0,
+                kind: FunctionKind::Action,
+                waits: false,
+                return_type: None,
+                refusal: None,
+                access: Trust::Untrusted,
+            },
+            Function {
+                name: "mock.log".into(),
+                parameters: vec!["text".into()],
+                optional: 0,
+                kind: FunctionKind::Action,
+                waits: false,
+                return_type: None,
+                refusal: None,
+                access: Trust::Untrusted,
+            },
+            Function {
+                name: "mock.close".into(),
+                parameters: Vec::new(),
+                optional: 0,
+                kind: FunctionKind::Action,
+                waits: false,
+                return_type: None,
+                refusal: None,
+                access: Trust::Untrusted,
+            },
+        ],
+        modifiers: Vec::new(),
+    }
+}
+
 impl<'a> Host<'a> {
     pub fn new(
         server: &'a Server,
@@ -88,8 +162,14 @@ impl<'a> Host<'a> {
             env,
             root,
             setup,
+            allow_recording: false,
             stack: Vec::new(),
         }
+    }
+
+    pub fn with_recording(mut self, enabled: bool) -> Self {
+        self.allow_recording = enabled;
+        self
     }
 
     /// Opens `file` and answers requests until the server stops.
@@ -107,10 +187,14 @@ impl<'a> Host<'a> {
     ) -> Result<Exit, String> {
         let env = self.env;
         let setup = self.setup.clone();
-        open(file, env, case, setup, |screen, _| {
+        open(file, env, case, setup, |screen, scenario| {
             self.stack.push(Entry {
                 name: name.into(),
                 modal,
+                mockup: None,
+                file: file.to_path_buf(),
+                scenario: scenario.clone(),
+                recording: None,
             });
             if let Some(incoming) = pending.take() {
                 incoming.succeed(Record::empty())
@@ -138,7 +222,26 @@ impl<'a> Host<'a> {
         incoming: Incoming,
     ) -> Result<Option<Exit>, String> {
         let request = &incoming.request;
-        let result = match request.command {
+        let command = request.command;
+        let mutating = matches!(
+            command,
+            Command::Click
+                | Command::Key
+                | Command::Type
+                | Command::Scroll
+                | Command::Fling
+                | Command::Wait
+        );
+        let _watching = if mutating {
+            self.stack
+                .last()
+                .and_then(|e| e.recording.as_ref())
+                .filter(|r| r.is_recording())
+                .map(|r| loom_runtime::journal::Tracing::start(r.inputs()))
+        } else {
+            None
+        };
+        let result = match command {
             Command::Ping => Ok(payload([
                 ("pid", Value::Int(std::process::id() as i64)),
                 ("input", Value::Bool(self.server.input_allowed)),
@@ -160,22 +263,56 @@ impl<'a> Host<'a> {
             Command::Type => self.type_text(screen, request),
             Command::Scroll => self.scroll(screen, request),
             Command::Fling => self.fling(screen, request),
-            Command::Step => self.step(request),
+            Command::RecordStart => {
+                if !self.allow_recording {
+                    Err(Error::new("disabled", DISABLED_RECORDING))
+                } else {
+                    self.record_start(screen, request)
+                }
+            }
+            Command::RecordStop => {
+                if !self.allow_recording {
+                    Err(Error::new("disabled", DISABLED_RECORDING))
+                } else {
+                    self.record_stop(request)
+                }
+            }
+            Command::Replay => {
+                if !self.allow_recording {
+                    Err(Error::new("disabled", DISABLED_RECORDING))
+                } else {
+                    self.replay(request, false)
+                }
+            }
+            Command::Step => {
+                if !self.allow_recording {
+                    Err(Error::new("disabled", DISABLED_RECORDING))
+                } else {
+                    self.replay(request, true)
+                }
+            }
+            Command::Shot => self.shot(screen, request),
             Command::Open => return self.open(incoming),
-            Command::RecordStart
-            | Command::RecordStop
-            | Command::Replay
-            | Command::Shot
-            | Command::Mock
-            | Command::Stubs => Err(Error::new(
+            Command::Mock => return self.mock(incoming),
+            Command::Stubs => Err(Error::new(
                 "unsupported",
                 format!(
                     "\"{}\" is not served by the Rust inspector yet.",
-                    request.command.name()
+                    command.name()
                 ),
             )),
         };
-        let command = request.command;
+        drop(_watching);
+        if mutating
+            && result.is_ok()
+            && let Some(rec) = self
+                .stack
+                .last_mut()
+                .and_then(|e| e.recording.as_mut())
+                .filter(|r| r.is_recording())
+        {
+            rec.capture(screen)?;
+        }
         match result {
             Err(error) => {
                 incoming.fail(&error);
@@ -222,11 +359,295 @@ impl<'a> Host<'a> {
         match (result, pending.take()) {
             (Ok(Exit::Stop), _) => Ok(Some(Exit::Stop)),
             (Ok(Exit::Back), _) => Ok(None),
+            (Ok(Exit::Reload { .. }), _) => Ok(None),
             (Err(message), Some(incoming)) => {
                 incoming.fail(&failed(message));
                 Ok(None)
             }
             (Err(message), None) => Err(message),
+        }
+    }
+
+    fn mock(&mut self, incoming: Incoming) -> Result<Option<Exit>, String> {
+        let action = incoming
+            .request
+            .string("action")
+            .unwrap_or_else(|| "list".into());
+        match action.as_str() {
+            "list" => {
+                if let Some(folder) = self.root.map(MockupFolder::checkout) {
+                    let mockups = folder
+                        .list()
+                        .into_iter()
+                        .map(|m| {
+                            let is_open = self
+                                .stack
+                                .iter()
+                                .any(|e| e.mockup.as_deref() == Some(m.name.as_str()));
+                            Value::Record(payload([
+                                ("name", Value::string(&m.name)),
+                                ("path", Value::string(&m.source.to_string_lossy())),
+                                ("data", Value::Bool(m.data.is_some())),
+                                ("open", Value::Bool(is_open)),
+                            ]))
+                        })
+                        .collect();
+                    incoming.succeed(payload([
+                        ("mockups", Value::list(mockups)),
+                        ("folder", Value::string(&folder.directory().to_string_lossy())),
+                    ]));
+                } else {
+                    incoming.succeed(payload([
+                        ("mockups", Value::list(Vec::new())),
+                        ("folder", Value::string("")),
+                    ]));
+                }
+                Ok(None)
+            }
+            "open" => {
+                let Some(name) = incoming.request.string("name") else {
+                    incoming.fail(&Error::bad_argument("name"));
+                    return Ok(None);
+                };
+                if self.root.is_none() {
+                    incoming.fail(&Error::not_found("The checkout's mockups folder"));
+                    return Ok(None);
+                }
+                if self.stack.len() >= MAX_DEPTH {
+                    let folder = self.root.map(MockupFolder::checkout).unwrap();
+                    if folder.mockup(&name).is_none() {
+                        incoming.fail(&Error::not_found(&format!("Mockup {name}")));
+                    } else {
+                        incoming.fail(&Error::new(
+                            "too_deep",
+                            format!("{MAX_DEPTH} screens are open already."),
+                        ));
+                    }
+                    return Ok(None);
+                }
+                let flag = incoming.request.string("presentation");
+                let prepared = match self.prepare_mockup(&name, flag.as_deref()) {
+                    Ok(prepared) => prepared,
+                    Err(error) => {
+                        incoming.fail(&error);
+                        return Ok(None);
+                    }
+                };
+                let modal = prepared.presentation == Presentation::Modal;
+                let reply = payload([
+                    ("name", Value::string(&prepared.name)),
+                    ("presentation", Value::string(prepared.presentation.raw_value())),
+                ]);
+                let result = self.level_mockup(prepared, modal, incoming, reply);
+                match result {
+                    Ok(Exit::Stop) => Ok(Some(Exit::Stop)),
+                    Ok(Exit::Back) => Ok(None),
+                    Ok(Exit::Reload { .. }) => Ok(None),
+                    Err(message) => Err(message),
+                }
+            }
+            "reload" => {
+                let Some(name) = incoming.request.string("name") else {
+                    incoming.fail(&Error::bad_argument("name"));
+                    return Ok(None);
+                };
+                if self.root.is_none() {
+                    incoming.fail(&Error::not_found("The checkout's mockups folder"));
+                    return Ok(None);
+                }
+                let reloaded = self
+                    .stack
+                    .iter()
+                    .filter(|e| e.mockup.as_deref() == Some(name.as_str()))
+                    .count();
+                if reloaded == 0 {
+                    incoming.succeed(payload([
+                        ("name", Value::string(&name)),
+                        ("reloaded", Value::Int(0)),
+                    ]));
+                    return Ok(None);
+                }
+                let prepared = match self.prepare_mockup(&name, None) {
+                    Ok(prepared) => prepared,
+                    Err(error) => {
+                        incoming.fail(&error);
+                        return Ok(None);
+                    }
+                };
+                if self
+                    .stack
+                    .last()
+                    .is_some_and(|e| e.mockup.as_deref() == Some(name.as_str()))
+                {
+                    Ok(Some(Exit::Reload {
+                        pending: incoming,
+                        reloaded,
+                        prepared,
+                    }))
+                } else {
+                    incoming.succeed(payload([
+                        ("name", Value::string(&name)),
+                        ("reloaded", Value::Int(reloaded as i64)),
+                    ]));
+                    Ok(None)
+                }
+            }
+            _ => {
+                incoming.fail(&Error::bad_argument("action"));
+                Ok(None)
+            }
+        }
+    }
+
+    fn prepare_mockup(
+        &self,
+        name: &str,
+        presentation_flag: Option<&str>,
+    ) -> Result<PreparedMockup, Error> {
+        let Some(folder) = self.root.map(MockupFolder::checkout) else {
+            return Err(Error::not_found("The checkout's mockups folder"));
+        };
+        let Some(mockup) = folder.mockup(name) else {
+            return Err(Error::not_found(&format!("Mockup {name}")));
+        };
+        let bytes = files::bytes(&mockup.source, 1 << 20, true)
+            .map_err(|e| Error::new("compile_failed", format!("{name}: {e}")))?;
+        let source = String::from_utf8(bytes)
+            .map_err(|_| Error::new("compile_failed", format!("{name}: invalid UTF-8")))?;
+        let mut libraries = super::super::registry(&mockup.source, self.env)
+            .map_err(|e| Error::new("compile_failed", format!("{name}: {e}")))?
+            .into_owned();
+        libraries.declare_if_absent(mock_library());
+        let compiled = super::super::compiled_with(&mockup.source, &source, self.env, &libraries, true)
+            .map_err(|e| Error::new("compile_failed", format!("{name}.loom:{e}")))?;
+        let data_state = folder
+            .state(name)
+            .map_err(|e| Error::new("bad_data", e.to_string()))?;
+        let presentation = Presentation::resolve(presentation_flag, &compiled.document.meta);
+
+        let mut setup = self.setup.clone();
+        let mut state = Record::empty();
+        if let Some(existing) = setup.get("state").and_then(Value::as_record) {
+            for (key, value) in existing.iter() {
+                if compiled
+                    .document
+                    .state
+                    .iter()
+                    .any(|slot| slot.name.as_ref() == key.as_ref())
+                {
+                    state.set(key.as_ref(), value.clone());
+                }
+            }
+        }
+        for (key, value) in data_state.iter() {
+            if compiled
+                .document
+                .state
+                .iter()
+                .any(|slot| slot.name.as_ref() == key.as_ref())
+            {
+                state.set(key.as_ref(), value.clone());
+            }
+        }
+        if state.len() > 0 {
+            setup.set("state", Value::Record(state));
+        } else {
+            setup.remove("state");
+        }
+        let mut libraries_map = match setup.get("libraries").and_then(Value::as_record) {
+            Some(existing) => existing.clone(),
+            None => Record::empty(),
+        };
+        let mut by_argument = Record::empty();
+        by_argument.set("byArgument", Value::Record(data_state));
+        libraries_map.set("mock.state", Value::Record(by_argument));
+        setup.set("libraries", Value::Record(libraries_map));
+
+        let mut scenario = Scenario::default();
+        if let Some(value) = setup.get("reducedMotion") {
+            scenario
+                .libraries
+                .insert("motion.reduced".into(), value.clone());
+            setup.remove("reducedMotion");
+        }
+        if setup.get("actions").is_some() {
+            return Err(failed("supply actions as driver steps".into()));
+        }
+        setup.remove("motion");
+        scenario.apply(&setup).map_err(failed)?;
+        scenario
+            .validate(&compiled.document, &libraries)
+            .map_err(failed)?;
+
+        Ok(PreparedMockup {
+            name: name.to_string(),
+            source: mockup.source,
+            compiled,
+            libraries,
+            scenario,
+            presentation,
+        })
+    }
+
+    fn level_mockup(
+        &mut self,
+        initial: PreparedMockup,
+        modal: bool,
+        incoming: Incoming,
+        initial_reply: Record,
+    ) -> Result<Exit, String> {
+        let mut current = initial;
+        let mut pending = Some((incoming, initial_reply));
+        loop {
+            let mut next_exit = None;
+            let result = {
+                let file = current.source.clone();
+                let prepared =
+                    located(&current.source, current.compiled, &current.libraries, self.env, None)?;
+                let scenario = current.scenario;
+                let replay_scenario = scenario.clone();
+                let name = current.name;
+                Screen::run(&prepared, &scenario, |screen| {
+                    for action in &scenario.actions {
+                        screen.action(action)?;
+                    }
+                    self.stack.push(Entry {
+                        name: name.clone(),
+                        modal,
+                        mockup: Some(name),
+                        file,
+                        scenario: replay_scenario,
+                        recording: None,
+                    });
+                    if let Some((incoming, reply)) = pending.take() {
+                        incoming.succeed(reply);
+                    }
+                    let exit = self.serve(screen);
+                    self.stack.pop();
+                    match exit {
+                        Ok(Exit::Reload {
+                            pending: next_pending,
+                            reloaded,
+                            prepared: next_prepared,
+                        }) => {
+                            let reply = payload([
+                                ("name", Value::string(&next_prepared.name)),
+                                ("reloaded", Value::Int(reloaded as i64)),
+                            ]);
+                            next_exit = Some((next_prepared, next_pending, reply));
+                            Ok(Exit::Back)
+                        }
+                        other => other,
+                    }
+                })
+            };
+            if let Some((next_prepared, next_pending, reply)) = next_exit {
+                let _ = result?;
+                current = next_prepared;
+                pending = Some((next_pending, reply));
+                continue;
+            }
+            return result;
         }
     }
 
@@ -307,10 +728,157 @@ impl<'a> Host<'a> {
         }
     }
 
-    /// Steps through the frames of a recording. Nothing is recorded yet (`record_start` is
-    /// another part), and Swift refuses in the same way before it looks at the arguments.
-    fn step(&self, _: &crate::inspector::Request) -> Result<Record, Error> {
-        Err(Error::new("disabled", DISABLED_RECORDING))
+    fn record_start(
+        &mut self,
+        screen: &mut Screen<'_>,
+        request: &crate::inspector::Request,
+    ) -> Result<Record, Error> {
+        let seconds = request.int("seconds").unwrap_or(30);
+        let rec = super::record::LiveRecording::start(screen, seconds)
+            .map_err(|message| Error::new("recording", message))?;
+        let summary = rec.summary();
+        if let Some(entry) = self.stack.last_mut() {
+            if let Some(previous) = entry.recording.as_mut() {
+                previous.detach();
+            }
+            entry.recording = Some(rec);
+        }
+        Ok(summary)
+    }
+
+    fn record_stop(&mut self, request: &crate::inspector::Request) -> Result<Record, Error> {
+        let entry = self
+            .stack
+            .last_mut()
+            .ok_or_else(|| Error::new("recording", "Start a recording first"))?;
+        let rec = entry
+            .recording
+            .as_mut()
+            .ok_or_else(|| Error::new("recording", "Start a recording first"))?;
+        rec.detach();
+        let mut result = rec.summary();
+        if request.bool("anonymize") {
+            let path = rec
+                .export()
+                .map_err(|message| Error::new("recording", message))?;
+            result.set("export", Value::string(&path));
+        }
+        if request.bool("discard") {
+            entry.recording = None;
+        }
+        Ok(result)
+    }
+
+    fn replay(
+        &mut self,
+        request: &crate::inspector::Request,
+        is_step: bool,
+    ) -> Result<Record, Error> {
+        let entry = self
+            .stack
+            .last()
+            .ok_or_else(|| Error::new("recording", "Start a recording first"))?;
+        if entry.recording.is_none() {
+            return Err(Error::new("recording", "Start a recording first"));
+        }
+        let index = if is_step {
+            None
+        } else {
+            Some(request.int("step").unwrap_or(0))
+        };
+        let direction = if is_step {
+            Some(request.string("direction").unwrap_or_else(|| "forward".into()))
+        } else {
+            None
+        };
+        let element = request.string("element");
+        let anonymize = request.bool("anonymize");
+        let file = entry.file.clone();
+        let scenario = entry.scenario.clone();
+        let mockup = entry.mockup.clone();
+        if let Some(mock_name) = mockup.as_deref() {
+            {
+                let rec = self
+                    .stack
+                    .last()
+                    .and_then(|e| e.recording.as_ref())
+                    .ok_or_else(|| Error::new("recording", "Start a recording first"))?;
+                rec.replay_index(index, direction.as_deref())
+                    .map_err(|message| Error::new("recording", message))?;
+            }
+            let prepared_mockup = self
+                .prepare_mockup(mock_name, None)
+                .map_err(|e| Error::new("recording", e.message))?;
+            let mut prepared = located(
+                &prepared_mockup.source,
+                prepared_mockup.compiled,
+                &prepared_mockup.libraries,
+                self.env,
+                None,
+            )
+            .map_err(|message| Error::new("recording", message))?;
+            let rec = self
+                .stack
+                .last_mut()
+                .and_then(|e| e.recording.as_mut())
+                .ok_or_else(|| Error::new("recording", "Start a recording first"))?;
+            rec.replay_on(
+                &mut prepared,
+                &scenario,
+                index,
+                direction.as_deref(),
+                element.as_deref(),
+                anonymize,
+            )
+            .map_err(|message| Error::new("recording", message))
+        } else {
+            let rec = self
+                .stack
+                .last_mut()
+                .and_then(|e| e.recording.as_mut())
+                .ok_or_else(|| Error::new("recording", "Start a recording first"))?;
+            super::record::with_page(&file, self.env, |prepared| {
+                rec.replay_on(
+                    prepared,
+                    &scenario,
+                    index,
+                    direction.as_deref(),
+                    element.as_deref(),
+                    anonymize,
+                )
+            })
+            .map_err(|message| Error::new("recording", message))
+        }
+    }
+
+    fn shot(
+        &self,
+        screen: &mut Screen<'_>,
+        request: &crate::inspector::Request,
+    ) -> Result<Record, Error> {
+        self.target(request)?;
+        let crop = if let Some(id) = request.string("id") {
+            let i = element(screen, &id).ok_or_else(|| Error::not_found(&format!("Element {id}")))?;
+            Some(screen.viewport.bounds(i).0)
+        } else if let Some(axid) = request.string("axid") {
+            return Err(Error::not_found(&format!("View {axid}")));
+        } else {
+            None
+        };
+        let (w, h, png) =
+            crate::runner::shot::capture_screen(screen, 1.0, crop).map_err(|error| match error {
+                crate::runner::shot::CaptureError::EmptyArea => Error::not_found("A visible area"),
+                crate::runner::shot::CaptureError::Failed(message) => {
+                    Error::new("capture_failed", message)
+                }
+            })?;
+        let b64 = crate::overrides::record::base64(&png);
+        Ok(payload([
+            ("png", Value::string(&b64)),
+            ("width", Value::Int(w as i64)),
+            ("height", Value::Int(h as i64)),
+            ("scale", Value::Double(1.)),
+        ]))
     }
 
     fn tree(
@@ -841,6 +1409,7 @@ pub fn command(args: &[String], fonts: Fonts) -> Result<String, String> {
             "--rtl",
             "--reduced-motion",
             "--allow-input",
+            "--allow-recording",
             "--exit-on-stdin-close",
         ],
     )?;
@@ -868,7 +1437,9 @@ pub fn command(args: &[String], fonts: Fonts) -> Result<String, String> {
     println!("inspector {} {}", server.socket, server.info.display());
     let _ = std::io::Write::flush(&mut std::io::stdout());
     let case = parsed.values.get("--case").copied().unwrap_or("default");
-    Host::new(&server, &stop, &config.env, config.root.as_deref(), setup).run(&file, name, case)?;
+    Host::new(&server, &stop, &config.env, config.root.as_deref(), setup)
+        .with_recording(parsed.flags.contains("--allow-recording"))
+        .run(&file, name, case)?;
     Ok(String::new())
 }
 

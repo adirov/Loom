@@ -4,12 +4,11 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-private final class HostedRow: LoomNativeControl {
-    let view = NSView()
+private final class HostedRow: EmptyControl {
     let source: String
     var updates = 0
-    init(_ source: String) { self.source = source }
-    func update(_ element: Element, theme: LoomTheme, animated: Bool) { updates += 1 }
+    init(_ source: String) { self.source = source; super.init() }
+    override func update(_ element: Element, theme: LoomTheme, animated: Bool) { updates += 1 }
 }
 
 final class HostedMediaRowTests: LoomUITestCase {

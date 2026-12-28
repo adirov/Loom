@@ -121,6 +121,72 @@ fn words(text: &[u8], count: usize) -> Option<Vec<u32>> {
     );
     Some(words)
 }
+fn words_filtered(text: &[u8], count: usize) -> Option<Vec<u32>> {
+    let mut words = Vec::with_capacity(count);
+    let mut block = [0u8; 16];
+    let mut filled;
+    let mut seen = 0u8;
+    let full_blocks = count / 3;
+    let mut bytes = text.iter().copied().filter(|b| {
+        b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=')
+    });
+    for _ in 0..full_blocks {
+        filled = 0;
+        while filled < 16 {
+            block[filled] = bytes.next()?;
+            filled += 1;
+        }
+        let mut out_bytes = [0u8; 12];
+        for (group, out) in block
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(out_bytes.as_chunks_mut::<3>().0)
+        {
+            let [a, b, c, d] = group.map(|letter| DIGITS[usize::from(letter)]);
+            seen |= a | b | c | d;
+            let bits = u32::from(a) << 18 | u32::from(b) << 12 | u32::from(c) << 6 | u32::from(d);
+            *out = [(bits >> 16) as u8, (bits >> 8) as u8, bits as u8];
+        }
+        if seen & 0x80 != 0 {
+            return None;
+        }
+        words.extend(
+            out_bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .copied()
+                .map(u32::from_le_bytes),
+        );
+    }
+    let remaining_groups = (count - full_blocks * 3).checked_mul(4)?.div_ceil(3);
+    let tail_len = remaining_groups.checked_mul(4)?;
+    let mut tail = [0u8; 16];
+    filled = 0;
+    for b in bytes {
+        if filled >= tail_len || filled >= tail.len() {
+            return None;
+        }
+        tail[filled] = b;
+        filled += 1;
+    }
+    if filled != tail_len {
+        return None;
+    }
+    let rest = decode_base64(&tail[..filled])?;
+    if rest.len() != (count - full_blocks * 3) * 4 {
+        return None;
+    }
+    words.extend(
+        rest.as_chunks::<4>()
+            .0
+            .iter()
+            .copied()
+            .map(u32::from_le_bytes),
+    );
+    Some(words)
+}
 pub fn gids(layer: &Object<'_>, count: usize) -> Result<Vec<u32>> {
     let data = layer.get("data").ok_or("tile layer has no data")?;
     let encoding = layer.text("encoding")?.unwrap_or("csv");
@@ -155,6 +221,7 @@ pub fn gids(layer: &Object<'_>, count: usize) -> Result<Vec<u32>> {
         .ok_or("base64 tile layer data must be a string")?;
     if matches!(layer.text("compression"), Ok(None | Some("")))
         && let Some(words) = words(text.as_bytes(), count)
+            .or_else(|| words_filtered(text.as_bytes(), count))
     {
         return Ok(words);
     }
@@ -234,5 +301,28 @@ mod tests {
                 assert_eq!(words(&spaced, count), None);
             }
         }
+    }
+
+    #[test]
+    fn words_filtered_decodes_wrapped_base64_and_rejects_bad_length() {
+        use super::words_filtered;
+        let expected: Vec<u32> = vec![1, 2, 3, 4, 5, 6, 7];
+        let raw: Vec<u8> = expected.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut b64 = String::new();
+        for chunk in raw.chunks(3) {
+            let b0 = chunk[0];
+            let b1 = chunk.get(1).copied().unwrap_or(0);
+            let b2 = chunk.get(2).copied().unwrap_or(0);
+            let n = (u32::from(b0) << 16) | (u32::from(b1) << 8) | u32::from(b2);
+            b64.push(alphabet[((n >> 18) & 63) as usize] as char);
+            b64.push(alphabet[((n >> 12) & 63) as usize] as char);
+            b64.push(if chunk.len() > 1 { alphabet[((n >> 6) & 63) as usize] as char } else { '=' });
+            b64.push(if chunk.len() > 2 { alphabet[(n & 63) as usize] as char } else { '=' });
+            b64.push('\n');
+        }
+        assert_eq!(words_filtered(b64.as_bytes(), expected.len()), Some(expected.clone()));
+        assert_eq!(words_filtered(b64.as_bytes(), expected.len() + 1), None);
+        assert_eq!(words_filtered(b64.as_bytes(), expected.len() - 1), None);
     }
 }

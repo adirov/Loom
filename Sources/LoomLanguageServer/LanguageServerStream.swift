@@ -6,11 +6,6 @@ struct LoomServerFrames {
         case message(Data)
         case tooLarge(Int)
         case broken
-
-        var count: Int {
-            if case let .message(data) = self { return data.count }
-            return 0
-        }
     }
 
     static let maxHeaderBytes = 4096
@@ -73,85 +68,7 @@ struct LoomServerFrames {
     }
 }
 
-final class LoomServerQueue {
-    private let condition = NSCondition()
-    private var messages: [[String: Any]] = []
-    private var sizes: [Int] = []
-    private var waitingBytes = 0
-    private static let maxWaiting = 1024
-    static let maxWaitingBytes = 32 << 20
-    private var isClosed = false
-
-    func push(_ message: [String: Any], bytes: Int = 0) {
-        condition.lock()
-        defer { condition.unlock() }
-        if message["method"] as? String == "$/cancelRequest", let id = (message["params"] as? [String: Any])?["id"] {
-            let key = LoomLanguageServer.key(id)
-            for index in messages.indices where messages[index]["method"] != nil && messages[index]["id"].map(LoomLanguageServer.key) == key { messages[index]["cancelled"] = true }
-            return
-        }
-        while messages.count >= Self.maxWaiting || !messages.isEmpty && waitingBytes + bytes > Self.maxWaitingBytes { condition.wait() }
-        messages.append(message)
-        sizes.append(bytes)
-        waitingBytes += bytes
-        condition.broadcast()
-    }
-
-    func close() {
-        condition.lock()
-        isClosed = true
-        condition.broadcast()
-        condition.unlock()
-    }
-
-    func next(wait: Bool) -> (message: [String: Any]?, isClosed: Bool) {
-        condition.lock()
-        defer { condition.unlock() }
-        while wait, messages.isEmpty, !isClosed { condition.wait() }
-        guard !messages.isEmpty else { return (nil, isClosed) }
-        condition.broadcast()
-        waitingBytes -= sizes.removeFirst()
-        return (messages.removeFirst(), false)
-    }
-}
-
 extension LoomLanguageServer {
-    func run(input: FileHandle, output: FileHandle) -> Int32 {
-        #if !os(Windows)
-        signal(SIGPIPE, SIG_IGN)
-        #endif
-        let queue = LoomServerQueue()
-        let reader = Thread {
-            var frames = LoomServerFrames()
-            while !frames.isBroken {
-                let isOpen = autoreleasepool {
-                    let data = input.availableData
-                    for item in frames.append(data) { queue.push(Self.message(item), bytes: item.count) }
-                    return !data.isEmpty
-                }
-                if !isOpen { break }
-            }
-            queue.close()
-        }
-        reader.stackSize = 1 << 20
-        reader.start()
-        while true {
-            let (message, isClosed) = queue.next(wait: !hasWork)
-            if message == nil, isClosed { return exitCode ?? 1 }
-            do {
-                try autoreleasepool {
-                    for answer in message.map(handle) ?? work() {
-                        let frame = LoomServerFrames.frame(answer)
-                        if #available(macOS 10.15.4, *) { try output.write(contentsOf: frame) } else { output.write(frame) }
-                    }
-                }
-            } catch {
-                return 1
-            }
-            if let exitCode, isFinished { return exitCode }
-        }
-    }
-
     static func message(_ item: LoomServerFrames.Item) -> [String: Any] {
         switch item {
         case let .message(data):
@@ -162,9 +79,3 @@ extension LoomLanguageServer {
         }
     }
 }
-
-#if !canImport(ObjectiveC)
-private func autoreleasepool<Result>(invoking body: () throws -> Result) rethrows -> Result {
-    try body()
-}
-#endif

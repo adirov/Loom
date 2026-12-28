@@ -32,6 +32,11 @@ pub(super) struct Placed {
 }
 
 impl Sprites {
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.kept.len()
+    }
+
     pub(super) fn sweep(&mut self) {
         self.kept.retain(|_, sprite| {
             sprite.idle += 1;

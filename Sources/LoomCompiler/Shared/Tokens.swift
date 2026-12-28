@@ -16,5 +16,4 @@ package struct Token {
     package var end: Int = 0
     var contentLine: Int = 0
     package var interpolations: [Location] = []
-    var integerMagnitude: UInt? = nil
 }

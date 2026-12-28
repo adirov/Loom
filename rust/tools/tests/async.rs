@@ -1,6 +1,13 @@
 #![forbid(unsafe_code)]
 
-use loom_tools::{check::Environment, profile::library, runner};
+use loom_tools::{
+    Value,
+    check::Environment,
+    json,
+    profile::library,
+    protocol::Fields,
+    runner::{self, Fonts, drive::tree},
+};
 use std::fs;
 
 fn run(id: &str, files: &[(&str, &str)], passed: usize) {
@@ -288,4 +295,114 @@ test "cancels a delayed async mock reply" {
         ],
         2,
     );
+}
+
+#[test]
+fn non_finite_and_negative_sleep_reply_immediately() {
+    run(
+        "sleep-edge",
+        &[
+            (
+                "sleep.loom",
+                r##"import time
+state status = "idle"
+on waitNaN() {
+    status = "waiting"
+    await time.sleep(0.0 / 0.0)
+    status = "done-nan"
+}
+on waitInf() {
+    status = "waiting"
+    await time.sleep(1.0 / 0.0)
+    status = "done-inf"
+}
+on waitNegInf() {
+    status = "waiting"
+    await time.sleep(-1.0 / 0.0)
+    status = "done-neg-inf"
+}
+on waitNeg() {
+    status = "waiting"
+    await time.sleep(-5)
+    status = "done-neg"
+}
+Text(status).id("status")"##,
+            ),
+            (
+                "sleep.test.loom",
+                r##"test "NaN sleep replies immediately" {
+    handle("waitNaN")
+    advance(0)
+    expect(element("status").text == "done-nan")
+}
+test "infinite sleep replies immediately" {
+    handle("waitInf")
+    advance(0)
+    expect(element("status").text == "done-inf")
+}
+test "negative infinite sleep replies immediately" {
+    handle("waitNegInf")
+    advance(0)
+    expect(element("status").text == "done-neg-inf")
+}
+test "negative sleep replies immediately" {
+    handle("waitNeg")
+    advance(0)
+    expect(element("status").text == "done-neg")
+}"##,
+            ),
+        ],
+        4,
+    );
+}
+
+#[test]
+fn focusing_field_clears_active_state_from_tapped_button() {
+    let dir = std::env::temp_dir().join(format!("loom-focus-active-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let page = dir.join("page.loom");
+    fs::write(
+        &page,
+        r##"state count = 0
+state name = ""
+VStack(spacing: 8) {
+    Button("Add") { count = count + 1 }.id("add")
+    TextField("Name", text: $name).id("field")
+}"##,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("page.mock.json"),
+        r##"{"scenarios":{"tapped":{"actions":[{"tap":"add"}]},"focused":{"actions":[{"tap":"add"},{"focus":"field"}]},"cleared":{"actions":[{"tap":"add"},{"focus":"field"},{"key":"escape"}]}}}"##,
+    )
+    .unwrap();
+
+    let focused = |scenario: &str, id: &str| {
+        let words = [
+            page.to_str().unwrap(),
+            "--json",
+            "--tokens",
+            "64000",
+            "--scenario",
+            scenario,
+        ]
+        .map(str::to_owned);
+        let answer = json::parse(&tree(&words, Fonts::Fixed).unwrap()).unwrap();
+        let elements = answer.field("elements").as_list().unwrap();
+        let element = elements
+            .iter()
+            .find(|row| row.string("id") == Some(id))
+            .unwrap();
+        element.field("focused").clone()
+    };
+
+    assert_eq!(focused("tapped", "add"), Value::Bool(true));
+    assert_eq!(focused("tapped", "field"), Value::Null);
+    assert_eq!(focused("focused", "add"), Value::Null);
+    assert_eq!(focused("focused", "field"), Value::Bool(true));
+    assert_eq!(focused("cleared", "add"), Value::Null);
+    assert_eq!(focused("cleared", "field"), Value::Null);
+
+    let _ = fs::remove_dir_all(&dir);
 }

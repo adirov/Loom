@@ -67,6 +67,8 @@ final class FieldTexts {
         return drafts.map { .list([$0.place, .string($0.text)]) }
     }
 
+    var holdsSearch: Bool { !searches.isEmpty }
+
     func forgetSearch(_ e: Element) { searches.removeAll { $0.element === e } }
 
     func syncSearches(in runtime: LoomRuntime) -> [Element] {

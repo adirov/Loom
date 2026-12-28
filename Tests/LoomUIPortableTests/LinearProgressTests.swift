@@ -47,13 +47,10 @@ final class LinearProgressTests: XCTestCase {
         XCTAssertEqual(geometry(["align": "center"]).container(in: bounds, scale: 1).minY, 8)
     }
 
-    func testPointerFractionsClampToTheTrackOrTheControl() {
-        let track = geometry([:]), control = geometry(["scrubUsesControlWidth": true])
+    func testPointerFractionsClampToTheTrack() {
+        let track = geometry([:])
         XCTAssertEqual([-5, 4, 104, 204, 300].map { track.fraction(atX: $0, bounds: bounds, scale: 1) }, [0, 0, 0.5, 1, 1])
-        XCTAssertEqual(track.scrubFraction(atX: 104, bounds: bounds, scale: 1), 0.5)
-        XCTAssertEqual(control.scrubFraction(atX: 105, bounds: bounds, scale: 1), 0.5)
         XCTAssertEqual(track.fraction(atX: 5, bounds: CGRect(x: 0, y: 0, width: 10, height: 4), scale: 1), 0)
-        XCTAssertEqual(control.scrubFraction(atX: 5, bounds: .zero, scale: 1), 0)
     }
 
     func testTrackFramesSnapToPixelsAndKeepTheMinimumWidth() {

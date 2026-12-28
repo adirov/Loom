@@ -343,6 +343,7 @@ pub fn command(args: &[String], fonts: Fonts) -> Result<String, String> {
         let compile = || {
             let source = fs::read_to_string(&file).map_err(|e| e.to_string())?;
             compiled_with_observer(&file, &source, env, &env.libraries, false, &observe)
+                .map_err(|e| e.to_string())
         };
         // A failed scenario is written to the journal too. Resolve imports
         // before any such write to an existing file, but retain error order.

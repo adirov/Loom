@@ -93,8 +93,6 @@ enum LoomReadFlow {
                 let t = pop()
                 if t >= 0 { uses[t].reads.add(field: site.name) }
                 stack.append(-1)
-            case .localField, .localIndex:
-                stack.append(-1)
             case .index, .binary:
                 escape(pop())
                 escape(pop())
@@ -252,8 +250,6 @@ final class LoomArgumentReads {
             for (pc, instruction) in code.enumerated() {
                 switch instruction {
                 case let .local(l) where Int(l) < limit: visit(Int(l), uses[pc].reads, uses[pc].calls)
-                case let .localField(l, site) where Int(l) < limit: visit(Int(l), LoomReads(fields: [site.name]), [])
-                case let .localIndex(l, _) where Int(l) < limit: visit(Int(l), .everything, [])
                 case let .store(l) where Int(l) < limit: visit(Int(l), .everything, [])
                 case let .each(_, body, base):
                     if !walk(body, limit: Swift.min(limit, Int(base)), depth: depth + 1) { return false }

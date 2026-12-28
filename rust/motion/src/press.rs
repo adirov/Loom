@@ -7,8 +7,10 @@ pub const PRESS_DURATION: f64 = 0.3;
 pub const RIPPLE_GROWTH: f64 = 0.65;
 pub const RIPPLE_FADE: f64 = 0.2;
 
-static PRESS_SPRING: LazyLock<SpringCurve> =
-    LazyLock::new(|| SpringCurve::settling_in(5.0, 900.0, 88.0, PRESS_DURATION));
+static PRESS_SPRING: LazyLock<SpringCurve> = LazyLock::new(|| {
+    let [mass, stiffness, damping] = PressScale::SPRING;
+    SpringCurve::settling_in(mass, stiffness, damping, PRESS_DURATION)
+});
 const RIPPLE_CURVE: TimingCurve = TimingCurve::new([0.22, 1.0, 0.36, 1.0]);
 
 pub fn press_remaining(elapsed: f64) -> f64 {
@@ -33,6 +35,8 @@ pub struct PressScale {
 }
 
 impl PressScale {
+    pub const SPRING: [f64; 3] = [5.0, 900.0, 88.0];
+
     pub fn new(scale: f64, pressed: bool, is_down: bool, current: Option<f64>, still: bool) -> Option<Self> {
         if pressed == is_down {
             return None;

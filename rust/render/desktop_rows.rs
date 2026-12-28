@@ -1221,6 +1221,46 @@ pub(super) fn shape<'a>(
             }
         }
     }
+    if let Some((host, generation)) = super::desktop_text::host_text(request)
+        && let Some(held) = super::desktop_text::host_emoji(&host, generation)
+    {
+        let room = (request.inner.width - held.size[0]).max(0.);
+        let lead = match request.alignment {
+            loom_render::runtime::Align::Center => room / 2.,
+            loom_render::runtime::Align::End => room,
+            _ => 0.,
+        };
+        let origin = [
+            request.inner.x + lead.round(),
+            request.inner.y + ((request.inner.height - held.size[1]) / 2.).max(0.).round(),
+        ];
+        let ink = held.tint.unwrap_or_else(|| loom_render::runtime::packed(request.color, 1.));
+        let (frames, requests): (Vec<_>, Vec<_>) = held
+            .items
+            .iter()
+            .map(|(name, frame, covered)| {
+                let frame = loom_render::Frame { x: origin[0] + frame.x, y: origin[1] + frame.y, ..*frame };
+                (
+                    (frame, if *covered { request.uncovered } else { 1. }),
+                    super::desktop_text::host_emoji_request(request, name, frame, ink),
+                )
+            })
+            .unzip();
+        let assets = loom_render::page_images::PageImages::resolve_inline(requests, &mut resolve)?;
+        for ((frame, shown), asset) in frames.into_iter().zip(assets) {
+            if let Some(asset) = asset {
+                output.emoji(loom_render::list::Picture {
+                    handle: asset.handle,
+                    time: 0.,
+                    shape: loom_render::list::BoxShape { frame, ..Default::default() },
+                    image: frame,
+                    tint: asset.tint,
+                    opacity: shown as f32,
+                    grows: 1.,
+                })?;
+            }
+        }
+    }
     if let Some(reveal) = request.reveal {
         let origin = if quotes.is_some() { request.block_origin(measured.size) } else { measured.origin(request) };
         let reveal_rows = if quotes.is_some() {
@@ -1292,7 +1332,13 @@ pub(super) fn shape<'a>(
                     ..loom_render::list::TextLine::placed(id, loom_render::text::PlacedLine { line, x: 0., baseline }, origin)?
                 })?;
                 let y = origin[1] + baseline - dots.rise - radius;
-                let x = |byte| f64::from(crate::desktop::text::loom_text_x(id, line as u32, byte));
+                let x = |byte| {
+                    f64::from(crate::desktop::text::loom_text_x(
+                        id,
+                        line as u32,
+                        secure_dot_byte(row.bytes.start, byte),
+                    ))
+                };
                 for byte in (0..row.bytes.count).step_by("•".len()) {
                     let left = origin[0] + (x(byte) + x(byte + "•".len() as u32)) / 2. - radius;
                     if left >= request.inner.x + request.inner.width {
@@ -1790,6 +1836,77 @@ mod tests {
         assert_eq!(badges, [line(22.).0 + line(22.).1 + 2.]);
     }
 
+    extern "C" fn two_emoji(_: safer_ffi::prelude::char_p::Raw, generation: u64) {
+        if generation == 3 {
+            super::super::desktop_text::loom_host_page_text_emoji(
+                60.,
+                20.,
+                0,
+                safer_ffi::c!("emoji:one\nemoji:two").into(),
+                [30., 0., 20., 20., 0., 5., 2., 10., 10., 1.][..].into(),
+            );
+        }
+    }
+
+    #[test]
+    fn an_emoji_of_a_registered_text_of_the_host_is_drawn_where_the_host_laid_it() {
+        use loom_render::{
+            list::Trust,
+            page_images::{ImageAsset, PageImages},
+            page_text::PageText,
+            runtime::{Page, PageSurface, Size},
+        };
+        crate::desktop::text::tests::install_bundled();
+        let draw = |hex: &str, known: bool| {
+            let bytes: Vec<u8> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+            let surface = PageSurface { viewport: Size { width: 200., height: 100. }, ..PageSurface::default() };
+            let mut measure = super::super::DesktopMeasurer::new(1.);
+            let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+            let snapshot = page.snapshot().unwrap();
+            super::super::desktop_text::loom_host_page_text_emoji_source(known.then_some(two_emoji));
+            let (mut asked, mut drawn, mut cache) = (Vec::new(), Vec::new(), Paragraphs::default());
+            PageText::default()
+                .prepare_layers(&snapshot, |_, field, request, output| {
+                    let mut theme = snapshot.layout.theme.clone();
+                    let uncovered = request.uncovered;
+                    let resolve = |batch: &mut PageImages| {
+                        batch
+                            .answer_inline(|request| {
+                                let handle = if request.name == "emoji:one" { 1 } else { 2 };
+                                asked.push((request.name.to_string(), request.inline_emoji));
+                                let size = Size { width: 16., height: 16. };
+                                Ok(Some(ImageAsset { handle, size, tint: None, time: 0., grows: 1., viewport: None }))
+                            })
+                            .map(|_| ())
+                    };
+                    shape(&mut cache, &mut Vec::new(), &request, output, &mut theme, field, None, 1., resolve, |_, _| Ok(()))?;
+                    drawn.extend(output.written_pictures().iter().map(|picture| (picture.handle, picture.image, picture.opacity, uncovered)));
+                    Ok(())
+                })
+                .unwrap();
+            super::super::desktop_text::loom_host_page_text_emoji_source(None);
+            (asked, drawn)
+        };
+        // VStack(alignment: "leading") { Text(spans: [["text": "*", "host": "label", "gen": 3]]).frame(width: 60, height: 20) }.fillWidth().fillHeight()
+        let host = "4c4f4f4d060008000367656e04686f73740474657874056c6162656c012a076c656164696e6708696e66696e69747901030102030000000000020300037d00060108000306050405050a0003780b00032800000003020005060d0005070f0005070100010000070000";
+        // the same text with "gen": 4
+        let old = "4c4f4f4d060008000367656e04686f73740474657874056c6162656c012a076c656164696e6708696e66696e69747901030102030000000000020300037d00060108000308050405050a0003780b00032800000003020005060d0005070f0005070100010000070000";
+        // the same text without "host" and "gen"
+        let plain = "4c4f4f4d060005000474657874012a076c656164696e6708696e66696e6974790101010000000000020300037d000601080005020a0003780b00032800000003020005030d0005040f0005040100010000070000";
+        let (asked, drawn) = draw(host, true);
+        assert_eq!(asked, [("emoji:one".to_owned(), true), ("emoji:two".to_owned(), true)]);
+        let [one, two] = drawn[..] else { panic!("{drawn:?}") };
+        assert_eq!((one.0, one.1.x, one.1.y, one.1.width, one.1.height, one.2), (1, 30., 40., 20., 20., 1.));
+        assert_eq!((two.0, two.1.x, two.1.y, two.1.width, two.1.height), (2, 5., 42., 10., 10.));
+        assert_eq!(two.2, two.3 as f32, "a spoiler over the emoji decides how much of it shows");
+        let (asked, drawn) = draw(old, true);
+        assert!(asked.is_empty() && drawn.is_empty(), "an old generation of the text shows no emoji");
+        let (asked, drawn) = draw(host, false);
+        assert!(asked.is_empty() && drawn.is_empty(), "a host that is not asked shows none");
+        let (asked, drawn) = draw(plain, true);
+        assert!(asked.is_empty() && drawn.is_empty(), "a text of the page asks nobody");
+    }
+
     #[test]
     fn an_emoji_in_a_text_is_asked_with_the_frame_it_is_drawn_in() {
         use loom_render::{
@@ -1916,5 +2033,21 @@ mod tests {
                 assert!(std::str::from_utf8(hidden.slice(text.as_bytes()).unwrap()).is_ok());
             }
         }
+    }
+}
+
+fn secure_dot_byte(row_start: u32, byte: u32) -> u32 {
+    row_start + byte
+}
+
+#[cfg(test)]
+mod secure_dot_tests {
+    use super::secure_dot_byte;
+
+    #[test]
+    fn wrapped_rows_use_absolute_text_offsets() {
+        assert_eq!(secure_dot_byte(0, 0), 0);
+        assert_eq!(secure_dot_byte(12, 0), 12);
+        assert_eq!(secure_dot_byte(12, 3), 15);
     }
 }

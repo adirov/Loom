@@ -7,6 +7,8 @@ use loom_motion::effects::{
 use loom_motion::policy::PausedLoop;
 use loom_motion::{Point, Size};
 
+const FINS: usize = FIN_COUNT as usize;
+
 #[derive(Default)]
 pub(super) struct Spinner {
     clock: PausedLoop,
@@ -17,6 +19,39 @@ impl Spinner {
         self.clock.follow(paused, now);
         self.clock.time(now)
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Fins {
+    pub(super) first: u32,
+    time: f64,
+    color: Rgba,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fin {
+    pub ahead: f64,
+    pub every: f64,
+    pub colors: [Rgba; FINS],
+}
+
+impl Fins {
+    pub(super) const COUNT: u32 = FIN_COUNT as u32;
+
+    pub(super) fn after(self, shift: u32) -> Self {
+        Self { first: self.first + shift, ..self }
+    }
+
+    pub(super) fn at(&self, command: usize, start: f64) -> Option<Fin> {
+        let fin = command.checked_sub(self.first as usize).filter(|&fin| fin < FINS)?;
+        let colors = std::array::from_fn(|phase| ink(self.color, fin as i64, phase as i64));
+        Some(Fin { ahead: self.time - start, every: STEP_INTERVAL, colors })
+    }
+}
+
+fn ink(mut color: Rgba, fin: i64, phase: i64) -> Rgba {
+    color[3] *= fin_alpha(FIN_COUNT - fin + phase, 0).max(STOPPED_ALPHA);
+    color
 }
 
 fn phase(time: f64) -> i64 {
@@ -32,6 +67,10 @@ pub(super) fn fins(frame: Frame, color: Rgba, time: f64, moving: bool, pen: &mut
         return;
     }
     let phase = phase(time);
+    if moving {
+        let first = pen.scene().commands.len() as u32;
+        pen.turn(Fins { first, time, color }, ((time / STEP_INTERVAL).floor() * STEP_INTERVAL + STEP_INTERVAL - time).max(0.001));
+    }
     for index in 0..FIN_COUNT {
         let angle = index as f64 * STEP_ANGLE;
         let (sin, cos) = (angle.sin(), angle.cos());
@@ -43,18 +82,11 @@ pub(super) fn fins(frame: Frame, color: Rgba, time: f64, moving: bool, pen: &mut
         };
         let (x, y) = rotate(from);
         let (u, v) = rotate(to);
-        let mut ink = color;
-        ink[3] *= fin_alpha(FIN_COUNT - index + phase, 0).max(STOPPED_ALPHA);
         let path = pen.trace(|tracer| {
             tracer.start([x, y]);
             tracer.line([u, v]);
         });
-        pen.round_stroke(frame, path, width, ink);
-    }
-    if moving {
-        pen.endless(
-            ((time / STEP_INTERVAL).floor() * STEP_INTERVAL + STEP_INTERVAL - time).max(0.001),
-        );
+        pen.round_stroke(frame, path, width, ink(color, index, phase));
     }
 }
 

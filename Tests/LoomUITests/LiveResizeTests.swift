@@ -747,22 +747,6 @@ final class LiveResizeTests: LoomUITestCase {
         XCTAssertFalse(view.layoutEngine.hasDeferredResize)
         let endY = try XCTUnwrap(restFE.verticalListPlace).top + restFE.rowOffsets[anchorIndex] - scroll.scrollOffset.y
         XCTAssertEqual(endY, anchorScreenY0, accuracy: 0.5, "E-138 anchor must hold when deferred rows settle on live-resize end")
-
-        #if !LOOM_NO_SWIFT_ENGINE
-        let settledOffsets = restFE.rowOffsets
-        let settledFrames = restFE.children.compactMap { row -> (Int, CGRect)? in
-            guard let i = row.locals.last?.asInt, let first = row.layoutChildren.first else { return nil }
-            return (i, first.frame)
-        }
-        restFE.offsetsValid = false
-        restFE.invalidateLayout()
-        view.layoutEngine.layout(view.runtime.root, in: view.bounds.size)
-        XCTAssertEqual(restFE.rowOffsets, settledOffsets)
-        for (i, frame) in settledFrames {
-            let row = try XCTUnwrap(restFE.lazyRows?[i])
-            XCTAssertEqual(row.layoutChildren.first?.frame, frame)
-        }
-        #endif
     }
 
     func testLazyGridLiveResizeSkipsFillGridAndOffscreenCellsAndMatchesColdOnEnd() throws {
@@ -800,17 +784,11 @@ final class LiveResizeTests: LoomUITestCase {
         let realized = gridFE.children.count
         XCTAssertGreaterThan(realized, 120)
 
-        #if !LOOM_NO_SWIFT_ENGINE
-        let walks0 = view.layoutEngine.listWalks
-        #endif
         let measures0 = view.layoutEngine.measureCount
         view.viewWillStartLiveResize()
         for w in stride(from: CGFloat(361), through: 440, by: 1) {
             view.setFrameSize(NSSize(width: w, height: 600))
         }
-        #if !LOOM_NO_SWIFT_ENGINE
-        XCTAssertEqual(view.layoutEngine.listWalks, walks0, "fixed cellHeight LazyGrid should not re-walk fillGrid on width resize")
-        #endif
         let measuresPerStep = Double(view.layoutEngine.measureCount - measures0) / 80.0
         XCTAssertLessThan(measuresPerStep, Double(realized) * 1.5, "off-screen kept grid cells should be deferred during live resize")
 

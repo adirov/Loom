@@ -1,6 +1,6 @@
 import Foundation
 @testable import LoomLanguageServer
-import LoomTools
+import LoomWireBytes
 import XCTest
 
 final class LanguageServerProgramTests: XCTestCase {
@@ -11,14 +11,13 @@ final class LanguageServerProgramTests: XCTestCase {
         private var isFinished = false
         private var id = 0
 
-        init(_ arguments: [String] = [], folder: URL? = nil, environment: [String: String] = [:]) throws {
+        init(_ arguments: [String] = [], folder: URL? = nil) throws {
             let places = [Bundle.main.bundleURL, Bundle(for: LanguageServerProgramTests.self).bundleURL, URL(fileURLWithPath: CommandLine.arguments[0])]
             let candidates = places.flatMap { [$0, $0.deletingLastPathComponent()] }.flatMap { [$0.appendingPathComponent("loomc"), $0.appendingPathComponent("loomc.exe")] }
             guard let executable = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) else { throw XCTSkip("loomc isn't built beside the tests") }
             process.executableURL = executable
             process.arguments = ["lsp"] + arguments
             if let folder { process.currentDirectoryURL = folder }
-            process.environment = ProcessInfo.processInfo.environment.merging(environment) { $1 }
             (process.standardInput, process.standardOutput) = (input, output)
             try process.run()
             Thread.detachNewThread { [self] in
@@ -222,7 +221,7 @@ final class LanguageServerProgramTests: XCTestCase {
             XCTAssertNotNil(try program.ask("textDocument/definition", program.at("untitled:" + name, 0, 2)), name)
             program.tell("textDocument/didClose", ["textDocument": ["uri": "untitled:" + name]])
         }
-        program.open("untitled:huge", String(repeating: "a", count: LoomServerText.maxUnits + 1))
+        program.open("untitled:huge", String(repeating: "a", count: (4 << 20) + 1))
         let refused = try XCTUnwrap(program.wait { ($0["params"] as? [String: Any])?["uri"] as? String == "untitled:huge" })
         XCTAssertEqual(((refused["params"] as? [String: Any])?["diagnostics"] as? [Any])?.count, 1)
         XCTAssertEqual(code(try program.ask("textDocument/hover", program.at("untitled:huge", 0, 0))), -32602)
@@ -244,7 +243,7 @@ final class LanguageServerProgramTests: XCTestCase {
         XCTAssertEqual(try program.stop(), 0)
     }
 
-    func testBothServersGiveTheSameAnswers() throws {
+    func testServerMatchesRecordedSwiftAnswers() throws {
         let library = #"{"name": "notes", "summary": "Notes.", "functions": [{"name": "notes.add", "parameters": ["text"], "parameterDetails": [{"name": "text", "type": "string", "nullable": false}], "optional": 0, "kind": "action", "access": "app", "summary": "Adds a note."}]}"#
         let root = try folder(["prelude.loom": "component Badge(text, tint = .red) { Text(text) }", "notes.json": library, "Loom/parts.loom": "component Tile(text: string) { Text(text) }\nlet caption = \"🙂\""])
         let texts = [
@@ -252,8 +251,8 @@ final class LanguageServerProgramTests: XCTestCase {
             "import parts from \"./parts.loom\"\ntype Song { title: string }\nenum Tab { all, unread }\nstate song: Song = [\"title\": \"a\"]\nstate tab: Tab = .all\nparts.Tile(text: song.title)\nif tab == .unread { Text(parts.caption) }",
             "Physics { Rect().body(.dynamic, friction: 1) }\nText(\"a\").onTap { let clock = after(1) { }\n clock.can", "Text(\"a"
         ]
-        func answers(_ environment: [String: String]) throws -> [NSDictionary] {
-            let program = try Program(["--prelude", "prelude.loom", "--library", "notes.json"], folder: root, environment: environment)
+        func answers() throws -> [NSDictionary] {
+            let program = try Program(["--prelude", "prelude.loom", "--library", "notes.json"], folder: root)
             var out = [try program.ask("initialize") as NSDictionary]
             for (number, text) in texts.enumerated() {
                 let uri = root.appendingPathComponent("Loom/\(number).loom").absoluteString
@@ -271,7 +270,11 @@ final class LanguageServerProgramTests: XCTestCase {
             XCTAssertEqual(try program.stop(), 0)
             return out
         }
-        let (rust, swift) = (try answers([:]), try answers(["LOOM_SWIFT_LSP": "1"]))
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Fixtures/language-server.json.zst")
+        let bytes = try XCTUnwrap(LoomZstandard.frames(Array(Data(contentsOf: file))[...], expected: 13981358))
+        let recording = String(decoding: bytes, as: UTF8.self).replacingOccurrences(of: "$ROOT", with: root.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")))
+        let swift = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(recording.utf8)) as? [NSDictionary])
+        let rust = try answers()
         XCTAssertEqual(rust.count, swift.count)
         for (a, b) in zip(rust, swift) { XCTAssertEqual(a, b) }
     }

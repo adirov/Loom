@@ -11,6 +11,7 @@ extension Screen {
     var hostBounces: Bool { hostingView?.scrollElasticity != LoomScrollElasticity.none }
     var hostRow: Element? { hostingView?.accessibilityRow }
     func hostRaises(_ e: Element) -> Bool { hostingView?.raises(e) != false }
+    var hostRaisesOverViews: Bool { hostingView?.raisesOverViews == true }
     func hostTakesRaised(_ p: CGPoint, over scroll: ObjectIdentifier) -> Bool { hostingView?.takesRaisedPress(at: p, over: scroll) == true }
     var hostLeavesOut: (Element) -> Bool { hostingView?.leavesOutAccessibilityRow() ?? { _ in false } }
     func hostFocuses(_ e: Element) { hostingView?.focusHostedControl(e) }
@@ -33,6 +34,7 @@ extension Screen {
     func pressOutsideGlass(_ e: Element, at p: CGPoint) { hostingView?.pressOutsideGlass(e, at: p) }
     func dragOutsideGlass(to p: CGPoint) { if painter.toggleDrag == nil { hostingView?.dragOutsideGlass(to: p) } }
     func releaseOutsideGlass() { hostingView?.releaseOutsideGlass() }
+    var hostLoopPause: Value { hostingView.map { view in view.pausedLoops().map { $0(runtime.root) ? .bool(true) : view.inactivePauseRootId.map(Value.string) ?? .bool(false) } ?? .bool(false) } ?? .null }
     func cancelHostedRowEntrance(of element: Element) { hostingView.map { LoomRowMotion.cancelEntrance(of: element, in: $0) } }
 }
 
@@ -70,6 +72,7 @@ extension Screen {
     func pressOutsideGlass(_ e: Element, at p: CGPoint) {}
     func dragOutsideGlass(to p: CGPoint) {}
     func releaseOutsideGlass() {}
+    var hostLoopPause: Value { .null }
     func cancelHostedRowEntrance(of element: Element) {}
 }
 #endif

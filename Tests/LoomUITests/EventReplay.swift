@@ -41,24 +41,22 @@ struct EventRecording: Decodable {
     }
 }
 
-protocol EventReading {
+protocol EventReading: Decodable {
     init(_ stage: EventStage) throws
     func difference(from swift: Self) -> String?
 }
-
-enum EventEngine: String { case swift = "Swift", rust = "Rust" }
 
 struct EventReplayError: Error { let reason: String }
 
 final class EventStage {
     static let frame = 1.0 / 60, start = 1000.0
-    let engine: EventEngine, view: LoomView, page: EventRecording.Page
+    let view: LoomView, page: EventRecording.Page
     var clock = start
     private let window: NSWindow
     private var isPressed = false
 
-    private init(_ page: EventRecording.Page, _ engine: EventEngine) throws {
-        (self.page, self.engine) = (page, engine)
+    private init(_ page: EventRecording.Page) throws {
+        self.page = page
         let frame = CGRect(x: 0, y: 0, width: page.width, height: page.height)
         view = LoomView(document: try LoomCompiler.compile(page.loom.joined(separator: "\n")), theme: .light, initialState: page.state, frame: frame, trust: .app, rendersInitially: false)
         window = makeWindow(view)
@@ -68,24 +66,19 @@ final class EventStage {
         finishFrame()
     }
 
-    static func open<Result>(_ page: EventRecording.Page, in engine: EventEngine, _ body: (EventStage) throws -> Result) throws -> Result {
-        let wasOn = LoomRustPage.isOn, ignoredOcclusion = LoomView.framesIgnoreOcclusion, button = LoomView.primaryButtonDown, old = getenv("TG_RUST_UI").map { String(cString: $0) }
-        _ = loomRustControls
-        (LoomRustPage.isOn, LoomView.framesIgnoreOcclusion) = (engine == .rust, true)
-        setenv("TG_RUST_UI", engine == .rust ? "1" : "0", 1)
-        defer {
-            (LoomRustPage.isOn, LoomView.framesIgnoreOcclusion, LoomView.primaryButtonDown) = (wasOn, ignoredOcclusion, button)
-            if let old { setenv("TG_RUST_UI", old, 1) } else { unsetenv("TG_RUST_UI") }
-        }
-        let stage = try EventStage(page, engine)
+    static func open<Result>(_ page: EventRecording.Page, _ body: (EventStage) throws -> Result) throws -> Result {
+        let ignoredOcclusion = LoomView.framesIgnoreOcclusion, button = LoomView.primaryButtonDown
+        LoomView.framesIgnoreOcclusion = true
+        defer { (LoomView.framesIgnoreOcclusion, LoomView.primaryButtonDown) = (ignoredOcclusion, button) }
+        let stage = try EventStage(page)
         LoomView.primaryButtonDown = { [unowned stage] in stage.isPressed }
         defer { stage.window.close() }
         try stage.checkEngine()
         return try body(stage)
     }
 
-    static func play<Reading: EventReading>(_ recording: EventRecording, in engine: EventEngine, reading: Reading.Type) throws -> [Reading] {
-        try open(recording.page, in: engine) { stage in
+    static func play<Reading: EventReading>(_ recording: EventRecording, reading: Reading.Type) throws -> [Reading] {
+        try open(recording.page) { stage in
             var events = recording.events[...]
             return try [Reading(stage)] + (1 ... recording.frames).map { index in
                 while let event = events.first, event.at < Double(index) * frame - 1e-3 { try stage.send(events.removeFirst()) }
@@ -99,8 +92,9 @@ final class EventStage {
         }
     }
 
-    static func compare<Reading: EventReading>(_ recording: EventRecording, with other: EventRecording? = nil, by reading: Reading.Type) throws -> String? {
-        let swift = try play(recording, in: .swift, reading: reading), rust = try play(other ?? recording, in: .rust, reading: reading)
+    static func compare<Reading: EventReading>(_ recording: EventRecording, named name: String, with other: EventRecording? = nil, by reading: Reading.Type) throws -> String? {
+        let swift: [Reading] = try swiftDrawing(name), rust = try play(other ?? recording, reading: reading)
+        guard swift.count == rust.count else { return "Swift has \(swift.count) frames, Rust has \(rust.count)" }
         let differing = zip(swift, rust).enumerated().compactMap { index, pair in pair.1.difference(from: pair.0).map { (index, $0) } }
         guard let (index, difference) = differing.first else { return nil }
         let event = recording.events.last { $0.at < Double(index) * frame - 1e-3 }
@@ -131,7 +125,7 @@ final class EventStage {
     }
 
     func checkEngine() throws {
-        if (view.rustPage?.isLive == true) != (engine == .rust) { throw EventReplayError(reason: "the page left \(engine.rawValue) at \(clock - Self.start) s") }
+        if view.rustPage?.isLive != true { throw EventReplayError(reason: "the page left Rust at \(clock - Self.start) s") }
     }
 
     private func send(_ event: EventRecording.Event) throws {
@@ -177,14 +171,6 @@ struct ShownRows: EventReading {
     private(set) var rows: [Int: ClosedRange<CGFloat>] = [:]
 
     init(_ stage: EventStage) throws {
-        let layer = try stage.element(.scroll).renderObject as? ScrollLayer, resting = layer?.content.position.y ?? 0
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        if let layer, let track = layer.glideTrack { layer.content.position.y = -track.offset(at: layer.content.convertTime(stage.clock, from: nil)) }
-        defer {
-            if let layer, layer.content.position.y != resting { layer.content.position.y = resting }
-            CATransaction.commit()
-        }
         let column = [UInt8](try picture(of: XCTUnwrap(stage.view.layer), CGRect(x: stage.page.width / 2, y: 0, width: 0.5, height: stage.page.height)))
         let lines = Int(stage.page.height) * 2, stride = column.count / lines
         for line in 0 ..< lines where column[line * stride + 3] == 255 {

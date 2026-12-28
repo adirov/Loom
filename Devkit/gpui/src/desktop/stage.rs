@@ -2,7 +2,7 @@
 #[path = "../../../../rust/render/gpui.rs"]
 pub mod runtime_render;
 mod conic;
-mod cycle;
+pub(super) mod cycle;
 mod damage;
 mod hidden;
 mod layer;
@@ -284,7 +284,17 @@ struct OpenGroup {
 }
 
 #[derive(Default)]
+struct StepCaches {
+    conics: conic::Cache,
+    drawings: drawing::Drawings,
+    layers: soft::Layers,
+    long_paths: LongPaths,
+    earlier_long_paths: LongPaths,
+}
+
+#[derive(Default)]
 pub struct Stage {
+    of_steps: StepCaches,
     conics: conic::Cache,
     drawings: drawing::Drawings,
     layers: soft::Layers,
@@ -357,6 +367,12 @@ thread_local! {
 
 pub fn swap(kept: &mut Stage) {
     STAGE.with_borrow_mut(|s| std::mem::swap(s, kept));
+}
+
+pub fn retire(kept: &mut Stage) {
+    let mut retired = take(&mut kept.lingering);
+    kept.sweep_caches(&mut retired);
+    stage(|s| s.lingering.append(&mut retired));
 }
 
 fn oversized_items(capacity: usize) -> bool {
@@ -489,17 +505,29 @@ pub fn reset() {
 pub fn sweep(cx: &mut gpui::App, window: &mut Window) {
     stage(|s| {
         let mut retired = take(&mut s.lingering);
-        s.sweep_pictures(|data| retired.push(data));
+        s.sweep_caches(&mut retired);
+        s.swap_caches();
+        s.sweep_caches(&mut retired);
+        s.swap_caches();
         text::sweep(|data| retired.push(data));
-        for data in retired {
-            if Arc::strong_count(&data) > 1 {
-                s.lingering.push(data);
-            } else {
-                cx.drop_image(data, Some(window));
-            }
-        }
-        s.sweep_long_paths();
+        s.drop_pictures(retired, cx, window);
     });
+}
+
+pub fn turn_parts(scene: &Scene, time: f64, cx: &mut gpui::App, window: &mut Window) -> Option<Scene> {
+    stage(|s| {
+        s.swap_caches();
+        s.layers.begin_step(&mut s.of_steps.layers);
+    });
+    let next = scene.step(time);
+    stage(|s| {
+        let mut retired = take(&mut s.lingering);
+        s.sweep_caches(&mut retired);
+        s.layers.end_step(&mut s.of_steps.layers);
+        s.swap_caches();
+        s.drop_pictures(retired, cx, window);
+    });
+    next
 }
 
 impl Scene {
@@ -602,6 +630,30 @@ impl Stage {
             self.long_paths.insert(key, CachedPath { stays: true, ..cached });
         }
         self.long_paths.get_mut(&key)
+    }
+
+    fn swap_caches(&mut self) {
+        let steps = &mut self.of_steps;
+        std::mem::swap(&mut self.conics, &mut steps.conics);
+        std::mem::swap(&mut self.drawings, &mut steps.drawings);
+        std::mem::swap(&mut self.layers, &mut steps.layers);
+        std::mem::swap(&mut self.long_paths, &mut steps.long_paths);
+        std::mem::swap(&mut self.earlier_long_paths, &mut steps.earlier_long_paths);
+    }
+
+    fn sweep_caches(&mut self, retired: &mut Vec<Arc<RenderImage>>) {
+        self.sweep_pictures(|data| retired.push(data));
+        self.sweep_long_paths();
+    }
+
+    fn drop_pictures(&mut self, retired: Vec<Arc<RenderImage>>, cx: &mut gpui::App, window: &mut Window) {
+        for data in retired {
+            if Arc::strong_count(&data) > 1 {
+                self.lingering.push(data);
+            } else {
+                cx.drop_image(data, Some(window));
+            }
+        }
     }
 
     fn sweep_long_paths(&mut self) {
@@ -1163,12 +1215,28 @@ fn stage<T>(f: impl FnOnce(&mut Stage) -> T) -> T {
 }
 
 #[cfg(test)]
+pub(super) fn held_pictures() -> Vec<gpui::ImageId> {
+    stage(|s| s.layers.held_pictures())
+}
+
+#[cfg(test)]
+pub(super) fn cached_things() -> [usize; 34] {
+    stage(|s| {
+        let of_page = [s.conics.len(), s.drawings.len(), s.long_paths.len(), s.earlier_long_paths.len()];
+        let (page, steps) = (s.layers.cached_things(), s.of_steps.layers.cached_things());
+        let steps_only = [s.of_steps.conics.len(), s.of_steps.drawings.len(), s.of_steps.long_paths.len() + s.of_steps.earlier_long_paths.len(), s.lingering.len()];
+        let mut all = of_page.into_iter().chain(page).chain(steps_only).chain(steps);
+        std::array::from_fn(|_| all.next().unwrap())
+    })
+}
+
+#[cfg(test)]
 pub(super) fn cached_held_pictures() -> usize {
     stage(|s| s.layers.cached_held_pictures())
 }
 
 pub fn forget_glyphs() {
-    stage(|s| s.layers.forget_glyphs());
+    stage(|s| [&mut s.layers, &mut s.of_steps.layers].map(soft::Layers::forget_glyphs));
 }
 
 pub fn pixel_scale() -> Option<f32> {

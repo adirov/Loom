@@ -4,16 +4,12 @@ import XCTest
 @testable import LoomCore
 
 final class TextGeometryTests: XCTestCase {
-    func testAPathTurnsOnceAroundItsRectangle() {
+    func testRoundedPathLengthAndInsetPoints() {
         let path = LoomRoundedRectPath(rect: CGRect(x: 0, y: 0, width: 100, height: 60), radius: 10)
         XCTAssertEqual(path.length, 240 + 20 * CGFloat.pi, accuracy: 0.0001)
         XCTAssertEqual(path.point(at: 0).point, CGPoint(x: 10, y: 0))
         XCTAssertEqual(path.point(at: -path.length).point.x, 10, accuracy: 0.0001)
         XCTAssertEqual(path.point(at: 40, inset: 5).point.y, 5, accuracy: 0.0001)
-        let turns = path.unwrappedAngles(steps: 64, inset: 0)
-        XCTAssertEqual(turns.count, 65)
-        XCTAssertTrue(zip(turns, turns.dropFirst()).allSatisfy { $0.angle <= $1.angle + 0.0001 })
-        XCTAssertEqual(turns[64].angle, 2 * .pi, accuracy: 0.0001)
     }
 
     func testAPathSpecClampsItsNumbers() throws {

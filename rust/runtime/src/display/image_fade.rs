@@ -15,7 +15,7 @@ struct Change {
 
 #[derive(Default)]
 pub(crate) struct ImageFades {
-    images: Map<u32, (String, Option<Rgba>)>,
+    images: Map<u32, (String, Option<Rgba>, f64)>,
     changes: Map<u32, Change>,
 }
 
@@ -65,18 +65,19 @@ impl ImageFades {
             self.forget(element);
             return;
         }
-        if let Some((shown, color)) = self.images.get_mut(&element)
+        if let Some((shown, color, seconds)) = self.images.get_mut(&element)
             && shown == name
         {
             *color = tint;
+            *seconds = duration;
             return;
         }
-        if let Some(previous) = self.images.insert(element, (name.to_owned(), tint)) {
+        if let Some((previous, color, _)) = self.images.insert(element, (name.to_owned(), tint, duration)) {
             let (old, tint) = self
                 .changes
                 .remove(&element)
                 .filter(|c| c.start.is_none())
-                .map_or(previous, |c| (c.old, c.tint));
+                .map_or((previous, color), |c| (c.old, c.tint));
             if old != name {
                 self.changes.insert(
                     element,
@@ -118,6 +119,10 @@ impl ImageFades {
 }
 
 impl PageLayout {
+    pub fn image_fade_duration(&self, element: u32) -> f64 {
+        self.image_fades.images.get(&element).map_or(0., |entry| entry.2)
+    }
+
     pub fn image_fade(&self, element: u32) -> Option<(&str, Option<Rgba>, f32)> {
         self.image_fades
             .changes

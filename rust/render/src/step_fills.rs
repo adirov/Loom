@@ -5,6 +5,8 @@ mod code_fills;
 #[path = "pie_labels.rs"]
 mod pie_labels;
 pub use pie_labels::PieTotal;
+#[path = "segment_fills.rs"]
+mod segment_fills;
 #[path = "time_fills.rs"]
 mod time_fills;
 use loom_runtime::{

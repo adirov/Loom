@@ -63,17 +63,6 @@ final class TextPathLayoutTests: XCTestCase {
         XCTAssertEqual(LoomTextPathLayout.animationSteps(pathLength: 20000), 4096)
     }
 
-    func testWrappedStartOffsetEdgeCases() {
-        XCTAssertEqual(LoomTextPathLayout.wrappedStartOffset(rawOffset: 10, pathLength: 0), 0)
-        XCTAssertEqual(LoomTextPathLayout.wrappedStartOffset(rawOffset: 10, pathLength: -50), 0)
-        XCTAssertEqual(LoomTextPathLayout.wrappedStartOffset(rawOffset: 0, pathLength: 100), 0)
-        XCTAssertEqual(LoomTextPathLayout.wrappedStartOffset(rawOffset: 100, pathLength: 100), 0)
-        XCTAssertEqual(LoomTextPathLayout.wrappedStartOffset(rawOffset: -100, pathLength: 100), 0)
-        XCTAssertEqual(LoomTextPathLayout.wrappedStartOffset(rawOffset: -100, pathLength: 100).sign, .plus)
-        XCTAssertEqual(LoomTextPathLayout.wrappedStartOffset(rawOffset: -25, pathLength: 100), 75)
-        XCTAssertEqual(LoomTextPathLayout.wrappedStartOffset(rawOffset: 235.5, pathLength: 100), 35.5, accuracy: 0.0001)
-    }
-
     func testStatePlaceStaticMovingIdempotencyAndTravelled() {
         let bounds = CGRect(x: 0, y: 0, width: 100, height: 100)
         let clusters: [LoomTextPathLayout.ClusterSpec] = [

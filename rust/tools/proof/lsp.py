@@ -1,4 +1,6 @@
 import argparse
+import gzip
+import hashlib
 import io
 import json
 import subprocess
@@ -32,7 +34,7 @@ def run(binary, messages, args):
     return subprocess.run([binary, "lsp", *args], input=messages, capture_output=True, timeout=30)
 
 
-def compare(swift, rust, folder):
+def compare(rust, folder):
     start = {"id": 1, "method": "initialize"}
     stop = [{"id": 2, "method": "shutdown"}, {"method": "exit"}]
     doc = {"uri": "untitled:lsp.loom"}
@@ -111,31 +113,33 @@ def compare(swift, rust, folder):
         opened = {"method": "textDocument/didOpen", "params": {"textDocument": dict(doc, text=source.replace("‸", ""))}}
         request = {"id": 3, "method": "textDocument/" + method, "params": {"textDocument": doc, "position": position}}
         streams.append(b"".join(map(frame, [start, opened, request, *stop])))
-    exact = semantic = stable = 0
+    recording = Path(__file__).with_name("lsp.json.gz")
+    expected = json.loads(gzip.decompress(recording.read_bytes()))
+    if len(expected) != len(streams):
+        raise ValueError("LSP stream count differs from the recording")
+    matches = 0
     for n, stream in enumerate(streams):
+        digest, reply = expected[n]
+        if digest != hashlib.sha256(stream).hexdigest():
+            raise ValueError(f"LSP stream {n} differs from the recording")
         args = ["--prelude", prelude] if n >= first_query else []
-        a, b, ref = run(swift, stream, args), run(rust, stream, args), run(swift, stream, args)
-        raw = lambda p: (p.returncode, p.stdout, p.stderr)
-        decoded = lambda p: (p.returncode, *settled(unpack(p.stdout)), p.stderr)
-        exact += raw(a) == raw(b)
-        stable += raw(a) == raw(ref)
-        attempts = 1
-        while decoded(a) != decoded(b) and attempts < 5:
-            a, b = run(swift, stream, args), run(rust, stream, args)
-            attempts += 1
-        semantic += decoded(a) == decoded(b)
-        if attempts > 1:
-            print(n, "depends on the time of a check or a cancelled request, attempts:", attempts)
-        if decoded(a) != decoded(b):
-            print(n, "diff", decoded(a), decoded(b))
-    print(f"{exact}/{len(streams)} byte-identical, {semantic}/{len(streams)} equal decoded messages and exit/stderr, {stable}/{len(streams)} repeatable Swift byte streams")
-    return semantic == len(streams)
+        for attempt in range(5):
+            result = run(rust, stream, args)
+            actual = [result.returncode, *settled(unpack(result.stdout)), result.stderr.decode()]
+            if actual == reply:
+                matches += 1
+                break
+        else:
+            print(n, "diff", reply, actual)
+        if attempt:
+            print(n, "depends on the time of a check or a cancelled request, attempts:", attempt + 1)
+    print(f"{matches}/{len(streams)} equal decoded messages and exit/stderr")
+    return matches == len(streams)
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
-    p.add_argument("swift")
     p.add_argument("rust")
     args = p.parse_args()
     with tempfile.TemporaryDirectory() as folder:
-        sys.exit(not compare(args.swift, args.rust, folder))
+        sys.exit(not compare(args.rust, folder))

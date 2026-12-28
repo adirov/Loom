@@ -403,15 +403,9 @@ final class HitOffsetTests: LoomUITestCase {
     func testASpacerPushedOutOfItsParentByATextTakesClicksThere() throws {
         let view = try makeView(Self.fixture("hit-offset-a-spacer-pushed-out-of-its-parent-by-a-text-takes-clicks-there"))
         let spot = try XCTUnwrap(view.element(id: "spot"))
-        #if !LOOM_NO_SWIFT_ENGINE
-        let motions = view.renderer.motionRenders
-        #endif
         XCTAssertLessThan(spot.frame.maxX + 60, 100)
         set(view, "label", .string("aaaaaa"))
         CATransaction.flush()
-        #if !LOOM_NO_SWIFT_ENGINE
-        XCTAssertEqual(view.renderer.motionRenders, motions + 1)
-        #endif
         XCTAssertLessThan(spot.frame.maxX, 100)
         XCTAssertGreaterThan(spot.frame.maxX + 60, 104)
         XCTAssertTrue(tapped(view, at: CGPoint(x: spot.frame.maxX + 58, y: spot.frame.midY)) === spot, Self.behaviors[11])

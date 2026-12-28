@@ -3,9 +3,7 @@ import LoomGeometry
 
 extension Element {
     public func leadingScrollOffset(_ x: CGFloat) -> CGFloat {
-        if loomRustControls { return loom_scroll_leading(x, furthestScrollOffset, kind == .hscroll, rightToLeft, isPager) }
-        guard kind == .hscroll, rightToLeft, !isPager else { return x }
-        return furthestScrollOffset - x
+        loom_scroll_leading(x, furthestScrollOffset, kind == .hscroll, rightToLeft, isPager)
     }
 
     package var mapsVerticalWheelToStrip: Bool { !style.stripWheel && !style.pager }
@@ -62,8 +60,6 @@ public struct LoomLoadMoreGate {
     private var sawLoading = false
 
     public init() {}
-
-    public var isInFlight: Bool { inFlight != nil }
 
     public mutating func fire(_ pager: LoomLoadMore, remaining: CGFloat) -> Bool {
         if pager.loading {

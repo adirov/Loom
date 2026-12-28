@@ -22,7 +22,7 @@ final class RustLeavingViewTests: RustPageTestCase {
     }
 
     private func leave(_ name: String, _ content: String, spare: Int = 24) throws {
-        let seen = try playInBothEngines(page(content), size: Self.size, at: Self.points, tolerance: 40, spare: spare) { hand in
+        let seen = try compareDrawing(page(content), size: Self.size, at: Self.points, tolerance: 40, spare: spare) { hand in
             hand.view.runtime.set("shown", .bool(false)); hand.view.updateNow()
             try hand.look("\(name) early", after: 0.5)
             try hand.look("\(name) late", after: 0.7)
@@ -54,7 +54,7 @@ final class RustLeavingViewTests: RustPageTestCase {
 
     func testALayoutThatWakesDuringTheFadeShowsOneCopy() throws {
         let content = ##"if shown { Rect().frame(width: 180, height: 80).background("#c02020").transition("|fade/2/linear") }"##
-        try playInBothEngines(page(content), size: Self.size, at: Self.points, tolerance: 40, spare: 24) { hand in
+        try compareDrawing(page(content), size: Self.size, at: Self.points, tolerance: 40, spare: 24) { hand in
             hand.view.runtime.set("shown", .bool(false)); hand.view.updateNow()
             try hand.look("before", after: 0.4)
             hand.view.wakeSwiftLayout()
@@ -68,19 +68,17 @@ final class RustLeavingViewTests: RustPageTestCase {
         Rect().frame(width: 200, height: 90).background("#e0e0e0").onTap { below += 1 }
         if shown { Rect().frame(width: 200, height: 90).background("#c02020").onTap { taps += 1 }.transition("|fade/2/linear") }
         """##
-        for isRust in [false, true] {
-            let hand = try playInEngine(isRust: isRust, page(content), size: Self.size) { hand in
-                try hand.send(.leftMouseDown, 60, 40); try hand.send(.leftMouseUp, 60, 40)
-                hand.view.runtime.set("shown", .bool(false)); hand.view.updateNow()
-                try hand.look("leaving", after: 0.3)
-                try hand.send(.leftMouseDown, 60, 40); try hand.send(.leftMouseUp, 60, 40)
-            }
-            XCTAssertEqual(["taps", "below"].map { hand.view.runtime.value(of: $0) }, [.int(1), .int(1)], "rust \(isRust)")
+        let hand = try playPage(page(content), size: Self.size) { hand in
+            try hand.send(.leftMouseDown, 60, 40); try hand.send(.leftMouseUp, 60, 40)
+            hand.view.runtime.set("shown", .bool(false)); hand.view.updateNow()
+            try hand.look("leaving", after: 0.3)
+            try hand.send(.leftMouseDown, 60, 40); try hand.send(.leftMouseUp, 60, 40)
         }
+        XCTAssertEqual(["taps", "below"].map { hand.view.runtime.value(of: $0) }, [.int(1), .int(1)])
     }
 
     func testThePageRestsWhenTheLastViewIsGone() throws {
-        _ = try playInEngine(isRust: true, page(##"if shown { Rect().frame(width: 180, height: 80).background("#c02020").transition("|fade/0.3/linear") }"##), size: Self.size) { hand in
+        _ = try playPage(page(##"if shown { Rect().frame(width: 180, height: 80).background("#c02020").transition("|fade/0.3/linear") }"##), size: Self.size) { hand in
             let root = try XCTUnwrap(hand.view.layer)
             func count(_ layer: CALayer) -> Int { (layer.sublayers ?? []).reduce(1) { $0 + count($1) } }
             let before = count(root)

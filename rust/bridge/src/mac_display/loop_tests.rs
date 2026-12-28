@@ -205,14 +205,17 @@ fn a_blur_whose_opacity_and_turn_never_end_keeps_its_movement() {
 }
 
 #[test]
-fn a_page_with_a_moving_stroke_on_an_svg_is_left_to_swift() {
+fn an_unsupported_moving_svg_stroke_does_not_hide_its_sibling() {
     let is_drawn = |more: &str| {
         let page = motion_tests::test_page(&format!(
-            r##"VStack {{ Svg("""<svg viewBox="0 0 60 12"><path d="M0 6H60" stroke="#ffffff"/></svg>""").frame(width: 60, height: 12){more} }}"##
+            r##"VStack {{ Rect().fill("#ff0000").frame(width: 20, height: 10)
+            Svg("""<svg viewBox="0 0 60 12"><path d="M0 6H60" stroke="#ffffff"/></svg>""").frame(width: 60, height: 12){more} }}"##
         ));
         let nodes = crate::with_page_snapshot(page, |s| Presenter::default().collect(s, 2., &mut None)).flatten();
         assert!(crate::free(page));
-        nodes.is_some()
+        let tree = nodes.unwrap();
+        assert!(tree.nodes.iter().any(|(_, n)| n.style.color == [1., 0., 0., 1.]));
+        tree.nodes.iter().any(|(_, n)| n.style.kind == 12 || !n.path.as_slice().is_empty())
     };
     let moves = [".keyframes(lineWidth: [2, 16], duration: 1)", ".keyframes(lineDashPhase: [0, 20], duration: 1)"];
     assert_eq!([is_drawn(""), is_drawn(".dash([5, 2])")], [true, true]);
@@ -240,6 +243,26 @@ fn spinner_plays_in_the_compositor_without_another_page_frame() {
     assert!(!moves_on(page));
     later(page, start + 0.16);
     assert_eq!(present(id.id, page, 2., 0, accept), Some(0));
+    assert!(crate::free(id.id) && crate::free(page));
+}
+
+#[test]
+fn pictures_send_their_current_crossfade_duration_to_the_compositor() {
+    let document = motion_tests::test_document(
+        r#"state shown = true
+        Image("off").crossfade(shown ? 0.35 : 0).frame(width: 24, height: 24)"#,
+    );
+    let hex = document.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let page = motion_tests::hosted(crate::page::host::tests::hosted(&hex, 1));
+    let id = open();
+    for shown in [true, false, true] {
+        assert_eq!(step(page, Some(&motion_tests::packet(Some(shown), None)), Output::Advance).state, crate::DONE);
+        assert_eq!(present(id.id, page, 2., 0, accept), Some(1));
+        let handle = crate::find::<Mutex<Presenter>>(id.id).unwrap();
+        let state = handle.lock().unwrap();
+        let image = &state.previous.nodes.iter().find(|(_, n)| n.style.kind == 10).unwrap().1;
+        assert_eq!(image.style.args[1], if shown { 0.35 } else { 0. });
+    }
     assert!(crate::free(id.id) && crate::free(page));
 }
 

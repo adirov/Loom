@@ -1,6 +1,6 @@
 use crate::blocks::LANES;
 use crate::number::{floor, least, most};
-use std::f64::consts::PI;
+use std::{f64::consts::PI, ops::Range};
 
 pub(crate) type Color = [f32; 4];
 pub(crate) type Level = [u8; 4];
@@ -28,6 +28,12 @@ impl<'a> Image<'a> {
         [self.width, self.height]
     }
 
+    pub fn part(self, columns: Range<usize>, rows: Range<usize>) -> Option<Self> {
+        let holds = !columns.is_empty() && !rows.is_empty() && columns.end <= self.width && rows.end <= self.height;
+        let start = rows.start * self.bytes_per_row + columns.start * 4;
+        holds.then(|| Self { width: columns.len(), height: rows.len(), pixels: &self.pixels[start..], ..self })
+    }
+
     pub fn with_reduction(self, side: f32, draw: impl FnOnce(Image<'_>)) {
         let longest = self.width.max(self.height);
         if longest <= crate::reduction::SOURCE_SIDE as usize {
@@ -40,6 +46,16 @@ impl<'a> Image<'a> {
         let size = (self.width as u32, self.height as u32);
         let (w, h, pixels) = crate::reduction::reduce_pixels::<true>(limit, size, |y| self.row(y));
         draw(Image { pixels: &pixels, width: w as usize, height: h as usize, bytes_per_row: w as usize * 4 });
+    }
+
+    pub fn tinted(&self, rgba: u32) -> Vec<u8> {
+        let [red, green, blue, strength] = rgba.to_be_bytes().map(u32::from);
+        let levels: [Level; 256] = std::array::from_fn(|alpha| {
+            let part = |color| (color * alpha as u32 / 255 * strength / 255) as u8;
+            [part(blue), part(green), part(red), part(255)]
+        });
+        let rows = (0..self.height).flat_map(|y| self.row(y));
+        rows.map(|level| levels[usize::from(level[3])]).collect::<Vec<_>>().into_flattened()
     }
 
     pub(crate) fn row(&self, y: usize) -> &'a [Level] {

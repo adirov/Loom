@@ -9,7 +9,7 @@ public extension Element {
         let radius = min(size.width, size.height) / 2, x = point.x - size.width / 2, y = point.y - size.height / 2
         return x * x + y * y <= radius * radius
     }
-    var opensMenu: Bool { loomRustControls ? loom_menu_element_opens(style.onMenu != nil, style.disabled) : style.onMenu != nil && !style.disabled }
+    var opensMenu: Bool { loom_menu_element_opens(style.onMenu != nil, style.disabled) }
     var menuOwner: Element? { sequence(first: self, next: \.parent).first(where: \.opensMenu) }
 
     var isInteractive: Bool {

@@ -82,6 +82,9 @@ pub struct PageMetrics {
 pub trait TextGeometry {
     fn right_to_left(&self, at: usize) -> bool;
     fn visual_step(&self, from: Caret, right: bool) -> Option<Caret>;
+    fn across_lines(&self, _from: Caret, _right: bool, _text: &str) -> Option<Caret> {
+        None
+    }
     fn line(&self, at: Caret) -> Range<usize>;
     fn caret(&self, at: Caret) -> Frame;
     fn closest(&self, point: Point) -> Caret;
@@ -188,6 +191,9 @@ impl Editing {
         } else {
             range.start
         };
+        if self.field && origin != edit.caret() {
+            self.goal = None;
+        }
         let caret = geometry.caret(Caret {
             index: origin,
             upstream: self.upstream == Some(origin) && edit.caret() == origin,
@@ -247,7 +253,11 @@ impl Editing {
                 let range = edit.selection();
                 if !extending && !range.is_empty() {
                     if forward { range.end } else { range.start }
-                } else if visual && let Some(step) = geometry.visual_step(caret, name == "Right") {
+                } else if visual
+                    && let Some(step) = geometry
+                        .visual_step(caret, name == "Right")
+                        .or_else(|| geometry.across_lines(caret, name == "Right", edit.text()))
+                {
                     return Ok(step);
                 } else if forward {
                     edit.after(rules, at)?

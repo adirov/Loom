@@ -101,6 +101,8 @@ pub struct Environment<'a> {
     symbols: Option<&'a (dyn Fn(&str) -> bool + Sync)>,
     pub(crate) source_host: Option<&'a dyn crate::host::SourceHost>,
     pub(crate) millisecond_clock: bool,
+    #[cfg(feature = "probe")]
+    pub(crate) ordered_test_clock: bool,
     pub(crate) synchronous_sources: bool,
     pub(crate) has_table: bool,
     pub(crate) snapshot: Option<std::sync::Arc<crate::session::SnapshotRead>>,
@@ -243,6 +245,12 @@ impl<'a> Environment<'a> {
 
     pub fn with_source_host(mut self, host: &'a dyn crate::host::SourceHost) -> Self {
         self.source_host = Some(host);
+        self
+    }
+
+    #[cfg(feature = "probe")]
+    pub fn with_test_clock_order(mut self) -> Self {
+        self.ordered_test_clock = true;
         self
     }
 

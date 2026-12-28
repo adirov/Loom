@@ -109,6 +109,7 @@ impl Matches {
     pub fn begin(&mut self, stage: Stage, size: Size, grid: Grid) {
         self.taken.clear();
         if stage.reduces_motion
+            || stage.rests
             || self
                 .clock
                 .is_none_or(|(old, g, t)| old != size || g != grid || t > stage.time)
@@ -128,7 +129,7 @@ impl Matches {
                 false
             }
         });
-        self.clock = (!stage.reduces_motion).then_some((size, grid, stage.time));
+        self.clock = (!stage.reduces_motion && !stage.rests).then_some((size, grid, stage.time));
     }
 
     pub fn end(&mut self) {

@@ -13,7 +13,7 @@ final class TextBaselineTests: LoomUITestCase {
     }
 
     private func capCentre(text: String, size: Int, weight: String, box: Int, counter: Bool, family: LoomFontFamily?) throws -> (centre: CGFloat, inLine: CGFloat, height: CGFloat, font: NSFont) {
-        let source = "VStack(alignment: .leading) { HStack(spacing: 0) { Text(\"\(text)\").font(size: \(size), weight: .\(weight)).lineLimit(1).padding(h: 5)\(counter ? ".counter()" : "") }.justify(.center).pixelCenter(\"round\").frame(minWidth: \(box), height: \(box)).id(\"pill\") }"
+        let source = "VStack(alignment: .leading) { HStack(spacing: 0) { Text(\"\(text)\").font(size: \(size), weight: .\(weight)).lineLimit(1).padding(h: 5)\(counter ? ".counter()" : "").id(\"label\") }.justify(.center).pixelCenter(\"round\").frame(minWidth: \(box), height: \(box)).id(\"pill\") }"
         let view = try loomView(source, width: 300, height: 200, encoded: true)
         keepWindow(view, frame: NSRect(x: 0, y: 0, width: 300, height: 200), deferred: true)
         if let family {
@@ -22,25 +22,18 @@ final class TextBaselineTests: LoomUITestCase {
             view.theme = theme
         }
         view.updateNow()
-        var textElement: Element?
-        var pill: Element?
-        view.runtime.root.forEachDescendant {
-            if textElement == nil, $0.kind == .text { textElement = $0 }
-            if pill == nil, $0.kind == .hstack { pill = $0 }
-        }
-        let e = try XCTUnwrap(textElement)
-        let container = try XCTUnwrap(pill)
+        let e = try XCTUnwrap(view.element(id: "label")), container = try XCTUnwrap(view.element(id: "pill"))
+        let layer = try XCTUnwrap(view.attachmentLayers(id: "label").flatMap { [$0] + ($0.sublayers ?? []) }.first { $0.contents != nil })
+        let origin = try XCTUnwrap(layer.superlayer).convert(layer.frame, to: view.layer).minY - view.rect(of: e).minY
         let baseline: CGFloat
         let font: NSFont
         if counter {
-            let box = try XCTUnwrap(e.textLayout as? CounterBox)
-            let layer = try XCTUnwrap(e.renderObject as? CounterLayer)
-            baseline = layer.clip.frame.minY + box.baseline
+            let box = view.textSystem.counterBox(e)
+            baseline = origin + box.baseline
             font = view.textSystem.theme.font(box.key.font)
         } else {
-            let box = try XCTUnwrap(e.textLayout as? TextBox)
-            let layer = try XCTUnwrap(e.renderObject as? TextLayer)
-            baseline = TextLayer.origin(box, bounds: layer.bounds, inset: layer.inset, align: layer.align).y + box.origins[0].y
+            let box = try XCTUnwrap(view.textBox(e))
+            baseline = origin + box.origins[0].y
             font = view.textSystem.theme.font(box.key.font)
         }
         XCTAssertEqual(container.frame.height, CGFloat(box))

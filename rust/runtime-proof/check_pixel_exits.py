@@ -66,6 +66,40 @@ ZStack {
     }.fillHeight()
 }.fillWidth().fillHeight()''', [{"handle": {"name": "change", "args": []}}])
     replay_exit(swift, native, "explicit exit", group("", '.transition("fade/0.2/linear|fade/0.2/linear")'))
+    replay_exit(swift, native, "a rounded clip that shrinks away at a fractional scale", '''state visible = true
+on hide() { visible = false }
+
+ZStack {
+    Rect().fill("#6c4591").frame(width: 120, height: 90)
+    if visible {
+        ZStack { Rect().fill("#ffffff").frame(width: 50, height: 50) }
+            .frame(width: 50, height: 50).cornerRadius(25).clip().transition("|shrink@0.01/0.2/easeOut")
+    }
+}''', scales=(1, 1.25, 2))
+    replay_exit(swift, native, "a multiply fill fades against its backdrop", '''state visible = true
+on hide() { visible = false }
+
+ZStack {
+    Rect().fill("#3388ff").frame(width: 120, height: 60)
+    if visible {
+        Rect().fill("#ff8800").frame(width: 40, height: 24).blend("multiply").transition("|fade/0.2/linear")
+    }
+}.frame(width: 160, height: 80)''')
+    replay_exit(swift, native, "only the departing view's own blend reads the backdrop", stack('''
+    Rect().fill("#3388ff").frame(width: 140, height: 60)
+    HStack(spacing: 4) {
+        if visible {
+            ZStack {
+                Rect().fill("#ff8800").frame(width: 40, height: 24)
+            }.blend("screen").opacity(0.5).transition("|fade/0.2/linear")
+        }
+        if visible {
+            ZStack {
+                Rect().fill("#ff8800").frame(width: 40, height: 24).blend("screen")
+            }.transition("|fade/0.2/linear")
+        }
+    }
+'''))
     replay_exit(swift, native, "timed exit", group("meta structuralAnimation = 0.2", ""))
     replay_exit(swift, native, "resize before the parent first appears", '''state phase = 0
 on show() { withAnimation(0.25) { phase += 1 } }
@@ -352,12 +386,15 @@ ZStack(alignment: .topLeading) {
         replay_exit(swift, native, f"joined glass: {name}", stack(f'{text}\nif visible {{ {body}.transition("|{leaves}").animation(0.4) }}\n{hint}.offset(y: 37)'))
     box = 'Rect().fill("#cc6633").frame(width: 40, height: 24)'
     down = ".offset(y: step > 0 ? 14 : 0).animation(0.5)"
+    dims = ".opacity(step > 0 ? 0.2 : 1).animation(0.5)"
     for name, body in (
         ("a view by an offset", f'{box}{down}'),
         ("a part by an offset", f'VStack(spacing: 2) {{ {box}{down}\n{hint} }}'),
         ("a text by an offset", f'VStack(spacing: 2) {{ Text("Ab12").font(size: 15).color("#ffffff"){down}\n{hint} }}'),
         ("a part by an offset with a spring", f'VStack(spacing: 2) {{ {box}.offset(x: step > 0 ? 9 : -5, y: step > 0 ? 14 : 0).animation(spring: 0.5)\n{hint} }}'),
         ("a round corner", f'{box}.cornerRadius(step > 0 ? 12 : 0).animation(0.5)'),
+        ("a part by its opacity", f'VStack(spacing: 2) {{ {box}{dims}\n{hint} }}'),
+        ("a part of a round card by its opacity", f'ZStack {{ {box}{dims} }}.frame(width: 90, height: 40).background("#336699").cornerRadius(14).clip()'),
     ):
         replay_exit(swift, native, f"goes on: {name}", "state step = 0\non hide() { step = step + 1 }\n\nZStack {\n"
                     f'if step < 2 {{ {body}.transition("|fade/0.4").animation(0.4) }}\n{hint}.offset(y: 37)\n'
@@ -385,7 +422,7 @@ ZStack {
 '''
 
 
-def replay_exit(swift, native, name, body, first=(), slots=()):
+def replay_exit(swift, native, name, body, first=(), slots=(), scales=(1, 2)):
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         source = root / "exit.loom"
@@ -400,8 +437,8 @@ def replay_exit(swift, native, name, body, first=(), slots=()):
         folder = root / "projection/0"
         folder.mkdir(parents=True)
         prepare(swift, row, folder, root / "telegram/profile")
-        results = page(row, swift, native, 60, root)
-        for scale in ("1", "2"):
+        results = page(row, swift, native, 60, root, scales=scales)
+        for scale in map(str, scales):
             frame = results[scale]
             if (frame["status"] != "equal" or tuple(frame.get("unboundMedia", [])) != slots
                     or frame["nonuniformFrames"] != frame["steps"] or frame["steps"] < 7):

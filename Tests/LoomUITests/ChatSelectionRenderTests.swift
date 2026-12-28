@@ -117,14 +117,8 @@ final class ChatSelectionRenderTests: LoomUITestCase {
         let view = try host(selecting: true)
         let beforeBoxes = textBoxes(view)
         let before = view.renderCounters
-        #if !LOOM_NO_SWIFT_ENGINE
-        let beforeRepaints = view.renderer.textRepaints
-        #endif
         set(view, "picked", .list([.int(8)]))
         XCTAssertEqual(textBoxes(view), beforeBoxes)
-        #if !LOOM_NO_SWIFT_ENGINE
-        XCTAssertEqual(view.renderer.textRepaints, beforeRepaints)
-        #endif
         XCTAssertLessThan(view.renderCounters.painted - before.painted, 12)
         let fresh = try host(selecting: true, picked: [.int(8)])
         XCTAssertEqual(try pixels(view), try pixels(fresh))

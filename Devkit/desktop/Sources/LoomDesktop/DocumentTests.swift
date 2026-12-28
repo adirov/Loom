@@ -179,7 +179,10 @@ enum DesktopDocumentTests {
                 let screen = try Screen(document: document, title: "contract", size: CGSize(width: 400, height: 640), state: [:])
                 return LoomContractHost(
                     runtime: screen.runtime,
-                    update: { screen.frame(screen.initialSize, scale: options.scale, time: 0) },
+                    update: {
+                        screen.frame(screen.initialSize, scale: options.scale, time: 0)
+                        screen.wakeForReading()
+                    },
                     setOnEmit: { handler in
                         screen.emitted = handler.map { callback in
                             { name, args in
@@ -405,6 +408,7 @@ private final class DesktopTestScreen: LoomTestScreen {
 
     func update() {
         screen.frame(currentSize, scale: scale, time: test.seconds)
+        screen.wakeForReading()
         onUpdate?(self)
     }
 

@@ -84,7 +84,7 @@ final class DiscPlacementTests: XCTestCase {
             score += -0.35 * hypot(mx / mw - scene.width / 2, my / mw - scene.height / 2)
             score += -80 * aligned * 0.08
             score += -0.04 * hypot(x - aim.0, y - aim.1)
-            score += 10 * LoomDiscPlacement.noise(seed &+ index)
+            score += 10 * noise(seed &+ index)
             if score > best {
                 best = score
                 result = [x, y, sc]
@@ -103,16 +103,21 @@ final class DiscPlacementTests: XCTestCase {
         return .record(all)
     }
 
+    private func noise(_ seed: Int) -> Double {
+        var random = LoomParticleRandom(UInt64(bitPattern: Int64(seed)))
+        return random.unit()
+    }
+
     private func scenes() -> [Scene] {
         var scenes: [Scene] = []
         for i in 0..<24 {
             let width = 300 + Double(i % 5) * 17.5
             let height = 180 + Double(i % 3) * 21.25
             let rects = (0..<(i % 6)).map { k -> [Double] in
-                [LoomDiscPlacement.noise(i * 97 + k) * width * 0.7, LoomDiscPlacement.noise(i * 89 + k) * height * 0.7, 20 + LoomDiscPlacement.noise(i * 83 + k) * 70, 10 + LoomDiscPlacement.noise(i * 79 + k) * 30]
+                [noise(i * 97 + k) * width * 0.7, noise(i * 89 + k) * height * 0.7, 20 + noise(i * 83 + k) * 70, 10 + noise(i * 79 + k) * 30]
             }
             let discs = (0..<(i % 10)).map { k -> [Double] in
-                [LoomDiscPlacement.noise(i * 71 + k) * width, LoomDiscPlacement.noise(i * 67 + k) * height, 0.4 + LoomDiscPlacement.noise(i * 61 + k) * 0.7]
+                [noise(i * 71 + k) * width, noise(i * 67 + k) * height, 0.4 + noise(i * 61 + k) * 0.7]
             }
             scenes.append(Scene(width: width, height: height, rects: rects, discs: discs))
         }
@@ -123,7 +128,7 @@ final class DiscPlacementTests: XCTestCase {
         for (i, scene) in scenes().enumerated() {
             let step = 4 * scene.width / 361
             let inset = 12 + Double(i % 4) * 7
-            let to = (LoomDiscPlacement.noise(i) * scene.width, LoomDiscPlacement.noise(i + 1000) * scene.height)
+            let to = (noise(i) * scene.width, noise(i + 1000) * scene.height)
             let discs = scene.discs.map { [$0[0], $0[1], $0[2] * 40] }
             let near = Scene(width: scene.width, height: scene.height, rects: scene.rects, discs: discs)
             for reach in [nil, 26.0] as [Double?] {

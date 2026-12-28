@@ -20,6 +20,57 @@ fn required<'a>(op: &'a Value, key: &str) -> Result<&'a str> {
         .ok_or_else(|| format!("1:1: Missing {key}"))
 }
 
+fn text_range(source: &str, old: &str, n: usize) -> Result<Range<usize>> {
+    let absent =
+        || format!("edit {n}: old text is not in the screen; copy it exactly from loom_read_screen, including spaces");
+    let ambiguous = || format!("edit {n}: old text occurs more than once; include more of the surrounding lines");
+    if source.is_ascii() && old.is_ascii() && !source.contains('\r') {
+        let start = source.find(old).ok_or_else(absent)?;
+        if source[start + 1..].contains(old) {
+            return Err(ambiguous());
+        }
+        return Ok(start..start + old.len());
+    }
+
+    let pattern = loom_strings::characters(old).collect::<Vec<_>>();
+    let advance = |mut matched: usize, next: &str, prefix: &[usize]| {
+        loop {
+            if loom_strings::equal(pattern[matched], next) {
+                return matched + 1;
+            }
+            if matched == 0 {
+                return 0;
+            }
+            matched = prefix[matched - 1];
+        }
+    };
+    let mut prefix = vec![0; pattern.len()];
+    for i in 1..pattern.len() {
+        prefix[i] = advance(prefix[i - 1], pattern[i], &prefix);
+    }
+
+    let mut found = None;
+    let mut matched = 0;
+    let mut start = 0;
+    let mut end = 0;
+    let mut left = loom_strings::characters(source);
+    for (i, next) in loom_strings::characters(source).enumerate() {
+        if i >= pattern.len() {
+            start += left.next().unwrap().len();
+        }
+        end += next.len();
+        matched = advance(matched, next, &prefix);
+        if matched == pattern.len() {
+            if found.is_some() {
+                return Err(ambiguous());
+            }
+            found = Some(start..end);
+            matched = prefix[matched - 1];
+        }
+    }
+    found.ok_or_else(absent)
+}
+
 pub fn apply(base: &str, edits: &[Value]) -> Result<String> {
     if edits.len() > 64 {
         return Err(
@@ -50,16 +101,11 @@ pub fn apply(base: &str, edits: &[Value]) -> Result<String> {
             let old = string_field(op, "old")
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| format!("edit {n} has no old text"))?;
-            let pos=source.find(old).ok_or_else(||format!("edit {n}: old text is not in the screen; copy it exactly from loom_read_screen, including spaces"))?;
-            if source[pos + old.chars().next().unwrap().len_utf8()..].contains(old) {
-                return Err(format!(
-                    "edit {n}: old text occurs more than once; include more of the surrounding lines"
-                ));
-            }
-            source.replace_range(pos..pos + old.len(), string_field(op, "new").unwrap_or(""));
+            let range = text_range(&source, old, n)?;
+            source.replace_range(range, string_field(op, "new").unwrap_or(""));
         }
     }
-    if base == source {
+    if loom_strings::equal(base, &source) {
         return Err("the edits change nothing".into());
     }
     if edits.last().is_some_and(|op| op.as_record().is_some_and(|r| r.get("op").is_some())) {

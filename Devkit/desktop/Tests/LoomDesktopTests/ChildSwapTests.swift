@@ -128,6 +128,20 @@ final class ChildSwapTests: DesktopTextTestCase {
         }
     }
 
+    func testAContainerLeavesWithTheLookItHad() throws {
+        let pages = ##"Rect().fill("#ffffff").frame(width: 8, height: 8); if on { Rect().fill("#ff3b30").frame(width: 30, height: 20) } else { Rect().fill("#3478f6").frame(width: 50, height: 10) }"##
+        for (look, size) in [
+            (##".frame(width: on ? 60 : 90, height: 50).background(on ? "#c8e6c9" : "#ffcc80").cornerRadius(on ? 4 : 14).clip()"##, CGSize(width: 60, height: 50)),
+            (##".padding(on ? 4 : 12).background("#c8e6c9").border(on ? "#2e7d32" : "#1565c0", on ? 1 : 4).cornerRadius(8).clip()"##, CGSize(width: 38, height: 28)),
+            (##".padding(8).background(on ? "#c8e6c9" : "#ffcc80").opacity(on ? 1 : 0.5)"##, CGSize(width: 46, height: 36)),
+            (##".padding(8).background("#ffcc80").shadow(color: "#000000", radius: on ? 2 : 8, x: 0, y: 3, opacity: 0.6).opacity(0.8)"##, CGSize(width: 46, height: 36)),
+            (##".padding(8).background(on ? "#c8e6c9" : "#ffcc80")"##, CGSize(width: 46, height: 36)),
+        ] {
+            try SwapPicture.assertMixes("ZStack { \(pages) }\(look).contentTransition(\"fade\")", .container("fade", animation: 0, rightToLeft: false))
+            try SwapPicture.assertMoves("ZStack { \(pages) }\(look).contentTransition(\"moveInFromTop\")", .container("moveInFromTop", animation: 0, rightToLeft: false), by: size, at: 0.75)
+        }
+    }
+
     func testAnEmptyNameOrReducedMotionSwapsAtOnce() throws {
         for name in ["", "flip"] {
             let screen = try open(name)

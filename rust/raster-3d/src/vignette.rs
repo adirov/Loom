@@ -12,11 +12,25 @@ impl Vignette {
     }
 
     pub fn apply(&mut self, strength: f32, width: usize, height: usize, pixels: &mut [u8]) -> bool {
+        self.apply_rows(strength, width, height, 0, height, pixels)
+    }
+
+    pub fn apply_rows(
+        &mut self,
+        strength: f32,
+        width: usize,
+        height: usize,
+        top: usize,
+        bottom: usize,
+        pixels: &mut [u8],
+    ) -> bool {
         if !strength.is_finite()
             || strength <= 0.
             || !(1..=16_384).contains(&width)
             || !(1..=16_384).contains(&height)
-            || pixels.len() != width * height * 4
+            || top > bottom
+            || bottom > height
+            || pixels.len() != width * (bottom - top) * 4
         {
             return false;
         }
@@ -44,7 +58,8 @@ impl Vignette {
             }
             self.key = (width, height, strength);
         }
-        for (y, line) in pixels.as_chunks_mut::<4>().0.chunks_exact_mut(width).enumerate() {
+        for (local_y, line) in pixels.as_chunks_mut::<4>().0.chunks_exact_mut(width).enumerate() {
+            let y = top + local_y;
             let offset = y.min(height - 1 - y) * columns;
             let row = &self.gains[offset..offset + columns];
             let (left, right) = line.split_at_mut(columns);

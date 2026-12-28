@@ -54,6 +54,30 @@ final class RustHostedLooksTests: XCTestCase {
         }
     }
 
+    func testASamplePictureOfARustPageShowsViewsAtRestAndNotTheirFirstFrame() throws {
+        let folder = try temporaryFolder()
+        let source = """
+        VStack(spacing: 0) {
+            Rect().frame(width: 200, height: 40).background("#204060").keyframes(opacity: [0, 1], duration: 1)
+            Rect().frame(width: 200, height: 40).background("#ff8000").keyframes(opacity: [0, 1], duration: 1, repeat: true)
+        }.frame(width: 400, height: 300, alignment: .top)
+        """
+        let page = folder.appendingPathComponent("page.loom")
+        try Data(source.utf8).write(to: page)
+        let was = RustHostedPage.isOn
+        defer { RustHostedPage.isOn = was }
+        func picture(rust: Bool, fixture: Bool) throws -> Data {
+            RustHostedPage.isOn = rust
+            let screen = try Screen(Options([page.path, "--size", "400,300"] + (fixture ? ["--fixture"] : [])))
+            let data = try pictureData(screen, ["--scale", "1"], steps: [])
+            XCTAssertEqual(screen.drawsRustPage, rust)
+            return data
+        }
+        let atRest = try picture(rust: true, fixture: true)
+        XCTAssertEqual(atRest, try picture(rust: false, fixture: true))
+        XCTAssertNotEqual(atRest, try picture(rust: true, fixture: false))
+    }
+
     func testIconsOfFilesAndOfASetHaveTheirOwnSizeAndColorsAsInSwift() throws {
         let folder = try temporaryFolder(), set = folder.appendingPathComponent("icons.lvt")
         let drawings = [
@@ -120,16 +144,15 @@ final class RustHostedLooksTests: XCTestCase {
             RustHostedPage.isOn = rust
             return try ([2, 8, 20, 22, 26] + Array(30...50) + [60]).map { steps in
                 let screen = try Screen(document: document, title: "", size: size, state: [:])
-                var wasHeld = false
                 let picture = try film(screen, size, 1, steps: steps) { step in
-                    if step > 0 { XCTAssertEqual(screen.drawsRustPage, rust && !wasHeld && (step == 1 || step > 20), "\(step)") }
+                    if step > 0 { XCTAssertEqual(screen.drawsRustPage, rust, "\(step)") }
                     switch step {
                     case 1: screen.down(CGPoint(x: 50, y: 15), button: 0, clicks: 1, modifiers: 0)
                     case 2...16: screen.move(CGPoint(x: 50, y: 15 + Double(step - 1) * 3.5), held: true)
                     case 20: end(screen)
                     default: break
                     }
-                    wasHeld = screen.reorder != nil
+                    if step == 16 { XCTAssertTrue(screen.isReordering) }
                 }
                 if steps == 60 {
                     XCTAssertEqual(screen.runtime.value(of: "log"), .string(moves))
@@ -138,7 +161,12 @@ final class RustHostedLooksTests: XCTestCase {
                 return picture
             }
         }
-        let ends: [(String, (Screen) -> Void)] = [("0>2 ", { $0.up(CGPoint(x: 50, y: 67.5), button: 0, clicks: 1, modifiers: 0) }), ("", { $0.key("escape", modifiers: 0) }), ("", { $0.cancelReorder() })]
+        func pressAgain(_ screen: Screen) {
+            for y in [15.0, 45] { screen.down(CGPoint(x: 50, y: y), button: 0, clicks: 1, modifiers: 0) }
+            screen.move(CGPoint(x: 50, y: 15), held: true)
+            screen.up(CGPoint(x: 50, y: 15), button: 0, clicks: 1, modifiers: 0)
+        }
+        let ends: [(String, (Screen) -> Void)] = [("1>0 ", pressAgain), ("0>2 ", { $0.up(CGPoint(x: 50, y: 67.5), button: 0, clicks: 1, modifiers: 0) }), ("", { $0.key("escape", modifiers: 0) }), ("", { $0.cancelReorder() })]
         for (moves, end) in ends {
             let swift = try pictures(rust: false, moves: moves, end: end)
             XCTAssertGreaterThan(Set(swift).count, moves.isEmpty ? 2 : 4)

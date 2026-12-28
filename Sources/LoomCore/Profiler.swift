@@ -123,7 +123,6 @@ public final class LoomEvaluationProbe {
     public enum Fault: String {
         case instructionLimit = "expression instruction limit"
         case stackLimit = "expression stack limit"
-        case callDepth = "call depth limit"
     }
 
     struct Frame {

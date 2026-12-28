@@ -412,3 +412,265 @@ VStack {
         );
     }
 }
+
+#[test]
+fn target_reports_hidden_empty_outside_and_clipped_reasons() {
+    let hidden_source = r#"VStack(spacing: 0, alignment: .leading) {
+    Button("Hidden") {}.hidden(true).id("hidden-self")
+    Button("Zero") {}.opacity(0).id("zero-self")
+    VStack(spacing: 0, alignment: .leading) {
+        Button("InPanel") {}.id("in-panel")
+    }.opacity(0).id("panel")
+    VStack(spacing: 0, alignment: .leading) {
+        Button("InAnon") {}.id("in-anon")
+    }.hidden(true)
+    Rect().frame(width: 40, height: 20)
+    Button("Empty") {}.frame(width: 0, height: 0).id("empty-btn")
+    Button("Moved") {}.frame(width: 40, height: 20).offset(x: -300).id("moved-away")
+    Spacer()
+}
+"#;
+    let hidden_init = &drive("reach-hidden-init", hidden_source, "{}\n").unwrap()[0];
+    let hidden_self = path_of(hidden_init, "hidden-self");
+    let zero_self = path_of(hidden_init, "zero-self");
+    let in_panel = path_of(hidden_init, "in-panel");
+    let in_anon = path_of(hidden_init, "in-anon");
+    let empty_btn = path_of(hidden_init, "empty-btn");
+    let moved_away = path_of(hidden_init, "moved-away");
+
+    for (name, target, expected) in [
+        (
+            "hidden-self",
+            hidden_self,
+            "it is hidden or fully transparent",
+        ),
+        (
+            "zero-self",
+            zero_self,
+            "it is hidden or fully transparent",
+        ),
+        (
+            "in-panel",
+            in_panel,
+            "#panel around it is hidden or fully transparent",
+        ),
+        (
+            "in-anon",
+            in_anon,
+            "a view around it is hidden or fully transparent",
+        ),
+        ("moved-away", moved_away, "it is hidden"),
+    ] {
+        let err = drive(
+            &format!("reach-{name}"),
+            hidden_source,
+            &format!("{{}}\n{{\"action\":\"tap\",\"target\":\"{target}\"}}\n"),
+        )
+        .unwrap_err();
+        assert_eq!(err, expected, "case {name}");
+    }
+
+    let empty_err = drive(
+        "reach-empty",
+        hidden_source,
+        &format!("{{}}\n{{\"action\":\"tap\",\"target\":\"{empty_btn}\"}}\n"),
+    )
+    .unwrap_err();
+    assert!(
+        empty_err.starts_with("it has no size (x ") && empty_err.ends_with(", 0×0)"),
+        "unexpected empty error: {empty_err}"
+    );
+
+    let outside_source = r#"meta width = 200
+meta height = 200
+VStack(spacing: 0, alignment: .leading) {
+    Rect().frame(width: 100, height: 220)
+    Button("Off") {}.frame(width: 80, height: 30).id("off-btn")
+    Spacer()
+}
+"#;
+    let outside_init = &drive("reach-outside-init", outside_source, "{}\n").unwrap()[0];
+    let off_btn = path_of(outside_init, "off-btn");
+    let outside_err = drive(
+        "reach-outside",
+        outside_source,
+        &format!("{{}}\n{{\"action\":\"tap\",\"target\":\"{off_btn}\"}}\n"),
+    )
+    .unwrap_err();
+    assert_eq!(
+        outside_err,
+        "it is outside the 200×200 viewport (x 0, y 220, 80×30); scroll to it with scroll(…) or set width and height in the mock file"
+    );
+
+    let clipped_source = r#"VStack(spacing: 0, alignment: .leading) {
+    ScrollView {
+        VStack(spacing: 0, alignment: .leading) {
+            Rect().frame(width: 100, height: 140)
+            Button("Low") {}.frame(width: 80, height: 30).id("in-named-scroll")
+        }
+    }.frame(width: 200, height: 80).id("scroller")
+    ScrollView {
+        VStack(spacing: 0, alignment: .leading) {
+            Rect().frame(width: 100, height: 140)
+            Button("Low") {}.frame(width: 80, height: 30).id("in-anon-scroll")
+        }
+    }.frame(width: 200, height: 80)
+    VStack(spacing: 0, alignment: .leading) {
+        Rect().frame(width: 100, height: 120)
+        Button("Cut") {}.frame(width: 80, height: 30).id("in-named-clip")
+        Spacer()
+    }.frame(width: 200, height: 80).clip().id("clipper")
+    VStack(spacing: 0, alignment: .leading) {
+        Rect().frame(width: 100, height: 120)
+        Button("Cut") {}.frame(width: 80, height: 30).id("in-anon-clip")
+        Spacer()
+    }.frame(width: 200, height: 80).clip()
+    Spacer()
+}
+"#;
+    let clipped_init = &drive("reach-clipped-init", clipped_source, "{}\n").unwrap()[0];
+    for (name, id, expected) in [
+        (
+            "named-scroll",
+            "in-named-scroll",
+            "it is clipped by #scroller (x 0, y 140, 80×30); scroll to it with scroll(…, id:)",
+        ),
+        (
+            "anon-scroll",
+            "in-anon-scroll",
+            "it is clipped by its scroll view (x 0, y 220, 80×30); scroll to it with scroll(…, id:)",
+        ),
+        (
+            "named-clip",
+            "in-named-clip",
+            "it is clipped by #clipper (x 0, y 280, 80×30); scroll to it with scroll(…, id:)",
+        ),
+        (
+            "anon-clip",
+            "in-anon-clip",
+            "it is clipped by a clipping view around it (x 0, y 360, 80×30); scroll to it with scroll(…, id:)",
+        ),
+    ] {
+        let target = path_of(clipped_init, id);
+        let err = drive(
+            &format!("reach-clip-{name}"),
+            clipped_source,
+            &format!("{{}}\n{{\"action\":\"tap\",\"target\":\"{target}\"}}\n"),
+        )
+        .unwrap_err();
+        assert_eq!(err, expected, "case {name}");
+    }
+}
+
+#[test]
+fn sample_captures_60fps_frames_and_resets_afterwards() {
+    let source = r#"state label = "start"
+VStack {
+    Text(label).id("status")
+    Button("Go") {
+        after(0.025) {
+            label = "done"
+            emit("tick")
+        }
+    }.id("go")
+}
+"#;
+    let replies = drive(
+        "sample-frames",
+        source,
+        r#"{}
+{"action":"tap","target":"@0.1"}
+{"action":"sample","value":3}
+{"action":"advance","value":0}
+"#,
+    )
+    .unwrap();
+    assert_eq!(replies.len(), 4);
+    assert!(replies[0].field("frames").as_list().unwrap().is_empty());
+    assert!(replies[1].field("frames").as_list().unwrap().is_empty());
+    let frames = replies[2].field("frames").as_list().unwrap();
+    assert_eq!(frames.len(), 3);
+    let mut contents = Vec::with_capacity(3);
+    for frame in frames {
+        assert_eq!(frame.field("visible").as_record().unwrap().len(), 0);
+        let content = frame.field("content");
+        assert!(
+            matches!(content, Value::Int(_)),
+            "expected integer content, got {content:?}"
+        );
+        contents.push(content.clone());
+    }
+    assert_eq!(contents[1], contents[2]);
+    assert_ne!(contents[0], contents[1]);
+    assert_eq!(
+        replies[2].field("changed").as_list().unwrap(),
+        &[Value::string("label")]
+    );
+    assert_eq!(
+        replies[2].field("events").as_list().unwrap(),
+        &[Value::string("tick")]
+    );
+    assert!(replies[3].field("frames").as_list().unwrap().is_empty());
+    assert!(replies[3].field("changed").as_list().unwrap().is_empty());
+    assert!(replies[3].field("events").as_list().unwrap().is_empty());
+}
+
+#[test]
+fn sample_rejects_out_of_range_and_non_integer_values() {
+    let source = r#"Text("Ready").id("ready")"#;
+    for (name, value) in [
+        ("zero", "0"),
+        ("negative", "-1"),
+        ("too-large", "121"),
+        ("float", "1.5"),
+        ("string", "\"3\""),
+        ("bool", "true"),
+    ] {
+        let err = drive(
+            &format!("sample-invalid-{name}"),
+            source,
+            &format!("{{}}\n{{\"action\":\"sample\",\"target\":\"@0\",\"value\":{value}}}\n"),
+        )
+        .unwrap_err();
+        assert_eq!(err, "unsupported action sample", "case {name}");
+    }
+    let missing_target = drive(
+        "sample-invalid-no-target",
+        source,
+        "{}\n{\"action\":\"sample\",\"value\":0}\n",
+    )
+    .unwrap_err();
+    assert_eq!(missing_target, "missing target");
+}
+
+#[test]
+fn zero_delay_reply_drains_before_report() {
+    let source = r#"import time
+state label = "no"
+VStack {
+    Text(label).id("status")
+    Button("Arm") {
+        await time.sleep(0)
+        label = "yes"
+        emit("armed")
+    }.id("arm")
+}
+"#;
+    let replies = drive(
+        "zero-delay",
+        source,
+        r#"{}
+{"action":"tap","target":"@0.1"}
+"#,
+    )
+    .unwrap();
+    assert_eq!(replies.len(), 2);
+    assert_eq!(
+        replies[1].field("changed").as_list().unwrap(),
+        &[Value::string("label")]
+    );
+    assert_eq!(
+        replies[1].field("events").as_list().unwrap(),
+        &[Value::string("armed")]
+    );
+}

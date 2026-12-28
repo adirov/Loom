@@ -57,9 +57,6 @@ final class PortableNumericBoundsTests: XCTestCase {
         XCTAssertEqual(LoomTextPathLayout.animationSteps(pathLength: 1e20), 4096)
         XCTAssertEqual(LoomTextPathLayout.animationSteps(pathLength: .infinity), 4096)
         XCTAssertEqual(LoomTextPathLayout.animationSteps(pathLength: .nan), 8)
-        XCTAssertEqual(LoomTextPathLayout.wrappedStartOffset(rawOffset: .infinity, pathLength: 100), 0)
-        XCTAssertEqual(LoomTextPathLayout.wrappedStartOffset(rawOffset: 10, pathLength: .infinity), 0)
-        XCTAssertEqual(LoomTextPathLayout.wrappedStartOffset(rawOffset: .nan, pathLength: 100), 0)
 
         XCTAssertEqual(LoomFieldLines.count(filling: .greatestFiniteMagnitude, lineHeight: 16, limit: 5), 5)
         XCTAssertEqual(LoomFieldLines.count(filling: .infinity, lineHeight: 16, limit: 5), 5)

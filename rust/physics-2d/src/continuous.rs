@@ -132,7 +132,7 @@ fn time_of_impact(
 }
 
 impl Contacting {
-    pub fn sweep(&self, body: i32) -> f32 {
+    pub fn sweep(&self, body: i32, visit_dynamic: bool) -> f32 {
         let sim = &self.sims[body as usize];
         let sweep = Sweep {
             work: self,
@@ -144,7 +144,7 @@ impl Contacting {
         let mut least = 1.0;
         if let Some(bounds) = sweep.bounds() {
             self.static_tree.visit(bounds, |id| sweep.hit(id, &mut least));
-            if self.states[body as usize].flags() & BULLET != 0 {
+            if visit_dynamic && self.states[body as usize].flags() & BULLET != 0 {
                 self.dynamic_tree.visit(bounds, |id| sweep.hit(id, &mut least));
             }
         }

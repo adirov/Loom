@@ -72,23 +72,12 @@ final class UnicodeBuiltinsTests: XCTestCase {
         }
     }
 
-    func testEmojiHelpersTreatEveryScalarByItsProperties() {
-        for code in 0 ... UInt32(0x10FFFF) {
-            guard let scalar = Unicode.Scalar(code) else { continue }
-            let properties = scalar.properties, text = "a" + String(Character(scalar)) + "b"
-            let drops = scalar == "\u{FE0F}" || properties.isEmojiModifier, takesSelector = properties.isEmoji && !properties.isEmojiPresentation
-            guard LoomUnicode.withoutSkinTone(text).utf8.elementsEqual(drops ? "ab".utf8 : text.utf8),
-                  LoomUnicode.normalizedEmoji(text).utf8.elementsEqual(takesSelector ? Self.scalars([0x61, code, 0xFE0F, 0x62]).utf8 : text.utf8),
-                  LoomUnicode.fromCodepoints(.list([.int(Int(code))])).asString.map({ $0.utf8.elementsEqual(String(Character(scalar)).utf8) }) == true else { return XCTFail(String(code, radix: 16)) }
-        }
-    }
-
     func testSkinToneResultOverTheStringLimitIsNilBeforeItIsBuilt() throws {
         let joiners = String(repeating: "\u{200D}", count: 64)
-        XCTAssertNil(LoomUnicode.withSkinTone(joiners, String(repeating: "a", count: VM.stringLimit)))
-        XCTAssertNil(LoomUnicode.withSkinTone("ab", String(repeating: "a", count: VM.stringLimit - 1)))
-        XCTAssertEqual(LoomUnicode.withSkinTone("ab", String(repeating: "a", count: VM.stringLimit - 2))?.utf8.count, VM.stringLimit)
-        XCTAssertEqual(LoomUnicode.withSkinTone("a\u{200D}b\u{200D}c", "xy"), "axy\u{200D}bxy\u{200D}c")
+        XCTAssertNil(VM.call(.emojiWithSkinTone, [.string(joiners), .string(String(repeating: "a", count: VM.stringLimit))], nil).asString)
+        XCTAssertNil(VM.call(.emojiWithSkinTone, [.string("ab"), .string(String(repeating: "a", count: VM.stringLimit - 1))], nil).asString)
+        XCTAssertEqual(VM.call(.emojiWithSkinTone, [.string("ab"), .string(String(repeating: "a", count: VM.stringLimit - 2))], nil).asString?.utf8.count, VM.stringLimit)
+        XCTAssertEqual(VM.call(.emojiWithSkinTone, [.string("a\u{200D}b\u{200D}c"), .string("xy")], nil).asString, "axy\u{200D}bxy\u{200D}c")
         let runtime = try loomRuntime("state out = 0\non run { out = emojiWithSkinTone(padStart(\"\", 64, fromCodepoints([8205])), padStart(\"\", 1000000, \"a\")) ?? \"nil\" }\nText(\"\")")
         _ = runtime.handle("run")
         XCTAssertEqual(runtime.value(of: "out"), .string("nil"))

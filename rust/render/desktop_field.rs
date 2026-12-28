@@ -16,7 +16,7 @@ use loom_render::{
     runtime::{Align, Bindings, DisplayLayer, Op, PageLayout, Point, Rgba, Size, SpokenField},
     search_icon::IconMark,
 };
-use icu_segmenter::GraphemeClusterSegmenter;
+use icu_segmenter::{GraphemeClusterSegmenter, WordSegmenter};
 use loom_bridge::{GlyphEdges, InstanceId, Letter, Row as TypedRow, Rows, TypingHost};
 use std::{
     cell::{Cell, RefCell},
@@ -43,6 +43,20 @@ pub(in crate::desktop) fn clusters(text: &str) -> Vec<usize> {
     GraphemeClusterSegmenter::new().segment_str(text).skip(1).collect()
 }
 
+pub(in crate::desktop) fn words(text: &str) -> Vec<usize> {
+    let mut units = 0;
+    let mut letters = text.char_indices().peekable();
+    WordSegmenter::new_dictionary(Default::default())
+        .segment_str(text)
+        .map(|cut| {
+            while let Some((_, letter)) = letters.next_if(|&(at, _)| at < cut) {
+                units += letter.len_utf16();
+            }
+            units
+        })
+        .collect()
+}
+
 impl Laid {
     fn keep(self) {
         LAID.with_borrow_mut(|fields| {
@@ -54,15 +68,24 @@ impl Laid {
         });
     }
 
+    fn find<T>(layout: &PageLayout, field: InstanceId, read: impl FnOnce(&Self) -> Option<T>) -> Option<T> {
+        LAID.with_borrow(|fields| {
+            let laid = fields.iter().find(|laid| (laid.page, laid.field) == (layout.serial(), field))?;
+            read(laid)
+        })
+    }
+
     fn focused<T>(layout: &PageLayout, read: impl FnOnce(&Self, &str, usize) -> Option<T>) -> Option<T> {
         let (_, active) = layout.focused_field()?;
-        LAID.with_borrow(|fields| {
-            let laid = fields.iter().find(|laid| (laid.page, laid.field) == (layout.serial(), active.identity))?;
-            match &laid.typed {
-                Some((shown, prefix)) => read(laid, shown, *prefix),
-                None => read(laid, &(active.prefix.clone() + active.edit.text()), active.prefix.len()),
-            }
+        Self::find(layout, active.identity, |laid| match &laid.typed {
+            Some((shown, prefix)) => read(laid, shown, *prefix),
+            None => read(laid, &(active.prefix.clone() + active.edit.text()), active.prefix.len()),
         })
+    }
+
+    fn all_rows(&self, shown: &str, prefix: usize) -> Rows {
+        let rows = (0..self.rows.len()).map(|row| self.row(row, shown, prefix).0).collect();
+        Rows { rows, area: self.area }
     }
 
     fn top(&self, row: usize) -> f64 {
@@ -85,11 +108,7 @@ impl Laid {
 }
 
 pub(in crate::desktop) fn laid_rows(layout: &PageLayout) -> Rows {
-    Laid::focused(layout, |laid, shown, prefix| {
-        let rows = (0..laid.rows.len()).map(|row| laid.row(row, shown, prefix).0).collect();
-        Some(Rows { rows, area: laid.area })
-    })
-    .unwrap_or_default()
+    Laid::focused(layout, |laid, shown, prefix| Some(laid.all_rows(shown, prefix))).unwrap_or_default()
 }
 
 pub(in crate::desktop) fn laid_spot(layout: &PageLayout, point: Point, word: bool) -> Option<usize> {
@@ -98,10 +117,16 @@ pub(in crate::desktop) fn laid_spot(layout: &PageLayout, point: Point, word: boo
         let nearest = (0..laid.rows.len()).min_by(|a, b| distance(a).total_cmp(&distance(b)))?;
         let (row, letters) = laid.row(nearest, shown, prefix);
         let is_over = |letter: &&Letter| (letter.leading.min(letter.trailing)..letter.leading.max(letter.trailing)).contains(&point.x);
-        if word && (row.y..row.y + row.height).contains(&point.y) && let Some(letter) = letters.iter().find(is_over) {
+        if word && let Some(letter) = letters.iter().find(is_over) {
             return Some(letter.start);
         }
-        Rows { rows: vec![row], area: laid.area }.caret_at(point)
+        let end = row.units.end;
+        let offset = Rows { rows: vec![row], area: laid.area }.caret_at(point)?;
+        let wraps = || nearest + 1 < laid.rows.len() && laid.row(nearest + 1, shown, prefix).0.units.start == end;
+        if word && offset == end && let Some(letter) = letters.last() && wraps() {
+            return Some(letter.start);
+        }
+        Some(offset)
     })
 }
 
@@ -309,7 +334,16 @@ pub(super) fn paint(
 ) -> Option<Vec<Op>> {
     let active = layout.active_field(layer.instance);
     let rows = typed_rows(layout, layer, rows);
-    loom_bridge::set_typing_host(TypingHost { clusters, rows: laid_rows, spot: laid_spot, room: laid_room });
+    loom_bridge::set_typing_host(TypingHost {
+        clusters,
+        words,
+        rows: |request| {
+            let Some((field, text)) = request.other else { return laid_rows(request.layout) };
+            Laid::find(request.layout, field, |laid| Some(laid.all_rows(text, 0))).unwrap_or_default()
+        },
+        spot: laid_spot,
+        room: laid_room,
+    });
     let typed = active.map(|active| (active.prefix.clone() + active.edit.text(), active.prefix.len()));
     let field = layout.identity(layer.element);
     let room = ROOM.get().filter(|(shown, _)| active.is_some() && *shown == field).map(|(_, room)| room);

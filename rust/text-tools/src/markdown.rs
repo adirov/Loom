@@ -170,10 +170,27 @@ fn single_bold_run(body: &str, search: MarkdownSearch) -> Option<(&str, usize)> 
             return None;
         }
     }
-    if bytes.contains(&b'*') || bytes.contains(&b'[') {
-        return None;
+    let mut non_ascii = 0u8;
+    let (chunks, rest) = bytes.as_chunks::<16>();
+    for chunk in chunks {
+        let mut marker = false;
+        let mut hi = 0u8;
+        for &b in chunk {
+            marker |= (b == b'*') | (b == b'[');
+            hi |= b;
+        }
+        if marker {
+            return None;
+        }
+        non_ascii |= hi;
     }
-    let units = if body.is_ascii() { body.len() } else { length(body) };
+    for &b in rest {
+        if b == b'*' || b == b'[' {
+            return None;
+        }
+        non_ascii |= b;
+    }
+    let units = if non_ascii >= 0x80 { length(body) } else { body.len() };
     Some((body, units))
 }
 

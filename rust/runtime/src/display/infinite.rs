@@ -4,6 +4,7 @@ use super::scene::Pen;
 use super::{Cap, Join, Rgba, Step, Stroke, View};
 use crate::layout::style::Input;
 use crate::model::Frame;
+use loom_motion::policy::PausedLoop;
 use std::f64::consts::PI;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -39,10 +40,11 @@ impl Ring {
         bounds: Frame,
         color: Rgba,
         time: Option<f64>,
+        paused: bool,
         pen: &mut Pen<'_>,
     ) {
         let Some(motion) = pen.ring(view) else { return };
-        let (start, end, wake) = motion.arc(self, time);
+        let (start, end, wake) = motion.arc(self, time, paused);
         let [radius, width, _] = self.geometry(bounds);
         if !(radius > 0. && width > 0. && color[3] > 0.) {
             return;
@@ -135,6 +137,7 @@ impl Sweep {
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Motion {
     style: Option<Ring>,
+    clock: PausedLoop,
     last: Option<f64>,
     elapsed: f64,
     cycle: f64,
@@ -146,12 +149,16 @@ impl Motion {
         self.sweep.map_or([0., 0.], |s| [s.from, s.duration])
     }
 
-    fn arc(&mut self, style: Ring, now: Option<f64>) -> (f64, f64, Option<f64>) {
+    fn arc(&mut self, style: Ring, now: Option<f64>, paused: bool) -> (f64, f64, Option<f64>) {
         let now = now.filter(|v| v.is_finite());
-        if let (Some(last), Some(time)) = (self.last, now) {
+        let effective = now.map(|time| {
+            self.clock.follow(paused, time);
+            self.clock.time(time)
+        });
+        if let (Some(last), Some(time)) = (self.last, effective) {
             self.elapsed += (time - last).max(0.);
         }
-        self.last = now;
+        self.last = effective;
         let time = self.elapsed;
         if self.style != Some(style) {
             let from = self.sweep.map_or(0., |s| s.value(time));
@@ -168,12 +175,12 @@ impl Motion {
         }
         let [turn, end, period, half] = TURN;
         let top = turn + (end - turn) * ((time % period) / period) - PI / 2.;
-        let mut wake = now.map(|_| FRAME);
+        let mut wake = now.filter(|_| !paused).map(|_| FRAME);
         let (start, end) = if let Some(sweep) = &mut self.sweep {
-            if now.is_none() {
+            if now.is_none() || paused {
                 sweep.from = sweep.to;
             }
-            if sweep.from != sweep.to && time < sweep.begin + sweep.duration {
+            if !paused && sweep.from != sweep.to && time < sweep.begin + sweep.duration {
                 wake = Some(0.);
             } else if sweep.to == 0. || sweep.to == 1. {
                 wake = None;
@@ -196,19 +203,19 @@ mod tests {
     fn cycle_grows_and_shrinks_and_restarts_on_return_from_progress() {
         let mut motion = Motion::default();
         let ring = Ring::default();
-        let (a, b, wake) = motion.arc(ring, Some(5.));
+        let (a, b, wake) = motion.arc(ring, Some(5.), false);
         assert_eq!((a, wake), (b, Some(FRAME)));
-        let (a, b, _) = motion.arc(ring, Some(6.25));
+        let (a, b, _) = motion.arc(ring, Some(6.25), false);
         assert!((b - a - 2. * PI).abs() < 1e-10);
-        let (a, b, _) = motion.arc(ring, Some(7.5));
+        let (a, b, _) = motion.arc(ring, Some(7.5), false);
         assert_eq!(a, b);
         let full = Ring {
             progress: Some(1.),
             ..ring
         };
-        assert_eq!(motion.arc(full, Some(8.)).2, Some(0.));
-        assert_eq!(motion.arc(full, Some(9.)).2, None);
-        let (a, b, _) = motion.arc(ring, Some(9.1));
+        assert_eq!(motion.arc(full, Some(8.), false).2, Some(0.));
+        assert_eq!(motion.arc(full, Some(9.), false).2, None);
+        let (a, b, _) = motion.arc(ring, Some(9.1), false);
         assert_eq!(a, b);
     }
 
@@ -228,10 +235,10 @@ mod tests {
             (Ring { inset: 24., ..ring }, bounds, ink),
         ] {
             let mut scene = Scene::default();
-            style.draw(view, frame, color, Some(5.), &mut scene.pen(0, 0));
+            style.draw(view, frame, color, Some(5.), false, &mut scene.pen(0, 0));
             assert!(scene.commands.is_empty());
             assert_eq!(scene.wake, None);
-            ring.draw(view, bounds, ink, Some(6.), &mut scene.pen(0, 0));
+            ring.draw(view, bounds, ink, Some(6.), false, &mut scene.pen(0, 0));
             assert!(matches!(scene.commands.as_slice(), [c] if matches!(c.step, Step::Path { .. })));
             assert_eq!(scene.wake, Some(FRAME));
         }

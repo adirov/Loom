@@ -7,34 +7,8 @@ public enum LoomGlideFollow {
         let count = min(pathTimes.count, pathOffsets.count)
         guard count > 0 else { return ([], []) }
         var last = base
-        if loomRustControls {
-            let path = LoomGlidePlan.read(loom_follow_samples(pathTimes, pathOffsets.map { Double($0) }, count, origin, kinks.map { Double($0) }, kinks.count))
-            return (path.times, path.offsets.map { last = position($0) ?? last; return last - base })
-        }
-        var times: [TimeInterval] = [], values: [CGFloat] = []
-        times.reserveCapacity(count + kinks.count * 2); values.reserveCapacity(count + kinks.count * 2)
-        var crossings: [CGFloat] = []
-        crossings.reserveCapacity(kinks.count)
-        for index in 0 ..< count {
-            let time = pathTimes[index], track = origin + pathOffsets[index]
-            if index > 0 {
-                let previous = origin + pathOffsets[index - 1], previousTime = pathTimes[index - 1]
-                crossings.removeAll(keepingCapacity: true)
-                for kink in kinks where (previous - kink) * (track - kink) < 0 {
-                    crossings.append((kink - previous) / (track - previous))
-                }
-                if crossings.count > 1 { crossings.sort() }
-                for progress in crossings {
-                    last = position(previous + (track - previous) * progress) ?? last
-                    times.append(previousTime + (time - previousTime) * Double(progress))
-                    values.append(last - base)
-                }
-            }
-            last = position(track) ?? last
-            times.append(time)
-            values.append(last - base)
-        }
-        return (times, values)
+        let path = LoomGlidePlan.read(loom_follow_samples(pathTimes, pathOffsets.map { Double($0) }, count, origin, kinks.map { Double($0) }, kinks.count))
+        return (path.times, path.offsets.map { last = position($0) ?? last; return last - base })
     }
 }
 
@@ -47,23 +21,19 @@ package struct LoomGlideTrail: Equatable {
 
     package let times: [TimeInterval], positions: [CGFloat], base: CGFloat, begin: TimeInterval, span: TimeInterval
 
-    package var keyTimes: [Double] { times.map { loomRustControls ? loom_follow_fraction($0, times[0], span) : ($0 - times[0]) / span } }
+    package var keyTimes: [Double] { times.map { loom_follow_fraction($0, times[0], span) } }
 
     package func matches(_ times: [TimeInterval], _ values: [CGFloat], base: CGFloat) -> Bool {
         guard times.count == self.times.count, values.count == positions.count else { return false }
-        if loomRustControls { return times.indices.allSatisfy { loom_trail_match(times[$0], self.times[$0], values[$0], positions[$0], base) } }
-        for index in times.indices where abs(times[index] - self.times[index]) > 0.000001 || abs(values[index] + base - positions[index]) > 0.001 {
-            return false
-        }
-        return true
+        return times.indices.allSatisfy { loom_trail_match(times[$0], self.times[$0], values[$0], positions[$0], base) }
     }
 
     package static func step(from current: LoomGlideTrail?, times: [TimeInterval], values: [CGFloat], base: CGFloat, begin: (TimeInterval) -> TimeInterval) -> Step {
         guard let first = times.first, let last = times.last, values.contains(where: { abs($0) > 0.01 }) else { return .stop }
         if let current, current.matches(times, values, base: base) {
-            let shift = loomRustControls ? CGFloat(loom_trail_step(base, current.base)) : current.base - base
+            let shift = CGFloat(loom_trail_step(base, current.base))
             return shift == 0 ? .keep : .shift(shift, current)
         }
-        return .install(LoomGlideTrail(times: times, positions: values.map { $0 + base }, base: base, begin: begin(first), span: loomRustControls ? loom_trail_span(last, first) : max(last - first, 1.0 / 240)))
+        return .install(LoomGlideTrail(times: times, positions: values.map { $0 + base }, base: base, begin: begin(first), span: loom_trail_span(last, first)))
     }
 }

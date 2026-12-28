@@ -894,3 +894,19 @@ fn key_frames_move_the_stroke_of_a_dashed_or_uneven_border() {
         assert_eq!(border(id), (2.0, None, false, Vec::new()), "{id}");
     }
 }
+
+#[test]
+fn a_view_at_rest_is_drawn_as_the_model_and_not_as_a_frame_of_its_keyframes() {
+    let data = bytes(include_str!("fixtures/view-clock.txt").lines().next().unwrap().strip_prefix("page ").unwrap());
+    let mut session = Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let mut page = PageLayout::default();
+    page.show(&mut session, &mut Cells, VIEWPORT).unwrap();
+    let mut model = Scene::default();
+    page.scene(VIEWPORT, Grid::default(), &mut model);
+    for (rests, time) in [(false, 1.), (false, 1.5), (true, 1.), (true, 1.5)] {
+        let mut scene = Scene::default();
+        page.scene_at(Stage { rests, ..Stage::at(time) }, VIEWPORT, Grid::default(), &mut scene);
+        assert_eq!(format!("{:?}", scene.commands) == format!("{:?}", model.commands), rests, "{time}");
+        assert_eq!(scene.wake.is_none(), rests, "{time}");
+    }
+}

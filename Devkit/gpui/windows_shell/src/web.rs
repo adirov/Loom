@@ -7,15 +7,16 @@ use webview2_com::{Microsoft::Web::WebView2::Win32::*, *};
 use windows::{
     Win32::{
         Foundation::{E_FAIL, E_INVALIDARG, HWND, LPARAM, LRESULT, RECT, WPARAM},
-        Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, RGN_DIFF, SetWindowRgn},
+        Graphics::Gdi::{CombineRgn, CreateRectRgn, CreateRectRgnIndirect, DeleteObject, RGN_DIFF, SetWindowRgn},
         System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx},
         UI::{
             HiDpi::GetDpiForWindow,
             Input::KeyboardAndMouse::{EnableWindow, GetActiveWindow, GetFocus, IsWindowEnabled, SetFocus},
             Shell::{DefSubclassProc, SHCreateMemStream, SetWindowSubclass},
             WindowsAndMessaging::{
-                CreateWindowExW, DestroyWindow, GetParent, HWND_MESSAGE, HWND_TOP, IsChild, IsWindow, MoveWindow, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-                SetParent, SetWindowPos, ShowWindow, USER_DEFAULT_SCREEN_DPI, WINDOW_EX_STYLE, WM_LBUTTONDOWN, WM_PARENTNOTIFY, WM_RBUTTONDOWN, WS_CHILD, WS_CLIPCHILDREN,
+                CreateWindowExW, DestroyWindow, GW_HWNDPREV, GetParent, GetWindow, HWND_MESSAGE, HWND_TOP, IsChild, IsWindow, MoveWindow, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE,
+                SWP_NOMOVE, SWP_NOSIZE, SetParent, SetWindowPos, ShowWindow, USER_DEFAULT_SCREEN_DPI, WINDOW_EX_STYLE, WM_LBUTTONDOWN, WM_PARENTNOTIFY, WM_RBUTTONDOWN, WS_CHILD,
+                WS_CLIPCHILDREN,
             },
         },
     },
@@ -109,6 +110,8 @@ pub struct Page {
     scripts: Cell<usize>,
     wanted: Cell<Option<i32>>,
     shown: Cell<bool>,
+    placed: RefCell<(Area, Vec<RECT>)>,
+    unseen: Cell<Option<HWND>>,
     opened: Cell<bool>,
     ended: Cell<bool>,
     closed: Cell<bool>,
@@ -147,8 +150,7 @@ pub fn header_lines(headers: &[(String, String)]) -> String {
 }
 
 impl Page {
-    pub fn open(options: Options, client: Box<dyn Client>) -> Result<Rc<Self>> {
-        APARTMENT.with(|status| status.ok())?;
+    fn new(options: Options, client: Box<dyn Client>) -> Result<Rc<Self>> {
         unsafe {
             let pane = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
@@ -173,16 +175,24 @@ impl Page {
                 scripts: Cell::default(),
                 wanted: Cell::default(),
                 shown: Cell::default(),
+                placed: RefCell::default(),
+                unseen: Cell::default(),
                 opened: Cell::default(),
                 ended: Cell::default(),
                 closed: Cell::default(),
             });
             PANES.with_borrow_mut(|panes| panes.insert(pane.0 as usize, Rc::downgrade(&page)));
             SetWindowSubclass(pane, Some(notice), 1, 0).ok()?;
-            page.create()?;
-            page.opened.set(true);
-            if page.ended.get() { Err(E_FAIL.into()) } else { Ok(page) }
+            Ok(page)
         }
+    }
+
+    pub fn open(options: Options, client: Box<dyn Client>) -> Result<Rc<Self>> {
+        APARTMENT.with(|status| status.ok())?;
+        let page = Self::new(options, client)?;
+        unsafe { page.create() }?;
+        page.opened.set(true);
+        if page.ended.get() { Err(E_FAIL.into()) } else { Ok(page) }
     }
 
     unsafe fn create(self: &Rc<Self>) -> Result<()> {
@@ -631,29 +641,45 @@ impl Page {
             return self.fail();
         }
         let window = HWND(window as _);
+        let holes: Vec<_> = covers.iter().map(|cover| cover.relative_to(clip)).collect();
+        let (last, known) = self.placed.replace((clip, holes.clone()));
+        let is_new = self.window() != window;
+        let is_cut = is_new || known != holes || !holes.is_empty() && (last.width, last.height) != (clip.width, clip.height);
         let was_disabled;
         let dpi = unsafe {
-            let _ = SetParent(self.pane, Some(window));
-            let _ = MoveWindow(self.pane, clip.x, clip.y, clip.width, clip.height, false);
-            let region = (!covers.is_empty()).then(|| {
-                let region = CreateRectRgn(0, 0, clip.width, clip.height);
-                for cover in covers {
-                    let rect = cover.relative_to(clip);
-                    let cut = CreateRectRgn(rect.left, rect.top, rect.right, rect.bottom);
-                    CombineRgn(Some(region), Some(region), Some(cut), RGN_DIFF);
-                    let _ = DeleteObject(cut.into());
-                }
-                region
-            });
-            if SetWindowRgn(self.pane, region, true) == 0 && let Some(region) = region {
-                let _ = DeleteObject(region.into());
+            if is_new {
+                let _ = SetParent(self.pane, Some(window));
             }
-            was_disabled = EnableWindow(self.pane, reachable).as_bool();
+            if is_new || last != clip {
+                let _ = MoveWindow(self.pane, clip.x, clip.y, clip.width, clip.height, false);
+            }
+            if is_cut {
+                let region = (!holes.is_empty()).then(|| {
+                    let region = CreateRectRgn(0, 0, clip.width, clip.height);
+                    for hole in &holes {
+                        let cut = CreateRectRgnIndirect(hole);
+                        CombineRgn(Some(region), Some(region), Some(cut), RGN_DIFF);
+                        let _ = DeleteObject(cut.into());
+                    }
+                    region
+                });
+                if SetWindowRgn(self.pane, region, true) == 0 && let Some(region) = region {
+                    let _ = DeleteObject(region.into());
+                }
+            }
+            was_disabled = !IsWindowEnabled(self.pane).as_bool();
+            if was_disabled == reachable {
+                let _ = EnableWindow(self.pane, reachable);
+            }
             if !reachable && self.has_keys() {
                 let _ = SetFocus(Some(window));
             }
-            let _ = SetWindowPos(self.pane, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
-            let _ = ShowWindow(self.pane, SW_SHOWNA);
+            if GetWindow(self.pane, GW_HWNDPREV).is_ok() {
+                let _ = SetWindowPos(self.pane, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
+            }
+            if is_new {
+                let _ = ShowWindow(self.pane, SW_SHOWNA);
+            }
             GetDpiForWindow(window)
         };
         self.show(true, Some((area.relative_to(clip), zoom(scale, dpi))));
@@ -665,6 +691,14 @@ impl Page {
     pub fn moved(&self) {
         if self.shown.get() {
             self.show(true, None);
+        }
+    }
+
+    pub fn seen(&self, window: u64, seen: bool) {
+        let window = HWND(window as _);
+        if self.window() == window {
+            self.unseen.set((!seen).then_some(window));
+            self.moved();
         }
     }
 
@@ -718,6 +752,7 @@ impl Page {
     }
 
     fn show(&self, visible: bool, place: Option<(RECT, f64)>) {
+        let visible = visible && self.unseen.get() != Some(self.window());
         self.enqueue(move |page, _| {
             if let Some(controller) = &*page.controller.borrow() {
                 unsafe {
@@ -808,7 +843,59 @@ fn hear(page: &Weak<Page>, args: Option<ICoreWebView2WebMessageReceivedEventArgs
 
 #[cfg(test)]
 mod tests {
-    use super::{Area, RECT, zoom};
+    use super::*;
+    use windows::Win32::{
+        Graphics::Gdi::{COMPLEXREGION, GetWindowRgnBox, RGN_ERROR},
+        UI::WindowsAndMessaging::{WM_WINDOWPOSCHANGING, WS_POPUP},
+    };
+
+    thread_local!(static CHANGES: Cell<usize> = const { Cell::new(0) });
+
+    struct Quiet;
+
+    impl Client for Quiet {
+        fn allows(&self, _: Navigation) -> bool {
+            false
+        }
+        fn takes(&self, _: u32, _: bool) -> bool {
+            false
+        }
+        fn receive(&self, _: Event) {}
+    }
+
+    unsafe extern "system" fn count(pane: HWND, message: u32, first: WPARAM, second: LPARAM, _: usize, _: usize) -> LRESULT {
+        if message == WM_WINDOWPOSCHANGING {
+            CHANGES.set(CHANGES.get() + 1);
+        }
+        unsafe { DefSubclassProc(pane, message, first, second) }
+    }
+
+    #[test]
+    fn a_page_is_only_told_what_changed_about_its_place() {
+        unsafe {
+            let window = CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), PCWSTR::null(), WS_POPUP, 0, 0, 400, 300, None, None, None, None).unwrap();
+            let [page, other] = [(); 2].map(|()| Page::new(Options::default(), Box::new(Quiet)).unwrap());
+            let _ = SetWindowSubclass(page.pane, Some(count), 2, 0);
+            let place = |page: &Page, y, height, covers: &[Area]| {
+                CHANGES.set(0);
+                let area = Area { x: 0, y, width: 200, height };
+                page.place(window.0 as u64, area, area, 1., covers, true);
+                let mut place = RECT::default();
+                (CHANGES.get(), GetWindowRgnBox(page.pane, &mut place), GetWindow(page.pane, GW_HWNDPREV).is_err())
+            };
+            let cover = [Area { x: 50, y: 40, width: 20, height: 20 }];
+            place(&page, 0, 100, &[]);
+            let steps = [(0, 100, &[][..]), (10, 100, &[]), (10, 120, &[]), (10, 120, &cover), (10, 120, &cover), (10, 140, &cover), (10, 140, &[])];
+            let known = steps.map(|(y, height, covers)| place(&page, y, height, covers));
+            let (plain, cut) = (RGN_ERROR, COMPLEXREGION);
+            assert_eq!(known, [(0, plain, true), (1, plain, true), (1, plain, true), (1, cut, true), (0, cut, true), (2, cut, true), (1, plain, true)]);
+            place(&other, 0, 100, &[]);
+            assert_eq!(place(&page, 10, 140, &[]), (1, plain, true));
+            page.hide();
+            assert_eq!(place(&page, 10, 140, &cover), (3, cut, true));
+            let _ = DestroyWindow(window);
+        }
+    }
 
     #[test]
     fn a_cover_is_relative_to_the_clipped_page() {

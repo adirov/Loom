@@ -5,7 +5,43 @@ use std::{collections::HashMap, sync::Mutex};
 
 const PAGE: &str = "4c4f4f4d040002000723666630303030000000000002110003110005010a0003c8010b0003f02e000c00020a0003c8010b0003900301000100000700";
 
-extern "C" fn accept(_: usize, _: u32, _: u64, _: u64, _: u32, _: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
+thread_local! { static REPAINTED: std::cell::RefCell<Vec<u64>> = const { std::cell::RefCell::new(Vec::new()) }; }
+
+pub(crate) fn follows_scroll(handle: u64, page: u64, row: (u32, u32)) -> bool {
+    let scroll = crate::with_page_snapshot(page, |s| s.session.instances().iter()
+        .position(|i| i.kind == Kind::Scroll as u8).unwrap()).unwrap();
+    let group = super::slide::inside_layers(handle, page, u32::MAX, scroll as u32).unwrap();
+    let row = super::slide::inside_layers(handle, page, row.0, row.1).unwrap();
+    assert!(!group.is_empty() && !row.is_empty());
+    row.iter().any(|id| group.contains(id))
+}
+
+pub(crate) fn sample_rows(handle: u64, page: u64, target: u64) -> (usize, usize) {
+    REPAINTED.with_borrow_mut(Vec::clear);
+    present(handle, page, 2., 1, accept).unwrap();
+    let state = crate::find::<Mutex<Presenter>>(handle).unwrap();
+    let state = state.lock().unwrap();
+    crate::with_page_snapshot(page, |s| {
+        let items = s.session.instances();
+        let at = items.iter().position(|item| item.identity.0 == target).unwrap();
+        let row = s.layout.element(at).unwrap();
+        let mut other = 0;
+        let mut moving = 0;
+        for (id, node) in &state.previous.nodes {
+            if is_root(*id) { continue; }
+            let Some(element) = s.layout.element(node.instance as usize) else { continue };
+            if s.layout.is_inside(element, row) {
+                moving += 1;
+            } else if row != element && !s.layout.is_inside(row, element) && REPAINTED.with_borrow(|ids| ids.contains(id)) {
+                other += 1;
+            }
+        }
+        (moving, other)
+    }).unwrap()
+}
+
+extern "C" fn accept(track: usize, event: u32, id: u64, _: u64, _: u32, _: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
+    if track == 1 && event == 2 { REPAINTED.with_borrow_mut(|ids| ids.push(id)); }
     true
 }
 
@@ -64,17 +100,12 @@ fn away_from_its_edges_a_page_slides_only_as_far_as_it_looked_ahead() {
 
 #[test]
 fn a_grid_and_its_raised_heading_slide_without_repainting() {
-    use std::cell::Cell;
-    thread_local! { static COUNTS: Cell<[usize; 3]> = const { Cell::new([0; 3]) }; }
-    extern "C" fn count(_: usize, event: u32, _: u64, _: u64, _: u32, s: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
-        let mut counts = COUNTS.get();
-        match event {
-            2 => counts[0] += 1,
-            8 | 9 if s.inner[1] != 0. => counts[1] += 1,
-            8 | 9 => counts[2] += 1,
-            _ => {}
+    use std::cell::RefCell;
+    thread_local! { static SENT: RefCell<Vec<(u32, u64, [f64; 2])>> = const { RefCell::new(Vec::new()) }; }
+    extern "C" fn record(_: usize, event: u32, id: u64, _: u64, _: u32, s: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
+        if matches!(event, 2 | 8 | 9) {
+            SENT.with_borrow_mut(|updates| updates.push((event, id, s.inner)));
         }
-        COUNTS.set(counts);
         true
     }
     let page = motion_tests::hosted(motion_tests::test_page(r##"
@@ -90,14 +121,25 @@ fn a_grid_and_its_raised_heading_slide_without_repainting() {
         }.fillHeight()
     "##));
     let scroll = crate::with_page_snapshot(page, |s| s.session.instances().iter().position(|one| one.kind == Kind::Scroll as u8)).flatten().unwrap() as u32;
-    let id = open().id;
     scroll_on(page, scroll, true);
-    assert_eq!(present(id, page, 2., 0, accept), Some(1));
-    for step in 1..=60 {
-        assert_eq!(slide::slide(id, page, scroll, f64::from(step * 2), 2., 0, count), Some(true), "step {step}");
+    for (raised, planes) in [(false, 1), (true, 2)] {
+        let id = open().id;
+        assert_eq!(super::raise_in_scrolls(id, raised), Some(()));
+        assert_eq!(present(id, page, 2., 0, accept), Some(1));
+        let mut clips = slide::inside_layers(id, page, u32::MAX - 1, 0).unwrap();
+        assert_eq!(clips.len(), planes);
+        clips.sort_unstable();
+        for step in 1..=60 {
+            let distance = f64::from(step * 2);
+            assert_eq!(slide::slide(id, page, scroll, distance, 2., 0, record), Some(true), "step {step}");
+            let mut updates = SENT.take();
+            updates.sort_unstable_by_key(|&(_, layer, _)| layer);
+            let expected: Vec<_> = clips.iter().map(|&layer| (8, layer, [0., distance])).collect();
+            assert_eq!(updates, expected, "raised {raised}, step {step}");
+        }
+        assert!(crate::free(id));
     }
-    assert_eq!(COUNTS.get(), [0, 120, 0]);
-    assert!(crate::free(id) && crate::free(page));
+    assert!(crate::free(page));
 }
 
 #[test]

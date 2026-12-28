@@ -13,6 +13,62 @@ fn half_precision_rounding() {
     assert_eq!(sdf::half_bits(1.0), 0x3c00);
     assert_eq!(sdf::half_bits(-0.0), 0x8000);
     assert_eq!(sdf::half_bits(f32::NAN), 0x7e00);
+    assert_eq!(sdf::half_bits(-f32::NAN), 0x7e00);
+    let edges = [
+        0.0f32,
+        -0.0,
+        f32::from_bits(0x32ff_ffff),
+        f32::from_bits(0x3300_0000),
+        f32::from_bits(0x3300_0001),
+        f32::from_bits(0x3380_0000),
+        f32::from_bits(0x33c0_0000),
+        f32::from_bits(0x3400_0000),
+        f32::from_bits(0x3440_0000),
+        f32::from_bits(0x387f_e000),
+        f32::from_bits(0x387f_f000),
+        f32::from_bits(0x3880_0000),
+        f32::from_bits(0x3f80_1000),
+        f32::from_bits(0x3f80_3000),
+        f32::from_bits(0x477f_efff),
+        f32::from_bits(0x477f_f000),
+        65504.0,
+        65519.0,
+        65520.0,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NAN,
+    ];
+    let mut signed = Vec::with_capacity(edges.len() * 2);
+    for x in edges {
+        signed.push(x);
+        signed.push(-x);
+    }
+    let expected: Vec<u8> = signed
+        .iter()
+        .flat_map(|&x| {
+            let bits = if x.is_nan() {
+                0x7e00
+            } else {
+                let r = half_round(x);
+                if r == 0.0 {
+                    if r.is_sign_negative() { 0x8000 } else { 0 }
+                } else if r.is_infinite() {
+                    if r < 0.0 { 0xfc00 } else { 0x7c00 }
+                } else {
+                    let sign: u16 = if r < 0.0 { 0x8000 } else { 0 };
+                    let a = r.abs();
+                    if a < loom_glass::HALF_NORMAL_MIN {
+                        sign | (a / loom_glass::HALF_STEP).round() as u16
+                    } else {
+                        let b = a.to_bits();
+                        sign | ((((b >> 23) as u16) - 112) << 10) | (((b & 0x7f_ffff) >> 13) as u16)
+                    }
+                }
+            };
+            bits.to_le_bytes()
+        })
+        .collect();
+    assert_eq!(sdf::halves(&signed), expected);
 }
 
 #[test]
@@ -122,4 +178,20 @@ fn a_headroom_that_is_not_a_number_counts_as_none() {
     assert_eq!(hdr_factor(&inputs, 2.0), 1.0);
     inputs.numbers.set(Number::MaxHeadroom, 3.0);
     assert_eq!(hdr_factor(&inputs, 2.0), 0.5);
+}
+
+#[test]
+fn metal_glow_tables_match_the_renderer() {
+    use loom_glass::glow::{NOISE, NOISE_SIDE, SHADOW_TEXELS};
+
+    let metal = include_str!("../../../Sources/LoomUI/Shaders/LoomMetalGlass.metal");
+    assert_eq!(NOISE.len(), NOISE_SIDE * NOISE_SIDE);
+    assert_eq!(NOISE.len(), 1024);
+    assert_eq!(&NOISE[..8], &[74, 170, 167, 178, 128, 128, 147, 117]);
+    assert_eq!(SHADOW_TEXELS.len(), 21780);
+    for (name, bytes) in [("gc_noise_a", NOISE), ("gc_shadow_a", SHADOW_TEXELS)] {
+        let values = bytes.iter().map(u8::to_string).collect::<Vec<_>>().join(",");
+        let declaration = format!("constant uchar {name}[{}] = {{{values}}};", bytes.len());
+        assert!(metal.contains(&declaration), "{name}");
+    }
 }

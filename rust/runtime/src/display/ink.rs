@@ -105,7 +105,7 @@ impl InkPlan {
                 Effect::Clip(shell) => {
                     damage = Some(damage.map_or(shell.frame, |d| crossing(d, shell.frame)))
                 }
-                Effect::TextReveal { frame, .. } => {
+                Effect::Capture(frame) | Effect::TextReveal { frame, .. } => {
                     damage = Some(damage.map_or(frame, |d| crossing(d, frame)))
                 }
                 Effect::Transform(matrix) => {

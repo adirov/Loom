@@ -48,11 +48,9 @@ extension LoomLayoutState {
         return reader?.size() ?? runtime.root.frame.size
     }
 
-    #if LOOM_NO_SWIFT_ENGINE
     func measurePage(_ runtime: LoomRuntime, _ limit: CGSize) -> CGSize { measureOffscreen(runtime, limit) }
     func placePage(_ runtime: LoomRuntime, in size: CGSize) -> Bool {
         guard var reader = query(runtime, [.string("openingFrames")], size: size) else { return false }
         return LoomRustPage.adoptFrame(runtime.root, &reader) && reader.isAtEnd
     }
-    #endif
 }

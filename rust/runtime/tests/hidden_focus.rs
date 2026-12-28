@@ -277,6 +277,29 @@ fn a_button_that_is_scrolled_away_keeps_the_focus() {
 }
 
 #[test]
+fn the_ring_goes_around_the_control_that_the_host_names() {
+    let mut page = opened(SCROLLED);
+    tab(&mut page, 400.);
+    let button = page.focused_identity();
+    for (named, shown) in [(None, 0), (button, 1), (None, 0)] {
+        assert!(page.ring(named).unwrap());
+        page.step(&[], &[], surface(400.), &mut Lines).unwrap();
+        assert_eq!(rings(&page), shown);
+        assert!(!page.ring(named).unwrap());
+    }
+    assert!(page.ring(Some(loom_runtime::identity::InstanceId(u64::MAX))).is_err());
+}
+
+#[test]
+fn the_ring_of_the_host_leaves_a_field_of_the_page_alone() {
+    let mut page = opened(NAMED_FIELD);
+    tab(&mut page, 400.);
+    assert!(!page.ring(None).unwrap());
+    page.step(&[], &[], surface(400.), &mut Lines).unwrap();
+    assert_eq!(focused_field(&page), "name");
+}
+
+#[test]
 fn the_frame_in_which_the_focus_leaves_runs_everything_once() {
     let surface = |now| Surface { now, reduces_motion: false, ..surface(400.) };
     let [mut focused, mut plain] = [(); 2].map(|_| opened(EVERYTHING_MOVES));

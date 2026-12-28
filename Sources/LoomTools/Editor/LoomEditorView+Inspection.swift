@@ -16,31 +16,6 @@ extension LoomEditorView {
         codeView.refreshSignatureHelp(forceShow: true)
     }
 
-    @discardableResult
-    public func hoverCode(at offset: Int) -> LoomDocEntry? {
-        codeView.popup.hide()
-        return codeView.showHoverDoc(at: offset)
-    }
-
-    @discardableResult
-    public func hoverCode(symbol: String) -> LoomDocEntry? {
-        let range = (codeView.string as NSString).range(of: symbol)
-        guard range.location != NSNotFound else { return nil }
-        return hoverCode(at: range.location + max(0, range.length - 1))
-    }
-
-    @discardableResult
-    public func jumpToDefinition(at offset: Int) -> Bool {
-        codeView.jumpAt(offset: offset)
-    }
-
-    @discardableResult
-    public func jumpToDefinition(symbol: String) -> Bool {
-        let range = (codeView.string as NSString).range(of: symbol)
-        guard range.location != NSNotFound else { return false }
-        return jumpToDefinition(at: range.location + max(0, range.length - 1))
-    }
-
     public func type(_ text: String) {
         window?.makeFirstResponder(codeView)
         codeView.type(text)

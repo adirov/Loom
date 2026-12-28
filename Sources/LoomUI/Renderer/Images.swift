@@ -2,6 +2,7 @@ import CLoomHost
 import Foundation
 @_spi(LoomDesktop) import LoomCompiler
 import LoomCore
+@_spi(LoomDesktop) import LoomUI
 
 final class PathShape {
     let content: VectorContent
@@ -134,6 +135,20 @@ public final class Images {
         loom_host_page_font_source { name in
             guard let (size, weight) = Screen.rustResourceOwner?.theme.fonts[String(cString: name)] else { return LoomPageFont() }
             return LoomPageFont(size: Double(size), weight: Palette.weight(weight))
+        }
+        loom_host_page_family_source { weight, isHost in
+            let spec = FontSpec(weight: LoomFontWeight(number: weight).name, design: isHost ? FontSpec.designCode(.string("app")) : 0)
+            Screen.rustResourceOwner?.theme.face(spec).family.withCString(loom_host_page_family)
+        }
+        loom_host_page_text_emoji_source { host, generation in
+            guard let view = Screen.rustResourceOwner?.hostingView, let text = view.hostText(id: String(cString: host)), text.generation == generation else { return }
+            let items = text.layout.emojiRects.filter { !$0.id.isEmpty && !$0.id.contains("\n") }
+            let places: [Double] = items.flatMap { [Double($0.rect.minX), Double($0.rect.minY), Double($0.rect.width), Double($0.rect.height), $0.spoiler ? 1 : 0] }
+            let tint = text.layout.inlineMediaTint.flatMap(Ink.init).map(\.packed) ?? 0
+            places.withUnsafeBufferPointer { places in
+                loom_host_page_text_emoji(Double(text.layout.size.width), Double(text.layout.size.height), tint, items.map(\.id).joined(separator: "\n"),
+                                          LoomPageEmojiPlaces(data: places.baseAddress ?? UnsafePointer<Double>(bitPattern: 8)!, length: places.count))
+            }
         }
         loom_host_page_image_source { name, mode, width, height, scale, current in
             guard let screen = Screen.rustResourceOwner else { return LoomPageImage() }
@@ -461,10 +476,27 @@ public final class Images {
         func borrowed(_ picture: HostPicture, template: Bool, isHosted: Bool = false) -> LoomPageImage {
             let size = picture.size
             guard size.width > 0, size.height > 0 else { return LoomPageImage() }
-            return LoomPageImage(id: picture.id, width: size.width, height: size.height, ticket: 0, is_template: template, has_tint: false, is_hosted: isHosted, fallback_tint: 0, fallback_end: 0)
+            var image = LoomPageImage()
+            (image.id, image.width, image.height, image.is_template, image.is_hosted, image.is_lent) = (picture.id, size.width, size.height, template, isHosted, picture.isLent)
+            if let leaving = picture.leaving {
+                let old = HostPicture(id: leaving.id, scale: leaving.scale).size
+                (image.leaving, image.leaving_width, image.leaving_height, image.arrival) = (leaving.id, old.width, old.height, leaving.arrival)
+            }
+            return image
+        }
+        if let id = painter.artworks[name] {
+            var image = LoomPageImage()
+            (image.id, image.width, image.height, image.has_tint) = (id, size.width, size.height, true)
+            return image
         }
         if name == "\u{1f}wallpaper" { return painter.themeWallpaperPicture().map { borrowed(HostPicture(id: $0), template: false) } ?? LoomPageImage() }
         if let picture = painter.swipes.picture(named: name).map({ HostPicture(id: $0) }) ?? hosted(name, size, mode: mode) { return borrowed(picture, template: false, isHosted: true) }
+        if let source = painter.mediaPlayers.source(name) {
+            if source.isData, source.kind == "lottie" {
+                return registeredPicture(source).map { borrowed(HostPicture(id: $0.image.id), template: false, isHosted: true) } ?? LoomPageImage()
+            }
+            if let id = picture(name) ?? picture(source.identity) { return borrowed(HostPicture(id: id), template: false) }
+        }
         switch art(name) {
         case let .bitmap(id, scale)?: return borrowed(HostPicture(id: id, scale: scale), template: takesInk(name))
         case let .vector(vector, icon)?:
@@ -477,15 +509,19 @@ public final class Images {
             let tint = icon.tint.map { painter.palette.ink($0, "text").packed }, hasPlate = icon.base != nil
             guard let pixels = vector.pixels(width: width, height: height, current: current, icon: icon, plate: icon.base.flatMap { painter.palette.ink($0.color) }, tint: tint) else { return LoomPageImage() }
             let made = loom_image_derived_made(pixels, pixels.count, UInt32(width))
-            return LoomPageImage(id: made.id, width: natural.width, height: natural.height, ticket: made.ticket, is_template: takesInk(name), has_tint: tint != nil || hasPlate, is_hosted: false, fallback_tint: hasPlate ? 0 : tint ?? 0, fallback_end: 0)
+            var image = LoomPageImage()
+            (image.id, image.width, image.height, image.ticket) = (made.id, natural.width, natural.height, made.ticket)
+            (image.is_template, image.has_tint, image.fallback_tint) = (takesInk(name), tint != nil || hasPlate, hasPlate ? 0 : tint ?? 0)
+            return image
         case nil:
-            let first, last: UInt32
+            var image = LoomPageImage()
             switch awaits(name) ? .empty : painter.stand(name) {
-            case .empty: return LoomPageImage()
-            case .track: (first, last) = (painter.placeholderTrack.packed, 0)
-            case let .person(gradient, _): (first, last) = (gradient.stops[0].ink.packed, gradient.stops[1].ink.packed)
+            case .empty: return image
+            case .track: image.fallback_tint = painter.placeholderTrack.packed
+            case let .person(gradient, _): (image.fallback_tint, image.fallback_end) = (gradient.stops[0].ink.packed, gradient.stops[1].ink.packed)
             }
-            return LoomPageImage(id: 0, width: size.width, height: size.height, ticket: 0, is_template: false, has_tint: true, is_hosted: false, fallback_tint: first, fallback_end: last)
+            (image.width, image.height, image.has_tint) = (size.width, size.height, true)
+            return image
         }
     }
 

@@ -119,7 +119,13 @@ impl RowDrag {
     }
 
     pub fn slide(&self, row: InstanceId, now: f64) -> Point {
-        Slide::left(self.slides.iter().find(|(id, _)| *id == row).map(|(_, slide)| slide), now)
+        Slide::left(
+            self.slides
+                .binary_search_by_key(&row.0, |&(id, _)| id.0)
+                .ok()
+                .map(|at| &self.slides[at].1),
+            now,
+        )
     }
 
     pub fn moves(&self, now: f64) -> bool {
@@ -129,6 +135,13 @@ impl RowDrag {
 
     pub fn due(&self) -> Option<f64> {
         self.due
+    }
+}
+
+impl PageLayout {
+    pub fn lifted_offset(&self, e: u32) -> Option<Point> {
+        let drag = self.row_drag.as_deref()?.shown()?;
+        self.is_inside(e, drag.row).then(|| Point { x: drag.at.x - drag.slot.x, y: drag.at.y - drag.slot.y })
     }
 }
 
@@ -160,7 +173,13 @@ fn views(tree: &Tree, row: u32, see: &mut impl FnMut(u32)) {
 
 fn slot(tree: &Tree, row: u32) -> Frame {
     let mut slot = None;
-    views(tree, row, &mut |view| slot = joined(slot, tree.n(view).frame));
+    let mut dividers = None;
+    views(tree, row, &mut |view| {
+        let node = tree.n(view);
+        let rect = if node.kind == Kind::Divider { &mut dividers } else { &mut slot };
+        *rect = joined(*rect, node.frame);
+    });
+    let slot = slot.or(dividers);
     slot.unwrap_or_default()
 }
 
@@ -213,8 +232,22 @@ fn earlier(index: usize, from: usize, to: usize) -> usize {
 }
 
 impl Page<'_> {
-    pub(super) fn takes_rows(&self, inputs: &[TimedInput<'_>]) -> bool {
+    pub fn row_hold(&self) -> Option<(f64, f64)> {
+        let drag = self.layout.row_drag.as_deref()?;
+        if drag.is_lifted() { return None; }
+        Some((drag.due?, HOLD))
+    }
+
+    pub fn is_reordering(&self) -> bool {
         self.layout.row_drag.is_some()
+    }
+
+    pub fn lifted_row_hole(&self) -> Option<usize> {
+        self.layout.row_drag.as_ref().filter(|drag| drag.is_lifted()).map(|drag| drag.row.drag.hole())
+    }
+
+    pub(super) fn takes_rows(&self, inputs: &[TimedInput<'_>]) -> bool {
+        self.is_reordering()
             || inputs.iter().any(|input| matches!(input.event, Input::Press { .. } | Input::ClickPress { .. }))
                 && self.session.properties().iter().any(|property| property.key == key::ON_MOVE)
     }
@@ -630,6 +663,7 @@ impl Page<'_> {
                 drag.slides.push((self.layout.identity(row), slide));
             }
         }
+        drag.slides.sort_unstable_by_key(|&(id, _)| id.0);
         drag.gap = Slide::new(moved(place.origin(), gap), new.origin(), curve, now);
         drag.corners = Slide::new(moved(new.origin(), corners), place.origin(), Curve::named("easeOut", 0.18, 0.), now);
         Ok(())

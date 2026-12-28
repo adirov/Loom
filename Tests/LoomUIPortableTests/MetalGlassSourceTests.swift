@@ -1,4 +1,3 @@
-import LoomCore
 import XCTest
 @testable import LoomUI
 
@@ -15,14 +14,6 @@ final class MetalGlassSourceTests: XCTestCase {
         }
         for name in ["lg_capture", "lg_copy_blur", "lg_downsample"] {
             XCTAssertTrue(pyramid.contains("kernel void " + name + "("), name)
-        }
-    }
-
-    func testEmbeddedGlowTablesMatchTheirDeclaredSizesAndBytes() throws {
-        let program = try Self.source("LoomMetalGlass")
-        for (name, bytes) in [("gc_noise_a", MetalGlassGlowTables.noise), ("gc_shadow_a", MetalGlassGlowTables.shadowTexels)] {
-            let declaration = "constant uchar \(name)[\(bytes.count)] = {\(bytes.map(String.init).joined(separator: ","))};"
-            XCTAssertTrue(program.contains(declaration), name)
         }
     }
 }

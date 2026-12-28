@@ -340,6 +340,12 @@ fn opaque([red, green, blue, _]: Rgba) -> Rgba {
 }
 
 impl Wallpaper {
+    pub(crate) fn reads_theme(&self) -> bool { self.colors.is_none() }
+
+    fn phase(&self, theme_phase: i64) -> i64 {
+        self.phase.unwrap_or(if self.reads_theme() { theme_phase } else { 0 })
+    }
+
     pub(super) fn read(fields: &Fields<'_>, theme: &mut Theme, longest: f64) -> Result<Option<Self>> {
         let pattern: Arc<str> = fields.input("pattern")?.text().unwrap_or("").into();
         let colors = match fields.find("colors")? {
@@ -427,7 +433,7 @@ impl Wallpaper {
             }
             _ => {
                 let colors: Vec<_> = colors.iter().map(|c| [c[0] as f32, c[1] as f32, c[2] as f32]).collect();
-                let phase = self.phase.unwrap_or(if self.colors.is_none() { host.1 } else { 0 });
+                let phase = self.phase(host.1);
                 let found = pen.turns(id).picture(&colors, phase, self.duration, [width, height], time);
                 if let Some((picture, moves)) = found {
                     let (dx, dy) = (width / f64::from(picture.width - 2), height / f64::from(picture.height - 2));
@@ -458,6 +464,17 @@ impl Wallpaper {
         };
         let pattern = pen.pattern(pattern);
         pen.put(Step::Pattern { shell, pattern, frame });
+    }
+}
+
+impl crate::layout::page::PageLayout {
+    pub fn wallpaper_phase(&self, element: u32) -> Option<i64> {
+        let paper = self.effects.get(&element)?.wallpaper()?;
+        Some(paper.phase(self.wallpaper.1))
+    }
+
+    pub fn needs_theme_wallpaper(&self) -> bool {
+        self.effects.has_theme_wallpaper()
     }
 }
 

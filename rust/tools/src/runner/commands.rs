@@ -111,11 +111,20 @@ impl Screen<'_> {
                     .map(|(k, v)| (k.to_string(), v.clone()))
                     .collect()
             }
-            ("handle", Value::Record(_)) => {
-                args.pos.push(value.field("name").clone());
-                if value.contains("args") {
-                    args.named
-                        .insert("args".into(), value.field("args").clone());
+            ("handle", Value::Record(fields)) => {
+                let Some(handler) = fields.get("name").filter(|_| {
+                    fields
+                        .iter()
+                        .all(|(k, _)| matches!(k.as_ref(), "name" | "args"))
+                }) else {
+                    return Err(
+                        "a handle action is {\"handle\": \"name\"} or {\"handle\": {\"name\": \"name\", \"args\": […]}}"
+                            .into(),
+                    );
+                };
+                args.pos.push(handler.clone());
+                if let Some(extra) = fields.get("args") {
+                    args.named.insert("args".into(), extra.clone());
                 }
             }
             (_, Value::List(items)) => args.pos = items.as_ref().clone(),
@@ -123,7 +132,7 @@ impl Screen<'_> {
         }
         self.execute(args)
     }
-    fn hidden_reason(&self, i: usize, id: &str, with_duplicates: bool) -> Option<String> {
+    pub(super) fn hidden_reason(&self, i: usize, id: &str, with_duplicates: bool) -> Option<String> {
         let (frame, visible) = self.viewport.bounds(i);
         if visible && !self.ancestors(i).any(|j| self.hidden(j)) {
             return None;
@@ -534,5 +543,64 @@ impl Screen<'_> {
                 fixture::COMMANDS.join(", ")
             )),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{check::Environment, files, json, runner::prepare, scenario::Scenario};
+    use loom_compiler::Options;
+
+    #[test]
+    fn handle_action_object_requires_name_and_rejects_unknown_keys() {
+        let env = Environment::default();
+        let options = Options {
+            libraries: &env.libraries,
+            trust: env.trust,
+            prelude: env.prelude.as_ref(),
+            resolver: None,
+            source_id: None,
+            lints: false,
+            pixels: false,
+        };
+        let compiled = files::compile_file(
+            r#"state count = 0
+on saved(n) { count = count + (n ?? 1) }
+Text(count).id("count")
+"#,
+            &options,
+            false,
+        )
+        .unwrap();
+        let page = prepare(
+            compiled.document,
+            &env.libraries,
+            &env,
+            compiled.document_functions,
+        )
+        .unwrap();
+        let expected =
+            r#"a handle action is {"handle": "name"} or {"handle": {"name": "name", "args": […]}}"#;
+        let scenario = Scenario::default();
+
+        Screen::run(&page, &scenario, |screen| {
+            let unknown_key = json::parse(r#"{"handle":{"name":"saved","arg":[1]}}"#).unwrap();
+            assert_eq!(screen.action(&unknown_key).unwrap_err(), expected);
+
+            let missing_name = json::parse(r#"{"handle":{"args":[1]}}"#).unwrap();
+            assert_eq!(screen.action(&missing_name).unwrap_err(), expected);
+
+            for raw in [
+                r#"{"handle":"saved"}"#,
+                r#"{"handle":{"name":"saved"}}"#,
+                r#"{"handle":{"name":"saved","args":[2]}}"#,
+            ] {
+                let action = json::parse(raw).unwrap();
+                screen.action(&action).unwrap();
+            }
+            screen.command(&fixture::parse("test \"t\" { expect(count == 4) }", "test").unwrap()[0].steps[0])
+        })
+        .unwrap();
     }
 }

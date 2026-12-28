@@ -17,10 +17,8 @@ final class NativeControlRetireTests: XCTestCase {
         deinit { ReentrantInput.onDeinit?() }
     }
 
-    private final class ReentrantMedia: LoomNativeControl {
+    private final class ReentrantMedia: EmptyControl {
         static var onDeinit: (() -> Void)?
-        let view = NSView()
-        func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
         deinit { ReentrantMedia.onDeinit?() }
     }
 

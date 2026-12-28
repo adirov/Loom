@@ -12,18 +12,26 @@ public extension LoomImage {
     func precomposed(_ color: CGColor? = nil, flipVertical: Bool = false, flipHorizontal: Bool = false, scale: CGFloat = System.backingScale, zoom: CGFloat = 1) -> CGImage {
         nsImage.precomposed(color, flipVertical: flipVertical, flipHorizontal: flipHorizontal, scale: scale, zoom: zoom)
     }
-}
 
-extension LoomImage {
-    static func iconFactory() -> (LoomVector) -> LoomImage? {
+    internal static func iconFactory() -> (LoomVector) -> LoomImage? {
         let raster = LoomIconRaster(byteLimit: 4 << 20, countLimit: 1024)
         return { LoomImage(vector: $0, raster: raster) }
     }
 }
 
 extension LoomCaptureMask {
-    static func make(_ done: @escaping (LoomCaptureMask) -> Void) {
-        make(deliver: LoomImagePipeline.onMain, done)
+    static func make(_ done: @escaping (LoomCaptureMask) -> Void) { make(deliver: LoomImagePipeline.onMain, done) }
+
+    static func blocks(_ layer: CALayer) -> Bool { layer.mask is LoomCaptureMask || layer.mask is Placeholder }
+    static func protect(_ layer: CALayer) {
+        let placeholder = Placeholder()
+        layer.mask = placeholder
+        make { [weak layer, weak placeholder] mask in
+            guard let layer, let placeholder, layer.mask === placeholder else { return }
+            mask.frame = layer.bounds
+            swap(&mask.mask, &placeholder.mask)
+            layer.mask = mask
+        }
     }
 }
 
@@ -34,22 +42,13 @@ extension ImageLayer: LoomImageLoadDisplay {
         set { removeAnimation(forKey: "contents"); applyLoaded(newValue, animated: false) }
     }
     var offeredImage: CGImage? {
-        guard offersShown, let contents else { return nil }
-        let object = contents as AnyObject
-        guard CFGetTypeID(object) == CGImage.typeID else { return nil }
-        return (object as! CGImage)
+        guard offersShown, let contents, CFGetTypeID(contents as AnyObject) == CGImage.typeID else { return nil }
+        return (contents as! CGImage)
     }
     var loadRasterSpace: CGColorSpace? { rasterSpace }
 
     func setPreventsCapture(_ preventsCapture: Bool) {
-        guard preventsCapture, #available(macOS 10.15, *) else { mask = nil; return }
-        let placeholder = LoomCaptureMask.Placeholder()
-        mask = placeholder
-        LoomCaptureMask.make { [weak self, weak placeholder] mask in
-            guard let self, let placeholder, self.mask === placeholder else { return }
-            mask.frame = self.bounds
-            self.mask = mask
-        }
+        if preventsCapture { LoomCaptureMask.protect(self) } else { mask = nil }
     }
 
     func applyLoadedImage(_ image: CGImage?, animated: Bool) {

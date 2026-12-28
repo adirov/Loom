@@ -84,15 +84,14 @@ extension LoomView {
         followedTargets.apply(LoomFollowedAnimations(), to: layer, ownsFilters: layer is LoomLayer)
     }
 
-    func followStaticOpacity(_ control: LoomNativeControl, _ e: Element, _ container: LoomMediaScrollContainer?) {
+    func followStaticOpacity(_ control: LoomNativeControl, _ e: Element, _ container: LoomMediaScrollContainer?, level: Float? = nil) {
         let view = control.view
         if view.layer == nil { view.wantsLayer = true }
         guard runtime.hasOpacity else {
             followedOpacity.reset(view)
             return
         }
-        var product: Float = 1
-        var x: Element? = e
+        var product = level ?? Float(e.style.opacity), x = e.parent
         while let y = x {
             if let container, y.kind == .scroll, mediaContainers[ObjectIdentifier(y)] === container { break }
             product *= Float(y.style.opacity)

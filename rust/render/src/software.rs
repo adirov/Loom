@@ -4,7 +4,7 @@ use crate::{
     geometry::{Affine, Edges},
     list::{Backdrop, BoxShape, Command, DisplayList, Error, Layer, Quad, Surface},
     picture_layer::{CornerClip, PictureLayer},
-    runtime::{Display, Op, RuntimeFrame, packed, rectangle},
+    runtime::{Display, RuntimeFrame, packed},
 };
 use loom_pixels::{Area, Outline, Place, Round, polygon_coverage, round_coverage, round_coverage_below};
 
@@ -12,8 +12,10 @@ mod blend;
 mod glass;
 mod gradients;
 mod layers;
+mod lens;
 mod path;
 mod pictures;
+mod pixels;
 mod shadow;
 mod text;
 mod vector;
@@ -120,9 +122,11 @@ fn render(
         pictures,
         shades,
         scale: surface.scale.into(),
+        fade: 1.,
         effects: surface.effects,
         rounded_clip: false,
         transformed: false,
+        projected: false,
         depth: 0,
         flat_frost: false,
         behind: None,
@@ -146,9 +150,11 @@ struct Painter<'a> {
     pictures: Option<&'a dyn PictureSource>,
     shades: Option<&'a crate::vector::Shades<'a>>,
     scale: f64,
+    fade: f32,
     effects: bool,
     rounded_clip: bool,
     transformed: bool,
+    projected: bool,
     depth: usize,
     flat_frost: bool,
     behind: Option<&'a Behind<'a>>,
@@ -166,9 +172,11 @@ impl<'a> Painter<'a> {
             pictures: self.pictures,
             shades: self.shades,
             scale: self.scale,
+            fade: self.fade,
             effects: self.effects,
             rounded_clip: self.rounded_clip,
             transformed: self.transformed,
+            projected: self.projected,
             depth: self.depth,
             flat_frost: self.flat_frost,
             behind: Some(behind),
@@ -181,9 +189,12 @@ impl<'a> Painter<'a> {
         mut commands: &[Command],
         clip: Edges,
     ) -> Result<(), PaintError> {
-        use PaintError::Unsupported;
         while let Some((&command, rest)) = commands.split_first() {
             commands = rest;
+            if self.fade < 1. && !matches!(command, Command::Group { .. }) && !self.has_pieces(&[command])? {
+                self.faded(image, command, clip)?;
+                continue;
+            }
             match command {
                 Command::Quad(i) => self.quad(image, self.list.quads[i as usize], clip)?,
                 Command::Group { layer, children } => {
@@ -193,59 +204,12 @@ impl<'a> Painter<'a> {
                 }
                 Command::Layers(range) => {
                     for i in range.start..range.start + range.count {
-                        let layer = &self.runtime.display.layers[i as usize];
-                        let bounds = clip.intersect(
-                            Edges::frame(layer.clip).device(self.scale, !self.rounded_clip),
-                        );
-                        let ops = self.runtime.display.ops(i as usize);
-                        let hosted = self.runtime.hosted(layer.instance);
-                        for &op in ops {
-                            if let Op::Picture { frame, radius } = op {
-                                self.placed_picture(image, layer, frame, radius, bounds)?;
-                                continue;
-                            }
-                            if let Op::Text {
-                                frame,
-                                color,
-                                align,
-                            } = op
-                            {
-                                self.text(image, layer, frame, color, align, bounds)?;
-                                continue;
-                            }
-                            if let Op::Vector { .. } = op {
-                                self.vector(image, layer, op, bounds)?;
-                                continue;
-                            }
-                            if let Op::Corners { frame, color } = op {
-                                let (radii, smooth) = self.runtime.resources.corners(layer)?;
-                                if !radii.iter().all(|r| r.is_finite() && *r >= 0.) {
-                                    return Err(Error::Geometry.into());
-                                }
-                                let quad = Quad {
-                                    shape: BoxShape { frame, radii, smooth },
-                                    color: packed(color, layer.opacity),
-                                    ..Default::default()
-                                };
-                                self.quad(image, quad, bounds)?;
-                                continue;
-                            }
-                            let quad = rectangle(op, layer.opacity)
-                                .ok_or(Unsupported("unresolved corners"))?;
-                            self.quad(image, quad, bounds)?;
-                        }
-                        if let Some(page) = hosted {
-                            self.hosted(image, layer, page, bounds)?;
-                        } else if let Some(mut picture) =
-                            self.runtime.hosted_picture(layer.instance)
-                        {
-                            picture.opacity *= layer.opacity as f32;
-                            self.picture(image, picture, bounds)?;
-                        }
+                        self.display_layer(image, i as usize, clip)?;
                     }
                 }
                 Command::Text(i) => self.line(image, self.list.text[i as usize], clip)?,
                 Command::Picture(i) => self.picture(image, self.list.pictures[i as usize], clip)?,
+                Command::Pixels(i) => self.pixels(image, &self.list.pixels[i as usize], clip)?,
                 Command::ShaderFill(i) => {
                     self.shader_fill(image, self.list.shader_fills[i as usize], clip)?
                 }
@@ -254,6 +218,14 @@ impl<'a> Painter<'a> {
                 }
                 Command::Path(i) => self.path(image, i as usize, clip)?,
                 Command::Glass(i) => self.glass(image, self.list.glass[i as usize], clip)?,
+                Command::SegmentPlate(plate) => {
+                    if self.effects {
+                        return Err(PaintError::Unsupported("SegmentsGlass"));
+                    }
+                    if let Some(i) = plate {
+                        self.quad(image, self.list.quads[i as usize], clip)?;
+                    }
+                }
                 Command::Backdrop(i) => {
                     let Backdrop { shape, frost, plate } = self.list.backdrops[i as usize];
                     if !self.effects || !self.frost(image, shape, frost, clip)? {
@@ -288,6 +260,9 @@ impl<'a> Painter<'a> {
                 (clip.intersect(mask.rect), Some(mask), 1.)
             }
             Layer::Opacity(1.) if effect.is_none() => return self.draw(image, children, clip),
+            Layer::Opacity(alpha) if effect.is_none() && self.has_pieces(children)? => {
+                return Self { fade: self.fade * alpha, ..*self }.draw(image, children, clip);
+            }
             Layer::Opacity(alpha) => (effect.map_or(clip, |e| clip.intersect(e.bounds)), None, alpha),
             Layer::Composite(frame) => (
                 clip.intersect(Edges::frame(frame).device(self.scale, false)),
@@ -313,12 +288,14 @@ impl<'a> Painter<'a> {
             Layer::Project(projection) => {
                 return Self {
                     transformed: true,
+                    projected: true,
                     flat_frost: true,
                     ..*self
                 }
                 .projected(image, projection, children, clip);
             }
             Layer::Mask { content, bounds } => return self.masked(image, content, bounds, children, clip),
+            Layer::Strips { content } => return self.strips(image, content, children, clip),
             Layer::Cut { bounds, mode } => return self.cut(image, bounds, mode, children, clip),
             Layer::CrossFade { before, progress } => {
                 return self.crossed(image, before, progress, children, clip);

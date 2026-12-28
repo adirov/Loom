@@ -1,16 +1,14 @@
 import LoomCore
 
 extension LoomView {
-    func projectIntoScene(_ control: LoomNativeControl, frame: CGRect, in content: CALayer?) {
-        guard let projected = control as? LoomSceneProjectedControl else { return }
+    func projectIntoScene(_ projected: LoomSceneProjectedControl, frame: CGRect, in content: CALayer?) {
         guard let content else { return unprojectFromScene(projected) }
-        let id = ObjectIdentifier(projected.projectedView)
-        let plane = sceneProjections[id] ?? Self.projectionPlane()
+        let id = ObjectIdentifier(projected.projectedView), plane = sceneProjections[id] ?? Self.projectionPlane()
         sceneProjections[id] = plane
-        LoomLayerTransaction.begin(animated: false)
-        if plane.superlayer !== content { content.addSublayer(plane) }
-        if plane.frame != frame { plane.frame = frame }
-        LoomLayerTransaction.commit()
+        LoomLayerTransaction.still {
+            if plane.superlayer !== content { content.addSublayer(plane) }
+            if plane.frame != frame { plane.frame = frame }
+        }
         projected.projectedView.mountRenderedLayers(in: plane)
     }
 
@@ -29,8 +27,7 @@ extension LoomView {
 
     private static func projectionPlane() -> CALayer {
         let plane = CALayer()
-        plane.anchorPoint = .zero
-        plane.actions = ["bounds": NSNull(), "position": NSNull(), "sublayers": NSNull(), "onOrderIn": NSNull(), "onOrderOut": NSNull()]
+        plane.anchorPoint = .zero; plane.actions = ["bounds": NSNull(), "position": NSNull(), "sublayers": NSNull(), "onOrderIn": NSNull(), "onOrderOut": NSNull()]
         return plane
     }
 }

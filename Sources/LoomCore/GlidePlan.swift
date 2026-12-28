@@ -37,7 +37,7 @@ package struct LoomGlidePlan {
 
     package init(at time: TimeInterval, from anchor: CGFloat, velocity v: CGFloat, maxY: CGFloat, clipHeight: CGFloat, bounceTop: Bool, bounceBottom: Bool, scale: CGFloat, frames: LoomGlideFrames? = nil) {
         let frames = frames ?? LoomGlideFrames(phase: time, period: Self.replayFramePeriod), scale = max(1, scale)
-        let result = loomRustControls ? loom_glide_new(time, anchor, v, .init(limit: maxY, length: clipHeight, top: bounceTop, bottom: bounceBottom), scale, frames.phase, frames.period) : nil
+        let result = loom_glide_new(time, anchor, v, .init(limit: maxY, length: clipHeight, top: bounceTop, bottom: bounceBottom), scale, frames.phase, frames.period)
         self.init(time, maxY, clipHeight, bounceTop, bounceBottom, scale, frames, result, Self.model(anchor, v, maxY, clipHeight, bounceTop, bounceBottom, scale))
     }
 

@@ -896,6 +896,8 @@ Each alert names the desktop file of the app in the `desktop-entry` hint. After 
 
 Tokens also come from the status icon (`ProvideXdgActivationToken`) and from the GlobalShortcuts portal (`activation_token`). GNOME Shell sends none to a search provider. A token of more than 1,024 bytes or with control characters is dropped.
 
+An app that runs as one program hands the running copy the token a second start came with (`XDG_ACTIVATION_TOKEN` or `DESKTOP_STARTUP_ID` of the second process): it calls `loom_host_activation_token` and then `activate()`.
+
 In the other direction the host asks the Wayland compositor for a token when the app opens a link, a file, a folder or a preview, so that the other program can come to the front. The token names the last click or key press of the user in a window of the app, at most 5 seconds old. A compositor that doesn't answer within half a second is not waited for, and the link opens without a token.
 
 `wayland_window` in `Devkit/gpui` holds the two calls that need the raw pointers of the window. The native tests need a session bus, `wtype` and a headless sway with `focus_on_window_activation focus`:

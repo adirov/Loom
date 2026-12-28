@@ -402,7 +402,7 @@ fn a_second_pulse_begins_where_the_first_one_is() {
 #[test]
 fn a_shake_swings_four_times_from_the_step_that_shows_it() {
     let mut screen = signs();
-    screen.sign("plain", Sign::Shake { whole: false });
+    screen.sign("plain", Sign::Shake { whole: false, start: None });
     let swings = [(1., -3.), (1.01, -1.5), (1.02, 0.), (1.04, 3.), (1.06, 0.), (1.09, -1.5), (1.2, 3.), (1.31, -1.5), (1.32, 0.)];
     for (time, wanted) in swings {
         let moves = screen.at(time);
@@ -410,9 +410,9 @@ fn a_shake_swings_four_times_from_the_step_that_shows_it() {
         check(screen.one([254., 0., 0.]).left, 0.);
         assert_eq!(moves, time < 1.32);
     }
-    screen.sign("plain", Sign::Shake { whole: false });
+    screen.sign("plain", Sign::Shake { whole: false, start: None });
     screen.at(2.);
-    screen.sign("plain", Sign::Shake { whole: true });
+    screen.sign("plain", Sign::Shake { whole: true, start: None });
     screen.at(2.1);
     check(screen.one([255., 0., 0.]).left, -3.);
 }
@@ -424,7 +424,7 @@ fn a_shake_finds_the_view_that_swift_finds() {
         let rest = screen.at(1.);
         assert!(!rest);
         let before = screen.all();
-        screen.page.point_out(name, Sign::Shake { whole }).unwrap();
+        screen.page.point_out(name, Sign::Shake { whole, start: None }).unwrap();
         screen.at(2.);
         let moved = |(old, new): &(Shown, Shown)| close(new.left, old.left - 3.);
         let pairs: Vec<_> = before.into_iter().zip(screen.all()).collect();
@@ -487,7 +487,7 @@ fn a_light_stays_inside_the_rounded_card_of_its_row() {
 fn a_sign_waits_for_the_events_of_the_next_step_and_ends_with_its_view() {
     let mut screen = signs();
     screen.page.point_out("gone", Sign::Pulse { start: 11. }).unwrap();
-    screen.page.point_out("gone", Sign::Shake { whole: false }).unwrap();
+    screen.page.point_out("gone", Sign::Shake { whole: false, start: None }).unwrap();
     screen.at(1.1);
     check(screen.one([252., 0., 0.]).opacity, 0.72761081);
     check(screen.one([252., 0., 0.]).left, -3.);
@@ -497,7 +497,7 @@ fn a_sign_waits_for_the_events_of_the_next_step_and_ends_with_its_view() {
     screen.at(1.4);
     assert!(screen.lit().is_empty());
     assert!(!screen.at(2.3));
-    screen.page.point_out("second", Sign::Shake { whole: false }).unwrap();
+    screen.page.point_out("second", Sign::Shake { whole: false, start: None }).unwrap();
     screen.send(3., "swap");
     let shift = |screen: &Screen, code| screen.one(code).left;
     check(shift(&screen, [250., 0., 0.]) - shift(&screen, [251., 0., 0.]), 3.);
@@ -522,4 +522,83 @@ fn glass_presses_stay_with_the_page() {
         screen.release(y + 2.1, y);
     }
     assert_eq!(screen.page.snapshot().unwrap().session.state()[0], loom_runtime::model::Value::Int(4));
+}
+
+fn pulled(screen: &Screen) -> Vec<Affine> {
+    let shown = screen.page.snapshot().unwrap();
+    let scene = shown.display.drawing().unwrap();
+    let turn = |step| if let Step::Group { effect: effect @ Effect::Transform(_), .. } = step { scene.flat_turn(effect) } else { None };
+    scene.commands.iter().filter_map(|command| turn(command.step)).filter(|t| *t != Affine::moved(t.tx, t.ty)).collect()
+}
+
+fn near(shown: Affine, [across, down, x, y]: [f64; 4]) {
+    let moved = [x + 50. * (1. - across), y];
+    for (shown, wanted) in [(shown.a, across), (shown.d, down), (shown.tx, moved[0]), (shown.ty, moved[1])] {
+        assert!((shown - wanted).abs() < 1e-6, "{shown} instead of {wanted}");
+    }
+}
+
+fn glass_screen() -> Screen {
+    Screen::of(include_str!("fixtures/glass-press.txt").trim(), 160.)
+}
+
+#[test]
+fn pressed_glass_grows_follows_the_pointer_and_springs_back() {
+    for top in [0., 40.] {
+        let (width, height, middle) = if top == 0. { (100., 40., 20.) } else { (60., 30., 60.) };
+        let mut screen = glass_screen();
+        assert!(pulled(&screen).is_empty());
+        screen.press(1., top + 20.);
+        assert!(screen.at(1.05));
+        let grown = 1. + 4. / width;
+        let part = pulled(&screen)[0].a;
+        assert!(part > 1. && part < grown, "{part}");
+        assert!(!screen.at(2.));
+        near(pulled(&screen)[0], [grown, grown, 0., middle * (1. - grown)]);
+        screen.drag(2.1, top + 60.);
+        let aspect: f64 = width / height;
+        let share = 1. - 1. / ((40. / height) / (5. * aspect) + 1.);
+        let long = 1. + (16. / aspect / height) * share * aspect;
+        near(pulled(&screen)[0], [grown / long, grown * long, 0., 24. * share + middle * (1. - grown * long)]);
+        screen.release(2.2, top + 60.);
+        assert!(screen.at(2.25));
+        assert!(!pulled(&screen).is_empty());
+        assert!(!screen.at(6.));
+        assert!(pulled(&screen).is_empty());
+    }
+}
+
+#[test]
+fn a_released_glass_springs_back_once() {
+    let shown = |moves: bool| {
+        let mut screen = glass_screen();
+        screen.press(1., 20.);
+        screen.at(2.);
+        screen.release(2.1, 20.);
+        if moves {
+            screen.drag(2.13, 30.);
+        }
+        screen.at(2.16);
+        pulled(&screen)[0].a
+    };
+    check(shown(true), shown(false));
+}
+
+#[test]
+fn cancelled_glass_lets_go_and_reduced_motion_keeps_it_still() {
+    let mut screen = glass_screen();
+    screen.press(1., 20.);
+    screen.at(2.);
+    screen.touch(2.1, [Touch::CancelPress]);
+    screen.at(6.);
+    assert!(pulled(&screen).is_empty());
+    screen.press(7., 100.);
+    screen.at(7.5);
+    assert!(pulled(&screen).is_empty());
+    screen.release(7.6, 100.);
+    screen.surface.reduces_motion = true;
+    screen.press(8., 20.);
+    screen.drag(8.1, 60.);
+    screen.at(8.5);
+    assert!(pulled(&screen).is_empty());
 }

@@ -6,7 +6,7 @@ import LoomCoreAnimationCA
 class LoomPageLayers: LoomHostedMediaHost, LoomSurfaceHost, LoomTextLayerHost, LoomImageLayerHost, LoomShaderHost, LoomGlassHost {
     weak var hostView: LoomHost?, mediaVisibilityView: LoomHost?
     var mediaOwnerView: LoomHost? { mediaVisibilityView ?? hostView }
-    var theme: LoomTheme { didSet { themeGeneration &+= 1 } }
+    var theme: LoomTheme { didSet { themeGeneration &+= 1; suppliedWallpaper = nil } }
     var isPiece = false
     weak var pieceDriver: LoomFrameDriver?
     var frameDriver: LoomFrameDriver? { pieceDriver ?? hostView as? LoomFrameDriver }
@@ -16,6 +16,7 @@ class LoomPageLayers: LoomHostedMediaHost, LoomSurfaceHost, LoomTextLayerHost, L
     let boundLayers = LoomThemeBindings<LoomLayer>()
     var themeBindings: [LoomLayer?] { boundLayers.slots }
     var readsThemeWallpaper = false
+    var suppliedWallpaper: (mode: LoomWallpaperMode?, phase: Int)?
     var detaches = 0, renders = 0, placements = 0
     var imagesReleased = false
     let root: CALayer
@@ -69,10 +70,9 @@ class LoomPageLayers: LoomHostedMediaHost, LoomSurfaceHost, LoomTextLayerHost, L
     var presentations: [ObjectIdentifier: LoomHostedPresentation] = [:] { didSet { noteRoutes() } }
     var presentationRoutesChanged = false
     var raised: [ObjectIdentifier: LoomRaisedAnchor] = [:] { didSet { noteRoutes() } }
-    var raisedHost: (() -> CALayer?)?, loweredHost: (() -> CALayer?)?, scrollRaisedHost: ((Element) -> CALayer?)?
+    var raisedHost: (() -> CALayer?)?
     var raisedClipsToRoot = true
     var lowered: [ObjectIdentifier: LoomRaisedAnchor] = [:] { didSet { noteRoutes() } }
-    var raisedScrollHost: ((Element) -> CALayer?)?
     var scrollRaised: [ObjectIdentifier: LoomRaisedAnchor] = [:] { didSet { noteRoutes() } }
     var overMedia = LoomOverMediaMarks() { didSet { noteRoutes() } }
     private(set) var routesRaised = false

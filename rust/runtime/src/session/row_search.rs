@@ -335,6 +335,16 @@ impl Session<'_> {
 }
 
 impl Session<'_> {
+    pub fn lazy_index(&mut self, node: u32, key: Input<'_>, hint: Option<u32>) -> Result<Option<u32>> {
+        if self.trust != Trust::App { return Err(Error::AccessDenied); }
+        let mut lists = self.frame.lists.keys().copied().filter(|&id| self.list_node(id) == Some(node));
+        let Some(id) = lists.next() else { return Ok(None); };
+        if lists.next().is_some() { return Ok(None); }
+        let mut storage = Arena::default();
+        let key = key.value(&self.document.constants, &mut storage)?;
+        self.held_row_index(id, key, &storage, hint)
+    }
+
     pub(crate) fn held_row_index(&mut self, id: InstanceId, key: Value, storage: &Arena, hint: Option<u32>) -> Result<Option<u32>> {
         let list = self.frame.lists.get(&id).ok_or(Error::InvalidReference)?;
         let (items, count) = (list.items, list.count);

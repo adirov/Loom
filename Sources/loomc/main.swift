@@ -8,15 +8,11 @@ import ucrt
 #endif
 import Foundation
 import LoomCore
-import LoomFuzz
 import LoomLanguageServer
 import LoomTools
 
 let arguments = CommandLine.arguments
-let folder = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
-let root = LoomPortableCommandLine.option("--repo", in: arguments).map { URL(fileURLWithPath: $0) } ?? LoomHostProfile.current.tooling.repositoryRoot(from: folder, levels: 8)
-if let code = LoomFuzzCommand.run(arguments, repositoryRoot: root, corpusDirectory: LoomHostProfile.current.tooling.fuzzCorpusDirectory, screens: LoomPortableCheck.repositoryScreens) { exit(code) }
-if arguments.dropFirst().first == "lsp" { exit(LoomLanguageServer.serve(Array(arguments.dropFirst(2)))) }
+if arguments.count > 1, ["lsp", "fuzz", "fuzz-run", "fuzz-input"].contains(arguments[1]) { exit(LoomLanguageServer.run(Array(arguments.dropFirst()))) }
 LoomPortableCommandLine.main()
 #else
 import LoomCommandLine

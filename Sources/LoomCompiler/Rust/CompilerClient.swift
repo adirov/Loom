@@ -121,7 +121,6 @@ extension LoomCompiler {
     }
 }
 
-
 package final class ModuleParseCache {
     let emptyPrelude = Result { try LoomCompiler.PreparedPrelude("") }
     package init() {}
@@ -159,17 +158,6 @@ public enum LoomSourceIndex {
 }
 
 public struct LoomElementSource {
-    private let source: String
-
-    public init(_ source: String) throws {
-        _ = try CompilerReply.request(["operation": "parse", "source": source])
-        self.source = source
-    }
-
-    public func restoring(_ id: String, property: String?, from prior: String) throws -> String {
-        try CompilerReply.text(["operation": "restore", "source": source, "element": id, "property": property as Any, "prior": prior])
-    }
-
     public static func edit(_ source: String, _ operation: [String: String]) throws -> String {
         try CompilerReply.text(["operation": "edit", "source": source, "edit": operation])
     }

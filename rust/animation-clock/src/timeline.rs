@@ -294,11 +294,14 @@ impl Timeline {
         }
         self.time = swift::max(self.time, timestamp);
         let now = self.time;
-        let prepare = !changes.is_empty() && (changes.len() != 1 || !self.tracks.is_empty());
+        let has_tracks = !self.tracks.is_empty();
+        let prepare = !changes.is_empty() && (changes.len() != 1 || has_tracks);
         if prepare {
-            self.prepare(changes);
+            self.prepare(changes, has_tracks);
         }
-        self.settle(now, prepare, out);
+        if has_tracks {
+            self.settle(now, prepare, out);
+        }
         let mut group = 0;
         let mut grouped = None;
         for (index, change) in changes.iter().enumerate() {
@@ -316,7 +319,7 @@ impl Timeline {
                 finish(change.token, false, out);
                 continue;
             }
-            let from = if prepare && !self.starts[slot].is_nan() {
+            let from = if prepare && has_tracks && !self.starts[slot].is_nan() {
                 self.starts[slot]
             } else {
                 self.layers[layer].presentation[change.property.index()]
@@ -353,16 +356,24 @@ impl Timeline {
                 }
             }
         }
-        for slot in self.touched.drain(..) {
-            self.last[slot as usize] = NONE;
-            self.starts[slot as usize] = f64::NAN;
+        if has_tracks {
+            for slot in self.touched.drain(..) {
+                self.last[slot as usize] = NONE;
+                self.starts[slot as usize] = f64::NAN;
+            }
+        } else {
+            for slot in self.touched.drain(..) {
+                self.last[slot as usize] = NONE;
+            }
         }
     }
 
-    fn prepare(&mut self, changes: &[Change]) {
+    fn prepare(&mut self, changes: &[Change], needs_starts: bool) {
         let slots = self.layers.len() * 3;
         if self.last.len() < slots {
             self.last.resize(slots, NONE);
+        }
+        if needs_starts && self.starts.len() < slots {
             self.starts.resize(slots, f64::NAN);
         }
         self.valid.clear();

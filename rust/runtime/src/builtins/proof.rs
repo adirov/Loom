@@ -1370,13 +1370,17 @@ fn string_limit_applies_after_transforming_the_input() {
             Ok(Null)
         );
     }
-    let trim = format!(" {} ", &letters[..STRING_BYTES]);
-    assert_eq!(text::transform(24, &trim).unwrap().len(), STRING_BYTES);
-    let kelvin = "K".repeat(STRING_BYTES / 3 + 1);
-    assert_eq!(
-        text::transform(3, &kelvin).unwrap(),
-        "k".repeat(STRING_BYTES / 3 + 1)
-    );
+    let constants = Constants::default();
+    let mut check = |op, source: &str, expected: &str| {
+        assert!(source.len() > STRING_BYTES);
+        let result = text::transform(op, source).unwrap();
+        let String(id) = arena.push_text(&result).unwrap() else { panic!() };
+        assert_eq!((Values { constants: &constants, arena: &arena }).string(id).unwrap(), expected);
+    };
+    let plain = &letters[..STRING_BYTES];
+    check(24, &format!(" {plain} "), plain);
+    let count = STRING_BYTES / 3 + 1;
+    check(3, &"K".repeat(count), &"k".repeat(count));
 }
 
 #[test]

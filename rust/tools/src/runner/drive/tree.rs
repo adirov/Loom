@@ -311,13 +311,22 @@ pub fn tool(
     query: Query<'_>,
     width: Option<f64>,
 ) -> Result<Value, String> {
+    inspect(file, env, query, width).map_err(String::from)
+}
+
+pub(crate) fn inspect(
+    file: &std::path::Path,
+    env: &super::Environment,
+    query: Query<'_>,
+    width: Option<f64>,
+) -> Result<Value, super::InspectionError> {
     let rows = super::chosen_at(file, env, width, "default", |screen| {
         inspected_rows(screen, &query)
     })?;
     if let Some(element) = query.element
         && rows.is_empty()
     {
-        return Err(format!("No element {element} within the budget"));
+        return Err(format!("No element {element} within the budget").into());
     }
     Ok(Value::list(rows.into_iter().map(|row| row.fields).collect()))
 }

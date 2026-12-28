@@ -130,6 +130,10 @@ impl CodeDigitCells {
         }
     }
 
+    pub fn differs(&self, digits: &[Option<u8>]) -> bool {
+        !self.cells.is_empty() && !self.cells.iter().map(|cell| cell.digit).eq(digits.iter().copied())
+    }
+
     pub fn digits(&self, cell: usize, time: f64) -> Vec<CodeDigit> {
         let Some(current) = self.cells.get(cell) else {
             return Vec::new();

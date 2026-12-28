@@ -16,13 +16,8 @@ public struct LoomNamedAction: Equatable {
     }
 
     public func isOffered(by e: Element) -> Bool {
-        if loomRustControls {
-            let names = Self.names(of: e)
-            return loom_access_allowed(e.style.disabled, e.style.hidden, e.style.onAccessibilityAction == action, names.indices.contains(index) && names[index] == name)
-        }
-        guard !e.style.disabled, !e.style.hidden, e.style.onAccessibilityAction == action else { return false }
         let names = Self.names(of: e)
-        return names.indices.contains(index) && names[index] == name
+        return loom_access_allowed(e.style.disabled, e.style.hidden, e.style.onAccessibilityAction == action, names.indices.contains(index) && names[index] == name)
     }
 
     private static func names(of e: Element) -> [String] {
@@ -32,15 +27,11 @@ public struct LoomNamedAction: Equatable {
 }
 
 public extension Element {
-    var takesSliderSteps: Bool { loomRustControls ? loom_access_slider(kind.rawValue, style.disabled, isInteractive) : kind == .slider && !style.disabled && isInteractive }
+    var takesSliderSteps: Bool { loom_access_slider(kind.rawValue, style.disabled, isInteractive) }
     func accessibilityPressAction(trust: LoomTrust) -> Int32? { trust == .app ? style.onAccessibilityPress : nil }
     func takesAccessibilityActions(interactive: Bool, trust: LoomTrust, link: Bool, hasAdjustables: Bool) -> (press: Bool, adjust: Bool, edit: Bool) {
-        if loomRustControls {
-            let a = loom_access_actions(kind.rawValue, style.disabled, interactive, isInteractive, accessibilityPressAction(trust: trust) != nil, link, hasAdjustables && style.onAccessibilityAdjust != nil)
-            return (a.press, a.adjust, a.edit)
-        }
-        let steps = takesSliderSteps || kind == .stepSlider && interactive
-        return ((accessibilityPressAction(trust: trust) != nil || link) ? !style.disabled : interactive, steps || hasAdjustables && style.onAccessibilityAdjust != nil && !style.disabled, steps)
+        let a = loom_access_actions(kind.rawValue, style.disabled, interactive, isInteractive, accessibilityPressAction(trust: trust) != nil, link, hasAdjustables && style.onAccessibilityAdjust != nil)
+        return (a.press, a.adjust, a.edit)
     }
 }
 
@@ -114,7 +105,7 @@ package struct LoomAccessibilityActions {
     }
 
     package func selection(at value: Double, matching current: @autoclosure () -> Self) -> Command? {
-        let index = loomRustControls ? loom_access_index(value, commands.count) : Int(exactly: value) ?? -1
+        let index = loom_access_index(value, commands.count)
         guard commands.indices.contains(index) else { return nil }
         let other = current()
         guard row === other.row, commands == other.commands, names == other.names else { return nil }

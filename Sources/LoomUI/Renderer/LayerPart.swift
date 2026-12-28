@@ -20,6 +20,14 @@ struct LayerPart {
 
     typealias Embed = (String, Canvas, CGRect) -> Void
 
+    static func picture(of parts: [LayerPart], filling size: CGSize) -> UInt32? {
+        let shown = parts.filter { $0.picture != nil || $0.leaving != nil || ($0.fill?.a ?? 0) > 0 || $0.dust != nil || $0.document != nil }
+        guard let part = shown.first else { return nil }
+        let frame = part.pictureFrame, isWhole = abs(frame.minX) + abs(frame.minY) + abs(frame.width - size.width) + abs(frame.height - size.height) < 0.5
+        let isPlain = part.leaving == nil && (part.fill?.a ?? 0) == 0 && part.dust == nil && part.document == nil && part.tint == nil && part.blend == nil
+        return shown.count == 1 && isWhole && isPlain && part.radii == Radii() && part.cuts.isEmpty && part.opacity == 1 && part.arrival == 1 && part.turn == 0 ? part.picture : nil
+    }
+
     func draw(on canvas: Canvas, at origin: CGPoint, in window: CGRect, time: Double, embed: Embed) -> Bool {
         let c = canvas.moved(Double(origin.x), Double(origin.y), opacity: opacity)
         return draw(on: c, inside: cuts[...], in: window, time: time, embed: embed)

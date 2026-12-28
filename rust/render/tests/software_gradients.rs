@@ -338,3 +338,54 @@ fn gradient_pages_match_the_desktop_at_both_scales() {
     }
     assert!(reference.is_empty());
 }
+
+#[test]
+fn rounded_gradient_keeps_corners_under_fractional_clip() {
+    use loom_render::list::Layer;
+
+    let clip = Frame {
+        x: 0.5,
+        y: 0.5,
+        width: 11.0,
+        height: 7.0,
+    };
+    for scale in [1., 2.] {
+        let draw = |gradient| {
+            let list = DisplayList {
+                commands: &[
+                    Command::Group {
+                        layer: 0,
+                        children: 1,
+                    },
+                    Command::Quad(0),
+                ],
+                layers: &[Layer::Clip(clip)],
+                quads: &[Quad {
+                    shape: BoxShape {
+                        radii: [3.; 4],
+                        smooth: false,
+                        ..shape(12., 8.)
+                    },
+                    color: 0xffffffff,
+                    gradient,
+                    ..Quad::default()
+                }],
+                stops: &stops(255),
+                ..DisplayList::default()
+            };
+            paint(surface(12., 8., scale), list, &Display::default()).unwrap()
+        };
+        let solid = draw(None);
+        let shaded = draw(Some(gradient(45.)));
+        assert_ne!(solid.bgra(), shaded.bgra());
+        assert!(
+            solid
+                .bgra()
+                .iter()
+                .skip(3)
+                .step_by(4)
+                .eq(shaded.bgra().iter().skip(3).step_by(4)),
+            "rounded gradient alpha must match solid quad under fractional clip at {scale}x"
+        );
+    }
+}

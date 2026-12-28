@@ -1444,11 +1444,11 @@ fn keys_and_text_reach_the_focused_field() {
         |_, _, _| unreachable!(),
     )
     .unwrap();
-    let rules = Segmented(|text| {
+    let rules = Segmented { words: |_| vec![], clusters: |text| {
         let mut ends: Vec<usize> = text.char_indices().skip(1).map(|c| c.0).collect();
         ends.push(text.len());
         ends
-    });
+    } };
     let rows = Rows::default();
     let key = |code| Typed::Key { code, letter: None, flags: 0 };
     for (input, text, caret) in [

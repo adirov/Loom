@@ -159,3 +159,34 @@ VStack(spacing: 0, alignment: .leading) {
         }
     }
 }
+
+#[test]
+fn a_child_that_stays_is_measured_with_the_place_of_its_container() {
+    let source = r##"
+state tall = true
+on next() { tall = false }
+ZStack {
+    ZStack {
+        Rect().fill("#FFFFFF").frame(width: 10, height: 10)
+        if tall { Rect().fill("#FF0000").frame(width: 30, height: 40) } else { Rect().fill("#0000FF").frame(width: 30, height: 20) }
+    }.background("#00FF00").opacity(0.5).contentTransition("fade")
+}.frame(width: 60, height: 100)
+"##;
+    let bytes = compiled(source);
+    let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let mut page = PageLayout::default();
+    let size = Size { width: 60., height: 100. };
+    let mut scene = Scene::default();
+    for (time, card) in [(0., [15., 30., 30., 40.]), (1., [15., 40., 30., 20.])] {
+        page.show(&mut session, &mut Lines, size).unwrap();
+        page.scene_at(Stage::at(time), size, Grid::default(), &mut scene);
+        let swap = scene.swaps()[0];
+        let frame = swap.shell.frame;
+        assert_eq!(([frame.x, frame.y, frame.width, frame.height], swap.live), (card, true));
+        assert_eq!(swap.motion.is_some(), time > 0.);
+        let stays = scene.swap_parts()[0];
+        assert_eq!([swap.base[0] + stays.place[0], swap.base[1] + stays.place[1]], [25., 45.]);
+        assert_eq!(stays.shown, stays.place);
+        session.step(&[Event::Handler("next", &[])]).unwrap();
+    }
+}

@@ -215,8 +215,6 @@ final class PatchedReadsTests: XCTestCase {
                 switch instruction {
                 case let .local(local):
                     if n + 1 < code.count, case let .field(site) = code[n + 1], !targets.contains(n + 1) { add(local, site.name) } else { reads.add(local) }
-                case let .localField(local, site): add(local, site.name)
-                case let .localIndex(local, _): reads.add(local)
                 case let .store(local): reads.add(Int32(local))
                 case let .each(_, body, _): add(body, depth + 1)
                 case let .jump(target), let .jumpIfFalse(target), let .shortCircuit(_, target):
@@ -279,8 +277,8 @@ final class PatchedReadsTests: XCTestCase {
             switch n % 7 {
             case 0: return Expr(code: [.local(0), .jumpIfFalse(4), .local(1), .jump(5), .local(2), .field(.make("title"))])
             case 1: return Expr(code: [.local(3), .field(.make("size")), .jump(0)])
-            case 2: return Expr(code: [.localField(1, .make("peak")), .store(4), .localIndex(5, 0)])
-            case 3: return n < 7 ? Expr(code: [.localField(6, .make("kind"))]) : Expr(code: [.local(Int32(n % 5)), .each(.map, Int32(n - 7), 1)])
+            case 2: return Expr(code: [.local(1), .field("peak"), .store(4), .local(5), .push(0), .index])
+            case 3: return n < 7 ? Expr(code: [.local(6), .field("kind")]) : Expr(code: [.local(Int32(n % 5)), .each(.map, Int32(n - 7), 1)])
             case 4: return Expr(code: [.each(.map, beyond, 1)])
             default: return expr
             }

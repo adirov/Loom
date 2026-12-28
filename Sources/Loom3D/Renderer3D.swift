@@ -515,7 +515,6 @@ final class Metal3D {
 
     private var terrainIndices: MTLBuffer?
     private var quadIndices: MTLBuffer?
-    var uploadedMeshBytes = 0
 
     private struct MaterialKey: Hashable { let library: Int; let name: String }
     private var materialPipelines: [MaterialKey: MTLRenderPipelineState] = [:]
@@ -540,19 +539,16 @@ final class Metal3D {
         if needsIndices {
             let indices = TerrainTile.stripIndices
             terrainIndices = device.makeBuffer(bytes: indices, length: indices.count * MemoryLayout<UInt16>.stride, options: .storageModeShared)
-            guard let terrainIndices else { return nil }
-            uploadedMeshBytes += terrainIndices.length
+            guard terrainIndices != nil else { return nil }
         }
         if m.packedQuads && quadIndices == nil {
             let indices = TerrainTile.quadIndices
             quadIndices = device.makeBuffer(bytes: indices, length: indices.count * MemoryLayout<UInt16>.stride, options: .storageModeShared)
-            guard let quadIndices else { return nil }
-            uploadedMeshBytes += quadIndices.length
+            guard quadIndices != nil else { return nil }
         }
         let indices = m.sharedTerrainIndices ? terrainIndices : m.packedQuads ? quadIndices : nil
         guard let g = GPUMesh(m, device: device, indices: indices) else { return nil }
         if m.terrainUpload { m.data = nil; m.terrainWords = nil }
-        uploadedMeshBytes += g.vertices.length + (indices == nil ? g.indices.length : 0)
         m.upload = g
         return g
     }

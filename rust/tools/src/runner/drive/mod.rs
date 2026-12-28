@@ -7,7 +7,7 @@ mod report;
 mod tree;
 pub(super) mod validation;
 use super::{
-    Environment, Prepared, Screen, compiled, compiled_with, prepare, screen::Drawn, sites,
+    Environment, Prepared, Screen, compiled, compiled_with_observer, prepare, screen::Drawn, sites,
     values::export,
 };
 use crate::{
@@ -32,6 +32,28 @@ use std::{
 pub(crate) use tree::{Query, TOKENS};
 pub use tree::{command as tree, tool as tree_tool};
 pub use validation::command as validate;
+pub(crate) use query::inspect as inspect_query;
+pub(crate) use tree::inspect as inspect_tree;
+
+pub(crate) enum InspectionError {
+    Compile(loom_compiler::CompileError),
+    Request(String),
+}
+
+impl From<String> for InspectionError {
+    fn from(error: String) -> Self {
+        Self::Request(error)
+    }
+}
+
+impl From<InspectionError> for String {
+    fn from(error: InspectionError) -> Self {
+        match error {
+            InspectionError::Compile(e) => e.to_string(),
+            InspectionError::Request(e) => e,
+        }
+    }
+}
 
 fn open<T>(
     file: &Path,
@@ -73,10 +95,11 @@ fn with_prepared<T>(
     let prepared = located(file, compiled, &libraries, env, None)?;
     run(&prepared, &Scenarios::load(file)?)
 }
-fn prepared<'a>(file: &Path, env: &'a Environment) -> Result<Prepared<'a>, String> {
+fn prepared<'a>(file: &Path, env: &'a Environment) -> Result<Prepared<'a>, InspectionError> {
     let source = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
-    let compiled = compiled_with(file, &source, env, &env.libraries, true)?;
-    located(file, compiled, &env.libraries, env, file.parent())
+    let compiled = compiled_with_observer(file, &source, env, &env.libraries, true, &|_| {})
+        .map_err(InspectionError::Compile)?;
+    Ok(located(file, compiled, &env.libraries, env, file.parent())?)
 }
 fn located<'a>(
     file: &Path,
@@ -121,7 +144,7 @@ fn chosen<T>(
     let width = value("--width")
         .map(|width| parse_double(width).ok_or("--width takes a number"))
         .transpose()?;
-    chosen_at(file, env, width, value("--scenario").unwrap_or("default"), run)
+    chosen_at(file, env, width, value("--scenario").unwrap_or("default"), run).map_err(String::from)
 }
 
 fn chosen_at<T>(
@@ -130,13 +153,13 @@ fn chosen_at<T>(
     width: Option<f64>,
     case: &str,
     run: impl FnOnce(&mut Screen<'_>) -> Result<T, String>,
-) -> Result<T, String> {
+) -> Result<T, InspectionError> {
     let mut scenario = Scenarios::load(file)?.resolve(case)?.clone();
     if !(1.0..=4096.).contains(&width.unwrap_or(1.)) {
-        return Err("width must be 1...4096".into());
+        return Err("width must be 1...4096".to_owned().into());
     }
     scenario.width = width.or(scenario.width);
-    played(&prepared(file, env)?, &scenario, run)
+    Ok(played(&prepared(file, env)?, &scenario, run)?)
 }
 
 fn string(screen: &Screen<'_>, i: usize, key: PropKey) -> String {
@@ -519,6 +542,10 @@ fn target(screen: &Screen<'_>, rows: &[Row], request: &Value, key: &str) -> Resu
         .iter()
         .find(|r| r.fields.string("path") == Some(path))
         .ok_or_else(|| format!("stale element {path}"))?;
+    let id = string(screen, row.index, PropKey::Id);
+    if let Some(reason) = screen.hidden_reason(row.index, &id, false) {
+        return Err(reason);
+    }
     if !row.fields.field("visible").is_truthy() {
         return Err("it is hidden".into());
     }
@@ -639,7 +666,19 @@ pub fn serve(
         let mut previous = state(screen)?;
         let mut calls = screen.calls.len();
         let mut events = screen.events.len();
+        let mut count: usize = 0;
         loop {
+            screen.advance(0.)?;
+            let mut frames = Vec::with_capacity(count);
+            for _ in 0..count {
+                screen.advance(1000. / 60.)?;
+                let content = record::snapshot_content(screen)?;
+                frames.push(object([
+                    ("visible", Value::Record(Record::empty())),
+                    ("content", Value::Int(content)),
+                ]));
+            }
+            count = 0;
             let rows = rows(screen)?;
             let current = state(screen)?;
             let changed = Value::list(
@@ -660,7 +699,7 @@ pub fn serve(
                 ("missing", missing.clone()),
                 ("calls", names(&screen.calls[calls..])),
                 ("events", names(&screen.events[events..])),
-                ("frames", Value::list(vec![])),
+                ("frames", Value::list(frames)),
                 ("sample", Value::Record(Record::empty())),
                 (
                     "findings",
@@ -681,6 +720,13 @@ pub fn serve(
             previous = current;
             calls = screen.calls.len();
             events = screen.events.len();
+            if step.string("action") == Some("sample")
+                && let Value::Int(n) = step.field("value")
+                && (1..=120).contains(n)
+            {
+                count = *n as usize;
+                continue;
+            }
             dispatch(screen, &rows, &step)?
         }
     })

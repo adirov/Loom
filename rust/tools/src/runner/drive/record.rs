@@ -97,9 +97,12 @@ impl loom_runtime::journal::Trace for Inputs {
 struct Trace {
     inputs: Rc<Inputs>,
     origin: Instant,
+    seconds: i64,
+    live: bool,
     frames: Vec<Frame>,
     storage: usize,
     dropped: usize,
+    cursor: usize,
     attached: bool,
     settle: bool,
 }
@@ -211,6 +214,11 @@ fn snapshot(screen: &mut Screen<'_>) -> Result<Vec<Row>, String> {
     )
 }
 
+pub(super) fn snapshot_content(screen: &mut Screen<'_>) -> Result<i64, String> {
+    let rows = snapshot(screen)?;
+    Ok(layout(&rows).1.map_or(0, |hash| hash as i64))
+}
+
 /// What identifies a row for comparing a recorded frame with its replay, and the rectangles of the rows.
 fn layout(rows: &[Row]) -> (Vec<Value>, Option<u64>) {
     let mut hash = DefaultHasher::new();
@@ -311,11 +319,12 @@ impl Trace {
         let (geometry, content) = layout(&rows);
         let size = bytes + event_bytes + 256 + geometry.len() * 80;
         while let Some(first) = self.frames.first() {
-            if time - first.time > SECONDS
+            if time - first.time > self.seconds as f64
                 || self.frames.len() >= FRAMES
                 || self.storage + size > STORAGE
             {
-                self.storage -= self.frames.remove(0).bytes
+                self.storage -= self.frames.remove(0).bytes;
+                self.cursor = self.cursor.saturating_sub(1);
             } else {
                 break;
             }
@@ -343,7 +352,216 @@ struct Options<'a> {
     anonymize: bool,
 }
 
-fn with_page<T>(
+fn validate_screen(document: &loom_compiler::Document, seconds: i64) -> Result<(), String> {
+    let sensitive = document.meta.get("sensitive").is_some_and(Value::is_truthy);
+    let secret = !super::super::profile::secret_slots(document).is_empty();
+    if !(1..=60).contains(&seconds) || sensitive || secret {
+        return Err(
+            "Recording requires a non-sensitive screen and a duration of 1 to 60 seconds".into(),
+        );
+    }
+    Ok(())
+}
+
+fn has_live_secret(screen: &Screen<'_>) -> bool {
+    (0..screen.runtime.instances().len()).any(|i| {
+        screen.flag(i, PropKey::Secure)
+            && screen
+                .prop(i, PropKey::Binding)
+                .and_then(|p| p.binding)
+                .is_some_and(|s| (s.0 as usize) < screen.doc.state.len())
+    })
+}
+
+pub(super) struct LiveRecording {
+    trace: Trace,
+}
+
+impl LiveRecording {
+    pub(super) fn start(screen: &mut Screen<'_>, seconds: i64) -> Result<Self, String> {
+        validate_screen(screen.doc, seconds)?;
+        if has_live_secret(screen) {
+            return Err("Cannot record a secure or already recorded view".into());
+        }
+        let names = screen
+            .doc
+            .state
+            .iter()
+            .map(|s| s.name.to_string())
+            .collect();
+        let inputs = Rc::new(Inputs(RefCell::new(vec![]), names));
+        let mut recording = Self {
+            trace: Trace {
+                inputs,
+                origin: Instant::now(),
+                seconds,
+                live: true,
+                frames: vec![],
+                storage: 0,
+                dropped: 0,
+                cursor: 0,
+                attached: true,
+                settle: false,
+            },
+        };
+        recording.trace.capture(screen)?;
+        Ok(recording)
+    }
+
+    pub(super) fn is_recording(&self) -> bool {
+        self.trace.attached
+    }
+
+    pub(super) fn inputs(&self) -> Rc<dyn loom_runtime::journal::Trace> {
+        self.trace.inputs.clone()
+    }
+
+    pub(super) fn capture(&mut self, screen: &mut Screen<'_>) -> Result<(), String> {
+        if !self.trace.attached {
+            return Ok(());
+        }
+        if has_live_secret(screen) {
+            self.reset();
+            return Ok(());
+        }
+        self.trace.capture(screen)
+    }
+
+    pub(super) fn detach(&mut self) {
+        self.trace.attached = false;
+        self.trace.inputs.0.borrow_mut().clear();
+    }
+
+    fn reset(&mut self) {
+        self.detach();
+        self.trace.frames.clear();
+        self.trace.storage = 0;
+        self.trace.cursor = 0;
+    }
+
+    pub(super) fn summary(&self) -> Record {
+        let mut record = Record::empty();
+        record.set("frames", Value::Int(self.trace.frames.len() as i64));
+        record.set("recording", Value::Bool(self.trace.attached));
+        record.set("seconds", Value::Int(self.trace.seconds));
+        record.set(
+            "mode",
+            Value::string(if self.trace.live { "local" } else { "mock" }),
+        );
+        record.set("dropped", Value::Int(self.trace.dropped as i64));
+        record
+    }
+
+    pub(super) fn export(&self) -> Result<String, String> {
+        if self.trace.frames.is_empty() {
+            return Err("No recorded frames".into());
+        }
+        let first = self.trace.frames[0].time;
+        let rows: Vec<Value> = self
+            .trace
+            .frames
+            .iter()
+            .map(|frame| {
+                object([
+                    ("ms", Value::Int(((frame.time - first) * 1000.) as i64)),
+                    (
+                        "size",
+                        Value::list(vec![
+                            Value::Double(frame.size.0),
+                            Value::Double(frame.size.1),
+                        ]),
+                    ),
+                    (
+                        "state",
+                        Value::list(frame.slots.iter().map(masked).collect()),
+                    ),
+                    ("events", masked_events(&frame.events)),
+                    ("frames", Value::list(frame.geometry.clone())),
+                ])
+            })
+            .collect();
+        let data = crate::inspector::protocol::sorted_json(&object([
+            ("anonymized", Value::Bool(true)),
+            ("steps", Value::list(rows)),
+        ]));
+        let folder = std::env::temp_dir().join("loom-recordings");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+            std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(&folder)
+                .map_err(|_| "Could not save recording".to_string())?;
+            let _ = std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700));
+        }
+        #[cfg(not(unix))]
+        std::fs::create_dir_all(&folder).map_err(|_| "Could not save recording".to_string())?;
+        let file = folder.join(format!("{}.json", crate::inspector::generate_token()));
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        use std::io::Write;
+        options
+            .open(&file)
+            .and_then(|mut out| out.write_all(data.as_bytes()))
+            .map_err(|_| "Could not save recording".to_string())?;
+        Ok(file.to_string_lossy().into_owned())
+    }
+
+    pub(super) fn replay_index(
+        &self,
+        index: Option<i64>,
+        direction: Option<&str>,
+    ) -> Result<i64, String> {
+        let count = self.trace.frames.len() as i64;
+        let mut next = index.unwrap_or(0);
+        if let Some(direction) = direction {
+            if direction != "back" && direction != "forward" {
+                return Err("Expected back or forward".into());
+            }
+            next = self.trace.cursor as i64 + if direction == "back" { -1 } else { 1 };
+        }
+        if next == -1 && direction.is_none() {
+            next = count - 1;
+        }
+        if !(0..count).contains(&next) {
+            return Err(format!("No frame at step {next}, retained {count}"));
+        }
+        Ok(next)
+    }
+
+    pub(super) fn replay_on(
+        &mut self,
+        prepared: &mut super::Prepared<'_>,
+        scenario: &crate::scenario::Scenario,
+        index: Option<i64>,
+        direction: Option<&str>,
+        element: Option<&str>,
+        anonymize: bool,
+    ) -> Result<Record, String> {
+        let next = self.replay_index(index, direction)?;
+        let frame = &self.trace.frames[next as usize];
+        let options = Options {
+            width: None,
+            step: next,
+            element,
+            anonymize,
+        };
+        let value = replay_page(prepared, scenario, &self.trace, frame, next, &options)?;
+        self.trace.cursor = next as usize;
+        match value {
+            Value::Record(record) => Ok(record),
+            _ => Err("Replay did not produce a record".into()),
+        }
+    }
+}
+
+pub(super) fn with_page<T>(
     file: &Path,
     env: &super::Environment,
     run: impl FnOnce(&mut super::Prepared<'_>) -> Result<T, String>,
@@ -369,15 +587,7 @@ fn record(
     let scenarios = Scenarios::load(file)?;
     let scenario = scenarios.resolve(case)?.clone();
     let trace = with_page(file, env, |prepared| {
-        let document = &prepared.compiled;
-        let sensitive = document.meta.get("sensitive").is_some_and(Value::is_truthy);
-        let secret = !super::super::profile::secret_slots(document).is_empty();
-        if sensitive || secret {
-            return Err(
-                "Recording requires a non-sensitive screen and a duration of 1 to 60 seconds"
-                    .into(),
-            );
-        }
+        validate_screen(&prepared.compiled, SECONDS as i64)?;
         let names = prepared
             .compiled
             .state
@@ -388,9 +598,12 @@ fn record(
         let trace = Rc::new(RefCell::new(Trace {
             inputs: inputs.clone(),
             origin: Instant::now(),
+            seconds: SECONDS as i64,
+            live: false,
             frames: vec![],
             storage: 0,
             dropped: 0,
+            cursor: 0,
             attached: true,
             settle: false,
         }));
@@ -400,14 +613,7 @@ fn record(
         scenario.validate(&prepared.compiled, prepared.registry)?;
         let _watching = loom_runtime::journal::Tracing::start(inputs);
         super::Screen::run_rows(prepared, &scenario, true, |screen| {
-            let live_secret = (0..screen.runtime.instances().len()).any(|i| {
-                screen.flag(i, PropKey::Secure)
-                    && screen
-                        .prop(i, PropKey::Binding)
-                        .and_then(|p| p.binding)
-                        .is_some_and(|s| (s.0 as usize) < screen.doc.state.len())
-            });
-            if live_secret {
+            if has_live_secret(screen) {
                 return Err("Cannot record a secure or already recorded view".into());
             }
             if !scenario.actions.is_empty() {
@@ -482,7 +688,7 @@ fn replay_page(
         .cloned()
         .zip(frame.slots.iter().cloned())
         .collect();
-    let (rows, tree) = super::Screen::run_rows(prepared, &replayed, true, |screen| {
+    let (rows, tree) = super::Screen::run_rows(prepared, &replayed, !trace.live, |screen| {
         if let Some(saved) = &frame.scroll {
             restore(screen, saved)?
         }
@@ -501,18 +707,15 @@ fn replay_page(
     })?;
     let (geometry, content) = layout(&rows);
     let first = trace.frames[0].time;
+    let mask = options.anonymize || trace.live;
     let state: Record = Record::from_pairs(names.iter().zip(&frame.slots).map(|(name, value)| {
-        let shown = if options.anonymize {
-            masked(value)
-        } else {
-            value.clone()
-        };
+        let shown = if mask { masked(value) } else { value.clone() };
         (name.as_str().into(), shown)
     }));
     let tree: Vec<Value> = tree
         .into_iter()
         .map(|row| {
-            if !options.anonymize {
+            if !mask {
                 return row.fields;
             }
             let Value::Record(fields) = &row.fields else {
@@ -526,16 +729,19 @@ fn replay_page(
             ))
         })
         .collect();
-    let events = if options.anonymize {
+    let events = if mask {
         masked_events(&frame.events)
     } else {
         Value::list(frame.events.clone())
     };
     Ok(object([
         ("frames", Value::Int(count)),
-        ("recording", Value::Bool(false)),
-        ("seconds", Value::Int(SECONDS as i64)),
-        ("mode", Value::string("mock")),
+        ("recording", Value::Bool(trace.attached)),
+        ("seconds", Value::Int(trace.seconds)),
+        (
+            "mode",
+            Value::string(if trace.live { "local" } else { "mock" }),
+        ),
         ("dropped", Value::Int(trace.dropped as i64)),
         ("step", Value::Int(next)),
         ("ms", Value::Int(((frame.time - first) * 1000.) as i64)),
@@ -557,7 +763,7 @@ fn replay_page(
                 frame.content.is_some() && frame.content == content && frame.geometry == geometry,
             ),
         ),
-        ("anonymized", Value::Bool(options.anonymize)),
+        ("anonymized", Value::Bool(mask)),
         ("state", Value::Record(state)),
         ("events", events),
         ("tree", Value::list(tree)),

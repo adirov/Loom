@@ -27,12 +27,6 @@ final class UpdatePlanTests: XCTestCase {
         LoomUpdateChange(result, isForced: isForced, rowsChanged: rowsChanged, fieldsChanged: fieldsChanged, holdsStill: holdsStill, requested: requested, structuralDuration: 0.25)
     }
 
-    private func drawing(isForced: Bool = false, isResized: Bool = false, insetsChanged: Bool = false, change: LoomUpdateChange? = nil,
-                         needsLayout: Bool = false, removesRows: Bool = false, hasCurve: Bool = false) -> LoomUpdateDrawing {
-        LoomUpdateDrawing(scope: LoomUpdateScope(isForced: isForced, isResized: isResized, insetsChanged: insetsChanged), change: change ?? self.change(),
-                          needsLayout: needsLayout, removesRows: removesRows, hasCurve: hasCurve)
-    }
-
     func testALaterUpdateJoinsTheHeldOne() throws {
         var held = try update("state label = \"a\"\nVStack { Text(label) Rect() }", "label", .string("bb"))
         let text = held.changed
@@ -70,27 +64,6 @@ final class UpdatePlanTests: XCTestCase {
         XCTAssertFalse(result.isEmpty)
     }
 
-    func testANewTextRepaintsATextAlone() throws {
-        let document = "state label = \"a\"\nstate wide = false\nVStack { Text(label) Rect().frame(width: wide ? 20 : 10) }"
-        var result = try update(document, "label", .string("bb"))
-        XCTAssertTrue(result.repaintsText)
-        result.removed = [runtime.root]
-        XCTAssertFalse(result.repaintsText)
-        XCTAssertFalse(try update(document, "wide", .bool(true)).repaintsText)
-    }
-
-    func testAnyReasonLaysOut() {
-        var result = UpdateResult()
-        XCTAssertFalse(LoomUpdateScope(isForced: false, isResized: false, insetsChanged: false).laysOut(result))
-        XCTAssertTrue(LoomUpdateScope(isForced: true, isResized: false, insetsChanged: false).laysOut(result))
-        XCTAssertTrue(LoomUpdateScope(isForced: false, isResized: true, insetsChanged: false).laysOut(result))
-        XCTAssertTrue(LoomUpdateScope(isForced: false, isResized: false, insetsChanged: true).laysOut(result))
-        result.needsLayout = true
-        XCTAssertTrue(LoomUpdateScope(isForced: false, isResized: false, insetsChanged: false).laysOut(result))
-        XCTAssertTrue(LoomUpdateScope(isForced: true, isResized: true, insetsChanged: false).onlyResizes)
-        XCTAssertFalse(LoomUpdateScope(isForced: false, isResized: true, insetsChanged: true).onlyResizes)
-    }
-
     func testRemovedRowsAndNewChildrenAreStructural() throws {
         XCTAssertFalse(change().isStructural)
         XCTAssertTrue(change(rowsChanged: true).isStructural)
@@ -116,26 +89,5 @@ final class UpdatePlanTests: XCTestCase {
     func testAnUpdateWithoutACurveSlidesOnEaseOut() {
         XCTAssertEqual(LoomUpdateChange.curve(nil, duration: 0.4), LoomCurve(kind: .timing("easeOut"), duration: 0.4, delay: 0))
         XCTAssertEqual(LoomUpdateChange.curve(curve, duration: 0.4), curve)
-    }
-
-    func testOnlyAMotionSkipsTheTree() {
-        XCTAssertFalse(drawing().walksTree(textsPlaced: false))
-        XCTAssertFalse(drawing(needsLayout: true).walksTree(textsPlaced: true))
-        XCTAssertTrue(drawing(needsLayout: true).walksTree(textsPlaced: false))
-        XCTAssertTrue(drawing(isForced: true).walksTree(textsPlaced: true))
-        XCTAssertTrue(drawing(isResized: true).walksTree(textsPlaced: true))
-        XCTAssertTrue(drawing(insetsChanged: true).walksTree(textsPlaced: true))
-        XCTAssertTrue(drawing(removesRows: true).walksTree(textsPlaced: true))
-        XCTAssertTrue(drawing(hasCurve: true).walksTree(textsPlaced: true))
-        XCTAssertTrue(drawing(change: change(rowsChanged: true, holdsStill: true)).walksTree(textsPlaced: true))
-        XCTAssertTrue(drawing(change: change(fieldsChanged: true, holdsStill: true)).walksTree(textsPlaced: true))
-        XCTAssertTrue(drawing(change: change(requested: 0.1)).walksTree(textsPlaced: true))
-    }
-
-    func testTheReasonsKeepTheirOrder() {
-        XCTAssertEqual(drawing().reasons(changesElements: false), [])
-        XCTAssertEqual(drawing().reasons(changesElements: true).map(\.rawValue), ["element changes"])
-        let all = drawing(isForced: true, insetsChanged: true, change: change(requested: 0.1), needsLayout: true, removesRows: true)
-        XCTAssertEqual(all.reasons(changesElements: true).map(\.rawValue), ["initial or forced", "viewport", "layout invalidation", "structure", "animation", "element changes"])
     }
 }

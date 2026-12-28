@@ -15,7 +15,6 @@ let package = Package(
     platforms: [.macOS(.v12)],
     dependencies: [.package(name: "Loom", path: loom)],
     targets: [
-        .executableTarget(name: "LayoutReference", dependencies: [.product(name: "LoomCore", package: "Loom")], linkerSettings: rustLink),
         .target(name: "CLoomStubs", dependencies: [.product(name: "CLoomHost", package: "Loom")]),
         .executableTarget(name: "MotionReference", dependencies: ["CLoomStubs", .product(name: "LoomRenderer", package: "Loom"), .product(name: "LoomCore", package: "Loom")], linkerSettings: rustLink),
         .executableTarget(name: "ScrollReference", dependencies: [.product(name: "LoomCore", package: "Loom")], linkerSettings: rustLink),

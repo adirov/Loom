@@ -184,10 +184,28 @@ struct Session {
 
 impl Session {
     fn start(name: &str, input: bool) -> Self {
-        Self::start_with(name, MAIN, input)
+        Self::start_with_root(name, MAIN, input, None)
     }
 
     fn start_with(name: &str, source: &str, input: bool) -> Self {
+        Self::start_with_root(name, source, input, None)
+    }
+
+    fn start_with_root(name: &str, source: &str, input: bool, root: Option<PathBuf>) -> Self {
+        Self::start_full(name, source, input, false, root)
+    }
+
+    fn start_with_recording(name: &str, source: &str, input: bool) -> Self {
+        Self::start_full(name, source, input, true, None)
+    }
+
+    fn start_full(
+        name: &str,
+        source: &str,
+        input: bool,
+        recording: bool,
+        root: Option<PathBuf>,
+    ) -> Self {
         let directory = folder(name);
         let main = directory.join("main.loom");
         let page = directory.join("page.loom");
@@ -202,7 +220,8 @@ impl Session {
                 let server = Server::start(socket.to_str().unwrap(), &info, Some("secret".into()), input)
                     .map_err(|e| e.to_string())?;
                 let env = Environment::default();
-                let mut host = Host::new(&server, &stop, &env, None, Record::empty());
+                let mut host = Host::new(&server, &stop, &env, root.as_deref(), Record::empty())
+                    .with_recording(recording);
                 host.run(&main, "main", "default")
             })
         };
@@ -356,8 +375,10 @@ fn argument_mistakes_have_the_codes_of_swift() {
     assert_eq!(code("close", ""), ("not_found".into(), "A modal not found.".into()));
     assert_eq!(code("back", "\"window\":2"), ("not_found".into(), "Window 2 not found.".into()));
     assert_eq!(code("step", "\"direction\":\"sideways\"").0, "disabled");
-    assert_eq!(code("step", "").0, "disabled");
-    for name in ["shot", "record_start", "record_stop", "replay", "mock", "stubs"] {
+    for name in ["record_start", "record_stop", "replay", "step"] {
+        assert_eq!(code(name, "").0, "disabled", "{name}");
+    }
+    for name in ["stubs"] {
         assert_eq!(code(name, "").0, "unsupported");
     }
     s.ok("scroll", "\"point\":[5,5],\"dy\":-40");
@@ -539,4 +560,453 @@ VStack(spacing: 4) {
     assert_eq!(by_id("secret").field("secure"), &Value::Bool(true));
     assert_eq!(by_id("secret").string("text"), Some("<redacted>"));
     assert_eq!(by_id("echo").string("text"), Some("<redacted>"));
+}
+
+fn decode_base64(input: &str) -> Vec<u8> {
+    fn val(byte: u8) -> u8 {
+        match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => panic!("invalid base64 byte: {byte}"),
+        }
+    }
+    let bytes = input.as_bytes();
+    assert_eq!(bytes.len() % 4, 0, "base64 length must be multiple of 4");
+    let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
+    for chunk in bytes.chunks_exact(4) {
+        let b0 = val(chunk[0]);
+        let b1 = val(chunk[1]);
+        out.push((b0 << 2) | (b1 >> 4));
+        if chunk[2] != b'=' {
+            let b2 = val(chunk[2]);
+            out.push((b1 << 4) | (b2 >> 2));
+            if chunk[3] != b'=' {
+                let b3 = val(chunk[3]);
+                out.push((b2 << 6) | b3);
+            }
+        }
+    }
+    out
+}
+
+fn png_ihdr(bytes: &[u8]) -> (u32, u32) {
+    assert!(bytes.len() >= 33, "png too short");
+    assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
+    assert_eq!(&bytes[12..16], b"IHDR");
+    let width = u32::from_be_bytes(bytes[16..20].try_into().unwrap());
+    let height = u32::from_be_bytes(bytes[20..24].try_into().unwrap());
+    (width, height)
+}
+
+fn png_first_pixel(bytes: &[u8], width: u32, height: u32) -> [u8; 4] {
+    let chunk_size = u32::from_be_bytes(bytes[33..37].try_into().unwrap()) as usize;
+    assert_eq!(&bytes[37..41], b"IDAT");
+    let row_size = 1 + 4 * width as usize;
+    let rgba =
+        loom_wire_bytes::inflate_zlib(&bytes[41..41 + chunk_size], row_size * height as usize)
+            .unwrap();
+    assert_eq!(rgba[0], 0);
+    rgba[1..5].try_into().unwrap()
+}
+
+#[test]
+fn shot_captures_full_window_and_cropped_element() {
+    let source = r##"meta width = 120
+meta height = 80
+VStack(spacing: 0) {
+    Rect().fill("#dc4242").width(120).height(30).id("top")
+    Scroll {
+        VStack(spacing: 0) {
+            Rect().fill("#266ac4").width(80).height(40).id("blue")
+            Rect().fill("#2ea043").width(80).height(40).id("green")
+        }
+    }.id("scroller").frame(width: 120, height: 50)
+}
+"##;
+    let s = Session::start_with("shot-paintable", source, true);
+
+    let full = s.ok("shot", "");
+    assert_eq!(full.integer("width"), Some(120));
+    assert_eq!(full.integer("height"), Some(80));
+    assert_eq!(full.field("scale").as_double(), Some(1.));
+    let full_png = decode_base64(full.string("png").unwrap());
+    assert_eq!(png_ihdr(&full_png), (120, 80));
+    assert_eq!(png_first_pixel(&full_png, 120, 80), [220, 66, 66, 255]);
+
+    let cropped = s.ok("shot", "\"id\":\"blue\"");
+    assert_eq!(cropped.integer("width"), Some(80));
+    assert_eq!(cropped.integer("height"), Some(40));
+    assert_eq!(cropped.field("scale").as_double(), Some(1.));
+    let cropped_png = decode_base64(cropped.string("png").unwrap());
+    assert_eq!(png_ihdr(&cropped_png), (80, 40));
+    assert_eq!(png_first_pixel(&cropped_png, 80, 40), [38, 106, 196, 255]);
+}
+
+#[test]
+fn shot_reports_error_codes_and_refuses_blank_text_capture() {
+    let s = Session::start("shot-errors", true);
+    assert_eq!(
+        s.error("shot", "\"id\":\"absent\""),
+        ("not_found".into(), "Element absent not found.".into())
+    );
+    assert_eq!(
+        s.error("shot", "\"axid\":\"native\""),
+        ("not_found".into(), "View native not found.".into())
+    );
+    assert_eq!(
+        s.error("shot", "\"window\":9"),
+        ("not_found".into(), "Window 9 not found.".into())
+    );
+    let (code, message) = s.error("shot", "");
+    assert_eq!(code, "capture_failed");
+    assert!(
+        message.contains("screenshot cannot draw text"),
+        "unexpected capture_failed message: {message}"
+    );
+}
+
+#[test]
+fn mock_lists_opens_modal_and_page_feeds_data_and_reloads() {
+    let without_root = Session::start("mock-no-root", true);
+    let empty = without_root.ok("mock", "");
+    assert_eq!(empty.field("mockups").as_list().unwrap().len(), 0);
+    assert_eq!(empty.string("folder"), Some(""));
+    assert_eq!(without_root.error("mock", "\"action\":\"open\"").0, "bad_argument");
+    assert_eq!(without_root.error("mock", "\"action\":\"reload\"").0, "bad_argument");
+    assert_eq!(without_root.error("mock", "\"action\":\"bogus\"").0, "bad_argument");
+    assert_eq!(without_root.error("mock", "\"action\":\"open\",\"name\":\"alpha\"").0, "not_found");
+    assert_eq!(without_root.error("mock", "\"action\":\"reload\",\"name\":\"alpha\"").0, "not_found");
+    drop(without_root);
+
+    let root = folder("mock-root");
+    let mockups = root.join("mockups");
+    fs::create_dir_all(&mockups).unwrap();
+    fs::write(
+        mockups.join("alpha.loom"),
+        r#"import mock
+meta width = 280
+meta height = 200
+state title = "Initial"
+VStack(spacing: 4) {
+    Text(title).id("title")
+    Text(mock.state("extra")).id("extra")
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        mockups.join("alpha.json"),
+        r#"{"title":"From JSON","extra":"Extra value"}"#,
+    )
+    .unwrap();
+    fs::write(
+        mockups.join("sheet.loom"),
+        r#"meta width = 240
+meta height = 160
+meta presentation = "modal"
+Text("Modal mockup").id("sheet_text")
+"#,
+    )
+    .unwrap();
+    fs::write(mockups.join("broken.loom"), "VStack {\n").unwrap();
+    fs::write(mockups.join("baddata.loom"), "Text(\"ok\").id(\"ok\")\n").unwrap();
+    fs::write(mockups.join("baddata.json"), "not json").unwrap();
+    fs::write(mockups.join("arrdata.loom"), "Text(\"ok\").id(\"ok\")\n").unwrap();
+    fs::write(mockups.join("arrdata.json"), "[1, 2]").unwrap();
+
+    let s = Session::start_with_root("mock-session", MAIN, true, Some(root.clone()));
+
+    let listed = s.ok("mock", "\"action\":\"list\"");
+    assert_eq!(listed.string("folder"), Some(mockups.to_str().unwrap()));
+    let entries = listed.field("mockups").as_list().unwrap();
+    fn find<'a>(list: &'a [Value], name: &str) -> &'a Value {
+        list.iter().find(|e| e.string("name") == Some(name)).unwrap()
+    }
+    assert_eq!(find(entries, "alpha").field("data"), &Value::Bool(true));
+    assert_eq!(find(entries, "alpha").field("open"), &Value::Bool(false));
+    assert_eq!(find(entries, "sheet").field("data"), &Value::Bool(false));
+    assert_eq!(find(entries, "sheet").field("open"), &Value::Bool(false));
+
+    assert_eq!(s.error("mock", "\"action\":\"open\",\"name\":\"missing\"").0, "not_found");
+    assert_eq!(s.error("mock", "\"action\":\"open\",\"name\":\"broken\"").0, "compile_failed");
+    assert_eq!(s.error("mock", "\"action\":\"open\",\"name\":\"baddata\"").0, "bad_data");
+    assert_eq!(s.error("mock", "\"action\":\"open\",\"name\":\"arrdata\"").0, "bad_data");
+
+    let closed_reload = s.ok("mock", "\"action\":\"reload\",\"name\":\"alpha\"");
+    assert_eq!(closed_reload.string("name"), Some("alpha"));
+    assert_eq!(closed_reload.integer("reloaded"), Some(0));
+
+    let opened_alpha = s.ok("mock", "\"action\":\"open\",\"name\":\"alpha\"");
+    assert_eq!(opened_alpha.string("name"), Some("alpha"));
+    assert_eq!(opened_alpha.string("presentation"), Some("page"));
+    assert!(s.text_shown("From JSON"));
+    assert!(s.text_shown("Extra value"));
+    assert_eq!(s.ok("screens", "").field("navigation").integer("depth"), Some(2));
+    assert_eq!(s.ok("screens", "").field("modals").as_list().unwrap().len(), 0);
+    let listed_open = s.ok("mock", "");
+    assert_eq!(
+        find(listed_open.field("mockups").as_list().unwrap(), "alpha").field("open"),
+        &Value::Bool(true)
+    );
+
+    fs::write(
+        mockups.join("alpha.loom"),
+        r#"import mock
+meta width = 280
+meta height = 200
+state title = "Initial"
+VStack(spacing: 4) {
+    Text("v2 " + title).id("title")
+    Text(mock.state("extra")).id("extra")
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        mockups.join("alpha.json"),
+        r#"{"title":"Reloaded JSON","extra":"Updated extra"}"#,
+    )
+    .unwrap();
+    let reloaded = s.ok("mock", "\"action\":\"reload\",\"name\":\"alpha\"");
+    assert_eq!(reloaded.string("name"), Some("alpha"));
+    assert_eq!(reloaded.integer("reloaded"), Some(1));
+    assert!(s.text_shown("v2 Reloaded JSON"));
+    assert!(s.text_shown("Updated extra"));
+
+    fs::write(mockups.join("alpha.loom"), "VStack {\n").unwrap();
+    assert_eq!(s.error("mock", "\"action\":\"reload\",\"name\":\"alpha\"").0, "compile_failed");
+    assert!(s.text_shown("v2 Reloaded JSON"));
+    fs::write(
+        mockups.join("alpha.loom"),
+        r#"import mock
+meta width = 280
+meta height = 200
+state title = "Initial"
+VStack(spacing: 4) {
+    Text("v2 " + title).id("title")
+    Text(mock.state("extra")).id("extra")
+}
+"#,
+    )
+    .unwrap();
+    fs::write(mockups.join("alpha.json"), "{").unwrap();
+    assert_eq!(s.error("mock", "\"action\":\"reload\",\"name\":\"alpha\"").0, "bad_data");
+    assert!(s.text_shown("v2 Reloaded JSON"));
+
+    let opened_sheet = s.ok("mock", "\"action\":\"open\",\"name\":\"sheet\"");
+    assert_eq!(opened_sheet.string("presentation"), Some("modal"));
+    assert!(s.text_shown("Modal mockup"));
+    assert_eq!(s.ok("screens", "").field("modals").as_list().unwrap().len(), 1);
+    assert_eq!(s.ok("screens", "").field("navigation").integer("depth"), Some(2));
+    s.ok("close", "");
+    assert_eq!(s.ok("screens", "").field("modals").as_list().unwrap().len(), 0);
+
+    let override_page = s.ok("mock", "\"action\":\"open\",\"name\":\"sheet\",\"presentation\":\"page\"");
+    assert_eq!(override_page.string("presentation"), Some("page"));
+    assert_eq!(s.ok("screens", "").field("modals").as_list().unwrap().len(), 0);
+    assert_eq!(s.ok("screens", "").field("navigation").integer("depth"), Some(3));
+    s.ok("back", "");
+    s.ok("back", "");
+    assert_eq!(s.ok("screens", "").field("navigation").integer("depth"), Some(1));
+    assert!(s.text_shown("Count 0"));
+
+    drop(s);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn recording_captures_replays_steps_exports_and_discards() {
+    let s = Session::start_with_recording("recording-flow", MAIN, true);
+
+    assert_eq!(
+        s.error("record_stop", ""),
+        ("recording".into(), "Start a recording first".into())
+    );
+    assert_eq!(
+        s.error("replay", ""),
+        ("recording".into(), "Start a recording first".into())
+    );
+    assert_eq!(
+        s.error("step", ""),
+        ("recording".into(), "Start a recording first".into())
+    );
+
+    for bad_seconds in [0, 61, -1] {
+        let (code, msg) = s.error("record_start", &format!("\"seconds\":{bad_seconds}"));
+        assert_eq!(code, "recording");
+        assert_eq!(
+            msg,
+            "Recording requires a non-sensitive screen and a duration of 1 to 60 seconds"
+        );
+    }
+
+    let started = s.ok("record_start", "\"seconds\":15");
+    assert_eq!(started.integer("frames"), Some(1));
+    assert_eq!(started.field("recording"), &Value::Bool(true));
+    assert_eq!(started.integer("seconds"), Some(15));
+    assert_eq!(started.string("mode"), Some("local"));
+    assert_eq!(started.integer("dropped"), Some(0));
+
+    s.ok("click", "\"id\":\"add\"");
+    let stopped = s.ok("record_stop", "\"anonymize\":true");
+    assert_eq!(stopped.integer("frames"), Some(2));
+    assert_eq!(stopped.field("recording"), &Value::Bool(false));
+    assert_eq!(stopped.string("mode"), Some("local"));
+    let export_path = stopped.string("export").expect("export path").to_string();
+    let exported_file = Path::new(&export_path);
+    assert!(exported_file.exists(), "export file should exist: {export_path}");
+    assert_eq!(
+        fs::metadata(exported_file).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(
+        fs::metadata(exported_file.parent().unwrap())
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o700
+    );
+    let exported_json = json::parse(&fs::read_to_string(exported_file).unwrap()).unwrap();
+    assert_eq!(exported_json.field("anonymized"), &Value::Bool(true));
+    assert_eq!(exported_json.field("steps").as_list().unwrap().len(), 2);
+    let _ = fs::remove_file(exported_file);
+
+    let first = s.ok("replay", "\"step\":0");
+    assert_eq!(first.integer("step"), Some(0));
+    assert_eq!(first.integer("frames"), Some(2));
+    assert_eq!(first.field("recording"), &Value::Bool(false));
+    assert_eq!(first.string("mode"), Some("local"));
+    assert_eq!(first.field("anonymized"), &Value::Bool(true));
+    assert_eq!(first.field("matched"), &Value::Bool(true));
+    assert_eq!(first.field("geometryMatched"), &Value::Bool(true));
+    assert_eq!(first.field("complete"), &Value::Bool(true));
+    assert_eq!(first.field("state").integer("count"), Some(0));
+    for row in first.field("tree").as_list().unwrap() {
+        let mut keys: Vec<_> = row.as_record().unwrap().iter().map(|(k, _)| &**k).collect();
+        keys.sort();
+        assert_eq!(keys, ["depth", "frame", "kind"]);
+    }
+
+    let last = s.ok("replay", "\"step\":-1,\"anonymize\":false");
+    assert_eq!(last.integer("step"), Some(1));
+    assert_eq!(last.field("anonymized"), &Value::Bool(true));
+    assert_eq!(last.field("matched"), &Value::Bool(true));
+    assert_eq!(last.field("geometryMatched"), &Value::Bool(true));
+    assert_eq!(last.field("state").integer("count"), Some(1));
+
+    let filtered = s.ok("replay", "\"step\":1,\"element\":\"label\"");
+    assert_eq!(filtered.field("tree").as_list().unwrap().len(), 1);
+
+    assert_eq!(
+        s.error("replay", "\"step\":5"),
+        ("recording".into(), "No frame at step 5, retained 2".into())
+    );
+
+    let back = s.ok("step", "\"direction\":\"back\"");
+    assert_eq!(back.integer("step"), Some(0));
+    assert_eq!(back.field("state").integer("count"), Some(0));
+
+    let forward = s.ok("step", "\"direction\":\"forward\"");
+    assert_eq!(forward.integer("step"), Some(1));
+    assert_eq!(forward.field("state").integer("count"), Some(1));
+
+    assert_eq!(
+        s.error("step", "\"direction\":\"forward\""),
+        ("recording".into(), "No frame at step 2, retained 2".into())
+    );
+    assert_eq!(
+        s.error("step", "\"direction\":\"sideways\""),
+        ("recording".into(), "Expected back or forward".into())
+    );
+
+    let page = s.page.to_str().unwrap().to_string();
+    s.ok("open", &format!("\"route\":\"{page}\""));
+    assert_eq!(
+        s.error("record_stop", ""),
+        ("recording".into(), "Start a recording first".into())
+    );
+    let inner = s.ok("record_start", "");
+    assert_eq!(inner.integer("frames"), Some(1));
+    s.ok("back", "");
+    assert_eq!(s.ok("replay", "\"step\":0").integer("frames"), Some(2));
+
+    let discarded = s.ok("record_stop", "\"discard\":true");
+    assert_eq!(discarded.integer("frames"), Some(2));
+    assert_eq!(discarded.field("recording"), &Value::Bool(false));
+    assert_eq!(
+        s.error("replay", ""),
+        ("recording".into(), "Start a recording first".into())
+    );
+    assert_eq!(
+        s.error("step", ""),
+        ("recording".into(), "Start a recording first".into())
+    );
+}
+
+#[test]
+fn recording_refuses_sensitive_and_secure_screens() {
+    let sensitive = Session::start_with_recording(
+        "recording-sensitive",
+        "meta sensitive = true\nText(\"Secret\")\n",
+        true,
+    );
+    let (code, msg) = sensitive.error("record_start", "");
+    assert_eq!(code, "recording");
+    assert_eq!(
+        msg,
+        "Recording requires a non-sensitive screen and a duration of 1 to 60 seconds"
+    );
+    drop(sensitive);
+
+    let secret = Session::start_with_recording(
+        "recording-secret",
+        "state word = \"x\"\nTextField(\"Word\", text: $word).secure()\n",
+        true,
+    );
+    let (code, msg) = secret.error("record_start", "");
+    assert_eq!(code, "recording");
+    assert_eq!(
+        msg,
+        "Recording requires a non-sensitive screen and a duration of 1 to 60 seconds"
+    );
+    drop(secret);
+
+    let live_secret = Session::start_with_recording(
+        "recording-live-secret",
+        "state query = \"x\"\nSearchField(\"Query\", text: $query).secure(true)\n",
+        true,
+    );
+    let (code, msg) = live_secret.error("record_start", "");
+    assert_eq!(code, "recording");
+    assert_eq!(msg, "Cannot record a secure or already recorded view");
+    drop(live_secret);
+
+    let toggled_secret = Session::start_with_recording(
+        "recording-toggled-secret",
+        r#"meta width = 300
+meta height = 200
+state query = "x"
+state hidden = false
+VStack(spacing: 4) {
+    Button("Hide") { hidden = true }.id("hide")
+    SearchField("Query", text: $query).secure(hidden).id("search")
+}
+"#,
+        true,
+    );
+    let started = toggled_secret.ok("record_start", "");
+    assert_eq!(started.integer("frames"), Some(1));
+    assert_eq!(started.field("recording"), &Value::Bool(true));
+    toggled_secret.ok("click", "\"id\":\"hide\"");
+    let stopped = toggled_secret.ok("record_stop", "");
+    assert_eq!(stopped.integer("frames"), Some(0));
+    assert_eq!(stopped.field("recording"), &Value::Bool(false));
+    assert_eq!(
+        toggled_secret.error("replay", "\"step\":0"),
+        ("recording".into(), "No frame at step 0, retained 0".into())
+    );
 }

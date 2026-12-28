@@ -83,22 +83,4 @@ public struct LoomRoundedRectPath {
         guard inset != 0 else { return at }
         return (CGPoint(x: at.point.x - sin(at.angle) * inset, y: at.point.y + cos(at.angle) * inset), at.angle)
     }
-
-    public func unwrappedAngles(steps: Int, inset: CGFloat) -> [(point: CGPoint, angle: CGFloat)] {
-        var unwrapped: CGFloat = 0
-        var previous: CGFloat?
-        return (0...steps).map { step in
-            let at = point(at: length * CGFloat(step) / CGFloat(steps), inset: inset)
-            if let previous {
-                var delta = at.angle - previous
-                while delta > .pi { delta -= 2 * .pi }
-                while delta < -.pi { delta += 2 * .pi }
-                unwrapped += delta
-            } else {
-                unwrapped = at.angle
-            }
-            previous = at.angle
-            return (at.point, unwrapped)
-        }
-    }
 }

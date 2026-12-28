@@ -10,23 +10,17 @@ public struct LoomMenuSlider: Equatable {
     }
 
     public var isSpeed: Bool { icon == "menu_speed" }
-    public var middle: Double { loomRustControls ? loom_menu_slider(min, max, value, mid != nil, mid ?? 0).middle : (mid ?? (min + (max - min) / 2)) }
+    public var middle: Double { loom_menu_slider(min, max, value, mid != nil, mid ?? 0).middle }
 
     public static func parse(_ value: Value) -> LoomMenuSlider? {
         guard case let .record(fields) = value else { return nil }
         let low = fields["min"]?.asFiniteDouble ?? 0, high = fields["max"]?.asFiniteDouble ?? 1
         let rawMid = fields["mid"]?.asFiniteDouble, rawValue = fields["value"]?.asFiniteDouble
-        let current: Double, mid: Double?
-        if loomRustControls {
-            let b = loom_menu_slider(low, high, rawValue ?? .nan, rawMid != nil, rawMid ?? 0)
-            guard b.valid else { return nil }
-            (current, mid) = (b.value, rawMid == nil ? nil : b.middle)
-        } else {
-            guard high > low else { return nil }
-            (current, mid) = (Swift.min(high, Swift.max(low, rawValue ?? low)), rawMid.map { Swift.min(high, Swift.max(low, $0)) })
-        }
+        let b = loom_menu_slider(low, high, rawValue ?? .nan, rawMid != nil, rawMid ?? 0)
+        guard b.valid else { return nil }
+        let mid = rawMid == nil ? nil : b.middle
         let icon = fields["icon"]?.text ?? "", off = fields["iconOff"]?.text ?? fields["mutedIcon"]?.text ?? ""
-        return LoomMenuSlider(min: low, max: high, value: current, mid: mid, icon: icon, iconOff: off.isEmpty ? icon : off, onChange: fields["onChange"]?.asString.flatMap { $0.isEmpty ? nil : $0 })
+        return LoomMenuSlider(min: low, max: high, value: b.value, mid: mid, icon: icon, iconOff: off.isEmpty ? icon : off, onChange: fields["onChange"]?.asString.flatMap { $0.isEmpty ? nil : $0 })
     }
 }
 
@@ -47,7 +41,7 @@ public struct LoomMenuTile: Equatable {
             let found = sources.compactMap { k, kind -> (Kind, String)? in guard let t = fields[k]?.text, !t.isEmpty else { return nil }; return (kind, t) }.first ?? (.media, "")
             guard id != .null || !found.1.isEmpty else { return nil }
             let raw = fields["size"]?.asFiniteDouble
-            let size = loomRustControls ? loom_menu_tile_size(raw ?? .nan) : (raw.flatMap { $0 > 0 ? $0 : nil } ?? 26)
+            let size = loom_menu_tile_size(raw ?? .nan)
             return LoomMenuTile(id: id, label: fields["label"]?.text ?? "", source: found.1, kind: found.0, size: size)
         }
     }

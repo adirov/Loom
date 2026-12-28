@@ -8,6 +8,7 @@ use crate::{
     values::{Result, Values},
 };
 use super::outline::Tracer;
+use loom_motion::policy::PausedLoop;
 use loom_motion::{Content, FlowPath, Glyph, KeyframeOptions, RadialProgress, RadialState, RingCurve, Spin, Timing};
 use std::sync::Arc;
 use std::f64::consts::{FRAC_PI_2, TAU};
@@ -160,6 +161,8 @@ pub(super) struct Motion {
     model: RadialProgress,
     last: Option<Meter>,
     icons: Vec<Icon>,
+    spin_begin: Option<f64>,
+    pause: PausedLoop,
 }
 
 pub(super) struct Icons {
@@ -177,7 +180,8 @@ impl Motion {
         diameter: f64,
         grid: Grid,
         now: Option<f64>,
-    ) -> RadialProgress {
+        paused: bool,
+    ) -> (RadialProgress, f64, bool) {
         let time = now.unwrap_or_default();
         let model = &mut self.model;
         let shape = |model: &RadialProgress| {
@@ -211,7 +215,15 @@ impl Motion {
         self.last = Some(meter);
         let mut shown = *model;
         shown.advance(time);
-        shown
+        let spin = Spin::new(&shown.frames(time));
+        if spin.map(|s| s.begin) != self.spin_begin {
+            self.spin_begin = spin.map(|s| s.begin);
+            self.pause = PausedLoop::default();
+        }
+        self.pause.follow(paused && spin.is_some_and(|s| s.duration.is_infinite()), time);
+        let spin_time = self.pause.time(time);
+        let spins = !self.pause.is_paused() && spin.is_some_and(|s| time < s.begin + s.duration);
+        (shown, spin_time, spins)
     }
 
     pub fn holes(&self) -> Holes {
@@ -228,8 +240,11 @@ impl Motion {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn draw(
     model: RadialProgress,
+    spin_time: f64,
+    spins: bool,
     icons: &Icons,
     holes: Holes,
     bounds: Frame,
@@ -346,7 +361,7 @@ pub(super) fn draw(
         ink[3] *= shot.ring_alpha;
         native_arc(&model, spin, frame, ink, pen);
     } else if shot.ring_alpha > 0. && shot.progress > 0. && model.ring_radius() > 0. {
-        let turn = spin.as_ref().map_or(0., |s| s.angle(time)) - FRAC_PI_2;
+        let turn = spin.as_ref().map_or(0., |s| s.angle(spin_time)) - FRAC_PI_2;
         let end = shot.progress * TAU;
         let (start, stop) = if model.clockwise {
             (turn, turn + end)
@@ -385,7 +400,7 @@ pub(super) fn draw(
     if now.is_some() {
         if model.morph_track().is_some() || model.swap_track().is_some() || model.flow_track().is_some() || model.ring().alpha_track().is_some() {
             pen.again(FRAME);
-        } else if spin.is_some() || model.ring().progress_track().is_some() {
+        } else if spin.is_some() && spins || model.ring().progress_track().is_some() {
             pen.endless(FRAME);
         }
     }
@@ -599,10 +614,10 @@ mod tests {
     fn shown(motion: &mut Motion, meter: Meter, time: f64) -> Vec<(String, f64, Frame)> {
         let mut scene = crate::display::Scene::default();
         let disc = Frame { x: 10., y: 20., width: 40., height: 40. };
-        let model = motion.sample(meter, 40., Grid::default(), Some(time));
+        let (model, spin_time, spins) = motion.sample(meter, 40., Grid::default(), Some(time), false);
         let icons = motion.icons();
         let (paint, theme) = (Paint::default(), Theme::standard(false));
-        draw(model, &icons, motion.holes(), disc, &paint, &theme, Some(time), &mut scene.pen(7, 3));
+        draw(model, spin_time, spins, &icons, motion.holes(), disc, &paint, &theme, Some(time), &mut scene.pen(7, 3));
         let pictures = scene.commands.iter().filter(|c| matches!(c.step, Step::Content(_))).count();
         let icons = scene.control_icons(7);
         assert_eq!(pictures, usize::from(!icons.is_empty()));
@@ -634,7 +649,7 @@ mod tests {
     #[test]
     fn first_frame_shows_the_requested_glyph_without_a_swap() {
         let mut motion = Motion::default();
-        let model = motion.sample(download(), 40., Grid::default(), Some(0.));
+        let (model, _, _) = motion.sample(download(), 40., Grid::default(), Some(0.), false);
         assert!(model.swap_track().is_none());
         assert_eq!(model.frame(0.).body.content, Content::Glyph(Glyph::Remote));
     }
@@ -648,9 +663,9 @@ mod tests {
     fn strokes(motion: &mut Motion, meter: Meter, time: f64) -> usize {
         let mut scene = crate::display::Scene::default();
         let disc = Frame { x: 10., y: 20., width: 44., height: 44. };
-        let model = motion.sample(meter, 44., Grid::default(), Some(time));
+        let (model, spin_time, spins) = motion.sample(meter, 44., Grid::default(), Some(time), false);
         let (paint, theme) = (Paint::default(), Theme::standard(false));
-        draw(model, &motion.icons(), motion.holes(), disc, &paint, &theme, Some(time), &mut scene.pen(7, 3));
+        draw(model, spin_time, spins, &motion.icons(), motion.holes(), disc, &paint, &theme, Some(time), &mut scene.pen(7, 3));
         scene.commands.iter().filter(|command| matches!(command.step, Step::Path { .. })).count()
     }
 
@@ -685,10 +700,10 @@ mod tests {
         let mut load = download();
         load.state.glyph = Glyph::Impossible;
         load.state.progress = 0.48;
-        let model = motion.sample(load, 40., Grid::default(), Some(0.));
+        let (model, _, _) = motion.sample(load, 40., Grid::default(), Some(0.), false);
         assert_eq!(model.frame(0.).progress, 0.);
         assert_eq!(model.frame(1.).progress, 0.48);
-        let model = motion.sample(
+        let (model, _, _) = motion.sample(
             Meter {
                 animated: false,
                 ..download()
@@ -696,6 +711,7 @@ mod tests {
             40.,
             Grid::default(),
             Some(0.),
+            false,
         );
         assert_eq!(model.frame(0.).body.content, Content::Glyph(Glyph::Remote));
         assert!(model.frame(0.).body.old.is_none());

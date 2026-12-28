@@ -195,17 +195,11 @@ final class ListDiffTests: XCTestCase {
         let rows = (0..<10_000).map { Row(id: $0, h: 44) }
         let (view, window) = try make(rows)
         defer { window.close() }
-        #if !LOOM_NO_SWIFT_ENGINE
-        let walks = view.layoutEngine.listWalks
-        #endif
         var next = rows
         next.insert(Row(id: -1, h: 44), at: 3)
         next.remove(at: 600)
         next[5].h = 88
         set(view, "items", value(next))
-        #if !LOOM_NO_SWIFT_ENGINE
-        XCTAssertEqual(view.layoutEngine.listWalks, walks, "offsets are patched, not rebuilt")
-        #endif
         let fe = try XCTUnwrap(lazyList(view))
         XCTAssertEqual(fe.rowOffsets[9_999 - 1], 9_998 * 44 + 44)
     }

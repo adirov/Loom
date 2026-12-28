@@ -32,12 +32,6 @@ final class LoomHostedSubviewPress {
 }
 
 extension LoomView {
-    func glassElement(id: String) -> Element? {
-        LoomExternalGlassPress.element(id: id, in: runtime.root) {
-            ($0.renderObject as? LoomLayer)?.surface?.hostedGlass != nil
-        }
-    }
-
     @discardableResult
     public func pressScale(_ e: Element, on: Bool) -> Bool {
         let scaling = LoomPressFeedback.scaling(of: e, pressed: on, allowed: Self.allowsPressScaling)
@@ -49,8 +43,7 @@ extension LoomView {
     }
 
     func glassLayer(id: String) -> LoomLayer? {
-        if let page = rustPage, page.isLive { return page.layers(id: id).lazy.compactMap(\.rustGlassLayer).first { $0.surface?.hostedGlass != nil } }
-        return pageElement(id: id)?.renderObject as? LoomLayer
+        rustPage?.pane(id)
     }
 
     public func hostedGlassFrame(id: String) -> CGRect? {

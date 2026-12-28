@@ -301,8 +301,6 @@ extension LoomScenePlugin {
         stats.drawableWaitMs = s.drawableWaitMs
     }
 
-    @_spi(Benchmark) public var uploadedMeshBytes: Int { renderer?.metal.uploadedMeshBytes ?? 0 }
-
     private func makeRenderTarget(_ renderer: SceneRenderer, size: CGSize, storage: MTLStorageMode) -> MTLTexture? {
         let (width, height) = ScenePluginPolicy.textureSize(width: size.width, height: size.height)
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: renderer.pixelFormat, width: width, height: height, mipmapped: false)

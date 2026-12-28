@@ -134,10 +134,11 @@ extension Screen {
         painter.ripples.end(at: clock.now)
     }
 
-    func hoverAfterScroll(_ p: CGPoint) {
+    func hoverAfterScroll(_ p: CGPoint, inSwift: Bool = true) {
         parent?.movesUnderPointer = true
         stirred = false
         if frameRoot?.drawing != true { drawnPlaces.2 = nil }
+        guard inSwift else { return }
         if let parent, parent.hoveredChild !== self { return parent.pressedChild == nil && parent.hoveredHolders.contains { $0 === self } ? hover(p) : () }
         if let child = child(p) {
             enterChild(child, at: p)
@@ -147,6 +148,9 @@ extension Screen {
             hoverAround(p, cause: .content)
         } else {
             exitChildren(at: p)
+            #if LOOM_PORTABLE
+            if drawsRustPage, painter.scrollPaths?.moved == true { hostedPointer([[.int(2), .double(Double(p.x)), .double(Double(p.y)), .null, .bool(true)], [.int(20), .double(Double(p.x)), .double(Double(p.y)), .bool(LoomView.buttonPointer)]], at: p, modifiers: 0) }
+            #endif
             hover(p)
         }
     }

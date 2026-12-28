@@ -53,3 +53,31 @@ fn native_mask_requires_a_page_and_bounded_image() {
     let info = bitmap_info(0, 1, 0, [20, 10]).unwrap();
     assert_eq!((info.width, info.height, info.center, info.sliced), (20, 10, [0., 0., 1., 1.], 0));
 }
+
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct PatternFit {
+    count: usize,
+    first: [f64; 4],
+}
+
+pub(crate) fn pattern_fit(width: f64, height: f64, image: [usize; 2], flags: u32) -> Option<PatternFit> {
+    PictureBitmap::byte_count(image).ok()?;
+    if !width.is_finite() || !height.is_finite() || width <= 0. || height <= 0. {
+        return None;
+    }
+    let pattern = loom_runtime::display::Pattern {
+        name: None, size: None, tiled: flags & 256 != 0, blends: false, opacity: 1., from_bottom: flags & 512 != 0,
+    };
+    let tiles = pattern.tiles(image.map(|v| v as f64), loom_runtime::model::Frame { x: 0., y: 0., width, height });
+    let tile = tiles.first()?;
+    Some(PatternFit { count: tiles.len(), first: [tile.x, tile.y, tile.width, tile.height] })
+}
+
+#[test]
+fn wallpaper_fits_the_delivered_image() {
+    let tiles = pattern_fit(300., 600., [100, 300], 256 | 512).unwrap();
+    assert_eq!((tiles.count, tiles.first), (2, [0., 0., 200., 600.]));
+    assert_eq!(pattern_fit(300., 200., [100, 200], 0).unwrap().first, [0., -50., 300., 600.]);
+    assert!(pattern_fit(300., 600., [0, 20], 0).is_none());
+}

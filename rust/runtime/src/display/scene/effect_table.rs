@@ -9,6 +9,7 @@ pub(crate) struct EffectTable {
     cubes: usize,
     scroll_paths: usize,
     pies: usize,
+    theme_wallpapers: usize,
 }
 
 fn cuts(effects: &Effects) -> bool {
@@ -47,9 +48,19 @@ impl EffectTable {
         self.cubes != 0
     }
 
+    pub(crate) fn scroll_paths(&self) -> Vec<u32> {
+        if !self.has_scroll_paths() {
+            return Vec::new();
+        }
+        let has_path = |effects: &Option<Arc<Effects>>| effects.as_ref().is_some_and(|effects| effects.scroll_path().is_some());
+        (0..).zip(&self.elements).filter(|(_, effects)| has_path(effects)).map(|(element, _)| element).collect()
+    }
+
     pub(crate) fn has_scroll_paths(&self) -> bool {
         self.scroll_paths != 0
     }
+
+    pub(crate) fn has_theme_wallpaper(&self) -> bool { self.theme_wallpapers != 0 }
 
     pub(crate) fn has_pies(&self) -> bool {
         self.pies != 0
@@ -65,24 +76,26 @@ impl EffectTable {
         self.cubes += usize::from(effects.cube().is_some());
         self.scroll_paths += usize::from(effects.scroll_path().is_some());
         self.pies += usize::from(effects.pie().is_some());
+        self.theme_wallpapers += usize::from(effects.wallpaper().is_some_and(|w| w.reads_theme()));
         if let Some(old) = self.elements[index].replace(effects) {
-            self.cuts -= usize::from(cuts(&old));
-            self.ties -= usize::from(ties(&old));
-            self.cubes -= usize::from(old.cube().is_some());
-            self.scroll_paths -= usize::from(old.scroll_path().is_some());
-            self.pies -= usize::from(old.pie().is_some());
+            self.subtract(&old);
         } else {
             self.active += 1;
         }
     }
 
-    pub(crate) fn remove(&mut self, &element: &u32) -> Option<Arc<Effects>> {
-        let old = self.elements.get_mut(element as usize)?.take()?;
-        self.cuts -= usize::from(cuts(&old));
-        self.ties -= usize::from(ties(&old));
+    fn subtract(&mut self, old: &Effects) {
+        self.cuts -= usize::from(cuts(old));
+        self.ties -= usize::from(ties(old));
         self.cubes -= usize::from(old.cube().is_some());
         self.scroll_paths -= usize::from(old.scroll_path().is_some());
         self.pies -= usize::from(old.pie().is_some());
+        self.theme_wallpapers -= usize::from(old.wallpaper().is_some_and(|w| w.reads_theme()));
+    }
+
+    pub(crate) fn remove(&mut self, &element: &u32) -> Option<Arc<Effects>> {
+        let old = self.elements.get_mut(element as usize)?.take()?;
+        self.subtract(&old);
         self.active -= 1;
         Some(old)
     }

@@ -595,6 +595,66 @@ fn sweep_and_shimmer_masks_apply_horizontal_alpha_band() {
     assert!((55..=75).contains(&alpha_at(shimmer_img.bgra(), 40, 38, 5)));
 }
 
+#[test]
+fn a_moving_mask_fades_every_shape_of_a_strip_on_its_own() {
+    const MASK: u16 = 79;
+    let view = Frame { width: 60., height: 10., ..Default::default() };
+    let frame = Frame { x: 10., y: 0., width: 40., height: 10. };
+    let wide = Frame { x: 5., y: 0., width: 50., height: 10. };
+    let surface = Surface { width: 60., height: 10., scale: 1., effects: true };
+    let fill = |frame, color| Step::Fill { shell: Shell { frame, radii: [0.; 4], smooth: false }, color };
+    let mut scene = Scene::default();
+    scene.masks.push(MaskOperand::Sweep { thinking: false, band: Some(20.), alpha: 0.2, period: 1. });
+    scene.mask_bands.push((0, MaskBand { center: 20., reach: 10., middle: 0.2, rest: 1. }));
+    let steps = |kind| {
+        let mask = Effect::Mask { kind, bounds: frame, operand: 0, stencil: u32::MAX };
+        [Step::Group { effect: mask, end: 3 }, fill(wide, [1., 0., 0., 1.]), fill(frame, [0., 0., 1., 1.])]
+            .map(|step| Item { element: 7, instance: 0, step })
+    };
+    scene.commands = steps(MaskKind::Sweep).into();
+    let drawing = |scene: &Scene| SceneDrawing::new(scene, view, &Resources, &Display::default());
+    scene.missing = vec![(7, MASK)];
+    let sweep = drawing(&scene).unwrap();
+    let image = paint(surface, sweep.list(), &sweep.content).unwrap();
+    let pixel = |x: usize| image.bgra().as_chunks::<4>().0[5 * 60 + x];
+    assert_eq!(pixel(7), [0, 0, 255, 255]);
+    assert_eq!(pixel(12), [255, 0, 0, 255]);
+    let [blue, _, red, alpha] = pixel(30);
+    assert!(blue.abs_diff(61) <= 1 && red.abs_diff(46) <= 1 && alpha.abs_diff(107) <= 1, "{:?}", pixel(30));
+
+    scene.commands = steps(MaskKind::Shimmer).into();
+    let shimmer = drawing(&scene).unwrap();
+    let image = paint(surface, shimmer.list(), &shimmer.content).unwrap();
+    assert_eq!(alpha_at(image.bgra(), 60, 7, 5), 0);
+    assert_eq!(alpha_at(image.bgra(), 60, 12, 5), 255);
+
+    for lost in [(7, MASK + 1), (8, MASK)] {
+        scene.missing = vec![lost];
+        assert!(matches!(drawing(&scene), Err(Error::Effect)));
+    }
+}
+
+#[test]
+fn strips_cover_the_view_on_whole_pixels() {
+    use loom_render::{geometry::Edges, mask_strips::cut};
+    let band = |width| MaskOperand::Shimmer.at(width, 0.8).unwrap();
+    let area = Edges { left: 10.3, top: 5., right: 110.3, bottom: 25. };
+    let strips = cut(band(100.), area, 2., [1., 10.3]);
+    let right = |(frame, _): &(Frame, f64)| frame.x + frame.width;
+    assert_eq!(strips.len(), 26);
+    assert_eq!(strips[0].0.x, 10.3);
+    assert!((right(&strips[0]) - 30.5).abs() < 1e-9 && (strips[25].0.x - 90.5).abs() < 1e-9);
+    assert!((right(&strips[25]) - 110.3).abs() < 1e-9);
+    for pair in strips.windows(2) {
+        assert!((right(&pair[0]) - pair[1].0.x).abs() < 1e-9);
+        assert_eq!(pair[1].0.x * 2., (pair[1].0.x * 2.).round());
+    }
+    assert!((strips[0].1 - 0.35).abs() < 1e-6);
+    assert!(strips.iter().any(|&(_, alpha)| alpha > 0.95));
+    assert!(cut(band(100.), Edges { right: 10.3, ..area }, 1., [1., 0.]).is_empty());
+    assert!(cut(band(6.), Edges { left: 0., top: 0., right: 6., bottom: 6. }, 1., [1., 0.]).len() <= 6);
+}
+
 struct RowIconResources {
     icon: Option<ImageAsset>,
 }

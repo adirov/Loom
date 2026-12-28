@@ -641,6 +641,7 @@ fn open_live<'a>(
         row_keep: Some(4.0),
         resources: 1,
         accessibility: true,
+        rests: false,
     };
     let mut host = CellsHost;
     let doc = loom_runtime::document::decode(
@@ -2771,7 +2772,7 @@ impl<'a> LiveRun<'a> {
             0.05, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1,
             0.1, 0.1, 0.1, 0.1, 0.33, 5.0,
         ];
-        if let Some(w) = base.display.drawing().and_then(|s| s.wake)
+        if let Some(w) = base.display.drawing().and_then(|s| s.next_wake())
             && w.is_finite()
             && w > 0.05
             && w <= 3600.0

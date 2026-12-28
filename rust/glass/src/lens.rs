@@ -816,11 +816,10 @@ impl SegmentedLens {
         } else {
             0.0
         };
-        let grid = self.frame_grid.clone();
-        let n = move |s: &SpringValue| {
+        let grid = self.frame_grid.as_ref();
+        let n = |s: &SpringValue| {
             if rate > 0.0 {
-                grid.as_ref()
-                    .and_then(|g| g.link_steps(s.start_time, t, rate))
+                grid.and_then(|g| g.link_steps(s.start_time, t, rate))
             } else {
                 None
             }

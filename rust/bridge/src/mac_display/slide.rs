@@ -125,10 +125,16 @@ pub(crate) fn slide(handle: u64, page: u64, scroll: u32, distance: f64, scale: f
 }
 
 pub(crate) fn inside(handle: u64, page: u64, node: u32, ordinal: u32, ctx: usize, sink: Sink) -> Option<()> {
+    let top = inside_layers(handle, page, node, ordinal)?;
+    send(sink, ctx, 10, 0, &super::Node { children: top, ..super::Node::default() });
+    Some(())
+}
+
+pub(super) fn inside_layers(handle: u64, page: u64, node: u32, ordinal: u32) -> Option<Vec<u64>> {
     let state = find::<Mutex<Presenter>>(handle)?;
-    let state = state.try_lock().ok()?;
+    let mut state = state.try_lock().ok()?;
     let stamp = state.stamp?;
-    let top = crate::with_page_snapshot(page, |s| {
+    crate::with_page_snapshot(page, |s| {
         if (s.session_id, s.revision) != (stamp.0, stamp.1) {
             return None;
         }
@@ -148,7 +154,19 @@ pub(crate) fn inside(handle: u64, page: u64, node: u32, ordinal: u32, ctx: usize
         };
         let element = s.layout.element(at)?;
         let pinned = s.display.surface().and_then(|surface| s.layout.slides_freely(s.session, element, surface.0));
-        let pinned = pinned.map(|(views, _)| views).filter(|_| is_scroll).unwrap_or_default();
+        let mut pinned = pinned.map(|(views, _)| views).filter(|_| is_scroll).unwrap_or_default();
+        if is_scroll {
+            state.flight_origins.retain(|&(id, y)| {
+                let Some(row) = list.iter().position(|item| item.identity.0 == id).and_then(|at| s.layout.element(at)) else {
+                    return false;
+                };
+                if (super::frame_on_page(&s.layout.layout.tree, row).y - y).abs() > 0.5 {
+                    return false;
+                }
+                pinned.push(row);
+                true
+            });
+        }
         Some(state.previous.topmost(|id, instance| {
             !is_root(id)
                 && s.layout.element(instance as usize).is_some_and(|e| {
@@ -156,9 +174,7 @@ pub(crate) fn inside(handle: u64, page: u64, node: u32, ordinal: u32, ctx: usize
                         && !pinned.iter().any(|&view| e == view || s.layout.is_inside(e, view))
                 })
         }))
-    })??;
-    send(sink, ctx, 10, 0, &super::Node { children: top, ..super::Node::default() });
-    Some(())
+    })?
 }
 
 impl Tree {

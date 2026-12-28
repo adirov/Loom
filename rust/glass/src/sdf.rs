@@ -1,4 +1,4 @@
-use crate::{HALF_NORMAL_MIN, HALF_STEP, Point, Rect, half_round, swift_max, swift_min};
+use crate::{Point, Rect, swift_max, swift_min};
 
 pub const NORMAL_SIGMA_PIXELS: f64 = 3.2;
 pub const THRESHOLD: f32 = 0.5;
@@ -131,32 +131,25 @@ pub fn jumps(width: i64, height: i64) -> Vec<i64> {
 }
 
 pub fn half_bits(x: f32) -> u16 {
-    if x.is_nan() {
-        return 0x7e00;
+    let bits = x.to_bits();
+    let sign = ((bits >> 16) & 0x8000) as u16;
+    let abs = bits & 0x7fff_ffff;
+    if abs < 0x3880_0000 {
+        return sign | ((f32::from_bits(abs) + 0.5).to_bits() - 0x3f00_0000) as u16;
     }
-    let r = half_round(x);
-    if r == 0.0 {
-        return if r.is_sign_negative() { 0x8000 } else { 0 };
+    if abs >= 0x477f_f000 {
+        return if abs > 0x7f80_0000 { 0x7e00 } else { sign | 0x7c00 };
     }
-    if r.is_infinite() {
-        return if r < 0.0 { 0xfc00 } else { 0x7c00 };
-    }
-    let sign: u16 = if r < 0.0 { 0x8000 } else { 0 };
-    let a = r.abs();
-    if a < HALF_NORMAL_MIN {
-        return sign | (a / HALF_STEP).round() as u16;
-    }
-    let bits = a.to_bits();
-    let exponent = ((bits >> 23) as u16) - 112;
-    let mantissa = ((bits & 0x7f_ffff) >> 13) as u16;
-    sign | (exponent << 10) | mantissa
+    let rounded = abs + 0x0fff + ((abs >> 13) & 1);
+    sign | ((rounded - 0x3800_0000) >> 13) as u16
 }
 
 pub fn halves(values: &[f32]) -> Vec<u8> {
-    values
-        .iter()
-        .flat_map(|&x| half_bits(x).to_le_bytes())
-        .collect()
+    let mut out = vec![0u8; values.len() * 2];
+    for (&x, dst) in values.iter().zip(out.chunks_exact_mut(2)) {
+        dst.copy_from_slice(&half_bits(x).to_le_bytes());
+    }
+    out
 }
 
 pub fn fillable(steps: &[Step], scale: f64) -> bool {

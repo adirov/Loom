@@ -353,8 +353,7 @@ public final class SceneDriver3D {
             view.phases.advance(scene, gust: core.config.gust, cloudSpeed: view.atmosphere.cloudSpeed)
             scene.gust = Float(view.phases.gust)
         }
-        view.viewProj = cameraProjection(after: unseen, drawing: true)
-        unseen = 0
+        look()
         let quads = panels?.quads(scene) ?? []
         if let ascii = core.config.effectiveAscii, let glyphMask {
             let pass = asciiPass ?? AsciiPass3D()
@@ -368,6 +367,12 @@ public final class SceneDriver3D {
         needsDraw = false
         drawMs = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
         return true
+    }
+
+    public func look() {
+        updateWorld()
+        view.viewProj = cameraProjection(after: unseen, drawing: true)
+        unseen = 0
     }
 
     private func cameraProjection(after elapsed: Double, drawing: Bool) -> M4 {
@@ -394,8 +399,6 @@ public final class SceneDriver3D {
     public var bufferBytes: Int { raster.bytes + (asciiPass?.bytes ?? 0) + (panels?.bytes ?? 0) }
 
     public func tapArguments(at point: CGPoint) -> [Value]? { core.tapArguments(at: point, viewProj: view.viewProj) }
-
-    public static let nothingHovered = SceneRuntime3D.nothingHovered
 
     public func hoverArguments(at point: CGPoint) -> [Value] { core.hoverArguments(at: point, viewProj: view.viewProj) }
 

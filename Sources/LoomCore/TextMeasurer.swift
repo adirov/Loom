@@ -54,7 +54,7 @@ package extension TextMeasurer {
         guard let width, kind != 0 || request.integer(8) != nil else { return nil }
         let height = kind == 5 ? request.double() : nil
         if kind == 5, height == nil || request.count() == nil || request.count() == nil { return nil }
-        guard let rows = request.rows(), let leaf = Element.detached(rows, vectors: [], contentOnly: true) else { return nil }
+        guard let rows = request.rows(), let leaf = Element.detached(rows, vectors: [], contentOnly: kind != 6) else { return nil }
         let item = leaf.element, limit = width.isFinite ? CGFloat(width) : .greatestFiniteMagnitude
         defer { withExtendedLifetime(leaf.ancestors) {} }
         switch kind {

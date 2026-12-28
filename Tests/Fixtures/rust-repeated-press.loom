@@ -1,0 +1,5 @@
+ScrollView { List(spacing: 0) { for i in range(60) key i {
+    ZStack {
+        Rect().fill("#ff2233").frame(width: 100, height: 30).id("action").pressScale(0.9).onTap {}
+    }.fillWidth().frame(height: 40).id("m\(i)")
+}.rowHeight(40) } }

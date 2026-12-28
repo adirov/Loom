@@ -104,7 +104,6 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
     public var layoutStore: LoomEditorLayoutStore
 
     var config: LoomEditorConfiguration
-    private let completionSession = LoomCompletionSession()
     var context: LoomUIContext
     let codeView: LoomCodeTextView
     private let codeScroll = NSScrollView()
