@@ -34,6 +34,19 @@ pub struct StepFills {
     pictures: Vec<crate::list::Picture>,
 }
 
+pub struct LabelSpan<'a> {
+    pub text: &'a str,
+    pub size: f32,
+    pub weight: f32,
+    pub color: u32,
+}
+
+impl<'a> LabelSpan<'a> {
+    pub fn plain(text: &'a str, size: f32, weight: f32) -> Self {
+        Self { text, size, weight, color: 255 }
+    }
+}
+
 pub struct Label {
     pub block: u32,
     pub width: f64,
@@ -76,10 +89,10 @@ impl StepFills {
     }
 
     fn label(&mut self, label: Label, x: f64, y: f64, tint: u32) {
-        self.label_faded(label, x, y, tint, 1.);
+        self.label_faded(label, x, y, Some(tint), 1.);
     }
 
-    fn label_faded(&mut self, label: Label, x: f64, y: f64, tint: u32, opacity: f32) {
+    fn label_faded(&mut self, label: Label, x: f64, y: f64, tint: Option<u32>, opacity: f32) {
         self.commands.push(Command::Text(self.text.len() as u32));
         self.text.push(TextLine {
             block: label.block,
@@ -88,7 +101,7 @@ impl StepFills {
             baseline: (y + label.ascent) as f32,
             scale: 1.,
             opacity,
-            tint: Some(tint),
+            tint,
         });
     }
     pub fn chart_error(frame: Frame, label: Label, tint: u32) -> Self {

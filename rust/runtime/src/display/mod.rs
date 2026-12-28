@@ -52,7 +52,7 @@ mod backdrop;
 pub use backdrop::{BackdropFilter, Cover, Fade};
 pub use effects::Replicas;
 mod pie;
-pub use pie::{PieBubble, PieLabels, PieParticle, PieParticlePlacement, pie_particle_places};
+pub use pie::{BadgeSpan, PieBubble, PieLabels, PieParticle, PieParticlePlacement, pie_particle_places};
 mod chart;
 pub(crate) use chart::StepScales;
 pub(crate) mod chart_loading;

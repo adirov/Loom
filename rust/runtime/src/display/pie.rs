@@ -22,8 +22,16 @@ const BUBBLE_FADE_DURATION: f64 = 0.2;
 struct Look {
     ink: Ink,
     marks: Vec<u8>,
-    badge: Option<String>,
+    badge: Vec<BadgeSpan>,
     particle: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BadgeSpan {
+    pub text: String,
+    pub weight: Option<String>,
+    pub size: Option<f64>,
+    pub ink: Ink,
 }
 
 #[derive(Debug, PartialEq)]
@@ -35,7 +43,7 @@ pub(crate) struct Pie {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PieBubble<'a> {
-    pub text: &'a str,
+    pub spans: &'a [BadgeSpan],
     pub origin: [f64; 2],
     pub opacity: f64,
 }
@@ -55,6 +63,7 @@ pub struct PieParticlePlacement {
 }
 
 pub struct PieLabels<'a> {
+    pub theme: &'a Theme,
     pub layout: PieLayout,
     pub percentages: Vec<(String, f64, [f64; 2])>,
     pub text: &'a str,
@@ -98,7 +107,7 @@ impl Drift {
 
 #[derive(Clone, Debug, PartialEq)]
 struct Bubble {
-    text: String,
+    spans: Vec<BadgeSpan>,
     origin: [f64; 2],
     from: f64,
     to: f64,
@@ -232,14 +241,14 @@ impl Motion {
         if self.leaving.as_ref().is_some_and(|b| !b.is_fading(time)) {
             self.leaving = None;
         }
-        if let (Some(sector), Some(text)) = (sector, item.and_then(|i| i.look.badge.as_deref())) {
+        if let (Some(sector), Some(spans)) = (sector, item.map(|i| &i.look.badge).filter(|spans| !spans.is_empty())) {
             let origin = layout.tooltip_origin(&sector);
             let (from, start) = self
                 .bubble
                 .as_ref()
                 .map_or((if fades && !still { 0. } else { 1. }, time), |b| (b.from, b.start));
             self.bubble = Some(Bubble {
-                text: text.to_owned(),
+                spans: spans.clone(),
                 origin: [origin.x, origin.y],
                 from,
                 to: 1.,
@@ -250,7 +259,7 @@ impl Motion {
         {
             let from = bubble.opacity(time);
             self.leaving = Some(Bubble {
-                text: bubble.text,
+                spans: bubble.spans,
                 origin: bubble.origin,
                 from,
                 to: 0.,
@@ -380,7 +389,7 @@ impl Command {
             .filter_map(|bubble| {
                 let opacity = bubble.opacity(motion.time);
                 (opacity > 0.).then_some(PieBubble {
-                    text: bubble.text.as_str(),
+                    spans: &bubble.spans,
                     origin: bubble.origin,
                     opacity,
                 })
@@ -389,6 +398,7 @@ impl Command {
         let bubble_backdrop = BackdropFilter::window_card(&page.theme);
         let bubble_plate = bubble_backdrop.plate().unwrap_or_else(|| page.theme.token("card"));
         Some(PieLabels {
+            theme: &page.theme,
             layout,
             percentages,
             text: &pie.text,
@@ -404,31 +414,39 @@ impl Command {
     }
 }
 
-fn read_badge(values: Values<'_>, value: Value) -> Result<Option<String>> {
-    match value {
-        Value::Null => Ok(None),
-        Value::String(_) => {
-            let text = values.text(value)?;
-            Ok((!text.is_empty()).then_some(text))
+fn read_badge(values: Values<'_>, value: Value, theme: &mut Theme) -> Result<Vec<BadgeSpan>> {
+    let items = match value {
+        Value::String(_) => &[value][..],
+        Value::List(range) => values.list(range)?,
+        _ => &[],
+    };
+    let mut spans = Vec::new();
+    for &item in items {
+        let fields = Fields { values, record: item };
+        let find = |name| match item {
+            Value::Record(_) => Ok(fields.find(name)?.unwrap_or(Value::Null)),
+            _ => Ok(Value::Null),
+        };
+        let text = match item {
+            Value::Record(_) => find("text")?,
+            _ => item,
+        };
+        if text == Value::Null {
+            continue;
         }
-        Value::List(range) => {
-            let mut text = String::new();
-            for &entry in values.list(range)? {
-                if let Value::Record(_) = entry {
-                    let fields = Fields { values, record: entry };
-                    if let Some(piece) = fields.find("text")?
-                        && !matches!(piece, Value::Null)
-                    {
-                        text.push_str(&values.text(piece)?);
-                    }
-                } else if matches!(entry, Value::String(_)) {
-                    text.push_str(&values.text(entry)?);
-                }
-            }
-            Ok((!text.is_empty()).then_some(text))
+        let text = values.text(text)?;
+        if text.is_empty() {
+            continue;
         }
-        _ => Ok(None),
+        let weight = find("weight")?;
+        spans.push(BadgeSpan {
+            text,
+            weight: (weight != Value::Null).then(|| values.text(weight)).transpose()?,
+            size: values.double(find("size")?).filter(|n| n.is_finite()).map(|n| n.clamp(1., 200.)),
+            ink: fields.ink(find("color")?, theme)?,
+        });
     }
+    Ok(spans)
 }
 
 impl Pie {
@@ -461,7 +479,7 @@ impl Pie {
                 let badge_value = fields.find("badge")?.unwrap_or(Value::Null);
                 let particle_value = fields.find("particle")?.unwrap_or(Value::Null);
                 let marks = [badge_value, particle_value];
-                let badge = read_badge(values, badge_value)?;
+                let badge = read_badge(values, badge_value, theme)?;
                 let particle = match particle_value {
                     Value::String(_) => {
                         let name = values.text(particle_value)?;
@@ -677,7 +695,10 @@ fn sample_pie(items: &[(&str, i64, Option<&str>, Option<&str>)], text: &str) -> 
                 look: Look {
                     ink: Ink::NONE,
                     marks: Vec::new(),
-                    badge: badge.map(str::to_owned),
+                    badge: badge
+                        .map(|text| BadgeSpan { text: text.into(), weight: None, size: None, ink: Ink::NONE })
+                        .into_iter()
+                        .collect(),
                     particle: particle.map(str::to_owned),
                 },
             })
@@ -739,7 +760,7 @@ fn a_new_badge_restarts_the_count_of_its_sector() {
                     look: Look {
                         ink: Ink::NONE,
                         marks: vec![mark],
-                        badge: None,
+                        badge: Vec::new(),
                         particle: None,
                     },
                 })
@@ -791,7 +812,7 @@ fn hover_shrinks_other_sectors_shows_and_fades_badge_and_click_hides_until_move(
     let hovered = settle(&mut motion, Some(p0), 4., 5.);
     assert_eq!(motion.hovered.as_deref(), Some("a"));
     assert_eq!(hovered.iter().map(|s| s.radius).collect::<Vec<_>>(), [91., 86., 86.]);
-    assert_eq!(motion.bubble.as_ref().map(|b| (b.text.as_str(), b.opacity(5.))), Some(("Photos", 1.)));
+    assert_eq!(motion.bubble.as_ref().map(|b| (b.spans[0].text.as_str(), b.opacity(5.))), Some(("Photos", 1.)));
 
     assert_eq!(motion.click(&pie, frame, p0, 5.).as_deref(), Some("a"));
     let (_, running) = motion.sample(&pie, INKS, frame, Some(p0), Some(5.05), true);

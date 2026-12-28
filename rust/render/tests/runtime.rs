@@ -1401,7 +1401,7 @@ fn pie_chart_hover_click_badge_and_particles_match_swift() {
         .unwrap()
     };
     let source = r##"
-state items = [["id": "a", "count": 50, "color": "#FF3B30", "badge": "Photos", "particle": "star"], ["id": "b", "count": 30, "color": "#34C759"], ["id": "c", "count": 20, "color": "#007AFF"]]
+state items = [["id": "a", "count": 50, "color": "#FF3B30", "badge": [["text": "Photos", "weight": "medium"], "  ", ["text": "50 MB", "weight": "bold", "size": 14, "color": "#FF3B30"]], "particle": "star"], ["id": "b", "count": 30, "color": "#34C759"], ["id": "c", "count": 20, "color": "#007AFF"]]
 state picked = ""
 ZStack { PieChart(items, text: "1.2 GB").borderColor(.background).lineWidth(1).color(.text).tint(.white).frame(width: 300, height: 200).id("c").onChange { picked = newValue } }
 "##;
@@ -1435,24 +1435,36 @@ ZStack { PieChart(items, text: "1.2 GB").borderColor(.background).lineWidth(1).c
         let labels = scene.commands.iter().find_map(|cmd| cmd.pie_labels(snapshot.layout, scene)).unwrap();
         assert_eq!(labels.hovered, Some("a"));
         assert_eq!(labels.bubbles.len(), 1);
-        assert_eq!(labels.bubbles[0].text, "Photos");
         assert!((labels.bubbles[0].opacity - 1.).abs() < 1e-6);
         assert_eq!(scene.arts.len(), 1);
         assert_eq!(scene.arts[0].as_ref(), "star");
         assert_eq!(labels.particles.len(), 1);
+        let ink = loom_render::runtime::packed(labels.theme.token("text"), 1.);
+        let mut badge = Vec::new();
         let fills = StepFills::pie(
             labels,
             Frame { x: 0., y: 0., width: 300., height: 200. },
-            |text, _, _, rounded| {
+            |spans, _, rounded| {
+                let text: String = spans.iter().map(|span| span.text).collect();
                 if rounded {
                     Ok(Label { block: 0, width: text.len() as f64 * 8., height: 14., ascent: 11. })
                 } else {
+                    badge = spans.iter().map(|span| (span.text.to_owned(), span.size, span.weight, span.color)).collect();
                     Ok(Label { block: 1, width: text.len() as f64 * 7., height: 15., ascent: 12. })
                 }
             },
         )
         .unwrap();
         assert_eq!(fills.list().quads.len(), 1);
+        assert_eq!(
+            badge,
+            [
+                ("Photos".to_owned(), 13., 500., ink),
+                ("  ".to_owned(), 13., 400., ink),
+                ("50 MB".to_owned(), 14., 700., 0xff3b30ff),
+            ]
+        );
+        assert!(fills.list().text.last().unwrap().tint.is_none());
     }
     page.step_inputs(
         &[],

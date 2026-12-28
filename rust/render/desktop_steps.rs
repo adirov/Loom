@@ -2,7 +2,7 @@ use super::{
     Error, Snapshot, TableRange, desktop_rows,
     resources::{Face, Paragraphs, Row, ShapedText, Span},
 };
-use loom_render::step_fills::{Label, StepFills};
+use loom_render::step_fills::{Label, LabelSpan, StepFills};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum StepFont {
@@ -16,26 +16,46 @@ pub(super) fn lines<'a>(
     paragraphs: &'a mut Paragraphs,
 ) -> impl FnMut(&str, f32, f32, Option<f64>) -> Result<Label, Error> + 'a {
     let mut line = styled_lines(blocks, paragraphs);
-    move |text, size, weight, width| line(text, size, weight, width, StepFont::System)
+    move |text, size, weight, width| line(&[LabelSpan::plain(text, size, weight)], width, StepFont::System)
 }
 
 fn styled_lines<'a>(
     blocks: &'a mut Vec<ShapedText>,
     paragraphs: &'a mut Paragraphs,
-) -> impl FnMut(&str, f32, f32, Option<f64>, StepFont) -> Result<Label, Error> + 'a {
-    move |text: &str, size, weight, width: Option<f64>, font: StepFont| -> Result<Label, Error> {
-        let face = Face {
+) -> impl FnMut(&[LabelSpan<'_>], Option<f64>, StepFont) -> Result<Label, Error> + 'a {
+    move |labels: &[LabelSpan<'_>], width: Option<f64>, font: StepFont| -> Result<Label, Error> {
+        let face = |label: &LabelSpan<'_>| Face {
             family: match font {
                 StepFont::Rounded if cfg!(target_os = "macos") => ".AppleSystemUIFontRounded",
                 StepFont::Monospaced => super::desktop_text::monospaced(),
                 StepFont::System | StepFont::Rounded => ".SystemUIFont",
             },
-            size,
-            weight,
+            size: label.size,
+            weight: label.weight,
             flags: 0,
-            color: 255,
+            color: label.color,
         };
-        let metrics = face.metrics()?;
+        let mut text = String::new();
+        let mut spans = Vec::with_capacity(labels.len());
+        let (mut ascent, mut descent) = (0f64, 0f64);
+        for label in labels {
+            let face = face(label);
+            let metrics = face.metrics()?;
+            ascent = ascent.max(metrics.ascent.into());
+            descent = descent.max(metrics.descent.into());
+            spans.push(Span {
+                bytes: TableRange {
+                    start: u32::try_from(text.len()).map_err(|_| Error::Limit)?,
+                    count: u32::try_from(label.text.len()).map_err(|_| Error::Limit)?,
+                },
+                face,
+                gap: 0.,
+                kern: 0.,
+                attachment: None,
+            });
+            text.push_str(label.text);
+        }
+        let face = spans.first().ok_or(Error::Index)?.face;
         let row = Row {
             bytes: TableRange {
                 start: 0,
@@ -43,18 +63,11 @@ fn styled_lines<'a>(
             },
             cut: None,
         };
-        let span = Span {
-            bytes: row.bytes,
-            face,
-            gap: 0.,
-            kern: 0.,
-            attachment: None,
-        };
         let row = if let Some(width) = width.filter(|w| w.is_finite()) {
             let (rows, ..) = desktop_rows::rows(
                 paragraphs,
-                text,
-                &[span],
+                &text,
+                &spans,
                 face,
                 width,
                 desktop_rows::Inset::First(0.),
@@ -65,9 +78,9 @@ fn styled_lines<'a>(
         } else {
             row
         };
-        let block = ShapedText::prepare(text, face, &[span], &[row])?;
+        let block = ShapedText::prepare(&text, face, &spans, &[row])?;
         let line = block.measured_line(0, false)?;
-        let height = (f64::from(metrics.ascent) + f64::from(metrics.descent)).floor();
+        let height = (ascent + descent).floor();
         let grid = loom_render::text::LineGrid::new(height, (height * 0.12).floor(), 0.);
         let rounded = font == StepFont::Rounded;
         let label = Label {
@@ -101,7 +114,7 @@ pub(super) fn prepare(
 ) -> Result<(), Error> {
     let mut line = styled_lines(blocks, paragraphs);
     StepFills::prepare_pictured(steps, snapshot, images, |text, size, weight| {
-        line(text, size, weight, None, StepFont::System)
+        line(&[LabelSpan::plain(text, size, weight)], None, StepFont::System)
     })?;
     let Some(scene) = snapshot.display.drawing() else {
         return Ok(());
@@ -115,7 +128,7 @@ pub(super) fn prepare(
             && let Some(code) = scene.code_field(command.instance)
         {
             let drawing = StepFills::code_field(code, snapshot, frame, |text| {
-                line(text, 24., 500., None, StepFont::Monospaced)
+                line(&[LabelSpan::plain(text, 24., 500.)], None, StepFont::Monospaced)
             })?;
             steps.push((command.instance, drawing));
             continue;
@@ -123,9 +136,8 @@ pub(super) fn prepare(
         if let loom_render::drawing::Step::Control { frame, .. } = command.step
             && let Some(pie) = command.pie_labels(snapshot.layout, scene)
         {
-            let drawing = StepFills::pie(pie, frame, |text, size, limit, rounded| {
-                let (weight, font) = if rounded { (700., StepFont::Rounded) } else { (400., StepFont::System) };
-                line(text, size, weight, limit, font)
+            let drawing = StepFills::pie(pie, frame, |spans, limit, rounded| {
+                line(spans, limit, if rounded { StepFont::Rounded } else { StepFont::System })
             })?;
             steps.push((command.instance, drawing));
             continue;
@@ -178,7 +190,7 @@ pub(super) fn prepare(
                     let block = ShapedText::prepare(source, face, &[span], &[row])?;
                     Ok(block.measured_line(0, false)?.width.ceil())
                 },
-                |text, size, weight| line(text, size, weight, Some(f64::INFINITY), StepFont::System),
+                |text, size, weight| line(&[LabelSpan::plain(text, size, weight)], Some(f64::INFINITY), StepFont::System),
             )? {
                 steps.push((command.instance, legend));
             }
