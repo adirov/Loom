@@ -1150,7 +1150,7 @@ public final class DesktopStage: LoomWindowSystem {
     private weak var pointed: LoomHostView?
     private var order: [LoomView] = []
     private var picturePass = NSObject()
-    private var inPlace: [ObjectIdentifier: [(element: Element, view: ObjectIdentifier, parts: [Placed])]] = [:]
+    private var inPlace: [ObjectIdentifier: [(element: Element, view: ObjectIdentifier, parts: [Placed], isSeen: Bool)]] = [:]
     private var shown: Value?
     private var scrolling = false
     private var gesture: LoomEventPhase = []
@@ -1474,16 +1474,9 @@ public final class DesktopStage: LoomWindowSystem {
             surface.painter.holdsContent = lifting.contains(ObjectIdentifier(view))
             surface.inLayers = [:]
             let layers = inPlace[ObjectIdentifier(view)] ?? []
-            if LoomSwiftTrial.rustOnly {
-                for (element, _, parts) in layers {
-                    let name = Painter.source(element), key = id + ".layer." + name
-                    if let child = parts.first?.document { surface.inLayers[name] = show(child, as: key); continue }
-                    guard let slot = before[key] ?? (try? Screen(document: screen.runtime.document, title: "", size: element.frame.size, state: [:])) else { continue }
-                    (slot.embedded, slot.images.host, slot.updates["views"]) = (screen.embedded, screen.images.host, .list(parts.map(record)))
-                    (surface.inLayers[name], hosted[key]) = (slot, slot)
-                }
-            } else {
-                surface.painter.layers = Dictionary(layers.map { (ObjectIdentifier($0.element), ($0.element, $0.parts.map { part($0, of: surface) })) }, uniquingKeysWith: { $1 })
+            surface.painter.layers = Dictionary(layers.map { (ObjectIdentifier($0.element), ($0.element, $0.parts.map { part($0, of: surface) }, $0.isSeen)) }, uniquingKeysWith: { $1 })
+            for layer in layers where LoomSwiftTrial.rustOnly {
+                if let child = layer.parts.first.flatMap({ surface.inLayers[$0.id] }) { surface.inLayers[Painter.source(layer.element)] = child }
             }
             order.append(view)
             surface.handsOverFocus = { [weak self] screen, back in self?.handOverFocus(from: screen, back: back) == true }
@@ -1783,13 +1776,15 @@ public final class DesktopStage: LoomWindowSystem {
     private func putInPlace(_ document: LoomView) -> Set<ObjectIdentifier> {
         guard document.paintsDocument, document.surface is Screen else { return [] }
         if let known = inPlace[ObjectIdentifier(document)] { return Set(known.map(\.view)) }
-        var standing: [(element: Element, view: ObjectIdentifier, parts: [Placed])] = []
+        var standing: [(element: Element, view: ObjectIdentifier, parts: [Placed], isSeen: Bool)] = []
         for (element, view, visible) in document.hostedLayersInPlace where !view.isHidden && view.shownMask == nil && !Self.isSunk(view) {
             var placed: [Placed] = [], parts: [Placed] = []
-            collect(view.hosted, at: .zero, clip: visible, opacity: 1, into: &placed)
-            if LoomSwiftTrial.rustOnly, element.kind != .media || placed.count != 1 || placed[0].mask != nil || placed[0].dust != nil || placed[0].document?.masksToBounds == false { continue }
+            let box = CGRect(origin: .zero, size: view.bounds.size), room = -(visible.width + visible.height).rounded()
+            collect(view.hosted, at: .zero, clip: visible.intersects(box) ? box.insetBy(dx: room, dy: room) : visible, opacity: 1, into: &placed)
+            let inside = placed.flatMap(\.all), holdsPage = inside.contains { $0.document != nil }, isAlone = placed.count == 1 && placed[0].mask == nil && placed[0].document?.masksToBounds != false
+            if LoomSwiftTrial.rustOnly, element.kind != .media || holdsPage && !isAlone || inside.contains(where: { $0.dust != nil }) { continue }
             guard placed.allSatisfy({ $0.appendInPlace(to: &parts) }) else { continue }
-            standing.append((element, ObjectIdentifier(view), parts))
+            standing.append((element, ObjectIdentifier(view), parts, !visible.isEmpty))
         }
         inPlace[ObjectIdentifier(document)] = standing
         return Set(standing.map(\.view))
