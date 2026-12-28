@@ -575,7 +575,7 @@ fn runtime_letters_keep_layer_opacity_and_refuse_missing_text_effects() {
             ..entry
         }))
         .err(),
-        Some(PaintError::Unsupported("text spoiler"))
+        Some(PaintError::Unsupported("text spoiler viewport"))
     );
     for icon in [SearchIcon::Clear, SearchIcon::Magnifier] {
         let mark = IconMark {
@@ -624,6 +624,192 @@ fn runtime_letters_keep_layer_opacity_and_refuse_missing_text_effects() {
             );
         }
     }
+}
+
+#[test]
+fn hidden_words_keep_the_scene_clock_and_the_text_clip() {
+    use loom_render::{
+        bindings::PageResources,
+        runtime::{AccessHost, Page, PageSurface},
+    };
+
+    struct Word;
+    impl AccessHost for Word {}
+    impl TextHost for Word {
+        fn text(&mut self, _: TextItem<'_>, _: f64) -> TextAnswer {
+            TextAnswer {
+                size: Size {
+                    width: 6.,
+                    height: 5.,
+                },
+                reusable: true,
+            }
+        }
+        fn image(&mut self, _: &str) -> Size {
+            Size::default()
+        }
+    }
+
+    let options = Options {
+        trust: loom_compiler::Trust::App,
+        prelude: None,
+        libraries: &Libraries::standard(),
+        resolver: None,
+        source_id: None,
+        lints: false,
+        pixels: false,
+    };
+    let source = r##"Text(spans: [["text": "a", "spoiler": true]]).color("#ff0000").frame(width: 8, height: 6)"##;
+    let bytes = loom_compiler::compile(source, &options)
+        .unwrap()
+        .document
+        .encoded()
+        .unwrap();
+    let word = Frame {
+        width: 6.,
+        height: 5.,
+        ..frame()
+    };
+    for (scale, now, inactive, right, columns, rows) in [
+        (1, 0., false, 8., 2..3, 1..3),
+        (2, 0., false, 8., 5..7, 3..5),
+        (2, 0., false, 3., 5..6, 3..5),
+        (2, 0.125, false, 8., 3..5, 3..6),
+        (2, 1., true, 8., 5..7, 3..5),
+        (2, 1., false, 8., 0..0, 0..0),
+    ] {
+        let view = PageSurface {
+            viewport: Size {
+                width: 8.,
+                height: 6.,
+            },
+            grid: Grid {
+                backing: scale as f64,
+                ..Grid::default()
+            },
+            ..PageSurface::default()
+        };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], view, &mut Word).unwrap();
+        let snapshot = page
+            .step(
+                &[],
+                &[],
+                PageSurface {
+                    now,
+                    inactive,
+                    ..view
+                },
+                &mut Word,
+            )
+            .unwrap();
+        let mut resources = PageResources::default();
+        resources
+            .text
+            .prepare(&snapshot, |_, output| {
+                output.set_clip(Some(Frame {
+                    width: right,
+                    ..frame()
+                }));
+                output.spoiler(Frame { x: -8., ..word })?;
+                output.spoiler(Frame { width: 4., ..word })?;
+                output.spoiler(word)
+            })
+            .unwrap();
+        let prepared = resources.scene(&snapshot, Default::default());
+        let runtime = prepared.frame();
+        let scene = snapshot.display.drawing().unwrap();
+        let drawing =
+            SceneDrawing::new(scene, frame(), runtime.resources, runtime.display).unwrap();
+        let image = paint_with_text(
+            surface(scale as f32),
+            drawing.list(),
+            drawing.frame(runtime),
+            &Letters,
+        )
+        .unwrap();
+        let mut expected = vec![[0u8; 4]; 8 * 6 * scale * scale];
+        for y in rows {
+            for x in columns.clone() {
+                expected[y * 8 * scale + x] = [0, 0, 211, 211];
+            }
+        }
+        assert_eq!(
+            image.bgra(),
+            expected.as_flattened(),
+            "scale {scale}, time {now}, inactive {inactive}, clip {right}"
+        );
+    }
+}
+
+#[test]
+fn word_dust_checks_the_rectangles_and_uses_the_layer_opacity() {
+    use loom_render::{
+        list::MAX_COMMANDS,
+        runtime::{Align, Bindings, DisplayLayer, Rgba},
+    };
+
+    struct Words<'a>(&'a [Frame]);
+    impl Bindings for Words<'_> {
+        fn text(
+            &self,
+            _: &DisplayLayer,
+            _: Frame,
+            _: Rgba,
+            _: Align,
+        ) -> Result<&[TextLine], Error> {
+            Ok(&[])
+        }
+        fn text_spoilers(&self, _: &DisplayLayer) -> Result<&[Frame], Error> {
+            Ok(self.0)
+        }
+    }
+
+    let (text, list) = text_display();
+    let mut display = Display::default();
+    page("Rect()", 8, 6).display(
+        Size {
+            width: 8.,
+            height: 6.,
+        },
+        Grid::default(),
+        &mut display,
+    );
+    display.layers = text.layers;
+    display.ops = text.ops;
+    let draw = |words: &[Frame]| {
+        let frame = RuntimeFrame {
+            display: &display,
+            resources: &Words(words),
+        };
+        paint_with_text(surface(2.), list, frame, &Letters)
+    };
+    let word = Frame {
+        x: -1.,
+        width: 6.,
+        height: 5.,
+        ..frame()
+    };
+    let image = draw(&[word]).unwrap();
+    assert_eq!(image.bgra().as_chunks::<4>().0[3 * 16 + 3], [105; 4]);
+    for width in [0., 4.] {
+        assert!(
+            draw(&[Frame { width, ..word }])
+                .unwrap()
+                .bgra()
+                .iter()
+                .all(|&b| b == 0)
+        );
+    }
+    for width in [-1., f64::NAN, f64::INFINITY, f64::MAX] {
+        assert_eq!(
+            draw(&[Frame { width, ..word }]).err(),
+            Some(PaintError::Invalid(Error::Geometry))
+        );
+    }
+    assert_eq!(
+        draw(&vec![word; MAX_COMMANDS + 1]).err(),
+        Some(PaintError::Invalid(Error::Limit))
+    );
 }
 
 #[test]
