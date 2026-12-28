@@ -160,7 +160,7 @@ public final class LoomLazyTextSearch {
 extension LoomView {
     var rowPage: LoomPageRows? {
         #if os(macOS) && !LOOM_PORTABLE
-        if loomRustControls, let page = rustPage, page.isLive { return page }
+        if let page = rustPage, page.isLive { return page }
         #endif
         return nil
     }

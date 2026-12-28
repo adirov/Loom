@@ -72,13 +72,32 @@ struct Checker<'t, 'a> {
     ranges: HashMap<usize, Span>,
     depth: usize,
     work: usize,
+    level: usize,
+    deep: Option<Location>,
+}
+
+const READER_DEPTH: usize = 128;
+const BODY_DEPTH: usize = 8;
+
+fn height(e: &E) -> usize {
+    let (a, b, c) = match e {
+        E::Argument(a) | E::Unary(_, a) | E::Convert(_, a) | E::Swizzle(a, _) => (Some(a), None, None),
+        E::Binary(_, a, b) | E::Index(a, b) => (Some(a), Some(b), None),
+        E::Select(a, b, c) => (Some(a), Some(b), Some(c)),
+        E::Sample(_, a, level) => (Some(a), level.as_ref(), None),
+        E::Call(_, args) | E::Intrinsic(_, args) | E::Construct(_, args) => {
+            return 1 + args.iter().map(height).max().unwrap_or(0);
+        }
+        _ => return 1,
+    };
+    1 + [a, b, c].into_iter().flatten().map(|e| height(e)).max().unwrap_or(0)
 }
 
 fn intrinsic(name: &str) -> Option<Intrinsic> {
     Intrinsic::ALL.iter().copied().find(|f| f.name() == name)
 }
 
-pub(super) fn program(tree: &Syntax<'_>, name: &str) -> Result<Program> {
+pub(super) fn program(tree: &Syntax<'_>, name: &str) -> Result<(Program, Option<Location>)> {
     let mut entry = None;
     let mut other = None;
     for item in &tree.items {
@@ -122,6 +141,8 @@ pub(super) fn program(tree: &Syntax<'_>, name: &str) -> Result<Program> {
         ranges: HashMap::new(),
         depth: 0,
         work: 0,
+        level: 0,
+        deep: None,
     };
     for item in &tree.items {
         match item {
@@ -206,7 +227,7 @@ pub(super) fn program(tree: &Syntax<'_>, name: &str) -> Result<Program> {
     code.extend(c.block(body)?);
     c.function().body = code;
     c.program.validate().map_err(|m| loc.error(format!("internal shader check failed: {m}")))?;
-    Ok(c.program)
+    Ok((c.program, c.deep))
 }
 
 fn literal(e: &E) -> bool {
@@ -415,11 +436,37 @@ impl<'t, 'a> Checker<'t, 'a> {
         let mut out = Vec::new();
         for &id in body {
             let mut made = self.statement(id)?;
+            let first = out.len();
             out.append(&mut self.held);
             out.append(&mut made);
+            let statement = &self.tree.statements[id];
+            if !matches!(statement.kind, Stmt::Block(_)) {
+                self.measure(&out[first..], statement.loc);
+            }
         }
         self.scopes.pop();
         Ok(out)
+    }
+    fn nested(&mut self, body: Id) -> Result<Vec<S>> {
+        self.level += 1;
+        let made = self.block(&[body]);
+        self.level -= 1;
+        made
+    }
+    fn measure(&mut self, made: &[S], loc: Location) {
+        let tallest = made.iter().map(|s| match s {
+            S::Assign(_, path, e) => path.iter().fold(height(e), |most, step| {
+                most.max(match step {
+                    PathStep::Index(i) => 2 + height(i),
+                    PathStep::Swizzle(_) => 3,
+                })
+            }),
+            S::Branch(e, ..) | S::Result(Some(e)) => height(e),
+            _ => 1,
+        });
+        if self.deep.is_none() && tallest.max().is_some_and(|n| BODY_DEPTH + 2 * self.level + n >= READER_DEPTH) {
+            self.deep = Some(loc);
+        }
     }
     fn condition(&mut self, id: Id) -> Result<E> {
         let v = self.expr(id)?;
@@ -439,8 +486,8 @@ impl<'t, 'a> Checker<'t, 'a> {
             Stmt::Branch(c, yes, no) => {
                 let test = self.condition(*c)?;
                 let mut out = std::mem::take(&mut self.held);
-                let a = self.block(&[*yes])?;
-                let b = if let Some(n) = no { self.block(&[*n])? } else { vec![] };
+                let a = self.nested(*yes)?;
+                let b = if let Some(n) = no { self.nested(*n)? } else { vec![] };
                 out.push(S::Branch(test, a, b));
                 return Ok(out);
             }

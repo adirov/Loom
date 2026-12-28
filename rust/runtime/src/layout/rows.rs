@@ -196,6 +196,9 @@ impl Rows {
             self.full_grid = false;
         }
         self.elements.clear();
+        if count > self.elements.capacity() {
+            self.elements.reserve_exact(count + (count / 8).max(64));
+        }
         self.elements.resize(count, NIL);
     }
 
@@ -230,9 +233,15 @@ impl Rows {
                 }
             })
             .collect();
+        if new_end > old_end {
+            crate::values::room(&mut self.heights, new_end - old_end);
+        }
         self.heights.splice(start..old_end, middle);
         let moved = old_end != new_end;
         if moved {
+            if new_end > old_end {
+                crate::values::room(&mut self.offsets, new_end - old_end);
+            }
             self.offsets.splice(start..old_end, std::iter::repeat_n(0.0, new_end - start));
         }
         if new_end > start || old_end > start {

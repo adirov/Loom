@@ -3679,6 +3679,7 @@ final class ScrollLayer: LoomLayer {
     var glideReach: CGFloat = 0
     private var appliedOffset = CGPoint.zero
     private(set) var appliedContentSize = CGSize.zero
+    private var appliedViewport = CGSize.zero
     var indicatorGlide: [CGFloat]?
     var contentStamp = LoomFollowStamp.none
     var minimalRevealActive = false
@@ -3706,8 +3707,6 @@ final class ScrollLayer: LoomLayer {
     }
 
     func apply(offset: CGPoint, contentSize: CGSize) {
-        appliedOffset = offset
-        appliedContentSize = contentSize
         bend?.layout(bounds.size)
         let s = max(1, contentsScale)
         let position = CGPoint(x: (-offset.x * s).rounded() / s, y: (-(offset.y - glideLead) * s).rounded() / s)
@@ -3715,8 +3714,14 @@ final class ScrollLayer: LoomLayer {
         let size = CGRect(x: 0, y: 0, width: (contentSize.width * s).rounded() / s, height: (contentSize.height * s).rounded() / s)
         if content.bounds != size { content.bounds = size }
         mirrorDocument?.follow(content)
-        let h = bounds.height
-        guard !horizontal, showsIndicator, contentSize.height > h + 1 else {
+        placeIndicator(offset: offset, contentSize: contentSize, viewport: bounds.size)
+    }
+
+    func placeIndicator(offset: CGPoint, contentSize: CGSize, viewport: CGSize) {
+        appliedOffset = offset
+        appliedContentSize = contentSize
+        appliedViewport = viewport
+        guard !horizontal, showsIndicator, contentSize.height > viewport.height + 1 else {
             dropIndicatorFlash()
             if !showsIndicator { hideIndicator() }
             return
@@ -3734,7 +3739,7 @@ final class ScrollLayer: LoomLayer {
     func setIndicatorExpanded(_ expanded: Bool) {
         guard indicatorExpanded != expanded else { return }
         indicatorExpanded = expanded
-        let target = knobRect(offset: lastOffset.y, contentSize: lastContentSize)
+        let target = knobRect(offset: appliedOffset.y, contentSize: appliedContentSize)
         let from = indicator.presentation()?.frame ?? indicator.frame
         indicator.frame = target
         indicator.cornerRadius = LoomScrollIndicator.radius(width: target.width, expanded: expanded, style: LoomScrollIndicator.style)
@@ -3762,7 +3767,7 @@ final class ScrollLayer: LoomLayer {
     }
 
     func scrollTrack(contentSize: CGSize) -> LoomScrollTrack? {
-        LoomScrollTrack(width: bounds.width, height: bounds.height, contentHeight: contentSize.height,
+        LoomScrollTrack(width: appliedViewport.width, height: appliedViewport.height, contentHeight: contentSize.height,
                         scrollerInsets: (scrollerInsets.top, scrollerInsets.bottom), chromeInsets: (chromeInsets.top, chromeInsets.bottom),
                         style: LoomScrollIndicator.style, minimumTrack: LoomScroller.shortest)
     }
@@ -4033,7 +4038,7 @@ final class ScrollLayer: LoomLayer {
         if glided { glideChanged?() }
     }
 
-    var indicatorScrollable: Bool { !horizontal && showsIndicator && scrollTrack(contentSize: lastContentSize) != nil }
+    var indicatorScrollable: Bool { !horizontal && showsIndicator && scrollTrack(contentSize: appliedContentSize) != nil }
 
     static var indicatorClock: () -> CFTimeInterval = CACurrentMediaTime
     static var scheduleIndicatorWork: (CFTimeInterval, @escaping () -> Void) -> Void = { delay, work in

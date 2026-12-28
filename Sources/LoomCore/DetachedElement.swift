@@ -127,12 +127,12 @@ extension Element {
 
     package func adoptSlot(_ rect: CGRect) { frame = rect; rendered = true }
 
-    package func adoptRustScroll(content: CGSize, size: CGSize, offset: CGPoint) {
-        let bounce = kind == .scroll ? overscroll : 0
+    package func adoptRustScroll(content: CGSize, size: CGSize, offset: CGPoint) -> (moved: Bool, resized: Bool) {
+        let bounce = kind == .scroll ? overscroll : 0, old = (scrollOffset, contentSize)
         rendered = true; frame.size = size; contentSize = content
         if loomRustControls { scrollOffset = CGPoint(x: offset.x, y: loom_slide_adopt(offset.y, bounce, kind == .scroll)) }
         else { scrollOffset = kind == .scroll ? CGPoint(x: offset.x, y: offset.y + bounce) : offset }
-        if kind == .scroll { sticksToBottom = isAtBottom }
+        if kind == .scroll { sticksToBottom = isAtBottom }; return (scrollOffset != old.0, contentSize != old.1)
     }
 }
 

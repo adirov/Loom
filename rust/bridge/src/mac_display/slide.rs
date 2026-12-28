@@ -117,6 +117,13 @@ pub(crate) fn inside(handle: u64, page: u64, node: u32, ordinal: u32, ctx: usize
             return None;
         }
         let list = s.session.instances();
+        if node == u32::MAX - 1 {
+            use loom_runtime::layout::tree::Kind;
+            return Some(state.previous.nodes.iter().filter_map(|(id, n)| {
+                let kind = list.get(n.instance as usize)?.kind;
+                (n.style.kind == 4 && matches!(Kind::from_code(kind), Some(Kind::Scroll | Kind::HScroll))).then_some(*id)
+            }).collect());
+        }
         let is_scroll = node == u32::MAX;
         let at = if is_scroll {
             ordinal as usize

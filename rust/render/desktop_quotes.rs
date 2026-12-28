@@ -328,15 +328,16 @@ impl<'a> Layout<'a> {
         for part in &self.boxes {
             let quote = &part.quote;
             let frame = Frame { x: part.frame.x + x, y: part.frame.y + y, ..part.frame };
+            let faded = |[red, green, blue, alpha]: Rgba, opacity| [red, green, blue, alpha * opacity];
             output.quote(QuoteBox {
                 frame,
                 bar: QuoteBar::new(quote.color, quote.secondary, quote.tertiary),
                 fill: if quote.code {
-                    packed(quote.tertiary.unwrap_or(quote.color), 0.25)
+                    faded(quote.tertiary.unwrap_or(quote.color), 0.25)
                 } else {
-                    packed(quote.color, 0.1)
+                    faded(quote.color, 0.1)
                 },
-                header: part.title.as_ref().map(|_| packed(quote.color, 0.2)),
+                header: part.title.as_ref().map(|_| faded(quote.color, 0.2)),
             })?;
             if let Some(title) = &part.title {
                 output.line(line(title.block.handle(), 0, [frame.x + 8., frame.y + title.baseline]))?;
@@ -356,12 +357,12 @@ impl<'a> Layout<'a> {
     ) {
         let [x, y] = request.block_origin(self.size);
         let Size { width, height } = self.size;
-        let lines = self.bands.iter().enumerate().map(|(index, band)| {
+        let lines = || self.bands.iter().enumerate().map(|(index, band)| {
             let baseline = band.origin[1] + y;
             let (ascent, descent) = metrics(index).unwrap_or((band.ascent, band.descent));
             (baseline - ascent, baseline + descent)
         });
-        output.fit(Frame { x, y, width, height }, lines);
+        output.fit(Frame { x, y, width, height }, lines, false);
     }
 
     pub(super) fn icons(
@@ -566,7 +567,7 @@ mod tests {
                 desktop_rows::shape(&mut cache, &mut Vec::new(), &request, output, &mut theme, field, None, 1., resolve, |_, _| Ok(()))?;
                 let [quote] = output.written_quotes() else { panic!("{}", request.text) };
                 let place = |icon: &Picture| {
-                    assert_eq!(icon.tint, Some(quote.bar.color));
+                    assert_eq!(icon.tint, Some(packed(quote.bar.color, 1.)));
                     [quote.frame.x + quote.frame.width - icon.image.x - 10., icon.image.y - quote.frame.y]
                 };
                 places.push((asked, output.written_pictures().iter().map(place).collect::<Vec<_>>()));

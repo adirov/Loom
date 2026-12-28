@@ -981,6 +981,11 @@ impl Groups {
                                 *bounds = super::layer::whole_pixels(*bounds, s.scale).intersect(seen.as_ref().unwrap_or(bounds));
                                 clip = *bounds;
                             }
+                            if let Shape::Path(outline, _) = &mut shape
+                                && slid.and_then(|slid| slid.sides).is_some_and(|sides| sides.rests())
+                            {
+                                rest_on_pixels(outline, f64::from(s.scale));
+                            }
                             if let Shape::Path(outline, _) = &shape {
                                 s.layers.record(s.keeps_steps(&outline.area), s.frame.items.len(), &outline.contours);
                             }
@@ -1223,6 +1228,7 @@ impl Slide {
             by,
             growth: slid.growth.map(|side| side * size),
             radii: slid.radii.map(|radii| radii.map(|corners| corners.map(|radius| radius * size))),
+            sides: slid.sides.map(|sides| sides.scaled(size)),
         }
     }
 }
@@ -1250,8 +1256,64 @@ fn slide(shape: &mut Shape, slid: drawing::Slid) {
             }
             grow(&mut image.bounds, &mut image.radii);
         }
+        Shape::Path(outline, _) => {
+            if let Some(sides) = slid.sides {
+                slide_sides(outline, sides);
+            }
+        }
         _ => {}
     }
+}
+
+fn slide_sides(outline: &mut Outline, sides: drawing::SlidSides) {
+    let mut steps = outline.contours.steps.to_vec();
+    let starts: Vec<_> = (0..steps.len()).filter(|&at| matches!(steps[at], Step::Move(..))).collect();
+    for (side, &start) in starts.iter().enumerate() {
+        let Some([x, y, width, height]) = sides.get(side) else { return };
+        let end = starts.get(side + 1).copied().unwrap_or(steps.len());
+        let Step::Move(left, top) = steps[start] else { return };
+        for step in &mut steps[start..end] {
+            *step = placed_step(*step, &|value, axis| {
+                let (first, by, growth) = if axis == 0 { (left, x, width) } else { (top, y, height) };
+                (f64::from(value) + by + if value > first { growth } else { 0. }) as f32
+            });
+        }
+    }
+    redraw_steps(outline, &steps);
+}
+
+fn rest_on_pixels(outline: &mut Outline, scale: f64) {
+    let mut steps = outline.contours.steps.to_vec();
+    for side in steps.chunk_by_mut(|_, next| !matches!(next, Step::Move(..))) {
+        let [left, top, right, bottom] = reached(side).map(f64::from);
+        let on = loom_render::geometry::Edges { left, top, right, bottom }.device(scale, false);
+        for step in side {
+            *step = placed_step(*step, &|value, axis| {
+                let (first, start, end) = if axis == 0 { (left, on.left, on.right) } else { (top, on.top, on.bottom) };
+                (if f64::from(value) > first { end } else { start } / scale) as f32
+            });
+        }
+    }
+    redraw_steps(outline, &steps);
+}
+
+fn reached(steps: &[Step]) -> [f32; 4] {
+    let points = steps.iter().filter_map(|step| match *step {
+        Step::Move(x, y) | Step::Line(x, y) => Some([x, y]),
+        _ => None,
+    });
+    points.fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |edges, [x, y]| {
+        [edges[0].min(x), edges[1].min(y), edges[2].max(x), edges[3].max(y)]
+    })
+}
+
+fn redraw_steps(outline: &mut Outline, steps: &[Step]) {
+    let style = outline.contours.style;
+    let [left, top, right, bottom] = reached(steps);
+    let bounds = gpui::Bounds::from_corners(gpui::point(gpui::px(left), gpui::px(top)), gpui::point(gpui::px(right), gpui::px(bottom)));
+    (outline.bounds, outline.area) = (bounds, bounds);
+    outline.key = path_key(style, &[], steps);
+    outline.contours = Contours::new(style, steps, &[]);
 }
 
 fn slide_drop(drop: &mut super::scene_batch::Frost, slid: drawing::Slid) {
@@ -1603,6 +1665,22 @@ mod tests {
         assert_eq!(stops[1].1.a, 64. / 255.);
         let Shape::Quad(_, _, _, _, border) = quad else { panic!() };
         assert_eq!(border.a, 102. / 255.);
+    }
+
+    #[test]
+    fn a_border_that_rests_lies_on_whole_pixels() {
+        let style = PathStyleKey::Fill(false);
+        let side = |x: f32, y: f32, right: f32, bottom: f32| [Step::Move(x, y), Step::Line(right, y), Step::Line(right, bottom), Step::Line(x, bottom), Step::Close];
+        let steps = [side(0., 34., 200., 40.), side(0., 0., 4., 34.)].concat();
+        let mut outline = super::super::super::Outline {
+            key: path_key(style, &[], &steps),
+            bounds: Default::default(),
+            area: Default::default(),
+            contours: Contours::new(style, &steps, &[]),
+        };
+        rest_on_pixels(&mut outline, 1.25);
+        let on = [side(0., 33.6, 200., 40.), side(0., 0., 4., 33.6)].concat();
+        assert!(outline.contours.steps[..] == on[..]);
     }
 
     #[test]
@@ -1989,7 +2067,7 @@ mod tests {
         let quad = |bounds, radius: f32| {
             Shape::Quad(bounds, Corners::all(px(radius)), super::super::super::Fill::Solid(gpui::red()), Default::default(), Default::default())
         };
-        let slid = drawing::Slid { by: [3., -2.], growth: [4., 6.], radii: Some([[20.; 4], [20.; 4]]) };
+        let slid = drawing::Slid { by: [3., -2.], growth: [4., 6.], radii: Some([[20.; 4], [20.; 4]]), sides: None };
         for radius in [8., 4.] {
             let mut shape = quad(bounds(10., 20., 40., 20.), radius);
             slide(&mut shape, slid);

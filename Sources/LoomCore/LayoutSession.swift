@@ -209,7 +209,8 @@ public final class LoomLayoutSession {
     private func scrolls(leaving offsets: [(element: Element, offset: CGPoint)], since before: [LoomScrollPin]) -> [(element: Element, carried: CGPoint, slid: CGPoint)] {
         var known = Set<ObjectIdentifier>()
         return offsets.compactMap { scroll, old in
-            let by = CGPoint(x: scroll.scrollOffset.x - old.x, y: scroll.scrollOffset.y - old.y)
+            let current = scroll.scrollPosition
+            let by = scroll.kind == .hscroll ? CGPoint(x: current - old.x, y: -old.y) : CGPoint(x: -old.x, y: current - old.y)
             guard known.insert(ObjectIdentifier(scroll)).inserted, by != .zero else { return nil }
             let held = scroll.kind == .hscroll ? by.y : before.first { $0.scroll === scroll }?.drift ?? (scroll.sticksToBottom ? 0 : by.y), slid = by.y - held
             return (scroll, CGPoint(x: by.x, y: held), CGPoint(x: 0, y: abs(slid) < 0.01 ? 0 : slid))

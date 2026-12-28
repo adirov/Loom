@@ -120,3 +120,29 @@ fn a_language_without_rules_is_refused_and_a_script_still_answers() {
     assert_eq!(output.trim(), "1 passed, 0 failed");
     fs::remove_dir_all(folder).unwrap();
 }
+
+#[test]
+fn colors_have_the_roots_of_their_lightness_and_hue() {
+    let folder = folder("roots");
+    let page = r#"state color = [1, 0.5, 0.25]
+state other = nil
+func lch(color) = oklch(color)
+func near(a, b) = abs(a - b) < 0.0001
+Text(str(lch(color)[0])).id("light")
+"#;
+    let test = r#"test "color" {
+    expect(near(lch(color)[0], 0.7341) && near(lch(color)[1], 0.1731) && near(lch(color)[2], 0.7841))
+    expect(element("light").text == str(lch(color)[0]))
+    set(color: [1, 1, 1])
+    expect(near(lch(color)[0], 1) && near(lch(color)[1], 0))
+    set(color: [0, 0, 0])
+    expect(lch(color)[0] == 0 && lch(color)[1] == 0)
+}
+test "no color" {
+    expect(lch(other) == nil && lch("red") == nil && lch([1, 2]) == nil && lch([1, 2, "a"]) == nil)
+}
+"#;
+    let output = shown(&folder, page, test, &[("LC_ALL", "C")]);
+    fs::remove_dir_all(folder).unwrap();
+    assert!(output.contains("2 passed, 0 failed"), "{output}");
+}

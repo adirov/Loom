@@ -230,10 +230,10 @@ impl Bindings for Prepared<'_> {
         if rows.revision() != Some(expected) { return Err(Error::Resource); }
         rows.shift(layer)
     }
-    fn text_fade(&self, layer: &DisplayLayer) -> Result<Option<crate::page_text::TextFade>, Error> {
-        let Some((rows, expected)) = self.text_rows else { return Ok(None) };
+    fn text_parts(&self, layer: &DisplayLayer) -> Result<crate::page_text::TextParts<'_>, Error> {
+        let Some((rows, expected)) = self.text_rows else { return Ok(Default::default()) };
         if rows.revision() != Some(expected) { return Err(Error::Resource); }
-        rows.fade(layer)
+        rows.parts(layer)
     }
     fn text_icons(&self, layer: &DisplayLayer) -> Result<&[crate::search_icon::IconMark], Error> {
         let Some((rows, expected)) = self.text_rows else { return Ok(&[]) };

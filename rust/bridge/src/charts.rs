@@ -2,8 +2,9 @@
 
 use crate::{LoomBridgeAnswer, find, keep};
 use loom_charts::{
-    ChartData, ChartKind, HitTest, PlotInput, PlotLayout, Series, Size, Span, XFormat, XTicks,
-    decimate_bars, decimate_stacked, hit_test, vertical_scale, x_ticks, y_range,
+    ChartData, ChartKind, HitTest, Life, PieCount, PieLayout, PlotInput, PlotLayout, Point, Sector,
+    Series, Size, Span, XFormat, XTicks, decimate_bars, decimate_stacked, hit_test, simulate, tracks,
+    vertical_scale, x_ticks, y_range,
 };
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -396,6 +397,111 @@ pub(crate) fn hit(x: &[f64], test: HitTest) -> LoomChartPoint {
         x: hit.index as f64,
         y: hit.normalized_x,
     })
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct LoomPieCount {
+    value: i64,
+    target: i64,
+    time: f64,
+    landed: i64,
+}
+
+pub(crate) fn pie_counts(rows: &mut [LoomPieCount], steps: i64) -> bool {
+    rows.iter_mut().all(|row| {
+        let mut count = PieCount {
+            value: row.value,
+            time: row.time,
+        };
+        let landed = count.advance(row.target, steps);
+        (row.value, row.time) = (count.value, count.time);
+        row.landed = landed.unwrap_or(None).unwrap_or(0);
+        landed.is_ok()
+    })
+}
+
+pub(crate) fn pie_hover(
+    selection: &[f64],
+    shrinks: &[f64],
+    selected: usize,
+    step: f64,
+    output: &mut [f64],
+) -> usize {
+    let (selection, shrinks, frames) =
+        simulate(selection.to_vec(), shrinks.to_vec(), Some(selected), step);
+    let (left, right) = output.split_at_mut(output.len() / 2);
+    if let (Some(left), Some(right)) = (
+        left.get_mut(..selection.len()),
+        right.get_mut(..shrinks.len()),
+    ) {
+        left.copy_from_slice(&selection);
+        right.copy_from_slice(&shrinks);
+    }
+    frames
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct LoomPieFrame {
+    width: f64,
+    height: f64,
+    stroke: f64,
+}
+
+impl From<LoomPieFrame> for PieLayout {
+    fn from(frame: LoomPieFrame) -> Self {
+        Self {
+            size: Size {
+                width: frame.width,
+                height: frame.height,
+            },
+            stroke_width: frame.stroke,
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct LoomPieTotal {
+    total: f64,
+    count: usize,
+}
+
+pub(crate) fn pie_sectors(frame: LoomPieFrame, sectors: &mut [Sector]) -> LoomPieTotal {
+    let (count, total) = PieLayout::from(frame).lay(sectors);
+    LoomPieTotal { total, count }
+}
+
+pub(crate) fn pie_hit(frame: LoomPieFrame, x: f64, y: f64, sectors: &[Sector]) -> Option<usize> {
+    PieLayout::from(frame).place_at(Point { x, y }, sectors)
+}
+
+pub(crate) fn pie_tooltip(frame: LoomPieFrame, middle: f64) -> LoomChartPoint {
+    let Point { x, y } = PieLayout::from(frame).tooltip_at(middle);
+    LoomChartPoint { x, y }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct LoomPieLabel {
+    size: f64,
+    x: f64,
+    y: f64,
+}
+
+pub(crate) fn pie_label(middle: f64, radius: f64) -> LoomPieLabel {
+    let (size, Point { x, y }) = PieLayout::label(middle, radius);
+    LoomPieLabel { size, x, y }
+}
+
+pub(crate) fn pie_lives(output: &mut [Life]) -> bool {
+    let lives = tracks().iter().flat_map(|track| &track.cycle);
+    let is_whole = lives.clone().count() == output.len();
+    for (place, life) in output.iter_mut().zip(lives) {
+        *place = *life;
+    }
+    is_whole
 }
 
 #[cfg(test)]

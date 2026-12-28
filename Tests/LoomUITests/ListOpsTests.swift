@@ -495,35 +495,7 @@ final class ListOpsTests: XCTestCase {
         if ProcessInfo.processInfo.environment["TG_LOOM_LIST_OPS"] != "0" {
             XCTAssertTrue(LoomListOps.enabled)
         }
-        let src = """
-        state prefix = "p"
-        state direct = []
-        state data = ["rows": [], "nested": [], "compound": [], "grid": [], "horiz": [], "unkeyed": [], "indexed": [], "slotKeyed": [], "eagerOnly": [], "conflict": []]
-        ScrollView {
-            List(spacing: 0) {
-                for r in direct key r.id { Text(r.id).frame(height: 30) }
-                for r in data.rows key r.id { Text(r.id).frame(height: 30) }
-                if prefix != "" {
-                    for r in data.nested key r.meta.id { Text(r.meta.id).frame(height: 30) }
-                }
-                for r in data.compound key r.kind + ":" + r.id { Text(r.id).frame(height: 30) }
-                for r in data.unkeyed { Text(r.id).frame(height: 30) }
-                for r, i in data.indexed key i { Text(r.id).frame(height: 30) }
-                for r in data.slotKeyed key prefix + r.id { Text(r.id).frame(height: 30) }
-                for r in data.conflict key r.id { Text(r.id).frame(height: 30) }
-                VStack {
-                    for r in data.eagerOnly key r.id { Text(r.id).frame(height: 30) }
-                    for r in data.conflict key r.other { Text(r.id).frame(height: 30) }
-                }
-            }
-            LazyGrid(columns: 3, spacing: 4) {
-                for g in data.grid key g.id { Text(g.id).frame(height: 40) }
-            }
-            HList(spacing: 4) {
-                for h in data.horiz key h { Text(h).frame(width: 40, height: 30) }
-            }
-        }.fillHeight()
-        """
+        let src = try Self.fixture("list-ops-slot-discovery")
         let doc = try LoomCompiler.compile(src)
         let discovered = doc.keyedListSlots
         let byTarget = Dictionary(uniqueKeysWithValues: discovered.map { ("\($0.slotName).\($0.field ?? "")", $0) })

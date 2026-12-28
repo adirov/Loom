@@ -178,6 +178,38 @@ impl Test {
             modifiers,
             inverted: false,
         });
+        self.list_offset()
+    }
+
+    fn wheel_at(&mut self, y: f64, dx: f64, dy: f64, phase: Phase) {
+        let dx = if self.surface.right_to_left { -dx } else { dx };
+        self.send(Input::Wheel {
+            point: Point { x: 90., y },
+            dx,
+            dy,
+            phase,
+            momentum: Phase::None,
+            precise: true,
+            modifiers: 0,
+            inverted: true,
+        });
+    }
+
+    fn lift(&mut self) -> f64 {
+        self.surface.now += 0.01;
+        self.wheel_at(15., 0., 0., Phase::Ended);
+        self.list_offset()
+    }
+
+    fn titles_offset(&self) -> f64 {
+        let s = self.page.snapshot().unwrap();
+        let titles = (0..s.session.instances().len())
+            .filter_map(|i| s.layout.element(i))
+            .find(|e| s.layout.layout.tree.n(*e).kind == Kind::Segments);
+        s.display.drawing().unwrap().segment_offset(s.layout, titles.unwrap())
+    }
+
+    fn list_offset(&self) -> f64 {
         let tree = &self.page.snapshot().unwrap().layout.layout.tree;
         let list = tree.nodes.iter().position(|n| n.kind == Kind::Scroll).unwrap();
         tree.offset(list as u32).y
@@ -295,6 +327,114 @@ fn a_wheel_without_phases_keeps_its_first_direction() {
         assert_eq!(test.turn(-1., -2., true, 0), 0.);
         assert_eq!(test.turn(0., -3., true, 0), 5.);
         assert_eq!(test.turn(-20., -1., true, 0), 6.);
+    }
+}
+
+#[test]
+fn a_lift_ends_the_direction_of_a_wheel_without_phases() {
+    let text = include_str!("../../tests/fixtures/title-wheel.txt").trim();
+    for right_to_left in [false, true] {
+        let mut test = Test::open(text, right_to_left);
+        assert_eq!(test.turn(-20., 0., true, 0), 0.);
+        assert_eq!(test.lift(), 0.);
+        assert_eq!(test.turn(0., -6., true, 0), 6.);
+        assert_eq!(test.lift(), 6.);
+        assert_eq!(test.turn(-160., 0., true, 0), 6.);
+        test.lift();
+        test.click(100., 9.);
+        assert_eq!(test.state()[0], "2");
+        assert_eq!(test.turn(0., -3., true, 0), 6.);
+        assert_eq!(test.lift(), 9.);
+        assert_eq!(test.lift(), 9.);
+        test.wheel_at(15., 0., -5., Phase::Ended);
+        assert_eq!(test.list_offset(), 14.);
+    }
+}
+
+#[test]
+fn a_cancelled_wheel_forgets_the_titles_and_lets_a_pulled_list_go() {
+    let text = include_str!("../../tests/fixtures/title-wheel.txt").trim();
+    for right_to_left in [false, true] {
+        let mut test = Test::open(text, right_to_left);
+        assert_eq!(test.turn(-20., 0., true, 0), 0.);
+        test.wheel_at(15., 0., 0., Phase::Cancelled);
+        assert_eq!(test.turn(0., -6., true, 0), 6.);
+        test.turn(0., -3., true, 0);
+        test.wheel_at(15., 0., 0., Phase::Cancelled);
+        assert_eq!(test.lift(), 9.);
+        test.turn(0., 90., true, 0);
+        assert!(test.list_offset() < 0.);
+        test.wheel_at(15., 0., 0., Phase::Cancelled);
+        test.wait(2.);
+        assert_eq!(test.list_offset(), 0.);
+    }
+}
+
+#[test]
+fn a_lifted_wheel_over_titles_moves_as_in_swift() {
+    let text = include_str!("../../tests/fixtures/title-wheel.txt").trim();
+    for line in include_str!("../../tests/fixtures/title-lift.txt").lines() {
+        let [right_to_left, steps, expected] = line.split('|').collect::<Vec<_>>()[..] else {
+            panic!("{line}");
+        };
+        let mut test = Test::open(text, right_to_left == "true");
+        for (step, expected) in steps.split(';').zip(expected.split(';')) {
+            let words: Vec<_> = step.split(' ').collect();
+            let n = |i: usize| words[i].parse::<f64>().unwrap();
+            test.wait(0.016);
+            match words[0] {
+                "wait" => _ = test.wait(n(1)),
+                "lift" => test.wheel_at(15., 0., 0., Phase::Ended),
+                _ => test.wheel_at(n(1), n(2), n(3), Phase::None),
+            }
+            let expected: Vec<f64> = expected.split(' ').map(|n| n.parse().unwrap()).collect();
+            let shown = [test.list_offset(), test.titles_offset()];
+            assert!(
+                shown.iter().zip(&expected).all(|(a, b)| (a - b).abs() < 1e-6),
+                "rtl {right_to_left}, {steps}, {step}: {shown:?}, not {expected:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_lift_ends_swipes_of_rows_and_views_as_in_swift() {
+    let mut lines = include_str!("../../tests/fixtures/swipe-lift.txt").lines();
+    let text = lines.next().unwrap();
+    for line in lines {
+        let [right_to_left, steps, expected] = line.split('|').collect::<Vec<_>>()[..] else {
+            panic!("{line}");
+        };
+        let mut test = Test::open(text, right_to_left == "true");
+        for (step, expected) in steps.split(';').zip(expected.split(';')) {
+            let words: Vec<_> = step.split(' ').collect();
+            let n = |i: usize| words[i].parse::<f64>().unwrap();
+            test.wait(0.016);
+            match words[0] {
+                "lift" => test.wheel_at(0., 0., 0., Phase::Ended),
+                "cancel" => test.wheel_at(0., 0., 0., Phase::Cancelled),
+                _ => test.wheel_at(n(1), n(2), n(3), Phase::None),
+            }
+            let shown = format!("{:?} {}", test.titles_offset(), test.state()[0]);
+            assert_eq!(shown, expected, "rtl {right_to_left}, {steps}, {step}");
+        }
+    }
+}
+
+#[test]
+fn wide_titles_keep_a_sideways_wheel_from_a_row_that_follows_it() {
+    let text = include_str!("../../tests/fixtures/title-rows.txt").trim();
+    for right_to_left in [false, true] {
+        let mut test = Test::open(text, right_to_left);
+        for (y, row) in [(135., 0), (165., 1)] {
+            assert!(test.page.swipe_target(Point { x: 90., y }, true).unwrap().is_some());
+            for (dx, phase) in [(-1., Phase::Began), (-149., Phase::Changed), (0., Phase::Ended)] {
+                test.wheel_at(y, dx, 0., phase);
+            }
+            test.click(170., y);
+            assert_eq!(test.state()[row], ["2", "0"][row]);
+        }
+        assert_eq!(test.state()[2], "r");
     }
 }
 

@@ -157,6 +157,9 @@ pub fn offered_actions(
 ) -> Result<Vec<OfferedAction>> {
     let mut offered = Vec::new();
     visit_actions(session, layout, instance, |action, _| offered.push(action))?;
+    let at = offered.iter().take_while(|offered| !matches!(offered.action, AccessAction::Named(_))).count();
+    let steps = layout.spoken_chart_commands(session, instance)?.into_iter().zip(0..);
+    offered.splice(at..at, steps.map(|(name, index)| OfferedAction { action: AccessAction::Chart(index), name }));
     Ok(offered)
 }
 
@@ -247,7 +250,7 @@ pub(crate) fn perform(
         AccessAction::MoveBack => return shift(session, layout, instance, -1),
         AccessAction::MoveForward => return shift(session, layout, instance, 1),
         AccessAction::Press | AccessAction::Increment | AccessAction::Decrement | AccessAction::ScrollTo(_) | AccessAction::Link(_)
-        | AccessAction::Segment(_) | AccessAction::StepField(..) | AccessAction::SetField(..) | AccessAction::Token(_) | AccessAction::Reveal(_) => {
+        | AccessAction::Segment(_) | AccessAction::StepField(..) | AccessAction::SetField(..) | AccessAction::Token(_) | AccessAction::Reveal(_) | AccessAction::Chart(_) => {
             return Ok(false);
         }
     };

@@ -1256,6 +1256,105 @@ extern "C" fn loom_charts_hit(
     })
 }
 
+use charts::{LoomChartPoint, LoomPieCount, LoomPieFrame, LoomPieLabel, LoomPieTotal};
+use loom_charts::{Life, Sector};
+
+numbers!(LoomPieCount Sector Life);
+
+const _: () = {
+    assert!(size_of::<Sector>() == 40);
+    assert!(size_of::<Life>() == 24);
+};
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_pie_counts(counts: *mut LoomPieCount, count: usize, steps: i64) -> u32 {
+    change(
+        (no_input(), 0),
+        (no_input(), 0),
+        (no_input(), 0),
+        (counts, count),
+        |_, _, _, counts| charts::pie_counts(counts, steps),
+    )
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_pie_hover(
+    selection: *const f64,
+    shrinks: *const f64,
+    count: usize,
+    selected: usize,
+    step: f64,
+    frames: *mut f64,
+    length: usize,
+) -> usize {
+    guard(0, || {
+        let mut made = 0;
+        fill_from_two(
+            (selection, count),
+            (shrinks, count),
+            (frames, length),
+            |selection, shrinks, frames| {
+                made = charts::pie_hover(selection, shrinks, selected, step, frames);
+                true
+            },
+        );
+        made
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_pie_sectors(
+    frame: LoomPieFrame,
+    sectors: *mut Sector,
+    count: usize,
+) -> LoomPieTotal {
+    guard(LoomPieTotal::default(), || {
+        let mut total = LoomPieTotal::default();
+        change(
+            (no_input(), 0),
+            (no_input(), 0),
+            (no_input(), 0),
+            (sectors, count),
+            |_, _, _, sectors| {
+                total = charts::pie_sectors(frame, sectors);
+                true
+            },
+        );
+        total
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_pie_hit(
+    frame: LoomPieFrame,
+    x: f64,
+    y: f64,
+    sectors: *const Sector,
+    count: usize,
+) -> usize {
+    guard(usize::MAX, || {
+        lend(sectors, count, |sectors| {
+            charts::pie_hit(frame, x, y, sectors?)
+        })
+        .unwrap_or(usize::MAX)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_pie_tooltip(frame: LoomPieFrame, middle: f64) -> LoomChartPoint {
+    guard(charts::LAST, || charts::pie_tooltip(frame, middle))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_pie_label(middle: f64, radius: f64) -> LoomPieLabel {
+    guard(LoomPieLabel::default(), || charts::pie_label(middle, radius))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_pie_lives(lives: *mut Life, count: usize) -> u32 {
+    fill(no_input(), 0, lives, count, |_, lives| charts::pie_lives(lives))
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn loom_text_window(
     old: *const u16,
@@ -2076,6 +2175,11 @@ extern "C" fn loom_page_scene_clock(id: u64, tick: bool) -> f64 {
 #[unsafe(no_mangle)]
 extern "C" fn loom_page_audio(id: u64, allowed: u8) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || crate::page::audio::orders(id, match allowed { 2 => None, n => Some(n == 1) }))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_ca_viewport(handle: u64, page: u64, scroll: u32) -> crate::mac_display::Viewport {
+    guard(Default::default(), || crate::mac_display::viewport(handle, page, scroll).unwrap_or_default())
 }
 
 #[unsafe(no_mangle)]

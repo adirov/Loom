@@ -232,6 +232,31 @@ fn a_repeat_that_was_not_seen_comes_back_where_its_clock_is() {
 }
 
 #[test]
+fn mask_content_that_was_not_seen_starts_again_where_a_plain_repeat_goes_on() {
+    let data = bytes(include_str!("fixtures/mask-away.txt").trim_end());
+    let places = |away: bool| {
+        let mut session = Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let (mut page, mut scene) = (PageLayout::default(), Scene::default());
+        let steps = [(1., None), (2.5, Some(0)), (3.1, None), (9.4, Some(1)), (9.7, None)];
+        for (time, call) in steps {
+            if let Some(n) = call.filter(|_| away || time > 5.) {
+                session.step(&[Event::Handler("see", &[Input::Int(n)])]).unwrap();
+            }
+            page.show(&mut session, &mut Cells, VIEWPORT).unwrap();
+            page.scene_at(Stage::at(time), VIEWPORT, Grid::default(), &mut scene);
+        }
+        let mut elements = BTreeMap::new();
+        visit(&page, &session, page.root(), &mut elements);
+        ["plain", "masked"].map(|id| page.shown(elements[id], &Stage::at(9.7)).0.turn.offset[0])
+    };
+    let seen = places(false);
+    assert!((seen[0] - 35.).abs() < 1e-9 && (seen[1] - 35.).abs() < 1e-9, "{seen:?}");
+    let back = places(true);
+    assert!((back[0] - 35.).abs() < 1e-9, "{back:?}");
+    assert!((back[1] - 15.).abs() < 1e-9, "{back:?}");
+}
+
+#[test]
 fn a_repeat_under_a_clock_is_not_left_to_the_host() {
     let data = bytes(include_str!("fixtures/clocks-away.txt").trim_end());
     let mut session = Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();

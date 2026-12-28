@@ -194,7 +194,7 @@ extension LoomLayerScrollMotion {
             place(e, y)
         }
         movedUnderPointer = e
-        if view?.rustScrollSurface != true { (e.renderObject as? ScrollLayer)?.flashIndicator() }
+        view?.scrollBar(of: e)?.flashIndicator()
         return inner
     }
 
@@ -226,10 +226,9 @@ extension LoomLayerScrollMotion {
     }
 
     private func finishGlideStream() {
-        LoomGlideTrace.log("stream.end model=\(glide.element.map { LoomGlideTrace.f($0.scrollOffset.y) } ?? "-")")
+        LoomGlideTrace.log("stream.end model=\(glide.element.map { LoomGlideTrace.f($0.scrollPosition) } ?? "-")")
         guard let e = glide.element else { glide.release(); return }
-        let s = state(e)
-        glide.release(); latched = nil; endLive(s, e)
+        let s = state(e); glide.release(); latched = nil; endLive(s, e)
         view?.renderer.updatePostponedImages()
     }
 

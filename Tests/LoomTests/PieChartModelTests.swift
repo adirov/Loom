@@ -54,6 +54,14 @@ final class PieChartModelTests: XCTestCase {
         XCTAssertNil(layout.percentage(3, total: 3))
     }
 
+    func testSectorsAndParticleLivesHaveTheLayoutThatRustWrites() {
+        typealias Sector = PieChartSector
+        typealias Life = PieChartParticles.Life
+        XCTAssertEqual([\Sector.index, \Sector.count, \Sector.start, \Sector.end, \Sector.radius].map { MemoryLayout<Sector>.offset(of: $0) }, [0, 8, 16, 24, 32])
+        XCTAssertEqual([\Life.velocity, \Life.alpha, \Life.scale].map { MemoryLayout<Life>.offset(of: $0) }, [0, 8, 16])
+        XCTAssertEqual([MemoryLayout<Sector>.stride, MemoryLayout<Life>.stride], [40, 24])
+    }
+
     func testTheTotalSitsInTheMiddleOfTheHole() {
         XCTAssertEqual(PieChartLayout(size: CGSize(width: 100, height: 200), strokeWidth: 1).totalLimit, 40)
         XCTAssertEqual(PieChartLayout(size: CGSize(width: 100, height: 140), strokeWidth: 1).totalFrame(CGSize(width: 31, height: 19)), CGRect(x: 35, y: 61, width: 31, height: 19))

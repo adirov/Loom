@@ -54,6 +54,7 @@ pub enum Channel {
     StrokeEnd,
     DashPhase,
     LineWidth,
+    StartAngle,
     CornerRadius,
 }
 
@@ -75,6 +76,7 @@ impl Channel {
             "strokeEnd" => Self::StrokeEnd,
             "lineDashPhase" => Self::DashPhase,
             "lineWidth" => Self::LineWidth,
+            "startAngle" => Self::StartAngle,
             "cornerRadius" => Self::CornerRadius,
             _ => return None,
         })
@@ -189,12 +191,16 @@ impl Keyframes {
     }
 
     pub(super) fn only_drives_control(&self) -> bool {
-        let bends = |numbers: &Numbers| matches!(numbers.channel, Channel::LineWidth | Channel::DashPhase);
+        let bends = |numbers: &Numbers| matches!(numbers.channel, Channel::LineWidth | Channel::DashPhase | Channel::StartAngle);
         self.drives_control && !self.is_partial && self.gradients.is_none() && !self.numbers.iter().any(bends)
     }
 
     pub(super) fn shades(&self) -> bool {
         self.gradients.is_some()
+    }
+
+    pub(super) fn shades_angle(&self) -> bool {
+        self.numbers.iter().any(|n| n.channel == Channel::StartAngle)
     }
 
     pub(super) fn drop_letters(&mut self) {
@@ -247,7 +253,7 @@ impl Keyframes {
             || self.numbers.iter().any(|n| {
                 matches!(
                     n.channel,
-                    Channel::LineWidth | Channel::ShadowOpacity | Channel::Blur
+                    Channel::LineWidth | Channel::ShadowOpacity | Channel::Blur | Channel::StartAngle
                 )
             })
     }
@@ -469,7 +475,6 @@ impl Keyframes {
                 field(&found, "maskInvert").is_some_and(|value| truthy(values, value)),
             )
         });
-        is_partial |= round_mask.as_ref().is_some_and(super::rect_mask::RoundMask::is_partial);
         let restart = field(&found, "restart").map_or(0, |value| fingerprint(values, value).unwrap_or(1));
         let mut letters = (texts.len() >= 2).then(|| Letters::new(texts, options.times.as_ref()));
         if is_sampled
@@ -479,7 +484,7 @@ impl Keyframes {
         {
             letters.copy(values, copies, fall.as_ref(), y.values.len(), &y.segments, theme);
         }
-        let plain = matrices.is_none() && path.is_none() && rect_mask.is_none() && round_mask.is_none() && colors.is_empty() && !shades && !is_partial && !drives_control;
+        let plain = matrices.is_none() && path.is_none() && rect_mask.is_none() && round_mask.is_none() && colors.is_empty() && !shades && !numbers.iter().any(|n| n.channel == Channel::StartAngle) && !is_partial && !drives_control;
         Some(Self {
             only_numbers: plain && letters.is_none() && timeline.is_none() && !is_sampled,
             follows: is_sampled && options.repeat_count == 0.0 && !options.autoreverse,

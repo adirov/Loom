@@ -1,4 +1,4 @@
-use super::{Node, Presenter, Style, UPPER_ROOT, open, present};
+use super::{Node, Presenter, Style, UPPER_ROOT, Viewport, open, present, viewport};
 use crate::page::{Output, motion_tests, step};
 use std::{cell::RefCell, sync::Mutex};
 
@@ -173,6 +173,21 @@ fn a_view_that_leaves_stays_under_the_mask_of_its_parent() {
 }
 
 #[test]
+fn a_view_that_leaves_keeps_the_look_of_its_parent() {
+    for look in [r##"shadow(color: "#0000ff", radius: 3, x: 0, y: 0, opacity: 1, path: false)"##, "alphaMorphology(radius: 3)", r#"rotation3D(60, axis: "Y", perspective: 400)"#] {
+        for other in ["", &red("33")] {
+            let shown = page(&format!(r#"ZStack {{ {other} if shown {{ {}.transition("|fade/1/linear") }} }}.frame(width: 60, height: 60).{look}"#, red("ff")));
+            let path = shown.path(shown.colored(1.)[0]);
+            shown.set(1., false);
+            shown.at(1.5);
+            let [(holder, _)] = shown.holders().try_into().ok().unwrap();
+            assert_eq!(shown.path(holder)[1..], path[1..], "{look} {other}");
+            assert!(path.len() > 2, "{look} {other} {path:?}");
+        }
+    }
+}
+
+#[test]
 fn a_view_that_leaves_above_the_native_views_stays_above_them() {
     let shown = page(&format!(r#"ZStack {{ {} if shown {{ ZStack {{ {} }}.aboveNatives().transition("|fade/1/linear") }} }}"#, red("33"), red("ff")));
     let root = |id| shown.path(id).last().copied();
@@ -269,5 +284,40 @@ fn a_view_that_leaves_keeps_its_place_in_the_group_around_it() {
         let expected = if value == after { first } else { place(&still) };
         let now = place(&leaving);
         assert!(near(now, expected), "{look} {value} {after}: {first:?} {expected:?} {now:?}");
+    }
+}
+
+#[test]
+fn a_row_that_leaves_stays_below_the_scroll_bar_and_a_view_over_the_list_above_it() {
+    let rows = format!("{} ", red("33")).repeat(3);
+    let leaving = format!(r#"if shown {{ {}.transition("|fade/1/linear") }}"#, red("ff"));
+    let list = |row: &str, over: &str| page(&format!("ZStack {{ ScrollView {{ VStack(spacing: 0) {{ {rows} {row} }} }}.frame(width: 80, height: 100) {over} }}"));
+    let seen = |shown: &Shown| {
+        let scroll = crate::with_page_snapshot(shown.page, |s| {
+            s.session.instances().iter().position(|i| i.kind == loom_runtime::layout::tree::Kind::Scroll as u8).unwrap() as u32
+        });
+        viewport(shown.handle, shown.page, scroll.unwrap()).unwrap()
+    };
+    for (row, over) in [(leaving.as_str(), ""), ("", leaving.as_str())] {
+        let shown = list(row, over);
+        let first: Viewport = seen(&shown);
+        assert_eq!(first.frame[2..], [80., 100.]);
+        shown.set(1., false);
+        for seconds in [1.25, 1.75] {
+            shown.at(seconds);
+            let [(holder, _)] = shown.holders().try_into().ok().unwrap();
+            let now = seen(&shown);
+            assert_eq!(now.frame, first.frame);
+            let is_row = !row.is_empty();
+            assert_eq!((now.last == holder, now.last == first.last), (is_row, !is_row), "{seconds}");
+            let list = shown.path(now.last)[1];
+            assert_eq!(shown.tree(|node, _| node(list).children.last().copied()), Some(now.last));
+            assert_eq!(shown.path(holder).contains(&list), is_row);
+        }
+        shown.at(2.1);
+        shown.at(2.2);
+        let after = seen(&shown);
+        assert_eq!((shown.holders().len(), after.frame), (0, first.frame));
+        assert!(!shown.path(after.last).is_empty());
     }
 }

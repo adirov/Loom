@@ -1,4 +1,4 @@
-use super::{activation, bus, parent};
+use super::{activation, awake, bus, parent};
 use location::LoomLocation;
 use safer_ffi::prelude::*;
 use settings::LoomPortalAppearance;
@@ -53,6 +53,7 @@ type Filter = (String, Vec<(u32, String)>);
 #[derive(Clone, Copy)]
 enum Reply {
     Handle(u32),
+    Awake(u32),
     Appearance(u32, Appeared),
 }
 
@@ -61,6 +62,13 @@ impl Reply {
         match self {
             Self::Handle(id) => {
                 let (code, handle) = handle(message);
+                emit(event, 1, id, code, &handle);
+            }
+            Self::Awake(id) => {
+                let (code, handle) = match handle(message) {
+                    (0 | 1, handle) => awake::hold(handle),
+                    refused => refused,
+                };
                 emit(event, 1, id, code, &handle);
             }
             Self::Appearance(id, appeared) => {
@@ -230,6 +238,7 @@ fn receive(event: Event, located: Located, message: &Message) {
                         p.owner = new;
                     });
                     if !old.is_empty() {
+                        awake::release_all();
                         emit(event, 4, 0, 0, "");
                     }
                     if started {
@@ -283,6 +292,7 @@ fn connect(connection: Connection, event: Event, located: Located) -> zbus::Resu
         if let Some(changed) = changed {
             changed();
         }
+        awake::release_all();
         emit(event, 4, 1, 0, "");
     })?;
     Ok(())
@@ -473,7 +483,7 @@ pub fn loom_portal_start_session(id: u32, session: char_p::Ref<'_>, token: char_
 #[ffi_export]
 pub fn loom_portal_inhibit(id: u32, token: char_p::Ref<'_>, reason: char_p::Ref<'_>) {
     let options = HashMap::from([("handle_token", Value::from(token.to_str())), ("reason", Value::from(reason.to_str()))]);
-    call(id, INHIBIT, "Inhibit", &(parent::or_window(""), IDLE, options));
+    request(Reply::Awake(id), INHIBIT, "Inhibit", &(parent::or_window(""), IDLE, options));
 }
 
 #[cfg(feature = "pipewire-camera")]
@@ -522,6 +532,7 @@ fn close(handle: &str, interface: &str) {
 
 #[ffi_export]
 pub fn loom_portal_close(handle: char_p::Ref<'_>) {
+    awake::release(handle.to_str());
     close(handle.to_str(), REQUEST);
 }
 

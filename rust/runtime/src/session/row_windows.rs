@@ -241,7 +241,11 @@ fn compact_spans<T: Copy>(buf: &mut WindowTable<T>, spans: &[(u32, u32)], new_le
     let tail_total = new_len - prefix_dst;
     let saved_tail_len = new_len - dst_after_left;
     if left_count > 0 && saved_tail_len * 2 <= tail_total {
-        scratch.reserve(saved_tail_len);
+        if saved_tail_len > scratch.capacity() && saved_tail_len > 256 {
+            scratch.reserve_exact(saved_tail_len);
+        } else {
+            scratch.reserve(saved_tail_len);
+        }
         for &(start, end) in &tail[left_count..] {
             scratch.extend_from_slice(&buf[start as usize..end as usize]);
         }
@@ -288,7 +292,12 @@ fn compact_spans<T: Copy>(buf: &mut WindowTable<T>, spans: &[(u32, u32)], new_le
     if shifted_len > saved_len && shifted_len > 0 {
         let saved_head_len = dst - prefix_dst;
         let saved_back_len = new_len - mid_dst;
-        scratch.reserve(saved_head_len + saved_back_len);
+        let need = saved_head_len + saved_back_len;
+        if need > scratch.capacity() && need > 256 {
+            scratch.reserve_exact(need);
+        } else {
+            scratch.reserve(need);
+        }
         for &(start, end) in &tail[..head_end] {
             scratch.extend_from_slice(&buf[start as usize..end as usize]);
         }
@@ -335,7 +344,12 @@ fn compact_spans<T: Copy>(buf: &mut WindowTable<T>, spans: &[(u32, u32)], new_le
     if left_shifted > tail_total - left_shifted && left_shifted > 0 {
         let saved_head_len = dst - prefix_dst;
         let saved_back_len = new_len - left_dst;
-        scratch.reserve(saved_head_len + saved_back_len);
+        let need = saved_head_len + saved_back_len;
+        if need > scratch.capacity() && need > 256 {
+            scratch.reserve_exact(need);
+        } else {
+            scratch.reserve(need);
+        }
         for &(start, end) in &tail[..head_end] {
             scratch.extend_from_slice(&buf[start as usize..end as usize]);
         }
@@ -365,7 +379,11 @@ fn compact_spans<T: Copy>(buf: &mut WindowTable<T>, spans: &[(u32, u32)], new_le
         return;
     }
 
-    scratch.reserve(tail_total);
+    if tail_total > scratch.capacity() && tail_total > 256 {
+        scratch.reserve_exact(tail_total);
+    } else {
+        scratch.reserve(tail_total);
+    }
     for &(start, end) in tail {
         scratch.extend_from_slice(&buf[start as usize..end as usize]);
     }

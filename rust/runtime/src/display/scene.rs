@@ -126,6 +126,12 @@ pub enum Effect {
     Mask { kind: MaskKind, bounds: Frame, stencil: u32, operand: u32 },
 }
 
+impl Effect {
+    pub fn is_look(&self) -> bool {
+        matches!(self, Self::Project { .. } | Self::AlphaFilter(_) | Self::Opacity(_) | Self::Blur(_) | Self::Shader { .. } | Self::Shadow { .. } | Self::Mask { .. })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Step {
     Shadow { shell: Shell, offset: [f64; 2], radius: f64, color: Rgba },
@@ -716,12 +722,27 @@ impl Pen<'_> {
     }
 
     fn path_glass(&mut self, path: u32, frame: Frame, even_odd: bool, glass: super::GlassStyle, theme: &super::Theme) {
-        let tint = glass.shown_tint(self.into.glass_tints);
-        let fill = super::glass_fill(theme, glass.dark, tint, glass.strength, self.into.reduced_transparency);
-        let stroke = glass.border.then_some(Stroke {
-            width: 0.5, color: flat_border(glass.dark),
-            dash: TableRange::default(), phase: 0., trim: None, cap: Cap::Butt, join: Join::Miter,
-        });
+        let (fill, stroke) = if glass.baked && !self.into.reduced_transparency {
+            let base = glass.baked_fill(theme);
+            let fill = if glass.shadow {
+                let coat = base[3] * (2. - base[3]);
+                let shade = if glass.dark { 0.32 } else { 0.13 };
+                let alpha = 1. - (1. - coat) * (1. - shade * base[3]);
+                let share = if alpha > 0. { coat / alpha } else { 0. };
+                [base[0] * share, base[1] * share, base[2] * share, alpha]
+            } else {
+                base
+            };
+            (fill, None)
+        } else {
+            let tint = glass.shown_tint(self.into.glass_tints);
+            let fill = super::glass_fill(theme, glass.dark, tint, glass.strength, self.into.reduced_transparency);
+            let stroke = glass.border.then_some(Stroke {
+                width: 0.5, color: flat_border(glass.dark),
+                dash: TableRange::default(), phase: 0., trim: None, cap: Cap::Butt, join: Join::Miter,
+            });
+            (fill, stroke)
+        };
         let start = self.into.commands.len() as u32;
         self.put(Step::Path { path, frame, fits: true, fill: Some(fill), even_odd, stroke });
         self.into.glass.push((TableRange { start, count: 1 }, glass));
@@ -756,12 +777,20 @@ impl Pen<'_> {
 
     pub(super) fn put(&mut self, step: Step) {
         let (element, instance) = (self.element, self.instance);
+        if self.into.commands.len() == self.into.commands.capacity() && self.into.commands.len() >= 256 {
+            self.into.commands.reserve_exact(self.into.commands.len() / 4);
+        }
         self.into.commands.push(Command { element, instance, step });
     }
 
     pub(super) fn open(&mut self, effect: Effect) {
         self.into.open.push(self.into.commands.len() as u32);
         self.put(Step::Group { effect, end: 0 });
+    }
+
+    fn has_look(&self) -> bool {
+        let own = self.into.open.iter().rev().filter_map(|&at| self.into.commands.get(at as usize));
+        own.take_while(|command| command.element == self.element).any(|command| matches!(command.step, Step::Group { effect, .. } if effect.is_look()))
     }
 
     pub(super) fn close(&mut self, above: usize) {
@@ -773,8 +802,8 @@ impl Pen<'_> {
             }
             if now == at as usize + 1 {
                 if matches!(self.into.commands[at as usize],
-                    Command { step: Step::Group { effect: Effect::Clip(_) | Effect::Opacity(_) | Effect::Blur(_) | Effect::Transform(_) | Effect::Mask { .. }, .. }, element, .. }
-                    if self.into.exits.leaves_from(element))
+                    Command { step: Step::Group { effect, .. }, element, .. }
+                    if (effect.is_look() || matches!(effect, Effect::Clip(_) | Effect::Transform(_))) && self.into.exits.leaves_from(element))
                 {
                     self.into.breaks += 1;
                 } else {
@@ -2385,7 +2414,7 @@ impl Traversal<'_> {
                 let operand = pen.into.masks.len() as u32;
                 pen.into.masks.push(MaskOperand::Path {
                     trim: None,
-                    data: window.outside(frame).into(),
+                    data: window.outside(frame, window.smooth.unwrap_or(shell.smooth)).into(),
                     outline: Vec::new(),
                     stroke: 0.,
                     cap: Cap::Butt,
@@ -2403,6 +2432,10 @@ impl Traversal<'_> {
         if !transparent && (effects.is_some() || paint.opacity != 1.0 || entrance.is_some() || pen.into.exits.dresses(e)) {
             let fade = looped.as_ref().filter(|_| fades);
             stencil = self.open_effects(&paint, effects, shell, entrance, fade, &mut pen);
+            if pen.into.exits.dresses(e) && !pen.has_look() {
+                pen.into.breaks += 1;
+                pen.open(Effect::Opacity(1.0));
+            }
             if let Some(shader) = effects.and_then(|fx| fx.shader()) {
                 let reach = shader.reach([frame.width, frame.height]);
                 let read = crossing(frame, widened_clip(clip, reach));
@@ -2777,7 +2810,7 @@ impl Traversal<'_> {
                 None
             };
             self.edge(e, kind, &paint, effects, shell, shown.as_ref(), &mut pen);
-            if kind == Kind::Scroll {
+            if matches!(kind, Kind::Scroll | Kind::TokenField) {
                 self.put_scroller(e, frame, &mut pen);
             }
         }
@@ -3457,9 +3490,6 @@ impl PageLayout {
         }
         if fade.is_some() || paint.opacity != 1.0 {
             pen.open(Effect::Opacity(paint.opacity));
-        } else if blur <= 0. && effects.is_none_or(|effects| effects.mask().is_none()) && pen.into.exits.dresses(e) {
-            pen.into.breaks += 1;
-            pen.open(Effect::Opacity(1.0));
         }
         if blur > 0. {
             if pen.into.bends {
@@ -3749,7 +3779,10 @@ impl PageLayout {
         }
         let spot = |unit: [f64; 2]| [unit[0] * size[0], unit[1] * size[1]];
         let shape = match shades.shape {
-            Shape::Conic { center, angle } => GradientShape::Conic { center, angle },
+            Shape::Conic { center, angle } => GradientShape::Conic {
+                center,
+                angle: self.movers.keyed_angle(e).unwrap_or(angle),
+            },
             Shape::Radial { start, end } => {
                 let (from, to) = (spot(start), spot(end));
                 let radius = [(to[0] - from[0]).abs(), (to[1] - from[1]).abs()];

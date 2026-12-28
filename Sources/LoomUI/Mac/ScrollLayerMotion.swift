@@ -281,3 +281,88 @@ extension ScrollLayer {
         installNavigation(a, bottom: false, target: offset, key: LoomRevealMotion.key + String(serial))
     }
 }
+
+final class LoomRustScrollBars {
+    private struct Bar {
+        weak var element: Element?
+        let layer = ScrollLayer(), holder = CALayer()
+        var last: ObjectIdentifier?, place = CGPoint.zero
+
+        init(_ element: Element) {
+            self.element = element
+            holder.anchorPoint = .zero
+            holder.masksToBounds = true
+            holder.actions = ["position": NSNull(), "bounds": NSNull()]
+            holder.addSublayer(layer.indicator)
+        }
+
+        var isShown: Bool { layer.indicator.opacity > 0 || layer.indicatorExpanded || layer.indicator.animation(forKey: "flash") != nil }
+    }
+
+    private unowned let page: LoomRustPage, view: LoomView
+    private let root: CALayer
+    private var bars: [Bar] = []
+
+    init(_ page: LoomRustPage, in view: LoomView, over root: CALayer) { (self.page, self.view, self.root) = (page, view, root) }
+
+    func bar(of element: Element) -> ScrollLayer? {
+        if let known = bars.first(where: { $0.element === element }) { return known.layer }
+        guard element.kind == .scroll, element.style.scrollIndicators, page.isScrolling(element) else { return nil }
+        bars.append(Bar(element))
+        update(bars.count - 1, element)
+        attach(bars.count - 1, element)
+        return bars.last?.layer
+    }
+
+    func show(afterStep: Bool) {
+        for index in bars.indices.reversed() {
+            guard bars[index].isShown, let element = bars[index].element, page.isScrolling(element) else {
+                bars.remove(at: index).holder.removeFromSuperlayer()
+                continue
+            }
+            update(index, element)
+            if afterStep || bars[index].holder.superlayer == nil { attach(index, element) } else { move(index) }
+        }
+    }
+
+    func leave() {
+        for bar in bars {
+            bar.holder.removeFromSuperlayer()
+            if bar.layer.indicator.opacity > 0 { (bar.element?.renderObject as? ScrollLayer)?.flashIndicator() }
+        }
+        bars = []
+    }
+
+    private func update(_ index: Int, _ element: Element) {
+        let layer = bars[index].layer, insets = element.styleScrollerInsets ?? (view.scrollerInsets.top, view.scrollerInsets.bottom)
+        layer.contentsScale = view.renderer.scale
+        layer.scrollerInsets = NSEdgeInsets(top: insets.top, left: 0, bottom: insets.bottom, right: 0)
+        layer.chromeInsets = NSEdgeInsets(top: element.contentInsetTop, left: 0, bottom: element.contentInsetBottom, right: 0)
+        layer.showsIndicator = element.style.scrollIndicators
+        layer.configure(element, theme: view.theme)
+        layer.placeIndicator(offset: element.scrollOffset, contentSize: element.contentSize, viewport: element.frame.size)
+    }
+
+    private func attach(_ index: Int, _ element: Element) {
+        let holder = bars[index].holder
+        var frame = CGRect.zero
+        guard let last = page.lastLayer(of: element, frame: &frame), let parent = last.superlayer else { return holder.removeFromSuperlayer() }
+        if holder.superlayer !== parent || bars[index].last != ObjectIdentifier(last) {
+            LoomLayerTransaction.begin(animated: false)
+            parent.insertSublayer(holder, above: last)
+            LoomLayerTransaction.commit()
+            bars[index].last = ObjectIdentifier(last)
+        }
+        if holder.bounds.size != frame.size { holder.bounds.size = frame.size }
+        let place = parent.convert(frame.origin, from: root), origin = parent.bounds.origin
+        bars[index].place = CGPoint(x: place.x - origin.x, y: place.y - origin.y)
+        move(index)
+    }
+
+    private func move(_ index: Int) {
+        let holder = bars[index].holder, place = bars[index].place
+        guard let origin = holder.superlayer?.bounds.origin else { return }
+        let position = CGPoint(x: origin.x + place.x, y: origin.y + place.y)
+        if holder.position != position { holder.position = position }
+    }
+}

@@ -11,6 +11,7 @@ use loom_runtime::{
         input_keys::{System, code, editor_command},
         keyboard::{COMMAND, CONTROL, OPTION, SHIFT},
         search,
+        text_drag::{self, Landing},
     },
     identity::InstanceId,
     layout::tree::Kind,
@@ -37,7 +38,7 @@ fn decimal(digit: char) -> Option<u8> {
         .filter(|value| *value < 10)
 }
 
-struct Text;
+pub struct Text;
 
 impl Characters for Text {
     fn non_ascii(&self, text: &str) -> Option<Cow<'_, [Grapheme]>> {
@@ -78,11 +79,11 @@ pub struct Keyboard {
     focused: Option<InstanceId>,
     field: Option<Field>,
     drafts: Vec<Draft>,
-    lines: Lines,
+    pub lines: Lines,
 }
 
 impl Field {
-    fn open(screen: &Screen, instance: u32, draft: Option<Draft>) -> Self {
+    fn open(screen: &Screen, instance: u32, draft: Option<String>) -> Self {
         let node = screen.instance(instance);
         let kind = Kind::from_code(node.kind);
         let action = |key| screen.property(instance, key).and_then(|p| p.action);
@@ -97,7 +98,7 @@ impl Field {
         let binding = screen.binding(instance);
         let text = binding.map(|slot| screen.text(slot)).unwrap_or_default();
         let limit = screen.integer(instance, LIMIT).unwrap_or(0) as usize;
-        let shown = draft.map_or_else(|| text.clone(), |draft| draft.text);
+        let shown = draft.unwrap_or_else(|| text.clone());
         let mut editor = FieldEditor::new(&shown, actions.takes_lines(), limit, 1);
         editor.edit.allow = screen.string(instance, ALLOW).unwrap_or_default();
         Self {
@@ -131,6 +132,19 @@ fn report_focus(screen: &mut Screen, instance: u32, focused: bool, responder: bo
     screen.activate(instance, FOCUS, &arguments);
 }
 
+pub fn flags(system: System, held: &[&str]) -> u32 {
+    held.iter().fold(0, |flags, key| {
+        flags
+            | match *key {
+                "shift" => SHIFT,
+                "alt" => OPTION,
+                "ctrl" if system == System::Mac => CONTROL,
+                "ctrl" | "cmd" => COMMAND,
+                key => panic!("a key that is held: {key}"),
+            }
+    })
+}
+
 impl Keyboard {
     pub fn new(system: System) -> Self {
         let mut editing = Editing::default();
@@ -153,6 +167,71 @@ impl Keyboard {
 
     pub fn edit(&self) -> Option<&TextEdit> {
         self.field.as_ref().map(|field| &field.editor.edit)
+    }
+
+    pub fn focused(&self) -> Option<(InstanceId, &TextEdit)> {
+        self.field
+            .as_ref()
+            .map(|field| (field.identity, &field.editor.edit))
+    }
+
+    pub fn shown(&self, screen: &Screen, instance: u32) -> TextEdit {
+        if let Some(field) = self
+            .field
+            .as_ref()
+            .filter(|field| field.instance == instance)
+        {
+            return field.editor.edit.clone();
+        }
+        let identity = screen.instance(instance).identity;
+        let draft = self.drafts.iter().find(|draft| draft.identity == identity);
+        Field::open(screen, instance, draft.map(|draft| draft.text.clone()))
+            .editor
+            .edit
+    }
+
+    pub fn settle(&mut self, screen: &mut Screen) {
+        if self.edit().is_some_and(|edit| edit.marked().is_some()) {
+            self.unmark(screen);
+        }
+    }
+
+    pub fn drop_text(
+        &mut self,
+        screen: &mut Screen,
+        landing: Landing,
+        text: &str,
+        moved: Option<Range<usize>>,
+    ) {
+        let instance = screen.find(landing.field).unwrap();
+        if self.instance() == Some(instance) {
+            self.settle(screen);
+        }
+        let drop = |edit: &TextEdit| {
+            text_drag::dropped(
+                edit,
+                &Text,
+                text,
+                landing.spot.offset,
+                moved.clone(),
+                screen.is_search(instance),
+            )
+            .unwrap()
+        };
+        if drop(&self.shown(screen, instance)).is_none() {
+            return;
+        }
+        let is_search = screen.is_search(instance);
+        if self.instance() != Some(instance) {
+            self.focus(screen, Some(instance));
+        }
+        self.change(screen, |edit| {
+            let dropped =
+                text_drag::dropped(edit, &Text, text, landing.spot.offset, moved, is_search);
+            if let Some(dropped) = dropped.unwrap() {
+                *edit = dropped;
+            }
+        });
     }
 
     pub fn measure(&mut self, measured: &BTreeMap<String, String>) {
@@ -231,7 +310,7 @@ impl Keyboard {
                     .drafts
                     .iter()
                     .position(|draft| Some(draft.identity) == identity);
-                let draft = draft.map(|at| self.drafts.remove(at));
+                let draft = draft.map(|at| self.drafts.remove(at).text);
                 let field = Field::open(screen, instance, draft);
                 self.editing.secure = field.actions.secure;
                 self.field = Some(field);
@@ -301,23 +380,13 @@ impl Keyboard {
         self.change(screen, TextEdit::cancel);
     }
 
-    pub fn select(&mut self, screen: &mut Screen, range: Range<usize>) {
-        self.change(screen, |edit| edit.select(range.start, range.end));
+    pub fn select(&mut self, screen: &mut Screen, anchor: usize, caret: usize) {
+        self.change(screen, |edit| edit.select(anchor, caret));
     }
 
     pub fn key(&mut self, screen: &mut Screen, name: &str, held: &[&str]) {
         let Some(field) = &mut self.field else { return };
-        let mac = self.system == System::Mac;
-        let flags = held.iter().fold(0, |flags, key| {
-            flags
-                | match *key {
-                    "shift" => SHIFT,
-                    "alt" => OPTION,
-                    "ctrl" if mac => CONTROL,
-                    "ctrl" | "cmd" => COMMAND,
-                    key => panic!("a key that is held: {key}"),
-                }
-        });
+        let flags = flags(self.system, held);
         let edit = &mut field.editor.edit;
         if name == "escape" {
             if edit.marked().is_some() {

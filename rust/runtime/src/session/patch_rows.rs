@@ -996,7 +996,7 @@ impl Session<'_> {
             && frame_quiet
             && exclusive_list
             && !aliased_slot
-            && self.frame.arena.is_young_list(old_range, self.settled.mark())
+            && self.frame.arena.is_in_place_list(old_range, self.settled.mark())
             && list.patched.is_none()
             && list.seen.is_none_or(|(s, c)| match s {
                 Value::List(r) if r.start == old_range.start => c == list.count,
@@ -1611,6 +1611,15 @@ impl Session<'_> {
             }
         }
 
+        if inside_reads_slot
+            && has_move
+            && ops.iter().filter(|op| matches!(op, ListOp::Move { .. })).count() > 1
+        {
+            rollback_in_place(&mut self.frame.arena, old_range, &undo);
+            self.frame.return_to(marks);
+            self.frame.moved = old_moved;
+            return Ok(false);
+        }
         if inside_reads_slot {
             let consumers: Vec<usize> = self.frame.dependencies.affected_by(&[slot]).to_vec();
             if !consumers.is_empty() {
@@ -2214,6 +2223,9 @@ impl Session<'_> {
                 self.frame.effects.clear();
                 self.frame.animation_ms = 0;
             }
+            if in_place_list {
+                self.frame.arena.note_old_list_mutated(old_range, self.settled.mark());
+            }
             self.commit_list_revision(slot, revision, field, &applied_ops);
             return Ok(true);
         }
@@ -2397,6 +2409,9 @@ impl Session<'_> {
         if !self.projecting {
             self.frame.effects.clear();
             self.frame.animation_ms = 0;
+        }
+        if in_place_list {
+            self.frame.arena.note_old_list_mutated(old_range, self.settled.mark());
         }
         self.commit_list_revision(slot, revision, field, &applied_ops);
         Ok(true)
@@ -3207,6 +3222,51 @@ mod tests {
             let later = ListOp::Patch { key: Input::Int(70), fields: &fields, at: Some(69) };
             fast.apply_list_ops(SlotId(0), None, &[later]).unwrap();
             assert!(fast.rearranged_since(before).is_none());
+        }
+    }
+
+    #[test]
+    fn multiple_moves_with_cross_row_reads_preserve_identity_and_order() {
+        let recs: Vec<_> = (0..30i64)
+            .map(|i| [
+                ("id", Input::Int(i)),
+                ("text", Input::Text("same")),
+                ("flag", Input::Bool(i % 2 == 0)),
+                ("group", Input::Int(i / 5)),
+            ])
+            .collect();
+        let inputs: Vec<_> = recs.iter().map(|r| Input::Record(&r[..])).collect();
+        let init = [(SlotId(0), Input::List(&inputs))];
+        let mut fast = Session::open_with_host(list_doc(true), Trust::App, &init, &[]).unwrap();
+        let mut full = Session::open_with_host(list_doc(true), Trust::App, &init, &[]).unwrap();
+        let viewport = Size { width: 300.0, height: 240.0 };
+        let mut fast_page = PageLayout::default();
+        let mut full_page = PageLayout::default();
+        fast_page.show(&mut fast, &mut Cells, viewport).unwrap();
+        full_page.show(&mut full, &mut Cells, viewport).unwrap();
+        let mut order: Vec<i64> = (0..30).collect();
+        for step in 0..=4 {
+            let mut ops = [
+                ListOp::Move { key: Input::Int(0), to: 0, from: Some(0) },
+                ListOp::Move { key: Input::Int(0), to: 0, from: Some(0) },
+            ];
+            for (j, op) in ops.iter_mut().enumerate() {
+                let from = (step * 7 + j * 11) % order.len();
+                let to = (step * 13 + j * 5 + 3) % order.len();
+                let key = order[from];
+                *op = ListOp::Move { key: Input::Int(key), to: to as i64, from: Some(from) };
+                if from < to {
+                    order[from..=to].rotate_left(1);
+                } else if to < from {
+                    order[to..=from].rotate_right(1);
+                }
+            }
+            let ev = Event::ListOps { slot: SlotId(0), field: None, generation: None, ops: &ops };
+            fast.step(&[ev.clone()]).unwrap();
+            full.step(&[ev, Event::Refresh]).unwrap();
+            fast_page.show(&mut fast, &mut Cells, viewport).unwrap();
+            full_page.show(&mut full, &mut Cells, viewport).unwrap();
+            assert_eq!(dump_session(&fast), dump_session(&full), "step {step}");
         }
     }
 }

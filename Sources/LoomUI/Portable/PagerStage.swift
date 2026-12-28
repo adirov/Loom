@@ -24,10 +24,17 @@ protocol PagerStage: AnyObject {
 }
 
 extension LoomView: PagerStage {
-    public var pagerBlocksSwipeBack: Bool { runtime.hasPagers && runtime.root.holdsTurnedPager(isRendered: isRendered) }
-
+    public var pagerBlocksSwipeBack: Bool {
+        #if os(macOS) && !LOOM_PORTABLE
+        if let blocked = rustPage?.pagerBlocksSwipeBack() { return blocked }
+        #endif
+        return runtime.hasPagers && runtime.root.holdsTurnedPager(isRendered: isRendered)
+    }
     public func ownsHorizontalSwipe(atWindowPoint windowPoint: CGPoint, edgeZone: (CGFloat) -> CGFloat) -> Bool {
         let p = convert(windowPoint, from: nil)
+        #if os(macOS) && !LOOM_PORTABLE
+        if let owned = rustPage?.ownsHorizontalSwipe(at: p, revealIsOpen: isRevealActive, edgeZone: edgeZone) { return owned }
+        #endif
         return holdsHorizontalSwipe(revealIsOpen: isRevealActive, scrollsTitles: scrollsTitles, edgeZone: edgeZone) { hit(runtime.root, p, $0) }
     }
 

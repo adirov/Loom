@@ -285,6 +285,9 @@ impl Swaps {
             active: None,
         });
         track.drawn = true;
+        if page.text_morph(element).is_some_and(|morph| morph.streams) {
+            (track.shown, track.active) = (watched.clone(), None);
+        }
         let mirrored = page.layout.tree.n(element).has(bit::RTL);
         track.update(watched, children, mirrored, stage);
         let motion = track.active.map(|(transition, start)| Motion {

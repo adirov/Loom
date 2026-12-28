@@ -363,6 +363,7 @@ pub(super) fn accessibility(s: Snapshot<'_, '_>) -> Option<Vec<u8>> {
                 AccessAction::Swipe(place) => (4, place),
                 AccessAction::MoveBack => (5, 0),
                 AccessAction::MoveForward => (5, 1),
+                AccessAction::Chart(index) => (13, index),
                 AccessAction::Press
                 | AccessAction::Increment
                 | AccessAction::Decrement

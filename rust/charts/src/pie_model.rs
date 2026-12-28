@@ -35,6 +35,15 @@ impl PieCount {
         self.value = self.value.checked_add(step).ok_or(Error::OutOfRange)?;
         Ok(step)
     }
+
+    pub fn advance(&mut self, target: i64, steps: i64) -> Result<Option<i64>, Error> {
+        for step in 1..=steps {
+            if self.step(target)? == 0 {
+                return Ok(Some(step));
+            }
+        }
+        Ok(None)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -95,7 +104,7 @@ impl CountUp {
         if self.is_running() {
             self.start = time;
             self.steps = 1;
-            self.step(items)?;
+            self.step(items, 1)?;
         }
         Ok(())
     }
@@ -109,9 +118,8 @@ impl CountUp {
         if due <= self.steps {
             return Ok(false);
         }
-        while self.steps < due && self.is_running() {
-            self.steps = if self.step(items)? { self.steps + 1 } else { due };
-        }
+        let landed = self.step(items, due - self.steps)?;
+        self.steps = if self.is_running() { due } else { self.steps + landed };
         Ok(true)
     }
 
@@ -134,16 +142,16 @@ impl CountUp {
         self.counts.retain(|id, _| valid.contains(id.as_str()));
     }
 
-    fn step<Look>(&mut self, items: &[PieItem<Look>]) -> Result<bool, Error> {
+    fn step<Look>(&mut self, items: &[PieItem<Look>], steps: i64) -> Result<i64, Error> {
         let targets = first_by_id(items, |item| item.count);
-        let mut known = Ok(false);
+        let mut landed = Ok(0);
         self.counts.retain(|id, count| {
             let Some(target) = targets.get(id.as_str()) else { return true };
-            let step = count.step(*target);
-            known = known.and(step.map(|_| true));
-            step != Ok(0)
+            let last = count.advance(*target, steps);
+            landed = landed.and_then(|landed| Ok(landed.max(last?.unwrap_or(0))));
+            last.is_ok_and(|last| last.is_none())
         });
-        known
+        landed
     }
 }
 
@@ -253,6 +261,7 @@ pub fn simulate(
     (selection, radius, frames)
 }
 
+#[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sector {
     pub index: usize,
@@ -301,21 +310,29 @@ impl PieLayout {
         counting: &HashMap<String, PieCount>,
         shrink: impl Fn(usize) -> f64,
     ) -> (Vec<Sector>, f64) {
-        let shown: Vec<(usize, i64)> = items
-            .iter()
-            .map(|item| counting.get(&item.id).map_or(item.count, |count| count.value))
-            .enumerate()
-            .filter(|(_, count)| *count > 0)
-            .collect();
-        let total = shown.iter().fold(0.0, |total, (_, count)| total + *count as f64);
-        let mut start = INITIAL_ANGLE;
-        let sector = |&(index, count): &(usize, i64)| {
-            let end = start + 2.0 * PI * (count as f64 / total);
-            let sector = Sector { index, count, start, end, radius: self.radius(shrink(index), shown.len()) };
-            start = end;
-            sector
+        let shown = |(index, item): (usize, &PieItem<Look>)| {
+            let count = counting.get(&item.id).map_or(item.count, |count| count.value);
+            Sector { index, count, start: 0.0, end: 0.0, radius: shrink(index) }
         };
-        (shown.iter().map(sector).collect(), total)
+        let mut sectors: Vec<Sector> = items.iter().enumerate().map(shown).collect();
+        let (visible, total) = self.lay(&mut sectors);
+        sectors.truncate(visible);
+        (sectors, total)
+    }
+
+    pub fn lay(&self, sectors: &mut [Sector]) -> (usize, f64) {
+        let shown = sectors.iter().filter(|sector| sector.count > 0);
+        let (visible, total) = shown.fold((0, 0.0), |(visible, total), sector| (visible + 1, total + sector.count as f64));
+        let (mut start, mut place) = (INITIAL_ANGLE, 0);
+        for from in 0..sectors.len() {
+            let sector = sectors[from];
+            if sector.count > 0 {
+                let end = start + 2.0 * PI * (sector.count as f64 / total);
+                sectors[place] = Sector { start, end, radius: self.radius(sector.radius, visible), ..sector };
+                (start, place) = (end, place + 1);
+            }
+        }
+        (visible, total)
     }
 
     pub fn total_frame(&self, total: Size) -> Rect {
@@ -339,6 +356,10 @@ impl PieLayout {
     }
 
     pub fn sector_at(&self, point: Point, sectors: &[Sector]) -> Option<Sector> {
+        self.place_at(point, sectors).map(|place| sectors[place])
+    }
+
+    pub fn place_at(&self, point: Point, sectors: &[Sector]) -> Option<usize> {
         let (dx, dy) = (self.size.width / 2.0 - point.x, self.size.height / 2.0 - point.y);
         let distance = dx.hypot(dy);
         if !(self.inner_radius()..=self.base_radius()).contains(&distance) {
@@ -346,15 +367,19 @@ impl PieLayout {
         }
         let angle = dy.atan2(dx) + PI;
         let next = angle + 2.0 * PI;
-        let holds = |sector: &&Sector| {
+        let holds = |sector: &Sector| {
             angle >= sector.start && angle <= sector.end || next >= sector.start && next <= sector.end
         };
-        sectors.iter().find(holds).copied()
+        sectors.iter().position(holds)
     }
 
     pub fn tooltip_origin(&self, sector: &Sector) -> Point {
+        self.tooltip_at(sector.middle())
+    }
+
+    pub fn tooltip_at(&self, middle: f64) -> Point {
         let offset = label_offset(self.base_radius());
-        let (x, y) = (sector.middle().cos(), sector.middle().sin());
+        let (x, y) = (middle.cos(), middle.sin());
         Point {
             x: (x * offset + self.size.width / 2.0 + x * 5.0).floor(),
             y: (y * offset + self.size.height / 2.0 + y * 5.0).floor(),
@@ -377,6 +402,7 @@ pub fn shade_amount(place: f64) -> f64 {
     }
 }
 
+#[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Life {
     pub velocity: f64,

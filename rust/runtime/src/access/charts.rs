@@ -49,7 +49,7 @@ fn type_name(raw: &str) -> &'static str {
     }
 }
 
-pub fn plot(values: Values<'_>, value: Value, kind: &str) -> Result<Said> {
+pub fn plot(values: Values<'_>, value: Value, kind: &str, count: Option<usize>) -> Result<Said> {
     let found = options(values, value, 0)?;
     let label = if found.title.is_empty() { "Chart".to_owned() } else { found.title };
     let said = if !found.error.is_empty() {
@@ -57,7 +57,8 @@ pub fn plot(values: Values<'_>, value: Value, kind: &str) -> Result<Said> {
     } else if found.loading {
         "Loading".to_owned()
     } else {
-        type_name(kind).to_owned()
+        let name = type_name(kind);
+        count.map_or_else(|| name.to_owned(), |count| format!("{name}, {count} series"))
     };
     Ok((label, said))
 }
@@ -117,5 +118,9 @@ pub fn legend(values: Values<'_>, series: Value) -> Result<Said> {
         }
         names.push(name.unwrap_or_else(|| format!("y{index}")));
     }
-    Ok(("Chart series".to_owned(), names.join(", ")))
+    Ok(shown(&names))
+}
+
+pub fn shown(names: &[String]) -> Said {
+    ("Chart series".to_owned(), names.join(", "))
 }

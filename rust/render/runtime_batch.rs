@@ -2,7 +2,10 @@ use super::super as host;
 use super::{
     Batch, BoxShape, Command, DisplayList, Error, MAX_COMMANDS, Quad, layer, placement, stage,
 };
+use loom_render::clip::RoundedRect;
+use loom_render::drawing::SwapPose;
 use loom_render::geometry::Affine;
+use loom_render::page_text::{QuoteBox, TextBackground, TextPart};
 use loom_render::runtime::{DisplayLayer, Op, Pose, RuntimeFrame, packed, rectangle, transform};
 use std::ops::Range;
 
@@ -326,13 +329,13 @@ pub(super) fn draw(
                 } else {
                     resources.text_quotes(layer)?
                 };
-                for quote in quotes {
+                let boxed = |batch: &mut Batch<'_>, quotes: &[QuoteBox], opacity| quotes.iter().try_for_each(|quote| {
                     batch.spend(3)?;
                     let whole = quote.bar.color;
                     let backdrop = |batch: &mut Batch<'_>, frame, radii, ink| {
                         quad(batch, Quad {
                             shape: BoxShape { frame, radii, smooth: false },
-                            color: super::faded(ink, opacity),
+                            color: packed(ink, opacity),
                             ..Default::default()
                         })
                     };
@@ -364,9 +367,14 @@ pub(super) fn draw(
                             }
                         }
                         host::loom_path_close();
-                        host::loom_path_fill(super::faded(ink, opacity), false);
+                        host::loom_path_fill(packed(ink, opacity), false);
                         Ok(())
-                    })?;
+                    })
+                });
+                let change = resources.text_parts(layer)?;
+                batch.spend(change.parts.len())?;
+                if change.parts.is_empty() {
+                    boxed(batch, quotes, opacity)?;
                 }
                 let (backgrounds, lines, images, emoji, icons, spoilers) = if let Some(entry) = cached {
                     (entry.backgrounds, entry.lines, entry.attachments, entry.emoji, entry.icons, entry.spoilers)
@@ -407,46 +415,84 @@ pub(super) fn draw(
                     let [x, y, width, height] = placement(exact.map_or(clip, |t| t.bounds(clip)));
                     host::loom_clip_push(x, y, width, height);
                 }
-                let marks = |batch: &mut Batch<'_>, covers_text| backgrounds.iter().filter(|mark| mark.covers_text == covers_text).try_for_each(|background| {
-                    if !background.valid() { return Err(Error::Geometry); }
-                    quad(batch, Quad {
-                        shape: BoxShape {frame: background.frame, radii: [background.radius; 4], smooth: false},
-                        color: super::faded(background.color, opacity), ..Default::default()
+                let marks = |batch: &mut Batch<'_>, backgrounds: &[TextBackground], covers_text, opacity| {
+                    backgrounds.iter().filter(|mark| mark.covers_text == covers_text).try_for_each(|background| {
+                        if !background.valid() { return Err(Error::Geometry); }
+                        quad(batch, Quad {
+                            shape: BoxShape {frame: background.frame, radii: [background.radius; 4], smooth: false},
+                            color: super::faded(background.color, opacity), ..Default::default()
+                        })
                     })
-                });
-                let painted = fills(batch, under).and_then(|_| marks(batch, false)).and_then(|_| {
-                    if let Some(fade) = resources.text_fade(layer)? {
-                        let (old, new) = lines.split_at_checked(fade.before).ok_or(Error::Index)?;
-                        return super::swap_groups::dissolved(batch, fade.progress, opacity, |batch, leaving, opacity| {
-                            let clip = fade.clips[usize::from(!leaving)];
-                            if clip.as_ref().is_some_and(is_empty) {
-                                return Ok(());
-                            }
-                            let _clip = clip.map(cut);
-                            batch.text_lines(if leaving { old } else { new }, exact, opacity)
+                };
+                let dust = |batch: &mut Batch<'_>, spoilers: &[super::Frame], opacity| {
+                    super::desktop_dust::paint(batch, input.display, spoilers, exact.unwrap_or(Affine::IDENTITY), color, opacity)
+                };
+                let part = |batch: &mut Batch<'_>, part: &TextPart, opacity: f64| {
+                    let backgrounds = part.backgrounds.slice(backgrounds).ok_or(Error::Index)?;
+                    boxed(batch, part.quotes.slice(quotes).ok_or(Error::Index)?, opacity)?;
+                    marks(batch, backgrounds, false, opacity)?;
+                    batch.text_lines(part.lines.slice(lines).ok_or(Error::Index)?, exact, opacity)?;
+                    marks(batch, backgrounds, true, opacity)?;
+                    dust(batch, part.spoilers.slice(spoilers).ok_or(Error::Index)?, opacity * (1. - part.uncovered))
+                };
+                let clipped = |batch: &mut Batch<'_>, look: &TextPart, draw: &dyn Fn(&mut Batch<'_>) -> Result<(), Error>| {
+                    if look.clip.as_ref().is_some_and(is_empty) {
+                        return Ok(());
+                    }
+                    let _band = look.band.map(|band| {
+                        let frame = exact.map_or(band, |t| t.bounds(band));
+                        let scale = stage(|s| f64::from(s.scale));
+                        let [x, y, w, h] = placement(if look.turned.is_some() {
+                            let [left, right] = [frame.x, frame.x + frame.width].map(|side| (side * scale).round() / scale);
+                            super::Frame { x: left, width: right - left, ..frame }
+                        } else {
+                            RoundedRect::pixels(BoxShape { frame, ..Default::default() }, scale).points(scale).frame
+                        });
+                        host::loom_clip_push(x, y, w, h);
+                        TextClip
+                    });
+                    let _clip = look.clip.map(cut);
+                    draw(batch)
+                };
+                let painted = fills(batch, under).and_then(|_| {
+                    if let Some(progress) = change.dissolved {
+                        let [old, new] = change.parts else { return Err(Error::Index) };
+                        return super::swap_groups::dissolved(batch, progress, 1., |batch, leaving, strength| {
+                            let (look, opacity) = (if leaving { old } else { new }, opacity * strength);
+                            clipped(batch, look, &|batch| {
+                                if !leaving {
+                                    return part(batch, look, opacity);
+                                }
+                                let pose = SwapPose { offset: [0.; 2], opacity };
+                                super::swap_groups::faded(batch, pose, |batch, _, opacity| part(batch, look, opacity))
+                            })
                         });
                     }
-                    if turns.is_empty() {
-                        return batch.text_lines(lines, exact, opacity);
+                    if !change.parts.is_empty() {
+                        let turns = !exact.is_none_or(Affine::straight);
+                        return change.parts.iter().filter(|look| look.turned.is_none_or(|turned| turned == turns)).try_for_each(|look| {
+                            clipped(batch, look, &|batch| part(batch, look, opacity * look.opacity))
+                        });
                     }
-                    let outer = exact.unwrap_or(Affine::IDENTITY);
-                    lines.iter().zip(turns).try_for_each(|(line, turned)| {
-                        super::scene_batch::letter(batch, [frame.x, frame.y], *turned, outer, opacity, *line)
-                    })
-                }).and_then(|_| marks(batch, true)).and_then(|_| fills(batch, over));
+                    marks(batch, backgrounds, false, opacity)?;
+                    if turns.is_empty() {
+                        batch.text_lines(lines, exact, opacity)?;
+                    } else {
+                        let outer = exact.unwrap_or(Affine::IDENTITY);
+                        lines.iter().zip(turns).try_for_each(|(line, turned)| {
+                            super::scene_batch::letter(batch, [frame.x, frame.y], *turned, outer, opacity, *line)
+                        })?;
+                    }
+                    marks(batch, backgrounds, true, opacity)
+                }).and_then(|_| fills(batch, over));
                 if clip.is_some() {
                     host::loom_clip_pop();
                 }
                 painted?;
-                let uncovered = resources.layout().map_or(0., |layout| layout.uncovered(layer.element));
-                super::desktop_dust::paint(
-                    batch,
-                    input.display,
-                    spoilers,
-                    exact.unwrap_or(Affine::IDENTITY),
-                    color,
-                    opacity * (1. - uncovered),
-                )?;
+                if change.parts.is_empty() {
+                    let uncovered = resources.layout().map_or(0., |layout| layout.uncovered(layer.element));
+                    dust(batch, spoilers, opacity * (1. - uncovered))?;
+                }
                 batch.spend(images.len())?;
                 let icon_clip = resources.layout().and_then(|layout| {
                     loom_render::page_text::icon_clip(layout, layer, images, icons)

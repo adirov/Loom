@@ -219,7 +219,7 @@ final class LoomLayerScrollMotion {
         view.scrollByUser(e, by: dy)
         view.scrollMotionStep = false
         movedUnderPointer = e
-        if !view.rustScrollSurface { (e.renderObject as? ScrollLayer)?.flashIndicator() }
+        view.scrollBar(of: e)?.flashIndicator()
     }
 
     private func reportWheel(_ e: Element) {
@@ -371,7 +371,7 @@ final class LoomLayerScrollMotion {
         guard let view, let e = view.layerScrollTarget(at: p), let (l, track) = scroller(e, in: view) else { return nil }
         let r = view.rect(of: e)
         guard track.contains(CGPoint(x: p.x - r.minX, y: p.y - r.minY), at: e.scrollPosition) else { return nil }
-        return (e, l, track, r)
+        return (e, l ?? view.scrollBar(of: e), track, r)
     }
 
     func hover(at p: CGPoint?) {
@@ -383,7 +383,9 @@ final class LoomLayerScrollMotion {
     }
 
     func scrollerMouseDown(at p: CGPoint) -> Bool {
-        guard let view, let (e, l, track, r) = scrollerTarget(at: p) else { return false }
+        guard let view, let hit = scrollerTarget(at: p) else { return false }
+        view.restSwiftScrolls()
+        let (e, l, track, r) = scrollerTarget(at: p) ?? hit
         if hovered !== l { hovered?.setIndicatorExpanded(false); hovered = l }
         l?.setIndicatorExpanded(true)
         if view.rustScrollSurface && loomRustControls {
@@ -405,20 +407,20 @@ final class LoomLayerScrollMotion {
 
     func scrollerMouseDragged(at p: CGPoint) -> Bool {
         guard let view, let drag = knobDrag else { return false }
-        let e = drag.element
+        let e = drag.element, top = view.rect(of: e).minY
+        view.restSwiftScrolls()
         guard let (l, track) = scroller(e, in: view) else { knobDrag = nil; return false }
-        let top = view.rect(of: e).minY
         let offset = view.rustScrollSurface && loomRustControls ? CGFloat(loom_bar_drag(track.indicator(e.scrollPosition), p.y, top, view.renderer.scale, drag.grabFraction))
             : track.offset(at: p.y - top, grab: drag.grabFraction, from: e.scrollOffset.y, scale: max(1, l?.contentsScale ?? view.renderer.scale))
         view.scroll(e, toOffset: offset, animated: false)
-        l?.showIndicator()
+        (l ?? view.scrollBar(of: e))?.showIndicator()
         return true
     }
 
     func scrollerMouseUp(at p: CGPoint) -> Bool {
         guard let drag = knobDrag else { return false }
         knobDrag = nil
-        if view?.rustScrollSurface != true { (drag.element.renderObject as? ScrollLayer)?.flashIndicator() }
+        view?.scrollBar(of: drag.element)?.flashIndicator()
         hover(at: p)
         return true
     }
@@ -426,15 +428,20 @@ final class LoomLayerScrollMotion {
     func keyDown(_ event: LoomInputEvent) -> Bool {
         guard let view, let name = LoomKeyNames.navigation(event.keyCode), let e = view.layerScrollTarget(at: nil),
               let step = LoomFocusedControlKey.scrollStep(for: name, back: event.eventModifiers.contains(.shift), page: e.pageDistance) else { return false }
+        view.restSwiftScrolls()
         let target = loomRustControls ? CGFloat(loom_scroll_shown(e.scrollPosition, step, e.maxScrollOffset)) : e.clampedScrollOffset(e.scrollOffset.y + step)
         view.scroll(e, toOffset: target, animated: !event.isARepeat)
-        if !view.rustScrollSurface { (e.renderObject as? ScrollLayer)?.flashIndicator() }
+        view.scrollBar(of: e)?.flashIndicator()
         return true
     }
 }
 
 extension LoomView {
     var rustScrollSurface: Bool { rustDeferredLayout || rustPage?.isLive == true }
+    func scrollBar(of e: Element) -> ScrollLayer? {
+        if let page = rustPage, page.isLive { return page.scrollBars.bar(of: e) }
+        return e.renderObject as? ScrollLayer
+    }
     var layerScrollMotion: LoomLayerScrollMotion {
         if let m = layerScroll { return m }
         let m = LoomLayerScrollMotion(view: self); layerScroll = m
@@ -458,7 +465,7 @@ extension LoomView {
     public func isScrollTouched(_ e: Element) -> Bool { layerScroll?.touchedScroll === e }
 
     func didAutoscroll(_ e: Element) {
-        if !rustScrollSurface { (e.renderObject as? ScrollLayer)?.flashIndicator() }
+        scrollBar(of: e)?.flashIndicator()
     }
 
     var handlesLiveScroll: Bool { runtime.hasHandler(Self.liveScrollHandler) }

@@ -12,6 +12,8 @@ extern uint32_t loom_ca_present(uint64_t,uint64_t,double,uintptr_t,Sink) __attri
 extern bool loom_ca_slide(uint64_t,uint64_t,uint32_t,double,double,uintptr_t,Sink) __attribute__((weak_import));
 extern bool loom_ca_inside(uint64_t,uint64_t,uint32_t,uint32_t,uintptr_t,Sink) __attribute__((weak_import));
 extern bool loom_ca_route(uint64_t,uint64_t,uint32_t,uint32_t,uint32_t) __attribute__((weak_import));
+typedef struct { uint64_t last; double frame[4]; } Viewport;
+extern Viewport loom_ca_viewport(uint64_t,uint64_t,uint32_t) __attribute__((weak_import));
 extern uint64_t loom_ca_letters(uint64_t,uint64_t,uint32_t,uint32_t) __attribute__((weak_import));
 extern bool loom_bridge_free(uint64_t) __attribute__((weak_import));
 
@@ -1110,6 +1112,13 @@ static void finishPooledLayers(LoomMacDisplay *display) {
 - (CALayer *)lettersOnPage:(uint64_t)page node:(uint32_t)node ordinal:(uint32_t)ordinal {
     if (!_handle || !loom_ca_letters) return nil;
     return getLayer(_layers, loom_ca_letters(_handle,page,node,ordinal));
+}
+
+- (CALayer *)lastLayerOnPage:(uint64_t)page scroll:(uint32_t)scroll viewport:(CGRect *)viewport {
+    if (!_handle || !loom_ca_viewport) return nil;
+    Viewport found = loom_ca_viewport(_handle,page,scroll);
+    *viewport = CGRectMake(found.frame[0],found.frame[1],found.frame[2],found.frame[3]);
+    return getLayer(_layers, found.last);
 }
 
 - (void)routePage:(uint64_t)page index:(NSUInteger)index node:(uint32_t)node ordinal:(uint32_t)ordinal {

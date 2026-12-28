@@ -11,6 +11,7 @@ use loom_runtime::{
         batch::{Change, Input as Touch, TimedInput},
         wheel::Phase,
     },
+    display::Step,
     host::Effect,
     layout::{
         box_model::Size,
@@ -18,7 +19,7 @@ use loom_runtime::{
         page::{TextHost, TextItem},
     },
     model::{SlotId, Trust},
-    page::{Page, Surface},
+    page::{Page, Scroll, Surface},
     session::{Event as Call, Input},
 };
 use loom_tools::Value;
@@ -231,6 +232,18 @@ impl Player {
         SlotId(found.unwrap() as u32)
     }
 
+    fn colored(&self) -> Option<String> {
+        let shown = self.page.snapshot().unwrap();
+        let commands = &shown.display.drawing().unwrap().commands;
+        let mut fills = commands
+            .iter()
+            .filter(|command| matches!(command.step, Step::Fill { .. }))
+            .map(|command| shown.layout.id(shown.session, command.element));
+        let first = fills.next();
+        assert_eq!(fills.next(), None);
+        first
+    }
+
     fn state(&mut self) -> State {
         let tip = self.page.tooltip();
         let values = tip.map(|tip| {
@@ -244,10 +257,9 @@ impl Player {
     }
 }
 
-#[test]
-fn a_tooltip_opens_and_closes_as_in_the_recording_of_swift() {
+fn play(name: &str, known: &str, look: impl Fn(&Player, &mut State)) {
     let mut player = None;
-    let result = replay("tooltips", |event| {
+    let result = replay(name, |event| {
         if event.kind == "open" {
             player = Some(Player::open(event));
         }
@@ -258,11 +270,68 @@ fn a_tooltip_opens_and_closes_as_in_the_recording_of_swift() {
             player.play(event);
             player.step(&[]);
         }
-        player.state()
+        let mut state = player.state();
+        look(player, &mut state);
+        state
     });
     println!("{} sequences, {} states", result.sequences, result.states);
-    let unexpected = unexpected("tooltips", &result.differences, "");
+    let unexpected = unexpected(name, &result.differences, known);
     assert!(unexpected.is_empty(), "{}", unexpected.join("\n\n"));
+}
+
+#[test]
+fn a_tooltip_opens_and_closes_as_in_the_recording_of_swift() {
+    play("tooltips", include_str!("known.txt"), |_, _| ());
+}
+
+#[test]
+fn a_page_that_moves_under_a_resting_pointer_answers_as_in_the_recording_of_swift() {
+    play("resting", "", |player, state| {
+        let color = player.colored();
+        state.values.extend(color.map(|name| ("color".to_owned(), quoted(&name))));
+    });
+}
+
+#[test]
+fn a_scroll_by_the_host_and_a_taller_window_change_the_tooltip_under_a_resting_pointer() {
+    let source = [Value::from(
+        r#"ScrollView { VStack(spacing: 0) { for i in range(4) key i { Rect().frame(width: 200, height: 40).tooltip("" + i) } } }"#,
+    )];
+    let (width, height) = (200., 100.);
+    let mut player = Player::new(&source, Size { width, height }, 0.);
+    player.rest(Point { x: 20., y: 30. }, 0.);
+    let tip = |name: &str| Some(name.to_owned());
+    assert_eq!(player.wake(1.).0, tip("0"));
+    let scroll = Scroll { instance: 0, distance: 60. };
+    player.page.step(&[], &[scroll], player.surface, &mut Host).unwrap();
+    assert_eq!(player.wake(2.).0, tip("2"));
+    player.surface.viewport.height = 160.;
+    assert_eq!(player.wake(2.1).0, tip("0"));
+}
+
+#[test]
+fn a_look_without_a_move_leaves_the_end_of_a_hover_to_the_host() {
+    let source = [Value::from(
+        r#"state gone = false
+VStack(spacing: 0) {
+    if !gone { Rect().frame(width: 100, height: 50).tooltip("First").onHover { emit("hover", hovering) } }
+    Rect().frame(width: 100, height: 50).tooltip("Second")
+    Spacer()
+}"#,
+    )];
+    let (width, height) = (100., 100.);
+    let mut player = Player::new(&source, Size { width, height }, 0.);
+    player.page.set_keeps_hovered(true);
+    let point = Point { x: 20., y: 20. };
+    let tip = |name: &str| Some(name.to_owned());
+    player.rest(point, 0.);
+    assert_eq!(player.wake(1.).0, tip("First"));
+    let gone = player.slot("gone");
+    player.step(&[Call::Set(gone, Input::Bool(true))]);
+    assert_eq!(player.wake(2.).0, tip("Second"));
+    assert_eq!(std::mem::take(&mut player.happened), ["hover"]);
+    assert_eq!(player.rest(point, 3.).0, tip("Second"));
+    assert_eq!(player.happened, ["hover"]);
 }
 
 #[test]

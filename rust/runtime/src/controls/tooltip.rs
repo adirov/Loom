@@ -60,10 +60,11 @@ pub struct ShownTooltip<'a> {
 #[derive(Default, Clone, Debug)]
 pub struct TooltipState {
     target: Option<InstanceId>,
+    pointer: Option<Point>,
     point: Option<Point>,
-    place: Option<Frame>,
     due: Option<f64>,
     shown: bool,
+    is_left: bool,
 }
 
 impl TooltipState {
@@ -79,28 +80,26 @@ impl TooltipState {
         self.due
     }
 
-    pub fn aim(&mut self, target: Option<(InstanceId, Frame)>, point: Option<Point>, now: f64) {
-        let id = target.map(|t| t.0);
-        if id == self.target && point == self.point {
-            return;
-        }
-        let same = id.is_some() && id == self.target;
-        let frame = target.map(|t| t.1);
-        if same && self.shown && frame == self.place {
+    pub fn pointer(&self) -> Option<Point> {
+        self.pointer
+    }
+
+    pub fn aim(&mut self, target: Option<InstanceId>, point: Option<Point>, now: f64) {
+        let rests = point == self.pointer;
+        self.pointer = point;
+        let same = target.is_some() && target == self.target;
+        if same && (rests || self.shown || self.due.is_none()) {
             return;
         }
         self.point = point;
-        if same && self.due.is_none() {
-            return;
-        }
         let ready = self.shown;
         self.dismiss();
-        self.target = id;
-        if id.is_none() {
+        self.target = target;
+        if target.is_none() {
             return;
         }
         if ready {
-            self.show(frame, now);
+            self.show(now);
         } else {
             self.due = Some(now + DELAY);
         }
@@ -115,7 +114,18 @@ impl TooltipState {
         self.shown = false;
     }
 
-    pub fn advance(&mut self, now: f64, current_frame: impl FnOnce(InstanceId) -> Option<Frame>) {
+    pub fn leave_for_menu(&mut self) {
+        self.dismiss();
+        self.pointer = None;
+    }
+
+    pub fn follow(&mut self, is_over: impl FnOnce(InstanceId, Point) -> bool) {
+        if let (true, Some(target), Some(pointer)) = (self.shown, self.target, self.pointer) {
+            self.is_left = !is_over(target, pointer);
+        }
+    }
+
+    pub fn advance(&mut self, now: f64) {
         let Some(deadline) = self.due else {
             return;
         };
@@ -126,30 +136,62 @@ impl TooltipState {
             self.dismiss();
             return;
         }
-        let place = self.target.and_then(current_frame);
-        self.show(place, now);
+        self.show(now);
     }
 
     pub fn current<'a>(
         &self,
-        resolve: impl FnOnce(InstanceId) -> Option<(&'a str, Frame)>,
+        text: impl FnOnce(InstanceId) -> Option<&'a str>,
     ) -> Option<ShownTooltip<'a>> {
-        if !self.shown {
+        if !self.shown || self.is_left {
             return None;
         }
         let id = self.target?;
         let at = self.point?;
-        let (text, frame) = resolve(id)?;
-        if Some(frame) != self.place || text.is_empty() {
-            return None;
-        }
+        let text = text(id).filter(|text| !text.is_empty())?;
         Some(ShownTooltip { text, at })
     }
 
-    fn show(&mut self, place: Option<Frame>, now: f64) {
-        self.place = place;
+    fn show(&mut self, now: f64) {
         self.shown = true;
+        self.is_left = false;
         self.due = Some(now + DURATION);
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct RestingPointer {
+    places: [u64; 2],
+    is_stirred: bool,
+    checked: Option<(Point, f64)>,
+}
+
+impl RestingPointer {
+    const PAUSE: f64 = 0.05;
+    const SHAPE: usize = 1;
+
+    pub fn settle(&mut self, places: [u64; 2]) {
+        self.places = places;
+        self.is_stirred = false;
+    }
+
+    pub fn stir(&mut self, places: [u64; 2], is_moving: bool) -> bool {
+        let is_new = is_moving || places != self.places;
+        if places[Self::SHAPE] != self.places[Self::SHAPE] {
+            self.checked = None;
+        }
+        self.places = places;
+        self.is_stirred |= is_new;
+        is_new
+    }
+
+    pub fn looks_again(&mut self, point: Point, now: f64, draws_soon: bool) -> bool {
+        let waits = self.checked.is_some_and(|(at, time)| at == point && (0.0..Self::PAUSE).contains(&(now - time)));
+        if draws_soon && waits {
+            return false;
+        }
+        self.checked = Some((point, now));
+        self.is_stirred
     }
 }
 
@@ -218,42 +260,38 @@ mod tests {
     fn tooltip_state_timing_switch_move_and_suppress() {
         let first = InstanceId(1);
         let second = InstanceId(2);
-        let f1 = rect(0., 0., 200., 50.);
-        let f1_moved = rect(0., 100., 200., 50.);
-        let f2 = rect(0., 50., 200., 50.);
-
         let mut s = TooltipState::default();
-        s.aim(Some((first, f1)), Some(Point { x: 20., y: 20. }), 0.);
+        s.aim(Some(first), Some(Point { x: 20., y: 20. }), 0.);
         assert_eq!(s.next_due(), Some(1.0));
-        s.advance(0.8, |_| Some(f1));
+        s.advance(0.8);
         assert!(!s.is_shown());
 
-        s.aim(Some((first, f1)), Some(Point { x: 22., y: 20. }), 0.9);
+        s.aim(Some(first), Some(Point { x: 22., y: 20. }), 0.9);
         assert_eq!(s.next_due(), Some(1.9));
-        s.advance(1.5, |_| Some(f1));
+        s.advance(1.5);
         assert!(!s.is_shown());
 
-        s.advance(1.9, |_| Some(f1));
+        s.advance(1.9);
         assert_eq!(
-            s.current(|_| Some(("First", f1))),
+            s.current(|_| Some("First")),
             Some(ShownTooltip {
                 text: "First",
                 at: Point { x: 22., y: 20. }
             })
         );
 
-        s.aim(Some((first, f1)), Some(Point { x: 150., y: 40. }), 2.0);
+        s.aim(Some(first), Some(Point { x: 150., y: 40. }), 2.0);
         assert_eq!(
-            s.current(|_| Some(("First", f1))),
+            s.current(|_| Some("First")),
             Some(ShownTooltip {
                 text: "First",
                 at: Point { x: 22., y: 20. }
             })
         );
 
-        s.aim(Some((second, f2)), Some(Point { x: 20., y: 70. }), 2.1);
+        s.aim(Some(second), Some(Point { x: 20., y: 70. }), 2.1);
         assert_eq!(
-            s.current(|_| Some(("Second", f2))),
+            s.current(|_| Some("Second")),
             Some(ShownTooltip {
                 text: "Second",
                 at: Point { x: 20., y: 70. }
@@ -262,17 +300,51 @@ mod tests {
 
         s.dismiss();
         assert!(!s.is_shown());
-        s.aim(Some((second, f2)), Some(Point { x: 25., y: 70. }), 3.0);
-        s.advance(5.0, |_| Some(f2));
+        s.aim(Some(second), Some(Point { x: 25., y: 70. }), 3.0);
+        s.advance(5.0);
         assert!(!s.is_shown());
 
         s.exit();
-        s.aim(Some((first, f1)), Some(Point { x: 20., y: 20. }), 5.0);
-        s.advance(6.1, |_| Some(f1));
+        s.aim(Some(first), Some(Point { x: 20., y: 20. }), 5.0);
+        s.advance(6.1);
         assert!(s.is_shown());
-        assert_eq!(s.current(|_| Some(("First", f1_moved))), None);
+        s.follow(|_, _| false);
+        assert_eq!(s.current(|_| Some("First")), None);
+        s.follow(|id, at| id == first && at == Point { x: 20., y: 20. });
+        assert!(s.current(|_| Some("First")).is_some());
+        assert_eq!(s.current(|_| Some("")), None);
 
-        s.advance(16.2, |_| Some(f1));
+        s.advance(16.2);
         assert!(!s.is_shown());
+    }
+
+    #[test]
+    fn a_resting_pointer_looks_once_after_a_change_and_every_50_ms_while_things_move() {
+        let point = Point { x: 20., y: 20. };
+        let mut resting = RestingPointer::default();
+        assert!(!resting.looks_again(point, 1., false));
+        assert!(resting.stir([1; 2], false));
+        assert!(resting.looks_again(point, 1., false));
+        resting.settle([1; 2]);
+        assert!(!resting.stir([1; 2], false));
+        assert!(!resting.looks_again(point, 2., false));
+
+        let mut looks = 0;
+        for frame in 0..60 {
+            resting.stir([1; 2], true);
+            if resting.looks_again(point, 3. + f64::from(frame) / 60., true) {
+                looks += 1;
+                resting.settle([1; 2]);
+            }
+        }
+        assert!((15..=20).contains(&looks), "{looks}");
+        resting.stir([2; 2], false);
+        assert!(resting.looks_again(Point { x: 21., y: 20. }, 3.99, true));
+        assert!(resting.looks_again(point, 3.991, true));
+        assert!(!resting.looks_again(point, 3.992, true));
+        assert!(resting.looks_again(point, 3.993, false));
+        assert!(!resting.looks_again(point, 3.994, true));
+        resting.stir([2, 3], false);
+        assert!(resting.looks_again(point, 3.995, true));
     }
 }

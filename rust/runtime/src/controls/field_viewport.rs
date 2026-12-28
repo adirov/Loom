@@ -1,6 +1,7 @@
 use super::{
+    Point,
     field_display::FieldGeometry,
-    field_geometry::{FieldBytes, FieldLayout, ShapedField},
+    field_geometry::{FieldBytes, FieldLayout, Placement, ShapedField},
     field_style::FieldMode,
 };
 use std::ops::RangeInclusive;
@@ -39,6 +40,21 @@ pub struct FieldViewport {
 }
 
 impl FieldViewport {
+    pub fn pull(&mut self, placement: &mut Placement, multiline: bool, by: Point) -> bool {
+        let moved = |offset: f64, by: f64, limit: f64| (offset + by.clamp(-24.0, 24.0)).min(limit).max(0.0);
+        let before = (self.scroll, self.shift);
+        let shown = before.0.min(placement.overflow);
+        if multiline {
+            self.scroll = moved(self.scroll, by.y, placement.overflow);
+        } else {
+            let limit = (placement.text_width + 2.0 - placement.area.width).max(0.0);
+            self.shift = moved(self.shift, by.x, limit);
+        }
+        placement.top += shown - self.scroll.min(placement.overflow);
+        placement.left += before.1 - self.shift;
+        before != (self.scroll, self.shift)
+    }
+
     pub fn reveal(
         &mut self,
         layout: &FieldLayout<'_, impl ShapedField>,
@@ -97,6 +113,9 @@ mod tests {
     impl ShapedField for Monospace {
         fn glyph_x(&self, _: usize, byte: usize) -> f64 {
             byte as f64 * 5.0
+        }
+        fn byte_at(&self, _: usize, x: f64) -> usize {
+            (x / 5.0).round() as usize
         }
         fn extents(&self, _: usize, _: Range<usize>, _: impl FnMut(RangeInclusive<f64>)) {}
     }

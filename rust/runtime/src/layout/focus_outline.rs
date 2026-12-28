@@ -402,6 +402,12 @@ impl PageLayout {
         }) {
             return Ok(());
         }
+        let is_pressed = self.tokens.pressed.take_if(|field| *field == identity).is_some();
+        let is_edited = self.active_field(instance).is_some_and(|f| f.identity == identity && f.edit != edit);
+        if (is_pressed || is_edited) && self.has_tokens(session, instance) {
+            let keys = token_keys(session, instance)?;
+            self.reveal_token(session, instance, token.and_then(|token| keys.iter().position(|key| *key == token)));
+        }
         self.set_outline(Some(FocusOutline::Field {
             instance,
             active: Box::new(ActiveField {

@@ -183,8 +183,8 @@ pub enum ScrollerPress {
 }
 
 impl Scroller {
-    pub(crate) fn over(s: &ScrollPosition, insets: [f64; 2]) -> Option<Self> {
-        let [top, bottom] = insets.map(|inset| swift_max(0., inset));
+    pub(crate) fn over(s: &ScrollPosition, insets: [f64; 2], margin: f64) -> Option<Self> {
+        let [top, bottom] = insets.map(|inset| swift_max(0., inset) + margin);
         let bar = Self {
             start: top,
             track: s.viewport - top - bottom,
@@ -243,6 +243,9 @@ impl Scroller {
     pub const WIDTH: f64 = 3.;
     pub const HOVER_WIDTH: f64 = 7.;
     pub const INSET: f64 = 2.;
+    pub const TOKENS_MARGIN: f64 = 2.;
+    pub const TOKENS_WIDTH: f64 = 6.;
+    pub const TOKENS_HOVER_WIDTH: f64 = 8.;
 
     pub fn strength(age: f64, hold: f64, fade: f64) -> f64 {
         if fade > 0. {

@@ -436,7 +436,7 @@ fn runtime_letters_keep_layer_opacity_and_refuse_missing_text_effects() {
     }];
     let quotes = &[QuoteBox {
         frame: frame(),
-        fill: 0,
+        fill: [0.; 4],
         bar: QuoteBar::new([0.; 4], None, None),
         header: None,
     }];
@@ -1604,4 +1604,57 @@ fn corners_the_page_resolves_are_drawn_like_a_box_with_those_radii() {
         paint(surface(1.), list, &display).err(),
         Some(PaintError::Invalid(Error::Resource))
     );
+}
+
+#[test]
+fn baked_glass_rim_highlights_top_stronger_than_bottom() {
+    let source = r##"
+ZStack {
+    Rect().fill("#149799").frame(width: 80, height: 48)
+    ZStack {}.frame(width: 48, height: 28).glass(look: "baked", radius: 10, tint: "#289AF4", tintAlpha: 0.6)
+}.frame(width: 80, height: 48)
+"##;
+    let mut layout = page(source, 80, 48);
+    for scale in [1usize, 2] {
+        let image = snapshot(&mut layout, 80, 48, scale);
+        let at = |x: usize, y: usize| image.bgra().as_chunks::<4>().0[y * 80 * scale + x];
+        let top = at(40 * scale, 10 * scale);
+        let mid = at(40 * scale, 24 * scale);
+        let bot = at(40 * scale, 38 * scale - 1);
+        assert!(top[2] > mid[2] + 60, "scale {scale}: top={top:?} mid={mid:?}");
+        assert!(bot[2] > mid[2] + 15, "scale {scale}: bot={bot:?} mid={mid:?}");
+        assert!(top[2] > bot[2] + 20, "scale {scale}: top={top:?} bot={bot:?}");
+    }
+
+    let narrow = r##"
+ZStack {
+    Rect().fill("#149799").frame(width: 48, height: 80)
+    ZStack {}.frame(width: 15, height: 64).glass(look: "baked", radius: 16, tint: "#289AF4", tintAlpha: 0.6)
+}.frame(width: 48, height: 80)
+"##;
+    let mut narrow_layout = page(narrow, 48, 80);
+    let image = snapshot(&mut narrow_layout, 48, 80, 2);
+    let at = |x: usize, y: usize| image.bgra().as_chunks::<4>().0[y * 96 + x];
+    assert!(at(48, 17)[2] > at(48, 80)[2] + 50);
+    assert!(at(48, 17)[2] > at(48, 142)[2] + 15);
+}
+
+#[test]
+fn baked_glass_path_uses_baked_inside_without_a_border() {
+    for (extra, expected) in [("", [67, 66, 9, 255]), (", shadow: false", [107, 105, 14, 255])] {
+        let src = format!(
+            r##"
+ZStack {{
+    Rect().fill("#149799").frame(width: 64, height: 64)
+    Path("M0 0 L40 0 L40 40 L0 40 Z").frame(width: 40, height: 40).glass(look: "baked", appearance: "dark"{extra})
+}}.frame(width: 64, height: 64)
+"##
+        );
+        let mut layout = page(&src, 64, 64);
+        let image = snapshot(&mut layout, 64, 64, 1);
+        let mid = image.bgra().as_chunks::<4>().0[32 * 64 + 32];
+        let edge = image.bgra().as_chunks::<4>().0[32 * 64 + 12];
+        assert_eq!(mid, expected, "{extra}");
+        assert_eq!(edge, mid, "{extra}");
+    }
 }

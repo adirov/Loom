@@ -5,7 +5,13 @@ use crate::{Record, shader};
 pub(in crate::codegen) struct Block {
     index: usize,
     info: Option<Info>,
-    program: std::cell::OnceCell<std::result::Result<loom_shader_program::Program, shader::Error>>,
+    program: std::cell::OnceCell<Portable>,
+}
+
+type Portable = std::result::Result<(loom_shader_program::Program, Option<shader::Location>), shader::Error>;
+
+fn within(block: Location, at: shader::Location) -> Location {
+    Location { line: block.line.saturating_add(at.line.saturating_sub(1)), column: at.column, ..block }
 }
 
 impl Block {
@@ -13,13 +19,10 @@ impl Block {
         Self { index, info: scan::analyze(&s.name, &s.source), program: Default::default() }
     }
 
-    fn program(
-        &self,
-        file: &crate::syntax::FileAst,
-    ) -> &std::result::Result<loom_shader_program::Program, shader::Error> {
+    fn program(&self, file: &crate::syntax::FileAst) -> &Portable {
         self.program.get_or_init(|| {
             let s = &file.shaders[self.index];
-            shader::compile(&s.source, &s.name)
+            shader::measured(&s.source, &s.name)
         })
     }
 }
@@ -130,16 +133,21 @@ impl Codegen<'_> {
             if self.trust != Trust::App
                 && let Err(e) = portable
             {
-                let mut at = s.loc;
-                at.line = at.line.saturating_add(e.loc.line.saturating_sub(1));
-                at.column = e.loc.column;
                 return Err(error(
                     format!(
                         "shader {name}: {}. A {} document runs only Loom shaders, the portable subset described in the shaders docs; custom Metal needs app trust",
                         e.message,
                         self.trust.name()
                     ),
-                    Some(at),
+                    Some(within(s.loc, e.loc)),
+                ));
+            }
+            if let Ok((_, Some(deep))) = portable {
+                return Err(error(
+                    format!(
+                        "shader {name}: this statement is nested deeper than a document can store; split a long expression into variables, or move inner branches and loops into a function"
+                    ),
+                    Some(within(s.loc, *deep)),
                 ));
             }
             let Some(info) = &block.info else {
@@ -155,7 +163,7 @@ impl Codegen<'_> {
             entry.set("args", Value::Int(info.count as i64));
             entry.set("colors", Value::list(info.colors.iter().copied().map(Value::Int).collect()));
             entry.set("line", Value::Int(s.loc.line as i64));
-            if let Ok(program) = portable {
+            if let Ok((program, _)) = portable {
                 entry.set("program", shader::program_value(program).map_err(|e| error(e, Some(s.loc)))?);
                 let source = program.metal_source(name).map_err(|e| error(e, Some(s.loc)))?;
                 entry.set("source", Value::String(source.into()));

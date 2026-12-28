@@ -883,10 +883,16 @@ fn a_picture_that_leaves_stays_under_what_was_above_it() {
     let surface = PageSurface { viewport: Size { width: 64., height: 64. }, ..Default::default() };
     let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
     let (mut native, mut presenter) = (NativePage::default(), Presenter::default());
-    let mut widths = |now: f64, events: &[PageEvent<'_>]| -> Vec<f32> {
+    let mut missing = Vec::new();
+    let mut widths = |now: f64, events: &[PageEvent<'_>], missing: &mut Vec<String>| -> Vec<f32> {
         let surface = PageSurface { now, ..surface };
         let snapshot = page.step(events, &[], surface, &mut host).unwrap();
-        let scene = native.proof_scene(&snapshot).unwrap();
+        let scene = native
+            .proof_scene_with_slots(&snapshot, |name| {
+                missing.push(name.to_owned());
+                Ok(())
+            })
+            .unwrap();
         presenter.update(Surface { width: 64., height: 64., scale: 1., effects: false }, scene.revision(), scene.frame()).unwrap();
         presenter.scene.as_ref().unwrap().items().iter().filter_map(|item| match &item.shape {
             Shape::Quad(bounds, ..) => Some(bounds.size.width.into()),
@@ -894,9 +900,19 @@ fn a_picture_that_leaves_stays_under_what_was_above_it() {
             _ => None,
         }).collect()
     };
-    let seen = [widths(0., &[]), widths(0.1, &[PageEvent::Handler("hide", &[])])];
+    let seen = [
+        widths(0., &[], &mut missing),
+        widths(0.1, &[PageEvent::Handler("hide", &[])], &mut missing),
+    ];
     loom_host_page_media_source(None);
     assert_eq!(seen, [[40., 30., 20.]; 2]);
+    assert!(missing.is_empty());
+
+    CAT.set(0);
+    loom_host_page_media_source(Some(cat));
+    let _ = widths(0.2, &[], &mut missing);
+    loom_host_page_media_source(None);
+    assert_eq!(missing, ["cat"]);
 }
 
 #[test]
@@ -1170,6 +1186,44 @@ fn a_scroll_bar_is_drawn_over_the_rows_and_grows_under_the_pointer() {
     assert_eq!(across, (95..98).collect::<Vec<_>>());
     assert_ne!(faint, held);
     assert!(shown(4.4, None).0.is_empty());
+}
+
+#[test]
+fn the_wheel_moves_the_tokens_under_the_bar_of_their_field() {
+    use loom_render::runtime::{PageInput, Point, TimedInput, WheelPhase};
+    let hex = include_str!("../runtime/tests/fixtures/token-wheel.txt").lines().next().unwrap();
+    let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let _guard = media::tests::exclusive();
+    let mut capture = Capture::open(300., 108., 1.).unwrap();
+    let mut measure = DesktopMeasurer::new(1.);
+    let mut surface = PageSurface { viewport: Size { width: 300., height: 108. }, ..Default::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+    let mut native = NativePage::default();
+    let mut shown = |now: f64, dy: Option<f64>| {
+        surface.now = now;
+        let event = |dy| PageInput::Wheel {
+            point: Point { x: 100., y: 50. },
+            dx: 0.,
+            dy,
+            phase: WheelPhase::Changed,
+            momentum: WheelPhase::None,
+            precise: true,
+            modifiers: 0,
+            inverted: false,
+        };
+        let inputs: Vec<_> = dy.map(|dy| TimedInput { time: now, event: event(dy) }).into_iter().collect();
+        let (snapshot, _) = page.step_inputs(&[], &inputs, surface, &mut measure, |_, _, _| unreachable!()).unwrap();
+        let scene = native.proof_scene(&snapshot).unwrap();
+        capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+        capture.expose().unwrap()
+    };
+    let first = shown(1., None);
+    let turned = shown(2., Some(-10.));
+    let still = shown(4., None);
+    let moved = (0..290).flat_map(|x| (12..88).map(move |y| (x, y))).all(|(x, y)| first[(x, y + 10)] == still[(x, y)]);
+    assert!(moved && first != still);
+    let bar: Vec<_> = (0..300).filter(|&x| (0..108).any(|y| turned[(x, y)] != still[(x, y)])).collect();
+    assert_eq!(bar, (292..298).collect::<Vec<_>>());
 }
 
 #[test]
@@ -1953,6 +2007,85 @@ fn a_view_leaves_inside_a_small_or_turned_container() {
 }
 
 #[test]
+fn a_view_leaves_inside_a_container_that_leans_back() {
+    use loom_render::runtime::{PageEvent, SlotId, StateInput};
+
+    let hex = concat!(
+        "4c4f4f4d06000a000573686f776e07233030666630300e7c666164652f312f6c696e65617207236666303030300a746f704c6561",
+        "64696e6704617869730b70657273706563746976650576616c756501590103060708000101020001010100000f11000411000502",
+        "0a0003140b000328330005030013000001000f00012601000101110003110005040a0003080b00030800020004020005050a0003",
+        "280b0003284e000800050903a00603e802020203110004110005020a0003140b000328330005030013000001050f000126010001",
+        "06110003110005040a0003080b00030800020005020005050a0003280b0003284e000800050903a00603786900033c0207081100",
+        "04110005020a0003140b0003283300050300130000010a0f0001260100010b020005020005050a0003280b0003284e0008000509",
+        "03a00603e80269000378010c020003020005050a0003a0010b0003280304090d0e0000070000",
+    );
+    let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let _guard = media::tests::exclusive();
+    let mut capture = Capture::open(80., 20., 1.).unwrap();
+    let mut surface = PageSurface { viewport: Size { width: 80., height: 20. }, ..Default::default() };
+    let mut host = NativeHost::default();
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
+    let mut native = NativePage::default();
+    let mut shown = |is_shown, now| {
+        surface.now = now;
+        let snapshot = page.step(&[PageEvent::Set(SlotId(0), StateInput::Bool(is_shown))], &[], surface, &mut host).unwrap();
+        let scene = native.proof_scene(&snapshot).unwrap();
+        capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+        let picture = capture.expose().unwrap();
+        [5, 15, 33, 37, 43, 65, 75].map(|x| picture.get_pixel(x, 10).0).map(|[r, g, b, _]| [r, g, b])
+    };
+    let near = |shown: [[u8; 3]; 7], expected: [[u8; 3]; 7]| {
+        let mut colors = shown.as_flattened().iter().zip(expected.as_flattened());
+        assert!(colors.all(|(a, b)| a.abs_diff(*b) <= 1), "{shown:?} {expected:?}");
+    };
+    let (none, green) = ([0; 3], |by| [0, by, 0]);
+    shown(true, 1.);
+    near(shown(true, 2.), [none, green(255), none, green(255), none, none, green(255)]);
+    shown(false, 3.);
+    near(shown(false, 3.5), [none, green(128), none, green(128), none, none, green(128)]);
+}
+
+#[test]
+fn a_view_leaves_with_the_shadow_and_the_effect_of_its_container() {
+    use loom_render::runtime::{PageEvent, SlotId, StateInput};
+
+    let hex = concat!(
+        "4c4f4f4d060010000573686f776e07233030666630300e7c666164652f312f6c696e65617207236666303030300a746f704c6561",
+        "64696e6705636f6c6f72076f70616369747904706174680672616469757301780179072330303030666604617267730576616c75",
+        "6509677261797363616c650206060708090a0b020d0e000101020001010100000f110004110005020a0003140b00032833000503",
+        "0013000001000f00012601000101110003110005040a0003080b00030800020004020005050a0003140b0003284c000800050c03",
+        "0201030003280300020203110004110005020a0003140b000328330005030013000001050f00012601000106110003110005040a",
+        "0003080b00030800020005020005050a0003140b0003288700080106010302050f6900035a020708110004110005020a0003140b",
+        "0003283300050300130000010a0f0001260100010b020005020005050a0003140b0003284c000800050c03020103000314030069",
+        "000378010c020003020005050a0003a0010b0003280304090d0e0000070000",
+    );
+    let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let _guard = media::tests::exclusive();
+    let mut capture = Capture::open(80., 20., 1.).unwrap();
+    let mut surface = PageSurface { viewport: Size { width: 80., height: 20. }, ..Default::default() };
+    let mut host = NativeHost::default();
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
+    let mut native = NativePage::default();
+    let mut shown = |is_shown, now| {
+        surface.now = now;
+        let snapshot = page.step(&[PageEvent::Set(SlotId(0), StateInput::Bool(is_shown))], &[], surface, &mut host).unwrap();
+        let scene = native.proof_scene(&snapshot).unwrap();
+        capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+        let picture = capture.expose().unwrap();
+        [7, 27, 52, 65, 75].map(|x| picture.get_pixel(x, 10).0).map(|[r, g, b, _]| [r, g, b])
+    };
+    let near = |shown: [[u8; 3]; 5], expected: [[u8; 3]; 5]| {
+        let mut colors = shown.as_flattened().iter().zip(expected.as_flattened());
+        assert!(colors.all(|(a, b)| a.abs_diff(*b) <= 1), "{shown:?} {expected:?}");
+    };
+    let (green, blue) = ([0, 255, 0], [0, 0, 255]);
+    shown(true, 1.);
+    near(shown(true, 2.), [green, blue, [182; 3], green, blue]);
+    shown(false, 3.);
+    near(shown(false, 3.5), [[0, 128, 0], [0, 0, 128], [91; 3], [0, 128, 0], [0, 0, 128]]);
+}
+
+#[test]
 fn a_view_leaves_under_the_mask_of_its_container() {
     use loom_render::runtime::{PageEvent, SlotId, StateInput};
 
@@ -2453,6 +2586,90 @@ fn the_backgrounds_and_the_cut_of_a_text_are_where_swift_has_them() {
         vec![("blue", ink_areas(shown, [0, 0, 255])), ("letters", letters.into_iter().collect())]
     });
     assert_eq!((pages, wrong), (31, Vec::new()));
+}
+
+#[test]
+fn a_hidden_word_stays_as_it_was_until_the_next_one_fades_in() {
+    use loom_render::runtime::{PageEvent, SlotId, StateInput};
+
+    let hex = "4c4f4f4d04000a0004776f72640b7468652073746174696f6e08737472656e67746804746578740773706f696c657204626f647909746578744d6f7270680a746f704c656164696e67072366666666666600020105020304000000000000f03f000204010000020c0204050b0101010100020300057d010018000506950005071601010300030a000200040a0003c0020b00033c020005081100050901000100000700";
+    let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let _guard = media::tests::exclusive();
+    let mut measure = DesktopMeasurer::new(1.);
+    let mut pictures = |strength: f64, uncovers: bool| {
+        let mut capture = Capture::open(160., 30., 1.).unwrap();
+        let mut native = NativePage::default();
+        let mut surface = PageSurface { viewport: Size { width: 160., height: 30. }, ..Default::default() };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+        page.step(&[PageEvent::Set(SlotId(1), StateInput::Double(strength))], &[], surface, &mut measure).unwrap();
+        if uncovers {
+            clicked_link(&mut page, surface, &mut measure, 30., 14.);
+        }
+        [(1., None), (1., Some("the airport")), (1.11, None), (2., None)].map(|(now, word)| {
+            surface.now = now;
+            let events: Vec<_> = word.map(|word| PageEvent::Set(SlotId(0), StateInput::Text(word))).into_iter().collect();
+            let snapshot = page.step(&events, &[], surface, &mut measure).unwrap();
+            let scene = native.proof_scene(&snapshot).unwrap();
+            capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+            capture.expose().unwrap()
+        })
+    };
+    let [covered, changed, half, next] = pictures(1., false);
+    let [open, open_changed, open_half, open_next] = pictures(1., true);
+    assert!(covered != open && covered != next);
+    assert!(changed == covered);
+    assert!(open_changed == open);
+    assert!(half != changed && half != next);
+    assert!(open_half != open && open_half != half);
+    assert!(open_next == next);
+    let [_, see_through, ..] = pictures(0.5, false);
+    let farthest = see_through.iter().zip(changed.iter()).map(|(&ours, &whole)| ours.abs_diff(((u16::from(whole) + 255) / 2) as u8)).max();
+    assert!(farthest.is_some_and(|farthest| farthest <= 1), "{farthest:?}");
+}
+
+#[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "Swift's answers are in IBM Plex Sans, which only Linux takes from Loom")]
+fn a_streamed_text_comes_and_goes_as_in_swift() {
+    use loom_render::runtime::{PageEvent, SlotId, StateInput};
+
+    let _guard = media::tests::exclusive();
+    crate::desktop::text::tests::install_bundled();
+    let (mut frames, mut wrong) = (0, Vec::new());
+    for part in include_str!("tests/streamed_texts.txt").split("page ").skip(1) {
+        let mut lines = part.lines();
+        let [name, height, direction, motion, hex] = lines.next().unwrap().split(' ').collect::<Vec<_>>()[..] else { panic!("{part}") };
+        let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+        let viewport = Size { width: 240., height: height.parse().unwrap() };
+        let mut surface = PageSurface { viewport, right_to_left: direction == "rtl", reduces_motion: motion == "calm", ..Default::default() };
+        let mut capture = Capture::open(240., viewport.height as f32, 1.).unwrap();
+        let mut measure = DesktopMeasurer::new(1.);
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+        let mut native = NativePage::default();
+        let mut last = 0;
+        for line in lines {
+            let (moment, swift) = line.split_once(' ').unwrap();
+            let (time, step) = moment.split_once(':').unwrap();
+            let step = step.parse().unwrap();
+            surface.now = time.parse().unwrap();
+            let change = [PageEvent::Set(SlotId(0), StateInput::Int(step))];
+            let events = if step == last { &[][..] } else { &change };
+            last = step;
+            let snapshot = page.step(events, &[], surface, &mut measure).unwrap();
+            let scene = native.proof_scene(&snapshot).unwrap();
+            capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+            let mut ink = [0; 30];
+            for (x, _, pixel) in capture.expose().unwrap().enumerate_pixels() {
+                let [red, green, blue, _] = pixel.0.map(u32::from);
+                ink[x as usize / 8] += red + green + blue;
+            }
+            let mut swift = swift.split(' ').map(|part| part.parse::<u32>().unwrap());
+            frames += 1;
+            if ink.iter().any(|ink| ink.div_ceil(765).abs_diff(swift.next().unwrap_or(0)) > 1) {
+                wrong.push(format!("{name} {moment}"));
+            }
+        }
+    }
+    assert_eq!((frames, wrong), (293, Vec::new()));
 }
 
 #[test]
@@ -3087,4 +3304,93 @@ fn a_field_with_several_lines_scrolls_to_its_caret() {
         let last = shown(text, Some(text.len()));
         assert!(caret(&last)[0] > *ink(&last).last().unwrap() && *caret(&last).last().unwrap() <= 55, "{text:?} {:?}", caret(&last));
     }
+}
+
+fn fractional_box(
+    [factor, backing]: [f64; 2],
+    [width, height]: [f64; 2],
+    border: f64,
+    left: f64,
+    offset: f64,
+    opacity: f64,
+) -> Option<Vec<(gpui::Bounds<gpui::Pixels>, f32)>> {
+    use crate::desktop::stage::PathStyleKey;
+    use loom_render::runtime::{Grid, SlotId, StateInput};
+
+    let _guard = media::tests::exclusive();
+    let hex = concat!(
+        "4c4f4f4d06000b00017701680465646765046c65667402647805616c70686107233362383266360723316533",
+        "613861076c656164696e6709706978656c536e617001010a000601040000000000a054400204666666666626",
+        "48400304000000000000f83f0403000503000603020006010100010101010102010104010105010103000211",
+        "000a110005070a01000b0101fc000113000314140005081501022c01032d0003001601040000000402000509",
+        "0801050a0003f0010b0003a001010001000008000200",
+    );
+    let bytes: Vec<_> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
+    let state = [(0, width), (1, height), (2, border), (3, left), (4, offset), (5, opacity)]
+        .map(|(slot, value)| (SlotId(slot), StateInput::Double(value)));
+    let grid = Grid { factor, backing };
+    let mut measure = DesktopMeasurer::new(grid.density());
+    let surface = PageSurface {
+        viewport: Size { width: 120., height: 80. },
+        grid,
+        ..Default::default()
+    };
+    let page = Page::open_bytes(&bytes, Trust::App, &state, &[], surface, &mut measure).unwrap();
+    let snapshot = page.snapshot().unwrap();
+    snapshot.display.drawing()?;
+    let mut native = NativePage::default();
+    let scene = native.proof_scene(&snapshot).unwrap();
+    let mut presenter = Presenter::default();
+    let view = Surface { width: 120., height: 80., scale: grid.density() as f32, effects: false };
+    presenter.update(view, scene.revision(), Input::Runtime(scene.frame())).unwrap();
+    let paths = presenter.scene.as_ref().unwrap().items().iter().map(|item| {
+        let Shape::Path(path, _) = &item.shape else { panic!("expected an unsnapped path") };
+        let width = match path.contours.style {
+            PathStyleKey::Fill(_) => 0.,
+            PathStyleKey::Stroke { width, .. } => f32::from_bits(width),
+        };
+        (path.bounds, width)
+    });
+    Some(paths.collect())
+}
+
+#[test]
+fn a_border_between_pixels_stays_on_the_edge_of_its_box() {
+    let bounds = rect(0., 15., 82.5, 48.3);
+    assert_eq!(fractional_box([1., 2.], [82.5, 48.3], 1.5, 0., 0., 1.), Some(vec![(bounds, 0.), (bounds, 1.5)]));
+}
+
+#[test]
+fn a_zoomed_border_follows_the_fractional_box_on_a_single_density_display() {
+    let bounds = rect(0., 16., 82., 48.);
+    assert_eq!(fractional_box([1.25, 1.], [82., 48.], 1.5, 0., 0., 1.), Some(vec![(bounds, 0.), (bounds, 1.5)]));
+}
+
+#[test]
+fn a_border_wider_than_its_fractional_box_leaves_only_the_fill() {
+    assert_eq!(fractional_box([1., 2.], [4.25, 48.], 6., 10., 0., 1.), Some(vec![(rect(10., 16., 4.25, 48.), 0.)]));
+}
+
+#[test]
+fn a_fractional_box_without_a_border_stays_flat() {
+    assert_eq!(fractional_box([1., 2.], [82.5, 48.3], 0., 0., 0., 1.), None);
+}
+
+#[test]
+fn a_border_follows_a_box_offset_between_pixels() {
+    let paths = fractional_box([1., 1.], [82., 48.], 1.5, 0., 0.35, 1.).unwrap();
+    assert_eq!(paths.len(), 2);
+    for ((bounds, width), expected) in paths.into_iter().zip([0., 1.5]) {
+        assert!((f32::from(bounds.origin.x) - 0.35).abs() < 0.00001);
+        assert_eq!(bounds, rect(f32::from(bounds.origin.x), 16., 82., 48.));
+        assert_eq!(width, expected);
+    }
+}
+
+#[test]
+fn an_invisible_fractional_border_stays_flat() {
+    assert_eq!(fractional_box([1., 1.], [82.5, 48.], 1.5, 0., 0., 0.), None);
 }

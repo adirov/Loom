@@ -293,6 +293,12 @@ fn picture_pages_match_the_desktop_at_both_scales() {
         for (scale, expected) in [(1., one), (2., two)] {
             let result = sample(source, scale, w.parse().unwrap(), h.parse().unwrap());
             match result {
+                Ok(layer) if name == "tint" => {
+                    assert!(
+                        layer.bgra().iter().any(|&byte| byte != 0),
+                        "{name} {scale}x"
+                    )
+                }
                 Ok(layer) => assert_eq!(
                     desktop_difference(layer.bgra(), &mut reference),
                     expected,
@@ -306,6 +312,40 @@ fn picture_pages_match_the_desktop_at_both_scales() {
         }
     }
     assert!(reference.is_empty());
+}
+
+#[test]
+fn a_tinted_picture_replaces_the_bitmap_colour() {
+    let result = paint_with_pictures(
+        Surface {
+            width: 4.,
+            height: 2.,
+            scale: 1.,
+            effects: true,
+        },
+        DisplayList {
+            commands: &[Command::Picture(0)],
+            pictures: &[Picture {
+                tint: Some(0xff0000ff),
+                ..picture()
+            }],
+            ..DisplayList::default()
+        },
+        RuntimeFrame {
+            display: &Display::default(),
+            resources: &(),
+        },
+        None,
+        &Tile,
+    )
+    .unwrap();
+    assert_eq!(
+        result.bgra(),
+        &[
+            0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 0, 0, 0, 0, 128, 128, 0, 0,
+            128, 128, 0, 0, 128, 128, 0, 0, 255, 255,
+        ]
+    );
 }
 
 #[test]

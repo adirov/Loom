@@ -132,6 +132,20 @@ impl TitleWheel {
         None
     }
 
+    pub fn finish(&mut self, scroll: impl FnOnce(InstanceId, f64)) -> Option<Point> {
+        let (id, _) = self.turned.take()?;
+        let mut axis = std::mem::take(&mut self.axis);
+        if axis.axis.is_some() {
+            return None;
+        }
+        let movement = axis.advance(0., 0., true).filter(|m| m.distance != 0.)?;
+        if movement.axis == Axis::Vertical {
+            return Some(Point { x: 0., y: movement.distance });
+        }
+        scroll(id, movement.distance);
+        None
+    }
+
     pub fn route(
         &mut self,
         event: WheelEvent,

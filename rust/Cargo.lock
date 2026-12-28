@@ -326,6 +326,7 @@ version = "0.1.0"
 dependencies = [
  "loom-aseprite-import",
  "loom-audio-payload",
+ "loom-code-editor",
  "loom-compiler",
  "loom-gltf",
  "loom-model-payload",

@@ -46,7 +46,7 @@ impl PageLayout {
         if !self.native_loops {
             let asked = [bars.shown.map(|id| (id, None)), faded.map(|(id, at)| (id, Some(at)))];
             for (shown, (id, left)) in shown.iter_mut().zip(asked).filter_map(|(shown, asked)| Some((shown, asked?))) {
-                let Some(element) = self.live(id).filter(|&e| self.layout.tree.n(e).kind == Kind::Scroll) else { continue };
+                let Some(element) = self.live(id).filter(|&e| matches!(self.layout.tree.n(e).kind, Kind::Scroll | Kind::TokenField)) else { continue };
                 *shown = self.scroller_insets(session, element)?.map(|insets| Shown { element, insets, left });
             }
         }
@@ -72,7 +72,9 @@ impl PageLayout {
     pub(super) fn put_scroller(&self, e: u32, frame: Frame, pen: &mut Pen<'_>) {
         let Some(shown) = self.scrollers.shown.iter().flatten().find(|shown| shown.element == e) else { return };
         let position = scroll_position(&self.layout.tree, e).0;
-        let Some(bar) = Scroller::over(&position, shown.insets) else { return };
+        let holds_tokens = self.layout.tree.n(e).kind == Kind::TokenField;
+        let margin = if holds_tokens { Scroller::TOKENS_MARGIN } else { 0.0 };
+        let Some(bar) = Scroller::over(&position, shown.insets, margin) else { return };
         let age = shown.left.map(|left| self.scrollers.now - left);
         let strength = age.map_or(1.0, |age| Scroller::strength(age, HOLD, FADE));
         if strength <= 0.0 {
@@ -81,7 +83,12 @@ impl PageLayout {
         if let Some(age) = age {
             pen.again(if age < HOLD { HOLD - age } else { FRAME });
         }
-        let width = if age.is_none() { Scroller::HOVER_WIDTH } else { Scroller::WIDTH };
+        let width = match (holds_tokens, age.is_none()) {
+            (false, false) => Scroller::WIDTH,
+            (false, true) => Scroller::HOVER_WIDTH,
+            (true, false) => Scroller::TOKENS_WIDTH,
+            (true, true) => Scroller::TOKENS_HOVER_WIDTH,
+        };
         let height = bar.length(position.value);
         let knob = Frame {
             x: frame.x + frame.width - Scroller::INSET - width,

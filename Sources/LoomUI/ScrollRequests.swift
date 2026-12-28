@@ -17,7 +17,7 @@ extension LoomView {
     func performScrollRequests() {
         guard !scrollRequests.isEmpty else { return }
         let requests = scrollRequests; scrollRequests.removeAll()
-        if loomRustControls, let page = rustPage, page.isLive {
+        if let page = rustPage, page.isLive {
             updateNow()
             for request in requests where !page.enqueue(request) { withSwiftScrollSync { performScroll(request) } }
             page.sync(.scroll); page.flushPendingSync(); return

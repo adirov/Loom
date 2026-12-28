@@ -9,7 +9,7 @@ use std::{
 
 mod wayland;
 
-pub use wayland::{heard, token, turned};
+pub use wayland::{heard, keep_awake, token, turned};
 
 const LIFETIME: Duration = Duration::from_secs(5);
 const TOKEN_LIMIT: usize = 1024;

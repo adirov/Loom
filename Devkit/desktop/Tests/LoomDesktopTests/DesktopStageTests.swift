@@ -959,21 +959,9 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     func testAMenuIsDrawnOverThePageAndPicksWithTheMouse() throws {
         let root = try startList()
-        let rows = try LoomCompiler.compile("""
-        state items = []
-        state selected = -1
-        state hovered = -1
-        state scrolls = false
-        VStack(spacing: 0) { for item, i in items { Rect().frame(width: 160, height: 28).onTap { emit("menuPick", i) }.id("menu.\\(i)") } }.frame(width: 160)
-        """)
-        let context = root.document.context
-        var picked: [[Int]] = [], content: LoomView?, menu: LoomMenuPresenter?, now = LoomHostMotion.now()
+        var picked: [[Int]] = [], menu: LoomMenuPresenter?, now = LoomHostMotion.now()
         root.document.onHostSecondaryPointer = { event, _ in
-            menu = LoomMenuPresenter(entries: ["Reply", "Copy"].map { LoomMenuEntry(title: $0) }, style: .init(backdrop: .veil, dark: false, fill: .white)) { items in
-                let view = LoomView(document: rows, context: context, initialState: ["items": items], trust: .app, rendersInitially: false)
-                content = view
-                return view
-            }
+            menu = try? self.makeMenu(["Reply", "Copy"].map { LoomMenuEntry(title: $0) }, context: root.document.context)
             menu?.onPick = { picked.append($0) }
             menu?.show(event: event, from: root.document)
             return true
@@ -983,7 +971,7 @@ final class DesktopStageTests: LayerWindowTestCase {
             mouse(1, 60, 200, 1, 1, 0)
             now += seconds
             settle()
-            let view = try XCTUnwrap(content)
+            let view = try XCTUnwrap(menu?.levels.first?.content)
             XCTAssertTrue(stage.screen.nestedScreens.contains { $0 === view.surface })
             XCTAssertEqual((stage.screen.runtime.value(of: "views")?.asList ?? []).compactMap { $0.fields?["scaleX"]?.asDouble }.min() ?? 0, scale, accuracy: 0.01)
             let row = view.convert(view.rect(of: try XCTUnwrap(view.element(id: "menu.1"))), to: nil)
@@ -1200,10 +1188,7 @@ final class DesktopStageTests: LayerWindowTestCase {
             return false
         }
         defer { monitor.cancel() }
-        let left = UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: "left")))
-        key(0, left, 4)
-        key(0, left, 4 | 32)
-        key(0, left, 0)
+        for modifiers: UInt32 in [4, 4 | 32, 0] { try press("left", modifiers) }
         XCTAssertEqual(heard, ["123 true false", "123 true true", "123 false false"])
     }
 
@@ -1227,8 +1212,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         _ = try startList()
         var seen: [Bool] = []
         LoomView.windowBridge.setKeyHandler(window, self, 103, .low, nil) { event in seen.append(event.isARepeat); return .invoked }
-        let code = UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: "f11")))
-        for modifiers: UInt32 in [0, 32] { key(0, code, modifiers) }
+        for modifiers: UInt32 in [0, 32] { try press("f11", modifiers) }
         XCTAssertEqual(seen, [false, true])
     }
 
@@ -1301,21 +1285,20 @@ final class DesktopStageTests: LayerWindowTestCase {
         let page = try shownView(source)
         XCTAssertTrue(window.makeFirstResponder(page))
         let escape = try XCTUnwrap(LoomKeyNames.code(of: "escape"))
-        let code = UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: "escape")))
         let calendar = NSObject()
         var heard: [String] = []
         window.router.setKey(escape, with: self, priority: .modal) { _ in heard.append("sheet"); return .rejected }
         window.router.setKey(escape, with: calendar, priority: .modal) { _ in heard.append("calendar"); return .invoked }
-        key(0, code, 0)
+        try press("escape")
         XCTAssertEqual(heard, ["calendar"])
         XCTAssertEqual(page.runtime.value(of: "count"), .int(0))
         window.router.removeKey(escape, of: calendar)
-        key(0, code, 0)
+        try press("escape")
         XCTAssertEqual(heard, ["calendar", "sheet"])
         XCTAssertEqual(page.runtime.value(of: "count"), .int(1))
         page.routesKeys = false
         draw()
-        key(0, code, 0)
+        try press("escape")
         XCTAssertEqual(heard, ["calendar", "sheet", "sheet"])
     }
 
@@ -1330,11 +1313,10 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertTrue(view.isComposingText)
         var heard = 0
         window.router.setKey(try XCTUnwrap(LoomKeyNames.code(of: "escape")), with: self, priority: .modal) { _ in heard += 1; return .invoked }
-        let code = UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: "escape")))
-        key(0, code, 0)
+        try press("escape")
         XCTAssertFalse(view.isComposingText)
         XCTAssertEqual(heard, 0)
-        key(0, code, 0)
+        try press("escape")
         XCTAssertEqual(heard, 1)
     }
 
@@ -7167,8 +7149,6 @@ final class DesktopStageTests: LayerWindowTestCase {
         }
         return Walk(window: window, stage: stage, views: views)
     }
-
-    private func press(_ name: String, _ modifiers: UInt32 = 0) throws { key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: name), name)), modifiers) }
 
     private func holder(_ walk: Walk) -> String? {
         walk.views.lazy.compactMap { $0.value.surface as? Screen }.first { $0.holdsKeyboard }.flatMap { ($0.painter.field?.element ?? $0.focused)?.style.id }

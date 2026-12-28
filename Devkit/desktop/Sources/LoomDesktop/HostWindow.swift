@@ -161,6 +161,13 @@ extension Desktop {
     static var layersChanged: (() -> Void)?
     static var documents: Documents? { window.documents }
     static var document: Screen? { documents?.top?.screen ?? screen }
+    private static weak var returnOwner: AnyObject?
+
+    static func dropsReturn(isRepeat: Bool) -> Bool {
+        let owner = stage?.keyOwner ?? documents?.top as? DocumentQuestion ?? window
+        if !isRepeat { returnOwner = owner }
+        return returnOwner !== owner
+    }
 
     static func holder(of id: String) -> Screen? { documents?.holder(of: id) ?? stage?.holder(of: id) ?? screen }
 

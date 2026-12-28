@@ -15,8 +15,6 @@ final class KeyReleaseStageTests: WindowStageTestCase {
         super.tearDown()
     }
 
-    private func press(_ name: String, modifiers: UInt32 = 0) throws { key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: name))), modifiers) }
-
     func testAWindowHearsAReleasedKeyWithoutAFocusedView() throws {
         window.router.setKey(49, with: self, priority: .modal) { [unowned self] _ in
             heard.append("down")
@@ -33,6 +31,23 @@ final class KeyReleaseStageTests: WindowStageTestCase {
         XCTAssertEqual(heard, ["down", "up 49", "down", "up 49"])
     }
 
+    func testAHeldReturnKeyStaysWithThePartOfTheWindowItWasPressedIn() throws {
+        let chat = NSObject(), question = NSObject()
+        func show(_ part: NSObject, _ name: String) {
+            window.router.setResponder(with: part, priority: .modal) { nil }
+            window.router.setKey(36, with: part, priority: .modal) { [unowned self] _ in heard.append(name); return .invoked }
+        }
+        show(chat, "chat")
+        for modifiers: UInt32 in [0, 32, 48] { try press("enter", modifiers) }
+        show(question, "question")
+        for modifiers: UInt32 in [32, 48] { try press("enter", modifiers) }
+        XCTAssertEqual(heard, ["chat", "chat", "chat"])
+        for modifiers: UInt32 in [0, 32] { try press("enter", modifiers) }
+        window.router.removeAll(of: question)
+        for modifiers: UInt32 in [32, 0] { try press("enter", modifiers) }
+        XCTAssertEqual(heard.dropFirst(3), ["question", "question", "chat"])
+    }
+
     func testAReleasedKeyLeavesTheHeldModifiers() throws {
         let monitor = LoomPortableInput.shared.monitor([.keyUp]) { [unowned self] in
             heard.append($0.eventModifiers.contains(.shift) ? "with Shift" : "alone")
@@ -40,7 +55,7 @@ final class KeyReleaseStageTests: WindowStageTestCase {
         }
         defer { monitor.cancel() }
         key(1, 0, 1)
-        try press("left", modifiers: 1)
+        try press("left", 1)
         keyUp("left")
         XCTAssertEqual(LoomPortableInput.shared.modifiers, .shift)
         key(1, 0, 0)

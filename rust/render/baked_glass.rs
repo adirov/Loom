@@ -47,18 +47,16 @@ impl Painter<'_> {
 }
 
 fn rim(canvas: Canvas, panel: BoxShape, radius: f64, dark: bool) {
-    let height = panel.frame.height;
-    if panel.frame.width <= 1. || height <= 1. || canvas.alpha <= 0. {
+    if canvas.alpha <= 0. {
         return;
     }
-    let edge = (radius / height).min(0.5);
-    let share = radius / (2. * radius + 1.);
-    let (top, bottom) = if dark { (0.22, 0.06) } else { (0.9, 0.35) };
+    let Some(stops) = loom_render::glass::baked_rim_stops(panel, radius, dark) else {
+        return;
+    };
     super::super::transform::contour(Quad { shape: panel, ..Default::default() }, 0.5, canvas.t);
     host::loom_gradient(180.);
-    for (at, progress) in [(0., 0.), (edge, share), (1. - edge, 1. - share), (1., 1.)] {
-        let alpha = top + (bottom - top) * progress;
-        host::loom_gradient_stop(at as f32, packed([1., 1., 1., alpha], canvas.alpha));
+    for (at, color) in stops {
+        host::loom_gradient_stop(at, packed(color, canvas.alpha));
     }
     host::loom_path_stroke(0, canvas.t.magnitude() as f32, 0, 0);
 }

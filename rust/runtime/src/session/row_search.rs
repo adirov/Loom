@@ -207,13 +207,8 @@ impl Session<'_> {
             }
             return Ok(false);
         }
-        for prop in self.properties().iter().filter(|p| p.key == ID) {
-            if match prop.value {
-                Value::String(key) => values.key(key)? == name,
-                value => values.canonical(&values.text(value)?)? == name,
-            } {
-                return Ok(true);
-            }
+        if self.has_built_element(id)? {
+            return Ok(true);
         }
         for list in self.frame.lists.values() {
             if list.window.range.len() + list.window.retained.len() < list.count as usize {
@@ -221,6 +216,20 @@ impl Session<'_> {
                 if self.document.tree.holds(instance.node, |key| key == ID) {
                     return Ok(true);
                 }
+            }
+        }
+        Ok(false)
+    }
+
+    pub fn has_built_element(&self, id: &str) -> Result<bool> {
+        let values = self.values();
+        let name = values.canonical(id)?;
+        for prop in self.properties().iter().filter(|p| p.key == ID) {
+            if match prop.value {
+                Value::String(key) => values.key(key)? == name,
+                value => values.canonical(&values.text(value)?)? == name,
+            } {
+                return Ok(true);
             }
         }
         Ok(false)

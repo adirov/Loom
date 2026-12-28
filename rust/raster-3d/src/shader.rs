@@ -176,10 +176,13 @@ impl Frame {
                 }
                 *cost *= program.cost();
             }
-            if let Some(shift) = costs.iter().position(|&cost| cost <= budget) {
-                budget -= costs[shift];
-                self.samples[i] = Some(Samples::new([left, top, right, bottom], costs, shared_from, shift));
-            }
+            // Keep an oversized material alive at its coarsest level. Dropping it
+            // when no sampling level fits the remaining budget makes the whole
+            // surface render as the flat fallback colour. A coarse first pass is
+            // still useful, and `finer_bands` can refine it when budget permits.
+            let shift = costs.iter().position(|&cost| cost <= budget).unwrap_or(costs.len() - 1);
+            budget = (budget - costs[shift]).max(0.);
+            self.samples[i] = Some(Samples::new([left, top, right, bottom], costs, shared_from, shift));
         }
     }
 
@@ -371,6 +374,67 @@ impl Frame {
         }
         let mut edges = samples.edges.lock().unwrap_or_else(|e| e.into_inner());
         Some(*edges.entry((at, owner)).or_insert_with(shade))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Projected, Surface, Triangle, geometry::Edge, geometry::Face};
+    use std::sync::Arc;
+
+    #[derive(Debug)]
+    struct ExpensiveShader;
+
+    impl MaterialShader for ExpensiveShader {
+        fn cost(&self) -> f64 {
+            1e12
+        }
+
+        fn shade(&self, _point: MaterialPoint) -> [f32; 4] {
+            [1., 0., 0., 1.]
+        }
+    }
+
+    #[test]
+    fn oversized_shader_keeps_a_coarse_pass() {
+        let mut frame = Frame::default();
+        frame.width = 800;
+        frame.height = 800;
+        frame.surfaces.push(Surface { shader: Some(Arc::new(ExpensiveShader)), ..Surface::default() });
+        frame.vertices = vec![
+            Projected { screen: [0., 0., 0., 1.], ..Projected::default() },
+            Projected { screen: [800., 0., 0., 1.], ..Projected::default() },
+            Projected { screen: [0., 800., 0., 1.], ..Projected::default() },
+        ];
+        let face = Face {
+            even: None,
+            min_x: 0,
+            max_x: 799,
+            min_y: 0,
+            max_y: 799,
+            edges: [
+                Edge::new([0., 0.], [800., 0.]),
+                Edge::new([800., 0.], [0., 800.]),
+                Edge::new([0., 800.], [0., 0.]),
+            ],
+            depth: [0., 0., 0.],
+        };
+        frame.triangles.push(Triangle {
+            vertices: [0, 1, 2],
+            surface: 0,
+            face,
+            turned: false,
+            fog_base: None,
+            weight: [0.; 3],
+            weight_x: [0.; 3],
+            weight_y: [0.; 3],
+        });
+
+        frame.prepare_shaders();
+
+        let samples = frame.samples[0].as_ref().expect("oversized shader must remain active");
+        assert!(samples.shift > 0, "the first pass should be coarse when the budget is exhausted");
     }
 }
 

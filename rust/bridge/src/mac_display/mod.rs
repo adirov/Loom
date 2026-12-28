@@ -29,7 +29,7 @@ use crate::{LoomBridgeAnswer, find, keep, with_page_snapshot};
 use loom_render::page_paint::PagePaint;
 use loom_runtime::display::{Affine, AlphaFilter, Effect, Grid, Loop, LoopPart, MaskKind, MaskOperand, Mixing, Op, Outline, Scene, Shell, Step};
 use loom_runtime::hashing::{Map, Set};
-use loom_runtime::layout::tree::Kind;
+use loom_runtime::layout::tree::{Kind, NIL};
 use loom_runtime::model::{Frame, Value};
 use loom_runtime::page::Snapshot;
 use std::{collections::HashMap, sync::Mutex};
@@ -2660,6 +2660,49 @@ pub(crate) fn letters(handle: u64, page: u64, node: u32, ordinal: u32) -> Option
     let state = state.try_lock().ok()?;
     let mut nodes = state.previous.nodes.iter();
     nodes.find(|(_, node)| node.style.kind == 9 && node.identity == identity).map(|(id, _)| *id)
+}
+
+#[repr(C)]
+#[derive(Default, Debug, PartialEq)]
+pub(crate) struct Viewport {
+    pub(crate) last: u64,
+    pub(crate) frame: [f64; 4],
+}
+
+pub(crate) fn viewport(handle: u64, page: u64, scroll: u32) -> Option<Viewport> {
+    let state = find::<Mutex<Presenter>>(handle)?;
+    let state = state.try_lock().ok()?;
+    let nodes = &state.previous.nodes;
+    with_page_snapshot(page, |s| {
+        let scroll = s.layout.element(scroll as usize)?;
+        let holds = |id: u64, node: &Node| {
+            let own = (!is_root(id)).then(|| s.layout.element(node.instance as usize)).flatten();
+            own.is_some_and(|e| s.layout.is_inside(e, scroll))
+        };
+        let at = nodes.iter().rposition(|(id, node)| holds(*id, node))?;
+        let mut last = nodes[at].0;
+        for (id, node) in nodes[..at].iter().rev() {
+            if node.children.contains(&last) {
+                if !holds(*id, node) {
+                    let is_own = !is_root(*id) && s.layout.element(node.instance as usize) == Some(scroll);
+                    let shown = |child: &&u64| is_own || nodes.iter().rev().any(|(id, node)| id == *child && holds(*id, node));
+                    last = *node.children.iter().rev().find(shown)?;
+                    break;
+                }
+                last = *id;
+            }
+        }
+        let tree = &s.layout.layout.tree;
+        let mut frame = tree.n(scroll).frame;
+        let mut at = tree.n(scroll).parent;
+        while at != NIL {
+            let (outer, offset) = (tree.n(at).frame, tree.offset(at));
+            frame.x += outer.x - offset.x;
+            frame.y += outer.y - offset.y;
+            at = tree.n(at).parent;
+        }
+        Some(Viewport { last, frame: [frame.x, frame.y, frame.width, frame.height] })
+    })?
 }
 
 pub(crate) fn route(handle: u64, page: u64, index: usize, element: Option<(u32, u32)>) -> Option<()> {

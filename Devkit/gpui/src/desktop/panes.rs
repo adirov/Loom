@@ -97,6 +97,10 @@ pub fn is_opening() -> bool {
     !(OPENING.with_borrow(Vec::is_empty) && ASKED.with_borrow(Vec::is_empty))
 }
 
+pub fn has_others(id: u32) -> bool {
+    is_opening() || OPEN.with_borrow(|open| open.iter().any(|pane| pane.id != id && !place::floats(pane.id)))
+}
+
 pub fn free() -> u32 {
     OPEN.with_borrow(|open| open.iter().map(|pane| pane.id + 1).max().unwrap_or(0))
 }
@@ -166,6 +170,7 @@ pub fn failed(id: u32) {
     OPENING.with_borrow_mut(|opening| opening.retain(|opening| *opening != id));
     CLOSING.with_borrow_mut(|closing| closing.retain(|closing| *closing != id));
     if !is_open(id) {
+        super::stay::closed(id);
         wm::closed(id);
         gone(id);
     }

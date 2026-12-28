@@ -112,6 +112,10 @@ impl PageLayout {
     pub fn uncovered(&self, element: u32) -> f64 {
         self.uncovered_texts.0.get(&element).map_or(0., |text| text.shown * text.shown * (3. - 2. * text.shown))
     }
+
+    pub fn is_uncovered(&self, element: u32) -> bool {
+        self.uncovered_texts.holds(element)
+    }
 }
 
 #[cfg(test)]

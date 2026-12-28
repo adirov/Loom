@@ -46,11 +46,17 @@ pub(crate) struct Sweep<'a> {
     chunk_shapes: HashMap<(usize, u32, u32), u32>,
     seen_chunks: Vec<bool>,
     list_slack: Option<u32>,
+    mutated_old: Vec<(u32, u32)>,
 }
 
 impl Arena {
     pub(crate) fn sweep(&mut self, mark: ArenaMark) -> Sweep<'_> {
         let list_slack = self.list_slack.map(|(start, _)| start);
+        let mutated_old = std::mem::take(&mut self.mutated_old_lists)
+            .into_iter()
+            .filter(|&first| (first as usize) < mark.items)
+            .map(|first| (first, 0u32))
+            .collect();
         let text = self.ends[..mark.ends].last().copied().unwrap_or(0) as usize;
         let chunks = self.chunks.split_off(mark.chunks);
         let young = Young {
@@ -75,6 +81,7 @@ impl Arena {
             chunk_shapes: HashMap::new(),
             seen_chunks: Vec::new(),
             list_slack,
+            mutated_old,
             arena: self,
             mark,
             young,
@@ -211,6 +218,7 @@ impl Arena {
             chunk_shapes: HashMap::new(),
             seen_chunks,
             list_slack: old.list_slack.map(|(start, _)| start),
+            mutated_old: Vec::new(),
             arena: self,
             mark,
             young,
@@ -220,6 +228,11 @@ impl Arena {
 
 impl Drop for Sweep<'_> {
     fn drop(&mut self) {
+        for &(first, swept) in &self.mutated_old {
+            if swept > 0 && !self.arena.mutated_old_lists.contains(&first) {
+                self.arena.mutated_old_lists.push(first);
+            }
+        }
         if self.seen_chunks.is_empty() {
             return;
         }
@@ -476,6 +489,18 @@ impl Sweep<'_> {
             return TableRange { start, count: 0 };
         }
         if (first as usize) < self.mark.items {
+            if let Some((_, swept)) = self.mutated_old.iter_mut().find(|(start, _)| *start == first) {
+                let from = *swept as usize;
+                let end = range.count as usize;
+                if from < end {
+                    *swept = range.count;
+                    for at in from..end {
+                        let value = self.arena.items[first as usize + at];
+                        let moved = self.value(value);
+                        self.arena.items[first as usize + at] = moved;
+                    }
+                }
+            }
             return range;
         }
         let known = self.lists.get(&(first, range.count)).copied();
@@ -663,5 +688,56 @@ mod tests {
         arena.compact(ArenaMark::default()).values(&mut empty);
         assert_eq!(arena.chunk_count(), 0);
         assert!(arena.used_bytes() < 256);
+    }
+
+    #[test]
+    fn old_mutated_lazy_list_survives_sweeps_and_keeps_append_slack() {
+        let constants = Constants::default();
+        let mut arena = Arena {
+            app: true,
+            ..Default::default()
+        };
+        let list = import_test_lazy(&mut arena, &constants, 10, 64);
+        let Value::List(mut range) = list else { panic!() };
+        assert!(arena.list_append_room(range) >= 64);
+        let mark = arena.mark();
+        let start = (range.start - DYNAMIC) as usize;
+        let Value::Record(first_rec) = arena.list_item(start, 0) else { panic!() };
+        let edited = arena.with_field(first_rec, 0, Value::Int(777)).unwrap();
+        let appended = Input::Record(&[("id", Input::Int(999)), ("label", Input::Text("tail"))])
+            .value(&constants, &mut arena)
+            .unwrap();
+        for _ in 0..32 {
+            arena.push_text("discarded temporary string").unwrap();
+        }
+        arena.set_list_item(start, 0, edited);
+        arena.set_list_item(start, range.count as usize, appended);
+        range.count += 1;
+        arena.note_old_list_mutated(range, mark);
+
+        let mut held = [Value::List(range), Value::List(TableRange { count: 64, ..range })];
+        arena.sweep(mark).values(&mut held);
+        assert_eq!(held[0], Value::List(range));
+        assert!(arena.list_append_room(range) >= 63);
+
+        for _ in 0..32 {
+            arena.push_text("more discarded temporary string").unwrap();
+        }
+        arena.sweep(mark).values(&mut held);
+
+        let view = Values { constants: &constants, arena: &arena };
+        let items = view.list(range).unwrap();
+        assert_eq!(items.len(), 65);
+        assert_eq!(view.text(items[0]).unwrap(), "{id: 777, label: row-10}");
+        assert_eq!(view.text(items[1]).unwrap(), "{id: 11, label: row-11}");
+        assert_eq!(view.text(items[64]).unwrap(), "{id: 999, label: tail}");
+
+        arena.compact(mark).values(&mut held);
+        let Value::List(compacted) = held[0] else { panic!() };
+        let view = Values { constants: &constants, arena: &arena };
+        let items = view.list(compacted).unwrap();
+        assert_eq!(items.len(), 65);
+        assert_eq!(view.text(items[0]).unwrap(), "{id: 777, label: row-10}");
+        assert_eq!(view.text(items[64]).unwrap(), "{id: 999, label: tail}");
     }
 }

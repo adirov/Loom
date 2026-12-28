@@ -22,10 +22,15 @@ impl Bars {
 }
 
 impl Scene<'_> {
+    pub(super) fn above(&self, instance: u32) -> impl Iterator<Item = u32> {
+        std::iter::successors(Some(instance), |&at| self.tree.nodes[at as usize].parent.filter(|p| *p < at))
+    }
+
     pub(super) fn scroller(&self, instance: u32) -> Option<(ScrollPosition, Scroller)> {
         let t = self.targets.get(instance as usize)?;
-        let s = t.scroll?;
-        let bar = Scroller::over(&s, t.scroller_insets)?;
+        let s = t.tokens.or(t.scroll)?;
+        let margin = if t.tokens.is_some() { Scroller::TOKENS_MARGIN } else { 0. };
+        let bar = Scroller::over(&s, t.scroller_insets, margin)?;
         (!t.hides_indicators && !t.control.busy).then_some((s, bar))
     }
 
@@ -39,7 +44,7 @@ impl Scene<'_> {
             let Some(t) = self.targets.get(hit.instance as usize) else {
                 return false;
             };
-            let scrolls = t.scroll.is_some_and(|s| !s.horizontal && s.furthest > 0.);
+            let scrolls = t.tokens.or(t.scroll).is_some_and(|s| !s.horizontal && s.furthest > 0.);
             if scrolls
                 || t.covers
                 || t.swallows_scroll

@@ -88,6 +88,7 @@ extension Screen {
 
     public func exit(at point: CGPoint? = nil, whileScrolling: Bool = false) {
         stopInput(at: point, whileScrolling: whileScrolling)
+        hostedPointer([[.int(2), .double(-1), .double(-1), .null, .bool(false)]], at: .zero, modifiers: 0)
         hover(nil, leavingAt: point)
     }
 
@@ -97,6 +98,7 @@ extension Screen {
             endScrollRoute(.cancelled)
             scrollRouter.reset()
             titleWheel = TitleWheel()
+            endRustWheel(16)
             painter.swipes.lift(cancelled: true)
         }
         painter.presses.track(inside: false, at: clock.now)

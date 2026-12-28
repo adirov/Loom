@@ -99,6 +99,10 @@ fn attached(tree: &Tree, e: u32) -> Option<[f64; 2]> {
 
 fn read_scroll(tree: &Tree, e: u32, node: &mut HitNode, target: &mut Target) {
     let (position, offset, insets) = scroll_position(tree, e);
+    if tree.n(e).kind == Element::TokenField {
+        target.tokens = Some(position).filter(|s| s.furthest > 0. && !target.control.disabled);
+        return;
+    }
     node.scroll_offset = Some(offset);
     target.insets = insets;
     target.scroll = Some(position);
@@ -931,6 +935,10 @@ impl ControlPage {
                 &mut self.allows,
                 &mut self.embed_states,
             )?);
+            if n.kind == Element::TokenField {
+                read_scroll(tree, e, &mut node, &mut target);
+                self.scrolls.push(Scrolled { instance: index as u32, element: e, page: attached(tree, e) });
+            }
             target.is_shut_field = target.control.disabled
                 && matches!(n.kind, Element::TextField | Element::SearchField | Element::TokenField);
             target.takes_text = n.kind == Element::Text && !target.control.disabled
@@ -1321,7 +1329,7 @@ impl ControlPage {
             return Err(error);
         }
         if charts {
-            super::charts::click(page, session, &scene, controls.changes_mut())?;
+            dirty |= super::charts::click(page, session, &scene, controls.changes_mut())?;
         }
         for index in 0..controls.changes().len() {
             if let Change::ChooseToken { instance, .. } = controls.changes()[index] {
@@ -1886,11 +1894,14 @@ impl ControlPage {
             .map(|index| index as u32)
     }
 
-    pub fn frame_for_identity(
-        &self,
-        identity: crate::identity::InstanceId,
-    ) -> Option<crate::model::Frame> {
-        self.find(identity).map(|index| self.absolute_frame(index))
+    pub fn is_over(&mut self, identity: crate::identity::InstanceId, point: Point) -> bool {
+        let Some((index, scene)) = self.find(identity).zip(self.scene()) else {
+            return false;
+        };
+        let size = scene.tree.nodes[index as usize].frame;
+        super::hit::HitWalk::default()
+            .point_inside(&scene.tree, scene.root, index, point)
+            .is_some_and(|p| (0.0..size.width).contains(&p.x) && (0.0..size.height).contains(&p.y))
     }
 
     pub fn tooltip_for_identity(

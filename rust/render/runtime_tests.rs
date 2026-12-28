@@ -1381,6 +1381,50 @@ fn bare_path_mask_fill_applies_canvas_alpha() {
 }
 
 #[test]
+fn a_quote_of_a_faded_text_rounds_its_colors_only_once() {
+    use super::super::super as host;
+    use loom_render::{page_text::QuoteBox, quote_bar::QuoteBar};
+    struct Quoted([QuoteBox; 1]);
+    impl loom_render::runtime::Bindings for Quoted {
+        fn text(&self, _: &DisplayLayer, _: Frame, _: Rgba, _: Align) -> Result<&[TextLine], Error> {
+            Ok(&[])
+        }
+        fn text_quotes(&self, _: &DisplayLayer) -> Result<&[QuoteBox], Error> {
+            Ok(&self.0)
+        }
+    }
+    let frame = Frame { x: 0., y: 0., width: 60., height: 40. };
+    let blue = |alpha| [0., 0., 1., alpha];
+    let resources = Quoted([QuoteBox {
+        frame,
+        fill: blue(0.1),
+        header: Some(blue(0.18)),
+        bar: QuoteBar::new(blue(0.9), Some(blue(0.2)), None),
+    }]);
+    let mut display = Display::default();
+    display.layers.push(DisplayLayer { element: 0, instance: 0, frame, clip: frame, opacity: 1., ops: 0 });
+    display.ops.push(Op::Text { frame, color: [1.; 4], align: Align::Start });
+    let _capture = Capture::open(60., 40., 1.).unwrap();
+    let mut local = Stage::default();
+    host::swap(&mut local);
+    host::begin(rect(0., 0., 60., 40.), 1.);
+    let mut batch = Batch::new(DisplayList::default(), false);
+    let input = RuntimeFrame { display: &display, resources: &resources };
+    runtime_batch::draw(&mut batch, input, &display.layers[0], &display.ops, 0.25, None).unwrap();
+    let built = host::end();
+    host::swap(&mut local);
+    let alphas: Vec<_> = built
+        .items()
+        .iter()
+        .filter_map(|item| match &item.shape {
+            Shape::Quad(_, _, Fill::Solid(color), _, _) | Shape::Path(_, Fill::Solid(color)) => Some((color.a * 255.).round() as u32),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(alphas, [6, 11, 11, 57, 57, 57]);
+}
+
+#[test]
 fn faded_segment_labels_pass_canvas_alpha_as_text_opacity() {
     use super::super::super as host;
     use loom_render::drawing::{Command as SceneCommand, Scene, Step};

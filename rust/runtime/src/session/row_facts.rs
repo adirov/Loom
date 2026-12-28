@@ -41,8 +41,14 @@ impl RowFacts {
                 known.splice(from..to, news.iter().copied());
             }
         }
+        if grown > through - old.start {
+            crate::values::room(&mut self.keys, grown - (through - old.start));
+        }
         self.keys.splice(old.start..through, news.keys);
         if !self.heights.is_empty() || !news.heights.is_empty() {
+            if news.heights.len() > through - old.start {
+                crate::values::room(&mut self.heights, news.heights.len() - (through - old.start));
+            }
             self.heights.splice(old.start..through, news.heights);
         }
         debug_assert_eq!(self.keys.len(), old.start + grown + kept);

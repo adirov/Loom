@@ -17,8 +17,12 @@ pub struct Line {
 
 pub trait ShapedField {
     fn glyph_x(&self, line: usize, byte: usize) -> f64;
-    fn caret_places(&self, _line: usize) -> Option<&CaretPlaces> {
+    fn byte_at(&self, line: usize, x: f64) -> usize;
+    fn caret_places(&self, _line: usize) -> Option<CaretPlaces> {
         None
+    }
+    fn is_right_to_left(&self, _line: usize) -> bool {
+        false
     }
     fn caret_x(&self, line: usize, unit: usize) -> Option<f64> {
         self.caret_places(line)?.place(unit).map(|place| place.x)
@@ -127,7 +131,7 @@ pub struct FieldLayout<'a, S> {
 }
 
 impl<S> FieldLayout<'_, S> {
-    fn byte(&self, unit: usize) -> usize {
+    pub(super) fn byte(&self, unit: usize) -> usize {
         match self.bytes {
             FieldBytes::Plain { prefix } => prefix.saturating_add(self.edit.byte(unit)),
             FieldBytes::Secure { grapheme_ends } => grapheme_ends
@@ -136,7 +140,7 @@ impl<S> FieldLayout<'_, S> {
         }
     }
 
-    fn lead(&self, line: Line) -> f64 {
+    pub(super) fn lead(&self, line: Line) -> f64 {
         self.placement.left + self.placement.hang + line.lead
     }
 }
@@ -267,6 +271,9 @@ mod tests {
     impl ShapedField for Shape {
         fn glyph_x(&self, _: usize, byte: usize) -> f64 {
             byte as f64 * 3.0
+        }
+        fn byte_at(&self, _: usize, x: f64) -> usize {
+            (x / 3.0).round() as usize
         }
         fn caret_x(&self, line: usize, _: usize) -> Option<f64> {
             (line == 1).then_some(3.25)

@@ -270,6 +270,7 @@ impl Page {
             move |_, result| {
                 let Some(text) = result.js_value().map(|value| value.to_str()) else { return };
                 let text = text.to_string();
+                let with = with.clone();
                 clipboard().request_text(move |clipboard, clipboard_text| {
                     if clipboard_text != Some(text.as_str()) {
                         return;

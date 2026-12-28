@@ -24,7 +24,7 @@ pub use time_fields::{TimeField, TimeFields, time_fields};
 pub(crate) use tokens::answers_press;
 pub use tokens::{Token, TokenFrames, Tokens, tokens};
 
-use crate::controls::{page::scroll_position, scroll::ScrollPosition};
+use crate::controls::{charts::ToldChart, page::scroll_position, scroll::ScrollPosition};
 use crate::layout::page::PageLayout;
 use crate::layout::style::flag;
 use crate::layout::tree::{Kind, NIL};
@@ -502,12 +502,26 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
                 view.value = self.segment(e).filter(|title| !title.is_empty());
             }
             kind @ (Kind::Chart | Kind::ChartPreview | Kind::ChartLegend) => {
+                let told = if self.drawn_controls { Some(self.page.told_chart(self.session, e)?) } else { None };
                 let (label, value) = match kind {
-                    Kind::ChartPreview => charts::range(values, self.value(e, key::CHART_RANGE)?, self.page.charts.range(e))?,
-                    Kind::ChartLegend => charts::legend(values, self.value(e, key::SERIES)?)?,
+                    Kind::ChartPreview => {
+                        let shown = match told {
+                            Some(ToldChart::Range(range)) => Some(range),
+                            _ => self.page.charts.range(e),
+                        };
+                        charts::range(values, self.value(e, key::CHART_RANGE)?, shown)?
+                    }
+                    Kind::ChartLegend => match told {
+                        Some(ToldChart::Names(names)) => charts::shown(&names),
+                        _ => charts::legend(values, self.value(e, key::SERIES)?)?,
+                    },
                     _ => {
+                        let count = match told {
+                            Some(ToldChart::Count(count)) => Some(count),
+                            _ => None,
+                        };
                         let options = self.value(e, key::CHART_OPTIONS)?;
-                        charts::plot(values, options, &self.string(e, key::CHART_TYPE)?)?
+                        charts::plot(values, options, &self.string(e, key::CHART_TYPE)?, count)?
                     }
                 };
                 if unnamed {

@@ -564,6 +564,11 @@ impl PageLayout {
                 let paint = &self.paints[layer.element as usize];
                 matches!(node.kind, Kind::CodeField | Kind::StepSlider | Kind::TimePicker | Kind::Spinner | Kind::Scene3D | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend)
                     || (node.kind == Kind::Media && self.is_fractional(layer.element) && super::scene::off_grid(layer.frame, grid.backing.max(1.)))
+                    || (paint.border > 0. && paint.opacity > super::scene::UNSEEN && self.is_fractional(layer.element) && {
+                        let frame = layer.frame;
+                        let pose = self.posed(layer.element, frame);
+                        super::scene::off_grid(pose.map_or(frame, |t| t.bounds(frame)), grid.density())
+                    })
                     || (node.kind == Kind::Text && (paint.clips || self.layout.tree.style(layer.element).has(flag::FRACTIONAL) || self.dusts_words(layer.element)))
                     || (node.kids.count != 0 && (paint.opacity != 1.
                         || paint.border > 0.

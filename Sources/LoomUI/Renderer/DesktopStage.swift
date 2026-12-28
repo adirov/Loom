@@ -1931,6 +1931,8 @@ public final class DesktopStage: LoomWindowSystem {
         return window.send(event)
     }
 
+    public var keyOwner: AnyObject? { LoomMenuPresenter.front ?? screen.openMenu?.panel ?? window.router.front?.owner }
+
     public var takesBackAsEscape: Bool { screen.showsMenu || LoomMenuPresenter.isShown || window.router.hasKey(53, atLeast: .modal) }
 
     public func goBack() -> Bool {

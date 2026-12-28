@@ -6,7 +6,7 @@ use loom_render::{
     list::TextLine,
     page_text::{
         TextOutput,
-        caret_places::FieldText,
+        caret_places::{CaretPlaces, FieldText},
         field::TextEdit,
         field_display::{FieldInks, FieldPaint},
         field_geometry::{FieldBytes, FieldLayout, Line, Placement, ShapedField},
@@ -35,13 +35,21 @@ impl ShapedField for Shape<'_> {
         text::loom_text_x(row.block, row.line, byte as u32).into()
     }
 
-    fn caret_x(&self, line: usize, unit: usize) -> Option<f64> {
+    fn byte_at(&self, line: usize, x: f64) -> usize {
+        let row = self.rows[line];
+        text::loom_text_byte(row.block, row.line, x as f32) as usize
+    }
+
+    fn caret_places(&self, line: usize) -> Option<CaretPlaces> {
         if !self.rows.iter().any(|row| text::loom_text_right_to_left(row.block, row.line)) {
             return None;
         }
         let glyph = |byte| text::batch::glyph_edges(self.rows[line], byte);
-        let places = self.text.caret_places(line, |byte| self.glyph_x(line, byte), glyph)?;
-        places.place(unit).map(|place| place.x)
+        self.text.caret_places(line, |byte| self.glyph_x(line, byte), glyph)
+    }
+
+    fn is_right_to_left(&self, line: usize) -> bool {
+        self.text.is_right_to_left(line)
     }
 
     fn extents(&self, line: usize, bytes: Range<usize>, mut emit: impl FnMut(RangeInclusive<f64>)) {

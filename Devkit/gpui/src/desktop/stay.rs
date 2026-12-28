@@ -5,7 +5,7 @@ use super::processes;
 use super::place;
 use gpui::{App, Window};
 #[cfg(target_os = "linux")]
-use gpui::{Bounds, Pixels};
+use gpui::{Bounds, DevicePixels, Pixels};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use safer_ffi::prelude::*;
 use std::{
@@ -40,6 +40,7 @@ enum Way {
 thread_local! {
     static WANTED: Cell<bool> = const { Cell::new(false) };
     static HIDES: Cell<bool> = const { Cell::new(false) };
+    static HELD: Cell<bool> = const { Cell::new(false) };
     static ASKED: Cell<bool> = const { Cell::new(false) };
     static TURN: Cell<u64> = const { Cell::new(0) };
     static WAITS: Cell<Option<u64>> = const { Cell::new(None) };
@@ -123,7 +124,7 @@ fn begin(kind: Kind, window: &Window) {
 
 #[ffi_export]
 pub fn loom_host_hide_in_tray() -> bool {
-    let hides = stays() && !is_hidden() && !QUITS.get();
+    let hides = may_hide() && !is_hidden() && !QUITS.get();
     if hides {
         HIDES.set(true);
         window::loom_host_signal();
@@ -142,8 +143,12 @@ fn has_icon() -> bool {
     ICON.load(Ordering::Relaxed)
 }
 
+fn may_hide() -> bool {
+    WANTED.get() && (has_icon() || panes::has_others(MAIN))
+}
+
 fn stays() -> bool {
-    WANTED.get() && has_icon()
+    may_hide() && (has_icon() || HELD.get())
 }
 
 fn is_hidden() -> bool {
@@ -159,11 +164,12 @@ pub fn quits() {
 }
 
 pub fn takes_close(pane: u32, window: &Window) -> bool {
-    if pane != MAIN || !stays() || is_hidden() || QUITS.get() {
+    if pane != MAIN || !may_hide() || is_hidden() || QUITS.get() {
         return false;
     }
     let way = hide(window);
     HIDDEN.replace(way);
+    HELD.set(!has_icon());
     is_hidden()
 }
 
@@ -196,13 +202,18 @@ fn hide(window: &Window) -> Option<Way> {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn restored(frame: Bounds<Pixels>, window: &Window, cx: &App) -> Bounds<DevicePixels> {
+    place::on_screen(frame, cx).to_device_pixels(window.scale_factor() / window.content_scale())
+}
+
 fn show(window: &Window, cx: &App, asked: bool) {
     #[cfg(not(target_os = "linux"))]
     let _ = cx;
     let Some(way) = HIDDEN.take() else { return if asked { activate(window) } };
     let comes = match &way {
         #[cfg(target_os = "linux")]
-        Way::X11(withdrawn) => withdrawn.map(place::on_screen(withdrawn.frame, cx).to_device_pixels(window.scale_factor())),
+        Way::X11(withdrawn) => withdrawn.map(restored(withdrawn.frame, window, cx)),
         #[cfg(target_os = "linux")]
         Way::Minimized => {
             window.activate_window();
@@ -247,6 +258,8 @@ pub fn seen(pane: u32, window: &Window) {
 pub fn closed(pane: u32) {
     if pane == MAIN {
         HIDDEN.take();
+    } else if HELD.get() {
+        window::loom_host_signal();
     }
 }
 
@@ -261,12 +274,19 @@ pub fn settle(cx: &mut App) {
     {
         let _ = main.update(cx, |_, window, _| takes_close(MAIN, window));
     }
+    if has_icon() {
+        HELD.set(false);
+    }
     let asked = ASKED.take();
     if QUITS.get() || !asked && (!is_hidden() || stays()) {
         return WAITS.set(None);
     }
     if asked || !WANTED.get() {
         return come(cx, asked);
+    }
+    if HELD.get() {
+        window::loom_host_quit();
+        return window::loom_host_signal();
     }
     if WAITS.get().is_some() {
         return;

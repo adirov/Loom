@@ -104,13 +104,14 @@ impl Measured<'_> {
         };
         output.fit(
             bounds,
-            self.flow
-                .place(alignment(request.alignment), request.natural)
-                .map(|line| {
+            || {
+                self.flow.place(alignment(request.alignment), request.natural).map(|line| {
                     let baseline = line.baseline + y;
                     let (ascent, descent) = metrics(line.line).unwrap_or((self.ascent, self.descent));
                     (baseline - ascent, baseline + descent)
-                }),
+                })
+            },
+            request.content_transition() == "stream",
         );
         self.paint_at([x, y], request.alignment, request.natural, output)
     }

@@ -1,0 +1,6 @@
+state n = 0
+state wide = false
+VStack(spacing: 0) {
+    Rect().frame(width: wide ? 80 : 40, height: 20).pressScale(0.9).onTap { n += 1 }.id("scaled")
+    Rect().frame(width: 40, height: 20).pressOpacity(1).onTap { n += 10 }.id("plain")
+}.fillWidth()

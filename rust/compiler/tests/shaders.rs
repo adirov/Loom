@@ -222,3 +222,59 @@ fn a_matrix_made_of_one_number_or_none_has_all_its_numbers() {
     let once = compile("float3x3 m = float3x3(sin(position.x));");
     assert_eq!(once.wgsl_source().unwrap().matches("sin(").count(), 1);
 }
+
+#[test]
+fn a_statement_too_deep_for_the_reader_is_refused_at_its_line() {
+    use loom_compiler::{Options, Trust, Value, compile, libraries::Libraries, shader};
+    fn deepest(value: &Value) -> usize {
+        if let Some(list) = value.as_list() {
+            list.iter().map(|v| 1 + deepest(v)).max().unwrap_or(0)
+        } else if let Some(record) = value.as_record() {
+            record.iter().map(|(_, v)| 1 + deepest(v)).max().unwrap_or(0)
+        } else {
+            0
+        }
+    }
+    let libs = Libraries::standard();
+    let page = |code: &str, trust| {
+        let options = Options {
+            trust,
+            prelude: None,
+            libraries: &libs,
+            resolver: None,
+            source_id: None,
+            lints: false,
+            pixels: false,
+        };
+        let source = format!("shader f \"\"\"\n{code}\n\"\"\"\nMetalView(\"f\")");
+        compile(&source, &options).map(|made| deepest(&made.document.meta.get("shaders").unwrap().clone()) + 1)
+    };
+    let shader = |body: &str| format!("LOOM_FILL(f) {{\nfloat x = u.time;\nfloat v[2];\n{body}\nreturn half4(x);\n}}");
+    let chain = |n: usize| {
+        let branches = (0..n).map(|i| format!("if (x == {i}.0) {{ x = 2.0; }} else\n")).collect::<String>();
+        (shader(&format!("{branches}{{ x = 3.0; }}")), 4 + n)
+    };
+    let sum = |n: usize| (shader(&format!("x = x{};", " + u.time".repeat(n))), 5);
+    let target = |n: usize| (shader(&format!("v[int(x{})] = 1.0;", " + u.time".repeat(n))), 5);
+    let test =
+        |n: usize| (shader(&format!("for (int i = 0; float(i) < x{}; i++) {{ x = 1.0; }}", " + x".repeat(n))), 5);
+    let inside = |n: usize| {
+        let sum = " + x".repeat(n);
+        (shader(&format!("for (int i = 0; i < 2; i++) {{\nif (x > 1.0) {{\nx = 1.0;\nx = x{sum};\n}}\n}}")), 8)
+    };
+    let families: [&dyn Fn(usize) -> (String, usize); 5] = [&chain, &sum, &target, &test, &inside];
+    for family in families {
+        let last = (1..128).take_while(|&n| page(&family(n).0, Trust::App).is_ok()).last().unwrap();
+        assert!((126..=127).contains(&page(&family(last).0, Trust::App).unwrap()));
+        let (code, line) = family(last + 1);
+        let program = shader::compile(&code, "f").unwrap();
+        assert!(deepest(&shader::program_value(&program).unwrap()) + 3 > 127);
+        for trust in [Trust::App, Trust::Untrusted] {
+            let failure = page(&code, trust).err().unwrap().to_string();
+            assert!(failure.starts_with(&format!("{line}:")), "{line} {failure}");
+            assert!(failure.ends_with("or move inner branches and loops into a function"), "{failure}");
+        }
+    }
+    let custom = format!("{}\nfloat g() {{ return as_type<float>(1); }}", chain(100).0);
+    assert!(page(&custom, Trust::App).is_ok());
+}

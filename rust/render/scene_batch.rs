@@ -1238,12 +1238,19 @@ impl Painter<'_> {
         if let Some([x, y]) = scene.exits.turned(own) {
             (batch.exit_space, batch.scroll_snap) = (moved(-x, -y).then(canvas.t), [0.; 2]);
         }
-        let result = if scene.exits.is_open(own) && scene.exits.opens(range.start) {
-            self.opened(batch, own, range, canvas)
-        } else {
-            self.inner(batch, range.start, range.end, canvas)
-        };
+        let result = self.held(batch, own, range, canvas);
         (batch.exit_space, batch.scroll_snap) = outer;
+        result
+    }
+
+    fn held(&mut self, batch: &mut Batch<'_>, own: u32, range: std::ops::Range<usize>, canvas: Canvas) -> Result<(), Error> {
+        let exits = &self.scene.exits;
+        if !exits.is_open(own) || !exits.opens(range.start) {
+            return self.inner(batch, range.start, range.end, canvas);
+        }
+        let before = batch.sources.len();
+        let result = self.opened(batch, own, range, canvas);
+        super::exit_groups::preserve(&mut batch.sources[before..]);
         result
     }
 
@@ -1283,7 +1290,7 @@ impl Painter<'_> {
             ..canvas
         };
         let (clips, depth) = (batch.clips, batch.depth);
-        let result = unclipped(batch, |batch| self.inner(batch, range.start, range.end, inner));
+        let result = unclipped(batch, |batch| self.dressed(batch, look.own, range, inner));
         for clip in &clips[..depth] {
             let shape = clip.points(scale);
             let [x, y, w, h] = placement(shape.frame);
@@ -1436,7 +1443,7 @@ impl Painter<'_> {
             } => {
                 let t = canvas.t;
                 host::soft::loom_shade_begin();
-                let result = self.inner(batch, body.start, body.end, canvas);
+                let result = self.held(batch, command.element, body, canvas);
                 host::soft::loom_shade_end(
                     (dx * t.a + dy * t.c) as f32,
                     (dx * t.b + dy * t.d) as f32,
@@ -1482,10 +1489,10 @@ impl Painter<'_> {
                 )?;
             }
             Effect::AlphaFilter(filter) => {
-                self.alpha_filter(batch, body, canvas, filter)?;
+                self.alpha_filter(batch, command.element, body, canvas, filter)?;
             }
             Effect::Shader { shell, shader } => {
-                self.shader_effect(batch, body, canvas, shell, shader)?;
+                self.shader_effect(batch, command.element, body, canvas, shell, shader)?;
             }
             Effect::Transform(_)
             | Effect::Project { .. }
@@ -1501,6 +1508,7 @@ impl Painter<'_> {
     fn alpha_filter(
         &mut self,
         batch: &mut Batch<'_>,
+        owner: u32,
         body: std::ops::Range<usize>,
         canvas: Canvas,
         index: u32,
@@ -1510,7 +1518,7 @@ impl Painter<'_> {
         };
         let bounds = filter.frame;
         if !canvas.t.straight() || bounds.width <= 0. || bounds.height <= 0. {
-            return self.inner(batch, body.start, body.end, canvas);
+            return self.held(batch, owner, body, canvas);
         }
         let area = canvas.t.bounds(bounds);
         let reach = (filter.radius.abs() + 3. * filter.blur) * canvas.t.a.max(canvas.t.d);
@@ -1524,7 +1532,7 @@ impl Painter<'_> {
             area.height as f32,
             reach as f32,
         );
-        let result = self.inner(batch, body.start, body.end, canvas);
+        let result = self.held(batch, owner, body, canvas);
         let [gain, bias] = filter.threshold.unwrap_or([1., 0.]);
         let [r, g, b, a] = filter.tint;
         let arguments = [
@@ -1558,6 +1566,7 @@ impl Painter<'_> {
     fn shader_effect(
         &mut self,
         batch: &mut Batch<'_>,
+        owner: u32,
         body: std::ops::Range<usize>,
         canvas: Canvas,
         shell: Shell,
@@ -1580,18 +1589,18 @@ impl Painter<'_> {
             "scatter" => Some(11),
             _ => None,
         }) else {
-            return self.inner(batch, body.start, body.end, canvas);
+            return self.held(batch, owner, body, canvas);
         };
         let bounds = shell.frame;
         if !canvas.t.straight() || bounds.width <= 0. || bounds.height <= 0. {
-            return self.inner(batch, body.start, body.end, canvas);
+            return self.held(batch, owner, body, canvas);
         }
         let passes = &shader.blurs;
         if code == 0 && passes.is_empty() && shader.arguments[0][0] <= 0. {
-            return self.inner(batch, body.start, body.end, canvas);
+            return self.held(batch, owner, body, canvas);
         }
         if code == 10 && passes.is_empty() {
-            return self.inner(batch, body.start, body.end, canvas);
+            return self.held(batch, owner, body, canvas);
         }
         let read = match effect {
             Some(effect) if effect.reaches => "",
@@ -1615,7 +1624,7 @@ impl Painter<'_> {
             area.height as f32,
             reach as f32,
         );
-        let result = self.inner(batch, body.start, body.end, canvas);
+        let result = self.held(batch, owner, body, canvas);
         for v in arguments {
             crate::desktop::shader::loom_shader_argument(v[0], v[1], v[2], v[3]);
         }
@@ -2149,7 +2158,10 @@ impl Painter<'_> {
                 let between = self.between(command.element, shell.frame, canvas);
                 self.shade(batch, canvas, shell, between, gradient)
             }
-            Step::Border { shell, stroke } => self.edge(batch, canvas, shell, stroke),
+            Step::Border { shell, stroke } => {
+                let between = self.between(command.element, shell.frame, canvas);
+                self.edge(batch, canvas, shell, between, stroke)
+            }
             Step::Path {
                 path,
                 frame,
@@ -2270,7 +2282,9 @@ impl Painter<'_> {
     ) -> Result<(), Error> {
         let frame = ops[0].frame();
         let layer = self.layer(element, instance, frame);
-        if self.between(element, frame, canvas) || (!canvas.t.straight() && matches!(ops[0], Op::Text { .. })) {
+        if self.between(element, frame, canvas)
+            || (!canvas.t.straight() && matches!(ops[0], Op::Text { .. } | Op::Picture { .. }))
+        {
             let mut draw = |batch: &mut Batch<'_>, inner: Canvas| {
                 self.draw(batch, &layer, ops, inner)
             };
@@ -2594,6 +2608,7 @@ impl Painter<'_> {
         batch: &mut Batch<'_>,
         canvas: Canvas,
         shell: Shell,
+        between: bool,
         stroke: Stroke,
     ) -> Result<(), Error> {
         let dash = stroke.dash.slice(&self.scene.dashes).ok_or(Error::Index)?;
@@ -2601,12 +2616,13 @@ impl Painter<'_> {
         if shell.frame.width <= 0. || shell.frame.height <= 0. {
             return Ok(());
         }
+        let shape = shape(shell);
         self.border.prepare(
-            shape(shell),
+            shape,
             color,
             Border::Line {
                 border: stroke.width,
-                width: None,
+                width: (between && dash.is_empty() && !shape.needs_contour()).then_some(stroke.width),
                 dash,
                 phase: stroke.phase,
                 trim: stroke.trim,

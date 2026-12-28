@@ -105,7 +105,7 @@ extension LoomLayerScrollMotion {
         guard step.by != 0 else { return }
         if step.place { place(e, step.origin) } else { view.scrollByUser(e, by: step.by) }
         movedUnderPointer = e
-        if !view.rustScrollSurface { (e.renderObject as? ScrollLayer)?.flashIndicator() }
+        view.scrollBar(of: e)?.flashIndicator()
     }
 
     func releaseTrackpad(_ e: Element, _ s: State) {

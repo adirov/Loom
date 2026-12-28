@@ -7,7 +7,7 @@ mod zones;
 use dates::Moment;
 use loom_compiler::Builtin;
 use loom_runtime::{
-    environment::{Answer, FactHost, FormatBatch, Query},
+    environment::{Answer, FactHost, FormatBatch, Query, cube_root_inputs},
     model::Value,
     session::Input,
     values::{Error, Result, Values},
@@ -37,6 +37,7 @@ const PERCENT: u8 = Builtin::FormatPercent as u8;
 const UNITS: u8 = Builtin::FormatUnits as u8;
 const COMPACT: u8 = Builtin::FormatCompactNumber as u8;
 const PATTERN: u8 = Builtin::FormatDatePattern as u8;
+const OKLCH: u8 = Builtin::Oklch as u8;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum English {
@@ -107,9 +108,9 @@ pub(super) struct Formats {
 }
 
 impl Formats {
-    pub(super) const OPCODES: [u8; 18] = [
+    pub(super) const OPCODES: [u8; 19] = [
         SYMBOL, SIZE, NUMBER, CURRENCY, DATE, RELATIVE, FILE_SIZE, DURATION, ISO, DAY, PARTS,
-        SHORT_TIME, CLOCK, TEMPLATE, PERCENT, UNITS, COMPACT, PATTERN,
+        SHORT_TIME, CLOCK, TEMPLATE, PERCENT, UNITS, COMPACT, PATTERN, OKLCH,
     ];
 
     pub(super) fn system() -> &'static Arc<Self> {
@@ -156,6 +157,13 @@ impl Formats {
         let made = match query.opcode {
             SYMBOL => return batch.push(&[Input::Bool(false)]),
             SIZE => None,
+            OKLCH => match cube_root_inputs(values, argument(0)) {
+                Ok([l, m, s]) => {
+                    let roots = [l, m, s, l.cbrt(), m.cbrt(), s.cbrt()];
+                    return batch.push(&roots.map(Input::Double));
+                }
+                Err(_) => None,
+            },
             NUMBER => {
                 english(usize::MAX)?;
                 Some(decimal(0)?.write(0, places(1).unwrap_or(3), "", ""))

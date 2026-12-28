@@ -1,0 +1,11 @@
+state wide = 0
+state other = 0
+state log = ""
+VStack(spacing: 0) {
+    HStack(spacing: 0) {
+        Segments(titles: ["Every message", "Archived messages", "Unread", "New"], binding: $wide).frame(width: 180, height: 30)
+    }.onSwipeDrag(leading: true, trailing: true) { log = log + "d" }
+    HStack(spacing: 0) {
+        Segments(titles: ["Every message", "Archived messages", "Unread", "New"], binding: $other).frame(width: 180, height: 30)
+    }.reveal(leading: [["id": "pin", "title": "Pin"]], trailing: [["id": "bin", "title": "Bin"]]) { log = log + "r" }
+}.frame(width: 180, height: 60)

@@ -3310,6 +3310,15 @@ name = "loom-charts"
 version = "0.1.0"
 
 [[package]]
+name = "loom-code-editor"
+version = "0.1.0"
+dependencies = [
+ "loom-compiler",
+ "loom-strings",
+ "loom-text-tools",
+]
+
+[[package]]
 name = "loom-compiler"
 version = "0.1.0"
 dependencies = [
@@ -3575,6 +3584,7 @@ version = "0.1.0"
 dependencies = [
  "loom-aseprite-import",
  "loom-audio-payload",
+ "loom-code-editor",
  "loom-compiler",
  "loom-gltf",
  "loom-model-payload",

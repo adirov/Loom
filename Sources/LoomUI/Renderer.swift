@@ -1596,7 +1596,8 @@ final class Renderer {
         LoomLayerTransaction.begin(animated: false)
         for e in hosts {
             let frame = (hostView as? LoomView)?.drawnFrameInRoot(e) ?? e.frame
-            drawTree(e, host: root, offset: CGPoint(x: frame.minX - e.frame.minX, y: frame.minY - e.frame.minY), full: false)
+            let (host, offset) = raisedPlace(of: e)
+            drawTree(e, host: host, offset: CGPoint(x: frame.minX - e.frame.minX - offset.x, y: frame.minY - e.frame.minY - offset.y), full: false)
             e.touchToRoot()
         }
         endPass()
