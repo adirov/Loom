@@ -342,22 +342,24 @@ pub fn command(args: &[String], fonts: Fonts) -> Result<String, String> {
             .and_then(|scenarios| scenarios.resolve(name.unwrap_or("default")));
         let compile = || {
             let source = fs::read_to_string(&file).map_err(|e| e.to_string())?;
-            compiled_with_observer(&file, &source, env, &env.libraries, false, &observe)
-                .map_err(|e| e.to_string())
+            let libraries = super::registry(&file, env)?;
+            let page = compiled_with_observer(&file, &source, env, &libraries, false, &observe)
+                .map_err(|e| e.to_string())?;
+            Ok::<_, String>((page, libraries))
         };
         // A failed scenario is written to the journal too. Resolve imports
         // before any such write to an existing file, but retain error order.
         let page = destination.is_some().then(compile);
         let scenario = scenario?;
-        let page = page.unwrap_or_else(compile)?;
+        let (page, libraries) = page.unwrap_or_else(compile)?;
         if module_collision.get() {
             return Err("the journal path would overwrite an input file".into());
         }
-        scenario.validate(&page.document, &env.libraries)?;
+        scenario.validate(&page.document, &libraries)?;
         let slots = page.document.state.iter().map(|slot| slot.name.to_string());
         *log.names.borrow_mut() = slots.collect();
         log.hide(super::profile::secret_slots(&page.document).into_iter());
-        let mut page = prepare(page.document, &env.libraries, env, Default::default())?;
+        let mut page = prepare(page.document, &libraries, env, Default::default())?;
         page.journal = Some(log.clone());
         Screen::run(&page, scenario, |screen| {
             for action in &scenario.actions {

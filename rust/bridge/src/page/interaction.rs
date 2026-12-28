@@ -365,6 +365,7 @@ pub(super) fn control(v: Input<'_>) -> Option<Control<'_>> {
         &[Input::Int(9), Input::Bool(rolls)] => Control::WheelRules { rolls, embedded: false },
         &[Input::Int(9), Input::Bool(rolls), Input::Bool(embedded)] => Control::WheelRules { rolls, embedded },
         &[Input::Int(10)] => Control::WheelFrame,
+        &[Input::Int(22), x, y] => Control::LiftSpeed { velocity: point(x, y)? },
         &[Input::Int(14)] => Control::DropSwipe,
         &[Input::Int(13), Input::Bool(late), Input::Bool(trailing), Input::Bool(leading)] => Control::SwipeRules { late, refused: [trailing, leading] },
         &[Input::Int(11)] => Control::Leave,
@@ -687,71 +688,120 @@ mod tests {
     fn hosted_wheel_lifts_over_titles_match_swift() {
         let code = include_str!("../../../runtime/tests/fixtures/title-wheel.txt").trim();
         let cases = include_str!("../../../runtime/tests/fixtures/title-lift.txt").lines();
-        assert_eq!(replay_wheel_lifts(code, cases, false), [(8, 52); 2]);
+        assert_eq!(replay_wheels(code, cases, WheelTrace::Titles), [(8, 52, 0); 2]);
     }
 
     #[test]
     fn hosted_swipe_lifts_and_cancellations_match_swift() {
         let mut cases = include_str!("../../../runtime/tests/fixtures/swipe-lift.txt").lines();
         let code = cases.next().unwrap();
-        assert_eq!(replay_wheel_lifts(code, cases, true), [(10, 41); 2]);
+        assert_eq!(replay_wheels(code, cases, WheelTrace::Swipes), [(10, 41, 0); 2]);
     }
 
-    fn replay_wheel_lifts(code: &str, cases: std::str::Lines<'_>, swipe: bool) -> [(usize, usize); 2] {
-        use Input::{Bool, Double, Int, List, Null};
+    #[test]
+    fn hosted_wheel_glides_match_swift() {
+        let mut cases = include_str!("../../../runtime/tests/fixtures/wheel-glide.txt").lines();
+        let code = cases.next().unwrap();
+        assert_eq!(replay_wheels(code, cases, WheelTrace::Glides), [(28, 243, 87); 2]);
+    }
+
+    enum WheelTrace { Titles, Swipes, Glides }
+
+    fn replay_wheels(code: &str, cases: std::str::Lines<'_>, trace: WheelTrace) -> [(usize, usize, usize); 2] {
+        use Input::{Bool, Double, Int, List, Null, Text};
         use loom_runtime::layout::tree::Kind;
 
         let document: Vec<_> = (0..code.len()).step_by(2).map(|i| u8::from_str_radix(&code[i..i + 2], 16).unwrap()).collect();
-        let mut counts = [(0, 0); 2];
+        let mut counts = [(0, 0, 0); 2];
         for line in cases {
             let [rtl, steps, expected] = line.split('|').collect::<Vec<_>>()[..] else { panic!("{line}") };
             let rtl = rtl.parse::<bool>().unwrap();
             let count = &mut counts[usize::from(rtl)];
             count.0 += 1;
             assert_eq!(steps.split(';').count(), expected.split(';').count(), "{line}");
-            let flags = if rtl { 2 } else { 0 };
+            let mut flags = if rtl { 2 } else { 0 };
             let id = crate::page::host::tests::hosted_surface(&document, 0, flags);
-            let packet = |now, context: &[Input<'_>], controls: &[Input<'_>]| {
+            let packet = |now, flags, context: &[Input<'_>], controls: &[Input<'_>]| {
                 let surface = [Int(180), Int(300), Double(now), Int(1), Int(1), Int(flags), Null, Int(0)];
                 [b"LPI1", &written(&[List(&surface), List(&[]), List(context), List(controls)])[..]].concat()
             };
-            let advance = |now| {
-                let frame = crate::page::step(id, Some(&packet(now, &[], &[])), Output::Advance);
+            let advance = |now, flags, events: &[Input<'_>]| {
+                let frame = crate::page::step(id, Some(&packet(now, flags, events, &[])), Output::Advance);
                 assert_eq!(frame.state, crate::DONE, "{line}");
             };
             let mut now = 1.;
             for (i, (action, expected)) in steps.split(';').zip(expected.split(';')).enumerate() {
                 count.1 += 1;
                 now += 0.016;
-                advance(now);
-                let wheel = |y, dx: f64, dy, phase| {
+                advance(now, flags, &[]);
+                let wheel = |y, dx: f64, dy, phase, momentum, precise| {
                     let (x, y) = (Int(90), Double(y));
                     let dx = Double(if rtl { -dx } else { dx });
-                    let input = [Int(3), x, y, dx, Double(dy), Int(phase), Int(0), Bool(true), Int(0), Bool(true)];
-                    let data = packet(now, &[x, y, Int(0)], &[List(&input)]);
+                    let input = [Int(3), x, y, dx, Double(dy), Int(phase), Int(momentum), Bool(precise), Int(0), Bool(true)];
+                    let data = packet(now, flags, &[x, y, Int(0)], &[List(&input)]);
                     let answer = dispatch(id, Some(&data));
                     assert_eq!(answer.state, crate::DONE, "{line}, step {i}");
+                    let bytes = find::<Vec<u8>>(answer.id).unwrap();
                     assert!(crate::free(answer.id));
+                    bytes
                 };
+                let mut consumed = None;
                 match action.split_whitespace().collect::<Vec<_>>().as_slice() {
-                    ["turn", y, dx, dy] => wheel(y.parse().unwrap(), dx.parse().unwrap(), dy.parse().unwrap(), 0),
-                    ["lift"] => wheel(if swipe { 0. } else { 15. }, 0., 0., 8),
-                    ["cancel"] => wheel(0., 0., 0., 16),
+                    ["turn", y, dx, dy] => _ = wheel(y.parse().unwrap(), dx.parse().unwrap(), dy.parse().unwrap(), 0, 0, true),
+                    ["lift"] => {
+                        let y = if matches!(trace, WheelTrace::Titles) { 15. } else { 0. };
+                        wheel(y, 0., 0., 8, 0, true);
+                    }
+                    ["cancel"] => _ = wheel(0., 0., 0., 16, 0, true),
+                    ["glide", y, dx, dy] => {
+                        let reply = wheel(y.parse().unwrap(), dx.parse().unwrap(), dy.parse().unwrap(), 0, 4, true);
+                        consumed = Some(reply.strip_prefix(b"LPU1").unwrap()[0]);
+                    }
+                    ["notch", y, dy] => _ = wheel(y.parse().unwrap(), 0., dy.parse().unwrap(), 0, 0, false),
+                    ["calm"] => flags |= 4,
+                    [name @ ("top" | "grow" | "gone")] => advance(now, flags, &[List(&[Int(1), Text(name), List(&[])])]),
                     ["wait", seconds] => {
                         now += seconds.parse::<f64>().unwrap();
-                        advance(now);
+                        advance(now, flags, &[]);
                     }
                     _ => panic!("{action}"),
                 }
+                if matches!(trace, WheelTrace::Glides) {
+                    advance(now, flags, &[]);
+                }
+                let expected = if matches!(trace, WheelTrace::Glides) && (action == "lift" || consumed.is_some()) {
+                    let (offsets, marker) = expected.rsplit_once(' ').unwrap();
+                    assert!(matches!(marker, "+" | "-"), "{line}");
+                    if let Some(byte) = consumed {
+                        assert_eq!(byte, u8::from(marker == "+"), "consumed: rtl {rtl}, {steps}, step {i} ({action})");
+                        count.2 += 1;
+                    }
+                    offsets
+                } else {
+                    expected
+                };
                 let actual = crate::with_page_snapshot(id, |s| {
                     let tree = &s.layout.layout.tree;
                     let node = |kind| tree.nodes.iter().position(|n| n.kind == kind).unwrap() as u32;
                     let offset = s.display.drawing().unwrap().segment_offset(s.layout, node(Kind::Segments));
-                    if swipe {
-                        let log = s.session.values().text(s.session.state()[0]).unwrap();
-                        format!("{offset:?} {log}")
-                    } else {
-                        format!("{:?} {offset:?}", tree.offset(node(Kind::Scroll)).y)
+                    match trace {
+                        WheelTrace::Titles => format!("{:?} {offset:?}", tree.offset(node(Kind::Scroll)).y),
+                        WheelTrace::Swipes => {
+                            let log = s.session.values().text(s.session.state()[0]).unwrap();
+                            format!("{offset:?} {log}")
+                        }
+                        WheelTrace::Glides => {
+                            let mut offsets = Vec::new();
+                            for e in (0..s.session.instances().len()).filter_map(|i| s.layout.element(i)) {
+                                match tree.n(e).kind {
+                                    Kind::Scroll => offsets.push(format!("{:?}", tree.offset(e).y)),
+                                    Kind::HScroll => offsets.push(format!("{:?}", tree.offset(e).x)),
+                                    _ => {}
+                                }
+                            }
+                            offsets.push(format!("{offset:?}"));
+                            offsets.join(" ")
+                        }
                     }
                 }).unwrap();
                 assert_eq!(actual, expected, "rtl {rtl}, {steps}, step {i} ({action})");
@@ -1199,6 +1249,10 @@ mod tests {
             end.push(1);
             assert!(bytes.ends_with(&end), "{:?}", &bytes[bytes.len() - end.len()..]);
             assert!(crate::free(answer.id));
+            let rows = told(id, false).unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0][11], format!("{:?}", Input::List(&[Input::Double(percent), Input::Double(0.), Input::Double(100.)])));
+            assert_eq!(rows[0][16..], ["44", "Bool(true)"]);
             crate::with_page_snapshot(id, |s| {
                 assert_eq!(s.access.len(), 1);
                 let position = s.access[0].scroll_bar(s.layout).unwrap();
@@ -1333,11 +1387,51 @@ mod tests {
             assert_eq!([false, true].map(|reads| told(id, reads).unwrap().len()), [plain, sensitive], "{source}");
             assert!(crate::free(id));
         }
-        for source in ["state name = \"\"\nTextField(\"Name\", text: $name)", "ScrollView { Rect().frame(width: 200, height: 1000) }.fillWidth().fillHeight()"] {
+        for source in ["state name = \"\"\nTextField(\"Name\", text: $name)", "state name = \"\"\nScrollView { TextField(\"Name\", text: $name).frame(height: 1000) }.fillWidth().fillHeight()"] {
             let id = hosted(source);
             assert_eq!(told(id, false), None, "{source}");
             assert!(crate::free(id));
         }
+    }
+
+    #[test]
+    fn a_named_action_still_finds_the_button_beside_its_scroll_bar() {
+        let id = hosted(r#"state rows = ["One", "Two"]
+            VStack(spacing: 0) {
+                for row in rows key row {
+                    ScrollView { Rect().frame(width: 100, height: 600) }.frame(width: 100, height: 50)
+                        .onTap { emit("open", row) }.accessibilityLabel(row)
+                }.onMove { rows = ["Two", "One"] }
+            }"#);
+        let rows = told(id, false).unwrap();
+        let bar = rows.iter().find(|row| row[2] == "Int(20)").unwrap_or_else(|| panic!("{rows:?}"));
+        assert!(rows.iter().any(|row| row[0] == bar[0] && row[1] != bar[1]), "{rows:?}");
+        let identity = bar[0].strip_prefix("Int(").unwrap().strip_suffix(')').unwrap().parse::<i64>().unwrap() as u64;
+        assert_eq!(crate::page::follow_told(id, identity, None, Some(0)), Some(true));
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn a_hosted_scroll_area_has_its_own_reader_part_and_page_step() {
+        let id = hosted("ScrollView { Rect().frame(width: 200, height: 1000) }.fillWidth().fillHeight()");
+        let rows = told(id, false).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0][1..3], ["Int(4294967295)", "Int(20)"]);
+        assert_eq!(rows[0][16..], ["87.69", "Bool(false)"]);
+        let identity = crate::with_page_snapshot(id, |s| s.session.instances()[0].identity.0 as i64).unwrap();
+        assert_eq!(rows[0][0], format!("Int({identity})"));
+        let turn = |target| crate::page::queries::query(id, &[Input::Text("turnScrollBar"), Input::Int(identity), target, Input::Double(10.)]);
+        assert!(turn(Input::Text("increment")).is_some());
+        assert_eq!(crate::with_page_snapshot(id, |s| s.seconds), Some(10.));
+        assert!(turn(Input::Double(50.)).is_some());
+        assert!(turn(Input::Double(f64::NAN)).is_none());
+        assert!(crate::page::queries::query(id, &[Input::Text("turnScrollBar"), Input::Int(-1), Input::Text("decrement"), Input::Double(11.)]).is_none());
+        assert!(crate::free(id));
+
+        let id = hosted("ScrollView { Rect().frame(width: 200, height: 1000) }.fillWidth().fillHeight().disabled(true)");
+        let identity = crate::with_page_snapshot(id, |s| s.session.instances()[0].identity.0 as i64).unwrap();
+        assert!(crate::page::queries::query(id, &[Input::Text("turnScrollBar"), Input::Int(identity), Input::Text("increment"), Input::Double(11.)]).is_none());
+        assert!(crate::free(id));
     }
 
     #[test]

@@ -720,16 +720,21 @@ impl Session<'_> {
             let mut windows: Vec<_> = windows.into_iter().collect();
             windows.sort_unstable_by_key(|(_, (at, _))| *at);
             edits = Vec::with_capacity(windows.len());
+            let mut dropped: Vec<Range<u32>> = Vec::new();
             for (id, (at, window)) in windows {
-                if edits
-                    .iter()
-                    .any(|e| e.dropped.iter().any(|rows| rows.contains(&at)))
-                {
-                    continue;
+                if !dropped.is_empty() {
+                    dropped.retain(|rows| rows.end > at);
+                    if dropped.iter().any(|rows| rows.start <= at) {
+                        continue;
+                    }
                 }
                 let list = &self.frame.lists[&id];
                 budget.charge(window.range.len() + window.retained.len())?;
-                edits.push(Edit::between(&self.frame, list, id, window));
+                let edit = Edit::between(&self.frame, list, id, window);
+                if !edit.dropped.is_empty() {
+                    dropped.extend(edit.dropped.iter().filter(|rows| rows.end > at).cloned());
+                }
+                edits.push(edit);
             }
         }
         let count = self.frame.instances.len();

@@ -196,7 +196,7 @@ pub struct Keyframes {
     keeps_awake: bool,
     pub(crate) is_partial: bool,
     pub(crate) drives_control: bool,
-    only_numbers: bool,
+    simple_tracks: bool,
 }
 
 impl Keyframes {
@@ -213,7 +213,12 @@ impl Keyframes {
     }
 
     pub(super) fn plays_plainly(&self) -> bool {
-        self.only_numbers && !self.keeps_awake && !self.is_constant()
+        self.simple_tracks && !self.keeps_awake
+            && self.path.as_ref().is_none_or(|path| path.segments.covers_all())
+            && self.gradients.as_ref().is_none_or(|tracks| {
+                tracks.colors.as_ref().is_none_or(|row| row.segments.covers_all())
+                    && tracks.places.as_ref().is_none_or(|row| row.segments.covers_all())
+            }) && !self.is_constant()
             && self.numbers.iter().all(|n| n.segments.covers_all() && n.values.iter().all(|v| v.is_finite()))
     }
 
@@ -255,7 +260,7 @@ impl Keyframes {
     }
 
     pub(super) fn is_only_numbers(&self) -> bool {
-        self.only_numbers
+        self.simple_tracks && self.path.is_none() && !self.shades() && !self.shades_angle()
     }
 
     pub(super) fn is_constant(&self) -> bool {
@@ -542,9 +547,9 @@ impl Keyframes {
         {
             letters.copy(values, copies, fall.as_ref(), y.values.len(), &y.segments, theme);
         }
-        let plain = matrices.is_none() && path.is_none() && rect_mask.is_none() && round_mask.is_none() && reveal.is_none() && colors.is_empty() && !shades && !numbers.iter().any(|n| n.channel == Channel::StartAngle) && !is_partial && !drives_control;
+        let plain = matrices.is_none() && rect_mask.is_none() && round_mask.is_none() && reveal.is_none() && colors.is_empty() && !is_partial && !drives_control;
         Some(Self {
-            only_numbers: plain && letters.is_none() && timeline.is_none() && !is_sampled,
+            simple_tracks: plain && letters.is_none() && timeline.is_none() && !is_sampled,
             follows: is_sampled && options.repeat_count == 0.0 && !options.autoreverse,
             keeps_awake: ["params", "events", "copies", "timeline"].into_iter().any(has),
             letters: letters.map(Box::new),
@@ -585,7 +590,7 @@ impl Playing {
         let source = Arc::new(Keyframes {
             numbers: Box::new([Numbers { channel, values: values.into(), segments, peak }]),
             options,
-            only_numbers: true,
+            simple_tracks: true,
             ..Keyframes::default()
         });
         Self::new(&source, channel.is_line(), channel == Channel::DashPhase, start, 0., |t| t)
@@ -739,6 +744,55 @@ impl Playing {
         })
     }
 
+    pub(super) fn gradient_rows(&self, lag: f64, shades: &Shades, theme: &Theme) -> Vec<[f64; 7]> {
+        let [start, duration, reverses, repeats] = self.timing();
+        let head = |channel, count| [7., channel, count as f64, start + lag, duration, reverses, repeats];
+        let mut rows = Vec::new();
+        let mut track = |channel, segments: &Segments, width, value: &dyn Fn(usize, usize) -> [f64; 7]| {
+            if width != shades.stops.len() { return; }
+            rows.push(head(channel, segments.keys().len()));
+            for (i, &key) in segments.keys().iter().enumerate() {
+                let [a, b, c, d] = segments.curve(i).unwrap_or([0., 0., 1., 1.]);
+                rows.push([8., key, width as f64, a, b, c, d]);
+                rows.extend((0..width).map(|j| value(i, j)));
+            }
+        };
+        if let Some(gradients) = &self.source.gradients {
+            if let Some(colors) = &gradients.colors {
+                track(9., &colors.segments, colors.frames[0].len(), &|i, j| {
+                    let [r, g, b, a] = theme.color(colors.frames[i][j], "clear");
+                    [0., r, g, b, a, 0., 0.]
+                });
+            }
+            if let Some(places) = &gradients.places {
+                track(10., &places.segments, places.frames[0].len(), &|i, j| {
+                    [places.frames[i][j], 0., 0., 0., 0., 0., 0.]
+                });
+            }
+        }
+        if let super::Shape::Conic { center: [x, y], .. } = shades.shape
+            && let Some(turn) = self.source.numbers.iter().find(|n| n.channel == Channel::StartAngle)
+        {
+            let first = rows.len();
+            rows.push(head(11., 0));
+            let point = |time, angle: f64| [8., time, x + angle.cos() / 2., y + angle.sin() / 2., 0., 1., 1.];
+            rows.push(point(0., turn.values[0]));
+            for (i, segment) in turn.values.windows(2).enumerate() {
+                let (from, to) = (turn.segments.keys()[i], turn.segments.keys()[i + 1]);
+                let minimum = if turn.segments.curve(i).is_some() { 8 } else { 1 };
+                let arc = (segment[1] - segment[0]).abs();
+                let count = ((arc * 24. / std::f64::consts::TAU).ceil() as usize).clamp(minimum, 256);
+                for step in 1..=count {
+                    let time = if step == count { to } else { from + (to - from) * step as f64 / count as f64 };
+                    let angle = self.value(Channel::StartAngle, time).unwrap_or(segment[1]);
+                    rows.push(point(time, angle));
+                }
+            }
+            rows[first][2] = (rows.len() - first - 1) as f64;
+        }
+        rows
+    }
+
     pub fn stops(&self, progress: f64, shades: &Shades, theme: &Theme, into: &mut Vec<(f64, Rgba)>) -> Option<()> {
         let gradients = self.source.gradients.as_ref()?;
         let given = shades.given.as_deref().unwrap_or(&shades.stops);
@@ -778,7 +832,7 @@ impl Playing {
         if !self.source.is_partial && elapsed < 0.0 && elapsed.is_finite() {
             return Some(-elapsed);
         }
-        if !self.source.only_numbers || !self.source.numbers.iter().all(|numbers| self.plays(numbers.channel) && seen(numbers.channel)) {
+        if !self.source.is_only_numbers() || !self.source.numbers.iter().all(|numbers| self.plays(numbers.channel) && seen(numbers.channel)) {
             return None;
         }
         let progress = self.progress(now)?;

@@ -85,6 +85,7 @@ pub(crate) struct Entrances {
     active: Map<u32, Moving>,
     names: Option<Map<u32, Box<str>>>,
     pub(super) slides: Map<u32, super::row_slides::Slide>,
+    pub(crate) skips_next: bool,
 }
 
 impl Entrances {
@@ -177,6 +178,11 @@ impl Entrances {
         if !self.slides.is_empty() {
             self.slides.remove(&e);
         }
+    }
+
+    pub(super) fn land(&mut self, e: u32) {
+        self.pending.remove(&e);
+        self.active.remove(&e);
     }
 
     pub(crate) fn arrived(&mut self, e: u32) {
@@ -281,7 +287,11 @@ impl PageLayout {
     }
 
     pub(crate) fn begin_entrances(&mut self, stage: Option<Stage>, size: Size, grid: Grid, wake: &mut Option<f64>) {
-        let duration = std::mem::take(&mut self.entrances.update_duration);
+        let mut duration = std::mem::take(&mut self.entrances.update_duration);
+        if std::mem::take(&mut self.entrances.skips_next) {
+            self.entrances.pending.clear();
+            duration = 0.;
+        }
         self.entrances.running = duration;
         self.entrances.edits.clear();
         self.entrances.moved.clear();

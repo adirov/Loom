@@ -1206,7 +1206,7 @@ pub(crate) fn open_hosted(
                     _ => (mode, false, false),
                 };
                 let (deferred, lookup) = match mode {
-                    [] => (false, false),
+                    [] => (false, draws_pins),
                     [Input::Bool(true)] => (true, false),
                     [Input::Bool(deferred), Input::Text("rawInputs" | "translations")] => (*deferred, true),
                     _ => return None,

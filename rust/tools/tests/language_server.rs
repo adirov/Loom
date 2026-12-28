@@ -139,6 +139,88 @@ fn mistakes_are_reported_while_typing_and_go_away() {
     );
     assert!(c.issues()[u].is_empty());
 }
+fn hover_signature(reply: &Value) -> &str {
+    reply
+        .field("result")
+        .field("contents")
+        .string("value")
+        .unwrap()
+        .lines()
+        .nth(1)
+        .unwrap()
+}
+
+#[test]
+fn hover_matches_equivalent_document_names_at_the_original_range() {
+    for (name, usage, end) in [
+        ("café", "cafe\u{301}", 19),
+        ("cafe\u{301}", "café", 18),
+        ("Чай", "Чаи\u{306}", 18),
+        ("모자", "모자", 18),
+    ] {
+        let mut c = Client::new();
+        let u = "untitled:tooltip";
+        c.open(
+            u,
+            &format!("state {name} = 1\nstate cafe = 2\n/* 🙂 */ Text({usage} + cafe)"),
+        );
+        let hover = c.ask("textDocument/hover", &at(u, 2, 15));
+        assert_eq!(hover_signature(&hover), format!("state {name}"));
+        assert_eq!(span(hover.field("result").field("range")), [2, 14, 2, end]);
+        let plain = c.ask("textDocument/hover", &at(u, 2, end + 4));
+        assert_eq!(hover_signature(&plain), "state cafe");
+    }
+}
+
+#[test]
+fn hover_resolves_document_declarations_and_shadowing() {
+    for (source, expected) in [
+        (
+            "component Café() { Text(\"Hi\") }\n|Cafe\u{301}|()",
+            "Café()",
+        ),
+        (
+            "func café(n) = n * 2\nText(str(|cafe\u{301}|(1)))",
+            "func café(n)",
+        ),
+        (
+            "state n = 0\non café { n = 1 }\nText(\"Hi\").onTap { |cafe\u{301}|() }",
+            "on café()",
+        ),
+        (
+            "state cafe\u{301} = 1\ncomponent Row(café) {\nText(|cafe\u{301}|)\n}\nRow(café: \"Hi\")",
+            "let café",
+        ),
+        (
+            "component Row(café) { Text(café) }\nRow(|cafe\u{301}|: \"Hi\")",
+            "café",
+        ),
+        (
+            "type Café { food: String }\nstate x: |Cafe\u{301}| = { food: \"Hi\" }\nText(x.food)",
+            "type Cafe\u{301} { food: String }",
+        ),
+        (
+            "enum Café { small, large }\nstate x: |Cafe\u{301}| = .small\nText(\"Hi\")",
+            "enum Cafe\u{301} { small, large }",
+        ),
+    ] {
+        let mut c = Client::new();
+        let u = "untitled:tooltip";
+        let (before, rest) = source.split_once('|').unwrap();
+        let (usage, after) = rest.split_once('|').unwrap();
+        c.open(u, &format!("{before}{usage}{after}"));
+        let row = before.matches('\n').count() as i64;
+        let col = before.rsplit('\n').next().unwrap().encode_utf16().count() as i64;
+        let end = col + usage.encode_utf16().count() as i64;
+        let hover = c.ask("textDocument/hover", &at(u, row, col + 1));
+        assert_eq!(
+            span(hover.field("result").field("range")),
+            [row, col, row, end]
+        );
+        assert_eq!(hover_signature(&hover), expected, "{source}");
+    }
+}
+
 #[test]
 fn canonical_names_keep_their_original_utf16_ranges() {
     for (name, usage, end, last) in [

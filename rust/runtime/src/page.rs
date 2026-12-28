@@ -833,7 +833,9 @@ impl<'doc> Page<'doc> {
     pub fn follow_told(&mut self, identity: u64, part: Option<u32>, name: Option<u32>, host: &mut (impl TextHost + AccessHost)) -> Result<bool> {
         self.sync_controls()?;
         let nodes = self.access_rows(host, true)?;
-        let is_told = |node: &AccessNode| self.session.instances()[node.instance as usize].identity.0 == identity;
+        let is_told = |node: &AccessNode| {
+            node.role != access::Role::ScrollBar && self.session.instances()[node.instance as usize].identity.0 == identity
+        };
         let Some(row) = nodes.iter().position(is_told) else { return Ok(false) };
         let action = match (part, name) {
             (Some(part), _) if self.layout.has_segment(nodes[row].element, part as usize) => AccessAction::Reveal(Some(part)),
@@ -846,9 +848,27 @@ impl<'doc> Page<'doc> {
             }
             _ => return Ok(false),
         };
+        self.act_on_told(nodes, row, action, self.surface.now, host)
+    }
+
+    pub fn turn_told(&mut self, identity: u64, action: AccessAction, now: f64, host: &mut (impl TextHost + AccessHost)) -> Result<bool> {
+        if !now.is_finite() || !matches!(action, AccessAction::Increment | AccessAction::Decrement | AccessAction::ScrollTo(_)) {
+            return Ok(false);
+        }
+        self.sync_controls()?;
+        let nodes = self.access_rows(host, true)?;
+        let Some(row) = nodes.iter().position(|node| {
+            node.role == access::Role::ScrollBar && self.session.instances()[node.instance as usize].identity.0 == identity
+        }) else { return Ok(false) };
+        self.act_on_told(nodes, row, action, now, host)
+    }
+
+    fn act_on_told(&mut self, nodes: Vec<AccessNode>, row: usize, action: AccessAction, now: f64, host: &mut (impl TextHost + AccessHost)) -> Result<bool> {
         let kept = std::mem::replace(&mut self.access, nodes);
+        let previous = std::mem::replace(&mut self.surface.now, now);
         let follows = self.accessibility_action(self.revision, row as u32, action, Tap::default(), host);
         if !matches!(follows, Ok(true)) {
+            self.surface.now = previous;
             self.access = kept;
         }
         follows
@@ -1365,6 +1385,20 @@ impl<'doc> Page<'doc> {
     fn show_rows_again(&mut self) {
         self.layout.redraw();
         self.host_changed = true;
+    }
+
+    pub fn land_motions(&mut self, ids: impl IntoIterator<Item = crate::identity::InstanceId>) {
+        if self.layout.land_motions(ids) {
+            self.show_rows_again();
+        }
+    }
+
+    pub fn skip_next_entrances(&mut self) {
+        self.layout.entrances.skips_next = true;
+    }
+
+    pub fn shown_opacity(&self, id: crate::identity::InstanceId, time: f64) -> Option<f64> {
+        self.layout.shown_opacity(id, time)
     }
 
     pub fn original_pin_frame(&mut self, at: u32) -> Result<Frame> {

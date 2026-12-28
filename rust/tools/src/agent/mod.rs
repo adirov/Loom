@@ -343,7 +343,23 @@ impl Host {
             lints,
             pixels: false,
         };
-        if lints {
+        if let Some(asset_file) = file {
+            let resource = |name: &str| {
+                if local.is_some() {
+                    files::text_resource(
+                        &self.overrides.join(asset_file.file_name().unwrap_or_default()),
+                        name,
+                    )
+                    .or_else(|| files::text_resource(asset_file, name))
+                } else {
+                    files::text_resource(asset_file, name)
+                }
+            };
+            let binary = |name: &str, importer: Option<&str>| {
+                files::module_file(root, name, importer).map(|(_, bytes)| bytes)
+            };
+            loom_compiler::compile_with_assets(source, &options, &resource, &binary, None, lints)
+        } else if lints {
             loom_compiler::compile_with_performance_checks(source, &options)
         } else {
             loom_compiler::compile(source, &options)
@@ -472,6 +488,41 @@ impl Host {
         }
         Ok(Value::Record(out))
     }
+    fn theme_directory(&self) -> Option<PathBuf> {
+        let mut candidates = vec![self.overrides.join("theme")];
+        if let (Some(root), Some(theme_dir)) = (
+            self.config.root.as_deref(),
+            self.config
+                .profile
+                .as_ref()
+                .and_then(|p| p.theme_directory.as_deref()),
+        ) {
+            candidates.push(root.join(theme_dir));
+        }
+        candidates
+            .into_iter()
+            .find(|dir| dir.join("themes.json").is_file())
+    }
+
+    fn host_vocabulary(&self) -> docs::HostVocabulary {
+        let Some(dir) = self.theme_directory() else {
+            return docs::HostVocabulary::default();
+        };
+        let mut vocab = docs::HostVocabulary::default();
+        if let Some((_, theme)) = crate::theme_export::themes(&dir).into_iter().next() {
+            let mut colors: std::collections::BTreeSet<String> = theme.colors.into_keys().collect();
+            for name in docs::reference::SYSTEM_COLORS {
+                colors.insert((*name).to_owned());
+            }
+            vocab.colors = colors.into_iter().collect();
+            if let Some(fonts) = theme.fonts {
+                vocab.fonts = fonts.into_keys().collect();
+            }
+        }
+        vocab.images = crate::theme_export::exported_image_names(&dir);
+        vocab
+    }
+
     fn docs(&self, args: &Value) -> Result<Value> {
         let mut topics = docs::topics();
         if let Some(host) = &self.config.profile {
@@ -492,7 +543,12 @@ impl Host {
             .map(|s| docs::bounded(topic, s, 1))
             .or_else(|| {
                 let prelude = self.config.prelude.as_ref().map_or("", |(_, s)| s.as_str());
-                docs::lookup_with_components(topic, true, prelude, || self.components())
+                let vocab = if topic.split_whitespace().next() == Some("reference") {
+                    self.host_vocabulary()
+                } else {
+                    docs::HostVocabulary::default()
+                };
+                docs::lookup_with_host(topic, true, prelude, || self.components(), &vocab)
             })
             .ok_or_else(|| format!("nothing named {topic} in the docs; \"search {topic}\" finds lines that mention it. Topics: {}; also a view, modifier or function name, \"<topic> <heading>\" or \"search <words>\"",topics.join(", ")))?;
         Ok(object([("text", Value::string(&text))]))

@@ -298,3 +298,65 @@ fn run_keeps_direct_and_transitive_modules_when_writing_a_journal() {
     assert_eq!(fs::read_to_string(&direct).unwrap(), direct_text);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn run_loads_sidecar_libraries_json() {
+    let root =
+        std::env::temp_dir().join(format!("loom-run-sidecar-libraries-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let file = |name: &str| root.join(name).to_str().unwrap().to_owned();
+    for (name, text) in [
+        ("page.loom", PAGE),
+        ("page.libraries.json", LIBRARY),
+        ("page.mock.json", MOCK),
+    ] {
+        fs::write(file(name), text).unwrap();
+    }
+    let output = root.join("journal.json");
+    let args = [
+        file("page.loom"),
+        "--scenario".into(),
+        "buy".into(),
+        "--journal".into(),
+        file("journal.json"),
+    ];
+    let text = command(&args, Fonts::Fixed).unwrap();
+    let expected = [
+        &OPENING[..],
+        &[
+            r#"call shop.buy ["tea",2]"#,
+            r#"state item "milk" "tea""#,
+            r#"handled bought ["milk"]"#,
+            r#"event outer ["milk",[1,0.5]]"#,
+            r#"source shop.stock ["milk"]"#,
+            "result shop.stock 3",
+            "state left 3 5",
+            r#"call shop.price ["milk"] "2""#,
+            r#"reply shop.buy [4,5] "reply""#,
+            "handled reply [4,5]",
+            "state count 4 0",
+        ],
+    ]
+    .concat();
+    assert_eq!(lines(&output), expected);
+    assert_eq!(
+        text,
+        format!("Recorded {} entries in {}", expected.len(), output.display())
+    );
+
+    let refused = command(
+        &[
+            file("page.loom"),
+            "--journal".into(),
+            file("page.libraries.json"),
+        ],
+        Fonts::Fixed,
+    )
+    .unwrap_err();
+    assert_eq!(refused, "the journal path would overwrite an input file");
+    assert_eq!(
+        fs::read_to_string(file("page.libraries.json")).unwrap(),
+        LIBRARY
+    );
+    fs::remove_dir_all(root).unwrap();
+}

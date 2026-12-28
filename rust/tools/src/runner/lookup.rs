@@ -1,6 +1,7 @@
 use super::screen::Screen;
 use loom_compiler::PropKey;
 use loom_runtime::model::Value;
+use loom_strings::canonical;
 use std::collections::HashMap;
 
 const NONE: u32 = u32::MAX;
@@ -47,16 +48,17 @@ impl Lookup {
                     &formatted
                 }
             };
-            if let Some(first) = self.names.get_mut(name) {
+            let key = canonical(name);
+            if let Some(first) = self.names.get_mut(key.as_ref()) {
                 self.next_named[i] = std::mem::replace(first, i as u32);
             } else {
-                self.names.insert(name.to_owned(), i as u32);
+                self.names.insert(key.into_owned(), i as u32);
             }
         }
         self.revision = Some(revision);
     }
     fn matches<'a>(&'a self, screen: &'a Screen<'_>, id: &str) -> impl Iterator<Item = usize> + 'a {
-        let first = self.names.get(id).copied();
+        let first = self.names.get(canonical(id).as_ref()).copied();
         std::iter::successors(first, |&i| {
             let next = self.next_named[i as usize];
             (next != NONE).then_some(next)

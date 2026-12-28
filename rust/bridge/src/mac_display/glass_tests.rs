@@ -89,6 +89,39 @@ fn an_unblended_group_leaves_the_covered_pane_in_paint_order() {
 }
 
 #[test]
+fn pressing_a_card_keeps_panes_at_rest_and_scales_about_the_card_center() {
+    let mut tree = Tree::default();
+    let mut card = Node::default();
+    card.style.kind = 6;
+    card.style.flags = 4;
+    card.style.frame = [140., 110., 120., 80.];
+    card.style.args = [1.05, 0., 0., 1.05, -3., -2.];
+    tree.nodes.push((1, card));
+    let frame = [218., 152., 20., 20.];
+    let groups = [(0, 1, 0), (1, 0, 0)];
+    let GroupedPanel { frame: resting, press, .. } = grouped_panel(&tree, &groups, 0, 1, 0, frame, 5., |_| Some(1.1)).unwrap();
+    assert_eq!(resting, frame);
+    assert_eq!(press[0], 1.1);
+    assert!((press[1] - 2.8).abs() < 1e-8 && (press[2] - 1.2).abs() < 1e-8);
+    tree.nodes[0].1.style.flags = 0;
+    assert!(grouped_panel(&tree, &groups, 0, 1, 0, frame, 5., |_| None).is_none());
+}
+
+#[test]
+fn an_entering_pane_stays_in_its_blending_group_and_carries_its_fade() {
+    let mut tree = Tree::default();
+    let mut fade = Node::default();
+    fade.style.kind = 5;
+    fade.style.args[0] = 0.25;
+    tree.nodes.push((1, fade));
+    let frame = [20., 14., 40., 40.];
+    let groups = [(0, 1, 0), (1, 0, 0)];
+    let pane = grouped_panel(&tree, &groups, 0, 1, 0, frame, 5., |_| None).unwrap();
+    assert_eq!((pane.frame, pane.opacity), (frame, 0.25));
+    assert!(grouped_panel(&tree, &groups, 0, 1, 0, frame, 0., |_| None).is_none());
+}
+
+#[test]
 fn only_plain_ancestors_share_their_glass_group_with_nested_panes() {
     let tree = collect(r#"ZStack {
         ZStack {}.frame(width: 40, height: 40).glass(radius: 16).aboveNatives()

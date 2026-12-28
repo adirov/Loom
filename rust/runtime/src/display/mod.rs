@@ -197,6 +197,12 @@ impl crate::layout::page::PageLayout {
         self.movers.shown(element).map(|shown| shown.opacity)
     }
 
+    pub(crate) fn shown_opacity(&self, id: crate::identity::InstanceId, time: f64) -> Option<f64> {
+        let e = self.live(id)?;
+        let shown = self.movers.keyed_opacity(&self.layout.tree, e, time).or_else(|| self.moving_opacity(e)).unwrap_or(self.paints[e as usize].opacity);
+        Some(shown.clamp(0., 1.))
+    }
+
     pub fn moving_corners(&self, element: u32) -> Option<([f64; 4], bool)> {
         let motion::Radii { values, smooth } = match self.matching.arriving_corners(element) {
             Some(corners) => corners,

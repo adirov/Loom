@@ -330,7 +330,7 @@ pub(super) fn told(rows: &[loom_runtime::access::Told], instances: &[loom_runtim
             numbers(&mut w, &frame)?;
             continue;
         }
-        w.count(16 + usize::from(row.link.is_some()))?;
+        w.count(if row.scroll.is_some() { 18 } else { 16 + usize::from(row.link.is_some()) })?;
         let identity = instances.get(row.instance as usize)?.identity.0 as i64;
         for number in [identity, row.part.into(), row.role as i64, row.allowed.0.into()] {
             w.byte(3)?;
@@ -353,7 +353,10 @@ pub(super) fn told(rows: &[loom_runtime::access::Told], instances: &[loom_runtim
             w.byte(5)?;
             w.string(name)?;
         }
-        if let Some(link) = &row.link {
+        if let Some((jump, horizontal)) = row.scroll {
+            numbers(&mut w, &[jump])?;
+            w.byte(1 + u8::from(horizontal))?;
+        } else if let Some(link) = &row.link {
             w.byte(5)?;
             w.string(link)?;
         }

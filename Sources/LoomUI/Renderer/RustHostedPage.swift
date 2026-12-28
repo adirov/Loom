@@ -25,6 +25,7 @@ final class RustHostedPage {
     private var page: LoomBridgeObject? { session?.handle }
     private var ringed: ElementLink?, knowsRing = true
     var revealsFocus = false
+    private var landing: [ElementLink] = [], skipsEntrances = false, pulsed: [(row: ElementLink, start: Double)] = []
     private var pins: [UInt64: Element] = [:], pinShifts: [UInt64: CGFloat] = [:], pinEntriesRead: [LoomRowPinEntry]?
     final class RowGhost {
         fileprivate let id: Int
@@ -43,6 +44,7 @@ final class RustHostedPage {
     private var marked: [Value]?
     private(set) var listsMoved = false
     var holdsLists: Bool { !isAwake && !scrolls.isEmpty }
+    var isPulled: Bool { scrolls.contains { $0.isPulled } }
     var scrollOffset: CGPoint? { scrolls.first?.offset }
 
     var handle: UInt64? { page?.id }
@@ -123,6 +125,10 @@ final class RustHostedPage {
 
     private func step(_ next: Surface, _ events: [Value], _ scrolls: [Value], _ names: Value? = nil) -> Bool {
         guard let page else { return false }
+        if skipsEntrances, !events.isEmpty {
+            skipsEntrances = false
+            _ = observe([.string("skipEntrances")])
+        }
         (surface, hasStepped) = (next, true)
         pinEntriesRead = nil
         let packet = LoomRustPacket(.list([.list(values(next, names)), .list([]), .list(events), .list(scrolls)])).bytes
@@ -332,6 +338,7 @@ final class RustHostedPage {
         (usesSwipes, isSwiping, held, swiped, followed) = (runtime.document.uses(.reveal, .onSwipe), false, nil, nil, nil)
         let glass = ["glassBase": nil, "glassBaseLight": "light", "glassBaseDark": "dark"].compactMapValues { palette.baseGlassTint($0) }
         (colors, wallpaper) = (.record(palette.colors.merging(glass) { $1 }.mapValues { ink in .list([ink.r, ink.g, ink.b, ink.a].map { .double(min(1, max(0, $0))) }) }), (nil, 0))
+        (landing, skipsEntrances, pulsed) = ([], false, [])
         (marked, ringed, knowsRing) = (nil, nil, true)
         runtime.setRustSync(true)
         session = LoomRustSession(runtime, text: type, settings: .list(values(surface, names)), colors: colors, drawsPins: true)
@@ -466,6 +473,33 @@ final class RustHostedPage {
         return observe([.string("found"), .list(new)]) != nil && tick()
     }
 
+    func land(_ e: Element) { landing.append(e.link) }
+
+    func skipNextEntrances() { skipsEntrances = true }
+
+    func shownOpacity(of e: Element) -> Double? {
+        var known: [ObjectIdentifier: [Value]] = [:]
+        guard let way = way(to: e, &known), var answer = observe([.string("shownOpacity"), .list(way), .double(clock.now)]) else { return nil }
+        return answer.double()
+    }
+
+    func followHost(_ pulses: Pulses) -> Bool {
+        skipsEntrances = false
+        let running = pulses.running, new = running.filter { pulse in !pulsed.contains { $0.row === pulse.row && $0.start == pulse.start } }
+        pulsed = running
+        guard !landing.isEmpty || !new.isEmpty else { return true }
+        var known: [ObjectIdentifier: [Value]] = [:]
+        let ways = landing.compactMap { $0.element.flatMap { way(to: $0, &known) }.map(Value.list) }
+        landing = []
+        if !ways.isEmpty, observe([.string("landMotions"), .list(ways)]) == nil { return false }
+        let signs = new.compactMap { pulse in pulse.row.element.map { Value.list([.int(0), .string($0.style.id), .double(pulse.start)]) } }
+        if !signs.isEmpty, let page {
+            let packet = LoomRustPacket(.list(signs)).bytes
+            guard page.use({ loom_page_point_out($0, packet, packet.count) }).state == LOOM_BRIDGE_DONE else { return false }
+        }
+        return tick()
+    }
+
     func ghost(of row: Element) -> RowGhost? {
         var known: [ObjectIdentifier: [Value]] = [:]
         guard let way = way(to: row, &known), var reader = observe([.string("watchRow"), .list(way)]), let id = reader.integer(8) else { return nil }
@@ -506,6 +540,10 @@ final class RustHostedPage {
     func fingerReach(at p: CGPoint, isInScroll: Bool) -> LoomFingerReach? {
         var reply = observe([.string("finger"), .double(Double(p.x)), .double(Double(p.y)), .bool(isInScroll)])
         return reply?.byte().flatMap(LoomFingerReach.init(rawValue:))
+    }
+
+    func turnScrollBar(_ id: UInt64, to target: Value) -> Bool {
+        settle() && observe([.string("turnScrollBar"), .int(Int(truncatingIfNeeded: id)), target, .double(now)]) != nil && readMotion(turnedAt: now)
     }
 
     fileprivate func observe(_ command: [Value]) -> LoomRustReader? { page?.observe(command) }
@@ -593,6 +631,8 @@ extension Screen {
         guard held.startSlides(), held.giveDrafts(of: self), held.giveFound(of: self) else { return refuse(held.reason ?? "moved rows") }
         guard held.uncover(type.spoilers) else { return refuse(held.reason ?? "uncovered text") }
         if let pins = painter.rowPins, !pins.update(self, on: held, again: step) { return refuse(held.reason ?? "pinned views") }
+        painter.pulses.removeSettled(at: time)
+        guard held.followHost(painter.pulses) else { return refuse(held.reason ?? "motion of the app") }
         guard held.mark(painter.selection, painter.selectionInk(of:)) else { return refuse(held.reason ?? "marked text") }
         if wantedFocus != nil, hasKeyboard(), !(Self.rustKeys && held.takesKeys) { return "keyboard focus" }
         return nil
@@ -611,10 +651,11 @@ extension Screen {
 
     var rustFlags: Int { (theme.isDark ? 1 : 0) | (rightToLeft ? 2 : 0) | (LoomStandardLibrary.reduceMotion ? 4 : 0) | (GlassSetting.reducesTransparency ? 32 : 0) | (painter.isFixture ? 256 : 0) }
 
-    func wheelRustPage(_ handle: UInt64, _ size: CGSize, scale: Double, at p: CGPoint, dx: Double, dy: Double, precise: Bool, phase: Int, momentum: Int) -> (consumed: Bool, moved: Bool) {
+    func wheelRustPage(_ handle: UInt64, _ size: CGSize, scale: Double, at p: CGPoint, dx: Double, dy: Double, precise: Bool, phase: Int, momentum: Int, velocity: CGPoint = .zero) -> (consumed: Bool, moved: Bool) {
         let line = precise ? 1 : Self.wheelLineHeight
         let wheel: [Value] = [.int(3), .double(Double(p.x)), .double(Double(p.y)), .double(dx / line), .double(dy / line), .int(phase), .int(momentum), .bool(precise), .int(Int(scrollModifiers)), .bool(painter.swipes.isInverted())]
         var events: [[Value]] = [[.int(9), .bool(Self.rollsWheel), .bool(parent != nil && hostingView == nil)], wheel]
+        if velocity != .zero { events.insert([.int(22), .double(Double(velocity.x)), .double(Double(velocity.y))], at: 1) }
         if hostedPage?.usesSwipes == true {
             let refused = painter.swipes.refusals(dx: dx, dy: dy, precise: precise)
             events.insert([.int(13), .bool(refused.late), .bool(refused.trailing), .bool(refused.leading)], at: 1)

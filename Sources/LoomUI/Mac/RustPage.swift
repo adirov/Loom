@@ -425,6 +425,12 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
             } else if let image = theme.images?(name) { use(image) }
             return nil
         }
+        display.glassPress = { layer, scale, dx, dy in
+            guard let pane = layer as? LoomLayer, let tier = pane.surface?.hostedGlass?.group else { return }
+            var transform = CATransform3DMakeScale(scale, scale, 1)
+            (transform.m41, transform.m42) = (dx, dy)
+            LoomGlassMemberPress.apply(to: pane, in: tier, transform: transform, spring: .pressScale)
+        }
         display.resourceContent = { [weak self] kind, identity, instance, frame, textFlags in self?.resource(kind, identity, instance, frame, textFlags) }
         if !loomRustControls { root.show = { [weak self] in self?.flushPendingSync() } }
     }
@@ -1888,9 +1894,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         for (id, old) in drawn {
             if old.layer.superlayer == nil { clear(old); drawn[id] = nil; continue }
             guard let layer = old.layer as? LoomLayer, let group = layer.surface?.glassGroup else { continue }
-            let members = layer.sublayers?.last?.sublayers?.compactMap { $0.rustGlassLayer?.surface?.hostedGlass } ?? []
-            view.renderer.reconcileGlassMembers(group, members)
-            group.membershipDirty = false
+            view.renderer.reconcileGlassMembers(group)
             view.renderer.mountBlendingGlassTier(layer)
             view.renderer.placeGlassGroup(group)
         }

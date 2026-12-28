@@ -185,3 +185,64 @@ fn play(bytes: &[u8], line: &str, by_window: bool) {
     }
     assert!(!page.snapshot().unwrap().moves_on, "{steps}");
 }
+
+fn furthest_pull(speed: f64) -> f64 {
+    let mut lines = include_str!("../../tests/fixtures/scroll-edge.txt").lines();
+    let code = lines.next().unwrap();
+    let bytes: Vec<_> = (0..code.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&code[i..i + 2], 16).unwrap())
+        .collect();
+    let mut surface = Surface {
+        viewport: Size {
+            width: 400.,
+            height: 300.,
+        },
+        now: 1.,
+        ..Default::default()
+    };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Host).unwrap();
+    let mut send = |page: &mut Page<'_>, surface: Surface, words: &[&str]| {
+        let events: Vec<_> = if words[0] == "speed" {
+            let velocity = Point {
+                x: 0.,
+                y: words[1].parse().unwrap(),
+            };
+            vec![Input::LiftSpeed { velocity }]
+        } else {
+            input(words, false, false)
+        }
+        .into_iter()
+        .map(|event| TimedInput {
+            time: surface.now,
+            event,
+        })
+        .collect();
+        page.step_inputs(&[], &events, surface, &mut Host, |_, _, _| Tap::default())
+            .unwrap();
+    };
+    for _ in 0..10 {
+        surface.now += 0.016;
+        send(&mut page, surface, &["pull", "0", "50", "75", "0", "60"]);
+    }
+    surface.now += 0.016;
+    let speed = speed.to_string();
+    send(&mut page, surface, &["speed", &speed]);
+    send(&mut page, surface, &["lift"]);
+    let mut furthest = positions(&page)[0];
+    for _ in 0..60 {
+        surface.now += 1. / 60.;
+        page.step(&[], &[], surface, &mut Host).unwrap();
+        furthest = furthest.min(positions(&page)[0]);
+    }
+    assert_eq!(positions(&page)[0], 0., "speed {speed}");
+    furthest
+}
+
+#[test]
+fn fingers_that_lift_while_they_pull_send_the_edge_further() {
+    let still = furthest_pull(0.);
+    let moving = furthest_pull(-6000.);
+    assert!(still < 0. && still > -50., "{still}");
+    assert!(moving < still - 4., "{moving} is not further than {still}");
+}

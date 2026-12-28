@@ -10,6 +10,7 @@ use loom_compiler::{
     Builtin, EachOp, Options, Prelude, Token, TokenKind, Trust, TypeCompletion,
     libraries::Libraries,
 };
+use loom_strings::equal;
 use std::{collections::BTreeMap, ops::Range, rc::Rc};
 
 const COLOR_CALLS: &[&str] = &[
@@ -1515,7 +1516,7 @@ impl Data<'_> {
         if self.is_label(&range) {
             let help = self.help(range.start)?;
             let entry = &help.entry;
-            let Some(parameter) = entry.parameters.iter().find(|p| p.name == word) else {
+            let Some(parameter) = entry.parameters.iter().find(|p| equal(&p.name, &word)) else {
                 return index.doc(&word).map(|e| (range, e));
             };
             let callee = enclosing_call(units, range.start, false)?.callee;
@@ -1530,10 +1531,10 @@ impl Data<'_> {
                 ..Entry::new(&word, "field", owner, parameter.label(), summary)
             });
         }
-        if let Some(component) = symbols.components.iter().find(|c| c.name == word) {
+        if let Some(component) = symbols.components.iter().find(|c| equal(&c.name, &word)) {
             return found(Symbols::component_entry(component));
         }
-        if let Some(function) = symbols.functions.iter().find(|f| f.name == word) {
+        if let Some(function) = symbols.functions.iter().find(|f| equal(&f.name, &word)) {
             return found(Symbols::function_entry(function));
         }
         let ty = symbols
@@ -1544,14 +1545,14 @@ impl Data<'_> {
             if let Some(local) = symbols.documented_local(&word, range.start) {
                 return found(Symbols::local_entry(local));
             }
-            if let Some(state) = symbols.states.iter().find(|s| s.name == word) {
+            if let Some(state) = symbols.states.iter().find(|s| equal(&s.name, &word)) {
                 return found(Symbols::state_entry(state));
             }
         }
         if let Some(entry) = ty {
             return found(entry);
         }
-        if let Some(handler) = symbols.handlers.iter().find(|h| h.name == word) {
+        if let Some(handler) = symbols.handlers.iter().find(|h| equal(&h.name, &word)) {
             return found(Symbols::handler_entry(handler));
         }
         if let Some(library) = index.libraries.get(&word)

@@ -361,13 +361,16 @@ impl Controls {
     }
 
     pub(super) fn release_edge(&mut self, scene: &mut Scene<'_>, now: f64) {
+        // The fingers that lift tell how fast they were moving, once.
+        let lifted = std::mem::take(&mut self.lift_speed);
         let Some(edge) = self.edge.as_mut().filter(|edge| edge.is_held()) else {
             return;
         };
         if self.reduces_motion {
             self.drop_edge(scene);
         } else if let Some((s, track)) = scene.elastic(edge.instance) {
-            edge.stretch.settle(s.value, 0., track, scene.scale, now);
+            let speed = if s.horizontal { lifted.x } else { lifted.y };
+            edge.stretch.settle(s.value, speed, track, scene.scale, now);
         }
     }
 

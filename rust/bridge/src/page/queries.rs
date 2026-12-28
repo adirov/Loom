@@ -391,6 +391,16 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
                 w.value(session.values(), spec, 0)?;
             }
         }
+        [Input::Text("turnScrollBar"), Input::Int(id), target, now] => {
+            use loom_runtime::page::AccessAction;
+            let action = match target {
+                Input::Text("increment") => AccessAction::Increment,
+                Input::Text("decrement") => AccessAction::Decrement,
+                value => AccessAction::ScrollTo(number(value).filter(|v| v.is_finite())?),
+            };
+            if !page.turn_told(id as u64, action, number(now)?, &mut live.metrics).ok()? { return None }
+            w.byte(1)?;
+        }
         [Input::Text("positionPins"), Input::List(entries)] => {
             let pins = entries.iter().map(|&entry| {
                 let Input::List(&[Input::Int(id), shift]) = entry else { return None };
@@ -475,6 +485,19 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
             let id = row_ways::rows(page, &[way])?.pop()??;
             page.watch_leaving_row(id);
             w.put(&id.0.to_le_bytes())?;
+        }
+        [Input::Text("landMotions"), Input::List(ways)] => {
+            let ids = row_ways::rows(page, ways)?;
+            page.land_motions(ids.into_iter().flatten());
+            w.byte(1)?;
+        }
+        [Input::Text("skipEntrances")] => {
+            page.skip_next_entrances();
+            w.byte(1)?;
+        }
+        [Input::Text("shownOpacity"), way, time] => {
+            let id = row_ways::rows(page, &[way])?.pop()??;
+            w.put(&page.shown_opacity(id, number(time)?)?.to_le_bytes())?;
         }
         [Input::Text("fadeRow"), Input::Int(id), x, y, start, seconds] => {
             let id = loom_runtime::identity::InstanceId(id as u64);

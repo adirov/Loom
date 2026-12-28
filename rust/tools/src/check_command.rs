@@ -1,6 +1,19 @@
 use crate::arguments::{Arguments, OPTIONS};
 use crate::{check::Environment, docs::quote};
-use std::{path::Path, process::ExitCode};
+use std::{
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
+
+fn check_path(path: &Path) -> std::io::Result<PathBuf> {
+    if path.is_symlink()
+        && path.is_file()
+        && let Some(name) = path.file_name()
+    {
+        return Ok(path.with_file_name(".").canonicalize()?.join(name));
+    }
+    path.canonicalize()
+}
 
 fn check(args: &[String], json: bool) -> Result<(bool, String), String> {
     let parsed = Arguments::parse("check", args, OPTIONS, &["--fix", "--dry-run"])?;
@@ -20,9 +33,8 @@ fn check(args: &[String], json: bool) -> Result<(bool, String), String> {
     {
         return repository(&env, root, words.first().copied(), fix, dry, json);
     }
-    let path = Path::new(raw)
-        .canonicalize()
-        .map_err(|_| format!("screen or path not found: {raw}"))?;
+    let path =
+        check_path(Path::new(raw)).map_err(|_| format!("screen or path not found: {raw}"))?;
     let report = env.run(&path, fix, dry)?;
     Ok((
         report.ok(),
@@ -70,7 +82,7 @@ fn repository(
         let path = screens
             .get(id)
             .ok_or_else(|| format!("screen or path not found: {id}"))?;
-        let report = env.run(&path.canonicalize().map_err(|e| e.to_string())?, fix, dry)?;
+        let report = env.run(&check_path(path).map_err(|e| e.to_string())?, fix, dry)?;
         return Ok((
             report.ok(),
             if json {
@@ -86,7 +98,7 @@ fn repository(
     let mut files = Vec::new();
     for file in screens.into_values() {
         files.extend(crate::check::input_files(
-            &file.canonicalize().map_err(|e| e.to_string())?,
+            &check_path(&file).map_err(|e| e.to_string())?,
         )?)
     }
     files.sort();

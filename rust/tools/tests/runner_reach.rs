@@ -200,6 +200,51 @@ test "scrolling into view makes button tappable" {
 }
 
 #[test]
+fn canonical_ids_share_the_first_sized_element_and_duplicate_count() {
+    let summary = run_case(
+        "canonical-ids",
+        r#"state count = 0
+VStack {
+    Text("Save").id("café").onTap { count = 1 }
+    Text("First").id("Чай").onTap { count = 2 }
+    Text("Second").id("Чай").onTap { count = 3 }
+    Text("Empty").frame(width: 0, height: 0).id("ë").onTap { count = 4 }
+    Text("Visible").id("ë").onTap { count = 5 }
+    VStack {
+        Text("One").id("Key").onTap { count = 6 }
+        Text("Two").id("Key").onTap { count = 7 }
+    }.opacity(0).id("ghost")
+}
+"#,
+        r#"test "single" {
+    expect(element("café").text == "Save")
+    tap("café")
+    expect(count == 1)
+    expect(!element("cafe").exists)
+    expect(!element("Café").exists)
+}
+test "first" {
+    expect(element("Чай").text == "First")
+    tap("Чай")
+    expect(count == 2)
+}
+test "sized" {
+    expect(element("ë").text == "Visible")
+    tap("ë")
+    expect(count == 5)
+}
+test "duplicate" { tap("Key") }
+"#,
+        None,
+    );
+    assert!(summary.starts_with("3 passed, 1 failed"), "{summary}");
+    assert!(
+        summary.ends_with("duplicate: cannot tap #Key: #ghost around it is hidden or fully transparent; 2 elements have id Key and the first one with a size is used, so give each one its own id"),
+        "{summary}"
+    );
+}
+
+#[test]
 fn duplicate_ids_append_note_for_tap_and_type_only() {
     let summary = run_case(
         "duplicates",

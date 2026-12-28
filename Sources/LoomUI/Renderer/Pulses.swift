@@ -15,6 +15,8 @@ struct Pulses {
 
     var isEmpty: Bool { pulses.isEmpty }
 
+    var running: [(row: ElementLink, start: Double)] { pulses.map { ($0.link, $0.start) } }
+
     subscript(_ e: Element) -> Pulse? { pulses.first { $0.link.element === e } }
 
     mutating func begin(_ e: Element, from opacity: Double, at start: Double) {

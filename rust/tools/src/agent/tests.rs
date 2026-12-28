@@ -1612,6 +1612,74 @@ fn task_satisfied_does_not_install() {
 }
 
 #[test]
+fn docs_reference_uses_default_vocabulary_without_themes_json() {
+    let repo = Repo::new("reference-default-vocab");
+    let text = repo.tool("docs", r#"{"topic":"reference"}"#);
+    let body = text.string("text").unwrap();
+    let expected = crate::docs::lookup_with_components(
+        "reference",
+        true,
+        &fs::read_to_string(repo.0.join("prelude.loom")).unwrap(),
+        String::new,
+    )
+    .unwrap();
+    assert_eq!(body, expected.as_ref());
+    assert!(!body.contains("## Images"));
+}
+
+#[test]
+fn docs_reference_loads_theme_vocabulary_from_overrides_and_profile() {
+    let repo = Repo::new("reference-theme-vocab");
+    fs::write(
+        repo.0.join("profile.json"),
+        r#"{"name":"Shop","docs":{"checkout":"checkout.md"},"prelude":"prelude.loom","libraries":["shop.json"],"contracts":"contracts.json","tooling":{"themeDirectory":"host-theme"}}"#,
+    )
+    .unwrap();
+
+    let host_theme = repo.0.join("host-theme");
+    fs::create_dir_all(host_theme.join("images")).unwrap();
+    fs::write(
+        host_theme.join("themes.json"),
+        r##"{"order":["Brand","Alt"],"Brand":{"colors":{"brand":"#112233ff","accent":"#224466ff","systemBlue":"#007affff"},"fonts":{"headline":[16,"semibold"],"body":[13,"regular"]},"isDark":false},"Alt":{"colors":{"unused":"#000000ff"},"isDark":true}}"##,
+    )
+    .unwrap();
+    fs::write(host_theme.join("images/logo.png"), b"png").unwrap();
+    fs::write(host_theme.join("images/arrow.png"), b"png").unwrap();
+    fs::write(host_theme.join("images/ignore.txt"), b"txt").unwrap();
+
+    let from_profile = repo.tool("docs", r#"{"topic":"reference"}"#);
+    let profile_text = from_profile.string("text").unwrap();
+    assert!(profile_text.ends_with(
+        "## Theme colour tokens\n\naccent, brand, systemBlue, systemOrange, systemTeal, systemYellow\n\n## Font styles\n\nbody, headline\n\n## Images\n\narrow, logo\n\nAny other name is drawn as an SF Symbol.\n\n"
+    ), "{profile_text}");
+
+    let override_theme = repo.0.join("overrides/theme");
+    fs::create_dir_all(override_theme.join("images")).unwrap();
+    fs::write(
+        override_theme.join("themes.json"),
+        r##"{"order":["Custom"],"Custom":{"colors":{"surface":"#ffffff"},"isDark":false}}"##,
+    )
+    .unwrap();
+    fs::write(override_theme.join("images/badge.png"), b"png").unwrap();
+
+    let from_override = repo.tool("docs", r#"{"topic":"reference"}"#);
+    let override_text = from_override.string("text").unwrap();
+    assert!(override_text.ends_with(
+        "## Theme colour tokens\n\nsurface, systemBlue, systemOrange, systemTeal, systemYellow\n\n## Font styles\n\nbody, callout, caption, footnote, headline, largeTitle, subheadline, title, title2\n\n## Images\n\nbadge\n\nAny other name is drawn as an SF Symbol.\n\n"
+    ), "{override_text}");
+
+    fs::write(override_theme.join("themes.json"), b"not json").unwrap();
+    let malformed = repo.tool("docs", r#"{"topic":"reference"}"#);
+    let malformed_text = malformed.string("text").unwrap();
+    assert!(malformed_text.contains(
+        "## Theme colour tokens\n\naccent, accentText, background, black, blue, card, clear, gray, green, groupedBackground, indigo, muted, orange, overlay, pink, purple, red, secondary, separator, surface, systemBlue, systemOrange, systemTeal, systemYellow, teal, text, track, white, yellow\n\n"
+    ), "{malformed_text}");
+    assert!(malformed_text.contains(
+        "## Images\n\nbadge\n\nAny other name is drawn as an SF Symbol.\n\n"
+    ), "{malformed_text}");
+}
+
+#[test]
 fn task_installs_winning_fix_on_utf8_bom_screen() {
     let repo = Repo::new("task-install-utf8-bom");
     let screens = repo.0.join("packages/Shop/Sources/ShopUI/Loom");
@@ -1626,4 +1694,97 @@ fn task_installs_winning_fix_on_utf8_bom_screen() {
     assert_eq!(answer.integer("version"), Some(1), "{answer:?}");
     let installed = written(&repo, "shop.spacing").unwrap();
     assert!(installed.contains("VStack(spacing: 6) {"), "{installed}");
+}
+
+#[test]
+fn screen_with_local_svg_asset_reads_checks_and_edits() {
+    let repo = Repo::new("svg-asset");
+    let screens = repo.0.join("packages/Shop/Sources/ShopUI/Loom");
+    let source = "state count = 1\nVStack {\n    Svg(\"icon.svg\").id(\"icon\")\n}\n";
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16"/></svg>"#;
+    let inline = format!("state count = 1\nVStack {{\n    Svg({svg:?}).id(\"icon\")\n}}\n");
+    fs::write(screens.join("shop.svg.loom"), source).unwrap();
+    fs::write(screens.join("icon.svg"), svg).unwrap();
+
+    let read = repo.tool("read_screen", r#"{"id":"shop.svg"}"#);
+    assert_eq!(read.string("source"), Some(source), "{read:?}");
+    assert_eq!(
+        read.field("contract"),
+        &json::parse(r#"[{"name":"count","initial":1}]"#).unwrap(),
+        "{read:?}"
+    );
+
+    let file_check = repo.tool("check", r#"{"id":"shop.svg"}"#);
+    let file_err = &file_check.field("errors").as_list().unwrap()[0];
+    assert_eq!(
+        file_err.string("message"),
+        Some("Svg requires inline data at user trust"),
+        "{file_check:?}"
+    );
+
+    let inline_check = repo.tool(
+        "check",
+        &format!(r#"{{"id":"shop.svg","source":{}}}"#, docs::quote(&inline)),
+    );
+    assert!(!inline_check.contains("errors"), "{inline_check:?}");
+    assert!(!inline_check.contains("error"), "{inline_check:?}");
+    assert!(inline_check.integer("nodes").unwrap() > 0, "{inline_check:?}");
+    assert_eq!(inline_check.field("state"), &list(["count"].into_iter()));
+
+    let edit_args = crate::protocol::encode(&object([
+        ("id", Value::string("shop.svg")),
+        (
+            "edits",
+            Value::list(vec![object([
+                ("old", Value::string("\"icon.svg\"")),
+                ("new", Value::string(&docs::quote(svg))),
+            ])]),
+        ),
+    ]));
+    let edited = repo.tool("edit_screen", &edit_args);
+    assert_eq!(edited.integer("version"), Some(1), "{edited:?}");
+    assert!(!edited.contains("errors"), "{edited:?}");
+    assert!(written(&repo, "shop.svg").unwrap().contains("<svg "));
+
+    fs::remove_file(screens.join("icon.svg")).unwrap();
+    let missing_read = repo.tool("read_screen", r#"{"id":"shop.svg"}"#);
+    assert_eq!(missing_read.field("contract"), &Value::list(vec![]));
+    let missing_check = repo.tool(
+        "check",
+        &format!(r#"{{"id":"shop.svg","source":{}}}"#, docs::quote(&inline)),
+    );
+    assert_eq!(missing_check.string("error"), Some("no screen shop.svg"));
+}
+
+#[test]
+fn screen_with_binary_aseprite_asset_checks_via_binary_resolver() {
+    let repo = Repo::new("aseprite-asset");
+    let screens = repo.0.join("packages/Shop/Sources/ShopUI/Loom");
+    let source = "spritesheet hero(aseprite: \"hero.ase\")\nSprite(\"hero\")\n";
+    let mut ase = vec![0u8; 144];
+    for (offset, n) in [
+        (0, 144u16),
+        (4, 0xa5e0),
+        (6, 1),
+        (8, 2),
+        (10, 2),
+        (12, 32),
+        (14, 3),
+        (128, 16),
+        (132, 0xf1fa),
+        (136, 100),
+    ] {
+        ase[offset..offset + 2].copy_from_slice(&n.to_le_bytes());
+    }
+    fs::write(screens.join("shop.sprite.loom"), source).unwrap();
+    fs::write(screens.join("hero.ase"), &ase).unwrap();
+
+    let checked = repo.tool("check", r#"{"id":"shop.sprite"}"#);
+    assert!(!checked.contains("errors"), "{checked:?}");
+    assert!(!checked.contains("error"), "{checked:?}");
+    assert_eq!(checked.integer("nodes"), Some(1), "{checked:?}");
+
+    fs::remove_file(screens.join("hero.ase")).unwrap();
+    let missing = repo.tool("check", r#"{"id":"shop.sprite"}"#);
+    assert!(missing.contains("errors"), "{missing:?}");
 }

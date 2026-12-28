@@ -121,9 +121,9 @@ fn interpolate(start: &Path, end: &Path, t: f64) -> Path {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PathTrack {
-    frames: Vec<Path>,
-    segments: Segments,
-    discrete: bool,
+    pub(in crate::display) frames: Vec<Path>,
+    pub(in crate::display) segments: Segments,
+    pub(in crate::display) discrete: bool,
 }
 
 impl PathTrack {

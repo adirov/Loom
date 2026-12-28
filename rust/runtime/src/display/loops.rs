@@ -21,6 +21,8 @@ impl LoopPart {
             (Self::Turn, Channel::Y) => 6,
             (Self::Line, Channel::StrokeStart) => 7,
             (Self::Line, Channel::StrokeEnd) => 8,
+            (Self::Line, Channel::LineWidth) => 12,
+            (Self::Line, Channel::DashPhase) => 13,
             _ => return None,
         })
     }
@@ -62,12 +64,13 @@ impl Loop {
             has_line && LoopPart::Line.code(channel).is_some()
                 || LoopPart::Fade.code(channel).is_some()
                 || LoopPart::Turn.code(channel).is_some()
+                || channel == Channel::StartAngle
         };
         let [across, down] = turn.scale;
         let turns = turn.angle != 0.0 || has(&[Channel::Rotation]);
         let stays_even = !turns || across == down && !one_axis;
         let is_plain = across > 0.0 && down > 0.0 && stays_even && !(one_axis && has(&[Channel::Scale]));
-        if !is_plain || playing.has(|channel| !is_drawn(channel)) {
+        if !is_plain || !has_line && playing.source.path.is_some() || playing.has(|channel| !is_drawn(channel)) {
             return None;
         }
         let movement = was.map(|was| was.movement).filter(|was| was.is_mirrored == is_mirrored && was.playing.goes_as(playing));
@@ -84,7 +87,20 @@ impl Loop {
     }
 
     pub fn has(&self, part: LoopPart) -> bool {
-        self.movement.playing.has(|channel| part.code(channel).is_some())
+        part == LoopPart::Line && self.movement.playing.source.path.is_some()
+            || self.movement.playing.has(|channel| part.code(channel).is_some())
+    }
+
+    pub(super) fn gradient_rows(&self, shades: &super::Shades, theme: &super::Theme) -> Vec<[f64; 7]> {
+        self.movement.playing.gradient_rows(self.lag, shades, theme)
+    }
+
+    pub fn path_frames(&self) -> Option<([f64; 7], &[loom_vectors::path::Path], &loom_motion::Segments)> {
+        let path = self.movement.playing.source.path.as_ref()?;
+        let [start, duration, reverses, repeats] = self.movement.playing.timing();
+        let kind = if path.discrete { 15. } else { 14. };
+        let head = [7., kind, path.frames.len() as f64, start + self.lag, duration, reverses, repeats];
+        Some((head, &path.frames, &path.segments))
     }
 
     pub fn rows(&self, part: LoopPart) -> Vec<[f64; 7]> {

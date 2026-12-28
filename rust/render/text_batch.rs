@@ -43,14 +43,13 @@ fn style_matches_face(style: &super::Style, face: Face<'_>, gap: f32, kern: f32)
     style.attachment.is_none()
         && style.raw_flags == (face.flags & 0xffff_000f)
         && style.size == super::finite(face.size).clamp(1., 400.)
-        && style.font.weight.0 == super::finite(face.weight).clamp(100., 900.)
         && style.color == gpui::Hsla::from(gpui::rgba(face.color))
         && style.gap == super::finite(gap).max(0.)
         && style.kern == expected_kern
         && style.underline == (face.flags & 2 != 0)
         && style.strike == (face.flags & 4 != 0)
-        && style.font.style == if face.flags & 1 != 0 { gpui::FontStyle::Italic } else { gpui::FontStyle::Normal }
-        && style.font.family.as_ref() == family
+        && style.asked.1 == super::finite(face.weight).clamp(100., 900.)
+        && style.asked.0.as_ref() == family
 }
 
 fn style_matches_span(style: &super::Style, span: &Span<'_>) -> bool {
@@ -169,6 +168,7 @@ pub(in crate::desktop) fn prepare(
                     kern: 0.,
                     attachment: Some(super::finite(width).max(0.)),
                     raw_flags: 0,
+                    asked: Default::default(),
                 }
             } else {
                 let family = span.face.family.split('\0').next().unwrap_or("");

@@ -105,6 +105,7 @@ class LoomPageLayers: LoomHostedMediaHost, LoomSurfaceHost, LoomTextLayerHost, L
         didSet {
             guard pluginsMoveGlass != oldValue else { return }
             for group in liveGlassGroups.values where group.blends { group.membershipDirty = true }
+            if blendingGlassGroupCount > 0 { placeGlassGroups(blendingOnly: true) }
         }
     }
     var navigating = false
