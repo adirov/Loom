@@ -9,7 +9,6 @@ public enum MetalGlassGlowTables {
         public let baseSide: Double
     }
 
-    public static let noiseSide = 32
     public static let noise: [UInt8] = decode([
         "SqqnsoCAk3VWDKiKMoM3ry2VxJZqpG5dmI1FdFx1IHm5xxx4hc6ULs28hknK4HqDclyNeDxioc7EYqbNS4B0fXo5qopgEWqUlYVqqFyDX4H0Y4CdcnFaHZkxZKB277dJwwehXteyhaY5Es4+hlZzemltXKvXz5dW",
         "lOmFJrVLLNRq07WQMF1c0XzARpSewVSHvH9WNxV2p5phWGupK19fcmAzni/MoEVgiLOkPKc2d3EbzNaiiGMXllWigoq/zMqBjqycGX/SiHu0MJyAkaLNj59NL5Ojs5fbinWuaWpsU3EsbXrXnFtlXGEqioWBRph9",

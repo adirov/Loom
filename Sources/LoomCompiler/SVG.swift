@@ -67,11 +67,6 @@ public enum LoomSVG {
         }
     }
 
-    public static func bundleResource(_ name: String) -> String? {
-        guard isSafeResourceName(name), let path = Bundle.main.path(forResource: name, ofType: nil) else { return nil }
-        return try? String(contentsOfFile: path, encoding: .utf8)
-    }
-
     public static func isSafeResourceName(_ name: String) -> Bool {
         !name.isEmpty && name.count <= 256 && !name.hasPrefix("/") && !name.contains("..") && !name.contains("\\") && !name.contains(":")
     }
