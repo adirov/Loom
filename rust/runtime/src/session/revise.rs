@@ -253,7 +253,7 @@ impl Turn<'_, '_> {
         if instance.properties.count == 0 {
             return Ok(Some(at + 1));
         }
-        let due = revision.due(at..at + 1);
+        let mut due = revision.due(at..at + 1);
         let reads_moved = moves && revision.elements.reads(self.doc, instance.node)?.locals & moved.locals != 0;
         if due.is_empty() && !reads_moved {
             return Ok(Some(at + 1));
@@ -265,7 +265,7 @@ impl Turn<'_, '_> {
                 let start = instance.properties.start as usize;
                 let mut flips = false;
                 for offset in 0..instance.properties.count as usize {
-                    if let Some(consumer) = self.is_due(revision, instance.node, start, offset, moved.locals, due.clone())?
+                    if let Some(consumer) = self.is_due(revision, instance.node, start, offset, moved.locals, &mut due)?
                         && let Some((old, new)) = self.revalue(revision, at, start + offset, node, offset, consumer, None)?
                     {
                         match self.state.properties[start + offset].key {
@@ -287,13 +287,17 @@ impl Turn<'_, '_> {
         start: usize,
         offset: usize,
         moved: u128,
-        due: Range<usize>,
+        due: &mut Range<usize>,
     ) -> Result<Option<Option<usize>>> {
-        if let Some(due) = revision.due[due].iter().find(|due| due.1 == start + offset) {
-            return Ok(Some(due.2));
+        let property = start + offset;
+        while due.start < due.end && revision.due[due.start].1 < property {
+            due.start += 1;
+        }
+        if due.start < due.end && revision.due[due.start].1 == property {
+            return Ok(Some(revision.due[due.start].2));
         }
         let first = revision.elements.reads(self.doc, node)?.first;
-        Ok((revision.elements.properties[first + offset].locals & moved != 0).then(|| self.state.dependencies.find(start + offset)))
+        Ok((revision.elements.properties[first + offset].locals & moved != 0).then(|| self.state.dependencies.find(property)))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -362,7 +366,7 @@ impl Turn<'_, '_> {
         at: u32,
         node: Node,
         moved: &Moved,
-        due: Range<usize>,
+        mut due: Range<usize>,
     ) -> Result<Option<u32>> {
         let instance = self.state.instances[at as usize];
         let start = instance.properties.start as usize;
@@ -372,7 +376,7 @@ impl Turn<'_, '_> {
         scope.resize(base, Value::Null);
         let mut inner = std::borrow::Cow::Borrowed(moved);
         for offset in 0..count {
-            if let Some(consumer) = self.is_due(revision, instance.node, start, offset, inner.locals, due.clone())?
+            if let Some(consumer) = self.is_due(revision, instance.node, start, offset, inner.locals, &mut due)?
                 && let Some((_, new)) = self.revalue(revision, at, start + offset, node, offset, consumer, Some(&scope))?
             {
                 inner.to_mut().put(base + offset, new)?;
@@ -409,13 +413,13 @@ impl Turn<'_, '_> {
         at: u32,
         node: Node,
         moved: &Moved,
-        due: Range<usize>,
+        mut due: Range<usize>,
     ) -> Result<Option<u32>> {
         let instance = self.state.instances[at as usize];
         let start = instance.properties.start as usize;
         let mut follows = false;
         for offset in 0..instance.properties.count as usize {
-            let Some(consumer) = self.is_due(revision, instance.node, start, offset, moved.locals, due.clone())? else {
+            let Some(consumer) = self.is_due(revision, instance.node, start, offset, moved.locals, &mut due)? else {
                 continue;
             };
             let key = self.state.properties[start + offset].key;

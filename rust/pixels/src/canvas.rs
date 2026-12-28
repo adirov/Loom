@@ -195,6 +195,18 @@ impl Canvas {
         });
     }
 
+    pub fn drop_alpha(&mut self, stencil: &Self) {
+        self.change(&self.used.clone(), |row, first, line| {
+            let stencil = stencil.line(row, &(first..first + line.len() as i64));
+            for (level, [_, _, _, alpha]) in line.iter_mut().zip(stencil) {
+                let remain = 255 - u16::from(*alpha);
+                for channel in level {
+                    *channel = ((u16::from(*channel) * remain + 127) / 255) as u8;
+                }
+            }
+        });
+    }
+
     pub fn cross(&mut self, old: &Self, part: f32) {
         self.change(&self.used.joined(&old.used), |row, first, line| {
             let old = old.line(row, &(first..first + line.len() as i64));

@@ -1956,3 +1956,37 @@ test "menu hidden omits duplicates" { menu("dup-btn") }
         "unexpected menu line: {menu_line:?} in:\n{summary}"
     );
 }
+
+#[test]
+fn cli_check_rejects_trailing_tokens_in_mock_expectations() {
+    let dir = std::env::temp_dir().join(format!("loom-mock-expect-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let page = dir.join("card.loom");
+    fs::write(&page, "state count = 0\nText(count)\n").unwrap();
+    let check = |mock: &str| {
+        fs::write(page.with_extension("mock.json"), mock).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_loom-tools"))
+            .arg("check")
+            .arg(&page)
+            .arg("--json")
+            .output()
+            .unwrap();
+        let report = json::parse(std::str::from_utf8(&output.stdout).unwrap()).unwrap();
+        (output.status.code(), report)
+    };
+    let (bad_status, bad) = check(r#"{"actions":[{"expect":"true)"}]}"#);
+    let (good_status, good) = check(r#"{"actions":[{"expect":"(count == 0)"}]}"#);
+    fs::remove_dir_all(dir).unwrap();
+
+    assert_eq!(bad_status, Some(1));
+    assert_eq!(bad.field("ok"), &loom_tools::Value::Bool(false));
+    let issues = bad.field("issues").as_list().unwrap();
+    assert_eq!(issues.len(), 1);
+    assert_eq!(
+        issues[0].string("message"),
+        Some("default: 1:5: unexpected token after test expression")
+    );
+    assert_eq!(good_status, Some(0));
+    assert_eq!(good.field("ok"), &loom_tools::Value::Bool(true));
+    assert_eq!(good.integer("checked"), Some(2));
+}

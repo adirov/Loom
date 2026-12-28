@@ -2,6 +2,8 @@
 mod chart_steps;
 #[path = "code_fills.rs"]
 mod code_fills;
+#[path = "host_layers.rs"]
+mod host_layers;
 #[path = "pie_labels.rs"]
 mod pie_labels;
 pub use pie_labels::PieTotal;

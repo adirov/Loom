@@ -1,5 +1,5 @@
 use crate::{Record, Value, files, fixture, json, protocol::Fields};
-use loom_compiler::{Document, Lexer, Parser, libraries::Libraries, syntax::Expr};
+use loom_compiler::{Document, Lexer, Parser, TokenKind, libraries::Libraries, syntax::Expr};
 use std::{collections::BTreeMap, fs, path::Path};
 
 #[derive(Clone, Debug, Default)]
@@ -101,15 +101,18 @@ pub fn expression(source: &str) -> Result<Expr, String> {
     let tokens = Lexer::new(source, 0, 1)
         .tokens()
         .map_err(|e| e.to_string())?;
-    let expr = Parser::new(tokens, false)
-        .expr()
-        .map_err(|e| e.to_string())?;
-    let wrapped = format!("fixtureExpectation({source}\n)");
-    let tokens = Lexer::new(&wrapped, 0, 1)
-        .tokens()
-        .map_err(|e| e.to_string())?;
-    if !matches!(Parser::new(tokens,false).expr(),Ok(Expr::Call(_,args,_)) if args.len()==1) {
-        return Err("unexpected token after test expression".into());
+    let places: Vec<_> = tokens
+        .iter()
+        .take_while(|token| token.kind != TokenKind::Eof)
+        .map(|token| token.loc)
+        .collect();
+    let mut parser = Parser::new(tokens, false);
+    let expr = parser.expr().map_err(|e| e.to_string())?;
+    if let Some(at) = places.get(parser.place()) {
+        return Err(format!(
+            "{}:{}: unexpected token after test expression",
+            at.line, at.column
+        ));
     }
     Ok(expr)
 }

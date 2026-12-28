@@ -4,92 +4,14 @@ use crate::{
     files,
     protocol::{Fields, encode, object},
 };
-use loom_compiler::{
-    ActionOp, Document, Options,
-    syntax::{Component, View},
-};
+use loom_compiler::{ActionOp, Document, Options};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
-    rc::Rc,
 };
 
 type Names = BTreeSet<String>;
 type Edges = BTreeMap<&'static str, Names>;
-
-fn calls(views: &[View], names: &mut Names) {
-    for view in views {
-        match view {
-            View::Conditional(_, yes, no) => {
-                calls(yes, names);
-                if let Some(no) = no {
-                    calls(no, names)
-                }
-            }
-            View::ForEach { body, .. } | View::Slot(_, _, Some(body), _) => calls(body, names),
-            View::Call {
-                name,
-                children,
-                modifiers,
-                ..
-            } => {
-                names.insert(name.clone());
-                if let Some(body) = children {
-                    calls(body, names)
-                }
-                for m in modifiers {
-                    if let Some(body) = &m.views {
-                        calls(body, names)
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-type Components = BTreeMap<String, Rc<Component>>;
-fn used(
-    source: &str,
-    file: &Path,
-    resolve: loom_compiler::Resolver<'_>,
-    prelude: &Components,
-) -> Names {
-    let mut names = Names::new();
-    let Ok(ast) = loom_compiler::parse(source) else {
-        return names;
-    };
-    let mut local = ast.components;
-    let mut remaining = 4 << 20;
-    for import in &ast.module_imports {
-        if let Ok(module) = resolve(&import.path, file.to_str()) {
-            if module.text.len() > remaining {
-                break;
-            }
-            remaining -= module.text.len();
-            if let Ok(module) = loom_compiler::parse(&module.text) {
-                for (name, c) in module.components {
-                    let key = import
-                        .alias
-                        .as_ref()
-                        .map(|prefix| format!("{prefix}.{name}"))
-                        .unwrap_or(name);
-                    local.entry(key).or_insert(c);
-                }
-            }
-        }
-    }
-    let mut pending = Names::new();
-    calls(&ast.roots, &mut pending);
-    while let Some(name) = pending.pop_first() {
-        if let Some(c) = local.get(&name).or_else(|| prelude.get(&name))
-            && names.insert(name)
-        {
-            calls(&c.body, &mut pending)
-        }
-    }
-    names
-}
 
 fn effects(ops: &[ActionOp], doc: &Document, writes: &mut Names, actions: &mut Names) {
     for op in ops {
@@ -184,7 +106,7 @@ fn edges(doc: &Document, components: Names, config: &Configured) -> Edges {
     ])
 }
 
-fn compile(file: &Path, config: &Configured, prelude: &Components) -> Result<Edges, String> {
+fn compile(file: &Path, config: &Configured) -> Result<Edges, String> {
     let env = &config.env;
     let text = String::from_utf8(files::bytes(file, 1 << 20, true)?).map_err(|e| e.to_string())?;
     let source = text.trim_start_matches('\u{feff}');
@@ -200,26 +122,13 @@ fn compile(file: &Path, config: &Configured, prelude: &Components) -> Result<Edg
         lints: false,
         pixels: false,
     };
-    let compiled = loom_compiler::compile(source, &options).map_err(|e| e.to_string())?;
-    Ok(edges(
-        &compiled.document,
-        used(source, file, &resolve, prelude),
-        config,
-    ))
-}
-
-fn definitions(config: &Configured, allow_overrides: bool) -> Components {
-    config
-        .prelude
+    let compiled = files::compile_symbols(file, source, &options).map_err(|e| e.to_string())?;
+    let components = compiled
+        .symbols
         .as_ref()
-        .and_then(|(_, source)| {
-            let tokens = loom_compiler::Lexer::new(source, 0, 1).tokens().ok()?;
-            loom_compiler::Parser::new(tokens, false)
-                .file(allow_overrides)
-                .ok()
-        })
-        .map(|ast| ast.components)
-        .unwrap_or_default()
+        .map(|s| s.calls.iter().map(|c| c.name.clone()).collect())
+        .unwrap_or_default();
+    Ok(edges(&compiled.document, components, config))
 }
 
 type Usage = Option<Vec<&'static str>>;
@@ -230,7 +139,6 @@ fn scan(
     query: &str,
     limit: usize,
     workers: usize,
-    allow_overrides: bool,
 ) -> Result<Vec<Usage>, String> {
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
     const FIELDS: [&str; 6] = [
@@ -244,12 +152,11 @@ fn scan(
     let next = AtomicUsize::new(0);
     let hits = AtomicUsize::new(0);
     let worker = |config: &Configured| {
-        let prelude = definitions(config, allow_overrides);
         let mut results = vec![];
         while hits.load(Relaxed) < limit {
             let i = next.fetch_add(1, Relaxed);
             let Some(file) = pages.get(i) else { break };
-            let result = compile(file, config, &prelude).ok().map(|graph| {
+            let result = compile(file, config).ok().map(|graph| {
                 let matched: Vec<_> = FIELDS
                     .into_iter()
                     .filter(|&key| graph[key].contains(query))
@@ -340,6 +247,7 @@ pub(crate) fn slice<'a>(
         batch,
         allow_overrides,
     } = page;
+    let _ = allow_overrides;
     if query.is_empty() || limit <= 0 || !(0..=1_000_000).contains(&offset) {
         return Err("Expected a graph query, a positive limit and a nonnegative offset".into());
     }
@@ -351,7 +259,7 @@ pub(crate) fn slice<'a>(
     }
     if let Some(file) = files.get(query) {
         let config = configure()?;
-        let edges = compile(file, config, &definitions(config, allow_overrides))?;
+        let edges = compile(file, config)?;
         output.set("screen", Value::string(query));
         output.set("symbols", Value::Bool(!edges["components"].is_empty()));
         for (key, values) in edges {
@@ -385,15 +293,7 @@ pub(crate) fn slice<'a>(
             Vec::new()
         } else {
             match configure() {
-                Ok(config) => scan(
-                    parsed,
-                    config,
-                    &pages,
-                    query,
-                    limit,
-                    workers,
-                    allow_overrides,
-                )?,
+                Ok(config) => scan(parsed, config, &pages, query, limit, workers)?,
                 Err(_) => vec![None; pages.len()],
             }
         };

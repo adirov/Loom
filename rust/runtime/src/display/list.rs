@@ -52,12 +52,17 @@ impl Grid {
         if width <= 0.0 { 0.0 } else { width.max(1.0 / self.density()) }
     }
 
+    pub(super) fn line(self, width: f64) -> f64 {
+        if width <= 0.0 {
+            return width;
+        }
+        let pixels = if width <= 1.0 / self.backing { 1.0 } else { (width * self.density() - 0.501).ceil().max(1.0) };
+        pixels / self.density()
+    }
+
     fn divider(self, mut ink: Frame, vertical: bool) -> Frame {
         let side = if vertical { &mut ink.width } else { &mut ink.height };
-        if *side > 0.0 {
-            let pixels = if *side <= 1.0 / self.backing { 1.0 } else { (*side * self.density() - 0.501).ceil().max(1.0) };
-            *side = pixels / self.density();
-        }
+        *side = self.line(*side);
         ink
     }
 }
@@ -577,7 +582,7 @@ impl PageLayout {
                 let node = self.layout.tree.n(e);
                 node.kids.count != 0 && self.posed(e, node.frame).is_some()
             });
-            if self.outline.is_none() && self.row_flights.is_empty() && self.row_drag.is_none() && !self.answers.shows() && self.signs.is_empty() && !self.scrollers.shows() && self.search_turns.is_empty() && self.tabs.element().is_none() && !self.text_morphing() && !self.counters_moving() && self.watched.is_empty() && !self.has_exit_styles() && !drawing.as_ref().is_some_and(|s| s.exits.holds_items()) && self.effects.is_empty() && !transformed_container && into.flights.iter().all(|group| group.opacity == 1. && group.blur == 0.) && !into.layers.iter().enumerate().any(|(at, layer)| {
+            if self.outline.is_none() && self.host_layers.is_empty() && self.row_flights.is_empty() && self.row_drag.is_none() && !self.answers.shows() && self.signs.is_empty() && !self.scrollers.shows() && self.search_turns.is_empty() && self.tabs.element().is_none() && !self.text_morphing() && !self.counters_moving() && self.watched.is_empty() && !self.has_exit_styles() && !drawing.as_ref().is_some_and(|s| s.exits.holds_items()) && self.effects.is_empty() && !transformed_container && into.flights.iter().all(|group| group.opacity == 1. && group.blur == 0.) && !into.layers.iter().enumerate().any(|(at, layer)| {
                 let node = self.layout.tree.n(layer.element);
                 let paint = &self.paints[layer.element as usize];
                 matches!(node.kind, Kind::CodeField | Kind::StepSlider | Kind::TimePicker | Kind::Spinner | Kind::Scene3D | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend)

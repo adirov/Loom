@@ -192,6 +192,20 @@ impl Session {
     }
 
     fn start_with_root(name: &str, source: &str, input: bool, root: Option<PathBuf>) -> Self {
+        Self::start_full(name, source, input, false, root)
+    }
+
+    fn start_with_recording(name: &str, source: &str, input: bool) -> Self {
+        Self::start_full(name, source, input, true, None)
+    }
+
+    fn start_full(
+        name: &str,
+        source: &str,
+        input: bool,
+        recording: bool,
+        root: Option<PathBuf>,
+    ) -> Self {
         let directory = folder(name);
         let main = directory.join("main.loom");
         let page = directory.join("page.loom");
@@ -206,7 +220,8 @@ impl Session {
                 let server = Server::start(socket.to_str().unwrap(), &info, Some("secret".into()), input)
                     .map_err(|e| e.to_string())?;
                 let env = Environment::default();
-                let mut host = Host::new(&server, &stop, &env, root.as_deref(), Record::empty());
+                let mut host = Host::new(&server, &stop, &env, root.as_deref(), Record::empty())
+                    .with_recording(recording);
                 host.run(&main, "main", "default")
             })
         };
@@ -360,8 +375,10 @@ fn argument_mistakes_have_the_codes_of_swift() {
     assert_eq!(code("close", ""), ("not_found".into(), "A modal not found.".into()));
     assert_eq!(code("back", "\"window\":2"), ("not_found".into(), "Window 2 not found.".into()));
     assert_eq!(code("step", "\"direction\":\"sideways\"").0, "disabled");
-    assert_eq!(code("step", "").0, "disabled");
-    for name in ["record_start", "record_stop", "replay", "stubs"] {
+    for name in ["record_start", "record_stop", "replay", "step"] {
+        assert_eq!(code(name, "").0, "disabled", "{name}");
+    }
+    for name in ["stubs"] {
         assert_eq!(code(name, "").0, "unsupported");
     }
     s.ok("scroll", "\"point\":[5,5],\"dy\":-40");
@@ -798,4 +815,198 @@ VStack(spacing: 4) {
 
     drop(s);
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn recording_captures_replays_steps_exports_and_discards() {
+    let s = Session::start_with_recording("recording-flow", MAIN, true);
+
+    assert_eq!(
+        s.error("record_stop", ""),
+        ("recording".into(), "Start a recording first".into())
+    );
+    assert_eq!(
+        s.error("replay", ""),
+        ("recording".into(), "Start a recording first".into())
+    );
+    assert_eq!(
+        s.error("step", ""),
+        ("recording".into(), "Start a recording first".into())
+    );
+
+    for bad_seconds in [0, 61, -1] {
+        let (code, msg) = s.error("record_start", &format!("\"seconds\":{bad_seconds}"));
+        assert_eq!(code, "recording");
+        assert_eq!(
+            msg,
+            "Recording requires a non-sensitive screen and a duration of 1 to 60 seconds"
+        );
+    }
+
+    let started = s.ok("record_start", "\"seconds\":15");
+    assert_eq!(started.integer("frames"), Some(1));
+    assert_eq!(started.field("recording"), &Value::Bool(true));
+    assert_eq!(started.integer("seconds"), Some(15));
+    assert_eq!(started.string("mode"), Some("local"));
+    assert_eq!(started.integer("dropped"), Some(0));
+
+    s.ok("click", "\"id\":\"add\"");
+    let stopped = s.ok("record_stop", "\"anonymize\":true");
+    assert_eq!(stopped.integer("frames"), Some(2));
+    assert_eq!(stopped.field("recording"), &Value::Bool(false));
+    assert_eq!(stopped.string("mode"), Some("local"));
+    let export_path = stopped.string("export").expect("export path").to_string();
+    let exported_file = Path::new(&export_path);
+    assert!(exported_file.exists(), "export file should exist: {export_path}");
+    assert_eq!(
+        fs::metadata(exported_file).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(
+        fs::metadata(exported_file.parent().unwrap())
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o700
+    );
+    let exported_json = json::parse(&fs::read_to_string(exported_file).unwrap()).unwrap();
+    assert_eq!(exported_json.field("anonymized"), &Value::Bool(true));
+    assert_eq!(exported_json.field("steps").as_list().unwrap().len(), 2);
+    let _ = fs::remove_file(exported_file);
+
+    let first = s.ok("replay", "\"step\":0");
+    assert_eq!(first.integer("step"), Some(0));
+    assert_eq!(first.integer("frames"), Some(2));
+    assert_eq!(first.field("recording"), &Value::Bool(false));
+    assert_eq!(first.string("mode"), Some("local"));
+    assert_eq!(first.field("anonymized"), &Value::Bool(true));
+    assert_eq!(first.field("matched"), &Value::Bool(true));
+    assert_eq!(first.field("geometryMatched"), &Value::Bool(true));
+    assert_eq!(first.field("complete"), &Value::Bool(true));
+    assert_eq!(first.field("state").integer("count"), Some(0));
+    for row in first.field("tree").as_list().unwrap() {
+        let mut keys: Vec<_> = row.as_record().unwrap().iter().map(|(k, _)| &**k).collect();
+        keys.sort();
+        assert_eq!(keys, ["depth", "frame", "kind"]);
+    }
+
+    let last = s.ok("replay", "\"step\":-1,\"anonymize\":false");
+    assert_eq!(last.integer("step"), Some(1));
+    assert_eq!(last.field("anonymized"), &Value::Bool(true));
+    assert_eq!(last.field("matched"), &Value::Bool(true));
+    assert_eq!(last.field("geometryMatched"), &Value::Bool(true));
+    assert_eq!(last.field("state").integer("count"), Some(1));
+
+    let filtered = s.ok("replay", "\"step\":1,\"element\":\"label\"");
+    assert_eq!(filtered.field("tree").as_list().unwrap().len(), 1);
+
+    assert_eq!(
+        s.error("replay", "\"step\":5"),
+        ("recording".into(), "No frame at step 5, retained 2".into())
+    );
+
+    let back = s.ok("step", "\"direction\":\"back\"");
+    assert_eq!(back.integer("step"), Some(0));
+    assert_eq!(back.field("state").integer("count"), Some(0));
+
+    let forward = s.ok("step", "\"direction\":\"forward\"");
+    assert_eq!(forward.integer("step"), Some(1));
+    assert_eq!(forward.field("state").integer("count"), Some(1));
+
+    assert_eq!(
+        s.error("step", "\"direction\":\"forward\""),
+        ("recording".into(), "No frame at step 2, retained 2".into())
+    );
+    assert_eq!(
+        s.error("step", "\"direction\":\"sideways\""),
+        ("recording".into(), "Expected back or forward".into())
+    );
+
+    let page = s.page.to_str().unwrap().to_string();
+    s.ok("open", &format!("\"route\":\"{page}\""));
+    assert_eq!(
+        s.error("record_stop", ""),
+        ("recording".into(), "Start a recording first".into())
+    );
+    let inner = s.ok("record_start", "");
+    assert_eq!(inner.integer("frames"), Some(1));
+    s.ok("back", "");
+    assert_eq!(s.ok("replay", "\"step\":0").integer("frames"), Some(2));
+
+    let discarded = s.ok("record_stop", "\"discard\":true");
+    assert_eq!(discarded.integer("frames"), Some(2));
+    assert_eq!(discarded.field("recording"), &Value::Bool(false));
+    assert_eq!(
+        s.error("replay", ""),
+        ("recording".into(), "Start a recording first".into())
+    );
+    assert_eq!(
+        s.error("step", ""),
+        ("recording".into(), "Start a recording first".into())
+    );
+}
+
+#[test]
+fn recording_refuses_sensitive_and_secure_screens() {
+    let sensitive = Session::start_with_recording(
+        "recording-sensitive",
+        "meta sensitive = true\nText(\"Secret\")\n",
+        true,
+    );
+    let (code, msg) = sensitive.error("record_start", "");
+    assert_eq!(code, "recording");
+    assert_eq!(
+        msg,
+        "Recording requires a non-sensitive screen and a duration of 1 to 60 seconds"
+    );
+    drop(sensitive);
+
+    let secret = Session::start_with_recording(
+        "recording-secret",
+        "state word = \"x\"\nTextField(\"Word\", text: $word).secure()\n",
+        true,
+    );
+    let (code, msg) = secret.error("record_start", "");
+    assert_eq!(code, "recording");
+    assert_eq!(
+        msg,
+        "Recording requires a non-sensitive screen and a duration of 1 to 60 seconds"
+    );
+    drop(secret);
+
+    let live_secret = Session::start_with_recording(
+        "recording-live-secret",
+        "state query = \"x\"\nSearchField(\"Query\", text: $query).secure(true)\n",
+        true,
+    );
+    let (code, msg) = live_secret.error("record_start", "");
+    assert_eq!(code, "recording");
+    assert_eq!(msg, "Cannot record a secure or already recorded view");
+    drop(live_secret);
+
+    let toggled_secret = Session::start_with_recording(
+        "recording-toggled-secret",
+        r#"meta width = 300
+meta height = 200
+state query = "x"
+state hidden = false
+VStack(spacing: 4) {
+    Button("Hide") { hidden = true }.id("hide")
+    SearchField("Query", text: $query).secure(hidden).id("search")
+}
+"#,
+        true,
+    );
+    let started = toggled_secret.ok("record_start", "");
+    assert_eq!(started.integer("frames"), Some(1));
+    assert_eq!(started.field("recording"), &Value::Bool(true));
+    toggled_secret.ok("click", "\"id\":\"hide\"");
+    let stopped = toggled_secret.ok("record_stop", "");
+    assert_eq!(stopped.integer("frames"), Some(0));
+    assert_eq!(stopped.field("recording"), &Value::Bool(false));
+    assert_eq!(
+        toggled_secret.error("replay", "\"step\":0"),
+        ("recording".into(), "No frame at step 0, retained 0".into())
+    );
 }

@@ -658,6 +658,15 @@ impl<'doc> Page<'doc> {
         self.host_changed |= self.layout.set_host_rows(rows);
     }
 
+    pub fn set_host_texts(&mut self, names: &[&str]) {
+        let current = &mut self.layout.host_texts;
+        if current.len() != names.len() || names.iter().any(|name| !current.contains(*name)) {
+            *current = names.iter().map(|name| (*name).to_owned()).collect();
+            self.resources += 1;
+            self.host_changed = true;
+        }
+    }
+
     pub fn swiped_rows(&self) -> Vec<crate::controls::reveal::RowState> {
         self.layout.row_states()
     }
@@ -2685,6 +2694,13 @@ impl<'doc> Page<'doc> {
     pub fn time_frames(&self, row: u32, host: &mut impl TextHost) -> Result<Vec<Frame>> {
         let Some(node) = self.access.get(row as usize) else { return Ok(Vec::new()) };
         access::time_frames(&self.session, &self.layout, node, host)
+    }
+
+    pub fn take_host_layers(&mut self, layers: impl IntoIterator<Item = (crate::identity::InstanceId, Vec<crate::display::HostLayer>)>) {
+        if self.layout.take_host_layers(layers.into_iter().collect()) {
+            self.layout.redraw();
+            self.host_changed = true;
+        }
     }
 
     pub fn mark_found(&mut self, marks: &[FoundMark]) {

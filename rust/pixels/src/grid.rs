@@ -1,6 +1,6 @@
 use crate::blocks::LANES;
 use crate::number::{floor, least, most};
-use std::f64::consts::PI;
+use std::{f64::consts::PI, ops::Range};
 
 pub(crate) type Color = [f32; 4];
 pub(crate) type Level = [u8; 4];
@@ -26,6 +26,12 @@ impl<'a> Image<'a> {
 
     pub fn size(&self) -> [usize; 2] {
         [self.width, self.height]
+    }
+
+    pub fn part(self, columns: Range<usize>, rows: Range<usize>) -> Option<Self> {
+        let holds = !columns.is_empty() && !rows.is_empty() && columns.end <= self.width && rows.end <= self.height;
+        let start = rows.start * self.bytes_per_row + columns.start * 4;
+        holds.then(|| Self { width: columns.len(), height: rows.len(), pixels: &self.pixels[start..], ..self })
     }
 
     pub fn with_reduction(self, side: f32, draw: impl FnOnce(Image<'_>)) {

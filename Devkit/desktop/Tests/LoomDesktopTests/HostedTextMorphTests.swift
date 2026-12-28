@@ -78,6 +78,33 @@ final class HostedTextMorphTests: DesktopStageTextTestCase {
         XCTAssertNil(try shown().hostedMorph)
     }
 
+    #if os(Linux) || os(Windows)
+    func testOnlyRegisteredTextUsesTheAppLayout() throws {
+        hold(RustHostedPage.isOn, false) { RustHostedPage.isOn = $0 }
+        let document = try LoomCompiler.compile("state text = []\nScrollView { VStack { Text(spans: text); Spacer().frame(height: 600) } }")
+        let hint = try XCTUnwrap(LoomCoreTextBackend.Label("Reply", font: .systemFont(ofSize: 24), color: red).layout(width: 200)).withFixedColors()
+        let text = LoomHostText.spans(id: "hint", generation: 0, text: "Reply")
+        registry.register("other", hint)
+        func draw(_ rust: Bool, _ theme: LoomTheme, _ scale: Double) throws -> Data {
+            RustHostedPage.isOn = rust
+            if rust { registry.unregister("hint") } else { registry.register("hint", hint) }
+            view = LoomView(document: document, context: LoomUIContext(theme: theme, localize: { $0 }), initialState: ["text": text],
+                                frame: CGRect(origin: .zero, size: size), trust: .app, hostTextRegistry: registry)
+            let screen = try XCTUnwrap(view?.surface as? Screen)
+            func frame() throws -> Data { try captureData(size, scale) { screen.frame(self.size, scale: $0, time: 1) } }
+            if rust {
+                _ = try frame()
+                XCTAssertTrue(screen.drawsRustPage)
+                registry.register("hint", hint)
+            }
+            return try frame()
+        }
+        for (theme, scale) in [(LoomTheme.light, 1.0), (.dark, 1.0), (.light, 1.5), (.dark, 1.5)] {
+            XCTAssertEqual(try draw(false, theme, scale), try draw(true, theme, scale))
+        }
+    }
+    #endif
+
     func testEveryStyledPieceGivesItsOwnLetters() throws {
         func styled(_ name: String, _ rest: String = " сказал: да") throws -> LoomHostTextLayout {
             let spans = [LoomCoreTextBackend.Label.Span(name, font: .systemFont(ofSize: 20, weight: .bold), color: red), LoomCoreTextBackend.Label.Span(rest, font: .systemFont(ofSize: 20), color: .black)]

@@ -1094,6 +1094,36 @@ fn write_components_dry_run_and_history_round_trip() {
 }
 
 #[test]
+fn component_diffs_ignore_equivalent_spelling_without_rewriting_history() {
+    let repo = Repo::new("component-diff");
+    let path = repo.0.join("overrides/components.loom");
+    let write = |source: &str| {
+        repo.tool(
+            "write_components",
+            &crate::protocol::encode(&object([("source", Value::string(source))])),
+        )
+    };
+    let first = "let gap = 4\ncomponent Tag() { Text(\"Café\") }";
+    let second = "let gap = 4\ncomponent Tag() { Text(\"Cafe\u{301}\") }";
+    assert_eq!(write(first).integer("version"), Some(1));
+    let saved = write(second);
+    assert_eq!(saved.integer("version"), Some(2));
+    assert_eq!(saved.string("diff"), Some(""));
+    for (step, expected) in [("undo", first), ("redo", second)] {
+        let moved = repo.tool(step, r#"{"id":"components"}"#);
+        assert_eq!(moved.string("diff"), Some(""));
+        assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+    }
+    let changed = write(&first.replace("gap = 4", "gap = 8"));
+    assert_eq!(
+        changed.string("diff"),
+        Some(
+            "--- a/components.loom\n+++ b/components.loom\n@@ -1,2 +1,2 @@\n-let gap = 4\n+let gap = 8\n component Tag() { Text(\"Cafe\u{301}\") }\n"
+        )
+    );
+}
+
+#[test]
 fn write_components_rejects_invalid_and_restricted_sources() {
     let repo = Repo::new("write-components-reject");
     let path = repo.0.join("overrides/components.loom");

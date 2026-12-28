@@ -191,7 +191,7 @@ impl<'a> Painter<'a> {
     ) -> Result<(), PaintError> {
         while let Some((&command, rest)) = commands.split_first() {
             commands = rest;
-            if self.fade < 1. && !matches!(command, Command::Group { .. }) {
+            if self.fade < 1. && !matches!(command, Command::Group { .. }) && !self.has_pieces(&[command])? {
                 self.faded(image, command, clip)?;
                 continue;
             }
@@ -260,6 +260,9 @@ impl<'a> Painter<'a> {
                 (clip.intersect(mask.rect), Some(mask), 1.)
             }
             Layer::Opacity(1.) if effect.is_none() => return self.draw(image, children, clip),
+            Layer::Opacity(alpha) if effect.is_none() && self.has_pieces(children)? => {
+                return Self { fade: self.fade * alpha, ..*self }.draw(image, children, clip);
+            }
             Layer::Opacity(alpha) => (effect.map_or(clip, |e| clip.intersect(e.bounds)), None, alpha),
             Layer::Composite(frame) => (
                 clip.intersect(Edges::frame(frame).device(self.scale, false)),

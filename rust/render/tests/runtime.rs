@@ -11516,3 +11516,32 @@ fn a_hovered_view_that_hides_goes_or_moves_away_is_left_under_a_resting_pointer(
         assert!(!page.hover_moves(rest, None).unwrap(), "{name}");
     }
 }
+
+#[test]
+fn single_side_borders_have_whole_pixel_thickness_across_scales() {
+    use loom_runtime::display::{Grid, Scene, Step};
+    let rows = (0..5).map(|_| r##"Rect().fill("#ffffff").frame(width: 40, height: 41).border("#ff0000", bottom: 1)"##).collect::<Vec<_>>().join("\n");
+    let rows_bytes = compiled(&format!("VStack(spacing: 0) {{\n{rows}\n}}.frame(width: 40, height: 205)"));
+    let corner_bytes = compiled(r##"Rect().fill("#ffffff").frame(width: 30, height: 30).border("#ff0000", top: 1, leading: 1)"##);
+    let thick_bytes = compiled(r##"Rect().fill("#ffffff").frame(width: 40, height: 40).border("#ff0000", bottom: 1.5)"##);
+    let red_fills = |bytes: &[u8], size: Size, grid: Grid| -> Vec<Frame> {
+        let mut session = Session::open(decode(bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let (mut page, mut scene) = (PageLayout::default(), Scene::default());
+        page.show(&mut session, &mut Lines, size).unwrap();
+        page.scene(size, grid, &mut scene);
+        scene.commands.iter().filter_map(|c| match c.step { Step::Fill { shell, color } if color[0] > 0.9 && color[1] < 0.1 => Some(shell.frame), _ => None }).collect()
+    };
+    assert_eq!(red_fills(&thick_bytes, Size { width: 40., height: 40. }, Grid { factor: 1.0, backing: 1.0 })[0].height, 1.5);
+    assert_eq!(red_fills(&rows_bytes, Size { width: 40., height: 205. }, Grid { factor: 2.0, backing: 1.0 })[0].height, 1.0);
+    for (scale, expected) in [(1.0, 1.0), (1.25, 1.0), (1.5, 1.0), (1.75, 2.0), (2.0, 2.0)] {
+        let grid = Grid { factor: 1.0, backing: scale };
+        let fills = red_fills(&rows_bytes, Size { width: 40., height: 205. }, grid);
+        assert_eq!(fills.len(), 5, "scale {scale}");
+        for (i, f) in fills.iter().enumerate() {
+            assert!((f.height * scale - expected).abs() < 1e-9 && (f.y + f.height - ((i + 1) * 41) as f64).abs() < 1e-9, "row {i} at {scale}: {f:?}");
+        }
+        let sides = red_fills(&corner_bytes, Size { width: 30., height: 30. }, grid);
+        assert_eq!(sides.len(), 2);
+        assert!((sides[0].height * scale - expected).abs() < 1e-9 && (sides[1].width * scale - expected).abs() < 1e-9 && (sides[1].y - sides[0].height).abs() < 1e-9);
+    }
+}

@@ -53,6 +53,7 @@ pub fn icon_clip(
 
 pub struct TextRequest<'a> {
     kind: u8,
+    pub host_texts: Option<&'a std::collections::HashSet<String>>,
     pub identity: InstanceId,
     pub instance: u32,
     pub text: String,
@@ -190,6 +191,7 @@ fn owned<T>(
         .with_markdown_runs(style, text, spans, |text, spans, span_values| {
             visit(TextRequest {
                 kind,
+                host_texts: None,
                 identity,
                 instance,
                 text,
@@ -1124,6 +1126,7 @@ impl PageText {
                     reveal,
                 };
                 requested_with_font(s.session, layer.instance, props, font, text, spans, place, |request| {
+                    let request = TextRequest { host_texts: Some(&s.layout.host_texts), ..request };
                     shape(cache, layer, None, request, Some(&key), &mut output)
                 })??;
             } else {
@@ -1178,6 +1181,7 @@ impl PageText {
                     reveal: None,
                 };
                 requested_with_font(s.session, layer.instance, props, font, text, spans, place, |request| {
+                    let request = TextRequest { host_texts: Some(&s.layout.host_texts), ..request };
                     shape(
                         cache,
                         layer,
@@ -1273,6 +1277,7 @@ impl PageText {
                     let padding = s.layout.insets(element);
                     let request = TextRequest {
                         kind: item.kind,
+                        host_texts: None,
                         identity: item.identity,
                         instance,
                         text: scene.letters.get(text as usize).ok_or(Error::Index)?.to_string(),

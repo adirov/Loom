@@ -9,6 +9,7 @@ mod text_hit;
 #[cfg(test)]
 mod state_tests;
 pub(crate) mod host;
+mod host_layers;
 mod input;
 pub(crate) mod interaction;
 pub use interaction::{TypingHost, set_typing_host};
@@ -144,8 +145,9 @@ fn fields(value: Input<'_>, hosts_text_fields: bool) -> Option<FieldHost> {
 
 fn insets(value: Input<'_>) -> Option<Option<[f64; 2]>> {
     match list(value)?.get(8..)? {
-        &[] | &[Input::Null, Input::Null, _] | &[Input::Null, Input::Null, _, _] | &[Input::Null, Input::Null, _, _, _] => Some(None),
-        &[top, bottom] | &[top, bottom, _] | &[top, bottom, _, _] | &[top, bottom, _, _, _] => Some(Some([number(top)?, number(bottom)?])),
+        &[] => Some(None),
+        &[Input::Null, Input::Null, ref extra @ ..] if (1..=4).contains(&extra.len()) => Some(None),
+        &[top, bottom, ref extra @ ..] if extra.len() <= 4 => Some(Some([number(top)?, number(bottom)?])),
         _ => None,
     }
 }
@@ -159,6 +161,11 @@ fn loop_pause(value: Input<'_>) -> Option<loom_runtime::page::LoopPause> {
         Some(Input::Text(id)) => Some(LoopPause::Below((*id).to_owned())),
         _ => None,
     }
+}
+
+fn host_texts(value: Input<'_>) -> Option<Option<Vec<&str>>> {
+    let Some(&names) = list(value)?.get(13) else { return Some(None) };
+    list(names)?.iter().copied().map(text).collect::<Option<_>>().map(Some)
 }
 
 fn host_rows(value: Input<'_>) -> Option<Vec<HostRows>> {
@@ -1296,7 +1303,8 @@ pub(crate) fn open_hosted(
                     slots: &streamed,
                     fetch: &mut fetch,
                 });
-                let page = Page::prepare_hosted(
+                let names = host_texts(settings)?;
+                let mut page = Page::prepare_hosted(
                     document,
                     access,
                     &initial,
@@ -1313,6 +1321,7 @@ pub(crate) fn open_hosted(
                     pause,
                     &mut metrics,
                 );
+                if let (Ok(page), Some(names)) = (&mut page, names) { page.set_host_texts(&names); }
                 Some(page.map(|page| Box::new(LivePage {
                     audio: audio::Audio::default(),
                     selection: None,
@@ -2674,6 +2683,7 @@ pub(crate) fn step(id: u64, commands: Option<&[u8]>, output: Output) -> LoomBrid
                 let edges = insets(*settings)?;
                 let rows = host_rows(*settings)?;
                 let pause = loop_pause(*settings)?;
+                let names = host_texts(*settings)?;
                 let surface = surface(*settings)?;
                 let metrics = Measurements::new(*metrics)?;
                 let inputs = list(*events)?;
@@ -2714,6 +2724,7 @@ pub(crate) fn step(id: u64, commands: Option<&[u8]>, output: Output) -> LoomBrid
                 }
                 live.page.set_host_insets(edges).ok()?;
                 live.page.set_host_rows(rows);
+                if let Some(names) = names { live.page.set_host_texts(&names); }
                 live.page.set_looks_ahead(looks_ahead(*settings));
                 live.page.set_loop_pause(pause);
                 live.metrics.install(metrics, reset, total);
@@ -3237,6 +3248,29 @@ mod measurement_tests {
         metrics.install(Measurements::default(), true, 0);
         assert!(!ask(&mut metrics).reusable);
         assert!(metrics.missing);
+    }
+
+    #[test]
+    fn registered_text_changes_the_page_resources_once() {
+        use Input::{Bool, Int, List, Null, Text};
+        let id = motion_tests::test_page("Spacer()");
+        let update = |names: Option<&[Input<'_>]>| {
+            let fields = [Int(0), Bool(false)];
+            let mut settings = vec![Int(420), Int(1360), Int(0), Int(1), Int(2), Int(0), Null, Int(1),
+                Null, Null, List(&[]), List(&fields), Null];
+            settings.extend(names.map(List));
+            let mut w = frame::Writer(b"LPI1".to_vec());
+            library::input(&mut w, List(&[List(&settings), List(&[]), List(&[]), List(&[])])).unwrap();
+            assert_eq!(step(id, Some(&w.0), Output::Advance).state, crate::DONE);
+            with_page_snapshot(id, |s| s.resources).unwrap()
+        };
+        let before = update(Some(&[]));
+        let registered = update(Some(&[Text("hint")]));
+        assert_ne!(before, registered);
+        assert_eq!(registered, update(None));
+        assert_eq!(registered, update(Some(&[Text("hint")])));
+        assert_ne!(registered, update(Some(&[])));
+        assert!(crate::free(id));
     }
 
     #[test]

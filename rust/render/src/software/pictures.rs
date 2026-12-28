@@ -2,9 +2,11 @@ use super::{
     Affine, Area, CornerClip, Edges, Error, Frame, PaintError, Painter, PictureLayer, integral,
 };
 use crate::{
+    TableRange,
     list::{Command, Picture, frame_ok},
-    runtime::{DisplayLayer, Pose},
+    runtime::{DisplayLayer, Op, Pose},
 };
+use std::ops::Range;
 pub use loom_pixels::Image as Bitmap;
 
 pub trait PictureSource {
@@ -42,7 +44,15 @@ impl Painter<'_> {
             match list.commands {
                 [Command::Picture(index)] => list.pictures[*index as usize],
                 [] => return Ok(()),
-                _ => return Err(Unsupported("complex picture placement")),
+                _ => {
+                    return Self {
+                        list,
+                        shades: None,
+                        fade: self.fade * layer.opacity as f32,
+                        ..*self
+                    }
+                    .draw(image, list.commands, clip);
+                }
             }
         } else {
             let mut picture = resources.picture(layer, frame)?;
@@ -55,6 +65,21 @@ impl Painter<'_> {
             return Err(Error::Geometry.into());
         }
         self.picture(image, picture, clip)
+    }
+
+    pub(super) fn has_pieces(&self, commands: &[Command]) -> Result<bool, PaintError> {
+        let [Command::Layers(TableRange { start, count: 1 })] = *commands else {
+            return Ok(false);
+        };
+        let (index, runtime) = (start as usize, self.runtime);
+        let Some(layer) = runtime.display.layers.get(index) else {
+            return Ok(false);
+        };
+        if !matches!(runtime.display.ops(index), [Op::Picture { .. }]) || runtime.has_hosted_content(layer.instance) {
+            return Ok(false);
+        }
+        let list = runtime.resources.placed_picture(layer)?;
+        Ok(list.is_some_and(|list| list.commands.len() > 1))
     }
 
     pub(super) fn paint_bitmap(
@@ -96,11 +121,19 @@ impl Painter<'_> {
         let sampled = |canvas: &mut loom_pixels::Canvas, pixels: Bitmap<'_>| {
             let [left, top, right, bottom] = place;
             let [width, height] = pixels.size().map(|side| side as f32);
-            let place = if right - left == width && bottom - top == height {
+            let (pixels, place) = if right - left == width && bottom - top == height {
                 let [x, y] = [left, top].map(|edge| (edge - 0.5).ceil());
-                [x, y, x + width, y + height]
+                (pixels, [x, y, x + width, y + height])
+            } else if partial || bounds.intersect(rect) == rect {
+                (pixels, place)
             } else {
-                place
+                let part = whole_texels(shape.frame, picture_image, pixels.size())
+                    .and_then(|[columns, rows]| pixels.part(columns, rows));
+                let (pixels, Edges { left, top, right, bottom }) = match part {
+                    Some(part) => (part, bounds.intersect(rect)),
+                    None => (pixels, Edges::frame(picture_image).device(self.scale, false)),
+                };
+                (pixels, [left, top, right, bottom].map(|edge| edge as f32))
             };
             if partial {
                 draw_fitted(canvas, pixels, visible, place);
@@ -203,6 +236,26 @@ impl Painter<'_> {
         let bitmap = Bitmap::new(&pixels, n, n, n * 4).ok_or(Error::Geometry)?;
         self.paint_bitmap(image, fill.shape, fill.shape.frame, 1., None, clip, bitmap)
     }
+}
+
+fn whole_texels(shown: Frame, image: Frame, size: [usize; 2]) -> Option<[Range<usize>; 2]> {
+    let axes = |frame: Frame| [[frame.x, frame.width], [frame.y, frame.height]].map(|axis| axis.map(|v| v as f32));
+    let ([columns, rows], [across, down]) = (axes(shown), axes(image));
+    let inside = |shown: [f32; 2], image: [f32; 2]| shown[0] >= image[0] && shown[0] + shown[1] <= image[0] + image[1];
+    let whole = inside(columns, across) && inside(rows, down);
+    let part = |shown: [f32; 2], image: [f32; 2], count: usize| {
+        let first = shown[0].max(image[0]);
+        let length = if whole { shown[1].min(image[1]) } else { (shown[0] + shown[1]).min(image[0] + image[1]) - first };
+        let begin = (first - image[0]) / image[1] * count as f32;
+        let share = length / image[1] * count as f32;
+        let end = begin + share;
+        if begin < count as f32 - 0.5 && end > 0.5 && (begin.fract() != 0. || end.fract() != 0.) {
+            return None;
+        }
+        let first = (begin.round() as usize).min(count - 1);
+        Some(first..first + (share.round() as usize).clamp(1, count - first))
+    };
+    Some([part(columns, across, size[0])?, part(rows, down, size[1])?])
 }
 
 fn draw_fitted(

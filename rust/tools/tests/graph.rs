@@ -121,3 +121,145 @@ VStack {
     );
     fs::remove_dir_all(root).unwrap()
 }
+
+fn names(value: &loom_tools::Value, key: &str) -> Vec<String> {
+    value
+        .field(key)
+        .as_list()
+        .unwrap()
+        .iter()
+        .filter_map(|s| s.as_str().map(str::to_owned))
+        .collect()
+}
+
+fn users(value: &loom_tools::Value) -> Vec<String> {
+    value
+        .field("users")
+        .as_list()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.string("screen").map(str::to_owned))
+        .collect()
+}
+
+#[test]
+fn reports_transitive_module_components_in_forward_and_reverse_queries() {
+    let root = std::env::temp_dir().join(format!("graph-transitive-{}", std::process::id()));
+    let loom = root.join("packages/Shop/Sources/Shop/Loom");
+    fs::create_dir_all(&loom).unwrap();
+    fs::write(
+        loom.join("mod_b.loom"),
+        "component LeafBadge(label) { Text(label) }\n",
+    )
+    .unwrap();
+    fs::write(
+        loom.join("mod_a.loom"),
+        "import \"./mod_b.loom\"\ncomponent WrapperCard(label) { LeafBadge(label: label) }\n",
+    )
+    .unwrap();
+    fs::write(
+        loom.join("entry.loom"),
+        "import \"./mod_a.loom\"\nVStack { WrapperCard(label: \"Tea\") }\n",
+    )
+    .unwrap();
+    let query = |target: &str| {
+        command(&[
+            "--repo".into(),
+            root.display().to_string(),
+            "--json".into(),
+            target.into(),
+        ])
+        .map(|s| json::parse(&s).unwrap())
+    };
+    let entry = query("entry").unwrap();
+    assert!(entry.field("symbols").is_truthy());
+    assert_eq!(names(&entry, "components"), ["LeafBadge", "WrapperCard"]);
+    for component in ["LeafBadge", "WrapperCard"] {
+        let reverse = query(component).unwrap();
+        assert_eq!(reverse.integer("errors"), None);
+        assert_eq!(users(&reverse), ["entry"]);
+        assert_eq!(
+            names(&reverse.field("users").as_list().unwrap()[0], "edges"),
+            ["components"]
+        );
+    }
+    fs::remove_dir_all(root).unwrap()
+}
+
+#[test]
+fn reports_prelude_family_components_in_forward_and_reverse_queries() {
+    let root = std::env::temp_dir().join(format!("graph-family-{}", std::process::id()));
+    let loom = root.join("packages/Shop/Sources/Shop/Loom");
+    fs::create_dir_all(&loom).unwrap();
+    fs::write(
+        root.join("profile.json"),
+        r#"{"name":"Shop","libraries":[],"prelude":"prelude.loom"}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("prelude.loom"),
+        "//@family badges\ncomponent FamilyBadge(label) { Text(label) }\n//@family cards\ncomponent FamilyCard(label) { FamilyBadge(label: label) }\n",
+    )
+    .unwrap();
+    fs::write(
+        loom.join("home.loom"),
+        "VStack { FamilyCard(label: \"Featured\") }\n",
+    )
+    .unwrap();
+    let query = |target: &str| {
+        command(&[
+            "--repo".into(),
+            root.display().to_string(),
+            "--profile".into(),
+            root.display().to_string(),
+            "--json".into(),
+            target.into(),
+        ])
+        .map(|s| json::parse(&s).unwrap())
+    };
+    let home = query("home").unwrap();
+    assert!(home.field("symbols").is_truthy());
+    assert_eq!(names(&home, "components"), ["FamilyBadge", "FamilyCard"]);
+    for component in ["FamilyBadge", "FamilyCard"] {
+        let reverse = query(component).unwrap();
+        assert_eq!(reverse.integer("errors"), None);
+        assert_eq!(users(&reverse), ["home"]);
+        assert_eq!(
+            names(&reverse.field("users").as_list().unwrap()[0], "edges"),
+            ["components"]
+        );
+    }
+    fs::remove_dir_all(root).unwrap()
+}
+
+#[test]
+fn compiles_screens_with_local_svg_assets() {
+    let root = std::env::temp_dir().join(format!("graph-svg-{}", std::process::id()));
+    let loom = root.join("packages/Shop/Sources/Shop/Loom");
+    fs::create_dir_all(&loom).unwrap();
+    fs::write(
+        loom.join("icon.svg"),
+        r#"<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>"#,
+    )
+    .unwrap();
+    fs::write(loom.join("logo.loom"), "VStack { Svg(\"icon.svg\") }\n").unwrap();
+    let query = |target: &str| {
+        command(&[
+            "--repo".into(),
+            root.display().to_string(),
+            "--json".into(),
+            target.into(),
+        ])
+        .map(|s| json::parse(&s).unwrap())
+    };
+    let logo = query("logo").unwrap();
+    assert!(logo.field("ok").is_truthy());
+    assert_eq!(logo.string("screen"), Some("logo"));
+    assert_eq!(logo.field("symbols").is_truthy(), false);
+    assert!(names(&logo, "components").is_empty());
+    let reverse = query("NoSuchComponent").unwrap();
+    assert_eq!(reverse.integer("errors"), None);
+    assert_eq!(reverse.integer("scanned"), Some(1));
+    assert!(users(&reverse).is_empty());
+    fs::remove_dir_all(root).unwrap()
+}

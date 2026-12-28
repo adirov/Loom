@@ -306,6 +306,7 @@ fn raw_inputs_use_locale_fields_for_numbers_dates_and_amounts() {
             [84, ..] => vec![text("M/d/y")],
             [87, 0, 0, 0, 0] => vec![text(","), text(" ")],
             [102, 2, 0, 0, 0, 0, 0] => vec![text(",")],
+            [103, 5, 0, 0, 0, ..] => vec![text("01 January 1970")],
             _ => vec![],
         });
         if let Some(fields) = fields {
@@ -322,12 +323,13 @@ fn raw_inputs_use_locale_fields_for_numbers_dates_and_amounts() {
             Rect().height(datePattern("yMd", "en-US") == "M/d/y" ? 16 : 0)
             Rect().height(formatUnits(n, 2) == "12,5" ? 30 : 0)
             Rect().height(formatCompactNumber(n) == "1,2K" ? 40 : 0)
+            Rect().height(formatDatePattern(n, "dd MMMM yyyy", "en", "UTC", "current") == "01 January 1970" ? 24 : 0)
         }
     "#);
     let config = commands(&[list(&[]), vec![7, 0, 0, 0, 0], vec![0], vec![2], text("rawInputs")]);
     let answer = open_hosted(Some(&document), 2, Some(&config), host::Asker::new(0, locale));
     assert_eq!(answer.state, crate::DONE);
-    assert_eq!(heights(answer.id), [10., 20., 12., 14., 16., 30., 40.]);
+    assert_eq!(heights(answer.id), [10., 20., 12., 14., 16., 30., 40., 24.]);
     assert!(crate::free(answer.id));
 }
 

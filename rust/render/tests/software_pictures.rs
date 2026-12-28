@@ -422,6 +422,27 @@ fn desktop_difference(actual: &[u8], reference: &mut &[u8]) -> String {
 }
 
 #[test]
+fn a_sliced_tile_leaves_out_the_empty_middle_row() {
+    let mut expected = [0; 8 * 6 * 4];
+    expected[..32].copy_from_slice(&[
+        0, 0, 255, 255, 0, 255, 0, 255, 0, 255, 0, 255, 85, 170, 0, 255, 170, 85, 0, 255, 255, 0,
+        0, 255, 255, 0, 0, 255, 0, 0, 0, 0,
+    ]);
+    expected[5 * 32..].copy_from_slice(&[
+        0, 128, 128, 128, 128, 128, 0, 128, 128, 128, 0, 128, 128, 85, 43, 128, 128, 43, 85, 128,
+        128, 0, 128, 128, 128, 0, 128, 128, 255, 255, 255, 255,
+    ]);
+    for mode in ["slice 1", "nine 1"] {
+        let page = format!(r#"Image("probe").frame(width: 8, height: 6).contentMode("{mode}")"#);
+        assert_eq!(
+            sample(&page, 1., 8., 6.).unwrap().bgra(),
+            expected,
+            "{mode}"
+        );
+    }
+}
+
+#[test]
 fn picture_pages_match_the_desktop_at_both_scales() {
     let mut reference = include_bytes!("../proof/software/pictures.rgba").as_slice();
     for row in include_str!("../proof/software/pictures.txt").lines() {

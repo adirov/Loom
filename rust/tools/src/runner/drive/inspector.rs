@@ -40,6 +40,9 @@ struct Entry {
     name: String,
     modal: bool,
     mockup: Option<String>,
+    file: PathBuf,
+    scenario: Scenario,
+    recording: Option<super::record::LiveRecording>,
 }
 
 struct PreparedMockup {
@@ -67,6 +70,7 @@ pub struct Host<'a> {
     env: &'a Environment,
     root: Option<&'a Path>,
     setup: Record,
+    allow_recording: bool,
     stack: Vec<Entry>,
 }
 
@@ -158,8 +162,14 @@ impl<'a> Host<'a> {
             env,
             root,
             setup,
+            allow_recording: false,
             stack: Vec::new(),
         }
+    }
+
+    pub fn with_recording(mut self, enabled: bool) -> Self {
+        self.allow_recording = enabled;
+        self
     }
 
     /// Opens `file` and answers requests until the server stops.
@@ -177,11 +187,14 @@ impl<'a> Host<'a> {
     ) -> Result<Exit, String> {
         let env = self.env;
         let setup = self.setup.clone();
-        open(file, env, case, setup, |screen, _| {
+        open(file, env, case, setup, |screen, scenario| {
             self.stack.push(Entry {
                 name: name.into(),
                 modal,
                 mockup: None,
+                file: file.to_path_buf(),
+                scenario: scenario.clone(),
+                recording: None,
             });
             if let Some(incoming) = pending.take() {
                 incoming.succeed(Record::empty())
@@ -209,7 +222,26 @@ impl<'a> Host<'a> {
         incoming: Incoming,
     ) -> Result<Option<Exit>, String> {
         let request = &incoming.request;
-        let result = match request.command {
+        let command = request.command;
+        let mutating = matches!(
+            command,
+            Command::Click
+                | Command::Key
+                | Command::Type
+                | Command::Scroll
+                | Command::Fling
+                | Command::Wait
+        );
+        let _watching = if mutating {
+            self.stack
+                .last()
+                .and_then(|e| e.recording.as_ref())
+                .filter(|r| r.is_recording())
+                .map(|r| loom_runtime::journal::Tracing::start(r.inputs()))
+        } else {
+            None
+        };
+        let result = match command {
             Command::Ping => Ok(payload([
                 ("pid", Value::Int(std::process::id() as i64)),
                 ("input", Value::Bool(self.server.input_allowed)),
@@ -231,22 +263,56 @@ impl<'a> Host<'a> {
             Command::Type => self.type_text(screen, request),
             Command::Scroll => self.scroll(screen, request),
             Command::Fling => self.fling(screen, request),
-            Command::Step => self.step(request),
+            Command::RecordStart => {
+                if !self.allow_recording {
+                    Err(Error::new("disabled", DISABLED_RECORDING))
+                } else {
+                    self.record_start(screen, request)
+                }
+            }
+            Command::RecordStop => {
+                if !self.allow_recording {
+                    Err(Error::new("disabled", DISABLED_RECORDING))
+                } else {
+                    self.record_stop(request)
+                }
+            }
+            Command::Replay => {
+                if !self.allow_recording {
+                    Err(Error::new("disabled", DISABLED_RECORDING))
+                } else {
+                    self.replay(request, false)
+                }
+            }
+            Command::Step => {
+                if !self.allow_recording {
+                    Err(Error::new("disabled", DISABLED_RECORDING))
+                } else {
+                    self.replay(request, true)
+                }
+            }
             Command::Shot => self.shot(screen, request),
             Command::Open => return self.open(incoming),
             Command::Mock => return self.mock(incoming),
-            Command::RecordStart
-            | Command::RecordStop
-            | Command::Replay
-            | Command::Stubs => Err(Error::new(
+            Command::Stubs => Err(Error::new(
                 "unsupported",
                 format!(
                     "\"{}\" is not served by the Rust inspector yet.",
-                    request.command.name()
+                    command.name()
                 ),
             )),
         };
-        let command = request.command;
+        drop(_watching);
+        if mutating
+            && result.is_ok()
+            && let Some(rec) = self
+                .stack
+                .last_mut()
+                .and_then(|e| e.recording.as_mut())
+                .filter(|r| r.is_recording())
+        {
+            rec.capture(screen)?;
+        }
         match result {
             Err(error) => {
                 incoming.fail(&error);
@@ -535,9 +601,11 @@ impl<'a> Host<'a> {
         loop {
             let mut next_exit = None;
             let result = {
+                let file = current.source.clone();
                 let prepared =
                     located(&current.source, current.compiled, &current.libraries, self.env, None)?;
                 let scenario = current.scenario;
+                let replay_scenario = scenario.clone();
                 let name = current.name;
                 Screen::run(&prepared, &scenario, |screen| {
                     for action in &scenario.actions {
@@ -547,6 +615,9 @@ impl<'a> Host<'a> {
                         name: name.clone(),
                         modal,
                         mockup: Some(name),
+                        file,
+                        scenario: replay_scenario,
+                        recording: None,
                     });
                     if let Some((incoming, reply)) = pending.take() {
                         incoming.succeed(reply);
@@ -657,10 +728,127 @@ impl<'a> Host<'a> {
         }
     }
 
-    /// Steps through the frames of a recording. Nothing is recorded yet (`record_start` is
-    /// another part), and Swift refuses in the same way before it looks at the arguments.
-    fn step(&self, _: &crate::inspector::Request) -> Result<Record, Error> {
-        Err(Error::new("disabled", DISABLED_RECORDING))
+    fn record_start(
+        &mut self,
+        screen: &mut Screen<'_>,
+        request: &crate::inspector::Request,
+    ) -> Result<Record, Error> {
+        let seconds = request.int("seconds").unwrap_or(30);
+        let rec = super::record::LiveRecording::start(screen, seconds)
+            .map_err(|message| Error::new("recording", message))?;
+        let summary = rec.summary();
+        if let Some(entry) = self.stack.last_mut() {
+            if let Some(previous) = entry.recording.as_mut() {
+                previous.detach();
+            }
+            entry.recording = Some(rec);
+        }
+        Ok(summary)
+    }
+
+    fn record_stop(&mut self, request: &crate::inspector::Request) -> Result<Record, Error> {
+        let entry = self
+            .stack
+            .last_mut()
+            .ok_or_else(|| Error::new("recording", "Start a recording first"))?;
+        let rec = entry
+            .recording
+            .as_mut()
+            .ok_or_else(|| Error::new("recording", "Start a recording first"))?;
+        rec.detach();
+        let mut result = rec.summary();
+        if request.bool("anonymize") {
+            let path = rec
+                .export()
+                .map_err(|message| Error::new("recording", message))?;
+            result.set("export", Value::string(&path));
+        }
+        if request.bool("discard") {
+            entry.recording = None;
+        }
+        Ok(result)
+    }
+
+    fn replay(
+        &mut self,
+        request: &crate::inspector::Request,
+        is_step: bool,
+    ) -> Result<Record, Error> {
+        let entry = self
+            .stack
+            .last()
+            .ok_or_else(|| Error::new("recording", "Start a recording first"))?;
+        if entry.recording.is_none() {
+            return Err(Error::new("recording", "Start a recording first"));
+        }
+        let index = if is_step {
+            None
+        } else {
+            Some(request.int("step").unwrap_or(0))
+        };
+        let direction = if is_step {
+            Some(request.string("direction").unwrap_or_else(|| "forward".into()))
+        } else {
+            None
+        };
+        let element = request.string("element");
+        let anonymize = request.bool("anonymize");
+        let file = entry.file.clone();
+        let scenario = entry.scenario.clone();
+        let mockup = entry.mockup.clone();
+        if let Some(mock_name) = mockup.as_deref() {
+            {
+                let rec = self
+                    .stack
+                    .last()
+                    .and_then(|e| e.recording.as_ref())
+                    .ok_or_else(|| Error::new("recording", "Start a recording first"))?;
+                rec.replay_index(index, direction.as_deref())
+                    .map_err(|message| Error::new("recording", message))?;
+            }
+            let prepared_mockup = self
+                .prepare_mockup(mock_name, None)
+                .map_err(|e| Error::new("recording", e.message))?;
+            let mut prepared = located(
+                &prepared_mockup.source,
+                prepared_mockup.compiled,
+                &prepared_mockup.libraries,
+                self.env,
+                None,
+            )
+            .map_err(|message| Error::new("recording", message))?;
+            let rec = self
+                .stack
+                .last_mut()
+                .and_then(|e| e.recording.as_mut())
+                .ok_or_else(|| Error::new("recording", "Start a recording first"))?;
+            rec.replay_on(
+                &mut prepared,
+                &scenario,
+                index,
+                direction.as_deref(),
+                element.as_deref(),
+                anonymize,
+            )
+            .map_err(|message| Error::new("recording", message))
+        } else {
+            let rec = self
+                .stack
+                .last_mut()
+                .and_then(|e| e.recording.as_mut())
+                .ok_or_else(|| Error::new("recording", "Start a recording first"))?;
+            super::record::with_page(&file, self.env, |prepared| {
+                rec.replay_on(
+                    prepared,
+                    &scenario,
+                    index,
+                    direction.as_deref(),
+                    element.as_deref(),
+                    anonymize,
+                )
+            })
+            .map_err(|message| Error::new("recording", message))
+        }
     }
 
     fn shot(
@@ -1221,6 +1409,7 @@ pub fn command(args: &[String], fonts: Fonts) -> Result<String, String> {
             "--rtl",
             "--reduced-motion",
             "--allow-input",
+            "--allow-recording",
             "--exit-on-stdin-close",
         ],
     )?;
@@ -1248,7 +1437,9 @@ pub fn command(args: &[String], fonts: Fonts) -> Result<String, String> {
     println!("inspector {} {}", server.socket, server.info.display());
     let _ = std::io::Write::flush(&mut std::io::stdout());
     let case = parsed.values.get("--case").copied().unwrap_or("default");
-    Host::new(&server, &stop, &config.env, config.root.as_deref(), setup).run(&file, name, case)?;
+    Host::new(&server, &stop, &config.env, config.root.as_deref(), setup)
+        .with_recording(parsed.flags.contains("--allow-recording"))
+        .run(&file, name, case)?;
     Ok(String::new())
 }
 

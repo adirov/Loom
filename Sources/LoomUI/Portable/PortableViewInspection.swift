@@ -166,6 +166,8 @@ public extension LoomView {
         return hit !== self
     }
 
+    package var registeredTextNames: (version: UInt64, list: Value)? { trust == .app && runtime.document.uses(.spans) ? (hostTextRegistry ?? .shared).registeredNames : nil }
+
     func hostText(_ spans: Value) -> (id: String, generation: UInt64, layout: LoomHostTextLayout)? {
         LoomHostText.id(spans).flatMap(hostText(id:))
     }

@@ -3160,7 +3160,7 @@ impl Traversal<'_> {
             } else {
                 None
             };
-            self.edge(e, kind, &paint, effects, shell, shown.as_ref(), &mut pen);
+            self.edge(e, kind, &paint, effects, shell, shown.as_ref(), grid, &mut pen);
             if matches!(kind, Kind::Scroll | Kind::TokenField) {
                 self.put_scroller(e, frame, &mut pen);
             }
@@ -4217,13 +4217,14 @@ impl PageLayout {
         SceneGradient { shape, stops: TableRange { start: first as u32, count } }
     }
 
-    fn edge(&self, e: u32, kind: Kind, paint: &Paint, effects: Option<&Effects>, mut shell: Shell, shown: Option<&Shown>, pen: &mut Pen<'_>) {
+    fn edge(&self, e: u32, kind: Kind, paint: &Paint, effects: Option<&Effects>, mut shell: Shell, shown: Option<&Shown>, grid: Grid, pen: &mut Pen<'_>) {
         if kind == Kind::Divider {
             shell = self.divider_edge(e, paint, effects, shell.frame, shown);
         }
         let moved = shown.map(|shown| shown.edge.color);
         if let Some(sides) = effects.and_then(Effects::sides) {
-            let [top, trailing, bottom, leading] = self.placed_sides(e, sides);
+            let fits = grid.density().fract() == 0.0;
+            let [top, trailing, bottom, leading] = self.placed_sides(e, sides).map(|side| if fits { side } else { grid.line(side) });
             let color = moved.flatten().unwrap_or_else(|| self.color(paint.border_ink, Named::Separator));
             let Frame { x, y, width, height } = shell.frame;
             let (top, leading) = (top.min(height), leading.min(width));
