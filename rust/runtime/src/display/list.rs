@@ -54,8 +54,9 @@ impl Grid {
 
     fn divider(self, mut ink: Frame, vertical: bool) -> Frame {
         let side = if vertical { &mut ink.width } else { &mut ink.height };
-        if *side > 0.0 && *side <= 1.0 / self.backing {
-            *side = 1.0 / self.density();
+        if *side > 0.0 {
+            let pixels = if *side <= 1.0 / self.backing { 1.0 } else { (*side * self.density() - 0.501).ceil().max(1.0) };
+            *side = pixels / self.density();
         }
         ink
     }
@@ -1435,6 +1436,18 @@ fn rebuilding_the_display_reuses_its_storage_without_a_second_list() {
     PageLayout::default().display(Size::default(), Grid::default(), &mut display);
     assert_eq!(display.last.layers.capacity(), 0);
     assert_eq!(display.last.ops.capacity(), 0);
+}
+
+#[test]
+fn a_divider_is_equally_thick_on_every_row() {
+    for (density, pixels) in [(1., 1.), (1.1, 1.), (1.25, 1.), (1.5, 1.), (1.75, 2.), (2., 2.), (2.25, 2.)] {
+        let grid = Grid { factor: 1., backing: density };
+        for step in 0..400 {
+            let row = Frame { x: 21., y: f64::from(step) / 4., width: 300., height: 1. };
+            let ink = grid.snapped(grid.divider(row, false)).height * density;
+            assert!((ink - pixels).abs() < 1e-9, "{density} {} {ink}", row.y);
+        }
+    }
 }
 
 #[test]

@@ -2176,7 +2176,7 @@ impl PageLayout {
                 self.text_morphs.forget(e);
                 side &= !side::TEXT_MORPH;
             }
-            if counts {
+            if counts && !self.native_loops {
                 self.counters.update(e, &content(session.values(), kind, props)?.0);
                 side |= side::COUNTER;
             } else if side & side::COUNTER != 0 {

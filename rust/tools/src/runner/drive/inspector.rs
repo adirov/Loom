@@ -17,6 +17,7 @@ use crate::{
 };
 use loom_compiler::{NodeKind, PropKey};
 use std::{
+    collections::HashMap,
     io::Read,
     path::{Path, PathBuf},
     sync::{
@@ -152,6 +153,7 @@ impl<'a> Host<'a> {
                     Err(Error::not_found("A modal"))
                 }
             }),
+            Command::Tree => self.tree(screen, request),
             Command::Wait => self.wait(screen, request),
             Command::Click => self.click(screen, request),
             Command::Key => self.key(screen, request),
@@ -163,7 +165,6 @@ impl<'a> Host<'a> {
             Command::RecordStart
             | Command::RecordStop
             | Command::Replay
-            | Command::Tree
             | Command::Shot
             | Command::Mock
             | Command::Stubs => Err(Error::new(
@@ -310,6 +311,91 @@ impl<'a> Host<'a> {
     /// another part), and Swift refuses in the same way before it looks at the arguments.
     fn step(&self, _: &crate::inspector::Request) -> Result<Record, Error> {
         Err(Error::new("disabled", DISABLED_RECORDING))
+    }
+
+    fn tree(
+        &self,
+        screen: &mut Screen<'_>,
+        request: &crate::inspector::Request,
+    ) -> Result<Record, Error> {
+        self.target(request)?;
+        let depth = request.int("depth").unwrap_or(64).clamp(0, 256) as usize;
+        let limit = request.int("limit").unwrap_or(2000).clamp(1, 20000) as usize;
+        let tokens = request.int("tokens").unwrap_or(8000);
+        let element = request.string("element");
+        let question = request.string("question");
+        let query = super::Query {
+            limit,
+            budget: tokens.clamp(256, 64000) as usize * 3,
+            element: element.as_deref(),
+            question: question.as_deref(),
+            detailed: true,
+        };
+        let rows = super::inspected_rows(screen, &query).map_err(failed)?;
+        let mut first_by_id = HashMap::<String, usize>::new();
+        let mut matched = 0usize;
+        let max_scan = limit.max(1).saturating_mul(4);
+        for idx in 0..screen.runtime.instances().len() {
+            let id = string(screen, idx, PropKey::Id);
+            if id.is_empty() {
+                continue;
+            }
+            first_by_id.entry(id).or_insert(idx);
+            matched += 1;
+            if matched >= max_scan {
+                break;
+            }
+        }
+        let mut elements = Vec::with_capacity(rows.len());
+        for row in rows {
+            let Value::Record(mut fields) = row.fields else {
+                continue;
+            };
+            if let Some(Value::Int(level)) = fields.get("depth")
+                && *level > depth as i64
+            {
+                continue;
+            }
+            if let Some([x, y, w, h]) = fields.get("frame").and_then(Value::as_list)
+                && let (Some(x), Some(y), Some(w), Some(h)) =
+                    (x.as_double(), y.as_double(), w.as_double(), h.as_double())
+            {
+                fields.set("frame", frame(x, y, w, h));
+            }
+            if let Some(id) = fields.get("id").and_then(Value::as_str)
+                && !id.is_empty()
+                && let Some(&idx) = first_by_id.get(id)
+            {
+                if screen.flag(idx, PropKey::Disabled) {
+                    fields.set("disabled", Value::Bool(true));
+                }
+                if screen.focused() == Some(idx) || screen.is_active(idx) {
+                    fields.set("focused", Value::Bool(true));
+                }
+                let (_, visible) = screen.viewport.bounds(idx);
+                if !visible || screen.ancestors(idx).any(|j| screen.hidden(j)) {
+                    fields.set("offscreen", Value::Bool(true));
+                }
+            }
+            elements.push(Value::Record(fields));
+        }
+        let size = screen.viewport.size;
+        let mut loom_entry = payload([
+            ("title", Value::string(&screen.doc.title)),
+            ("frame", frame(0., 0., size.width, size.height)),
+            ("elements", Value::list(elements)),
+        ]);
+        if let Some(entry) = self.stack.last() {
+            loom_entry.set("screen", Value::string(&entry.name));
+        }
+        let mut out = payload([
+            ("window", self.window(screen)),
+            ("loom", Value::list(vec![Value::Record(loom_entry)])),
+        ]);
+        if request.bool("legacy") {
+            out.set("views", Value::list(vec![]));
+        }
+        Ok(out)
     }
 
     fn wait(

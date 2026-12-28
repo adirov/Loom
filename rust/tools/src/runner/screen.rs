@@ -1251,14 +1251,8 @@ impl Screen<'_> {
         self.runtime.instances()[index].parent.map(|i| i as usize)
     }
     pub(super) fn reorder(&self, i: usize) -> Option<(usize, u32)> {
-        let row = self
-            .ancestors(i)
-            .find_map(|n| self.runtime.instances()[n].row_index)?;
-        let owner = self.ancestors(i).find(|&n| {
-            self.prop(n, PropKey::OnMove)
-                .is_some_and(|p| p.action.is_some())
-        })?;
-        Some((owner, row))
+        let (owner, row) = self.reorderable_row(i)?;
+        Some((owner, self.runtime.instances()[row].row_index?))
     }
     fn reorderable_row(&self, i: usize) -> Option<(usize, usize)> {
         let instances = self.runtime.instances();

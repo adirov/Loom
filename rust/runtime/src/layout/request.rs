@@ -126,6 +126,7 @@ pub struct Destination {
     pub scroll: u32,
     pub offset: f64,
     pub sticks_to_bottom: bool,
+    pub animate: bool,
 }
 
 impl PageLayout {
@@ -371,10 +372,14 @@ impl PageLayout {
     }
 
     pub fn destination(&self, aim: Aim, e: u32, goal: Option<f64>) -> Option<Destination> {
+        self.alignment(aim, e, goal, false)
+    }
+
+    pub(super) fn alignment(&self, aim: Aim, e: u32, goal: Option<f64>, settling: bool) -> Option<Destination> {
         let tree = &self.layout.tree;
         let kind = tree.n(e).kind;
         let scrolls = matches!(kind, Kind::Scroll | Kind::HScroll);
-        let to = |scroll, offset| Destination { scroll, offset, sticks_to_bottom: false };
+        let to = |scroll, offset| Destination { scroll, offset, sticks_to_bottom: false, animate: true };
         match aim {
             Aim::Offset(offset) => scrolls.then(|| to(e, self.from_leading(e, offset))),
             Aim::By(distance) => scrolls.then(|| {
@@ -388,6 +393,7 @@ impl PageLayout {
                     scroll: e,
                     offset: self.from_leading(e, offset),
                     sticks_to_bottom: ends && kind == Kind::Scroll,
+                    animate: true,
                 })
             }
             Aim::Anchor(anchor, offset) => {
@@ -405,15 +411,15 @@ impl PageLayout {
                 let [top, bottom] = seen.insets;
                 let (viewport, content) = (seen.size.height, tree.content(scroll).height);
                 let row = frame.y - seen.viewport.y;
-                let offset = match aim {
-                    Aim::Centered(scale) => center(viewport, top, bottom, content, scale, row + seen.offset.y, frame.height),
+                let (offset, animate) = match aim {
+                    Aim::Centered(scale) => (center(viewport, top, bottom, content, scale, row + seen.offset.y, frame.height), true),
                     Aim::Minimal { top: start, previous } => {
-                        if shows(row, frame.height, seen.offset.y, top, bottom, viewport) { return None; }
-                        minimal(row, frame.height, viewport, seen.offset.y, content, top, bottom, furthest(tree, scroll), start, previous).0
+                        if !settling && shows(row, frame.height, seen.offset.y, top, bottom, viewport) { return None; }
+                        minimal(row, frame.height, viewport, seen.offset.y, content, top, bottom, furthest(tree, scroll), start, previous)
                     }
                     _ => return None,
                 };
-                offset.is_finite().then(|| to(scroll, offset))
+                offset.is_finite().then(|| Destination { animate, ..to(scroll, offset) })
             }
             Aim::Reveal(gap) => {
                 let scroll = self.nearest(e, false)?;

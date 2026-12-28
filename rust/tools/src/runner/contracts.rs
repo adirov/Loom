@@ -190,9 +190,9 @@ fn sizes(
         .flat_map(|(id, values)| {
             values
                 .as_record()
-                .unwrap()
-                .iter()
-                .map(move |(key, v)| (&**id, &**key, v.as_str().unwrap()))
+                .into_iter()
+                .flat_map(|entries| entries.iter())
+                .filter_map(move |(key, v)| v.as_str().map(|expr| (&**id, &**key, expr)))
         })
         .collect();
     if rules.is_empty() {
@@ -289,7 +289,9 @@ fn exercise(c: &Value, prelude: &Prelude) -> Result<Outcome> {
                 if let Some(Value::String(id)) = screen.property(i, PropKey::Id) {
                     result.ids.insert(id.to_string());
                     let f = screen.viewport.bounds(i).0;
-                    drawn.insert(id.to_string(), [f.x, f.y, f.width, f.height]);
+                    drawn
+                        .entry(id.to_string())
+                        .or_insert([f.x, f.y, f.width, f.height]);
                 }
                 let role = screen.property(i, PropKey::AccessibilityRole);
                 let role = role.as_ref().and_then(Value::as_str).unwrap_or("");
@@ -317,9 +319,12 @@ fn exercise(c: &Value, prelude: &Prelude) -> Result<Outcome> {
             sizes(c, sample, prelude, screen, &mut result)?;
             result.events.extend(emitted.into_keys());
             screen.events.clear();
+            let mut last_action_error: Option<String> = None;
             for (i, key) in actions {
                 for args in inputs(key) {
-                    screen.activate(i, key, &args)?;
+                    if let Err(err) = screen.activate(i, key, &args) {
+                        last_action_error = Some(err);
+                    }
                 }
             }
             for (name, args) in &screen.events {
@@ -330,6 +335,9 @@ fn exercise(c: &Value, prelude: &Prelude) -> Result<Outcome> {
                         .failures
                         .push(format!("unexpected event {name}/{}", args.len()))
                 }
+            }
+            if let Some(err) = last_action_error {
+                result.failures.push(err);
             }
             if !finite {
                 result.failures.push("nonfinite frame".into())
@@ -371,7 +379,7 @@ fn compare(
         } else {
             Some(exercise(c, reference)?)
         };
-        let prefix = format!("{} emits ", c.string("name").unwrap());
+        let prefix = format!("{} emits ", c.string("name").unwrap_or_default());
         current.failures.retain(|error| {
             if (error.starts_with("event ") || error.starts_with(&prefix))
                 && base.as_ref().is_none_or(|v| v.failures.contains(error))
@@ -577,6 +585,65 @@ mod tests {
             )
         }
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn duplicate_ids_report_first_element_frame() {
+        let source = r#"component Dup() { VStack(spacing: 0) { Text("First").frame(width: 40, height: 10).id("dup") Text("Second").frame(width: 80, height: 30).id("dup") } }"#;
+        let catalog = catalog::decode(
+            r#"{"Dup":{"family":"test","version":1,"summary":"","parameters":[],"sample":"","ids":["dup"]}}"#
+                .as_bytes(),
+        )
+        .unwrap();
+        let prelude = Prelude::parse(source).unwrap();
+        let report = test(&catalog["Dup"], Some(&prelude), None, "").unwrap();
+        assert_eq!(report.field("passed"), &Value::Bool(true));
+        let frame = report.field("frames").field("dup").as_list().unwrap();
+        assert_eq!(frame.len(), 4);
+        assert_eq!(frame[2], Value::Double(40.0));
+        assert_eq!(frame[3], Value::Double(10.0));
+    }
+
+    #[test]
+    fn action_error_is_recorded_without_dropping_other_checks() {
+        let source = r#"component Mixed() { VStack { Text("Open").id("open").accessibility(role: "button").onTap { emit("open") } Text("Boom").id("boom").onTap { for i in range(200000) { let n = i } } } }"#;
+        let catalog = catalog::decode(
+            r#"{"Mixed":{"family":"test","version":1,"summary":"","parameters":[],"sample":"","ids":["open","missing"],"roles":["button","link"],"events":{"open":[0],"never":[0]}}}"#
+                .as_bytes(),
+        )
+        .unwrap();
+        let prelude = Prelude::parse(source).unwrap();
+        let outcome = exercise(&catalog["Mixed"], &prelude).unwrap();
+        assert!(outcome.fired.contains("open"));
+        assert!(
+            outcome
+                .failures
+                .iter()
+                .any(|f| f.contains("instruction limit")),
+            "expected action error in {:?}",
+            outcome.failures
+        );
+        assert!(outcome.failures.contains(&"missing id missing".to_string()));
+        assert!(outcome.failures.contains(&"missing role link".to_string()));
+        assert!(
+            outcome
+                .failures
+                .contains(&"event missing never".to_string())
+        );
+    }
+
+    #[test]
+    fn malformed_sizes_entries_do_not_panic() {
+        let contract = crate::json::read(
+            br#"{"name":"Action","family":"test","version":1,"summary":"","parameters":["h = 32"],"sample":"","ids":["press"],"events":{"open":[0]},"sizes":{"bad":123,"press":{"width":42,"height":"h"}}}"#,
+            65_536,
+            24,
+            true,
+        )
+        .unwrap();
+        let prelude = Prelude::parse(BUTTON).unwrap();
+        let outcome = exercise(&contract, &prelude).unwrap();
+        assert!(outcome.failures.is_empty(), "{:?}", outcome.failures);
     }
 }
 

@@ -17,7 +17,7 @@ extension LoomView {
             ctx.translateBy(x: 0, y: size.height)
             ctx.scaleBy(x: 1, y: -1)
         }
-        rustPage?.flushPendingSync()
+        rustPage?.prepareSnapshot()
         LoomLayerTransaction.flush()
         let planes = rustPage?.snapshotPlanes, main = planes?.main ?? content, lower = planes?.lower ?? belowView?.content
         var roots: [CALayer] = [main, lower, planes?.upper ?? raisedView?.content].compactMap { $0 }
@@ -25,14 +25,8 @@ extension LoomView {
         roots += mediaContainers.values.compactMap { $0.document.raised?.content }
         let shaderFrames = LoomShaders.snapshotFrames(under: roots)
         defer { LoomLayerTransaction.still { shaderFrames.forEach { $0.removeFromSuperlayer() } } }
-        if !renderer.metalGlass.isEmpty {
-            renderer.drawMetalGlass(still: true)
-            LoomLayerTransaction.flush()
-        }
-        if LoomMetalGlass.enabled {
-            LoomMetalLens.drawAll()
-            LoomLayerTransaction.flush()
-        }
+        if !renderer.metalGlass.isEmpty { renderer.drawMetalGlass(still: true); LoomLayerTransaction.flush() }
+        if LoomMetalGlass.enabled { LoomMetalLens.drawAll(); LoomLayerTransaction.flush() }
         lower?.render(in: ctx)
         AutomationSnapshotPlan.withOrderedLayers(main, withoutActions: LoomLayerTransaction.still) { main.render(in: ctx) }
         var composition = LoomSnapshotComposition(raised: raisedView)

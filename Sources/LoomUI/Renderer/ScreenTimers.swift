@@ -27,6 +27,7 @@ extension Screen {
 
     func advanceTimers(to time: Double) {
         isRinging = true
+        timers.worked = clock.worked
         timers.advance(to: time, with: clock)
         isRinging = false
         setBell()

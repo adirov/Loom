@@ -528,6 +528,12 @@ fn target(screen: &Screen<'_>, rows: &[Row], request: &Value, key: &str) -> Resu
     {
         return Err("disabled".into());
     }
+    if screen
+        .ancestors(row.index)
+        .any(|i| screen.flag(i, PropKey::Busy))
+    {
+        return Err("busy".into());
+    }
     let (frame, _) = screen.viewport.bounds(row.index);
     for r in rows.iter().rev().take_while(|r| r.index != row.index) {
         if r.fields.field("tappable").is_truthy()

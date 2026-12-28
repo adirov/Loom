@@ -109,6 +109,83 @@ fn cli_test_filter_matches_case_and_canonical_equivalence() {
 }
 
 #[test]
+fn cli_expect_call_counts_native_and_mocked_pure_functions() {
+    let dir = std::env::temp_dir().join(format!("loom-expect-call-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let fixture = dir.join("receipt.test.loom");
+    fs::write(
+        dir.join("receipt.loom"),
+        r#"import format
+import text
+import time
+state expected = "42"
+state shown = ""
+state rtl = nil
+state timestamp = nil
+on show() {
+    shown = format.number(42)
+    rtl = text.rightToLeft("abc")
+    timestamp = time.media()
+}
+Text(shown)
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("receipt.mock.json"),
+        r#"{"scenarios":{"mocked":{"state":{"expected":"mock"},"libraries":{"format.number":"mock"}}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        &fixture,
+        r#"test "presence" {
+    handle("show")
+    expect(shown == expected && rtl == false && timestamp != nil)
+    expectCall("format.number", args: [42], count: 1)
+    expectCall("text.rightToLeft", args: ["abc"], count: 1)
+    expectCall("time.media", args: [], count: 1)
+}
+test "absence" {
+    handle("show")
+    expectCall("format.number", args: [42], count: 0)
+}
+test "idle" {
+    expectCall("format.number", args: [42], count: 0)
+}
+"#,
+    )
+    .unwrap();
+
+    for scenario in ["default", "mocked"] {
+        for (filter, code, error) in [
+            ("presence", 0, None),
+            ("absence", 1, Some("expectCall format.number: expected 0, got 1")),
+            ("idle", 0, None),
+        ] {
+            let output = Command::new(env!("CARGO_BIN_EXE_loom-tools"))
+                .arg("test")
+                .arg(&fixture)
+                .args(["--scenario", scenario, "--filter", filter, "--json"])
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            assert_eq!(
+                output.status.code(),
+                Some(code),
+                "{scenario}/{filter}: {stdout}"
+            );
+            let report = json::parse(&stdout).unwrap();
+            let [test] = report.field("tests").as_list().unwrap() else {
+                panic!("{scenario}/{filter}: {stdout}");
+            };
+            assert_eq!(test.string("name"), Some(filter));
+            assert_eq!(test.string("error"), error);
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn computed_translation_keys_use_scenario_strings_before_the_catalog() {
     let dir = std::env::temp_dir().join(format!("loom-test-strings-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();

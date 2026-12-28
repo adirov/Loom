@@ -59,10 +59,22 @@ pub(super) fn overlaps(source: &Path, destination: &Path) -> io::Result<bool> {
     Ok(above(&a, &b) || above(&b, &a))
 }
 
+pub(super) fn settled<T>(mut step: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    for pause in [2, 8, 32, 128, 512] {
+        match step() {
+            Err(e) if cfg!(windows) && e.kind() == io::ErrorKind::PermissionDenied => {
+                std::thread::sleep(std::time::Duration::from_millis(pause))
+            }
+            done => return done,
+        }
+    }
+    step()
+}
+
 pub(super) fn remove(path: &Path) -> io::Result<()> {
-    match fs::symlink_metadata(path) {
-        Ok(m) if m.is_dir() => fs::remove_dir_all(path),
-        Ok(_) => fs::remove_file(path),
+    match settled(|| fs::symlink_metadata(path)) {
+        Ok(m) if m.is_dir() => settled(|| fs::remove_dir_all(path)),
+        Ok(_) => settled(|| fs::remove_file(path)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e),
     }
@@ -108,7 +120,7 @@ pub(super) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     };
     let written = file.write_all(bytes);
     drop(file);
-    if let Err(e) = written.and_then(|_| fs::rename(&temp, path)) {
+    if let Err(e) = written.and_then(|_| settled(|| fs::rename(&temp, path))) {
         let _ = fs::remove_file(temp);
         return Err(e);
     }

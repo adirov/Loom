@@ -5035,6 +5035,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     public func scrollByUser(_ e: Element, by dy: CGFloat) {
+        rustPage?.cancelRevealFlash()
         cancelPendingMinimalReveal()
         releaseHeldPositionForNavigation(e)
         #if LOOM_NO_SWIFT_ENGINE

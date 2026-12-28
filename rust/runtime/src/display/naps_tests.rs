@@ -353,6 +353,28 @@ fn culled_non_leaf_container_does_not_wake_for_repeats_outside_the_window() {
 }
 
 #[test]
+fn native_pulses_keep_only_the_named_rect_at_zero_opacity() {
+    for native in [false, true] {
+        let mut page = repeaters(2);
+        let [named, other] = page.layout.tree.children(page.root())[..] else { panic!() };
+        page.native_loops = native;
+        for e in [named, other] {
+            page.layout.tree.m(e).kind = Kind::Rect;
+            page.effects.remove(&e);
+            page.paints[e as usize].opacity = 0.;
+        }
+        page.layout.tree.m(named).name = crate::layout::page::label("focus").unwrap();
+        page.layout.tree.m(other).name = crate::layout::tree::NIL;
+        let mut scene = Scene::default();
+        page.scene_at(Stage::at(0.), Size { width: 420., height: 300. }, Grid::default(), &mut scene);
+        let keeps = |c: &Command| c.element == named && matches!(c.step, Step::Group { effect: Effect::Opacity(0.), .. });
+        assert_eq!(scene.commands.iter().any(keeps), native);
+        assert!(!scene.commands.iter().any(|c| c.element == other));
+        assert!(scene.wake.is_none());
+    }
+}
+
+#[test]
 fn empty_or_invisible_leaf_does_not_wake_forever_for_repeats() {
     let mut page = repeaters(3);
     let root = page.root();

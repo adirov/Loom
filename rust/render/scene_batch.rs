@@ -1328,6 +1328,12 @@ impl Painter<'_> {
                     _ => false,
                 };
                 let commands = &self.scene.commands[range.clone()];
+                let parts = match commands {
+                    [mask, rest @ ..]
+                        if matches!(mask.step, Step::Group { effect: Effect::Mask { kind: MaskKind::Circle | MaskKind::Capsule, .. }, end }
+                            if end as usize == range.end) => rest,
+                    _ => commands,
+                };
                 let decorated = || {
                     let Some(node) = self.layout.and_then(|p| p.layout.tree.nodes.get(look.own as usize)) else { return false };
                     if commands.len() > 4 || node.kids.count != 0 || !matches!(node.kind, Kind::Rect | Kind::Circle)
@@ -1335,22 +1341,30 @@ impl Painter<'_> {
                     {
                         return false;
                     }
-                    let mut parts = commands;
-                    if let [mask, rest @ ..] = parts
-                        && let Step::Group { effect: Effect::Mask { kind: MaskKind::Circle | MaskKind::Capsule, .. }, end } = mask.step
-                        && end as usize == range.end
-                    {
-                        parts = rest;
-                    }
                     let mut fills = parts.iter().filter(|c| !matches!(c.step, Step::Shadow { .. } | Step::Border { .. }));
                     match fills.next() {
                         None => !parts.is_empty(),
                         Some(fill) => parts.len() > 1 && mixes_fill(fill.step) && fills.next().is_none(),
                     }
                 };
+                let filled_sides = || {
+                    if !self.layout.is_some_and(|layout| layout.has_leaf_border_sides(look.own))
+                        || !commands.iter().all(|command| command.element == look.own)
+                    {
+                        return false;
+                    }
+                    let mut draws = parts.iter();
+                    let Some(fill) = draws.find(|command| !matches!(command.step, Step::Shadow { .. })) else { return false };
+                    let sides = match draws.as_slice() {
+                        [clip, sides @ ..] if matches!(clip.step, Step::Group { effect: Effect::Clip(_), end } if end as usize == range.end) => sides,
+                        sides => sides,
+                    };
+                    mixes_fill(fill.step) && (1..=4).contains(&sides.len())
+                        && sides.iter().all(|side| matches!(side.step, Step::Fill { shell, .. } if shell.radii == [0.; 4]))
+                };
                 let direct = match commands {
                     [command] if mixes_fill(command.step) => !self.has_fractional(command.element),
-                    _ => decorated() && !self.has_fractional(look.own),
+                    _ => (decorated() || filled_sides()) && !self.has_fractional(look.own),
                 };
                 if direct
                     && !holds

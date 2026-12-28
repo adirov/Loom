@@ -121,8 +121,17 @@ impl Flight {
         max(0.0, self.start + self.curve.duration)
     }
 
+    pub fn start(&self) -> f64 { self.start }
+
+    pub fn curve(&self) -> Curve { self.curve }
+
+    pub fn residual(&self, time: f64) -> f64 {
+        if time >= self.end() { return 0.0; }
+        -self.way * (1.0 - self.curve.progress(time - self.start))
+    }
+
     pub fn place(&self, time: f64) -> f64 {
-        self.to + self.way * (1.0 - self.curve.progress(time - self.start))
+        self.to - self.residual(time)
     }
 
     pub fn goes_to_bottom(&self) -> bool {
@@ -191,6 +200,14 @@ mod tests {
         assert!((NavigationPlan::displacement(-10.2, -20.8, 2.0) - 11.0).abs() < 1e-9);
         assert!((NavigationPlan::remaining(Some(12.5), 12.1, 0.35) - 0.4).abs() < 1e-9);
         assert!((NavigationPlan::remaining(None, 12.1, 0.35) - 0.35).abs() < 1e-9);
+    }
+
+    #[test]
+    fn reveal_lands_exactly_at_its_deadline_on_a_wall_clock() {
+        let flight = Flight::new(80., 240., 80., false, slide_curve(0.35), 1_800_000_000.);
+        assert_eq!(flight.residual(flight.start()), 160.);
+        assert_eq!(flight.residual(flight.end()), 0.);
+        assert_eq!(flight.place(flight.end()), 240.);
     }
 
     #[test]

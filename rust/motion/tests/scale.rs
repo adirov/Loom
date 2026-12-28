@@ -67,6 +67,16 @@ fn testOnlyHairlineSlotsThinTheDivider() {
     }
 }
 #[test]
+fn testADividerIsEquallyThickOnEveryRow() {
+    for (density, pixels) in [(1., 1.), (1.1, 1.), (1.25, 1.), (1.5, 1.), (1.75, 2.), (2., 2.), (2.25, 2.)] {
+        let a = InterfaceScale { factor: 1., backing: density };
+        assert_eq!(a.divider(r(21., 4., 300., 0.), s(1., 1.), false), r(21., 4., 300., 0.));
+        assert_eq!(a.divider(r(21., 4., 300., 0.), s(0.4, 0.4), false), r(21., 4., 300., 1. / density));
+        assert_eq!(a.divider(r(21., 4., 300., 1.), s(1., 1.), false), r(21., 4., 300., pixels / density));
+        assert_eq!(a.divider(r(21., 4., 1., 300.), s(1., 1.), true), r(21., 4., pixels / density, 300.));
+    }
+}
+#[test]
 fn testFloorToScreenPixelsRoundsDown() {
     assert_eq!(floor_to_screen_pixels(2., 1.74), 1.5);
     assert_eq!(floor_to_screen_pixels(2., -0.1), -0.5);

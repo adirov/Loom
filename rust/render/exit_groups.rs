@@ -1375,6 +1375,7 @@ impl Groups {
                     }
                     Ok(())
                 };
+                let start = stage(|s| s.frame.items.len());
                 let mut replay = |opacity: f64| {
                     for lens in &source.joined {
                         if let Some(bytes) = lens.program_at(opacity, scale, |_| by) {
@@ -1394,9 +1395,16 @@ impl Groups {
                         }
                         at = end;
                     }
-                    part(at..items.len() + 1, opacity, None)
+                    part(at..items.len() + 1, opacity, None)?;
+                    if scales && !masks.is_empty() {
+                        stage(|s| {
+                            if let Some(&clip) = s.clips.last() {
+                                fit_mask_groups(&mut s.frame.items[start..], clip, s.scale);
+                            }
+                        });
+                    }
+                    Ok::<_, Error>(())
                 };
-                let start = stage(|s| s.frame.items.len());
                 let single_blur = matches!(items, [Item { shape: Shape::Image(draw), .. }]
                     if source.media.get(&0).is_some_and(|h| h.blur.is_some() && h.shows(draw)))
                     && source.arrivals.is_empty() && source.joined.is_empty() && source.sweeps.is_empty();
@@ -1601,6 +1609,67 @@ fn shadowed_image(batch: &Batch<'_>, items: &[Item], sample: &drawing::ExitSampl
         (t.ty + sample.pose.offset.y) as f32,
         opacity as f32,
     )
+}
+
+fn fit_mask_groups(items: &mut [Item], clip: gpui::Bounds<gpui::Pixels>, scale: f32) {
+    use crate::desktop::group::{Group, MAX_DEPTH};
+    type Area = gpui::Bounds<gpui::Pixels>;
+    let include = |total: &mut Option<Area>, area: Area| {
+        if !area.is_empty() {
+            *total = Some(total.map_or(area, |prior| prior.union(&area)));
+        }
+    };
+    #[derive(Clone, Copy, Default)]
+    struct Kept {
+        start: usize,
+        ink: Option<Area>,
+        extra: Option<Area>,
+    }
+    let mut open = [Kept::default(); 2 * MAX_DEPTH];
+    let mut depth = 0usize;
+    for at in 0..items.len() {
+        let Shape::Group(group, bounds) = items[at].shape else {
+            if let Some(kept) = open[..depth].last_mut()
+                && let Some(area) = super::layer::drawn(&items[at])
+            {
+                include(&mut kept.ink, area.intersect(&clip));
+            }
+            continue;
+        };
+        if matches!(group, Group::Keep { .. }) {
+            let Some(slot) = open.get_mut(depth) else { return };
+            *slot = Kept { start: at, ..Default::default() };
+            depth += 1;
+            continue;
+        }
+        let Some(base) = depth.checked_sub(group.reads()) else { return };
+        let mut extra = None;
+        if group == Group::Mask && let Some(area) = open[depth - 1].ink && !area.is_contained_within(&bounds) {
+            include(&mut extra, super::layer::whole_pixels(area, scale).intersect(&clip));
+        }
+        for index in base..depth {
+            let kept = open[index];
+            if let Some(area) = kept.extra {
+                include(&mut extra, area);
+            }
+            if base != 0 && let Some(area) = kept.ink {
+                include(&mut open[base - 1].ink, area);
+            }
+        }
+        if let Some(area) = extra {
+            for index in open[base..depth].iter().map(|part| part.start).chain([at]) {
+                let item = &mut items[index];
+                if let Shape::Group(_, bounds) = &mut item.shape {
+                    *bounds = bounds.union(&area);
+                    item.clip = *bounds;
+                }
+            }
+            if base != 0 {
+                include(&mut open[base - 1].extra, area);
+            }
+        }
+        depth = base;
+    }
 }
 
 fn mask_parts(items: &[Item]) -> Vec<Range<usize>> {
@@ -2056,6 +2125,39 @@ mod tests {
         stretch(&mut leaving, 0.5, |value, axis| value * 0.5 + [3., -5.][axis]);
         assert!(adjust_opacity(&mut leaving, &mut [], 0.5));
         assert!(leaving == pattern(rect(10., 8., 100., 50.), rect(10., 8., 40., 50.), 4., 0.25));
+    }
+
+    #[test]
+    fn a_replayed_mask_grows_only_to_its_visible_stencil() {
+        use super::super::rect;
+        let old = rect(10., 20., 40., 6.);
+        let viewport = rect(0., 0., 320., 40.);
+        let group = |kind| Item { clip: old, shape: Shape::Group(kind, old), curve: Default::default() };
+        let keep = || group(Group::Keep { clears: true });
+        let stencil = |area| Item {
+            clip: area,
+            shape: Shape::Quad(area, Default::default(),
+                super::super::super::Fill::Solid(gpui::black()), Default::default(), Default::default()),
+            curve: Default::default(),
+        };
+        for (area, visible) in [
+            (rect(10., 20., 40., 30.), rect(10., 20., 40., 20.)),
+            (rect(100., 70., 10., 10.), old),
+        ] {
+            let mut items = [
+                keep(), group(Group::Blur(2.)),
+                keep(), group(Group::Keep { clears: false }),
+                group(Group::Keep { clears: false }), keep(), stencil(area), group(Group::Mask),
+                keep(), stencil(old), group(Group::Mask), group(Group::Over(0.5)),
+                keep(), group(Group::Over(0.5)),
+            ];
+            fit_mask_groups(&mut items, viewport, 1.);
+            for (at, item) in items.iter().enumerate() {
+                let Shape::Group(_, area) = item.shape else { continue };
+                let expected = if (2..12).contains(&at) { visible } else { old };
+                assert_eq!((area, item.clip), (expected, expected), "at {at}");
+            }
+        }
     }
 
     #[test]

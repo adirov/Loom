@@ -111,6 +111,28 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(view.runtime.value(of: "ticks"), .int(2))
     }
 
+    func testTheHostHearsOfAChangeMadeInAFrame() throws {
+        let wasOn = RustHostedPage.isOn
+        defer { RustHostedPage.isOn = wasOn }
+        for inRust in [false, true] {
+            RustHostedPage.isOn = inRust
+            let (stage, view, slot) = try slotted("import time\nstate late = false\nstate told = false\nstate drawn = 0 from time.frame()\non run { after(1) { late = true } }\nMedia(late ? \"after\" : \"before\").frame(width: 20, height: 10)")
+            var heard: [Value?] = [], shown: [String] = []
+            slot.onUpdate = { shown.append($0.style.image) }
+            view.onUpdate = { _ in
+                heard.append(view.runtime.value(of: "late"))
+                view.runtime.set("told", .bool(true))
+            }
+            XCTAssertTrue(view.runtime.handle("run", []))
+            for time in [0, 1.5, 1.6, 1.7, 1.8] {
+                stage.draw(in: CGSize(width: 100, height: 100), at: time)
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+            }
+            XCTAssertEqual(heard, [.bool(true), .bool(true)])
+            if !inRust { XCTAssertEqual(shown, ["after"]) }
+        }
+    }
+
     private func drawFrames(of stage: DesktopStage) {
         for _ in 0 ..< 3 { stage.draw(in: CGSize(width: 100, height: 100)) }
     }

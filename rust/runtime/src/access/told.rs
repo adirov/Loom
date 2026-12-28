@@ -367,22 +367,45 @@ impl<P: ToldPlaces> Teller<'_, '_, P> {
 }
 
 fn name_by_headings(rows: &mut [Told]) {
-    let is_control = |row: &Told| !matches!(row.role, ToldRole::Text | ToldRole::Link | ToldRole::Group) && row.part == 0;
-    let mut uses: HashMap<&str, usize> = HashMap::new();
-    for row in rows.iter().filter(|row| is_control(row) && !row.label.is_empty()) {
-        *uses.entry(&row.label).or_default() += 1;
-    }
-    let mut named = Vec::new();
-    for (index, pair) in rows.windows(2).enumerate() {
-        let [heading, row] = pair else { continue };
-        let is_repeated = is_control(row) && uses.get(row.label.as_str()).is_some_and(|&count| count > 1);
-        if is_repeated && heading.role == ToldRole::Text && !heading.label.is_empty() {
-            let title = &heading.label;
-            let title = if *title == title.to_uppercase() { loom_strings::capitalized(title) } else { title.as_str().into() };
-            named.push((index + 1, format!("{title}, {}", row.label)));
-        }
-    }
-    for (index, label) in named {
+    let names = rows.iter().map(|row| {
+        let control = !matches!(row.role, ToldRole::Text | ToldRole::Link | ToldRole::Group) && row.part == 0;
+        (None, row.label.as_str(), control, row.role == ToldRole::Text)
+    });
+    for (index, label) in heading_labels(names) {
         rows[index].label = label;
     }
+}
+
+pub(crate) fn label_controls(rows: &mut [AccessNode]) {
+    let names = rows.iter().map(|row| {
+        let control = !matches!(row.role, Role::StaticText | Role::Link | Role::Group);
+        (row.parent, row.label.as_str(), control, row.role == Role::StaticText)
+    });
+    for (index, label) in heading_labels(names) {
+        rows[index].label = label;
+    }
+}
+
+fn heading_labels<'a>(rows: impl Iterator<Item = (Option<u32>, &'a str, bool, bool)> + Clone) -> Vec<(usize, String)> {
+    let mut uses = HashMap::new();
+    for (parent, label, control, _) in rows.clone() {
+        if control && !label.is_empty() {
+            *uses.entry((parent, label)).or_insert(0usize) += 1;
+        }
+    }
+    let mut headings = HashMap::new();
+    let mut named = Vec::new();
+    for (index, (parent, label, control, text)) in rows.enumerate() {
+        if let Some(title) = headings.remove(&parent)
+            && control && uses.get(&(parent, label)).is_some_and(|&count| count > 1)
+        {
+            let title: &str = title;
+            let title = if title == title.to_uppercase() { loom_strings::capitalized(title) } else { title.into() };
+            named.push((index, format!("{title}, {label}")));
+        }
+        if text && !label.is_empty() {
+            headings.insert(parent, label);
+        }
+    }
+    named
 }

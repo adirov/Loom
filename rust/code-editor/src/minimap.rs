@@ -1,5 +1,5 @@
 use crate::geometry::{Rect, Size};
-use crate::text::{has_prefix, string};
+use crate::text::has_prefix;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
@@ -104,7 +104,6 @@ impl<'a> Raster<'a> {
         let mut start = 0;
         for row in 0..self.line_count {
             let mut end = start;
-            let mut length = 0;
             let mut ascii = true;
             while end < bytes.len() {
                 let byte = bytes[end];
@@ -112,33 +111,28 @@ impl<'a> Raster<'a> {
                     break;
                 }
                 ascii = ascii && byte < 128;
-                length += 1;
                 end += 1;
             }
             let has_separator = end < bytes.len();
             let next = if has_separator { end + 1 } else { end };
+            let crlf = has_separator && start < end && bytes[end - 1] == 13;
+            let line_end = if crlf { end - 1 } else { end };
             if ascii {
-                let crlf = has_separator && start < end && bytes[end - 1] == 13;
-                let line_end = if crlf { end - 1 } else { end };
                 let mut first = start;
-                let mut spaces = 0;
                 while first < line_end && (bytes[first] == 32 || bytes[first] == 9) {
                     first += 1;
-                    spaces += 1;
                 }
                 if first < line_end {
-                    let indent = (max_columns - 4.0).min(spaces as f64 * 0.65);
-                    let span = (max_columns - indent).min(3f64.max((length - spaces - usize::from(crlf)) as f64 * 0.65));
+                    let indent = (max_columns - 4.0).min((first - start) as f64 * 0.65);
+                    let span = (max_columns - indent).min(3f64.max((line_end - first) as f64 * 0.65));
                     body(Rect::new(7.0 + indent, row_y(row), span, 1.5), role(&self.text[first..line_end]));
                 }
                 start = next;
                 continue;
             }
-            let units: Vec<u16> = self.text[start..end].encode_utf16().collect();
+            let line = &self.text[start..line_end];
             start = next;
-            let has_crlf = has_separator && units.last() == Some(&13);
-            let line = string(&units[..units.len() - usize::from(has_crlf)]);
-            let trimmed = drop_blanks(&line);
+            let trimmed = drop_blanks(line);
             if trimmed.is_empty() {
                 continue;
             }

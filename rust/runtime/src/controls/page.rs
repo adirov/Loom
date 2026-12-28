@@ -1929,13 +1929,12 @@ impl ControlPage {
                 frame.y -= slide.1;
                 visible.y -= slide.1;
             }
-            if node.scroll_offset.is_some() || node.clips && !node.transparent {
+            if clipped && (node.scroll_offset.is_some() || node.clips && !node.transparent) {
                 visible = super::popover::clipped_anchor(visible, self.drawn_frame(id)?)?;
             }
             parent = node.parent;
         }
-        visible = super::popover::clipped_anchor(visible, viewport)?;
-        Some(if clipped { visible } else { frame })
+        if clipped { super::popover::clipped_anchor(visible, viewport) } else { Some(frame) }
     }
 
     pub(crate) fn told_frame(&self, instance: u32, part: Option<Frame>, area: Frame) -> Option<(Frame, Option<Frame>)> {

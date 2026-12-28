@@ -27,7 +27,7 @@ pub use speech::{Announcements, BusySpeech, BusyWord, Speech};
 pub(crate) use time_fields::{change_time, time as shown_time, time_frames, time_layout};
 pub use time_fields::{TimeField, TimeFields, time_fields};
 pub(crate) use tokens::answers_press;
-pub(crate) use told::{Teller, ToldPlaces};
+pub(crate) use told::{Teller, ToldPlaces, label_controls};
 pub use told::{Told, ToldRole};
 pub use tokens::{Token, TokenFrames, Tokens, tokens};
 

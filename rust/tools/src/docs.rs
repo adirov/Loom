@@ -280,6 +280,15 @@ pub fn quote(text: &str) -> String {
 }
 
 pub fn lookup(query: &str, desktop: bool) -> Option<Cow<'static, str>> {
+    lookup_with_components(query, desktop, "", String::new)
+}
+
+pub(crate) fn lookup_with_components(
+    query: &str,
+    desktop: bool,
+    prelude: &str,
+    components: impl FnOnce() -> String,
+) -> Option<Cow<'static, str>> {
     if query == "prelude" {
         return Some(Cow::Borrowed(PRELUDE));
     }
@@ -323,9 +332,8 @@ pub fn lookup(query: &str, desktop: bool) -> Option<Cow<'static, str>> {
                 .and_then(|s| s.parse::<i64>().ok())
                 .unwrap_or(1)
                 .max(1) as usize;
-            Some(Cow::Owned(
-                bounded("reference", &reference::reference(desktop), part).into_owned(),
-            ))
+            let text = reference::with_components(desktop, prelude, &components());
+            Some(Cow::Owned(bounded("reference", &text, part).into_owned()))
         }
         ["grep", terms @ ..] if !terms.is_empty() => {
             catalog::with(|c| sections::grep(&terms.join(" "), c.reference())).map(Cow::Owned)

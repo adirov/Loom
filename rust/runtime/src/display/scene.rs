@@ -1346,6 +1346,11 @@ impl PageLayout {
         false
     }
 
+    fn keeps_opacity_layer(&self, e: u32, kind: Kind) -> bool {
+        self.native_loops && kind == Kind::Rect && self.layout.tree.n(e).name != NIL
+            && self.paints[e as usize].opacity == 0. && self.layout.tree.n(e).kids.count == 0
+    }
+
     fn quiet_repeat(&self, e: u32, kind: Kind, own: Frame, scope: &Scope) -> bool {
         if scope.physics.is_some()
             || self.movers.clocks.above(&self.layout.tree, e)
@@ -1364,7 +1369,7 @@ impl PageLayout {
             return true;
         }
         let keys = effects.and_then(|fx| fx.motions.as_ref()?.keyframes.as_ref());
-        if paint.opacity <= UNSEEN && !keys.is_some_and(|k| k.animates_opacity()) && effects.is_none_or(|fx| fx.scroll_path().is_none()) {
+        if paint.opacity <= UNSEEN && !self.keeps_opacity_layer(e, kind) && !keys.is_some_and(|k| k.animates_opacity()) && effects.is_none_or(|fx| fx.scroll_path().is_none()) {
             return true;
         }
         let leaf = self.layout.tree.n(e).kids.count == 0;
@@ -1515,6 +1520,12 @@ impl PageLayout {
                 && self.layout.tree.style(element).has(flag::FRACTIONAL)
                 && self.needs_layer(element, node.kind, node.frame)
         })
+    }
+
+    pub fn has_leaf_border_sides(&self, element: u32) -> bool {
+        self.layout.tree.nodes.get(element as usize).is_some_and(|node| node.kids.count == 0)
+            && self.effects.get(&element)
+                .is_some_and(|effects| effects.sides().is_some() && effects.path().is_none())
     }
 
     pub fn element_needs_layer(&self, element: u32) -> bool {
@@ -2264,7 +2275,8 @@ impl Traversal<'_> {
         let looped = if shown.is_some() && !is_alone { self.movers.looped(e).cloned() } else { None };
         let loops = |part| looped.as_ref().is_some_and(|known| known.has(part));
         let (turns, fades) = (loops(LoopPart::Turn), loops(LoopPart::Fade));
-        let unseen = paint.opacity <= UNSEEN && !fades || side == Some(None);
+        let keeps_opacity = paint.opacity <= UNSEEN && self.keeps_opacity_layer(e, kind);
+        let unseen = paint.opacity <= UNSEEN && !fades && !keeps_opacity || side == Some(None);
         let transforms = scope.transforms && !is_alone;
         let entrance = if transforms && !scope.holding_exit { self.entrances.pose(e) } else { None };
         let keep_exit = !unseen && scope.stage.is_some()
@@ -2406,7 +2418,7 @@ impl Traversal<'_> {
             paint.opacity = entrance.map_or(1., |p| p.opacity);
         }
         let held = !unseen && entrance.is_some() && paint.opacity == 0. && self.nested_entrance(e).is_some() && self.holds_shapes(e, 0);
-        if !transparent && (paint.opacity <= UNSEEN && !held && !fades || side == Some(None) || effects.is_some_and(|fx| self.shows_back(e, fx))) {
+        if !transparent && (paint.opacity <= UNSEEN && !held && !fades && !keeps_opacity || side == Some(None) || effects.is_some_and(|fx| self.shows_back(e, fx))) {
             let enters = !unseen && entrance.is_some();
             let is_awaited = kind != Kind::Scene3D && self.matching.matches_views && !effects.is_some_and(|fx| self.shows_back(e, fx));
             if enters && is_awaited {

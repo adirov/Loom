@@ -13,16 +13,16 @@ private final class SnapshotMedia: LoomNativeSnapshotControl {
 }
 
 final class NativeSnapshotTests: XCTestCase {
-    private func pixels(_ image: CGImage) -> [UInt8] {
-        let w = image.width, h = image.height
-        var out = [UInt8](repeating: 0, count: w * h * 4)
-        let ctx = CGContext(data: &out, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-        return out
+    func testDetachedSnapshotSamplesElapsedKeyframesWithoutAnotherUpdate() throws {
+        let doc = try LoomCompiler.compile(##"Rect().fill("#ff0000").frame(width: 20, height: 20).keyframes(width: [2, 20], opacity: [0, 1], duration: 1)"##)
+        let view = LoomView(document: doc, frame: CGRect(x: 0, y: 0, width: 20, height: 20), trust: .app)
+        view.rustPage?.clock = { Date().timeIntervalSince1970 + 2 }
+        XCTAssertEqual(pixel(try XCTUnwrap(view.snapshotImage(scale: 1)), 16, 10), [255, 0, 0, 255])
+        XCTAssertEqual(view.frameClock?.subscriberCount ?? 0, 0)
     }
 
     private func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> [UInt8] {
-        let i = (y * image.width + x) * 4, out = pixels(image)
+        let i = (y * image.width + x) * 4, out = bytes(image)
         return Array(out[i..<(i + 4)])
     }
 
@@ -107,7 +107,7 @@ final class NativeSnapshotTests: XCTestCase {
         clock.advance()
         let one = try XCTUnwrap(control.snapshots.last ?? nil), oneImage = try XCTUnwrap(one.image)
         func lit(_ image: CGImage) -> Int {
-            let out = pixels(image)
+            let out = bytes(image)
             return stride(from: 3, to: out.count, by: 4).filter { out[$0] > 128 }.count
         }
         XCTAssertGreaterThan(lit(oneImage), 10, "the glyph is drawn in the first frame's capture")

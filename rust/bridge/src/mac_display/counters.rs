@@ -142,6 +142,33 @@ impl Run {
 }
 
 #[test]
+fn a_native_download_counter_changes_digits_without_driving_the_page_clock() {
+    use super::Presenter;
+    use crate::page::{Output, host::tests::hosted_document, motion_tests, step};
+
+    let document = motion_tests::test_document(r#"
+        state high = false
+        Text(high ? "8" : "2").font(size: 10).counter()
+    "#);
+    let page = motion_tests::hosted(hosted_document(&document, 1));
+    let mut presenter = Presenter::default();
+    let mut wakes = 0;
+    for high in [false, true, false, true] {
+        let packet = motion_tests::packet(Some(high), None);
+        assert_eq!(step(page, Some(&packet), Output::Host).state, crate::DONE);
+        let tree = crate::page::with_display(page, |s, labels| {
+            wakes += usize::from(s.moves_on);
+            presenter.collect_frame(s, 2., &mut None, Some(labels))
+        }).flatten().unwrap();
+        let digit = tree.nodes.iter().map(|(_, n)| n).find(|n| n.style.kind == 9).unwrap();
+        assert_eq!(digit.name, if high { "8" } else { "2" });
+        assert_ne!(digit.resource_instance, 0);
+    }
+    assert!(crate::free(page));
+    assert_eq!(wakes, 0);
+}
+
+#[test]
 fn counter_glyphs_use_one_line_of_tabular_digits_without_replacing_the_control() {
     use super::Presenter;
     use crate::page::{host::tests::hosted_document, motion_tests::test_document};

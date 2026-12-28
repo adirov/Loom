@@ -987,3 +987,16 @@ fn installed_action_bindings_apply_to_an_open_page() {
     assert_eq!(count(), int(2));
     assert!(crate::free(page));
 }
+
+#[test]
+fn a_hosted_theme_replaces_the_palette_without_resizing_or_changing_dark_mode() {
+    let page = motion_tests::test_page(r#"Rect().fill(.accent).frame(width: 20, height: 20)"#);
+    let surface = list(&[100, 80, 1, 1, 1, 0, 0, 0].map(int));
+    for color in [[1., 0., 0., 1.], [0., 1., 0., 1.]] {
+        let palette = [vec![7, 1, 0, 0, 0], text("accent")[1..].to_vec(), list(&color.map(num))].concat();
+        ask(page, &[text("theme"), palette, vec![0]]).unwrap();
+        ask(page, &[text("render"), surface.clone(), list(&[])]).unwrap();
+        assert_eq!(crate::with_page_snapshot(page, |s| s.layout.theme.token("accent")), Some(color));
+    }
+    assert!(crate::free(page));
+}

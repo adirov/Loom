@@ -100,6 +100,56 @@ fn portable_tools_publish_requirements() {
 }
 
 #[test]
+fn docs_reference_includes_the_user_library_before_the_host_vocabulary() {
+    let repo = Repo::new("reference");
+    let path = repo.0.join("overrides/components.loom");
+    let read = || repo.tool("docs", r#"{"topic":"reference"}"#);
+    let plain = read();
+    let initial = plain.string("text").unwrap();
+    assert!(initial.contains("## Prelude components\n\n- `PriceTag(label)`"));
+    assert!(!initial.contains("## User components"));
+    assert!(initial.contains("## Theme colour tokens"));
+    assert!(initial.contains("## Font styles"));
+
+    let source =
+        "component Tag(title, size = 2) { Text(title) }\ncomponent Badge() { Text(\"Saved\") }\n";
+    let saved = format!("\u{feff}{source}");
+    fs::write(&path, &saved).unwrap();
+    let result = read();
+    let text = result.string("text").unwrap();
+    let section =
+        format!("## User components\n\n- `Tag(title, size)`\n- `Badge()`\n\n```\n{source}```\n\n");
+    assert!(text.contains(&section));
+    assert!(text.find("## Prelude components") < text.find(&section));
+    assert!(text.find(&section) < text.find("## Theme colour tokens"));
+    assert_eq!(text.replace(&section, ""), initial);
+    assert_eq!(fs::read_to_string(path).unwrap(), saved);
+}
+
+#[test]
+fn docs_reference_pages_include_the_user_library() {
+    let repo = Repo::new("reference-pages");
+    let path = repo.0.join("overrides/components.loom");
+    let source = format!("component Tag() {{ Text(\"{}\") }}\n", "x".repeat(14000));
+    fs::write(&path, &source).unwrap();
+    let first = repo.tool("docs", r#"{"topic":"reference"}"#);
+    let second = repo.tool("docs", r#"{"topic":"reference 2"}"#);
+    assert!(
+        first
+            .string("text")
+            .unwrap()
+            .starts_with("reference: part 1 of ")
+    );
+    assert!(
+        second
+            .string("text")
+            .unwrap()
+            .starts_with("reference: part 2 of ")
+    );
+    assert_eq!(fs::read_to_string(path).unwrap(), source);
+}
+
+#[test]
 fn reads_overrides_but_preserves_bundled_state_contracts() {
     let repo = Repo::new("read");
     let found = repo.tool("list_screens", "{}");

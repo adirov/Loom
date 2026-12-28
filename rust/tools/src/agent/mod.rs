@@ -380,7 +380,13 @@ impl Host {
                 h.docs.get(topic).map(String::as_str)
             }
         });
-        let text=page.map(|s|docs::bounded(topic,s,1)).or_else(||docs::lookup(topic,false)).ok_or_else(||format!("nothing named {topic} in the docs; \"search {topic}\" finds lines that mention it. Topics: {}; also a view, modifier or function name, \"<topic> <heading>\" or \"search <words>\"",topics.join(", ")))?;
+        let text = page
+            .map(|s| docs::bounded(topic, s, 1))
+            .or_else(|| {
+                let prelude = self.config.prelude.as_ref().map_or("", |(_, s)| s.as_str());
+                docs::lookup_with_components(topic, true, prelude, || self.components())
+            })
+            .ok_or_else(|| format!("nothing named {topic} in the docs; \"search {topic}\" finds lines that mention it. Topics: {}; also a view, modifier or function name, \"<topic> <heading>\" or \"search <words>\"",topics.join(", ")))?;
         Ok(object([("text", Value::string(&text))]))
     }
 

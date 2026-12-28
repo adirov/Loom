@@ -12,7 +12,7 @@ def compare(swift,rust):
         cases.append(["tool","loom_"+name,json.dumps(args)])
     for name in ["list_screens","read_components","version","pending_changes","no_such_tool","read_screen","strings","docs","graph","check"]:
         tool(name)
-    for topic in ["start","start 2","state","search state","bogus","prelude"]:
+    for topic in ["start","start 2","state","search state","bogus","prelude","reference","reference 2"]:
         tool("docs",topic=topic)
     for screen in ["unknown","card","other","new","../bad","components"]:
         tool("read_screen",id=screen)

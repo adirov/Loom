@@ -22,7 +22,14 @@ public extension LoomView {
         return element(id: id, within: runtime.root)
     }
 
-    func element(id: String, within root: Element) -> Element? { LoomInputLookup.element(id: id, in: root) }
+    func element(id: String, within root: Element) -> Element? {
+        #if os(macOS) && !LOOM_PORTABLE
+        if rustDeferredLayout, root !== runtime.root, let page = rustPage, let key = page.lentIdentity(root) {
+            return page.lendRow([.string(id), .int(Int(truncatingIfNeeded: key))])
+        }
+        #endif
+        return LoomInputLookup.element(id: id, in: root)
+    }
 
     func elements(where match: (Element) -> Bool, limit: Int = 256) -> [Element] {
         #if os(macOS) && !LOOM_PORTABLE
@@ -30,8 +37,7 @@ public extension LoomView {
             guard limit > 0 else { return [] }
             var elements: [Element] = []
             page.inspect(false) { element, _, _ in
-                if match(element) { elements.append(element) }
-                return elements.count < limit
+                if match(element) { elements.append(element) }; return elements.count < limit
             }
             return elements
         }
@@ -61,10 +67,7 @@ enum RenderedInspection {
         var out: [Element] = []
         func visit(_ element: Element) -> Bool {
             guard !element.style.hidden else { return false }
-            if match(element) {
-                out.append(element)
-                if out.count == limit { return true }
-            }
+            if match(element) { out.append(element); if out.count == limit { return true } }
             return element.children.contains { element.hostsChosenAlternative($0) && visit($0) }
         }
         _ = visit(root)

@@ -118,10 +118,17 @@ pub fn word(text: &str, at: usize, utf16: bool) -> Option<Range<usize>> {
 }
 
 fn fold(cluster: &str, out: &mut String) {
+    if let [byte] = cluster.as_bytes() {
+        out.push(byte.to_ascii_lowercase() as char);
+        return;
+    }
     for c in canonical(cluster).chars() {
         match c {
             'ß' | 'ẞ' => out.push_str("ss"),
             'ς' => out.push('σ'),
+            'և' | '\u{fb00}'..='\u{fb06}' | '\u{fb13}'..='\u{fb17}' => {
+                out.extend(c.to_uppercase().flat_map(char::to_lowercase));
+            }
             _ => out.extend(c.to_lowercase()),
         }
     }
@@ -155,21 +162,25 @@ pub fn matches(text: &str, query: &str, mut emit: impl FnMut(Range<usize>)) {
         fold(cluster, &mut source);
         boundaries.push((source.len(), units));
     }
-    let mut at = 0;
-    for (from, found) in source.match_indices(&needle) {
-        let to = from + found.len();
-        while boundaries[at].0 < from {
-            at += 1;
+    let (mut start, mut base) = (0, 0);
+    let mut hits = source.match_indices(&needle);
+    while let Some((offset, _)) = hits.next() {
+        let from = base + offset;
+        let to = from + needle.len();
+        while boundaries[start].0 < from {
+            start += 1;
         }
-        if boundaries[at].0 != from {
-            continue;
+        let mut end = start;
+        while boundaries[end].0 < to {
+            end += 1;
         }
-        let low = boundaries[at].1;
-        while boundaries[at].0 < to {
-            at += 1;
-        }
-        if boundaries[at].0 == to {
-            emit(low..boundaries[at].1);
+        if boundaries[start].0 == from && boundaries[end].0 == to {
+            emit(boundaries[start].1..boundaries[end].1);
+            start = end;
+        } else {
+            start += usize::from(boundaries[start].0 == from);
+            base = boundaries[start].0;
+            hits = source[base..].match_indices(&needle);
         }
     }
 }
@@ -210,6 +221,24 @@ mod tests {
         assert_eq!(copy(text, 9..10, true), None);
         assert_eq!(copy(text, 2..usize::MAX, false), None);
         assert!(!holds(isize::MAX, isize::MAX, isize::MAX));
+    }
+
+    #[test]
+    fn find_keeps_whole_case_expansions_and_their_original_positions() {
+        for (text, query, wanted) in [
+            ("😀 Oﬃce oFFice", "office", vec![3..7, 8..14]),
+            ("ofﬁce office", "oﬃce", vec![0..5, 6..12]),
+            ("մն ﬓ", "մն", vec![0..2, 3..4]),
+            ("և", "ԵՒ", vec![0..1]),
+            ("sß", "ss", vec![1..2]),
+            ("ﬃ", "fi", vec![]),
+            ("ﬃ", "ff", vec![]),
+            ("ı İ i", "I", vec![4..5]),
+        ] {
+            let mut found = Vec::new();
+            matches(text, query, |range| found.push(range));
+            assert_eq!(found, wanted, "{text} / {query}");
+        }
     }
 
     #[test]

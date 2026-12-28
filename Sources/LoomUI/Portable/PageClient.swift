@@ -301,40 +301,10 @@ public extension LoomView {
         let target = deepestElement(at: point) { !$0.style.disabled && ($0.style.onPress != nil || includingTaps && $0.style.onTap != nil) }
         return target.map { ($0.style, attachmentLayer(for: $0)) }
     }
-    @_spi(LoomTools) func automationMenuTarget(at point: CGPoint) -> Element? {
-        deepestElement(at: point) { $0.style.onMenu != nil }
-    }
-    func pointerHit(at point: CGPoint, limit: Int) -> (frame: CGRect, coverage: CGFloat, layer: LoomPlatformLayer?)? {
-        func accepts(_ item: Element) -> Bool {
-            let style = item.style
-            return !style.disabled && (item.kind == .button || style.onTap != nil || style.onLongPress != nil ||
-                style.onDoubleTap != nil || style.onDrag != nil || style.onHover != nil || style.onPress != nil)
-        }
-        guard let hit = deepestElement(at: point, where: accepts) else { return nil }
-        let area = RenderedInspection.elements(in: runtime.root, limit: limit, where: accepts).reduce(CGFloat(0)) { total, item in
-            let rect = renderedFrame(item)
-            return total + max(0, rect.width) * max(0, rect.height)
-        }
-        return (renderedFrame(hit), area, attachmentLayer(for: hit))
-    }
-    func imagePlacement(prefix: String) -> LoomPlacement? {
-        var found: LoomPlacement?
-        forEachDescendant { item in
-            if found == nil, item.kind == .image, item.style.image.hasPrefix(prefix) { found = LoomPlacement(view: self, item: item) }
-        }
-        return found
-    }
-    @_spi(LoomTools) func automationPlacement(_ query: String, tappable: Bool = false) -> LoomPlacement? {
-        let match = tappable ? findTappable(query) : pageElement(id: query)
-        return match.map { LoomPlacement(view: self, item: $0) }
-    }
     @_spi(LoomTools) func tap(_ place: LoomPlacement) { if place.view === self { tap(place.item) } }
     @_spi(LoomTools) func automationType(_ input: String, into place: LoomPlacement) -> Bool {
         place.view === self && automationType(input, into: place.item)
     }
-    func flushPageIfNeeded() { if hasPendingUpdate { updateNow() } }
-    var pageViewport: LoomPlacement? { firstScroll().map(placement(of:)) }
-    func scrollPlacement(id: String) -> LoomPlacement? { scrollElement(id: id).map(placement(of:)) }
     func placement(of item: Element) -> LoomPlacement { LoomPlacement(view: self, item: item) }
     func placement(id: String, inScroll scroll: String) -> LoomPlacement? {
         scrollElement(id: scroll).flatMap { element(id: id, within: $0) }.map(placement(of:))

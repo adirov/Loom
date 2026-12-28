@@ -8,7 +8,7 @@ use crate::identity::InstanceId;
 use crate::model::NodeId;
 use crate::session::{Event, Session};
 use crate::values::Result;
-use loom_motion::{Curve, Flight, Jump, NavigationPlan, REVEAL_DURATION, clamped, slide_curve};
+use loom_motion::{Curve, CurveKind, Flight, Jump, NavigationPlan, REVEAL_DURATION, clamped, slide_curve};
 
 const ID: u16 = 48;
 const REVEAL: u16 = 0;
@@ -222,6 +222,11 @@ impl PageLayout {
         !self.flights.pending.is_empty() || !self.flights.moving.is_empty()
     }
 
+    pub fn reveal_flights(&self) -> impl Iterator<Item = (&str, Flight)> {
+        self.flights.moving.iter().filter(|m| matches!(m.request.aim, Aim::Centered(_) | Aim::Minimal { .. }))
+            .map(|m| (m.request.id.as_str(), m.flight))
+    }
+
     pub fn scroll_goal(&self, scroll: u32) -> Option<f64> {
         let id = self.identity(scroll);
         if let Some(pending) = self.flights.pending.iter().rfind(|p| p.keyed == Some(id)) {
@@ -292,10 +297,14 @@ impl PageLayout {
     }
 
     pub(crate) fn find(&self, session: &Session<'_>, id: &str) -> Result<Option<u32>> {
+        self.find_in(session, id, None)
+    }
+
+    pub(crate) fn find_in(&self, session: &Session<'_>, id: &str, root: Option<u32>) -> Result<Option<u32>> {
         for index in 0..session.instances().len() {
             let Some(e) = self.element(index) else { break };
             let transparent = self.layout.tree.n(e).kind.transparent();
-            if !transparent && self.carries(session, e, id)? && !self.is_left_out(e, false) {
+            if !transparent && self.carries(session, e, id)? && !self.is_left_out(e, false) && root.is_none_or(|ancestor| self.lies_in(e, ancestor)) {
                 return Ok(Some(e));
             }
         }
@@ -456,7 +465,7 @@ impl PageLayout {
         if matches!(request.aim, Aim::Offset(_) | Aim::By(_)) {
             return None;
         }
-        let found = self.destination(request.aim, target, None)?;
+        let found = self.alignment(request.aim, target, None, true)?;
         let fits = found.scroll == scroll && found.offset.is_finite();
         fits.then(|| clamped(found.offset, furthest(&self.layout.tree, scroll)))
     }
@@ -598,7 +607,7 @@ impl<H: TextHost> Mover<'_, '_, H> {
             let (current, limit) = (position(tree, to.scroll), furthest(tree, to.scroll));
             let mut end = clamped(to.offset, limit);
             let up = tree.n(to.scroll).kind == Kind::Scroll;
-            let animates = request.animated
+            let animates = request.animated && to.animate
                 && !self.moment.reduces_motion
                 && !tree.is_pager(to.scroll)
                 && current != end
@@ -611,6 +620,7 @@ impl<H: TextHost> Mover<'_, '_, H> {
             page.cancel_scroll(to.scroll);
             page.flights.jumped = true;
             let (mut from, mut to_bottom) = (current, false);
+            let mut timing = curve(up);
             if !animates || up {
                 self.put(page, to.scroll, end);
                 self.settle(page, &request, target, scroll)?;
@@ -633,6 +643,13 @@ impl<H: TextHost> Mover<'_, '_, H> {
                     now: self.moment.now,
                 });
                 from = -plan.start(plan.far);
+                if matches!(request.aim, Aim::Centered(_) | Aim::Minimal { .. }) {
+                    timing = if plan.far {
+                        Curve::new(CurveKind::Bezier([0.5, 1.0 + 0.4 / 3.0, 1.0, 1.0]), REVEAL_DURATION, 0.)
+                    } else {
+                        slide_curve(REVEAL_DURATION)
+                    };
+                }
                 to_bottom = plan.to_bottom;
                 self.put(page, s, from);
                 self.stick(page, scroll, to.sticks_to_bottom);
@@ -644,7 +661,7 @@ impl<H: TextHost> Mover<'_, '_, H> {
                 scroll,
                 target,
                 request,
-                flight: Flight::new(from, end, shown, to_bottom, curve(up), self.moment.now),
+                flight: Flight::new(from, end, shown, to_bottom, timing, self.moment.now),
                 keyed: keyed.is_some(),
                 sticks_to_bottom: to.sticks_to_bottom,
             });

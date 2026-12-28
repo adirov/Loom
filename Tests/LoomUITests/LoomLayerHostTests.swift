@@ -191,6 +191,9 @@ final class LoomLayerHostTests: XCTestCase {
         XCTAssertTrue(host.handle("reset"))
         XCTAssertEqual(host.value(of: "taps"), .int(0))
         XCTAssertEqual(host.element(at: CGPoint(x: 5, y: 5))?.style.id, "button")
+        guard LoomSwiftTrial.rustOnly else { return }
+        XCTAssertTrue(host.runtime.pageSession is LoomRustSession)
+        XCTAssertEqual(host.runtime.stats.evaluations, 0)
     }
 
     func testHostsMediaLayersAndPlaysThemWhenAsked() throws {

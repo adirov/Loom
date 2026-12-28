@@ -17,7 +17,7 @@ pub struct FieldRoom {
 pub struct FieldDrag {
     hold: FieldHold,
     is_held: bool,
-    pub(crate) paragraph: Option<std::ops::Range<usize>>,
+    pub(crate) unit: Option<(i64, std::ops::Range<usize>)>,
     pointer: Option<Point>,
     scrolls_at: Option<f64>,
 }
@@ -28,7 +28,7 @@ impl FieldDrag {
     }
 
     pub fn release(&mut self) {
-        self.paragraph = None;
+        self.unit = None;
         (self.is_held, self.scrolls_at) = (false, None);
     }
 

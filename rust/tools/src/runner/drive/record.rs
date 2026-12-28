@@ -247,6 +247,7 @@ fn scroll_of(screen: &Screen<'_>) -> Option<Scroll> {
                 && screen.viewport.furthest(i) > 0.
                 && screen.viewport.active(i)
                 && screen.viewport.bounds(i).1
+                && !screen.ancestors(i).any(|n| screen.hidden(n))
         })
         .map(|i| Scroll {
             id: string(screen, i, PropKey::Id),
@@ -264,6 +265,7 @@ fn restore(screen: &mut Screen<'_>, saved: &Scroll) -> Result<(), String> {
                 && screen.viewport.furthest(i) > 0.
                 && screen.viewport.active(i)
                 && screen.viewport.bounds(i).1
+                && !screen.ancestors(i).any(|n| screen.hidden(n))
         })
     } else {
         screen.index(&saved.id)
@@ -369,19 +371,7 @@ fn record(
     let trace = with_page(file, env, |prepared| {
         let document = &prepared.compiled;
         let sensitive = document.meta.get("sensitive").is_some_and(Value::is_truthy);
-        let secret = document.nodes.iter().any(|node| {
-            node.kind == NodeKind::TextField
-                && node.props.iter().any(|p| p.key == PropKey::Secure)
-                && node.props.iter().any(|p| {
-                    matches!(
-                        (p.key, &p.value),
-                        (PropKey::Binding, loom_compiler::PropValue::Binding(_))
-                    )
-                }) && node.props.iter().all(|p| {
-                p.key != PropKey::Secure
-                    || !matches!(&p.value, loom_compiler::PropValue::Constant(v) if !v.is_truthy())
-            })
-        });
+        let secret = !super::super::profile::secret_slots(document).is_empty();
         if sensitive || secret {
             return Err(
                 "Recording requires a non-sensitive screen and a duration of 1 to 60 seconds"
@@ -410,6 +400,16 @@ fn record(
         scenario.validate(&prepared.compiled, prepared.registry)?;
         let _watching = loom_runtime::journal::Tracing::start(inputs);
         super::Screen::run_rows(prepared, &scenario, true, |screen| {
+            let live_secret = (0..screen.runtime.instances().len()).any(|i| {
+                screen.flag(i, PropKey::Secure)
+                    && screen
+                        .prop(i, PropKey::Binding)
+                        .and_then(|p| p.binding)
+                        .is_some_and(|s| (s.0 as usize) < screen.doc.state.len())
+            });
+            if live_secret {
+                return Err("Cannot record a secure or already recorded view".into());
+            }
             if !scenario.actions.is_empty() {
                 screen.viewport.page.row_keep = Some(4.)
             }

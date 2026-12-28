@@ -2201,6 +2201,7 @@ pub struct SpokenRights {
     reveal: bool,
     selected: i8,
     changes: bool,
+    unclipped: bool,
     value: f64,
 }
 
@@ -2261,7 +2262,8 @@ pub(crate) fn spoken_rights(item: SpokenItem, direction: i32) -> Option<SpokenRi
                 _ => None,
             };
         }
-        Some(SpokenRights { changes: value.is_some(), value: value.unwrap_or_default(), press, adjust, menu: allowed.has(Allowed::MENU), focus, reveal: allowed.has(Allowed::REVEAL), selected })
+        let unclipped = s.session.trust() == Trust::App && property(222).is_some_and(|p| s.session.values().truth(p.value).unwrap_or(false));
+        Some(SpokenRights { unclipped, changes: value.is_some(), value: value.unwrap_or_default(), press, adjust, menu: allowed.has(Allowed::MENU), focus, reveal: allowed.has(Allowed::REVEAL), selected })
     })?
 }
 
@@ -2434,7 +2436,7 @@ pub(crate) fn spoken_tree(id:u64,sensitive:bool,surface:SpokenSurface,x:f64,y:f6
                     out.byte(u8::from(picked == Some(i)))?;
                 }
             } else if instance.kind == loom_runtime::layout::tree::Kind::Text as u8 && node.link.is_none()
-                && matches!(role, Role::Group | Role::StaticText)
+                && matches!(role, Role::Group | Role::StaticText | Role::Button)
             {
                 let links = loom_runtime::access::text_links(snapshot.session, snapshot.layout, node).ok()?;
                 out.count(links.len())?;
@@ -3022,6 +3024,9 @@ pub(crate) mod motion_tests {
         assert!(full.width > 0. && full.height > 0.);
         surface.bounds = ControlRect { width: full.width / 2., ..full };
         assert_eq!(spoken_bounds(item(identity), surface, true).unwrap().width, full.width / 2.);
+        surface.bounds.x = full.x + full.width * 2.;
+        assert!(spoken_bounds(item(identity), surface, true).is_none());
+        assert_eq!(spoken_bounds(item(identity), surface, false).unwrap().width, full.width);
         assert!(spoken_bounds(item(u64::MAX), surface, true).is_none());
         assert!(spoken_commands(item(u64::MAX)).is_none());
         assert_eq!(spoken_commands(item(identity)).unwrap(), 0u32.to_le_bytes());

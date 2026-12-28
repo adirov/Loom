@@ -653,6 +653,9 @@ extension Screen: LoomViewSurface {
         needsFlush = { [weak self, weak view] in
             if let self { view?.loomRuntimeNeedsFlush(self.runtime) }
         }
+        clock.worked = { [weak self] in
+            if let self, self.runtime.hasPendingChanges { self.hostingView?.hostIsBehind = true }
+        }
         rowsChanged = { [weak self] in self?.hostingView?.renderedRowsDidChange() }
         spoilersChanged = { [weak self] in self?.hostingView?.spoilersDidChange() }
     }

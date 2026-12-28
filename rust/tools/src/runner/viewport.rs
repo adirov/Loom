@@ -7,7 +7,7 @@ use loom_runtime::{
         box_model::Size,
         engine::TextAnswer,
         flights::Moment,
-        page::{PageLayout, TextHost, TextItem},
+        page::{ImageItem, PageLayout, TextHost, TextItem},
         tree::Kind,
     },
     model::Frame,
@@ -84,6 +84,13 @@ impl TextHost for Fallback {
     fn image(&mut self, _: &str) -> Size {
         Size::default()
     }
+    fn page_image(&mut self, item: ImageItem<'_>, _: &Session<'_>) -> Size {
+        let side = 20.;
+        Size {
+            width: item.width.or(item.height).unwrap_or(side),
+            height: item.height.or(item.width).unwrap_or(side),
+        }
+    }
     fn field_prompt(
         &mut self,
         item: TextItem<'_>,
@@ -155,6 +162,19 @@ pub(super) fn record(frame: Frame) -> Value {
         ("width", Value::Double(frame.width)),
         ("height", Value::Double(frame.height)),
     ])
+}
+
+fn clip_rect(f: Frame, w: f64, h: f64) -> Option<Frame> {
+    let x = f.x.max(0.);
+    let y = f.y.max(0.);
+    let right = (f.x + f.width).min(w);
+    let bottom = (f.y + f.height).min(h);
+    (right > x && bottom > y).then_some(Frame {
+        x,
+        y,
+        width: right - x,
+        height: bottom - y,
+    })
 }
 
 impl<'a> Viewport<'a> {
@@ -280,24 +300,56 @@ impl<'a> Viewport<'a> {
         }
         true
     }
+    pub(super) fn clipping_ancestor(&self, i: usize) -> Option<(Option<usize>, bool)> {
+        let e = self.page.element(i)?;
+        let tree = &self.page.layout.tree;
+        let mut frame = tree.n(e).frame;
+        if !(frame.width > 0. && frame.height > 0.) {
+            return None;
+        }
+        let mut chain = Vec::new();
+        let mut child = e;
+        let mut ancestor = tree.n(e).parent;
+        while ancestor != loom_runtime::layout::tree::NIL {
+            let node = tree.n(ancestor);
+            if node.kind == Kind::ForEach {
+                if tree.is_lazy(ancestor)
+                    && let Some((views, dy)) = self.page.pinned_views(ancestor)
+                    && (views.contains(&child) || chain.iter().any(|c| views.contains(c)))
+                {
+                    frame.y += dy;
+                }
+                chain.clear();
+            } else if node.kind.transparent() {
+                chain.push(child);
+            } else {
+                chain.clear();
+                let scrolls = matches!(node.kind, Kind::Scroll | Kind::HScroll);
+                if scrolls {
+                    let offset = tree.offset(ancestor);
+                    frame.x -= offset.x;
+                    frame.y -= offset.y;
+                }
+                if (scrolls || self.page.paint(ancestor).clips)
+                    && clip_rect(frame, node.frame.width, node.frame.height).is_none()
+                {
+                    let instance = self.page.instance(ancestor).map(|id| id as usize);
+                    return Some((instance, scrolls));
+                }
+                frame.x += node.frame.x;
+                frame.y += node.frame.y;
+            }
+            child = ancestor;
+            ancestor = node.parent;
+        }
+        None
+    }
     pub fn bounds(&self, i: usize) -> (Frame, bool) {
         let Some(e) = self.page.element(i) else {
             return (Frame::default(), false);
         };
         let tree = &self.page.layout.tree;
-        let clip = |shown: Option<Frame>, w: f64, h: f64| {
-            let f = shown?;
-            let x = f.x.max(0.);
-            let y = f.y.max(0.);
-            let right = (f.x + f.width).min(w);
-            let bottom = (f.y + f.height).min(h);
-            (right > x && bottom > y).then_some(Frame {
-                x,
-                y,
-                width: right - x,
-                height: bottom - y,
-            })
-        };
+        let clip = |shown: Option<Frame>, w: f64, h: f64| clip_rect(shown?, w, h);
         let mut frame = tree.n(e).frame;
         let mut shown = (frame.width > 0. && frame.height > 0.).then_some(frame);
         let mut chain = Vec::new();

@@ -245,3 +245,170 @@ VStack {
     assert_eq!(events("tapped", tapped), words(&["in", "out", "last"]));
     assert_eq!(events("entered", entered), words(&["in", "out"]));
 }
+
+fn path_of<'a>(reply: &'a Value, id: &str) -> &'a str {
+    reply
+        .field("rows")
+        .as_list()
+        .unwrap()
+        .iter()
+        .find(|row| row.string("id") == Some(id))
+        .unwrap()
+        .string("path")
+        .unwrap()
+}
+
+#[test]
+fn busy_subtree_rejects_drive_actions_after_disabled() {
+    let source = r#"state text = ""
+state choice = 0
+state moves = []
+state items = ["x", "y"]
+VStack {
+    VStack {
+        Button("Tap") { emit("tap") }.id("tap")
+        TextField("Input", text: $text).id("field")
+        Segments(titles: ["A", "B"], binding: $choice).id("pick")
+        for item in items key item {
+            Text(item).id("row-\(item)")
+        }.onMove {
+            moves = moves + ["\(from)->\(to)"]
+        }
+        Button("Disabled") { emit("off") }.disabled(true).id("disabled")
+    }.busy(true)
+}
+"#;
+    let initial = &drive("busy-init", source, "{}\n").unwrap()[0];
+    let tap = path_of(initial, "tap");
+    let field = path_of(initial, "field");
+    let pick = path_of(initial, "pick");
+    let row_x = path_of(initial, "row-x");
+    let row_y = path_of(initial, "row-y");
+    let disabled = path_of(initial, "disabled");
+    for (name, step, expected) in [
+        ("tap", format!(r#"{{"action":"tap","target":"{tap}"}}"#), "busy"),
+        (
+            "type",
+            format!(r#"{{"action":"type","target":"{field}","value":"hi"}}"#),
+            "busy",
+        ),
+        (
+            "select",
+            format!(r#"{{"action":"select","target":"{pick}","value":1}}"#),
+            "busy",
+        ),
+        (
+            "focus",
+            format!(r#"{{"action":"focus","target":"{field}"}}"#),
+            "busy",
+        ),
+        (
+            "move",
+            format!(r#"{{"action":"move","target":"{row_x}","to":"{row_y}"}}"#),
+            "busy",
+        ),
+        (
+            "disabled-first",
+            format!(r#"{{"action":"tap","target":"{disabled}"}}"#),
+            "disabled",
+        ),
+    ] {
+        let err = drive(&format!("busy-{name}"), source, &format!("{{}}\n{step}\n")).unwrap_err();
+        assert_eq!(err, expected, "case {name}");
+    }
+}
+
+#[test]
+fn move_requires_reorderable_rows_from_the_same_on_move_loop() {
+    let source = r#"state outer = ["o0", "o1"]
+state inner = ["i0", "i1"]
+state other = ["p0", "p1"]
+state moves = []
+state otherMoves = []
+VStack {
+    for item in outer key item {
+        VStack {
+            Text(item).id("outer-\(item)")
+            for sub in inner key sub {
+                Text("\(item)-\(sub)").id("\(item)-\(sub)")
+            }
+        }
+    }.onMove {
+        moves = moves + ["\(from)->\(to)"]
+    }
+    for item in other key item {
+        Text(item).id("other-\(item)")
+    }.onMove {
+        otherMoves = otherMoves + ["\(from)->\(to)"]
+    }
+    for item in inner key item {
+        Text(item).id("static-\(item)")
+    }
+}
+"#;
+    let initial = &drive("move-init", source, "{}\n").unwrap()[0];
+    let o0 = path_of(initial, "outer-o0");
+    let o1 = path_of(initial, "outer-o1");
+    let o0_i0 = path_of(initial, "o0-i0");
+    let o0_i1 = path_of(initial, "o0-i1");
+    let o1_i0 = path_of(initial, "o1-i0");
+    let p0 = path_of(initial, "other-p0");
+    let s0 = path_of(initial, "static-i0");
+    let s1 = path_of(initial, "static-i1");
+
+    let replies = drive(
+        "move-ok",
+        source,
+        &format!(
+            "{{}}\n{{\"action\":\"move\",\"target\":\"{o0}\",\"to\":\"{o1}\"}}\n"
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        replies[1].field("changed").as_list().unwrap(),
+        &[Value::string("moves")]
+    );
+
+    let nested_same_row = drive(
+        "move-nested-same-row",
+        source,
+        &format!(
+            "{{}}\n{{\"action\":\"move\",\"target\":\"{o0_i0}\",\"to\":\"{o0_i1}\"}}\n"
+        ),
+    )
+    .unwrap();
+    assert!(
+        nested_same_row[1].field("changed").as_list().unwrap().is_empty(),
+        "nested non-reorderable items in the same outer row must resolve to that outer row (no-op)"
+    );
+
+    let nested_other_row = drive(
+        "move-nested-other-row",
+        source,
+        &format!(
+            "{{}}\n{{\"action\":\"move\",\"target\":\"{o0_i1}\",\"to\":\"{o1_i0}\"}}\n"
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        nested_other_row[1].field("changed").as_list().unwrap(),
+        &[Value::string("moves")]
+    );
+
+    for (name, from, to) in [
+        ("different-loops", o0, p0),
+        ("non-reorderable-loop", s0, s1),
+        ("reorderable-to-static", o0, s0),
+    ] {
+        let err = drive(
+            &format!("move-{name}"),
+            source,
+            &format!("{{}}\n{{\"action\":\"move\",\"target\":\"{from}\",\"to\":\"{to}\"}}\n"),
+        )
+        .unwrap_err();
+        assert_eq!(
+            err, "drag requires two rows in the same reorderable list",
+            "case {name}"
+        );
+    }
+}

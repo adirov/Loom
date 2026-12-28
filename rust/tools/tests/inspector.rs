@@ -184,10 +184,14 @@ struct Session {
 
 impl Session {
     fn start(name: &str, input: bool) -> Self {
+        Self::start_with(name, MAIN, input)
+    }
+
+    fn start_with(name: &str, source: &str, input: bool) -> Self {
         let directory = folder(name);
         let main = directory.join("main.loom");
         let page = directory.join("page.loom");
-        fs::write(&main, MAIN).unwrap();
+        fs::write(&main, source).unwrap();
         fs::write(&page, PAGE).unwrap();
         let info = directory.join("info.json");
         let socket = directory.join("s").join("inspector.sock");
@@ -353,7 +357,7 @@ fn argument_mistakes_have_the_codes_of_swift() {
     assert_eq!(code("back", "\"window\":2"), ("not_found".into(), "Window 2 not found.".into()));
     assert_eq!(code("step", "\"direction\":\"sideways\"").0, "disabled");
     assert_eq!(code("step", "").0, "disabled");
-    for name in ["tree", "shot", "record_start", "record_stop", "replay", "mock", "stubs"] {
+    for name in ["shot", "record_start", "record_stop", "replay", "mock", "stubs"] {
         assert_eq!(code(name, "").0, "unsupported");
     }
     s.ok("scroll", "\"point\":[5,5],\"dy\":-40");
@@ -418,4 +422,121 @@ fn screens_open_and_close_as_a_stack() {
     assert_eq!(s.ok("screens", "").field("navigation").integer("depth"), Some(1));
     assert_eq!(s.error("open", "\"route\":\"x\",\"presentation\":\"sheet\"").0, "bad_argument");
     assert!(s.main.exists());
+}
+
+#[test]
+fn tree_returns_window_and_loom_elements_with_filters_and_flags() {
+    let s = Session::start("tree", true);
+    let reply = s.ok("tree", "");
+    assert!(!reply.contains("views"));
+    let window = reply.field("window");
+    assert_eq!(window.integer("id"), Some(1));
+    assert_eq!(window.string("title"), Some("main"));
+    let loom = reply.field("loom").as_list().unwrap();
+    assert_eq!(loom.len(), 1);
+    let entry = &loom[0];
+    assert_eq!(entry.string("screen"), Some("main"));
+    assert!(entry.string("title").is_some());
+    let bounds = entry.field("frame").as_list().unwrap();
+    assert_eq!(bounds.len(), 4);
+    assert_eq!(bounds[0].as_double(), Some(0.));
+    assert_eq!(bounds[1].as_double(), Some(0.));
+    assert_eq!(bounds[2].as_double(), Some(300.));
+    assert_eq!(bounds[3].as_double(), Some(400.));
+    let elements = entry.field("elements").as_list().unwrap();
+    fn by_id<'a>(list: &'a [Value], id: &str) -> Option<&'a Value> {
+        list.iter().find(|e| e.string("id") == Some(id))
+    }
+    let add = by_id(elements, "add").unwrap();
+    assert_eq!(add.field("frame").as_list().unwrap().len(), 4);
+    assert_eq!(by_id(elements, "six").unwrap().field("offscreen"), &Value::Bool(true));
+    assert_eq!(by_id(elements, "one").unwrap().field("offscreen"), &Value::Null);
+
+    let shallow = s.ok("tree", "\"depth\":0");
+    let shallow_elements = shallow.field("loom").as_list().unwrap()[0]
+        .field("elements")
+        .as_list()
+        .unwrap();
+    assert!(!shallow_elements.is_empty());
+    assert!(shallow_elements.iter().all(|e| e.integer("depth") == Some(0)));
+
+    let limited = s.ok("tree", "\"limit\":2");
+    let limited_elements = limited.field("loom").as_list().unwrap()[0]
+        .field("elements")
+        .as_list()
+        .unwrap();
+    assert_eq!(limited_elements.len(), 2);
+
+    let filtered = s.ok("tree", "\"element\":\"list\"");
+    let filtered_elements = filtered.field("loom").as_list().unwrap()[0]
+        .field("elements")
+        .as_list()
+        .unwrap();
+    assert!(by_id(filtered_elements, "list").is_some());
+    assert!(by_id(filtered_elements, "add").is_none());
+
+    let missing_element = s.ok("tree", "\"element\":\"nope\"");
+    assert!(
+        missing_element.field("loom").as_list().unwrap()[0]
+            .field("elements")
+            .as_list()
+            .unwrap()
+            .is_empty()
+    );
+
+    let asked = s.ok("tree", "\"question\":\"why is this clipped\"");
+    let asked_elements = asked.field("loom").as_list().unwrap()[0]
+        .field("elements")
+        .as_list()
+        .unwrap();
+    assert!(asked_elements.iter().any(|e| e.string("why").is_some()));
+
+    let legacy = s.ok("tree", "\"legacy\":true");
+    assert_eq!(legacy.field("views").as_list().unwrap().len(), 0);
+
+    assert_eq!(
+        s.error("tree", "\"window\":9"),
+        ("not_found".into(), "Window 9 not found.".into())
+    );
+
+    s.ok("click", "\"id\":\"field\"");
+    let focused_reply = s.ok("tree", "");
+    let focused_elements = focused_reply.field("loom").as_list().unwrap()[0]
+        .field("elements")
+        .as_list()
+        .unwrap();
+    assert_eq!(
+        by_id(focused_elements, "field").unwrap().field("focused"),
+        &Value::Bool(true)
+    );
+    assert_eq!(
+        by_id(focused_elements, "add").unwrap().field("focused"),
+        &Value::Null
+    );
+}
+
+#[test]
+fn tree_marks_disabled_elements_and_redacts_secrets() {
+    let source = r#"meta width = 300
+meta height = 200
+state phrase = "hunter2"
+VStack(spacing: 4) {
+    Button("Off") { phrase = "" }.disabled(true).id("off")
+    TextField("Passcode", text: $phrase).secure(true).id("secret")
+    Text(phrase).id("echo")
+}
+"#;
+    let s = Session::start_with("tree-flags-secrets", source, true);
+    let reply = s.ok("tree", "");
+    let encoded = loom_tools::protocol::encode(&reply);
+    assert!(!encoded.contains("hunter2"), "secret leaked: {encoded}");
+    let elements = reply.field("loom").as_list().unwrap()[0]
+        .field("elements")
+        .as_list()
+        .unwrap();
+    let by_id = |id: &str| elements.iter().find(|e| e.string("id") == Some(id)).unwrap();
+    assert_eq!(by_id("off").field("disabled"), &Value::Bool(true));
+    assert_eq!(by_id("secret").field("secure"), &Value::Bool(true));
+    assert_eq!(by_id("secret").string("text"), Some("<redacted>"));
+    assert_eq!(by_id("echo").string("text"), Some("<redacted>"));
 }
