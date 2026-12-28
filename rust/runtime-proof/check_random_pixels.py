@@ -1,4 +1,5 @@
 import argparse
+import gzip
 import json
 from pathlib import Path
 import random
@@ -13,6 +14,9 @@ from picture_catalog import picture_key
 from pixels import page
 from replay import prepare
 from sample_pictures import landscape
+
+WORDS = ["Loom", "Привет", "مرحبا", "שלום", "東京", "é🙂"]
+COLORS = ["accent", "#f25c54", "#2eab85", "#6648ca", "#ffc94780"]
 
 
 def decorate(seed, source, scenario):
@@ -48,18 +52,17 @@ def decorate(seed, source, scenario):
 
 
 def controls(seed, rng):
-    words = ["Loom", "Привет", "مرحبا", "שלום", "東京", "é🙂"]
     width = rng.randrange(120, 241)
     pause = {"advance": rng.randrange(30, 141)}
     if seed <= 324:
-        initial, typed = rng.sample(words, 2)
+        initial, typed = rng.sample(WORDS, 2)
         source = f'''state draft = "{initial}"
 TextField("Name", text: $draft).id("edit").font(size: {rng.randrange(12, 21)})
     .frame(width: {width}, height: 32).disabled(locked)
 '''
         actions = [{"type": ["edit", " " + typed]}, pause, {"set": {"draft": ""}}, {"type": ["edit", typed]}]
     elif seed <= 348:
-        first, second = rng.sample(words, 2)
+        first, second = rng.sample(WORDS, 2)
         source = f'''state open = false
 ZStack {{
     Rect().fill(.accent).frame(width: {width}, height: 76).id("row").onMenu {{ open = true }}
@@ -84,7 +87,7 @@ Toggle(isOn: $enabled).id("switch").tint("{rng.choice(["accent", "#31ae63", "#cf
 '''
         actions = [{"tap": "switch"}, pause, {"tap": "switch"}, {"advance": 500}]
     else:
-        titles = rng.sample(words, rng.randrange(2, 5))
+        titles = rng.sample(WORDS, rng.randrange(2, 5))
         source = f'''state tab = 0
 Segments(titles: {json.dumps(titles, ensure_ascii=False)}, binding: $tab).id("tabs")
     .frame(width: {width}, height: 40).disabled(locked)
@@ -120,12 +123,59 @@ ScrollView {{
     return source, actions
 
 
+def artwork(seed, rng):
+    width, height = rng.randrange(60, 101), rng.randrange(32, 57)
+    if seed <= 444:
+        kind = ["linear", "radial", "conic"][(seed - 421) // 8]
+        colors = rng.sample(COLORS, 3)
+        middle = rng.randrange(1, 10) / 10
+        angle = f", angle: {rng.randrange(-180, 181)}" if kind == "linear" else ""
+        return (f'Rect().gradient(type: "{kind}", colors: {json.dumps(colors)}, stops: [0, {middle}, 1]{angle})'
+                f'.frame(width: {width}, height: {height})\n'), []
+    if 517 <= seed <= 540:
+        first, second = rng.sample(COLORS, 2)
+        source = f'''state ink = "{first}"
+Image("duck").tint(ink).frame(width: {width}, height: {width})
+'''
+        return source, [{"set": {"ink": second}}]
+    if seed >= 541:
+        first, second, third = rng.sample(WORDS, 3)
+        source = f'''Text {{
+    Span("{first} ").bold().color(.accent)
+    Span("{second}").font(size: {rng.randrange(11, 19)})
+    Span("\\n")
+    Span("{third}").italic().color(.secondary)
+}}.font(size: {rng.randrange(12, 21)}).lineLimit(3).frame(width: {width + 60}, height: 100)
+'''
+        return source, []
+    box = f'Rect().fill(.accent).frame(width: {width}, height: {height})'
+    if seed <= 468:
+        start, end = 0, rng.choice([-1, 1]) * rng.randrange(10, 161)
+        effect = ".rotation(amount)"
+    elif seed <= 492:
+        start, end = 1, rng.choice([0.375, 0.6, 1.25, 1.5])
+        effect = rng.choice([".scale(amount)", ".scale(x: amount, y: 1)"])
+    else:
+        left, top = rng.randrange(3, width // 3), rng.randrange(3, height // 3)
+        edge = f"M0 0 H{width} V{height} H0 Z"
+        hole = f"M{left} {top} H{width - left} L{width // 2} {height - top} Z"
+        return f'{box}.mask(path: "{edge} {hole}", fillRule: "evenOdd")\n', []
+    source = f'''state amount = {start}
+ZStack {{
+    {box}{effect}.animation(duration: 0.2, curve: "linear")
+}}.fillWidth().fillHeight()
+'''
+    return source, [{"advance": 300}, {"set": {"amount": end}}, {"advance": rng.randrange(25, 176)}, {"advance": 250}]
+
+
 def pictures(root):
     for scale in (1, 2):
+        duck = gzip.decompress((Path(__file__).with_name("samples") / f"duck-{scale}x.lpib.gz").read_bytes())
         for mode in ("day", "night"):
             folder = root / "bundles/0" / str(scale) / mode
             folder.mkdir(parents=True)
             (folder / picture_key(dict(name="landscape"))).write_bytes(landscape("landscape", mode, scale))
+            (folder / picture_key(dict(name="duck"))).write_bytes(duck)
 
 
 def replay(swift, native, source, scenario, libraries=None, fault=False, scales=(1, 2)):
@@ -215,11 +265,12 @@ def smaller(source, scenario):
         if close is not None and lines[start].lstrip().startswith(("VStack", "HStack", "ZStack", "if ")):
             yield "".join(lines[:start] + lines[start + 1:close] + lines[end:]), scenario
         yield "".join(lines[:start] + lines[end:]), scenario
-    for match in re.finditer(r'(?<=\S)\.(?:frame|transition|font|id|disabled)\([^()]*\)', source):
+    modifiers = r"frame|transition|font|id|disabled|animation|scale|rotation|mask|tint|gradient|lineLimit|bold|italic|color"
+    for match in re.finditer(rf'(?<=\S)\.(?:{modifiers})\([^()]*\)', source):
         yield source[:match.start()] + source[match.end():], scenario
     for match in re.finditer(r'\.onTap \{[^{}]*\}', source):
         yield source[:match.start()] + source[match.end():], scenario
-    for label in re.finditer(r'Text\("([^"\\]+)"\)', source):
+    for label in re.finditer(r'(?:Text|Span)\("([^"\\]+)"\)', source):
         for value in shorter(label[1]):
             if value:
                 yield source[:label.start(1)] + value + source[label.end(1):], scenario
@@ -330,9 +381,14 @@ def group_key(source, actions):
 
 
 def sample(generator, seed):
-    if 301 <= seed <= 420 or 565 <= seed <= 600:
+    if 301 <= seed <= 600:
         rng = random.Random(seed)
-        source, actions = controls(seed, rng) if seed <= 420 else moving_rows(rng)
+        if seed <= 420:
+            source, actions = controls(seed, rng)
+        elif seed <= 564:
+            source, actions = artwork(seed, rng)
+        else:
+            source, actions = moving_rows(rng)
         scenario = dict(width=256, height=144, theme="dark" if seed & 2 else "light",
                         direction="rtl" if seed & 1 else "ltr", actions=actions)
         return source, scenario, None

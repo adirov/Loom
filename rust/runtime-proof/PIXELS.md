@@ -43,6 +43,25 @@ Run first_causes.py RESULTS.jsonl FIRST-CAUSES.tsv after a complete comparison. 
 
 Run `python3 -B rust/runtime-proof/check_random_pixels.py loom-runtime-random SWIFT_RECORDER NATIVE_RECORDER 1 300` with paths to the three executables. With no range it checks seeds 1 through 300. Give a single seed to repeat it. The generator is the `loom-runtime-random` binary in the `loom-runtime-proof` package. Each page keeps its 24 generated actions. Eight additional actions interrupt a fade on a card with text and a sample picture. Each four consecutive seeds cover both directions in both themes. Every checkpoint runs at 1× and 2×.
 
+Use the same command with `301 600` for the second series. Each page isolates one kind of content. The script generates these pages directly from the seed. Each block covers light and dark, left to right and right to left, at 1× and 2×. Give the first and last seed of a block to check it separately.
+
+| Seeds | What to look for |
+| --- | --- |
+| 301–324 | Text fields with initial text, typing, a placeholder when cleared and a disabled state |
+| 325–348 | A document menu opened by `.onMenu`, held open and closed by tapping an item |
+| 349–372 | Sliders at a fractional value and at the minimum, zero and maximum |
+| 373–396 | Toggles reversing partway through a change |
+| 397–420 | Segments switching between the first and last title |
+| 421–444 | Linear, radial and conic gradients with three stops |
+| 445–468 | Rotation |
+| 469–492 | Uniform or horizontal scaling |
+| 493–516 | A path mask with a triangular hole under the even-odd rule |
+| 517–540 | A change of tint on the transparent duck sample |
+| 541–564 | Multiline text with mixed span styles |
+| 565–600 | Keyed rows entering, leaving and swapping places in a list |
+
+The script samples rotation, scaling and each list change at the start, during motion and after it settles. The shared input commands cannot set field selection or IME marked text. Host menus and native editing menus are outside the document capture.
+
 The control changes a rectangle's color on the Swift side after recording the Rust inputs. Exactly 48 pixels at 1× and 192 at 2× must change at steps 1 and 2 only. The runner prints one JSON line per differing frame with seed, scale, step, pixel count and the first differing pixel. The first differing frame at each scale also records the most frequent pair of differing colors in commonRGBA. This keeps an isolated edge from obscuring a larger difference.
 
 For each page the runner replays the prefix up to the first difference, then removes actions, views, modifiers and rows while the same pair remains most frequent at that scale. For a difference at open, it also tests the static labels. If clearing a label makes the opening match and that label alone differs at a width of 16 to 32 points, it reduces the isolated label with its own color pair and host. If the result is a single Segments control, it also compares the page without that control and its selection commands to find other differences. Only the original page contributes to the per-frame counts. A seed can appear in more than one group.

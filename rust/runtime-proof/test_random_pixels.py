@@ -61,6 +61,48 @@ class RandomPixels(unittest.TestCase):
                         self.assertTrue(0 < steps[i + 1]["advance"] < 200)
                         self.assertGreaterEqual(steps[i + 2]["advance"], 200)
 
+    def test_transforms_and_cutouts_are_separate(self):
+        for seed in range(445, 517):
+            with self.subTest(seed=seed):
+                source, case = self.recorded(seed)
+                self.assertEqual(".rotation(" in source, seed <= 468)
+                self.assertEqual(".scale(" in source, 469 <= seed <= 492)
+                self.assertEqual(".mask(" in source, seed >= 493)
+                if seed >= 493:
+                    self.assertIn('fillRule: "evenOdd"', source)
+                    self.assertIn("Z M", source)
+                else:
+                    self.assertIn(".animation(", source)
+                    self.assertIn("amount", case["actions"][1]["set"])
+
+    def test_gradient_tint_and_multiline_spans(self):
+        for seed in range(421, 445):
+            source, _ = self.recorded(seed)
+            self.assertIn(".gradient(", source)
+        for seed in range(517, 541):
+            source, case = self.recorded(seed)
+            self.assertIn('Image("duck").tint(', source)
+            self.assertIn("ink", case["actions"][0]["set"])
+        for seed in range(541, 565):
+            source, _ = self.recorded(seed)
+            self.assertIn('Span("\\n")', source)
+            self.assertIn(".bold()", source)
+            self.assertIn(".italic()", source)
+
+    def test_new_seeds_repeat_and_balance_appearance_per_kind(self):
+        pages = set()
+        for first in range(301, 566, 24):
+            count = 36 if first == 565 else 24
+            pairs = Counter()
+            for seed in range(first, first + count):
+                source, case = self.recorded(seed)
+                self.assertEqual((source, case), self.recorded(seed))
+                pages.add((source, json.dumps(case)))
+                pairs[case["theme"], case["direction"]] += 1
+            self.assertEqual(pairs, {(theme, direction): count // 4 for theme in ("light", "dark")
+                                     for direction in ("ltr", "rtl")})
+        self.assertEqual(len(pages), 300)
+
     def test_six_character_label_can_drop_a_two_character_prefix(self):
         diff = dict(step=0, scale=1, pixels=2, swiftRGBA=[1, 2, 3, 255], rustRGBA=[0, 0, 0, 255])
 
