@@ -15,6 +15,7 @@ extension Screen {
 
     #if LOOM_PORTABLE && !os(Android)
     func finishRustPage(at time: Double) {
+        if hostingView?.slotsLag == true { redraw() }
         answerRustWishes()
         if LoomSwiftTrial.rustOnly, Self.rustTypist == nil { publish() } else { publishRustField() }
         if parent == nil { (GlassHost.size, GlassHost.scale) = (size, scale) }

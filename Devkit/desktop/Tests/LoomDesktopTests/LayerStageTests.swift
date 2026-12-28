@@ -843,6 +843,17 @@ final class LayerStageTests: LayerWindowTestCase {
         }
     }
 
+    func testALayerOfTheAppIsMountedOnceItsRustPageIsThere() throws {
+        hold(RustHostedPage.isOn, true) { RustHostedPage.isOn = $0 }
+        let film = LoomHostedArtwork(), page = try page("Media(\"film\").frame(width: 40, height: 40)") { _ in film }
+        try show(page)
+        for time in [0.0, 0.1] {
+            page.advanceScrolling()
+            (page.surface as? Screen)?.frame(size, scale: 1, time: time)
+        }
+        XCTAssertEqual(page.mountedLayers.map { ObjectIdentifier($0.hosted) }, [ObjectIdentifier(film)])
+    }
+
     func testAMirroredRevealClipsAViewAndItsDocument() throws {
         let frames = LoomKeyframes(values: ["maskWidth": [40, 200], "maskHeight": [40, 160], "maskRadius": [20, 0]], duration: 1, repeatCount: 0, autoreverse: false, delay: 0, timing: .named("linear"))
         let points = [(190, 130), (210, 130), (181, 111), (150, 130), (145, 85), (105, 55)]
