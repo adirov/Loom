@@ -1504,13 +1504,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     public func rowRect(id: String) -> CGRect? { rustPage?.rowFrame(of: id).map(viewRect(fromProjection:)) }
 
-    public func rowElement(id: String, index: Int) -> Element? {
+    public func rowElement(id: String, index _: Int) -> Element? {
         rustPage?.flushPendingSync()
-        guard let page = rustPage, let place = page.rowFrame(of: id), let list = runtime.lazyForEaches.first,
-              let row = runtime.borrowRow(list, row: index)?.leadingChild(id: id), page.adoptRowFrames(row) else { return nil }
-        row.adoptSlot(place, under: nil)
-        row.renderObject = LoomRustPage.BorrowedLayer(row)
-        return row
+        return rustPage?.rowTree(id)
     }
 
     public func placeRow(_ row: Element) -> Bool {

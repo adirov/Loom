@@ -27,6 +27,7 @@ AUTO, DAY, HOUR, MINUTES5, TIME_OF_DAY = range(5)
 INF, NAN = math.inf, math.nan
 MOVED = "limits ", "stack ", "bars ", "paths "
 NEGATIVE_NANS = struct.unpack(">2d", bytes.fromhex("fff7d35d5aadf508fff8000000000000"))
+LAST_SWIFT_RENDERER = "6b0664a01aa05e76b4796ecb63fc09cf074c4a26"
 
 
 def build():
@@ -41,12 +42,18 @@ def build():
                         "-emit-module-path", out / f"{module}.swiftmodule", "-o", objects[-1], *sorted((sources / module).rglob("*.swift"))], check=True)
     library = ["loom_bridge.lib", *(f"-l{name}" for name in ("ntdll", "userenv", "ws2_32", "dbghelp"))] if os.name == "nt" else ["libloom_bridge.a"]
     objects += [out / "target/release" / library[0], *library[1:]]
-    copies = []
-    for name, end in (("LoomUI/Portable/ChartPlotState", None), ("LoomCore/ChartPaint", "public enum ChartAxisLine"),
+    plot_state = out / "ChartPlotState.swift"
+    reference = subprocess.run(
+        ["git", "show", f"{LAST_SWIFT_RENDERER}:Sources/LoomUI/Portable/ChartPlotState.swift"],
+        cwd=crate, stdout=subprocess.PIPE, encoding="utf-8", check=True,
+    ).stdout
+    plot_state.write_text(reference.replace("import LoomCore\n", ""), encoding="utf-8", newline="\n")
+    copies = [plot_state]
+    for name, end in (("LoomCore/ChartPaint", "public enum ChartAxisLine"),
                       ("LoomCore/ChartHoverOverlay", "extension ChartInteractionState")):
         text = (sources / f"{name}.swift").read_text(encoding="utf-8").replace("import LoomCore\n", "")
         copies.append(out / Path(f"{name}.swift").name)
-        copies[-1].write_text(text.split(end)[0] if end else text, encoding="utf-8", newline="\n")
+        copies[-1].write_text(text.split(end)[0], encoding="utf-8", newline="\n")
     names = """ChartMath ChartPlotGeometry ChartTypes ChartData ChartTooltip PieChartModel PieChartSimulation ChartXLabels
                ChartPieLayout ChartPreviewInteraction ChartPlotOverlay FixedText SystemLocale ChartAxisLayout ChartScales""".split()
     subprocess.run([swiftc, *flags, "-module-name", "reference", *(sources / f"LoomCore/{name}.swift" for name in names), *copies,

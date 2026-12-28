@@ -52,31 +52,18 @@ public struct LoomScrollPath: Equatable {
     private var samples: [Double] { zip(stops, poses).flatMap { stop, p in [Double(stop), Double(p.x), Double(p.y), Double(p.scale), Double(p.opacity)] } }
 
     public func pose(at offset: CGFloat) -> Pose {
-        if loomRustControls {
-            let data = samples, p = loom_path_at(data, data.count, offset)
-            return Pose(x: p.x, y: p.y, scale: p.scale, opacity: p.opacity)
-        }
-        guard let next = stops.firstIndex(where: { $0 > offset }) else { return poses[poses.count - 1] }
-        guard next > 0 else { return poses[0] }
-        let from = poses[next - 1], to = poses[next]
-        let part = (offset - stops[next - 1]) / (stops[next] - stops[next - 1])
-        func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * part }
-        return Pose(x: mix(from.x, to.x), y: mix(from.y, to.y), scale: mix(from.scale, to.scale), opacity: mix(from.opacity, to.opacity))
+        let data = samples, p = loom_path_at(data, data.count, offset)
+        return Pose(x: p.x, y: p.y, scale: p.scale, opacity: p.opacity)
     }
 
     public func track(times: [TimeInterval], offsets: [CGFloat], origin: CGFloat, stepped: Bool) -> Track? {
         let way = LoomGlideFollow.keyframes(times: times, offsets: offsets, origin: origin, kinks: stepped ? [] : stops, base: 0) { $0 }
         guard way.times.count > 1 else { return nil }
-        if loomRustControls { return ride(way.times, way.values) }
-        let every = way.values.map { pose(at: $0) }
-        let kept = every.indices.filter { $0 == 0 || $0 == every.count - 1 || every[$0 - 1] != every[$0] || every[$0 + 1] != every[$0] }
-        return track(times: kept.map { way.times[$0] }, poses: kept.map { every[$0] })
+        return ride(way.times, way.values)
     }
 
     public func rest(at offset: CGFloat) -> Track? {
-        if loomRustControls { return ride([0, 1], [offset, offset]) }
-        let shown = pose(at: offset)
-        return track(times: [0, 1], poses: [shown, shown])
+        return ride([0, 1], [offset, offset])
     }
 
     public func change(at offset: CGFloat) -> Change? {

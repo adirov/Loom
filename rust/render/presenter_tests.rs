@@ -12,6 +12,10 @@ struct Page {
 
 struct ProofWindow(Rc<RefCell<Page>>);
 
+thread_local! {
+    static KEPT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Render for ProofWindow {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let page = self.0.clone();
@@ -112,6 +116,7 @@ fn capture_fixture(fixture: Fixture, scale: f32, extent: [f32; 2]) -> image::Rgb
         );
     }
     assert_eq!(page.borrow().damage.last(), Some(&Damage::None));
+    KEPT.set(page.borrow().renderer.stage.layers.cached_held_pictures());
     assert_eq!(pixels[0].as_raw(), pixels[1].as_raw());
     pixels.pop().unwrap()
 }
@@ -154,6 +159,12 @@ fn covered_children_do_not_show_through_group_opacity() {
         shot(&format!("opacity 0.5 1\n{red}\nopacity 0.5 1\n{blue}")),
         shot(&format!("opacity 0.5 2\n{red}\n{blue}"))
     );
+}
+
+#[test]
+fn a_page_that_is_painted_again_keeps_its_pictures() {
+    shot("mask 8 8 60 40 1 2\nquad 8 8 60 40 0 ff3300ff 0 0\nquad 8 8 60 40 12 ffffffff 0 0");
+    assert_eq!(KEPT.get(), 1);
 }
 
 #[test]

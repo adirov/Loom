@@ -53,7 +53,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func drawRustPage(_ size: CGSize, scale: Double, time: Double, canvas: Canvas) -> Bool {
-        (drawsRustPage, rustPagePlace, rustPageTime) = (false, nil, nil)
+        (drawsRustPage, rustPagePlace, rustPageTime, painter.wake) = (false, nil, nil, nil)
         guard RustHostedPage.isOn else { return false }
         guard !isSecret, !isShielded, !isHeldFromCapture(), !painter.leavesOutProtected,
               secretInputs.isEmpty, type.secrets.isEmpty, !holdsOldSecrets else { return fallback("protected surface") }

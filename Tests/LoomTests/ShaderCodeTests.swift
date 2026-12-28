@@ -1,79 +1,12 @@
 import Foundation
 import LoomCompiler
 import XCTest
-import LoomCompiler
 @testable import LoomCore
 
 final class ShaderCodeTests: XCTestCase {
-    func testAnalyzeRecognizesAllShaderKindsAndWhitespace() {
-        let cases: [(String, String, String)] = [
-            ("tint", "LOOM_COLOR_EFFECT(tint) { return color; }", "color"),
-            ("wave", "LOOM_DISTORTION_EFFECT ( wave ) { return position; }", "distortion"),
-            ("blur", "LOOM_LAYER_EFFECT(\n  blur\n) { return layer.sample(position); }", "layer"),
-            ("solid", "LOOM_FILL( solid_1 ) { return half4(1); }", "fill"),
-        ]
-        for (name, source, expectedKind) in cases {
-            let shaderName = name == "solid" ? "solid_1" : name
-            let info = LoomShaderCode.analyze(name: shaderName, source: source, line: 12)
-            XCTAssertEqual(info, LoomShaderInfo(name: shaderName, kind: expectedKind, argCount: 0, colorArgs: [], source: source, line: 12))
-        }
-    }
-
-    func testAnalyzeRequiresMatchingNameAndUsesLastMatchingDeclaration() {
-        XCTAssertNil(LoomShaderCode.analyze(name: "wanted", source: "LOOM_FILL(other) { return half4(1); }", line: 1))
-        XCTAssertNil(LoomShaderCode.analyze(name: "wanted", source: "half4 wanted() { return half4(1); }", line: 1))
-
-        let multiple = """
-        LOOM_FILL(other) { return half4(0); }
-        LOOM_FILL(target) { return half4(1); }
-        LOOM_COLOR_EFFECT(target) { return color; }
-        """
-        let info = LoomShaderCode.analyze(name: "target", source: multiple, line: 7)
-        XCTAssertEqual(info?.kind, "color")
-        XCTAssertEqual(info?.line, 7)
-    }
-
-    func testAnalyzeIgnoresComments() {
-        let source = "LOOM_COLOR_EFFECT(fade) { /* LOOM_LAYER_EFFECT(fade) loom_color(u.args[3]) */ return color * half(u.args[0].x / 2); } // LOOM_FILL(fade)"
-        let info = LoomShaderCode.analyze(name: "fade", source: source, line: 1)
-        XCTAssertEqual(info?.kind, "color")
-        XCTAssertEqual(info?.argCount, 1)
-        XCTAssertEqual(info?.colorArgs, [])
-        XCTAssertNil(LoomShaderCode.analyze(name: "gone", source: "/* LOOM_FILL(gone) {} */", line: 1))
-    }
-
-    func testAnalyzeCountsArgumentsCapsAtEightAndSortsUniqueColorArgs() {
-        let source = """
-        LOOM_COLOR_EFFECT(mixTint) {
-            half4 b = loom_color ( u . args [ 2 ] );
-            half4 a = loom_color(u.args[0]);
-            half4 dup = loom_color(u.args[2]);
-            float s = loom_arg ( u , 4 , 0.5 );
-            float w = u . args [ 1 ] . x;
-            return mix(a, b, half(s * w));
-        }
-        """
-        let info = LoomShaderCode.analyze(name: "mixTint", source: source, line: 3)
-        XCTAssertEqual(info?.kind, "color")
-        XCTAssertEqual(info?.argCount, 5)
-        XCTAssertEqual(info?.colorArgs, [0, 2])
-
-        let high = """
-        LOOM_FILL(high) {
-            half4 c = loom_color(u.args[9]);
-            float v = loom_arg(u, 12, 1.0);
-            return c * half(v);
-        }
-        """
-        let capped = LoomShaderCode.analyze(name: "high", source: high, line: 1)
-        XCTAssertEqual(capped?.argCount, 8)
-        XCTAssertEqual(capped?.colorArgs, [9])
-    }
-
     func testLargestArgumentIndexIsCappedInsteadOfOverflowing() throws {
         for read in ["u.args[\(Int.max)].x", "loom_arg(u, \(Int.max), 1.0)"] {
             let metal = "LOOM_COLOR_EFFECT(tint) { return color * half(\(read)); }"
-            XCTAssertEqual(LoomShaderCode.analyze(name: "tint", source: metal, line: 1)?.argCount, 8, read)
             let source = """
             shader tint \"\"\"
             \(metal)
@@ -92,19 +25,12 @@ final class ShaderCodeTests: XCTestCase {
         let numbers = "    float sum = 0;\n    for (int i = 0; i < 3; i++) sum += loom_arg(u, i, 0);\n    return half4(sum);"
         let subscripts = "    float sum = 0;\n    for (int i = 0; i < 3; i++) sum += u.args[i + 1].x;\n    return half4(sum);"
         let colors = "    half4 sum = half4(0);\n    for (int i = 0; i < 2; i++) sum += 0.5h * loom_color(u.args[i]);\n    return sum;"
-        XCTAssertEqual(LoomShaderCode.analyze(name: "fill", source: "LOOM_FILL(fill) {\n\(numbers)\n}", line: 1)?.argCount, 8)
-        XCTAssertEqual(LoomShaderCode.analyze(name: "fill", source: "LOOM_FILL(fill) {\n\(subscripts)\n}", line: 1)?.argCount, 8)
-        let looped = try XCTUnwrap(LoomShaderCode.analyze(name: "fill", source: "LOOM_FILL(fill) {\n\(colors)\n}", line: 1))
-        XCTAssertEqual(looped.argCount, 8)
-        XCTAssertEqual(looped.colorArgs, [])
-        XCTAssertTrue(looped.readsColorsByComputedIndex)
         XCTAssertNoThrow(try compile(numbers, "MetalView(\"fill\", 0.1, 0.2, 0.3)"))
         XCTAssertNoThrow(try compile(subscripts, "MetalView(\"fill\", 0.1, 0.2, 0.3)"))
         XCTAssertNoThrow(try compile(colors, "MetalView(\"fill\", \"#ff0000\", \"#0000ff\")"))
         XCTAssertNoThrow(try compile(numbers, "MetalView(\"fill\", passes: [[\"shader\": \"fill\", \"args\": [0.1, 0.2, 0.3]]])"))
         XCTAssertThrowsError(try compile(numbers, "MetalView(\"fill\", \"#ff0000\")"))
         XCTAssertThrowsError(try compile("    return half4(loom_arg(u, 0, 0));", "MetalView(\"fill\", 0.1, 0.2)"))
-        XCTAssertEqual(LoomShaderCode.analyze(name: "fill", source: "LOOM_FILL(fill) { return half4(u.args[].x + loom_arg(u, )); }", line: 1)?.argCount, 0)
     }
 
     func testShadersInMetaAndValueRoundTrip() {

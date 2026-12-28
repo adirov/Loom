@@ -5058,9 +5058,24 @@ fn a_field_with_several_lines_scrolls_to_its_caret() {
 }
 
 #[test]
+fn words_written_without_spaces_are_cut_as_in_swift() {
+    use super::super::desktop_field::words;
+    for (text, cuts) in [
+        ("中文字符", &[0, 2, 4][..]),
+        ("日本語", &[0, 3]),
+        ("我们明天去北京大学图书馆看书", &[0, 2, 4, 5, 7, 9, 11, 12, 14]),
+        ("新しい写真を送ってください", &[0, 3, 5, 6, 7, 9, 11, 13]),
+        ("ภาษาไทยง่าย", &[0, 4, 7, 11]),
+        ("𠮷中文", &[0, 2, 4]),
+    ] {
+        assert_eq!(words(text), cuts, "{text}");
+    }
+}
+
+#[test]
 #[cfg_attr(not(target_os = "linux"), ignore = "Swift's answers are in IBM Plex Sans, which only Linux takes from Loom")]
 fn the_mouse_selects_in_a_field_as_in_swift() {
-    use super::super::desktop_field::{clusters, laid_room, laid_rows, laid_spot};
+    use super::super::desktop_field::{clusters, laid_room, laid_rows, laid_spot, words};
     use loom_render::{
         page_text::{input_keys::System, keyboard, typing::{Press, Rows, Segmented, Typed}},
         runtime::Point,
@@ -5098,7 +5113,7 @@ fn the_mouse_selects_in_a_field_as_in_swift() {
                     let place = usize::from(name == "two" && numbers[1] > 60.);
                     let press = Press { point: point(0), clicks: 1, extends: numbers[3] == 1. };
                     let focus = Typed::Focus(Some(place), Some(press));
-                    page.type_into(focus, &Segmented(clusters), &Rows::default(), System::Linux, surface, &mut measure).unwrap();
+                    page.type_into(focus, &Segmented { clusters, words }, &Rows::default(), System::Linux, surface, &mut measure).unwrap();
                     page.press_field(room, focused, true, surface.now);
                     let offset = laid_spot(page.snapshot().unwrap().layout, press.point, false).unwrap();
                     told.push(if press.extends { Typed::Reach(offset) } else { Typed::Caret { offset, clicks: 1 } });
@@ -5107,7 +5122,7 @@ fn the_mouse_selects_in_a_field_as_in_swift() {
             }
             for input in told {
                 let rows = laid_rows(page.snapshot().unwrap().layout);
-                page.type_into(input, &Segmented(clusters), &rows, System::Linux, surface, &mut measure).unwrap();
+                page.type_into(input, &Segmented { clusters, words }, &rows, System::Linux, surface, &mut measure).unwrap();
             }
             page.step(&[], &[], surface, &mut measure).unwrap();
             page.ensure_field_labels().unwrap();

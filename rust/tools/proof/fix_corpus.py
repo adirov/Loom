@@ -27,10 +27,22 @@ def run(binary, baseline, work, flags):
 
 def compare(swift, rust, repo, manifest):
     screens = [Path(name).resolve() for name in manifest.read_text().splitlines()]
+    if not screens:
+        raise SystemExit(f"{manifest}: empty screen manifest")
+    for screen in screens:
+        if not screen.is_relative_to(repo) or not screen.is_file() or not screen.name.endswith((".loom", ".mock.json")):
+            raise SystemExit(f"{screen}: expected a Loom source in {repo}")
+        parts = screen.relative_to(repo).parts
+        if any(name.startswith(".") or name.endswith(".loomb") or name in {"submodules", "third-party", "node_modules"}
+               for name in parts):
+            raise SystemExit(f"{screen}: excluded from the comparison")
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory).resolve()
         baseline, work = root / "baseline", root / "screens"
-        for folder in sorted({screen.parent for screen in screens}):
+        folders = {screen.parent for screen in screens}
+        for folder in sorted(folders):
+            if not folders.isdisjoint(folder.parents):
+                continue
             destination = baseline / folder.relative_to(repo)
             shutil.copytree(folder, destination, ignore=shutil.ignore_patterns("*.loomb"))
         original = contents(baseline)
@@ -62,6 +74,6 @@ if __name__ == "__main__":
     parser.add_argument("swift")
     parser.add_argument("rust")
     parser.add_argument("repo", type=Path)
-    parser.add_argument("manifest", type=Path)
+    parser.add_argument("manifest", type=Path, help="one source path per line, absolute or relative to the working directory")
     args = parser.parse_args()
     raise SystemExit(not compare(args.swift, args.rust, args.repo.resolve(), args.manifest))

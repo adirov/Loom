@@ -30,29 +30,11 @@ public struct LoomViewSwipe {
     public private(set) var deltaX: CGFloat = 0
     public init() {}
     public mutating func wheel(phase: LoomEventPhase, dx: CGFloat, dy: CGFloat, hit: () -> Element?) -> (consumed: Bool, fired: (Element, Int32, Int)?) {
-        if loomRustControls {
-            let old = target, step = loom_view_swipe(UInt64(phase.rawValue), dx, dy, deltaX, old != nil, old?.style.disabled == false, old?.rightToLeft ?? false)
-            deltaX = step.distance
-            target = step.probe ? hit() : step.keep ? old : nil
-            if step.direction != 0, let old, let action = old.style.onSwipe { return (step.consumed, (old, action, Int(step.direction))) }
-            return (step.consumed && (!step.probe || target != nil), nil)
-        }
-        switch phase {
-        case .began:
-            deltaX = 0; target = abs(dy) > abs(dx) ? nil : hit()
-            return (target != nil && dy == 0, nil)
-        case .changed:
-            guard target != nil else { return (false, nil) }
-            if deltaX == 0, abs(dy) > abs(dx) { target = nil; return (false, nil) }
-            deltaX += dx
-            return (deltaX != 0, nil)
-        case .ended:
-            guard let e = target else { return (false, nil) }
-            let dx = deltaX; reset()
-            return (true, Self.triggered(e, dx: dx).map { (e, $0.action, $0.direction) })
-        case .cancelled: reset(); return (false, nil)
-        default: return (false, nil)
-        }
+        let old = target, step = loom_view_swipe(UInt64(phase.rawValue), dx, dy, deltaX, old != nil, old?.style.disabled == false, old?.rightToLeft ?? false)
+        deltaX = step.distance
+        target = step.probe ? hit() : step.keep ? old : nil
+        if step.direction != 0, let old, let action = old.style.onSwipe { return (step.consumed, (old, action, Int(step.direction))) }
+        return (step.consumed && (!step.probe || target != nil), nil)
     }
 
     public mutating func reset() { target = nil; deltaX = 0 }

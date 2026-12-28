@@ -737,21 +737,6 @@ public final class LayoutEngine: LoomLayoutState {
         }
     }
 
-    package func asksNaturalWidth(_ e: Element, within root: Element? = nil) -> Bool {
-        var child = e
-        while child !== root, let parent = child.layoutParent {
-            let style = child.storedStyle
-            if style.width?.isFinite == true || style.maxWidth?.isFinite == true { return false }
-            switch parent.kind {
-            case .hlist, .hscroll: return true
-            case .hstack, .button: if !isFlexible(child, vertical: false), !isRigid(child) { return true }
-            default: break
-            }
-            child = parent
-        }
-        return false
-    }
-
     private func measureFit(_ e: Element, _ children: [Element], _ inner: CGSize) -> (Int, CGSize) {
         var choice = children.count - 1
         var chosen = CGSize.zero

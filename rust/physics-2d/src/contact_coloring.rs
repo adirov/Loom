@@ -85,6 +85,7 @@ impl ContactColoring {
     fn lay_out(&mut self) -> (usize, usize) {
         self.spans.clear();
         let mut points = 0;
+        let tails = self.counts;
         for (key, count) in self.counts.iter_mut().enumerate() {
             self.starts[key] = self.spans.len() as u32;
             let each = key % MOST_POINTS + 1;
@@ -97,8 +98,26 @@ impl ContactColoring {
             *count = 0;
         }
         self.starts[KEYS] = self.spans.len() as u32;
-        self.slots.clear();
         self.slots.resize(self.spans.len() * LANES, -1);
+        for (key, &count) in tails.iter().enumerate() {
+            let n = count as usize;
+            if n == 0 {
+                continue;
+            }
+            let first = self.starts[key] as usize;
+            let end = self.starts[key + 1] as usize;
+            if key / MOST_POINTS == OVERFLOW {
+                for bundle in first..end {
+                    let base = bundle * LANES;
+                    self.slots[base + 1..base + LANES].fill(-1);
+                }
+            } else {
+                let rem = n % LANES;
+                if rem != 0 {
+                    self.slots[(end - 1) * LANES + rem..end * LANES].fill(-1);
+                }
+            }
+        }
         (self.spans.len(), points)
     }
 
@@ -271,5 +290,32 @@ mod tests {
         coloring.place(6, KEYS - 1);
         assert_eq!(&coloring.slots()[..8], &[0, 1, 2, 3, 4, -1, -1, -1]);
         assert_eq!(&coloring.slots()[12..], &[5, -1, -1, -1, 6, -1, -1, -1]);
+    }
+
+    #[test]
+    fn reusing_coloring_clears_only_unoccupied_lanes() {
+        let mut coloring = ContactColoring::default();
+        for &(regular, overflow) in &[(8u32, 2u32), (5, 1), (3, 0), (9, 2), (0, 0)] {
+            coloring.counts[0] = regular;
+            coloring.counts[KEYS - 1] = overflow;
+            let (bundles, _) = coloring.lay_out();
+            for i in 0..regular {
+                coloring.place(100 + i as i32, 0);
+            }
+            for i in 0..overflow {
+                coloring.place(200 + i as i32, KEYS - 1);
+            }
+            let expected_bundles = (regular as usize).div_ceil(LANES) + overflow as usize;
+            assert_eq!(bundles, expected_bundles);
+            let reg_len = (regular as usize).div_ceil(LANES) * LANES;
+            for idx in 0..reg_len {
+                let expected = if idx < regular as usize { 100 + idx as i32 } else { -1 };
+                assert_eq!(coloring.slots()[idx], expected);
+            }
+            for i in 0..overflow as usize {
+                let base = reg_len + i * LANES;
+                assert_eq!(&coloring.slots()[base..base + LANES], &[200 + i as i32, -1, -1, -1]);
+            }
+        }
     }
 }

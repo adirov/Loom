@@ -470,10 +470,7 @@ final class GlassProgramTests: XCTestCase {
         }
     }
 
-    func testTheMetalShaderKeepsTheGlowTablesItHad() {
-        XCTAssertEqual(MetalGlassGlowTables.noise.count, 1024)
-        XCTAssertEqual(MetalGlassGlowTables.shadowTexels.count, 21780)
-        XCTAssertEqual(MetalGlassGlowTables.noise.prefix(8), [74, 170, 167, 178, 128, 128, 147, 117])
+    func testShadowOffsetsSpanTheGlowTexture() {
         XCTAssertEqual(MetalGlassGlowTables.shadows.map { $0.offset + $0.side * $0.side }.max(), 21780)
     }
 }

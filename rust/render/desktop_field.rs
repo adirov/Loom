@@ -16,7 +16,7 @@ use loom_render::{
     runtime::{Align, Bindings, DisplayLayer, Op, PageLayout, Point, Rgba, Size, SpokenField},
     search_icon::IconMark,
 };
-use icu_segmenter::GraphemeClusterSegmenter;
+use icu_segmenter::{GraphemeClusterSegmenter, WordSegmenter};
 use loom_bridge::{GlyphEdges, InstanceId, Letter, Row as TypedRow, Rows, TypingHost};
 use std::{
     cell::{Cell, RefCell},
@@ -41,6 +41,20 @@ thread_local! {
 
 pub(in crate::desktop) fn clusters(text: &str) -> Vec<usize> {
     GraphemeClusterSegmenter::new().segment_str(text).skip(1).collect()
+}
+
+pub(in crate::desktop) fn words(text: &str) -> Vec<usize> {
+    let mut units = 0;
+    let mut letters = text.char_indices().peekable();
+    WordSegmenter::new_dictionary(Default::default())
+        .segment_str(text)
+        .map(|cut| {
+            while let Some((_, letter)) = letters.next_if(|&(at, _)| at < cut) {
+                units += letter.len_utf16();
+            }
+            units
+        })
+        .collect()
 }
 
 impl Laid {
@@ -322,6 +336,7 @@ pub(super) fn paint(
     let rows = typed_rows(layout, layer, rows);
     loom_bridge::set_typing_host(TypingHost {
         clusters,
+        words,
         rows: |request| {
             let Some((field, text)) = request.other else { return laid_rows(request.layout) };
             Laid::find(request.layout, field, |laid| Some(laid.all_rows(text, 0))).unwrap_or_default()

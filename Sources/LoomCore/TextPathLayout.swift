@@ -113,13 +113,6 @@ public enum LoomTextPathLayout {
         return Int(max(8, min(4096, (pathLength / 2).rounded(.up))))
     }
 
-    public static func wrappedStartOffset(rawOffset: CGFloat, pathLength: CGFloat) -> CGFloat {
-        guard rawOffset.isFinite, pathLength.isFinite, pathLength > 0 else { return 0 }
-        var start = rawOffset.truncatingRemainder(dividingBy: pathLength)
-        if start < 0 { start += pathLength }
-        return start == 0 ? 0 : start
-    }
-
     public struct State: Equatable {
         public private(set) var placed: LoomTextPathSpec?
         public private(set) var carried: CGFloat = 0

@@ -26,6 +26,17 @@ use std::{
 const MAX_OVERRIDES: usize = 64;
 const MAX_REPORTED_TEXT: usize = 64 * 1024;
 
+fn reported_text(text: &str) -> Value {
+    if text.len() <= MAX_REPORTED_TEXT {
+        return Value::string(text);
+    }
+    let end = loom_strings::characters(text)
+        .take(MAX_REPORTED_TEXT)
+        .map(str::len)
+        .sum::<usize>();
+    Value::string(&text[..end])
+}
+
 fn now() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -385,15 +396,9 @@ impl Host {
             .map(|record| {
                 let mut entry = record_of(record.report());
                 if !record.diff.is_empty() {
-                    let text = record
-                        .diff
-                        .chars()
-                        .take(MAX_REPORTED_TEXT)
-                        .collect::<String>();
-                    entry.set("diff", Value::string(&text));
+                    entry.set("diff", reported_text(&record.diff));
                 } else if let Some(previous) = self.source_file(&record.id) {
-                    let text = previous.chars().take(MAX_REPORTED_TEXT).collect::<String>();
-                    entry.set("previousSource", Value::string(&text));
+                    entry.set("previousSource", reported_text(&previous));
                 }
                 Value::Record(entry)
             })

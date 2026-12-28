@@ -1217,6 +1217,7 @@ fn flight_catches_new_history_row_and_samples_its_entire_path() {
             }
         }.fillWidth().fillHeight()
         on arrive() { rows.append(7) }
+        on another() { rows.append(8) }
     "##);
     use crate::mac_display;
     let draw = |now, flags| {
@@ -1226,6 +1227,8 @@ fn flight_catches_new_history_row_and_samples_its_entire_path() {
     draw(1., 0);
     let query = |key| super::queries::query(page, &[Input::Text("namedLayer"), Input::Text(key)]).unwrap();
     let old = query("row6");
+    let display = mac_display::open().id;
+    mac_display::slide_tests::sample_rows(display, page, u64::from_le_bytes(old[..8].try_into().unwrap()));
     let known_targets = super::queries::query(page, &[Input::Text("flightKnown"), Input::Text("send")]).unwrap();
     let scroll_id = crate::with_page_snapshot(page, |s| s.session.instances().iter()
         .find(|i| i.kind == loom_runtime::layout::tree::Kind::Scroll as u8).unwrap().identity.0).unwrap();
@@ -1252,7 +1255,6 @@ fn flight_catches_new_history_row_and_samples_its_entire_path() {
     assert_eq!(result[result.len() - 20..result.len() - 16], 1u32.to_le_bytes());
     assert_eq!(&result[result.len() - 16..result.len() - 8], &target[..8]);
     let identity = u64::from_le_bytes(target[..8].try_into().unwrap());
-    let display = mac_display::open().id;
     let route = super::queries::query(page, &[Input::Text("flightRoute"), Input::Int(identity as i64)]).unwrap();
     assert_eq!(&route[..8], &target[8..16]);
     let pair = (u32::from_le_bytes(route[..4].try_into().unwrap()), u32::from_le_bytes(route[4..8].try_into().unwrap()));
@@ -1262,7 +1264,8 @@ fn flight_catches_new_history_row_and_samples_its_entire_path() {
         draw(2. + t * 0.5, 0);
         let (present, repaint) = mac_display::slide_tests::sample_rows(display, page, identity);
         assert!(present > 0, "missing at {tick}");
-        if tick != 0 { assert_eq!(repaint, 0, "repaint at {tick}"); }
+        assert_eq!(repaint, 0, "repaint at {tick}");
+        assert!(!mac_display::slide_tests::follows_scroll(display, page, pair), "double motion at {tick}");
         crate::with_page_snapshot(page, |snap| {
             let scene = snap.display.drawing().unwrap();
             let shown: Vec<_> = scene.commands.iter().enumerate().filter_map(|(i, cmd)| {
@@ -1285,6 +1288,11 @@ fn flight_catches_new_history_row_and_samples_its_entire_path() {
             assert_eq!(shown[shown.len() - 2].y, 205.);
         }).unwrap();
     }
+    ask(page, &[text("send"), num(2.5), list(&[int(1), text("another"), list(&[])])]).unwrap();
+    draw(2.5, 0);
+    mac_display::route(display, page, 0, Some(pair)).unwrap();
+    mac_display::slide_tests::sample_rows(display, page, identity);
+    assert!(mac_display::slide_tests::follows_scroll(display, page, pair));
     mac_display::route(display, page, 0, None).unwrap();
     let (present, repaint) = mac_display::slide_tests::sample_rows(display, page, identity);
     assert!(present > 0);

@@ -237,7 +237,7 @@ extension LoomGlassHost {
         let tier: LoomGlassTier
         switch LoomGlassTierChoice.next(blends: g.blends, tiers: g.tiers.count, limit: LoomGlassTierLayoutPlan.tierLimit, hasRoom: {
             LoomGlassTierChoice.hasRoom(for: f, beside: g.tiers[$0].members, spacing: g.spacing) { $0.placed }
-        }, isCovered: { glassOccluded(l, frame: f, in: gl, tiers: g.tiers) }) {
+        }, isCovered: { gl.owner != nil && glassOccluded(l, frame: f, in: gl, tiers: g.tiers) }) {
         case .refuse: return nil
         case let .join(index): tier = g.tiers[index]
         case .make:
@@ -369,7 +369,7 @@ extension LoomGlassHost {
                 applyGlass(layer, element)
             }
         }, join: { member in
-            if let layer = member.owner as? LoomLayer { _ = joinGlassGroup(member, group, owner: layer) }
+            if let layer = member.owner as? LoomLayer, let tier = joinGlassGroup(member, group, owner: layer), !group.blends { placeGlassMember(member, in: tier) }
         }, belongs: { $0.group === $1 }, order: orderBlendingGlass)
     }
 

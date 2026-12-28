@@ -2,6 +2,7 @@ use super::{Rgba, View, motion::Tone};
 use crate::identity::InstanceId;
 use crate::layout::{page::PageLayout, tree::NIL};
 use loom_motion::Curve;
+use std::collections::HashMap;
 
 #[derive(Default)]
 pub(crate) struct RowMoves {
@@ -111,10 +112,28 @@ impl PageLayout {
         if !self.row_moves.fades && self.row_moves.backdrop.is_none() {
             return;
         }
+        let use_index = places.len() > 8;
+        let list_by_id: Option<HashMap<InstanceId, u32>> = use_index.then(|| {
+            let mut map = HashMap::with_capacity(self.lists.len());
+            for &list in &self.lists {
+                map.entry(self.identity(list)).or_insert(list);
+            }
+            map
+        });
+        let mut keys_by_list: HashMap<u32, HashMap<u64, usize>> = HashMap::new();
         for &(id, index) in places {
-            let Some(list) = self.lists.iter().copied().find(|&list| self.identity(list) == id) else { continue };
+            let Some(list) = list_by_id
+                .as_ref()
+                .map_or_else(|| self.lists.iter().copied().find(|&list| self.identity(list) == id), |map| map.get(&id).copied())
+            else { continue };
             let Some(&key) = self.facts.get(&id).and_then(|known| known.facts.keys.get(index as usize)) else { continue };
-            let Some(old) = self.row_index(list, key) else { continue };
+            let old = if use_index {
+                let index_map = keys_by_list.entry(list).or_insert_with(|| build_key_index(self, list));
+                index_map.get(&key).copied()
+            } else {
+                self.row_index(list, key)
+            };
+            let Some(old) = old else { continue };
             let row = self.built_row(list, old);
             let place = self.row_place(list, old).map(|place| Place { is_seen: place.is_seen && row.is_some(), ..place });
             let parts = row.map_or_else(Vec::new, |row| self.drawn_parts(row));
@@ -129,11 +148,19 @@ impl PageLayout {
         let Some(curve) = curve else { return Vec::new() };
         let (mut leaving, mut coming, mut lifted) = (Vec::new(), Vec::new(), Vec::new());
         let lifts = self.row_moves.backdrop.as_deref().and_then(|token| self.theme.resolve_color(token)).is_some();
+        let use_index = noted.len() > 8;
+        let mut keys_by_list: HashMap<u32, HashMap<u64, usize>> = HashMap::new();
         for Noted { list, key, place, parts } in noted {
             if !self.has(list) {
                 continue;
             }
-            let Some(index) = self.row_index(list.element, key) else { continue };
+            let index = if use_index {
+                let index_map = keys_by_list.entry(list.element).or_insert_with(|| build_key_index(self, list.element));
+                index_map.get(&key).copied()
+            } else {
+                self.row_index(list.element, key)
+            };
+            let Some(index) = index else { continue };
             let drawn = self.built_row(list.element, index).map_or_else(Vec::new, |row| self.drawn_parts(row));
             if lifts {
                 lifted.extend(drawn.iter().map(|&part| self.view(part)));
@@ -218,6 +245,20 @@ impl PageLayout {
     fn row_index(&self, list: u32, key: u64) -> Option<usize> {
         self.keys.get(&list)?.1.iter().position(|&known| known == key)
     }
+}
+
+fn build_key_index(page: &PageLayout, list: u32) -> HashMap<u64, usize> {
+    let Some((_, keys)) = page.keys.get(&list) else {
+        return HashMap::new();
+    };
+    let mut map = HashMap::with_capacity(keys.len());
+    for (pos, &key) in keys.iter().enumerate() {
+        map.entry(key).or_insert(pos);
+    }
+    map
+}
+
+impl PageLayout {
 
     fn built_row(&self, list: u32, index: usize) -> Option<u32> {
         let tree = &self.layout.tree;

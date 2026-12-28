@@ -58,7 +58,7 @@ public class LoomSearchField: LoomSearchFieldBase {
 
     public func installEditorPolicy(_ document: Document) {
         guard editorOnly else { return }
-        loomEditorPolicy = LoomRuntime(document: document, trust: .app)
+        loomEditorPolicy = LoomRuntime(document: document, trust: .app, openSession: { LoomRustSession($0) })
     }
 
     public func makeLoomPresentation(document: Document) -> LoomView {

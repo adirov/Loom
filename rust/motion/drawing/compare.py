@@ -1,3 +1,4 @@
+import gzip
 import os
 import re
 import random
@@ -13,7 +14,11 @@ sources = crate.parents[1] / "Sources"
 out = Path(sys.argv[1]).resolve()
 out.mkdir(parents=True, exist_ok=True)
 def source(path):
-    return re.sub(r"^import Loom\w+\n", "", (sources / path).read_text(), flags=re.M)
+    if path == "LoomCore/SwipeMotion.swift":
+        text = subprocess.check_output(["git", "show", f"9821549fe3e049309e1ea16ecc552427d45d9340:Sources/{path}"], cwd=crate, text=True)
+    else:
+        text = (sources / path).read_text()
+    return re.sub(r"^import Loom\w+\n", "", text, flags=re.M)
 
 def declaration(path, start):
     text = source(path).split(start, 1)[1]
@@ -34,7 +39,9 @@ if os.getenv("FW_LANE"):
 else:
     subprocess.run(command, check=True)
 subprocess.run(["cargo", "build", "--offline", "--release", "-j", "5", "--example", "swipe_drawing", "--target-dir", out / "rust"], cwd=crate, check=True)
-swift_rows, rust_rows = [subprocess.check_output([path]).splitlines() for path in [swift, out/"rust/release/examples/swipe_drawing"]]
+with gzip.open(here / "swipe.txt.gz") as recording:
+    swift_rows = recording.read().splitlines()
+rust_rows = subprocess.check_output([out / "rust/release/examples/swipe_drawing"]).splitlines()
 from itertools import zip_longest
 for line, (a,b) in enumerate(zip_longest(swift_rows, rust_rows),1):
     if a != b:

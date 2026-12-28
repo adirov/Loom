@@ -157,10 +157,15 @@ impl TextEdit {
         })
     }
 
-    pub(crate) fn unmasked(&self, text: &str) -> Self {
+    pub(crate) fn unmasked_selection(&self, text: &str) -> (usize, usize) {
         let unit = |dots| loom_strings::characters(text).take(dots).map(|character| character.encode_utf16().count()).sum();
+        (unit(self.anchor()), unit(self.caret()))
+    }
+
+    pub(crate) fn unmasked(&self, text: &str) -> Self {
         let mut edit = Self::new(text, 0, self.multiline);
-        edit.select(unit(self.anchor()), unit(self.caret()));
+        let (anchor, caret) = self.unmasked_selection(text);
+        edit.select(anchor, caret);
         edit
     }
 

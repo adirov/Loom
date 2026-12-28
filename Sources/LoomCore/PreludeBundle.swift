@@ -173,8 +173,6 @@ package struct LoomWordFilter {
         for index in bits.indices { bits[index] |= other.bits[index] }
     }
 
-    package func mayContain(_ word: LoomWord) -> Bool { mayContain(word.hash) }
-
     fileprivate static func hash(_ hash: UInt64, _ byte: UInt8) -> UInt64 { hash &* 31 &+ UInt64(byte) }
 
     private static func bit(_ hash: UInt64) -> Int { Int(truncatingIfNeeded: (hash &* 0x9E37_79B9_7F4A_7C15) >> 50) }

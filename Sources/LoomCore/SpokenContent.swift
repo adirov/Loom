@@ -47,17 +47,10 @@ public struct LoomSpokenContent {
     public func named(_ label: String) -> (label: String, details: [String]) { label.isEmpty ? (parts.first ?? "", Array(parts.dropFirst())) : (label, []) }
 
     public static func isChevron(_ character: Character) -> Bool {
-        if loomRustControls { return character.unicodeScalars.count == 1 && loom_access_chevron(character.unicodeScalars.first?.value ?? 0) }
-        return character == ">" || character == "›" || character == "→" || character == "❯"
+        return character.unicodeScalars.count == 1 && loom_access_chevron(character.unicodeScalars.first?.value ?? 0)
     }
 
     public static func trimmed(_ text: String) -> String {
-        if loomRustControls { return LoomAccessibilityRole.trimmed(text, chevrons: true) }
-        var result = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        while let last = result.last, isChevron(last), result.count > 1 {
-            result.removeLast()
-            result = result.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        return result
+        return LoomAccessibilityRole.trimmed(text, chevrons: true)
     }
 }

@@ -15,9 +15,6 @@ extension LoomSyntax {
     }
 
     private static let componentKeyword: [UInt8] = Array("component".utf8)
-    private static let stateKeyword: [UInt8] = Array("state".utf8)
-    private static let letKeyword: [UInt8] = Array("let".utf8)
-    private static let varKeyword: [UInt8] = Array("var".utf8)
 
     public static func components(_ source: String) -> [LoomComponentInfo] {
         let utf8 = source.utf8, end = source.utf8.endIndex
@@ -70,34 +67,6 @@ extension LoomSyntax {
         return strings + comments.map { $0.0..<$0.1 }
     }
 
-    public static func stateSlots(_ source: String) -> [String] {
-        let utf8 = source.utf8, end = source.utf8.endIndex
-        var slots: [String] = []
-        var i = utf8.startIndex
-        while i < end {
-            let kwStart = skipWhitespace(source, from: i)
-            guard kwStart < end else { break }
-            let afterKeyword: String.UTF8View.Index?
-            switch utf8[kwStart] {
-            case 0x73: afterKeyword = matchASCII(utf8, at: kwStart, literal: stateKeyword)
-            case 0x6C: afterKeyword = matchASCII(utf8, at: kwStart, literal: letKeyword)
-            case 0x76: afterKeyword = matchASCII(utf8, at: kwStart, literal: varKeyword)
-            default: afterKeyword = nil
-            }
-            if let afterKeyword {
-                let nameStart = skipWhitespace(source, from: afterKeyword)
-                if nameStart > afterKeyword && nameStart < end && isASCIIWordStart(utf8[nameStart]) {
-                    let nameEnd = skipWordChars(source, from: utf8.index(after: nameStart))
-                    slots.append(String(source[nameStart ..< nameEnd]))
-                    i = advanceToNextLineStart(source, from: nameEnd)
-                    continue
-                }
-            }
-            i = advanceToNextLineStart(source, from: kwStart)
-        }
-        return slots
-    }
-
     private static func matchASCII(_ utf8: String.UTF8View, at index: String.UTF8View.Index, literal: [UInt8]) -> String.UTF8View.Index? {
         var i = index
         let end = utf8.endIndex
@@ -146,29 +115,6 @@ extension LoomSyntax {
             }
         }
         return i
-    }
-
-    private static func advanceToNextLineStart(_ source: String, from index: String.UTF8View.Index) -> String.UTF8View.Index {
-        let utf8 = source.utf8, end = source.utf8.endIndex
-        var i = index
-        while i < end {
-            let b = utf8[i]
-            if b == 0x0A || b == 0x0B || b == 0x0C { return utf8.index(after: i) }
-            if b == 0x0D {
-                let next = utf8.index(after: i)
-                if next < end && utf8[next] == 0x0A { return utf8.index(after: next) }
-                return next
-            }
-            if b >= 0x80, let scalarIndex = i.samePosition(in: source.unicodeScalars) {
-                let scalar = source.unicodeScalars[scalarIndex]
-                let next = source.unicodeScalars.index(after: scalarIndex)
-                if scalar.value == 0x85 || scalar.value == 0x2028 || scalar.value == 0x2029 { return next }
-                i = next
-                continue
-            }
-            i = utf8.index(after: i)
-        }
-        return end
     }
 
     private static func parseComponentParameters(_ source: String, start: String.UTF8View.Index, end: String.UTF8View.Index) -> [String] {
@@ -222,5 +168,4 @@ extension LoomSyntax {
         }
         return String(source[s ..< e])
     }
-
 }

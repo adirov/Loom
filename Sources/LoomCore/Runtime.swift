@@ -577,6 +577,7 @@ public final class Element {
     }
 
     func updateOpacity(_ v: Value) { styleValue.opacity = Style.opacity(v) }
+    package func attach(to parent: Element) { self.parent = parent; parent.storedChildren.append(self) }
     var storedChildren: [Element] = []
     private var storedParent: UnownedElement?
     public internal(set) var children: [Element] {
@@ -1978,21 +1979,6 @@ public final class LoomRuntime {
         mark(e, .children, sameRowOrder: true)
         addDepsUp(e, from: row)
         noteLazyRowWindow(e)
-        return row
-    }
-
-    package func borrowRow(_ e: Element, row i: Int) -> Element? {
-        let node = nodes[Int(e.node)], kept = pending
-        guard !isPreparingLazyRowResource else { return nil }
-        let current: Value? = if pageSession != nil, case let .expr(expr)? = node.prop(.items) {
-            item(of: eval(expr, e.scope), at: i)
-        } else { forEachItem(e, node: node, at: i) }
-        guard let item = current else { return nil }
-        meterEnter()
-        defer { pending = kept; meterLeave() }
-        let row = makeRow(e, node: node, item: item, index: i, borrowed: true)
-        dropGeometryTargets(in: row)
-        liveElements -= unregisterSubtree(row)
         return row
     }
 
@@ -5394,15 +5380,16 @@ public final class LoomRuntime {
         return scope
     }
 
-    private func makeRow(_ e: Element, node: Node, item: Value, index: Int, borrowed: Bool = false) -> Element {
+    private func makeRow(_ e: Element, node: Node, item: Value, index: Int) -> Element {
         let scope = rowScope(e, node: node, item: item, index: index)
         let row = Element(node: e.node, kind: .group, scope: scope)
         row.parent = e
         row.key = rowKey(node, scope: scope, item: item)
+        stats.elements += 1
         liveElements += 1
-        if !borrowed { stats.elements += 1; prepareLazyRowResources(row, list: e, item: item) }
+        prepareLazyRowResources(row, list: e, item: item)
         row.children = buildElements(node.children) { instantiate($0, scope: scope, parent: row) }
-        if !borrowed { recomputeSubtree(row) }
+        recomputeSubtree(row)
         return row
     }
 
@@ -8240,7 +8227,6 @@ final class HostEnvironment: LoomEnvironment, LoomSeedObserver {
     func seed(_ value: Int) { (inner as? LoomSeedObserver)?.seed(value) }
     var inner: LoomEnvironment?
     let pure: [(([Value]) -> Value)?]
-    let regexPrograms = LoomRegex.ProgramCache()
 
     init(inner: LoomEnvironment?, pure: [(([Value]) -> Value)?]) {
         self.inner = inner

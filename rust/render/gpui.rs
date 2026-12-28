@@ -315,16 +315,17 @@ impl Presenter {
         });
         super::swap(&mut self.stage);
         glass::set_window_effects(effects);
+        super::retire(&mut self.stage);
         if committed.is_err() {
-            self.stage = Stage::default();
+            super::retire(&mut std::mem::take(&mut self.stage));
             self.rows[0].clear();
         }
         committed
     }
 
     pub fn paint(&mut self, window: &mut Window, app: &mut App) {
-        super::swap(&mut self.stage);
         super::sweep(app, window);
+        super::swap(&mut self.stage);
         if let Some(scene) = &self.scene {
             scene.paint(window, app);
         }
@@ -338,6 +339,7 @@ impl Drop for Presenter {
             super::swap(&mut self.stage);
             drop(self.scene.take());
             super::swap(&mut self.stage);
+            super::retire(&mut self.stage);
         });
     }
 }

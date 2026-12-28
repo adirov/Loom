@@ -2521,6 +2521,24 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         return true
     }
 
+    func rowTree(_ id: String) -> Element? {
+        guard var reply = answer([.string("rowTree"), .string(id)], geometry: true, allowsPending: true, awake: true), let frame = reply.rect() else { return nil }
+        var elements: [Element] = []
+        while !reply.isAtEnd {
+            guard let parent = reply.count(), elements.isEmpty || elements.indices.contains(parent), let node = reply.count(), let kind = reply.byte(),
+                  let direction = reply.byte(), let choice = reply.count(), let rect = reply.rect(), let size = reply.count(), var target = reply.slice(size),
+                  let item = readTarget(&target, node: node, inspecting: true), item.kind.rawValue == kind else { return nil }
+            item.adoptRustFrame(rect, direction: direction, choice: choice, rendered: true)
+            if item.hasExtendedStyle { LoomView.notePose(item, LoomView.localPose(item) != nil) }
+            if !elements.isEmpty { item.attach(to: elements[parent]) }
+            elements.append(item)
+        }
+        guard let row = elements.first else { return nil }
+        row.adoptSlot(frame, under: nil)
+        row.renderObject = BorrowedLayer(row)
+        return row
+    }
+
     func motionRow(_ id: String) -> Element? {
         guard var reply = answer([.string("motionRow"), .string(id)], geometry: true, allowsPending: true, awake: true),
               let node = reply.integer(4), let frame = reply.rect(), let row = readTarget(&reply, node: Int(node), inspecting: true) else { return nil }

@@ -1148,6 +1148,26 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
             let frames = props.iter().rev().find(|p| p.key == host::KEYFRAMES_KEY)?;
             w.value(session.values(), frames.value, 0)?;
         }
+        [Input::Text("rowTree"), Input::Text(name)] => {
+            let at = page.named_instance(name)?;
+            let frame = page.inspected_frame(at).ok()?;
+            let snapshot = page.snapshot().ok()?;
+            let session = snapshot.session;
+            let tree = &snapshot.layout.layout.tree;
+            w.floats(&[frame.x, frame.y, frame.width, frame.height])?;
+            for (index, item) in session.instances().iter().enumerate().skip(at as usize) {
+                if index as u32 != at && item.parent.is_none_or(|parent| parent < at) {
+                    break;
+                }
+                let node = snapshot.layout.element(index).filter(|element| tree.is_live(*element)).map(|element| tree.n(element));
+                w.u32(item.parent.unwrap_or(at).saturating_sub(at))?;
+                write_page_frame(item, node, false, &mut w)?;
+                let start = w.0.len();
+                w.u32(0)?;
+                write_target(session, index as u32, &mut w)?;
+                close_record(&mut w.0, start)?;
+            }
+        }
         [Input::Text("motionRow"), Input::Text(name)] => {
             let at = page.named_instance(name)?;
             let frame = page.inspected_frame(at).ok()?;

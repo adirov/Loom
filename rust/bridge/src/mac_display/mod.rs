@@ -225,6 +225,7 @@ struct Presenter {
     spare: Tree,
     counts: tree::Ordinals,
     routes: Vec<u64>,
+    flight_origins: Vec<(u64, f64)>,
     held: Vec<u64>,
     first_child: Map<(usize, u32), (usize, u64)>,
     by_place: Map<tree::Key, usize>,
@@ -865,6 +866,29 @@ struct OwnBlur {
     shadow: Option<([f64; 2], f64, [f64; 4])>,
 }
 
+fn grouped_panel(tree: &Tree, groups: &[(usize, usize, usize)], parent: usize, owner: usize, first: usize, mut frame: [f64; 4], spacing: f64) -> Option<[f64; 4]> {
+    if parent != owner {
+        if groups.last()?.1 != parent { return None; }
+        let at = groups.iter().rposition(|g| g.1 == owner)?;
+        for &(_, layer, _) in &groups[at + 1..] {
+            let node = &tree.nodes[layer].1;
+            let t = node.style.args;
+            if node.style.kind != 6 || t[..4] != [1., 0., 0., 1.] || node.looped.is_some() { return None; }
+            frame[0] += t[4];
+            frame[1] += t[5];
+        }
+    }
+    if spacing == 0. {
+        let [left, top, width, height] = frame;
+        for (_, node) in &tree.nodes[first..] {
+            if matches!(node.style.kind, GLASS_GROUP | 40 | 6) { continue; }
+            let [x, y, w, h] = node.style.frame;
+            if x < left + width && y < top + height && x + w > left && y + h > top { return None; }
+        }
+    }
+    Some(frame)
+}
+
 fn local_transform([a, b, c, d, tx, ty]: [f64; 6], x: f64, y: f64) -> [f64; 6] {
     let local = |v: f64| (v * 1e6).round() / 1e6;
     [a, b, c, d, local(tx + x * a + y * c - x), local(ty + x * b + y * d - y)]
@@ -1213,7 +1237,7 @@ impl Presenter {
             }
             while let Some((range, _)) = scene.glass_groups.get(containers.len()) {
                 if range.start as usize > i { break; }
-                containers.push((parent, tree.nodes.get(parent)?.1.children.len(), None));
+                containers.push((parent, tree.nodes.get(parent)?.1.children.len(), tree.nodes.len(), None));
             }
             let item = s.session.instances().get(cmd.instance as usize)?;
             debug_assert_eq!(item.identity.0 >> COPY_SHIFT, 0);
@@ -1463,10 +1487,12 @@ impl Presenter {
                     style.rect(snap_frame(panel?.frame));
                     node.resource = s.resources;
                     if let Some((_, glass)) = surface
-                        && let Some(index) = scene.blending_group(s.session, i, glass)
-                        && let Some((owner, start, container)) = containers.get_mut(index)
-                        && *owner == parent
+                        && let Some(index) = scene.hosted_glass_group(s.session, i, glass)
+                        && let Some((owner, start, first, container)) = containers.get_mut(index)
+                        && let Some(placed) = grouped_panel(&tree, &groups, parent, *owner, *first, style.frame, scene.glass_groups[index].1)
                     {
+                        style.frame = placed;
+                        parent = *owner;
                         let (instance, frame) = scene.glass_group_hosts[index];
                         let frame = snapped(frame, scale);
                         parent = if let Some(at) = *container {
@@ -3075,10 +3101,17 @@ fn picker_paint(scene: &Scene, at: usize) -> Option<(Step, Option<Shell>)> {
 }
 
 fn named(page: u64, node: u32, ordinal: u32) -> Option<u64> {
+    with_named(page, node, ordinal, |s, at| s.session.instances()[at].identity.0)
+}
+
+fn with_named<T>(
+    page: u64, node: u32, ordinal: u32,
+    read: impl FnOnce(&loom_runtime::page::Snapshot<'_, '_>, usize) -> T,
+) -> Option<T> {
     with_page_snapshot(page, |s| {
         let list = s.session.instances();
         let mut same = (0..list.len()).filter(|&at| list[at].node.0 == node);
-        same.find(|&at| name(list, at) == ordinal).map(|at| list[at].identity.0)
+        same.find(|&at| name(list, at) == ordinal).map(|at| read(&s, at))
     })?
 }
 
@@ -3148,11 +3181,18 @@ pub(crate) fn route(handle: u64, page: u64, index: usize, element: Option<(u32, 
         if index >= MOST_ROUTES {
             return None;
         }
-        let identity = named(page, node, ordinal).unwrap_or(u64::MAX);
+        let identity = with_named(page, node, ordinal, |s, at| {
+            let id = s.session.instances()[at].identity.0;
+            if !state.routes.contains(&id) && let Some(y) = crate::page::flights::origin(s, at) {
+                state.flight_origins.push((id, y));
+            }
+            id
+        }).unwrap_or(u64::MAX);
         routes.resize(routes.len().max(index + 1), u64::MAX);
         routes[index] = identity;
     }
     if state.routes != routes {
+        state.flight_origins.retain(|(id, _)| routes.contains(id));
         state.routes = routes;
         state.stamp = None;
     }

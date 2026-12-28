@@ -31,18 +31,18 @@ public extension DocumentEventHost {
     static var windowInputHandler: String { "windowInput" }
 
     func reportLiveScroll(_ e: Element, started: Bool) {
-        let offset = loomRustControls ? e.scrollPosition : e.scrollOffset.y
-        let event = loomRustControls ? loom_scroll_event(started ? 1 : 3, e.kind == .scroll, followsLiveScroll, documentLiveScroll === e, offset, documentLiveScrollOffset) : nil
-        guard event.map({ $0 != 0 }) ?? (e.kind == .scroll && followsLiveScroll) else { return }
-        if event.map({ $0 == 1 }) ?? started { documentLiveScroll = e; documentLiveScrollOffset = offset }
-        else { guard event != nil || documentLiveScroll === e else { return }; documentLiveScroll = nil }
+        let offset = e.scrollPosition
+        let event = loom_scroll_event(started ? 1 : 3, e.kind == .scroll, followsLiveScroll, documentLiveScroll === e, offset, documentLiveScrollOffset)
+        guard event != 0 else { return }
+        if event == 1 { documentLiveScroll = e; documentLiveScrollOffset = offset }
+        else { documentLiveScroll = nil }
         liveScrolled(e, started: started)
         reportDocumentEvent(Self.liveScrollHandler, [.string(started ? "began" : "ended"), .double(Double(offset)), scrollIdentifier(e), .double(documentEventTime)], now: true)
     }
 
     func reportLiveScrollStep(_ e: Element, now: Bool = true) {
-        let offset = loomRustControls ? e.scrollPosition : e.scrollOffset.y
-        guard loomRustControls ? loom_scroll_event(2, e.kind == .scroll, true, documentLiveScroll === e, offset, documentLiveScrollOffset) == 2 : offset != documentLiveScrollOffset else { return }
+        let offset = e.scrollPosition
+        guard loom_scroll_event(2, e.kind == .scroll, true, documentLiveScroll === e, offset, documentLiveScrollOffset) == 2 else { return }
         documentLiveScrollOffset = offset
         reportDocumentEvent(Self.liveScrollHandler, [.string("changed"), .double(Double(offset)), scrollIdentifier(e), .double(documentEventTime)], now: now)
     }

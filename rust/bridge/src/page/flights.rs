@@ -20,7 +20,7 @@ struct Target {
     hold: f64,
 }
 
-fn matches(session: &Session<'_>, at: usize, name: &str) -> Option<(f64, ControlRect)> {
+fn matches(session: &Session<'_>, at: usize, name: Option<&str>) -> Option<(f64, ControlRect)> {
     let props = session.instances()[at].properties.slice(session.properties())?;
     let Value::Record(record) = props.iter().rev().find(|p| p.key == FLIGHT_TARGET)?.value else {
         return None;
@@ -33,7 +33,8 @@ fn matches(session: &Session<'_>, at: usize, name: &str) -> Option<(f64, Control
             .copied()
     };
     let Value::String(id) = field("id")? else { return None };
-    if values.string(id).ok()? != name || name.is_empty() {
+    let id = values.string(id).ok()?;
+    if id.is_empty() || name.is_some_and(|name| id != name) {
         return None;
     }
     let hold = field("hold")
@@ -48,6 +49,11 @@ fn matches(session: &Session<'_>, at: usize, name: &str) -> Option<(f64, Control
         inset = flight::target(&[x, y, w, h].map(|v| values.double(v).unwrap_or(f64::NAN)));
     }
     Some((hold, inset))
+}
+
+pub(crate) fn origin(s: &Snapshot<'_, '_>, at: usize) -> Option<f64> {
+    matches(s.session, at, None)?;
+    Some(mac_display::frame_on_page(&s.layout.layout.tree, s.layout.element(at)?).y)
 }
 
 fn handler(session: &Session<'_>, mut at: u32) -> Option<u32> {
@@ -102,7 +108,7 @@ fn place(s: &Snapshot<'_, '_>, at: usize, known: Option<&HashSet<u64>>) -> Optio
 
 pub(super) fn known(s: &Snapshot<'_, '_>, name: &str, out: &mut Writer) -> Option<()> {
     for (at, item) in s.session.instances().iter().enumerate() {
-        if matches(s.session, at, name).is_some()
+        if matches(s.session, at, Some(name)).is_some()
             || (item.kind == Kind::Scroll as u8 && s.layout.element(at).is_some_and(|element| at_bottom(s, element)))
         {
             out.u64(item.identity.0)?;
@@ -162,7 +168,7 @@ pub(super) fn deliver(live: &mut LivePage, args: &[Input<'_>], out: &mut Writer)
     let mut spots = Vec::new();
     if !live.surface.reduces_motion {
         for (at, item) in s.session.instances().iter().enumerate() {
-            let Some((hold, inset)) = matches(s.session, at, name) else {
+            let Some((hold, inset)) = matches(s.session, at, Some(name)) else {
                 continue;
             };
             if known.contains(&item.identity.0) {

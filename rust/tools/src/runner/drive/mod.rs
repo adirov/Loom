@@ -542,6 +542,10 @@ fn target(screen: &Screen<'_>, rows: &[Row], request: &Value, key: &str) -> Resu
         .iter()
         .find(|r| r.fields.string("path") == Some(path))
         .ok_or_else(|| format!("stale element {path}"))?;
+    let id = string(screen, row.index, PropKey::Id);
+    if let Some(reason) = screen.hidden_reason(row.index, &id, false) {
+        return Err(reason);
+    }
     if !row.fields.field("visible").is_truthy() {
         return Err("it is hidden".into());
     }

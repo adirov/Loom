@@ -3515,7 +3515,8 @@ impl<'doc> Page<'doc> {
             };
             self.layout.point(&self.session, pointed)?;
             let in_front = state.typing.as_ref().map(|_| !surface.inactive);
-            self.layout.focus_outline_at(&self.session, focus, &mut state.view, surface.now, field, in_front)?;
+            let typing = state.typing.as_mut().zip(state.typing_system);
+            self.layout.focus_outline_at(&self.session, focus, &mut state.view, surface.now, field, in_front, typing)?;
             self.layout.follow_held_token(&self.session)?;
         }
         self.layout.follow_misspelled(&self.session)?;

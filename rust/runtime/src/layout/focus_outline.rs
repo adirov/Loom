@@ -4,6 +4,8 @@ use crate::controls::{
     field::TextEdit,
     field_display::{ActiveField, Blink, FieldUpdate},
     field_label::mask,
+    input_keys::System,
+    typing::Typing,
     pickers::{TimeKey, TimePicker, TimeValue, time_key_name},
     token_input::{TokenKey, token_keys},
 };
@@ -49,7 +51,7 @@ impl PageLayout {
         focus: Option<u32>,
         controls: &mut ControlPage,
     ) -> Result<()> {
-        self.focus_outline_at(session, focus, controls, 0., None, None)
+        self.focus_outline_at(session, focus, controls, 0., None, None, None)
     }
 
     pub fn focus_outline_in_window(
@@ -59,7 +61,7 @@ impl PageLayout {
         controls: &mut ControlPage,
         key_window: bool,
     ) -> Result<()> {
-        self.focus_outline_at(session, focus, controls, 0., None, Some(key_window))
+        self.focus_outline_at(session, focus, controls, 0., None, Some(key_window), None)
     }
 
     pub fn field_time(&self) -> Option<f64> {
@@ -254,13 +256,14 @@ impl PageLayout {
         time: f64,
         update: Option<FieldUpdate<'_>>,
         window: Option<bool>,
+        typing: Option<(&mut Typing, System)>,
     ) -> Result<()> {
         if focus.is_none() && self.outline.is_none() && self.open_searches.is_empty() && self.search_turns.is_empty() {
-            return self.move_focus_outline(session, focus, controls, time, update, window);
+            return self.move_focus_outline(session, focus, controls, time, update, window, typing);
         }
         self.search_turns.retain(|&(_, start)| time < start + SEARCH_SLIDE);
         let before = self.search_opens();
-        self.move_focus_outline(session, focus, controls, time, update, window)?;
+        self.move_focus_outline(session, focus, controls, time, update, window, typing)?;
         let after = self.search_opens();
         let (at, before_step, latest) = self.outlined;
         let same_data = session.revision() == if at == time { before_step } else { latest };
@@ -294,6 +297,7 @@ impl PageLayout {
         time: f64,
         update: Option<FieldUpdate<'_>>,
         window: Option<bool>,
+        typing: Option<(&mut Typing, System)>,
     ) -> Result<()> {
         self.follow_searches(session, focus)?;
         let held = focus.and_then(|instance| session.instances().get(instance as usize)).map(|node| node.identity);
@@ -308,7 +312,7 @@ impl PageLayout {
                 && !target.control.disabled
             {
                 if target.control.kind == Kind::Field {
-                    return self.focus_field(session, instance, time, update, window);
+                    return self.focus_field(session, instance, time, update, window, typing);
                 }
                 if let Some(ring) = scene.ring(instance, self.paint(element).radius, |id| {
                     scene.placed_focus_frame(id, true)
@@ -332,6 +336,7 @@ impl PageLayout {
         time: f64,
         update: Option<FieldUpdate<'_>>,
         window: Option<bool>,
+        typing: Option<(&mut Typing, System)>,
     ) -> Result<()> {
         let node = &session.instances()[instance as usize];
         let props = node
@@ -426,8 +431,8 @@ impl PageLayout {
             let multiline = props
                 .iter()
                 .any(|p| p.key == 27 && values.integer(p.value).unwrap_or(1) > 1);
-            let text = if secure { mask(&typed)? } else { typed };
-            TextEdit::new(&text, 0, multiline)
+            let masked = secure.then(|| mask(&typed)).transpose()?;
+            TextEdit::new(masked.as_deref().unwrap_or(&typed), 0, multiline)
         };
         let waiting = self.tokens.waiting.take_if(|(field, _)| *field == identity).map(|(_, token)| token);
         let held = old.filter(|old| old.edit.stands_as(&edit)).and_then(|old| old.token);
@@ -437,6 +442,13 @@ impl PageLayout {
         };
         if waiting.is_some() {
             edit.select(0, 0);
+        }
+        if let Some((typing, system)) = typing
+            && typing.identity == identity && typing.secure() != secure
+        {
+            *typing = Typing::field(identity, &typed, edit.multiline, typing.editor.edit.limit, system, secure);
+            let (anchor, caret) = if secure { edit.unmasked_selection(&typed) } else { (edit.anchor(), edit.caret()) };
+            typing.editor.edit.select(anchor, caret);
         }
         self.field_hold.take_if(|(field, _)| *field != identity);
         let hold = self.field_hold.map(|(_, hold)| hold).unwrap_or_default();

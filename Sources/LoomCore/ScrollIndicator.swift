@@ -21,22 +21,18 @@ public enum LoomScrollIndicator {
     public static var style: Style?
 
     public static func trackInsets(scroller: (top: CGFloat, bottom: CGFloat), chrome: (top: CGFloat, bottom: CGFloat), style: Style?) -> (top: CGFloat, bottom: CGFloat) {
-        if loomRustControls {
-            let result = loom_indicator_insets(indicator(style), scroller.top, scroller.bottom, chrome.top, chrome.bottom)
-            return (CGFloat(result.x), CGFloat(result.y))
-        }
-        return (style?.top.map { max(scroller.top, chrome.top) + $0 } ?? scroller.top,
-         style?.bottom.map { max(scroller.bottom, chrome.bottom) + $0 } ?? scroller.bottom)
+        let result = loom_indicator_insets(indicator(style), scroller.top, scroller.bottom, chrome.top, chrome.bottom)
+        return (CGFloat(result.x), CGFloat(result.y))
     }
 
     public static func width(expanded: Bool, style: Style?) -> CGFloat {
-        loomRustControls ? loom_indicator_width(indicator(style), expanded) : expanded ? style?.hoverWidth ?? max(LoomScroller.hoverWidth, style?.width ?? 0) : style?.width ?? LoomScroller.width
+        loom_indicator_width(indicator(style), expanded)
     }
 
-    public static func inset(style: Style?) -> CGFloat { loomRustControls ? loom_indicator_inset(indicator(style)) : style?.inset ?? LoomScroller.inset }
+    public static func inset(style: Style?) -> CGFloat { loom_indicator_inset(indicator(style)) }
 
     public static func radius(width: CGFloat, expanded: Bool, style: Style?) -> CGFloat {
-        loomRustControls ? loom_indicator_radius(indicator(style), width, expanded) : expanded ? width / 2 : min(style?.radius ?? width / 2, width / 2)
+        loom_indicator_radius(indicator(style), width, expanded)
     }
 
     public static func color(dark: Bool, style: Style?) -> LoomColor? { dark ? style?.night : style?.day }

@@ -13,8 +13,6 @@ public struct LoomPreludeComposition {
 
     public var text: String { bundle?.text ?? plain }
 
-    public var isBundle: Bool { bundle != nil }
-
     public func appending(_ definition: String, declaring name: String) -> LoomPreludeComposition {
         var next = self
         if var bundle = next.bundle {

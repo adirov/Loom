@@ -416,9 +416,8 @@ final class ShaderLanguageTests: XCTestCase {
     func testGeneratedMetalCompiles() throws {
         var shaders: [LoomShaderInfo] = []
         for (name, source) in try Self.builtInCorpus() {
-            guard let program = try? LoomShaderLanguage.compile(source, name: name), var info = LoomShaderCode.analyze(name: name, source: source, line: 1) else { continue }
-            info.source = program.metalSource(name: name)
-            shaders.append(info)
+            guard let program = try? LoomShaderLanguage.compile(source, name: name) else { continue }
+            shaders.append(LoomShaderInfo(name: name, kind: program.kind.rawValue, argCount: 0, colorArgs: [], source: program.metalSource(name: name), line: 1))
         }
         let dir = try temporaryFolder()
         let file = dir.appendingPathComponent("all.metal")

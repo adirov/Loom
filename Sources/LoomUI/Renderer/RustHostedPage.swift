@@ -398,7 +398,7 @@ final class RustHostedPage {
     func ring(_ e: Element?) -> Bool {
         guard !knowsRing || ringed?.element !== e else { return true }
         var known: [ObjectIdentifier: [Value]] = [:]
-        let way = e.flatMap { way(to: $0, &known) }
+        let way = e.flatMap { self.way(to: $0, &known) }
         guard e == nil || way != nil, var answer = observe([.string("ring"), way.map { .list($0) } ?? .null]), let moved = answer.byte() else { return false }
         (ringed, knowsRing) = (e?.link, true)
         return moved == 0 || tick()
@@ -425,7 +425,7 @@ final class RustHostedPage {
 
     func giveLayers(of screen: Screen) -> Bool {
         give("hostLayers") { way in
-            screen.painter.layers.values.compactMap { e, parts in e.flatMap(way).map { .list([.list($0), .list(parts.map(\.told))]) } }
+            screen.painter.layers.values.compactMap { e, parts in e.map { .list([way($0).map(Value.list) ?? .null, .list(parts.map(\.told))]) } }
         }
     }
 
@@ -526,7 +526,7 @@ extension Screen {
         if !scrollActions.isIdle && !runtime.hasGeometryBindings || wheelRoll != nil || hostedPage == nil && (elasticEdge != nil || painter.scrolled.map { indicator($0.element) > 0 } == true) { return "scrolling" }
         if !pageSwipes.isEmpty || !slides.isEmpty || hostedPage == nil && painter.strips.contains(where: { $0.element?.revealAnimationFrom.isNaN == false }) { return "pages turn" }
         if !nested.isEmpty { return "child page" }
-        if painter.layers.values.contains(where: { $0.parts.contains { $0.dust != nil || $0.document != nil } }) { return refuse("layers of the app") }
+        if painter.layers.values.contains(where: { $0.parts.contains { $0.dust != nil || $0.document != nil } }) { return "layers of the app" }
         if embedded != nil || !inLayers.isEmpty || painter.art != nil, document.nodes.contains(where: { $0.kind == .media }) { return "embedded media" }
         if painter.menu != nil || painter.field != nil || painter.timeEntry != nil { return "open menu or field" }
         if focused != nil, document.uses(.aboveNatives) { return "keyboard focus over raised views" }

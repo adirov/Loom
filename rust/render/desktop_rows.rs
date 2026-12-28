@@ -1292,7 +1292,13 @@ pub(super) fn shape<'a>(
                     ..loom_render::list::TextLine::placed(id, loom_render::text::PlacedLine { line, x: 0., baseline }, origin)?
                 })?;
                 let y = origin[1] + baseline - dots.rise - radius;
-                let x = |byte| f64::from(crate::desktop::text::loom_text_x(id, line as u32, byte));
+                let x = |byte| {
+                    f64::from(crate::desktop::text::loom_text_x(
+                        id,
+                        line as u32,
+                        secure_dot_byte(row.bytes.start, byte),
+                    ))
+                };
                 for byte in (0..row.bytes.count).step_by("•".len()) {
                     let left = origin[0] + (x(byte) + x(byte + "•".len() as u32)) / 2. - radius;
                     if left >= request.inner.x + request.inner.width {
@@ -1916,5 +1922,21 @@ mod tests {
                 assert!(std::str::from_utf8(hidden.slice(text.as_bytes()).unwrap()).is_ok());
             }
         }
+    }
+}
+
+fn secure_dot_byte(row_start: u32, byte: u32) -> u32 {
+    row_start + byte
+}
+
+#[cfg(test)]
+mod secure_dot_tests {
+    use super::secure_dot_byte;
+
+    #[test]
+    fn wrapped_rows_use_absolute_text_offsets() {
+        assert_eq!(secure_dot_byte(0, 0), 0);
+        assert_eq!(secure_dot_byte(12, 0), 12);
+        assert_eq!(secure_dot_byte(12, 3), 15);
     }
 }

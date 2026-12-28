@@ -33,32 +33,11 @@ public struct LoomBlockCorner: Equatable {
     public var square: CGRect { CGRect(x: point.x, y: point.y, width: center.x - point.x, height: center.y - point.y).standardized }
 
     public static func all(_ rects: [CGRect], outerRadius: CGFloat, innerRadius: CGFloat) -> [Self] {
-        if loomRustControls {
-            return LoomSelectionShapeModel.marks(3, rects.map(LoomControlRect.init), outerRadius, innerRadius).map {
-                let r = $0.rect, k = $0.kind
-                return Self(line: Int(k >> 3), isLeft: k & 1 != 0, isTop: k & 2 != 0, isInner: k & 4 != 0,
-                            point: CGPoint(x: r.x, y: r.y), center: CGPoint(x: r.width, y: r.height))
-            }
+        return LoomSelectionShapeModel.marks(3, rects.map(LoomControlRect.init), outerRadius, innerRadius).map {
+            let r = $0.rect, k = $0.kind
+            return Self(line: Int(k >> 3), isLeft: k & 1 != 0, isTop: k & 2 != 0, isInner: k & 4 != 0,
+                        point: CGPoint(x: r.x, y: r.y), center: CGPoint(x: r.width, y: r.height))
         }
-        var corners: [Self] = []
-        for (index, rect) in rects.enumerated() {
-            let before = index > 0 ? rects[index - 1] : nil, after = index + 1 < rects.count ? rects[index + 1] : nil
-            let gap = if let before, let after { min(innerRadius, floor((after.minY - before.maxY) / 2)) } else { innerRadius }
-            for corner in 0..<4 {
-                let left = corner.isMultiple(of: 2), top = corner < 2
-                let x = left ? rect.minX : rect.maxX, y = top ? rect.minY : rect.maxY
-                let dx: CGFloat = left ? 1 : -1, dy: CGFloat = top ? 1 : -1
-                if let neighbor = top ? before : after, neighbor.contains(CGPoint(x: left ? x : x - 1, y: y)) {
-                    let difference = left && top ? rect.minX - neighbor.minX : rect.maxX - neighbor.maxX
-                    guard abs(difference) >= innerRadius, gap > 0 else { continue }
-                    let point = CGPoint(x: x, y: top ? neighbor.maxY : neighbor.minY)
-                    corners.append(Self(line: index, isLeft: left, isTop: top, isInner: true, point: point, center: CGPoint(x: x - dx * gap, y: point.y + dy * gap)))
-                } else if outerRadius > 0 {
-                    corners.append(Self(line: index, isLeft: left, isTop: top, isInner: false, point: CGPoint(x: x, y: y), center: CGPoint(x: x + dx * outerRadius, y: y + dy * outerRadius)))
-                }
-            }
-        }
-        return corners
     }
 }
 

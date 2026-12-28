@@ -597,7 +597,7 @@ public final class LoomMenuPresenter {
         let current = levels.dropFirst(index + 1).first?.parentRow, plan = loom_menu_child(isClosed, index, levels.count, current ?? -1, row, level.entries.count)
         guard plan != 0 else { return }
         if plan == 2 { dismiss(from: index + 1) }
-        guard let screen = level.window.menuScreen ?? .main, let target = submenuFrame(in: level.content, row: row) else { return }
+        guard let screen = level.window.menuScreen ?? parentWindow?.menuScreen ?? .main, let target = submenuFrame(in: level.content, row: row) else { return }
         let entry = level.entries[row]
         let source = loom_menu_child_source(entry.submenu.isEmpty, entry.loadSubmenu != nil, level.loading?.row ?? -1, row)
         if source != 1 {

@@ -9,7 +9,7 @@ package enum LoomMenuWindowDismissalPolicy {
         }
 
         var window: LoomMenuWindow { .init(same: isSelf, visible: isVisible, main: canBecomeMain) }
-        package var isEligible: Bool { loomRustControls ? loom_menu_eligible(window) : !isSelf && isVisible && canBecomeMain }
+        package var isEligible: Bool { loom_menu_eligible(window) }
     }
 
     package enum MainRestoration: Equatable {
@@ -19,13 +19,7 @@ package enum LoomMenuWindowDismissalPolicy {
     package static func restoration(
         tookMain: Bool, appActive: Bool, currentMainIsSelf: Bool, currentMainVisible: Bool, previousMain: Candidate?, keyWindow: Candidate?
     ) -> MainRestoration {
-        if loomRustControls {
-            let main = loom_menu_main(tookMain, appActive, currentMainIsSelf, currentMainVisible, previousMain?.window ?? .init(), keyWindow?.window ?? .init())
-            return main == 1 ? .previousMain : main == 2 ? .keyWindow : .none
-        }
-        guard tookMain, appActive, currentMainIsSelf || !currentMainVisible else { return .none }
-        if previousMain?.isEligible == true { return .previousMain }
-        if keyWindow?.isEligible == true { return .keyWindow }
-        return .none
+        let main = loom_menu_main(tookMain, appActive, currentMainIsSelf, currentMainVisible, previousMain?.window ?? .init(), keyWindow?.window ?? .init())
+        return main == 1 ? .previousMain : main == 2 ? .keyWindow : .none
     }
 }

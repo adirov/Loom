@@ -3,7 +3,7 @@
 pub(crate) mod audio;
 pub(crate) mod expression;
 mod frame;
-mod flights;
+pub(crate) mod flights;
 mod state;
 mod text_hit;
 #[cfg(test)]

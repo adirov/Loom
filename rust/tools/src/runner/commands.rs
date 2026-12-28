@@ -123,7 +123,7 @@ impl Screen<'_> {
         }
         self.execute(args)
     }
-    fn hidden_reason(&self, i: usize, id: &str, with_duplicates: bool) -> Option<String> {
+    pub(super) fn hidden_reason(&self, i: usize, id: &str, with_duplicates: bool) -> Option<String> {
         let (frame, visible) = self.viewport.bounds(i);
         if visible && !self.ancestors(i).any(|j| self.hidden(j)) {
             return None;

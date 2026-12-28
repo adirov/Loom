@@ -20,14 +20,14 @@ public enum LoomPresentationHostPlan {
     public static func parkedFrame(snapshotFrame: CGRect?, launchFrame: CGRect) -> CGRect { snapshotFrame ?? launchFrame }
 
     public static func shouldMaskParked(cornerRadius: CGFloat) -> Bool {
-        loomRustControls ? loom_flight_mask(cornerRadius) : cornerRadius > 0
+        loom_flight_mask(cornerRadius)
     }
 
     public static func shouldReleaseOverlay(usesOverlay: Bool, hasDropAnimation: @autoclosure () -> Bool) -> Bool {
-        loomRustControls ? loom_flight_release(usesOverlay, !usesOverlay && hasDropAnimation()) : !usesOverlay && !hasDropAnimation()
+        loom_flight_release(usesOverlay, !usesOverlay && hasDropAnimation())
     }
 
     public static func shouldFadeStandIn(now: Double, until: Double, hasVisiblePixels: @autoclosure () -> Bool) -> Bool {
-        (loomRustControls ? loom_flight_due(now, until) : now >= until) || hasVisiblePixels()
+        (loom_flight_due(now, until)) || hasVisiblePixels()
     }
 }

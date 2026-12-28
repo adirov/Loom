@@ -35,7 +35,7 @@ public struct LoomFlightStandInQueue<Poster: AnyObject, Picture: AnyObject> {
             pass.fading.append(poster)
             return true
         }
-        if loomRustControls ? loom_flight_poll(entries.isEmpty, isPolling) : !entries.isEmpty && !isPolling {
+        if loom_flight_poll(entries.isEmpty, isPolling) {
             (isPolling, pass.schedulesNext) = (true, true)
         }
         return pass

@@ -28,8 +28,6 @@ public enum RadialGlyph: Hashable {
         default: self = .none
         }
     }
-
-    public var isFetching: Bool { self == .fetching || self == .impossible }
 }
 
 public struct RadialState: Equatable {

@@ -179,3 +179,19 @@ fn a_headroom_that_is_not_a_number_counts_as_none() {
     inputs.numbers.set(Number::MaxHeadroom, 3.0);
     assert_eq!(hdr_factor(&inputs, 2.0), 0.5);
 }
+
+#[test]
+fn metal_glow_tables_match_the_renderer() {
+    use loom_glass::glow::{NOISE, NOISE_SIDE, SHADOW_TEXELS};
+
+    let metal = include_str!("../../../Sources/LoomUI/Shaders/LoomMetalGlass.metal");
+    assert_eq!(NOISE.len(), NOISE_SIDE * NOISE_SIDE);
+    assert_eq!(NOISE.len(), 1024);
+    assert_eq!(&NOISE[..8], &[74, 170, 167, 178, 128, 128, 147, 117]);
+    assert_eq!(SHADOW_TEXELS.len(), 21780);
+    for (name, bytes) in [("gc_noise_a", NOISE), ("gc_shadow_a", SHADOW_TEXELS)] {
+        let values = bytes.iter().map(u8::to_string).collect::<Vec<_>>().join(",");
+        let declaration = format!("constant uchar {name}[{}] = {{{values}}};", bytes.len());
+        assert!(metal.contains(&declaration), "{name}");
+    }
+}

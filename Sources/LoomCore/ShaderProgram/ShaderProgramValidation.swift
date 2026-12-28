@@ -1,13 +1,4 @@
 extension LoomShaderProgram {
-    public static func isConstant(_ e: LoomShaderExpr) -> Bool {
-        switch e {
-        case .float, .int, .uint, .bool: true
-        case let .construct(_, args): args.allSatisfy(isConstant)
-        case let .unary(.negate, a): isConstant(a)
-        default: false
-        }
-    }
-
     public func type(of e: LoomShaderExpr, in function: LoomShaderFunction?, function index: Int) throws -> LoomShaderType {
         func t(_ e: LoomShaderExpr) throws -> LoomShaderType { try type(of: e, in: function, function: index) }
         func fail(_ m: String = "bad shader expression") -> LoomShaderProgramError { LoomShaderProgramError(m) }

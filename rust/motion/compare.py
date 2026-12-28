@@ -1,16 +1,18 @@
 import argparse
 import concurrent.futures
+import gzip
 import os
 import re
 import subprocess
 import sys
 import tempfile
+from functools import cache
 from pathlib import Path
 
 GRAPHICS = "#if canImport(CoreGraphics)\nimport CoreGraphics\n#endif\n"
 LINUX = sys.platform == "linux"
-LAST_SWIFT = "bafc8765e105830cbe12506c0305a81c8ddf7950"
-GONE = ["LoomGeometry/RadialProgressTrack", "LoomGeometry/RadialProgressRingMotion", "LoomCore/RadialProgressModel"]
+LAST_SWIFT_RADIAL = "bafc8765e105830cbe12506c0305a81c8ddf7950"
+LAST_SWIFT = "9821549fe3e049309e1ea16ecc552427d45d9340"
 PARTS = ["swipe", "momentum", "band", "gesture", "glide", "keyframes", "radial", "linear", "press", "fire"]
 WHOLE = ["LoomGeometry/LoomGeometry", "LoomGeometry/CoreGraphicsBridge", "LoomGeometry/Transform3D", "LoomGeometry/PixelPivot",
          "LoomGeometry/RippleGeometry", "LoomGeometry/RadialProgressTrack", "LoomGeometry/RadialProgressRingMotion", "LoomGeometry/RadialProgressGeometry",
@@ -42,7 +44,6 @@ parser.add_argument("--checks", action="store_true", help="build the Rust side w
 parser.add_argument("--measure", action="store_true", help="measure one frame of each model instead of comparing (CPU time only on Linux)")
 arguments = parser.parse_args()
 crate = Path(__file__).resolve().parent
-sources = crate.parents[1] / "Sources"
 out = arguments.out.resolve()
 swift_program, rust_target = out / "swift/reference", out / ("checked" if arguments.checks else "target")
 rust_program = rust_target / "release/examples/compare"
@@ -64,12 +65,12 @@ def without_modules(text):
 
 
 def source(name):
-    if name not in GONE:
-        return (sources / f"{name}.swift").read_text()
-    return subprocess.run(["git", "show", f"{LAST_SWIFT}:Sources/{name}.swift"], cwd=crate, text=True, capture_output=True, check=True).stdout
+    revision = LAST_SWIFT_RADIAL if name in ("LoomGeometry/RadialProgressTrack", "LoomGeometry/RadialProgressRingMotion", "LoomCore/RadialProgressModel") else LAST_SWIFT
+    return subprocess.check_output(["git", "show", f"{revision}:Sources/{name}.swift"], cwd=crate, text=True)
 
 
-def build():
+@cache
+def build_reference():
     folder = swift_program.parent
     folder.mkdir(parents=True, exist_ok=True)
     files = []
@@ -78,7 +79,7 @@ def build():
         files[-1].write_text(GRAPHICS + without_modules(source(name)))
     cut = GRAPHICS + "import Foundation\n\n"
     for owner, name, starts in CUT:
-        text = (sources / f"{name}.swift").read_text()
+        text = source(name)
         found = "\n".join(declaration(text, start) for start in starts)
         for start in re.findall(r"^ *public (?:init|func).*: Element\b.*$", found, flags=re.M):
             found = found.replace(declaration(found, start), "")
@@ -90,12 +91,23 @@ def build():
         files[-1].write_text(GRAPHICS + (crate / f"reference/{name}.swift").read_text())
     subprocess.run([os.environ.get("SWIFTC", "swiftc"), "-O", "-wmo", "-suppress-warnings", "-package-name", "loom",
                     "-module-name", "reference", *files, "-o", swift_program], check=True)
+
+
+def build():
     checks = {"CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS": "true", "CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS": "true"} if arguments.checks else {}
     subprocess.run(["cargo", "build", "--quiet", "--release", "--offline", "-j", "4", "--manifest-path", crate / "Cargo.toml", "--example", "compare"],
                    env=os.environ | checks | {"CARGO_TARGET_DIR": str(rust_target)}, check=True)
 
 
 def answers(program, *options):
+    if program == swift_program:
+        if len(options) == 3 and options[0] in ("swipe", "glide", "linear"):
+            part, first, count = options
+            with gzip.open(crate / f"reference/{part}.txt.gz", "rt") as recording:
+                rows = recording.read().splitlines()
+            if 0 <= first <= first + count <= len(rows):
+                return rows[first:first + count]
+        build_reference()
     run = subprocess.run([program, *map(str, options)], text=True, capture_output=True)
     if run.returncode == 3:
         language = "Swift" if program == swift_program else "Rust"
@@ -181,6 +193,7 @@ def measure():
 
 build()
 if arguments.measure:
+    build_reference()
     measure()
 else:
     with concurrent.futures.ThreadPoolExecutor(2) as workers:

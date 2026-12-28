@@ -133,6 +133,36 @@ fn removal_transfers_ownership_and_reset_clears_it() {
         assert_eq!((r.owner, r.axis, r.last), (None, None, None));
     }
 }
+
+#[test]
+fn precise_nested_vertical_wheel_clamps_at_inner_end() {
+    let mut r = Router::default();
+    let chain = [target(0, V, 90., 100.), target(1, V, 20., 500.)];
+    assert_eq!(
+        run(&mut r, &chain, 0., -30., true, 0.),
+        (V, vec![(0, 100., 10.)], 0.)
+    );
+}
+
+#[test]
+fn precise_outer_vertical_wheel_still_scrolls_without_nested_child() {
+    let mut r = Router::default();
+    assert_eq!(
+        run(&mut r, &[target(1, V, 20., 500.)], 0., -30., true, 0.),
+        (V, vec![(1, 50., 30.)], 0.)
+    );
+}
+
+#[test]
+fn precise_cross_axis_wheel_still_reaches_the_matching_parent() {
+    let mut r = Router::default();
+    let chain = [target(0, V, 100., 100.), target(1, H, 20., 500.)];
+    assert_eq!(
+        run(&mut r, &chain, -30., 0., true, 0.),
+        (H, vec![(1, 50., 30.)], 0.)
+    );
+}
+
 #[test]
 fn parent_gets_exact_remainder() {
     let mut r = Router::default();

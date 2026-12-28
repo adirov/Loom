@@ -333,7 +333,7 @@ impl Scene {
         self.wake.map(|wake| shown_at + if wake > FRAME { wake } else { wake.min(FRAME - EARLY) })
     }
 
-    pub fn blending_group(&self, session: &crate::session::Session<'_>, at: usize, glass: &super::GlassStyle) -> Option<usize> {
+    pub fn hosted_glass_group(&self, session: &crate::session::Session<'_>, at: usize, glass: &super::GlassStyle) -> Option<usize> {
         use super::paint::key as paint;
         use crate::model::Value;
         const PRESS_COLOR: u16 = 59;
@@ -346,7 +346,6 @@ impl Scene {
         if self.glass_groups.is_empty() || glass.baked || glass.clip { return None; }
         let end = self.glass_groups.partition_point(|(range, _)| range.start as usize <= at);
         let index = self.glass_groups[..end].iter().rposition(|(range, _)| at < (range.start + range.count) as usize)?;
-        if self.glass_groups[index].1 <= 0. { return None; }
         let owner = self.glass_group_hosts.get(index)?.0;
         let instance = self.commands.get(at)?.instance;
         let mut next = instance;

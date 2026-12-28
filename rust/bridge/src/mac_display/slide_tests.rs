@@ -7,6 +7,15 @@ const PAGE: &str = "4c4f4f4d040002000723666630303030000000000002110003110005010a
 
 thread_local! { static REPAINTED: std::cell::RefCell<Vec<u64>> = const { std::cell::RefCell::new(Vec::new()) }; }
 
+pub(crate) fn follows_scroll(handle: u64, page: u64, row: (u32, u32)) -> bool {
+    let scroll = crate::with_page_snapshot(page, |s| s.session.instances().iter()
+        .position(|i| i.kind == Kind::Scroll as u8).unwrap()).unwrap();
+    let group = super::slide::inside_layers(handle, page, u32::MAX, scroll as u32).unwrap();
+    let row = super::slide::inside_layers(handle, page, row.0, row.1).unwrap();
+    assert!(!group.is_empty() && !row.is_empty());
+    row.iter().any(|id| group.contains(id))
+}
+
 pub(crate) fn sample_rows(handle: u64, page: u64, target: u64) -> (usize, usize) {
     REPAINTED.with_borrow_mut(Vec::clear);
     present(handle, page, 2., 1, accept).unwrap();

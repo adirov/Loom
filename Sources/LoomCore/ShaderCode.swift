@@ -7,7 +7,6 @@ public struct LoomShaderInfo: Equatable {
     public var colorArgs: [Int]
     public var source: String
     public var line: Int
-    public var readsColorsByComputedIndex = false
     public var program: Value?
 
     public init(name: String, kind: String, argCount: Int, colorArgs: [Int], source: String, line: Int) {
@@ -38,50 +37,9 @@ public enum LoomShaderCode {
     public static let scattered: Set<String> = ["scatter"]
     public static let maxScatterBlocks = 65536
     public static let maxAppScatterBlocks = 1_048_576
-    public static let kinds: [String: String] = ["COLOR_EFFECT": "color", "DISTORTION_EFFECT": "distortion", "LAYER_EFFECT": "layer", "FILL": "fill", "INSTANCE": "instance", "MATERIAL": "material", "PLACE": "place"]
     public static let maxUntrustedArgument: Float = 64
     public static let maxInstances = 512
     public static let maxAppInstances = 16384
-
-    public static func analyze(name: String, source: String, line: Int) -> LoomShaderInfo? {
-        let scanner = ShaderScanner(source)
-        let nameUTF8 = name.utf8
-        var kind: String?
-        var count = 0
-        var colors: Set<Int> = []
-        var anyColor = false
-        var i = scanner.startIndex
-        while i < scanner.endIndex {
-            switch scanner.utf8[i] {
-            case 47:
-                if let end = scanner.matchComment(at: i) {
-                    i = end
-                    continue
-                }
-            case 76:
-                if let matched = scanner.matchDeclaration(at: i, name: nameUTF8) {
-                    kind = matched
-                }
-            case 117:
-                if let index = scanner.matchArgsSubscript(at: i) {
-                    count = max(count, min(index, 7) + 1)
-                }
-            case 108:
-                if let index = scanner.matchLoomArg(at: i) {
-                    count = max(count, min(index, 7) + 1)
-                } else if let read = scanner.matchLoomColor(at: i) {
-                    if let index = read.index { colors.insert(index) } else { anyColor = true }
-                }
-            default:
-                break
-            }
-            scanner.utf8.formIndex(after: &i)
-        }
-        guard let kind else { return nil }
-        var info = LoomShaderInfo(name: name, kind: kind, argCount: min(count, 8), colorArgs: colors.sorted(), source: source, line: line)
-        info.readsColorsByComputedIndex = anyColor
-        return info
-    }
 
     public static func program(_ info: LoomShaderInfo) -> LoomShaderProgram? {
         guard isIdentifier(info.name), let value = info.program, let program = try? LoomShaderProgram(value: value), program.kind.rawValue == info.kind else { return nil }
@@ -148,24 +106,6 @@ public enum LoomShaderCode {
             endIndex = utf8.endIndex
         }
 
-        private func isWhitespace(_ b: UInt8) -> Bool {
-            b == 32 || (b >= 9 && b <= 13)
-        }
-
-        private func isIdentStart(_ b: UInt8) -> Bool {
-            (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95
-        }
-
-        private func isIdentContinue(_ b: UInt8) -> Bool {
-            isIdentStart(b) || (b >= 48 && b <= 57)
-        }
-
-        private func skipWhitespace(_ index: Index) -> Index {
-            var i = index
-            while i < endIndex, isWhitespace(utf8[i]) { utf8.formIndex(after: &i) }
-            return i
-        }
-
         private func match(_ literal: String.UTF8View, at index: Index) -> Index? {
             var i = index
             var j = literal.startIndex
@@ -201,121 +141,7 @@ public enum LoomShaderCode {
             return (overflow ? 0 : value, i)
         }
 
-        private static let loomPrefix = "LOOM_".utf8
-        private static let colorEffect = "COLOR_EFFECT".utf8
-        private static let distortionEffect = "DISTORTION_EFFECT".utf8
-        private static let layerEffect = "LAYER_EFFECT".utf8
-        private static let fillKind = "FILL".utf8
-        private static let instanceKind = "INSTANCE".utf8
-        private static let materialKind = "MATERIAL".utf8
-        private static let placeKind = "PLACE".utf8
-        private static let argsWord = "args".utf8
-        private static let loomArgWord = "loom_arg".utf8
-        private static let loomColorWord = "loom_color".utf8
         private static let errorMarker = ": error: ".utf8
-
-        func matchComment(at index: Index) -> Index? {
-            guard let afterSlash = matchByte(47, at: index) else { return nil }
-            if var i = matchByte(47, at: afterSlash) {
-                while i < endIndex, utf8[i] != 10 { utf8.formIndex(after: &i) }
-                return i
-            }
-            guard var i = matchByte(42, at: afterSlash) else { return nil }
-            while i < endIndex {
-                if let afterStar = matchByte(42, at: i), let end = matchByte(47, at: afterStar) { return end }
-                utf8.formIndex(after: &i)
-            }
-            return i
-        }
-
-        func matchDeclaration(at index: Index, name: String.UTF8View) -> String? {
-            guard let afterPrefix = match(Self.loomPrefix, at: index) else { return nil }
-            let kind: String
-            var i: Index
-            if let next = match(Self.colorEffect, at: afterPrefix) {
-                kind = "color"
-                i = next
-            } else if let next = match(Self.distortionEffect, at: afterPrefix) {
-                kind = "distortion"
-                i = next
-            } else if let next = match(Self.layerEffect, at: afterPrefix) {
-                kind = "layer"
-                i = next
-            } else if let next = match(Self.fillKind, at: afterPrefix) {
-                kind = "fill"
-                i = next
-            } else if let next = match(Self.instanceKind, at: afterPrefix) {
-                kind = "instance"
-                i = next
-            } else if let next = match(Self.materialKind, at: afterPrefix) {
-                kind = "material"
-                i = next
-            } else if let next = match(Self.placeKind, at: afterPrefix) {
-                kind = "place"
-                i = next
-            } else {
-                return nil
-            }
-            guard let afterOpen = matchByte(40, at: skipWhitespace(i)) else { return nil }
-            let identStart = skipWhitespace(afterOpen)
-            guard identStart < endIndex, isIdentStart(utf8[identStart]) else { return nil }
-            var identEnd = utf8.index(after: identStart)
-            while identEnd < endIndex, isIdentContinue(utf8[identEnd]) { utf8.formIndex(after: &identEnd) }
-            guard matchByte(41, at: skipWhitespace(identEnd)) != nil else { return nil }
-            guard utf8[identStart ..< identEnd].elementsEqual(name) else { return nil }
-            return kind
-        }
-
-        func matchArgsSubscript(at index: Index) -> Int? {
-            guard let (_, value) = parseArgsSubscript(at: index) else { return nil }
-            return value ?? 7
-        }
-
-        private func parseArgsSubscript(at index: Index) -> (next: Index, value: Int?)? {
-            guard let afterU = matchByte(117, at: index) else { return nil }
-            guard let afterDot = matchByte(46, at: skipWhitespace(afterU)) else { return nil }
-            guard let afterArgs = match(Self.argsWord, at: skipWhitespace(afterDot)) else { return nil }
-            guard let afterOpen = matchByte(91, at: skipWhitespace(afterArgs)) else { return nil }
-            let start = skipWhitespace(afterOpen)
-            if let digits = scanDigits(at: start), let afterClose = matchByte(93, at: skipWhitespace(digits.next)) {
-                return (afterClose, digits.value)
-            }
-            guard start < endIndex, utf8[start] != 93 else { return nil }
-            var depth = 1
-            var i = start
-            while i < endIndex {
-                let b = utf8[i]
-                utf8.formIndex(after: &i)
-                if b == 91 {
-                    depth += 1
-                } else if b == 93 {
-                    depth -= 1
-                    if depth == 0 { return (i, nil) }
-                } else if b == 59 || b == 123 || b == 125 {
-                    return nil
-                }
-            }
-            return nil
-        }
-
-        func matchLoomArg(at index: Index) -> Int? {
-            guard let afterName = match(Self.loomArgWord, at: index) else { return nil }
-            guard let afterOpen = matchByte(40, at: skipWhitespace(afterName)) else { return nil }
-            guard let afterU = matchByte(117, at: skipWhitespace(afterOpen)) else { return nil }
-            guard let afterComma = matchByte(44, at: skipWhitespace(afterU)) else { return nil }
-            let start = skipWhitespace(afterComma)
-            if let digits = scanDigits(at: start) { return digits.value }
-            guard start < endIndex, utf8[start] != 41, utf8[start] != 44 else { return nil }
-            return 7
-        }
-
-        func matchLoomColor(at index: Index) -> (index: Int?, next: Index)? {
-            guard let afterName = match(Self.loomColorWord, at: index) else { return nil }
-            guard let afterOpen = matchByte(40, at: skipWhitespace(afterName)) else { return nil }
-            guard let parsed = parseArgsSubscript(at: skipWhitespace(afterOpen)) else { return nil }
-            guard let afterClose = matchByte(41, at: skipWhitespace(parsed.next)) else { return nil }
-            return (parsed.value, afterClose)
-        }
 
         func matchError(at index: Index, file: String.UTF8View) -> (line: Int, column: Int, message: String)? {
             guard let afterFile = match(file, at: index) else { return nil }

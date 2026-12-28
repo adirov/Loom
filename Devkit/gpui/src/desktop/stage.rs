@@ -369,6 +369,12 @@ pub fn swap(kept: &mut Stage) {
     STAGE.with_borrow_mut(|s| std::mem::swap(s, kept));
 }
 
+pub fn retire(kept: &mut Stage) {
+    let mut retired = take(&mut kept.lingering);
+    kept.sweep_caches(&mut retired);
+    stage(|s| s.lingering.append(&mut retired));
+}
+
 fn oversized_items(capacity: usize) -> bool {
     capacity * size_of::<Item>() > SHRINK_ITEM_BYTES
 }

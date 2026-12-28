@@ -2158,6 +2158,14 @@ pub fn loom_host_activate_main() {
     activate(stay::comes_back(!drops::lands()));
 }
 
+#[ffi_export]
+pub fn loom_host_activation_token(token: char_p::Ref<'_>) {
+    #[cfg(target_os = "linux")]
+    super::activation::clicked(token.to_str());
+    #[cfg(not(target_os = "linux"))]
+    let _ = token;
+}
+
 fn activate(comes_back: bool) {
     PENDING.with_borrow_mut(|p| (p.activate, p.hide) = (!comes_back, false));
     loom_host_signal();

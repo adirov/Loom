@@ -1083,6 +1083,43 @@ fn a_page_in_a_window_zooms_its_text_until_the_size_stays() {
 }
 
 #[test]
+fn a_page_that_scrolls_keeps_only_the_pictures_of_its_last_frame() {
+    let _guard = media::tests::exclusive();
+    super::super::reset();
+    let surface = Surface { width: 96., height: 72., scale: 1., effects: false };
+    let lingering = || stage(|s| s.lingering.iter().map(|data| data.id).collect::<Vec<_>>());
+    let shown = |page: &Presenter| match &page.scene.as_ref().unwrap().items()[0].shape {
+        Shape::Image(draw) => draw.data.id,
+        _ => panic!(),
+    };
+    let mut page = Presenter::default();
+    let mut scroll = |page: &mut Presenter, step: u64, top: i32| {
+        let fixture = Fixture::read(&format!("mask 8 {top} 60 40 1 2\nquad 8 {top} 60 40 0 ff3300ff 0 0\nquad 8 {top} 60 40 12 ffffffff 0 0"));
+        page.update(surface, Revision { session: 1, display: step, resources: 1 }, fixture.list()).unwrap();
+        (page.stage.layers.cached_held_pictures(), shown(page))
+    };
+    let mut drawn = Vec::new();
+    for step in 0..30 {
+        let (kept, picture) = scroll(&mut page, step, step as i32 - 35);
+        assert_eq!((step, kept), (step, 1));
+        assert_eq!(lingering(), drawn);
+        drawn.push(picture);
+    }
+    for _ in 0..3 {
+        assert_eq!(scroll(&mut page, 29, -6), (1, drawn[29]));
+    }
+    assert_eq!(scroll(&mut page, 30, -6), (1, drawn[29]));
+    let unknown = Fixture::read("mask 8 -6 60 40 1 2\nquad 8 -6 60 40 0 ff3300ff 0 0\nquad 8 -6 60 40 12 ffffffff 0 0\npicture 0 0 4 4 0 0 0 0 0");
+    assert!(page.update(surface, Revision { session: 1, display: 31, resources: 1 }, unknown.list()).is_err());
+    assert_eq!(lingering(), drawn);
+    let (kept, last) = scroll(&mut page, 32, 4);
+    assert_eq!((kept, lingering() == drawn), (1, true));
+    drop(page);
+    assert_eq!(lingering(), [drawn, vec![last]].concat());
+    super::super::reset();
+}
+
+#[test]
 fn blocks_wait_for_the_last_retained_window_to_release_them() {
     text::tests::install_bundled();
     let mut fixture =

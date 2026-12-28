@@ -123,6 +123,10 @@ mod tests {
         clicked("kwin-7");
         assert_eq!(take().as_deref(), Some("kwin-7"));
         assert_eq!(take(), None);
+
+        let handed = safer_ffi::prelude::char_p::new("kwin-8");
+        crate::desktop::window::loom_host_activation_token(handed.as_ref());
+        assert_eq!(take().as_deref(), Some("kwin-8"));
     }
 
     #[test]

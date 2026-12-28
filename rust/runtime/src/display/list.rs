@@ -1179,12 +1179,41 @@ impl PageLayout {
         } else {
             self.gather_children(e, 0, order);
         }
-        order[first..].sort_by(|&a, &b| {
-            let depth = |id: u32| self.paints[id as usize].depth;
-            depth(a).partial_cmp(&depth(b)).unwrap_or(std::cmp::Ordering::Equal)
-        });
-        if self.has_lifts() {
-            order[first..].sort_by_key(|&id| self.is_lifted(id));
+        let slice = &mut order[first..];
+        if slice.len() > 1 {
+            let mut needs_depth_sort = false;
+            let mut prev = self.paints[slice[0] as usize].depth;
+            for &id in &slice[1..] {
+                let d = self.paints[id as usize].depth;
+                if d != prev {
+                    if !matches!(prev.partial_cmp(&d), Some(std::cmp::Ordering::Less)) {
+                        needs_depth_sort = true;
+                        break;
+                    }
+                    prev = d;
+                }
+            }
+            if needs_depth_sort {
+                slice.sort_by(|&a, &b| {
+                    let depth = |id: u32| self.paints[id as usize].depth;
+                    depth(a).partial_cmp(&depth(b)).unwrap_or(std::cmp::Ordering::Equal)
+                });
+            }
+            if self.has_lifts() {
+                let mut seen_lifted = false;
+                let mut needs_lift_sort = false;
+                for &id in slice.iter() {
+                    if self.is_lifted(id) {
+                        seen_lifted = true;
+                    } else if seen_lifted {
+                        needs_lift_sort = true;
+                        break;
+                    }
+                }
+                if needs_lift_sort {
+                    slice.sort_by_key(|&id| self.is_lifted(id));
+                }
+            }
         }
     }
 
