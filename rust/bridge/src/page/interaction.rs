@@ -4115,6 +4115,76 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
     }
 
     #[test]
+    fn layers_of_the_app_reach_their_element_and_broken_ones_change_nothing() {
+        use loom_runtime::layout::tree::Kind;
+        let id = open("HStack { Media(\"one\").frame(width: 40, height: 40); Media(\"two\").frame(width: 40, height: 40) }");
+        let give = |layers: &[Input<'_>]| crate::page::queries::query(id, &[Input::Text("hostLayers"), Input::List(layers)]).is_some();
+        let held = || {
+            crate::with_page_snapshot(id, |s| {
+                let media = s.session.instances().iter().enumerate().filter(|(_, item)| item.kind == Kind::Media as u8);
+                media.map(|(at, _)| s.layout.host_layers(at as u32).map(|layers| layers.iter().map(|layer| (layer.opacity, layer.cuts.len())).collect::<Vec<_>>())).collect::<Vec<_>>()
+            })
+            .unwrap()
+        };
+        let ways = crate::with_page_snapshot(id, |s| {
+            let items = s.session.instances();
+            let media: Vec<_> = items.iter().filter(|item| item.kind == Kind::Media as u8).collect();
+            let root = items[media[0].parent.unwrap() as usize].node.0;
+            [0, 1, 7].map(|at: usize| [Input::Int(root.into()), Input::Int(0), Input::Null, Input::Int(media.get(at).map_or(1 << 20, |item| item.node.0.into())), Input::Int(0), Input::Null])
+        })
+        .unwrap();
+        let box_of = |side| [Input::Double(1.), Input::Double(2.), Input::Double(side), Input::Double(10.)];
+        let (place, broken, radii) = (box_of(20.), box_of(f64::INFINITY), [Input::Double(4.); 4]);
+        let shape = [Input::List(&place), Input::List(&radii), Input::Bool(true)];
+        let (picture, ink, blend) = ([Input::Int(3), Input::Int(9)], [Input::Double(0.5); 4], [Input::Int(5), Input::Bool(false)]);
+        let cuts = [Input::List(&shape); 2];
+        let layer = |opacity| {
+            [
+                Input::List(&picture), Input::Null, Input::Double(1.), Input::List(&ink), Input::Null, Input::List(&shape), Input::List(&place),
+                Input::List(&place), Input::Double(opacity), Input::Double(30.), Input::List(&blend), Input::List(&cuts),
+            ]
+        };
+        let (faint, strong) = (layer(0.25), layer(7.));
+        let own = [Input::List(&faint), Input::List(&strong)];
+        let entry = |at: usize| [Input::List(&ways[at]), Input::List(&own)];
+        let (first, second, gone) = (entry(0), entry(1), entry(2));
+        let shown = Some(vec![(0.25, 2), (1., 2)]);
+
+        assert!(give(&[Input::List(&second), Input::List(&gone)]));
+        assert_eq!(held(), [None, shown.clone()]);
+
+        let changes = [
+            (0, Input::Int(3)), (0, Input::List(&picture[..1])), (2, Input::Null), (2, Input::Double(f64::NAN)), (3, Input::List(&ink[..3])),
+            (5, Input::Null), (5, Input::List(&shape[..2])), (6, Input::List(&broken)), (7, Input::Null), (8, Input::Text("1")), (9, Input::Double(f64::INFINITY)),
+            (10, Input::Int(5)), (11, Input::Null), (11, Input::List(&place)),
+        ];
+        for (at, value) in changes {
+            let mut own = layer(1.);
+            own[at] = value;
+            assert!(!give(&[Input::List(&[Input::List(&ways[0]), Input::List(&[Input::List(&own)])])]), "{at} {value:?}");
+        }
+        assert!(!give(&[Input::List(&[Input::List(&ways[0]), Input::List(&[Input::List(&faint[..11])])])]));
+        assert!(!give(&[Input::List(&ways[0])]));
+        assert_eq!(held(), [None, shown.clone()]);
+
+        let (endless, mut round) = ([Input::Double(f64::INFINITY); 4], layer(1.));
+        let square = [Input::List(&place), Input::List(&endless), Input::Bool(true)];
+        round[5] = Input::List(&square);
+        assert!(give(&[Input::List(&[Input::List(&ways[0]), Input::List(&[Input::List(&round)])])]));
+        assert_eq!(held(), [Some(vec![(1., 2)]), None]);
+
+        assert!(give(&[Input::List(&first)]));
+        assert_eq!(held(), [shown.clone(), None]);
+        let slots = crate::with_page_snapshot(id, |s| s.session.instances().iter().map(|item| [Input::Int(item.identity.0 as i64)]).collect::<Vec<_>>()).unwrap();
+        let (slot, unknown) = ([Input::List(slots.last().unwrap()), Input::List(&own)], [Input::List(&[Input::Int(1 << 40)]), Input::List(&own)]);
+        assert!(give(&[Input::List(&unknown), Input::List(&slot)]));
+        assert_eq!(held(), [None, shown]);
+        assert!(give(&[]));
+        assert_eq!(held(), [None, None]);
+        assert!(crate::free(id));
+    }
+
+    #[test]
     fn a_time_picker_keeps_its_first_digit_when_a_view_comes_above_it() {
         let source = |handler| {
             format!(

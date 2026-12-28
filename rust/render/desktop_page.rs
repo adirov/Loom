@@ -182,6 +182,7 @@ impl NativePage {
             if slot.source.is_empty()
                 || snapshot.display.drawing().is_some_and(|s| !s.presents(snapshot.layout, layer.element))
                 || bound(&slot.source, snapshot.layout.identity(layer.element).0)
+                || snapshot.layout.host_layers(layer.element).is_some()
                 || frame.width == 0.
                 || frame.height == 0.
             {
@@ -530,6 +531,8 @@ impl NativePage {
                 .begin(snapshot.session_id, &mut self.resources.token_fields);
             self.counters.begin(snapshot.session_id);
             desktop_steps::prepare(&mut self.resources.steps, &mut self.blocks, &mut self.paragraphs, &mut self.counters, &self.resources.images, snapshot).map_err(|e| ("step labels".into(), e))?;
+            loom_render::step_fills::StepFills::prepare_host_layers(&mut self.resources.steps, snapshot)
+                .map_err(|e| ("layers of the app".into(), e))?;
             if strict {
                 loom_render::step_fills::StepFills::prepare_segments(
                     &mut self.resources.steps,
@@ -1414,6 +1417,7 @@ impl DesktopPage {
                     dust.push((layer.instance, layer_dust));
                 } else if layer.opacity > 0.
                     && !slot.source.is_empty()
+                    && snapshot.layout.host_layers(layer.element).is_none()
                     && self
                         .root
                         .slots
@@ -1741,6 +1745,7 @@ fn borrow_children(
                 mask |= child.mask;
                 slots.push((layer.instance, child));
             } else if !slot.source.is_empty()
+                && snapshot.layout.host_layers(layer.element).is_none()
                 && page
                     .slots
                     .binary_search_by_key(&layer.instance, |p| p.0)
