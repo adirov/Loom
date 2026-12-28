@@ -19,6 +19,10 @@ pub(super) fn rows(page: &Page<'_>, ways: &[Input<'_>]) -> Option<Vec<Option<Ins
     let mut ends = Vec::with_capacity(ways.len());
     for &way in ways {
         let Input::List(steps) = way else { return None };
+        if let &[Input::Int(slot)] = steps {
+            ends.push(Err(InstanceId(slot as u64)));
+            continue;
+        }
         let mut at = 0;
         for step in steps.chunks(3) {
             let &[node, nth, key] = step else { return None };
@@ -35,7 +39,7 @@ pub(super) fn rows(page: &Page<'_>, ways: &[Input<'_>]) -> Option<Vec<Option<Ins
                 stops.push(Stop::default());
             }
         }
-        ends.push(at);
+        ends.push(Ok(at));
     }
     let session = page.snapshot().ok()?.session;
     let mut reached = HashMap::from([(None, 0)]);
@@ -58,5 +62,6 @@ pub(super) fn rows(page: &Page<'_>, ways: &[Input<'_>]) -> Option<Vec<Option<Ins
             reached.insert(Some(at.try_into().ok()?), found);
         }
     }
-    Some(ends.into_iter().map(|end| stops[end].row).collect())
+    let live = |id| session.instances().iter().find(|item| item.identity == id).map(|item| item.identity);
+    Some(ends.into_iter().map(|end| end.map_or_else(live, |end| stops[end].row)).collect())
 }
