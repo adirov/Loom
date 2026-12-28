@@ -136,6 +136,10 @@ fn field(live: &mut super::LivePage, question: &[Input<'_>]) -> Option<Vec<u8>> 
         w.floats(&[x, y, width, height])?;
         return Some(w.0);
     }
+    if question.is_empty() && live.page.types_time() {
+        w.put(&identity.0.to_le_bytes())?;
+        return Some(w.0);
+    }
     let host = TYPING.get()?;
     let rows = (host.rows)(FieldRows { layout: live.page.snapshot().ok()?.layout, other: None });
     let frame = |units, upstream| {
@@ -144,10 +148,6 @@ fn field(live: &mut super::LivePage, question: &[Input<'_>]) -> Option<Vec<u8>> 
     };
     match question {
         [] => {
-            if live.page.types_time() {
-                w.put(&identity.0.to_le_bytes())?;
-                return Some(w.0);
-            }
             let secure = live.page.typing()?.secure();
             let edit = live.page.field_edit()?;
             let text = if secure { "" } else { edit.text() };
