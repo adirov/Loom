@@ -1,10 +1,80 @@
-use super::{Edges, Error, Frame, PaintError, Painter, PictureLayer};
+use super::{BoxShape, Edges, Error, Frame, PaintError, Painter, PictureLayer, Quad, bgra, packed};
 use crate::{
     list::{MAX_COMMANDS, TextLine, frame_ok},
-    page_text::{TextLayer, between_pixels},
+    page_text::{BlockPart, QuoteBox, TextBackground, TextLayer, between_pixels, field_clip},
+    quote_bar,
     runtime::{Align, DisplayLayer, Rgba},
 };
-use loom_pixels::{Run, Runs};
+use loom_pixels::{Element, Outline, Place, Run, Runs};
+
+fn faded(color: u32, opacity: f64) -> u32 {
+    if opacity == 1. {
+        return color;
+    }
+    let alpha = (f64::from(color & 255) / 255. * opacity * 255.).round() as u32;
+    color & !255 | alpha
+}
+
+fn text_box(frame: Frame, radii: [f32; 4], color: u32) -> Quad {
+    Quad {
+        shape: BoxShape {
+            frame,
+            radii,
+            smooth: false,
+        },
+        color,
+        ..Default::default()
+    }
+}
+
+fn block_group(part: BlockPart) -> u32 {
+    match part {
+        BlockPart::Rect { group, .. } | BlockPart::Fillet { group, .. } => group,
+    }
+}
+
+fn block_contour(path: &mut Vec<Element>, frame: Frame, part: BlockPart) {
+    match part {
+        BlockPart::Rect { radii, .. } => {
+            let shape = BoxShape {
+                frame,
+                radii,
+                smooth: false,
+            };
+            crate::glass::rounded_contour(shape, 0., |verb, points| {
+                path.push(match (verb, points) {
+                    (0, &[x, y]) => Element::Move([x, y]),
+                    (1, &[x, y]) => Element::Line([x, y]),
+                    (3, &[a, b, c, d, x, y]) => Element::Curve([a, b], [c, d], [x, y]),
+                    (4, &[]) => Element::Close,
+                    _ => unreachable!(),
+                });
+            });
+        }
+        BlockPart::Fillet { left, top, .. } => {
+            const ARC: f64 = 0.5522847498;
+            let (x, right) = (frame.x, frame.x + frame.width);
+            let (y, bottom) = (frame.y, frame.y + frame.height);
+            let (px, cx) = if left { (right, x) } else { (x, right) };
+            let (py, cy) = if top { (y, bottom) } else { (bottom, y) };
+            let mut bend = [
+                [px, cy],
+                [px, cy + (py - cy) * ARC],
+                [cx + (px - cx) * ARC, py],
+                [cx, py],
+            ];
+            if left != top {
+                bend.reverse();
+            }
+            path.extend([
+                Element::Move([px, py]),
+                Element::Line(bend[0]),
+                Element::Curve(bend[1], bend[2], bend[3]),
+                Element::Close,
+            ]);
+        }
+    }
+}
 
 pub struct GlyphMask<'a> {
     pub origin: [i32; 2],
@@ -57,14 +127,8 @@ impl Painter<'_> {
                 clip: resources.text_clip(layer)?,
             },
         };
-        if !entry.backgrounds.is_empty() {
-            return Err(Unsupported("text background"));
-        }
         if !entry.spoilers.is_empty() {
             return Err(Unsupported("text spoiler"));
-        }
-        if !entry.quotes.is_empty() {
-            return Err(Unsupported("text quote"));
         }
         if !entry.icons.is_empty() {
             return Err(Unsupported("text icon"));
@@ -87,12 +151,158 @@ impl Painter<'_> {
             }
             clip = clip.intersect(Edges::frame(bounds).device(self.scale, false));
         }
-        if entry.lines.len() > MAX_COMMANDS {
-            return Err(Error::Limit.into());
+        let cost = entry.lines.len() + entry.backgrounds.len() + 3 * entry.quotes.len();
+        let remaining = MAX_COMMANDS.checked_sub(cost).ok_or(Error::Limit)?;
+        if !entry.quotes.is_empty() {
+            self.quotes(image, entry.quotes, layer.opacity, clip, remaining)?;
+        }
+        if !entry.backgrounds.is_empty()
+            && let Some(bounds) = resources
+                .layout()
+                .and_then(|layout| field_clip(layout, layer, frame, entry.attachments, entry.icons))
+        {
+            clip = clip.intersect(Edges::frame(bounds).device(self.scale, false));
+        }
+        if !entry.backgrounds.is_empty() {
+            self.backgrounds(image, entry.backgrounds, false, layer.opacity, clip)?;
         }
         for mut line in entry.lines.iter().copied() {
             line.opacity *= layer.opacity as f32;
             self.line(image, line, clip)?;
+        }
+        if !entry.backgrounds.is_empty() {
+            self.backgrounds(image, entry.backgrounds, true, layer.opacity, clip)?;
+        }
+        Ok(())
+    }
+
+    fn fill_text_path(
+        &self,
+        image: &mut PictureLayer,
+        clip: Edges,
+        elements: &[Element],
+        color: u32,
+    ) {
+        let ink = image.ink();
+        ink.save();
+        ink.clip(&Outline::Rect([
+            clip.left,
+            clip.top,
+            clip.right,
+            clip.bottom,
+        ]));
+        let place = Place {
+            a: self.scale,
+            b: 0.,
+            c: 0.,
+            d: self.scale,
+            tx: 0.,
+            ty: 0.,
+        };
+        ink.fill(
+            &Outline::Path {
+                elements,
+                place,
+                unit: self.scale,
+            },
+            bgra(color),
+        );
+        ink.restore();
+    }
+
+    fn backgrounds(
+        &self,
+        image: &mut PictureLayer,
+        backgrounds: &[TextBackground],
+        covers_text: bool,
+        opacity: f64,
+        clip: Edges,
+    ) -> Result<(), PaintError> {
+        let mut path = Vec::new();
+        for group in backgrounds.chunk_by(|a, b| {
+            a.block.is_some()
+                && a.block.map(block_group) == b.block.map(block_group)
+                && a.color == b.color
+                && a.covers_text == b.covers_text
+        }) {
+            let mark = group[0];
+            if mark.covers_text != covers_text {
+                continue;
+            }
+            if group.iter().any(|part| !part.valid()) {
+                return Err(Error::Geometry.into());
+            }
+            let color = faded(mark.color, opacity);
+            if color & 255 == 0 || !clip.positive() {
+                continue;
+            }
+            if mark.block.is_none() {
+                self.quad(image, text_box(mark.frame, [mark.radius; 4], color), clip)?;
+            } else {
+                path.clear();
+                for part in group {
+                    block_contour(&mut path, part.frame, part.block.unwrap());
+                }
+                self.fill_text_path(image, clip, &path, color);
+            }
+        }
+        Ok(())
+    }
+
+    fn quotes(
+        &self,
+        image: &mut PictureLayer,
+        quotes: &[QuoteBox],
+        opacity: f64,
+        clip: Edges,
+        mut remaining: usize,
+    ) -> Result<(), PaintError> {
+        let mut path = Vec::new();
+        for quote in quotes {
+            let frame = quote.frame;
+            if !frame_ok(frame) {
+                return Err(Error::Geometry.into());
+            }
+            self.quad(
+                image,
+                text_box(frame, [3.; 4], packed(quote.fill, opacity)),
+                clip,
+            )?;
+            if let Some(header) = quote.header {
+                let top = Frame {
+                    height: 22.,
+                    ..frame
+                };
+                self.quad(
+                    image,
+                    text_box(top, [3., 3., 0., 0.], packed(header, opacity)),
+                    clip,
+                )?;
+            }
+            let bar = Frame {
+                width: quote_bar::WIDTH,
+                ..frame
+            };
+            let edge = clip.intersect(Edges::frame(bar).device(self.scale, false));
+            if !edge.positive() {
+                continue;
+            }
+            self.quad(
+                image,
+                text_box(frame, [3.; 4], packed(quote.bar.color, opacity)),
+                edge,
+            )?;
+            quote.bar.stripes(bar, |ink, points| {
+                remaining = remaining.checked_sub(1).ok_or(Error::Limit)?;
+                if let Some((&start, rest)) = points.split_first() {
+                    path.clear();
+                    path.push(Element::Move(start));
+                    path.extend(rest.iter().copied().map(Element::Line));
+                    path.push(Element::Close);
+                    self.fill_text_path(image, clip, &path, packed(ink, opacity));
+                }
+                Ok::<_, Error>(())
+            })?;
         }
         Ok(())
     }
