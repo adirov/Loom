@@ -72,7 +72,13 @@ impl PageLayout {
             !movers.motions.is_empty() && movers.clocks.is_empty() && !movers.lending && movers.updates.is_quiet() && !self.flies()
         });
         let key = stage.map(|stage| {
-            [self.stamp()[0], self.theme.generation(), self.pictures as u64, u64::from(stage.reduces_motion)]
+            let pause = match stage.pause_loops {
+                super::motion::PauseLoops::FollowWindow => u64::from(!stage.active),
+                super::motion::PauseLoops::None => 2,
+                super::motion::PauseLoops::All => 3,
+                super::motion::PauseLoops::Below(root) => 4 | (u64::from(root) << 3),
+            };
+            [self.stamp()[0], self.theme.generation(), self.pictures as u64, u64::from(stage.reduces_motion) | (pause << 1)]
         });
         let time = stage.map_or(f64::INFINITY, |stage| stage.time);
         let naps = &mut self.movers.naps;

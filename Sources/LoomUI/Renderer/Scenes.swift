@@ -115,7 +115,8 @@ final class Scenes {
         gameKeys = LoomGameKeys(screen.document, hearsKeyUp: false)
     }
 
-    var hearsKeys: Bool { handlers.contains("key") && images > 0 }
+    var hearsKeys: Bool { handlers.contains("key") && isShown }
+    private var isShown: Bool { images > 0 || screen.drawsRustPage && shown.contains { screen.fieldIsVisible($0.element) } }
     var bufferBytes: Int { shown.reduce(0) { $0 + $1.driver.bufferBytes } }
     var images: Int { shown.count { $0.image != nil } }
     var first: SceneDriver3D? { shown.first?.driver }
@@ -203,6 +204,7 @@ final class Scenes {
                 panels?.release(from: scene.driver)
                 continue
             }
+            if turn == nil { scene.driver.look() }
             guard moving || scene.driver.wantsClock, scene.steppedAt == nil else {
                 scene.rest()
                 continue
@@ -268,7 +270,7 @@ final class Scenes {
     }
 
     func pressKey(_ name: String, isRepeat: Bool) -> Bool {
-        images > 0 && gameKeys.press(name, name: name, isRepeat: isRepeat) { screen.offers("key", $0) }
+        isShown && gameKeys.press(name, name: name, isRepeat: isRepeat) { screen.offers("key", $0) }
     }
 
     @discardableResult

@@ -69,7 +69,10 @@ extension LoomView {
         }
     }
     private var shownText: ShownText { ShownText(root: runtime.root, measurer: layoutEngine.measurer, concealed: interactionHidden, pageOffset: pageOffset, revealed: surface.revealsText) }
-    func collectLiveText(state: LoomRenderedTextState, budget: inout Int) -> LoomRenderedTextSnapshot { collect(shownText, state: state, budget: &budget, hidden: isHiddenOrHasHiddenAncestor) }
+    func collectLiveText(state: LoomRenderedTextState, budget: inout Int) -> LoomRenderedTextSnapshot {
+        surface.wakeForReading()
+        return collect(shownText, state: state, budget: &budget, hidden: isHiddenOrHasHiddenAncestor)
+    }
     private func collect(_ shown: ShownText, state: LoomRenderedTextState, budget: inout Int, hidden: Bool) -> LoomRenderedTextSnapshot {
         Self.collectRenderedText(shown.root, state: state, budget: &budget, hidden: hidden, initial: (), opacity: { $0.shownOpacity(at: shown.pageOffset) }) { element, _ in
             if element.kind.isScroll { state.highlights.scrolls.append(.init(element: element, offset: element.scrollOffset)) }

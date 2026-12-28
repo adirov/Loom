@@ -164,7 +164,15 @@ def compare(clients, path, asked, random, result):
 
 def documents(folders):
     for folder in map(Path, folders):
-        yield from [folder] if folder.is_file() else sorted(folder.rglob("*.loom"))
+        if folder.is_file():
+            yield folder
+            continue
+        if not folder.is_dir():
+            sys.exit(f"{folder}: expected a file or directory")
+        files = sorted(path for path in folder.rglob("*.loom") if path.is_file())
+        if not files:
+            sys.exit(f"{folder}: no .loom files found")
+        yield from files
 
 
 if __name__ == "__main__":
@@ -177,11 +185,11 @@ if __name__ == "__main__":
     p.add_argument("--shown", type=int, default=3)
     p.add_argument("--option", action="append", default=[], help="an argument of both servers")
     args = p.parse_args()
+    paths = list(documents(args.documents))
     result = Comparison(args.shown)
     clients = [Client([*binary.split(), "lsp", *args.option]) for binary in (args.swift, args.rust)]
     for client in clients:
         client.ask("initialize", {})
-    paths = list(documents(args.documents))
     for path in paths:
         compare(clients, path, args.asked, random.Random(f"{args.seed} {path}"), result)
     codes = [client.close() for client in clients]

@@ -25,6 +25,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var hostedPage: RustHostedPage?
     var hostedRefusal: (runtime: ObjectIdentifier, reason: String)?
     private var swiftPointerNeed: (runtime: ObjectIdentifier, needs: Bool)?
+    private var hoverChecked = -1
     public private(set) var drawsRustPage = false
     static weak var placingRustPage, rustTypingScreen: Screen?
     static var rustResourceOwner: Screen? {
@@ -91,6 +92,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         fallbackReason = nil
         drawsRustPage = true
         rustPagePlace = page.children.isEmpty ? (page.handle, size, scale) : nil
+        if let hostedPage, hostedPage.sendMediaEvents() { redraw() }
         if let scenes, let hostedPage {
             _ = hostedPage.readMotion()
             scenes.sync()
@@ -130,6 +132,13 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return true
     }
 
+    private func hoverAfterRustChange() {
+        guard drawsRustPage, hearsSwiftPointer, hoverHandler.element != nil, hoveredChild == nil, let p = pointer, hoverChecked != runtime.changeCount else { return }
+        hoverChecked = runtime.changeCount
+        wakeHostedPage()
+        hoverAfterScroll(p)
+    }
+
     private func lookAfterRustScroll(_ p: CGPoint) {
         let x = Value.double(Double(p.x)), y = Value.double(Double(p.y))
         hostedPointer([[.int(2), x, y, .null, .bool(true)], [.int(20), x, y, .bool(LoomView.buttonPointer)]], at: p, modifiers: scrollModifiers)
@@ -140,7 +149,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private var hearsSwiftPointer: Bool {
         if let cached = swiftPointerNeed, cached.runtime == ObjectIdentifier(runtime) { return cached.needs }
-        let needs = document.nodes.contains { node in
+        let needs = document.uses(.scene3d) && runtime.hasHandler("hover3d") || document.nodes.contains { node in
             [.chartPreview, .chartLegend, .slider, .segments].contains(node.kind) ||
                 node.props.contains { [.onHover, .tooltip, .onTextAction, .selectable].contains($0.key) }
         }
@@ -148,7 +157,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return needs
     }
 
-    var needsSwiftLayout: Bool { runtime.hasBusy || runtime.hasGeometryBindings || document.uses(.onChangeOf, .onAppear, .onDisappear) }
+    var needsSwiftLayout: Bool { scenes != nil || runtime.hasBusy || runtime.hasGeometryBindings || document.uses(.onChangeOf, .onAppear, .onDisappear) }
 
     func runHandlers(in size: CGSize, at time: Double) {
         runtime.restoreDeferredFlush()
@@ -229,6 +238,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func dropRustSwipe() {}
     @discardableResult func hostedPointer(_ events: [[Value]], at p: CGPoint, modifiers: UInt32) -> Bool { false }
     private func hostedMove(_ p: CGPoint, held: Bool, modifiers: UInt32) -> Bool { false }
+    private func hoverAfterRustChange() {}
     func stopRustWheel() {}
     func endRustWheel(_ phase: Int) {}
     #endif
@@ -692,7 +702,10 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if !keepsTimers { advanceTimers(to: time) }
         type.spoilers.time = time
         #if os(Linux) || os(Windows)
-        if drawRustPage(size, scale: scale, time: time, canvas: canvas) { return finishRustPage(at: time) }
+        if drawRustPage(size, scale: scale, time: time, canvas: canvas) {
+            hoverAfterRustChange()
+            return finishRustPage(at: time)
+        }
         #endif
         painter.embed = embedded == nil && inLayers.isEmpty ? nil : { [weak self, weak rootScreen] name, element, canvas, rect, radii, visible in
             guard let self else { return false }

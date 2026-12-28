@@ -771,7 +771,7 @@ static CGPathRef displayPath(const LayerStyle *s, const uint8_t *bytes, size_t l
     return path;
 }
 
-static const uint32_t vectorBitmap = 49, heldRow = 50;
+static const uint32_t vectorBitmap = 49, heldRow = 50, captureGroup = 51;
 
 static CGImageRef rasterShape(const LayerStyle *s, const uint8_t *bytes, size_t length) {
     double width = s->frame[2], height = s->frame[3], scale = s->args[5];
@@ -1783,6 +1783,10 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             removeObj(display->_inputs, identifier);
             CALayer *removed = getLayer(display->_layers, identifier);
             removeObj(display->_layers, identifier);
+            if (s->kind == captureGroup && [removed isKindOfClass:LoomDisplayLayer.class]) {
+                ((LoomDisplayLayer *)removed)->_poolKind = 0;
+                ((LoomDisplayLayer *)removed)->_dirty |= LoomDirtyUnpoolable;
+            }
             recycleRemovedLayer(display, removed);
             return true;
         }
@@ -1816,7 +1820,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             return true;
     }
     CALayer *layer = getLayer(display->_layers, identifier);
-    BOOL group = (s->kind >= 3 && s->kind <= 8) || s->kind == 14 || s->kind == 18 || s->kind == 19 || s->kind == 21 || s->kind == 23 || s->kind == 33 || s->kind == wallpaperPattern || s->kind == heldRow || (s->kind >= 25 && s->kind <= 27);
+    BOOL group = (s->kind >= 3 && s->kind <= 8) || s->kind == 14 || s->kind == 18 || s->kind == 19 || s->kind == 21 || s->kind == 23 || s->kind == 33 || s->kind == wallpaperPattern || s->kind == heldRow || s->kind == captureGroup || (s->kind >= 25 && s->kind <= 27);
     CGRect bounds = (CGRect){group ? CGPointMake(s->frame[0] + s->inner[0],s->frame[1] + s->inner[1]) : CGPointZero,frame.size};
     if (event == 8) {
         if ([layer isKindOfClass:LoomDisplayLayer.class]) {
@@ -1827,6 +1831,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             layer.position = frame.origin;
             if (group) layer.bounds = bounds;
         }
+        if (s->kind == captureGroup) layer.mask.frame = bounds;
         return true;
     }
     LoomDisplayLayer *dl = nil;
@@ -1889,6 +1894,12 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             }
             break;
         }
+        case captureGroup:
+            dl->_dirty |= LoomDirtyUnpoolable;
+            if (!layer.mask && display.protectLayer) display.protectLayer(layer);
+            layer.hidden = !layer.mask;
+            layer.mask.frame = bounds;
+            break;
         case heldRow:
             if (dl) dl->_dirty |= LoomDirtyUnpoolable;
             break;

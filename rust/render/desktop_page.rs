@@ -152,7 +152,7 @@ impl NativePage {
             let image = pictures.slot(&saved.source, &saved.mode, saved.width, saved.height, scale, snapshot.seconds, saved.current);
             if image.id != 0 {
                 picture.handle = image.id;
-                picture.time = players.time(saved.element, &saved.source, image.id);
+                picture.time = players.time(saved.element, 0, &saved.source, image.id, false);
             }
         }
         let places = paint
@@ -231,7 +231,17 @@ impl NativePage {
                 }
                 continue;
             }
-            let time = if media.held || image.id == 0 { 0. } else { players.time(element, &slot.source, image.id) };
+            let emits = snapshot
+                .session
+                .instances()
+                .get(index)
+                .and_then(|item| item.properties.slice(snapshot.session.properties()))
+                .is_some_and(|props| props.iter().any(|p| p.key == 36 && p.action.is_some()));
+            let time = if media.held || image.id == 0 {
+                0.
+            } else {
+                players.time(element, layer.instance, &slot.source, image.id, emits)
+            };
             let placement = Placement::parse(mode).unwrap_or(Placement::Fit);
             let mut picture = None;
             let mut count = 0;
@@ -299,7 +309,7 @@ impl NativePage {
             }
             let Some(mut picture) = picture else { return Ok(()) };
             picture.handle = image.id;
-            picture.time = players.time(saved.element, &saved.source, image.id);
+            picture.time = players.time(saved.element, 0, &saved.source, image.id, false);
             if let Some(&(before, ..)) = order.iter().find(|&&(_, id)| saved.followers.contains(&id))
             {
                 leaving_before.push((before, picture));
@@ -393,6 +403,11 @@ impl NativePage {
 
     pub(super) fn plays(&self) -> bool {
         self.players.moves() || self.scenes.refining() || self.pictures.is_fading()
+    }
+
+    #[cfg(test)]
+    pub(super) fn take_media_event(&mut self) -> Option<(u32, loom_render::motion::MediaEvent)> {
+        self.players.take_event()
     }
 
     fn generation(&self) -> u64 {
@@ -822,6 +837,20 @@ impl DesktopPages {
 
     pub(crate) fn plays(&self) -> bool {
         self.last().is_some_and(DesktopPage::plays)
+    }
+
+    pub(crate) fn take_media_event(&mut self, handle: u64) -> Option<(u32, loom_render::motion::MediaEvent)> {
+        for (id, _, page) in &mut self.pages {
+            if *id == handle && let Some(event) = page.root.players.take_event() {
+                return Some(event);
+            }
+            for (_, child_id, child) in &mut page.children {
+                if *child_id == handle && let Some(event) = child.players.take_event() {
+                    return Some(event);
+                }
+            }
+        }
+        None
     }
 
     pub(crate) fn is_guarded(&self) -> bool {

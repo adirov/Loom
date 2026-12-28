@@ -25,7 +25,7 @@ use crate::desktop::{
     turn::{MAX_CLIPS, Placement, Turned},
     window::loom_host_redraw,
 };
-use gpui::{BgraImage, Bounds, CornerCurve, Corners, DevicePixels, Edges, EffectContents, EffectFormat, EffectImage, EffectTexture, GlyphCorrection, Hsla, ImageFrame, Pixels, RenderGlyphParams, RenderImage, Rgba, point, px, rgba};
+use gpui::{BgraImage, Bounds, CornerCurve, Corners, DevicePixels, Edges, EffectContents, EffectFormat, EffectImage, EffectTexture, GlyphCorrection, Hsla, ImageFrame, ImageId, Pixels, RenderGlyphParams, RenderImage, Rgba, point, px, rgba};
 use safer_ffi::prelude::*;
 use std::{
     array::from_fn,
@@ -202,6 +202,7 @@ pub(super) struct Layers {
     lenses: lens::Lenses,
     drawn: Vec<Drawn>,
     held: FastMap<Vec<u32>, Held<Arc<RenderImage>>>,
+    fills: FastMap<ImageId, below::Fill>,
     turned: FastMap<Vec<u32>, Held<(u64, Rc<EffectImage>)>>,
     stencils: blend::soft::Stencils,
     canvases: FastMap<Vec<u32>, Canvas>,
@@ -337,6 +338,7 @@ impl Layers {
 
     pub(super) fn sweep(&mut self, mut retire: impl FnMut(Arc<RenderImage>)) {
         for (_, held) in self.held.extract_if(|_, held| !std::mem::take(&mut held.painted)) {
+            self.fills.remove(&held.image.id);
             retire(held.image);
         }
         self.slid.retain_mut(|slid| std::mem::take(&mut slid.painted));

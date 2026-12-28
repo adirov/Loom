@@ -239,6 +239,7 @@ impl PageLayout {
         let mut at = e;
         while at != NIL {
             if self.was_hidden(at)
+                || self.paints[at as usize].masks && self.fresh_text_mask(at)
                 || ring && at != e && empty(tree.n(at).frame) && self.mask_operand(at).is_some_and(|mask| mask.kind() == MaskKind::Content)
                 || at != e && !self.matching.matches_views
                     && self.entrances.pose(at).is_some_and(|pose| pose.opacity <= super::scene::UNSEEN)

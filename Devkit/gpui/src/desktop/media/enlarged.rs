@@ -80,20 +80,68 @@ fn mix(one: u32, other: u32, weight: u32) -> u32 {
 
 fn enlarge(texels: &[u32], width: usize, [across, down]: &[Span; 2]) -> Vec<u8> {
     let columns: Vec<_> = across.positions().collect();
-    let wide = |row: usize| -> Vec<u32> {
+    let wide = |row: usize| -> Vec<u8> {
         let texels = &texels[row * width..][..width];
-        columns.iter().map(|at| mix(texels[at.first], texels[at.second], at.weight)).collect()
+        columns.iter().flat_map(|at| mix(texels[at.first], texels[at.second], at.weight).to_le_bytes()).collect()
     };
-    let mut bytes = Vec::with_capacity(columns.len() * down.seen.len() * 4);
+    let mut bytes = vec![0; columns.len() * down.seen.len() * 4];
     let mut rows = (usize::MAX, [Vec::new(), Vec::new()]);
-    for at in down.positions() {
+    for (at, line) in down.positions().zip(bytes.chunks_exact_mut((columns.len() * 4).max(1))) {
         if rows.0 != at.first {
             rows = (at.first, [at.first, at.second].map(wide));
         }
-        let [above, below] = &rows.1;
-        bytes.extend(above.iter().zip(below).flat_map(|(above, below)| mix(*above, *below, at.weight).to_le_bytes()));
+        let ([above, below], weight) = (&rows.1, at.weight as u16);
+        for ((byte, above), below) in line.iter_mut().zip(above).zip(below) {
+            *byte = ((u16::from(*above) * (256 - weight) + u16::from(*below) * weight + 128) >> 8) as u8;
+        }
     }
     bytes
+}
+
+fn grows(source: &RenderImage, image: Bounds<Pixels>, scale: f32) -> bool {
+    let size = source.size(0);
+    let grows = |length: Pixels, texels: DevicePixels| texels.0 > 0 && f32::from(length) * scale >= texels.0 as f32 * LEAST_GROWTH;
+    grows(image.size.width, size.width) && grows(image.size.height, size.height)
+}
+
+pub struct Ground<'a> {
+    source: &'a RenderImage,
+    spans: [Span; 2],
+}
+
+impl<'a> Ground<'a> {
+    pub fn new(area: Bounds<Pixels>, source: &'a RenderImage, bounds: Bounds<Pixels>, image: Bounds<Pixels>, scale: f32) -> Option<Self> {
+        if !grows(source, image, scale) {
+            return None;
+        }
+        let mut spans = Span::both(bounds, image, source.size(0), scale);
+        for (span, axis) in spans.iter_mut().zip([Axis::Horizontal, Axis::Vertical]) {
+            let start = area.origin.along(axis);
+            let [start, end] = [start, start + area.size.along(axis)].map(|edge| snapped(edge, scale) as i32);
+            if start < span.seen.start || end > span.seen.end {
+                return None;
+            }
+            (span.place, span.seen) = (span.place.start - start..span.place.end - start, 0..end - start);
+        }
+        Some(Self { source, spans })
+    }
+
+    pub fn size(&self) -> [u32; 2] {
+        self.spans.each_ref().map(|span| span.seen.len() as u32)
+    }
+
+    pub fn key(&self) -> Vec<u32> {
+        self.spans.iter().flat_map(|Span { texels, place, seen }| [texels.start as u32, texels.end as u32, place.start as u32, place.end as u32, seen.end as u32]).collect()
+    }
+
+    pub fn colors(&self) -> Option<Vec<u8>> {
+        let texels = self.source.as_bytes(0)?.as_chunks::<4>().0;
+        if texels.iter().any(|texel| texel[3] != 255) {
+            return None;
+        }
+        let texels: Vec<_> = texels.iter().map(|texel| u32::from_le_bytes(*texel)).collect();
+        Some(enlarge(&texels, self.source.size(0).width.0 as usize, &self.spans))
+    }
 }
 
 struct Held {
@@ -132,16 +180,23 @@ impl Enlarged {
         sweep_vec(&mut self.held, |held| std::mem::take(&mut held.painted), |held| retired.extend(held.image));
     }
 
+    pub fn ask(&mut self, window: &Window) -> bool {
+        if self.wanted.is_none() {
+            self.wanted = window.gpu_specs().map(|specs| specs.driver_name == "gpui_renderer_cpu");
+        }
+        self.is_wanted()
+    }
+
+    pub fn is_wanted(&self) -> bool {
+        self.wanted == Some(true)
+    }
+
     pub fn find(&mut self, source: &Arc<RenderImage>, bounds: Bounds<Pixels>, image: Bounds<Pixels>, window: &Window) -> Option<(Bounds<Pixels>, Arc<RenderImage>)> {
-        if !*self.wanted.get_or_insert_with(|| window.gpu_specs().is_some_and(|specs| specs.driver_name == "gpui_renderer_cpu")) {
+        let scale = window.scale_factor();
+        if !self.ask(window) || !grows(source, image, scale) {
             return None;
         }
-        let (size, scale) = (source.size(0), window.scale_factor());
-        let grows = |length: Pixels, texels: DevicePixels| texels.0 > 0 && f32::from(length) * scale >= texels.0 as f32 * LEAST_GROWTH;
-        if !grows(image.size.width, size.width) || !grows(image.size.height, size.height) {
-            return None;
-        }
-        let spans = Span::both(bounds, image, size, scale);
+        let spans = Span::both(bounds, image, source.size(0), scale);
         let Some(at) = self.held.iter().position(|held| Arc::ptr_eq(&held.source, source) && held.spans == spans) else {
             let held = Held { source: Arc::clone(source), spans, image: None, frames: 1, painted: true };
             if (LEAST_PIXELS..=MOST_PIXELS).contains(&held.pixels()) {
@@ -165,25 +220,25 @@ impl Enlarged {
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::desktop) mod tests {
     use super::{super::{Draw, pixels, tests::exclusive}, *};
     use gpui::{AnyWindowHandle, AppContext, Context, Corners, Empty, IntoElement, Render, Styled, TestAppContext, canvas, size};
     use gpui_renderer_cpu::CpuHeadlessRenderer;
     use std::{cell::RefCell, rc::Rc};
 
-    struct Random(u32);
+    pub struct Random(pub u32);
 
     impl Random {
-        fn below(&mut self, limit: u32) -> u32 {
+        pub fn below(&mut self, limit: u32) -> u32 {
             self.0 = self.0.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             (self.0 >> 8) % limit
         }
 
-        fn between(&mut self, low: f32, high: f32) -> f32 {
+        pub fn between(&mut self, low: f32, high: f32) -> f32 {
             low + (high - low) * self.below(10_000) as f32 / 10_000.
         }
 
-        fn picture(&mut self, width: u32, height: u32) -> Arc<RenderImage> {
+        pub fn picture(&mut self, width: u32, height: u32) -> Arc<RenderImage> {
             let bytes = (0..width * height).flat_map(|_| [self.below(256) as u8, self.below(256) as u8, self.below(256) as u8, 255]).collect();
             picture(width, height, bytes)
         }
@@ -210,14 +265,14 @@ mod tests {
         }
     }
 
-    struct Shown {
+    pub struct Shown {
         cx: TestAppContext,
         window: AnyWindowHandle,
         draws: Rc<RefCell<Vec<Draw>>>,
     }
 
     impl Shown {
-        fn new(scale: f32, wanted: bool) -> Self {
+        pub fn new(scale: f32, wanted: bool) -> Self {
             pixels::reset();
             want(wanted);
             let draws = Rc::default();
@@ -233,7 +288,7 @@ mod tests {
             self.cx.platform().window(self.window).unwrap().simulate_scale_factor_change(scale);
         }
 
-        fn frame(&mut self, draws: Vec<Draw>) -> Vec<u8> {
+        pub fn frame(&mut self, draws: Vec<Draw>) -> Vec<u8> {
             self.draws.replace(draws);
             self.cx.update_window(self.window, |_, window, cx| {
                 super::super::sweep(cx, window);
@@ -250,7 +305,7 @@ mod tests {
         frames
     }
 
-    fn want(wanted: bool) {
+    pub fn want(wanted: bool) {
         pixels::with_enlarged(|enlarged| enlarged.wanted = Some(wanted));
     }
 

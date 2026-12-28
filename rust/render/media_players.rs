@@ -1,7 +1,7 @@
 use super::{loom_image_duration, loom_image_frame_count, loom_image_frame_starts, loom_image_state};
-use loom_render::motion::{MediaClock, MediaSource, MediaTimeline};
+use loom_render::motion::{MediaClock, MediaEvent, MediaSource, MediaTimeline};
 use loom_render::page_images::PageImages;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 struct AnimatedImage {
     slot: usize,
@@ -25,6 +25,7 @@ pub struct MediaPlayers {
     players: HashMap<u64, Player>,
     animated: Vec<AnimatedImage>,
     timelines: HashMap<u32, (u64, MediaTimeline)>,
+    events: VecDeque<(u32, MediaEvent)>,
     turn: u64,
     now: f64,
     is_active: bool,
@@ -37,6 +38,7 @@ impl MediaPlayers {
         if self.session != session {
             self.players.clear();
             self.timelines.clear();
+            self.events.clear();
             self.session = session;
         }
         self.animated.clear();
@@ -81,10 +83,11 @@ impl MediaPlayers {
         (self.now, self.is_active, self.moves) = (now, is_active, false);
     }
 
-    pub fn time(&mut self, element: u64, name: &str, image: u32) -> f64 {
+    pub fn time(&mut self, element: u64, instance: u32, name: &str, image: u32, emits: bool) -> f64 {
         let frames = loom_image_frame_count(image) as usize;
-        let source = MediaSource::read(name).filter(MediaSource::controls_playback)
-            .or_else(|| MediaSource::read("media:loop").filter(|_| frames > 1));
+        let own = MediaSource::read(name).filter(MediaSource::controls_playback);
+        let is_own = own.is_some();
+        let source = own.or_else(|| MediaSource::read("media:loop").filter(|_| frames > 1));
         let Some(source) = source.filter(|_| loom_image_state(image) == 1) else { return 0. };
         let (ticket, stamp) = super::read(image, |m| (m.ticket, m.stamp));
         let duration = loom_image_duration(image);
@@ -100,6 +103,9 @@ impl MediaPlayers {
             player.clock = MediaClock::default();
         }
         let shown = player.clock.show(&source, timeline, self.now, self.is_active);
+        if is_own && emits {
+            self.events.extend(shown.events.into_iter().map(|event| (instance, event)));
+        }
         if (player.image, player.ticket, player.frame, player.stamp) != (image, ticket, shown.frame, stamp) {
             (player.image, player.ticket, player.frame, player.stamp) = (image, ticket, shown.frame, stamp);
             self.generation = self.generation.wrapping_add(1);
@@ -107,6 +113,10 @@ impl MediaPlayers {
         player.turn = self.turn;
         self.moves |= shown.moves;
         timeline.time(shown.frame)
+    }
+
+    pub fn take_event(&mut self) -> Option<(u32, MediaEvent)> {
+        self.events.pop_front()
     }
 
     pub fn advance_images(&mut self, images: &mut PageImages) {

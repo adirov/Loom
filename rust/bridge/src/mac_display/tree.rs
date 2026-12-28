@@ -107,6 +107,11 @@ impl Tree {
         self.nodes.push((id, node));
     }
 
+    pub(super) fn protected(&self, at: usize) -> bool {
+        let ((_, kind, _), _) = self.places[at];
+        kind & super::PROTECTED != 0
+    }
+
     pub(super) fn before(&self, next: &Self, at: usize) -> Option<&Node> {
         Some(&self.nodes.get(next.places.get(at)?.1?)?.1)
     }

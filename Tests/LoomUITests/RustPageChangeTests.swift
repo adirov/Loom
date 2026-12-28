@@ -557,10 +557,9 @@ final class RustPageChangeTests: XCTestCase {
     }
 
     func testConditionalMediaOnlyNeedsAHostWhenItsRustRowAppears() throws {
-        let source = "state ready = false\nstate shown = false\nScrollView { List(spacing: 0) { for i in range(200) key i { ZStack { if shown && i == 5 { Media(ready ? \"test\" : \"next\").frame(width: 70, height: 30) } }.frame(height: 40).fillWidth() }.rowHeight(40) } }"
-        var available = true
+        let source = "state ready = false\nstate shown = false\nScrollView { List(spacing: 0) { for i in range(200) key i { ZStack { if shown && i == 5 { Media(ready ? \"test\" : \"next\").frame(width: 70, height: 30).id(\"slot\") } }.frame(height: 40).fillWidth() }.rowHeight(40) } }"
+        var available = true, ready: Value?
         let (view, _) = try makeHostedView(source, state: [:], size: CGSize(width: 200, height: 120), media: { _, _ in available ? EmptyControl() : nil })
-        var ready: Value?
         view.onUpdate = { [weak view] _ in ready = view?.value(of: "ready") }
         view.set("ready", .bool(true)); view.updateNow(); flush(view)
         XCTAssertEqual(ready, .bool(true))
@@ -569,12 +568,13 @@ final class RustPageChangeTests: XCTestCase {
         func show(_ value: Bool) { view.publish("shown", .bool(value)); view.updateNow(); flush(view) }
         show(true)
         XCTAssertEqual(view.natives.values.first?.view.frame.size, CGSize(width: 70, height: 30)); XCTAssertTrue(view.rustDeferredLayout); XCTAssertEqual(realizedCount(in: view), 0)
-        let control = try XCTUnwrap(view.natives.values.first)
+        let control = try XCTUnwrap(view.natives.values.first), slot = try XCTUnwrap(view.element(id: "slot"))
         view.publish("ready", .bool(false)); view.updateNow(); flush(view)
         XCTAssertTrue(view.natives.values.first === control); XCTAssertEqual(view.controlElements.values.first?.style.image, "next")
+        XCTAssertTrue(view.nativeView(for: slot) === control.view)
         scrollAndFlush(view, scroll, to: 180)
         XCTAssertEqual(view.natives.values.first?.view.frame.minY, 25); XCTAssertEqual(realizedCount(in: view), 0)
-        show(false); XCTAssertTrue(view.natives.isEmpty)
+        show(false); XCTAssertTrue(view.natives.isEmpty); XCTAssertNil(view.nativeView(for: slot))
         view.updateNow(); flush(view); XCTAssertTrue(view.rustDeferredLayout)
         available = false; show(true); XCTAssertTrue(view.natives.isEmpty)
         available = true; view.updateNow(); flush(view)

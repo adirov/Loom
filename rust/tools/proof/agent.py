@@ -31,6 +31,10 @@ def compare(swift,rust):
     tool("check",id="other",source=None)
     tool("check",id="other",source="",edits=[{"old":"User","new":"Changed"}])
     fade='Text("Saved").keyframes(opacity: [1, 0], duration: 0.2)'
+    tool("check",source="Price()")
+    tool("check",id="card",source="Price()")
+    tool("check",id="other",edits=[{"old":'Text("User")',"new":"Price()"}])
+    tool("check",source=fade.replace('Text("Saved")', 'Price()'),fix=True)
     tool("check",source=fade)
     tool("check",source=fade,fix=True)
     tool("check",source=fade+"\n"+fade,fix=True)

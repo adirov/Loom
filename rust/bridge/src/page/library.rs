@@ -289,6 +289,8 @@ impl Library {
 }
 
 impl LibraryHost for Library {
+    fn allows_missing_actions(&self) -> bool { self.asker.is_some() }
+
     fn prepare_row(&self, node: u32, row: u64, key: Value, item: Value, values: Values<'_>) -> Result<()> {
         let Some(asker) = self.asker else { return Err(Error::InvalidReference) };
         if self.leased.lock().map_err(|_| Error::PageFault)?.contains(&row) { return Ok(()) }

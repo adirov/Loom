@@ -5,7 +5,34 @@ use std::{collections::HashMap, sync::Mutex};
 
 const PAGE: &str = "4c4f4f4d040002000723666630303030000000000002110003110005010a0003c8010b0003f02e000c00020a0003c8010b0003900301000100000700";
 
-extern "C" fn accept(_: usize, _: u32, _: u64, _: u64, _: u32, _: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
+thread_local! { static REPAINTED: std::cell::RefCell<Vec<u64>> = const { std::cell::RefCell::new(Vec::new()) }; }
+
+pub(crate) fn sample_rows(handle: u64, page: u64, target: u64) -> (usize, usize) {
+    REPAINTED.with_borrow_mut(Vec::clear);
+    present(handle, page, 2., 1, accept).unwrap();
+    let state = crate::find::<Mutex<Presenter>>(handle).unwrap();
+    let state = state.lock().unwrap();
+    crate::with_page_snapshot(page, |s| {
+        let items = s.session.instances();
+        let at = items.iter().position(|item| item.identity.0 == target).unwrap();
+        let row = s.layout.element(at).unwrap();
+        let mut other = 0;
+        let mut moving = 0;
+        for (id, node) in &state.previous.nodes {
+            if is_root(*id) { continue; }
+            let Some(element) = s.layout.element(node.instance as usize) else { continue };
+            if s.layout.is_inside(element, row) {
+                moving += 1;
+            } else if row != element && !s.layout.is_inside(row, element) && REPAINTED.with_borrow(|ids| ids.contains(id)) {
+                other += 1;
+            }
+        }
+        (moving, other)
+    }).unwrap()
+}
+
+extern "C" fn accept(track: usize, event: u32, id: u64, _: u64, _: u32, _: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
+    if track == 1 && event == 2 { REPAINTED.with_borrow_mut(|ids| ids.push(id)); }
     true
 }
 

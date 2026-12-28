@@ -48,6 +48,14 @@ impl EffectTable {
         self.cubes != 0
     }
 
+    pub(crate) fn scroll_paths(&self) -> Vec<u32> {
+        if !self.has_scroll_paths() {
+            return Vec::new();
+        }
+        let has_path = |effects: &Option<Arc<Effects>>| effects.as_ref().is_some_and(|effects| effects.scroll_path().is_some());
+        (0..).zip(&self.elements).filter(|(_, effects)| has_path(effects)).map(|(element, _)| element).collect()
+    }
+
     pub(crate) fn has_scroll_paths(&self) -> bool {
         self.scroll_paths != 0
     }

@@ -26,7 +26,6 @@ LoomFindScan loom_find_scan(intptr_t total, intptr_t processed, intptr_t rows, i
 bool loom_find_supports(uint8_t code, bool pager, double width, double height);
 bool loom_find_measure(double width, double height);
 bool loom_find_style(bool plain, bool counterEmpty, bool rollNull, bool effects, bool frames, bool above, bool below);
-bool loom_find_pause(intptr_t processed, intptr_t first, double now, double deadline);
 bool loom_find_keep(bool complete, intptr_t size, intptr_t room);
 bool loom_find_notify(bool observed, bool notifying);
 typedef struct { bool clear, enabled, respond, anchor, whole, words, multiple, extend; } LoomSelectionPress;

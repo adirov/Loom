@@ -313,10 +313,10 @@ final class LayerStageTests: LayerWindowTestCase {
         XCTAssertEqual(inverted, [false, true])
     }
 
-    private func captured(at scale: Double = 1) throws -> TestPNG.Picture { try XCTUnwrap(TestPNG.decode(captureData(size, scale))) }
+    private func captured(at scale: Double = 1, frame: ((Double) -> Void)? = nil) throws -> TestPNG.Picture { try XCTUnwrap(TestPNG.decode(captureData(size, scale, frame: frame))) }
 
-    private func colors(_ points: [(Int, Int)], at scale: Double = 1) throws -> [String] {
-        let picture = try captured(at: scale)
+    private func colors(_ points: [(Int, Int)], at scale: Double = 1, frame: ((Double) -> Void)? = nil) throws -> [String] {
+        let picture = try captured(at: scale, frame: frame)
         return points.map { x, y in
             let color = picture.rgb(Int(Double(x) * scale), Int(Double(y) * scale))
             return ["255 255 255": "clear", "255 0 0": "red", "0 255 0": "green", "0 0 255": "blue"]["\(color.r) \(color.g) \(color.b)"] ?? "\(color)"
@@ -735,6 +735,40 @@ final class LayerStageTests: LayerWindowTestCase {
         var nativeContent: LoomHostLayer { layer }
         init() { layer.backgroundColor = LoomColor.loomSRGB(red: 0, green: 0, blue: 1, alpha: 1) }
         func update(_ element: Element, size: CGSize, scale: CGFloat, space: LoomColorSpace, theme: LoomTheme) { sizes.append(size) }
+    }
+
+    func testAPageShowsEveryNewPictureOfALayerThatComesAndGoes() throws {
+        hold(RustHostedPage.isOn, true) { RustHostedPage.isOn = $0 }
+        func picture(_ color: [UInt8]) throws -> LoomPixelImage { try XCTUnwrap(LoomPixelImage(width: 2, height: 2, bytesPerRow: 8, pixels: (0 ..< 4).flatMap { _ in color })) }
+        let (red, blue) = try (picture([0, 0, 255, 255]), picture([255, 0, 0, 255]))
+        let turn = { (page: LoomView, _: SimpleLayer) in _ = page.handle("turn", []) }
+        let steps: [(name: String, color: String, act: (LoomView, SimpleLayer) -> Void)] = [
+            ("before it comes", "green", { _, _ in }), ("it comes", "red", turn), ("a new picture", "blue", { $1.contents = blue }),
+            ("the first again", "red", { $1.contents = red }), ("it goes", "green", turn), ("it comes back", "red", turn),
+        ]
+        for media in ["Media(\"film\")", "Tinted(name: \"film\")"] { for end in steps.indices {
+            let film = LoomHostedArtwork(), source = """
+            state on = false
+            on turn { on = !on }
+            ZStack(alignment: .topLeading) {
+                Rect().fill("#00ff00").frame(width: 400, height: 300)
+                if on { \(media).frame(width: 100, height: 80).margin(leading: 100, top: 50) }
+            }.fillWidth().fillHeight()
+            """
+            let page = LoomView(document: try LoomCompiler.compile(source, prelude: "component Tinted(name) { Media(name) }"), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(origin: .zero, size: size), trust: .app)
+            film.layer.contents = red
+            page.hostedLayers = { $0.kind == .media ? film : nil }
+            try show(page)
+            var left = steps[...end]
+            let shown = try colors([(150, 90), (50, 90)]) { _ in
+                while let step = left.popFirst() {
+                    step.act(page, film.layer)
+                    self.draw()
+                }
+                self.draw()
+            }
+            XCTAssertEqual(shown, [steps[end].color, "green"], "\(media), \(steps[end].name)")
+        } }
     }
 
     func testAHostedLayerTakesTheTransformsAroundItOnce() throws {

@@ -33,7 +33,7 @@ struct LoomCapturedProperties {
     private var blend: Any?
 
     init?(_ layer: CALayer, presentation: Bool, drawsMissingContents: Bool = true, blends: Bool = false) {
-        guard let classified = LoomCaptureNodePolicy.classify(
+        guard !LoomCaptureMask.blocks(layer), let classified = LoomCaptureNodePolicy.classify(
             isSkippedLayer: layer is CAReplicatorLayer || layer is CAEmitterLayer || layer is CAMetalLayer || layer is CATransformLayer,
             isShapeLayer: layer is CAShapeLayer,
             isGradientLayer: layer is CAGradientLayer
@@ -302,6 +302,7 @@ public enum LoomLayerSnapshot {
     }
 
     private static func draw(_ layer: CALayer, in context: CGContext, scale: CGFloat, documentOrigin: CGPoint? = nil) {
+        guard !LoomCaptureMask.blocks(layer) else { return }
         let document = documentOrigin != nil
         guard document || containsMask(layer) else { return renderAlone(layer, in: context) }
         if let text = layer as? TextLayer, text.showingOneImage({ draw(text, in: context, scale: scale, documentOrigin: documentOrigin) }) { return }

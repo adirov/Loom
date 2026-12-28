@@ -971,6 +971,10 @@ impl ControlPage {
         let mut has_embed_state = false;
         let mut hover_questions = 0u8;
         let occluder = super::links::occluder(session)?;
+        let table_row_activation = match session.document().meta {
+            Some(meta @ Value::Record(_)) => session.values().truth(session.values().lookup(meta, "tableRowPointerActivation")?)?,
+            _ => false,
+        };
         for (index, item) in instances.iter().enumerate() {
             let e = page
                 .element(index)
@@ -997,6 +1001,7 @@ impl ControlPage {
             }
             let mut focus = FocusNode::default();
             let mut target = Target {
+                table_row_activation,
                 identity: item.identity,
                 rtl: n.has(bit::RTL),
                 is_scroll_control: matches!(

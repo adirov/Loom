@@ -249,11 +249,18 @@ impl Host {
         id: Option<&str>,
         trust: Trust,
     ) -> std::result::Result<Document, CompileError> {
-        self.compile_source(source, id, trust, false)
+        self.compile_source(source, id, trust, self.config.env.prelude.as_ref(), false)
             .map(|c| c.document)
     }
 
-    fn compile_source(&self, source: &str, id: Option<&str>, trust: Trust, lints: bool) -> Checked {
+    fn compile_source(
+        &self,
+        source: &str,
+        id: Option<&str>,
+        trust: Trust,
+        prelude: Option<&Prelude>,
+        lints: bool,
+    ) -> Checked {
         let file = id
             .and_then(|key| self.bundled.get(key))
             .map(PathBuf::as_path);
@@ -263,7 +270,7 @@ impl Host {
         let options = Options {
             libraries: &env.libraries,
             trust,
-            prelude: env.prelude.as_ref(),
+            prelude,
             resolver: Some(&resolve),
             source_id: file.and_then(Path::to_str),
             lints,
@@ -300,7 +307,20 @@ impl Host {
         let start = std::time::Instant::now();
         let mut out = Record::empty();
         let file = format!("{}.loom", id.unwrap_or("screen"));
-        let compile = |text: &str| self.compile_source(text, id, Trust::User, true);
+        let combined = self
+            .combined_prelude()
+            .map(|s| Prelude::parse(&s))
+            .transpose();
+        let compile = |text: &str| {
+            let prelude = match &combined {
+                Ok(user) => user.as_ref().or(self.config.env.prelude.as_ref()),
+                Err(error) => {
+                    loom_compiler::parse(text)?;
+                    return Err(error.clone());
+                }
+            };
+            self.compile_source(text, id, Trust::User, prelude, true)
+        };
         let first = compile(source);
         let (source, checked) = if fix {
             let mut repaired = Vec::new();
@@ -410,19 +430,23 @@ impl Host {
         Ok(object([("text", Value::string(&text))]))
     }
 
-    fn graph_config(&mut self) -> Result<&Configured> {
+    fn combined_prelude(&self) -> Option<String> {
         let user = self.components();
         let user = user.strip_prefix('\u{feff}').unwrap_or(&user);
-        if !user.is_empty() {
-            let (_, source) = self
-                .config
-                .prelude
-                .get_or_insert_with(|| (None, String::new()));
-            if !source.is_empty() {
-                source.push('\n');
-            }
-            source.push_str(user);
-            self.config.env.prelude = Some(Prelude::parse(source).map_err(|e| e.to_string())?);
+        if user.is_empty() {
+            return None;
+        }
+        Some(match &self.config.prelude {
+            Some((_, base)) if !base.is_empty() => format!("{base}\n{user}"),
+            _ => user.to_owned(),
+        })
+    }
+
+    fn graph_config(&mut self) -> Result<&Configured> {
+        if let Some(source) = self.combined_prelude() {
+            self.config.env.prelude = Some(Prelude::parse(&source).map_err(|e| e.to_string())?);
+            let path = self.config.prelude.take().and_then(|(path, _)| path);
+            self.config.prelude = Some((path, source));
         }
         Ok(&self.config)
     }

@@ -1111,7 +1111,7 @@ fn a_picture_plays_from_its_first_look_and_rests_after_its_last_frame() {
     let mut players = resources::MediaPlayers::default();
     let mut look = |name: &str, now: f64, active: bool| {
         players.begin(now, active, [7].into_iter());
-        let time = players.time(7, name, image);
+        let time = players.time(7, 0, name, image, false);
         (time, players.moves(), players.waits(active))
     };
     let (first, moves, waits) = look("gif:a:once", 40., true);
@@ -1830,17 +1830,17 @@ fn the_last_decode_replaces_the_old_frame_without_restarting_playback() {
     let mut players = resources::MediaPlayers::default();
     let draw = |time| media::image_data(id, time, 64., 48., 0, 1., 1.);
     players.begin(0., true, [7].into_iter());
-    let first = players.time(7, "gif:a:once", id);
+    let first = players.time(7, 0, "gif:a:once", id, false);
     media::tests::wait_until(|| draw(first).is_some());
     let stamp = media::loom_image_stamp(id);
     players.begin(2., true, [7].into_iter());
-    let last = players.time(7, "gif:a:once", id);
+    let last = players.time(7, 0, "gif:a:once", id, false);
     let old = draw(last).unwrap();
     assert!(!players.moves() && players.waits(true));
     media::tests::wait_until(|| media::loom_image_stamp(id) != stamp);
     assert!(!players.moves() && !players.waits(true));
     players.begin(3., true, [7].into_iter());
-    assert_eq!(players.time(7, "gif:a:once", id), last);
+    assert_eq!(players.time(7, 0, "gif:a:once", id, false), last);
     assert!(!players.moves() && players.waits(true));
     assert!(old.as_bytes(0).unwrap() != draw(last).unwrap().as_bytes(0).unwrap());
     media::loom_image_close(id);
@@ -1903,7 +1903,7 @@ fn closing_a_registered_lottie_invalidates_its_media_player_and_replaces_it() {
     media::tests::wait_until(|| media::loom_image_state(first.id) == 1);
     let mut players = resources::MediaPlayers::default();
     players.begin(0., true, [7].into_iter());
-    let _ = players.time(7, "lottie:data:icon:still", first.id);
+    let _ = players.time(7, 0, "lottie:data:icon:still", first.id, false);
     let before = players.generation();
     assert!(players.waits(true));
 
@@ -1916,7 +1916,7 @@ fn closing_a_registered_lottie_invalidates_its_media_player_and_replaces_it() {
     assert_eq!(second.id, first.id);
     assert_ne!(second.ticket, first.ticket);
     players.begin(0.1, true, [7].into_iter());
-    let _ = players.time(7, "lottie:data:icon:still", second.id);
+    let _ = players.time(7, 0, "lottie:data:icon:still", second.id, false);
     assert!(players.generation() > before);
     assert!(players.waits(true));
     media::loom_image_close_lottie(second);
@@ -1949,6 +1949,76 @@ fn a_media_slot_checks_parsed_tint_flags_on_data_sources() {
     media::loom_image_close(id);
     assert_eq!(data_id, None);
     assert_eq!(flag, Some(0xff0000ff));
+}
+
+#[test]
+fn a_media_player_reports_load_frame_and_end_events_only_when_listening() {
+    use loom_render::motion::MediaEvent;
+
+    let _guard = media::tests::exclusive();
+    media::reset();
+    let path = safer_ffi::char_p::new(media::tests::fixture("sample.gif"));
+    let id = media::loom_image_open(path.as_ref());
+    media::tests::wait_until(|| media::loom_image_state(id) == 1);
+    let mut players = resources::MediaPlayers::default();
+    let mut events = Vec::new();
+    for now in [0., 0.3, 0.7, 3.7] {
+        players.begin(now, true, [7, 8, 9].into_iter());
+        let _ = players.time(7, 42, "gif:wave:from=1:to=2:at=2", id, true);
+        let _ = players.time(8, 43, "gif:wave:from=1:to=2:at=2", id, false);
+        let _ = players.time(9, 44, "gif:wave", id, true);
+        while let Some(event) = players.take_event() {
+            events.push(event);
+        }
+    }
+    media::loom_image_close(id);
+    assert_eq!(
+        events,
+        vec![
+            (42, MediaEvent::Loaded { frames: 4 }),
+            (42, MediaEvent::Reached { frame: 2 }),
+            (42, MediaEvent::Ended { frame: 2 }),
+        ]
+    );
+}
+
+#[test]
+fn a_media_slot_with_on_change_queues_playback_events_on_the_page() {
+    use loom_render::{motion::MediaEvent, runtime::Snapshot};
+
+    let _guard = media::tests::exclusive();
+    media::reset();
+    let path = safer_ffi::char_p::new(media::tests::fixture("sample.gif"));
+    let id = media::loom_image_open(path.as_ref());
+    media::tests::wait_until(|| media::loom_image_state(id) == 1);
+    let source = "gif:wave:from=1:to=2:at=2";
+    let mut bytes = b"LOOM\x04\0\x02\0".to_vec();
+    bytes.push(source.len() as u8);
+    bytes.extend_from_slice(source.as_bytes());
+    bytes.extend([0, 0, 0, 0, 1, 0, 1, loom_render::Kind::Media as u8, 0, 2, 29, 0, 5, 1, 36, 3, 0, 0, 0, 0, 0, 7, 0]);
+    let surface = PageSurface { viewport: Size { width: 64., height: 48. }, ..Default::default() };
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut NativeHost::default()).unwrap();
+    let mut native = NativePage::default();
+    let events = with_host_picture(id, [64., 48.], || {
+        let mut out = Vec::new();
+        for seconds in [0., 0.3, 0.7, 3.7] {
+            let snapshot = Snapshot { seconds, ..page.snapshot().unwrap() };
+            let _ = native.proof_scene(&snapshot).unwrap();
+            while let Some(event) = native.take_media_event() {
+                out.push(event);
+            }
+        }
+        out
+    });
+    media::loom_image_close(id);
+    assert_eq!(
+        events,
+        vec![
+            (0, MediaEvent::Loaded { frames: 4 }),
+            (0, MediaEvent::Reached { frame: 2 }),
+            (0, MediaEvent::Ended { frame: 2 }),
+        ]
+    );
 }
 
 fn picture_place(draw: &media::Draw) -> [f32; 4] {

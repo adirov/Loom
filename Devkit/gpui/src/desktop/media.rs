@@ -17,11 +17,12 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-mod enlarged;
+pub(super) mod enlarged;
 mod extent;
 mod hosted;
 mod pattern;
 mod pixels;
+pub use {enlarged::Ground, pixels::enlarges};
 mod soft;
 mod still;
 pub mod strips;
@@ -621,6 +622,10 @@ pub fn is_opaque(image: &RenderImage) -> bool {
     })
 }
 
+pub fn know_opaque(image: &RenderImage) {
+    OPAQUE.with_borrow_mut(|known| known.insert(image.id.0, true));
+}
+
 pub struct Draw {
     pub bounds: Bounds<Pixels>,
     pub image: Bounds<Pixels>,
@@ -871,6 +876,7 @@ fn remove_live_retirements(store: &Store, retired: &mut Vec<Arc<RenderImage>>) {
 }
 
 pub fn sweep(cx: &mut App, window: &mut Window) {
+    pixels::ask_renderer(window);
     let done = POOL.done.lock().map(|mut s| std::mem::take(&mut s.1)).unwrap_or_default();
     let mut retired = apply(done);
     STORE.with_borrow_mut(|s| {

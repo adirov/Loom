@@ -36,7 +36,12 @@ final class LoomSegmentAccessibilityItem: NSAccessibilityElement {
     }
     override func accessibilityPerformPress() -> Bool {
         guard let view, let element, let index else { return false }
-        if let tab { guard tab.press else { return false }; view.pickSegment(element, index, changed: !tab.selected); return true }
+        if let tab, let rust {
+            guard tab.press else { return false }
+            view.rustPage?.requestSegment(rust.item.identity, index)
+            view.pickSegment(element, index, changed: !tab.selected)
+            return true
+        }
         guard isAccessibilityEnabled(), !view.isBusy(element), let layer = element.renderObject as? SegmentsLayer else { return false }
         view.pickSegment(element, index, changed: index != layer.selectedIndex); return true
     }
@@ -462,7 +467,11 @@ extension LoomView {
                     ax.groupChildren = actions + links.map { LoomAccessibilityElement().adopted(by: self, element, parent: ax, link: $0) }
                 }
                 live[id] = ax.adopted(by: self, element, parent: group ?? area ?? self)
-                if let group { group.groupChildren = (group.groupChildren ?? []) + [child] } else { roots.append(child) }
+                if let group { group.groupChildren = (group.groupChildren ?? []) + [child] }
+                else if element.kind == .segments, element.style.overlapping, let tabs = ax.groupChildren as? [LoomSegmentAccessibilityItem] {
+                    for tab in tabs { tab.setAccessibilityParent(segmentAccessibilityParent ?? area ?? self) }
+                    roots.append(contentsOf: tabs)
+                } else { roots.append(child) }
             }
             nodes.append(ax)
         }

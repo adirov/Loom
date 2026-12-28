@@ -774,7 +774,7 @@ impl<'a> Painter<'a> {
             masked_by_keyframes: None,
             departing: vec![false; frame.resources.departing_before().len()],
             blurs: 0,
-            slides: !scene.exits.slides.is_empty(),
+            slides: !scene.exits.slides.is_empty() || !scene.exits.fades.is_empty(),
         };
         let canvas = Canvas {
             t,
@@ -1196,7 +1196,7 @@ impl Painter<'_> {
             let look = Look { fades: settled.alpha < outer.alpha * 0.999 && !self.is_plain(at, end, own), blur: 0., ..look };
             let (departing, joined) = (self.departing.clone(), self.joined.clone());
             self.is_settling = true;
-            let kept = super::exit_groups::keep_settled(batch, scene, first..end, outer.alpha, |batch| self.mixed(batch, at..end, settled, look));
+            let kept = super::exit_groups::keep_settled(batch, scene, first..end, outer.alpha, |batch| self.dimmed(batch, at..end, settled, look));
             self.is_settling = false;
             (self.departing, self.joined) = (departing, joined);
             kept?;
@@ -1262,7 +1262,7 @@ impl Painter<'_> {
         {
             let previous = self.image_blur.replace((scene.commands[first].instance, look.blur));
             look.blur = blur;
-            let result = self.mixed(batch, at..end, canvas, look);
+            let result = self.dimmed(batch, at..end, canvas, look);
             self.image_blur = previous;
             return result;
         }
@@ -1275,7 +1275,14 @@ impl Painter<'_> {
                 return Ok(());
             }
         }
-        self.mixed(batch, at..end, canvas, look)
+        self.dimmed(batch, at..end, canvas, look)
+    }
+
+    fn dimmed(&mut self, batch: &mut Batch<'_>, body: std::ops::Range<usize>, canvas: Canvas, look: Look) -> Result<(), Error> {
+        let (own, layer) = (look.own, batch.marks.here());
+        self.mixed(batch, body.clone(), canvas, look)?;
+        super::exit_groups::note_fade(batch, self.scene, (own, body), layer, false);
+        Ok(())
     }
 
     fn is_plain(&self, at: usize, end: usize, own: u32) -> bool {
@@ -1396,10 +1403,12 @@ impl Painter<'_> {
                     fades: false,
                     ..look
                 };
-                let (before, layer) = (batch.sources.len(), batch.marks.here());
+                let (before, layer, body) = (batch.sources.len(), batch.marks.here(), range.clone());
                 self.softened(batch, range, inner, &plain)?;
                 super::exit_groups::preserve(&mut batch.sources[before..]);
-                Marks::close_layer(batch, layer, |_| layer::loom_mix_end(index, linear, canvas.alpha as f32));
+                if Marks::close_layer(batch, layer, |_| layer::loom_mix_end(index, linear, canvas.alpha as f32)) {
+                    super::exit_groups::note_fade(batch, self.scene, (look.own, body), layer, true);
+                }
                 Ok(())
             }
             Some(mix) => {
@@ -1552,6 +1561,7 @@ impl Painter<'_> {
             self.dressed(batch, look.own, range.clone(), inner)?;
             super::exit_groups::preserve(&mut batch.sources[before..]);
             if Marks::close_layer(batch, layer, |batch| layer::fade_end(canvas.alpha as f32, batch.keeps_wholes)) {
+                super::exit_groups::note_fade(batch, self.scene, (look.own, range), layer, true);
                 return Ok(());
             }
             self.joined = joined;
@@ -1760,6 +1770,7 @@ impl Painter<'_> {
             return self.walk(batch, last..end, canvas);
         }
         match effect {
+            Effect::Capture(_) => return Err(Error::Effect),
             Effect::Composite(frame) => {
                 let (area, layer) = (canvas.t.bounds(frame), batch.marks.here());
                 let is_radial = self.layout.is_some_and(|layout| layout.layout.tree.n(command.element).kind == Kind::RadialProgress);
@@ -2524,7 +2535,7 @@ impl Painter<'_> {
             Step::Group { .. } => Err(Error::Group),
             Step::Fill { shell, color } => {
                 let alpha = color[3] * canvas.alpha;
-                let record = batch.keeps_wholes && (alpha * 255.).fract() != 0.;
+                let record = batch.keeps_wholes && alpha != 1. && (alpha * 255.).fract() != 0.;
                 let start = record.then(|| stage(|s| s.frame.items.len()));
                 if self.between(command.element, shell.frame, canvas) {
                     let color = packed(color, canvas.alpha);

@@ -101,6 +101,10 @@ impl Signs {
         }
     }
 
+    pub(super) fn shows(&self) -> bool {
+        !self.pulses.is_empty() || !self.shakes.is_empty()
+    }
+
     pub(super) fn look(&self, e: u32) -> Option<Shown> {
         let pulsed = self.pulses.iter().find(|pulse| pulse.0 == e);
         let shaken = self.shakes.iter().find(|shake| shake.0 == e && shake.1.is_none());

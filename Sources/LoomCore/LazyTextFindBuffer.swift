@@ -15,21 +15,20 @@ public struct LoomLazyTextFindBuffer: Equatable {
         (self.totalRows, remainingGlyphs, status) = (totalRows, glyphBudget, emptyQuery ? .complete : .searching)
     }
     private func scan(_ rows: Int = 1) -> LoomFindScan { loom_find_scan(totalRows, processedRows, rows, remainingGlyphs, records.count, omitted) }
-    public func batchEnd(maximumRows: Int) -> Int { loomRustControls ? scan(maximumRows).end : min(totalRows, processedRows + min(max(1, maximumRows), Self.maximumBatchRows)) }
-    public var canScanNextRow: Bool { loomRustControls ? scan().canScan : remainingGlyphs > 0 && records.count < Self.maximumResults }
+    public func batchEnd(maximumRows: Int) -> Int { scan(maximumRows).end }
+    public var canScanNextRow: Bool { scan().canScan }
     public mutating func advanceRow() -> Int { defer { processedRows += 1 }; return processedRows }
     public mutating func markOmitted() { omitted = true }
     public mutating func markOmittedAndIncomplete() { (omitted, status) = (true, .incomplete) }
     public mutating func finishBatchIfComplete() {
-        if loomRustControls { let r = scan(); if r.done { status = r.incomplete ? .incomplete : .complete } }
-        else if processedRows == totalRows { status = omitted ? .incomplete : .complete }
+        let r = scan(); if r.done { status = r.incomplete ? .incomplete : .complete }
     }
     public mutating func append(key: Value, row: Int, path: [Int], location: Int, length: Int, text: String) -> Int? {
-        guard loomRustControls ? scan().canAppend : records.count < Self.maximumResults else { omitted = true; return nil }
+        guard scan().canAppend else { omitted = true; return nil }
         records.append(LoomLazyTextFindRecord(key: key, row: row, path: path, location: location, length: length, text: text))
         return records.count - 1
     }
-    public func record(at index: Int) -> LoomLazyTextFindRecord? { (loomRustControls ? loom_find_record(index, records.count) : records.indices.contains(index)) ? records[index] : nil }
+    public func record(at index: Int) -> LoomLazyTextFindRecord? { loom_find_record(index, records.count) ? records[index] : nil }
     public func matchIndex(key: Value, path: [Int], location: Int, length: Int, text: String) -> Int? {
         records.firstIndex { $0.key == key && $0.path == path && $0.location == location && $0.length == length && $0.text == text }
     }

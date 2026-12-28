@@ -441,7 +441,7 @@ struct Batch<'a> {
     arrivals: Vec<(usize, usize, std::rc::Rc<exit_groups::Arrival>)>,
     exit_media: std::collections::BTreeMap<usize, exit_groups::Hosted>,
     exit_drops: std::collections::BTreeMap<usize, scene_batch::Frost>,
-    exit_alphas: std::collections::BTreeMap<usize, exit_groups::Alpha>,
+    exit_alphas: exit_groups::Alphas,
     lenses: Vec<(std::rc::Rc<gpui::BackdropEffect>, std::rc::Rc<exit_groups::Lens>)>,
     joined: Vec<exit_groups::Joined>,
     waves: Vec<(usize, exit_groups::Wave)>,

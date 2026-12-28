@@ -340,36 +340,27 @@ final class RustHostedPageTests: XCTestCase {
     }
 
     func testAViewThatFollowsAListOfAnotherPageMovesWithItWhileRustScrolls() throws {
-        let size = CGSize(width: 120, height: 200)
-        func wheel(_ dy: Double) -> Act { { _ = $0.scroll(CGPoint(x: 60, y: 100), dx: 0, dy: dy, precise: true) } }
-        func glide(_ dy: Double) -> Act { { _ = $0.glide(CGPoint(x: 60, y: 100), dx: 0, dy: dy) } }
-        let acts: [Act] = [rest, wheel(-30), wheel(-25), rest, wheel(-40), lift, glide(-30), glide(-20), glide(-10), rest, wheel(50), rest]
-        func film(rust: Bool, steps: Int) throws -> (picture: Data, held: Int) {
-            RustHostedPage.isOn = rust
-            let page = try open("ZStack(alignment: .topLeading) { Media(\"list\").fillWidth().fillHeight(); Media(\"over\").frame(width: 120, height: 200) }.fillWidth().fillHeight()", size)
-            let list = try open("ScrollView { VStack(spacing: 2) { for i in range(90) key i { Rect().fill(i % 2 == 0 ? \"#dde4ff\" : \"#ffeedd\").frame(width: 120, height: 20) } } }.fillWidth().fillHeight()", size)
-            let over = try open("Rect().fill(\"#ff0000\").frame(width: 20, height: 20).scrollPath(offset: 0, at: [0, 200], x: [0, 90], y: [150, 10])", size)
-            for screen in [page, list, over] { screen.clock.uptime = { 0 } }
-            page.embedded = { $0 == "list" ? list : over }
-            over.scrollPathPage = { [weak list] in list }
-            var step = 0, held = 0
-            let picture = try captureData(size, frame: { scale in
-                if step > 0 { acts[step - 1](list) }
-                page.frame(size, scale: scale, time: 1 + Double(step) / 60)
-                held += list.drawsRustPage ? 1 : 0
-                XCTAssertFalse(over.drawsRustPage)
-            }, step: { _ in step += 1; return step <= steps })
-            return (picture, held)
-        }
+        let size = CGSize(width: 300, height: 400)
+        func over(_ x: Double, _ y: Double) -> Act { { $0.parent?.move(CGPoint(x: x, y: y), held: false) } }
+        func click(_ x: Double, _ y: Double) -> Act { { over(x, y)($0); $0.parent?.click(CGPoint(x: x, y: y)) } }
+        let acts: [Act] = [rest, wheel(-30), wheel(-25), rest, wheel(-40), lift, glide(-30), glide(-20), glide(-10), rest, wheel(50), rest,
+                           over(56, 92), wheel(-20), rest, wheel(40), rest, click(56, 92), click(100, 30), wheel(-90), click(88, 37), over(5, 195), wheel(-1000), wheel(1175), rest, click(10, 160)]
         var pictures: Set<Data> = []
         for steps in 1 ... acts.count {
-            let rust = try film(rust: true, steps: steps), swift = try film(rust: false, steps: steps)
-            XCTAssertEqual(rust.held, steps + 1)
-            XCTAssertEqual(swift.held, 0)
-            XCTAssertTrue(rust.picture == swift.picture, "\(steps)")
-            pictures.insert(swift.picture)
+            try compare("\(steps)") { rust in
+                let list = try open("ScrollView { VStack(spacing: 2) { for i in range(90) key i { Rect().fill(i % 2 == 0 ? \"#dde4ff\" : \"#ffeedd\").frame(width: 300, height: 20) } } }.fillWidth().fillHeight()", size)
+                let over = try open("state count = 0\nZStack(alignment: .topLeading) { Rect().fill(count % 2 == 0 ? \"#ff0000\" : \"#00aa00\").hoverColor(\"#0000ff\").frame(width: 20, height: 20).offset(y: 150).scrollPath(offset: 0, at: [0, 200], x: [0, 90], y: [150, 10]).onTap { count += 1 } }.fillWidth().fillHeight()", size)
+                over.paintsBackground = false
+                over.scrollPathPage = { [weak list] in list }
+                for screen in [list, over] { screen.clock.uptime = { 0 } }
+                let page = try open("ZStack(alignment: .topLeading) { Media(\"list\").fillWidth().fillHeight(); Media(\"over\").frame(width: 300, height: 400) }.fillWidth().fillHeight()", size, ["list": list, "over": over])
+                let picture = try film(page, size, 1, steps: steps) { acts[$0](list) }
+                XCTAssertEqual(list.drawsRustPage, rust, "\(steps)")
+                pictures.insert(picture)
+                return (picture, [over], [18, 21, 26].filter { $0 <= steps }.count)
+            }
         }
-        XCTAssertGreaterThan(pictures.count, 7)
+        XCTAssertGreaterThan(pictures.count, 15)
     }
 
     func testStripsAndListsInAListScrollInRustAsInSwift() throws {
@@ -812,21 +803,18 @@ final class RustHostedPageTests: XCTestCase {
     }
 
     func testAProfileWhoseAvatarAndOrbitFollowTheListScrollsAndGlidesInRustAsInSwift() throws {
-        let rests = Array(repeating: rest, count: 40)
-        try compareProfile([rest, wheel(-30), wheel(-45), wheel(-60), rest, wheel(-400), wheel(-2000), rest, wheel(500), wheel(900), rest] + rests
-            + [wheel(-70), wheel(-50), lift, glide(-65), glide(-50), glide(-40), glide(-30)] + rests, pictures: [2, 3, 4, 5, 8, 11, 12, 20], held: 50)
+        try compareProfile(joined([rest, wheel(-30), wheel(-45), wheel(-60), rest, wheel(-400), wheel(-2000), rest, wheel(500), wheel(900), rest], rests(40),
+            [wheel(-70), wheel(-50), lift, glide(-65), glide(-50), glide(-40), glide(-30)], rests(40)), pictures: [2, 3, 4, 5, 8, 11, 12, 20], held: 50)
     }
 
     func testAProfilePulledPastTheTopStretchesTheAvatarInRustAsInSwift() throws {
-        let rests = Array(repeating: rest, count: 20)
-        try compareProfile([rest, wheel(9), wheel(20), wheel(25), rest, lift] + rests + [wheel(-40), wheel(30), wheel(60), wheel(40), lift] + rests, pictures: [2, 3, 4, 5, 6, 10, 26, 30], held: 40, barLags: 2)
+        try compareProfile(joined([rest, wheel(9), wheel(20), wheel(25), rest, lift], rests(20), [wheel(-40), wheel(30), wheel(60), wheel(40), lift], rests(20)), pictures: [2, 3, 4, 5, 6, 10, 26, 30], held: 40, barLags: 2)
     }
 
     func testAPressOnTheAvatarHalfWayDownItsPathHitsItWhereRustDrawsIt() throws {
-        let rests = Array(repeating: rest, count: 20)
         func tap(_ x: Double, _ y: Double) -> [Act] { [{ $0.down(CGPoint(x: x, y: y), button: 0, clicks: 1, modifiers: 0) }, { $0.up(CGPoint(x: x, y: y), button: 0, clicks: 1, modifiers: 0) }, rest] }
         // The avatar rests at 110, 60 (80 wide); at offset 75 it sits at 61, 34 and 0.7 of its size.
-        for avatar in ["", ".cornerRadius(40)"] { try compareProfile(tap(150, 100) + [wheel(-75)] + rests + tap(150, 100) + tap(89, 62) + tap(150, 100) + [wheel(-200)] + rests + tap(40, 20) + tap(150, 200) + [wheel(300)] + rests + tap(150, 100), pictures: [3, 5, 24, 28, 32, 35], held: 60, avatar: avatar) }
+        for avatar in ["", ".cornerRadius(40)"] { try compareProfile(joined(tap(150, 100), [wheel(-75)], rests(20), tap(150, 100), tap(89, 62), tap(150, 100), [wheel(-200)], rests(20), tap(40, 20), tap(150, 200), [wheel(300)], rests(20), tap(150, 100)), pictures: [3, 5, 24, 28, 32, 35], held: 60, avatar: avatar) }
     }
 
     func testAListGlidesInRustAsInSwiftAndStopsAtAPressAndAtItsEnd() throws {

@@ -7,12 +7,14 @@ final class LoomFlightLanding: LoomFlightLandingEntry {
     weak var view: LoomView?
     weak var element: Element?
     let host: LoomPresentationHost
+    let identity: UInt64?
 
-    init(record: LoomFlightRecord, view: LoomView, element: Element, host: LoomPresentationHost) {
-        self.record = record
-        self.view = view
-        self.element = element
-        self.host = host
+    @discardableResult init(_ record: LoomFlightRecord, in view: LoomView, overlay: LoomPresentationHost, frame: CGRect = .zero, element: Element? = nil, identity: UInt64? = nil, hold: Double) {
+        (self.record, self.view, self.element, self.identity) = (record, view, element, identity)
+        host = LoomFlights.unclippedHost(frame: overlay.convert(view.convert(frame, to: nil), from: nil))
+        overlay.addSubview(host)
+        LoomFlights.registry.add(self)
+        DispatchQueue.main.asyncAfter(deadline: .now() + hold) { [weak self] in if let self { LoomFlights.land(self) } }
     }
 }
 
@@ -26,13 +28,12 @@ private final class MacFlightHost: LoomFlightHost {
     func launch(_ launch: LoomFlightLaunch, known: [LoomFlightWeakElement], concealsElement: Element?) -> Bool {
         guard let window else { return false }
         let record = LoomFlights.registry.launch(launch, in: window, known: known, concealedElement: concealsElement)
+        for page in LoomRustSession.pages { page.rememberTargets(record, in: window) }
         if launch.parks { record.parked = LoomFlights.park(launch, in: window) }
         if let source = launch.conceals?.appKitLayer { LoomLayerConceal.hide([source], key: LoomFlights.concealKey) }
         LoomFlights.notifyChanged()
-        let expected = record.serial
-        DispatchQueue.main.asyncAfter(deadline: .now() + launch.wait) {
-            guard let current = LoomFlights.pending.first(where: { $0.serial == expected }) else { return }
-            LoomFlights.drop(current, animated: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + launch.wait) { [weak record] in
+            if let record, LoomFlights.pending.contains(where: { $0 === record }) { LoomFlights.drop(record, animated: true) }
         }
         return true
     }
@@ -54,9 +55,7 @@ extension LoomFlights {
 
     static func defaultHost(_ window: LoomHostWindow) -> LoomFlightHost? { MacFlightHost(window) }
 
-    static func ghost(named name: String) -> LoomPixelImage? {
-        registry.snapshot(named: name)
-    }
+    static func ghost(named name: String) -> LoomPixelImage? { registry.snapshot(named: name) }
 
     static func reveal(_ record: LoomFlightRecord) {
         guard let source = registry.revealed(by: record)?.appKitLayer else { return }
@@ -84,6 +83,7 @@ extension LoomFlights {
             if let view = landing.view, let element = landing.element {
                 view.setFlightPresentation(element, host: nil)
             }
+            if landing.identity != nil { landing.view?.rustPage?.showRoutesAgain() }
             landing.host.removeFromSuperview()
             reveal(landing.record)
         }
@@ -108,15 +108,13 @@ extension LoomView {
     }
 
     func flushFlights() {
-        guard !flushingFlights, !updating, let window, !LoomFlights.registry.isEmpty else { return }
+        guard rustPage?.isLive != true, !flushingFlights, !updating, let window, !LoomFlights.registry.isEmpty else { return }
         flushingFlights = true
         defer { flushingFlights = false }
         followFlights()
         guard runtime.document.hasFlightTargets, let root = runtime.root else { return }
-        let records = LoomFlights.pending.filter { $0.window === window }
-        guard !records.isEmpty else { return }
         var caught = false
-        for record in records {
+        for record in LoomFlights.pending where record.window === window {
             let spots = LoomFlightArrival.spots(for: record, in: root, visible: visibleRect, frame: layoutFrame)
             guard !spots.isEmpty else { continue }
             catchFlight(record, at: spots, window: window)
@@ -128,28 +126,19 @@ extension LoomView {
     private func catchFlight(_ record: LoomFlightRecord, at spots: [LoomFlightArrival.Spot], window: LoomHostWindow) {
         guard let overlay = LoomFlights.overlay(in: window) else { return }
         LoomFlights.registry.take(record)
-        let parked = record.parked
-        record.parked = nil
         let arrival = LoomFlightArrival(of: record, at: spots, since: LoomTraceClock.uptime(), rect: { convert($0, from: nil) }, point: { convert($0, from: nil) })
         LoomLayerTransaction.begin(animated: false)
-        parked?.removeFromSuperlayer()
+        record.parked?.removeFromSuperlayer()
+        record.parked = nil
         for (index, spot) in spots.enumerated() {
-            let host = LoomFlights.unclippedHost(frame: overlay.convert(convert(spot.frame, to: nil), from: nil))
-            overlay.addSubview(host)
-            let landing = LoomFlightLanding(record: record, view: self, element: spot.element, host: host)
-            LoomFlights.registry.add(landing)
+            let landing = LoomFlightLanding(record, in: self, overlay: overlay, frame: spot.frame, element: spot.element, hold: spot.target.hold)
             LoomRowMotion.cancelEntrance(of: spot.element, in: self)
-            setFlightPresentation(spot.element, host: host)
+            setFlightPresentation(spot.element, host: landing.host)
             if let handler = spot.element.flightHandler {
                 runtime.perform(action: handler.action, on: handler.element, arguments: [.record(arrival.landing(at: index, of: record))])
             }
             if spot.target.standsIn, let snapshot = record.launch.snapshot {
                 standIn(snapshot, inside: spot.element, of: arrival, until: arrival.standInEnd(at: spot, of: record))
-            }
-            let expected = ObjectIdentifier(landing)
-            DispatchQueue.main.asyncAfter(deadline: .now() + spot.target.hold) {
-                guard let current = LoomFlights.landings.first(where: { ObjectIdentifier($0) == expected }) else { return }
-                LoomFlights.land(current)
             }
         }
         LoomLayerTransaction.commit()
@@ -157,9 +146,7 @@ extension LoomView {
     }
 
     private func followFlights() {
-        let mine = LoomFlights.landings.filter { $0.view === self }
-        guard !mine.isEmpty else { return }
-        for landing in mine {
+        for landing in LoomFlights.landings where landing.view === self {
             guard let element = landing.element, element.rendered, let overlay = landing.host.superview, let window, landing.record.window === window,
                   renderer.presentations[ObjectIdentifier(element)]?.element === element else {
                 LoomFlights.land(landing)

@@ -1,8 +1,9 @@
-use super::{Group, Held, STILL_AREA, bitmap, edges, flat::{is_drawable, picture}};
+use super::{Group, Held, Part, STILL_AREA, bitmap, edges, flat::{is_drawable, picture}};
 use crate::desktop::{
     blend::{Blend, area, soft::{Mixed, Stencils}},
+    image_cache::premultiplied,
     media,
-    stage::{Item, Shape, Stage, hidden, layer::is_on_grid},
+    stage::{Item, Shape, Stage, hidden, layer::is_on_grid, settled},
 };
 use gpui::{Bounds, CornerCurve, Corners, Pixels, Point, RenderImage, px};
 use std::sync::Arc;
@@ -10,6 +11,7 @@ use std::sync::Arc;
 const MOST_TEXELS: f32 = STILL_AREA / 4.;
 const MOST_STRIPS: f32 = 8.;
 const READ: u32 = u32::MAX - 4;
+const STILL_FRAMES: u32 = 8;
 
 pub(in crate::desktop) type Texels = Vec<[f32; 4]>;
 
@@ -58,6 +60,58 @@ fn texels(pixels: &[[u8; 4]]) -> Texels {
     pixels.iter().map(|pixel| pixel.map(|v| f32::from(v) / 255.)).collect()
 }
 
+pub(super) enum Fill {
+    Waits(u32),
+    Done { ground: Vec<u32>, ink: Vec<u8> },
+}
+
+fn fill(s: &mut Stage, key: &[u32], ground: &media::Ground<'_>, drawn: &Arc<RenderImage>) -> Option<Arc<RenderImage>> {
+    let Fill::Waits(frames) = s.layers.fills.get_mut(&drawn.id)? else { return None };
+    *frames += 1;
+    if *frames != STILL_FRAMES {
+        return None;
+    }
+    let (mut texels, [width, height]) = (ground.colors()?, ground.size());
+    let ink = texels.as_chunks_mut::<4>().0.chunks_mut(8).zip(drawn.as_bytes(0)?.as_chunks::<4>().0.chunks(8)).map(|(texels, drawn)| {
+        texels.iter_mut().zip(drawn).rev().fold(0, |ink, (texel, drawn)| {
+            if drawn[3] > 0 {
+                *texel = *drawn;
+            }
+            ink << 1 | drawn[3] >> 7
+        })
+    }).collect();
+    let image = premultiplied(width, height, texels)?;
+    media::know_opaque(&image);
+    s.layers.fills.insert(image.id, Fill::Done { ground: ground.key(), ink });
+    s.layers.held.insert(vec![READ, image.id.0 as u32], Held { image: Arc::clone(drawn), painted: true });
+    s.layers.held.insert(key.to_vec(), Held { image: Arc::clone(&image), painted: true });
+    Some(image)
+}
+
+fn without_ground(s: &mut Stage, data: &RenderImage) -> Option<Arc<RenderImage>> {
+    let key = vec![READ, data.id.0 as u32];
+    if let Some(held) = s.layers.held.get_mut(&key) {
+        held.painted = true;
+        return Some(Arc::clone(&held.image));
+    }
+    let Fill::Done { ink, .. } = s.layers.fills.get(&data.id)? else { return None };
+    let mut texels = data.as_bytes(0)?.to_vec();
+    for (texels, ink) in texels.as_chunks_mut::<4>().0.chunks_mut(8).zip(ink) {
+        for (at, texel) in texels.iter_mut().enumerate().filter(|(at, _)| ink >> at & 1 == 0) {
+            *texel = [0; 4];
+        }
+    }
+    let size = data.size(0).map(|side| side.0 as u32);
+    let image = premultiplied(size.width, size.height, texels)?;
+    s.layers.held.insert(key, Held { image: Arc::clone(&image), painted: true });
+    Some(image)
+}
+
+fn ground_in(area: Bounds<Pixels>, part: &Part, scale: f32) -> Option<media::Ground<'_>> {
+    let Part::Picture(bounds, image, _, _, data) = part else { return None };
+    media::Ground::new(area, data, settled(*bounds, scale), settled(*image, scale), scale)
+}
+
 fn read(s: &mut Stage, area: Bounds<Pixels>, step: f32, look: &impl Look) -> Option<Arc<RenderImage>> {
     let first = s.layering.fades.last().copied().unwrap_or(0);
     let items = s.frame.items.get(first..s.frame.items.len() - usize::from(casts_shadow(s, look)))?;
@@ -80,10 +134,17 @@ fn read(s: &mut Stage, area: Bounds<Pixels>, step: f32, look: &impl Look) -> Opt
     key.push(READ);
     key.extend(start.map(f32::to_bits));
     look.sign(&mut key);
+    let ground = match group.parts.as_slice() {
+        [(_, part)] if media::enlarges() && look.travels() && look.radii().max() == px(0.) && !group.lacks_steps && group.last_cover(s.scale).is_some() => ground_in(area, part, s.scale).filter(|ground| ground.size() == size),
+        _ => None,
+    };
+    key.extend(ground.iter().flat_map(media::Ground::key));
     let image = if let Some(held) = s.layers.held.get_mut(key.as_slice()) {
         held.painted = true;
-        Some(Arc::clone(&held.image))
+        let image = Arc::clone(&held.image);
+        Some(ground.and_then(|ground| fill(s, &key, &ground, &image)).unwrap_or(image))
     } else {
+        let mut waits = false;
         let map = group.draw_sized(size, resolution, &s.layers.drawn, &mut s.layers.sources, &mut s.layers.glyphs, step == 1.);
         let image = map.and_then(|map| {
             let (cells, pad) = (size.map(|side| side as usize), usize::from(step > 1.));
@@ -91,9 +152,13 @@ fn read(s: &mut Stage, area: Bounds<Pixels>, step: f32, look: &impl Look) -> Opt
             let texel = [f32::from(area.size.width) / size[0] as f32, f32::from(area.size.height) / size[1] as f32];
             let (below, place) = (map.data().as_chunks::<4>().0, Place { size: cells, start, texel });
             let stamped = look.stamp(below, &place, &mut s.layers.stencils);
+            waits = ground.is_some() && stamped.is_some();
             bitmap(width, height, stamped.unwrap_or_else(|| padded(&look.change(texels(below), &place), cells, pad)))
         });
         if let Some(image) = &image {
+            if waits {
+                s.layers.fills.insert(image.id, Fill::Waits(0));
+            }
             s.layers.held.insert(key.clone(), Held { image: Arc::clone(image), painted: true });
         }
         image
@@ -115,7 +180,7 @@ fn reaches(covered: Bounds<Pixels>, shown: Bounds<Pixels>) -> bool {
     l >= left - 0.1 && t >= top - 0.1 && r <= right + 0.1 && b <= bottom + 0.1
 }
 
-fn own_key(s: &Stage, look: &impl Look) -> Option<Vec<u32>> {
+fn own_key(s: &Stage, look: &impl Look) -> Option<(Vec<u32>, Option<Part>)> {
     let (bounds, shown) = (look.bounds(), look.bounds().intersect(&s.clips[0]));
     let first = s.layering.fades.last().copied().unwrap_or(0);
     let items = s.frame.items.get(first..s.frame.items.len() - usize::from(casts_shadow(s, look)))?;
@@ -138,12 +203,12 @@ fn own_key(s: &Stage, look: &impl Look) -> Option<Vec<u32>> {
     let mut key = Vec::new();
     group.write_key(&mut key, s.scale, 1., &s.layers.drawn);
     look.sign(&mut key);
-    Some(key)
+    Some((key, group.parts.into_iter().next().map(|(_, part)| part)))
 }
 
-fn draw_slid(s: &mut Stage, look: &impl Look, key: &[u32], area: Bounds<Pixels>) -> bool {
+fn draw_slid(s: &mut Stage, look: &impl Look, (key, cover): &(Vec<u32>, Option<Part>), area: Bounds<Pixels>) -> bool {
     let (origin, scale) = (look.bounds().origin, s.scale);
-    let Some(slid) = s.layers.slid.iter_mut().find(|slid| slid.key == key) else { return false };
+    let Some(slid) = s.layers.slid.iter_mut().find(|slid| slid.key == *key) else { return false };
     let mut shown = look.bounds().intersect(&s.clips[0]);
     shown.origin -= origin;
     if slid.origin == origin || slid.strips.is_empty() || !reaches(slid.covered, shown) {
@@ -156,9 +221,12 @@ fn draw_slid(s: &mut Stage, look: &impl Look, key: &[u32], area: Bounds<Pixels>)
     s.replay.lose();
     let end = if s.parts.is_open() { usize::MAX } else { s.frame.items.len() };
     s.layers.read_areas[0].push((end, area));
-    for (mut image, data) in strips {
+    for (mut image, mut data) in strips {
         s.layers.held.values_mut().filter(|held| held.image.id == data.id).for_each(|held| held.painted = true);
         image.origin += by;
+        if let Some(Fill::Done { ground: kept, .. }) = s.layers.fills.get(&data.id) && cover.as_ref().and_then(|cover| ground_in(image, cover, scale)).is_none_or(|ground| ground.key() != *kept) {
+            data = without_ground(s, &data).unwrap_or(data);
+        }
         let bounds = image.intersect(&area);
         if !bounds.is_empty() {
             s.push(Some(bounds), Shape::Image(media::Draw { bounds, image, radii: Corners::default(), opacity: look.opacity(), data }));
@@ -225,7 +293,7 @@ pub(in crate::desktop::stage) fn paint_below(s: &mut Stage, look: &impl Look) ->
         return false;
     }
     let own = (look.travels() && radii.max() == px(0.)).then(|| own_key(s, look)).flatten();
-    if own.as_deref().is_some_and(|key| draw_slid(s, look, key, area)) {
+    if own.as_ref().is_some_and(|own| draw_slid(s, look, own, area)) {
         return true;
     }
     s.replay.lose();
@@ -235,7 +303,7 @@ pub(in crate::desktop::stage) fn paint_below(s: &mut Stage, look: &impl Look) ->
     if look.opacity() < 1. && casts_shadow(s, look) {
         cut_shadow(s, look);
     }
-    if let Some(key) = own {
+    if let Some((key, _)) = own {
         keep_slid(s, look, key, pictures.clone());
     }
     for (strip, data) in pictures {
@@ -279,7 +347,7 @@ mod tests {
         backdrop::{LoomBackdrop, loom_backdrop},
         blend::Pattern,
         glass::set_window_effects,
-        media::tests::exclusive,
+        media::{enlarged::tests::{Random, Shown, want}, tests::exclusive},
         stage::{
             STAGE, begin, end, expect_single_frame, image, pattern,
             layer::{loom_fade_begin, loom_fade_end, loom_mix_end, loom_round_begin, loom_round_end},
@@ -568,9 +636,14 @@ mod tests {
     }
 
     fn page(x: f32, width: f32, scale: f32, gradient: &Arc<RenderImage>) -> Vec<media::Draw> {
+        page_on(media::Draw::whole(rect(x, 0., width, 200.), Arc::clone(gradient)), scale)
+    }
+
+    fn page_on(ground: media::Draw, scale: f32) -> Vec<media::Draw> {
+        let [x, width] = [ground.bounds.origin.x, ground.bounds.size.width].map(f32::from);
         begin(rect(0., 0., 200., 200.), scale);
         quad(0., 0., 200., 200., 0x102030ff);
-        show([x, 0., width, 200.], 0., 1., gradient);
+        image(ground);
         let texture = EffectTexture { size: [8, 8], format: EffectFormat::Rgba8Unorm, mip_levels: 1 };
         let pixels = (0..64_u8).flat_map(|i| [0, 0, 0, i * 4]).collect();
         let picture = Rc::new(EffectImage { texture, contents: EffectContents::Pixels(pixels) });
@@ -626,6 +699,142 @@ mod tests {
             let draws = page(x, width, scale, gradient);
             assert!(!Arc::ptr_eq(&draws[0].data, &first), "{name}");
         }
+        reset();
+    }
+
+    #[test]
+    fn a_still_pattern_on_an_enlarged_picture_becomes_opaque_and_changes_no_pixel() {
+        let _guard = exclusive();
+        let mut random = Random(17);
+        for case in 0..48 {
+            let scale = [1., 1.25, 1.5, 2.][case % 4];
+            let (color, opacity) = ([0, 255][case / 4 % 2], [1., 0.5, 0.2][case % 3]);
+            let gradient = { let sides = [(); 2].map(|()| 3 + random.below(20)); random.picture(sides[0], sides[1]) };
+            let [x, y] = [(); 2].map(|()| random.between(-40., 0.));
+            let place = rect(x, y, random.between(201., 240.) - x, random.between(201., 240.) - y);
+            let pixels = (0..256).flat_map(|i| { let ink = if i % 3 == 0 { 0 } else { random.below(256) as u8 }; let color = if color == 0 { 0 } else { ink }; [color, color, color, ink] }).collect();
+            let texture = EffectTexture { size: [16, 16], format: EffectFormat::Rgba8Unorm, mip_levels: 1 };
+            let ink = Rc::new(EffectImage { texture, contents: EffectContents::Pixels(pixels) });
+            let frames = [false, true].map(|fills| {
+                let mut shown = Shown::new(scale, fills);
+                start();
+                (0..STILL_FRAMES + 3).map(|frame| {
+                    begin(rect(0., 0., 200., 200.), scale);
+                    image(media::Draw::whole(place, Arc::clone(&gradient)));
+                    let (bounds, tile) = (rect(0., 0., 200., 200.), rect(0., 0., 64., 200.));
+                    assert!(pattern(Pattern { blend: Blend::new([8, 1][case / 8 % 2], false).unwrap(), bounds, radii: Corners::default(), tile, columns: 4, opacity, id: case as u64, picture: Rc::clone(&ink) }));
+                    let above = last();
+                    assert_eq!(media::is_opaque(&above.data), fills && frame >= STILL_FRAMES, "case {case}");
+                    shown.frame(vec![media::Draw::whole(place, Arc::clone(&gradient)), above])
+                }).collect::<Vec<_>>()
+            });
+            assert!(frames[0] == frames[1], "case {case}: {place:?}, scale {scale}");
+        }
+        reset();
+    }
+
+    #[test]
+    fn a_pattern_becomes_opaque_once_the_renderer_is_known() {
+        let _guard = exclusive();
+        let gradient = Random(3).picture(9, 11);
+        start();
+        for is_known in [false, true] {
+            want(is_known);
+            let opaque: Vec<_> = (0..=STILL_FRAMES).map(|_| media::is_opaque(&page(0., 120., 1., &gradient)[0].data)).collect();
+            assert!(opaque.iter().enumerate().all(|(frame, opaque)| *opaque == (is_known && frame as u32 == STILL_FRAMES)), "{opaque:?}");
+        }
+        reset();
+    }
+
+    #[test]
+    fn a_strip_shows_the_same_gradient_as_the_whole() {
+        let _guard = exclusive();
+        let mut random = Random(23);
+        for scale in [1., 1.25, 1.5, 2.] {
+            let gradient = random.picture(9, 11);
+            Shown::new(scale, true);
+            let place = rect(-7.3, -21.6, 230., 260.);
+            let shown = |[top, bottom]: [f32; 2]| media::Ground::new(rect(0., top / scale, 200., (bottom - top) / scale), &gradient, place, place, scale)?.colors();
+            let height = 200. * scale;
+            assert!([[0., 77.], [77., height]].into_iter().flat_map(|part| shown(part).unwrap()).eq(shown([0., height]).unwrap()), "scale {scale}");
+            assert!(shown([0., 240. * scale]).is_none());
+        }
+        reset();
+    }
+
+    #[test]
+    fn a_pattern_shows_what_lies_below_it_now() {
+        let _guard = exclusive();
+        let mut random = Random(41);
+        let grounds = [(); 2].map(|()| random.picture(9, 11));
+        let steps = [(0, None, 200., 1.), (1, None, 200., 1.), (1, Some(0), 200., 1.), (1, None, 200., 1.), (1, None, 90., 1.), (1, None, 170., 1.), (0, None, 170., 1.), (0, None, 200., 0.3), (1, None, 200., 0.3)];
+        for (scale, color) in [(1., 0), (1.25, 255), (1.5, 0), (2., 255)] {
+            let pixels = (0..64_u8).flat_map(|i| { let ink = i / 2 * 8; let color = color.min(ink); [color, color, color, ink] }).collect();
+            let texture = EffectTexture { size: [8, 8], format: EffectFormat::Rgba8Unorm, mip_levels: 1 };
+            let ink = Rc::new(EffectImage { texture, contents: EffectContents::Pixels(pixels) });
+            let [holed, filled] = [false, true].map(|fills| {
+                let mut shown = Shown::new(scale, fills);
+                start();
+                steps.iter().flat_map(|step| (0..=STILL_FRAMES).map(move |frame| (*step, frame))).map(|((ground, veil, side, opacity), frame)| {
+                    begin(rect(0., 0., 200., 200.), scale);
+                    let (place, bounds) = (rect(-6.2, -9.4, side + 13., side + 17.), rect(0., 0., side, side));
+                    let below = || {
+                        let veil = veil.map(|at: usize| media::Draw { opacity: 0.5, ..media::Draw::whole(place, Arc::clone(&grounds[at])) });
+                        std::iter::once(media::Draw::whole(place, Arc::clone(&grounds[ground]))).chain(veil)
+                    };
+                    below().for_each(|draw| { image(draw); });
+                    assert!(pattern(Pattern { blend: Blend::new(8, false).unwrap(), bounds, radii: Corners::default(), tile: rect(0., 0., 16., 16.), columns: 13, opacity, id: 1, picture: Rc::clone(&ink) }));
+                    let above = last();
+                    let is_filled = fills && veil.is_none();
+                    assert_eq!(media::is_opaque(&above.data), is_filled && frame == STILL_FRAMES, "scale {scale}");
+                    let mut gone = Vec::new();
+                    STAGE.with_borrow_mut(|s| s.layers.sweep(|image| gone.push(image.id)));
+                    let kept = if is_filled && frame == STILL_FRAMES { (2, 2) } else { (1, usize::from(is_filled)) };
+                    assert_eq!(STAGE.with_borrow(|s| (s.layers.held.len(), s.layers.fills.len())), kept);
+                    assert!(!gone.contains(&above.data.id));
+                    shown.frame(below().chain([above]).collect())
+                }).collect::<Vec<_>>()
+            });
+            for (frame, (holed, filled)) in holed.iter().zip(&filled).enumerate() {
+                assert!(holed == filled, "{:?}, scale {scale}", steps[frame / (STILL_FRAMES as usize + 1)]);
+            }
+        }
+        reset();
+    }
+
+    #[test]
+    fn a_sliding_page_shows_its_gradient_where_the_screen_would() {
+        let _guard = exclusive();
+        let mut random = Random(5);
+        let gradient = random.picture(9, 11);
+        let mut opaque = [0; 2];
+        for scale in [1., 1.25, 1.5, 2.] {
+            for (first, grows) in [(60., 0.), (0., 7.5), (-40., 7.3)] {
+                let rests = |x: f32| (0..=STILL_FRAMES).map(move |_| x);
+                let mut slide: Vec<_> = rests(first).collect();
+                slide.extend((0..12).map(|_| random.between(-60., 60.)));
+                slide.extend(rests(0.));
+                slide.extend([-46.5, -15.5, -0.5, 0.5, 14.5, 58.5].map(|at| at / scale));
+                slide.extend(rests(33.).chain([31.5, 2.]));
+                let ground = |x: f32| media::Draw { image: rect(x - grows, -grows, 120. + 2. * grows, 200. + 2. * grows), ..media::Draw::whole(rect(x, 0., 120., 200.), Arc::clone(&gradient)) };
+                let [holed, filled] = [false, true].map(|fills| {
+                    let mut shown = Shown::new(scale, fills);
+                    start();
+                    slide.iter().map(|x| {
+                        let mut draws = vec![ground(*x)];
+                        draws.extend(page_on(ground(*x), scale));
+                        let is_opaque = media::is_opaque(&draws[1].data);
+                        assert!(fills || !is_opaque);
+                        opaque[usize::from(is_opaque)] += usize::from(fills);
+                        shown.frame(draws)
+                    }).collect::<Vec<_>>()
+                });
+                for (x, (holed, filled)) in slide.iter().zip(holed.iter().zip(&filled)) {
+                    assert!(holed == filled, "from {first} to {x}, scale {scale}");
+                }
+            }
+        }
+        assert!(opaque.iter().all(|frames| *frames > 40), "{opaque:?}");
         reset();
     }
 

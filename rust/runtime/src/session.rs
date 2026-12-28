@@ -1271,12 +1271,21 @@ impl<'a> Turn<'a, '_> {
                     return Ok(ActionStep::Suspended);
                 }
                 ActionOp::Host(ref call) => {
-                    self.hosts.get(
+                    match self.hosts.get(
                         call.function,
                         Kind::Action,
                         call.arguments.count as usize,
                         self.trust,
-                    )?;
+                    ) {
+                        Ok(_) => {}
+                        Err(Error::UnboundFunction(id))
+                            if self.trust == Trust::App
+                                && (id as usize) < self.doc.functions.len()
+                                && self.hosts.environment.as_ref()
+                                    .and_then(|env| env.library_host.as_ref())
+                                    .is_some_and(|host| host.allows_missing_actions()) => continue,
+                        Err(error) => return Err(error),
+                    }
                     let args = self.arguments(call.arguments, locals)?;
                     if let Some(name) = self.doc.functions.get(call.function as usize).and_then(|id| self.doc.constants.string(*id)) {
                         self.journal(Moment::Called { name, arguments: &args });

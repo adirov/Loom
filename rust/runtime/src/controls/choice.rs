@@ -59,6 +59,7 @@ impl ChoiceInput {
             }
             let mut labels = DefaultHasher::new();
             if titles.overlapping {
+                titles.keys.hash(&mut labels);
                 titles.labels.hash(&mut labels);
             }
             Shape::Titles {

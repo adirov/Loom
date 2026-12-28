@@ -174,7 +174,7 @@ pub fn check_snapshot(snapshot: &Snapshot<'_, '_>) -> Result<(), String> {
                             && ok_f64(copies.delay)
                             && ok_f64(copies.opacity_step)
                     }
-                    Effect::Composite(frame) => ok_frame(frame),
+                    Effect::Composite(frame) | Effect::Capture(frame) => ok_frame(frame),
                     Effect::Opacity(v) | Effect::Blur(v) => ok_f64(v),
                     Effect::Shader { shell, .. } | Effect::Clip(shell) | Effect::Viewport(shell) => {
                         ok_frame(shell.frame) && shell.radii.into_iter().all(ok_f64)

@@ -365,6 +365,32 @@ pub fn loom_host_page_draw(handle:u64, width:f32, height:f32, scale:f32) -> bool
 }
 
 #[cfg(feature = "desktop")]
+#[derive_ReprC]
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct LoomMediaEvent {
+    pub instance: u32,
+    pub kind: u32,
+    pub value: i64,
+}
+
+#[cfg(feature = "desktop")]
+#[ffi_export]
+pub fn loom_host_page_take_media_event(handle: u64) -> LoomMediaEvent {
+    use loom_render::motion::MediaEvent;
+    let Some((instance, event)) = RUST_PAGE.with_borrow_mut(|pages| pages.take_media_event(handle)) else {
+        return LoomMediaEvent::default();
+    };
+    let (kind, value) = match event {
+        MediaEvent::Loaded { frames } => (1, frames as i64),
+        MediaEvent::Reached { frame } => (2, frame as i64),
+        MediaEvent::Looped { frame } => (3, frame as i64),
+        MediaEvent::Ended { frame } => (4, frame as i64),
+    };
+    LoomMediaEvent { instance, kind, value }
+}
+
+#[cfg(feature = "desktop")]
 #[ffi_export]
 pub fn loom_host_page_place(handle: u64, width: f32, height: f32, scale: f32, x: f32, y: f32, zoom: f32, opacity: f64, is_flat: bool, background: u32) -> bool {
     let surface = stage::runtime_render::Surface { width, height, scale, effects: glass::loom_glass_supported() };
@@ -2735,23 +2761,25 @@ mod tests {
         x: f32,
         is_software: bool,
         is_still: bool,
+        is_inactive: bool,
         touches: &'static [i32],
         steps_when_touched: bool,
         is_hidden: bool,
     }
 
-    const SHOWN: Shown = Shown { children: &[], every: 1001. / 120_000., x: 0., is_software: false, is_still: false, touches: &[], steps_when_touched: true, is_hidden: false };
+    const SHOWN: Shown = Shown { children: &[], every: 1001. / 120_000., x: 0., is_software: false, is_still: false, is_inactive: false, touches: &[], steps_when_touched: true, is_hidden: false };
 
     thread_local! {
         static TRACK_HELD_PICTURES: Cell<bool> = const { Cell::new(false) };
         static PEAK_HELD_PICTURES: Cell<usize> = const { Cell::new(0) };
     }
 
-    fn open_page(document: &str, scale: f64, is_still: bool) -> u64 {
+    fn open_page(document: &str, scale: f64, is_still: bool, is_inactive: bool) -> u64 {
+        let flags = if is_still { 4 } else { 0 } | if is_inactive { 64 } else { 0 };
         let config = [
             b"LPI1\x06\x04\0\0\0\x06\x08\0\0\0".to_vec(),
             [200., 100., 10., scale, scale].iter().flat_map(|n: &f64| [vec![4], n.to_le_bytes().to_vec()].concat()).collect(),
-            [vec![3, if is_still { 4 } else { 0 }], vec![0; 8], vec![3], vec![0; 8], [6, 0, 0, 0, 0].repeat(3)].concat(),
+            [vec![3, flags], vec![0; 8], vec![3], vec![0; 8], [6, 0, 0, 0, 0].repeat(3)].concat(),
         ]
         .concat();
         let document: Vec<_> = (0..document.len()).step_by(2).map(|at| u8::from_str_radix(&document[at..at + 2], 16).unwrap()).collect();
@@ -2791,7 +2819,7 @@ mod tests {
         let _guard = media::tests::exclusive();
         forget();
         surface::recycle();
-        PAGES.set((std::iter::once(document).chain(shown.children.iter().map(|child| child.1)).map(|page| open_page(page, 2., shown.is_still)).collect(), shown));
+        PAGES.set((std::iter::once(document).chain(shown.children.iter().map(|child| child.1)).map(|page| open_page(page, 2., shown.is_still, shown.is_inactive)).collect(), shown));
         TEST_TIME.set(Some(10.));
         install_hooks(page_frame, touched, scroll, key);
         let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
@@ -2867,6 +2895,10 @@ mod tests {
         assert_eq!(frames_of_page(PLAY, SHOWN), [0; 8]);
         assert_eq!(frames_of_page(RING, Shown { is_still: true, ..SHOWN }), [0; 8]);
         assert_eq!(frames_of_page(LIGHT, Shown { x: 900., ..SHOWN }), [0; 8]);
+        for page in [LIGHT, SWEEP, SPINNER] {
+            assert_eq!(frames_of_page(page, Shown { is_inactive: true, ..SHOWN }), [0; 8]);
+        }
+        assert_eq!(frames_of_page(RING, Shown { every: 0.1, is_inactive: true, ..SHOWN })[4..], [0; 4]);
     }
 
     #[test]
@@ -3829,7 +3861,7 @@ mod tests {
     #[test]
     fn a_refused_page_cannot_replace_the_host_frame() {
         let _guard = media::tests::exclusive();
-        let page = open_page("4c4f4f4d0600020004626c75720101010000000000011100030a0003500b00033c57000800030800000000070000", 1., false);
+        let page = open_page("4c4f4f4d0600020004626c75720101010000000000011100030a0003500b00033c57000800030800000000070000", 1., false, false);
         let effects = glass::loom_glass_supported();
         glass::set_window_effects(false);
         stage::begin(stage::rect(0., 0., 200., 100.), 1.);
@@ -3881,7 +3913,7 @@ mod tests {
         let most = |a: &image::RgbaImage, b: &image::RgbaImage| a.iter().zip(b.iter()).map(|(a, b)| a.abs_diff(*b)).max();
         for (scale, is_software) in [(1., false), (1.5, false), (1.5, true)] {
             let picture = |page: Option<&str>, place: [f32; 4], background: u32| {
-                let page = page.map(|page| open_page(page, scale.into(), false));
+                let page = page.map(|page| open_page(page, scale.into(), false, false));
                 PLACED.set((page, place, background, is_software));
                 IS_DRAWN.set(page.is_none());
                 assert!(loom_host_capture(path.as_c_str().into(), 240., 120., scale, placed, mouse, scroll, key, stop));

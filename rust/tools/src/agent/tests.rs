@@ -302,6 +302,44 @@ fn check_prefers_edits_then_even_an_empty_source_over_the_screen() {
 }
 
 #[test]
+fn check_uses_user_components_in_edits_and_repair_passes() {
+    let repo = Repo::new("check-components");
+    let path = repo.0.join("overrides/components.loom");
+    let library = "component Offer(label) { PriceTag(label: label) }";
+    fs::write(&path, library).unwrap();
+    let result = repo.tool(
+        "check",
+        r#"{"id":"shop.home","edits":[{"old":"PriceTag","new":"Offer"}]}"#,
+    );
+    assert_eq!(result.field("state"), &list(["count"].into_iter()));
+    let source = r#"Offer(label: "Tea").keyframes(opacity: [1, 0], duration: 0.2)"#;
+    let fixed = repo.tool(
+        "check",
+        &format!(r#"{{"source":{},"fix":true}}"#, docs::quote(source)),
+    );
+    assert_eq!(fixed.integer("nodes"), Some(1));
+    assert_eq!(fixed.field("repaired").as_list().unwrap().len(), 1);
+    assert_eq!(fixed.field("findings"), &Value::list(vec![]));
+    assert_eq!(fs::read_to_string(path).unwrap(), library);
+}
+
+#[test]
+fn check_keeps_the_bundled_contract_independent_of_user_components() {
+    let repo = Repo::new("check-base");
+    let path = repo.0.join("overrides/components.loom");
+    fs::write(&path, "component PriceTag() { Text(\"Sale\") }").unwrap();
+    let result = repo.tool("check", r#"{"id":"shop.home","source":"PriceTag()"}"#);
+    assert_eq!(result.string("contract"), Some("missing state: count"));
+    fs::write(path, "component Broken() {").unwrap();
+    let broken = repo.tool("check", r#"{"source":"Text(1)"}"#);
+    let issue = &broken.field("errors").as_list().unwrap()[0];
+    assert!(issue.string("message").unwrap().contains("never closed"));
+    let both = repo.tool("check", r#"{"source":"Price("}"#);
+    let issue = &both.field("errors").as_list().unwrap()[0];
+    assert_eq!(issue.string("message"), Some("expected an expression"));
+}
+
+#[test]
 fn check_fix_returns_the_repaired_override_without_installing_it() {
     let repo = Repo::new("check-fix");
     let path = repo.0.join("overrides/shop.home.loom");

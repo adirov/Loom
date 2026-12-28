@@ -16,7 +16,7 @@ mod shader_tests;
 #[cfg(test)]
 mod grid_tests;
 #[cfg(test)]
-mod slide_tests;
+pub(crate) mod slide_tests;
 mod particles;
 pub(crate) mod panels;
 pub(crate) mod files;
@@ -197,7 +197,7 @@ impl Tree {
 
 impl Node {
     fn is_plain(&self) -> bool {
-        matches!(self.style.kind, 1..=8 | 14..=17 | 19..=28 | 30..=35 | FIN_CYCLE | ROTATING_ARC | VECTOR_BITMAP)
+        matches!(self.style.kind, 1..=8 | 14..=17 | 19..=28 | 30..=35 | FIN_CYCLE | ROTATING_ARC | VECTOR_BITMAP | CAPTURE)
     }
 
     fn keeps_its_look(&self) -> bool {
@@ -607,6 +607,8 @@ const ROTATING_ARC: u32 = 48;
 const ARC_ROW: f64 = 9.;
 const VECTOR_BITMAP: u32 = 49;
 const HELD: u32 = 50;
+const CAPTURE: u32 = 51;
+const PROTECTED: u32 = 1 << 31;
 const BELOW_NATIVES: u16 = 237;
 const ABOVE_NATIVES: u16 = 201;
 const ROW_PIN: u16 = 292;
@@ -741,7 +743,7 @@ impl Planes {
                 style.color = [0.; 4];
                 style.args = [0.; 6];
             }
-            5 | 6 | 8 | 14 | 24 => {}
+            5 | 6 | 8 | 14 | 24 | CAPTURE => {}
             _ => return None,
         }
         Some(style)
@@ -750,6 +752,7 @@ impl Planes {
 
 const COPY_SHIFT: u32 = 32;
 const MOST_COPIES: u32 = (1 << 15) - 1;
+const PROTECTED_PICTURE: u64 = (MOST_COPIES as u64 + 1) << COPY_SHIFT;
 
 #[derive(Default)]
 struct Copies {
@@ -960,10 +963,6 @@ impl Presenter {
             self.reason = "Incomplete display scene".into();
             return None;
         }
-        if scene.guarded {
-            self.reason = "Scene requires capture protection".into();
-            return None;
-        }
         let mut gradient_tracks = Set::default();
         if !scene.missing.is_empty() {
             const KEYFRAMES: u16 = 72;
@@ -1060,7 +1059,10 @@ impl Presenter {
         let mut all = std::mem::take(&mut self.by_place);
         self.looks.begin(&s);
         let mut copies = Copies::default();
+        let protected = std::cell::Cell::new(false);
+        let mut capture_end = 0;
         let mut reserve = |identity: u64, kind: u32| -> Option<(Place, u64)> {
+            let kind = if protected.get() { kind | PROTECTED } else { kind };
             let key = (identity, kind, self.counts.next(identity, kind));
             let before = self.previous.find(key, near, &mut all);
             let id = if let Some(at) = before {
@@ -1127,6 +1129,7 @@ impl Presenter {
             while groups.last().is_some_and(|p| p.0 == i) {
                 groups.pop();
             }
+            protected.set(i < capture_end);
             if leaving.waits(i) {
                 leaving.open(i, true, &mut tree, &mut planes, &groups, canvas, &mut reserve, &stencil_starts)?;
             }
@@ -2142,6 +2145,11 @@ impl Presenter {
                                 style.args[5] = a;
                             }
                         }
+                        Effect::Capture(frame) => {
+                            style.kind = CAPTURE;
+                            style.rect(snap_frame(frame));
+                            capture_end = capture_end.max(stop as usize);
+                        }
                         Effect::Composite(frame) if s.layout.displaces_backdrop(cmd.element) => {
                             style.kind = DISPLACEMENT;
                             style.rect(snap_frame(frame));
@@ -2526,6 +2534,9 @@ impl Presenter {
                                 node.name = slot.source.into_owned();
                             } else {
                                 style.kind = 10;
+                                if protected.get() {
+                                    node.identity |= PROTECTED_PICTURE;
+                                }
                                 style.args[1] = s.layout.image_fade_duration(cmd.element);
                                 let values = s.session.values();
                                 if loom_render::page_paint::checkmark_name(values, props).is_some() {
@@ -3213,9 +3224,11 @@ pub(crate) fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink
         }
         send(sink, ctx, 1, 0, &empty);
         if any_gone {
-            for ((id, _), &removed) in old.iter().zip(&state.gone) {
+            let protected = Style { kind: CAPTURE, ..Style::default() };
+            for (at, ((id, _), &removed)) in old.iter().zip(&state.gone).enumerate() {
                 if removed {
-                    send(sink, ctx, 4, *id, &empty);
+                    let style = if state.previous.protected(at) { &protected } else { &empty.style };
+                    send_style(sink, ctx, 4, *id, style);
                 }
             }
         }

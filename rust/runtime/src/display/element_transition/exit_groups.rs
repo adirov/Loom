@@ -275,6 +275,7 @@ pub struct ExitGroups {
     pub time: f64,
     known: [usize; 2],
     pub slides: Arc<ExitSlides>,
+    pub fades: Vec<(Range<usize>, ExitOpacity)>,
     memory: memory::Memory,
 }
 
@@ -689,6 +690,7 @@ impl ExitGroups {
         self.turned.clear();
         self.sources.clear();
         self.slides = Default::default();
+        self.fades.clear();
         self.places = Vec::new();
         self.places_sorted = true;
         self.active.clear();
@@ -1138,7 +1140,16 @@ impl ExitGroups {
         self.dressed.sort_unstable();
         self.dressed.dedup();
         self.turned.sort_unstable_by_key(|&(element, _)| element);
+        self.fades.clear();
         if tracks && !self.is_hosted {
+            if page.movers.fades {
+                self.fades.extend(commands.iter().enumerate().filter_map(|(at, command)| {
+                    let Step::Group { effect: Effect::Opacity(_), end } = command.step else { return None };
+                    let (track, end) = (page.movers.opacity_track(&page.layout.tree, command.element)?, end as usize);
+                    let leaves = self.sources.iter().any(|source| source.start <= at && end <= source.end);
+                    Some((at..end, ExitOpacity::eased(track, now).filter(|_| leaves)?))
+                }));
+            }
             self.follow(page, commands, changed);
         }
         if !self.samples.is_empty() {

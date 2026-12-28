@@ -139,7 +139,7 @@ mod wallpaper;
 pub use affine::Affine;
 pub use effects::{Shape, Shades, Cap, Join, MaskKind, Mixing};
 pub(crate) use effects::Effects;
-pub use motion::{Shown, ShownShadow, Stage, Tone, Turn};
+pub use motion::{PauseLoops, Shown, ShownShadow, Stage, Tone, Turn};
 pub(crate) use motion::{FRAME, Movers};
 pub(crate) use list::{Reach, crossing};
 mod kept;

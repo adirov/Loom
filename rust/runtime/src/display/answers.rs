@@ -79,6 +79,23 @@ pub(super) struct Look {
     pub wake: Option<f64>,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum AnswerTargets {
+    None,
+    One(u32),
+    Many,
+}
+
+impl AnswerTargets {
+    pub(super) fn includes(self, element: u32) -> bool {
+        match self {
+            Self::None => false,
+            Self::One(target) => target == element,
+            Self::Many => true,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Answers {
     now: f64,
@@ -111,6 +128,14 @@ impl Answers {
 
     pub fn shows(&self) -> bool {
         !self.fades.is_empty() || !self.scales.is_empty() || !self.ripples.is_empty()
+    }
+
+    pub(super) fn targets(&self) -> AnswerTargets {
+        let mut elements = self.fades.iter().map(|fade| fade.0)
+            .chain(self.scales.iter().map(|scale| scale.element))
+            .chain(self.ripples.iter().map(|ripple| ripple.element));
+        let Some(first) = elements.next() else { return AnswerTargets::None };
+        if elements.any(|element| element != first) { AnswerTargets::Many } else { AnswerTargets::One(first) }
     }
 
     pub fn forget(&mut self, e: u32) {
@@ -221,9 +246,6 @@ impl Answers {
     }
 
     pub(super) fn look(&self, e: u32) -> Option<Look> {
-        if !self.moves() {
-            return None;
-        }
         let time = self.now;
         let fade = self.fades.iter().find(|fade| fade.0 == e).map(|fade| fade.1);
         let scale = self.scales.iter().find(|scale| scale.element == e);

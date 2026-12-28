@@ -1,5 +1,5 @@
 use super::{PageHandle, find, frame::Writer, host, input::integer, number, row_ways};
-use loom_runtime::{controls::Point, layout::{drafts::{Draft, DraftField}, tree::Kind}, session::Input};
+use loom_runtime::{controls::Point, display::FoundMark, layout::{drafts::{Draft, DraftField}, tree::Kind}, model::Frame, session::Input};
 
 fn hosted_editor(kind: u8) -> bool {
     Kind::from_code(kind).is_some_and(Kind::is_input)
@@ -30,11 +30,7 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
             }
         }
         [Input::Text("native"), Input::List(kinds), ..] => {
-            let mut wanted = [false; 256];
-            for &kind in kinds {
-                let Input::Int(k) = kind else { return None };
-                *wanted.get_mut(usize::try_from(k).ok()?)? = true;
-            }
+            let wanted = super::media_slots::requested(kinds)?;
             let snapshot = page.snapshot().ok()?;
             let protected = match &request[2..] {
                 [] => &[][..],
@@ -54,7 +50,8 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
             }
             w.byte(if field { 2 } else { state })?;
         }
-        [Input::Text("mediaSlots")] => super::media_slots::write(page, &mut w)?,
+        [Input::Text("mediaSlots")] => super::media_slots::write(page, &[Input::Int(loom_runtime::layout::tree::Kind::Media as i64)], &mut w)?,
+        [Input::Text("mediaSlots"), Input::List(kinds)] => super::media_slots::write(page, kinds, &mut w)?,
         [Input::Text("visiblePlayback"), Input::List(players), x, y, width, height, Input::Int(owner), distance] => {
             let viewport = loom_motion::Rect::new(number(x)?, number(y)?, number(width)?, number(height)?);
             let slide = super::Slide { instance: u32::try_from(owner).ok()?, distance: number(distance)? };
@@ -356,6 +353,16 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
             page.mark_text(None);
             w.byte(1)?;
         }
+        [Input::Text("scrollPathPage"), ref offset @ ..] => {
+            let offset = match offset {
+                [] => None,
+                [Input::Null] => Some(None),
+                &[offset] => Some(Some(number(offset)?)),
+                _ => return None,
+            };
+            page.follow_other_page(offset).ok()?;
+            w.byte(1)?;
+        }
         [Input::Text("slideRows"), Input::List(slides)] => {
             let (mut ways, mut moves) = (Vec::with_capacity(slides.len()), Vec::with_capacity(slides.len()));
             for &slide in slides {
@@ -431,6 +438,16 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
                     None => 0,
                 })?;
             }
+        }
+        [Input::Text("found"), Input::List(marks)] => {
+            let marks = marks.iter().map(|&mark| found_mark(mark)).collect::<Option<Vec<_>>>()?;
+            let ways = marks.iter().map(|mark| mark.0).collect::<Vec<_>>();
+            let rows = row_ways::rows(page, &ways)?;
+            let marks = rows.into_iter().zip(marks).filter_map(|(row, (_, color, frames))| {
+                Some(FoundMark { instance: instance(page, row?.0 as i64)?, frames, color })
+            }).collect::<Vec<_>>();
+            page.mark_found(&marks);
+            w.byte(1)?;
         }
         [Input::Text("captureMoves"), slot, field, Input::List(keys)] => {
             live.moves.capture(page, slot, field, keys, &mut w)?;
@@ -531,6 +548,18 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
                     write_hit(page, hit, &mut w, true)?;
                 }
             }
+        }
+        [Input::Text("requestSegment"), Input::Int(id), index] => {
+            page.request_segment(instance(page, id)?, integer(index)?)?;
+        }
+        [Input::Text("segmentInteraction"), Input::Text(id)] => {
+            let at = page.named_instance(id)? as usize;
+            let snapshot = page.snapshot().ok()?;
+            let name = snapshot.session.instances().get(at)?.identity;
+            let strip = snapshot.display.drawing()?.strip_state(name)?;
+            w.byte(strip.tracking().into())?;
+            w.byte(strip.lifted.into())?;
+            w.floats(&[strip.scroll_offset, strip.layout.maximum])?;
         }
         [Input::Text("segmentSelection"), Input::Text(id)] => {
             let at = page.named_instance(id)? as usize;
@@ -1222,6 +1251,13 @@ fn write_lent_target(page: &loom_runtime::page::Page<'_>, at: u32, frame: loom_r
 
 pub(super) fn instance(page: &loom_runtime::page::Page<'_>, identity: i64) -> Option<u32> {
     page.snapshot().ok()?.session.instances().iter().position(|item| item.identity.0 == identity as u64).map(|at| at as u32)
+}
+
+fn found_mark(mark: Input<'_>) -> Option<(Input<'_>, [f64; 4], Vec<Frame>)> {
+    let Input::List(&[way, Input::List(color), Input::List(sides)]) = mark else { return None };
+    let numbers = |list: &[Input<'_>]| list.iter().map(|&side| number(side).filter(|side| side.is_finite())).collect::<Option<Vec<_>>>();
+    let frames = numbers(sides)?.as_chunks().0.iter().map(|&[x, y, width, height]| Frame { x, y, width, height }).collect();
+    Some((way, numbers(color)?.try_into().ok()?, frames))
 }
 
 fn hit_poses(page: &loom_runtime::page::Page<'_>, rest: &[Input<'_>]) -> Option<Vec<(u32, [f64; 9])>> {
@@ -2196,6 +2232,8 @@ VStack(spacing: 0) {
     let choice = query(id, &[Input::Text("segmentSelection"), Input::Text("s")]).unwrap();
     assert_eq!(&choice[..5], &[1, 0, 0, 0, 0]);
     assert_eq!(choice.len(), 37);
+    let interaction = query(id, &[Input::Text("segmentInteraction"), Input::Text("s")]).unwrap();
+    assert_eq!(interaction, [0; 18]);
     let slots = query(id, &[Input::Text("segmentSlots"), Input::Text("s")]).unwrap();
     let f64_at = |b: &[u8], i: usize| f64::from_le_bytes(b[i..i + 8].try_into().unwrap());
     let (fx, fy) = (f64_at(&slots, 0), f64_at(&slots, 8));

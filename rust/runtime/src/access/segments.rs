@@ -31,7 +31,9 @@ impl Segments {
         };
         let offset = scene.map_or(0., |scene| scene.segment_offset(page, element));
         let slots: Vec<_> = page.segment_layout(element).map(|layout| layout.slots(offset).collect()).unwrap_or_default();
-        let picked = titles.picked();
+        let requested = scene.and_then(|scene| scene.strip_state(page.identity(element)))
+            .and_then(|strip| strip.choice.requested_id).filter(|_| titles.overlapping);
+        let picked = requested.and_then(|id| titles.keys.iter().position(|&key| key == Some(id))).or_else(|| titles.picked());
         let items = titles.labels.iter().enumerate().map(|(index, title)| Segment {
             title: title.clone(),
             is_selected: picked == Some(index),

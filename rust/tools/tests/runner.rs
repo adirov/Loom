@@ -803,6 +803,44 @@ test "long" { handle("start") advance(40000) expect(ticks == 4000) }
 }
 
 #[test]
+fn an_exact_millisecond_timer_reaches_the_delivery_limit_on_time() {
+    let dir = std::env::temp_dir().join(format!("loom-timer-millisecond-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let page = dir.join("ticks.loom");
+    fs::write(
+        &page,
+        r#"state ticks = 0
+on start() { every(0.01) { ticks += 1 } }
+on fractional() { after(0.0105) { ticks += 1 } }
+Text(ticks)
+"#,
+    )
+    .unwrap();
+    fs::write(
+        page.with_extension("test.loom"),
+        r#"test "at the limit" { handle("start") advance(100000) expect(ticks == 10000) }
+test "beyond the limit" { handle("start") advance(100010) expect(ticks == 10001) }
+test "fractional delay" {
+    handle("fractional")
+    advance(10.49)
+    expect(ticks == 0)
+    advance(0.01)
+    expect(ticks == 1)
+}
+"#,
+    )
+    .unwrap();
+    let report = runner::run(&page, &Environment::default(), None, None).unwrap();
+    fs::remove_dir_all(dir).unwrap();
+    let summary = report.summary();
+    assert!(summary.starts_with("2 passed, 1 failed\n"), "{summary}");
+    assert!(
+        summary.contains("beyond the limit: mock delivery limit exceeded"),
+        "{summary}"
+    );
+}
+
+#[test]
 fn a_function_that_cannot_run_in_an_expression_says_why() {
     let dir = std::env::temp_dir().join(format!("loom-function-error-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();

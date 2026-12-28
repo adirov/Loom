@@ -81,6 +81,7 @@ pub struct Target {
     pub switch: Point,
     pub scrub_hover: bool,
     pub checks_window: bool,
+    pub table_row_activation: bool,
     pub rtl: bool,
     pub mirrored_coordinates: bool,
     pub on_menu: Option<ActionId>,
@@ -1198,10 +1199,11 @@ impl Controls {
                     {
                         self.changes.push(Change::EndSwitchPreview { instance: *toggle });
                     }
+                    let activated = if t.table_row_activation { c.tap_on_press } else { press.state.activates_on_press };
                     if cancelled
                         || self.links.takes_press()
                         || press.state.held
-                        || press.state.activates_on_press
+                        || activated
                         || !c.can_activate()
                     {
                         continue;

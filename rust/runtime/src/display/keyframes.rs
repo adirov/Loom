@@ -5,6 +5,7 @@ use super::timing::{MOST_FRAMES, MotionLimits, field, fields, text, timing, trut
 use crate::layout::page::fingerprint;
 use crate::model::Value;
 use crate::values::Values;
+use loom_motion::policy::{PausedLoop, repeats_forever};
 use loom_motion::transforms::Matrix;
 use loom_motion::{KeyframeClock, KeyframeOptions, Property, Segments, Timing, Track};
 use std::sync::Arc;
@@ -201,6 +202,10 @@ pub struct Keyframes {
 impl Keyframes {
     pub(super) fn repeats(&self) -> bool {
         self.options.repeat_count > 1.0 && !self.turns() && !self.is_partial && !self.keeps_awake
+    }
+
+    pub(super) fn loops_forever(&self) -> bool {
+        !self.is_sampled && repeats_forever(self.options.repeat_count, 0.0)
     }
 
     pub(super) fn turns(&self) -> bool {
@@ -562,6 +567,7 @@ impl Keyframes {
 pub(crate) struct Playing {
     pub source: Arc<Keyframes>,
     clock: KeyframeClock,
+    pause: PausedLoop,
     media_offset: f64,
     is_over: bool,
     has_line: bool,
@@ -583,7 +589,15 @@ impl Playing {
 
     pub fn new(source: &Arc<Keyframes>, has_line: bool, has_dash: bool, now: f64, media_offset: f64, local: impl Fn(f64) -> f64) -> Self {
         let clock = KeyframeClock::new(&source.options, now, media_offset, local);
-        Self { source: source.clone(), clock, media_offset, is_over: false, has_line, has_dash }
+        Self { source: source.clone(), clock, pause: PausedLoop::default(), media_offset, is_over: false, has_line, has_dash }
+    }
+
+    pub fn follow(&mut self, pauses: bool, now: f64) {
+        self.pause.follow(pauses && self.source.loops_forever(), now);
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.pause.is_paused()
     }
 
     fn plays(&self, channel: Channel) -> bool {
@@ -595,7 +609,7 @@ impl Playing {
     }
 
     pub fn goes_as(&self, other: &Self) -> bool {
-        self.clock == other.clock && (Arc::ptr_eq(&self.source, &other.source) || self.source == other.source)
+        self.clock == other.clock && self.pause == other.pause && (Arc::ptr_eq(&self.source, &other.source) || self.source == other.source)
     }
 
     pub fn timing(&self) -> [f64; 4] {
@@ -609,11 +623,11 @@ impl Playing {
     }
 
     pub fn is_past(&self, now: f64) -> bool {
-        self.clock.end() <= now && !self.source.is_timed()
+        self.clock.end() <= self.pause.time(now) && !self.source.is_timed()
     }
 
     pub fn progress(&self, now: f64) -> Option<f64> {
-        self.clock.progress(now)
+        self.clock.progress(self.pause.time(now))
     }
 
     pub fn moment(&mut self, timeline: Option<Timeline>, own: Option<f64>, now: f64) -> Option<Moment> {
@@ -640,7 +654,7 @@ impl Playing {
         let source = &self.source;
         let quiet = !source.follows && source.numbers.is_empty() && source.colors.is_empty() && !source.shades() && !source.reveals();
         let letters = source.letters.as_ref().filter(|_| quiet)?;
-        self.clock.wait(letters.next(own?), now)
+        self.clock.wait(letters.next(own?), self.pause.time(now))
     }
 
     pub fn value(&self, channel: Channel, progress: f64) -> Option<f64> {
@@ -752,6 +766,7 @@ impl Playing {
     }
 
     pub fn rest(&self, now: f64, seen: impl Fn(Channel) -> bool) -> Option<f64> {
+        let now = self.pause.time(now);
         if self.source.is_constant() && self.clock.end().is_finite() {
             return Some((self.clock.end() - now).max(0.0));
         }
@@ -846,31 +861,47 @@ impl Settling {
 }
 
 #[derive(Clone)]
+enum Fading {
+    Keys(Playing),
+    Eased(super::motion::Track<f64>),
+}
+
+impl Fading {
+    fn value(&self, time: f64) -> Option<f64> {
+        let value = match self {
+            Self::Keys(track) => track.value(Channel::Opacity, track.progress(time)?)?,
+            Self::Eased(track) => track.value(time),
+        };
+        Some(value.clamp(0., 1.))
+    }
+}
+
+#[derive(Clone)]
 pub struct ExitOpacity {
-    track: Playing,
+    track: Fading,
     initial: f64,
 }
 
 impl ExitOpacity {
     pub(super) fn capture(track: Playing, time: f64) -> Option<Self> {
-        let initial = Self::value(&track, time)?;
+        Self::going_on(Fading::Keys(track), time)
+    }
+
+    pub(super) fn eased(track: super::motion::Track<f64>, time: f64) -> Option<Self> {
+        Self::going_on(Fading::Eased(track), time)
+    }
+
+    fn going_on(track: Fading, time: f64) -> Option<Self> {
+        let initial = track.value(time)?;
         (initial > 0.001).then_some(Self { track, initial })
     }
 
     pub(super) fn unseen(track: Playing) -> Self {
-        Self { track, initial: 1. }
-    }
-
-    fn value(track: &Playing, time: f64) -> Option<f64> {
-        Some(
-            track
-                .value(Channel::Opacity, track.progress(time)?)?
-                .clamp(0., 1.),
-        )
+        Self { track: Fading::Keys(track), initial: 1. }
     }
 
     pub fn factor(&self, time: f64) -> f32 {
-        (Self::value(&self.track, time).unwrap_or(self.initial) / self.initial) as f32
+        (self.track.value(time).unwrap_or(self.initial) / self.initial) as f32
     }
 }
 

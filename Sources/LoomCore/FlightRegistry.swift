@@ -7,6 +7,7 @@ public final class LoomFlightRecord {
     public let serial: Int, launch: LoomFlightLaunch, picture: AnyObject?
     package private(set) weak var window: AnyObject?
     package var known: [LoomFlightWeakElement]
+    package var pageTargets: [ObjectIdentifier: [Value]] = [:]
     package var parked: LoomHostLayer?
     public private(set) weak var concealedElement: Element?
 
@@ -15,14 +16,12 @@ public final class LoomFlightRecord {
         (self.window, self.known, self.concealedElement) = (window, known, concealedElement)
     }
 
-    package var hasSnapshot: Bool { loomRustControls ? loom_flight_snapshot(launch.snapshot != nil, picture != nil) : launch.snapshot != nil || picture != nil }
+    package var hasSnapshot: Bool { loom_flight_snapshot(launch.snapshot != nil, picture != nil) }
     package var ghost: String { Self.ghostPrefix + String(serial) }
 
     package func isKnown(_ element: Element) -> Bool { known.contains { $0.element === element } }
 
-    public func isFlight(_ id: String, in window: AnyObject?) -> Bool {
-        loomRustControls ? loom_flight_same(launch.id == id, self.window === window) : launch.id == id && self.window === window
-    }
+    public func isFlight(_ id: String, in window: AnyObject?) -> Bool { loom_flight_same(launch.id == id, self.window === window) }
 }
 
 public struct LoomFlightWeakElement {
@@ -37,14 +36,11 @@ public struct LoomFlightWeakElement {
     }
 
     public static func merged(_ lists: [[LoomFlightWeakElement]]) -> [LoomFlightWeakElement] {
-        var seen: Set<ObjectIdentifier> = [], unique: [LoomFlightWeakElement] = []
-        for list in lists {
-            for entry in list {
-                guard let element = entry.element, seen.insert(ObjectIdentifier(element)).inserted else { continue }
-                unique.append(entry)
-            }
+        var seen: Set<ObjectIdentifier> = []
+        return lists.joined().filter { entry in
+            guard let element = entry.element else { return false }
+            return seen.insert(ObjectIdentifier(element)).inserted
         }
-        return unique
     }
 }
 
@@ -85,13 +81,11 @@ public struct LoomFlightRegistry<Landing: LoomFlightLandingEntry> {
     }
 
     public func revealed(by record: LoomFlightRecord) -> LoomHostLayer? {
-        guard let source = record.launch.conceals, !holdsConcealed(source) else { return nil }
-        return source
+        record.launch.conceals.flatMap { holdsConcealed($0) ? nil : $0 }
     }
 
     public func revealedElement(by record: LoomFlightRecord) -> Element? {
-        guard let source = record.concealedElement, !holdsConcealed(source) else { return nil }
-        return source
+        record.concealedElement.flatMap { holdsConcealed($0) ? nil : $0 }
     }
 
     @discardableResult

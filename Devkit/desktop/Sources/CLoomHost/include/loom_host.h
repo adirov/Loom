@@ -537,6 +537,8 @@ void loom_host_page_begin(void);
 bool loom_host_page_place(uint64_t handle, float width, float height, float scale, float x, float y, float zoom, double opacity, bool is_flat, uint32_t background);
 bool loom_host_page_child(const char *_Nonnull name, uint64_t handle);
 bool loom_host_page_clip(double left, double top, double right, double bottom, double a, double b, double c, double d, bool smooth);
+typedef struct { uint32_t instance; uint32_t kind; int64_t value; } LoomMediaEvent;
+LoomMediaEvent loom_host_page_take_media_event(uint64_t handle);
 bool loom_host_page_draw(uint64_t handle, float width, float height, float scale);
 double loom_host_refresh(void);
 void loom_host_redraw_window(uint32_t id);

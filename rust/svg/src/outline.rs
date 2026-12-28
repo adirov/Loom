@@ -78,6 +78,12 @@ fn is_simple_line(line: &[Point]) -> bool {
         let to = (p.0 - a.0, p.1 - a.1);
         along.0 * to.1 - along.1 * to.0
     };
+    let overlap = |a: Point, b: Point, p: Point, q: Point| {
+        a.0.min(b.0) <= p.0.max(q.0)
+            && p.0.min(q.0) <= a.0.max(b.0)
+            && a.1.min(b.1) <= p.1.max(q.1)
+            && p.1.min(q.1) <= a.1.max(b.1)
+    };
     for i in 0..corners.len() - 2 {
         for j in i + 2..corners.len() {
             if i == 0 && j >= corners.len() - 1 {
@@ -89,7 +95,10 @@ fn is_simple_line(line: &[Point]) -> bool {
                 corners[j],
                 corners[(j + 1) % corners.len()],
             );
-            if side(a, b, p) * side(a, b, q) <= 0.0 && side(p, q, a) * side(p, q, b) <= 0.0 {
+            if overlap(a, b, p, q)
+                && side(a, b, p) * side(a, b, q) <= 0.0
+                && side(p, q, a) * side(p, q, b) <= 0.0
+            {
                 return false;
             }
         }
@@ -351,5 +360,45 @@ impl Content {
             }
         });
         vertices
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_simple_line;
+
+    #[test]
+    fn disjoint_collinear_edges_remain_simple() {
+        // U-shaped contour: M0 0 H10 V5 H20 V0 H30 V20 H0 Z
+        let u_shape = [
+            (0.0, 0.0),
+            (10.0, 0.0),
+            (10.0, 5.0),
+            (20.0, 5.0),
+            (20.0, 0.0),
+            (30.0, 0.0),
+            (30.0, 20.0),
+            (0.0, 20.0),
+            (0.0, 0.0),
+        ];
+        assert!(is_simple_line(&u_shape));
+
+        // Overlapping collinear edges are still rejected.
+        let overlapping = [
+            (0.0, 0.0),
+            (20.0, 0.0),
+            (20.0, 5.0),
+            (10.0, 5.0),
+            (10.0, 0.0),
+            (30.0, 0.0),
+            (30.0, 20.0),
+            (0.0, 20.0),
+            (0.0, 0.0),
+        ];
+        assert!(!is_simple_line(&overlapping));
+
+        // Crossing bowtie is still rejected.
+        let bowtie = [(0.0, 0.0), (10.0, 10.0), (10.0, 0.0), (0.0, 10.0), (0.0, 0.0)];
+        assert!(!is_simple_line(&bowtie));
     }
 }

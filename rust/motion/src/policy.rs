@@ -29,7 +29,7 @@ pub fn resumed(now: f64, offset: f64, speed: f32) -> f64 {
 pub fn next_mark(current: u32) -> u32 {
     current.wrapping_add(1).max(1)
 }
-#[derive(Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PausedLoop {
     begin: f64,
     offset: Option<f64>,

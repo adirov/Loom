@@ -168,9 +168,7 @@ impl Painter<'_> {
         if !entry.turns.is_empty() {
             return Err(Unsupported("turned text"));
         }
-        if resources.search_shift(layer)? != 0. {
-            return Err(Unsupported("shifted text"));
-        }
+        let shift = resources.search_shift(layer)?;
         if !resources.text_parts(layer)?.parts.is_empty() {
             return Err(Unsupported("changing text"));
         }
@@ -200,6 +198,10 @@ impl Painter<'_> {
             .layout()
             .and_then(|layout| field_clip(layout, layer, frame, entry.attachments, entry.icons))
         {
+            let bounds = Frame {
+                x: bounds.x + shift,
+                ..bounds
+            };
             words = words.intersect(Edges::frame(bounds).device(self.scale, false));
         }
         if !entry.backgrounds.is_empty() {

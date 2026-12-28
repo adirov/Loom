@@ -423,6 +423,7 @@ pub(crate) fn dispatch(id: u64, data: Option<&[u8]>) -> super::LoomBridgeAnswer 
             let window = point(wx, wy)?;
             let modifiers = integer(mods)?;
             let surface = surface(*settings)?;
+            let pause = super::loop_pause(*settings)?;
             let rows = list(*inputs)?;
             if rows.is_empty() || rows.len() > 32 {
                 return None;
@@ -439,6 +440,7 @@ pub(crate) fn dispatch(id: u64, data: Option<&[u8]>) -> super::LoomBridgeAnswer 
                 let reset = surface.resources != live.surface.resources;
                 let total = live.metrics.size_with(&updates, reset)?;
                 live.library.replace(library::Replies::read(replies)?)?;
+                live.page.set_loop_pause(pause);
                 live.metrics.install(updates, reset, total);
                 let answer = type_into(live, input, surface);
                 if answer.is_none() {
@@ -487,6 +489,7 @@ pub(crate) fn dispatch(id: u64, data: Option<&[u8]>) -> super::LoomBridgeAnswer 
             let reset = surface.resources != live.surface.resources;
             let total = live.metrics.size_with(&updates, reset)?;
             live.library.replace(library::Replies::read(replies)?)?;
+            live.page.set_loop_pause(pause);
             live.metrics.install(updates, reset, total);
             let mut moved = None;
             for input in &events {
