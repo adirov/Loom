@@ -619,6 +619,33 @@ impl SceneDrawing {
                     });
                     Command::Picture(index)
                 }
+                Step::Shader { shell, shader } => {
+                    let program = scene.shaders.get(shader as usize).ok_or(Error::Index)?;
+                    if program.blurs.iter().any(|pass| pass.radius != [0.; 2]) {
+                        return Err(Error::Effect);
+                    }
+                    match resources.scene_picture(item.instance) {
+                        Some(handle) => {
+                            let index = drawing.pictures.len() as u32;
+                            drawing.pictures.push(Picture {
+                                handle,
+                                time: 0.,
+                                shape: shape(shell),
+                                image: shell.frame,
+                                tint: None,
+                                opacity: 1.,
+                                grows: 0.,
+                            });
+                            Command::Picture(index)
+                        }
+                        None if program.instances.is_none()
+                            && matches!(&*program.name, "gradient" | "aurora" | "meshGradient" | "blob") =>
+                        {
+                            return Err(Error::Effect);
+                        }
+                        None => drawing.quad(Quad::default()),
+                    }
+                }
                 Step::Path { path, frame, fits, fill, even_odd, stroke: Some(stroke) } => {
                     let data = scene.outline(path).ok_or(Error::Index)?;
                     let (command, edge) = drawing.paths.stroked(data, frame, fits, fill, even_odd, stroke, &scene.dashes)?;

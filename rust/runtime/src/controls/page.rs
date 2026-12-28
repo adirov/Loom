@@ -91,9 +91,6 @@ impl Scene<'_> {
                 if t.on_drag.is_some() && !t.control.disabled {
                     route = PointerRoute::Drag;
                 }
-                if t.checks_window {
-                    return true;
-                }
                 if platform_reorder && std::iter::successors(Some(hit.instance), |&at| instances[at as usize].parent)
                     .any(|at| props(at).iter().any(|p| p.key == 114 && p.action.is_some()))
                 {
@@ -673,10 +670,27 @@ impl ControlPage {
         !self.host_pins.is_empty()
     }
 
+    pub(crate) fn keyboard_scroll(page: &mut PageLayout, horizontal: bool) -> Option<u32> {
+        page.follow_page();
+        let mut first = None;
+        for i in 0..page.scrolls.len() {
+            let e = page.scrolls[i];
+            let tree = &page.layout.tree;
+            if !tree.is_live(e) || (tree.n(e).kind == Element::HScroll) != horizontal || tree.is_pager(e) {
+                continue;
+            }
+            let Some(index) = page.instance(e) else { continue };
+            if first.is_none_or(|best| index < best) && scroll_position(tree, e).0.furthest > 0. && !page.is_out_of_sight(e) {
+                first = Some(index);
+            }
+        }
+        first
+    }
+
     pub(crate) fn wheel_hit_direct(
         session: &Session<'_>,
         page: &mut PageLayout,
-        point: Option<Point>,
+        point: Point,
         horizontal: bool,
         bounce: bool,
         slide: Option<crate::page::Scroll>,
@@ -698,7 +712,6 @@ impl ControlPage {
             elastic: bool,
         }
         let mut candidates: Vec<ScrollCandidate> = Vec::new();
-        let mut first_none: Option<u32> = None;
         for &e in &page.scrolls {
             if !tree.is_live(e) {
                 return Ok(None);
@@ -720,10 +733,8 @@ impl ControlPage {
             let props = item.properties.slice(session.properties()).ok_or(Error::InvalidReference)?;
             let pager = tree.is_pager(e);
             let (mut elastic_start, mut elastic_end) = (!is_horizontal, !is_horizontal);
-            let mut hidden = false;
             for p in props {
                 match p.key {
-                    41 => hidden = values.truth(p.value)?,
                     225 => (elastic_start, elastic_end) = elastic_policy(values, p.value)?,
                     _ => {}
                 }
@@ -731,17 +742,10 @@ impl ControlPage {
             let (pos, _, _) = scroll_position(tree, e);
             let non_elastic = !(horizontal && pager) && pos.furthest > 0.;
             let elastic = !(horizontal && pager) && (elastic_start || elastic_end);
-            if point.is_none() {
-                if !hidden && non_elastic && first_none.is_none_or(|best| index < best) {
-                    first_none = Some(index);
-                }
-            } else if non_elastic || bounce && elastic {
+            if non_elastic || bounce && elastic {
                 candidates.push(ScrollCandidate { element: e, non_elastic, elastic });
             }
         }
-        let Some(point) = point else {
-            return Ok(Some(first_none));
-        };
         if candidates.is_empty() {
             return Ok(Some(None));
         }

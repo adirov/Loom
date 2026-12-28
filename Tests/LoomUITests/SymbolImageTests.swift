@@ -31,15 +31,6 @@ final class SymbolImageTests: XCTestCase {
         return context.makeImage()
     }
 
-    private func bytes(_ image: CGImage) -> [UInt8] {
-        let w = image.width, h = image.height
-        let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-        ctx.setBlendMode(.copy)
-        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-        guard let data = ctx.makeImage()?.dataProvider?.data as Data? else { return [] }
-        return Array(data)
-    }
-
     private func assertSame(_ a: CGImage, _ b: CGImage, _ message: String) {
         XCTAssertEqual(a.width, b.width, message)
         XCTAssertEqual(a.height, b.height, message)

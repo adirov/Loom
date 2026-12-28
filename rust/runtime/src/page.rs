@@ -1307,6 +1307,18 @@ impl<'doc> Page<'doc> {
         self.layout.measure_root(&self.session, host, proposal)
     }
 
+    pub fn checks_window(&self) -> bool {
+        self.interaction.as_ref().is_some_and(|i| i.controls.window_press().is_some())
+    }
+
+    pub fn window_press_local(&mut self, point: Point) -> Result<Option<Point>> {
+        self.sync_controls()?;
+        let interaction = self.interaction.as_mut().ok_or(Error::PageFault)?;
+        let scene = interaction.view.scene().ok_or(Error::PageFault)?;
+        let Some(pressed) = interaction.controls.window_press() else { return Ok(None) };
+        Ok(interaction.controls.hit(&scene, point, |id, _| id == pressed).map(|hit| hit.point))
+    }
+
     pub fn holding_text(&self) -> bool {
         self.interaction.as_ref().is_some_and(|state| state.controls.presses_link())
     }
@@ -1531,6 +1543,9 @@ impl<'doc> Page<'doc> {
     }
 
     pub fn wheel_hit(&mut self, point: Option<Point>, horizontal: bool, bounce: bool, slide: Option<Scroll>) -> Result<Option<u32>> {
+        let Some(point) = point else {
+            return Ok(crate::controls::page::ControlPage::keyboard_scroll(&mut self.layout, horizontal));
+        };
         let can_bypass = self
             .interaction
             .as_ref()
@@ -1553,9 +1568,6 @@ impl<'doc> Page<'doc> {
                 let policy = &target.scroll_policy;
                 target.scroll.is_some_and(|s| s.horizontal == horizontal && !(horizontal && policy.pager)
                     && if elastic { policy.elastic_start || policy.elastic_end } else { s.furthest > 0. })
-            };
-            let Some(point) = point else {
-                return scene.tree.nodes.iter().enumerate().position(|(i,n)| !n.hidden && matches(i,false)).map(|i| i as u32);
             };
             let mut walk = crate::controls::hit::HitWalk::default();
             for elastic in [false, true] {

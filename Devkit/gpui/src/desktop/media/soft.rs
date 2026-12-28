@@ -1,6 +1,7 @@
 use super::super::{
     blur::{self, blur},
     image_cache::sweep_vec,
+    panes::Showing,
     stage::{self, corners, rect},
 };
 use super::{Decoded, Draw, Job, Media, Pixmap, STORE, frame, playback_tick, prepare, submit};
@@ -18,7 +19,18 @@ pub(super) struct Soft {
 struct SoftImage {
     tint: u32,
     image: Arc<RenderImage>,
-    used: bool,
+    used: Showing,
+}
+
+impl Soft {
+    pub(super) fn into_images(self) -> impl Iterator<Item = Arc<RenderImage>> {
+        self.images.into_iter().map(|known| known.image)
+    }
+
+    #[cfg(test)]
+    pub(super) fn ids(&self) -> impl Iterator<Item = gpui::ImageId> {
+        self.images.iter().map(|known| known.image.id)
+    }
 }
 
 impl Media {
@@ -48,17 +60,19 @@ impl Media {
         };
         let soft = &mut self.soft[index];
         if let Some(known) = soft.images.iter_mut().find(|known| known.tint == tint) {
-            known.used = true;
+            known.used.show();
             return Some(known.image.clone());
         }
         let image = prepare(&soft.pixels, tint)?;
-        soft.images.push(SoftImage { tint, image: image.clone(), used: true });
+        let mut used = Showing::default();
+        used.show();
+        soft.images.push(SoftImage { tint, image: image.clone(), used });
         Some(image)
     }
 
     pub(super) fn retire_soft(&mut self, retired: &mut Vec<Arc<RenderImage>>) {
         self.soft.retain_mut(|soft| {
-            sweep_vec(&mut soft.images, |known| std::mem::take(&mut known.used), |known| retired.push(known.image));
+            sweep_vec(&mut soft.images, |known| known.used.sweep(), |known| retired.push(known.image));
             !soft.images.is_empty()
         });
     }
@@ -230,7 +244,7 @@ mod tests {
         let c = media.soften(shape, 0x00ff00ff).unwrap();
         let d = media.soften(shape, 0).unwrap();
         let (ptr, cap) = (media.soft[0].images.as_ptr(), media.soft[0].images.capacity());
-        media.soft[0].images[1].used = false;
+        media.soft[0].images[1].used = Showing::default();
         media.retire_soft(&mut retired);
         assert_eq!(media.soft[0].images.as_ptr(), ptr);
         assert_eq!(media.soft[0].images.capacity(), cap);
@@ -243,7 +257,7 @@ mod tests {
         assert!(Arc::ptr_eq(&kept[2], &d));
         for _ in 0..8 {
             for known in &mut media.soft[0].images {
-                known.used = true;
+                known.used.show();
             }
             media.retire_soft(&mut retired);
             assert_eq!(media.soft[0].images.as_ptr(), ptr);
@@ -266,7 +280,7 @@ mod tests {
         ));
         let blurred = STORE.with_borrow(|s| {
             let cached = &s.items[(image.id - 1) as usize].soft[0].images[0];
-            assert!(cached.used);
+            assert!(cached.used.is_here());
             Arc::clone(&cached.image)
         });
         loom_image_close_derived(image);

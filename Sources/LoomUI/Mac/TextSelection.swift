@@ -49,19 +49,19 @@ extension LoomView {
         return CGPoint(x: point.x, y: point.y)
     }
 
-    func selectableText(at p: CGPoint) -> (Element, TextBox, CGPoint)? {
-        let e: Element, box: TextBox, local: CGPoint
-        if activeTextInteractionOccluder() == nil, hitTestDepthContainerID == nil, let hit = rustPage?.text(at: projectedPoint(fromView: p)),
-           hit.element.style.selectable, let layout = textBox(hit.element) {
-            (e, box, local) = (hit.element, layout, textPoint(hit.element, layout, local: hit.local))
-        } else {
-            if rustDeferredLayout, rustOnly { return nil }
-            if rustDeferredLayout { _ = placesFromPage() }
-            guard let (target, _) = hitTextInteraction(at: p, matching: { $0.kind == .text && $0.style.selectable }), let layout = textBox(target) else { return nil }
-            (e, box, local) = (target, layout, textPoint(target, layout, root: p))
+    func hitTextBox(at p: CGPoint, matching accepts: (Element) -> Bool) -> (Element, TextBox, CGPoint)? {
+        if activeTextInteractionOccluder() == nil, hitTestDepthContainerID == nil, let hit = rustPage?.text(at: projectedPoint(fromView: p)), accepts(hit.element), let box = textBox(hit.element) {
+            return (hit.element, box, textPoint(hit.element, box, local: hit.local))
         }
-        guard loom_selection_hit(local.x, local.y, box.size.width, box.size.height) else { return nil }
-        return (e, box, local)
+        if rustDeferredLayout, rustOnly { return nil }
+        if rustDeferredLayout { _ = placesFromPage() }
+        guard let (e, _) = hitTextInteraction(at: p, matching: { $0.kind == .text && accepts($0) }), let box = textBox(e) else { return nil }
+        return (e, box, textPoint(e, box, root: p))
+    }
+
+    func selectableText(at p: CGPoint) -> (Element, TextBox, CGPoint)? {
+        guard let hit = hitTextBox(at: p, matching: { $0.style.selectable }), loom_selection_hit(hit.2.x, hit.2.y, hit.1.size.width, hit.1.size.height) else { return nil }
+        return hit
     }
 
     var activeTextSelection: (element: Element, range: NSRange)? {
@@ -330,7 +330,7 @@ extension LoomView {
         LoomTextActionHit(element: hit.element, index: 0, id: "spoiler", frame: CGRect(origin: .zero, size: hit.element.frame.size)).perform("reveal", in: runtime)
     }
 
-    public func concealsSpoiler(at point: CGPoint) -> Bool { spoiler(at: point) != nil }
+    public func concealsSpoiler(at point: CGPoint) -> Bool { rustOnly && rustDeferredLayout ? rustPage?.hits("concealed", at: point) != nil : spoiler(at: point) != nil }
 
     func textCursorName(at p: CGPoint) -> String? {
         LoomPointerShape.overText(isConcealed: spoiler(at: p) != nil, action: textActionCursorName(at: p), isLink: link(at: p) != nil,

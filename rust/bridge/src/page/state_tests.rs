@@ -589,6 +589,13 @@ fn page_pointer_dispatches_only_the_hit_text_and_tracks_hover() {
         let at = page.center();
         let hover = |p| page.send(2, p, &[vec![0], vec![1]]);
         let value = |slot| ask(page.0, &[text("read"), int(slot)]).unwrap();
+        use loom_runtime::session::Input;
+        let probe = |name| super::queries::query(page.0, &[Input::Text(name), Input::Double(at[0]), Input::Double(at[1])]);
+        assert_eq!(probe("concealed").is_some(), hit == 2);
+        assert_eq!(probe("inlineAction").is_some(), hit == 3);
+        let menu = super::queries::query(page.0, &[Input::Text("pageMenu"), Input::Double(at[0]), Input::Double(at[1]), Input::Bool(false)]);
+        assert_eq!(menu == Some(vec![3]), hit == 3);
+        assert_eq!(value(0), text(""));
         let answer = hover(at);
         assert!(answer.windows(cursor.len()).any(|r| r == cursor.as_bytes()), "{hit} {answer:?}");
         if hit == 3 {
@@ -606,4 +613,20 @@ fn page_pointer_dispatches_only_the_hit_text_and_tracks_hover() {
         if hit == 3 { assert_eq!(value(2), int(9)); }
         assert_eq!(value(1), int(0));
     }
+}
+
+#[test]
+fn page_pointer_checks_the_window_before_releasing() {
+    let page = PointerPage::open(r#"
+        state taps = 0
+        Rect().frame(width: 80, height: 30).onTap { taps += 1 }.windowPointerPress().id("target")
+    "#);
+    let at = page.center();
+    for (cancelled, taps) in [(true, 0), (false, 1)] {
+        let reply = page.send(0, at, &[int(1)]);
+        assert_ne!(reply[25] & 16, 0, "{reply:?}");
+        page.send(1, at, &[vec![0], vec![1 + cancelled as u8]]);
+        assert_eq!(ask(page.0, &[text("read"), int(0)]).unwrap(), int(taps));
+    }
+    page.exercise();
 }

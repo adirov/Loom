@@ -678,6 +678,11 @@ impl Controls {
         self.links.tapped.take()
     }
 
+    pub(crate) fn window_press(&self) -> Option<u32> {
+        let press = self.press.as_ref()?;
+        press.state.checks_window_hit.then_some(press.instance)
+    }
+
     pub(crate) fn presses_link(&self) -> bool {
         self.links.takes_press()
     }

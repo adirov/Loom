@@ -6,15 +6,16 @@ extension LoomView {
         element.style.windowPointerPress || usesWindowPointerForPressTarget?(element) == true
     }
 
-    @_spi(LoomDesktop) public func windowPointerHit(_ target: Element, in pressWindow: LoomPlatformWindow?, at location: CGPoint? = nil) -> (cursor: CGPoint, local: CGPoint)? {
+    @_spi(LoomDesktop) public func windowPointerHit(_ target: Element?, in pressWindow: LoomPlatformWindow?, at location: CGPoint? = nil) -> (cursor: CGPoint, local: CGPoint)? {
         guard let pressWindow, window === pressWindow, !isHiddenOrHasHiddenAncestor,
-              !target.style.disabled, let contentView = pressWindow.contentView else { return nil }
+              target?.style.disabled != true, let contentView = pressWindow.contentView else { return nil }
         let cursor = location ?? pressWindow.mouseLocationOutsideOfEventStream
         let point = convert(cursor, from: nil)
         guard visibleRect.contains(point) else { return nil }
         let contentPoint = contentView.superview?.convert(cursor, from: nil) ?? cursor
-        guard contentView.hitTest(contentPoint) === self, let local = pressedHit(target, at: point) else { return nil }
-        return (cursor, local)
+        guard contentView.hitTest(contentPoint) === self else { return nil }
+        guard let target else { return (cursor, point) }
+        return pressedHit(target, at: point).map { (cursor, $0) }
     }
 
     @_spi(LoomDesktop) public func pressedHit(_ element: Element, at point: CGPoint) -> CGPoint? {

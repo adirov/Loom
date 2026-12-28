@@ -125,3 +125,40 @@ impl Measurements {
         Some(hit)
     }
 }
+
+impl super::LivePage {
+    pub(super) fn pointer_target(
+        &mut self,
+        point: loom_runtime::controls::Point,
+        press: bool,
+        platform_ripples: bool,
+    ) -> Option<(loom_runtime::controls::page::PointerRoute, Option<TextHit>)> {
+        let platform_reorder = !self
+            .metrics
+            .hosted
+            .as_ref()
+            .is_some_and(|host| host.raw_inputs);
+        let mut hit = None;
+        let route = self
+            .page
+            .pointer_route_with_platform(
+                point,
+                press,
+                platform_reorder,
+                platform_ripples,
+                |spot, session| {
+                    hit = self.metrics.text_hit(spot, session);
+                    hit.as_ref()
+                        .is_some_and(|h| h.press.is_some() || h.selectable)
+                },
+            )
+            .ok()?;
+        if let Some(h) = &mut hit
+            && let Some(action) = h.action()
+            && self.page.text_action_handler(action.target).ok()?.is_none()
+        {
+            h.press = None;
+        }
+        Some((route, hit))
+    }
+}

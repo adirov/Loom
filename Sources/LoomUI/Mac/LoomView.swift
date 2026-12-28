@@ -3230,21 +3230,18 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func scheduleLongPress(_ e: Element, at p: CGPoint, windowPoint: CGPoint) {
-        longPress?.cancel()
-        guard let delay = LoomPointerPress.holdDelay(of: e, otherwise: LoomView.longPressDelay) else { longPress = nil; return }
+        dropLongPress()
+        guard let delay = LoomPointerPress.holdDelay(of: e, otherwise: LoomView.longPressDelay) else { return }
         pressPoint = p
         pointer = p
-        let windowPress = windowPointerPress
-        let item = DispatchWorkItem { [weak self, weak e, weak windowPress] in
+        let item = DispatchWorkItem { [weak self, weak e, weak windowPress = windowPointerPress] in
             guard let self, let e, self.pressed === e, let windowPress, self.windowPointerPress === windowPress, !windowPress.hasDragged else { return }
             if windowPress.press.checksWindowHit {
                 guard let hit = self.windowPointerHit(e, in: windowPress.window) else { return }
                 let radius = LoomPressTravel.longPressTolerance * self.renderer.interfaceScale
                 let tolerance = CGRect(x: hit.cursor.x - radius, y: hit.cursor.y - radius, width: 2 * radius, height: 2 * radius)
                 guard NSPointInRect(windowPoint, tolerance) else { return }
-            } else {
-                guard LoomPressTravel.isStill(self.pointer, from: self.pressPoint) else { return }
-            }
+            } else if !LoomPressTravel.isStill(self.pointer, from: self.pressPoint) { return }
             guard let action = windowPress.press.hold(e, isBusy: self.isBusy(e)) else { return }
             self.armDragAfterLongPress(e)
             self.runtime.perform(action: action, on: e)
@@ -3333,8 +3330,12 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         releasePointerLock()
         let point = convert(event.locationInWindow, from: nil)
         if onHostSecondaryPointer?(event, point) == true { return }
-        if rustDeferredLayout, !usesNativeParagraphTextInteraction, let page = rustPage {
+        if rustDeferredLayout, rustOnly || !usesNativeParagraphTextInteraction, let page = rustPage {
             switch page.contextMenu(at: point) {
+            case .action:
+                menuEvent = event; defer { menuEvent = nil }
+                _ = page.pointer(15, at: point, window: event.locationInWindow, flags: event.modifierFlags.rawValue, extra: [])
+                return
             case let .hit(hit): if openMenu(hit.element, event: event, local: hit.local, segment: hit.segment) { return }
             case .none: super.rightMouseDown(with: event); return
             case .fallback: break
@@ -3367,19 +3368,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     public func textLink(at point: CGPoint) -> (element: Element, target: String, frame: CGRect)? {
-        let element: Element, box: TextBox, local: CGPoint
-        if rustOnly, rustDeferredLayout {
-            guard let hit = rustPage?.text(at: projectedPoint(fromView: point)), !hit.element.style.disabled,
-                  TextSystem.hasMarkup(hit.element), let layout = textBox(hit.element) else { return nil }
-            (element, box, local) = (hit.element, layout, textPoint(hit.element, layout, local: hit.local))
-        } else {
-            prepareInput()
-            guard usesNativeParagraphTextInteraction || pointerCensus.contains(.markupText),
-                  let (target, _) = hitTextInteraction(at: point, matching: { $0.kind == .text && !$0.style.disabled && TextSystem.hasMarkup($0) }),
-                  let layout = textBox(target), !layout.links.isEmpty || !layout.quotes.isEmpty else { return nil }
-            (element, box, local) = (target, layout, textPoint(target, layout, root: point))
-        }
-        guard let link = box.linkHit(at: local) else { return nil }
+        if !rustOnly || !rustDeferredLayout { prepareInput() }
+        guard rustDeferredLayout || usesNativeParagraphTextInteraction || pointerCensus.contains(.markupText),
+              let (element, box, local) = hitTextBox(at: point, matching: { !$0.style.disabled && TextSystem.hasMarkup($0) }),
+              let link = box.linkHit(at: local) else { return nil }
         return (element, link.target, link.frame.offsetBy(dx: point.x - local.x, dy: point.y - local.y))
     }
 
@@ -3396,7 +3388,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     func elementCursor(at p: CGPoint) -> NSCursor? { elementCursorName(at: p).flatMap(LoomHostCursor.named) }
 
     public func textAction(at point: CGPoint) -> (id: String, payload: Value, frame: CGRect, cursor: NSCursor)? {
-        prepareInput()
+        if !rustOnly || !rustDeferredLayout { prepareInput() }
         guard let hit = textActionHit(at: point), let e = hit.element else { return nil }
         let origin = rect(of: e).origin
         return (hit.id, hit.payload, hit.frame.offsetBy(dx: origin.x, dy: origin.y), LoomHostCursor.named(hit.cursor) ?? .pointingHand)
@@ -3446,9 +3438,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private func pressHostedSubview(at point: CGPoint) {
         guard !hostedSubviewPressRegions.isEmpty else { return }
-        let press = hostedSubviewPress ?? LoomHostedSubviewPress()
-        hostedSubviewPress = press
-        press.begin(at: point, in: self)
+        if hostedSubviewPress == nil { hostedSubviewPress = LoomHostedSubviewPress() }
+        hostedSubviewPress?.begin(at: point, in: self)
     }
 
     private func hostTakesPagePointer(_ event: NSEvent) -> Bool {
@@ -3469,12 +3460,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             let p = convert(event.locationInWindow, from: nil)
             if preservesTextSelectionOnPress == nil || rustPage?.pressHit(p).map({ preservesSelection(on: $0.1) }) != true { clearTextSelection() }
         }
-        if rustDeferredLayout, !plugins.isEmpty, event.clickCount == 1 {
+        if rustDeferredLayout, event.clickCount == 1 {
             let point = convert(event.locationInWindow, from: nil)
-            for case let plugin as LoomPagePressPlugin in plugins where plugin.wantsPress(self, at: point) && plugin.mouseDown(self, at: point, event: event) {
-                pluginPress = plugin
-                return
-            }
+            pluginPress = plugins.lazy.compactMap { $0 as? LoomPagePressPlugin }.first { $0.wantsPress(self, at: point) && $0.mouseDown(self, at: point, event: event) }
+            if pluginPress != nil { return }
         }
         if event.clickCount == 1 || !usesTableRowPointerActivation, let hit = pagePointer(0, event: event, extra: [.int(event.clickCount)]) {
             pagePress = .tracking

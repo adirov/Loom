@@ -266,6 +266,7 @@ final class LoomRustSession: LoomPageSession {
         }
         if let (revision, old) = sent[slot] {
             let (head, tail) = Self.common(old, rows)
+            if head * 2 > rows.count, head < rows.count, runtime?.trust == .app, Thread.isMainThread { owner?.textSystem.prepareTail(after: old, spans: rows) }
             if (head + tail) * 2 > rows.count, edit(revision, head, tail) { return changed }
         }
         _ = edit(nil, 0, 0)
@@ -639,10 +640,12 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows, LoomInputPage {
 
     deinit { if let commitObserver { CFRunLoopObserverInvalidate(commitObserver) }; stopFrames?() }
 
+    fileprivate var textSystem: TextSystem { view.textSystem }
+
     fileprivate func answer(_ kind: UInt32, _ request: LoomRustReader) -> [UInt8]? {
         var request = request
         switch kind {
-        case 0, 1, 10: return view.textSystem.measurement(kind, request, keeping: keptSpans)
+        case 0, 1, 10: return textSystem.measurement(kind, request, keeping: keptSpans)
         case 18: return [GlassWaveLayer.hasGlassSupport && GlassWaveLayer.allowsGlass ? 1 : 0]
         case 14, 17, 19:
             var style = Style()
@@ -1994,9 +1997,9 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows, LoomInputPage {
         placeFields(inRust: false)
         pageAudio?.endPageAudio()
         moveLayers.removeAll(); capturedMoves = false; needsSwiftMoves = false
-        displaySession = nil; page = nil; isLive = false; view.scrollIndex.live = nil; view.runtime.setRustSync(false); hosted.indices.forEach(detachRoute); hosted = []
+        displaySession = nil; page = nil; isLive = false; view.scrollIndex.live = nil; view.runtime.setRustSync(false)
         root.removeFromSuperlayer(); display.lowerRoot.removeFromSuperlayer(); display.upperRoot.removeFromSuperlayer()
-        paintSwift(opacity: 1)
+        LoomLayerTransaction.still { hosted.indices.forEach(detachRoute); paintSwift(opacity: 1) }; hosted = []
         if observing, let commitObserver { observing = false; CFRunLoopRemoveObserver(CFRunLoopGetMain(), commitObserver, .commonModes) }
         stopFrames?(); stopFrames = nil
         drawn.values.forEach(clear); drawn.removeAll()
@@ -2234,13 +2237,13 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows, LoomInputPage {
     }
 
     struct MenuTarget { let element: Element, local: CGPoint, segment: Int }
-    enum ContextHit { case none, fallback, hit(MenuTarget) }
+    enum ContextHit { case none, fallback, action, hit(MenuTarget) }
 
     func contextMenu(at point: CGPoint) -> ContextHit {
         if view.runtime.hasPendingChanges { view.updateNow() }
-        let p = view.projectedPoint(fromView: point), text = view.textMenu != nil || view.pointerCensus.contains(.textActions)
-        guard var r = answer([.string("contextMenu"), .double(p.x), .double(p.y), .bool(text)], geometry: true), let kind = r.byte() else { return .fallback }
-        if kind == 0 { return .none }
+        let p = view.projectedPoint(fromView: point), text = view.textMenu != nil || !view.rustOnly && view.pointerCensus.contains(.textActions)
+        guard var r = answer([.string(view.rustOnly ? "pageMenu" : "contextMenu"), .double(p.x), .double(p.y), .bool(text)], geometry: true), let kind = r.byte() else { return .fallback }
+        if kind == 0 || kind == 3 { return kind == 0 ? .none : .action }
         guard kind == 2, r.integer(8) != nil, let node = r.count(), let x = r.double(), let y = r.double(), let frame = r.rect(),
               let segment = r.integer(8), let target = readTarget(&r, node: node), target.style.onMenu != nil else { return .fallback }
         target.adoptSlot(frame, under: nil)
@@ -2392,7 +2395,7 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows, LoomInputPage {
         return reader?.text()
     }
     private var textTargets: [UInt64: (element: Element, ordinal: UInt32)] = [:]
-    private func textTarget(_ reader: inout LoomRustReader) -> Element? {
+    func textTarget(_ reader: inout LoomRustReader) -> Element? {
         guard let id = reader.integer(8), let node = reader.count(), let ordinal = reader.integer(4),
               let direction = reader.byte(), let frame = reader.rect(),
               let text = readTarget(&reader, node: node, keeping: textTargets[id]?.element) else { return nil }
@@ -2494,17 +2497,20 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows, LoomInputPage {
     }
 
     private(set) var monitorsPinches = false
+    private var visiblePointer: ((CGPoint?) -> CGPoint?)?
     func gesture(_ kind: LoomPageGesture, at p: CGPoint, time: Double?, extra: [Value]) -> Bool? {
-        guard view.rustDeferredLayout || view.rustPress, view.runtime.pageSession is LoomRustSession else { return nil }
-        return pointer(kind.rawValue, at: p, window: view.convert(p, to: nil), flags: 0, extra: extra, time: time)?.handled == true
+        pointer(kind.rawValue, at: p, window: view.convert(p, to: nil), flags: 0, extra: extra, time: time)?.handled
     }
 
     func pointer(_ kind: Int, at p: CGPoint, window: CGPoint, flags: UInt, extra: [Value], age: Double = 0, down: NSEvent? = nil, time: Double? = nil) -> (focus: Bool, cursor: String, handled: Bool, selectable: Bool)? {
         guard isLive, view.rustDeferredLayout || view.rustPress, !isWorking, let session = view.runtime.pageSession as? LoomRustSession else { return nil }
         flushPendingSync(); settleSlide()
-        let point = view.projectedPoint(fromView: p)
+        let location = visiblePointer.flatMap { probe in kind == 1 || kind == 12 ? probe(kind == 1 ? window : nil) : p }
+        if visiblePointer != nil, location == nil { return pointer(7, at: p, window: window, flags: flags, extra: []) }
+        let point = view.projectedPoint(fromView: location ?? p)
         guard let result = session.pointer(kind == 7 ? [.int(kind)] : [.int(kind), .double(point.x), .double(point.y)] + extra, window: window, flags: flags, time: time ?? frameTime, threshold: view.dragThreshold, age: age, down: down, external: view.externalGlassPress != nil) else { return nil }
         if result.changed { surface = nil; view.updateIfPending(); sync(.update) }
+        if kind == 0 { visiblePointer = result.flags & 16 == 0 ? nil : { [weak view, weak window = view.window] in view?.windowPointerHit(nil, in: window, at: $0)?.local } }
         if kind == 0, !view.reducesControlMotion { var answer = result.glass; view.glassPull = glassPull(&answer, at: p) }
         if result.hold >= 0 { view.schedulePageHold(result.hold, at: p, window: window, flags: flags) }
         if kind == 0 || kind == LoomPageGesture.dragBegin.rawValue || monitorsPinches && (kind == 1 || kind == 7 || kind == LoomPageGesture.pinch.rawValue || kind == LoomPageGesture.dragEnd.rawValue) {

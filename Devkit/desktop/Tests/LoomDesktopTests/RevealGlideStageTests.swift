@@ -198,18 +198,18 @@ final class RevealGlideStageTests: DesktopStageTestCase {
         func to(_ y: CGFloat, _ animated: Bool) -> Act { { view, _, list in view.scroll(list, toOffset: y, animated: animated) } }
         func reveal(_ row: Int, flash: Bool = false) -> Act { { view, _, _ in XCTAssertTrue(view.reveal(id: "row-\(row)", flash: flash)) } }
         let rests = Array(repeating: rest, count: 30), glides = [wheel(-60), wheel(-50), lift, glide(-40)]
-        let runs: [(String, [Act])] = [
-            ("by", [wheel(-100), wheel(-37), by(50), rest, wheel(-20), rest]),
-            ("by, gliding", glides + [by(-30), glide(-20), rest, rest]),
-            ("back to the start", [wheel(-200), to(0, false), rest, wheel(-10), rest]),
-            ("far", [wheel(-200), to(900, false), rest, wheel(-10), rest]),
-            ("animated", [wheel(-200), to(260, true)] + rests + [wheel(-10), rest]),
-            ("animated, gliding", glides + [to(500, true)] + rests + [wheel(-10), rest]),
-            ("near row", [wheel(-200), reveal(8)] + rests + [wheel(-10), rest]),
-            ("near row, lit", [wheel(-200), reveal(8, flash: true)] + rests + rests + rests + rests + rests + [wheel(-10), rest]),
-            ("near row, gliding", glides + [reveal(7)] + rests + [wheel(-10), rest]),
-            ("far row, gliding", glides + [reveal(30)] + rests + [wheel(-10), rest]),
-            ("wheel in the flight", [wheel(-200), reveal(8), rest, rest, wheel(-15), rest, rest, rest]),
+        let runs: [(String, [[Act]])] = [
+            ("by", [[wheel(-100), wheel(-37), by(50), rest, wheel(-20), rest]]),
+            ("by, gliding", [glides, [by(-30), glide(-20), rest, rest]]),
+            ("back to the start", [[wheel(-200), to(0, false), rest, wheel(-10), rest]]),
+            ("far", [[wheel(-200), to(900, false), rest, wheel(-10), rest]]),
+            ("animated", [[wheel(-200), to(260, true)], rests, [wheel(-10), rest]]),
+            ("animated, gliding", [glides, [to(500, true)], rests, [wheel(-10), rest]]),
+            ("near row", [[wheel(-200), reveal(8)], rests, [wheel(-10), rest]]),
+            ("near row, lit", [[wheel(-200), reveal(8, flash: true)], rests, rests, rests, rests, rests, [wheel(-10), rest]]),
+            ("near row, gliding", [glides, [reveal(7)], rests, [wheel(-10), rest]]),
+            ("far row, gliding", [glides, [reveal(30)], rests, [wheel(-10), rest]]),
+            ("wheel in the flight", [[wheel(-200), reveal(8), rest, rest, wheel(-15), rest, rest, rest]]),
         ]
         func film(_ acts: [Act], rust: Bool) throws -> [(offset: Double, picture: Data, held: Bool)] {
             RustHostedPage.isOn = false
@@ -234,8 +234,8 @@ final class RevealGlideStageTests: DesktopStageTestCase {
             let shown = try XCTUnwrap(TestPNG.decode(picture))
             return (0 ..< shown.rgba.count).lazy.filter { $0 / 4 % shown.width < shown.width * 3 / 4 }.map { shown.rgba[$0] }
         }
-        for (name, acts) in runs {
-            let rust = try film(acts, rust: true), swift = try film(acts, rust: false), isLit = name.hasSuffix("lit")
+        for (name, parts) in runs {
+            let acts = parts.flatMap { $0 }, rust = try film(acts, rust: true), swift = try film(acts, rust: false), isLit = name.hasSuffix("lit")
             for (at, (rust, swift)) in zip(rust, swift).enumerated() {
                 XCTAssertEqual(rust.offset, swift.offset, accuracy: 0.01, "\(name) \(at)")
                 XCTAssertTrue(try rust.picture == swift.picture || isLit && besideTheBar(rust.picture) == besideTheBar(swift.picture), "\(name) \(at)")

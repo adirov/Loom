@@ -2500,6 +2500,18 @@ final class RustPageChangeTests: XCTestCase {
         }
     }
 
+    func testAPageThatFallsBackToSwiftIsShownAtOnce() throws {
+        try withRustUI {
+            let (view, _) = try makeHostedView("VStack { Rect().fill(\"#3399ff\").frame(height: 60); Text(\"Row\") }.frame(height: 120)", state: [:], size: CGSize(width: 200, height: 120))
+            let before = try picture(view)
+            XCTAssertTrue(LoomRustFree(try XCTUnwrap((view.runtime.pageSession as? LoomRustSession)?.handle).id))
+            for height in [130.0, 120] { view.setFrameSize(CGSize(width: 200, height: height)); view.updateNow(); flush(view) }
+            let after = try picture(view)
+            XCTAssertEqual(view.rustPage?.hasFailed, true)
+            XCTAssertEqual(try differing(before, after), 0)
+        }
+    }
+
     func testSelectedLettersAreMarkedAsInSwift() throws {
         let words = "Some words to select in a text that needs more than one line"
         let page = { (text: String) in "state body = \"\(text)\"\nVStack(alignment: .leading) { Text(body).size(15).selectable().padding(6).background(\"#8080ff40\").id(\"t\") }.padding(12).fillWidth()" }
@@ -3352,6 +3364,18 @@ final class RustPageChangeTests: XCTestCase {
         let was = try XCTUnwrap(rows(old).asList), now = try XCTUnwrap(rows(new).asList), (head, tail) = LoomRustSession.common(was, now)
         XCTAssertEqual(Array(was[..<head]) + now[head ..< now.count - tail] + was[(was.count - tail)...], now)
         return now.count - head - tail
+    }
+
+    func testAnAnswerGrowingAtItsEndUsesThePreparedLinesInTheSameFrame() throws {
+        let source = "state answer = []\nScrollView { Text(spans: answer).markdown(.rich).font(size: 14).id(\"text\") }"
+        let (view, _) = try makeHostedView(source, state: [:], size: CGSize(width: 260, height: 300)) { $0.textSystem.sharedBoxes = nil }
+        var spans = (0..<40).map { Value.record(["text": .string("A long answer in a narrow column, word \($0). "), "italic": .bool($0.isMultiple(of: 2))]) }
+        view.runtime.set("answer", .list(spans)); view.updateNow()
+        let height = try XCTUnwrap(view.rustPage?.frame(of: "text")).height, warmed = view.textSystem.warmed
+        spans.insert(.record(["text": .string(String(repeating: "another line ", count: 20))]), at: spans.count - 1)
+        view.runtime.set("answer", .list(spans)); view.updateNow()
+        XCTAssertGreaterThan(try XCTUnwrap(view.rustPage?.frame(of: "text")).height, height)
+        XCTAssertGreaterThan(view.textSystem.warmed, warmed)
     }
 
     func testOnlyChangedRowsAreSent() throws {

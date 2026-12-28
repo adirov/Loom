@@ -394,6 +394,25 @@ impl Scene {
         }
     }
 
+    fn has_saved_row(&self, page: &PageLayout, mut e: u32) -> bool {
+        let tree = &page.layout.tree;
+        if !matches!(tree.children(e), [child] if tree.n(*child).kind.transparent()) {
+            return false;
+        }
+        for _ in 0..MAX_DEPTH {
+            let index = page.reaches[e as usize].scene_seen;
+            if self.last.seen.get(index as usize).is_some_and(|seen| seen.element == e) {
+                return true;
+            }
+            if !tree.n(e).kind.transparent() {
+                break;
+            }
+            let [child] = tree.children(e) else { break };
+            e = *child;
+        }
+        false
+    }
+
     fn is_layered(&self, element: u32, first: usize) -> bool {
         self.open.iter().filter_map(|&at| self.commands.get(at as usize)).any(|command| command.step.is_layer())
             || self.commands[first..].iter().any(|command| command.element == element && command.step.is_layer())
@@ -1883,7 +1902,7 @@ impl Traversal<'_> {
             && scope.physics.is_none()
             && !scope.is_shifted()
             && (!kind.transparent() || scope.chosen.is_none() && !page.has_inside(e, scope.pinned))
-            && !page.only_wraps(e, kind)
+            && (!page.only_wraps(e, kind) || kind == Kind::Group && into.has_saved_row(page, e))
         {
             let &Reach { sides, still, .. } = page.reached(e, 0);
             let [left, top, right, bottom] = if roams { still } else { sides }.map(f64::from);
