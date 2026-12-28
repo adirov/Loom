@@ -120,10 +120,14 @@ impl Field {
         else {
             return;
         };
-        if let Some(slot) = self.binding {
-            screen.step(&[Event::Set(slot, Input::Text(text))]);
+        let arguments = [Input::Text(text)];
+        let changed = screen.property(self.instance, CHANGE).filter(|p| p.action.is_some());
+        let set = self.binding.map(|slot| Event::Set(slot, arguments[0]));
+        let changed = changed.map(|_| Event::ActivateWith { instance: self.instance, property: CHANGE, arguments: &arguments });
+        let events: Vec<_> = set.into_iter().chain(changed).collect();
+        if !events.is_empty() {
+            screen.step(&events);
         }
-        screen.activate(self.instance, CHANGE, &[Input::Text(text)]);
     }
 }
 

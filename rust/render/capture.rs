@@ -82,6 +82,7 @@ impl Capture {
         &mut self,
         revision: Revision,
         input: Input<'_>,
+        checkpoint: bool,
     ) -> Result<AnyWindowHandle, Error> {
         let presenter = self.presenter.clone();
         let surface = self.surface;
@@ -98,7 +99,7 @@ impl Capture {
                     if !cfg!(target_os = "macos") {
                         let initial = Surface {
                             effects,
-                            scale: window.scale_factor(),
+                            scale: if checkpoint { surface.scale } else { window.scale_factor() },
                             ..surface
                         };
                         result = presenter
@@ -134,7 +135,7 @@ impl Capture {
         input: impl Into<Input<'a>>,
     ) -> Result<Option<image::RgbaImage>, Error> {
         history.exchange(&mut self.presenter.borrow_mut());
-        let image = self.render(revision, input);
+        let image = self.render_as(revision, input, true);
         history.exchange(&mut self.presenter.borrow_mut());
         image
     }
@@ -144,6 +145,15 @@ impl Capture {
         revision: Revision,
         input: impl Into<Input<'a>>,
     ) -> Result<Option<image::RgbaImage>, Error> {
+        self.render_as(revision, input, false)
+    }
+
+    fn render_as<'a>(
+        &mut self,
+        revision: Revision,
+        input: impl Into<Input<'a>>,
+        checkpoint: bool,
+    ) -> Result<Option<image::RgbaImage>, Error> {
         if self.presenter.borrow().last == Some((self.surface, revision)) {
             return Ok(None);
         }
@@ -151,7 +161,7 @@ impl Capture {
         let first = self.handle.is_none();
         let handle = match self.handle {
             Some(handle) => handle,
-            None => self.first_draw(revision, input)?,
+            None => self.first_draw(revision, input, checkpoint)?,
         };
         let damage = self
             .context
@@ -170,6 +180,21 @@ impl Capture {
             return Ok(None);
         }
         self.expose().map(Some)
+    }
+
+    #[cfg(test)]
+    pub(super) fn blurs_on_the_graphics_card(&self) -> usize {
+        let presenter = self.presenter.borrow();
+        let items = presenter.scene.as_ref().map_or(&[][..], |scene| scene.items());
+        items
+            .iter()
+            .filter(|item| {
+                matches!(
+                    item.shape,
+                    super::Shape::Group(crate::desktop::group::Group::Blur(_), _)
+                )
+            })
+            .count()
     }
 
     #[cfg(test)]

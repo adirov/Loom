@@ -29,7 +29,7 @@ public class LoomHostActivity extends LoomActivity {
     private FrameLayout frame;
     private ClipboardManager clipboard;
     private volatile boolean attached = false;
-    private volatile int[] state = new int[6];
+    private volatile int[] state = new int[5];
 
     private static native void nativeHostChanged(int[] state);
     private static native void nativeMemoryAsked();
@@ -114,9 +114,8 @@ public class LoomHostActivity extends LoomActivity {
     @SuppressWarnings("deprecation")
     private void applyChrome(int color) {
         hasChrome = true;
-        int opaque = 0xFF000000 | (color >>> 8);
-        frame.setBackgroundColor(opaque);
-        boolean dark = Color.red(opaque) * 0.299f + Color.green(opaque) * 0.587f + Color.blue(opaque) * 0.114f <= 128;
+        frame.setBackgroundColor(color);
+        boolean dark = Color.red(color) * 0.299f + Color.green(color) * 0.587f + Color.blue(color) * 0.114f <= 128;
         View decor = getWindow().getDecorView();
         if (Build.VERSION.SDK_INT >= 30) {
             int bars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
@@ -128,10 +127,8 @@ public class LoomHostActivity extends LoomActivity {
         }
     }
 
-    @SuppressWarnings("deprecation")
     private void publish(int left, int top, int right, int bottom, int dark) {
-        int refresh = Math.round(getWindowManager().getDefaultDisplay().getRefreshRate() * 1000);
-        state = new int[] {left, top, right, bottom, dark, refresh};
+        state = new int[] {left, top, right, bottom, dark};
         if (attached) {
             nativeHostChanged(state);
         }

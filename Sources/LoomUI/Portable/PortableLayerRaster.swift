@@ -311,8 +311,11 @@ enum LoomLayerRaster {
     }
 
     private static func content(_ layer: SimpleLayer, into canvas: inout LoomLayerCanvas, _ transform: LoomTransform, depth: Int) {
-        let bounds = ownBounds(layer), radius = layer.shownCornerRadius
-        let round = Round(bounds, radius: radius, corners: layer.maskedCorners, transform)
+        let isHard = layer.edgeAntialiasingMask.isEmpty && !(layer is LoomGradientLayer) && transform.b == 0 && transform.c == 0 && min(transform.a, transform.d) > 0
+        let own = isHard ? .identity : transform, unit = isHard ? pixelsPerUnit(transform) : 1
+        func place(_ rect: CGRect) -> CGRect { isHard ? SimpleLayer.wholePixels(box(rect, transform), 1) : rect }
+        let bounds = place(ownBounds(layer)), radius = layer.shownCornerRadius * unit
+        let round = Round(bounds, radius: radius, corners: layer.maskedCorners, own)
         if let fill = layer.shownBackground {
             canvas.fill(premultiplied(fill), round)
         }
@@ -327,7 +330,7 @@ enum LoomLayerRaster {
             }
         } else if let picture = layer.picture, let frame = layer.pictureFrame {
             let filter = layer.filter(for: picture, across: frame.width * hypot(transform.a, transform.b))
-            draw(picture, in: frame, into: &canvas, transform, nearest: filter == .nearest, tint: layer.contentsTint, clip: layer.masksToBounds || radius > 0 ? round : nil)
+            draw(picture, in: place(frame), into: &canvas, own, nearest: filter == .nearest, tint: layer.contentsTint, clip: layer.masksToBounds || radius > 0 ? round : nil)
         }
         if let children = layer.sublayers, !children.isEmpty {
             if layer.masksToBounds {
@@ -339,10 +342,10 @@ enum LoomLayerRaster {
                 for child in layer.paintedSublayers { render(child, into: &canvas, placement(child).concatenating(transform), opacity: 1, depth: depth + 1) }
             }
         }
-        let width = layer.shownBorderWidth
+        let width = layer.shownBorderWidth * unit
         if width > 0, let color = layer.shownBorderColor {
             let ink = premultiplied(color)
-            let inner = Round(bounds.insetBy(dx: width, dy: width), radius: max(0, radius - width), corners: layer.maskedCorners, transform)
+            let inner = Round(bounds.insetBy(dx: width, dy: width), radius: max(0, radius - width), corners: layer.maskedCorners, own)
             canvas.fill(ink, round, hole: inner)
         }
     }

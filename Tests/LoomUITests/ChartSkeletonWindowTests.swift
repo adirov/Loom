@@ -4,6 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
+#if !LOOM_NO_SWIFT_ENGINE
 final class ChartSkeletonWindowTests: XCTestCase {
     private func spin(_ seconds: Double) { RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds)) }
 
@@ -39,3 +40,4 @@ final class ChartSkeletonWindowTests: XCTestCase {
         XCTAssertNotNil(shimmer.animation(forKey: "chartShimmer"))
     }
 }
+#endif

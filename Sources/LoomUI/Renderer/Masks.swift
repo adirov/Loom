@@ -75,7 +75,6 @@ extension Painter {
         }
         if fields?["image"]?.asString != nil {
             let image = imageMask(fields)
-            if case let .image(id, _, _)? = image { recordPicture(id) }
             if image?.isAnimated != false { spoil() }
             if let image { return image }
         }

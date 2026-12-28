@@ -257,6 +257,12 @@ pub enum Event<'a> {
     Rows(InstanceId, Range<u32>),
     RowsWith(InstanceId, Range<u32>, &'a [u32]),
     Set(SlotId, Input<'a>),
+    Edit {
+        slot: SlotId,
+        head: usize,
+        tail: usize,
+        items: &'a [Input<'a>],
+    },
     ListOps {
         slot: SlotId,
         field: Option<&'a str>,
@@ -359,6 +365,7 @@ struct Tables {
 impl Tables {
     const KEPT_BYTES: usize = 1 << 20;
 
+    #[inline(never)]
     fn of(frame: FrameState) -> Self {
         let FrameState {
             mut dependencies,
@@ -496,7 +503,7 @@ pub struct Session<'a> {
     live_sources: bool,
     source_floor: u64,
     trust: Trust,
-    frame: FrameState,
+    frame: Box<FrameState>,
     spare: Tables,
     identities: std::cell::Cell<Option<Identities>>,
     places: HashMap<InstanceId, usize>,
@@ -669,6 +676,7 @@ impl<'a> Turn<'a, '_> {
     fn deliver(&mut self, slot: SlotId, input: Input<'_>) -> Result<()> {
         let value = input.value(&self.doc.constants, &mut self.state.arena)?;
         self.journal(Moment::Delivered { slot, value });
+        crate::journal::delivered(self.values(), slot.0, value);
         let before = self.state.written.len();
         self.assign(slot, value)?;
         self.notify_change(slot, before)
@@ -1393,6 +1401,12 @@ impl<'a> Session<'a> {
         &mut self.calls
     }
 
+    pub fn replace_bindings(&mut self, bindings: &[crate::host::NamedBinding<'_, 'a>]) -> Result<()> {
+        self.hosts.replace_bindings(Hosts::resolve(&self.document, bindings)?);
+        self.calls = Default::default();
+        Ok(())
+    }
+
     pub fn refresh_environment(&mut self, environment: Environment<'a>) -> Result<()> {
         self.calls = Default::default();
         let keep_rows = self.has_lazy_rows() && environment.forms.is_none();
@@ -1565,7 +1579,7 @@ impl<'a> Session<'a> {
             next_identity,
             document,
             trust,
-            frame,
+            frame: Box::new(frame),
             spare,
             identities: Default::default(),
             places: HashMap::new(),
@@ -1845,7 +1859,7 @@ impl<'a> Session<'a> {
                 if std::mem::discriminant(&old) == std::mem::discriminant(&value)
                     && turn.values().equivalent(old, value)?
                 {
-                    unchanged = matches!(input, Write::Direct(_));
+                    unchanged = !matches!(input, Write::Handler { .. });
                     return Ok(None);
                 }
                 turn.state.list_nodes.remove(&slot);
@@ -2022,8 +2036,9 @@ impl<'a> Session<'a> {
             return Ok(());
         }
         let write = match events {
-            _ if crate::journal::active() => None,
+            _ if crate::journal::active() || crate::journal::watching() => None,
             [Event::Set(slot, value)] => Some((*slot, Write::Direct(*value))),
+            &[Event::Edit { slot, head, tail, items }] => Some((slot, Write::Edit { slot, head, tail, items })),
             [Event::Source { slot, value, .. }]
                 if !self
                     .document
@@ -2089,23 +2104,7 @@ impl<'a> Session<'a> {
         let recorded = crate::journal::count();
         loop {
             let mut next = if reuse {
-                let mut next = FrameState {
-                    list_nodes: self.frame.list_nodes.clone(),
-                    moved: self.frame.moved.clone(),
-                    hovered: self.frame.hovered.clone(),
-                    views: self.frame.views.clone(),
-                    timers: self.frame.timers.clone(),
-                    pending: self.frame.pending.clone(),
-                    ..std::mem::take(&mut self.spare).frame()
-                };
-                next.slots.extend_from_slice(&self.frame.slots);
-                if self.projecting {
-                    next.animation_ms = self.frame.animation_ms;
-                    next.asked_curve = self.frame.asked_curve;
-                    next.effects.clone_from(&self.frame.effects);
-                }
-                next.arena = std::mem::take(&mut self.frame.arena);
-                next
+                self.reused_frame()
             } else {
                 self.compact_frame()?
             };
@@ -2168,20 +2167,19 @@ impl<'a> Session<'a> {
                 next.arena.forget_moves();
             }
             let previous = if self.projecting { self.frame.effects.len() } else { 0 };
-            self.spare = match update {
-                Some(update) => {
-                    if update.is_some() {
-                        self.frame.trade_values(&mut next);
-                    }
-                    self.frame.trade_outcome(&mut next);
-                    match update {
-                        Some(update) => self.frame.apply(update, &self.document.constants),
-                        None => self.finish_revision()?,
-                    }
-                    Tables::of(next)
+            if let Some(update) = update {
+                if update.is_some() {
+                    self.frame.trade_values(&mut next);
                 }
-                None => Tables::of(std::mem::replace(&mut self.frame, next)),
-            };
+                self.frame.trade_outcome(&mut next);
+                match update {
+                    Some(update) => self.frame.apply(update, &self.document.constants),
+                    None => self.finish_revision()?,
+                }
+            } else {
+                std::mem::swap(&mut *self.frame, &mut next);
+            }
+            self.spare = Tables::of(next);
             self.revision = revision;
             for effect in self.frame.effects.iter().skip(previous) {
                 if let Effect::Action { function, args } = effect
@@ -2202,6 +2200,28 @@ impl<'a> Session<'a> {
         }
     }
 
+    #[inline(never)]
+    fn reused_frame(&mut self) -> FrameState {
+        let mut next = FrameState {
+            list_nodes: self.frame.list_nodes.clone(),
+            moved: self.frame.moved.clone(),
+            hovered: self.frame.hovered.clone(),
+            views: self.frame.views.clone(),
+            timers: self.frame.timers.clone(),
+            pending: self.frame.pending.clone(),
+            ..std::mem::take(&mut self.spare).frame()
+        };
+        next.slots.extend_from_slice(&self.frame.slots);
+        if self.projecting {
+            next.animation_ms = self.frame.animation_ms;
+            next.asked_curve = self.frame.asked_curve;
+            next.effects.clone_from(&self.frame.effects);
+        }
+        next.arena = std::mem::take(&mut self.frame.arena);
+        next
+    }
+
+    #[inline(never)]
     fn compact_frame(&self) -> Result<FrameState> {
         let mut next = FrameState::default();
         next.arena.app = self.trust == Trust::App;
@@ -2243,6 +2263,7 @@ impl<'a> Session<'a> {
         Ok(next)
     }
 
+    #[inline(never)]
     fn rebuild(
         &self,
         events: &[Event<'_>],
@@ -2392,6 +2413,10 @@ impl<'a> Session<'a> {
                         turn.notify_change(slot, before)?;
                     }
                 }
+                Event::Edit { slot, head, tail, items } => {
+                    let value = turn.edited(slot, head, tail, items)?;
+                    turn.assign(slot, value)?;
+                }
                 Event::Set(slot, input) => {
                     let value = input.value(&self.document.constants, &mut turn.state.arena)?;
                     turn.assign(slot, value)?;
@@ -2435,6 +2460,7 @@ impl<'a> Session<'a> {
                         .collect::<Result<Vec<_>>>()?;
                     turn.journal(Moment::Handled { name, arguments: &locals });
                     locals.resize(h.parameters as usize, Value::Null);
+                    crate::journal::performed(turn.values(), h.action.0, Value::Null, &locals);
                     turn.action(h.action, &mut locals, 0)?;
                 }
                 Event::Activate { instance, property }
@@ -2466,6 +2492,12 @@ impl<'a> Session<'a> {
                             .collect::<Result<Vec<_>>>()?,
                         None => locals.to_vec(),
                     };
+                    let given = locals.len();
+                    let element = props
+                        .iter()
+                        .rev()
+                        .find(|p| p.key == 48)
+                        .map_or(Value::Null, |p| p.value);
                     if let Event::ActivateWith { arguments, .. } = event {
                         let plain_tap = property == 35
                             && !props.iter().any(|p| {
@@ -2484,6 +2516,7 @@ impl<'a> Session<'a> {
                             }
                         }
                     }
+                    crate::journal::performed(turn.values(), action.0, element, &locals[given..]);
                     turn.action(action, &mut locals, 0)?;
                 }
             }

@@ -318,7 +318,17 @@ pub(super) fn told(rows: &[loom_runtime::access::Told], instances: &[loom_runtim
     w.count(rows.len())?;
     for row in rows {
         w.byte(6)?;
-        w.count(16)?;
+        let numbers = |w: &mut Writer, all: &[f64]| all.iter().try_for_each(|&n| w.byte(4).and_then(|_| w.floats(&[n])));
+        let frame = [row.frame.x, row.frame.y, row.frame.width, row.frame.height];
+        if let Some(name) = &row.media {
+            w.count(6)?;
+            w.byte(5)?;
+            w.string(name)?;
+            w.byte(1 + u8::from(!row.is_enabled))?;
+            numbers(&mut w, &frame)?;
+            continue;
+        }
+        w.count(16 + usize::from(row.link.is_some()))?;
         let identity = instances.get(row.instance as usize)?.identity.0 as i64;
         for number in [identity, row.part.into(), row.role as i64, row.allowed.0.into()] {
             w.byte(3)?;
@@ -327,8 +337,7 @@ pub(super) fn told(rows: &[loom_runtime::access::Told], instances: &[loom_runtim
         for state in [Some(row.is_enabled), row.on, row.is_selected] {
             w.byte(state.map_or(0, |is_on| 1 + is_on as u8))?;
         }
-        let numbers = |w: &mut Writer, all: &[f64]| all.iter().try_for_each(|&n| w.byte(4).and_then(|_| w.floats(&[n])));
-        numbers(&mut w, &[row.frame.x, row.frame.y, row.frame.width, row.frame.height])?;
+        numbers(&mut w, &frame)?;
         w.byte(6)?;
         w.count(row.range.map_or(0, |range| range.len()))?;
         numbers(&mut w, row.range.as_ref().map_or(&[], |range| range))?;
@@ -341,6 +350,10 @@ pub(super) fn told(rows: &[loom_runtime::access::Told], instances: &[loom_runtim
         for name in &row.actions {
             w.byte(5)?;
             w.string(name)?;
+        }
+        if let Some(link) = &row.link {
+            w.byte(5)?;
+            w.string(link)?;
         }
     }
     Some(w.0)

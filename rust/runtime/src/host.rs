@@ -331,6 +331,11 @@ impl<'a> Hosts<'a> {
         })
     }
 
+    pub(crate) fn replace_bindings(&mut self, other: Self) {
+        self.functions = other.functions;
+        self.overloads = other.overloads;
+    }
+
     fn resolve_call(
         &self,
         function: u32,

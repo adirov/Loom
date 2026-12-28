@@ -44,6 +44,15 @@ final class PortableThemeSourceTests: XCTestCase {
         check(.dark)
     }
 
+    func testANewThemeFontIsMeasuredAgain() throws {
+        let body = "VStack { Rectangle().frame(width: text.measure(\"Chats\", [\"style\": \"body\"])[0], height: 10).id(\"title\") }"
+        let view = LoomView(document: try document("import text", body: body), frame: frame, trust: .app)
+        func width() throws -> CGFloat { view.updateNow(); return view.rect(of: try XCTUnwrap(view.element(id: "title"))).width }
+        let before = try width()
+        view.theme = LoomTheme(colors: [:], fontSizes: ["body": (30, "regular")], isDark: false)
+        XCTAssertGreaterThan(try width(), before * 1.5)
+    }
+
     func testScaleTracksWindowChangesWithoutImagesOrExtraLayout() throws {
         let view = LoomView(document: try document("state density = 9 from theme.scale()"), frame: frame)
         let window = LoomViewWindow(size: frame.size)

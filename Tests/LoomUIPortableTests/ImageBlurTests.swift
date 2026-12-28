@@ -124,52 +124,12 @@ final class ImageBlurTests: XCTestCase {
         XCTAssertEqual(pixels, expected)
     }
 
-    func testVectorPathMatchesScalarPathForEveryKernelUpTo1100() {
-        var noise = Noise()
-        for kernel in 1 ... 1100 {
-            assertVectorMatchesScalar(width: 1 + kernel % 13, height: 1 + kernel / 13 % 11, pad: kernel % 5, kernel: kernel, passes: 1 + kernel % 3, noise: &noise)
-        }
-    }
-
-    func testVectorPathMatchesScalarPathForEverySmallSize() {
-        var noise = Noise()
-        for width in 1 ... 18 {
-            for height in 1 ... 18 {
-                assertVectorMatchesScalar(width: width, height: height, pad: (width + height) % 4, kernel: [3, 5, 9, 31, 257][(width + height) % 5], passes: 3, noise: &noise)
-            }
-        }
-    }
-
-    func testVectorPathMatchesScalarPathAcrossTransposeTiles() {
-        var noise = Noise()
-        assertVectorMatchesScalar(width: 520, height: 3, pad: 1, kernel: 31, passes: 2, noise: &noise)
-        assertVectorMatchesScalar(width: 3, height: 520, pad: 2, kernel: 8191, passes: 2, noise: &noise)
-        assertVectorMatchesScalar(width: 517, height: 513, pad: 3, kernel: 7, passes: 1, noise: &noise)
-    }
-
-    func testVectorPathMatchesScalarPathWhenTheWholeLargestWindowFits() {
-        var noise = Noise()
-        for kernel in [8190, 8191] {
-            assertVectorMatchesScalar(width: 8193, height: 1, pad: 0, kernel: kernel, passes: 1, noise: &noise)
-            assertVectorMatchesScalar(width: 1, height: 8193, pad: 1, kernel: kernel, passes: 1, noise: &noise)
-        }
-    }
-
-    func testVectorPathMatchesScalarPathAroundFloatLimitAndForLargestKernels() {
-        var noise = Noise()
-        XCTAssertEqual(LoomImageBlur.largestVectorKernel, 8191)
-        for kernel in [8189, 8191, 8193, 8195, 65535, 16_843_009, 1 << 31, Int(UInt32.max)] {
-            assertVectorMatchesScalar(width: 6, height: 5, pad: 3, kernel: kernel, passes: 3, noise: &noise)
-            assertVectorMatchesScalar(width: 33, height: 9, pad: 0, kernel: kernel, passes: 2, noise: &noise)
-        }
-        var white = [UInt8](repeating: 255, count: 70 * 70 * 4), dark = [UInt8](repeating: 0, count: 70 * 70 * 4)
-        dark[0] = 255
+    func testTheLargestKernelsKeepASingleColor() {
+        let white = [UInt8](repeating: 255, count: 70 * 70 * 4)
         for kernel in [8191, Int(UInt32.max)] {
-            let expected = Self.scalar(dark, width: 70, height: 70, bytesPerRow: 280, kernel: kernel, passes: 3)
-            LoomImageBlur.boxBlurARGB8888(&white, width: 70, height: 70, bytesPerRow: 280, kernel: kernel)
-            LoomImageBlur.boxBlurARGB8888(&dark, width: 70, height: 70, bytesPerRow: 280, kernel: kernel)
-            XCTAssertEqual(white, [UInt8](repeating: 255, count: 70 * 70 * 4))
-            XCTAssertEqual(dark, expected)
+            var pixels = white
+            LoomImageBlur.boxBlurARGB8888(&pixels, width: 70, height: 70, bytesPerRow: 280, kernel: kernel)
+            XCTAssertEqual(pixels, white)
         }
     }
 
@@ -181,66 +141,10 @@ final class ImageBlurTests: XCTestCase {
         for input in invalid {
             var pixels = original
             LoomImageBlur.boxBlurARGB8888(&pixels, width: input.width, height: input.height, bytesPerRow: input.bytesPerRow, kernel: input.kernel, passes: input.passes)
-            LoomImageBlur.vectorBoxBlur(&pixels, width: input.width, height: input.height, bytesPerRow: input.bytesPerRow, kernel: input.kernel, passes: input.passes)
-            LoomImageBlur.scalarBoxBlur(&pixels, width: input.width, height: input.height, bytesPerRow: input.bytesPerRow, kernel: input.kernel, passes: input.passes)
             XCTAssertEqual(pixels, original, "\(input)")
         }
         var empty: [UInt8] = []
         LoomImageBlur.boxBlurARGB8888(&empty, width: 1, height: 1, bytesPerRow: 4, kernel: 3)
-        LoomImageBlur.vectorBoxBlur(&empty, width: 1, height: 1, bytesPerRow: 4, kernel: 3, passes: 3)
         XCTAssertEqual(empty, [])
-    }
-
-    func testFloatMeanEqualsRoundedQuotientAtEveryRoundingEdge() {
-        for kernel in stride(from: UInt32(3), through: UInt32(LoomImageBlur.largestVectorKernel), by: 2) {
-            let inverse = 1 / Float(kernel), half = kernel / 2
-            for quotient in stride(from: UInt32(0), to: 256, by: 2) {
-                let sums = SIMD4(quotient == 0 ? 0 : quotient * kernel - half, quotient * kernel + half, (quotient + 1) * kernel - half, quotient == 254 ? 255 * kernel : (quotient + 1) * kernel + half)
-                if LoomImageBlur.rounded(sums, inverse) != SIMD4(truncatingIfNeeded: SIMD4(quotient, quotient, quotient + 1, quotient + 1)) {
-                    XCTFail("kernel \(kernel) quotient \(quotient)")
-                }
-            }
-        }
-    }
-
-    func testFloatMeanEqualsRoundedQuotientForEverySumOfBoundaryKernels() {
-        for kernel in [UInt32(3), 255, 257, 8191] {
-            let inverse = 1 / Float(kernel), half = kernel / 2
-            for sum in stride(from: UInt32(0), through: 255 * kernel, by: 4) {
-                let sums = SIMD4(sum, min(sum + 1, 255 * kernel), min(sum + 2, 255 * kernel), min(sum + 3, 255 * kernel))
-                if LoomImageBlur.rounded(sums, inverse) != SIMD4(truncatingIfNeeded: (sums &+ half) / kernel) {
-                    XCTFail("kernel \(kernel) sum \(sum)")
-                }
-            }
-        }
-    }
-
-    private struct Noise {
-        var state: UInt64 = 88_172_645_463_325_252
-
-        mutating func next() -> UInt8 {
-            state ^= state << 13
-            state ^= state >> 7
-            state ^= state << 17
-            return UInt8(truncatingIfNeeded: state >> 24)
-        }
-    }
-
-    private func assertVectorMatchesScalar(width: Int, height: Int, pad: Int, kernel: Int, passes: Int, noise: inout Noise, line: UInt = #line) {
-        let bytesPerRow = width * 4 + pad
-        let original = (0 ..< height * bytesPerRow + pad).map { _ in noise.next() }
-        let expected = Self.scalar(original, width: width, height: height, bytesPerRow: bytesPerRow, kernel: kernel, passes: passes)
-        var vector = original, chosen = original
-        LoomImageBlur.vectorBoxBlur(&vector, width: width, height: height, bytesPerRow: bytesPerRow, kernel: kernel, passes: passes)
-        LoomImageBlur.boxBlurARGB8888(&chosen, width: width, height: height, bytesPerRow: bytesPerRow, kernel: kernel, passes: passes)
-        let message = "\(width)x\(height) pad \(pad) kernel \(kernel) passes \(passes)"
-        XCTAssertEqual(vector, kernel >= 3 && kernel <= LoomImageBlur.largestVectorKernel ? expected : original, message, line: line)
-        XCTAssertEqual(chosen, expected, message, line: line)
-    }
-
-    private static func scalar(_ pixels: [UInt8], width: Int, height: Int, bytesPerRow: Int, kernel: Int, passes: Int) -> [UInt8] {
-        var result = pixels
-        LoomImageBlur.scalarBoxBlur(&result, width: width, height: height, bytesPerRow: bytesPerRow, kernel: kernel, passes: passes)
-        return result
     }
 }

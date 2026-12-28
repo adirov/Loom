@@ -206,6 +206,7 @@ impl Placement {
 #[derive(Default)]
 pub struct ImageDrawing {
     pictures: Vec<Picture>,
+    attached: Vec<(usize, Frame)>,
     commands: Vec<Command>,
     layers: Vec<Layer>,
     sampling: crate::sampling::Sampling,
@@ -238,6 +239,7 @@ impl ImageDrawing {
 
     pub(crate) fn clear(&mut self) {
         self.pictures.clear();
+        self.attached.clear();
         self.commands.clear();
         self.layers.clear();
         self.sampling = Default::default();
@@ -296,6 +298,9 @@ impl ImageDrawing {
                 } else {
                     shape
                 };
+                if let Placement::Viewport(area) = mode {
+                    self.attached.push((self.pictures.len(), area));
+                }
                 self.commands
                     .push(Command::Picture(self.pictures.len() as u32));
                 self.pictures.push(Picture {
@@ -333,6 +338,7 @@ impl ImageDrawing {
             commands: &self.commands,
             pictures: &self.pictures,
             sampling: self.sampling,
+            attached: &self.attached,
             layers: &self.layers,
             ..Default::default()
         }
@@ -342,6 +348,37 @@ impl ImageDrawing {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn attachments_refer_to_a_picture_with_a_finite_positive_viewport() {
+        let mut drawing = ImageDrawing::default();
+        let area = Frame { x: 0., y: 0., width: 32., height: 32. };
+        let draw = |drawing: &mut ImageDrawing, width| drawing.prepare(
+            Picture {
+                handle: 1,
+                time: 0.,
+                shape: BoxShape { frame: Frame { width, ..area }, ..Default::default() },
+                image: area,
+                tint: None,
+                opacity: 1.,
+                grows: 0.,
+            },
+            Placement::Viewport(area),
+            Size::default(),
+            Affine::IDENTITY,
+            1.,
+            None,
+        );
+        assert_eq!(draw(&mut drawing, -1.), Err(Error::Geometry));
+        assert!(drawing.list().attached.is_empty());
+        draw(&mut drawing, 16.).unwrap();
+        let list = drawing.list();
+        assert_eq!(DisplayList { attached: &[(1, area)], ..list }.validate(), Err(Error::Index));
+        for width in [0., -1., f64::NAN, f64::INFINITY] {
+            let invalid = Frame { width, ..area };
+            assert_eq!(DisplayList { attached: &[(0, invalid)], ..list }.validate(), Err(Error::Geometry));
+        }
+    }
 
     #[test]
     fn fade_keeps_both_nine_slice_clips_intact_and_releases_the_old_image() {

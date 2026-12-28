@@ -2,11 +2,11 @@ use crate::{
     Frame,
     clip::RoundedRect,
     geometry::{Affine, Edges},
-    list::{BoxShape, Command, DisplayList, Error, Layer, Quad, Surface},
+    list::{Backdrop, BoxShape, Command, DisplayList, Error, Layer, Quad, Surface},
     picture_layer::{CornerClip, PictureLayer},
     runtime::{Display, Op, RuntimeFrame, packed, rectangle},
 };
-use loom_pixels::{Area, Outline, Place, Round, polygon_coverage, round_coverage};
+use loom_pixels::{Area, Outline, Place, Round, polygon_coverage, round_coverage, round_coverage_below};
 
 mod blend;
 mod glass;
@@ -246,11 +246,20 @@ impl<'a> Painter<'a> {
                 }
                 Command::Text(i) => self.line(image, self.list.text[i as usize], clip)?,
                 Command::Picture(i) => self.picture(image, self.list.pictures[i as usize], clip)?,
+                Command::ShaderFill(i) => {
+                    self.shader_fill(image, self.list.shader_fills[i as usize], clip)?
+                }
                 Command::GradientPicture(i) => {
                     self.gradient_picture(image, self.list.gradients[i as usize], clip)?
                 }
                 Command::Path(i) => self.path(image, i as usize, clip)?,
                 Command::Glass(i) => self.glass(image, self.list.glass[i as usize], clip)?,
+                Command::Backdrop(i) => {
+                    let Backdrop { shape, frost, plate } = self.list.backdrops[i as usize];
+                    if !self.effects || !self.frost(image, shape, frost, clip)? {
+                        self.glass(image, plate, clip)?;
+                    }
+                }
                 Command::Shadow(i) => self.box_shadow(image, self.list.shadows[i as usize], clip)?,
             }
         }
@@ -285,15 +294,31 @@ impl<'a> Painter<'a> {
                 None,
                 1.,
             ),
+            Layer::Transform(t) if t == Affine::IDENTITY => return self.draw(image, children, clip),
             Layer::Transform(t) => {
+                if let Some((&Command::Group { layer, children: count }, inner)) = children.split_first()
+                    && inner.len() == count as usize
+                    && let Layer::Transform(first) = self.list.layers[layer as usize]
+                    && first.then(t) == Affine::IDENTITY
+                {
+                    return self.draw(image, inner, clip);
+                }
                 return Self {
-                    transformed: self.transformed || t != Affine::IDENTITY,
+                    transformed: true,
                     flat_frost: self.flat_frost || !t.straight() || t.inverse().is_none(),
                     ..*self
                 }
                 .turned(image, t, children, clip);
             }
-            Layer::Mask { content, .. } => return self.masked(image, content, children, clip),
+            Layer::Project(projection) => {
+                return Self {
+                    transformed: true,
+                    flat_frost: true,
+                    ..*self
+                }
+                .projected(image, projection, children, clip);
+            }
+            Layer::Mask { content, bounds } => return self.masked(image, content, bounds, children, clip),
             Layer::Cut { bounds, mode } => return self.cut(image, bounds, mode, children, clip),
             Layer::CrossFade { before, progress } => {
                 return self.crossed(image, before, progress, children, clip);
@@ -303,6 +328,15 @@ impl<'a> Painter<'a> {
                 return self.shaded(image, offset, sigma, color, children, clip);
             }
             Layer::Blend { mode, linear } => return self.blended(image, mode, linear, children, clip),
+            Layer::AlphaFilter { bounds, filter } => {
+                return self.alpha_filter(image, bounds, filter, children, clip);
+            }
+            Layer::Shader { bounds, shader } => {
+                return self.shader_effect(image, bounds, shader, children, clip);
+            }
+            Layer::FillBlur { shape, passes } => {
+                return self.fill_blur(image, shape, passes, children, clip);
+            }
         };
         if children.is_empty() || !bounds.positive() || opacity == 0. {
             return self.draw(image, children, Edges::default());
@@ -421,23 +455,24 @@ impl<'a> Painter<'a> {
                 tx: 0.,
                 ty: 0.,
             };
+            let inner = Round {
+                size: outer.size.map(|v| (v - 2. * width).max(0.)),
+                radius: (radius - width).max(0.),
+                ..outer
+            };
+            let line = bgra(quad.border_color);
+            let is_bordered = quad.border > 0. && line[3] > 0.;
             let canvas = image.ink().canvas_mut();
             if quad.color & 255 != 0 {
-                canvas.fill(
-                    bgra(quad.color),
-                    &round_coverage(&area, &inverse, &outer, None),
-                );
-            }
-            if quad.border > 0. && quad.border_color & 255 != 0 {
-                let inner = Round {
-                    size: outer.size.map(|v| (v - 2. * width).max(0.)),
-                    radius: (radius - width).max(0.),
-                    ..outer
+                let coverage = if is_bordered {
+                    round_coverage_below(&area, &inverse, &outer, &inner, line[3])
+                } else {
+                    round_coverage(&area, &inverse, &outer, None)
                 };
-                canvas.fill(
-                    bgra(quad.border_color),
-                    &round_coverage(&area, &inverse, &outer, Some(&inner)),
-                );
+                canvas.fill(bgra(quad.color), &coverage);
+            }
+            if is_bordered {
+                canvas.fill(line, &round_coverage(&area, &inverse, &outer, Some(&inner)));
             }
         };
         let [tl, tr, br, bl] = shape.radii;

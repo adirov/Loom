@@ -91,14 +91,14 @@ fn is_cancelled(id: u32) -> bool {
     joins().get(&id).is_none_or(|join| join.is_cancelled)
 }
 
-fn join(id: u32, paths: &str, stream: &IRandomAccessStream, start: i64, end: i64) -> Result<i64> {
+fn join(id: u32, paths: &str, stream: &IRandomAccessStream, start: i64, end: i64) -> Result<(i64, [u32; 4])> {
     let (film, format) = compose(paths, start, end)?;
     if write(id, &film, format, stream, true).is_err() && !is_cancelled(id) {
         stream.SetSize(0)?;
         stream.Seek(0)?;
         write(id, &film, format, stream, false)?;
     }
-    if is_cancelled(id) { Err(E_ABORT.into()) } else { Ok(film.Duration()?.Duration) }
+    if is_cancelled(id) { Err(E_ABORT.into()) } else { Ok((film.Duration()?.Duration, format.colors())) }
 }
 
 #[ffi_export]
@@ -111,8 +111,9 @@ pub fn loom_movie_join(id: u32, paths: char_p::Ref<'_>, output: char_p::Ref<'_>,
             ensure_apartment();
             let mut length = 0;
             let result = to_new_file(&output, |stream| {
-                length = join(id, &paths, stream, start, end)?;
-                Ok(())
+                let (joined, colors) = join(id, &paths, stream, start, end)?;
+                length = joined;
+                Ok(colors)
             });
             joins().remove(&id);
             finished(id, if result.is_ok() { length } else { 0 });

@@ -96,8 +96,7 @@ final class RetirementFrameTests: LoomUITestCase {
             let host = try XCTUnwrap(a.superlayer)
             LoomFrameCommit.beginFrames()
             defer { LoomFrameCommit.endFrames() }
-            view.runtime.set("items", .list([.string("b"), .string("c")]))
-            view.updateNow()
+            set(view, "items", .list([.string("b"), .string("c")]))
             CATransaction.flush()
             waitPastAnimations()
             XCTAssertTrue(a.superlayer === host, "\(exit) left outside a frame")
@@ -112,8 +111,7 @@ final class RetirementFrameTests: LoomUITestCase {
         let host = try XCTUnwrap(gone.superlayer)
         LoomFrameCommit.beginFrames()
         defer { LoomFrameCommit.endFrames() }
-        view.runtime.set("show", .bool(false))
-        view.updateNow()
+        set(view, "show", .bool(false))
         CATransaction.flush()
         waitPastAnimations()
         XCTAssertTrue(gone.superlayer === host, "the faded row left outside a frame")
@@ -156,10 +154,8 @@ final class RetirementFrameTests: LoomUITestCase {
                 if more { \(first).id("third"); \(second).id("fourth"); Rect().frame(width: 9, height: 9).fill(.red).id("fifth") }
             }
             """, structural: 60)
-            view.runtime.set("open", .bool(true))
-            view.updateNow()
-            view.runtime.set("more", .bool(true))
-            view.updateNow()
+            set(view, "open", .bool(true))
+            set(view, "more", .bool(true))
             for id in ["new", "first", "second", "third", "fourth", "fifth"] {
                 XCTAssertFalse(try XCTUnwrap(view.element(id: id)?.renderObject as? LoomLayer).isHidden, "\(first): \(id)")
             }
@@ -174,8 +170,7 @@ final class RetirementFrameTests: LoomUITestCase {
             if open { Rect().fill(.blue).frame(width: 40, height: 20).matchedGeometry("m").id("new"); Rect().fill(.green).frame(width: 40, height: 20).id("next") }
         }
         """, structural: 60)
-        view.runtime.set("open", .bool(true))
-        view.updateNow()
+        set(view, "open", .bool(true))
         for id in ["new", "next"] { XCTAssertFalse(try XCTUnwrap(view.element(id: id)?.renderObject as? LoomLayer).isHidden, id) }
     }
 
@@ -187,8 +182,7 @@ final class RetirementFrameTests: LoomUITestCase {
             else { Rect().fill(.red).frame(width: 40, height: 20).matchedGeometry("m").transition("fade|fade/60+below") }
         }
         """, structural: 60)
-        view.runtime.set("open", .bool(true))
-        view.updateNow()
+        set(view, "open", .bool(true))
         let photo = try XCTUnwrap(view.element(id: "photo")?.renderObject as? LoomLayer), dot = try XCTUnwrap(view.element(id: "dot")?.renderObject as? LoomLayer)
         let order = try XCTUnwrap(dot.superlayer?.sublayers)
         XCTAssertLessThan(try XCTUnwrap(order.firstIndex { $0 === photo }), try XCTUnwrap(order.firstIndex { $0 === dot }))
@@ -207,8 +201,7 @@ final class RetirementFrameTests: LoomUITestCase {
             """)
             let row = try XCTUnwrap(view.element(id: "row")?.renderObject as? LoomLayer)
             let gone = try XCTUnwrap(view.element(id: "gone")?.renderObject as? LoomLayer)
-            view.runtime.set("show", .bool(false))
-            view.updateNow()
+            set(view, "show", .bool(false))
             XCTAssertTrue(gone.superlayer === row.contentHost)
             view.scroll(try XCTUnwrap(view.element(id: "list")), by: 900)
             XCTAssertNil(row.owner)
@@ -222,8 +215,7 @@ final class RetirementFrameTests: LoomUITestCase {
             let view = try makeView(rows.replacingOccurrences(of: "if show { ", with: "if show { Text(\"first\").id(\"first\"); ").replacingOccurrences(of: ".id(", with: transition + ".id("), structural: length, shown: true)
             let leaving = try ["first", "gone"].map { try XCTUnwrap(view.element(id: $0)?.renderObject as? LoomLayer) }
             CATransaction.begin()
-            view.runtime.set("show", .bool(false))
-            view.updateNow()
+            set(view, "show", .bool(false))
             Thread.sleep(forTimeInterval: stall)
             RunLoop.main.run(until: Date().addingTimeInterval(0.05))
             for layer in leaving { XCTAssertNotNil(layer.superlayer, "left before its exit was committed") }
@@ -243,14 +235,12 @@ final class RetirementFrameTests: LoomUITestCase {
         let view = try makeView(cluster.replacingOccurrences(of: "duration: 0.1", with: "duration: 0.3"), shown: true)
         let (a, b) = (try XCTUnwrap(view.element(id: "a")?.renderObject as? LoomLayer), try XCTUnwrap(view.element(id: "b")?.renderObject as? LoomLayer))
         CATransaction.begin()
-        view.runtime.set("items", .list([.string("b"), .string("c")]))
-        view.updateNow()
+        set(view, "items", .list([.string("b"), .string("c")]))
         waitPastAnimations()
         CATransaction.commit()
         CATransaction.flush()
         Thread.sleep(forTimeInterval: 0.35)
-        view.runtime.set("items", .list([.string("c")]))
-        view.updateNow()
+        set(view, "items", .list([.string("c")]))
         RunLoop.current.run(until: Date().addingTimeInterval(0.05))
         XCTAssertNil(a.superlayer)
         XCTAssertNotNil(b.superlayer)
@@ -264,8 +254,7 @@ final class RetirementFrameTests: LoomUITestCase {
             let view = try makeView(rows, structural: 0.3, shown: true)
             let gone = try XCTUnwrap(view.element(id: "gone")?.renderObject as? LoomLayer)
             if pausesFirst { view.setPlaybackActive(false) }
-            view.runtime.set("show", .bool(false))
-            view.updateNow()
+            set(view, "show", .bool(false))
             CATransaction.flush()
             view.setPlaybackActive(false)
             nextTurn()
@@ -302,8 +291,7 @@ final class RetirementFrameTests: LoomUITestCase {
             let view = try makeView(source, structural: 0.2, shown: true), rest = try makeView(source.replacingOccurrences(of: "false", with: "true"), shown: true)
             waitForPictures(of: [view, rest])
             XCTAssertNotEqual(try picture(of: view), try picture(of: rest), content)
-            view.runtime.set("over", .bool(true))
-            view.updateNow()
+            set(view, "over", .bool(true))
             waitPastAnimations()
             waitPastAnimations()
             XCTAssertEqual(try picture(of: view), try picture(of: rest), content)
@@ -330,8 +318,7 @@ final class RetirementFrameTests: LoomUITestCase {
         let view = try makeView(rows.replacingOccurrences(of: ".id(", with: ".transition(\"slideRight|slideLeft\").animation(duration: 1.2).speed(4).id("), shown: true)
         let gone = try XCTUnwrap(view.element(id: "gone")?.renderObject as? LoomLayer)
         XCTAssertEqual(gone.speed, 4)
-        view.runtime.set("show", .bool(false))
-        view.updateNow()
+        set(view, "show", .bool(false))
         waitPastAnimations()
         waitPastAnimations()
         XCTAssertNil(gone.superlayer)
@@ -342,8 +329,7 @@ final class RetirementFrameTests: LoomUITestCase {
         view.structuralAnimation = 60
         view.updateNow()
         let gone = try XCTUnwrap(view.element(id: "gone")?.renderObject as? LoomLayer)
-        view.runtime.set("show", .bool(false))
-        view.updateNow()
+        set(view, "show", .bool(false))
         XCTAssertNotNil(gone.superlayer)
         waitPastAnimations()
         XCTAssertNil(gone.superlayer)
@@ -355,8 +341,7 @@ final class RetirementFrameTests: LoomUITestCase {
             let view = try makeView(rows.replacingOccurrences(of: ".id(", with: ".transition(\"slideRight|slideLeft\").animation(duration: 0.3).id("), shown: wasShown)
             let gone = try XCTUnwrap(view.element(id: "gone")?.renderObject as? LoomLayer)
             view.window?.orderOut(nil)
-            view.runtime.set("show", .bool(false))
-            view.updateNow()
+            set(view, "show", .bool(false))
             CATransaction.flush()
             nextTurn()
             XCTAssertEqual(gone.superlayer != nil, wasShown)
@@ -370,8 +355,7 @@ final class RetirementFrameTests: LoomUITestCase {
         let view = try makeView(rows, structural: 60, shown: true)
         let window = try XCTUnwrap(view.window)
         let gone = try XCTUnwrap(view.element(id: "gone")?.renderObject as? LoomLayer)
-        view.runtime.set("show", .bool(false))
-        view.updateNow()
+        set(view, "show", .bool(false))
         window.contentView = nil
         window.contentView = view
         nextTurn()
@@ -392,18 +376,15 @@ final class RetirementFrameTests: LoomUITestCase {
                 for row in range(count) key row { Rect().fill(.accent).frame(width: 9, height: 9) }
             }
             """, structural: outlastsItsBox ? 60 : 0.1, shown: true)
-            view.runtime.set("inner", .bool(false))
-            view.updateNow()
+            set(view, "inner", .bool(false))
             view.structuralAnimation = 0.1
-            view.runtime.set("boxes", .list([]))
-            view.updateNow()
+            set(view, "boxes", .list([]))
             CATransaction.flush()
             if outlastsItsBox { waitPastAnimations() }
             view.window?.contentView = nil
             nextTurn()
             view.structuralAnimation = 0
-            view.runtime.set("count", .int(16))
-            view.updateNow()
+            set(view, "count", .int(16))
             var layers: [ObjectIdentifier] = []
             view.runtime.root.forEachDescendant { if $0.kind == .rect, let layer = $0.renderObject { layers.append(ObjectIdentifier(layer)) } }
             XCTAssertEqual(layers.count, 16)
@@ -412,12 +393,11 @@ final class RetirementFrameTests: LoomUITestCase {
     }
 
     func testALongExitDoesNotKeepTheRenderer() throws {
-        weak var renderer: Renderer?
+        weak var renderer: LoomPipelineHost?
         try autoreleasepool {
             let view = try makeView(rows, structural: 60, shown: true)
             renderer = view.renderer
-            view.runtime.set("show", .bool(false))
-            view.updateNow()
+            set(view, "show", .bool(false))
             windows.removeLast().contentView = nil
         }
         RunLoop.current.run(until: Date().addingTimeInterval(0.1))
@@ -434,8 +414,7 @@ final class RetirementFrameTests: LoomUITestCase {
                 CATransaction.commit()
                 LoomFrameCommit.endFrames()
             }
-            view.runtime.set("show", .bool(false))
-            view.updateNow()
+            set(view, "show", .bool(false))
             waitPastAnimations()
             LoomFrameCommit.frame(bracket: true) {}
             XCTAssertEqual(gone.superlayer != nil, visible)
@@ -445,25 +424,24 @@ final class RetirementFrameTests: LoomUITestCase {
         }
     }
 
+    #if !LOOM_NO_SWIFT_ENGINE
     func testALayerThatLeavesAgainIsShownToItsNewEnd() throws {
         let view = try makeView(rows, structural: 0.1, shown: true)
         let gone = try XCTUnwrap(view.element(id: "gone")?.renderObject as? LoomLayer)
         LoomFrameCommit.beginFrames()
         defer { LoomFrameCommit.endFrames() }
-        view.runtime.set("show", .bool(false))
-        view.updateNow()
+        set(view, "show", .bool(false))
         view.renderer.finishRetirements()
-        view.runtime.set("show", .bool(true))
-        view.updateNow()
+        set(view, "show", .bool(true))
         XCTAssertTrue(view.element(id: "gone")?.renderObject === gone)
         view.structuralAnimation = 2
-        view.runtime.set("show", .bool(false))
-        view.updateNow()
+        set(view, "show", .bool(false))
         CATransaction.flush()
         waitPastAnimations()
         LoomFrameCommit.frame(bracket: true) {}
         XCTAssertNotNil(gone.superlayer)
     }
+    #endif
 
     @MainActor func testAManualClockKeepsALeavingLayer() throws {
         let (view, clock) = try manualView(rows)
@@ -501,8 +479,7 @@ final class RetirementFrameTests: LoomUITestCase {
     func testRetiredLayersStillLeaveWithoutFrames() throws {
         let view = try makeView(cluster)
         let a = try XCTUnwrap(view.element(id: "a")?.renderObject as? LoomLayer)
-        view.runtime.set("items", .list([.string("b"), .string("c")]))
-        view.updateNow()
+        set(view, "items", .list([.string("b"), .string("c")]))
         CATransaction.flush()
         XCTAssertNotNil(a.superlayer)
         waitPastAnimations()
@@ -513,8 +490,7 @@ final class RetirementFrameTests: LoomUITestCase {
         let view = try makeView(cluster)
         let a = try XCTUnwrap(view.element(id: "a")?.renderObject as? LoomLayer)
         LoomFrameCommit.beginFrames()
-        view.runtime.set("items", .list([.string("b"), .string("c")]))
-        view.updateNow()
+        set(view, "items", .list([.string("b"), .string("c")]))
         CATransaction.flush()
         waitPastAnimations()
         XCTAssertNotNil(a.superlayer)

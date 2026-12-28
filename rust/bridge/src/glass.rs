@@ -353,6 +353,7 @@ impl<'a> Words<'a> {
         })
     }
 
+    #[inline(never)]
     fn scene(&mut self) -> Option<Scene> {
         let canvas = self.size()?;
         let [scale, backdrop_scale, margin_width, smoothness] = self.numbers()?;

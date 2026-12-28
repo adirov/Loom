@@ -1,4 +1,6 @@
+import json
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -70,6 +72,40 @@ class BenchTimeTests(unittest.TestCase):
         with patch("shutil.which", return_value="/usr/bin/time"):
             with self.assertRaisesRegex(SystemExit, "status 17\nmissing input"):
                 measure("scene")
+
+
+    def test_measure_preserves_binary_streams_and_environment(self):
+        program = "import os,sys; sys.stdout.buffer.write(sys.stdin.buffer.read() + os.environ['LOOM_PROOF_TEST'].encode()); sys.stderr.buffer.write(b'err\\xff')"
+        out, err, elapsed, peak = measure_bytes(sys.executable, "-c", program, stream=b"in\x00\xff",
+                                                env={"LOOM_PROOF_TEST": "yes"}, high_resolution=True)
+        self.assertEqual(out, b"in\x00\xffyes")
+        self.assertEqual(err, b"err\xff")
+        self.assertGreater(float(elapsed), 0)
+        self.assertGreater(peak, 0)
+
+    def test_peak_counts_memory_freed_before_exit(self):
+        program = "a=bytearray(48*1024*1024); a[::4096]=bytes([1])*len(a[::4096]); del a"
+        _, _, _, peak = measure_bytes(sys.executable, "-c", program)
+        self.assertGreaterEqual(peak, 48 * 1024 * 1024)
+
+    def test_failure_never_reports_a_measurement(self):
+        with self.assertRaisesRegex(SystemExit, "exited with status 7\\nfailed"):
+            measure_bytes(sys.executable, "-c", "import sys; sys.stderr.write('failed'); sys.exit(7)")
+
+    def test_release_proof_writes_native_measurements(self):
+        release = Path(__file__).resolve().parent / "proof" / "release.py"
+        with tempfile.TemporaryDirectory() as folder:
+            dest = Path(folder) / "results.json"
+            result = subprocess.run([sys.executable, "-B", release, "--runs", "2", sys.executable,
+                                     sys.executable, dest, "-c", "import sys; sys.stdout.buffer.write(b'answer')"],
+                                    capture_output=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
+            report = json.loads(dest.read_bytes())
+        self.assertEqual(report["output_bytes"], 6)
+        self.assertEqual(report["columns"], ["wall_s", "maximum_rss_bytes"])
+        for name in ("swift", "rust"):
+            self.assertEqual(len(report[name]), 2)
+            self.assertTrue(all(wall >= 0 and peak > 0 for wall, peak in report[name]))
 
 
 if __name__ == "__main__":

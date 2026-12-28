@@ -312,12 +312,16 @@ public final class Painter {
     }
 
     func play(_ draw: @escaping (Double) -> Double?) {
+        if let wait = refused(draw) { wait > 0 ? pace(wait) : again(1.0 / 60) }
+    }
+
+    func refused(_ draw: @escaping (Double) -> Double?) -> Double? {
         loom_part_begin()
         let wait = draw(0), part = loom_part_end(wait ?? -1) { RenderWindows.parts[RenderWindows.current.id]?[$0]?($1) ?? -1 }
-        guard let wait else { return }
-        guard part > 0 else { return wait > 0 ? pace(wait) : again(1.0 / 60) }
+        guard let wait, part > 0 else { return wait }
         RenderWindows.parts[RenderWindows.current.id, default: [:]][part] = draw
         spoil()
+        return nil
     }
 
     private func scatter(_ draw: @escaping (Double) -> Void) {
@@ -1853,9 +1857,12 @@ public final class Painter {
         } else if let shimmer {
             spoil()
             resolved.pause.follow(animations.pausesLoops(e), at: time)
-            let now = resolved.pause.time(at: time - animations.lag)
-            shimmer.paint(c, bounds, radii, at: isFixture ? nil : now)
-            if !isFixture, !resolved.pause.isPaused, let next = shimmer.nextFrame(at: now), !c.t.area(bounds).shared(visible).isEmpty { pace(next) }
+            let now = resolved.pause.time(at: time - animations.lag), isLit = !isFixture
+            let moves = isLit && !resolved.pause.isPaused && !c.t.area(bounds).shared(visible).isEmpty && !RenderWindows.current.isOccluded
+            play { elapsed in
+                shimmer.paint(c, bounds, radii, at: isLit ? now + elapsed : nil)
+                return moves ? shimmer.nextFrame(at: now + elapsed) : nil
+            }
         } else {
             c.fill(bounds, radii, baked ? nil : ink, gradient: gradient)
         }
@@ -2006,7 +2013,7 @@ public final class Painter {
         case .progress: progress(e, c, inner)
         case .spinner: spinnerFins(e, &look.pause, c, inner, palette.ink(DesktopSpinner.colorRef(e), "text"))
         case .infiniteProgress: infinite(e, c, bounds, visible)
-        case .radialProgress: radial(e, c, bounds)
+        case .radialProgress: radial(e, c, bounds, visible)
         case .pieChart: pieChart(e, c, bounds)
         case .fireTimer: fireTimer(e, c, bounds, visible, sendsEvents: !drawsGone && !isBetweenFrames)
         case .textField, .searchField: input(e, c, bounds)
@@ -2427,14 +2434,13 @@ public final class Painter {
         for (target, picture) in (LoomImagePlacement(mode) ?? .fit).parts(of: size, in: rect, snapped: { c.snapped($0) }) {
             _ = c.image(id, target, picture: picture, Radii(), time: time, tint: ink)
         }
+        recordPicture(id, tint: ink)
     }
 
     private static let pairs: [(UInt32, UInt32)] = [(0xff885e, 0xff516a), (0xffcd6a, 0xffa85c), (0x82b1ff, 0x665fff), (0xa0de7e, 0x54cb68), (0x53edd6, 0x28c9b7), (0x72d5fd, 0x2a9ef1), (0xe0a2f3, 0xd669ed)]
 
-    private enum Stand {
-        case empty
-        case track
-        case person(Gradient, initials: String)
+    enum Stand {
+        case empty, track, person(Gradient, initials: String)
 
         init(_ name: String) {
             guard name.contains("avatar") || name.contains("photo") || name.contains("peer") else {
@@ -2452,7 +2458,10 @@ public final class Painter {
         }
     }
 
-    private func stand(_ name: String) -> Stand {
+    var placeholderTrack: Ink { palette.ink(.token("track"), "track").faded(0.6) }
+
+    func stand(_ name: String) -> Stand {
+        guard !isFixture, images.host == nil else { return .empty }
         if let known = stands[name] { return known }
         if name.hasPrefix(LoomFlightRecord.ghostPrefix) { return .empty }
         if stands.count >= 1024 { stands.removeAll() }
@@ -2470,10 +2479,9 @@ public final class Painter {
 
     private func placeholder(_ name: String, _ c: Canvas, _ rect: CGRect, _ radii: Radii, stays: Bool = false) {
         if !stays { spoil() }
-        guard !isFixture, images.host == nil else { return }
         switch stand(name) {
         case .empty: break
-        case .track: c.fill(rect, radii, palette.ink(.token("track"), "track").faded(0.6))
+        case .track: c.fill(rect, radii, placeholderTrack)
         case let .person(gradient, initials):
             let round = abs(rect.width - rect.height) < 1 && radii.isZero ? Radii(Double(rect.width) / 2) : radii
             c.fill(rect, round, nil, gradient: gradient)

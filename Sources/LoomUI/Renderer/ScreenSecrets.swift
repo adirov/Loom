@@ -9,11 +9,9 @@ extension Screen {
             known.element?.textLayout = nil
             (known.element?.renderObject as? Look)?.forgetText()
         }
-        func relayout(_ e: Element) {
+        runtime.root.forEachInSubtree { e in
             if e.kind == .text, e.style.secretText == name { e.invalidateLayout() }
         }
-        relayout(runtime.root)
-        runtime.root.forEachDescendant(relayout)
         loom_host_redraw()
     }
 

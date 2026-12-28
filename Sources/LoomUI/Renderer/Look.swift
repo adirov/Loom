@@ -146,7 +146,7 @@ public final class Look {
 
     static func blur(_ radius: Double, limit: Double = Double(LoomTrust.app.blurLimit)) -> Double { min(limit, max(0, radius)) }
 
-    private static func draws(_ kind: NodeKind) -> Bool {
+    static func draws(_ kind: NodeKind) -> Bool {
         switch kind {
         case .vstack, .hstack, .zstack, .spacer, .button, .scroll, .hscroll, .list, .hlist, .grid, .wrap, .fits, .rect, .circle, .conditional, .forEach, .group, .bind: return false
         default: return true

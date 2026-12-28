@@ -277,6 +277,71 @@ fn kept_scene_subtrees_match_fresh_across_non_dyadic_scrolls_and_updates() {
 }
 
 #[test]
+fn a_fixed_transform_is_skipped_while_another_row_animates() {
+    let bytes = hex_bytes(include_str!("../../../tests/fixtures/display-effects.txt"));
+    let (mut kept, mut fresh) = (Shown::open(&bytes, false), Shown::open(&bytes, true));
+    for shown in [&mut kept, &mut fresh] {
+        shown.draw(0.);
+    }
+    let turned = kept.scene.visited.iter().copied()
+        .find(|e| kept.page.poses.get(e).is_some_and(|pose| pose.rotation != 0.)).unwrap();
+    for tick in 1..=3 {
+        for shown in [&mut kept, &mut fresh] {
+            if tick == 3 {
+                shown.session.step(&[Event::Handler("change", &[])]).unwrap();
+            }
+            shown.draw(tick as f64 * FRAME);
+        }
+        assert_scenes_match(&kept.scene, &fresh.scene, "fixed transform");
+        assert!(fresh.scene.visited.contains(&turned));
+        let visits = kept.scene.visited.iter().filter(|&&e| e == turned).count();
+        assert_eq!(visits, usize::from(tick == 3), "tick {tick}");
+    }
+}
+
+#[test]
+fn a_kept_item_skips_its_condition_when_the_list_scrolls() {
+    let bytes = hex_bytes(include_str!("../../../tests/fixtures/kept-walk.txt"));
+    let [kept, fresh] = [false, true].map(|skip_keep| {
+        let mut shown = Shown::open(&bytes, skip_keep);
+        shown.size.height = 240.;
+        shown.draw(0.);
+        shown.wheel(6.);
+        shown.draw(1.);
+        shown.wheel(6.);
+        shown.draw(1. + FRAME);
+        shown
+    });
+    let groups = |shown: &Shown<'_>| shown.scene.visited.iter()
+        .filter(|&&e| shown.page.layout.n(e).kind == Kind::Group).count();
+    assert!(groups(&kept) < groups(&fresh), "{} of {} groups visited", groups(&kept), groups(&fresh));
+}
+
+#[test]
+fn a_kept_item_matches_a_fresh_walk_after_its_condition_changes() {
+    use crate::model::SlotId;
+
+    let bytes = hex_bytes(include_str!("../../../tests/fixtures/kept-walk.txt"));
+    let (mut kept, mut fresh) = (Shown::open(&bytes, false), Shown::open(&bytes, true));
+    let mut reused = 0;
+    for (tick, gone) in [None, None, Some(true), None, Some(false), None].into_iter().enumerate() {
+        for shown in [&mut kept, &mut fresh] {
+            shown.size.height = 240.;
+            if let Some(value) = gone {
+                shown.session.step(&[Event::Set(SlotId(2), Input::Bool(value))]).unwrap();
+            }
+            shown.wheel(6.);
+            shown.draw(tick as f64);
+        }
+        assert_scenes_match(&kept.scene, &fresh.scene, &format!("item at {tick}"));
+        reused += kept.scene.seen.iter().filter(|entry| {
+            kept.page.layout.n(entry.element).kind == Kind::Group && !kept.scene.visited.contains(&entry.element)
+        }).count();
+    }
+    assert!(reused > 0);
+}
+
+#[test]
 fn rows_that_only_move_in_their_list_are_kept() {
     let bytes = hex_bytes(MOVES_PAGE);
     let (mut kept, mut fresh) = (Shown::open(&bytes, false), Shown::open(&bytes, true));

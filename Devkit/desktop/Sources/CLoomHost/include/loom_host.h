@@ -89,6 +89,7 @@ void loom_text_base(const char *_Nonnull family, float size, float weight, uint3
 void loom_text_line(uint32_t start, uint32_t end, bool truncated, uint32_t head, uint32_t tail);
 uint32_t loom_text_end(void);
 void loom_text_free(uint32_t id);
+bool loom_text_is_outdated(uint32_t id);
 float loom_text_ascent(uint32_t id);
 float loom_text_descent(uint32_t id);
 float loom_text_line_width(uint32_t id, uint32_t line);
@@ -433,6 +434,7 @@ void loom_host_on_work_area(void (*_Nonnull told)(uint32_t id, LoomWindowPlace a
 void loom_host_place_window(uint32_t id, LoomWindowPlace place);
 void loom_host_float_window(uint32_t id);
 void loom_host_bare_window(uint32_t id);
+bool loom_host_can_stay_on_top(void);
 void loom_host_stay_on_top(uint32_t id, bool on_top);
 void loom_host_on_hold(void (*_Nonnull changed)(bool is_held, bool is_pulled));
 void loom_host_takes_mouse(bool takes);
@@ -521,9 +523,13 @@ void loom_samples_begin(LoomImageSamples *_Nonnull cache);
 void loom_samples_discard(LoomImageSamples *_Nonnull cache, uint32_t id);
 size_t loom_samples_nearest_count(const LoomImageSamples *_Nonnull cache, uint32_t id);
 uint32_t loom_samples_get(LoomImageSamples *_Nonnull cache, uint32_t id, bool nearest, double width, double height, uint64_t ticket);
-typedef struct { uint32_t id; double width, height; uint64_t ticket; bool is_template; bool has_tint; uint32_t fallback_tint; } LoomPageImage;
+typedef struct { uint32_t id; double width, height; uint64_t ticket; bool is_template; bool has_tint; bool is_hosted; uint32_t fallback_tint; } LoomPageImage;
 LoomPageImage loom_proof_catalog_picture(const char *_Nonnull name, bool dark);
 typedef LoomPageImage (*LoomPageImageSource)(const char *_Nonnull name, const char *_Nonnull mode, double width, double height, double scale, uint32_t current);
+typedef struct { double size, weight; } LoomPageFont;
+typedef LoomPageFont (*LoomPageFontSource)(const char *_Nonnull style);
+void loom_host_page_font_source(LoomPageFontSource _Nullable source);
+uint64_t loom_host_page_image_child(void);
 void loom_host_page_image_source(LoomPageImageSource _Nullable source);
 void loom_host_page_media_source(LoomPageImageSource _Nullable source);
 LoomPageImage loom_host_fixture_animation(const char *_Nonnull name, double edge, double seconds);
@@ -797,6 +803,7 @@ static inline size_t loom_spelling_guess_read(const char *_Nonnull language, con
 typedef struct { int32_t x, y, width, height; } LoomWebArea;
 typedef struct { const LoomWebArea *_Nonnull data; size_t length; } LoomWebAreas;
 uint64_t loom_window_handle(uint32_t id);
+bool loom_window_in_front(void);
 bool loom_web_available(void);
 void loom_web_observe(bool (*_Nonnull allows)(uint32_t id, uint64_t navigation, int32_t kind, uint32_t flags, const char *_Nonnull url),
                       bool (*_Nonnull takes)(uint32_t id, uint32_t key, uint32_t modifiers),
@@ -1082,6 +1089,7 @@ uint32_t loom_host_scroll_modifiers(void);
 void loom_host_on_scroll_start(void (*_Nonnull start)(void));
 void loom_host_on_scroll_cancel(void (*_Nonnull cancel)(void));
 void loom_host_on_paste(void (*_Nonnull paste)(bool plain));
+void loom_host_on_fonts(void (*_Nonnull changed)(void));
 void loom_host_paste(void);
 void loom_host_copy(const char *_Nonnull text);
 void loom_host_select(const char *_Nonnull text);

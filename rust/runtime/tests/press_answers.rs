@@ -504,3 +504,22 @@ fn a_sign_waits_for_the_events_of_the_next_step_and_ends_with_its_view() {
     assert!(screen.page.point_out("plain", Sign::Pulse { start: f64::NAN }).is_err());
     assert!(screen.page.snapshot().is_ok());
 }
+
+#[test]
+fn glass_presses_stay_with_the_page() {
+    let mut screen = Screen::of(include_str!("fixtures/glass-press.txt").trim(), 160.);
+    for y in [20., 60., 100., 140.] {
+        let point = Point { x: 50., y };
+        let route = screen.page.pointer_route_with_platform(point, true, false, false, |_, _| false).unwrap();
+        assert!(route == loom_runtime::controls::page::PointerRoute::Page, "at {y}");
+        screen.press(y, y);
+        screen.drag(y + 0.1, 180.);
+        screen.release(y + 0.2, 180.);
+        screen.press(y + 1., y);
+        screen.touch(y + 1.1, [Touch::CancelPress]);
+        screen.release(y + 1.2, y);
+        screen.press(y + 2., y);
+        screen.release(y + 2.1, y);
+    }
+    assert_eq!(screen.page.snapshot().unwrap().session.state()[0], loom_runtime::model::Value::Int(4));
+}

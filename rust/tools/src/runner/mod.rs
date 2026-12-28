@@ -138,6 +138,7 @@ struct Prepared<'a> {
     fonts: Fonts,
     journal: Option<std::rc::Rc<run::Log>>,
     simulate_mocks: bool,
+    observer: Option<screen::Observer>,
 }
 
 impl Prepared<'_> {
@@ -305,8 +306,19 @@ fn compiled_with(
     libraries: &Libraries,
     symbols: bool,
 ) -> Result<loom_compiler::Compiled, String> {
+    compiled_with_observer(file, source, env, libraries, symbols, &|_| {})
+}
+
+fn compiled_with_observer(
+    file: &Path,
+    source: &str,
+    env: &Environment,
+    libraries: &Libraries,
+    symbols: bool,
+    observe: &dyn Fn(&Path),
+) -> Result<loom_compiler::Compiled, String> {
     let root = files::module_root(file);
-    let resolve = |name: &str, from: Option<&str>| env.resolve(root, name, from);
+    let resolve = |name: &str, from: Option<&str>| env.resolve_observing(root, name, from, observe);
     let options = Options {
         libraries,
         trust: env.trust,
@@ -414,6 +426,7 @@ impl<'a> Runner<'a> {
             fonts,
             journal: None,
             simulate_mocks: false,
+            observer: None,
         })
     }
 }

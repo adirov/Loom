@@ -4,6 +4,8 @@ use crate::model::Frame;
 pub const OPEN_DELAY: f64 = 0.157;
 pub const CLOSE_DELAY: f64 = 0.1;
 pub const HOVER_DELAY: f64 = 0.5;
+pub const WAY_REST: f64 = 0.3;
+const WAY_SLACK: f64 = 8.;
 const SCREEN_MARGIN: f64 = 200.;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -253,6 +255,57 @@ pub fn pointer_entries(
         opening: hovered.filter(|&i| entry(i).is_some_and(|e| e.submenu && e.enabled)),
     }
 }
+
+/// The pointer on its way to an open submenu, inside the triangle between the
+/// place where the way begins and the near side of the submenu.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Way {
+    pub start: Option<Point>,
+    pub share: f64,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WayStep {
+    Off,
+    Ahead,
+    Idle,
+}
+impl Way {
+    pub fn from(start: Point) -> Self {
+        Self {
+            start: Some(start),
+            share: 0.,
+        }
+    }
+
+    pub fn is_on(self) -> bool {
+        self.share > 0.
+    }
+
+    pub fn step(&mut self, to: Point, menu: Frame) -> WayStep {
+        let Some(start) = self.start else {
+            return WayStep::Off;
+        };
+        let near = if start.x < menu.x + menu.width / 2. {
+            menu.x
+        } else {
+            menu.x + menu.width
+        };
+        let share = (to.x - start.x) / (near - start.x);
+        let edge = |y: f64| start.y + (y - start.y) * share;
+        let (low, high) = (menu.y - WAY_SLACK, menu.y + menu.height + WAY_SLACK);
+        if !(share > 0. && share <= 1. && (edge(low)..=edge(high)).contains(&to.y)) {
+            self.share = 0.;
+            return WayStep::Off;
+        }
+        if share > self.share {
+            self.share = share;
+            WayStep::Ahead
+        } else {
+            WayStep::Idle
+        }
+    }
+}
+
 pub fn width_limit(screen_width: f64, min_width: f64) -> Option<f64> {
     (screen_width.is_finite() && screen_width > 0.)
         .then(|| swift_max(min_width, screen_width - SCREEN_MARGIN))
@@ -580,6 +633,40 @@ mod tests {
                 ),
                 expected
             );
+        }
+    }
+    #[test]
+    fn a_pointer_on_its_way_to_the_submenu() {
+        use WayStep::*;
+        let menu = |x| Frame {
+            x,
+            y: 90.,
+            width: 80.,
+            height: 200.,
+        };
+        for (menu, mirror) in [(menu(200.), 1.), (menu(-80.), -1.)] {
+            let place = |x: f64, y: f64| Point {
+                x: 100. + x * mirror,
+                y,
+            };
+            assert_eq!(Way::default().step(place(50., 100.), menu), Off);
+            let mut way = Way::from(place(0., 100.));
+            for (x, y, step) in [
+                (0., 110., Off),
+                (10., 119., Ahead),
+                (50., 198., Ahead),
+                (45., 185., Idle),
+                (50., 200., Off),
+                (50., 92., Ahead),
+                (50., 92., Idle),
+                (60., 88., Off),
+                (100., 298., Ahead),
+                (101., 200., Off),
+                (-1., 100., Off),
+            ] {
+                assert_eq!(way.step(place(x, y), menu), step, "{x} {y} {mirror}");
+                assert_eq!(way.is_on(), step != Off, "{x} {y} {mirror}");
+            }
         }
     }
     #[test]

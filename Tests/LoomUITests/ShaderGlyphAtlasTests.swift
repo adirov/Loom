@@ -79,7 +79,7 @@ final class ShaderGlyphAtlasTests: XCTestCase {
         let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 60, height: 40), trust: .app, rendersInitially: false)
         let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 60))
         clock.advance()
-        let state = try XCTUnwrap((view.element(id: "target")?.renderObject as? LoomLayer)?.shader)
+        let state = try XCTUnwrap(view.mountedLayer("target")?.shader)
         let atlas = try XCTUnwrap(state.inputs?.bindings.first ?? nil)
         XCTAssertEqual(atlas.glyphCells.count, 10)
         let shaders = LoomShaders.shared

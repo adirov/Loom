@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 
 public enum ChartPreviewInteraction {
@@ -5,6 +6,23 @@ public enum ChartPreviewInteraction {
         case lowerHandle(offset: Double)
         case upperHandle(offset: Double)
         case pan(initialRange: ClosedRange<Double>, anchorFraction: Double)
+
+        fileprivate init?(_ drag: LoomChartDrag) {
+            switch drag.grip {
+            case 1: self = .lowerHandle(offset: drag.anchor)
+            case 2: self = .upperHandle(offset: drag.anchor)
+            case 3: self = .pan(initialRange: drag.lower...drag.upper, anchorFraction: drag.anchor)
+            default: return nil
+            }
+        }
+
+        fileprivate var kept: LoomChartDrag {
+            switch self {
+            case let .lowerHandle(offset): return LoomChartDrag(grip: 1, lower: 0, upper: 0, anchor: offset)
+            case let .upperHandle(offset): return LoomChartDrag(grip: 2, lower: 0, upper: 0, anchor: offset)
+            case let .pan(range, anchor): return LoomChartDrag(grip: 3, lower: range.lowerBound, upper: range.upperBound, anchor: anchor)
+            }
+        }
     }
 
     public enum Hit: Equatable {
@@ -28,62 +46,21 @@ public enum ChartPreviewInteraction {
     }
 
     public static func hit(at x: CGFloat, in area: CGRect, range: ClosedRange<Double>, paged: Bool) -> Hit {
-        let lower = area.minX + CGFloat(range.lowerBound) * area.width
-        let upper = area.minX + CGFloat(range.upperBound) * area.width
-        let radius: CGFloat = 25
-        let inside = min(radius / 2, (upper - lower) / 4)
-        if !paged {
-            if upper - x > -radius * 1.5 && upper - x < inside { return .upperHandle }
-            if x - lower > -radius * 1.5 && x - lower < inside { return .lowerHandle }
-        }
-        return x >= lower && x <= upper ? .pan : .recenter
+        [.lowerHandle, .upperHandle, .pan, .recenter][Int(loom_charts_strip_hit(strip(x, area, range, nil), paged))]
+    }
+
+    private static func strip(_ x: CGFloat, _ area: CGRect, _ range: ClosedRange<Double>, _ pageCount: Int?) -> LoomChartStrip {
+        LoomChartStrip(x: x, left: area.minX, width: area.width, lower: range.lowerBound, upper: range.upperBound, pages: max(0, pageCount ?? 0), snaps: pageCount != nil)
     }
 
     public static func begin(at x: CGFloat, in area: CGRect, range: ClosedRange<Double>, clicks: Int, paged: Bool, pageCount: Int?) -> Start? {
-        guard area.width > 1, x.isFinite else { return nil }
-        if clicks >= 2 && !paged { return Start(drag: nil, range: 0...1) }
-        let fraction = Double((x - area.minX) / area.width)
-        switch hit(at: x, in: area, range: range, paged: paged) {
-        case .upperHandle:
-            return Start(drag: .upperHandle(offset: fraction - range.upperBound), range: nil)
-        case .lowerHandle:
-            return Start(drag: .lowerHandle(offset: fraction - range.lowerBound), range: nil)
-        case .pan:
-            return Start(drag: .pan(initialRange: range, anchorFraction: fraction), range: nil)
-        case .recenter:
-            let next = snap(moved(range, to: fraction - (range.upperBound - range.lowerBound) / 2), pageCount: pageCount)
-            return Start(drag: .pan(initialRange: next, anchorFraction: fraction), range: next)
-        }
+        let press = loom_charts_strip_press(strip(x, area, range, pageCount), max(0, clicks), paged)
+        return press.known ? Start(drag: Drag(press.drag), range: press.range.known ? press.range.lower...press.range.upper : nil) : nil
     }
 
     public static func continueDrag(_ drag: Drag, to x: CGFloat, in area: CGRect, range: ClosedRange<Double>, minRange: Double, pageCount: Int?) -> ClosedRange<Double>? {
-        guard area.width > 1, x.isFinite else { return nil }
-        let fraction = Double((x - area.minX) / area.width)
-        let minimum = min(1, max(0.01, minRange))
-        let next: ClosedRange<Double>
-        switch drag {
-        case let .lowerHandle(offset):
-            let lower = max(0, min(range.upperBound - minimum, fraction - offset))
-            next = lower...range.upperBound
-        case let .upperHandle(offset):
-            let upper = min(1, max(range.lowerBound + minimum, fraction - offset))
-            next = range.lowerBound...upper
-        case let .pan(initial, anchor):
-            next = moved(initial, to: initial.lowerBound + fraction - anchor)
-        }
-        let snapped = snap(next, pageCount: pageCount)
-        return abs(snapped.lowerBound - range.lowerBound) > 1e-5 || abs(snapped.upperBound - range.upperBound) > 1e-5 ? snapped : nil
-    }
-
-    private static func moved(_ range: ClosedRange<Double>, to start: Double) -> ClosedRange<Double> {
-        let span = range.upperBound - range.lowerBound
-        let lower = max(0, min(1 - span, start))
-        return lower...(lower + span)
-    }
-
-    private static func snap(_ range: ClosedRange<Double>, pageCount: Int?) -> ClosedRange<Double> {
-        guard let pageCount else { return range }
-        return pagedRange(index: pagedIndex(center: (range.lowerBound + range.upperBound) / 2, count: pageCount), count: pageCount)
+        let next = loom_charts_strip_drag(strip(x, area, range, pageCount), drag.kept, minRange)
+        return next.known ? next.lower...next.upper : nil
     }
 
     public static func adjacentPage(of range: ClosedRange<Double>, offset: Int, count: Int) -> ClosedRange<Double>? {
@@ -93,13 +70,11 @@ public enum ChartPreviewInteraction {
     }
 
     static func pagedRange(index: Int, count: Int) -> ClosedRange<Double> {
-        guard count > 0 else { return 0...1 }
-        let index = max(0, min(count - 1, index))
-        return (Double(index) / Double(count))...(Double(index + 1) / Double(count))
+        let page = loom_charts_page(Int64(index), max(0, count))
+        return page.x...page.y
     }
 
     static func pagedIndex(center: Double, count: Int) -> Int {
-        guard count > 0, center.isFinite else { return 0 }
-        return min(count - 1, Int(max(0, min(1, center)) * Double(count)))
+        loom_charts_page_at(center, max(0, count))
     }
 }

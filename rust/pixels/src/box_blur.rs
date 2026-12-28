@@ -1,7 +1,7 @@
 use crate::blocks::{LANES, padded};
 use crate::strips::{share, workers};
 
-const PIECE: usize = 128;
+const PIECE: usize = 64;
 const LARGEST_FLOAT_KERNEL: usize = 8191;
 
 type Pixel = [u8; 4];

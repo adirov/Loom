@@ -123,4 +123,4 @@ pub use segmented_lens::{Coverage, has_segment_size, segment_program};
 
 #[path = "tab_lens.rs"]
 mod tab_lens;
-pub use tab_lens::tab_programs;
+pub use tab_lens::{tab_programs, thumb_program};

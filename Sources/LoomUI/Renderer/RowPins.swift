@@ -96,6 +96,7 @@ final class RowPins {
     #endif
 
     private func place(_ screen: Screen) -> Bool {
+        source?.wakeForReading()
         moves = moves.filter { state.placed[$0.key] != nil }
         let list = list
         seen = list.map { LoomRowPinScrollView(scroll: $0.scroll, rows: $0.rows) }

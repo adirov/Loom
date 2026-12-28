@@ -6,7 +6,7 @@ import XCTest
 
 final class TypingRecordingTests: DesktopTextTestCase {
     func testTypingInAFieldFollowsTheRecordings() throws {
-        for part in ["", "-emoji", "-accents", "-words", "-lines", "-undo", "-paste", "-return", "-right-to-left", "-composition", "-limits", "-search", "-secret", "-focus", "-page"] { try replay("typing" + part) }
+        for part in ["", "-emoji", "-accents", "-words", "-lines", "-undo", "-paste", "-return", "-right-to-left", "-composition", "-limits", "-search", "-secret", "-focus", "-page", "-rows", "-list"] { try replay("typing" + part) }
     }
 
     #if os(Windows)
@@ -99,6 +99,7 @@ final class TypingRecordingTests: DesktopTextTestCase {
         case "down": screen.down(try point(event), button: 0, clicks: 1, modifiers: modifiers(event))
         case "move": screen.move(try point(event), held: true, modifiers: modifiers(event))
         case "up": screen.up(try point(event), button: 0, clicks: 1, modifiers: modifiers(event))
+        case "wheel": screen.scroll(try point(event), dx: 0, dy: event.number("dy") ?? 0, precise: true)
         case "cancel": XCTAssertTrue(screen.takes("escape", modifiers: 0))
         case "wait": break
         default: XCTFail("an unknown kind of event: \(event.kind)")

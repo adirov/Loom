@@ -149,7 +149,7 @@ struct Bucket {
 }
 
 pub(crate) struct Display {
-    buckets: [Bucket; 4096],
+    buckets: Box<[Bucket; 4096]>,
 }
 
 pub(crate) static DISPLAY: LazyLock<Display> = LazyLock::new(|| {
@@ -163,7 +163,7 @@ pub(crate) static DISPLAY: LazyLock<Display> = LazyLock::new(|| {
         lo
     });
     let mut value = 0;
-    let buckets = std::array::from_fn(|i| {
+    let buckets = (0..4096).map(|i| {
         let start = FIRST + ((i as u32) << 16);
         while value < 255 && thresholds[value] <= start {
             value += 1;
@@ -171,7 +171,7 @@ pub(crate) static DISPLAY: LazyLock<Display> = LazyLock::new(|| {
         let end = start | 0xffff;
         let last = thresholds.get(value).map_or(end, |&next| (next - 1).min(end));
         Bucket { value: value as u8, last: last as u16 }
-    });
+    }).collect::<Vec<_>>().try_into().unwrap_or_else(|_| unreachable!());
     Display { buckets }
 });
 

@@ -298,10 +298,11 @@ public final class LoomLiveRegistry {
         let entries = (try? manager.contentsOfDirectory(at: packages, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
         var indexed: [String: URL] = [:]
         var ambiguous = Set<String>()
+        let corePrelude = rules.preludePath.map { Self.canonicalURL(URL(fileURLWithPath: $0)).path }
         for package in entries {
             let sources = package.appendingPathComponent("Sources")
             guard let files = manager.enumerator(at: sources, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]) else { continue }
-            for case let file as URL in files where file.pathExtension == "loom" && !file.lastPathComponent.hasSuffix(".test.loom") && !file.lastPathComponent.hasSuffix(".mock.loom") && !rules.isPreludeFamily(file.path) {
+            for case let file as URL in files where file.pathExtension == "loom" && !file.lastPathComponent.hasSuffix(".test.loom") && !file.lastPathComponent.hasSuffix(".mock.loom") && !rules.isPreludeFamily(file.path) && Self.canonicalURL(file).path != corePrelude {
                 let id = file.deletingPathExtension().lastPathComponent
                 if indexed.updateValue(file, forKey: id) != nil { ambiguous.insert(id) }
             }
@@ -540,3 +541,4 @@ public final class LoomLiveRegistry {
     }
 }
 #endif
+

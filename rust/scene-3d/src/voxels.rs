@@ -35,7 +35,7 @@ pub fn voxel_mesh(size: [usize; 3], cells: &[u8], palette: &[u32], scale: f32, a
             solids[2][z * sy + y] = bits;
         }
     }
-    let mut keys = [0u16; 4096];
+    let mut keys = vec![0u16; (sx * sy).max(sx * sz).max(sy * sz)];
     let mut open = [0u64; 64];
     for (axis, solid) in solids.iter().enumerate() {
         let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);

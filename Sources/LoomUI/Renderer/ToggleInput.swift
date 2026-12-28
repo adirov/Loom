@@ -50,9 +50,13 @@ extension Screen {
                                                   isBusy: isBusy(e) || isBusy(toggle),
                                                   isAttached: { LoomLazyAnchor.isAttached($0, in: runtime) },
                                                   isBelow: painter.below(e, toggle)) else { return true }
-        let center = CGPoint(x: e.frame.width / 2, y: e.frame.height / 2)
-        activate(e, center, window(e).apply(center), modifiers, flipping: toggle.style.disabled ? nil : toggle, to: side)
+        press(e, modifiers, flipping: toggle.style.disabled ? nil : toggle, to: side)
         return true
+    }
+
+    func press(_ e: Element, _ modifiers: UInt32 = 0, flipping toggle: Element?, to side: Bool? = nil) {
+        let center = CGPoint(x: e.frame.width / 2, y: e.frame.height / 2)
+        activate(e, center, window(e).apply(center), modifiers, flipping: toggle, to: side)
     }
 
     func isOn(_ toggle: Element) -> Bool { painter.toggleChoice(toggle) ?? (currentValue(toggle.style) != 0) }

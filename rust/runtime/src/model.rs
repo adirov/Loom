@@ -103,6 +103,10 @@ impl NodeTable {
     }
 
     pub fn holds(&self, root: NodeId, finds: impl Fn(u16) -> bool) -> bool {
+        self.finds(root, |node| node.properties.slice(&self.properties).is_some_and(|all| all.iter().any(|p| finds(p.key))))
+    }
+
+    pub fn finds(&self, root: NodeId, wanted: impl Fn(&Node) -> bool) -> bool {
         let mut seen = vec![false; self.nodes.len()];
         let mut left = vec![root];
         while let Some(id) = left.pop() {
@@ -110,7 +114,7 @@ impl NodeTable {
             if std::mem::replace(&mut seen[id.0 as usize], true) {
                 continue;
             }
-            if id != root && node.properties.slice(&self.properties).is_some_and(|all| all.iter().any(|p| finds(p.key))) {
+            if id != root && wanted(node) {
                 return true;
             }
             left.extend(node.children.slice(&self.children).unwrap_or_default());

@@ -28,6 +28,8 @@ pub struct Exits {
     time: f64,
     previous: Vec<(Departure, MediaFrame)>,
     grouped: Vec<(u64, MediaFrame)>,
+    hidden: Vec<(usize, crate::drawing::ExitOpacity)>,
+    swaps: Vec<(usize, usize)>,
     sampled: usize,
     painted: Vec<u64>,
     active: Vec<(HostedExit<MediaFrame>, Option<u64>)>,
@@ -72,14 +74,19 @@ impl Exits {
             self.painted.clear();
             self.active.clear();
             self.grouped.clear();
+            self.hidden.clear();
+            self.swaps.clear();
             self.session = Some(surface);
         }
         self.time = now;
-        if !self.grouped.is_empty() {
-            let drawing = snapshot.display.drawing();
-            self.grouped.retain(|(owner, _)| drawing.is_some_and(|scene| scene.exits.samples.iter().any(|s| s.id == *owner)));
+        let drawing = snapshot.display.drawing();
+        let active = |owner: u64| drawing.is_some_and(|scene| scene.exits.samples.iter().any(|s| s.id == owner));
+        if self.hidden.is_empty() {
+            self.grouped.retain(|(owner, _)| active(*owner));
+            self.sampled = self.grouped.len();
+        } else {
+            self.reveal_groups(active);
         }
-        self.sampled = self.grouped.len();
         if self.previous.is_empty() && self.active.is_empty() {
             return Ok(());
         }
@@ -145,6 +152,52 @@ impl Exits {
         if self.grouped.len() < MAX_EXITS && frame.source.len() <= 4096 && frame.mode.len() <= 128 {
             self.grouped.push((owner, frame.clone()));
         }
+    }
+
+    pub fn remember_source(&mut self, source: &crate::drawing::ExitSource, frame: &MediaFrame) -> bool {
+        let index = self.grouped.len();
+        self.remember_group(source.id, frame);
+        let reveal = source.fades.first().filter(|(span, _)| {
+            frame.picture.is_none() && source.is_unseen && span.start == source.start
+        });
+        if let Some((_, track)) = reveal && self.grouped.len() > index {
+            self.hidden.push((index, track.clone()));
+        }
+        reveal.is_some()
+    }
+
+    fn reveal_groups(&mut self, active: impl Fn(u64) -> bool) {
+        for (left, right) in self.swaps.drain(..).rev() {
+            self.grouped.swap(left, right);
+        }
+        let mut hidden = self.hidden.iter_mut().peekable();
+        let mut kept = 0;
+        let mut shown = 0;
+        for at in 0..self.grouped.len() {
+            let track = hidden.next_if(|(index, _)| *index == at);
+            if !active(self.grouped[at].0) {
+                if let Some((index, _)) = track {
+                    *index = MAX_EXITS;
+                }
+                continue;
+            }
+            self.grouped.swap(kept, at);
+            let visible = track.is_none_or(|(index, fade)| {
+                *index = kept;
+                fade.factor(self.time) > 0.001
+            });
+            if visible {
+                if shown != kept {
+                    self.grouped.swap(shown, kept);
+                    self.swaps.push((shown, kept));
+                }
+                shown += 1;
+            }
+            kept += 1;
+        }
+        self.grouped.truncate(kept);
+        self.hidden.retain(|(index, _)| *index < kept);
+        self.sampled = shown;
     }
 
     pub fn grouped(&self) -> &[(u64, MediaFrame)] {

@@ -95,7 +95,13 @@ final class SurfaceTests: XCTestCase {
             if sprite { Particles(engine: "spritekit", birthRate: 20, yAcceleration: 5, colors: ["red", "blue"], scales: [1, 0.2], field: "vortex").frame(width: 80, height: 80).id("sk") }
         }
         """)
+        #if LOOM_NO_SWIFT_ENGINE
+        let particle = try XCTUnwrap(view.rustPage?.layers(id: "ca").first)
+        XCTAssertTrue(particle.isDescendant(of: try XCTUnwrap(view.layer)))
+        XCTAssertFalse(particle.bounds.isEmpty)
+        #else
         XCTAssertNotNil(try layer(view, "ca").surface?.emitter)
+        #endif
         XCTAssertTrue(view.spriteViews.isEmpty)
         view.runtime.set("sprite", .bool(true))
         view.updateNow()

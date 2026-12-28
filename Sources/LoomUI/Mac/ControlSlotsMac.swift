@@ -53,6 +53,7 @@ extension LoomView {
 
     func resolveNativeHit(_ hit: LoomHost?, point: CGPoint, root: LoomHost, rootHit: LoomHost?) -> LoomHost? {
         guard let hit, hit !== root, !natives.isEmpty else { return hit }
+        if root === self, !presentationRoutes.isEmpty, rustPage?.hitsForeground(projectedPoint(fromView: convert(point, from: superview))) == true { return rootHit }
         guard let hit = hit.appKitView, let root = root.appKitView else { return nil }
         let outer = root.superview, clippedAt = root === self && !clipOwners.isEmpty ? convert(point, from: superview) : nil
         return LoomNativeHitWalk(

@@ -173,6 +173,93 @@ final class FlightTests: XCTestCase {
         XCTAssertTrue(scene.isAtRest)
     }
 
+    #if os(Linux) || os(Windows)
+    func testAFlightBetweenPagesHeldByRustIsDrawnAsInSwift() throws {
+        let list = Self.history.replacingOccurrences(of: ".id(\"row", with: ".offset(y: k > 1 ? -70 : 0).id(\"row")
+        let was = RustHostedPage.isOn
+        defer { RustHostedPage.isOn = was }
+        func play(_ count: Int, rust: Bool) throws -> (picture: Data, got: Value?, held: [Bool]) {
+            RustHostedPage.isOn = rust
+            let scene = try Scene(Self.layout, ["list": list, "input": Self.composer]), pages = [scene["list"], scene["input"]]
+            var time = 0.0, held: [Bool] = []
+            let picture = try shot(advance: { at in
+                held.append(pages.allSatisfy(\.drawsRustPage))
+                XCTAssertEqual(held.last, pages.contains(where: \.drawsRustPage))
+                guard at < count else { return false }
+                time = [0.1, 0.15, 0.25, 0.35, 0.5][at]
+                if at == 0 {
+                    XCTAssertTrue(pages[1].launchFlight("send"))
+                    pages[0].runtime.set("rows", self.rows(1...2))
+                }
+                return true
+            }) { scene.frame(time) }
+            return (picture, pages[0].runtime.value(of: "got"), held)
+        }
+        var shown: [Data] = []
+        for count in 0...5 {
+            let swift = try play(count, rust: false), rust = try play(count, rust: true)
+            XCTAssertEqual(rust.picture, swift.picture, "\(count)")
+            XCTAssertEqual(rust.got, swift.got, "\(count)")
+            XCTAssertEqual(swift.got?.asList?.count, count == 0 ? 0 : 1)
+            XCTAssertEqual(rust.held, Array([true, false, false, false, true, true].prefix(count + 1)))
+            shown.append(swift.picture)
+        }
+        XCTAssertNotEqual(shown[1], shown[5], "the flying view is seen above its page")
+    }
+
+    private func leftOfBar(_ picture: Data) throws -> [UInt8] {
+        let shown = try XCTUnwrap(TestPNG.decode(picture))
+        return (0 ..< shown.rgba.count).lazy.filter { $0 / 4 % shown.width < 390 }.map { shown.rgba[$0] }
+    }
+
+    func testAFlightGoesOnlyToTheNewestRowOfAPageHeldByRust() throws {
+        let plain = Self.history, scrolled = """
+        state rows = []
+        state got = []
+        ScrollView { LazyVStack(alignment: .leading, spacing: 10) { for k in rows key k {
+            Rect().fill("#0000ff").frame(width: 120 + k % 10 * 8, height: 30).margin(leading: 200).flightTarget("send", hold: 0.2)
+                .onFlight { got = got + [mergeRecord(landing, ["k": k])] }
+        } } }.frame(width: 400, height: 300, alignment: .topLeading)
+        """
+        let was = (RustHostedPage.isOn, Screen.rustWheel)
+        defer { (RustHostedPage.isOn, Screen.rustWheel) = was }
+        Screen.rustWheel = true
+        for list in [plain, scrolled] {
+            let isLong = list == scrolled, first = isLong ? Array(1...60) : [1]
+            let second = isLong ? Array(1...27) + [101] + Array(28...60) : [1, 2]
+            let third = isLong ? Array(1...27) + [101, 28, 102] + Array(29...60) : [1, 2, 3]
+            func play(_ count: Int, rust: Bool) throws -> (picture: Data, got: [LoomRecord]) {
+                RustHostedPage.isOn = rust
+                let scene = try Scene(Self.layout, ["list": list, "input": Self.composer]), page = scene["list"]
+                func set(_ rows: [Int]) { page.runtime.set("rows", .list(rows.map(Value.int))) }
+                set(first)
+                var time = 0.0
+                let picture = try shot(advance: { at in
+                    if at < 4 { XCTAssertEqual(page.drawsRustPage, rust, "\(at)") }
+                    guard at < count else { return false }
+                    time = [0.1, 1.5, 3, 3.05, 3.15, 3.4, 5][at]
+                    if at == 0, isLong { _ = page.scroll(CGPoint(x: 100, y: 150), dx: 0, dy: -1000, precise: true) }
+                    if at == 2 { set(second) }
+                    if at == 3 {
+                        XCTAssertTrue(scene["input"].launchFlight("send"))
+                        set(third)
+                    }
+                    return true
+                }) { scene.frame(time) }
+                return (picture, landings(page))
+            }
+            for count in 2...7 {
+                let swift = try play(count, rust: false), rust = try play(count, rust: true)
+                let showsBar = isLong && count == 6
+                XCTAssertTrue(try showsBar ? leftOfBar(rust.picture) == leftOfBar(swift.picture) : rust.picture == swift.picture, "\(isLong) \(count)")
+                XCTAssertEqual(rust.got.map { $0["k"] }, swift.got.map { $0["k"] }, "\(isLong) \(count)")
+                XCTAssertEqual(rust.got, swift.got, "\(isLong) \(count)")
+                XCTAssertEqual(swift.got.map { $0["k"]?.asInt }, count < 4 ? [] : [isLong ? 102 : 3], "\(isLong) \(count)")
+            }
+        }
+    }
+    #endif
+
     func testAllNewTargetsOfOneUpdateShareTheFlight() throws {
         let scene = try open(), list = scene["list"]
         launch(scene, 3)

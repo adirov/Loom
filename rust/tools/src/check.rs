@@ -384,13 +384,23 @@ impl Environment {
         name: &str,
         importer: Option<&str>,
     ) -> Result<loom_compiler::ModuleSource, String> {
+        self.resolve_observing(root, name, importer, &|_| {})
+    }
+
+    pub(crate) fn resolve_observing(
+        &self,
+        root: &Path,
+        name: &str,
+        importer: Option<&str>,
+        observe: &dyn Fn(&Path),
+    ) -> Result<loom_compiler::ModuleSource, String> {
         if let Some(text) = self.modules.get(name) {
             return Ok(loom_compiler::ModuleSource {
                 id: name.into(),
                 text: text.clone(),
             });
         }
-        crate::files::module(root, name, importer)
+        crate::files::module_observing(root, name, importer, observe)
     }
 
     fn examine(

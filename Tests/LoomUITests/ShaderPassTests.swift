@@ -315,7 +315,7 @@ final class ShaderPassTests: XCTestCase {
         """#, trust: .app)
         let images = TwoToneImages()
         let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 48, height: 36), images: images, trust: .app)
-        let state = try XCTUnwrap((view.element(id: "target")?.renderObject as? LoomLayer)?.shader)
+        let state = try XCTUnwrap(view.mountedLayer("target")?.shader)
         XCTAssertTrue(state.software)
         let blurred = try softwareStill(state) { try self.softwareSample($0, 0, 0)[3] == 255 }
         let k = blurred.width / 48
@@ -356,7 +356,7 @@ final class ShaderPassTests: XCTestCase {
 
         let custom = try LoomCompiler.compile(##"Rect().fill("#fff").frame(width: 8, height: 8).layerEffect("grayscale", passes: [["blur": 2]]).id("target")"##, trust: .app)
         let unsupported = LoomView(document: custom, frame: CGRect(x: 0, y: 0, width: 8, height: 8), trust: .app)
-        XCTAssertNotEqual((unsupported.element(id: "target")?.renderObject as? LoomLayer)?.shader?.software, true)
+        XCTAssertNotEqual(unsupported.mountedLayer("target")?.shader?.software, true)
     }
 
     func testBlurWithinRepeatsTheRectangleEdgesAndLinearMixesInLight() throws {
@@ -413,7 +413,7 @@ final class ShaderPassTests: XCTestCase {
         """#, trust: .app)
         try LoomShaderBuild.embedLibrary(&document, file: "passes.loom")
         let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 8, height: 8), trust: .app)
-        let state = try XCTUnwrap((view.element(id: "target")?.renderObject as? LoomLayer)?.shader)
+        let state = try XCTUnwrap(view.mountedLayer("target")?.shader)
         XCTAssertEqual(state.passes.count, 2)
         XCTAssertEqual(state.passes[1].scale, 0.5)
         XCTAssertEqual(state.passes[1].args.first, 0.5)
@@ -428,7 +428,7 @@ final class ShaderPassTests: XCTestCase {
         XCTAssertGreaterThan(side, 4)
         XCTAssertLessThan(side, 90)
         let untrusted = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 8, height: 8), trust: .user)
-        XCTAssertNil((untrusted.element(id: "target")?.renderObject as? LoomLayer)?.shader)
+        XCTAssertNil(untrusted.mountedLayer("target")?.shader)
     }
 
     #if DEBUG || LOOM_TEST_CLOCK
@@ -443,7 +443,7 @@ final class ShaderPassTests: XCTestCase {
         view.adoptBacking(of: window)
         window.contentView = view
         let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 60))
-        let state = try XCTUnwrap((view.element(id: "target")?.renderObject as? LoomLayer)?.shader)
+        let state = try XCTUnwrap(view.mountedLayer("target")?.shader)
         clock.advance()
         for _ in 0..<3 { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
         XCTAssertGreaterThan(state.draws, 0)

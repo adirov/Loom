@@ -176,6 +176,7 @@ impl TabLens {
         Some(s)
     }
 
+    #[inline(never)]
     fn displacement(
         &self,
         amount: f64,
@@ -227,17 +228,11 @@ impl TabLens {
         }
         let r = self.full_height / 2.0;
         [
-            self.displacement(-17.5 * self.optics, 11.2, 0.5, canvas, scale),
-            self.displacement(
-                -0.4 * r * self.optics,
-                0.32 * r * self.optics,
-                0.0,
-                canvas,
-                scale,
-            ),
+            (-17.5 * self.optics, 11.2, 0.5),
+            (-0.4 * r * self.optics, 0.32 * r * self.optics, 0.0),
         ]
         .into_iter()
-        .flatten()
+        .filter_map(|(amount, height, oval)| self.displacement(amount, height, oval, canvas, scale))
         .collect()
     }
 }

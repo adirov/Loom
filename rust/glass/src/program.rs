@@ -166,6 +166,7 @@ pub enum Binding<'a> {
     LinearSampler,
     Uniform(&'a [f32]),
     Storage(&'a [f32]),
+    PaddedStorage(&'a [f32], u16),
     Target,
 }
 
@@ -177,7 +178,7 @@ enum Bound {
     Image(i64),
     LinearSampler,
     Uniform(Span),
-    Storage(Span),
+    Storage(Span, u32),
     Target,
 }
 
@@ -271,7 +272,11 @@ impl Program {
                 Binding::LinearSampler => Bound::LinearSampler,
                 Binding::Target => Bound::Target,
                 Binding::Uniform(v) => Bound::Uniform(self.add_floats(v)),
-                Binding::Storage(v) => Bound::Storage(self.add_floats(v)),
+                Binding::Storage(v) => Bound::Storage(self.add_floats(v), v.len() as u32),
+                Binding::PaddedStorage(v, min) => {
+                    let data = self.add_floats(v);
+                    Bound::Storage(data, data.len.max(u32::from(min)))
+                }
             };
             self.bound.push(bound);
         }
@@ -359,7 +364,7 @@ impl Program {
                 Bound::TextureMip(i, mip) => level(i, mip),
                 Bound::Image(i) => usize::try_from(i).is_ok_and(|i| i < images),
                 Bound::LinearSampler | Bound::Target => true,
-                Bound::Uniform(v) | Bound::Storage(v) => v.len != 0 && v.len as usize <= MAX_VALUES,
+                Bound::Uniform(Span { len, .. }) | Bound::Storage(_, len) => len != 0 && len as usize <= MAX_VALUES,
             })
     }
 
@@ -375,13 +380,25 @@ impl Program {
                 Bound::Frame | Bound::LinearSampler | Bound::Target => 4,
                 Bound::Texture(_) | Bound::Image(_) => 8,
                 Bound::TextureMip(..) => 12,
-                Bound::Uniform(v) | Bound::Storage(v) => 8 + i64::from(v.len) * 4,
+                Bound::Uniform(Span { len, .. }) | Bound::Storage(_, len) => 8 + i64::from(*len) * 4,
             };
         }
         n
     }
 
     pub fn is_valid(&self) -> bool {
+        self.checked_length().is_some()
+    }
+
+    fn checked_length(&self) -> Option<usize> {
+        if !self.valid_steps() {
+            return None;
+        }
+        let n = self.byte_count();
+        (0..=MAX_BYTES).contains(&n).then_some(n as usize)
+    }
+
+    fn valid_steps(&self) -> bool {
         if !self.bounds.iter().all(|v| v.is_finite() && v.abs() <= 1e6)
             || self.textures.len() > MAX_TEXTURES
             || self.images.len() > MAX_IMAGES
@@ -421,7 +438,6 @@ impl Program {
         self.steps
             .iter()
             .all(|s| self.is_valid_step(s, &self.textures, self.images.len(), false))
-            && self.byte_count() <= MAX_BYTES
     }
 
     pub fn byte_count(&self) -> i64 {
@@ -443,10 +459,10 @@ impl Program {
     }
 
     pub fn encode_into(&self, out: &mut Vec<u8>) -> bool {
-        if !self.is_valid() {
+        let Some(length) = self.checked_length() else {
             return false;
-        }
-        out.reserve(usize::try_from(self.byte_count()).unwrap_or(0));
+        };
+        out.reserve(length);
         let mut w = Writer::new(out);
         w.word(MAGIC);
         for v in self.bounds {
@@ -544,10 +560,10 @@ impl<'a> Writer<'a> {
         self.out.resize(self.out.len() + padding, 0);
     }
 
-    fn floats(&mut self, values: &[f32]) {
-        self.int(values.len() as i64);
+    fn floats(&mut self, values: &[f32], len: u32) {
+        self.int(i64::from(len));
         let at = self.out.len();
-        self.out.resize(at + values.len() * 4, 0);
+        self.out.resize(at + len as usize * 4, 0);
         for (bytes, v) in self.out[at..].as_chunks_mut::<4>().0.iter_mut().zip(values) {
             *bytes = v.to_le_bytes();
         }
@@ -619,11 +635,11 @@ impl<'a> Writer<'a> {
                 Bound::LinearSampler => self.int(4),
                 Bound::Uniform(v) => {
                     self.int(5);
-                    self.floats(&program.floats[v.range()]);
+                    self.floats(&program.floats[v.range()], v.len);
                 }
-                Bound::Storage(v) => {
+                Bound::Storage(v, len) => {
                     self.int(6);
-                    self.floats(&program.floats[v.range()]);
+                    self.floats(&program.floats[v.range()], len);
                 }
                 Bound::Target => self.int(7),
             }

@@ -70,16 +70,23 @@ pub struct NativePage {
     pictures: resources::NamedPictures,
     players: resources::MediaPlayers,
     slots: Vec<(u32, super::Picture)>,
+    slot_samplings: Vec<(u32, loom_render::sampling::Sampling)>,
     exits: loom_render::hosted_exit::Exits,
     prepared: Option<(u64, u64, desktop_text_cache::Environment)>,
 }
 
 fn face(request: &TextRequest<'_>) -> Result<resources::Face<'static>, Error> {
     let font = request.font;
-    let (size, weight) = font
-        .style
-        .and_then(desktop_text::style)
-        .unwrap_or((13., 400.));
+    let weight = font.weight.map(|name| desktop_text::weight(name).unwrap_or(400.));
+    let (size, weight) = match (font.size, weight) {
+        (Some(size), Some(weight)) => (size, weight),
+        (size, weight) => {
+            let base = font.style.and_then(desktop_text::style)
+                .or_else(|| desktop_text::style("body"))
+                .unwrap_or((13., 400.));
+            (size.unwrap_or(f64::from(base.0)), weight.unwrap_or(base.1))
+        }
+    };
     let family = match font.design {
         Some("rounded") if cfg!(target_os = "macos") => ".AppleSystemUIFontRounded",
         Some("rounded") => ".SystemUIFont",
@@ -101,10 +108,8 @@ fn face(request: &TextRequest<'_>) -> Result<resources::Face<'static>, Error> {
     }
     Ok(resources::Face {
         family,
-        size: font.size.unwrap_or(f64::from(size)).clamp(1., 200.) as f32,
-        weight: font
-            .weight
-            .map_or(weight, |w| desktop_text::weight(w).unwrap_or(400.)),
+        size: size.clamp(1., 200.) as f32,
+        weight,
         flags,
         color: packed(request.color, 1.),
     })
@@ -120,6 +125,7 @@ impl NativePage {
 
     fn prepare_slots(
         slots: &mut Vec<(u32, super::Picture)>,
+        slot_samplings: &mut Vec<(u32, loom_render::sampling::Sampling)>,
         exits: &mut loom_render::hosted_exit::Exits,
         leaving: &mut Vec<super::Picture>,
         leaving_before: &mut Vec<(u32, super::Picture)>,
@@ -131,6 +137,7 @@ impl NativePage {
     ) -> Result<(), String> {
         use loom_render::{geometry::Affine, placement::Placement, runtime::Size};
         slots.clear();
+        slot_samplings.clear();
         leaving.clear();
         leaving_before.clear();
         pictures.begin_slots();
@@ -175,6 +182,7 @@ impl NativePage {
             let current = packed(snapshot.layout.theme.color(style.foreground, "text"), 1.);
             let index = layer.instance as usize;
             let element = snapshot.session.instances().get(index).map_or(0, |i| i.identity.0);
+            let mut hidden = false;
             let mut remember = |picture| {
                 if let Some((departure, owner_parent)) = snapshot.layout.media_departure(index) {
                     let saved = loom_render::hosted_exit::MediaFrame {
@@ -195,7 +203,7 @@ impl NativePage {
                     {
                         for source in &scene.exits.sources {
                             if source.id != element && (source.start..source.end).contains(&at) {
-                                exits.remember_group(source.id, &saved);
+                                hidden |= exits.remember_source(source, &saved);
                                 if source.id == departure.owner.0 && saved.picture.is_none() {
                                     return Ok(());
                                 }
@@ -216,15 +224,14 @@ impl NativePage {
                 snapshot.seconds,
                 current,
             );
-            if image.id == 0 {
+            if image.id == 0 && image.placeholder().is_none() {
                 remember(None)?;
-                // Swift reports every unresolved media source to the proof host,
-                // including a slot retained under a leaving transition. Keep
-                // held sources in the request audit as well.
-                missing(&slot.source)?;
+                if !hidden {
+                    missing(&slot.source)?;
+                }
                 continue;
             }
-            let time = if media.held { 0. } else { players.time(element, &slot.source, image.id) };
+            let time = if media.held || image.id == 0 { 0. } else { players.time(element, &slot.source, image.id) };
             let placement = Placement::parse(mode).unwrap_or(Placement::Fit);
             let mut picture = None;
             let mut count = 0;
@@ -232,12 +239,12 @@ impl NativePage {
                 .corners(snapshot.layout, &layer)
                 .map_err(|e| format!("hosted corners: {e:?}"))?;
             let tinted = slot.source.split(':').skip(2).any(|flag| flag == "tint");
-            let tint = style.tint.shown()
+            let tint = image.placeholder().or_else(|| style.tint.shown()
                 .or_else(|| style.foreground.shown().filter(|_| tinted))
                 .map(|ink| packed(snapshot.layout.theme.rgba(ink), 1.))
                 .or_else(|| image.template.then_some(current))
                 .or_else(|| image.has_tint.then_some(image.fallback_tint))
-                .filter(|_| !image.is_inked());
+                .filter(|_| !image.is_inked()));
             placement
                 .parts(
                     Size {
@@ -273,6 +280,12 @@ impl NativePage {
                 }
                 departing.opacity *= media.opacity as f32;
                 remember(Some(departing))?;
+                let sampling = paint
+                    .sampling(&layer)
+                    .map_err(|e| format!("hosted sampling: {e:?}"))?;
+                if sampling != loom_render::sampling::Sampling::Linear {
+                    slot_samplings.push((layer.instance, sampling));
+                }
                 slots.push((layer.instance, picture));
             }
         }
@@ -295,6 +308,7 @@ impl NativePage {
             Ok(())
         })?;
         slots.sort_unstable_by_key(|p| p.0);
+        slot_samplings.sort_unstable_by_key(|s| s.0);
         Ok(())
     }
 
@@ -313,7 +327,7 @@ impl NativePage {
             self.exits = Default::default();
         }
         let visible = protection::snapshot(snapshot, self.public.as_ref());
-        Self::prepare_slots(&mut self.slots, &mut self.exits, &mut self.resources.departing_pictures, &mut self.resources.departing_before, &mut self.pictures, &mut self.players, &visible, |_| Ok(()), bound)
+        Self::prepare_slots(&mut self.slots, &mut self.slot_samplings, &mut self.exits, &mut self.resources.departing_pictures, &mut self.resources.departing_before, &mut self.pictures, &mut self.players, &visible, |_| Ok(()), bound)
             .map_err(|_| Error::Resource)
     }
 
@@ -339,6 +353,15 @@ impl NativePage {
         self.proof_scene_with_slots(snapshot, |name| Err(format!("hosted slot {name}")))
     }
 
+    pub fn shot_scene<'a>(&'a mut self, snapshot: &Snapshot<'a, '_>) -> Result<PageScene<'a>, String> {
+        self.pictures.stands_in = true;
+        let mut reported = Default::default();
+        self.proof_scene_with_slots(snapshot, |name| {
+            Self::report_slot(&mut reported, name);
+            Ok(())
+        })
+    }
+
     pub fn proof_scene_with_slots<'a>(
         &'a mut self,
         snapshot: &Snapshot<'a, '_>,
@@ -349,13 +372,14 @@ impl NativePage {
         if self.public.is_some() {
             return Err("protected capture".into());
         }
-        Self::prepare_slots(&mut self.slots, &mut self.exits, &mut self.resources.departing_pictures, &mut self.resources.departing_before, &mut self.pictures, &mut self.players, snapshot, missing, |_| false)?;
+        Self::prepare_slots(&mut self.slots, &mut self.slot_samplings, &mut self.exits, &mut self.resources.departing_pictures, &mut self.resources.departing_before, &mut self.pictures, &mut self.players, snapshot, missing, |_| false)?;
         self.prepare_overlays(snapshot).map_err(|error| format!("menus and tooltip: {error:?}"))?;
         Ok(self.resources.scene(
             snapshot,
             Prepared {
                 grouped_media: self.exits.grouped(),
                 hosted_pictures: &self.slots,
+                hosted_samplings: &self.slot_samplings,
                 ..Default::default()
             },
         ).with_scene_generation(self.generation()))
@@ -398,11 +422,14 @@ impl NativePage {
         snapshot: &Snapshot<'_, '_>,
         strict: bool,
     ) -> Result<(), (String, Error)> {
-        if self.empty_secret_host != strict {
+        let empty_secret_host = strict || snapshot.layout.fields.empty_secret_host;
+        if self.empty_secret_host != empty_secret_host || self.pictures.proof_appearance.is_some() != strict {
+            let stands_in = self.pictures.stands_in;
             *self = Self {
-                empty_secret_host: strict,
+                empty_secret_host,
                 ..Self::default()
             };
+            self.pictures.stands_in = stands_in;
         }
         self.pictures.proof_appearance = strict.then_some(snapshot.layout.theme.dark);
         let time = if strict {
@@ -462,7 +489,7 @@ impl NativePage {
             self.tokens
                 .begin(snapshot.session_id, &mut self.resources.token_fields);
             self.counters.begin(snapshot.session_id);
-            desktop_steps::prepare(&mut self.resources.steps, &mut self.blocks, &mut self.paragraphs, &self.resources.images, snapshot).map_err(|e| ("step labels".into(), e))?;
+            desktop_steps::prepare(&mut self.resources.steps, &mut self.blocks, &mut self.paragraphs, &mut self.counters, &self.resources.images, snapshot).map_err(|e| ("step labels".into(), e))?;
             let theme_gen = snapshot.layout.theme.generation();
             if self.palette.as_ref().is_none_or(|(known, _)| *known != theme_gen) {
                 self.palette = None;
@@ -848,7 +875,7 @@ impl DesktopPage {
             }
         }
         self.pending = None;
-        loom_bridge::with_page_snapshot(handle, |snapshot| {
+        loom_bridge::with_painted_page(handle, |snapshot| {
             let stamp = (surface, Revision::from(&snapshot));
             if self.last == Some(stamp)
                 && self.root.tooltip.is_current(&snapshot)
@@ -919,6 +946,7 @@ impl DesktopPage {
                             hosted: &hosts,
                             grouped_media: self.root.exits.grouped(),
                             hosted_pictures: &self.root.slots,
+                            hosted_samplings: &self.root.slot_samplings,
                             ..Default::default()
                         },
                     )
@@ -945,11 +973,13 @@ impl DesktopPage {
         if !placing.is_valid() {
             return Err(Error::Geometry);
         }
+        if !super::stage(|stage| stage.is_painting) {
+            return self.draw(handle, surface).map(|()| true);
+        }
         static TABS: std::sync::LazyLock<bool> =
-            std::sync::LazyLock::new(|| std::env::var_os("TG_RUST_UI_TABS").is_some_and(|v| v == "1"));
+            std::sync::LazyLock::new(|| std::env::var_os("TG_RUST_UI_TABS").is_none_or(|v| v != "0"));
         let mut handles = std::iter::once(handle).chain(self.children[..self.used].iter().map(|c| c.1));
-        if !*TABS
-            && handles.any(|id| loom_bridge::with_page_snapshot(id, |s| s.has_tabs_or_steps()) == Some(true))
+        if !*TABS && handles.any(|id| loom_bridge::with_page_snapshot(id, |s| s.has_tab_bar()) == Some(true))
         {
             return Err(Error::Effect);
         }
@@ -962,10 +992,10 @@ impl DesktopPage {
             self.last = None;
         }
         self.draw(handle, shown)?;
+        let scene = self.take().ok_or(Error::Resource)?;
         if self.presenter.reads_below {
             return Err(Error::Effect);
         }
-        let scene = self.take().ok_or(Error::Resource)?;
         if self.root.tokens.moving
             || self.children.iter().enumerate().any(|(i, (_, _, page))| {
                 self.active_children & (1 << i) != 0 && page.tokens.moving
@@ -1116,8 +1146,11 @@ fn borrow_children(
     if active & 1 == 0 {
         return borrow_children(rest, empty, active >> 1, previous, draw);
     }
-    loom_bridge::with_page_snapshot(*handle, |snapshot| {
-        page.prepare(&snapshot, |name| empty.iter().any(|s| s == name))?;
+    loom_bridge::with_painted_page(*handle, |snapshot| {
+        {
+            let _child = crate::desktop::media::named_pictures::ChildImages::enter(*handle);
+            page.prepare(&snapshot, |name| empty.iter().any(|s| s == name))?;
+        }
         let snapshot = protection::snapshot(&snapshot, page.public.as_ref());
         let paint = PagePaint::new(snapshot.session);
         for entry in paint.presented_media(snapshot.layout, snapshot.display) {
@@ -1137,6 +1170,7 @@ fn borrow_children(
             Prepared {
                 grouped_media: page.exits.grouped(),
                 hosted_pictures: &page.slots,
+                hosted_samplings: &page.slot_samplings,
                 ..Default::default()
             },
         ).with_scene_generation(page.generation());

@@ -462,10 +462,10 @@ impl Actions {
                     instance,
                     toggle,
                     side,
-                    center,
+                    local,
                 } => {
                     let pressed = target(instance)?;
-                    self.activate(s, instance, pressed, Some(center), Some(side), &mut tap)?;
+                    self.activate(s, instance, pressed, Some(local), Some(side), &mut tap)?;
                     if toggle != instance {
                         self.choose(s, toggle, target(toggle)?, side, pressed.control)?;
                     }
@@ -505,6 +505,7 @@ impl Actions {
                     &[Input::Text(phase.name()), value.map_or(Input::Null, Double)],
                 )?,
                 Change::EndSwitchPreview { .. }
+                | Change::TouchColor { .. }
                 | Change::TouchTitles { .. }
                 | Change::Preview { .. }
                 | Change::SwitchPreview { .. } => (),

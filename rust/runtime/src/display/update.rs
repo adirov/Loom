@@ -1,6 +1,6 @@
 use super::effects::Effects;
 use super::list::inset;
-use super::motion::{Motion, Paces, Stage, Track};
+use super::motion::{Paces, Stage, Track};
 use super::paint::Paint;
 use crate::hashing::Map;
 use crate::layout::page::PageLayout;
@@ -154,16 +154,25 @@ impl PageLayout {
         runs
     }
 
-    pub(super) fn exit_carry(&self, mut e: u32) -> [f64; 2] {
-        let shifts = &self.movers.updates.shifts;
+    pub(super) fn exit_carry(&self, mut e: u32, key: u64) -> [f64; 2] {
+        let Updates { shifts, left, .. } = &self.movers.updates;
+        if shifts.is_empty() || !self.present(e, key) {
+            return [0.; 2];
+        }
         let tree = &self.layout.tree;
-        while e != NIL && !shifts.is_empty() {
+        let mut moved = [0.; 2];
+        while e != NIL {
             let node = tree.n(e);
             if matches!(node.kind, Kind::Scroll | Kind::HScroll) {
-                return shifts.get(&e).map_or([0.; 2], |shift| shift.carried);
+                let carried = shifts.get(&e).map_or([0.; 2], |shift| shift.carried);
+                return if carried == [0.; 2] { carried } else { sum(carried, moved) };
             }
             if tree.is_lazy(e) || node.kind != Kind::List && self.owns_layer(e) {
                 break;
+            }
+            if let Some(old) = left.get(&e) {
+                let now = self.layer(e, node.frame);
+                moved = sum(moved, [old.x - now.x, old.y - now.y]);
             }
             e = node.parent;
         }
@@ -244,13 +253,13 @@ impl PageLayout {
         if kind.transparent() || frame == Frame::default() || !self.was_shown(e) {
             return;
         }
-        let effects = self.effects.get(&e).cloned().unwrap_or_default();
-        let owns = owns || effects.motions.is_some();
+        let effects = self.effects.get(&e).map(AsRef::as_ref);
+        let owns = owns || effects.is_some_and(|fx| fx.motions.is_some());
         if !self.movers.motions.contains_key(&e) {
             let layer = self.layer(e, frame);
-            let model = self.model(e, kind, &self.paints[e as usize], &effects, layer);
-            let traits = self.traits(e, kind);
-            self.movers.add(e, Motion::new(&model, &traits));
+            let model = self.model(e, kind, &self.paints[e as usize], effects.unwrap_or(Effects::empty()), layer);
+            let traits = self.traits_with(e, kind, effects);
+            self.movers.add(e, &model, &traits, false);
         }
         if !owns {
             if let Some(motion) = self.movers.motions.get_mut(&e) {

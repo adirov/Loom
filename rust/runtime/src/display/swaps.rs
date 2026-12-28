@@ -192,6 +192,7 @@ pub(crate) struct Track {
     children: Vec<InstanceId>,
     turn: u32,
     active: Option<(Transition, f64)>,
+    place: (u32, [f64; 2]),
 }
 
 impl Track {
@@ -265,7 +266,7 @@ impl Swaps {
         element: u32,
         stage: Stage,
         start: usize,
-        base: [f64; 2],
+        origin: [f64; 2],
         frame: Frame,
     ) -> Option<(usize, bool)> {
         let watched = page.watched.get(&element)?;
@@ -290,8 +291,10 @@ impl Swaps {
             children: children.clone(),
             turn: 0,
             active: None,
+            place: (element, origin),
         });
         track.drawn = true;
+        track.place = (element, origin);
         if morph.is_some() {
             (track.shown, track.active) = (watched.clone(), None);
         }
@@ -312,7 +315,7 @@ impl Swaps {
             },
             id: id.0,
             turn: track.turn,
-            base,
+            base: page.layer_base(element, origin),
             shell: Shell { frame, radii: [0.; 4], smooth: false },
             size: [frame.width, height],
             motion,
@@ -322,9 +325,12 @@ impl Swaps {
         Some((self.table.len() - 1, motion.is_some()))
     }
 
-    pub(super) fn keep(&mut self, swap: Swap) {
+    pub(super) fn keep(&mut self, page: &PageLayout, mut swap: Swap, [dx, dy]: [f64; 2]) {
         if let Some(track) = self.tracks.get_mut(&InstanceId(swap.id)) {
             track.drawn = true;
+            let (element, [x, y]) = track.place;
+            track.place = (element, [x + dx, y + dy]);
+            swap.base = page.layer_base(element, track.place.1);
         }
         self.table.push(swap);
     }
@@ -440,6 +446,7 @@ mod tests {
             children: vec![],
             turn: 0,
             active: None,
+            place: (0, [0.; 2]),
         }
     }
 

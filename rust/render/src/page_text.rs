@@ -1,5 +1,5 @@
 pub use loom_runtime::layout::tree::bit::RTL;
-pub use loom_runtime::controls::{caret_places, field, field_display, field_geometry, field_speech, tokens};
+pub use loom_runtime::controls::{caret_places, field, field_display, field_drag, field_geometry, field_speech, input_keys, keyboard, tokens, typing};
 pub use loom_runtime::controls::field_label::FieldLines;
 use crate::{
     Frame, TableRange,
@@ -645,9 +645,8 @@ impl<'a> TextOutput<'a> {
         lines: &[field_geometry::Line],
         height: [f64; 2],
         has_suffix: bool,
-    ) -> [f64; 2] {
-        self.active
-            .map_or([0.; 2], |active| self.view_of_field.shift(active, area, size, shape, lines, height, has_suffix))
+    ) -> Option<field_drag::FieldRoom> {
+        Some(self.view_of_field.shift(self.active?, area, size, shape, lines, height, has_suffix))
     }
 
     pub fn written_icons(&self) -> &[IconMark] {

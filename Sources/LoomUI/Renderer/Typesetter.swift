@@ -240,6 +240,7 @@ public final class TextBlock {
     var caretPlaces: [[Int]: LoomCaretPlaces] = [:]
     private(set) var strikes: [(line: Int, rect: CGRect, ink: Ink)] = []
     var stamp = 0 { didSet { layout.stamp = stamp } }
+    var isAnswer = false
     private var secretPieces: [Range<Int>: (piece: LoomTextPiece, stamp: Int)] = [:]
 
     var lines: Int { bounds.count }
@@ -253,6 +254,7 @@ public final class TextBlock {
     var runsRightToLeft: Bool { layout.runsRightToLeft }
     var isTwoWay: Bool { runsRightToLeft || mirrored.contains(true) }
     var cut: Range<Int>? { layout.cuts.last ?? nil }
+    var isOutdated: Bool { loom_text_is_outdated(id) || quotes.contains { $0.title?.isOutdated == true } }
     private var insets: [Double] { layout.insets }
     private var middles: [Double] { layout.middles }
     private var bounds: [Range<Int>] { layout.bounds }
@@ -457,7 +459,7 @@ public final class TextBlock {
     }
 }
 
-public final class Typesetter: TextMeasurer, LoomSpanTextLayout {
+public final class Typesetter: LoomHostLinkMeasurer, LoomSpanTextLayout {
     enum Truncation: Int {
         case end, middle, start, balance, clip
 
@@ -569,7 +571,7 @@ public final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     private(set) var generation = 0, surface = 0
     var looks: Int { generation - surface }
     let images: Images
-    let shaper = HostTextShaper()
+    private(set) var shaper = HostTextShaper()
     var hostedText: ((Value) -> HostedText?)?
     let spoilers = Spoilers()
     public var textFieldInset: CGFloat = 8
@@ -648,6 +650,30 @@ public final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         (olderStreamLayouts, streamLayouts) = (streamLayouts, [:])
         for (key, block) in blocks where block.stamp + (block.lines > 24 ? 8 : 128) <= frame { blocks[key] = nil }
         for (key, layout) in layouts where layout.stamp + (layout.bounds.count > 24 ? 8 : 32) <= frame { layouts[key] = nil }
+    }
+
+    public func isOutdated(_ element: Element) -> Bool {
+        switch element.kind {
+        case .text: return ElementText.measured(element)?.isOutdated != false
+        case .image, .divider: return false
+        case .media: return element.style.width == nil || element.style.height == nil
+        default: return Look.draws(element.kind)
+        }
+    }
+
+    public func forgetShapes() -> Bool {
+        let outdated = blocks.filter { $0.value.isOutdated }
+        for key in outdated.keys { blocks[key] = nil }
+        shaper = HostTextShaper()
+        layouts = [:]
+        splits = [:]
+        olderSplits = [:]
+        splitLength = 0
+        starts = [:]
+        olderStarts = [:]
+        streamLayouts = [:]
+        olderStreamLayouts = [:]
+        return outdated.values.contains(where: \.isAnswer)
     }
 
     func setSecret(_ text: String?, for name: String) -> Bool {
@@ -871,6 +897,7 @@ public final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         guard !spans.isEmpty else { return nil }
         let made = block(Key(spans: spans, quotes: quotes, width: maxWidth < .greatestFiniteMagnitude ? Double(maxWidth) : .infinity, limit: lineLimit ?? 0,
                              truncation: Truncation(s.truncation), base: base, natural: s.naturalTextAlignment))
+        made.isAnswer = true
         return LaidText(block: made, spans: spans, base: base) { Double(self.split(spans).breaker.drawnWidth) }
     }
 
@@ -983,38 +1010,33 @@ public final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         return made
     }
 
-    func links(_ e: Element) -> [(text: String, target: String, frame: CGRect)] {
-        if let hosted = hosted(e) {
-            let origin = hosted.origin(in: e)
-            return hosted.links.compactMap { link in
-                let frame = link.frames.reduce(CGRect.null) { $0.union($1) }
-                return frame.isNull ? nil : (link.text, link.target, frame.offsetBy(dx: origin.x, dy: origin.y))
-            }
+    package func hostedLinks(_ e: Element, in area: CGRect?) -> [(text: String, target: String, frame: CGRect)]? {
+        guard let hosted = hosted(e) else { return nil }
+        let origin = area.map { HostedText.origin(of: hosted.size, e, in: $0) } ?? hosted.origin(in: e)
+        return hosted.links.compactMap { link in
+            let frame = link.frames.reduce(CGRect.null) { $0.union($1) }
+            return frame.isNull ? nil : (link.text, link.target, frame.offsetBy(dx: origin.x, dy: origin.y))
         }
+    }
+
+    func links(_ e: Element) -> [(text: String, target: String, frame: CGRect)] {
+        if let links = hostedLinks(e, in: nil) { return links }
         let text = text(e), content = text.content
         guard content.hasLinks else { return [] }
-        var links: [(target: String, range: Range<Int>)] = []
+        var links: [(range: NSRange, target: String)] = []
         for mark in content.marks {
-            guard let target = mark.link else { continue }
-            if let last = links.last, last.range.upperBound == mark.start, last.target.utf8.elementsEqual(target.utf8) {
-                links[links.count - 1].range = last.range.lowerBound..<mark.end
-            } else {
-                links.append((target, mark.start..<mark.end))
-            }
+            if let target = mark.link { LoomMarkdown.appendLink(target, range: NSRange(mark.start..<mark.end), to: &links) }
         }
-        let layout = placed(e, text)
-        let bytes = Array(layout.text.utf8)
-        return layout.headers + links.compactMap { target, range in
+        let layout = placed(e, text), bytes = Array(layout.text.utf8)
+        return layout.headers + links.compactMap { range, target in
             guard range.upperBound <= bytes.count else { return nil }
-            let frame = layout.rects(range).reduce(CGRect.null) { $0.union($1) }
-            guard !frame.isNull else { return nil }
-            return (String(decoding: bytes[range], as: UTF8.self), target, frame)
+            let span = range.location..<range.upperBound, frame = layout.rects(span).reduce(CGRect.null) { $0.union($1) }
+            return frame.isNull ? nil : (String(decoding: bytes[span], as: UTF8.self), target, frame)
         }
     }
 
     func hosted(_ e: Element) -> HostedText? {
-        guard let hostedText, e.kind == .text, !e.style.spans.isNull else { return nil }
-        return hostedText(e.style.spans)
+        e.kind == .text && !e.style.spans.isNull ? hostedText?(e.style.spans) : nil
     }
 
     public func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize {

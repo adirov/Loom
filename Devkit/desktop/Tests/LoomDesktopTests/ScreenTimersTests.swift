@@ -70,14 +70,34 @@ final class ScreenTimersTests: DocumentsCase {
     private func ticks(_ page: Screen) -> Int { page.runtime.value(of: "ticks")?.asInt ?? -1 }
     private func fired(_ page: Screen) -> Bool { page.runtime.value(of: "fired") == .bool(true) }
 
-    func testTimersFollowTheFramesOfAShownScreen() throws {
-        let page = try show(keeps: false)
-        spin(0.05)
-        XCTAssertEqual(ticks(page), 0)
-        draw(after: 0.05)
-        XCTAssertGreaterThan(ticks(page), 0)
-        draw(after: 0.1)
-        XCTAssertTrue(fired(page))
+    func testATimerAsksForAFrameOnlyWhenThePageNeedsOne() throws {
+        let window = TestRenderWindow(), size = size, beat = #"every(0.1) { emit("a") }"#
+        hold(RenderWindows.all, [window]) { RenderWindows.all = $0 }
+        func run(_ act: String, trust: LoomTrust = .app, hidden: Bool = false) throws -> [(heard: String, asks: Bool)] {
+            let document = try LoomCompiler.compile("state text = \"Text\"\nstate job = nil\non run { \(act) }\nText(text)")
+            let screen = try Screen(document: document, title: "", size: size, state: [:], trust: trust)
+            var heard = ""
+            screen.hear { name, _ in heard += name }
+            window.screen = screen
+            func paint(_ time: Double) throws { _ = try captureData(size) { _ in window.perform { screen.frame(size, scale: 1, time: time) } } }
+            try paint(1)
+            XCTAssertTrue(screen.runtime.handle("run", []) && screen.drawsRustPage == RustHostedPage.isOn)
+            return try [{ window.isOccluded = hidden; self.spin(0.45) }, { window.isOccluded = false; try paint(1.5) }, { self.spin(0.25) }].map { (work: () throws -> Void) in
+                (heard, window.redraws) = ("", 0)
+                try work()
+                return (heard, window.redraws > 0)
+            }
+        }
+        for isHosted in [false, true] {
+            hold(RustHostedPage.isOn, isHosted) { RustHostedPage.isOn = $0 }
+            let quiet = try run(beat), hidden = try run(beat, hidden: true), often = try run(#"after(0.001) { emit("a") emit("run") }"#)[0]
+            XCTAssertTrue(quiet.allSatisfy { !$0.asks } && (3...4).contains(quiet[0].heard.count), "\(quiet)")
+            XCTAssertTrue(hidden[0].heard.isEmpty && hidden[1].heard == "a" && !hidden[2].heard.isEmpty, "\(hidden)")
+            XCTAssertTrue(!often.asks && (8...28).contains(often.heard.count), "\(often)")
+            XCTAssertEqual(try run(#"after(0.02) { text = "Changed" }"#).map(\.asks), [true, false, false])
+            XCTAssertTrue(try run(#"after(0.02) { animate(0.3) { emit("a") } }"#)[0] == ("a", true) && run(beat, trust: .user)[0].asks)
+            XCTAssertEqual(try run(#"after(0.02) { emit("a") } after(0.02) { emit("b") job.cancel() } job = after(0.02) { emit("c") }"#)[0].heard, "ab")
+        }
     }
 
     func testTimersEndWhenAPageCoversTheirScreen() throws {
@@ -155,7 +175,7 @@ final class ScreenTimersTests: DocumentsCase {
         let hidden = ticks(child)
         XCTAssertTrue(child.hosting?.element === host)
         XCTAssertFalse(child.isAttached)
-        child.clock.advance(to: time + 1)
+        child.timers.advance(to: time + 1)
         XCTAssertEqual(ticks(child), hidden)
         XCTAssertFalse(fired(child))
     }
@@ -218,7 +238,7 @@ final class ScreenTimersTests: DocumentsCase {
         window.ended()
         Desktop.windows[window.id] = nil
         LeftTimers.stop()
-        held.clock.advance(to: time + 1)
+        held.timers.advance(to: time + 1)
         XCTAssertFalse(fired(held))
         XCTAssertEqual(ticks(held), 0)
     }
@@ -258,14 +278,5 @@ final class ScreenTimersTests: DocumentsCase {
         XCTAssertFalse(fired(page))
         draw(after: 0.2)
         XCTAssertTrue(fired(page))
-    }
-
-    func testAnEarlyKeptTimerDoesNotUnderflowAndKeepsItsBeat() {
-        let due = DispatchTime(uptimeNanoseconds: 5_000_000_000)
-        let early = DispatchTime(uptimeNanoseconds: 4_999_000_000)
-        let late = DispatchTime(uptimeNanoseconds: 5_900_000_000)
-        XCTAssertEqual(Double(KeptTimer.nextDue(after: due, interval: 0.4, now: early).uptimeNanoseconds), 5_400_000_000, accuracy: 1)
-        XCTAssertEqual(Double(KeptTimer.nextDue(after: due, interval: 0.4, now: due).uptimeNanoseconds), 5_400_000_000, accuracy: 1)
-        XCTAssertEqual(Double(KeptTimer.nextDue(after: due, interval: 0.4, now: late).uptimeNanoseconds), 6_200_000_000, accuracy: 1)
     }
 }

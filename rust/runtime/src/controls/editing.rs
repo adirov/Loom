@@ -145,8 +145,19 @@ fn lines_per_page(metrics: PageMetrics) -> i64 {
 }
 
 impl Editing {
-    pub(super) fn click(&mut self, edit: &mut TextEdit, rules: &impl Characters, offset: usize, word: bool) -> Result<(), FieldError> {
-        if word {
+    pub(super) fn paragraph_range(&self, edit: &TextEdit, offset: usize) -> Range<usize> {
+        if self.secure || !edit.multiline {
+            return 0..edit.length();
+        }
+        let (start, _, end) = paragraph(edit.text(), offset);
+        start..end
+    }
+
+    pub(super) fn click(&mut self, edit: &mut TextEdit, rules: &impl Characters, offset: usize, clicks: i64) -> Result<(), FieldError> {
+        if clicks > 2 {
+            let range = self.paragraph_range(edit, offset);
+            edit.select(range.start, range.end);
+        } else if clicks == 2 {
             self.words.update_dictionary(rules, edit.text())?;
             let range = self.words.dictionary_word(offset);
             edit.select(range.start, range.end);

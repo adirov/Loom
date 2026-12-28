@@ -30,8 +30,7 @@ final class ListDiffTests: XCTestCase {
         let view = try loomView(source, width: 400, height: 600, encoded: true)
         view.structuralAnimation = 0.2
         let window = makeWindow(view, style: [.titled])
-        view.runtime.set("items", value(rows))
-        view.updateNow()
+        set(view, "items", value(rows))
         return (view, window)
     }
 
@@ -144,8 +143,7 @@ final class ListDiffTests: XCTestCase {
                     nextId += 1
                     rows.insert(Row(id: nextId, h: 22), at: 0)
                 }
-                view.runtime.set("items", value(rows))
-                view.updateNow()
+                set(view, "items", value(rows))
                 check(view, rows, spacing: CGFloat(spacing), "spacing \(spacing) step \(step) op \(op)")
                 if rows.isEmpty { rows = [Row(id: 1, h: 44)] }
             }
@@ -158,8 +156,7 @@ final class ListDiffTests: XCTestCase {
         defer { window.close() }
         var next = rows
         next.insert(Row(id: 500, h: 44), at: 2)
-        view.runtime.set("items", value(next))
-        view.updateNow()
+        set(view, "items", value(next))
         check(view, next, spacing: 0, "index readers")
         let fe = try XCTUnwrap(lazyList(view))
         for case let row? in fe.lazyRows ?? [] {
@@ -183,11 +180,9 @@ final class ListDiffTests: XCTestCase {
         let window = makeWindow(view, style: [.titled])
         defer { window.close() }
         var rows = (0..<40).map { Row(id: $0, h: 44) }
-        view.runtime.set("items", value(rows))
-        view.updateNow()
+        set(view, "items", value(rows))
         rows.insert(Row(id: 99, h: 88), at: 1)
-        view.runtime.set("items", value(rows))
-        view.updateNow()
+        set(view, "items", value(rows))
         let fe = try XCTUnwrap(lazyList(view))
         for (i, r) in (fe.lazyRows ?? []).enumerated() {
             guard let row = r else { continue }
@@ -200,14 +195,17 @@ final class ListDiffTests: XCTestCase {
         let rows = (0..<10_000).map { Row(id: $0, h: 44) }
         let (view, window) = try make(rows)
         defer { window.close() }
+        #if !LOOM_NO_SWIFT_ENGINE
         let walks = view.layoutEngine.listWalks
+        #endif
         var next = rows
         next.insert(Row(id: -1, h: 44), at: 3)
         next.remove(at: 600)
         next[5].h = 88
-        view.runtime.set("items", value(next))
-        view.updateNow()
+        set(view, "items", value(next))
+        #if !LOOM_NO_SWIFT_ENGINE
         XCTAssertEqual(view.layoutEngine.listWalks, walks, "offsets are patched, not rebuilt")
+        #endif
         let fe = try XCTUnwrap(lazyList(view))
         XCTAssertEqual(fe.rowOffsets[9_999 - 1], 9_998 * 44 + 44)
     }

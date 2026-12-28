@@ -21,13 +21,13 @@ final class RustBlurLayerTests: XCTestCase {
     }
 
     private func open(_ source: String) throws -> (view: LoomView, page: LoomRustPage) {
+        if !LoomRustPage.isOn {
+            LoomRustPage.isOn = true
+            addTeardownBlock { LoomRustPage.isOn = false }
+        }
         let view = LoomView(document: try LoomCompiler.compile(source), frame: CGRect(x: 0, y: 0, width: 160, height: 120), trust: .app)
         view.updateNow()
-        let before = ProcessInfo.processInfo.environment["TG_RUST_UI"]
-        setenv("TG_RUST_UI", "1", 1)
-        let page = LoomRustPage(view)
-        if let before { setenv("TG_RUST_UI", before, 1) } else { unsetenv("TG_RUST_UI") }
-        page.sync(.open)
+        let page = try XCTUnwrap(view.rustPage)
         XCTAssertTrue(page.isLive)
         kept += [view, page]
         return (view, page)

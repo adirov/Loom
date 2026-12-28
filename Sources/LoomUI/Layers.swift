@@ -952,19 +952,20 @@ final class TextRasterizer {
         Key(box: box.serial, ink: box.inkVersion, color: color, size: size, scale: scale, inset: inset, align: align, space: space, mode: mode)
     }
 
-    static func plan(_ box: TextBox, color: CGColor, size: CGSize, scale: CGFloat, inset: Insets, align: Align, space: CGColorSpace, ink: (() -> CGRect?)? = nil) -> Plan {
+    static func plan(_ box: TextBox, color: CGColor, size: CGSize, scale: CGFloat, inset: Insets, align: Align, space: CGColorSpace, fitWrapped: Bool = false, ink: (() -> CGRect?)? = nil) -> Plan {
         let o = TextLayer.outset
         if box.key.host == nil, align == .start || align == .end {
             let sideInset = align == .start ? inset.leading : inset.trailing
-            if size.width >= ceil(sideInset + box.size.width + o.width) + 1, size.width - inset.horizontal >= box.size.width - 0.5 {
+            if fitWrapped || size.width >= ceil(sideInset + box.size.width + o.width) + 1, size.width - inset.horizontal >= box.size.width - 0.5 {
                 let resolved = ink.map { $0() } ?? box.planInk()
-                let edgePad = (box.key.smooth ? 1.5 : 0.5) / max(1, scale)
+                let edgePad = (box.smoothFonts(at: scale) ? 0.4 : 0) / max(1, scale)
                 if align == .start {
                     let leftSafe = resolved.map { inset.leading + $0.minX >= edgePad } ?? (inset.leading >= o.width)
                     if leftSafe {
                         let rightExtent = resolved.map { max(box.size.width, $0.maxX) } ?? box.size.width
-                        let cw = ceil(inset.leading + rightExtent + o.width)
-                        if cw + 1 <= size.width {
+                        let fits = fitWrapped && resolved.map { $0.maxX + edgePad <= box.size.width } == true
+                        let cw = ceil(inset.leading + rightExtent + (fits ? 0 : o.width))
+                        if cw + (fits ? 0 : 1) <= size.width {
                             let compactSize = CGSize(width: cw, height: size.height)
                             let compactInset = Insets(top: inset.top, leading: inset.leading, bottom: inset.bottom, trailing: 0)
                             let k = key(box, color, compactSize, scale, compactInset, .start, space, mode: 1)
@@ -1463,9 +1464,7 @@ final class TextLayer: LoomLayer {
     }
 
     private var rectangularSelectionLayer: CAShapeLayer?
-    private var rasterSelection: (range: NSRange, color: CGColor)? {
-        box?.usesRectangularSelection == true ? nil : selection
-    }
+    private var rasterSelection: (range: NSRange, color: CGColor)? { box?.usesRectangularSelection == true ? nil : selection }
 
     static let outset = LoomTextOutset.standard
     var rasterOutset: CGSize { box?.outset ?? Self.outset }
@@ -1473,8 +1472,7 @@ final class TextLayer: LoomLayer {
     private(set) var revealed = false
     private var dust: [CAEmitterLayer] = []
     private final class RevealLayer: CALayer {
-        var layoutKey: TextRasterizer.Key?
-        var rasterOrigin = CGPoint.zero
+        var layoutKey: TextRasterizer.Key?, rasterOrigin = CGPoint.zero
     }
     private var revealing: RevealLayer?
     var dustFrozen = false {
@@ -2448,12 +2446,8 @@ final class TextLayer: LoomLayer {
 
     static func origin(_ box: TextBox, bounds: CGRect, inset: Insets, align: Align) -> CGPoint {
         let content = CGRect(x: inset.leading, y: inset.top, width: bounds.width - inset.horizontal, height: bounds.height - inset.vertical)
-        let dx: CGFloat
-        switch align {
-        case .center: dx = box.key.smooth && box.key.host == nil ? (content.width - box.size.width) / 2 : ((content.width - box.size.width) / 2).rounded()
-        case .end: dx = content.width - box.size.width
-        default: dx = 0
-        }
+        let spare = content.width - box.size.width, center = spare / 2
+        let dx = align == .center ? (box.key.smooth && box.key.host == nil ? center : center.rounded()) : align == .end ? spare : 0
         let dy = max(0, ((content.height - box.size.height) / 2).rounded())
         return CGPoint(x: content.minX + max(0, dx), y: content.minY + dy)
     }
@@ -2484,32 +2478,30 @@ final class TextLayer: LoomLayer {
     private func updateDust(_ box: TextBox) {
         let key = revealing.map { _ in TextRasterizer.key(box, color, bounds.size, contentsScale, inset, align, rasterSpace) }
         if let key, revealing?.layoutKey == key { return }
-        guard revealing != nil || (!revealed && !box.spoilers.isEmpty) else {
-            if !dust.isEmpty { removeDust() }
-            return
-        }
+        guard revealing != nil || (!revealed && !box.spoilers.isEmpty) else { return removeDust() }
         let o = TextLayer.origin(box, bounds: bounds, inset: inset, align: align)
-        let rects = box.spoilerRects().map { $0.offsetBy(dx: o.x, dy: o.y) }
         LoomLayerTransaction.begin(animated: false)
         let moving = revealing?.layoutKey?.box == box.serial && revealing?.layoutKey?.color == color
         if let revealing, let key { updateReveal(revealing, box: box, key: key) }
-        while dust.count > rects.count { dust.removeLast().retireFromSuperlayer() }
-        if revealing == nil, dust.isEmpty, let r = renderer {
-            r.spoilerLayers.add(self)
-            dustFrozen = r.dustFrozen
-        }
-        while revealing == nil, dust.count < rects.count {
-            let d = SpoilerDust.make()
-            SpoilerDust.freeze(d, dustFrozen)
-            addSublayer(d)
-            dust.append(d)
-        }
-        let dustColor = box.hostSpoilerColor ?? color
-        for (d, r) in zip(dust, rects) {
-            if moving { d.position = r.origin }
-            else { SpoilerDust.update(d, rect: r, color: dustColor) }
-        }
+        if revealing == nil, dust.isEmpty, let r = renderer { r.spoilerLayers.add(self); dustFrozen = r.dustFrozen }
+        Self.placeDust(&dust, in: self, box: box, at: o, color: color, frozen: dustFrozen, adding: revealing == nil, moving: moving)
         LoomLayerTransaction.commit()
+    }
+
+    static func placeDust(_ dust: inout [CAEmitterLayer], in parent: CALayer, box: TextBox, at origin: CGPoint, color: CGColor, frozen: Bool, adding: Bool = true, moving: Bool = false) {
+        let rects = box.spoilerRects()
+        while dust.count > rects.count { dust.removeLast().retireFromSuperlayer() }
+        while adding, dust.count < rects.count {
+            let layer = SpoilerDust.make()
+            SpoilerDust.freeze(layer, frozen)
+            parent.addSublayer(layer)
+            dust.append(layer)
+        }
+        for (layer, area) in zip(dust, rects) {
+            let rect = area.offsetBy(dx: origin.x, dy: origin.y)
+            if moving { layer.position = rect.origin }
+            else { SpoilerDust.update(layer, rect: rect, color: box.hostSpoilerColor ?? color) }
+        }
     }
 
     private var holdsEmoji: Bool { emoji?.isEmpty == false }
@@ -2518,8 +2510,7 @@ final class TextLayer: LoomLayer {
     func rehostEmoji(in view: LoomHost?) { emoji?.rehost(in: view) }
 
     private func removeDust() {
-        for d in dust { d.retireFromSuperlayer() }
-        dust = []
+        while let layer = dust.popLast() { layer.retireFromSuperlayer() }
     }
 
     private static let emojiRevealKey = "loom.emojiReveal"
@@ -2576,19 +2567,12 @@ final class TextLayer: LoomLayer {
 final class LiveTextLayer: LoomMotionLayer {
     struct Key: Hashable {
         var box: UInt64
-        let ink: Int
-        let color: CGColor
-        let size: CGSize
-        let scale: CGFloat
-        let offset: CGPoint
-        let space: CGColorSpace
+        let ink: Int, color: CGColor, size: CGSize, scale: CGFloat, offset: CGPoint, space: CGColorSpace
 
         func hash(into h: inout Hasher) {
             h.combine(box)
-            h.combine(size.width)
-            h.combine(size.height)
-            h.combine(offset.x)
-            h.combine(offset.y)
+            h.combine(size.width); h.combine(size.height)
+            h.combine(offset.x); h.combine(offset.y)
         }
 
         static func == (l: Key, r: Key) -> Bool {

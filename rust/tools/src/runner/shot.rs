@@ -361,6 +361,9 @@ impl<'a> HostedShot<'a> {
             if !display.is_complete() {
                 return Err("could not prepare complete screenshot display".into());
             }
+            display
+                .append_field_labels(&screen.viewport.page, &screen.runtime)
+                .map_err(|error| format!("could not prepare screenshot: {error:?}"))?;
             let session_id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
             let frame = PageSnapshot {
                 session_id,

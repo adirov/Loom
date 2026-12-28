@@ -85,6 +85,7 @@ pub(crate) struct Answers {
     press: Option<(u32, Style)>,
     down: Option<(u32, bool)>,
     fades: Vec<(u32, PressFade)>,
+    interrupted: Option<(u32, PressFade)>,
     scales: Vec<Scale>,
     ripples: Vec<Ripple>,
     pub is_due: bool,
@@ -119,6 +120,7 @@ impl Answers {
         self.press = self.press.filter(|held| held.0 != e);
         self.down = self.down.filter(|held| held.0 != e);
         self.fades.retain(|fade| fade.0 != e);
+        self.interrupted = self.interrupted.filter(|old| old.0 != e);
         self.scales.retain(|scale| scale.element != e);
         self.ripples.retain(|ripple| ripple.element != e);
     }
@@ -195,13 +197,19 @@ impl Answers {
         let turned = |fade: &PressFade, to| PressFade { from: fade.opacity(time, false), to, start: time };
         for (e, fade) in &mut self.fades {
             if fade.to < 1.0 && held.is_none_or(|held| held.0 != *e) {
-                *fade = turned(fade, 1.0);
+                *fade = match self.interrupted.take() {
+                    Some((id, old)) if id == *e && fade.start == time => old,
+                    _ => turned(fade, 1.0),
+                };
             }
         }
         self.fades.retain(|(_, fade)| fade.to != 1.0 || fade.is_running(time, false));
         if let Some((e, to)) = held {
             match self.fades.iter_mut().find(|fade| fade.0 == e) {
-                Some((_, fade)) if fade.to != to => *fade = turned(fade, to),
+                Some((_, fade)) if fade.to != to => {
+                    self.interrupted = (fade.to == 1.0).then_some((e, *fade));
+                    *fade = turned(fade, to);
+                }
                 None if to != 1.0 => self.fades.push((e, PressFade { from: 1.0, to, start: time })),
                 _ => {}
             }
@@ -252,22 +260,38 @@ fn is_busy(session: &Session<'_>, instance: u32) -> Result<bool> {
 }
 
 impl PageLayout {
-    fn holds_pressed_glass(&self, session: &Session<'_>, e: u32) -> Result<bool> {
+    fn ancestor_pressed(&self, session: &Session<'_>, e: u32) -> Result<Option<u32>> {
         for &child in self.layout.tree.children(e) {
-            if glass_answers(session, self.instance_of(child))?.1
-                || self.layout.tree.n(child).kind.transparent() && self.holds_pressed_glass(session, child)?
+            let at = self.instance_of(child);
+            if glass_answers(session, at)?.1 {
+                return Ok(Some(at));
+            }
+            if self.layout.tree.n(child).kind.transparent()
+                && let Some(at) = self.ancestor_pressed(session, child)?
             {
-                return Ok(true);
+                return Ok(Some(at));
             }
         }
-        Ok(false)
+        Ok(None)
+    }
+
+    pub(crate) fn pressed_glass(&self, session: &Session<'_>, e: u32) -> Result<Option<u32>> {
+        let mut at = e;
+        while at != NIL {
+            let instance = self.instance_of(at);
+            if glass_answers(session, instance)?.0 {
+                return Ok(Some(instance));
+            }
+            at = self.layout.tree.n(at).parent;
+        }
+        self.ancestor_pressed(session, e)
     }
 
     fn answer_style(&mut self, session: &Session<'_>, e: u32) -> Result<Style> {
         let mut style = Style {
             kind: self.layout.tree.n(e).kind,
             is_blocked: false,
-            on_glass: self.holds_pressed_glass(session, e)?,
+            on_glass: self.pressed_glass(session, e)?.is_some(),
             has_color: false,
             ripple: Ink::NONE,
             scale: 1.0,
@@ -277,7 +301,6 @@ impl PageLayout {
         while at != NIL {
             let instance = self.instance_of(at);
             style.is_blocked |= is_busy(session, instance)?;
-            style.on_glass |= glass_answers(session, instance)?.0;
             at = self.layout.tree.n(at).parent;
         }
         let values = session.values();

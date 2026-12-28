@@ -76,12 +76,29 @@ fn a_single_identity_blur_binds_its_source_without_a_piece() {
 #[test]
 fn fill_resources_carry_the_rust_program_arguments_and_leave_the_node_addressable() {
     let page = motion_tests::page(include_str!("../../../runtime/tests/fixtures/shader-update.txt").trim());
+    check_shader_resources(page, 29);
+}
+
+#[test]
+fn scatter_binds_its_program_and_keeps_the_source_group() {
+    let page = motion_tests::test_page(r##"
+        ZStack { Rect().fill("#3187ee") }.frame(width: 90, height: 30)
+            .layerEffect("scatter", [1], [0.444], [1, 0], [168, 0.5], [0, -480], [0.35, 0.75, 0.7, 0.356], animated: true)
+    "##);
+    check_shader_resources(page, 41);
+}
+
+fn check_shader_resources(page: u64, kind: u32) {
     let mut presenter = Presenter::default();
     let tree = crate::page::with_display(page, |s, labels| presenter.collect_frame(s, 2., &mut None, Some(labels)))
         .flatten().unwrap();
-    let plates: Vec<_> = tree.nodes.iter().map(|(_, n)| n).filter(|n| n.style.kind == 29).collect();
+    let plates: Vec<_> = tree.nodes.iter().map(|(_, n)| n).filter(|n| n.style.kind == kind).collect();
     assert!(!plates.is_empty());
     for node in plates {
+        if kind == 41 {
+            assert_eq!(node.name, "scatter");
+            assert!(!node.children.is_empty());
+        }
         assert_ne!(node.instance, node.resource_instance);
         let mut bytes = [0; 8192];
         let reply = crate::page::element_into(page, node.resource_instance, &mut bytes);

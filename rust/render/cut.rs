@@ -1,5 +1,270 @@
-use super::{Batch, Error, Quad, Stage, exit_groups::Whole, placement, rect};
-use loom_render::{clip::RoundedRect, geometry::Edges};
+use super::super::{self as host, MAX_ITEMS};
+use super::{
+    Batch, BoxShape, CornerCurve, Error, Fill, Frame, Item, LoomSpeck, Quad, Shape, Stage,
+    corners, exit_groups::{Whole, look}, faded, placement, rect, stage, transform,
+};
+use gpui::{Bounds, Pixels, px, rgba};
+use loom_render::{
+    clip::RoundedRect,
+    geometry::{Affine, Edges},
+};
+
+#[cfg(test)]
+thread_local! {
+    static CUT_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(super) fn take_cut_calls() -> usize {
+    CUT_CALLS.with(|c| c.replace(0))
+}
+
+fn flush_dots(stage: &mut Stage, clip: Bounds<Pixels>, dots: &mut Vec<LoomSpeck>) {
+    if dots.is_empty() {
+        return;
+    }
+    if stage.frame.items.len() >= MAX_ITEMS {
+        dots.clear();
+        stage.replay.cull(Some(&clip));
+        return;
+    }
+    let mut next = stage.take_specks();
+    std::mem::swap(dots, &mut next);
+    stage.frame.specks += next.len();
+    stage.frame.items.push(Item {
+        clip,
+        curve: CornerCurve::Circular,
+        shape: Shape::Specks(next),
+    });
+}
+
+fn emit_plain(
+    stage: &mut Stage,
+    visible: Bounds<Pixels>,
+    dots: &mut Vec<LoomSpeck>,
+    culled: &mut bool,
+    blend: Option<super::super::Blend>,
+    frame: Frame,
+    color: u32,
+) {
+    let [x, y, w, h] = placement(frame);
+    let bounds = rect(x, y, w, h);
+    if !bounds.intersects(&visible) {
+        *culled = true;
+        return;
+    }
+    if let Some(blend) = blend {
+        if stage.frame.items.len() < MAX_ITEMS {
+            stage.filled_quad(
+                bounds,
+                corners(0., 0., 0., 0.),
+                Fill::Solid(rgba(color).into()),
+                gpui::Edges::all(px(0.)),
+                rgba(0).into(),
+                visible,
+                CornerCurve::Circular,
+                Some(blend),
+            );
+        } else {
+            *culled = true;
+        }
+    } else {
+        dots.push(LoomSpeck { x, y, w, h, color });
+    }
+}
+
+pub(super) struct PlainQuads<'a, 'b, 'c> {
+    target: PlainTarget<'a, 'b, 'c>,
+}
+
+enum PlainTarget<'a, 'b, 'c> {
+    Turned {
+        batch: &'a mut Batch<'b>,
+        transform: Affine,
+        opacity: f64,
+    },
+    Straight {
+        batch: &'a mut Batch<'b>,
+        stage: &'c mut Stage,
+        transform: Affine,
+        is_identity: bool,
+        opacity: f64,
+        scale: f64,
+        unit_scale: bool,
+        no_blend: bool,
+        visible: Bounds<Pixels>,
+        outer: Edges,
+        safe: Edges,
+        vis_safe: Edges,
+        dots: Vec<LoomSpeck>,
+        culled: bool,
+    },
+}
+
+impl PlainQuads<'_, '_, '_> {
+    pub(super) fn remaining(&self) -> usize {
+        match &self.target {
+            PlainTarget::Turned { batch, .. } | PlainTarget::Straight { batch, .. } => {
+                batch.remaining
+            }
+        }
+    }
+
+    pub(super) fn spend(&mut self, count: usize) -> Result<(), Error> {
+        match &mut self.target {
+            PlainTarget::Turned { batch, .. } | PlainTarget::Straight { batch, .. } => {
+                batch.spend(count)
+            }
+        }
+    }
+
+    #[inline]
+    pub(super) fn push(&mut self, frame: Frame, color: u32) -> Result<(), Error> {
+        match &mut self.target {
+            PlainTarget::Turned { transform, opacity, .. } => {
+                let color = faded(color, *opacity);
+                if color & 255 == 0 {
+                    return Ok(());
+                }
+                let quad = Quad {
+                    shape: BoxShape { frame, ..Default::default() },
+                    color,
+                    ..Default::default()
+                };
+                transform::contour(quad, 0., *transform);
+                host::loom_path_fill(color, false);
+                Ok(())
+            }
+            PlainTarget::Straight {
+                batch,
+                stage,
+                transform,
+                is_identity,
+                opacity,
+                scale,
+                unit_scale,
+                no_blend,
+                visible,
+                outer,
+                safe,
+                vis_safe,
+                dots,
+                culled,
+            } => {
+                let color = faded(color, *opacity);
+                if color & 255 == 0 {
+                    return Ok(());
+                }
+                let area = if *is_identity {
+                    frame
+                } else {
+                    transform.bounds(frame)
+                };
+                if batch.depth == 0 {
+                    emit_plain(stage, *visible, dots, culled, batch.blend, area, color);
+                    return Ok(());
+                }
+                let edges = Edges::frame(area).device(*scale, false);
+                if *no_blend
+                    && edges.left >= vis_safe.left
+                    && edges.right <= vis_safe.right
+                    && edges.top >= vis_safe.top
+                    && edges.bottom <= vis_safe.bottom
+                    && edges.right > edges.left
+                    && edges.bottom > edges.top
+                {
+                    let (x, y, w, h) = if *unit_scale {
+                        (
+                            edges.left as f32,
+                            edges.top as f32,
+                            (edges.right - edges.left) as f32,
+                            (edges.bottom - edges.top) as f32,
+                        )
+                    } else {
+                        let x = edges.left / *scale;
+                        let y = edges.top / *scale;
+                        (
+                            x as f32,
+                            y as f32,
+                            (edges.right / *scale - x) as f32,
+                            (edges.bottom / *scale - y) as f32,
+                        )
+                    };
+                    dots.push(LoomSpeck { x, y, w, h, color });
+                    return Ok(());
+                }
+                if !edges.positive()
+                    || edges.right <= outer.left
+                    || edges.left >= outer.right
+                    || edges.bottom <= outer.top
+                    || edges.top >= outer.bottom
+                {
+                    return Ok(());
+                }
+                let inside_safe = edges.left >= safe.left
+                    && edges.right <= safe.right
+                    && edges.top >= safe.top
+                    && edges.bottom <= safe.bottom;
+                let reaches = !inside_safe
+                    && batch.clips[..batch.depth].iter().any(|clip| {
+                        let shared = edges.intersect(clip.rect);
+                        shared.positive() && clip.reaches(shared)
+                    });
+                if !reaches {
+                    emit_plain(
+                        stage,
+                        *visible,
+                        dots,
+                        culled,
+                        batch.blend,
+                        edges.points(*scale),
+                        color,
+                    );
+                    return Ok(());
+                }
+                flush_dots(stage, *visible, dots);
+                let quad = Quad {
+                    shape: BoxShape { frame: area, ..Default::default() },
+                    color,
+                    ..Default::default()
+                };
+                let cut = Cut {
+                    view: RoundedRect {
+                        rect: edges,
+                        radii: [0.; 4],
+                        smooth: false,
+                    },
+                    mask: None,
+                    border: 0.,
+                    stops: [0., 1.],
+                    quad,
+                };
+                let start = stage.frame.items.len();
+                batch.cut(stage, cut, 1., batch.depth)?;
+                batch.remember(stage, start, quad, 1.);
+                Ok(())
+            }
+        }
+    }
+
+    fn finish(&mut self) {
+        if let PlainTarget::Straight {
+            stage,
+            visible,
+            dots,
+            culled,
+            ..
+        } = &mut self.target
+        {
+            flush_dots(stage, *visible, dots);
+            let taken = std::mem::take(dots);
+            stage.return_specks(taken);
+            if *culled {
+                stage.replay.cull(Some(visible));
+            }
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 struct Cut {
@@ -26,7 +291,101 @@ impl Cut {
     }
 }
 
-impl Batch<'_> {
+impl<'b> Batch<'b> {
+    pub(super) fn plain_quads(
+        &mut self,
+        transform: Affine,
+        opacity: f64,
+        count_hint: usize,
+        emit: impl FnOnce(&mut PlainQuads<'_, 'b, '_>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        if opacity <= 0. {
+            return Ok(());
+        }
+        if !transform.straight() {
+            let visible = stage(|s| s.visible_clip(None).is_some());
+            if !visible {
+                return Ok(());
+            }
+            let mut target = PlainQuads {
+                target: PlainTarget::Turned {
+                    batch: self,
+                    transform,
+                    opacity,
+                },
+            };
+            return emit(&mut target);
+        }
+        stage(|stage| {
+            let Some(visible) = stage.visible_clip(None) else {
+                return Ok(());
+            };
+            let scale = f64::from(stage.scale);
+            let mut outer = Edges {
+                left: f64::NEG_INFINITY,
+                top: f64::NEG_INFINITY,
+                right: f64::INFINITY,
+                bottom: f64::INFINITY,
+            };
+            let mut safe = outer;
+            if self.depth > 0 {
+                for clip in &self.clips[..self.depth] {
+                    outer = outer.intersect(clip.rect);
+                    let r = clip.radii.into_iter().fold(0., f64::max);
+                    safe = safe.intersect(Edges {
+                        left: clip.rect.left + r,
+                        top: clip.rect.top + r,
+                        right: clip.rect.right - r,
+                        bottom: clip.rect.bottom - r,
+                    });
+                }
+                if !outer.positive() {
+                    stage.replay.cull(Some(&visible));
+                    return Ok(());
+                }
+            }
+            let vis_safe = safe.intersect(Edges {
+                left: f64::from(f32::from(visible.origin.x)) * scale + 1.,
+                top: f64::from(f32::from(visible.origin.y)) * scale + 1.,
+                right: f64::from(f32::from(visible.origin.x + visible.size.width)) * scale - 1.,
+                bottom: f64::from(f32::from(visible.origin.y + visible.size.height)) * scale - 1.,
+            });
+            let reserve = count_hint.min(MAX_ITEMS);
+            let no_blend = self.blend.is_none();
+            let dots = if no_blend {
+                let mut pooled = stage.take_specks();
+                if pooled.capacity() < reserve {
+                    pooled.reserve(reserve - pooled.len());
+                }
+                pooled
+            } else {
+                stage.frame.items.reserve(reserve);
+                Vec::new()
+            };
+            let mut target = PlainQuads {
+                target: PlainTarget::Straight {
+                    batch: self,
+                    stage,
+                    transform,
+                    is_identity: transform == Affine::IDENTITY,
+                    opacity,
+                    scale,
+                    unit_scale: scale == 1.0,
+                    no_blend,
+                    visible,
+                    outer,
+                    safe,
+                    vis_safe,
+                    dots,
+                    culled: false,
+                },
+            };
+            let res = emit(&mut target);
+            target.finish();
+            res
+        })
+    }
+
     pub(super) fn quad(
         &mut self,
         stage: &mut Stage,
@@ -49,17 +408,34 @@ impl Batch<'_> {
             stops: [0., 1.],
             quad,
         };
-        let (start, clip) = (stage.frame.items.len(), stage.clips.last().copied());
+        let start = stage.frame.items.len();
         self.cut(stage, cut, opacity, self.depth)?;
-        let items = start..stage.frame.items.len();
-        if self.keeps_wholes
-            && !items.is_empty()
-            && quad.gradient.is_none()
-            && self.clips[..self.depth].iter().any(|clip| clip.reaches(cut.view.rect))
-        {
-            self.wholes.push(Whole { items, quad, opacity, depth: self.depth, clip });
-        }
+        self.remember(stage, start, quad, opacity);
         Ok(())
+    }
+
+    fn remember(&mut self, stage: &Stage, start: usize, quad: Quad, opacity: f64) {
+        if self.keeps_wholes
+            && quad.gradient.is_none()
+            && self.blend.is_none()
+            && let Some(look) = look(&stage.frame.items[start..])
+        {
+            self.wholes.push(Whole {
+                items: start..stage.frame.items.len(),
+                quad,
+                opacity,
+                depth: self.depth,
+                round: self.innermost(),
+                clips: (stage.clips.len(), stage.clips.last().copied()),
+                opened: self.opened.clone(),
+                look,
+                inner: None,
+            });
+        }
+    }
+
+    pub(super) fn innermost(&self) -> Option<RoundedRect> {
+        self.clips[..self.depth].last().copied()
     }
 
     fn cut(
@@ -69,6 +445,8 @@ impl Batch<'_> {
         opacity: f64,
         depth: usize,
     ) -> Result<(), Error> {
+        #[cfg(test)]
+        CUT_CALLS.with(|c| c.set(c.get() + 1));
         if cut.mask.is_some_and(|m| !m.positive()) {
             return Ok(());
         }

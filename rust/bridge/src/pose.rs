@@ -1,4 +1,4 @@
-use crate::terrain_particles::rig::{LoomRigPose, LoomRigQuaternion};
+use crate::terrain_particles::rig::LoomRigPose;
 use crate::{LoomBridgeAnswer, find, keep};
 use loom_model_poses::{Clip, Mode, Scratch};
 use loom_terrain_particles::rig::LocalPose;
@@ -36,14 +36,6 @@ pub struct LoomPoseSample {
     time: f32,
     weight: f32,
     mode: u32,
-}
-
-#[repr(C)]
-#[derive(Default)]
-pub struct LoomPoseInterval {
-    from: usize,
-    to: usize,
-    share: f32,
 }
 
 struct Set {
@@ -206,15 +198,6 @@ pub fn evaluate(
         }
         true
     })
-}
-
-pub fn interval(times: &[f32], time: f32) -> LoomPoseInterval {
-    let (from, to, share) = loom_model_poses::interval(times, time);
-    LoomPoseInterval { from, to, share }
-}
-
-pub fn slerp(a: LoomRigQuaternion, b: LoomRigQuaternion, weight: f32) -> LoomRigQuaternion {
-    loom_model_poses::slerp(a.into(), b.into(), weight).into()
 }
 
 #[test]

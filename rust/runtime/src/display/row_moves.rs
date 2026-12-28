@@ -11,6 +11,11 @@ pub(crate) struct RowMoves {
     queued: Queued,
     leaving: Vec<Leaving>,
     lifts: Vec<Lift>,
+    pub(super) watched: Vec<InstanceId>,
+    pub(super) ghosts: Vec<(Leaving, f64)>,
+    pub(super) dropped: Vec<InstanceId>,
+    dropping: Vec<InstanceId>,
+    pub(super) cut: Option<u32>,
     color: Option<Rgba>,
     time: f64,
 }
@@ -42,7 +47,7 @@ pub(super) struct Leaving {
     pub id: InstanceId,
     pub curve: Curve,
     pub place: [f64; 2],
-    pub under: View,
+    pub under: Option<View>,
 }
 
 struct Place {
@@ -52,12 +57,25 @@ struct Place {
 }
 
 impl RowMoves {
-    pub fn has_leaving(&self) -> bool {
-        !self.leaving.is_empty()
-    }
-
     pub(super) fn leaving(&self, id: u64) -> Option<Leaving> {
         self.leaving.iter().find(|leaving| leaving.id.0 == id).copied()
+    }
+
+    pub fn drops(&self, id: u64) -> bool {
+        self.dropping.iter().any(|dropped| dropped.0 == id)
+    }
+
+    pub(super) fn start_ghosts(&mut self, time: f64) {
+        self.dropping = std::mem::take(&mut self.dropped);
+        for (mut leaving, start) in self.ghosts.drain(..) {
+            leaving.curve.delay = start - time;
+            self.watched.retain(|&id| id != leaving.id);
+            self.leaving.push(leaving);
+        }
+    }
+
+    pub(super) fn has_ghosts(&self) -> bool {
+        !self.watched.is_empty() || !self.leaving.is_empty()
     }
 
     pub fn backs_lifted(&self, fill: Tone) -> Tone {
@@ -127,7 +145,7 @@ impl PageLayout {
             }
             if old.is_seen {
                 let under = self.view(under);
-                leaving.extend(parts.into_iter().map(|(part, place)| (part, Leaving { id: part.id, curve, place, under })));
+                leaving.extend(parts.into_iter().map(|(part, place)| (part, Leaving { id: part.id, curve, place, under: Some(under) })));
             } else {
                 coming.extend(drawn.iter().map(|&part| self.view(part)));
             }

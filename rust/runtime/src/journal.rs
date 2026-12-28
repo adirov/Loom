@@ -14,6 +14,72 @@ pub enum Moment<'a> {
     Delivered { slot: SlotId, value: Value },
 }
 
+/// Watches the actions a page performs: its handlers and the actions of the elements that were activated.
+#[cfg(feature = "probe")]
+pub trait Trace {
+    fn performed(&self, values: Values<'_>, action: u32, element: Value, arguments: &[Value]);
+    fn delivered(&self, values: Values<'_>, slot: u32, value: Value);
+}
+
+#[cfg(feature = "probe")]
+mod tracing {
+    use super::{Trace, Value, Values};
+    use std::{cell::RefCell, rc::Rc};
+
+    thread_local! {
+        static TRACE: RefCell<Option<Rc<dyn Trace>>> = const { RefCell::new(None) };
+    }
+
+    pub struct Tracing(());
+
+    impl Tracing {
+        pub fn start(trace: Rc<dyn Trace>) -> Self {
+            TRACE.set(Some(trace));
+            Self(())
+        }
+    }
+
+    impl Drop for Tracing {
+        fn drop(&mut self) {
+            TRACE.set(None);
+        }
+    }
+
+    pub(crate) fn watching() -> bool {
+        TRACE.with_borrow(Option::is_some)
+    }
+
+    pub(crate) fn delivered(values: Values<'_>, slot: u32, value: Value) {
+        if let Some(trace) = TRACE.with_borrow(Clone::clone) {
+            trace.delivered(values, slot, value)
+        }
+    }
+
+    pub(crate) fn performed(values: Values<'_>, action: u32, element: Value, arguments: &[Value]) {
+        if let Some(trace) = TRACE.with_borrow(Clone::clone) {
+            trace.performed(values, action, element, arguments)
+        }
+    }
+}
+#[cfg(not(feature = "probe"))]
+mod tracing {
+    use super::{Value, Values};
+
+    #[inline(always)]
+    pub(crate) fn performed(_: Values<'_>, _: u32, _: Value, _: &[Value]) {}
+
+    #[inline(always)]
+    pub(crate) fn watching() -> bool {
+        false
+    }
+
+    #[inline(always)]
+    pub(crate) fn delivered(_: Values<'_>, _: u32, _: Value) {}
+}
+#[cfg(feature = "probe")]
+pub use tracing::Tracing;
+pub(crate) use tracing::{delivered, performed, watching};
+
 #[cfg(feature = "probe")]
 mod recording {
     use super::{Moment, Value, Values};

@@ -1,7 +1,11 @@
 import CLoomBridge
 import Foundation
 
+#if LOOM_NO_SWIFT_ENGINE
+package let loomRustOnly = true
+#else
 package let loomRustOnly = ProcessInfo.processInfo.environment["TG_RUST_ONLY"] == "1"
+#endif
 package let loomRustGeometry = loomRustOnly || ProcessInfo.processInfo.environment["TG_RUST_UI"] != "0"
 
 private extension LoomControlRect {

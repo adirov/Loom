@@ -52,3 +52,74 @@ VStack {
     assert!(run(&["--all", "--jobs", "13"]).is_err());
     fs::remove_dir_all(root).unwrap()
 }
+
+#[test]
+fn changed_survey_keeps_tracked_paths_relative_to_the_selected_project() {
+    use std::{
+        path::PathBuf,
+        process::{self, Command},
+        time::{SystemTime, UNIX_EPOCH},
+    };
+    struct Fixture(PathBuf);
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let root = Fixture(std::env::temp_dir().join(format!(
+        "loom-survey-git-{}-{}",
+        process::id(),
+        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+    )));
+    let project = root.0.join("apps/star");
+    fs::create_dir_all(&project).unwrap();
+    let tracked = project.join("welcome.loom");
+    let new = project.join("new.loom");
+    let outside = root.0.join("outside.loom");
+    let page = include_str!("../../../Devkit/desktop/demo/welcome.loom");
+    fs::write(&tracked, page).unwrap();
+    fs::write(project.join("other.loom"), "Text(\"Other\")").unwrap();
+    fs::write(&outside, "Text(\"Outside\")").unwrap();
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(&root.0)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "git {args:?}: {output:?}");
+    };
+    git(&["init", "-q"]);
+    git(&["add", "."]);
+    git(&[
+        "-c", "user.name=Local fixture", "-c", "user.email=fixture@example.invalid", "-c",
+        "commit.gpgsign=false", "commit", "-qm", "fixture",
+    ]);
+    let run = |folder: &std::path::Path, pick: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_loom-tools"))
+            .arg("survey")
+            .arg(folder)
+            .args([pick, "--cases", "default", "--open-only", "--json"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let text = std::str::from_utf8(&output.stdout).unwrap();
+        json::parse(text.lines().last().unwrap()).unwrap()
+    };
+    let counts = |summary: loom_tools::Value| {
+        (summary.integer("screens"), summary.integer("cases"))
+    };
+    let wanted = |n| (Some(n), Some(n));
+    assert_eq!(counts(run(&project, "--all")), wanted(2));
+    assert_eq!(counts(run(&project, "--changed")), wanted(0));
+    fs::write(&outside, "Text(\"Outside edit\")").unwrap();
+    assert_eq!(counts(run(&project, "--changed")), wanted(0));
+    fs::write(&new, "Text(\"New\")").unwrap();
+    assert_eq!(counts(run(&project, "--changed")), wanted(1));
+    fs::write(&tracked, format!("{page}\n// tracked edit\n")).unwrap();
+    assert_eq!(counts(run(&root.0, "--changed")), wanted(3));
+    assert_eq!(counts(run(&project, "--changed")), wanted(2));
+    fs::remove_file(new).unwrap();
+    assert_eq!(counts(run(&project, "--changed")), wanted(1));
+    git(&["add", "apps/star/welcome.loom"]);
+    assert_eq!(counts(run(&project, "--changed")), wanted(1));
+}

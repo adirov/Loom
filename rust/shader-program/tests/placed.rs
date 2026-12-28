@@ -105,3 +105,56 @@ fn layer_budget_charges_the_whole_tile_only_once() {
     assert!(!next.add(&mut p, 1, 0., &arguments));
     assert_eq!(layer.allocated_pixels(), 1);
 }
+
+#[test]
+fn a_group_of_places_and_the_edges_of_its_pictures_are_the_same_as_one_by_one() {
+    let at = |i| Expr::Swizzle(Box::new(Expr::Local(0)), vec![i]);
+    let op = |k, a, b| Expr::Binary(k, Box::new(a), Box::new(b));
+    let index = || Expr::Input(Input::InstanceIndex);
+    let wave = |scale: f32| Expr::Intrinsic(Intrinsic::Sin, vec![op(Binary::Multiply, index(), Expr::Float(scale))]);
+    let spot = |scale| op(Binary::Add, Expr::Float(20.), op(Binary::Multiply, wave(scale), Expr::Float(19.)));
+    let column = |items: Vec<Expr>| Expr::Construct(Type::FLOAT4, items);
+    let place = |opacity: f32| {
+        Stmt::Result(Some(Expr::Construct(
+            Type::matrix(4),
+            vec![
+                column(vec![spot(1.7), spot(2.3), op(Binary::Add, Expr::Float(5.), wave(0.9)), index()]),
+                column(vec![Expr::Float(0.5), wave(3.1), wave(0.4), Expr::Float(0.7)]),
+                column(vec![Expr::Float(1.); 4]),
+                column(vec![Expr::Float(opacity), Expr::Float(0.), Expr::Float(0.), Expr::Float(0.)]),
+            ],
+        )))
+    };
+    let is_late = op(Binary::Greater, wave(1.1), Expr::Float(0.2));
+    let program = |kind: Kind, locals, body| Program {
+        kind,
+        globals: vec![],
+        global_values: vec![],
+        functions: vec![Function { parameters: 0, locals, returns: kind.returns(), body }],
+    };
+    let placer = program(Kind::Place, vec![], vec![Stmt::Branch(is_late, vec![place(0.)], vec![place(0.8)])]);
+    let slope = Expr::Intrinsic(Intrinsic::Fwidth, vec![at(0)]);
+    let edge = Expr::Intrinsic(Intrinsic::Max, vec![slope, op(Binary::Multiply, at(0), at(1))]);
+    let color = column(vec![edge, at(0), at(1), Expr::Float(0.6)]);
+    let fragment = program(
+        Kind::Instance,
+        vec![Type::vector(Scalar::Float, 2)],
+        vec![Stmt::Assign(0, vec![], Expr::Input(Input::InstanceUv)), Stmt::Result(Some(color))],
+    );
+    fn drawn<const N: usize>(fragment: &Program, placer: &Program, count: usize) -> Vec<[f32; 4]> {
+        let mut pixels = vec![[0.; 4]; 41 * 40];
+        let (mut fragment, mut placer) = (Machine::<N>::new(fragment).unwrap(), Machine::<N>::new(placer).unwrap());
+        let batch = Placement { width: 41, height: 40, size: [41., 40.], time: 0., arguments: &[], count };
+        batch.draw(&mut fragment, &mut placer, Target::Dense(&mut pixels), &mut |_, _, _| [0.; 4]);
+        pixels
+    }
+    let mut before = 0;
+    for count in [1, 7, 8, 9, 21] {
+        let alone = drawn::<1>(&fragment, &placer, count);
+        let shown = alone.iter().filter(|pixel| pixel[3] > 0.).count();
+        assert!(shown >= before && shown > 0, "{count} places show {shown} pixels");
+        before = shown;
+        assert_eq!(drawn::<8>(&fragment, &placer, count), alone, "{count} places");
+    }
+    assert!(before > 200);
+}

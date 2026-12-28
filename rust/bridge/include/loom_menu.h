@@ -93,6 +93,8 @@ bool loom_menu_purify(const uint8_t *_Nonnull rows, size_t count, uint8_t *_Nonn
 typedef struct { intptr_t value; bool change, reveal; } LoomMenuSelection;
 LoomMenuSelection loom_menu_selection(intptr_t old, intptr_t next, bool reveal);
 bool loom_menu_shortcut(bool closed, bool active, intptr_t revision, intptr_t current);
+typedef struct { double x, y, share; bool begun; uint8_t step; } LoomMenuWayState;
+LoomMenuWayState loom_menu_way(LoomMenuWayState way, double x, double y, LoomControlRect submenu);
 double loom_menu_delay(uint8_t kind);
 bool loom_menu_ready(bool closed, bool present, intptr_t row, intptr_t actual, intptr_t count);
 bool loom_menu_cancel(intptr_t revision, intptr_t current, intptr_t index, bool inside, intptr_t parent, intptr_t hit);

@@ -37,8 +37,8 @@ def compare(swift, rust):
                 def run(prog):
                     for p in root.iterdir():
                         p.unlink()
-                    (root/"card.loom").write_text(base)
-                    (root/"other.loom").write_text('Text("Other")\n')
+                    (root/"card.loom").write_bytes(base.encode("utf-8"))
+                    (root/"other.loom").write_bytes(b'Text("Other")\n')
                     r=subprocess.run([prog,*args,*flags],capture_output=True,timeout=60,cwd=tmp)
                     return r.returncode,r.stdout,r.stderr,{p.name:p.read_bytes() for p in root.iterdir()}
                 a,b=map(run,(swift,rust))

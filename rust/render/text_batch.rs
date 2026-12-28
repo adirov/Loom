@@ -504,7 +504,7 @@ fn remember_recent(state: &mut super::State, block: std::rc::Rc<super::Block>) {
     let Some(source) = block.source.as_ref() else {
         return;
     };
-    if source.text.len() > super::MAX_CACHED_TEXT {
+    if source.is_outdated.get() || source.text.len() > super::MAX_CACHED_TEXT {
         return;
     }
     let key = source.key;

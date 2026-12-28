@@ -36,11 +36,13 @@ extension LoomView {
         return total
     }
 
-    func followAncestorTransforms(_ control: LoomNativeControl, _ e: Element) {
+    func followAncestorTransforms(_ control: LoomNativeControl, _ e: Element) { applyNativePose(ancestorTransform(of: e), to: control) }
+
+    func applyNativePose(_ pose: LoomTransform3D, to control: LoomNativeControl) {
         let view = control.view
         if view.layer == nil { view.wantsLayer = true }
         guard let layer = view.layer else { return }
-        let transform = nativeLayerTransform(ancestorTransform(of: e), for: control)
+        let transform = nativeLayerTransform(pose, for: control)
         guard LoomTransform3D(layer.transform) != transform else { return }
         LoomLayerTransaction.still { layer.transform = .init(transform) }
     }

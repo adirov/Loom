@@ -145,11 +145,31 @@ impl PageLayout {
     }
 
     pub fn can_follow_row_moves(&self, list: u32) -> bool {
-        self.is_left_out(list, true) || self.window(list, Size::default()).is_some_and(|w| !w.across && w.scroll.is_some())
+        self.is_left_out(list, true) || !self.layout.tree.is_lazy(list) || self.window(list, Size::default()).is_some_and(|w| !w.across && w.scroll.is_some())
     }
 
-    pub fn visible_row_place(&self, list: u32, index: usize) -> Option<(f64, f64, crate::model::Frame)> {
+    fn rows_span(&self, e: u32) -> Option<(f64, f64)> {
+        let node = self.layout.tree.n(e);
+        if !node.kind.transparent() {
+            let frame = self.frame_in_page(e);
+            return Some((frame.y, frame.y + frame.height));
+        }
+        self.layout.tree.children(e).iter().filter_map(|&kid| self.rows_span(kid)).reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+    }
+
+    fn placed_row(&self, row: u32) -> Option<(f64, f64, crate::model::Frame)> {
+        let tree = &self.layout.tree;
+        let scroll = std::iter::successors(tree.host(row), |&e| tree.host(e)).find(|&e| matches!(tree.n(e).kind, Kind::Scroll | Kind::HScroll))?;
+        let clip = self.frame_in_page(scroll);
+        let (start, end) = self.rows_span(row)?;
+        let top = start - clip.y;
+        (tree.n(scroll).kind == Kind::Scroll && end > start && top < clip.height && end > clip.y)
+            .then_some((top, super::window::position(tree, scroll), clip))
+    }
+
+    pub fn visible_row_place(&self, list: u32, index: usize, row: u32) -> Option<(f64, f64, crate::model::Frame)> {
         if self.is_left_out(list, true) { return None }
+        if !self.layout.tree.is_lazy(list) { return self.placed_row(row) }
         let window = self.window(list, Size::default())?;
         if window.across || window.scroll.is_none() { return None }
         let table = self.layout.tree.rows(list);

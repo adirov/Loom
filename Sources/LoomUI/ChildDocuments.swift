@@ -19,7 +19,7 @@ extension LoomView {
     }
 
     func redrawAll() {
-        renderer.detach(runtime.root)
+        discardDrawing(runtime.root)
         update(force: true)
     }
 }

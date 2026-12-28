@@ -360,8 +360,11 @@ pub(super) fn keep_scene_subtree(
         return None;
     }
     let loops = seen.loop_first as usize..seen.loop_end as usize;
-    let turns = seen.turn_first as usize..seen.turn_end as usize;
-    if !turns.is_empty() && [dx, dy].iter().any(|by| (by * density).fract() != 0.0)
+    let turns = &into.last.turn_origins[seen.turn_first as usize..seen.turn_end as usize];
+    let moves = dx != 0.0 || dy != 0.0;
+    if moves && !turns.is_empty()
+        && ([dx, dy].iter().any(|by| (by * density).fract() != 0.0)
+            || turns.iter().any(|&(at, _)| page.poses.contains_key(&into.last.commands[at].element)))
         || into.last.loops[loops.clone()].iter().any(|(_, known, _)| page.movers.shows_exits || known.is_over(page.movers.time))
     {
         return None;
@@ -415,7 +418,6 @@ pub(super) fn keep_scene_subtree(
         into.commands.reserve_exact(cmd_count.max(into.commands.capacity() / 4));
     }
     into.commands.extend_from_slice(&last.commands[seen.cmd_first as usize..seen.cmd_end as usize]);
-    let moves = dx != 0.0 || dy != 0.0;
     let reindex = cmd_base != seen.cmd_first
         || grad_base != seen.grad_first
         || dash_base != seen.dash_first
@@ -498,18 +500,17 @@ pub(super) fn keep_scene_subtree(
     for (command, known, [x, y]) in &into.last.loops[loops] {
         into.loops.push((at(*command), known.clone(), [x + dx, y + dy]));
     }
-    into.turn_origins.extend(into.last.turn_origins[turns].iter().map(|&(command, [x, y])| (at(command), [x + dx, y + dy])));
+    into.turn_origins.extend(turns.iter().map(|&(command, [x, y])| (at(command), [x + dx, y + dy])));
     let nap_base = page.movers.naps.count();
     page.sleep_on(seen.nap_first, seen.nap_end);
     for swap in &into.last.swaps[seen.swap_first as usize..seen.swap_end as usize] {
         let mut swap = *swap;
         swap.range.start = at(swap.range.start as usize) as u32;
-        swap.base = [swap.base[0] + dx, swap.base[1] + dy];
         shift_frame(&mut swap.shell.frame, dx, dy);
         if let Some((frame, _)) = &mut swap.snapshot {
             shift_frame(frame, dx, dy);
         }
-        into.swaps.keep(swap);
+        into.swaps.keep(page, swap, [dx, dy]);
     }
     let (verb_end, point_end) = into.traces.lens();
     into.kept += cmd_count;

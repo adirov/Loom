@@ -11,7 +11,7 @@ use std::sync::Mutex;
 pub(super) struct World(pub Mutex<Live>);
 
 pub(super) struct Live {
-    pub document: DocumentScene,
+    pub document: Box<DocumentScene>,
     pub clock: SceneClock,
     pub size: [f32; 2],
     pub moved: bool,

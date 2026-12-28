@@ -330,7 +330,7 @@ extension Screen: LoomViewSurface {
     }
 
     public func closeSwipedRow() {
-        painter.swipes.close()
+        closeSwipe()
         loom_host_redraw()
     }
 
@@ -370,7 +370,7 @@ extension Screen: LoomViewSurface {
 
     public func stopGlide(of element: Element) {
         slides[ObjectIdentifier(element)] = nil
-        guard glideOwner?.element === element else { return }
+        guard glideOwner?.element === element || glidesInRust(element) else { return }
         endGlide()
         endLiveScroll()
     }
@@ -1031,6 +1031,12 @@ public final class DesktopStage: LoomWindowSystem {
             clips = clips.map { DesktopStage.mirrored($0, in: container, side) }
         }
 
+        mutating func takeWholePixels(_ scale: CGFloat) {
+            let shown = picture.map { SimpleLayer.wholePixels($0.frame.offsetBy(dx: frame.minX, dy: frame.minY), scale) }
+            (frame, clip) = (SimpleLayer.wholePixels(frame, scale), SimpleLayer.wholePixels(clip, scale))
+            if let shown { picture?.frame = shown.offsetBy(dx: -frame.minX, dy: -frame.minY) }
+        }
+
         mutating func cut(by round: LoomRoundedClip) {
             guard mask == nil else {
                 guard turn == 0, shift == .zero else { return }
@@ -1149,7 +1155,11 @@ public final class DesktopStage: LoomWindowSystem {
         if LoomFont.source == nil { LoomFont.source = DesktopFonts() }
         #endif
         if LoomPictureBackends.current == nil { LoomPictureBackends.current = PicturePixels() }
-        if let palette = try? Palette(file: nil, name: "Day") { LoomTextShapers.current = LabelShaper(palette) }
+        shapeAgain()
+        loom_host_on_fonts {
+            DesktopStage.shapeAgain()
+            RenderWindows.redraw()
+        }
         LoomHostMotion.now = { Shot.uptime + RenderWindows.ahead }
         LoomHostMotion.onNeedsFrame = { RenderWindows.redraw() }
         LoomHostMotion.onNeedsWindowFrame = { RenderWindows.redraw($0) }
@@ -1160,6 +1170,10 @@ public final class DesktopStage: LoomWindowSystem {
         LoomRedrawMarks.show = { loom_show_damage($0) }
         LoomModalMorph.beep = { Screen.beep() }
         LoomModalMorph.arrowCursor = { RenderWindows.current.show(cursor: UInt32(LOOM_CURSOR_ARROW)) }
+    }
+
+    static func shapeAgain() {
+        if let palette = try? Palette(file: nil, name: "Day") { LoomTextShapers.current = LabelShaper(palette) }
     }
 
     private static var stages = LoomWeakSet<DesktopStage>()
@@ -1201,12 +1215,13 @@ public final class DesktopStage: LoomWindowSystem {
 
     public var hasPasteContent = { false }
     public func takesPaste(plain: Bool = false) -> Bool {
+        if menuHearsText { return true }
         if let target = pasteTarget, hasPasteContent() { window.makeFirstResponder(target) }
         return takesTyping && editing?.input.performCommand(plain ? "pasteAsPlainText:" : "paste:") == true
     }
 
     public func openFocusedMenu() -> Bool {
-        guard takesTyping, let (view, input) = editing, let opens = view.onHostSecondaryPointer else { return false }
+        guard takesTyping, !screen.isUnderMenu, let (view, input) = editing, let opens = view.onHostSecondaryPointer else { return false }
         let selection = input.selection, last = selection.length > 0 ? NSRange(location: NSMaxRange(selection) - 1, length: 1) : selection
         guard let rect = input.rect(for: last)?.rect else { return false }
         let ends = [rect.minX, rect.maxX].map { CGPoint(x: $0, y: rect.midY) }, shown = view.visibleRect
@@ -1863,6 +1878,7 @@ public final class DesktopStage: LoomWindowSystem {
         if !shown.isNull, shown.width > 0, shown.height > 0, picture != nil || dust != nil || (layer.paintedFill?.alpha ?? 0) > 0 {
             placed.append(Placed(id: Self.id(layer), fill: layer.paintedFill ?? .clear, document: nil, picture: picture, fade: layer.contentsFade, frame: frame, clip: shown, radius: 0, own: Cut.corners(of: shapes, at: shown), opacity: opacity,
                                  turn: layer.shownTurn, blend: blend, dust: dust))
+            if layer.edgeAntialiasingMask.isEmpty, layer.shownTurn == 0 { placed[placed.count - 1].takeWholePixels(SimpleLayer.screenScale) }
         }
         if !cutsInside, shown == own, layer.shownTurn == 0, layer.cutCorners != nil, let cut = shapes.last { Self.round(&placed[first...], by: cut) }
         let inner = cutsInside ? own : clip, inside = placed.count
@@ -1987,7 +2003,7 @@ public final class DesktopStage: LoomWindowSystem {
 
     public func menuTakesText(_ kind: UInt32, _ text: String) -> Bool {
         guard menuHearsText else { return false }
-        if kind == 1 { return true }
+        if kind == 1 || kind == 4 { return true }
         let isSpace = text == " "
         guard kind == 0 || kind == Screen.repeatedText, isSpace || !LoomMenuNavigation.typed(text).isEmpty else { return false }
         let event = Input(.keyDown, in: window, at: window.mouseLocationOutsideOfEventStream)
@@ -2206,7 +2222,7 @@ public final class DesktopStage: LoomWindowSystem {
         let isHeld = holdsMenu || window.isPressingText || LoomView.holdsOpeningPress && button == (kind == 0 ? 1 : 0)
         if kind == 1 || !isHeld, paneTakesMouse(kind, p, button: button, clicks: clicks, modifiers: modifiers) { return true }
         if kind == 1, let pane = window.focusTarget as? PlacedPane, pane.isReachable { window.makeFirstResponder(nil) }
-        if kind == 1, button == 2, pastesSelection(at: p) { return true }
+        if kind == 1, button == 2, !LoomMenuPresenter.isShown, pastesSelection(at: p) { return true }
         let pressed = editor(window.pressedTextInput)
         if kind == 1 { untouchedSelection = selectedText() }
         let hadMenu = kind == 1 && LoomMenuWindow.accessibilityChildren(of: window.root) != nil

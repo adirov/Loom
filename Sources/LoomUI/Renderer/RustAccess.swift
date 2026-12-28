@@ -5,10 +5,12 @@ import CLoomBridge
 #endif
 
 extension Screen {
+    private func isReadable(_ sensitive: Bool) -> Bool { !(isOutsideAccess && !hidesHostedViews || isWithheld(sensitive)) }
+
     func access(_ focus: Element?, readsSensitive: Bool) -> Access {
         Access(screen: self, type: type, field: painter.field, timeEntry: painter.timeEntry, focus: focus, texts: painter.texts, readsSensitive: readsSensitive,
                hidesText: sequence(first: self, next: \.parent).contains(where: \.isSecret), leavesOut: { [painter, hostLeavesOut] in painter.isHosted($0) || hostLeavesOut($0) }, place: { self.stableLayer($0).then(self.placement) },
-               embedded: { self.documents(in: $0).filter { !($0.isOutsideAccess && !$0.hidesHostedViews || $0.isWithheld(readsSensitive)) } })
+               embedded: { self.documents(in: $0).filter { $0.isReadable(readsSensitive) } })
     }
 
     #if os(Linux) || os(Windows)
@@ -22,7 +24,20 @@ extension Screen {
         if focus == nil, reorder == nil, let inside = placement.inverse?.bounds(area),
            let bytes = try? loom_page_told(page, readsSensitive, Double(inside.minX), Double(inside.minY), Double(inside.width), Double(inside.height)).bytes() {
             var reader = LoomRustReader(bytes, start: 5)
-            if let rows = reader.values() { return rows.compactMap { $0.asList.flatMap { rustNode($0, owner, page) } } }
+            if let rows = reader.values() {
+                var nodes: [Access.Node] = []
+                for case let .list(row) in rows {
+                    if row.count == 6 {
+                        guard let name = row[0].asString, let child = nested[name], child.parent === self, child.isReadable(readsSensitive),
+                              let element = child.hostElement, !hostLeavesOut(element) else { continue }
+                        let frame = CGRect(x: row[2].asDouble ?? 0, y: row[3].asDouble ?? 0, width: row[4].asDouble ?? 0, height: row[5].asDouble ?? 0)
+                        var inner = child.accessNodes(readsSensitive: readsSensitive, in: placement.bounds(frame), isEmbedded: true)
+                        if row[1].isTruthy { for i in inner.indices where !inner[i].busy { inner[i].markBusy(spokenWord("Loading")) } }
+                        nodes += inner
+                    } else if let node = rustNode(row, owner, page) { nodes.append(node) }
+                }
+                return nodes
+            }
         }
         wakeHostedPage()
         return nil
@@ -30,10 +45,10 @@ extension Screen {
 
     private func rustNode(_ row: [Value], _ owner: RustHostedPage, _ page: UInt64) -> Access.Node? {
         let whole = row.map { UInt64(bitPattern: Int64($0.asInt ?? 0)) }, numbers = row.map { $0.asDouble ?? 0 }, texts = row.map { $0.asString ?? "" }, flags = row.map { if case let .bool(on) = $0 { on } else { Bool?.none } }
-        guard row.count == 16, let role = Access.Role(rawValue: UInt32(whole[2])), let range = row[11].asList?.compactMap(\.asDouble), let names = row[15].asList?.compactMap(\.asString) else { return nil }
+        guard (16...17).contains(row.count), let role = Access.Role(rawValue: UInt32(whole[2])), let range = row[11].asList?.compactMap(\.asDouble), let names = row[15].asList?.compactMap(\.asString) else { return nil }
         var node = Access.Node(element: runtime.root, screen: self, part: UInt32(whole[1]), role: role, frame: placement.bounds(CGRect(x: numbers[7], y: numbers[8], width: numbers[9], height: numbers[10])),
                                label: texts[12], value: texts[13], help: texts[14], enabled: flags[4] == true, on: flags[5], selected: flags[6], range: range.count == 3 ? (range[0], range[1], range[2]) : nil,
-                               allowed: .init(rawValue: UInt32(whole[3])), actions: .init(hostedNames: names), owner: owner, hostedID: 1 << 61 | (page & 0xffff) << 40 | whole[0])
+                               allowed: .init(rawValue: UInt32(whole[3])), actions: .init(hostedNames: names), link: row.count == 17 ? row[16].asString : nil, owner: owner, hostedID: 1 << 61 | (page & 0xffff) << 40 | whole[0])
         node.act = { [weak self, part = node.part] action, value in
             guard let self, hostedPage?.handle == page else { return }
             let place = loom_page_told_place(page, whole[0])

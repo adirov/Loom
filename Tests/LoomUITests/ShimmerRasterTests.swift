@@ -11,7 +11,7 @@ final class ShimmerRasterTests: XCTestCase {
         """)
         let host = LoomLayerHost(document: document, size: CGSize(width: 100, height: 20))
         let layer = try XCTUnwrap(host.element(id: "s")?.renderObject as? LoomLayer)
-        let band = try XCTUnwrap(LoomEffectSublayers(layer).band)
+        let band = try XCTUnwrap(layer.paintHost.sublayers?.compactMap { $0 as? LoomShimmerBandLayer }.first)
         XCTAssertEqual(band.sweep?.band, 40)
         XCTAssertNotNil(band.contents)
         let frame = band.frame

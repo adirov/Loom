@@ -18,6 +18,9 @@ pub struct Line {
 pub trait ShapedField {
     fn glyph_x(&self, line: usize, byte: usize) -> f64;
     fn byte_at(&self, line: usize, x: f64) -> usize;
+    fn width(&self, line: usize, end: usize) -> f64 {
+        self.glyph_x(line, end)
+    }
     fn caret_places(&self, _line: usize) -> Option<CaretPlaces> {
         None
     }
@@ -37,6 +40,8 @@ pub enum FieldBytes<'a> {
     Plain { prefix: usize },
     Secure { grapheme_ends: &'a [usize] },
 }
+
+const LINE_BREAK: f64 = 4.;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Placement {
@@ -197,8 +202,9 @@ impl<S: ShapedField> FieldGeometry for FieldLayout<'_, S> {
             })
             .map_or_else(
                 || {
+                    let ends_line = self.edit.upstream && unit == self.edit.caret();
                     self.lines
-                        .partition_point(|r| r.start <= byte)
+                        .partition_point(|r| r.start < byte || r.start == byte && !ends_line)
                         .saturating_sub(1)
                 },
                 |s| s.line,
@@ -243,25 +249,20 @@ impl<S: ShapedField> FieldGeometry for FieldLayout<'_, S> {
         }
         let from = self.byte(units.start);
         let to = self.byte(units.end);
-        let start = self.lines.partition_point(|line| line.end <= from);
-        for (i, &line) in self.lines[start..].iter().enumerate() {
-            if line.start >= to {
-                break;
-            }
-            let bytes = from.max(line.start)..to.min(line.end);
-            if bytes.is_empty() {
-                continue;
-            }
-            let x = self.lead(line);
+        let area = self.placement.area;
+        let first = self.lines.partition_point(|line| line.end < from);
+        for (i, &line) in self.lines.iter().enumerate().skip(first).take_while(|(_, line)| line.start < to) {
+            let lead = self.lead(line);
             let y = self.placement.top + line.baseline - self.ascent;
-            self.shape.extents(start + i, bytes, |part| {
-                emit(Frame {
-                    x: x + *part.start(),
-                    y,
-                    width: part.end() - part.start(),
-                    height: self.ascent + self.descent,
-                })
-            });
+            let mut mark = |x, width| emit(Frame { x: lead + x, y, width, height: self.ascent + self.descent });
+            let bytes = from.max(line.start)..to.min(line.end);
+            if !bytes.is_empty() {
+                self.shape.extents(i, bytes, |part| mark(*part.start(), part.end() - part.start()));
+            } else if to > line.end && self.lines.get(i + 1).is_some_and(|next| next.start > line.end) {
+                let is_inward = self.shape.is_right_to_left(i)
+                    || lead + self.shape.width(i, line.end) + LINE_BREAK > area.x + area.width;
+                mark(self.shape.glyph_x(i, line.end) - if is_inward { LINE_BREAK } else { 0. }, LINE_BREAK);
+            }
         }
     }
 }
@@ -304,6 +305,51 @@ mod tests {
             scroll: 0.0,
             shift: 0.0,
             rounding: 0.0,
+        }
+    }
+
+    #[test]
+    fn a_selected_line_break_is_marked_inside_the_field() {
+        struct Tens(bool);
+        impl ShapedField for Tens {
+            fn glyph_x(&self, line: usize, byte: usize) -> f64 {
+                (byte - [0, 3, 4, 6][line]) as f64 * 10.
+            }
+            fn byte_at(&self, _: usize, _: f64) -> usize {
+                unreachable!()
+            }
+            fn is_right_to_left(&self, _: usize) -> bool {
+                self.0
+            }
+            fn extents(&self, line: usize, bytes: Range<usize>, mut emit: impl FnMut(RangeInclusive<f64>)) {
+                emit(self.glyph_x(line, bytes.start)..=self.glyph_x(line, bytes.end));
+            }
+        }
+        let lines = [(0, 2, 8.), (3, 3, 18.), (4, 6, 28.), (6, 8, 38.)].map(|(start, end, baseline)| Line { start, end, lead: 0., baseline });
+        let edit = TextEdit::new("ab\n\ncdef", 0, true);
+        let marks = |right_to_left, width, units: Range<usize>| {
+            let area = Frame { x: 5., y: 0., width, height: 40. };
+            let layout = FieldLayout {
+                edit: &edit,
+                bytes: FieldBytes::Plain { prefix: 0 },
+                shape: &Tens(right_to_left),
+                lines: &lines,
+                placement: FieldBox { multiline: true, margin: 0., ..box_in(area) }.place(20., 40., 0.),
+                ascent: 8.,
+                descent: 2.,
+                hint_at_end: false,
+                wraps: true,
+                spot: None,
+            };
+            let mut found = Vec::new();
+            layout.rects(units, |mark| found.push((mark.x, mark.y, mark.width)));
+            found
+        };
+        for (right_to_left, width, end, empty) in [(false, 24., 25., 5.), (false, 23., 21., 5.), (true, 40., 21., 1.)] {
+            assert_eq!(marks(right_to_left, width, 2..3), [(end, 0., 4.)]);
+            assert_eq!(marks(right_to_left, width, 3..4), [(empty, 10., 4.)]);
+            assert_eq!(marks(right_to_left, width, 0..2), [(5., 0., 20.)]);
+            assert_eq!(marks(right_to_left, width, 1..7), [(15., 0., 10.), (empty, 10., 4.), (5., 20., 20.), (5., 30., 10.)]);
         }
     }
 
@@ -439,6 +485,12 @@ mod tests {
                 },
             ]
         );
+        let mut ended = edit.clone();
+        ended.select(2, 2);
+        ended.upstream = true;
+        let l = FieldLayout { edit: &ended, ..l };
+        assert_eq!(l.caret(2, None), Frame { x: 6., y: 0., width: 1., height: 8. });
+        assert_eq!(l.caret(4, None).y, 8.);
     }
 
     #[test]

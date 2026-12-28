@@ -328,14 +328,9 @@ final class DocumentShaderTests: XCTestCase {
     }
 
     private func frames(_ source: String, reducesMotion: Bool = false) throws -> [Bool] {
-        let images = try Images(icons: nil, media: nil), type = Typesetter(palette: try Palette(file: nil, name: "Day"), images: images)
-        let session = LoomLayoutSession(document: try LoomCompiler.compile(source, trust: .untrusted), measurer: type)
-        let painter = Painter(type: type, images: images, document: session.runtime.document), size = CGSize(width: 40, height: 40)
-        painter.reducesMotion = reducesMotion
-        return [1, 1.1, 1.2].map { time in
-            painter.time = time
-            return painter.paint(session.layout(in: size), size: size, background: .clear) != nil
-        }
+        let stage = try PaintStage(source, CGSize(width: 40, height: 40), paper: .clear, trust: .untrusted)
+        stage.painter.reducesMotion = reducesMotion
+        return [1, 1.1, 1.2].map { stage.frame($0) != nil }
     }
 
     func testOnlyAnAnimatedProgramAsksForFrames() throws {

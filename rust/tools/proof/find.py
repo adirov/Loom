@@ -25,7 +25,7 @@ def project(root):
 
 def compare(swift,rust,profile,repo,diff):
     total=equal=0
-    with tempfile.TemporaryDirectory() as tmp,diff.open("w") as log:
+    with tempfile.TemporaryDirectory() as tmp,diff.open("w",encoding="utf-8") as log:
         fixture=Path(tmp).resolve()
         project(fixture)
         jobs=[(fixture,["Shared heading","Unmatched title","member","É.Chat","é.CHAT","...","chat"])]

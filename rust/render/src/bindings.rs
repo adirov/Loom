@@ -3,6 +3,7 @@ use crate::{
     list::{BoxShape, DisplayList, Error, Picture, TextLine},
     runtime::{Align, Bindings, DisplayLayer, PageLayout, Rgba},
 };
+use loom_runtime::display::ThumbGlass;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub enum Content {
@@ -29,6 +30,7 @@ pub struct Instance {
 pub struct SceneEffect {
     pub name: std::sync::Arc<str>,
     pub program: u32,
+    pub words: std::sync::Arc<[u32]>,
     pub reaches: bool,
 }
 
@@ -47,6 +49,7 @@ pub struct Prepared<'a> {
     pub departing_pictures: &'a [Picture],
     pub departing_before: &'a [(u32, Picture)],
     pub hosted_pictures: &'a [(u32, Picture)],
+    pub hosted_samplings: &'a [(u32, crate::sampling::Sampling)],
     pub hosted: &'a [crate::runtime::HostedPage<'a>],
     pub layout: Option<&'a PageLayout>,
     pub page: Option<crate::page_paint::PagePaint<'a>>,
@@ -98,6 +101,14 @@ impl Bindings for Prepared<'_> {
         self.steps.iter().find(|p| p.0 == instance).map(|p| p.1.list())
     }
 
+    fn raises_thumbs(&self) -> bool {
+        self.steps.iter().any(|p| p.1.glass.is_some())
+    }
+
+    fn raised_thumb(&self, instance: u32) -> Option<(ThumbGlass, DisplayList<'_>)> {
+        self.steps.iter().find(|p| p.0 == instance)?.1.raised_thumb()
+    }
+
     fn edit_menus(&self) -> &[crate::edit_menu::EditMenuDrawing] {
         self.edit_menus
     }
@@ -128,6 +139,13 @@ impl Bindings for Prepared<'_> {
 
     fn hosted_pictures(&self) -> &[(u32, Picture)] {
         self.hosted_pictures
+    }
+
+    fn hosted_sampling(&self, instance: u32) -> crate::sampling::Sampling {
+        self.hosted_samplings
+            .binary_search_by_key(&instance, |s| s.0)
+            .ok()
+            .map_or(crate::sampling::Sampling::Linear, |i| self.hosted_samplings[i].1)
     }
 
     fn hosted_pages(&self) -> &[crate::runtime::HostedPage<'_>] {
@@ -268,6 +286,14 @@ impl Bindings for Prepared<'_> {
             .attachments
             .slice(self.pictures)
             .ok_or(Error::Index)
+    }
+
+    fn blurs_itself(&self, picture: u32) -> bool {
+        self.image_rows.is_none_or(|(rows, _)| !rows.grouped.contains(&picture))
+    }
+
+    fn cuts_blur(&self, instance: u32) -> bool {
+        self.image_rows.is_none_or(|(rows, _)| !rows.uncut.contains(&instance))
     }
 
     fn placed_picture(&self, layer: &DisplayLayer) -> Result<Option<DisplayList<'_>>, Error> {

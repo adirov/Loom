@@ -15,7 +15,7 @@ use still::EDGE_CELLS;
 use super::{Contours, Group as Layer, Fill, PathStyleKey, Shape, Step, Stop, as_painted, corners, hidden, layer, loom_glass_supported, media, rect, replay::Pictures, stage};
 use crate::desktop::{
     blend::{self, Blend, Tint},
-    blur::{self, blur, blur_last},
+    blur::{self, MAX_TURNED_SIDE, blur, blur_last},
     passes,
     shade::{Content, Kind, Shade},
     shader,
@@ -96,7 +96,6 @@ const ALPHA_SHADOW_BYTES: usize = 4 << 20;
 const STRETCHED_AREA: usize = 1 << 20;
 const WHOLE_FLOATS: f32 = 12_582_912.;
 const LEVEL: f32 = 1. / 255.;
-const MAX_TURNED_SIDE: f32 = 4096.;
 const NOT_ONE: f32 = 1.000_001;
 const MAX_TURNED_AREA: f32 = 8_388_608.;
 const PARALLEL_AREA: u32 = 65_536;
@@ -963,7 +962,7 @@ impl Group {
                 }
                 Part::Picture(bounds, image, radii, opacity, data) => {
                     let side = f32::from(image.size.width.max(image.size.height)) * resolution;
-                    let most = if detailed { (side as u32).clamp(blur::SOURCE_SIDE, MAX_TURNED_SIDE as u32).next_power_of_two() } else { blur::SOURCE_SIDE };
+                    let most = if detailed { blur::source_side(side) } else { blur::SOURCE_SIDE };
                     let img_edges = edges(image);
                     let area = edges(&bounds.intersect(image));
                     let rad = sides(radii);
@@ -1558,8 +1557,9 @@ fn lay<T>(map: &mut Pixmap, [x, y]: [i32; 2], width: i32, cells: &[T], mask: Opt
     }
 }
 
+#[inline(always)]
 pub(in crate::desktop) fn round_channel(value: f32) -> u8 {
-    if value < 0.5 { 0 } else { (value + 0.5) as u8 }
+    (value + 0.5_f32.next_down()) as u8
 }
 
 pub(super) fn bitmap(width: u32, height: u32, mut pixels: Vec<u8>) -> Option<Arc<RenderImage>> {
@@ -1896,11 +1896,20 @@ fn stepped(resolution: f32) -> f32 {
     ((resolution.log2() * 2.).ceil() / 2.).exp2()
 }
 
-fn paint_layer(s: &mut super::Stage, start: usize, mut effect: Effect<'_>) -> bool {
+pub(super) fn blur_picture(s: &mut super::Stage, item: super::Item, sigma: f32, output: &mut Arc<RenderImage>) -> bool {
+    let Some(group) = Group::gather(&[item], 0, &[], &[]) else { return false };
+    paint_group(s, s.frame.items.len(), group, Effect::Blur(sigma, None), Some(output))
+}
+
+fn paint_layer(s: &mut super::Stage, start: usize, effect: Effect<'_>) -> bool {
     if start >= s.frame.items.len() {
         return false;
     }
-    let Some(mut group) = Group::gather(&s.frame.items[start..], start, &s.frame.stops, &s.layers.drawn) else { return false };
+    let Some(group) = Group::gather(&s.frame.items[start..], start, &s.frame.stops, &s.layers.drawn) else { return false };
+    paint_group(s, start, group, effect, None)
+}
+
+fn paint_group(s: &mut super::Stage, start: usize, mut group: Group, mut effect: Effect<'_>, output: Option<&mut Arc<RenderImage>>) -> bool {
     if group.parts.is_empty() {
         return false;
     }
@@ -1970,13 +1979,18 @@ fn paint_layer(s: &mut super::Stage, start: usize, mut effect: Effect<'_>) -> bo
         }
     };
     let (mut key, mut ends) = (std::mem::take(&mut s.layers.scratch_key), Vec::new());
-    group.write_parts(&mut key, resolution, sigma, &s.layers.drawn, |end| ends.push(end));
-    if matches!(effect, Effect::Blur(_, None)) && s.blurs_in_effects() && s.layers.changes(&key) && s.soften(start, place, sigma) {
+    group.write_parts(&mut key, resolution, sigma, &s.layers.drawn, |end| {
+        if output.is_none() {
+            ends.push(end);
+        }
+    });
+    if output.is_none() && matches!(effect, Effect::Blur(_, None)) && s.blurs_in_effects() && s.layers.changes(&key) && s.soften(start, place, sigma) {
         s.layers.put_scratch_key(key);
         return true;
     }
     let (mut content, mut marks, mut patch, mut is_draft) = (None, Vec::new(), None, false);
     match &effect {
+        Effect::Blur(..) if output.is_some() => {}
         Effect::Blur(_, still) => {
             content = Some(BLURRED..key.len());
             marks = still::Mark::all(&group, &ends);
@@ -2059,6 +2073,10 @@ fn paint_layer(s: &mut super::Stage, start: usize, mut effect: Effect<'_>) -> bo
         }
     };
     s.layers.put_scratch_key(key);
+    if let Some(output) = output {
+        *output = data;
+        return true;
+    }
     s.frame.items.truncate(start);
     s.layers.forget(start);
     let draw = match effect {
@@ -2746,15 +2764,35 @@ mod tests {
 
     #[test]
     fn channel_rounding_matches_at_every_half_boundary() {
+        let old = |value: f32| if value < 0.5 { 0 } else { (value + 0.5) as u8 };
         for channel in -1..=256 {
             let half = channel as f32 + 0.5;
-            for offset in -32..=32 {
+            for offset in -64..=64 {
                 let value = f32::from_bits(half.to_bits().wrapping_add_signed(offset));
                 assert_eq!(round_channel(value), value.round() as u8);
+                assert_eq!(round_channel(value), old(value));
             }
         }
-        for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::MAX, f32::MIN, 0., -0.] {
+        for value in [
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::MAX,
+            f32::MIN,
+            f32::MIN_POSITIVE,
+            -f32::MIN_POSITIVE,
+            f32::from_bits(1),
+            -f32::from_bits(1),
+            0.,
+            -0.,
+            0.5_f32.next_down(),
+            0.5,
+            254.5_f32.next_down(),
+            254.5,
+            255.,
+        ] {
             assert_eq!(round_channel(value), value.round() as u8);
+            assert_eq!(round_channel(value), old(value));
         }
     }
 

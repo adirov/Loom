@@ -1,6 +1,5 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
-import LoomCompiler
 @testable import LoomCore
 import XCTest
 
@@ -8,16 +7,9 @@ final class VoiceBlobTests: ScreenTestCase {
     override var size: CGSize { CGSize(width: 100, height: 100) }
 
     private func wakes(_ body: String, at times: [Double], reduceMotion: Bool = false) throws -> [Double?] {
-        let images = try Images(icons: nil, media: nil)
-        let type = Typesetter(palette: try Palette(file: nil, name: "Day"), images: images)
-        let session = LoomLayoutSession(document: try LoomCompiler.compile("VStack(spacing: 0) { \(body) }"), state: [:], measurer: type, environment: try Environment(nil), libraries: .standard, trust: .app,
-                                        visibleRowsOnly: true, imageSizes: { images.size($0) })
-        let painter = Painter(type: type, images: images, document: session.runtime.document)
-        painter.reducesMotion = reduceMotion
-        return times.map { time in
-            painter.time = time
-            return painter.paint(session.layout(in: size), size: size, background: .clear)
-        }
+        let stage = try PaintStage("VStack(spacing: 0) { \(body) }", size, paper: .clear, trust: .app, visibleRowsOnly: true)
+        stage.painter.reducesMotion = reduceMotion
+        return times.map { stage.frame($0) }
     }
 
     private func blob(_ arguments: String) -> String { "VoiceBlob(\(arguments)).frame(width: 100, height: 100)" }

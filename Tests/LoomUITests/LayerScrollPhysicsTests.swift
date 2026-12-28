@@ -278,11 +278,15 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
         let scroll = try XCTUnwrap(view.firstScroll())
         let layer = try XCTUnwrap(scroll.renderObject as? ScrollLayer)
         view.scroll(scroll, toOffset: 2000, animated: false)
+        #if !LOOM_NO_SWIFT_ENGINE
         let scoped = view.renderer.scopedRenders
+        #endif
         try flick(view, speed: 6000)
         XCTAssertTrue(view.layerScrollMotion.glide.owned)
         for _ in 0..<120 { advance(view) }
+        #if !LOOM_NO_SWIFT_ENGINE
         XCTAssertGreaterThan(view.renderer.scopedRenders, scoped, "the glide renders only the scroll")
+        #endif
         func rows() -> [Int: CGRect] {
             guard let list = view.runtime.lazyForEaches.first else { return [:] }
             var frames: [Int: CGRect] = [:]
@@ -1460,8 +1464,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
         """)
         try flick(view, speed: 14_000)
         for columns in [5, 8, 4] {
-            view.runtime.set("columns", .int(columns))
-            view.updateNow()
+            set(view, "columns", .int(columns))
             for _ in 0..<6 {
                 advance(view)
                 try assertNoEmptyPhoto(view, scroll)
@@ -1548,8 +1551,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
         let (view, window, scroll) = try makePhotoGrid(images)
         try flick(view, speed: 14_000)
         advance(view, frames: 10)
-        view.runtime.set("columns", .int(2))
-        view.updateNow()
+        set(view, "columns", .int(2))
         while view.layerScrollMotion.glide.owned { advance(view) }
         let photos = Set(images.loads.map(\.name)), rows = shownRows(scroll)
         XCTAssertTrue(photos.isSuperset(of: ((rows.first ?? 0) * 2...(rows.last ?? 0) * 2 + 1).map { "peer:\($0)" }))

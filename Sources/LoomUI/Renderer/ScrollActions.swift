@@ -28,6 +28,7 @@ final class ScrollActions {
         return result
     }
 
+    var isIdle: Bool { motions.isEmpty && requests.isEmpty }
     var keptTargets: [Element] { motions.values.compactMap { $0.target } }
 
     func cancel(_ scroll: Element) {

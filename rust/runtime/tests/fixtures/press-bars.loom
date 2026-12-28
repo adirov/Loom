@@ -1,0 +1,17 @@
+state log = ""
+
+VStack(spacing: 0, alignment: .leading) {
+    Rect().frame(width: 300, height: 60)
+    ScrollView {
+        VStack(spacing: 0) {
+            for i in range(0, 20) key i {
+                Rect().frame(width: 300, height: 40).id("line-\(i)").hoverColor("#ff0000").pressColor("#00ff00")
+                    .onTap { log = log + " line\(i)(\(x),\(y))" }
+                    .onPress { log = log + " press\(i)(\(pressed),\(x),\(y))" }
+                    .onHover { log = log + " over\(i)(\(hovering),\(x),\(y))" }
+            }
+        }
+    }.frame(width: 300, height: 200).id("list")
+    Text(log).lineLimit(1).frame(width: 300, height: 40).id("log")
+}
+.frame(width: 300, height: 300, alignment: .topLeading)

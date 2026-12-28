@@ -68,6 +68,8 @@ package protocol LoomLineGeometry: AnyObject {
     func clusters(in text: NSString) -> [LoomLineCluster]
 }
 
+extension LoomLineGeometry { package var heights: LoomLineMetrics { metrics } }
+
 package struct LoomRunGlyph: Equatable {
     package let index: Int
     package let x: CGFloat

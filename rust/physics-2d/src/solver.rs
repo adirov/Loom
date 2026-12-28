@@ -19,6 +19,7 @@ pub(crate) struct PointW {
     pub bx: F4,
     pub by: F4,
     pub base: F4,
+    separation: F4,
     pub n_imp: F4,
     pub t_imp: F4,
     pub max_n: F4,
@@ -67,15 +68,15 @@ pub(crate) struct Part {
     count: usize,
     points_each: usize,
     apart: bool,
+    relaxed: bool,
     bundles: Vec<Bundle>,
     points: Vec<PointW>,
     rolling: Vec<Rolling>,
     bounces: Vec<Bounce>,
 }
 
-fn renew<T: Copy + Default>(rows: &mut Vec<T>, count: usize) {
-    rows.clear();
-    rows.reserve_exact(count);
+fn resize<T: Copy + Default>(rows: &mut Vec<T>, count: usize) {
+    rows.reserve_exact(count.saturating_sub(rows.len()));
     rows.resize(count, T::default());
 }
 
@@ -93,14 +94,24 @@ impl Part {
 
     pub fn prepare(&mut self, states: &[SharedState], sims: &[BodySim], contacts: &Contacts, slots: &[i32]) {
         let (count, points_each) = (self.count, self.points_each);
-        renew(&mut self.bundles, count);
-        renew(&mut self.points, count * points_each);
+        resize(&mut self.bundles, count);
+        resize(&mut self.points, count * points_each);
+        self.relaxed = false;
         self.rolling.clear();
         self.bounces.clear();
         let slots = slots[self.first * LANES..][..count * LANES].chunks_exact(LANES);
         let points = self.points.chunks_exact_mut(points_each);
         for (k, ((bundle, ps), slots)) in self.bundles.iter_mut().zip(points).zip(slots).enumerate() {
             let first = &contacts[slots[0] as usize];
+            if !self.apart || slots[LANES - 1] < 0 {
+                *bundle = Bundle::default();
+                ps.fill(PointW::default());
+            } else {
+                (bundle.write_a, bundle.write_b, bundle.fixed, bundle.rolls) = (0, 0, 0, false);
+                for p in &mut *ps {
+                    p.max_n = F4::ZERO;
+                }
+            }
             for (j, ci) in slots.iter().copied().enumerate() {
                 if ci < 0 {
                     bundle.a.0[j] = first.body_a;
@@ -135,7 +146,7 @@ impl Part {
                 bundle.friction.0[j] = touch.friction;
                 if touch.rolling_resistance > 0.0 {
                     if self.rolling.is_empty() {
-                        renew(&mut self.rolling, count);
+                        resize(&mut self.rolling, count);
                     }
                     let row = &mut self.rolling[k];
                     row.resistance.0[j] = touch.rolling_resistance;
@@ -149,7 +160,7 @@ impl Part {
                     let (vb_v, vb_w) = (crate::math::V2::new(vb[0], vb[1]), vb[2]);
                     let speed = |ra, rb| dot(n, vb_v + cross_sv(vb_w, rb) - va_v - cross_sv(va_w, ra));
                     if self.bounces.is_empty() {
-                        renew(&mut self.bounces, count);
+                        resize(&mut self.bounces, count);
                     }
                     let [p0, p1] = &touch.points;
                     let row = &mut self.bounces[k];
@@ -538,7 +549,34 @@ impl Solve {
     }
 }
 
-impl Kernel for Solve {
+struct Separation<T> {
+    sa: T,
+    sb: T,
+    dx: T,
+    dy: T,
+}
+
+impl<T: Lanes> Separation<T> {
+    #[inline(always)]
+    fn gather<S: BodyStates, const N: usize>(states: &S, c: &[Bundle; N]) -> Self {
+        let a = Turn::<T>::gather(states, c, |c| c.a);
+        let b = Turn::<T>::gather(states, c, |c| c.b);
+        Self { sa: a.dqs, sb: b.dqs, dx: b.dpx - a.dpx, dy: b.dpy - a.dpy }
+    }
+
+    #[inline(always)]
+    fn distance(&self, r: &Arms<T>, nx: T, ny: T, base: T) -> T {
+        let ax = T::nmad(self.sa, r.ay, r.ax);
+        let ay = T::mad(self.sa, r.ax, r.ay);
+        let bx = T::nmad(self.sb, r.by, r.bx);
+        let by = T::mad(self.sb, r.bx, r.by);
+        T::mad(self.dx + bx - ax, nx, T::mad(self.dy + by - ay, ny, base))
+    }
+}
+
+struct Push<'a, const REUSE: bool>(&'a Solve);
+
+impl<const REUSE: bool> Kernel for Push<'_, REUSE> {
     #[inline(always)]
     fn run<T: Lanes, S: BodyStates, const N: usize, const P: usize>(
         &self,
@@ -548,26 +586,23 @@ impl Kernel for Solve {
         rolling: Option<&mut [Rolling; N]>,
         _: Option<&[Bounce; N]>,
     ) {
-        let neg_max_bias = T::splat(-self.max_bias);
-        let inv_h = T::splat(self.inv_h);
+        let neg_max_bias = T::splat(-self.0.max_bias);
+        let inv_h = T::splat(self.0.inv_h);
         let mut pair = Pair::<T>::gather(states, c);
-        let da = Turn::<T>::gather(states, c, |c| c.a);
-        let db = Turn::<T>::gather(states, c, |c| c.b);
+        let relative = (!REUSE).then(|| Separation::<T>::gather(states, c));
         let m = Shares::load(c);
         let (nx, ny) = (wide(c, |c| c.nx), wide(c, |c| c.ny));
-        let (dpx, dpy) = (db.dpx - da.dpx, db.dpy - da.dpy);
-        let bias_rate: T = wide(c, |c| self.soft_row(c).bias_rate);
-        let mass_scale = wide(c, |c| self.soft_row(c).mass_scale);
-        let impulse_scale = wide(c, |c| self.soft_row(c).impulse_scale);
+        let bias_rate: T = wide(c, |c| self.0.soft_row(c).bias_rate);
+        let mass_scale = wide(c, |c| self.0.soft_row(c).mass_scale);
+        let impulse_scale = wide(c, |c| self.0.soft_row(c).impulse_scale);
         let mut total = T::splat(0.0);
         let mut normal = [T::splat(0.0); P];
         for j in 0..P {
             let r = Arms::load(points, j);
-            let ax = T::nmad(da.dqs, r.ay, r.ax);
-            let ay = T::mad(da.dqs, r.ax, r.ay);
-            let bx = T::nmad(db.dqs, r.by, r.bx);
-            let by = T::mad(db.dqs, r.bx, r.by);
-            let s = T::mad(dpx + bx - ax, nx, T::mad(dpy + by - ay, ny, wide(points, |p| p[j].base)));
+            let s = match &relative {
+                Some(delta) => delta.distance(&r, nx, ny, wide(points, |p| p[j].base)),
+                None => wide(points, |p| p[j].separation),
+            };
             let soft = T::step(s, T::splat(0.0));
             let hard = T::splat(1.0) - soft;
             let bias = soft * (bias_rate * s).max(neg_max_bias) + hard * (s * inv_h);
@@ -612,11 +647,11 @@ impl Kernel for Solve {
     }
 }
 
-struct Relax {
+struct Relax<const KEEP: bool> {
     inv_h: f32,
 }
 
-impl Kernel for Relax {
+impl<const KEEP: bool> Kernel for Relax<KEEP> {
     #[inline(always)]
     fn run<T: Lanes, S: BodyStates, const N: usize, const P: usize>(
         &self,
@@ -629,20 +664,17 @@ impl Kernel for Relax {
         let inv_h = T::splat(self.inv_h);
         let zero = T::splat(0.0);
         let mut pair = Pair::<T>::gather(states, c);
-        let da = Turn::<T>::gather(states, c, |c| c.a);
-        let db = Turn::<T>::gather(states, c, |c| c.b);
+        let relative = Separation::<T>::gather(states, c);
         let m = Shares::load(c);
         let (nx, ny) = (wide(c, |c| c.nx), wide(c, |c| c.ny));
-        let (dpx, dpy) = (db.dpx - da.dpx, db.dpy - da.dpy);
         let mut total = zero;
         let mut normal = [zero; P];
         for j in 0..P {
             let r = Arms::load(points, j);
-            let ax = T::nmad(da.dqs, r.ay, r.ax);
-            let ay = T::mad(da.dqs, r.ax, r.ay);
-            let bx = T::nmad(db.dqs, r.by, r.bx);
-            let by = T::mad(db.dqs, r.bx, r.by);
-            let s = T::mad(dpx + bx - ax, nx, T::mad(dpy + by - ay, ny, wide(points, |p| p[j].base)));
+            let s = relative.distance(&r, nx, ny, wide(points, |p| p[j].base));
+            if KEEP {
+                put(points, s, |p| &mut p[j].separation);
+            }
             let bias = s.max(zero) * inv_h;
             let (dvx, dvy) = pair.speed(&r);
             let vn = T::mad(dvx, nx, dvy * ny);
@@ -811,8 +843,12 @@ pub(crate) fn run_local(stage: Stage, part: &mut Part, states: &mut [LocalState]
     let mut access = states;
     match stage {
         Stage::WarmStart => run_kernel::<F4, _>(&WarmStart, part, &mut access),
-        Stage::Solve(solve) => run_kernel::<F4, _>(solve, part, &mut access),
-        Stage::Relax(solve) => run_kernel::<F4, _>(&Relax { inv_h: solve.inv_h }, part, &mut access),
+        Stage::Solve(solve) if part.relaxed => run_kernel::<F4, _>(&Push::<true>(solve), part, &mut access),
+        Stage::Solve(solve) => run_kernel::<F4, _>(&Push::<false>(solve), part, &mut access),
+        Stage::Relax(solve) => {
+            run_kernel::<F4, _>(&Relax::<true> { inv_h: solve.inv_h }, part, &mut access);
+            part.relaxed = true;
+        }
         Stage::Restitution(restitution) => run_kernel::<F4, _>(restitution, part, &mut access),
     }
 }
@@ -821,8 +857,8 @@ pub(crate) fn run_local(stage: Stage, part: &mut Part, states: &mut [LocalState]
 pub(crate) fn run<T: Lanes>(stage: Stage, part: &mut Part, mut states: &[SharedState]) {
     match stage {
         Stage::WarmStart => run_kernel::<T, _>(&WarmStart, part, &mut states),
-        Stage::Solve(solve) => run_kernel::<T, _>(solve, part, &mut states),
-        Stage::Relax(solve) => run_kernel::<T, _>(&Relax { inv_h: solve.inv_h }, part, &mut states),
+        Stage::Solve(solve) => run_kernel::<T, _>(&Push::<false>(solve), part, &mut states),
+        Stage::Relax(solve) => run_kernel::<T, _>(&Relax::<false> { inv_h: solve.inv_h }, part, &mut states),
         Stage::Restitution(restitution) => run_kernel::<T, _>(restitution, part, &mut states),
     }
 }
@@ -931,6 +967,45 @@ mod tests {
         assert_eq!(states[1].load().v.x, 2.0);
         assert_eq!(states[1].load().flags, 0x7fc0_1234);
         assert_eq!(Turn::<F4>::gather(&view, &c, |c| c.a).dpx, F4([0.0, 2.0, 2.0, 0.0]));
+    }
+
+    #[test]
+    fn local_push_uses_unchanged_positions_until_the_next_prepare() {
+        let mut touch = Touch { normal: V2::new(0.6, 0.8), friction: 0.4, ..Touch::default() };
+        touch.points[0].anchor_b = V2::new(0.3, -0.5);
+        touch.points[1].anchor_b = V2::new(-0.2, 0.4);
+        let soft = ContactSoftness { bias_rate: 8.0, mass_scale: 0.7, impulse_scale: 0.3 };
+        let push = Solve::push(60.0, 1.0, soft, soft);
+        for count in [1, 2] {
+            let run = |reuse: bool| {
+                let mut rig = Rig::new(BodyState::default(), touch, count, 4);
+                let mut states = [LocalState::default(); 5];
+                for (i, body) in states[1..].iter_mut().enumerate() {
+                    body.place = F4([0.01 * i as f32, -0.03, 1.0, 0.004]);
+                }
+                let part = &mut rig.parts[0];
+                run_local(Stage::Relax(&Solve::relax(60.0)), part, &mut states);
+                assert!(part.relaxed);
+                if !reuse {
+                    part.relaxed = false;
+                }
+                for body in &mut states[1..] {
+                    body.motion = F4([0.5, -1.0, -0.1, 0.0]);
+                }
+                run_local(Stage::WarmStart, part, &mut states);
+                run_local(Stage::Solve(&push), part, &mut states);
+                let sims = [BodySim { inv_mass: 1.0, ..BodySim::default() }; 5];
+                part.prepare(&rig.states, &sims, &rig.contacts, &[0, 1, 2, -1]);
+                assert!(!part.relaxed);
+                assert_eq!(part.bundles[0].write_b, 7);
+                for p in &part.points {
+                    assert_eq!(p.max_n, F4::ZERO);
+                    assert_eq!(p.n_mass.0[3], 0.0);
+                }
+                states.map(|s| s.motion.0.map(f32::to_bits))
+            };
+            assert_eq!(run(true), run(false));
+        }
     }
 
     #[test]

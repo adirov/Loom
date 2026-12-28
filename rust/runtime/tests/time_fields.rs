@@ -3,8 +3,12 @@ use loom_runtime::{
     access::{AccessHost, Allowed, Role, TimeFields, allowed, time_fields},
     controls::{
         actions::Tap,
+        Point,
         batch::{Input as Touch, TimedInput},
+        characters::AsciiCharacters,
+        input_keys::System,
         pickers::TimeValue,
+        typing::{Outcome, Press, Report, Rows, Typed},
     },
     environment::{Environment, Translations},
     layout::{
@@ -12,7 +16,7 @@ use loom_runtime::{
         engine::TextAnswer,
         page::{TextHost, TextItem},
     },
-    model::{SlotId, Trust},
+    model::{Frame, SlotId, Trust},
     page::{AccessAction, Page, Surface},
     session::{Event, Input},
 };
@@ -151,6 +155,62 @@ fn the_edited_field_is_the_focused_one_and_stays_so_when_it_is_stepped() {
     assert!(act(&mut page, 0, AccessAction::StepField(1, true)));
     assert_eq!(focused(&page), [true, false]);
     assert_eq!(shown(&page), time("9 6"));
+}
+
+#[test]
+fn a_click_digits_tab_and_arrows_edit_the_time_of_the_page() {
+    let (left, right, escape) = (123, 124, 53);
+    let mut page = open(&[]);
+    let type_into = |page: &mut Page<'_>, input| {
+        page.type_into(input, &AsciiCharacters, &Rows::default(), System::Linux, surface(), &mut Host).unwrap()
+    };
+    let click = |page: &mut Page<'_>, row: usize, part: Option<usize>| {
+        let frames = page.time_frames(row as u32, &mut Host).unwrap();
+        let instance = page.snapshot().unwrap().access[row].instance;
+        let picker = page.control_frame(instance).unwrap();
+        let part = part.map_or(Frame::default(), |part| frames[part]);
+        let point = Point { x: picker.x + part.x + part.width / 2., y: picker.y + part.y + part.height / 2. };
+        type_into(page, Typed::Focus(None, Some(Press { point, clicks: 1, extends: false })))
+    };
+    let key = |page: &mut Page<'_>, code| type_into(page, Typed::Key { code, letter: None, flags: 0 });
+    let tab = |page: &mut Page<'_>, forward| {
+        let tab = TimedInput { time: 0., event: Touch::Traverse { forward } };
+        page.step_inputs(&[], &[tab], surface(), &mut Host, |_, _, _| Tap::default()).unwrap();
+    };
+    let part = |page: &Page<'_>, row| fields(page, row).items.iter().position(|field| field.is_focused);
+
+    assert_eq!(click(&mut page, 0, None), Outcome { left: true, ..Outcome::default() });
+    assert!(!page.types_time());
+    assert!(click(&mut page, 0, Some(1)).handled);
+    assert!(page.types_time());
+    assert_eq!(part(&page, 0), Some(1));
+    let typed = type_into(&mut page, Typed::Text("3"));
+    assert_eq!((typed.reports, shown(&page)), (vec![(0, Report::Time(time("9 3")))], time("9 3")));
+    assert_eq!(part(&page, 0), Some(1));
+    type_into(&mut page, Typed::Text("7"));
+    assert_eq!((shown(&page), part(&page, 0)), (time("9 37"), Some(0)));
+    assert_eq!(type_into(&mut page, Typed::Text("x")), Outcome::default());
+    assert_eq!(type_into(&mut page, Typed::Paste("12")), Outcome::default());
+    type_into(&mut page, Typed::Text("2"));
+    type_into(&mut page, Typed::Text("9"));
+    assert_eq!((shown(&page), part(&page, 0)), (time("23 37"), Some(1)));
+    for (code, now) in [(right, 0), (left, 1), (left, 0)] {
+        assert!(key(&mut page, code).handled);
+        assert_eq!(part(&page, 0), Some(now));
+    }
+    tab(&mut page, true);
+    assert_eq!(part(&page, 0), Some(1));
+    tab(&mut page, false);
+    assert_eq!(part(&page, 0), Some(0));
+    tab(&mut page, true);
+    tab(&mut page, true);
+    assert_eq!((part(&page, 0), part(&page, 1)), (None, Some(0)));
+    assert!(key(&mut page, escape).left);
+    assert!(!page.types_time());
+    assert_eq!(type_into(&mut page, Typed::Text("4")), Outcome::default());
+    set(&mut page, OFF, true);
+    assert_eq!(click(&mut page, 0, Some(1)), Outcome { left: true, ..Outcome::default() });
+    assert_eq!(shown(&page), time("23 37"));
 }
 
 #[test]

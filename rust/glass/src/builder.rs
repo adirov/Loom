@@ -521,7 +521,7 @@ impl Builder {
         } else {
             self.texture(stored[0], stored[1], Format::Rgba8Unorm, p.mips)
         };
-        let edge = plan.scene.render_options.pyramid_edge_mode;
+        let edge = plan.root.render_options.pyramid_edge_mode;
         let pass = |this: &mut Self,
                     entry: Entry,
                     source: Binding,
@@ -801,13 +801,13 @@ impl Builder {
         for pass in &plan.passes {
             let step = match pass {
                 FieldPass::Exact(segments) => {
-                    let mut buffer = vec![(segments.len() / 4) as f32, pixel, 0.0, 0.0];
-                    buffer.extend_from_slice(segments);
-                    let storage = pad::<STORAGE>(&buffer);
+                    let mut storage = Vec::with_capacity(4 + segments.len());
+                    storage.extend([(segments.len() / 4) as f32, limited(pixel), 0.0, 0.0]);
+                    storage.extend(segments.iter().copied().take(STORAGE - 4).map(limited));
                     self.compute(
                         Shader::Sdf,
                         Entry::PathCS,
-                        &[Binding::Storage(&storage), Binding::Target],
+                        &[Binding::PaddedStorage(&storage, STORAGE as u16), Binding::Target],
                         into(FieldImage::Distance),
                         size,
                     )
@@ -925,7 +925,7 @@ impl Builder {
     }
 
     fn path_field(&mut self, outline: &Outline, dark: bool, plan: &Plan) -> Option<Field> {
-        let scale = plan.scene.scale;
+        let scale = plan.root.scale;
         let (w, h) = sdf::pixel_size(outline.rect[2], outline.rect[3], scale)?;
         let size = [w as i64, h as i64];
         let mut out = Pieces {
@@ -956,7 +956,7 @@ impl Builder {
         clamp: f64,
         plan: &Plan,
     ) -> Option<Field> {
-        let scale = plan.scene.scale;
+        let scale = plan.root.scale;
         let members: Vec<(Rect, Size)> = group
             .iter()
             .map(|m| {

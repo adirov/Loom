@@ -52,7 +52,7 @@ mod backdrop;
 pub use backdrop::{BackdropFilter, Cover, Fade};
 pub use effects::Replicas;
 mod pie;
-pub use pie::{PieBubble, PieLabels, PieParticle, PieParticlePlacement, pie_particle_places};
+pub use pie::{BadgeSpan, PieBubble, PieLabels, PieParticle, PieParticlePlacement, pie_particle_places};
 mod chart;
 pub(crate) use chart::StepScales;
 pub(crate) mod chart_loading;
@@ -78,6 +78,8 @@ pub use element_transition::{Departure, ExitGroups, Exits, ExitPlacementSample, 
 pub use keyframes::{ExitOpacity, ExitScale, TextReveal};
 pub(crate) use element_transition::Partings;
 pub(crate) use row_moves::RowMoves;
+mod row_slides;
+pub use row_slides::RowSlide;
 pub use motion::{ExitColor, ExitSlides, Slid, SlidSides};
 pub use voice_blob::LeavingWave;
 mod keyframes;
@@ -106,7 +108,10 @@ pub use segments::SegmentTitles;
 mod segment_icons;
 pub use segment_icons::SegmentIcon;
 mod tab_group;
+mod thumb_lens;
 pub use tab_group::TabLook;
+pub(crate) use thumb_lens::ThumbLens;
+pub use thumb_lens::{ThumbGlass, ThumbLook};
 pub(crate) use tab_group::Tabs;
 mod toggle;
 mod infinite;
@@ -174,6 +179,16 @@ impl crate::layout::page::PageLayout {
             cap: line.and_then(|line| line.cap),
             join: line.and_then(|line| line.join),
         }
+    }
+
+    pub fn moving_transform(&self, element: u32, frame: crate::model::Frame) -> Option<Affine> {
+        self.movers.shown(element).map(|shown| self.turned(element, shown.turn, frame))
+    }
+
+    pub fn moving_offset_delta(&self, element: u32) -> [f64; 2] {
+        let Some(shown) = self.movers.shown(element) else { return [0.; 2] };
+        let rest = self.pose(element).offset;
+        [shown.turn.offset[0] - rest[0], shown.turn.offset[1] - rest[1]]
     }
 
     pub fn moving_opacity(&self, element: u32) -> Option<f64> {

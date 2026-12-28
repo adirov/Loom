@@ -18,11 +18,27 @@ pub struct FieldStyle {
     pub leading_padding: f64,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FieldHost {
     pub text_field_inset: f64,
     pub hosts_text_fields: bool,
+    pub empty_secret_host: bool,
     pub aligns_by_writing_direction: bool,
+}
+
+impl FieldHost {
+    pub const PLAIN: Self = Self {
+        text_field_inset: 8.0,
+        hosts_text_fields: false,
+        empty_secret_host: false,
+        aligns_by_writing_direction: false,
+    };
+}
+
+impl Default for FieldHost {
+    fn default() -> Self {
+        Self::PLAIN
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -149,8 +165,7 @@ mod tests {
         for (inset, start) in [(8.0, 10.0), (0.0, 2.0), (4.0, 6.0)] {
             let host = FieldHost {
                 text_field_inset: inset,
-                hosts_text_fields: false,
-                aligns_by_writing_direction: false,
+                ..FieldHost::PLAIN
             };
             let code = plain().plain_area(size, host);
             let note = FieldStyle {
@@ -182,6 +197,7 @@ mod tests {
             text_field_inset: 4.0,
             hosts_text_fields: true,
             aligns_by_writing_direction: true,
+            ..FieldHost::PLAIN
         };
         let style = FieldStyle {
             leading_padding: 3.0,
@@ -209,6 +225,7 @@ mod tests {
             text_field_inset: 8.0,
             hosts_text_fields: false,
             aligns_by_writing_direction: true,
+            ..FieldHost::PLAIN
         };
         let is_rtl = |s: &str| s == "שלום";
         assert!(plain().mode(&edit, 0, host, is_rtl).mirrored);

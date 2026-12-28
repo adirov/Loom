@@ -3,6 +3,7 @@ use crate::desktop::window::{ask, due, staged_at};
 use gpui::{Bounds, Pixels};
 use safer_ffi::prelude::*;
 use std::{
+    iter,
     mem::{replace, take},
     ops::Range,
     rc::Rc,
@@ -14,6 +15,8 @@ pub(super) struct Part {
     draw: extern "C" fn(u32, f64) -> f64,
     clip: Bounds<Pixels>,
     rounds: Vec<Round>,
+    room: Option<Bounds<Pixels>>,
+    above: Vec<Bounds<Pixels>>,
     pub(super) items: Range<usize>,
     shown: Option<Scene>,
     wait: f64,
@@ -46,16 +49,30 @@ impl Parts {
         self.drawn.iter_mut().filter(|part| part.items.start >= start).for_each(|part| part.rounds.push(round));
     }
 
+    pub(super) fn after(&self, start: usize) -> &[Part] {
+        &self.drawn[self.drawn.partition_point(|part| part.items.start < start)..]
+    }
+
+    pub(super) fn keep(&mut self, start: usize, kept: Vec<Part>) {
+        let first = self.drawn.len() - self.after(start).len();
+        self.drawn.drain(first..).filter(|part| kept.iter().all(|kept| kept.number != part.number)).for_each(|part| ask(part.wait));
+        self.drawn.extend(kept);
+    }
+
+    pub(super) fn keep_within(&mut self, start: usize, room: &Bounds<Pixels>) {
+        self.drawn.iter_mut().filter(|part| part.items.start >= start).for_each(|part| *part = part.limited(room, iter::empty()));
+    }
+
     pub(super) fn lose(&mut self, start: usize) {
         self.drawn.extract_if(.., |part| part.items.start >= start).for_each(|part| ask(part.wait));
     }
 }
 
 impl Stage {
-    fn holds(&self, part: &Part, items: &[Item]) -> bool {
+    pub(super) fn holds(&self, part: &Part, items: &[Item]) -> bool {
         items.iter().all(|item| {
             matches!(item.shape, Shape::Quad(..) | Shape::Path(..) | Shape::Image(_) | Shape::Specks(_))
-                && layer::drawn(item).is_none_or(|area| !self.layers.reads_item(part.items.start, &area))
+                && layer::drawn(item).is_none_or(|area| !self.layers.reads_item(part.items.start, &area) && part.has_room(layer::whole_pixels(area, self.scale)))
                 && !part.rounds.iter().any(|round| round.cuts(item, self.scale))
         })
     }
@@ -69,6 +86,17 @@ impl Stage {
 }
 
 impl Part {
+    pub(super) fn limited(&self, room: &Bounds<Pixels>, above: impl IntoIterator<Item = Bounds<Pixels>>) -> Self {
+        let mut part = self.clone();
+        part.room = Some(part.room.map_or(*room, |old| old.intersect(room)));
+        part.above.extend(above);
+        part
+    }
+
+    fn has_room(&self, area: Bounds<Pixels>) -> bool {
+        area.is_empty() || self.room.is_none_or(|room| area.is_contained_within(&room)) && !self.above.iter().any(|other| other.intersects(&area))
+    }
+
     fn play(&mut self, time: f64) -> bool {
         let kept = stage(|s| {
             s.start(self.clip);
@@ -132,7 +160,8 @@ impl Scene {
 #[ffi_export]
 pub fn loom_part_begin() {
     stage(|s| {
-        let is_alone = s.is_painting && !s.parts.is_open() && s.layering.fades.is_empty() && s.groups.is_empty() && !s.layers.is_open() && s.blend.is_none() && s.stops.is_empty();
+        let is_masked = !s.keeps_groups() && matches!(&s.groups[..], [open] if open.kept == 1);
+        let is_alone = s.is_painting && !s.parts.is_open() && s.layering.fades.is_empty() && (s.groups.is_empty() || is_masked) && !s.layers.is_open() && s.blend.is_none() && s.stops.is_empty();
         s.parts.open = is_alone.then_some(s.frame.items.len());
     });
 }
@@ -144,7 +173,7 @@ pub fn loom_part_end(wait: f64, draw: extern "C" fn(u32, f64) -> f64) -> u32 {
         let (Some(start), Some(clip)) = (s.parts.open.take(), clip) else { return 0 };
         s.parts.last = s.parts.last.checked_add(1).unwrap_or(1);
         let ((due, follows), items) = (due(staged_at(), wait), start..s.frame.items.len());
-        s.parts.drawn.push(Part { number: s.parts.last, draw, clip, rounds: Vec::new(), items, shown: None, wait, due, follows });
+        s.parts.drawn.push(Part { number: s.parts.last, draw, clip, rounds: Vec::new(), room: None, above: Vec::new(), items, shown: None, wait, due, follows });
         s.parts.last
     })
 }

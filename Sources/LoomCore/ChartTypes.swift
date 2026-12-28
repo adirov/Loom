@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 
 public enum ChartType: String, CaseIterable, Hashable {
@@ -44,12 +45,14 @@ public enum ChartType: String, CaseIterable, Hashable {
     public func leadingInterval(step: Double) -> Double { usesTrailingBuckets ? step : 0 }
 }
 
-public enum ChartXFormat: String, Hashable {
+public enum ChartXFormat: String, Hashable, CaseIterable {
     case auto
     case day
     case hour
     case minutes5
     case timeOfDay
+
+    var number: UInt32 { UInt32(Self.allCases.firstIndex(of: self) ?? 0) }
 
     public static func parse(_ raw: String) -> ChartXFormat {
         switch raw {
@@ -158,21 +161,8 @@ public enum ChartRange {
         default:
             return 0.0...1.0
         }
-        if !lo.isFinite { lo = 0 }
-        if !hi.isFinite { hi = 1 }
-        lo = Swift.max(0, Swift.min(1, lo))
-        hi = Swift.max(0, Swift.min(1, hi))
-        if hi < lo { swap(&lo, &hi) }
-        let minSpan = Swift.max(0.001, Swift.min(1, minRange))
-        if hi - lo < minSpan {
-            if lo + minSpan <= 1 {
-                hi = lo + minSpan
-            } else {
-                lo = Swift.max(0, 1 - minSpan)
-                hi = 1
-            }
-        }
-        return lo...hi
+        let range = loom_charts_range(lo, hi, minRange)
+        return range.x...range.y
     }
 }
 

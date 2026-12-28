@@ -96,7 +96,7 @@ extension LoomCompiler {
         libraries.libraries.values.map { library in
             let functions: [[String: Any]] = library.functions.map { f in
                 ["name": f.name, "kind": f.kind.name, "parameters": f.parameters, "optional": f.optional,
-                 "access": f.access.name, "returnType": f.returnType as Any]
+                 "access": f.access.name, "returnType": f.returnType as Any, "refusal": libraries.refusal(f.name, f) as Any]
             }
             return ["name": library.name, "binding": library.binding as Any, "functions": functions]
         }

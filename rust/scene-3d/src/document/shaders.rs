@@ -84,7 +84,7 @@ impl Programs {
         if let Some(machine) = self.sprites.get(name) {
             return Some(machine.clone());
         }
-        let machine = Machine::new(&program).ok().map(Arc::new);
+        let machine = Machine::without_steps(&program).ok().map(Arc::new);
         self.sprites.insert(name.to_owned(), machine.clone());
         Some(machine)
     }

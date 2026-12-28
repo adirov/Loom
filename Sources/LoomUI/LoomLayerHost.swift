@@ -25,7 +25,7 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
     private lazy var page = LoomRustLayerPage(self)
     #endif
     weak var foregroundSlot: LoomLayerHostSlot?, contentSlot: LoomLayerHostSlot?
-    var renderer: Renderer { pipeline.renderer }
+    var renderer: any LoomRaisedLayerHost { pipeline.renderer }
     private var appliedTheme: LoomTheme
     public var theme: LoomTheme { didSet { applyTheme() } }
     private var tokens: LoomDocumentTokenState
@@ -47,7 +47,8 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
         self.pipeline = pipeline
         runtime = LoomRuntime(document: document, environment: environment, initialState: LoomAccessibilityDisplay.seeded(initialState, for: document), lazy: false, libraries: libraries, trust: trust,
                               imageSizes: { [weak textSystem = pipeline.textSystem] name in textSystem?.naturalImageSize(name) })
-        pipeline.renderer.pagers = runtime.hasPagers
+        let renderer = pipeline.renderer
+        renderer.pagers = runtime.hasPagers
         LoomAccessibilityDisplay.adopt(runtime)
         if let environment = environment as? ContextEnvironment { (environment.theme, environment.textSystem) = (theme, pipeline.textSystem) }
         _ = LoomView.installScrollLibrary
@@ -58,7 +59,7 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
         setScale(pipeline.scale)
         layer.addSublayer(content)
         renderer.onInlineMedia = { [weak self] in self?.syncPlayback() }
-        renderer.onMediaPlaybackEvent = { [weak self] element, event in
+        renderer.onMediaPlaybackEvent = { [weak self] (element: Element, event: Value) in
             guard let self else { return }
             LoomHostedLayersPlan.dispatchPlaybackEvent(event, on: element, in: self.runtime)
         }
@@ -88,11 +89,7 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
 
     public var size: CGSize {
         get { layer.bounds.size }
-        set {
-            guard layer.bounds.size != newValue else { return }
-            setBounds(newValue)
-            refresh()
-        }
+        set { if layer.bounds.size != newValue { setBounds(newValue); refresh() } }
     }
 
     private func setBounds(_ size: CGSize) { LoomLayerTransaction.still { layer.bounds = CGRect(origin: .zero, size: size) } }
@@ -115,20 +112,20 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
         get { textSystem.images }
         set {
             guard newValue !== images else { return }
-            renderer.images = newValue
+            pipeline.renderer.images = newValue
             textSystem.images = newValue
             refreshImageSizes()
             rebuild()
         }
     }
 
-    public var hostedLayers: LoomHostedLayerFactory? { get { renderer.hostedLayers } set { renderer.hostedLayers = newValue; rebuild() } }
+    public var hostedLayers: LoomHostedLayerFactory? { get { pipeline.renderer.hostedLayers } set { pipeline.renderer.hostedLayers = newValue; rebuild() } }
 
     public weak var mediaVisibilityView: LoomHost? {
         didSet {
             guard mediaVisibilityView !== oldValue else { return }
-            renderer.mediaVisibilityView = mediaVisibilityView
-            renderer.rehostMedia(under: content)
+            pipeline.renderer.mediaVisibilityView = mediaVisibilityView
+            pipeline.renderer.rehostMedia(under: content)
         }
     }
 
@@ -136,6 +133,7 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
     public var hasPendingUpdate: Bool { cycle.isScheduled || runtime.hasPendingChanges }
     public func updateNow() { update(force: !committed) }
     public func fittingSize(for proposal: CGSize = CGSize(width: CGFloat.infinity, height: .infinity)) -> CGSize {
+        if !Thread.isMainThread { return LoomHostedDocumentCycle.fitted(layoutEngine.measureOffscreen(runtime, proposal)) }
         if runtime.hasPendingChanges { updateNow() }
         return measure(proposal)
     }
@@ -152,10 +150,10 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
     public func loomRuntimeWillScheduleActions(_ runtime: LoomRuntime) {}
 
     public func loomRuntimeNeedsFlush(_ runtime: LoomRuntime) { if cycle.schedule() { updateLater() } }
-    private func updateLater() {
+    private func updateLater(force: Bool = false) {
         DispatchQueue.main.async { [weak self] in
             guard let self, self.cycle.isScheduled else { return }
-            self.update(force: false)
+            self.update(force: force)
         }
     }
 
@@ -167,7 +165,7 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
         #if LOOM_NO_SWIFT_ENGINE
         page.reset()
         #else
-        renderer.detach(runtime.root)
+        pipeline.renderer.detach(runtime.root)
         #endif
         LoomPipeline.touchSubtree(runtime.root)
         runtime.invalidateAllLayout()
@@ -204,6 +202,7 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
     }
 
     private func syncPlayback() {
+        let renderer = pipeline.renderer
         renderer.layerHostShown = playsMedia
         renderer.updateHostedVisibility()
         guard renderer.hasPlayableMedia else { return }
@@ -212,6 +211,7 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
     }
 
     func update(force requestedForce: Bool) {
+        guard Thread.isMainThread else { _ = cycle.schedule(); return updateLater(force: requestedForce) }
         guard !cycle.isUpdating else { return }
         if tokens.isStale(in: runtime) { applyTheme() }
         let force = cycle.begin(force: requestedForce)
@@ -227,6 +227,7 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
         if pass.laysOut { runtime.endInsertions() }
         if pass.renders || !result.changed.isEmpty { renderPasses += 1 }
         #else
+        let renderer = pipeline.renderer
         if pass.laysOut {
             guard layoutEngine.placePage(runtime, in: size) else { return }
             runtime.endInsertions()
@@ -239,7 +240,7 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
         if !renderer.raised.isEmpty { renderer.syncRaised(animation: pass.animation) }
         #endif
         foregroundSlot?.align()
-        if renderer.hasPlayableMedia { syncPlayback() }
+        if pipeline.renderer.hasPlayableMedia { syncPlayback() }
         let changedIntrinsic = cycle.commit(measured: measured)
         if cycle.isScheduled { updateLater() }
         if changedIntrinsic { onIntrinsicSizeChange?(measured) }

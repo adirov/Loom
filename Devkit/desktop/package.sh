@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 features=capture
 [[ "${LOOM_HOST_CAPTURE:-1}" == 0 ]] && features=desktop
 export CARGO_PROFILE_RELEASE_LTO="${CARGO_PROFILE_RELEASE_LTO:-thin}"
-out=dist/LoomDesktop
+destination=dist/LoomDesktop
 
 case "$(uname -s)" in
     Darwin) export LOOM_PORTABLE=1; name=libloom_gpui.dylib; link=(-- -C "link-arg=-Wl,-install_name,@rpath/$name"); swift=() ;;
@@ -43,7 +43,42 @@ swift build -c release ${swift[@]+"${swift[@]}"} ${LOOM_SWIFT_FLAGS:-}
 products=$(swift build -c release --show-bin-path ${swift[@]+"${swift[@]}"} ${LOOM_SWIFT_FLAGS:-})
 [[ "$name" == *.dll ]] && products=$(cygpath -u "$products")
 
-rm -rf "$out"
+# Build the complete replacement on the same filesystem before touching dist.
+mkdir -p dist
+stage=$(mktemp -d "dist/.LoomDesktop.XXXXXX")
+out="$stage/LoomDesktop"
+artifacts=(LoomDesktop)
+[[ "$name" == *.dll ]] || artifacts+=(LoomDesktop.tar.gz)
+publishing=0
+published=0
+cleanup() {
+    local status=$? artifact
+    trap - EXIT
+    trap '' INT TERM
+    if (( publishing && !published )); then
+        for artifact in "${artifacts[@]}"; do
+            # A missing staged artifact was already moved into dist.
+            if [[ ! -e "$stage/$artifact" && ! -L "$stage/$artifact" ]]; then
+                if ! mv "dist/$artifact" "$stage/$artifact"; then
+                    echo "Packaging rollback failed; recovery files remain in $stage" >&2
+                    exit 1
+                fi
+            fi
+            if [[ -e "$stage/previous/$artifact" || -L "$stage/previous/$artifact" ]]; then
+                if [[ -e "dist/$artifact" || -L "dist/$artifact" ]] ||
+                    ! mv "$stage/previous/$artifact" "dist/$artifact"; then
+                    echo "Packaging rollback failed; recovery files remain in $stage" >&2
+                    exit 1
+                fi
+            fi
+        done
+    fi
+    rm -rf "$stage"
+    exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 mkdir -p "$out"
 cp "$library/$name" "$out/"
 if [[ -n "$avx2" ]]; then
@@ -80,6 +115,17 @@ else
         mv "$out/webkit/bin/loom-webkit" "$out/"
         rm -r "$out/webkit"
     fi
-    tar -czf "$out.tar.gz" -C dist LoomDesktop
+    tar -czf "$out.tar.gz" -C "$stage" LoomDesktop
 fi
-echo "$out"
+mkdir "$stage/previous"
+publishing=1
+for artifact in "${artifacts[@]}"; do
+    if [[ -e "dist/$artifact" || -L "dist/$artifact" ]]; then
+        mv "dist/$artifact" "$stage/previous/"
+    fi
+done
+for artifact in "${artifacts[@]}"; do
+    mv "$stage/$artifact" "dist/$artifact"
+done
+published=1
+echo "$destination"

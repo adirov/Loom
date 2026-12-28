@@ -674,6 +674,7 @@ public final class LoomModalOverlayPresentation: ModalOverlayHost {
 }
 
 extension LoomHostWindow {
+    public var canStayOnTop: Bool { true }
     var isComposing: Bool { (self as? NSWindow)?.isComposingText == true }
 }
 

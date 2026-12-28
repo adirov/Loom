@@ -2,8 +2,7 @@ use super::allowed::{Allowed, control};
 use super::{AccessNode, Role, actions, key};
 use crate::controls::pickers::{TimeLayout, TimePicker, TimeValue};
 use crate::controls::Point;
-use crate::layout::box_model::Size;
-use crate::layout::page::PageLayout;
+use crate::layout::page::{PageLayout, TextHost};
 use crate::model::{Frame, Value};
 use crate::page::AccessAction;
 use crate::session::{Event, Session};
@@ -28,7 +27,7 @@ pub(super) fn word(session: &Session<'_>, word: &str) -> String {
     session.translation(&key).filter(|&name| name != key).unwrap_or(word).to_owned()
 }
 
-pub(super) fn time(session: &Session<'_>, instance: u32) -> Result<TimeValue> {
+pub(crate) fn time(session: &Session<'_>, instance: u32) -> Result<TimeValue> {
     let markers = actions::last(actions::properties(session, instance)?, key::MARKERS);
     TimeValue::read(session.values(), markers.map_or(Value::Null, |p| p.value))
 }
@@ -56,14 +55,25 @@ pub(crate) fn time_frames(
     session: &Session<'_>,
     page: &PageLayout,
     node: &AccessNode,
-    mut line: impl FnMut(&str) -> Option<Size>,
+    host: &mut impl TextHost,
 ) -> Result<Vec<Frame>> {
     if node.role != Role::TimePicker {
         return Ok(Vec::new());
     }
-    let frame = page.layout.tree.n(node.element).frame;
+    Ok(time_layout(session, page, node.instance, host)?.map_or(Vec::new(), |layout| layout.fields))
+}
+
+pub(crate) fn time_layout(
+    session: &Session<'_>,
+    page: &PageLayout,
+    instance: u32,
+    host: &mut impl TextHost,
+) -> Result<Option<TimeLayout>> {
+    let Some(element) = page.element(instance as usize) else { return Ok(None) };
+    let frame = page.layout.tree.n(element).frame;
     let size = Point { x: frame.width, y: frame.height };
-    Ok(TimeLayout::measured(time(session, node.instance)?, size, |text| line(text).ok_or(())).map_or(Vec::new(), |layout| layout.fields))
+    let line = |text: &str| host.line_size(text, TimeLayout::FONT_SIZE, TimeLayout::FONT_WEIGHT, None).ok_or(());
+    Ok(TimeLayout::measured(time(session, instance)?, size, line).ok())
 }
 
 pub(crate) fn change_time(session: &mut Session<'_>, instance: u32, action: AccessAction) -> Result<bool> {

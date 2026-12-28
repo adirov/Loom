@@ -83,6 +83,7 @@ pub fn clean(raw: &str, multiline: bool) -> Cow<'_, str> {
 pub struct TextEdit {
     state: Snapshot,
     pub multiline: bool,
+    pub upstream: bool,
     pub limit: usize,
     pub allow: String,
     source: Option<Range<usize>>,
@@ -106,6 +107,7 @@ impl TextEdit {
                 caret: end,
             },
             multiline,
+            upstream: false,
             limit,
             allow: String::new(),
             source: None,
@@ -123,6 +125,7 @@ impl TextEdit {
             state: self.state.clone(),
             marked: self.marked.clone(),
             origin: self.origin.clone(),
+            upstream: self.upstream,
             ..Self::new("", 0, self.multiline)
         }
     }

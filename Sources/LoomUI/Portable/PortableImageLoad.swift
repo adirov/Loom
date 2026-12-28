@@ -32,10 +32,7 @@ public final class LoomImageLoad {
     public func clear() { cancel(); image = nil }
 
     public func load(_ start: (@escaping (LoomPixelImage?, Bool) -> Void) -> LoomImageRequest?) {
-        request.load({ [weak self] update in
-            guard let self else { return nil }
-            return Self.withLoading(display) { start(update) }
-        }) { [weak self] image, animated in
+        request.load({ update in Self.withLoading(display) { start(update) } }) { [weak self] image, animated in
             guard let self, !Self.isOffered(image, by: display) else { return }
             display.applyLoadedImage(image, animated: animated)
             noteDisplay()
@@ -45,24 +42,20 @@ public final class LoomImageLoad {
     static weak var loading: (any LoomImageLoadDisplay)?
     static var offered: LoomPixelImage?
 
-    static func withLoading<Result>(_ target: any LoomImageLoadDisplay, _ body: () -> Result) -> Result {
+    static func withLoading<Result>(_ target: (any LoomImageLoadDisplay)?, showing: LoomPixelImage? = nil, _ body: () -> Result) -> Result {
         let outer = (loading, offered)
-        (loading, offered) = (target, nil)
+        (loading, offered) = (target, showing)
         defer { (loading, offered) = outer }
         return body()
     }
 
-    static func isOffered(_ image: LoomPixelImage?, by target: any LoomImageLoadDisplay) -> Bool {
-        guard loading === target, let image, image === offered else { return false }
-        return true
-    }
+    static func isOffered(_ image: LoomPixelImage?, by target: any LoomImageLoadDisplay) -> Bool { loading === target && image != nil && image === offered }
 
     public static var rasterSpace: LoomColorSpace? { loading?.loadRasterSpace }
 
     public static var shownImage: LoomPixelImage? {
-        guard let image = loading?.offeredImage else { return nil }
-        offered = image
-        return image
+        if let loading { offered = loading.offeredImage }
+        return offered
     }
 }
 

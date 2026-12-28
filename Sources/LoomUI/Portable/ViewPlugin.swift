@@ -2,6 +2,8 @@ import Foundation
 import LoomCore
 import LoomGeometry
 
+public protocol LoomPagePressPlugin: LoomViewPlugin {}
+
 public protocol LoomViewPlugin: AnyObject {
     func didRender(_ view: LoomView)
     func didPlace(_ element: Element)

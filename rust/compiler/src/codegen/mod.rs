@@ -750,7 +750,7 @@ fn codegen<'a>(
     scans: bool,
     record_spans: bool,
     families: Option<&mut Vec<String>>,
-) -> Result<(Codegen<'a>, Option<FileAst>)> {
+) -> Result<(Box<Codegen<'a>>, Option<FileAst>)> {
     let crate::Options { trust, prelude, libraries, resolver, source_id, pixels, .. } = *options;
     if trust != crate::Trust::App && source.len() > 1 << 20 {
         return Err(CompileError::new("source is larger than 1 MiB", 1, 1));
@@ -828,7 +828,7 @@ fn codegen<'a>(
         }
         selection = selected;
     }
-    let mut codegen = Codegen::new(file, libraries, graph, lints, trust);
+    let mut codegen = Box::new(Codegen::new(file, libraries, graph, lints, trust));
     codegen.module_resolver = resolver;
     codegen.source_id = source_id;
     codegen.prelude_source = prelude;
@@ -1029,6 +1029,9 @@ impl<'a> Codegen<'a> {
                 format!("{name} needs {} access; this document is {}", f.access.name(), self.trust.name()),
                 Some(l),
             ));
+        }
+        if let Some(reason) = &f.refusal {
+            return Err(error(reason.clone(), Some(l)));
         }
         let arity = f.arity();
         if !arity.contains(&argc) {

@@ -33,7 +33,9 @@ pub struct Frost {
     pub saturation: f64,
     pub brightness: f64,
     pub tone: u32,
+    pub darken: u32,
     pub tint: u32,
+    pub edge: f64,
 }
 
 impl Frost {
@@ -41,6 +43,7 @@ impl Frost {
         (0.0..=400.).contains(&self.blur)
             && (self.saturation as f32).is_finite()
             && (self.brightness as f32).is_finite()
+            && (self.edge as f32).is_finite()
     }
 
     pub fn from_panel(force_blur: bool, dark: bool, tint: Option<Rgba>) -> Self {
@@ -50,9 +53,56 @@ impl Frost {
             saturation,
             brightness,
             tone: packed(tone, 1.),
+            darken: 0,
             tint: packed(tint.unwrap_or([0.; 4]), 1.),
+            edge: 0.,
         }
     }
+}
+
+pub const FADE_LEVELS: [f32; 32] = [
+    1.,
+    0.9939991,
+    0.98986334,
+    0.9839705,
+    0.97371566,
+    0.9578853,
+    0.94359815,
+    0.92174435,
+    0.8932198,
+    0.8596177,
+    0.81675625,
+    0.76926523,
+    0.71251494,
+    0.6503136,
+    0.5860215,
+    0.51709974,
+    0.45049283,
+    0.38620073,
+    0.3219086,
+    0.26139984,
+    0.20758662,
+    0.16472521,
+    0.12564716,
+    0.095347136,
+    0.069154054,
+    0.051433694,
+    0.04286141,
+    0.03428913,
+    0.025716847,
+    0.017144565,
+    0.008572282,
+    0.,
+];
+
+pub fn fade_level(edge: f32, down: f32, height: f32) -> f32 {
+    if edge == 0. {
+        return 1.;
+    }
+    let left = if edge > 0. { height - down } else { down };
+    let at = (1. - left / edge.abs()).clamp(0., 1.) * (FADE_LEVELS.len() - 1) as f32;
+    let low = (at as usize).min(FADE_LEVELS.len() - 2);
+    FADE_LEVELS[low] + (FADE_LEVELS[low + 1] - FADE_LEVELS[low]) * (at - low as f32)
 }
 
 pub fn frost_step(sigma: f32) -> f32 {

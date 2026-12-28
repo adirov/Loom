@@ -68,6 +68,7 @@ pub(super) fn route(
         let Some(target) = scene.targets.get(instance as usize) else {
             continue;
         };
+        let size = page.row_flights[i].size();
         let (row, layout) = page.row_flights[i].controls();
         if !row.attached_to(target.identity) {
             continue;
@@ -77,7 +78,7 @@ pub(super) fn route(
         }
         let local = point.and_then(|p| walk.local_point(&scene.tree, scene.root, instance, p));
         let inside = local.is_some_and(|p| {
-            (0.0..layout.size.width).contains(&p.x) && (0.0..layout.size.height).contains(&p.y)
+            (0.0..size.width).contains(&p.x) && (0.0..size.height).contains(&p.y)
         });
         let option = local.and_then(|p| hit(layout, &row.run.motion, p));
         let mut close = false;

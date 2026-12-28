@@ -257,13 +257,12 @@ final class KernelTests: XCTestCase {
     }
 
     func testRecursiveResultDoesNotChangeWhenTheExpressionGetsHot() throws {
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         state out = nil
         func sumTo(n) = n <= 0 ? 0 : n + sumTo(n - 1)
         on total(n) { out = map([n], x => sumTo(x)) }
         VStack { Text("depth") }
-        """)
-        let rt = LoomRuntime(document: doc, trust: .app)
+        """, trust: .app)
         _ = rt.flush()
         for round in 0..<20 {
             rt.handle("total", [.int(0)])
@@ -302,7 +301,7 @@ final class KernelTests: XCTestCase {
     }
 
     func testRuntimeUsesKernelForHotHandlers() throws {
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         state ents = map(range(50), i => ["x": i, "v": i % 3])
         state total = 0
         on frame(dt) {
@@ -310,8 +309,7 @@ final class KernelTests: XCTestCase {
             total = sum(ents, e => e.x)
         }
         VStack { Text("\\(total)") }
-        """)
-        let rt = LoomRuntime(document: doc, trust: .app)
+        """, trust: .app)
         _ = rt.flush()
         for _ in 0..<40 { rt.handle("frame", [.double(0.5)]) }
         let ents = try XCTUnwrap(rt.value(of: "ents")?.asList)

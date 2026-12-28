@@ -491,16 +491,14 @@ public final class LoomLibraries {
     public func function(_ name: String) -> LoomFunction? { functions[name] }
 
     public func function(_ name: String, kind: LoomFunction.Kind) -> LoomFunction? {
-        if kind == .async { return asyncFunctions[name] }
-        if let f = functions[name], f.kind == kind { return f }
-        return nil
+        let entry = kind == .async ? asyncFunctions[name] : functions[name]
+        return entry?.kind == kind ? entry : nil
     }
 
     public func functions(named name: String) -> [LoomFunction] {
-        var out: [LoomFunction] = []
-        if let f = functions[name], f.kind != .async { out.append(f) }
-        if let f = asyncFunctions[name] { out.append(f) }
-        return out
+        guard let first = functions[name] else { return [] }
+        if first.kind != .async, let other = asyncFunctions[name] { return [first, other] }
+        return [first]
     }
 
     public func callPure(_ name: String, _ args: [Value]) -> Value { pure[name]?(args) ?? .null }

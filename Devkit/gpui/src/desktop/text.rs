@@ -9,10 +9,11 @@ use icu_properties::{
 };
 use icu_segmenter::{GraphemeClusterSegmenter, LineSegmenter};
 use kept_lines::KeptLines;
+pub(super) use kept_lines::ShownLines;
 use safer_ffi::prelude::*;
 use std::{
     borrow::Cow,
-    cell::{OnceCell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     collections::{HashMap, VecDeque},
     hash::{BuildHasherDefault, Hash, Hasher},
     ops::Range,
@@ -275,6 +276,7 @@ struct Source {
     text: String,
     spans: Vec<Span>,
     base: Style,
+    is_outdated: Cell<bool>,
 }
 
 enum Storage {
@@ -462,6 +464,15 @@ impl State {
         self.feature_cache.insert(key, built.clone());
         built
     }
+
+    fn forget_measured(&mut self) {
+        self.face_metrics.clear();
+        self.cluster_cache.clear();
+        self.cluster_order.clear();
+        self.recent.clear();
+        self.recent_order.clear();
+        self.generation = self.generation.wrapping_add(1);
+    }
 }
 
 pub(in crate::desktop) fn generation() -> u64 {
@@ -483,12 +494,7 @@ pub(super) use zoomed::{sweep, waits};
 pub fn install(system: Rc<WindowTextSystem>) {
     STATE.with_borrow_mut(|s| {
         if s.system.as_ref().is_none_or(|old| !Rc::ptr_eq(old, &system)) {
-            s.face_metrics.clear();
-            s.cluster_cache.clear();
-            s.cluster_order.clear();
-            s.recent.clear();
-            s.recent_order.clear();
-            s.generation = s.generation.wrapping_add(1);
+            s.forget_measured();
         }
         s.system = Some(system);
     });
@@ -648,6 +654,30 @@ fn text_key(text: &str, spans: &[Span], base: &Style) -> u64 {
         (end, [style.size, style.font.weight.0, h, s, l, a].map(f32_key)).hash(&mut hasher);
     }
     hasher.finish()
+}
+
+#[cfg(any(test, target_os = "android"))]
+pub fn outdate(letters: &[String]) {
+    STATE.with_borrow_mut(|s| {
+        let mut outdated = Vec::new();
+        for (&id, block) in &s.blocks {
+            if let Some(source) = block.source.as_ref()
+                && letters.iter().any(|letter| source.text.contains(letter))
+            {
+                source.is_outdated.set(true);
+                outdated.push((id, block.clone()));
+            }
+        }
+        for (id, block) in outdated {
+            remove_source(s, id, &block);
+        }
+        s.forget_measured();
+    });
+}
+
+#[ffi_export]
+pub fn loom_text_is_outdated(id: u32) -> bool {
+    STATE.with_borrow(|s| s.blocks.get(&id).and_then(|block| block.source.as_ref()).is_some_and(|source| source.is_outdated.get()))
 }
 
 fn remove_source(s: &mut State, id: u32, block: &Block) {
@@ -1237,7 +1267,9 @@ impl<'a> Shaper<'a> {
         } else {
             hidden.end - 1
         });
-        let mut dots = self.segment(ELLIPSIS, cut.start, beside.is_rtl(), vec![(ELLIPSIS.len(), base.clone())]);
+        // Core Text draws the truncation token without the line's underline or strikethrough.
+        let bare = Style { underline: false, strike: false, ..base.clone() };
+        let mut dots = self.segment(ELLIPSIS, cut.start, beside.is_rtl(), vec![(ELLIPSIS.len(), bare)]);
         dots.len = 0;
         let mut levels: Vec<Level> = segments.iter().map(|s| level(s.start)).collect();
         segments.push(dots);
@@ -2162,13 +2194,29 @@ pub(super) struct Letters {
 }
 
 impl Letters {
-    pub(super) fn that_repeat() -> Self {
-        Self { kept: Some(KeptLines::default()), ..Self::default() }
+    pub(super) fn after(last: Rc<ShownLines>) -> Self {
+        Self { kept: Some(KeptLines::after(last)), ..Self::default() }
+    }
+
+    pub(super) fn shown<'a>(all: impl Iterator<Item = &'a RefCell<Self>>) -> Option<Rc<ShownLines>> {
+        let mut lines: Option<ShownLines> = None;
+        for letters in all {
+            if let Some(kept) = &letters.borrow().kept {
+                lines.get_or_insert_default().add(kept);
+            }
+        }
+        lines.map(Rc::new)
     }
 
     pub(super) fn begin_frame(&mut self) {
         if let Some(kept) = &mut self.kept {
             kept.begin_frame();
+        }
+    }
+
+    pub(super) fn end_frame(&mut self) {
+        if let Some(kept) = &mut self.kept {
+            kept.end_frame();
         }
     }
 
@@ -2423,17 +2471,26 @@ fn text_style(family: &str, size: f32, weight: f32, flags: u32, color: u32, gap:
 #[cfg(target_os = "linux")]
 fn installed(family: SharedString) -> SharedString {
     static MONOSPACED: OnceLock<SharedString> = OnceLock::new();
-    if family.as_ref() != "DejaVu Sans Mono" {
-        return family;
-    }
+    static SERIF: OnceLock<SharedString> = OnceLock::new();
+    let (chosen, generic, others) = match family.as_ref() {
+        "DejaVu Sans Mono" => (&MONOSPACED, gpui::GenericFontFamily::Monospace, [].as_slice()),
+        "DejaVu Serif" => (
+            &SERIF,
+            gpui::GenericFontFamily::Serif,
+            ["Noto Serif", "Liberation Serif", "Nimbus Roman", "FreeSerif", "Times New Roman"].as_slice(),
+        ),
+        _ => return family,
+    };
     let choose = || {
         let system = shared();
-        match system.font_id(&font(family.clone())) {
-            Ok(_) => family,
-            Err(_) => system.generic_font_family(gpui::GenericFontFamily::Monospace).unwrap_or(family),
+        let known = |family: &SharedString| system.font_id(&font(family.clone())).is_ok();
+        if known(&family) {
+            return family;
         }
+        let named = || others.iter().copied().map(SharedString::new_static).find(known);
+        system.generic_font_family(generic).or_else(named).unwrap_or(family)
     };
-    MONOSPACED.get_or_init(choose).clone()
+    chosen.get_or_init(choose).clone()
 }
 
 pub(super) fn text_font(family: SharedString, weight: f32, flags: u32, kern: f32) -> Font {
@@ -2560,6 +2617,7 @@ fn finish_block(s: &mut State, system: Rc<WindowTextSystem>, base: Style, known_
         text: std::mem::take(&mut s.text),
         spans: std::mem::take(&mut s.spans),
         base,
+        is_outdated: Cell::default(),
     }));
     store(s, Rc::new(block))
 }
@@ -2761,12 +2819,7 @@ pub fn loom_text_features(set: u32, tags: char_p::Ref<'_>) {
     STATE.with_borrow_mut(|s| {
         s.features.insert(set, tags);
         s.feature_cache.clear();
-        s.face_metrics.clear();
-        s.cluster_cache.clear();
-        s.cluster_order.clear();
-        s.recent.clear();
-        s.recent_order.clear();
-        s.generation = s.generation.wrapping_add(1);
+        s.forget_measured();
     });
 }
 
@@ -3291,7 +3344,7 @@ pub mod tests {
             let spans = sized(&text, &[(text.len(), 13.)]);
             let shaper = Shaper::new(&system, &text, &spans);
             let mut block = shaper.block(&rows, &base, known);
-            block.source = Storage::Saved(Rc::new(Source { key: 0, order: shaper.order, text, spans, base: base.clone() }));
+            block.source = Storage::Saved(Rc::new(Source { key: 0, order: shaper.order, text, spans, base: base.clone(), is_outdated: Cell::default() }));
             block
         };
         let old = layout("call", None);
@@ -3753,7 +3806,7 @@ pub mod tests {
             let mut block = shaper.block(&rows, &base, known.as_ref());
             assert_eq!(shown(&block), shown(&shaper.block(&rows, &base, None)), "{text}");
             kept += known.as_ref().map_or(0, |b| b.lines.iter().zip(&block.lines).filter(|(a, b)| Rc::ptr_eq(a, b)).count());
-            block.source = Storage::Saved(Rc::new(Source { key: 0, order: shaper.order, text: text.clone(), spans: spans.into(), base: base.clone() }));
+            block.source = Storage::Saved(Rc::new(Source { key: 0, order: shaper.order, text: text.clone(), spans: spans.into(), base: base.clone(), is_outdated: Cell::default() }));
             known = Some(block);
         }
         assert!(kept > 1000, "{kept}");
@@ -3857,6 +3910,20 @@ pub mod tests {
         assert_eq!(edges(&line, 0..6), [
             (5., 17., 0, false), (5., 17., 0, false), (5., 17., 0, false), (17., 25., 3, false), (17., 25., 3, false), (17., 25., 3, false),
         ]);
+    }
+
+    #[test]
+    fn the_ellipsis_of_a_cut_line_gets_no_underline_or_strike() {
+        let system = system();
+        let text = "one two three";
+        let look = Style { underline: true, strike: true, ..style(400., 0.) };
+        let spans = [Span { range: 0..text.len(), style: look.clone() }];
+        let shaper = Shaper::new(&system, text, &spans);
+        let line = shaper.line(&Row { range: 0..text.len(), cut: Some(3..8) }, &look);
+        let dots = line.segments.iter().find(|s| s.len == 0).unwrap();
+        assert!(dots.bars(&line, 0..0, &dots.styles[0].1, &system).next().is_none());
+        let head = &line.segments[0];
+        assert_eq!(head.bars(&line, 0..3, &head.styles[0].1, &system).count(), 2);
     }
 
     #[test]
@@ -4312,6 +4379,23 @@ pub mod tests {
                 (0..count).map(|index| loom_text_cluster(index).advance).sum::<f32>()
             });
             assert!(narrow > 0. && (narrow - wide).abs() < 0.01, "{narrow} {wide}");
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn serif_is_a_font_of_the_system_with_a_bold_and_an_italic_face() {
+        std::thread::spawn(|| {
+            assert!(loom_ink_begin());
+            let system = super::shared();
+            if system.font_id(&gpui::font("Noto Serif")).is_err() {
+                return;
+            }
+            let faces = [(400., 0), (700., 0), (400., 1)]
+                .map(|(weight, flags)| system.font_id(&super::text_font("DejaVu Serif".into(), weight, flags, 0.)).unwrap());
+            assert!(faces[0] != faces[1] && faces[0] != faces[2] && faces[1] != faces[2]);
         })
         .join()
         .unwrap();

@@ -44,14 +44,10 @@ public struct Access {
         var part: UInt32 = 0
         public var role: Role
         var frame = CGRect.zero
-        public var label = ""
-        public var value = ""
-        public var help = ""
+        public var label = "", value = "", help = ""
         public var enabled = true
-        var focused = false
-        var busy = false
-        var on: Bool?
-        var selected: Bool?
+        var focused = false, busy = false
+        var on: Bool?, selected: Bool?
         var range: (value: Double, low: Double, high: Double)?
         var text: FieldSpeech?
         var speaks = false
@@ -60,8 +56,7 @@ public struct Access {
         var names: [String] { actions.names }
         public var link: String?
         var textAction: LoomTextActionHit?
-        var panel: AnyObject?
-        var owner: AnyObject?
+        var panel: AnyObject?, owner: AnyObject?
         var hostedID: UInt64?
         var marksHost = false
         var act: ((Action, Double) -> Void)?
@@ -71,10 +66,7 @@ public struct Access {
         var id: UInt64 { hostedID ?? UInt64(UInt(bitPattern: ObjectIdentifier(owner ?? panel ?? element))) }
 
         mutating func markBusy(_ loading: String) {
-            busy = true
-            enabled = false
-            allowed = []
-            actions = LoomAccessibilityActions()
+            (busy, enabled, allowed, actions) = (true, false, [], LoomAccessibilityActions())
             guard on == nil, element.isInteractive, !Field.takes(element), range == nil || element.kind == .stepSlider || part == 0 && !value.isEmpty else { return }
             if case let .text(text) = LoomAccessibilityValue.whileBusy(.text(value), loading: loading) { value = text }
         }
@@ -109,23 +101,16 @@ public struct Access {
 
     static let scrollPart = UInt32.max, actionPart: UInt32 = 1 << 31
 
-    let screen: Screen
-    let type: Typesetter
-    let field: Field?
-    let timeEntry: TimeEntry?
+    let screen: Screen, type: Typesetter, field: Field?, timeEntry: TimeEntry?
     var focus: Element?
     let texts: FieldTexts
-    public var readsSensitive = false
-    public var hidesText = false
+    public var readsSensitive = false, hidesText = false
     var leavesOut: (Element) -> Bool = { _ in false }
     let place: (Element) -> Affine
     let embedded: (Element) -> [Screen]
     private let parsed = Parsed()
 
-    private final class Parsed {
-        var element: Element?
-        var text: LoomAccessibilityText?
-    }
+    private final class Parsed { var element: Element?, text: LoomAccessibilityText? }
 
     func nodes(_ root: Element, in area: CGRect? = nil) -> [Node] {
         var found: [Node] = []
@@ -339,8 +324,7 @@ extension Access: LoomAccessibilityReader {
         if parsed.element !== e {
             let rich = e.textRuns
             let headers = rich.rich.runs.filter(\.opensHeader).compactMap { run in run.quote?.link.map { (range: NSRange(location: NSNotFound, length: 0), target: $0) } }
-            parsed.element = e
-            parsed.text = (rich.string as NSString, rich.rich.links + headers)
+            (parsed.element, parsed.text) = (e, (rich.string as NSString, rich.rich.links + headers))
         }
         return parsed.text
     }

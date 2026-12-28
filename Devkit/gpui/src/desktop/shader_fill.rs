@@ -2,16 +2,15 @@ use super::{
     passes,
     shade::{Content, Shade},
     shader::{self, Color},
-    shader_code::{Frame, Grid, Pictures, Program},
+    shader_code::{Frame, Grid, Pictures, Program, draw_effect, draw_program},
     shader_texture,
-    stage::soft::round_channel,
     text::finite,
 };
+pub use loom_render::shader_texture::resized;
 use safer_ffi::prelude::*;
 use std::{array::from_fn, cell::RefCell, collections::HashMap, rc::Rc};
 
 const MAX_PROGRAMS: usize = 256;
-const MAX_WORK: u64 = 40_000_000;
 const MOVING_WORK: u64 = 2_000_000;
 const STILL_WORK: u64 = 6_000_000;
 const CELLS: f32 = 6.;
@@ -30,17 +29,6 @@ fn program(id: u32) -> Option<Rc<Program>> {
     STORE.with_borrow(|s| s.programs.get(&id).cloned())
 }
 
-fn draw(program: &Program, frame: &Frame, grid: &Grid, pictures: Pictures<'_>, each: impl Fn([f32; 4]) -> [f32; 4] + Sync, swaps: bool, covers: bool) -> Option<Vec<u8>> {
-    (program.work(grid.columns, grid.rows) <= MAX_WORK).then(|| {
-        program.draw(frame, grid, pictures, |color| {
-            let [r, g, b, a] = each(color).map(|v| round_channel(v.clamp(0., 1.) * 255.));
-            let most = if covers { a } else { 255 };
-            let [r, g, b] = [r.min(most), g.min(most), b.min(most)];
-            if swaps { [b, g, r, a] } else { [r, g, b, a] }
-        })
-    })
-}
-
 pub fn finest(id: u32, size: [f32; 2], moves: bool) -> f32 {
     let work = if moves { MOVING_WORK } else { STILL_WORK };
     program(id).map_or(f32::INFINITY, |program| (work as f32 / program.work_per_pixel() / (size[0] * size[1])).sqrt())
@@ -48,10 +36,7 @@ pub fn finest(id: u32, size: [f32; 2], moves: bool) -> f32 {
 
 pub fn effect(id: u32, shade: &Shade<'_>, content: &Content<'_>) -> Option<Vec<u8>> {
     let program = program(id)?;
-    let frame = Frame { size: shade.size, time: shade.time, arguments: shade.arguments };
-    let grid = Grid { columns: content.columns, rows: content.rows, origin: content.origin, density: content.density };
-    let moves = program.moves_pixels();
-    draw(&program, &frame, &grid, Pictures { content: Some(content), source: Some(content), inputs: shade.inputs.each_ref().map(Option::as_ref) }, |color| if moves { content.sample([color[0], color[1]]) } else { color }, false, true)
+    draw_effect(&program, shade.size, shade.time, shade.arguments, content, shade.inputs.each_ref().map(Option::as_ref))
 }
 
 #[ffi_export]
@@ -97,7 +82,7 @@ pub fn loom_program_picture(id: u32, time: f32, across: f32, down: f32, columns:
     let shown = program(id).and_then(|program| {
         let moves = program.moves_pixels();
         let pictures = Pictures { content: before.as_ref(), source: None, inputs: inputs.each_ref().map(Option::as_ref) };
-        draw(&program, &frame, &grid, pictures, |color| if moves { before.as_ref().map_or([0.; 4], |before| before.sample([color[0], color[1]])) } else { color }, true, covers)
+        draw_program(&program, &frame, &grid, pictures, |color| if moves { before.as_ref().map_or([0.; 4], |before| before.sample([color[0], color[1]])) } else { color }, true, covers)
     });
     let Some(shown) = shown else { return false };
     bgra.copy_from_slice(&shown);
@@ -107,41 +92,6 @@ pub fn loom_program_picture(id: u32, time: f32, across: f32, down: f32, columns:
 fn content(pixels: &[[u8; 4]], columns: usize, size: [f32; 2]) -> Option<Content<'_>> {
     let rows = pixels.len().checked_div(columns)?;
     (rows > 0 && rows * columns == pixels.len()).then(|| Content { pixels, columns, rows, origin: [0.; 2], density: [columns as f32 / size[0], rows as f32 / size[1]] })
-}
-
-fn taps(from: usize, to: usize, goes_on: bool) -> Vec<(usize, Vec<f32>)> {
-    let step = from as f32 / to as f32;
-    (0..to).map(|at| {
-        if from <= to {
-            let place = (at as f32 + 0.5) * step - 0.5;
-            let place = if goes_on { place } else { place.clamp(0., (from - 1) as f32) };
-            let first = (place as usize).min(from.saturating_sub(2));
-            let right = place - first as f32;
-            return (first, if from == 1 { vec![1.] } else { vec![1. - right, right] });
-        }
-        let (start, end) = (at as f32 * step, (at + 1) as f32 * step);
-        let first = (start as usize).min(from - 1);
-        let last = (end.ceil() as usize).clamp(first + 1, from);
-        let covered: Vec<f32> = (first..last).map(|i| (end.min((i + 1) as f32) - start.max(i as f32)).max(0.)).collect();
-        let sum: f32 = covered.iter().sum();
-        (first, covered.into_iter().map(|part| part / sum).collect())
-    }).collect()
-}
-
-pub fn resized(cells: Vec<Color>, columns: usize, [wide, high]: [usize; 2], goes_on: bool) -> Vec<Color> {
-    let rows = cells.len() / columns;
-    if (columns, rows) == (wide, high) {
-        return cells;
-    }
-    let across = taps(columns, wide, goes_on);
-    let mut lines: Vec<Color> = Vec::with_capacity(wide * rows);
-    for row in cells.chunks_exact(columns) {
-        lines.extend(across.iter().map(|(first, weights)| -> Color { from_fn(|i| weights.iter().zip(&row[*first..]).map(|(weight, cell)| weight * cell[i]).sum()) }));
-    }
-    taps(rows, high, goes_on).iter().flat_map(|(first, weights)| {
-        let lines = &lines[first * wide..];
-        (0..wide).map(move |x| -> Color { from_fn(|i| weights.iter().zip(lines[x..].iter().step_by(wide)).map(|(weight, line)| weight * line[i]).sum()) })
-    }).collect()
 }
 
 #[ffi_export]

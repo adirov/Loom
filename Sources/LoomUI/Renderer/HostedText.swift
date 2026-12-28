@@ -20,14 +20,6 @@ public final class HostedText {
         }
     }
 
-    struct Line {
-        let units: Range<Int>
-        let origin: CGPoint
-        let metrics: LoomLineMetrics
-        let isMirrored: Bool
-        let isMixed: Bool
-    }
-
     enum Step {
         case fill(CGRect, Ink)
         case letters(Piece)
@@ -81,7 +73,7 @@ public final class HostedText {
     let bounds: CGRect
     let baseline: CGFloat?
     let lines: Int
-    let shapedLines: () -> [Line]
+    let shapedLines: Zip2Sequence<[LoomShapedLine], [CGPoint]>
     let splitsLetters: Bool
     let steps: [Step]
     let tiles: (() -> Tiles)?
@@ -105,12 +97,7 @@ public final class HostedText {
         size = layout.size
         baseline = layout.origins.first?.y
         lines = layout.lines.count
-        shapedLines = {
-            zip(layout.lines, layout.origins).map { line, origin in
-                let range = line.characterRange
-                return Line(units: range.location..<NSMaxRange(range), origin: origin, metrics: line.metrics, isMirrored: !line.runsLeftToRight, isMixed: line.mixesDirections)
-            }
-        }
+        shapedLines = zip(layout.lines, layout.origins)
         splitsLetters = layout.splitsLetters
         bounds = layout.drawnBounds
         steps = layout.steps.flatMap { step -> [Step] in

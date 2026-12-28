@@ -28,13 +28,6 @@ final class ShaderMachineParityTests: XCTestCase {
         """, [.list([.double(0.2), .double(0.4), .double(0.9), .double(1)]), .list([.double(1), .double(0.3), .double(0.1), .double(0.8)]), .int(30)]),
     ]
 
-    func pixels(_ image: CGImage) -> [UInt8] {
-        let w = image.width, h = image.height
-        let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-        return [UInt8](Data((ctx.makeImage()!.dataProvider!.data!) as Data))
-    }
-
     func testCPUEvaluatorMatchesMetal() throws {
         try XCTSkipUnless(LoomShaders.isAvailable, "no Metal device")
         for (source, args) in Self.sources {

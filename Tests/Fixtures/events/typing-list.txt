@@ -1,0 +1,639 @@
+== a click after scrolling opens the field under the pointer
+> {"at": 0.0, "kind": "open", "about": "a click after scrolling opens the field under the pointer"}
+  reads.f0 ""
+  reads.f1 ""
+  reads.f2 ""
+  reads.f3 ""
+  reads.f4 ""
+  reads.f5 ""
+  reads.f6 ""
+  reads.f7 ""
+  reads.f8 ""
+  reads.f9 ""
+> {"at": 0.2, "kind": "wheel", "x": 100, "y": 100, "dy": -410}
+  reads.f10 ""
+  reads.f11 ""
+  reads.f12 ""
+  reads.f13 ""
+  reads.f14 ""
+  reads.f15 ""
+  reads.f16 ""
+  reads.f17 ""
+  reads.f18 ""
+  reads.f19 ""
+  reads.f0 -
+> {"at": 0.4, "kind": "down", "x": 180, "y": 50}
+  focus f11
+  text ""
+  selection 0 0
+  undo 0
+  redo false
+> {"at": 0.45, "kind": "up", "x": 180, "y": 50}
+> {"at": 0.65, "kind": "type", "text": "ab"}
+  text "ab"
+  selection 2 2
+  undo 1
+  reads.f11 "ab"
+> {"at": 0.85, "kind": "wheel", "x": 100, "y": 100, "dy": -1000}
+  reads.f32 ""
+  reads.f33 ""
+  reads.f34 ""
+  reads.f35 ""
+  reads.f36 ""
+  reads.f37 ""
+  reads.f38 ""
+  reads.f39 ""
+  reads.f40 ""
+  reads.f41 ""
+  reads.f42 ""
+  reads.f43 ""
+  reads.f44 ""
+  reads.f1 -
+  reads.f10 -
+  reads.f12 -
+  reads.f13 -
+  reads.f14 -
+  reads.f15 -
+  reads.f16 -
+  reads.f17 -
+  reads.f18 -
+  reads.f19 -
+  reads.f2 -
+  reads.f3 -
+  reads.f4 -
+  reads.f5 -
+  reads.f6 -
+  reads.f7 -
+  reads.f8 -
+  reads.f9 -
+> {"at": 1.05, "kind": "down", "x": 180, "y": 110}
+  focus f38
+  text ""
+  selection 0 0
+  undo 0
+  reads.f11 -
+> {"at": 1.1, "kind": "up", "x": 180, "y": 110}
+> {"at": 1.3, "kind": "type", "text": "cd"}
+  text "cd"
+  selection 2 2
+  undo 1
+  reads.f38 "cd"
+> {"at": 1.5, "kind": "wheel", "x": 100, "y": 100, "dy": 1410}
+  reads.f0 ""
+  reads.f1 ""
+  reads.f2 ""
+  reads.f3 ""
+  reads.f4 ""
+  reads.f5 ""
+  reads.f6 ""
+  reads.f7 ""
+  reads.f8 ""
+  reads.f9 ""
+  reads.f32 -
+  reads.f33 -
+  reads.f34 -
+  reads.f35 -
+  reads.f36 -
+  reads.f37 -
+  reads.f39 -
+  reads.f40 -
+  reads.f41 -
+  reads.f42 -
+  reads.f43 -
+  reads.f44 -
+> {"at": 1.7, "kind": "down", "x": 180, "y": 60}
+  focus f1
+  text ""
+  selection 0 0
+  undo 0
+  reads.f38 -
+> {"at": 1.75, "kind": "up", "x": 180, "y": 60}
+> {"at": 1.95, "kind": "type", "text": "e"}
+  text "e"
+  selection 1 1
+  undo 1
+  reads.f1 "e"
+
+== a row that is away keeps the field one types into
+> {"at": 2.15, "kind": "open", "about": "a row that is away keeps the field one types into"}
+  reads.f0 ""
+  reads.f1 ""
+  reads.f2 ""
+  reads.f3 ""
+  reads.f4 ""
+  reads.f5 ""
+  reads.f6 ""
+  reads.f7 ""
+  reads.f8 ""
+  reads.f9 ""
+> {"at": 2.35, "kind": "down", "x": 180, "y": 60}
+  focus f1
+  text ""
+  selection 0 0
+  undo 0
+  redo false
+> {"at": 2.4, "kind": "up", "x": 180, "y": 60}
+> {"at": 2.6, "kind": "type", "text": "ab"}
+  text "ab"
+  selection 2 2
+  undo 1
+  reads.f1 "ab"
+> {"at": 2.8, "kind": "wheel", "x": 100, "y": 100, "dy": -1500}
+  reads.f34 ""
+  reads.f35 ""
+  reads.f36 ""
+  reads.f37 ""
+  reads.f38 ""
+  reads.f39 ""
+  reads.f40 ""
+  reads.f41 ""
+  reads.f42 ""
+  reads.f43 ""
+  reads.f44 ""
+  reads.f45 ""
+  reads.f46 ""
+  reads.f0 -
+  reads.f2 -
+  reads.f3 -
+  reads.f4 -
+  reads.f5 -
+  reads.f6 -
+  reads.f7 -
+  reads.f8 -
+  reads.f9 -
+> {"at": 3.0, "kind": "type", "text": "c"}
+  text "abc"
+  selection 3 3
+  reads.f1 "abc"
+> {"at": 3.2, "kind": "wheel", "x": 100, "y": 100, "dy": 1500}
+  reads.f0 ""
+  reads.f2 ""
+  reads.f3 ""
+  reads.f4 ""
+  reads.f5 ""
+  reads.f6 ""
+  reads.f7 ""
+  reads.f8 ""
+  reads.f9 ""
+  reads.f34 -
+  reads.f35 -
+  reads.f36 -
+  reads.f37 -
+  reads.f38 -
+  reads.f39 -
+  reads.f40 -
+  reads.f41 -
+  reads.f42 -
+  reads.f43 -
+  reads.f44 -
+  reads.f45 -
+  reads.f46 -
+> {"at": 3.4, "kind": "type", "text": "d"}
+  text "abcd"
+  selection 4 4
+  reads.f1 "abcd"
+
+== a click beside a field opens it, on a button it closes
+> {"at": 3.6, "kind": "open", "about": "a click beside a field opens it, on a button it closes"}
+  reads.f0 ""
+  reads.f1 ""
+  reads.f2 ""
+  reads.f3 ""
+  reads.f4 ""
+  reads.f5 ""
+  reads.f6 ""
+  reads.f7 ""
+  reads.f8 ""
+  reads.f9 ""
+> {"at": 3.8, "kind": "down", "x": 90, "y": 60}
+  focus f1
+  text ""
+  selection 0 0
+  undo 0
+  redo false
+> {"at": 3.85, "kind": "up", "x": 90, "y": 60}
+> {"at": 4.05, "kind": "type", "text": "ab"}
+  text "ab"
+  selection 2 2
+  undo 1
+  reads.f1 "ab"
+> {"at": 4.25, "kind": "down", "x": 40, "y": 140}
+  focus f3
+  text ""
+  selection 0 0
+  undo 0
+> {"at": 4.3, "kind": "up", "x": 40, "y": 140}
+> {"at": 4.5, "kind": "type", "text": "cd"}
+  text "cd"
+  selection 2 2
+  undo 1
+  reads.f3 "cd"
+> {"at": 4.7, "kind": "down", "x": 232, "y": 140}
+> {"at": 4.75, "kind": "up", "x": 232, "y": 140}
+  ! bold 3
+> {"at": 4.95, "kind": "type", "text": "e"}
+  text "cde"
+  selection 3 3
+  reads.f3 "cde"
+> {"at": 5.15, "kind": "down", "x": 40, "y": 140}
+> {"at": 5.2, "kind": "up", "x": 40, "y": 140}
+> {"at": 5.4, "kind": "type", "text": "f"}
+  text "cdef"
+  selection 4 4
+  reads.f3 "cdef"
+> {"at": 5.6, "kind": "down", "x": 90, "y": 46}
+  focus f1
+  text "ab"
+  selection 2 2
+  undo 0
+> {"at": 5.65, "kind": "up", "x": 90, "y": 46}
+> {"at": 5.85, "kind": "type", "text": "g"}
+  text "abg"
+  selection 3 3
+  undo 1
+  reads.f1 "abg"
+> {"at": 6.05, "kind": "down", "x": 280, "y": 140}
+  focus -
+  redo -
+  selection -
+  text -
+  undo -
+> {"at": 6.1, "kind": "up", "x": 280, "y": 140}
+  ! send 3
+> {"at": 6.3, "kind": "type", "text": "h"}
+
+== Tab goes on below the edge and around the ends
+> {"at": 6.5, "kind": "open", "about": "Tab goes on below the edge and around the ends"}
+  reads.f0 ""
+  reads.f1 ""
+  reads.f2 ""
+  reads.f3 ""
+  reads.f4 ""
+  reads.f5 ""
+  reads.f6 ""
+  reads.f7 ""
+  reads.f8 ""
+  reads.f9 ""
+> {"at": 6.7, "kind": "down", "x": 180, "y": 20}
+  focus f0
+  text ""
+  selection 0 0
+  undo 0
+  redo false
+> {"at": 6.75, "kind": "up", "x": 180, "y": 20}
+> {"at": 6.95, "kind": "type", "text": "a"}
+  text "a"
+  selection 1 1
+  undo 1
+  reads.f0 "a"
+> {"at": 7.15, "kind": "key", "key": "tab", "modifiers": ["shift"]}
+  focus f59
+  text ""
+  selection 0 0
+  undo 0
+  reads.f51 ""
+  reads.f52 ""
+  reads.f53 ""
+  reads.f54 ""
+  reads.f55 ""
+  reads.f56 ""
+  reads.f57 ""
+  reads.f58 ""
+  reads.f59 ""
+  reads.f0 -
+  reads.f1 -
+  reads.f2 -
+  reads.f3 -
+  reads.f4 -
+  reads.f5 -
+  reads.f6 -
+  reads.f7 -
+  reads.f8 -
+  reads.f9 -
+> {"at": 7.35, "kind": "type", "text": "b"}
+  text "b"
+  selection 1 1
+  undo 1
+  reads.f59 "b"
+> {"at": 7.55, "kind": "key", "key": "tab"}
+  focus f0
+  text "a"
+  selection 0 1
+  undo 0
+  reads.f0 "a"
+  reads.f1 ""
+  reads.f2 ""
+  reads.f3 ""
+  reads.f4 ""
+  reads.f5 ""
+  reads.f6 ""
+  reads.f7 ""
+  reads.f8 ""
+  reads.f9 ""
+  reads.f51 -
+  reads.f52 -
+  reads.f53 -
+  reads.f54 -
+  reads.f55 -
+  reads.f56 -
+  reads.f57 -
+  reads.f58 -
+  reads.f59 -
+> {"at": 7.75, "kind": "type", "text": "c"}
+  text "c"
+  selection 1 1
+  undo 1
+  reads.f0 "c"
+> {"at": 7.95, "kind": "key", "key": "tab"}
+  focus f1
+  text ""
+  selection 0 0
+  undo 0
+  reads.f10 ""
+  reads.f11 ""
+  reads.f12 ""
+  reads.f13 ""
+  reads.f14 ""
+  reads.f15 ""
+> {"at": 8.15, "kind": "key", "key": "tab"}
+  focus f2
+> {"at": 8.35, "kind": "key", "key": "tab"}
+  focus f3
+> {"at": 8.55, "kind": "key", "key": "tab"}
+  focus -
+  redo -
+  selection -
+  text -
+  undo -
+> {"at": 8.75, "kind": "key", "key": "tab"}
+> {"at": 8.95, "kind": "key", "key": "tab"}
+  focus f4
+  text ""
+  selection 0 0
+  undo 0
+  redo false
+> {"at": 9.15, "kind": "key", "key": "tab"}
+  focus f5
+> {"at": 9.35, "kind": "key", "key": "tab"}
+  focus f6
+> {"at": 9.55, "kind": "type", "text": "d"}
+  text "d"
+  selection 1 1
+  undo 1
+  reads.f6 "d"
+
+== Tab goes on from a row that is away
+> {"at": 9.75, "kind": "open", "about": "Tab goes on from a row that is away"}
+  reads.f0 ""
+  reads.f1 ""
+  reads.f2 ""
+  reads.f3 ""
+  reads.f4 ""
+  reads.f5 ""
+  reads.f6 ""
+  reads.f7 ""
+  reads.f8 ""
+  reads.f9 ""
+> {"at": 9.95, "kind": "down", "x": 180, "y": 60}
+  focus f1
+  text ""
+  selection 0 0
+  undo 0
+  redo false
+> {"at": 10.0, "kind": "up", "x": 180, "y": 60}
+> {"at": 10.2, "kind": "type", "text": "a"}
+  text "a"
+  selection 1 1
+  undo 1
+  reads.f1 "a"
+> {"at": 10.4, "kind": "wheel", "x": 100, "y": 100, "dy": -1500}
+  reads.f34 ""
+  reads.f35 ""
+  reads.f36 ""
+  reads.f37 ""
+  reads.f38 ""
+  reads.f39 ""
+  reads.f40 ""
+  reads.f41 ""
+  reads.f42 ""
+  reads.f43 ""
+  reads.f44 ""
+  reads.f45 ""
+  reads.f46 ""
+  reads.f0 -
+  reads.f2 -
+  reads.f3 -
+  reads.f4 -
+  reads.f5 -
+  reads.f6 -
+  reads.f7 -
+  reads.f8 -
+  reads.f9 -
+> {"at": 10.6, "kind": "key", "key": "tab"}
+  focus f2
+  text ""
+  selection 0 0
+  undo 0
+  reads.f0 ""
+  reads.f2 ""
+  reads.f3 ""
+  reads.f4 ""
+  reads.f5 ""
+  reads.f6 ""
+  reads.f7 ""
+  reads.f8 ""
+  reads.f9 ""
+  reads.f10 ""
+  reads.f34 -
+  reads.f35 -
+  reads.f36 -
+  reads.f37 -
+  reads.f38 -
+  reads.f39 -
+  reads.f40 -
+  reads.f41 -
+  reads.f42 -
+  reads.f43 -
+  reads.f44 -
+  reads.f45 -
+  reads.f46 -
+> {"at": 10.8, "kind": "type", "text": "b"}
+  text "b"
+  selection 1 1
+  undo 1
+  reads.f2 "b"
+
+== a row that is taken out while it is away closes its field
+> {"at": 11.0, "kind": "open", "about": "a row that is taken out while it is away closes its field"}
+  reads.f0 ""
+  reads.f1 ""
+  reads.f2 ""
+  reads.f3 ""
+  reads.f4 ""
+  reads.f5 ""
+  reads.f6 ""
+  reads.f7 ""
+  reads.f8 ""
+  reads.f9 ""
+> {"at": 11.2, "kind": "down", "x": 180, "y": 100}
+  focus f2
+  text ""
+  selection 0 0
+  undo 0
+  redo false
+> {"at": 11.25, "kind": "up", "x": 180, "y": 100}
+> {"at": 11.45, "kind": "type", "text": "ab"}
+  text "ab"
+  selection 2 2
+  undo 1
+  reads.f2 "ab"
+> {"at": 11.65, "kind": "wheel", "x": 100, "y": 100, "dy": -1500}
+  reads.f34 ""
+  reads.f35 ""
+  reads.f36 ""
+  reads.f37 ""
+  reads.f38 ""
+  reads.f39 ""
+  reads.f40 ""
+  reads.f41 ""
+  reads.f42 ""
+  reads.f43 ""
+  reads.f44 ""
+  reads.f45 ""
+  reads.f46 ""
+  reads.f0 -
+  reads.f1 -
+  reads.f3 -
+  reads.f4 -
+  reads.f5 -
+  reads.f6 -
+  reads.f7 -
+  reads.f8 -
+  reads.f9 -
+> {"at": 11.85, "kind": "set", "state": "short", "to": true}
+  focus -
+  reads.f2 -
+  redo -
+  selection -
+  text -
+  undo -
+> {"at": 12.05, "kind": "type", "text": "c"}
+> {"at": 12.25, "kind": "wheel", "x": 100, "y": 100, "dy": 1500}
+  reads.f0 ""
+  reads.f1 ""
+  reads.f3 ""
+  reads.f4 ""
+  reads.f5 ""
+  reads.f6 ""
+  reads.f7 ""
+  reads.f8 ""
+  reads.f9 ""
+  reads.f34 -
+  reads.f35 -
+  reads.f36 -
+  reads.f37 -
+  reads.f38 -
+  reads.f39 -
+  reads.f40 -
+  reads.f41 -
+  reads.f42 -
+  reads.f43 -
+  reads.f44 -
+  reads.f45 -
+  reads.f46 -
+> {"at": 12.45, "kind": "down", "x": 180, "y": 100}
+  focus f3
+  text ""
+  selection 0 0
+  undo 0
+  redo false
+> {"at": 12.5, "kind": "up", "x": 180, "y": 100}
+> {"at": 12.7, "kind": "type", "text": "d"}
+  text "d"
+  selection 1 1
+  undo 1
+  reads.f3 "d"
+
+== a row that is taken out before the field leaves it open
+> {"at": 12.9, "kind": "open", "about": "a row that is taken out before the field leaves it open"}
+  reads.f0 ""
+  reads.f1 ""
+  reads.f2 ""
+  reads.f3 ""
+  reads.f4 ""
+  reads.f5 ""
+  reads.f6 ""
+  reads.f7 ""
+  reads.f8 ""
+  reads.f9 ""
+> {"at": 13.1, "kind": "down", "x": 180, "y": 140}
+  focus f3
+  text ""
+  selection 0 0
+  undo 0
+  redo false
+> {"at": 13.15, "kind": "up", "x": 180, "y": 140}
+> {"at": 13.35, "kind": "type", "text": "ab"}
+  text "ab"
+  selection 2 2
+  undo 1
+  reads.f3 "ab"
+> {"at": 13.55, "kind": "set", "state": "short", "to": true}
+  reads.f10 ""
+  reads.f2 -
+> {"at": 13.75, "kind": "type", "text": "c"}
+  text "abc"
+  selection 3 3
+  reads.f3 "abc"
+> {"at": 13.95, "kind": "wheel", "x": 100, "y": 100, "dy": -1500}
+  reads.f35 ""
+  reads.f36 ""
+  reads.f37 ""
+  reads.f38 ""
+  reads.f39 ""
+  reads.f40 ""
+  reads.f41 ""
+  reads.f42 ""
+  reads.f43 ""
+  reads.f44 ""
+  reads.f45 ""
+  reads.f46 ""
+  reads.f47 ""
+  reads.f0 -
+  reads.f1 -
+  reads.f10 -
+  reads.f4 -
+  reads.f5 -
+  reads.f6 -
+  reads.f7 -
+  reads.f8 -
+  reads.f9 -
+> {"at": 14.15, "kind": "set", "state": "short", "to": false}
+> {"at": 14.35, "kind": "type", "text": "d"}
+  text "abcd"
+  selection 4 4
+  reads.f3 "abcd"
+> {"at": 14.55, "kind": "wheel", "x": 100, "y": 100, "dy": 1500}
+  reads.f0 ""
+  reads.f1 ""
+  reads.f2 ""
+  reads.f4 ""
+  reads.f5 ""
+  reads.f6 ""
+  reads.f7 ""
+  reads.f8 ""
+  reads.f9 ""
+  reads.f10 ""
+  reads.f35 -
+  reads.f36 -
+  reads.f37 -
+  reads.f38 -
+  reads.f39 -
+  reads.f40 -
+  reads.f41 -
+  reads.f42 -
+  reads.f43 -
+  reads.f44 -
+  reads.f45 -
+  reads.f46 -
+  reads.f47 -

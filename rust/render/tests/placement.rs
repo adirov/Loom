@@ -378,3 +378,90 @@ fn a_session_image_resolves_content_mode_sampling_and_clipped_corners() {
             .is_empty()
     );
 }
+
+#[test]
+fn media_sampling_reads_property_and_binds_on_prepared() {
+    use loom_render::{
+        bindings::{PageScene, Prepared},
+        page_paint::PagePaint,
+        runtime::{AccessHost, Page, PageSurface, Size},
+        sampling::Sampling,
+        text::{TextAnswer, TextHost, TextItem},
+    };
+    use loom_runtime::model::Trust;
+
+    struct Host;
+    impl AccessHost for Host {}
+    impl TextHost for Host {
+        fn text(&mut self, _: TextItem<'_>, _: f64) -> TextAnswer {
+            panic!("unexpected text")
+        }
+        fn image(&mut self, _: &str) -> Size {
+            Size {
+                width: 2.,
+                height: 1.,
+            }
+        }
+    }
+
+    let source = r#"
+VStack {
+    Media("two").contentMode("stretch").frame(width: 64, height: 32).sampling("nearest")
+    Media("two").contentMode("stretch").frame(width: 64, height: 32).sampling("trilinear")
+    Media("two").contentMode("stretch").frame(width: 64, height: 32)
+}
+"#;
+    let options = loom_compiler::Options {
+        trust: loom_compiler::Trust::App,
+        prelude: None,
+        libraries: &loom_compiler::libraries::Libraries::standard(),
+        resolver: None,
+        source_id: None,
+        lints: false,
+        pixels: false,
+    };
+    let bytes = loom_compiler::compile(source, &options)
+        .unwrap()
+        .document
+        .encoded()
+        .unwrap();
+    let surface = PageSurface {
+        viewport: Size {
+            width: 80.,
+            height: 120.,
+        },
+        ..Default::default()
+    };
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Host).unwrap();
+    let snapshot = page.snapshot().unwrap();
+    let paint = PagePaint::new(snapshot.session);
+    let places = paint
+        .media_places(snapshot.layout, snapshot.display, true)
+        .unwrap();
+    assert_eq!(places.len(), 3);
+    let modes: Vec<_> = places
+        .iter()
+        .map(|place| (place.layer.instance, paint.sampling(&place.layer).unwrap()))
+        .collect();
+    assert_eq!(modes[0].1, Sampling::Nearest);
+    assert_eq!(modes[1].1, Sampling::Trilinear);
+    assert_eq!(modes[2].1, Sampling::Linear);
+
+    let mut non_linear: Vec<_> = modes
+        .iter()
+        .copied()
+        .filter(|&(_, mode)| mode != Sampling::Linear)
+        .collect();
+    non_linear.sort_unstable_by_key(|s| s.0);
+    let scene = PageScene::new(
+        &snapshot,
+        Prepared {
+            hosted_samplings: &non_linear,
+            ..Default::default()
+        },
+    );
+    let resources = scene.frame().resources;
+    assert_eq!(resources.hosted_sampling(modes[0].0), Sampling::Nearest);
+    assert_eq!(resources.hosted_sampling(modes[1].0), Sampling::Trilinear);
+    assert_eq!(resources.hosted_sampling(modes[2].0), Sampling::Linear);
+}

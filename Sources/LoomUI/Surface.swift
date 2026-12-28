@@ -3,11 +3,10 @@ import LoomCore
 import LoomCoreAnimationCA
 import LoomGeometry
 
-extension Renderer: LoomSurfaceHost, LoomTextLayerHost, LoomImageLayerHost, LoomTransitionHost, LoomPlaybackHost, LoomPointerLayerHost, LoomRowLayerHost {
+extension Renderer: LoomTransitionHost, LoomRowLayerHost {
     func detachRestingRow(_ row: Element) { detach(row) }
-    func didDrawLiveText() { counters.liveTextDrawn &+= 1 }
 
-    func applySurface(_ l: LoomLayer, _ e: Element) {
+    func applySurface(_ l: LoomLayer, _ e: Element, backdrop: Bool = true) {
         let s = e.style
         let anchor = s.transformAnchor
         if l.modelAnchorPoint != anchor { l.anchorPoint = anchor }
@@ -31,7 +30,7 @@ extension Renderer: LoomSurfaceHost, LoomTextLayerHost, LoomImageLayerHost, Loom
         }
         if s.alphaMorphology != .null || l.surface?.morphology != nil { applyMorphology(l, s) }
         if s.pointerTransform != .null || l.surface?.pointer != nil { bindPointer(l, e) }
-        e.withStyle { applyBackdropSurface(l, LoomBackdropStyle($0), element: e) }
+        if backdrop { e.withStyle { applyBackdropSurface(l, LoomBackdropStyle($0), element: e) } }
         applyTiming(l, s)
         applyReplicator(l, e)
         applyScene(l, e)

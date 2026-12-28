@@ -1,5 +1,6 @@
 use super::{page::PageLayout, style::flag, tree::Kind as Element};
 use crate::controls::{
+    code_entry::{CodeEntry, TypedCode},
     field::TextEdit,
     field_display::{ActiveField, Blink, FieldUpdate},
     field_label::mask,
@@ -8,7 +9,7 @@ use crate::controls::{
 };
 use crate::{
     controls::{focus::Ring, page::ControlPage, widgets::Kind},
-    display::{Command, FRAME, Scene, Shell, Step, Stroke},
+    display::{Command, DecimalCharacters, FRAME, Scene, Shell, Step, Stroke},
     identity::InstanceId,
     model::Value,
     session::Session,
@@ -76,7 +77,7 @@ impl PageLayout {
         }
     }
 
-    pub(crate) fn focused_field(&self) -> Option<(u32, &ActiveField)> {
+    pub fn focused_field(&self) -> Option<(u32, &ActiveField)> {
         match self.outline.as_ref()? {
             FocusOutline::Field { instance, active } => Some((*instance, active)),
             _ => None,
@@ -109,11 +110,62 @@ impl PageLayout {
         }
     }
 
+    pub(crate) fn time_entry(&mut self) -> Option<&mut TimePicker> {
+        match &mut self.outline {
+            Some(FocusOutline::Time { entry, .. }) => Some(entry),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn tab_in_time(&mut self, forward: bool) -> bool {
+        let moved = self.time_entry().is_some_and(|entry| !entry.tabs_out(forward) && entry.select(entry.neighbor(forward)));
+        if moved {
+            self.redraw();
+        }
+        moved
+    }
+
     pub fn active_code(&self, index: u32) -> Option<(&str, usize)> {
         match self.outline.as_ref()? {
             FocusOutline::Code { instance, text, caret, .. } if *instance == index => Some((text, *caret)),
             _ => None,
         }
+    }
+
+    pub(crate) fn typed_code(&mut self, session: &Session<'_>, instance: u32) -> Result<CodeEntry> {
+        let identity = session.instances()[instance as usize].identity;
+        if !self.codes.iter().any(|code| code.identity == identity) {
+            self.codes.push(TypedCode { identity, entry: CodeEntry::default(), is_draft: false, is_focused: false });
+        }
+        self.follow_code(session, instance)?;
+        Ok(self.codes.iter().find(|code| code.identity == identity).map(|code| code.entry.clone()).unwrap_or_default())
+    }
+
+    pub(crate) fn keep_code(&mut self, session: &Session<'_>, instance: u32, entry: &CodeEntry) {
+        let identity = session.instances()[instance as usize].identity;
+        if let Some(code) = self.codes.iter_mut().find(|code| code.identity == identity) {
+            code.entry.clone_from(entry);
+        }
+        self.redraw();
+    }
+
+    fn follow_code(&mut self, session: &Session<'_>, instance: u32) -> Result<Option<(String, usize)>> {
+        let node = &session.instances()[instance as usize];
+        let Some(at) = self.codes.iter().position(|code| code.identity == node.identity) else { return Ok(None) };
+        let props = node.properties.slice(session.properties()).ok_or(crate::values::Error::InvalidReference)?;
+        let is_bound = props.iter().any(|p| p.key == 37 && p.binding.is_some());
+        let text = self.content(session, instance)?.0;
+        let count = self.element(instance as usize).map_or(1, |e| self.layout.tree.style(e).columns.max(1));
+        let TypedCode { entry, is_focused, .. } = &mut self.codes[at];
+        let is_active = std::mem::replace(is_focused, true);
+        let _ = entry.resize(i32::from(count));
+        if is_bound || !is_active {
+            let _ = entry.show(&DecimalCharacters, &text);
+        }
+        if !is_active || entry.focused.is_none() {
+            entry.focused = Some(entry.resting_focus());
+        }
+        Ok(Some((entry.code(), entry.caret())))
     }
 
     pub fn closes_field(&self, controls: &ControlPage, instance: u32) -> bool {
@@ -240,6 +292,8 @@ impl PageLayout {
         window: Option<bool>,
     ) -> Result<()> {
         self.follow_searches(session, focus)?;
+        let held = focus.and_then(|instance| session.instances().get(instance as usize)).map(|node| node.identity);
+        self.codes.iter_mut().for_each(|code| code.is_focused &= held == Some(code.identity));
         let mut next = None;
         if let Some(instance) = focus
             && let Some(element) = self.element(instance as usize)
@@ -299,12 +353,15 @@ impl PageLayout {
             let identity = node.identity;
             let secret = props.iter().any(|p| p.action.is_none() && p.key == 241 && values.truth(p.value).unwrap_or(true));
             let update = update.filter(|u| u.identity == identity);
+            let typed = if update.is_none() { self.follow_code(session, instance)? } else { None };
             let old = match self.outline.as_ref() {
                 Some(FocusOutline::Code { identity: old_id, text, caret, .. }) if *old_id == identity => Some((text.as_str(), *caret)),
                 _ => None,
             };
             let text = if let Some(u) = update {
                 u.edit.committed_text().to_owned()
+            } else if let Some((text, _)) = &typed {
+                text.clone()
             } else if secret && let Some((old_text, _)) = old {
                 old_text.to_owned()
             } else {
@@ -312,6 +369,8 @@ impl PageLayout {
             };
             let caret = if let Some(u) = update {
                 u.edit.selection().start
+            } else if let Some((_, caret)) = typed {
+                caret
             } else if let Some((old_text, old_caret)) = old && old_text == text {
                 old_caret
             } else {
@@ -347,9 +406,10 @@ impl PageLayout {
         };
         let update = update.filter(|u| u.identity == identity);
         let key_window = window.unwrap_or_else(|| update.map_or_else(|| old.is_none_or(|f| f.key_window), |u| u.key_window));
-        let source = update.map(|u| u.edit).filter(|edit| edit.committed_text() == typed);
+        let holds = |edit: &TextEdit| edit.committed_text() == typed || edit.text() == typed;
+        let source = update.map(|u| u.edit).filter(|edit| holds(edit));
         let shown = old.map(|f| &f.edit);
-        let known = source.or(shown.filter(|edit| edit.committed_text() == typed));
+        let known = source.or(shown.filter(|edit| holds(edit)));
         let hidden = shown.filter(|edit| {
             let dots = edit.committed_text();
             known.is_none() && dots.starts_with('•') && mask(&typed).is_ok_and(|mask| mask == dots)
@@ -374,10 +434,13 @@ impl PageLayout {
         if waiting.is_some() {
             edit.select(0, 0);
         }
-        let mut blink = Blink::new(time);
-        if let Some(old) = old.filter(|old| old.edit == edit && old.key_window == key_window) {
-            blink = old.blink;
-        }
+        self.field_hold.take_if(|(field, _)| *field != identity);
+        let hold = self.field_hold.map(|(_, hold)| hold).unwrap_or_default();
+        let blink = match old {
+            Some(old) if old.key_window != key_window => Blink::new(time),
+            Some(old) if old.edit == edit && old.hold.pressed == hold.pressed => old.blink,
+            _ => Blink::new(hold.pressed.unwrap_or(time)),
+        };
         let string = |key| {
             props.iter().rev().find_map(|p| match p.value {
                 Value::String(id) if p.key == key && p.action.is_none() => {
@@ -398,6 +461,7 @@ impl PageLayout {
                 && f.prefix == prefix
                 && f.caret == caret
                 && f.token == token
+                && f.hold == hold
         }) {
             return Ok(());
         }
@@ -417,6 +481,7 @@ impl PageLayout {
                 prefix: prefix.into_owned(),
                 caret,
                 token,
+                hold,
             }),
         }));
         Ok(())

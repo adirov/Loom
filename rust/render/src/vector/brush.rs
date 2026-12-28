@@ -15,6 +15,7 @@ pub(crate) struct Shades<'a> {
     pub effects: BTreeMap<u32, Effect<'a>>,
     surface: Surface,
     budget: VectorEffectBudget,
+    mask_pixels: usize,
 }
 
 pub(crate) struct Effect<'a> {
@@ -30,7 +31,18 @@ impl<'a> Shades<'a> {
             effects: BTreeMap::new(),
             surface,
             budget: VectorEffectBudget::new(VectorEffectBudget::WHOLE),
+            mask_pixels: 1 << 24,
         }
+    }
+
+    pub(super) fn reserve_mask(&mut self, frame: Frame) -> Result<(), Error> {
+        let bounds = Edges::frame(frame).device(f64::from(self.surface.scale), true);
+        let w = f64::from((self.surface.width * self.surface.scale).ceil());
+        let h = f64::from((self.surface.height * self.surface.scale).ceil());
+        let width = (bounds.right.ceil().min(w) - bounds.left.floor().max(0.)) as usize;
+        let height = (bounds.bottom.ceil().min(h) - bounds.top.floor().max(0.)) as usize;
+        self.mask_pixels = self.mask_pixels.checked_sub(width * height).ok_or(Error::Limit)?;
+        Ok(())
     }
 
     pub(super) fn effect(

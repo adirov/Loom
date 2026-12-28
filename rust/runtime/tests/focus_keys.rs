@@ -17,10 +17,6 @@ use loom_runtime::{
     session::{Event, Input as Argument},
 };
 
-const KNOWN: [&str; 1] = ["removed: Shift+Tab
-  Swift set removed false | last | 147.0 343.0 106.0 26.0 | -
-  Rust  set removed false | last | 147.0 315.0 106.0 26.0 | -"];
-
 struct Host;
 
 impl AccessHost for Host {}
@@ -124,9 +120,5 @@ fn the_focus_moves_as_in_the_recording_of_swift() {
             }
         }
     }
-    let new: Vec<_> = wrong.iter().filter(|step| !KNOWN.contains(&step.as_str())).cloned().collect();
-    assert!(new.is_empty(), "{} steps differ\n{}", new.len(), new.join("\n"));
-    for known in KNOWN {
-        assert!(wrong.iter().any(|step| step == known), "no longer differs, take it out of KNOWN\n{known}");
-    }
+    assert!(wrong.is_empty(), "{} steps differ\n{}", wrong.len(), wrong.join("\n"));
 }

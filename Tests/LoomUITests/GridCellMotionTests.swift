@@ -21,7 +21,9 @@ final class GridCellMotionTests: LoomUITestCase {
             \(boxed ? "}.background(.surface)" : "")
         }.id("grid")
         """), context: LoomUIContext(theme: dark ? .dark : .light, localize: { $0 }), frame: NSRect(origin: .zero, size: size))
+        #if !LOOM_NO_SWIFT_ENGINE
         view.renderer.flattenDrawnBoxes = flattens
+        #endif
         view.renderer.scale = 2
         view.structuralAnimation = 0.25
         try show(Array(0..<count), in: view, animated: false)
@@ -311,7 +313,9 @@ final class GridCellMotionTests: LoomUITestCase {
             }
         }
         """), context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(origin: .zero, size: size))
+        #if !LOOM_NO_SWIFT_ENGINE
         view.renderer.flattenDrawnBoxes = flattens
+        #endif
         view.runtime.set("ids", .list((0..<100).map { .int($0) }))
         view.updateNow()
         return view

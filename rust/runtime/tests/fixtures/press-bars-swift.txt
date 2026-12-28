@@ -1,0 +1,40 @@
+# onto the bar and back
+move 150 80 | over0(true,150,20) | - | line-0
+move 296 80 | over0(false,150,20) | - | -
+move 298 85 | | - | -
+move 150 85 | over0(true,150,25) | - | line-0
+# straight onto the bar
+move 297 80 | | - | -
+# along the bar
+move 297 80 | | - | -
+move 297 200 | | - | -
+# the bar is pressed on its thumb
+move 150 70 | over0(true,150,10) | - | line-0
+move 297 70 | over0(false,150,10) | - | -
+down 297 70 | | - | -
+up 297 70 | | - | -
+move 150 70 | over0(true,150,10) | - | line-0
+# the bar is dragged
+move 150 70 | over0(true,150,10) | - | line-0
+down 297 70 | over0(false,150,10) | - | -
+drag 297 100 | | - | -
+drag 150 100 | | - | -
+up 150 100 | over4(true,150,0) | - | line-4
+move 151 100 | over4(true,151,0) | - | line-4
+# the bar is dragged and let go on a line
+move 297 70 | | - | -
+down 297 70 | | - | -
+drag 297 110 | | - | -
+up 297 110 | | - | -
+move 150 110 | over5(true,150,10) | - | line-5
+# pressed on a line and dragged over the bar
+move 150 80 | over0(true,150,20) | - | line-0
+down 150 80 | over0(true,150,20) press0(true,150,20) | line-0 | -
+drag 297 80 | over0(true,297,20) | line-0 | -
+up 297 80 | press0(false,297,20) | - | line-0
+# the wheel shows the bar
+move 150 80 | over0(true,150,20) | - | line-0
+wheel 150 80 -25 | over0(false,150,45) over1(true,150,5) | - | line-1
+move 297 80 | over1(false,150,5) | - | -
+wheel 297 80 -25 | | - | -
+move 150 80 | over1(true,150,30) | - | line-1

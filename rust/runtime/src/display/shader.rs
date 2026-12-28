@@ -1095,12 +1095,18 @@ fn read_fill_passes(
     theme: &mut Theme,
     limit: f64,
     trusted: bool,
-) -> Result<(Vec<ShaderPass>, Vec<super::FillBlur>)> {
+) -> Result<(Vec<ShaderPass>, Vec<super::FillBlur>, bool)> {
+    let Some(raw) = fields.find("passes")? else {
+        return Ok((Vec::new(), Vec::new(), false));
+    };
+    if raw == Value::Null {
+        return Ok((Vec::new(), Vec::new(), false));
+    }
     let Some(items) = fields.list("passes")? else {
-        return Ok((Vec::new(), Vec::new()));
+        return Ok((Vec::new(), Vec::new(), true));
     };
     if items.len() > 8 {
-        return Ok((Vec::new(), Vec::new()));
+        return Ok((Vec::new(), Vec::new(), true));
     }
     let mut parsed = Vec::with_capacity(items.len());
     for &item in items {
@@ -1118,13 +1124,13 @@ fn read_fill_passes(
                 || nested.find("within")?.is_some()
                 || nested.find("linear")?.is_some()
             {
-                return Ok((Vec::new(), Vec::new()));
+                return Ok((Vec::new(), Vec::new(), true));
             }
             let scale = match nested.find("scale")? {
                 None | Some(Value::Null) => [1.0_f32; 2],
                 Some(v) => {
                     let Some(axes) = super::fill_blur::axes(fields.values, v) else {
-                        return Ok((Vec::new(), Vec::new()));
+                        return Ok((Vec::new(), Vec::new(), true));
                     };
                     axes.map(|s| s.clamp(0.125, 1.0) as f32)
                 }
@@ -1133,7 +1139,7 @@ fn read_fill_passes(
                 None | Some(Value::Null) => None,
                 Some(v) => match fields.values.integer(v) {
                     Some(slot) if (0..8).contains(&slot) => Some(slot as u8),
-                    _ => return Ok((Vec::new(), Vec::new())),
+                    _ => return Ok((Vec::new(), Vec::new(), true)),
                 },
             };
             let args = arguments(&nested, theme, limit)?;
@@ -1153,7 +1159,7 @@ fn read_fill_passes(
                 blur: Some(blur),
             });
         } else {
-            return Ok((Vec::new(), Vec::new()));
+            return Ok((Vec::new(), Vec::new(), true));
         }
     }
     let own = parsed
@@ -1162,7 +1168,8 @@ fn read_fill_passes(
         .map_or(0, |i| i + 1);
     let blurs = parsed[own..].iter().filter_map(|p| p.blur).collect();
     parsed.truncate(own);
-    Ok((parsed, blurs))
+    let partial = parsed.iter().any(|p| p.blur.is_some());
+    Ok((parsed, blurs, partial))
 }
 
 impl Shader {
@@ -1200,7 +1207,7 @@ impl Shader {
         if !fills && has_instances {
             return Ok(None);
         }
-        let (passes, blurs) = if fills {
+        let (passes, blurs, partial_passes) = if fills {
             read_fill_passes(fields, theme, limit, trusted)?
         } else {
             let Some(passes) = super::fill_blur::effect_passes(fields)? else {
@@ -1209,7 +1216,7 @@ impl Shader {
             if name == "identity" && passes.is_empty() {
                 return Ok(None);
             }
-            (Vec::new(), passes)
+            (Vec::new(), passes, false)
         };
         let clock = match fields.find("clock")? {
             Some(v) if v != Value::Null => ClockSpec::read(fields.values, v)?,
@@ -1240,7 +1247,10 @@ impl Shader {
         };
         let mut is_partial = given("place")?;
         if fills {
-            is_partial |= (has_instances && instances.is_none()) || given("passes")? || partial_textures;
+            is_partial |= (has_instances && instances.is_none())
+                || partial_passes
+                || (!passes.is_empty() && BUILTIN_FILLS.contains(&name))
+                || partial_textures;
         } else if name != "mosaic" {
             is_partial |= given("textures")?;
         }

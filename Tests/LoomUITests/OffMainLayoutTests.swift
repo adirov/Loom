@@ -98,7 +98,9 @@ final class OffMainLayoutTests: XCTestCase {
         settle(view)
         let scroll = view.firstScroll()!
         let layouts = view.textSystem.mainLayouts
+        #if !LOOM_NO_SWIFT_ENGINE
         let walks = view.layoutEngine.listWalks
+        #endif
         for _ in 0..<120 {
             view.scroll(scroll, by: 37)
             settle(view)
@@ -109,7 +111,9 @@ final class OffMainLayoutTests: XCTestCase {
         }
         XCTAssertGreaterThan(scroll.scrollOffset.y, 25000)
         XCTAssertEqual(view.textSystem.mainLayouts - layouts, 0, "rows reached by scrolling find their text shaped by the background warm")
+        #if !LOOM_NO_SWIFT_ENGINE
         XCTAssertEqual(view.layoutEngine.listWalks - walks, 0, "a realised row with a new height reflows offsets instead of walking every row")
+        #endif
         XCTAssertGreaterThan(view.textSystem.evictions, 50, "the text cache evicted while scrolling")
     }
 
@@ -164,6 +168,7 @@ final class OffMainLayoutTests: XCTestCase {
         XCTAssertGreaterThan(checked, 3)
     }
 
+    #if !LOOM_NO_SWIFT_ENGINE
     func testIncrementalOffsetsEqualAFullWalk() throws {
         let view = try makeChat()
         let scroll = view.firstScroll()!
@@ -180,6 +185,7 @@ final class OffMainLayoutTests: XCTestCase {
         XCTAssertEqual(rows.rowOffsets, incremental)
         XCTAssertEqual(rows.totalHeight, total)
     }
+    #endif
 
     func testRowsRealisedAboveTheViewportDoNotMoveVisibleRows() throws {
         let view = try makeChat()
@@ -276,6 +282,7 @@ final class OffMainLayoutTests: XCTestCase {
         }
         XCTAssertGreaterThan(flat, 5)
     }
+    #if !LOOM_NO_SWIFT_ENGINE
     func testParallelShapingLaysOutExactlyLikeSerialShaping() throws {
         var rows: [String] = []
         for i in 0..<60 {
@@ -297,17 +304,16 @@ final class OffMainLayoutTests: XCTestCase {
         view.runtime.root.forEachDescendant { serial.append($0.frame) }
         XCTAssertEqual(parallel, serial)
     }
+    #endif
     func testAnUpdateOfAlreadyShapedTextsKeepsEachTextsOwnBoxAndRaster() throws {
         TextLayer.drawsIntoStores = false
         defer { TextLayer.drawsIntoStores = true }
         let view = try rendered("state t = 0\nGrid(columns: 8) { for i in range(48) { Text(\"\\(t + i % 6)\").font(size: 11) } }", width: 400, height: 300, encoded: true)
         for t in [1, 0, 1] {
-            view.runtime.set("t", .int(t))
-            view.updateNow()
+            set(view, "t", .int(t))
         }
         let layouts = view.textSystem.layouts
-        view.runtime.set("t", .int(0))
-        view.updateNow()
+        set(view, "t", .int(0))
         XCTAssertEqual(view.textSystem.layouts, layouts, "every text of the update was already shaped")
         var images: [String: ObjectIdentifier] = [:]
         var texts = 0

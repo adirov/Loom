@@ -1,0 +1,16 @@
+state taps = 0
+state blocked = true
+
+VStack(spacing: 0) {
+    ZStack {
+        if true {
+            Rect().fill(.accent).frame(width: 40, height: 40).glass(interactive: true, ancestorPress: true).id("pane")
+        }
+    }.frame(width: 80, height: 60).onTap { taps += 1 }.ripple("#00000000").id("hit")
+    ZStack {
+        Media("test").frame(width: 40, height: 40).id("voice").disabled(blocked).onTap {
+            taps += 1
+            blocked = false
+        }
+    }.id("voice.box")
+}

@@ -83,8 +83,7 @@ final class RowIdentityTests: LoomUITestCase {
     private func make(_ source: String, rows: [Value], height: CGFloat = 600) throws -> LoomView {
         let view = try loomView(source, width: 400, height: height, trust: .app)
         keepWindow(view, deferred: true)
-        view.runtime.set("rows", .list(rows))
-        view.updateNow()
+        set(view, "rows", .list(rows))
         return view
     }
 
@@ -140,17 +139,23 @@ final class RowIdentityTests: LoomUITestCase {
 
             rows = rows.map { $0 }
             rows[150] = record(150, title: "Offscreen")
+            #if !LOOM_NO_SWIFT_ENGINE
             var walked = view.renderer.walkedRows
-            view.runtime.set("rows", .list(rows))
-            view.updateNow()
+            #endif
+            set(view, "rows", .list(rows))
+            #if !LOOM_NO_SWIFT_ENGINE
             XCTAssertLessThanOrEqual(view.renderer.walkedRows - walked, 2)
+            #endif
 
             rows = rows.map { $0 }
             rows[4] = record(4, title: "Visible")
+            #if !LOOM_NO_SWIFT_ENGINE
             walked = view.renderer.walkedRows
-            view.runtime.set("rows", .list(rows))
-            view.updateNow()
+            #endif
+            set(view, "rows", .list(rows))
+            #if !LOOM_NO_SWIFT_ENGINE
             XCTAssertLessThanOrEqual(view.renderer.walkedRows - walked, 3)
+            #endif
             XCTAssertEqual(view.element(id: "label_4")?.style.text, "4:Visible")
         }
     }
@@ -164,8 +169,7 @@ final class RowIdentityTests: LoomUITestCase {
         rows[90] = record(90, hidden: true)
         rows[91] = record(91, hidden: true)
         let rowUpdates = view.runtime.stats.rowUpdates
-        view.runtime.set("rows", .list(rows))
-        view.updateNow()
+        set(view, "rows", .list(rows))
         XCTAssertEqual(view.runtime.stats.rowUpdates - rowUpdates, 0)
         XCTAssertEqual(try tap(view, "row_7"), .list([.int(7), .int(7), .int(98)]))
         XCTAssertEqual(view.element(id: "label_7")?.style.text, "7:Title 7")
@@ -176,8 +180,7 @@ final class RowIdentityTests: LoomUITestCase {
         let realized = realizedKeys(view).count
         XCTAssertGreaterThan(realized, 10)
         let evaluations = view.runtime.stats.evaluations
-        view.runtime.set("accent", .string("b"))
-        view.updateNow()
+        set(view, "accent", .string("b"))
         XCTAssertLessThanOrEqual(view.runtime.stats.evaluations - evaluations, realized + 2)
         for key in realizedKeys(view).compactMap(\.asInt) {
             XCTAssertEqual(view.element(id: "tint_\(key)")?.style.text, "b!")
@@ -203,14 +206,12 @@ final class RowIdentityTests: LoomUITestCase {
                 }
             }
             check("a!")
-            view.runtime.set("accent", .string("b"))
-            view.updateNow()
+            set(view, "accent", .string("b"))
             check("b!")
             rows = rows.map { $0 }
             rows[50] = record(50, title: "Offscreen")
             view.runtime.set("rows", .list(rows))
-            view.runtime.set("accent", .string("c"))
-            view.updateNow()
+            set(view, "accent", .string("c"))
             check("c!")
         }
     }
@@ -227,8 +228,7 @@ final class RowIdentityTests: LoomUITestCase {
         rows.insert(record(1000), at: 0)
         rows[12] = record(rows[12].recordKey ?? 0, title: "Edited")
         rows[30] = record(rows[30].recordKey ?? 0, hidden: true)
-        view.runtime.set("rows", .list(rows))
-        view.updateNow()
+        set(view, "rows", .list(rows))
 
         let shown = rows.filter { !(($0.field("hidden")?.isTruthy) ?? false) }
         let reference = try make(Self.derived, rows: shown)
@@ -250,16 +250,14 @@ final class RowIdentityTests: LoomUITestCase {
         rows = rows.map { $0 }
         rows[11] = record(11, hidden: true)
         let rowUpdates = view.runtime.stats.rowUpdates
-        view.runtime.set("rows", .list(rows))
-        view.updateNow()
+        set(view, "rows", .list(rows))
         XCTAssertEqual(view.runtime.stats.rowUpdates - rowUpdates, 0)
         XCTAssertNil(view.element(id: "label_11"))
         XCTAssertEqual(try tap(view, "label_4"), .list([.int(4), .int(4), .int(11)]))
 
         rows = rows.map { $0 }
         rows.swapAt(1, 6)
-        view.runtime.set("rows", .list(rows))
-        view.updateNow()
+        set(view, "rows", .list(rows))
         XCTAssertEqual(view.element(id: "label_6")?.style.text, "1:Title 6")
         XCTAssertEqual(view.element(id: "label_1")?.style.text, "6:Title 1")
         XCTAssertEqual(view.element(id: "label_4")?.style.text, "4:Title 4")

@@ -118,21 +118,23 @@ class VisibleWindowTestCase: OneWindowTestCase {
 }
 
 class PagerSwipeTestCase: VisibleWindowTestCase {
-    func make(_ source: String) throws -> LoomView {
-        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 330))
-        let view = try loomView(source, width: 400, height: 330)
-        view.hostedViewsFollowScroll = true
-        window.contentView = view
+    func make(_ source: String, native: Bool = true, media: LoomNativeControlFactory? = nil, shown: Bool = false, rtl: Bool = false) throws -> LoomView {
+        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 400, height: 330), media: media)
+        if rtl { view.userInterfaceLayoutDirection = .rightToLeft }
+        view.hostedViewsFollowScroll = native
+        let window = makeWindow(view)
         self.window = window
+        if shown { window.orderFrontRegardless() }
         view.updateNow()
+        if shown { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
         return view
     }
 
     static let began: Int64 = 1, changed: Int64 = 2, ended: Int64 = 4
     static var clock: UInt64 = 3_000_000_000_000
 
-    func wheel(dx: CGFloat = 0, dy: Int32 = 0, phase: Int64, ms: UInt64) -> NSEvent {
-        fingerWheel(dx, dy: dy, phase: phase, at: Self.clock + ms * 1_000_000)
+    func wheel(dx: CGFloat = 0, dy: Int32 = 0, phase: Int64, momentum: Int64 = 0, ms: UInt64) -> NSEvent {
+        fingerWheel(dx, dy: dy, phase: phase, momentum: momentum, at: Self.clock + ms * 1_000_000)
     }
 
     func swipe(_ view: LoomView, at p: CGPoint, dx: CGFloat = -60, finish: Bool = true) {
@@ -257,9 +259,16 @@ class FlippedContainer: NSView {
     override var isFlipped: Bool { true }
 }
 
-func layer(_ view: LoomView, _ id: String) throws -> LoomLayer {
-    try XCTUnwrap(view.element(id: id)?.renderObject as? LoomLayer)
+extension LoomView {
+    func mountedLayer(_ id: String) -> LoomLayer? {
+        guard let page = rustPage, page.isLive else { return element(id: id)?.renderObject as? LoomLayer }
+        return page.layers(id: id).lazy.compactMap { layer in
+            sequence(first: layer) { $0.sublayers?.first }.first { $0 is LoomLayer } as? LoomLayer
+        }.first
+    }
 }
+
+func layer(_ view: LoomView, _ id: String) throws -> LoomLayer { try XCTUnwrap(view.mountedLayer(id)) }
 
 func slot(_ view: LoomView, _ name: String) -> Value {
     view.runtime.value(of: name) ?? .null
@@ -366,7 +375,10 @@ func settle() {
 
 func element(_ view: LoomView, id: String) -> Element { view.runtime.root.descendant(id: id)! }
 
-func layer(_ view: LoomView, id: String) throws -> LoomLayer { try XCTUnwrap((view.runtime.root.style.id == id ? view.runtime.root : view.runtime.root.descendant(id: id))?.renderObject as? LoomLayer) }
+func layer(_ view: LoomView, id: String) throws -> LoomLayer {
+    if view.rustPage?.isLive == true { return try layer(view, id) }
+    return try XCTUnwrap((view.runtime.root.style.id == id ? view.runtime.root : view.runtime.root.descendant(id: id))?.renderObject as? LoomLayer)
+}
 
 func text(_ view: LoomView) -> Element? {
     var out: Element?

@@ -32,12 +32,6 @@ final class PhysicsTests: SteppedScreenTestCase {
     }.frame(width: 320, height: 480)
     """
 
-    private func open(_ source: String = PhysicsTests.example) throws -> Screen {
-        let screen = try make(source)
-        screen.frame(size, scale: 1, time: 0)
-        return screen
-    }
-
     private func center(_ screen: Screen, _ id: String) throws -> CGPoint {
         let e = try element(screen, id)
         return screen.window(e).apply(CGPoint(x: e.frame.width / 2, y: e.frame.height / 2))
@@ -70,7 +64,7 @@ final class PhysicsTests: SteppedScreenTestCase {
     }
 
     func testTheCardFallsHitsThePostAndComesToRest() throws {
-        let screen = try open()
+        let screen = try open(Self.example)
         XCTAssertEqual(try center(screen, "a").y, 63, accuracy: 0.001)
         let frame = try element(screen, "a").frame
         run(screen, 0.25)
@@ -261,7 +255,7 @@ final class PhysicsTests: SteppedScreenTestCase {
     }
 
     func testADragCarriesTheCardAndAReleaseThrowsIt() throws {
-        let screen = try open()
+        let screen = try open(Self.example)
         screen.down(CGPoint(x: 105, y: 63), button: 0, clicks: 1, modifiers: 0)
         XCTAssertNil(screen.painter.pressed)
         for i in 1...10 {
@@ -284,7 +278,7 @@ final class PhysicsTests: SteppedScreenTestCase {
     }
 
     func testPauseHoldsTheWorldWithoutFrames() throws {
-        let screen = try open()
+        let screen = try open(Self.example)
         run(screen, 0.2)
         set(screen, "still", .bool(true))
         let place = try center(screen, "a")
@@ -297,7 +291,7 @@ final class PhysicsTests: SteppedScreenTestCase {
     }
 
     func testRemovalAndResizing() throws {
-        let screen = try open()
+        let screen = try open(Self.example)
         run(screen, 5)
         XCTAssertEqual(screen.physicsSimulation?.world.bodyCount, 3)
         XCTAssertLessThanOrEqual(try center(screen, "a").y, 480)
@@ -379,7 +373,7 @@ final class PhysicsTests: SteppedScreenTestCase {
 
     func testTheSameDocumentGivesTheSamePlaces() throws {
         func places() throws -> [CGPoint] {
-            let screen = try open()
+            let screen = try open(Self.example)
             screen.physicsSimulation?.perform("p2d.shake", [.int(500)])
             var out: [CGPoint] = []
             for _ in 0..<60 {

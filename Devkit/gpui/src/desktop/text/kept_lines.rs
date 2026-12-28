@@ -1,6 +1,6 @@
 use super::{Letters, Look, Part, Segment, spot};
 use gpui::{App, Pixels, ShapedLine, TextAlign, Window, point, px};
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 const NEAR: usize = 8;
 
@@ -15,17 +15,36 @@ pub(super) struct KeptLine {
 }
 
 #[derive(Default)]
+pub struct ShownLines {
+    lines: Vec<Rc<KeptLine>>,
+    expected: Cell<usize>,
+}
+
+#[derive(Default)]
 pub(super) struct KeptLines {
-    last: Vec<Rc<KeptLine>>,
+    last: Rc<ShownLines>,
     now: Vec<Rc<KeptLine>>,
-    expected: usize,
+}
+
+impl ShownLines {
+    pub(super) fn add(&mut self, shown: &KeptLines) {
+        self.lines.extend_from_slice(&shown.now);
+    }
 }
 
 impl KeptLines {
+    pub(super) fn after(last: Rc<ShownLines>) -> Self {
+        Self { last, now: Vec::new() }
+    }
+
     pub(super) fn begin_frame(&mut self) {
-        std::mem::swap(&mut self.last, &mut self.now);
-        self.now.clear();
-        self.expected = 0;
+        if !self.now.is_empty() {
+            self.last = Rc::new(ShownLines { lines: std::mem::take(&mut self.now), expected: Cell::default() });
+        }
+    }
+
+    pub(super) fn end_frame(&mut self) {
+        self.last = Rc::default();
     }
 
     pub(super) fn line(&mut self, look: Look, segments: &[Segment], part: &Part, window: &Window) -> Rc<KeptLine> {
@@ -35,11 +54,11 @@ impl KeptLines {
     }
 
     fn find(&mut self, look: &Look) -> Option<Rc<KeptLine>> {
-        let len = self.last.len();
-        let (start, end) = (self.expected.saturating_sub(NEAR), len.min(self.expected + NEAR));
-        let at = (self.expected..end).chain(start..self.expected.min(len)).find(|&at| self.last[at].look == *look)?;
-        self.expected = at + 1;
-        Some(self.last[at].clone())
+        let ShownLines { lines, expected } = &*self.last;
+        let from = expected.get();
+        let at = (from..lines.len().min(from + NEAR)).chain(from.saturating_sub(NEAR)..from.min(lines.len())).find(|&at| lines[at].look == *look)?;
+        expected.set(at + 1);
+        Some(lines[at].clone())
     }
 }
 

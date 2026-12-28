@@ -239,6 +239,7 @@ final class EffectsTests: XCTestCase {
         _ = window
     }
 
+    #if !LOOM_NO_SWIFT_ENGINE
     func testAProtectedViewKeepsItsCaptureMaskWhenItIsAlsoClippedOrMasked() throws {
         for (shape, inner) in [("cornerRadius(topLeading: 16, topTrailing: 4).clip()", "corners"), ("mask { Circle().fill(\"red\") }", "views")] {
             let view = LoomView(document: try LoomCompiler.compile("""
@@ -252,11 +253,11 @@ final class EffectsTests: XCTestCase {
                 let photo = try layer(view, id: "photo")
                 XCTAssertTrue(photo.mask === capture, "\(inner) at \(width): the photo stays hidden from screenshots")
                 XCTAssertEqual(capture.mask?.frame, CGRect(x: 0, y: 0, width: width, height: 40), "\(inner) at \(width): the photo keeps its shape")
-                view.runtime.set("wide", .bool(true))
-                view.updateNow()
+                set(view, "wide", .bool(true))
             }
         }
     }
+    #endif
 
     func testAProtectedViewIsHiddenUntilItsCaptureMaskArrivesAndKeepsItsShape() throws {
         guard LoomCaptureMask.isAvailable else { throw XCTSkip("capture masks need macOS 10.15") }
@@ -295,8 +296,7 @@ final class EffectMotionTests: LoomUITestCase {
     }
 
     private func turn(_ view: LoomView, on: Bool = true) {
-        view.runtime.set("on", .bool(on))
-        view.updateNow()
+        set(view, "on", .bool(on))
     }
 
     private func width(_ path: Any?) throws -> CGFloat {
@@ -458,6 +458,7 @@ final class EffectMotionTests: LoomUITestCase {
         XCTAssertNil(box.animation(forKey: "borderWidth"), "the border grows from nothing")
     }
 
+    #if !LOOM_NO_SWIFT_ENGINE
     func testCornersThatBecomeEqualStayRound() throws {
         for content in ["ZStack { Rect().fill(\"red\").frame(width: 160, height: 40) }.clip()", "Rect().border(\"#000000\", 2)", "Rect().gradient(colors: [\"red\", \"blue\"])"] {
             for corners in ["cornerRadius(bottomLeading: on ? 18 : 4)", "corners(on ? nil : [\"bottomLeading\": 4])"] {
@@ -472,6 +473,7 @@ final class EffectMotionTests: LoomUITestCase {
             }
         }
     }
+    #endif
 
     func testABoxKeepsItsOutlineWhenItsCornersBecomeUnequal() throws {
         let view = try render("Rect().fill(on ? \"#ff0000\" : \"#0000ff\").border(\"#000000\", 2).cornerRadius(18).cornerRadius(bottomLeading: on ? 4 : 18).frame(width: on ? 140 : 60, height: 40)", onScreen: true)

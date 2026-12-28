@@ -61,7 +61,8 @@ pub(crate) struct Signs {
     now: f64,
     asked: Vec<(String, Sign)>,
     pulses: Vec<(u32, f64, f64)>,
-    shakes: Vec<(u32, f64)>,
+    cells: Vec<(u32, usize)>,
+    shakes: Vec<(u32, Option<usize>, f64)>,
     lights: Vec<Light>,
     is_new: bool,
 }
@@ -74,17 +75,27 @@ impl Signs {
         self.asked.push((name.to_owned(), sign));
     }
 
+    pub fn shake_cell(&mut self, e: u32, cell: usize) {
+        self.cells.push((e, cell));
+    }
+
+    pub fn cell_shifts(&self, e: u32) -> impl Iterator<Item = (usize, f64)> + '_ {
+        let cells = self.shakes.iter().filter(move |shake| shake.0 == e);
+        cells.filter_map(|&(_, cell, start)| Some((cell?, shake(self.now - start))))
+    }
+
     pub fn is_due(&self) -> bool {
-        !self.asked.is_empty()
+        !self.asked.is_empty() || !self.cells.is_empty()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.asked.is_empty() && self.pulses.is_empty() && self.shakes.is_empty() && self.lights.is_empty()
+        !self.is_due() && self.pulses.is_empty() && self.shakes.is_empty() && self.lights.is_empty()
     }
 
     pub fn forget(&mut self, e: u32) {
         self.pulses.retain(|pulse| pulse.0 != e);
         self.shakes.retain(|shake| shake.0 != e);
+        self.cells.retain(|cell| cell.0 != e);
         for light in self.lights.iter_mut().filter(|light| light.row == e) {
             light.row = NIL;
         }
@@ -92,13 +103,13 @@ impl Signs {
 
     pub(super) fn look(&self, e: u32) -> Option<Shown> {
         let pulsed = self.pulses.iter().find(|pulse| pulse.0 == e);
-        let shaken = self.shakes.iter().find(|shake| shake.0 == e);
+        let shaken = self.shakes.iter().find(|shake| shake.0 == e && shake.1.is_none());
         if pulsed.is_none() && shaken.is_none() {
             return None;
         }
         Some(Shown {
             opacity: pulsed.and_then(|&(_, from, start)| pulse(from, self.now - start)),
-            shift: shaken.map_or(0.0, |&(_, start)| shake(self.now - start)),
+            shift: shaken.map_or(0.0, |&(_, _, start)| shake(self.now - start)),
             wake: if shaken.is_some() { FRAME } else { pulsed.map_or(FRAME, |pulse| FRAME.max(pulse.2 - self.now)) },
         })
     }
@@ -123,8 +134,8 @@ impl PageLayout {
                 Sign::Shake { whole } => {
                     let found = self.find(session, &name)?;
                     if let Some(e) = if whole { found } else { self.shaken(session, found, &name)? } {
-                        self.signs.shakes.retain(|shake| shake.0 != e);
-                        self.signs.shakes.push((e, time));
+                        self.signs.shakes.retain(|shake| shake.0 != e || shake.1.is_some());
+                        self.signs.shakes.push((e, None, time));
                     }
                 }
                 Sign::Light { start } => {
@@ -132,6 +143,11 @@ impl PageLayout {
                 }
                 Sign::Dark => self.signs.lights.retain(|light| light.name != name),
             }
+            self.signs.is_new = true;
+        }
+        for (e, cell) in std::mem::take(&mut self.signs.cells) {
+            self.signs.shakes.retain(|shake| (shake.0, shake.1) != (e, Some(cell)));
+            self.signs.shakes.push((e, Some(cell), time));
             self.signs.is_new = true;
         }
         for at in 0..self.signs.lights.len() {
@@ -199,7 +215,7 @@ impl PageLayout {
         }
         let time = stage.time;
         self.signs.pulses.retain(|&(_, from, start)| pulse(from, time - start).is_some());
-        self.signs.shakes.retain(|&(_, start)| time - start < SHAKE_DURATION);
+        self.signs.shakes.retain(|&(_, _, start)| time - start < SHAKE_DURATION);
         self.signs.lights.retain(|light| pulse(0.0, time - light.start).is_some());
         for at in 0..self.signs.lights.len() {
             let row = self.signs.lights[at].row;

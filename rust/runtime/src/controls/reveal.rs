@@ -84,6 +84,7 @@ pub struct Offer {
     pub pills: bool,
     pub edge: Option<f64>,
     pub drag: bool,
+    pub trailing_inset: f64,
     pub leading: Side,
     pub trailing: Side,
     pub surface: Surface,
@@ -139,6 +140,7 @@ impl Offer {
                 "style" => offer.pills = matches!(value, Value::String(id) if values.string(id)? == "pills"),
                 "edge" => offer.edge = values.double(value),
                 "drag" => offer.drag = values.truth(value)?,
+                "trailingInset" => offer.trailing_inset = values.double(value).unwrap_or(0.).max(0.),
                 "surface" => offer.surface.color = value,
                 "surfaceInset" => offer.surface.inset = values.double(value).unwrap_or(3.),
                 "surfaceRadius" => offer.surface.radius = values.double(value).unwrap_or(14.),
@@ -225,6 +227,8 @@ pub struct Snapshot<'a> {
 
 impl<'a> Snapshot<'a> {
     pub fn pills(&self) -> bool { self.offer.pills }
+
+    pub fn trailing_inset(&self) -> f64 { self.offer.trailing_inset }
 
     pub fn surface(&self) -> Result<Option<(Paint, f64, f64)>> {
         let Surface { color, inset, radius } = self.offer.surface;
@@ -434,6 +438,69 @@ impl Gesture {
             return Ok(None);
         };
         Snapshot::at(session, id, self.rtl)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RowIcon {
+    pub name: std::sync::Arc<str>,
+    pub size: loom_motion::Size,
+    pub offset: f64,
+    pub flipped: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct RowState {
+    pub identity: crate::identity::InstanceId,
+    pub active: bool,
+    pub rtl: bool,
+    pub direction: f64,
+    pub time: f64,
+    pub motion: loom_motion::SwipeMotion,
+    pub awaits_update: bool,
+    pub delivered: bool,
+    pub tracking: bool,
+    pub pressed: Option<usize>,
+    pub highlighted: bool,
+    pub deadline: Option<f64>,
+    pub samples: Vec<(f64, f64)>,
+    pub icons: Vec<Option<RowIcon>>,
+    pub needs_icons: bool,
+}
+
+impl Row<loom_motion::SwipeMotion> {
+    pub(crate) fn state(&self, identity: crate::identity::InstanceId, active: bool, rtl: bool) -> RowState {
+        RowState {
+            identity,
+            active,
+            rtl,
+            direction: self.run.direction,
+            time: self.run.time,
+            motion: self.run.motion.clone(),
+            awaits_update: self.run.awaits_update,
+            delivered: self.delivered,
+            tracking: self.buttons.tracking,
+            pressed: self.buttons.pressed,
+            highlighted: self.highlighted.is_some(),
+            deadline: self.close_deadline,
+            samples: self.run.samples.all().to_vec(),
+            icons: Vec::new(),
+            needs_icons: false,
+        }
+    }
+
+    pub(crate) fn restore(&mut self, state: RowState, animated: bool) {
+        self.run = Run::new(state.direction, state.time, state.motion);
+        self.run.awaits_update = state.awaits_update;
+        for (time, translation) in state.samples {
+            self.run.samples.add(translation, time);
+        }
+        self.delivered = state.delivered;
+        self.buttons.tracking = state.tracking;
+        self.buttons.pressed = state.pressed.filter(|&index| index < self.options.len());
+        self.highlighted = self.buttons.pressed.filter(|_| state.highlighted);
+        self.close_deadline = state.deadline;
+        self.animated_close = animated;
     }
 }
 

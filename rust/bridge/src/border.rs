@@ -1341,6 +1341,100 @@ extern "C" fn loom_charts_slice_place(
     })
 }
 
+use charts::{LoomChartDrag, LoomChartPress, LoomChartSpan, LoomChartStrip};
+use loom_charts::ValueTick;
+
+numbers!(ValueTick);
+
+const _: () = assert!(size_of::<ValueTick>() == 32);
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_value_ticks(
+    axis: charts::LoomChartValueAxis,
+    ticks: *mut ValueTick,
+    capacity: usize,
+) -> charts::LoomChartValueTicks {
+    guard(charts::LoomChartValueTicks::default(), || {
+        lend_mut(ticks, capacity, |ticks| {
+            ticks.map_or_else(Default::default, |ticks| charts::value_ticks(axis, ticks))
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_x_format(x: *const f64, length: usize, format: u32, step: f64) -> u32 {
+    guard(1, || {
+        lend(x, length, |x| {
+            charts::shown_format(x.unwrap_or_default(), format, step)
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_range_title(
+    x: *const f64,
+    length: usize,
+    lower: f64,
+    upper: f64,
+    format: u32,
+    step: f64,
+    kind: u32,
+    dual_axis: bool,
+) -> LoomChartSpan {
+    guard(LoomChartSpan::default(), || {
+        lend(x, length, |x| {
+            let range = Span::new(lower, upper);
+            charts::title(x.unwrap_or_default(), range, format, step, kind, dual_axis)
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_range(lower: f64, upper: f64, least: f64) -> LoomChartPoint {
+    guard(charts::LAST, || {
+        loom_charts::clamped_range(lower, upper, least).into()
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_page(index: i64, count: usize) -> LoomChartPoint {
+    guard(charts::LAST, || {
+        loom_charts::page_range(index, count).into()
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_page_at(center: f64, count: usize) -> usize {
+    guard(0, || loom_charts::page_index(center, count))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_strip_hit(strip: LoomChartStrip, paged: bool) -> u32 {
+    guard(3, || strip.hit(paged))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_strip_press(
+    strip: LoomChartStrip,
+    clicks: usize,
+    paged: bool,
+) -> LoomChartPress {
+    guard(LoomChartPress::default(), || {
+        strip.press(clicks, paged).unwrap_or_default()
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_strip_drag(
+    strip: LoomChartStrip,
+    drag: LoomChartDrag,
+    least: f64,
+) -> LoomChartSpan {
+    guard(LoomChartSpan::default(), || {
+        strip.drag(drag, least).unwrap_or_default()
+    })
+}
+
 use charts::{LoomChartPoint, LoomPieCount, LoomPieFrame, LoomPieLabel, LoomPieTotal};
 use loom_charts::{Life, Sector};
 
@@ -1466,7 +1560,7 @@ extern "C" fn loom_text_masks_touch(
 
 #[unsafe(no_mangle)]
 extern "C" fn loom_text_position(glyph: u16, x: f64, y: f64, height: f64, steps: u32, color_offset: f64) -> loom_render::text::glyph_mask::Position {
-    loom_render::text::glyph_mask::position(glyph, x, y, height, steps, color_offset)
+    guard(Default::default(), || loom_render::text::glyph_mask::position(glyph, x, y, height, steps, color_offset))
 }
 
 use loom_render::text::paint;
@@ -1497,24 +1591,24 @@ extern "C" fn loom_text_line_paint(line: paint::Line, colors: *const paint::Rang
 extern "C" fn loom_text_image_place(
     frame: paint::Bounds, width: usize, height: usize, image_scale: f64, scale: f64, shown: bool, only: bool, spoiler: bool,
 ) -> paint::Bounds {
-    frame.image([width, height], image_scale, scale, shown, only, spoiler)
+    guard(Default::default(), || frame.image([width, height], image_scale, scale, shown, only, spoiler))
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn loom_text_figure(
     frame: paint::Bounds, width: f64, height: f64, scale: f64, radius: f64, columns: f64, header: bool, color: u32,
 ) -> loom_render::text::figure::Figure {
-    frame.figure([width, height], scale, radius, columns, header, color)
+    guard(Default::default(), || frame.figure([width, height], scale, radius, columns, header, color))
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn loom_text_playback(visible: bool, foreground: bool, covered: bool, background: bool, hosts: usize) -> paint::Playback {
-    paint::playback(visible, foreground, covered, background, hosts)
+    guard(Default::default(), || paint::playback(visible, foreground, covered, background, hosts))
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn loom_text_start(playing: bool, playable: bool, leaves: bool, since: f64, now: f64, dwell: f64, budget: isize) -> paint::Start {
-    paint::start(playing, playable, leaves, since, now, dwell, budget)
+    guard(Default::default(), || paint::start(playing, playable, leaves, since, now, dwell, budget))
 }
 
 impl Number for text_tools::LoomPieceGlyph {}
@@ -3536,7 +3630,7 @@ extern "C" fn loom_particle_fade(
 }
 
 use crate::pose::{
-    self, LoomJointKey, LoomJointTrack, LoomPoseInterval, LoomPoseJoint, LoomPoseSample,
+    self, LoomJointKey, LoomJointTrack, LoomPoseJoint, LoomPoseSample,
 };
 
 numbers!(LoomJointTrack LoomJointKey LoomPoseJoint LoomPoseSample [u8; 4]);
@@ -3606,26 +3700,6 @@ extern "C" fn loom_pose_evaluate(
         (output, length),
         |samples, snapshot, _, out| pose::evaluate(id, samples, snapshot, out),
     )
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_pose_interval(times: *const f32, count: usize, time: f32) -> LoomPoseInterval {
-    guard(LoomPoseInterval::default(), || {
-        lend(times, count, |times| {
-            times.map_or_else(LoomPoseInterval::default, |times| {
-                pose::interval(times, time)
-            })
-        })
-    })
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_pose_slerp(
-    a: LoomRigQuaternion,
-    b: LoomRigQuaternion,
-    weight: f32,
-) -> LoomRigQuaternion {
-    guard(LoomRigQuaternion::default(), || pose::slerp(a, b, weight))
 }
 
 use scene::rig::{
@@ -5132,6 +5206,37 @@ mod page_tests {
     mod selection;
 
     #[test]
+    fn glass_press_answers_include_the_pressed_pane_and_its_frame() {
+        let id = crate::page::motion_tests::test_page(r##"state taps = 0
+        ZStack {
+            if true { Rect().frame(width: 40, height: 30).glass(interactive: true, ancestorPress: true) }
+        }.frame(width: 90, height: 60).ripple("#00000000").onTap { taps += 1 }.onLongPress { taps += 10 }"##);
+        let send = |event, time| {
+            let input = packed(&[b"\x05\x12\0\0\0pointerWithRipples".to_vec(), event, int(170), int(680), int(0), int(time), vec![2], int(3), int(0)]);
+            let packet = [b"LPS1".to_vec(), input].concat();
+            read(crate::page::step(id, Some(&packet), crate::page::Output::Advance))
+        };
+        let down = || list(&[int(0), int(170), int(680), int(1)]);
+        let up = || list(&[int(1), int(170), int(680), vec![0], vec![1]]);
+        let answer = send(down(), 1);
+        let pane = &answer[answer.len() - 41..];
+        assert_eq!(pane[0], 1);
+        for (i, expected) in [190., 665., 40., 30.].into_iter().enumerate() {
+            let at = 9 + i * 8;
+            assert_eq!(f64::from_le_bytes(pane[at..at + 8].try_into().unwrap()), expected);
+        }
+        let changed = |reply: Vec<u8>| u32::from_le_bytes(reply[12..16].try_into().unwrap());
+        send(list(&[int(7)]), 1);
+        assert_eq!(changed(send(up(), 1)), 0);
+        send(down(), 2);
+        assert_eq!(changed(send(list(&[int(12), int(170), int(680)]), 3)), 1);
+        assert_eq!(changed(send(up(), 3)), 0);
+        send(down(), 4);
+        assert_eq!(changed(send(up(), 4)), 1);
+        assert!(crate::free(id));
+    }
+
+    #[test]
     fn a_notice_of_the_host_is_read_back_until_its_time_is_over() {
         let doc = document();
         let surface = list(&[int(100), int(80), int(0), int(1), int(1), int(8), vec![0], int(0)]);
@@ -5979,6 +6084,27 @@ extern "C" fn loom_picture_quote(
 ) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || crate::bytes(|| {
         crate::picture::quote(width, height, [w, h], radius, line, title, fill, header, tint, secondary, tertiary)
+    }))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_picture_quote_slice(
+    width: usize,
+    height: usize,
+    w: f64,
+    h: f64,
+    radius: f64,
+    line: f64,
+    title: f64,
+    fill: u32,
+    header: u32,
+    tint: u32,
+    secondary: u64,
+    tertiary: u64,
+    x: f64, y: f64, wide: f64, tall: f64,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || crate::bytes(|| {
+        crate::picture::quote_slice(width, height, [w, h], radius, line, title, fill, header, tint, secondary, tertiary, [x, y, wide, tall])
     }))
 }
 
@@ -7713,16 +7839,20 @@ control_calls! {
 #[unsafe(no_mangle)]
 extern "C" fn loom_scroll_enqueue(page:u64, id:*const u8, count:usize, kind:u8, anchor:*const u8, length:usize, value:f64, animated:bool, queues:bool)->crate::page::ScrollJump{
     guard(crate::page::ScrollJump::default(), || shown_string(id,count,|name|shown_string(anchor,length,|a|{
-        let number = if matches!(kind, 5 | 6) {
-            crate::page::reveal_location(page, a, u32::MAX).map_or(0., |r| r.frame.height)
-        } else { value };
-        crate::page::request_scroll(page,scroll::request(name,kind,a,number,animated)?,queues)
+        let (number, previous) = if matches!(kind, 5 | 6) {
+            match crate::page::reveal_location(page, a, u32::MAX) {
+                Some(row) => (row.frame.height, None),
+                None => (0., (!a.is_empty()).then_some(a)),
+            }
+        } else { (value, None) };
+        crate::page::request_scroll(page,scroll::request(name,kind,a,number,animated)?,previous,queues)
     })).unwrap_or_default())
 }
 
 control_calls! {
     fn loom_menu_selection(old:isize,next:isize,reveal:bool) -> menu::Selection = menu::Selection::default(), menu::selection(old,next,reveal);
     fn loom_menu_shortcut(closed:bool,active:bool,revision:isize,current:isize) -> bool = false, !closed && active && revision==current;
+    fn loom_menu_way(way:menu::Way,x:f64,y:f64,submenu:ControlRect) -> menu::Way = menu::Way::default(), menu::way(way,x,y,submenu);
     fn loom_menu_delay(kind:u8) -> f64 = 0., menu::delay(kind);
     fn loom_menu_ready(closed:bool,present:bool,row:isize,actual:isize,count:isize) -> bool = false, menu::ready(closed,present,row,actual,count);
     fn loom_menu_cancel(revision:isize,current:isize,index:isize,inside:bool,parent:isize,hit:isize) -> bool = false, menu::cancel(revision,current,index,inside,parent,hit);
@@ -7810,6 +7940,7 @@ extern "C" fn loom_path_run(stops:*const f64,length:usize,base:f64,times:*const 
 }
 
 control_calls! {
+    fn loom_paging_blocked(page:u64,x:f64,y:f64,slide:crate::page::Slide) -> bool = false, crate::page::paging_blocked(page,x,y,slide).unwrap_or(false);
     fn loom_wheel_blocked(page:u64,x:f64,y:f64,paging:bool,slide:crate::page::Slide) -> bool = false, crate::page::wheel_blocked(page,x,y,paging,slide).unwrap_or(false);
     fn loom_scroll_frame(page:u64,scroll:u32,slide:crate::page::Slide) -> ControlRect = ControlRect{x:f64::NAN,..Default::default()}, crate::page::scroll_frame(page,scroll,slide).unwrap_or(ControlRect{x:f64::NAN,..Default::default()});
     fn loom_wheel_hit(page:u64,x:f64,y:f64,horizontal:bool,bounce:bool,slide:crate::page::Slide) -> isize = -1, crate::page::wheel_hit(page,x,y,horizontal,bounce,slide).unwrap_or(-1);
@@ -7917,6 +8048,7 @@ control_calls! {
 
 control_calls! {
     fn loom_wheel_handler(page:u64,x:f64,y:f64,slide:crate::page::Slide) -> u64 = u64::MAX, crate::page::wheel_target(page,x,y,None,slide).unwrap_or(u64::MAX);
+    fn loom_pinch_handler(page:u64,x:f64,y:f64,rotate:bool,slide:crate::page::Slide) -> u64 = u64::MAX, crate::page::pinch_handler(page,x,y,rotate,slide).unwrap_or(u64::MAX);
     fn loom_swipe_target(page:u64,x:f64,y:f64,row:bool,slide:crate::page::Slide) -> u64 = u64::MAX, crate::page::swipe_target(page,x,y,row,slide).unwrap_or(u64::MAX);
 }
 

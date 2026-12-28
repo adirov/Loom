@@ -42,21 +42,21 @@ impl TabLook {
 }
 
 #[derive(Clone, Copy)]
-struct Shown {
-    frame: Frame,
+pub(super) struct Shown {
+    pub frame: Frame,
     size: [f64; 2],
-    optics: f64,
-    lift: f64,
+    pub optics: f64,
+    pub lift: f64,
 }
 
-struct Slide {
+pub(super) struct Slide {
     springs: LensSprings,
     goal: Option<(Frame, f64)>,
     shown: Option<Shown>,
 }
 
 impl Slide {
-    fn new(follows_tabs: bool) -> Self {
+    pub fn new(follows_tabs: bool) -> Self {
         Self {
             springs: LensSprings::new(follows_tabs),
             goal: None,
@@ -64,7 +64,7 @@ impl Slide {
         }
     }
 
-    fn aim(&mut self, frame: Frame, progress: f64, animated: bool, now: f64) {
+    pub fn aim(&mut self, frame: Frame, progress: f64, animated: bool, now: f64) {
         if self.goal == Some((frame, progress)) {
             return;
         }
@@ -81,10 +81,16 @@ impl Slide {
     }
 
     fn follow(&mut self, now: f64) -> bool {
+        let (shown, moves) = self.look(now);
+        self.shown = Some(shown);
+        moves
+    }
+
+    pub fn look(&mut self, now: f64) -> (Shown, bool) {
         self.springs.start(now);
         let plain = self.springs.frame(now, None);
         let rect = self.springs.flexed(plain, now, None, rect_ops::mid_x);
-        self.shown = Some(Shown {
+        let shown = Shown {
             frame: Frame {
                 x: rect.x,
                 y: rect.y,
@@ -94,8 +100,8 @@ impl Slide {
             size: [plain.width, plain.height],
             optics: self.springs.optics(now, None),
             lift: self.springs.progress(now, None),
-        });
-        !self.springs.is_settled(now)
+        };
+        (shown, !self.springs.is_settled(now))
     }
 }
 

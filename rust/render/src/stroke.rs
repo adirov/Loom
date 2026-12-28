@@ -7,6 +7,11 @@ use std::{
 
 type Point = [f64; 2];
 
+#[cfg(test)]
+thread_local! {
+    static MEASUREMENTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn mix(a: Point, b: Point, t: f64) -> Point {
     [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
 }
@@ -44,6 +49,8 @@ impl Edge {
         )
     }
     fn length(&self, depth: u8) -> f64 {
+        #[cfg(test)]
+        MEASUREMENTS.set(MEASUREMENTS.get() + 1);
         let distance = |a: Point, b: Point| (a[0] - b[0]).hypot(a[1] - b[1]);
         let chord = distance(self.start, self.end);
         let Some([a, b]) = self.controls else {
@@ -63,12 +70,17 @@ struct Segment {
     length: f64,
     moved: bool,
     close: bool,
-    cuts: [[f64; 2]; 2],
-    halves: Option<usize>,
+    cuts: Option<usize>,
+}
+
+struct CurveCuts {
+    halves: [f64; 64],
+    recent: [[f64; 2]; 32],
+    next: usize,
 }
 
 impl Segment {
-    fn parameter(&mut self, distance: f64, cut: usize, cache: &mut Vec<[f64; 64]>) -> f64 {
+    fn parameter(&mut self, distance: f64, cache: &mut Vec<CurveCuts>) -> f64 {
         if distance <= 0. {
             return 0.;
         }
@@ -78,21 +90,25 @@ impl Segment {
         if self.edge.controls.is_none() {
             return distance / self.length;
         }
-        if self.cuts[cut][0] == distance {
-            return self.cuts[cut][1];
-        }
-        let index = *self.halves.get_or_insert_with(|| {
-            cache.push([-1.; 64]);
+        let index = *self.cuts.get_or_insert_with(|| {
+            cache.push(CurveCuts {
+                halves: [-1.; 64],
+                recent: [[0.; 2]; 32],
+                next: 0,
+            });
             cache.len() - 1
         });
-        let halves = &mut cache[index];
+        let cuts = &mut cache[index];
+        if let Some(&[_, t]) = cuts.recent.iter().find(|pair| pair[0] == distance) {
+            return t;
+        }
         let mut curve = self.edge;
         let mut remaining = distance;
         let (mut t, mut step, mut place) = (0., 1., 1);
         for _ in 0..18 {
             step /= 2.;
             let (left, right) = curve.split(0.5);
-            let first = if let Some(half) = halves.get_mut(place) {
+            let first = if let Some(half) = cuts.halves.get_mut(place) {
                 if *half < 0. {
                     *half = left.length(0)
                 }
@@ -111,7 +127,8 @@ impl Segment {
             }
         }
         let result = t + step / 2.;
-        self.cuts[cut] = [distance, result];
+        cuts.recent[cuts.next] = [distance, result];
+        cuts.next = (cuts.next + 1) % cuts.recent.len();
         result
     }
 }
@@ -201,19 +218,19 @@ impl Stroke {
     fn draw(
         &mut self,
         part: &mut Segment,
-        halves: &mut Vec<[f64; 64]>,
+        cuts: &mut Vec<CurveCuts>,
         offset: f64,
         range: [f64; 2],
         moved: bool,
     ) {
         let [lower, upper] = range;
         let t0 = if lower > offset {
-            part.parameter(lower - offset, 0, halves)
+            part.parameter(lower - offset, cuts)
         } else {
             0.
         };
         let t1 = if upper < offset + part.length {
-            part.parameter(upper - offset, 1, halves)
+            part.parameter(upper - offset, cuts)
         } else {
             1.
         };
@@ -244,7 +261,7 @@ struct Outline {
     points: Vec<f32>,
     segments: Vec<Segment>,
     length: f64,
-    halves: Vec<[f64; 64]>,
+    cuts: Vec<CurveCuts>,
 }
 impl Outline {
     fn new(verbs: &[u8], points: &[f32]) -> Self {
@@ -253,7 +270,7 @@ impl Outline {
             points: points.to_vec(),
             segments: Vec::with_capacity(verbs.len()),
             length: 0.,
-            halves: vec![],
+            cuts: vec![],
         };
         let (mut last, mut first, mut moved) = ([0.; 2], [0.; 2], true);
         let mut pairs = points.chunks_exact(2);
@@ -299,8 +316,7 @@ impl Outline {
                     length,
                     moved,
                     close,
-                    cuts: [[0.; 2]; 2],
-                    halves: None,
+                    cuts: None,
                 });
                 moved = close;
             }
@@ -343,7 +359,7 @@ impl Outline {
                         budget -= 1;
                         let draw = pattern.index.is_multiple_of(2);
                         if draw {
-                            out.draw(part, &mut self.halves, offset, [position, end], needs_move)
+                            out.draw(part, &mut self.cuts, offset, [position, end], needs_move)
                         }
                         needs_move = !draw;
                         if amount >= pattern.remaining {
@@ -356,7 +372,7 @@ impl Outline {
                 } else {
                     out.draw(
                         part,
-                        &mut self.halves,
+                        &mut self.cuts,
                         offset,
                         [lower, upper],
                         part.moved || offset <= lower,
@@ -479,4 +495,20 @@ impl StrokeOutlines {
         }
         Ok(complete)
     }
+}
+
+#[test]
+fn repeated_cuts_do_not_measure_the_curve_again() {
+    let mut outlines = StrokeOutlines::default();
+    let mut stroke = Stroke::default();
+    let mut draw = || {
+        for i in 1..=30 {
+            let trim = Trim { start: f64::from(i) / 100., end: 0.8, ..Default::default() };
+            outlines.trace(&[0, 3], &[0., 0., 0., 20., 20., 20., 20., 0.], trim, &mut stroke).unwrap();
+        }
+    };
+    draw();
+    assert!(MEASUREMENTS.replace(0) > 0);
+    draw();
+    assert_eq!(MEASUREMENTS.get(), 0);
 }

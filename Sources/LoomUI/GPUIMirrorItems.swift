@@ -526,7 +526,7 @@ private struct GPUIDisplayListWriter {
     mutating func end() { record(.end) }
 
     func bytes(_ range: Range<Int>) -> Data {
-        #if compiler(>=6.4) && _endian(little)
+        #if compiler(>=6.4) && canImport(Swift, _version: 6.4) && _endian(little)
         if #available(macOS 10.14.4, *) {
             let source = Span<UInt8>(viewing: words.span.extracting(range).bytes)
             var data = Data(count: source.count)

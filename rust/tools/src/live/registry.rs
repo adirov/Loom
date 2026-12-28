@@ -397,14 +397,15 @@ impl<C: Compiler> LiveRegistry<C> {
     /// File events as the host gets them. The batch is flushed once it is quiet for the debounce, or the
     /// longest delay after the first event of the burst.
     pub fn deliver(&mut self, changed_paths: &[String], rescan: bool, now: Duration) {
-        let relevant: Vec<&String> = changed_paths
+        let relevant: Vec<String> = changed_paths
             .iter()
+            .map(|path| path_text(Path::new(path)))
             .filter(|path| self.rules.is_watched(path))
             .collect();
         if !rescan && relevant.is_empty() {
             return;
         }
-        self.pending_paths.extend(relevant.into_iter().cloned());
+        self.pending_paths.extend(relevant);
         self.pending_rescan = self.pending_rescan || rescan;
         let first = *self.pending_since.get_or_insert(now);
         self.flush_at = Some((now + self.options.debounce).min(first + self.options.longest_delay));

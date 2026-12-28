@@ -20,7 +20,6 @@ fn uses_runtime(args: &[String]) -> bool {
                     | "profile"
                     | "validate"
                     | "task"
-                    | "record"
                     | "budget"
                     | "bench"
             )
@@ -43,7 +42,21 @@ fn runtime(args: &[String]) -> ExitCode {
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
-    if args == ["tool"] {
+    if matches!(args.first().map(String::as_str), Some("help" | "--help" | "-h")) {
+        use loom_compiler::command::{HELP, USAGE};
+        use loom_tools::{Value, protocol};
+
+        if !cfg!(target_os = "macos") {
+            print!("{USAGE}");
+        } else if args.iter().any(|arg| arg == "--json") {
+            let usage = Value::string(HELP.trim_end_matches('\n'));
+            let result = protocol::object([("ok", Value::Bool(true)), ("usage", usage)]);
+            println!("{}", protocol::encode(&result));
+        } else {
+            print!("{HELP}");
+        }
+        ExitCode::SUCCESS
+    } else if args == ["tool"] {
         loom_compiler::command::run(Vec::new())
     } else if loom_tools::fuzz::handles(&args) {
         loom_tools::fuzz::run(&args)
@@ -63,7 +76,7 @@ mod tests {
     #[test]
     fn source_and_runtime_commands() {
         for command in [
-            "test", "drive", "bench", "shot", "previews", "run", "record", "validate",
+            "test", "drive", "bench", "shot", "previews", "run", "validate",
         ] {
             assert!(uses_runtime(&[command.into()]));
         }
@@ -96,6 +109,7 @@ mod tests {
             "find",
             "export-profile",
             "survey",
+            "record",
         ] {
             let args = [command.into()];
             assert!(!uses_runtime(&args));

@@ -177,6 +177,24 @@ struct Node {
     is_leaving: bool,
 }
 
+impl Tree {
+    #[inline(never)]
+    fn add_parts(
+        &mut self,
+        parts: impl IntoIterator<Item = Option<Node>>,
+        reserve: &mut impl FnMut(u64, u32) -> Option<(Place, u64)>,
+    ) -> Option<Vec<u64>> {
+        let mut children = self.take_children();
+        for part in parts {
+            let part = part?;
+            let (place, id) = reserve(part.identity, part.style.kind)?;
+            self.add(id, part, place);
+            children.push(id);
+        }
+        Some(children)
+    }
+}
+
 impl Node {
     fn is_plain(&self) -> bool {
         matches!(self.style.kind, 1..=8 | 14..=17 | 19..=28 | 30..=35 | FIN_CYCLE | ROTATING_ARC | VECTOR_BITMAP)
@@ -199,7 +217,7 @@ struct Presenter {
     files: files::Files,
     panels: panels::Panels,
     in_panel: bool,
-    scene: Scene,
+    scene: Box<Scene>,
     vectors: vectors::Cache,
     counters: counters::Cache,
     reason: String,
@@ -586,6 +604,7 @@ const DISPLACEMENT: u32 = 44;
 const GLASS_GROUP: u32 = 46;
 const FIN_CYCLE: u32 = 47;
 const ROTATING_ARC: u32 = 48;
+const ARC_ROW: f64 = 9.;
 const VECTOR_BITMAP: u32 = 49;
 const HELD: u32 = 50;
 const BELOW_NATIVES: u16 = 237;
@@ -836,6 +855,11 @@ struct OwnBlur {
     shadow: Option<([f64; 2], f64, [f64; 4])>,
 }
 
+fn local_transform([a, b, c, d, tx, ty]: [f64; 6], x: f64, y: f64) -> [f64; 6] {
+    let local = |v: f64| (v * 1e6).round() / 1e6;
+    [a, b, c, d, local(tx + x * a + y * c - x), local(ty + x * b + y * d - y)]
+}
+
 fn artwork_frame(commands: &[loom_runtime::display::Command], instance: u32) -> Option<Frame> {
     let mut frame = None;
     for cmd in commands {
@@ -1068,7 +1092,7 @@ impl Presenter {
             .iter()
             .map(|(range, style)| (range.start as usize, ((range.start + range.count) as usize, style)))
             .collect();
-        let mut chart_pixels = 16usize << 20;
+        let mut raster_pixels = 16usize << 20;
         let mut painted = 0;
         let mut blurred = None;
         let mut last_blur = 0;
@@ -1085,7 +1109,7 @@ impl Presenter {
         let blank = Tree::default();
         let known = if initial { &blank } else { &self.previous };
         let mut leaving = leaving::Leaving::of(scene, known, if self.keys.planes || !self.routes.is_empty() { tree.nodes.len() } else { 1 });
-        for (i, cmd) in scene.commands.iter().enumerate() {
+        scene.commands.iter().enumerate().try_for_each(|(i, cmd)| {
             *command = Some((i, cmd.element, cmd.instance));
             if marked > 0 && i <= marked {
                 marks.push(tree.nodes.len() as u32);
@@ -1108,7 +1132,7 @@ impl Presenter {
             }
             let copy = u64::from(copies.at(i)) << COPY_SHIFT;
             if i < painted || absorbed.remove(&i) {
-                continue;
+                return Some(());
             }
             if matches!(cmd.step, Step::Shadow { .. } | Step::Group { .. })
                 && let Some(own) = own_blur(&scene.commands, i)
@@ -1116,7 +1140,7 @@ impl Presenter {
             {
                 painted = own.at;
                 blurred = Some(own);
-                continue;
+                return Some(());
             }
             let mut panel = match cmd.step {
                 Step::Backdrop { shell, filter } if filter.plate().is_some() || filter.fade().is_some() => {
@@ -1367,7 +1391,19 @@ impl Presenter {
             };
             let style = &mut node.style;
             style.rect(canvas);
-            let mut gradient_clip = None;
+            let (paint, picker_clip) = if item.kind == Kind::ColorPicker as u8 {
+                picker_paint(scene, i).unwrap_or((cmd.step, None))
+            } else {
+                (cmd.step, None)
+            };
+            let mut gradient_clip = if let Some(clip) = picker_clip {
+                if clip.frame.width <= 0. || clip.frame.height <= 0. {
+                    return Some(());
+                }
+                Some((clip, box_edges()?.0))
+            } else {
+                None
+            };
             let mut shape_fill = None;
             let mut end = None;
             let chart_sweep = match cmd.step {
@@ -1375,18 +1411,18 @@ impl Presenter {
                     own_sizes.and_then(|(size, _)| s.layout.chart_sweep(cmd.element, shell.frame, size)),
                 _ => None,
             };
-            match cmd.step {
-                Step::Letters { .. } | Step::RowLabel { .. } => continue,
-                Step::Control { kind: Kind::Particles, .. } if s.layout.draws_particles(cmd.element) => continue,
+            match paint {
+                Step::Letters { .. } | Step::RowLabel { .. } => return Some(()),
+                Step::Control { kind: Kind::Particles, .. } if s.layout.draws_particles(cmd.element) => return Some(()),
                 Step::Dust { specks, frame, opacity } => {
                     if !particles::dust(&mut node, frame, scale, opacity, specks.slice(&scene.specks)?, &mut dust_budget) {
-                        continue;
+                        return Some(());
                     }
                 }
                 Step::Spark { art, spot: [x, y], scale: factor, side, tint, color } => {
                     let size = side * factor;
                     if !(0.0..=1e7).contains(&size) || size == 0. {
-                        continue;
+                        return Some(());
                     }
                     style.rect(Frame { x: x - size / 2., y: y - size / 2., width: size, height: size });
                     style.color = color;
@@ -1401,7 +1437,7 @@ impl Presenter {
                         style.radii = [size / 2.; 4];
                     }
                 }
-                _ if surface.is_some() && item.kind == Kind::Segments as u8 => continue,
+                _ if surface.is_some() && item.kind == Kind::Segments as u8 => return Some(()),
                 _ if panel.is_some() => {
                     style.kind = 40;
                     style.rect(snap_frame(panel?.frame));
@@ -1439,10 +1475,10 @@ impl Presenter {
                 Step::Path { frame, .. }
                 | Step::Content(Op::Picture { frame, .. })
                 | Step::Fill { shell: Shell { frame, .. }, .. }
-                    if item.kind == Kind::RadialProgress as u8 && !s.layout.draws_static_meter(cmd.element) =>
+                    if !self.direct_controls && item.kind == Kind::RadialProgress as u8 && s.layout.meter_needs_host(cmd.element) =>
                 {
                     if !native_controls.insert(cmd.element) {
-                        continue;
+                        return Some(());
                     }
                     let control_frame = own_sizes.map_or(frame, |((ow, oh), _)| Frame {
                         x: frame.x,
@@ -1460,6 +1496,28 @@ impl Presenter {
                     style.control(place, item.kind);
                     node.resource = s.resources;
                 }
+                Step::Content(Op::Picture { .. }) if item.kind == Kind::RadialProgress as u8 => {
+                    style.kind = 5;
+                    style.rect(canvas);
+                    style.args[0] = 1.;
+                    node.children = tree.take_children();
+                    for icon in scene.control_icons(cmd.element) {
+                        let Some(size) = labels.as_deref_mut().and_then(|host| host.icon(&icon.name)) else { continue };
+                        let frame = icon.frame(size);
+                        if !(frame.width > 0. && frame.height > 0. && frame.width <= 1e7 && frame.height <= 1e7) { continue; }
+                        let mut image = Node {
+                            identity: node.identity, instance: cmd.instance, name: icon.name.to_string(),
+                            resource: s.resources, ..Node::default()
+                        };
+                        image.style.kind = particles::IMAGE;
+                        image.style.rect(frame);
+                        image.style.flags = 2;
+                        image.style.color[3] = icon.opacity;
+                        let (place, id) = reserve(node.identity, image.style.kind)?;
+                        tree.add(id, image, place);
+                        node.children.push(id);
+                    }
+                }
                 Step::Path { .. }
                     if item.kind == Kind::PieChart as u8
                         && scene.commands[i + 1..groups.last()?.0]
@@ -1467,7 +1525,7 @@ impl Presenter {
                             .take_while(|next| next.instance == cmd.instance)
                             .any(|next| matches!(next.step, Step::Control { kind: Kind::PieChart, .. })) =>
                 {
-                    continue;
+                    return Some(());
                 }
                 Step::Shade { .. } if chart_sweep.is_some() => {
                     let sweep = chart_sweep?;
@@ -1494,74 +1552,28 @@ impl Presenter {
                     }
                     painted = painted.max(i + node.children.len());
                 }
-                Step::Fill { shell, .. }
-                    if item.kind == Kind::ColorPicker as u8
-                        && shell.radii == [0.; 4]
-                        && !shell.smooth
-                        && scene.commands.get(i + 1).is_some_and(|next| {
-                            next.instance == cmd.instance
-                                && matches!(next.step, Step::Shade { .. })
-                        }) =>
-                {
-                    if !native_controls.insert(cmd.element) {
-                        continue;
-                    }
-                    let Some(((ow, oh), _)) = own_sizes else {
-                        continue;
-                    };
-                    let control_frame = Frame {
-                        x: shell.frame.x,
-                        y: shell.frame.y - (oh - shell.frame.height),
-                        width: ow,
-                        height: oh,
-                    };
-                    let place = if !moves
-                        && !s.layout.layout.tree.style(cmd.element).has(loom_runtime::layout::style::flag::FRACTIONAL)
-                    {
-                        snapped(control_frame, scale)
-                    } else {
-                        control_frame
-                    };
-                    style.control(place, item.kind);
-                    node.resource = s.resources;
-                }
-                Step::Shade { .. }
-                | Step::Shadow { .. }
-                | Step::Fill { .. }
-                | Step::Path { .. }
-                    if item.kind == Kind::ColorPicker as u8
-                        && native_controls.contains(&cmd.element) =>
-                {
-                    continue;
-                }
-                Step::Border { shell, .. }
-                    if item.kind == Kind::ColorPicker as u8
-                        && native_controls.contains(&cmd.element)
-                        && own_sizes.is_none_or(|((ow, oh), _)| {
-                            (shell.frame.width - ow).abs() > 1e-6
-                                || (shell.frame.height - oh).abs() > 1e-6
-                        }) =>
-                {
-                    continue;
-                }
-                Step::Group { effect: Effect::Clip(_), end: stop }
-                    if item.kind == Kind::ColorPicker as u8
-                        && native_controls.contains(&cmd.element) =>
-                {
-                    painted = painted.max(stop as usize);
-                    continue;
-                }
                 Step::Fill { shell, .. } if shimmer_band.is_some() => {
                     if !shimmer_done.insert(cmd.element) {
-                        continue;
+                        return Some(());
                     }
                     emit_shimmer(style, &mut node.operands, shell);
                 }
                 Step::Shade { shell, .. } if shimmer_band.is_some() => {
                     if !shimmer_done.insert(cmd.element) {
-                        continue;
+                        return Some(());
                     }
                     emit_shimmer(style, &mut node.operands, shell);
+                }
+                Step::Group { effect: Effect::Clip(shell), end: stop }
+                    if item.kind == Kind::ColorPicker as u8
+                        && shell.radii == [0.; 4]
+                        && shell.frame.width * scale <= 2048.
+                        && shell.frame.height * scale <= 2048.
+                        && scene.commands[i + 1..stop as usize].iter().all(|c| {
+                            c.element == cmd.element && matches!(c.step, Step::Path { frame, .. } if frame == shell.frame)
+                        }) =>
+                {
+                    return Some(());
                 }
                 Step::Group { effect: Effect::Clip(_), end: stop }
                     if shimmer_band.is_some()
@@ -1571,7 +1583,7 @@ impl Presenter {
                             })
                         }) =>
                 {
-                    continue;
+                    return Some(());
                 }
                 Step::Backdrop { shell, filter } => {
                     let shell = snap_shell(shell);
@@ -1672,11 +1684,7 @@ impl Presenter {
                     if native_radius(shell).is_some_and(|r| r > 0.) {
                         let (hard, clip) = box_edges()?;
                         if clip {
-                            let mut panel = Style::default();
-                            panel.kind = 4;
-                            panel.shell(shell);
-                            panel.flags |= u32::from(hard) << 2;
-                            gradient_clip = Some(panel);
+                            gradient_clip = Some((shell, hard));
                         }
                     }
                     style.kind = kind;
@@ -1805,6 +1813,24 @@ impl Presenter {
                     style.args[5] = scale;
                     absorbed.insert(i + 1);
                 }
+                Step::Fill { shell, color }
+                    if item.kind == Kind::ColorPicker as u8 && shell.radii[0] > 0. && shell.frame.width == shell.frame.height =>
+                {
+                    let radius = shell.radii[0];
+                    let at = |v: f64| (v * scale).floor() / scale;
+                    let x = at(shell.frame.x);
+                    let y = at(shell.frame.y);
+                    let center = [shell.frame.x - x + radius, shell.frame.y - y + radius];
+                    style.kind = VECTOR_BITMAP;
+                    style.rect(Frame { x, y, width: shell.frame.width + 1., height: shell.frame.height + 1. });
+                    style.flags = 4;
+                    style.color = color;
+                    style.args[5] = scale;
+                    node.path = PathRows::Owned(vec![
+                        [ARC_ROW, center[0], center[1], radius, 0., std::f64::consts::TAU, 0.],
+                        [4., 0., 0., 0., 0., 0., 0.],
+                    ]);
+                }
                 Step::Fill { shell, color } => {
                     if item.kind == Kind::CodeField as u8
                         && color == s.layout.theme.token("surface")
@@ -1815,7 +1841,7 @@ impl Presenter {
                             .take_while(|next| next.instance == cmd.instance)
                             .any(|next| matches!(next.step, Step::Control { kind: Kind::CodeField, .. }))
                     {
-                        continue;
+                        return Some(());
                     }
                     let holder = last_blur > i
                         && around_blurs.contains(&cmd.instance)
@@ -1829,14 +1855,14 @@ impl Presenter {
                         style.flags |= 2 | 32;
                         style.color = color;
                         end = Some(shadow_group_end(&scene.commands, s.session.instances(), i + 1, groups.last()?.0, cmd.instance));
-                    } else if drawn_corners {
+                    } else if drawn_corners || (item.kind == Kind::ColorPicker as u8 && shell.radii[0] > 0.) {
                         let hard = box_edges()?.0;
                         if scene.commands.get(i + 1).is_some_and(|next| {
                             next.instance == cmd.instance
                                 && matches!(next.step, Step::Group { effect: Effect::Clip(clip), .. } if clip == shell)
                         }) {
                             clip_fill = Some((i + 1, color, hard));
-                            continue;
+                            return Some(());
                         }
                         style.kind = 28;
                         style.shell(snap_shell(shell));
@@ -1859,7 +1885,7 @@ impl Presenter {
                                 && matches!(next.step, Step::Group { effect: Effect::Clip(clip), .. } if clip == shell)
                         }) {
                             clip_fill = Some((i + 1, color, hard));
-                            continue;
+                            return Some(());
                         }
                         if (clip || slider_line) && item.kind != Kind::SearchField as u8 {
                             let mut placed = shell;
@@ -1884,15 +1910,8 @@ impl Presenter {
                                     _ => None,
                                 }
                                 .unwrap_or_else(|| s.layout.theme.token("accent"));
-                                let mut zero = Style::default();
-                                zero.kind = 4;
-                                zero.shell(Shell {
-                                    frame: Frame { width: 0., ..placed.frame },
-                                    ..placed
-                                });
-                                zero.flags |= 2;
-                                zero.color = accent;
-                                shape_fill = Some(zero);
+                                let zero = Shell { frame: Frame { width: 0., ..placed.frame }, ..placed };
+                                shape_fill = Some((4, zero, accent, 2));
                             }
                             if let Some((_, a)) = fill_opacity.take().filter(|(index, _)| *index == i) {
                                 style.flags |= 64;
@@ -1968,7 +1987,7 @@ impl Presenter {
                         })
                     {
                         toggle_shadow = Some((i + 1, [offset[0], -offset[1], radius, color[3], 0., 0.]));
-                        continue;
+                        return Some(());
                     }
                     style.kind = 3;
                     style.shell(snap_shell(shell));
@@ -2009,8 +2028,8 @@ impl Presenter {
                         style.color = blur.within.map(f64::from);
                     } else {
                         node.resource = s.resources;
-                        if style.kind == 29 && item.kind == Kind::Rect as u8 && let Some(labels) = labels.as_deref_mut() {
-                            let bytes = crate::page::host::metal_fill(s.session, prop_value(135), &program.arguments)?;
+                        if (style.kind == 41 || item.kind == Kind::Rect as u8) && let Some(labels) = labels.as_deref_mut() {
+                            let bytes = crate::page::host::metal_shader(s.session, prop_value(135), &program.arguments)?;
                             node.resource_instance = labels.keep(bytes)?;
                         }
                         node.name = program.name.to_string();
@@ -2020,10 +2039,15 @@ impl Presenter {
                 }
                 Step::Group { effect, end: stop } => {
                     end = Some(stop as usize);
-                    if matches!(effect, Effect::Transform(_) | Effect::Opacity(_) | Effect::Blur(_))
-                        && let Some(frame) = artwork_frame(scene.commands.get(i + 1..stop as usize)?, cmd.instance)
-                    {
-                        style.rect(snap_frame(frame));
+                    if matches!(effect, Effect::Transform(_) | Effect::Opacity(_) | Effect::Blur(_)) {
+                        if let Some(frame) = artwork_frame(scene.commands.get(i + 1..stop as usize)?, cmd.instance) {
+                            style.rect(snap_frame(frame));
+                        } else if let Some(((width, height), _)) = own_sizes
+                            && matches!(effect, Effect::Transform(_) | Effect::Opacity(_))
+                        {
+                            let [x, y] = scene.turn_origin(i);
+                            style.rect(snap_frame(Frame { x, y, width, height }));
+                        }
                     }
                     match effect {
                         Effect::Clip(shell) => {
@@ -2044,16 +2068,16 @@ impl Presenter {
                                         style.flags |= 1;
                                     }
                                 } else {
-                                    let mut fill = Style::default();
-                                    fill.kind = 1;
-                                    fill.shell(placed);
-                                    fill.color = color;
-                                    shape_fill = Some(fill);
+                                    shape_fill = Some((1, placed, color, 0));
                                 }
                             } else if drawn_corners {
                                 style.radii = [0.; 4];
                                 style.flags = 0;
                             } else if native_radius(placed).is_some() {
+                                if item.kind == Kind::ColorPicker as u8 && placed.radii[0] > 0. {
+                                    style.flags |= 256;
+                                    style.args[5] = scale;
+                                }
                                 if box_edges()?.0 {
                                     style.flags |= 4;
                                 }
@@ -2088,15 +2112,8 @@ impl Presenter {
                                             && matches!(c.step, Step::Fill { shell: f, color } if f != shell && color == fetching)
                                     })
                                 {
-                                    let mut zero = Style::default();
-                                    zero.kind = 4;
-                                    zero.shell(Shell {
-                                        frame: Frame { width: 0., ..placed.frame },
-                                        ..placed
-                                    });
-                                    zero.flags |= 2 | 4;
-                                    zero.color = fetching;
-                                    shape_fill = Some(zero);
+                                    let zero = Shell { frame: Frame { width: 0., ..placed.frame }, ..placed };
+                                    shape_fill = Some((4, zero, fetching, 2 | 4));
                                 }
                                 if item.kind != Kind::SearchField as u8
                                     && let Some(next) = scene.commands.get(stop as usize)
@@ -2128,14 +2145,14 @@ impl Presenter {
                             node.resource = s.resources;
                         }
                         Effect::Composite(_) => {
-                            if item.kind == Kind::RadialProgress as u8
+                            if !self.direct_controls && item.kind == Kind::RadialProgress as u8
                                 && let Some((offset, group)) = scene.commands.get(i + 1..stop as usize)?.iter()
                                     .enumerate().find(|(_, part)| matches!(part.step, Step::Group { .. }))
                                 && group.element == cmd.element
                                 && matches!(group.step, Step::Group { effect: Effect::Mix(Mixing::DestinationOut), end } if end == stop)
                             {
                                 absorbed.insert(i + 1 + offset);
-                                continue;
+                                return Some(());
                             }
                             style.kind = 5;
                             style.args[0] = 1.;
@@ -2171,7 +2188,7 @@ impl Presenter {
                                 && clip_matches_end(shell, c_stop as usize)
                             {
                                 clip_opacity = Some((i + 2, a));
-                                continue;
+                                return Some(());
                             }
                             if !drawn_corners
                                 && shimmer_band.is_none()
@@ -2182,7 +2199,7 @@ impl Presenter {
                                 && clip_matches_end(shell, c_stop as usize)
                             {
                                 clip_opacity = Some((i + 1, a));
-                                continue;
+                                return Some(());
                             }
                             if stop as usize == i + 2
                                 && plain_box
@@ -2202,7 +2219,7 @@ impl Presenter {
                                 }
                             {
                                 fill_opacity = Some((i + 1, a));
-                                continue;
+                                return Some(());
                             }
                             style.kind = 5;
                             style.args[0] = a;
@@ -2218,8 +2235,7 @@ impl Presenter {
                                 node.looped = Some(Box::new((turns.clone(), LoopPart::Turn)));
                             }
                             let [x, y, ..] = style.frame;
-                            style.args[4] += x * t.a + y * t.c - x;
-                            style.args[5] += x * t.b + y * t.d - y;
+                            style.args = local_transform(style.args, x, y);
                         }
                         Effect::Shadow {
                             offset,
@@ -2386,6 +2402,9 @@ impl Presenter {
                             style.kind = 9;
                             style.color = color;
                             style.flags = align as u32;
+                            if s.layout.is_uncovered(cmd.element) {
+                                style.flags |= 1 << 8;
+                            }
                             let pad = s.layout.insets(cmd.element);
                             let frame = content_frame(frame);
                             style.rect(content_frame(Frame {
@@ -2435,6 +2454,9 @@ impl Presenter {
                                 .unwrap_or(base)
                                 .clamp(1., 200.);
                             style.args[1] = font_weight(text(26), weight);
+                            if matches!(spans, Value::List(_)) {
+                                node.resource = s.layout.theme.generation();
+                            }
                             apply_uniform_span(style, spans, values, &s.layout.theme);
                             if last(131) != Value::Null && values.truth(last(131)).ok()?
                                 && shown_letters.is_none() && spans == Value::Null
@@ -2442,22 +2464,21 @@ impl Presenter {
                                 && !s.layout.indents_from_right(cmd.element) && !node.name.contains(['\n', '\r'])
                                 && let Some(resources) = labels.as_deref_mut()
                             {
-                                let count = match last(132) {
+                                let count = || match last(132) {
                                     Value::Int(n) => n.to_string(),
                                     Value::String(_) => text(132).to_owned(),
                                     _ => node.name.clone(),
                                 };
                                 let look = self.looks.of(&s, cmd.element, cmd.instance);
-                                if let Some(run) = self.counters.get(&s, resources, cmd.instance, &node.name, &count, look, scale)
+                                if let Some(run) = self.counters.get(&s, resources, cmd.instance, &node.name, count, look, scale)
                                     && run.fits(style)
                                 {
-                                    node.children = tree.take_children();
-                                    for part in run.parts(style, resources, cmd.instance, node.identity) {
-                                        let part = part?;
-                                        let (place, id) = reserve(part.identity, part.style.kind)?;
-                                        tree.add(id, part, place);
-                                        node.children.push(id);
-                                    }
+                                    let mut names = std::mem::take(&mut tree.labels);
+                                    node.name.clear();
+                                    names.push(std::mem::take(&mut node.name));
+                                    let parts = run.parts(style, resources, cmd.instance, node.identity, &mut names);
+                                    node.children = tree.add_parts(parts, &mut reserve)?;
+                                    tree.labels = names;
                                     *style = Style { kind: 5, frame: style.frame, ..Style::default() };
                                     style.args[0] = 1.;
                                     node.resource = 0;
@@ -2539,6 +2560,17 @@ impl Presenter {
                                     node.children.push(id);
                                     tree.add(id, path, place);
                                 }
+                            } else if self.direct_controls {
+                                if frame.width <= 0. || frame.height <= 0. {
+                                    return Some(());
+                                }
+                                let Some(image) = self.vectors.pixels(&s, cmd.element, op, frame, scale, &mut raster_pixels) else {
+                                    self.reason = format!("Cannot rasterize vector at element {}", cmd.element);
+                                    return None;
+                                };
+                                style.kind = 22;
+                                style.args = [f64::from(image.width), f64::from(image.height), 0., 0., frame.width, frame.height];
+                                node.pixels = Some(image);
                             } else {
                                 style.kind = 12;
                                 style.args[0] = picture as f64;
@@ -2579,12 +2611,19 @@ impl Presenter {
                     let frame = snap_frame(frame);
                     style.kind = 4;
                     style.rect(frame);
-                    node.children = wave::layers(sample, frame, node.identity, node.instance, &mut tree, &mut reserve)?;
+                    let glass = !sample.disc && labels.as_ref().is_some_and(|h| h.glass_waves());
+                    let rim = glass.then_some(if s.layout.theme.dark { 0.135 } else { 0.3 });
+                    let (children, count) = wave::layers(sample, frame, node.identity, node.instance, rim, &mut tree, &mut reserve)?;
+                    node.children = children;
+                    if glass {
+                        style.kind = 19;
+                        style.args[0] = count as f64;
+                    }
                 }
                 Step::Control { kind: Kind::ChartPreview, frame } if self.direct_controls => {
                     let frame = snap_frame(frame);
-                    let Some(image) = steps::chart_preview(&s, cmd, frame, scale, &mut chart_pixels)? else {
-                        continue;
+                    let Some(image) = steps::chart_preview(&s, cmd, frame, scale, &mut raster_pixels)? else {
+                        return Some(());
                     };
                     style.kind = 22;
                     style.rect(frame);
@@ -2597,7 +2636,7 @@ impl Presenter {
                     let parts = if error || kind == Kind::PieChart || self.direct_controls && matches!(kind, Kind::Chart | Kind::ChartLegend) {
                         let parts = steps::chart(
                             &s, scene, cmd, snap_frame(frame), node.identity, labels.as_deref_mut()?,
-                            scale, &mut chart_pixels, kind, &mut tree, &mut reserve,
+                            scale, &mut raster_pixels, kind, &mut tree, &mut reserve,
                         )?;
                         Some((parts, 1., None))
                     } else {
@@ -2619,12 +2658,7 @@ impl Presenter {
                             style.rect(canvas);
                             style.args[0] = opacity;
                         }
-                        node.children = tree.take_children();
-                        for part in parts {
-                            let (place, id) = reserve(part.identity, part.style.kind)?;
-                            tree.add(id, part, place);
-                            node.children.push(id);
-                        }
+                        node.children = tree.add_parts(parts.into_iter().map(Some), &mut reserve)?;
                     } else {
                         let frame = if kind == Kind::StepSlider {
                             let pad = s.layout.insets(cmd.element);
@@ -2670,7 +2704,7 @@ impl Presenter {
                 {
                     use loom_motion::effects::{FIN_COUNT, STEP_ANGLE, STEP_INTERVAL, STOPPED_ALPHA, fin_alpha, spinner};
                     if !native_controls.insert(cmd.element) {
-                        continue;
+                        return Some(());
                     }
                     let (_, from, to, width) = spinner(loom_motion::Size { width: frame.width, height: frame.height });
                     style.kind = FIN_CYCLE;
@@ -2692,7 +2726,7 @@ impl Presenter {
                 } => {
                     let data = scene.outline(path)?;
                     node.path = mac_path_rows(data)?;
-                    if item.kind == Kind::RadialProgress as u8 && frame.width * scale <= 2048. && frame.height * scale <= 2048. {
+                    if (item.kind == Kind::RadialProgress as u8 || item.kind == Kind::ColorPicker as u8) && frame.width * scale <= 2048. && frame.height * scale <= 2048. {
                         style.kind = VECTOR_BITMAP;
                     } else {
                         style.kind = 20;
@@ -2764,11 +2798,7 @@ impl Presenter {
                 })
             {
                 if style.kind == 6 {
-                    let [a, b, c, d, tx, ty] = style.args;
-                    let (dx, dy) = (x - style.frame[0], y - style.frame[1]);
-                    let local = |v: f64| (v * 1e6).round() / 1e6;
-                    style.args[4] = local(tx + dx * a + dy * c - dx);
-                    style.args[5] = local(ty + dx * b + dy * d - dy);
+                    style.args = local_transform(style.args, x - style.frame[0], y - style.frame[1]);
                 }
                 (style.frame[0], style.frame[1]) = (x, y);
             }
@@ -2778,7 +2808,13 @@ impl Presenter {
             }
             if matches!(style.kind, 9..=13 | 29 | 40 | 41 | DISPLACEMENT) {
                 style.args[5] = scale;
-                node.look = self.looks.of(&s, cmd.element, cmd.instance);
+                if style.kind == 40 && matches!(Kind::from_code(item.kind), Some(Kind::Text | Kind::Image))
+                    && let Some(resources) = labels.as_deref_mut()
+                {
+                    (node.resource_instance, node.look) = resources.panel(s.session, cmd.instance)?;
+                } else {
+                    node.look = self.looks.of(&s, cmd.element, cmd.instance);
+                }
             }
             let blend = match cmd.step {
                 Step::Group { effect: Effect::Transform(_) | Effect::Project { .. }, end: stop } => scene.commands[i + 1..]
@@ -2828,7 +2864,16 @@ impl Presenter {
             let mut inside = None;
             let wraps_content = blend.is_some();
             if let Some((outer, name)) = gradient_clip
-                .map(|panel| (panel, Default::default()))
+                .map(|(shell, hard)| {
+                    let mut panel = Style { kind: 4, ..Style::default() };
+                    panel.shell(shell);
+                    panel.flags |= u32::from(hard) << 2;
+                    if picker_clip.is_some() {
+                        panel.flags |= 256;
+                        panel.args[5] = scale;
+                    }
+                    (panel, String::new())
+                })
                 .or(blend)
             {
                 let (place, id) = reserve(node.identity, style.kind)?;
@@ -2898,25 +2943,25 @@ impl Presenter {
             {
                 node.style.flags |= 128;
             }
-            if let Some(fill) = shape_fill {
-                let (fill_place, fill_id) = reserve(node.identity, fill.kind)?;
+            if let Some((kind, shell, color, flags)) = shape_fill {
+                let (fill_place, fill_id) = reserve(node.identity, kind)?;
                 if node.children.capacity() == 0 {
                     node.children = tree.take_children();
                 }
                 node.children.push(fill_id);
-                let fill = Node {
-                    identity: node.identity,
-                    instance: node.instance,
-                    style: fill,
-                    ..Node::default()
-                };
+                let mut fill = Node { identity: node.identity, instance: node.instance, ..Node::default() };
+                fill.style.kind = kind;
+                fill.style.shell(shell);
+                fill.style.flags |= flags;
+                fill.style.color = color;
                 tree.add(fill_id, fill, fill_place);
             }
             if let Some(end) = end {
                 groups.push((end, inside.unwrap_or(tree.nodes.len()), plane));
             }
             tree.add(id, node, place);
-        }
+            Some(())
+        })?;
         let last = scene.commands.len();
         if leaving.waits(last) {
             leaving.open(last, false, &mut tree, &mut planes, &groups, canvas, &mut reserve, &stencil_starts)?;
@@ -2934,6 +2979,35 @@ impl Presenter {
         recycle_vec(&mut groups, 512);
         self.groups = groups;
         Some(tree)
+    }
+}
+
+fn picker_paint(scene: &Scene, at: usize) -> Option<(Step, Option<Shell>)> {
+    let index = if matches!(scene.commands[at].step, Step::Border { .. }) { at.checked_sub(1)? } else { at };
+    let paint = &scene.commands[index];
+    let edge = scene.commands.get(index + 1)?;
+    let Step::Border { shell, stroke } = edge.step else { return None };
+    if edge.instance != paint.instance || edge.element != paint.element {
+        return None;
+    }
+    let (Step::Fill { shell: area, .. } | Step::Shade { shell: area, .. }) = paint.step else { return None };
+    if area != shell {
+        return None;
+    }
+    if at == index {
+        return Some((Step::Fill { shell, color: stroke.color }, None));
+    }
+    let inset = stroke.width;
+    let mut inner = shell;
+    inner.frame.x += inset;
+    inner.frame.y += inset;
+    inner.frame.width = (shell.frame.width - 2. * inset).max(0.);
+    inner.frame.height = (shell.frame.height - 2. * inset).max(0.);
+    inner.radii = shell.radii.map(|r| (r - inset).max(0.));
+    match paint.step {
+        Step::Fill { color, .. } => Some((Step::Fill { shell: inner, color }, None)),
+        Step::Shade { gradient, .. } => Some((Step::Shade { shell: Shell { radii: [0.; 4], ..shell }, gradient }, Some(inner))),
+        _ => None,
     }
 }
 
@@ -3473,6 +3547,67 @@ fn an_outside_shimmer_has_one_square_band_and_a_separate_corner_path() {
 }
 
 #[test]
+fn animated_media_meters_draw_their_own_progress_without_a_host_control() {
+    use crate::page::{Output, host::tests::hosted_document, motion_tests, step};
+
+    let page = motion_tests::hosted(hosted_document(&motion_tests::test_document(r#"
+        VStack {
+            RadialProgress("remote", progress: 0).frame(width: 40, height: 40)
+            RadialProgress("fetching", progress: 0.6, lineWidth: 4, force: true)
+                .color(.accent).frame(width: 40, height: 40)
+        }
+    "#), 1));
+    assert_eq!(step(page, Some(&motion_tests::packet(None, None)), Output::Advance).state, crate::DONE);
+    let mut presenter = Presenter::default();
+    let tree = crate::page::with_display(page, |s, labels| presenter.collect_frame(s, 2., &mut None, Some(labels)))
+        .flatten().unwrap();
+    let nodes = || tree.nodes.iter().map(|(_, n)| n);
+    assert!(!nodes().any(|n| n.style.kind == 13));
+    assert!(nodes().any(|n| n.instance == 1 && n.style.kind == VECTOR_BITMAP && n.path.len() > 0));
+    assert!(nodes().any(|n| n.instance == 2 && n.style.kind == VECTOR_BITMAP && n.style.args[0] == 4.));
+    assert!(crate::free(page));
+}
+
+#[test]
+fn download_rings_do_not_require_a_host_control_even_without_their_image() {
+    use crate::page::{Output, host::tests::hosted_surface, motion_tests, step};
+
+    let doc = motion_tests::test_document(r##"
+        state later = false
+        VStack {
+            RadialProgress("fetching", progress: later ? 0.8 : 0.3, image: "play", lineWidth: 3)
+                .background("#00000099").color(.white).frame(width: 40, height: 40)
+            RadialProgress("fetching", progress: 0.6, badge: [24, 19, 22, 22], cancelIcon: "stop")
+                .background(.accent).frame(width: 40, height: 40)
+            RadialProgress("icon", progress: 0, image: "play", cutout: true)
+                .background(.accent).frame(width: 40, height: 40)
+            Text("Message").frame(width: 90, height: 16)
+        }
+    "##);
+    for (host, flags) in [(1, 0), (1, 1), (15, 0), (15, 1)] {
+        let page = motion_tests::hosted(hosted_surface(&doc, host, flags));
+        let mut presenter = Presenter::default();
+        presenter.direct_controls = true;
+        for later in [false, true] {
+            let mut packet = motion_tests::packet(Some(later), None);
+            packet[33] = 1 + u8::from(later);
+            packet[60] = flags as u8;
+            assert_eq!(step(page, Some(&packet), Output::Advance).state, crate::DONE);
+            let tree = crate::page::with_display(page, |s, labels| presenter.collect_frame(s, 2., &mut None, Some(labels)))
+                .flatten().unwrap();
+            let nodes = || tree.nodes.iter().map(|(_, n)| n);
+            assert!(!nodes().any(|n| n.style.kind == 13));
+            assert!(nodes().any(|n| n.style.kind == 9));
+            assert!(nodes().any(|n| n.instance == 1 && n.style.kind == VECTOR_BITMAP && n.style.args[0] == 3.));
+            assert!(nodes().any(|n| n.instance == 2 && n.style.kind == VECTOR_BITMAP && n.style.flags & 4 != 0));
+            assert_eq!(nodes().filter(|n| n.style.kind == 27 && n.name == "destinationOut").count(), 2);
+            assert_eq!(nodes().filter(|n| n.style.kind == particles::IMAGE).count(), if host == 15 { 2 } else { 0 });
+        }
+        assert!(crate::free(page));
+    }
+}
+
+#[test]
 fn static_meters_keep_their_disc_glyph_and_partial_arc_as_paths() {
     use crate::page::{Output, host::tests::hosted_document, motion_tests, step};
 
@@ -3529,6 +3664,32 @@ fn pie_sectors_keep_their_paths_and_center_labels() {
     assert!(nodes().any(|n| n.style.kind == 9 && n.name == "G"));
     assert_eq!(nodes().filter(|n| n.style.kind == 21 && n.path.len() == 3).count(), 2);
     assert_eq!(nodes().filter(|n| n.style.kind == 16 && n.stops.len() == 5).count(), 2);
+    assert!(crate::free(page));
+}
+
+#[test]
+fn the_color_plane_and_brightness_slider_use_scene_gradients_and_pointer_paths() {
+    use crate::page::{host::tests::hosted_document, motion_tests::test_document};
+    let page = hosted_document(&test_document(r##"
+        ColorPicker(color: "#2481cc").frame(width: 350, height: 122)
+    "##), 1);
+    let mut presenter = Presenter::default();
+    let tree = crate::page::with_display(page, |s, labels| presenter.collect_frame(s, 2., &mut None, Some(labels)))
+        .flatten().unwrap();
+    let nodes = || tree.nodes.iter().map(|(_, n)| n);
+    assert!(!nodes().any(|n| n.style.kind == 13));
+    assert!(nodes().any(|n| n.stops.len() == 7));
+    assert!(nodes().filter(|n| n.stops.len() == 2).count() >= 2);
+    assert_eq!(nodes().filter(|n| n.style.kind == VECTOR_BITMAP && n.style.flags & 12 == 12 && n.style.frame[2] == 12.).count(), 2);
+    assert!(nodes().any(|n| n.style.kind == 4 && n.style.flags & 256 != 0 && n.style.args[5] == 2.));
+    let bar = nodes().find(|n| n.style.kind == 4 && n.style.flags & 256 != 0).unwrap();
+    let gradient = tree.nodes.iter().find(|(id, n)| bar.children.contains(id) && n.stops.len() == 2).unwrap();
+    assert_eq!(bar.style.frame, [43., 441., 234., 27.]);
+    assert_eq!(bar.style.radii, [13.5; 4]);
+    assert_eq!(gradient.1.style.frame, [42., 440., 236., 29.]);
+    let discs = nodes().filter(|n| n.style.kind == VECTOR_BITMAP && n.style.flags == 4);
+    assert_eq!(discs.map(|n| (n.style.frame[2], n.style.args[5])).collect::<Vec<_>>(), [(40., 2.), (38., 2.)]);
+    assert!(!nodes().any(|n| n.style.kind == 4 && n.style.frame[2] == 12.));
     assert!(crate::free(page));
 }
 

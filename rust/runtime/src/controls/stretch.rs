@@ -142,6 +142,15 @@ impl Stretch {
     }
 }
 
+pub fn bounce_speed(delta: f64, now: f64, last: f64) -> f64 {
+    let dt = if last.is_nan() {
+        1. / 60.
+    } else {
+        (now - last).clamp(1. / 240., 0.1)
+    };
+    -delta / dt
+}
+
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Strip {
     pub offset: f64,

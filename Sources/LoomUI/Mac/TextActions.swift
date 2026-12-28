@@ -15,6 +15,11 @@ extension TextBox {
 
 extension LoomView {
     func textActionHit(at p: CGPoint) -> LoomTextActionHit? {
+        if rustOnly, rustDeferredLayout {
+            guard let page = rustPage, var r = page.hits("inlineAction", at: p), let i = r.count(), let rect = r.rect(),
+                  let e = page.textTarget(&r), let box = textBox(e), box.actions.indices.contains(i) else { return nil }
+            return box.actions[i].hit(at: i, in: e, frame: rect)
+        }
         guard pointerCensus.contains(.textActions),
               let (e, _) = hitTextInteraction(at: p, matching: { $0.kind == .text && !$0.style.disabled && ($0.textLayout as? TextBox)?.actions.isEmpty == false }),
               let box = textBox(e), LoomTextActionRules.handler(of: e) != nil else { return nil }

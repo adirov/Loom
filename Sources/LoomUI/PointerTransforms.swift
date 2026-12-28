@@ -100,3 +100,34 @@ extension LoomPointerLayerHost {
         if driver.isEmpty { pointerTransforms = nil }
     }
 }
+
+extension LoomPageLayers: LoomPointerLayerHost {
+    func applyTransform(_ e: Element, _ l: LoomLayer, _ s: ElementStyle) {
+        if let c = composer, let composed = c.transform(e, s, curve: s.animation > 0 ? l.curve : nil) {
+            let t = CATransform3D(composed)
+            LoomView.notePose(e, !CATransform3DIsIdentity(t))
+            if !CATransform3DEqualToTransform(l.transform, t) {
+                let animating = l.animating
+                l.animating = false
+                l.transform = t
+                l.animating = animating
+                noteHostGeometry(e, l, fresh: false)
+            }
+            return
+        }
+        let local = LoomPluginLayerPose.local(e, s, pose: true)
+        LoomView.notePose(e, local != nil)
+        if local == nil && l.pressTransform == nil {
+            if l.modelHasTransform {
+                l.transform = CATransform3DIdentity
+                noteHostGeometry(e, l, fresh: false)
+            }
+            return
+        }
+        var t = local ?? CATransform3DIdentity
+        if let press = l.pressTransform { t = CATransform3DConcat(t, press) }
+        guard !CATransform3DEqualToTransform(l.transform, t) else { return }
+        l.transform = t
+        noteHostGeometry(e, l, fresh: false)
+    }
+}

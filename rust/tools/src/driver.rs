@@ -41,6 +41,7 @@ pub fn handles(args: &[String]) -> bool {
                     | "validate"
                     | "tree"
                     | "query"
+                    | "record"
                     | "skin-check"
                     | "mcp"
                     | "lsp"
@@ -209,6 +210,9 @@ pub fn run_with_captures(
         }
         [cmd, args @ ..] if cmd == "query" => {
             measured(&|fonts| command_result(args, crate::runner::drive::query(args, fonts)))
+        }
+        [cmd, args @ ..] if cmd == "record" => {
+            measured(&|fonts| command_result(args, crate::runner::drive::record(args, fonts)))
         }
         [cmd, args @ ..] if cmd == "new" => command_result(args, crate::scaffold::command(args)),
         [cmd, args @ ..] if cmd == "drive" || cmd == "survey" => match if cmd == "drive" {

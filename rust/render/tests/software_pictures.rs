@@ -49,6 +49,11 @@ const TILE: [u8; 32] = [
     0, 0, 255, 255, 0, 255, 0, 255, 255, 0, 0, 255, 0, 0, 0, 0, 0, 128, 128, 128, 128, 128, 0, 128,
     128, 0, 128, 128, 255, 255, 255, 255,
 ];
+
+fn full_pixel(i: usize) -> [u8; 4] {
+    [(13 * i) as u8, (5 * i) as u8, (3 * i) as u8, 255]
+}
+
 struct Tile;
 
 impl PictureSource for Tile {
@@ -67,6 +72,10 @@ impl PictureSource for Tile {
         }
         if handle == 9 {
             return draw(Bitmap::new(&TILE.repeat(1024), 1024, 8, 4096).unwrap());
+        }
+        if handle == 12 {
+            let pixels: Vec<_> = (0..867 * 518).map(full_pixel).collect();
+            return draw(Bitmap::new(pixels.as_flattened(), 867, 518, 867 * 4).unwrap());
         }
         if handle != 7 {
             return Err(PaintError::Unsupported("missing picture"));
@@ -120,7 +129,6 @@ fn the_decoded_bitmap_keeps_its_channels_and_refuses_a_missing_handle() {
     for (handle, reason) in [
         (10, "missing picture"),
         (11, "multiple picture frames"),
-        (9, "picture reduction"),
     ] {
         assert_eq!(
             show(Picture {
@@ -132,6 +140,12 @@ fn the_decoded_bitmap_keeps_its_channels_and_refuses_a_missing_handle() {
             Some(PaintError::Unsupported(reason))
         );
     }
+    let invisible = Picture {
+        handle: 9,
+        opacity: 0.,
+        ..picture()
+    };
+    assert_eq!(show(invisible).unwrap().bgra(), [0; 32]);
     let empty = Picture {
         image: Frame::default(),
         ..picture()
@@ -150,6 +164,78 @@ fn the_decoded_bitmap_keeps_its_channels_and_refuses_a_missing_handle() {
             Some(PaintError::Invalid(Error::Geometry))
         );
     }
+}
+
+#[test]
+fn a_large_picture_uses_its_full_destination_size_before_clipping() {
+    let wide = Picture {
+        handle: 9,
+        image: Frame {
+            width: 512.,
+            height: 4.,
+            ..Frame::default()
+        },
+        ..picture()
+    };
+    let draw = |scale| {
+        paint_with_pictures(
+            Surface {
+                width: 4.,
+                height: 2.,
+                scale,
+                effects: true,
+            },
+            DisplayList {
+                commands: &[Command::Picture(0)],
+                pictures: &[wide],
+                ..DisplayList::default()
+            },
+            RuntimeFrame {
+                display: &Display::default(),
+                resources: &(),
+            },
+            None,
+            &Tile,
+        )
+        .unwrap()
+    };
+    let reduced = [
+        0, 128, 128, 255, 128, 0, 0, 128, 64, 128, 64, 128, 192, 128, 192, 192,
+    ];
+    assert_eq!(draw(1.).bgra(), reduced.repeat(2));
+    assert_eq!(draw(2.).bgra(), TILE.repeat(4));
+}
+
+#[test]
+fn a_centered_tile_at_native_size_uses_the_nearest_column_and_row() {
+    let page = r#"Image("probe").frame(width: 3, height: 1).contentMode("center")"#;
+    let image = sample(page, 1., 3., 1.).unwrap();
+    assert_eq!(image.bgra(), &TILE[20..]);
+}
+
+#[test]
+fn a_positive_half_pixel_keeps_the_same_crop_far_across_the_page() {
+    for width in [5usize, 6005] {
+        let page = format!(
+            r#"ZStack {{ Image("probe").frame(width: 3, height: 1).contentMode("center") }}.frame(width: {width}, height: 3)"#
+        );
+        let image = sample(&page, 1., width as f32, 3.).unwrap();
+        let first = width + (width - 3) / 2;
+        let (before, rest) = image.bgra().split_at(first * 4);
+        let (row, after) = rest.split_at(12);
+        assert_eq!(row, &TILE[20..], "width {width}");
+        assert!(before.iter().chain(after).all(|&b| b == 0));
+    }
+}
+
+#[test]
+fn a_large_centered_picture_at_native_size_uses_the_nearest_row() {
+    let page = r#"Image("full").frame(width: 9, height: 9).contentMode("center")"#;
+    let image = sample(page, 1., 9., 9.).unwrap();
+    let expected: Vec<u8> = (255..264)
+        .flat_map(|y| (429..438).flat_map(move |x| full_pixel(y * 867 + x)))
+        .collect();
+    assert_eq!(image.bgra(), expected);
 }
 
 fn sample(
@@ -171,6 +257,15 @@ fn sample(
     };
     use loom_runtime::model::Trust;
 
+    fn asset(name: &str) -> (u32, Size) {
+        let (handle, width, height) = match name {
+            "wide" => (9, 1024., 8.),
+            "full" => (12, 867., 518.),
+            _ => (7, 4., 2.),
+        };
+        (handle, Size { width, height })
+    }
+
     struct Host;
     impl AccessHost for Host {}
     impl TextHost for Host {
@@ -178,16 +273,7 @@ fn sample(
             panic!("unexpected text")
         }
         fn image(&mut self, name: &str) -> Size {
-            if name == "wide" {
-                return Size {
-                    width: 1024.,
-                    height: 8.,
-                };
-            }
-            Size {
-                width: 4.,
-                height: 2.,
-            }
+            asset(name).1
         }
     }
 
@@ -231,9 +317,10 @@ fn sample(
     let snapshot = page.snapshot().unwrap();
     let mut images = PageImages::default();
     images.prepare(&snapshot, Affine::IDENTITY, |request| {
+        let (handle, size) = asset(&request.name);
         Ok(Some(ImageAsset {
-            handle: if request.name == "wide" { 9 } else { 7 },
-            size: Host.image(&request.name),
+            handle,
+            size,
             tint: request.tint_rgba,
             time: 0.,
             grows: 1.,
@@ -394,3 +481,59 @@ fn a_picture_hosted_by_a_layer_is_drawn_with_the_opacity_of_the_layer() {
     // The first pixel of the tile is opaque red; the layer halves it.
     assert_eq!(image.bgra()[..4], [0, 0, 128, 128]);
 }
+
+#[test]
+fn picture_supports_uneven_and_continuous_corners() {
+    struct Solid;
+    impl PictureSource for Solid {
+        fn pixels(
+            &self,
+            _: u32,
+            draw: &mut dyn FnMut(Bitmap<'_>) -> Result<(), PaintError>,
+        ) -> Result<(), PaintError> {
+            draw(Bitmap::new(&[255, 255, 255, 255], 1, 1, 4).unwrap())
+        }
+    }
+    let rect = Frame { x: 0., y: 0., width: 16., height: 16. };
+    for (radii, smooth, round_tl, round_tr) in [
+        ([6., 6., 6., 6.], true, true, true),
+        ([6., 0., 0., 0.], false, true, false),
+        ([6., 0., 0., 0.], true, true, false),
+    ] {
+        let pic = Picture {
+            handle: 7,
+            time: 0.,
+            shape: BoxShape { frame: rect, radii, smooth },
+            image: rect,
+            tint: Some(0xff0000ff),
+            opacity: 1.,
+            grows: 0.,
+        };
+        let list = DisplayList {
+            commands: &[Command::Picture(0)],
+            pictures: &[pic],
+            ..DisplayList::default()
+        };
+        for scale in [1usize, 2] {
+            let image = paint_with_pictures(
+                Surface { width: 16., height: 16., scale: scale as f32, effects: true },
+                list,
+                RuntimeFrame { display: &Display::default(), resources: &() },
+                None,
+                &Solid,
+            )
+            .unwrap();
+            let px = |x: usize, y: usize| image.bgra().as_chunks::<4>().0[y * 16 * scale + x];
+            assert_eq!(px(8 * scale, 8 * scale), [0, 0, 255, 255]);
+            if round_tl {
+                assert_eq!(px(0, 0)[3], 0, "tl should be clipped ({radii:?}, smooth={smooth}, {scale}x)");
+            }
+            if round_tr {
+                assert_eq!(px(16 * scale - 1, 0)[3], 0);
+            } else {
+                assert_eq!(px(16 * scale - 1, 0), [0, 0, 255, 255]);
+            }
+        }
+    }
+}
+

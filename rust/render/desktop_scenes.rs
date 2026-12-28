@@ -158,7 +158,12 @@ impl DesktopScenes {
             let program = self.programs[index].id;
             if program > 0 && shader_fill::loom_program_cost(program) <= MOST_EFFECT_WORK {
                 programs_changed |= changed;
-                effects.push(SceneEffect { name: effect.name.clone(), program, reaches: effect.reaches });
+                effects.push(SceneEffect {
+                    name: effect.name.clone(),
+                    program,
+                    words: effect.words.as_slice().into(),
+                    reaches: effect.reaches,
+                });
             }
         }
         self.programs.truncate(self.frames.effects().len());

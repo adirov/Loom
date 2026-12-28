@@ -102,11 +102,7 @@ final class BindingFormsTests: XCTestCase {
         }
     }
 
-    private final class Switch: LoomNativeControl {
-        let view = NSView()
-        var changed: ((Value) -> Void)?
-        func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
-    }
+    private final class Switch: EmptyControl { var changed: ((Value) -> Void)? }
 
     func testNativeToggleRunsItsOwnOnTapWhenItHasNoOnChange() throws {
         var made: [String: Switch] = [:]

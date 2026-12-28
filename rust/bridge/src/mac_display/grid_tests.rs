@@ -87,3 +87,29 @@ fn named_gradients_reach_the_host_before_it_supplies_the_colors() {
         assert_eq!(spaces, [("card", 44., 8., false), ("footer", 36., 2., true)]);
     });
 }
+
+#[test]
+fn a_flipped_blur_and_a_scaled_picture_keep_their_local_transforms() {
+    let layers = |top| {
+        let source = format!(r##"
+            state shown = false
+            ZStack(alignment: .topLeading) {{
+                ZStack {{ Rect().fill("#3187ee") }}.frame(width: 21, height: 21)
+                    .layerEffect("identity", passes: [["blur": [11, 7], "edge": "extend"]])
+                    .scale(x: 1, y: -1).margin(leading: 42, top: {top})
+                Rect().fill("#ff0000").frame(width: 50, height: 50).scale(240 / 158).margin(leading: 10, top: {top})
+            }}.frame(width: 380, height: 540)
+        "##);
+        shown(&source, |nodes| {
+            nodes.iter().filter(|(_, node)| node.style.kind == 6).map(|(_, node)| {
+                let [x, y, w, h] = node.style.frame;
+                ([x, y - top, w, h], node.style.args)
+            }).collect::<Vec<_>>()
+        })
+    };
+    let initial = layers(39.);
+    assert_eq!(initial.len(), 2);
+    for y in [38., 37.5, 80., 290.] {
+        assert_eq!(layers(y), initial);
+    }
+}

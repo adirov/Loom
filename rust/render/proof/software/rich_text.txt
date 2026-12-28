@@ -1,0 +1,81 @@
+plain 432/190 856/137 442/191 893/155 386/112 883/136 408/104 914/152
+Text("A word here").font(size: 14)
+
+word 430/153 854/137 441/163 896/155 383/112 884/136 407/102 912/150
+Text { Span("A "); Span("word").background(.accent); Span(" here") }.font(size: 14)
+
+wrap 465/188 937/136 463/115 948/105 468/188 986/136 465/115 993/105
+Text(spans: [["text": "abcdefghij", "background": "#ffcc66"]]).font(size: 14).frame(width: 50)
+
+cut 323/153 654/109 328/162 676/129 295/90 651/109 306/88 683/128
+Text { Span("A long word cut short").background(.accent) }.font(size: 14).lineLimit(1).frame(width: 68, height: 18)
+
+pill 282/35 630/78 287/56 647/82 314/114 650/78 317/105 666/82
+Text { Span("1").badge(.red); Span("   "); Span("Hiking").pill(.accent) }.font(size: 14).opacity(0.6)
+
+rtl 287/74 706/138 291/103 718/157 265/73 511/136 280/102 566/126
+Text { Span("אבג "); Span("12").background(.accent); Span(" דהו") }.font(size: 14)
+
+block 605/181 1174/115 605/184 1190/143 584/181 1241/115 593/184 1255/145
+Text(spans: [["text": "Longer text\nHi", "background": "#3399aa80", "block": true]]).font(size: 14)
+
+quote 284/186 603/134 292/161 615/149 284/186 603/134 292/161 615/149
+Text(spans: [["text": "A quote", "quote": ["id": "q"]]]).font(size: 14)
+
+header 378/190 789/136 375/129 779/101 378/190 789/136 375/129 779/101
+Text(spans: [["text": "body", "background": "#ffcc66", "quote": ["id": "q", "header": "Title", "color": "#2266ff", "secondary": "#ffaa11", "tertiary": "#44aa77", "code": true]]]).font(size: 14)
+
+search 202/42 498/63 200/41 499/63 202/42 498/63 200/41 499/63
+state query = ""
+SearchField("Find", text: $query).frame(width: 98, height: 30)
+
+clear 219/185 486/38 228/170 495/44 219/185 486/38 228/170 495/44
+state query = "ink"
+SearchField("Find", text: $query).frame(width: 98, height: 30)
+
+disabled 219/185 486/38 228/170 495/44 219/185 486/38 228/170 495/44
+state query = "ink"
+SearchField("Find", text: $query).frame(width: 98, height: 30).disabled(true)
+
+secure 0/0 0/0 0/0 0/0 0/0 0/0 0/0 0/0
+state word = "secret"
+TextField("Word", text: $word).secure().frame(width: 42, height: 30)
+
+picture 98/74 226/138 104/90 235/137 98/74 226/138 104/90 235/137
+Text(spans: [["text": "A "], ["image": "tile", "text": "*"], ["text": " B"]]).font(size: 14)
+
+emoji 95/10 226/138 103/47 235/137 113/213 226/138 114/186 235/137
+Text(spans: [["text": "A "], ["emoji": "tile:1", "text": "*"], ["text": " B"]]).font(size: 14)
+
+quote-icon 379/117 767/133 388/117 779/148 379/117 767/133 388/117 779/148
+Text(spans: [["text": "site", "quote": ["id": "q", "icon": "tile", "header": "Swift"]]]).font(size: 14)
+
+mark-only 0/0 0/0 0/0 0/0 0/0 0/0 0/0 0/0
+Text(spans: [["text": "Hi", "color": "#00000000", "background": "#ffcc66"]]).font(size: 14)
+
+block-only 96/13 176/12 94/9 170/9 96/13 176/12 94/9 170/9
+Text(spans: [["text": "Longer text\nHi", "color": "#00000000", "background": "#3399aa80", "block": true]]).font(size: 14)
+
+quote-only 0/0 0/0 0/0 0/0 0/0 0/0 0/0 0/0
+Text(spans: [["text": "A quote", "color": "#00000000", "quote": ["id": "q"]]]).font(size: 14)
+
+stripes-only 8/6 15/23 8/5 16/22 8/6 15/23 8/5 16/22
+Text(spans: [["text": "A quote", "color": "#00000000", "quote": ["id": "q", "color": "#2266ff", "secondary": "#ffaa11", "tertiary": "#44aa77"]]]).font(size: 14)
+
+standard 95/185 188/10 102/170 195/44 95/185 188/10 102/170 195/44
+state query = "ink"
+TextField("Find", text: $query).frame(width: 98, height: 30)
+
+empty-search 68/24 146/38 66/23 148/37 68/24 146/38 66/23 148/37
+state query = ""
+SearchField(" ", text: $query).frame(width: 98, height: 30)
+
+empty-clear 124/24 298/38 126/23 300/37 124/24 298/38 126/23 300/37
+state query = " "
+SearchField(" ", text: $query).frame(width: 98, height: 30)
+
+picture-only 0/0 0/0 0/0 0/0 0/0 0/0 0/0 0/0
+Text(spans: [["image": "tile", "text": "*"]]).font(size: 14)
+
+emoji-only 0/0 0/0 0/0 0/0 0/0 0/0 0/0 0/0
+Text(spans: [["emoji": "tile:1", "text": "*"]]).font(size: 14)

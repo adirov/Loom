@@ -7,14 +7,13 @@ final class RustParticlesTests: RustPageTestCase {
     private enum Engine { case swift, page, pageWithState }
 
     private func film(_ source: String, by engine: Engine, _ active: [Bool], drawnByRust: Bool = true, isPicture: Bool = false, _ steps: [Int: (Screen) -> Void] = [:]) throws -> TestPNG.Picture {
-        let (draws, isWindowActive, capturing) = (Screen.rustDrawing, Screen.isWindowActive, GlassHost.capturing)
-        defer { (Screen.rustDrawing, Screen.isWindowActive, GlassHost.capturing) = (draws, isWindowActive, capturing) }
+        let (isWindowActive, capturing) = (Screen.isWindowActive, GlassHost.capturing)
+        defer { (Screen.isWindowActive, GlassHost.capturing) = (isWindowActive, capturing) }
         var frame = 0
-        Screen.rustDrawing = engine == .page
         GlassHost.capturing = isPicture
         Screen.isWindowActive = { active[min(frame, active.count - 1)] }
         let state = engine == .pageWithState || !steps.isEmpty ? "state on = true\nstate x = 0.5\n" : ""
-        let data = try play("\(state)ZStack { \(source) }.fillWidth().fillHeight().background(\"#203040\")", inRust: engine == .pageWithState, active.indices.map { index in
+        let data = try play("\(state)ZStack { \(source) }.fillWidth().fillHeight().background(\"#203040\")", inRust: engine != .swift, active.indices.map { index in
             { screen in
                 frame = index + 1
                 steps[index]?(screen)

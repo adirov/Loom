@@ -286,22 +286,38 @@ impl<'a> Viewport<'a> {
         };
         let tree = &self.page.layout.tree;
         let mut frame = tree.n(e).frame;
-        let mut ancestor = tree.host(e);
         let intersects = |f: &Frame, w: f64, h: f64| {
             f.x < w && f.y < h && f.x + f.width > 0. && f.y + f.height > 0.
         };
         let mut visible = frame.width > 0. && frame.height > 0.;
-        while let Some(a) = ancestor {
-            let node = tree.n(a);
-            if matches!(node.kind, Kind::Scroll | Kind::HScroll) {
-                let offset = tree.offset(a);
-                frame.x -= offset.x;
-                frame.y -= offset.y;
-                visible &= intersects(&frame, node.frame.width, node.frame.height);
+        let mut chain = Vec::new();
+        let mut child = e;
+        let mut ancestor = tree.n(e).parent;
+        while ancestor != loom_runtime::layout::tree::NIL {
+            let node = tree.n(ancestor);
+            if node.kind == Kind::ForEach {
+                if tree.is_lazy(ancestor)
+                    && let Some((views, dy)) = self.page.pinned_views(ancestor)
+                    && (views.contains(&child) || chain.iter().any(|c| views.contains(c)))
+                {
+                    frame.y += dy;
+                }
+                chain.clear();
+            } else if node.kind.transparent() {
+                chain.push(child);
+            } else {
+                chain.clear();
+                if matches!(node.kind, Kind::Scroll | Kind::HScroll) {
+                    let offset = tree.offset(ancestor);
+                    frame.x -= offset.x;
+                    frame.y -= offset.y;
+                    visible &= intersects(&frame, node.frame.width, node.frame.height);
+                }
+                frame.x += node.frame.x;
+                frame.y += node.frame.y;
             }
-            frame.x += node.frame.x;
-            frame.y += node.frame.y;
-            ancestor = tree.host(a);
+            child = ancestor;
+            ancestor = node.parent;
         }
         (
             frame,

@@ -1,12 +1,108 @@
 from collections import Counter
 import json
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from check_random_pixels import decorate, examples, group_key, minimize, replay
+from check_random_pixels import check, decorate, examples, group_key, minimize, replay
 
 
 class RandomPixels(unittest.TestCase):
+    def recorded(self, seed):
+        with patch("check_random_pixels.replay", return_value=[]) as draw:
+            self.assertTrue(check(None, None, None, seed, {}))
+            draw.assert_called_once()
+            self.assertEqual(draw.call_args.kwargs["scales"], (1, 2))
+            return draw.call_args.args[2:4]
+
+    def test_original_seeds_still_use_the_generated_fixture(self):
+        source = 'state rows = []\nVStack {\n    HStack { Text("Next") }\n}\n'
+        case = dict(actions=[{"scroll": i} for i in range(24)])
+        path = Mock()
+        path.read_text.return_value = source
+        with patch("check_random_pixels.fixture", return_value=(path, case)) as fixture:
+            for seed in range(1, 301):
+                self.assertEqual(self.recorded(seed), decorate(seed, source, case))
+                self.assertEqual(fixture.call_args.args[-1], seed)
+
+    @patch("check_random_pixels.fixture", side_effect=AssertionError("unexpected first series fixture"))
+    def test_each_control_has_its_own_actions(self, fixture):
+        for first, view, event in [(301, "TextField(", "type"), (325, ".onMenu", "menu"),
+                                   (349, "Slider(", "set"), (373, "Toggle(", "tap"),
+                                   (397, "Segments(", "select")]:
+            for seed in range(first, first + 24):
+                with self.subTest(seed=seed):
+                    source, case = self.recorded(seed)
+                    self.assertIn(view, source)
+                    self.assertTrue(any(event in action for action in case["actions"]))
+                    if view == ".onMenu":
+                        self.assertIn("if open {", source)
+                        self.assertIn("tap", case["actions"][-1])
+                    else:
+                        self.assertIn(".disabled(", source)
+                        self.assertIn({"set": {"locked": True}}, case["actions"])
+
+    def test_rows_enter_leave_and_move_by_key(self):
+        for seed in range(565, 601):
+            with self.subTest(seed=seed):
+                source, case = self.recorded(seed)
+                self.assertIn("for i in rows key i", source)
+                self.assertIn(".animation(", source)
+                self.assertIn(".transition(", source)
+                original = json.loads(source.split("state rows = ")[1].splitlines()[0])
+                steps = case["actions"]
+                added, removed, moved = [a["set"]["rows"] for a in steps if "set" in a]
+                self.assertLess(set(original), set(added))
+                self.assertLess(set(removed), set(added))
+                self.assertNotEqual(removed, original)
+                self.assertCountEqual(moved, removed)
+                self.assertNotEqual(moved, removed)
+                for i, action in enumerate(steps):
+                    if "set" in action:
+                        self.assertTrue(0 < steps[i + 1]["advance"] < 200)
+                        self.assertGreaterEqual(steps[i + 2]["advance"], 200)
+
+    def test_transforms_and_cutouts_are_separate(self):
+        for seed in range(445, 517):
+            with self.subTest(seed=seed):
+                source, case = self.recorded(seed)
+                self.assertEqual(".rotation(" in source, seed <= 468)
+                self.assertEqual(".scale(" in source, 469 <= seed <= 492)
+                self.assertEqual(".mask(" in source, seed >= 493)
+                if seed >= 493:
+                    self.assertIn('fillRule: "evenOdd"', source)
+                    self.assertIn("Z M", source)
+                else:
+                    self.assertIn(".animation(", source)
+                    self.assertIn("amount", case["actions"][1]["set"])
+
+    def test_gradient_tint_and_multiline_spans(self):
+        for seed in range(421, 445):
+            source, _ = self.recorded(seed)
+            self.assertIn(".gradient(", source)
+        for seed in range(517, 541):
+            source, case = self.recorded(seed)
+            self.assertIn('Image("duck").tint(', source)
+            self.assertIn("ink", case["actions"][0]["set"])
+        for seed in range(541, 565):
+            source, _ = self.recorded(seed)
+            self.assertIn('Span("\\n")', source)
+            self.assertIn(".bold()", source)
+            self.assertIn(".italic()", source)
+
+    def test_new_seeds_repeat_and_balance_appearance_per_kind(self):
+        pages = set()
+        for first in range(301, 566, 24):
+            count = 36 if first == 565 else 24
+            pairs = Counter()
+            for seed in range(first, first + count):
+                source, case = self.recorded(seed)
+                self.assertEqual((source, case), self.recorded(seed))
+                pages.add((source, json.dumps(case)))
+                pairs[case["theme"], case["direction"]] += 1
+            self.assertEqual(pairs, {(theme, direction): count // 4 for theme in ("light", "dark")
+                                     for direction in ("ltr", "rtl")})
+        self.assertEqual(len(pages), 300)
+
     def test_six_character_label_can_drop_a_two_character_prefix(self):
         diff = dict(step=0, scale=1, pixels=2, swiftRGBA=[1, 2, 3, 255], rustRGBA=[0, 0, 0, 255])
 

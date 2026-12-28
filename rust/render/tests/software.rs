@@ -345,13 +345,40 @@ fn malformed_glyph_masks_are_refused_even_beyond_the_clip() {
     assert!(image.bgra().iter().all(|&b| b == 0));
 }
 
+fn text_display() -> (Display, DisplayList<'static>) {
+    use loom_render::{
+        TableRange,
+        runtime::{Align, DisplayLayer, Op},
+    };
+
+    let mut display = Display::default();
+    display.layers.push(DisplayLayer {
+        element: 0,
+        instance: 0,
+        frame: frame(),
+        clip: frame(),
+        opacity: 0.5,
+        ops: 0,
+    });
+    display.ops.push(Op::Text {
+        frame: frame(),
+        color: [1.; 4],
+        align: Align::Start,
+    });
+    let list = DisplayList {
+        commands: &[Command::Layers(TableRange { start: 0, count: 1 })],
+        ..Default::default()
+    };
+    (display, list)
+}
+
 #[test]
 fn runtime_letters_keep_layer_opacity_and_refuse_missing_text_effects() {
     use loom_render::{
-        TableRange,
-        page_text::{QuoteBox, TextBackground, TextLayer},
+        geometry::Affine,
+        page_text::{BlockPart, QuoteBox, TextBackground, TextLayer},
         quote_bar::QuoteBar,
-        runtime::{Align, Bindings, DisplayLayer, Op, Rgba},
+        runtime::{Align, Bindings, DisplayLayer, Rgba},
         search_icon::{IconMark, SearchIcon},
     };
 
@@ -375,24 +402,7 @@ fn runtime_letters_keep_layer_opacity_and_refuse_missing_text_effects() {
         }
     }
 
-    let mut display = Display::default();
-    display.layers.push(DisplayLayer {
-        element: 0,
-        instance: 0,
-        frame: frame(),
-        clip: frame(),
-        opacity: 0.5,
-        ops: 0,
-    });
-    display.ops.push(Op::Text {
-        frame: frame(),
-        color: [1.; 4],
-        align: Align::Start,
-    });
-    let list = DisplayList {
-        commands: &[Command::Layers(TableRange { start: 0, count: 1 })],
-        ..Default::default()
-    };
+    let (display, list) = text_display();
     let draw = |resources: &dyn Bindings| {
         paint_with_text(
             surface(2.),
@@ -441,35 +451,272 @@ fn runtime_letters_keep_layer_opacity_and_refuse_missing_text_effects() {
         bar: QuoteBar::new([0.; 4], None, None),
         header: None,
     }];
-    for (layer, reason) in [
-        (
-            TextLayer {
-                backgrounds: &backgrounds,
-                ..entry
-            },
-            "text background",
-        ),
-        (
-            TextLayer {
-                spoilers: &spoilers,
-                ..entry
-            },
-            "text spoiler",
-        ),
-        (
-            TextLayer {
-                icons: &icons,
-                ..entry
-            },
-            "text icon",
-        ),
-        (TextLayer { quotes, ..entry }, "text quote"),
+    for layer in [
+        TextLayer {
+            backgrounds: &backgrounds,
+            ..entry
+        },
+        TextLayer { quotes, ..entry },
+        TextLayer {
+            icons: &icons,
+            ..entry
+        },
     ] {
-        assert_eq!(
-            draw(&Cached(layer)).err(),
-            Some(PaintError::Unsupported(reason))
-        );
+        assert_eq!(draw(&Cached(layer)).unwrap().bgra(), image.bgra());
     }
+    let green = TextBackground {
+        color: 0x00ff00ff,
+        ..backgrounds[0]
+    };
+    for (covers_text, expected) in [(false, [0, 96, 64, 160]), (true, [0, 128, 32, 160])] {
+        let painted = draw(&Cached(TextLayer {
+            backgrounds: &[TextBackground {
+                covers_text,
+                ..green
+            }],
+            ..entry
+        }))
+        .unwrap();
+        assert_eq!(painted.bgra().as_chunks::<4>().0[32], expected);
+    }
+    let block = |group| TextBackground {
+        block: Some(BlockPart::Rect {
+            group,
+            radii: [0.; 4],
+        }),
+        ..green
+    };
+    for (group, alpha) in [(0, 128), (1, 192)] {
+        let painted = draw(&Cached(TextLayer {
+            backgrounds: &[block(0), block(group)],
+            ..entry
+        }))
+        .unwrap();
+        assert_eq!(painted.bgra().as_chunks::<4>().0[88], [0, alpha, 0, alpha]);
+    }
+    let quote = QuoteBox {
+        fill: [0., 0., 1., 1.],
+        bar: QuoteBar::new([1., 0., 0., 1.], None, None),
+        ..quotes[0]
+    };
+    let painted = draw(&Cached(TextLayer {
+        quotes: &[quote],
+        clip: Some(Frame {
+            width: 6.,
+            ..frame()
+        }),
+        ..entry
+    }))
+    .unwrap();
+    let pixels = painted.bgra().as_chunks::<4>().0;
+    assert_eq!(pixels[98], [64, 0, 128, 192]);
+    assert_eq!(pixels[102], [128, 0, 0, 128]);
+    assert_eq!(pixels[108], [0; 4]);
+    let slice = |offset: f64| {
+        let striped = QuoteBox {
+            frame: Frame {
+                y: -offset,
+                height: offset + 18.,
+                ..frame()
+            },
+            bar: QuoteBar::new(
+                [1., 0., 0., 1.],
+                Some([0., 1., 0., 1.]),
+                Some([0., 0., 1., 1.]),
+            ),
+            ..quote
+        };
+        draw(&Cached(TextLayer {
+            quotes: &[striped, striped],
+            ..entry
+        }))
+        .unwrap()
+    };
+    assert_eq!(slice(999_900.).bgra(), slice(18.).bgra());
+    assert_eq!(
+        draw(&Cached(TextLayer {
+            spoilers: &spoilers,
+            ..entry
+        }))
+        .err(),
+        Some(PaintError::Unsupported("text spoiler"))
+    );
+    for icon in [SearchIcon::Clear, SearchIcon::Magnifier] {
+        let mark = IconMark {
+            icon,
+            color: 0x00ff00ff,
+            ..icons[0]
+        };
+        let expected = IconMark {
+            color: 0x00ff0080,
+            ..mark
+        }
+        .draw(Affine::IDENTITY, |list| {
+            paint(surface(2.), list, &Display::default()).unwrap()
+        });
+        let shown = draw(&Cached(TextLayer {
+            lines: &[],
+            icons: &[mark],
+            ..entry
+        }))
+        .unwrap();
+        assert!(expected.bgra().iter().any(|&a| a > 0));
+        assert_eq!(shown.bgra(), expected.bgra());
+    }
+    for width in [-1., f64::NAN, f64::MAX] {
+        let frame = Frame { width, ..frame() };
+        let marks = [TextBackground { frame, ..green }];
+        let boxes = [QuoteBox { frame, ..quote }];
+        let invalid = [IconMark { frame, ..icons[0] }];
+        for layer in [
+            TextLayer {
+                backgrounds: &marks,
+                ..entry
+            },
+            TextLayer {
+                quotes: &boxes,
+                ..entry
+            },
+            TextLayer {
+                icons: &invalid,
+                ..entry
+            },
+        ] {
+            assert_eq!(
+                draw(&Cached(layer)).err(),
+                Some(PaintError::Invalid(Error::Geometry))
+            );
+        }
+    }
+}
+
+#[test]
+fn inline_images_keep_the_text_clip_and_emoji_keep_the_outer_clip() {
+    use loom_render::{
+        list::Picture,
+        runtime::{Align, Bindings, DisplayLayer, Rgba},
+        software::{Bitmap, PictureSource, paint_with_pictures},
+    };
+
+    struct Pictures {
+        items: [Picture; 2],
+        emoji: usize,
+        width: f64,
+    }
+    impl Bindings for Pictures {
+        fn text(
+            &self,
+            _: &DisplayLayer,
+            _: Frame,
+            _: Rgba,
+            _: Align,
+        ) -> Result<&[TextLine], Error> {
+            Ok(&[])
+        }
+        fn attachments(&self, _: &DisplayLayer) -> Result<&[Picture], Error> {
+            Ok(&self.items)
+        }
+        fn text_emoji(&self, _: &DisplayLayer) -> Result<usize, Error> {
+            Ok(self.emoji)
+        }
+        fn text_clip(&self, _: &DisplayLayer) -> Result<Option<Frame>, Error> {
+            Ok(Some(Frame {
+                width: self.width,
+                ..frame()
+            }))
+        }
+    }
+    impl PictureSource for Pictures {
+        fn pixels(
+            &self,
+            handle: u32,
+            draw: &mut dyn FnMut(Bitmap<'_>) -> Result<(), PaintError>,
+        ) -> Result<(), PaintError> {
+            let pixel = match handle {
+                1 => [255, 0, 0, 255],
+                2 => [0, 255, 0, 255],
+                _ => return Ok(()),
+            };
+            draw(Bitmap::new([pixel; 16 * 12].as_flattened(), 16, 12, 64).unwrap())
+        }
+    }
+
+    let (mut display, list) = text_display();
+    display.layers[0].clip.width = 7.;
+    let square = Picture {
+        handle: 1,
+        shape: BoxShape {
+            frame: frame(),
+            ..Default::default()
+        },
+        image: frame(),
+        time: 0.,
+        opacity: 0.5,
+        tint: None,
+        grows: 1.,
+    };
+    let mut pictures = Pictures {
+        items: [
+            square,
+            Picture {
+                handle: 2,
+                opacity: 1.,
+                ..square
+            },
+        ],
+        emoji: 1,
+        width: 4.,
+    };
+    let draw = |pictures: &Pictures| {
+        paint_with_pictures(
+            surface(2.),
+            list,
+            RuntimeFrame {
+                display: &display,
+                resources: pictures,
+            },
+            Some(&Letters),
+            pictures,
+        )
+    };
+    for tint in [None, Some(0x0000ffff)] {
+        pictures.items[0].tint = tint;
+        let painted = draw(&pictures).unwrap();
+        for row in painted.bgra().chunks_exact(64) {
+            for (x, pixel) in row.chunks_exact(4).enumerate() {
+                let expected = match x {
+                    0..8 => [32, 128, 0, 160],
+                    8..14 => [0, 128, 0, 128],
+                    _ => [0; 4],
+                };
+                assert_eq!(pixel, expected, "at {x}, tint {tint:?}");
+            }
+        }
+    }
+    pictures.width = 0.;
+    assert!(
+        draw(&pictures)
+            .unwrap()
+            .bgra()
+            .iter()
+            .all(|&channel| channel == 0)
+    );
+    pictures.width = 4.;
+    pictures.items[1].handle = 3;
+    assert_eq!(
+        draw(&pictures).err(),
+        Some(PaintError::Unsupported("missing picture"))
+    );
+    pictures.items[0].opacity = f32::NAN;
+    assert_eq!(
+        draw(&pictures).err(),
+        Some(PaintError::Invalid(Error::Geometry))
+    );
+    pictures.emoji = 3;
+    assert_eq!(
+        draw(&pictures).err(),
+        Some(PaintError::Invalid(Error::Index))
+    );
 }
 
 #[test]
@@ -806,6 +1053,24 @@ fn painted(layer: Layer, commands: &[Command], quads: &[Quad]) -> loom_render::p
 }
 
 #[test]
+fn an_identity_transform_keeps_fractional_edges_on_the_original_background() {
+    let quads = [
+        solid(0., 0., 8., 6., 0x1c2431ff),
+        solid(0.3, 0.7, 5.4, 3.8, 0xff0000ff),
+        solid(0.6, 1.2, 4.7, 2.4, 0x0044ff80),
+    ];
+    let commands = [
+        Command::Quad(0),
+        Command::Group { layer: 0, children: 2 },
+        Command::Quad(1),
+        Command::Quad(2),
+    ];
+    let direct = painted(Layer::Opacity(1.), &commands, &quads);
+    let grouped = painted(Layer::Transform(loom_render::geometry::Affine::IDENTITY), &commands, &quads);
+    assert_eq!(grouped.bgra(), direct.bgra());
+}
+
+#[test]
 fn a_mask_keeps_the_body_where_its_stencil_is_drawn() {
     // The body fills the picture; the stencil is a half-clear box in a corner.
     let quads = [solid(0., 0., 8., 6., 0xff0000ff), solid(0., 0., 4., 3., 0x000000ff), solid(4., 3., 4., 3., 0x00000080)];
@@ -1032,7 +1297,11 @@ fn rounded_clear_and_inset_shadows() {
     let mut inset = shadow(2., [0., 0.], 0., 0.);
     inset.inset = true;
     let list = DisplayList { commands: &[Command::Shadow(0)], shadows: &[inset], ..Default::default() };
-    assert_eq!(paint(surface(1.), list, &Display::default()).err(), Some(PaintError::Unsupported("inset shadow")));
+    let painted = paint(surface(1.), list, &Display::default()).unwrap();
+    let at = |x: usize, y: usize| painted.bgra().as_chunks::<4>().0[y * 8 + x][3];
+    assert_eq!(at(0, 0), 0);
+    assert!(at(2, 1) > 0);
+    assert_eq!(at(5, 2), 0);
 }
 
 fn drawn(style: loom_render::list::PathStyle, verbs: &[u8], points: &[f32], scale: f32) -> Result<loom_render::picture_layer::PictureLayer, loom_render::software::PaintError> {
@@ -1461,9 +1730,11 @@ fn continuous_corners_follow_the_curve_of_the_window_shader_at_both_scales() {
 #[test]
 fn a_continuous_border_is_the_ring_between_the_outer_and_the_inner_curve() {
     let shape = BoxShape { frame: frame(), radii: [3.; 4], smooth: true };
-    for scale in [1usize, 2] {
+    let colors = [255., 128., 51.].map(|alpha| alpha / 255.);
+    for (scale, fill, line) in [1usize, 2].into_iter().flat_map(|scale| colors.into_iter().flat_map(move |fill| colors.map(|line| (scale, fill, line)))) {
         let s = scale as f64;
-        let image = boxed(shape, 0x00ff00ff, 1., 0xff0000ff, scale as f32).unwrap();
+        let ink = |color: u32, alpha: f64| color | (alpha * 255.).round() as u32;
+        let image = boxed(shape, ink(0x00ff0000, fill), 1., ink(0xff000000, line), scale as f32).unwrap();
         let px = |x: usize, y: usize| image.bgra().as_chunks::<4>().0[y * 8 * scale + x];
         let width = (1. * s - 0.5).ceil().max(1.);
         let half = [4. * s, 3. * s];
@@ -1472,19 +1743,13 @@ fn a_continuous_border_is_the_ring_between_the_outer_and_the_inner_curve() {
             for x in 0..8 * scale {
                 let whole = continuous_alpha(x, y, half, half, 3. * s);
                 let hole = continuous_alpha(x, y, half, inside, 3. * s - width);
-                let got = px(x, y);
-                // the fill and then the ring are laid one after the other
-                let seen = whole + whole * (1. - hole) * (1. - whole);
-                assert!((f64::from(got[3]) / 255. - seen).abs() <= 2. / 255., "{x},{y}: {got:?} against {seen}");
-                if whole == 1. {
-                    // the border is red where the inner curve does not cover
-                    let red = 255. * (1. - hole);
-                    assert!((f64::from(got[2]) - red).abs() <= 2., "{x},{y}: {got:?} against {red}");
+                let ring = line * (1. - hole);
+                let expected = [0., fill * (1. - ring), ring, fill + ring * (1. - fill)].map(|v| v * whole * 255.);
+                for (got, expected) in px(x, y).into_iter().zip(expected) {
+                    assert!((f64::from(got) - expected).abs() <= 2., "{x},{y} at {scale}x, {fill} under {line}: {got} against {expected}");
                 }
             }
         }
-        // green inside
-        assert_eq!(px(4 * scale, 3 * scale), [0, 255, 0, 255]);
     }
 }
 
@@ -1772,7 +2037,7 @@ fn frosted_glass_samples_under_groups_and_matches_block_and_blur_limits() {
             quads: &[solid(0., 0., 9., 16., 0xff0000ff), solid(9., 0., 1., 16., 0x0000ffff)],
             glass: &[Glass {
                 shadow: false,
-                frost: Some(Frost { blur: 30., saturation: 1., brightness: 0., tone: 0, tint: 0 }),
+                frost: Some(Frost { blur: 30., saturation: 1., brightness: 0., tone: 0, darken: 0, tint: 0, edge: 0. }),
                 program: TableRange::default(),
                 panel: Quad {
                     shape: BoxShape { frame: Frame { x: 0., y: 0., width: 10., height: 16. }, ..Default::default() },
@@ -1795,7 +2060,7 @@ fn frosted_glass_samples_under_groups_and_matches_block_and_blur_limits() {
                 quads: &[solid(0., 0., 32., 16., 0xff0000ff), solid(32., 0., 32., 16., 0x0000ffff)],
                 glass: &[Glass {
                     shadow: false,
-                    frost: Some(Frost { blur, saturation: 1., brightness: 0., tone: 0, tint: 0 }),
+                    frost: Some(Frost { blur, saturation: 1., brightness: 0., tone: 0, darken: 0, tint: 0, edge: 0. }),
                     program: TableRange::default(),
                     panel: Quad {
                         shape: BoxShape { frame: Frame { x: 0., y: 0., width: 64., height: 16. }, ..Default::default() },
@@ -1809,4 +2074,772 @@ fn frosted_glass_samples_under_groups_and_matches_block_and_blur_limits() {
         .unwrap()
     };
     assert_eq!(capped(200.).bgra(), capped(300.).bgra());
+}
+
+#[test]
+fn scene_drawing_renders_backdrop_blur_darken_progressive_fade_and_fallback() {
+    use loom_runtime::display::{BackdropFilter, Command as SceneCommand, Cover, Fade, Scene, Shell, Step};
+
+    let frame = Frame { x: 0., y: 0., width: 32., height: 32. };
+    let render_backdrop = |filter: BackdropFilter, effects: bool| {
+        let mut scene = Scene::default();
+        scene.commands.push(SceneCommand {
+            element: 0,
+            instance: 0,
+            step: Step::Fill {
+                shell: Shell { frame: Frame { x: 0., y: 0., width: 16., height: 32. }, radii: [0.; 4], smooth: false },
+                color: [1., 1., 1., 1.],
+            },
+        });
+        scene.commands.push(SceneCommand {
+            element: 1,
+            instance: 1,
+            step: Step::Fill {
+                shell: Shell { frame: Frame { x: 16., y: 0., width: 16., height: 32. }, radii: [0.; 4], smooth: false },
+                color: [0., 0., 1., 1.],
+            },
+        });
+        scene.commands.push(SceneCommand {
+            element: 2,
+            instance: 2,
+            step: Step::Backdrop {
+                shell: Shell { frame, radii: [0.; 4], smooth: false },
+                filter,
+            },
+        });
+        let drawing = SceneDrawing::new(&scene, frame, &(), &Display::default()).unwrap();
+        let surface = Surface { width: 32., height: 32., scale: 1., effects };
+        paint(surface, drawing.list(), &Display::default()).unwrap()
+    };
+
+    let darkened = BackdropFilter {
+        blur: 6.,
+        saturation: 1.,
+        brightness: 0.,
+        tone: [0.; 4],
+        darken: [0.5, 0.5, 0.5, 1.],
+        tint: [0.; 4],
+        cover: Cover::Material([0.2, 0.2, 0.2, 1.]),
+        corner: 0.,
+    };
+    let on = render_backdrop(darkened, true);
+    let off = render_backdrop(darkened, false);
+    let px = |layer: &loom_render::picture_layer::PictureLayer, x: usize, y: usize| {
+        layer.bgra().as_chunks::<4>().0[y * 32 + x]
+    };
+    let mid_on = px(&on, 16, 16);
+    assert!(mid_on[2] > 20 && mid_on[2] <= 132, "{mid_on:?}");
+    let left_on = px(&on, 2, 16);
+    assert!(left_on[2] <= 132, "darken should cap bright white: {left_on:?}");
+    let off_px = px(&off, 2, 16);
+    assert!((off_px[0] as i32 - 51).abs() <= 2 && off_px[3] == 255, "{off_px:?}");
+
+    let progressive = BackdropFilter {
+        blur: 8.,
+        saturation: 1.,
+        brightness: 0.,
+        tone: [0.; 4],
+        darken: [0.; 4],
+        tint: [0., 1., 0., 0.8],
+        cover: Cover::Fade(Fade { edge: 32., rises: false }),
+        corner: 0.,
+    };
+    let faded = render_backdrop(progressive, true);
+    let top_px = px(&faded, 2, 1);
+    let bottom_px = px(&faded, 2, 30);
+    assert!(top_px[1] > top_px[2] + 40, "top stays tinted: {top_px:?}");
+    assert!(bottom_px[2] > 220 && bottom_px[0] > 220, "bottom fades back to white: {bottom_px:?}");
+
+    let unknown = BackdropFilter {
+        blur: 0.,
+        saturation: 1.,
+        brightness: 0.,
+        tone: [0.; 4],
+        darken: [0.; 4],
+        tint: [0.; 4],
+        cover: Cover::Unknown([0., 1., 0., 1.]),
+        corner: 0.,
+    };
+    let fallback = render_backdrop(unknown, true);
+    assert!(px(&fallback, 20, 16)[1] > 150);
+}
+
+#[test]
+fn a_backdrop_shows_what_lies_below_and_a_plate_where_it_cannot_blur() {
+    use loom_render::bindings::Prepared;
+    let draw = |modifier: &str, effects: bool| {
+        let source = format!(
+            r##"ZStack {{
+    HStack(spacing: 0) {{
+        Rect().fill("#FF0000").frame(width: 40, height: 64)
+        Rect().fill("#0000FF").frame(width: 40, height: 64)
+    }}.frame(width: 80, height: 64)
+    ZStack {{}}.frame(width: 48, height: 32){modifier}
+}}.frame(width: 80, height: 64)"##
+        );
+        let mut layout = page(&source, 80, 64);
+        let mut scene = Scene::default();
+        layout.scene(Size { width: 80., height: 64. }, Grid::default(), &mut scene);
+        let frame = Frame { width: 80., height: 64., ..Default::default() };
+        let resources = Prepared { layout: Some(&layout), ..Default::default() };
+        let drawing = SceneDrawing::new(&scene, frame, &resources, &Display::default()).unwrap();
+        let surface = Surface { width: 80., height: 64., scale: 1., effects };
+        let image = paint(surface, drawing.list(), &drawing.content).unwrap();
+        move |x: usize, y: usize| image.bgra().as_chunks::<4>().0[y * 80 + x]
+    };
+    let (red, blue) = ([0, 0, 255, 255], [255, 0, 0, 255]);
+    let near = |a: [u8; 4], b: [u8; 4]| a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 2);
+
+    let plain = draw(".backdrop(blur: 3)", true);
+    assert!(near(plain(39, 32), [111, 0, 144, 255]), "{:?}", plain(39, 32));
+    assert!(near(plain(17, 32), red) && near(plain(62, 32), blue));
+    assert_eq!([plain(39, 10), plain(40, 10)], [red, blue]);
+    let half = draw(".backdrop(blur: 3).opacity(0.5)", true);
+    assert!(near(half(39, 32), [55, 0, 200, 255]), "{:?}", half(39, 32));
+
+    let falls = draw(r#".backdrop(material: "variableBlur", blur: 24, edgeSize: 20)"#, true);
+    assert!(falls(39, 47)[2] > 235 && falls(40, 47)[0] > 235, "{:?} {:?}", falls(39, 47), falls(40, 47));
+    let rises = draw(r#".backdrop(material: "variableBlur", blur: 24, edgeSize: 20, fade: "top")"#, true);
+    assert!((16..48).all(|y| near(rises(39, y), falls(39, 63 - y))));
+    let edge = r#".backdrop(material: "variableBlur", blur: 3, edgeSize: 20, fade: "top")"#;
+    let (whole, cut) = (draw(edge, true), draw(&format!("{edge}.offset(y: -24)"), true));
+    assert!(cut(39, 0)[0] >= whole(39, 24)[0], "{:?} {:?}", cut(39, 0), whole(39, 24));
+    assert!((5..24).all(|y| near(cut(39, y), whole(39, y + 24))));
+
+    let turned = draw(".backdrop(blur: 3).rotation(30)", true);
+    assert_eq!(turned(40, 32), draw(".backdrop(blur: 3)", false)(40, 32));
+    let menu = draw(r#".backdrop(material: "menu", radius: 12)"#, false);
+    assert_eq!([menu(17, 17), menu(40, 32)], [red, [0xf6, 0xf6, 0xf6, 255]]);
+    let tint = draw(r##".backdrop(blur: 3, tint: "#00FF00")"##, false);
+    let glass = draw(r##".glass(forceBlur: true, tint: "#00FF00")"##, false);
+    assert!((0..64).all(|y| (0..80).all(|x| tint(x, y) == glass(x, y))), "{:?} {:?}", tint(40, 32), glass(40, 32));
+}
+
+#[test]
+fn a_backdrop_over_an_empty_place_stays_empty() {
+    let mut layout = page("ZStack { ZStack {}.frame(width: 20, height: 20).backdrop(blur: 6) }.frame(width: 40, height: 40)", 40, 40);
+    let mut scene = Scene::default();
+    layout.scene(Size { width: 40., height: 40. }, Grid::default(), &mut scene);
+    let frame = Frame { width: 40., height: 40., ..Default::default() };
+    let drawing = SceneDrawing::new(&scene, frame, &(), &Display::default()).unwrap();
+    let surface = Surface { width: 40., height: 40., scale: 1., effects: true };
+    let image = paint(surface, drawing.list(), &drawing.content).unwrap();
+    assert!(image.bgra().iter().all(|&channel| channel == 0));
+}
+
+#[test]
+fn glass_wave_renders_crests_and_shadow_in_scene_drawing() {
+    let source = r##"GlassWave(level: 0.4, seed: 3, rest: 18, colors: ["#ff0000", "#0000ff"]).frame(width: 80, height: 60)"##;
+    let mut layout = page(source, 80, 60);
+    let image = snapshot(&mut layout, 80, 60, 1);
+    let px = |x: usize, y: usize| image.bgra().as_chunks::<4>().0[y * 80 + x];
+    assert_eq!(px(40, 58)[3], 0);
+    let top_left = px(4, 4);
+    let top_right = px(75, 4);
+    assert!(top_left[3] > 150, "{top_left:?}");
+    assert!(top_right[3] > 150, "{top_right:?}");
+    assert!(top_left[2] > top_left[0], "left is redder: {top_left:?}");
+    assert!(top_right[0] > top_left[0] + 60 && top_left[2] > top_right[2] + 60, "gradient shifts toward blue: {top_left:?} -> {top_right:?}");
+}
+
+#[test]
+fn alpha_filter_dilates_erodes_blurs_thresholds_tints_and_inverts() {
+    use loom_runtime::display::{Command as Item, Effect, Morphology, Shell, Step};
+    let viewport = Frame { x: 0., y: 0., width: 32., height: 32. };
+    let bounds = Frame { x: 4., y: 4., width: 24., height: 24. };
+    let inner = Frame { x: 12., y: 12., width: 8., height: 8. };
+    let surface = Surface { width: 32., height: 32., scale: 1., effects: true };
+    let render = |filter: Morphology| {
+        let mut scene = Scene::default();
+        scene.filters.push(filter);
+        scene.commands = [
+            Step::Group { effect: Effect::AlphaFilter(0), end: 2 },
+            Step::Fill { shell: Shell { frame: inner, radii: [0.; 4], smooth: false }, color: [1., 1., 1., 1.] },
+        ]
+        .map(|step| Item { element: 0, instance: 0, step })
+        .into();
+        let drawing = SceneDrawing::new(&scene, viewport, &(), &Display::default()).unwrap();
+        let img = paint(surface, drawing.list(), &drawing.content).unwrap();
+        move |x: usize, y: usize| img.bgra().as_chunks::<4>().0[y * 32 + x]
+    };
+
+    let dilated = render(Morphology {
+        radius: 3.,
+        blur: 0.,
+        threshold: None,
+        invert: false,
+        tint: [1., 0., 0., 1.],
+        frame: bounds,
+    });
+    assert_eq!(dilated(16, 16), [0, 0, 255, 255]);
+    assert_eq!(dilated(10, 16), [0, 0, 255, 255]);
+    assert_eq!(dilated(6, 16)[3], 0);
+
+    let eroded = render(Morphology {
+        radius: -2.,
+        blur: 0.,
+        threshold: None,
+        invert: false,
+        tint: [0., 1., 0., 1.],
+        frame: bounds,
+    });
+    assert_eq!(eroded(16, 16), [0, 255, 0, 255]);
+    assert_eq!(eroded(12, 16)[3], 0);
+
+    let blurred_threshold = render(Morphology {
+        radius: 0.,
+        blur: 2.,
+        threshold: Some([20., -10.]),
+        invert: false,
+        tint: [0., 0., 1., 1.],
+        frame: bounds,
+    });
+    assert_eq!(blurred_threshold(16, 16), [255, 0, 0, 255]);
+    assert_eq!(blurred_threshold(6, 16)[3], 0);
+
+    let inverted = render(Morphology {
+        radius: 0.,
+        blur: 0.,
+        threshold: None,
+        invert: true,
+        tint: [1., 1., 1., 1.],
+        frame: bounds,
+    });
+    assert_eq!(inverted(16, 16)[3], 0);
+    assert_eq!(inverted(6, 6), [255, 255, 255, 255]);
+    assert_eq!(inverted(1, 1)[3], 0);
+}
+
+#[test]
+fn project_effect_renders_flat_perspective_and_singular_matrices() {
+    use loom_motion::transforms::Matrix;
+    use loom_runtime::display::{Command as Item, Effect, Shell, Step};
+
+    let source = r##"
+ZStack {
+    Rect().fill("#FF0000").frame(width: 40, height: 40).rotation3D(45, axis: "y", perspective: 150)
+}.frame(width: 80, height: 80)
+"##;
+    let mut layout = page(source, 80, 80);
+    for scale in [1usize, 2] {
+        let image = snapshot(&mut layout, 80, 80, scale);
+        let row_height = |col_pt: usize| {
+            let x = col_pt * scale + scale / 2;
+            (0..80 * scale)
+                .filter(|&y| image.bgra().as_chunks::<4>().0[y * 80 * scale + x][3] > 128)
+                .count()
+        };
+        let near_side = row_height(28);
+        let far_side = row_height(52);
+        let center = row_height(40);
+        assert!(center >= 36 * scale && center <= 44 * scale, "scale {scale}: center={center}");
+        assert!(
+            near_side != far_side && near_side.max(far_side) >= near_side.min(far_side) + 4 * scale,
+            "scale {scale}: perspective foreshortening expected, near={near_side} far={far_side}"
+        );
+        assert_eq!(image.bgra().as_chunks::<4>().0[0][3], 0);
+    }
+
+    let viewport = Frame { x: 0., y: 0., width: 32., height: 32. };
+    let render_matrix = |m: [f64; 16], anchor: [f64; 2]| {
+        let mut scene = Scene::default();
+        scene.matrices.push(Matrix(m));
+        scene.commands = [
+            Step::Group { effect: Effect::Project { matrix: 0, anchor }, end: 2 },
+            Step::Fill {
+                shell: Shell { frame: Frame { x: 8., y: 8., width: 16., height: 16. }, radii: [0.; 4], smooth: false },
+                color: [0., 1., 0., 1.],
+            },
+        ]
+        .map(|step| Item { element: 0, instance: 0, step })
+        .into();
+        let drawing = SceneDrawing::new(&scene, viewport, &(), &Display::default()).unwrap();
+        let has_project = drawing.list().layers.iter().any(|l| matches!(l, Layer::Project(_)));
+        let img = paint(Surface { width: 32., height: 32., scale: 1., effects: true }, drawing.list(), &drawing.content).unwrap();
+        (has_project, img)
+    };
+
+    let flat_shift = [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 4., -2., 0., 1.];
+    let (has_project, shifted) = render_matrix(flat_shift, [16., 16.]);
+    assert!(!has_project);
+    let px = |img: &loom_render::picture_layer::PictureLayer, x: usize, y: usize| {
+        img.bgra().as_chunks::<4>().0[y * 32 + x]
+    };
+    assert_eq!(px(&shifted, 16, 10), [0, 255, 0, 255]);
+    assert_eq!(px(&shifted, 10, 10)[3], 0);
+
+    let edge_on = [0., 0., -1., 0.01, 0., 1., 0., 0., 1., 0., 0., 0., 0., 0., 0., 1.];
+    let (has_project, flat_edge) = render_matrix(edge_on, [16., 16.]);
+    assert!(has_project);
+    assert!(flat_edge.bgra().iter().all(|&b| b == 0));
+}
+
+#[test]
+fn continuous_corner_shadows_and_hosted_scenes_render_in_software() {
+    use loom_compiler::{Options, libraries::Libraries};
+    use loom_render::{
+        TableRange,
+        bindings::Prepared,
+        runtime::{DisplayLayer, HostedPage, Page, PageSurface},
+    };
+    use loom_runtime::model::Trust;
+
+    let mut smooth = shadow(0., [0., 0.], 0., 2.);
+    smooth.shape.smooth = true;
+    let uniform = shadowed(smooth, 2.);
+    let at = |img: &loom_render::picture_layer::PictureLayer, x: usize, y: usize| {
+        img.bgra().as_chunks::<4>().0[y * 16 + x]
+    };
+    assert_eq!(at(&uniform, 7, 5), [0, 0, 0, 255]);
+    assert!(at(&uniform, 4, 2)[3] < 255);
+
+    let mut uneven = smooth;
+    uneven.shape.radii = [2., 0., 0., 0.];
+    let uneven_img = shadowed(uneven, 2.);
+    assert!(at(&uneven_img, 4, 2)[3] < 255);
+    assert_eq!(at(&uneven_img, 9, 2), [0, 0, 0, 255]);
+
+    let child_src = r##"ZStack { Path("M0 0 L8 0 L8 6 L0 6 Z").fill("#00FF00").frame(width: 8, height: 6) }.frame(width: 8, height: 6)"##;
+    let bytes = loom_compiler::compile(
+        child_src,
+        &Options {
+            trust: loom_compiler::Trust::App,
+            prelude: None,
+            libraries: &Libraries::standard(),
+            resolver: None,
+            source_id: None,
+            lints: false,
+            pixels: false,
+        },
+    )
+    .unwrap()
+    .document
+    .encoded()
+    .unwrap();
+    struct Host;
+    impl loom_render::runtime::AccessHost for Host {}
+    impl loom_render::text::TextHost for Host {
+        fn text(&mut self, _: loom_render::text::TextItem<'_>, _: f64) -> loom_render::text::TextAnswer {
+            loom_render::text::TextAnswer { size: Size::default(), reusable: true }
+        }
+        fn image(&mut self, _: &str) -> Size {
+            Size::default()
+        }
+    }
+    let child_page = Page::open_bytes(
+        &bytes,
+        Trust::App,
+        &[],
+        &[],
+        PageSurface { viewport: Size { width: 8., height: 6. }, ..PageSurface::default() },
+        &mut Host,
+    )
+    .unwrap();
+    let child_shot = child_page.snapshot().unwrap();
+    assert!(child_shot.display.drawing().is_some());
+    let host_frame = Frame { x: 2., y: 1., width: 8., height: 6. };
+    let mut host_display = Display::default();
+    host_display.layers.push(DisplayLayer {
+        element: 1,
+        instance: 1,
+        frame: host_frame,
+        clip: Frame { x: 0., y: 0., width: 12., height: 10. },
+        opacity: 1.,
+        ops: 0,
+    });
+    let hosts = [HostedPage {
+        instance: 1,
+        page: RuntimeFrame { display: child_shot.display, resources: &() },
+    }];
+    let resources = Prepared { hosted: &hosts, ..Default::default() };
+    let list = DisplayList {
+        commands: &[Command::Layers(TableRange { start: 0, count: 1 })],
+        ..Default::default()
+    };
+    let hosted = paint_with_text(
+        Surface { width: 12., height: 10., scale: 1., effects: true },
+        list,
+        RuntimeFrame { display: &host_display, resources: &resources },
+        &Letters,
+    )
+    .unwrap();
+    let px = |x: usize, y: usize| hosted.bgra().as_chunks::<4>().0[y * 12 + x];
+    assert_eq!(px(4, 3), [0, 255, 0, 255]);
+    assert_eq!(px(0, 0), [0; 4]);
+    assert_eq!(px(11, 8), [0; 4]);
+}
+
+#[test]
+fn scene_drawing_paints_letters_with_offset_and_tint_at_both_scales() {
+    use loom_render::page_text::ShownLetters;
+    use loom_render::runtime::{Align, Bindings, Rgba};
+    use loom_render::scene_drawing::SceneDrawing;
+    use loom_runtime::display::{Command as SceneCommand, Scene, Step};
+
+    struct LetterBindings {
+        lines: [TextLine; 1],
+    }
+    impl Bindings for LetterBindings {
+        fn letters(&self, instance: u32, copy: u8) -> Result<ShownLetters<'_>, Error> {
+            assert_eq!(instance, 7);
+            Ok(match copy {
+                0 => ShownLetters {
+                    lines: &self.lines,
+                    offset: 0.,
+                    tint: None,
+                },
+                1 => ShownLetters {
+                    lines: &self.lines,
+                    offset: 3.,
+                    tint: Some(0x00ff_00ff),
+                },
+                _ => return Err(Error::Index),
+            })
+        }
+    }
+    struct BoxGlyphs;
+    impl GlyphSource for BoxGlyphs {
+        fn masks(
+            &self,
+            line: TextLine,
+            scale: f32,
+            draw: &mut dyn FnMut(GlyphMask<'_>) -> Result<(), PaintError>,
+        ) -> Result<(), PaintError> {
+            let rgba = match line.tint {
+                Some(color) => {
+                    let [r, g, b, a] = color.to_be_bytes().map(|c| f32::from(c) / 255.);
+                    [r, g, b, a]
+                }
+                None => [1., 0., 0., 1.],
+            };
+            let side = (2. * scale).round() as usize;
+            let coverage = vec![255u8; side * side];
+            draw(GlyphMask {
+                origin: [(line.x * scale).round() as i32, (line.baseline * scale).round() as i32],
+                width: side,
+                coverage: &coverage,
+                rgba,
+            })
+        }
+    }
+
+    let bindings = LetterBindings {
+        lines: [TextLine {
+            block: 1,
+            line: 0,
+            x: 2.,
+            baseline: 1.,
+            scale: 1.,
+            opacity: 1.,
+            tint: None,
+        }],
+    };
+    let mut scene = Scene::default();
+    scene.commands = vec![
+        SceneCommand {
+            element: 1,
+            instance: 7,
+            step: Step::Letters {
+                text: 0,
+                copy: 0,
+                frame: Frame { x: 2., y: 1., width: 4., height: 2. },
+                color: Rgba::default(),
+                align: Align::default(),
+            },
+        },
+        SceneCommand {
+            element: 1,
+            instance: 7,
+            step: Step::Letters {
+                text: 0,
+                copy: 1,
+                frame: Frame { x: 2., y: 4., width: 4., height: 2. },
+                color: Rgba::default(),
+                align: Align::default(),
+            },
+        },
+    ];
+    let display = Display::default();
+    let viewport = Frame { x: 0., y: 0., width: 10., height: 8. };
+    let drawing = SceneDrawing::new(&scene, viewport, &bindings, &display).unwrap();
+    for scale in [1usize, 2] {
+        let rendered = paint_with_text(
+            Surface { width: 10., height: 8., scale: scale as f32, effects: true },
+            drawing.list(),
+            drawing.frame(RuntimeFrame { display: &display, resources: &bindings }),
+            &BoxGlyphs,
+        )
+        .unwrap();
+        let px = |x: usize, y: usize| rendered.bgra().as_chunks::<4>().0[y * 10 * scale + x];
+        assert_eq!(px(2 * scale, scale), [0, 0, 255, 255], "base at {scale}x");
+        assert_eq!(px(2 * scale, 4 * scale), [0, 255, 0, 255], "shifted tinted at {scale}x");
+        assert_eq!(px(2 * scale, 3 * scale), [0; 4], "gap at {scale}x");
+    }
+}
+
+#[test]
+fn scene_drawing_paints_hosted_non_media_control() {
+    use loom_render::bindings::Prepared;
+    use loom_render::runtime::{DisplayLayer, HostedPage, Op};
+    use loom_render::scene_drawing::SceneDrawing;
+    use loom_runtime::display::{Command as SceneCommand, Scene, Step};
+    use loom_runtime::layout::tree::Kind;
+
+    let mut child = Display::default();
+    child.layers.push(DisplayLayer {
+        element: 1,
+        instance: 1,
+        frame: Frame { x: 0., y: 0., width: 6., height: 4. },
+        clip: Frame { x: 0., y: 0., width: 6., height: 4. },
+        opacity: 1.,
+        ops: 0,
+    });
+    child.ops.push(Op::Fill {
+        frame: Frame { x: 0., y: 0., width: 6., height: 4. },
+        color: [0., 1., 0., 1.],
+        radius: 0.,
+        ellipse: false,
+    });
+    let hosts = [HostedPage {
+        instance: 5,
+        page: RuntimeFrame { display: &child, resources: &() },
+    }];
+    let bindings = Prepared { hosted: &hosts, ..Default::default() };
+    let mut scene = Scene::default();
+    scene.commands = vec![SceneCommand {
+        element: 2,
+        instance: 5,
+        step: Step::Control {
+            kind: Kind::ColorPicker,
+            frame: Frame { x: 2., y: 1., width: 6., height: 4. },
+        },
+    }];
+    let display = Display::default();
+    let viewport = Frame { x: 0., y: 0., width: 10., height: 8. };
+    let drawing = SceneDrawing::new(&scene, viewport, &bindings, &display).unwrap();
+    let rendered = paint_with_text(
+        Surface { width: 10., height: 8., scale: 1., effects: true },
+        drawing.list(),
+        drawing.frame(RuntimeFrame { display: &display, resources: &bindings }),
+        &Letters,
+    )
+    .unwrap();
+    let px = |x: usize, y: usize| rendered.bgra().as_chunks::<4>().0[y * 10 + x];
+    assert_eq!(px(2, 1), [0, 255, 0, 255]);
+    assert_eq!(px(7, 4), [0, 255, 0, 255]);
+    assert_eq!(px(1, 1), [0; 4]);
+    assert_eq!(px(8, 4), [0; 4]);
+}
+
+#[test]
+fn transformed_hosted_page_paints_once_for_flat_pose_and_scene() {
+    use loom_compiler::{Options, libraries::Libraries};
+    use loom_render::{
+        TableRange,
+        bindings::Prepared,
+        runtime::{DisplayLayer, HostedPage, Op, Page, PageSurface, Size},
+        scene_drawing::SceneDrawing,
+    };
+    use loom_runtime::model::Trust;
+
+    let parent_src = r##"ZStack(alignment: .topLeading) { Path("M0 0").frame(width: 1, height: 1) Media("m").frame(width: 4, height: 4).offset(x: 3, y: 2) }.frame(width: 12, height: 10)"##;
+    let bytes = loom_compiler::compile(
+        parent_src,
+        &Options {
+            trust: loom_compiler::Trust::App,
+            prelude: None,
+            libraries: &Libraries::standard(),
+            resolver: None,
+            source_id: None,
+            lints: false,
+            pixels: false,
+        },
+    )
+    .unwrap()
+    .document
+    .encoded()
+    .unwrap();
+    struct Host;
+    impl loom_render::runtime::AccessHost for Host {}
+    impl loom_render::text::TextHost for Host {
+        fn text(&mut self, _: loom_render::text::TextItem<'_>, _: f64) -> loom_render::text::TextAnswer {
+            loom_render::text::TextAnswer { size: Size::default(), reusable: true }
+        }
+        fn image(&mut self, _: &str) -> Size {
+            Size::default()
+        }
+    }
+    let parent_page = Page::open_bytes(
+        &bytes,
+        Trust::App,
+        &[],
+        &[],
+        PageSurface { viewport: Size { width: 12., height: 10. }, ..PageSurface::default() },
+        &mut Host,
+    )
+    .unwrap();
+    let parent_shot = parent_page.snapshot().unwrap();
+    let scene = parent_shot.display.drawing().unwrap();
+    let media_cmd = scene
+        .commands
+        .iter()
+        .find(|cmd| matches!(cmd.step, loom_runtime::display::Step::Control { kind: loom_runtime::layout::tree::Kind::Media, .. }))
+        .unwrap();
+    let loom_runtime::display::Step::Control { frame: media_frame, .. } = media_cmd.step else {
+        unreachable!()
+    };
+
+    let mut child = Display::default();
+    child.layers.push(DisplayLayer {
+        element: 1,
+        instance: 1,
+        frame: Frame { x: 0., y: 0., width: 4., height: 4. },
+        clip: Frame { x: 0., y: 0., width: 4., height: 4. },
+        opacity: 1.,
+        ops: 0,
+    });
+    child.ops.push(Op::Fill {
+        frame: Frame { x: 0., y: 0., width: 4., height: 4. },
+        color: [0., 0., 1., 1.],
+        radius: 0.,
+        ellipse: false,
+    });
+    let hosts = [HostedPage {
+        instance: media_cmd.instance,
+        page: RuntimeFrame { display: &child, resources: &() },
+    }];
+    let bindings = Prepared {
+        layout: Some(parent_shot.layout),
+        hosted: &hosts,
+        ..Default::default()
+    };
+    let mut flat_display = Display::default();
+    flat_display.layers.push(DisplayLayer {
+        element: media_cmd.element,
+        instance: media_cmd.instance,
+        frame: media_frame,
+        clip: Frame { x: 0., y: 0., width: 12., height: 10. },
+        opacity: 1.,
+        ops: 0,
+    });
+    let flat_list = DisplayList {
+        commands: &[Command::Layers(TableRange { start: 0, count: 1 })],
+        ..Default::default()
+    };
+    let viewport = Frame { x: 0., y: 0., width: 12., height: 10. };
+    let scene_drawing = SceneDrawing::new(scene, viewport, &bindings, parent_shot.display).unwrap();
+
+    for scale in [1usize, 2] {
+        let flat = paint_with_text(
+            Surface { width: 12., height: 10., scale: scale as f32, effects: true },
+            flat_list,
+            RuntimeFrame { display: &flat_display, resources: &bindings },
+            &Letters,
+        )
+        .unwrap();
+        let from_scene = paint_with_text(
+            Surface { width: 12., height: 10., scale: scale as f32, effects: true },
+            scene_drawing.list(),
+            scene_drawing.frame(RuntimeFrame { display: parent_shot.display, resources: &bindings }),
+            &Letters,
+        )
+        .unwrap();
+        assert_eq!(flat.bgra(), from_scene.bgra(), "flat pose and scene transform match at {scale}x");
+        let px = |x: usize, y: usize| flat.bgra().as_chunks::<4>().0[y * 12 * scale + x];
+        let ox = ((media_frame.x + 3.).round() as usize) * scale;
+        let oy = ((media_frame.y + 2.).round() as usize) * scale;
+        assert_eq!(px(ox + scale, oy + scale), [255, 0, 0, 255], "shifted blue at {scale}x");
+        assert_eq!(px(0, 0), [0; 4], "origin clear at {scale}x");
+    }
+}
+
+#[test]
+fn effect_shader_renders_builtin_group_filters_and_refuses_unknown_at_both_scales() {
+    use loom_render::scene_drawing::SceneDrawing;
+    use loom_runtime::display::{Command as SceneCommand, Effect, FillBlur, Scene, SceneShader, Shell, Step};
+
+    let render = |name: &str, arguments: [[f32; 4]; 8], blurs: Vec<FillBlur>, scale: usize| {
+        let mut scene = Scene::default();
+        scene.shaders.push(SceneShader {
+            name: name.into(),
+            arguments,
+            seconds: 0.,
+            moving: false,
+            passes: Vec::new(),
+            blurs,
+            starts: Vec::new(),
+            columns: 0,
+            textures: [None, None],
+            instances: None,
+            glyph_atlas: None,
+        });
+        let box_shell = Shell {
+            frame: Frame { x: 4., y: 4., width: 8., height: 8. },
+            radii: [0.; 4],
+            smooth: false,
+        };
+        scene.commands = vec![
+            SceneCommand {
+                element: 1,
+                instance: 1,
+                step: Step::Group {
+                    effect: Effect::Shader { shell: box_shell, shader: 0 },
+                    end: 2,
+                },
+            },
+            SceneCommand {
+                element: 2,
+                instance: 2,
+                step: Step::Fill {
+                    shell: box_shell,
+                    color: [1., 0., 0., 1.],
+                },
+            },
+        ];
+        let display = Display::default();
+        let viewport = Frame { x: 0., y: 0., width: 16., height: 16. };
+        let drawing = SceneDrawing::new(&scene, viewport, &(), &display)?;
+        let rendered = paint_with_text(
+            Surface { width: 16., height: 16., scale: scale as f32, effects: true },
+            drawing.list(),
+            drawing.frame(RuntimeFrame { display: &display, resources: &() }),
+            &Letters,
+        )
+        .unwrap();
+        Ok::<_, Error>(rendered)
+    };
+
+    assert_eq!(render("custom_unknown", [[0.; 4]; 8], Vec::new(), 1).err(), Some(Error::Effect));
+
+    for scale in [1usize, 2] {
+        let px = |img: &loom_render::picture_layer::PictureLayer, x: usize, y: usize| {
+            img.bgra().as_chunks::<4>().0[y * 16 * scale + x]
+        };
+
+        let mut gray_args = [[0.; 4]; 8];
+        gray_args[0][0] = 1.;
+        let gray = render("grayscale", gray_args, Vec::new(), scale).unwrap();
+        assert_eq!(px(&gray, 8 * scale, 8 * scale), [54, 54, 54, 255]);
+        assert_eq!(px(&gray, 0, 0), [0; 4]);
+
+        let mut tint_args = [[0.; 4]; 8];
+        tint_args[0] = [0., 0., 1., 1.];
+        tint_args[1][0] = 1.;
+        let tinted = render("tint", tint_args, Vec::new(), scale).unwrap();
+        assert_eq!(px(&tinted, 8 * scale, 8 * scale), [255, 0, 0, 255]);
+
+        let mut glow_args = [[0.; 4]; 8];
+        glow_args[0] = [0., 1., 0., 1.];
+        glow_args[1][0] = 4.;
+        glow_args[2][0] = 1.;
+        let glowing = render("glow", glow_args, Vec::new(), scale).unwrap();
+        assert_eq!(px(&glowing, 8 * scale, 8 * scale), [0, 0, 255, 255]);
+        let halo = px(&glowing, 3 * scale, 8 * scale);
+        assert!(halo[1] > 0 && halo[3] > 0 && halo[2] == 0, "halo at {scale}x: {halo:?}");
+
+        let blur = vec![FillBlur { radius: [2., 2.], flags: 0, within: [0.; 4], scale: [1., 1.] }];
+        let blurred = render("identity", [[0.; 4]; 8], blur, scale).unwrap();
+        let edge = px(&blurred, 3 * scale, 8 * scale);
+        assert!(edge[2] > 0 && edge[3] > 0 && edge[3] < 255, "blur spread at {scale}x: {edge:?}");
+    }
 }

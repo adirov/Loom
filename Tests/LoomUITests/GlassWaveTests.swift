@@ -301,7 +301,7 @@ final class GlassWaveTests: XCTestCase {
         let window = makeWindow(view)
         addTeardownBlock { window.close() }
         view.updateNow()
-        return (view, window, try XCTUnwrap(view.element(id: "wave")?.renderObject as? GlassWaveLayer))
+        return (view, window, try XCTUnwrap(view.mountedLayer("wave") as? GlassWaveLayer))
     }
 
     func testFramesStopWhenHiddenInactiveFlatOrUnderReduceMotion() throws {

@@ -138,22 +138,22 @@ impl Canvas {
         if !(source[3] > 0.0 && coverage.is_sound()) {
             return;
         }
-        self.change_runs(coverage, 1, |_, _, value, out| over_color(out, times(source, value)));
+        self.change_runs(coverage, 1, |lut, _, _, value, out| over_color(out, times(source, value), Some(lut)));
     }
 
     pub(crate) fn change_runs(
         &mut self,
         coverage: &Runs,
         effort: usize,
-        work: impl Fn(i64, i64, f32, &mut [Level]) + Sync,
+        work: impl Fn(&mut Table, i64, i64, f32, &mut [Level]) + Sync,
     ) {
-        self.change_with(&coverage.area(), effort, |(), row, first, line| {
+        self.change_with(&coverage.area(), effort, |table: &mut Table, row, first, line| {
             let last = first + line.len() as i64;
             for run in coverage.row(row) {
                 let columns = run.start.max(first)..run.end.min(last);
                 if !columns.is_empty() {
                     let place = (columns.start - first) as usize..(columns.end - first) as usize;
-                    work(row, columns.start, run.value, &mut line[place]);
+                    work(table, row, columns.start, run.value, &mut line[place]);
                 }
             }
         });
@@ -211,27 +211,101 @@ fn over(source: Color, under: Level) -> Level {
     levels(std::array::from_fn(|channel| (source[channel] + under[channel] * rest) * 255.0))
 }
 
-pub(crate) fn over_color(out: &mut [Level], source: Color) {
+pub(crate) struct Table {
+    source: Option<[u32; 4]>,
+    levels: [[u8; 256]; 4],
+}
+
+impl Default for Table {
+    fn default() -> Self {
+        Self { source: None, levels: [[0; 256]; 4] }
+    }
+}
+
+impl Table {
+    fn prepare(&mut self, source: Color) {
+        let key = source.map(f32::to_bits);
+        if self.source == Some(key) {
+            return;
+        }
+        let source = same(source);
+        for first in (0..256).step_by(LANES) {
+            let under: Levels = std::array::from_fn(|lane| [(first + lane) as u8; 4]);
+            let result = rounded(&over_block(&source, &colors(&under)));
+            for (lane, level) in result.iter().enumerate() {
+                for (channel, &value) in level.iter().enumerate() {
+                    self.levels[channel][first + lane] = value;
+                }
+            }
+        }
+        self.source = Some(key);
+    }
+
+    fn put(&self, level: Level) -> Level {
+        std::array::from_fn(|channel| self.levels[channel][usize::from(level[channel])])
+    }
+}
+
+const TABLE_FROM: usize = 32;
+
+pub(crate) fn over_color(out: &mut [Level], source: Color, mut table: Option<&mut Table>) {
     if source[3] == 1.0 {
         out.fill(levels(times(source, 255.0)));
     } else if source[3] > 0.0 && out.len() < LANES / 2 {
         out.iter_mut().for_each(|out| *out = over(source, *out));
     } else if source[3] > 0.0 {
+        let mut table = table.filter(|_| out.len() >= TABLE_FROM);
+        if let Some(table) = table.as_deref_mut() {
+            table.prepare(source);
+        }
         let mut last = [[0; 4]; LANES];
         let source = same(source);
         let mut result = rounded(&source);
         in_blocks(out, |_, block| {
             if *block != last {
-                (last, result) = (*block, rounded(&over_block(&source, &colors(block))));
+                last = *block;
+                result = match &table {
+                    Some(table) => last.map(|level| table.put(level)),
+                    None => rounded(&over_block(&source, &colors(block))),
+                };
             }
             *block = result;
         });
     }
 }
 
-pub(crate) fn over_colors(out: &mut [Level], sources: impl Iterator<Item = Color>) {
-    for (out, source) in out.iter_mut().zip(sources) {
-        *out = if source[3] > 0.0 { over(source, *out) } else { *out };
+pub(crate) fn over_table(
+    out: &mut [Level],
+    value: f32,
+    table: &[Color],
+    solid: Option<&[Level]>,
+    index: impl Fn(usize) -> usize,
+) {
+    let (blocks, rest) = out.as_chunks_mut::<LANES>();
+    let whole = blocks.len() * LANES;
+    for (n, block) in blocks.iter_mut().enumerate() {
+        let ids: [usize; LANES] = std::array::from_fn(|lane| index(n * LANES + lane));
+        match solid {
+            Some(solid) if value == 1.0 => block.iter_mut().zip(ids).for_each(|(level, id)| *level = solid[id]),
+            _ => {
+                let mut sources = [0.0; LANES * 4];
+                for (source, id) in sources.as_chunks_mut::<4>().0.iter_mut().zip(ids) {
+                    *source = times(table[id], value);
+                }
+                let result = rounded(&over_block(&sources, &colors(block)));
+                for ((level, new), source) in block.iter_mut().zip(result).zip(sources.as_chunks::<4>().0) {
+                    if source[3] > 0.0 {
+                        *level = new;
+                    }
+                }
+            }
+        }
+    }
+    for (lane, out) in rest.iter_mut().enumerate() {
+        let source = times(table[index(whole + lane)], value);
+        if source[3] > 0.0 {
+            *out = over(source, *out);
+        }
     }
 }
 

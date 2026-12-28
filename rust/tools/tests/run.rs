@@ -208,3 +208,93 @@ fn run_keeps_both_scenario_file_formats_when_journal_path_names_them() {
     }
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn run_keeps_direct_and_transitive_modules_when_writing_a_journal() {
+    let root = std::env::temp_dir().join(format!("loom-run-modules-{}", std::process::id()));
+    fs::create_dir_all(root.join("parts")).unwrap();
+    let page = root.join("page.loom");
+    let direct = root.join("parts/caption.loom");
+    let nested = root.join("parts/common.loom");
+    let page_text = "import caption from \"./parts/caption.loom\"\nText(caption.message())\n";
+    let direct_text = "import common from \"./common.loom\"\nfunc message() = common.suffix()\n";
+    let nested_text = "func suffix() = \"Hello\"\n";
+    fs::write(&page, page_text).unwrap();
+    fs::write(&direct, direct_text).unwrap();
+    fs::write(&nested, nested_text).unwrap();
+    let run = |journal: &Path, scenario: Option<&str>| {
+        let mut args = vec![
+            page.to_str().unwrap().to_owned(),
+            "--journal".into(),
+            journal.to_str().unwrap().to_owned(),
+        ];
+        if let Some(name) = scenario {
+            args.extend(["--scenario".into(), name.into()]);
+        }
+        command(&args, Fonts::Fixed)
+    };
+    let refused = |file: &Path, scenario| {
+        assert_eq!(
+            run(file, scenario).unwrap_err(),
+            "the journal path would overwrite an input file"
+        );
+    };
+    let journal = root.join("journal.json");
+    run(&journal, None).unwrap();
+    assert!(json::parse(&fs::read_to_string(&journal).unwrap()).is_some());
+
+    // Unrelated existing output in the source directory remains writable.
+    let other = root.join("other.loom");
+    fs::write(&other, "Text(\"unrelated\")\n").unwrap();
+    run(&other, None).unwrap();
+    assert!(json::parse(&fs::read_to_string(&other).unwrap()).is_some());
+
+    for module in [&direct, &nested, &root.join("parts/../parts/common.loom")] {
+        refused(module, None);
+        refused(module, Some("missing"));
+        assert_eq!(fs::read_to_string(&direct).unwrap(), direct_text);
+        assert_eq!(fs::read_to_string(&nested).unwrap(), nested_text);
+    }
+
+    // Even when decoding or compiling the imported module fails, it was
+    // resolved by the compiler and is not a journal destination.
+    for contents in [b"func suffix(\n".as_slice(), b"\xff"] {
+        fs::write(&nested, contents).unwrap();
+        refused(&nested, None);
+        assert_eq!(fs::read(&nested).unwrap(), contents);
+        assert!(run(&journal, None).is_err());
+        assert!(
+            json::parse(&fs::read_to_string(&journal).unwrap())
+                .unwrap()
+                .field("entries")
+                .as_list()
+                .unwrap()
+                .iter()
+                .any(|entry| entry.string("kind") == Some("error"))
+        );
+    }
+    fs::write(&nested, nested_text).unwrap();
+    assert!(run(&journal, Some("missing")).is_err());
+    assert_eq!(fs::read_to_string(&nested).unwrap(), nested_text);
+
+    // Replacing a different hard link with an atomically renamed journal
+    // leaves the directory entry of the actual imported module untouched.
+    let hard = root.join("hard.json");
+    if fs::hard_link(&nested, &hard).is_ok() {
+        run(&hard, None).unwrap();
+        assert_eq!(fs::read_to_string(&nested).unwrap(), nested_text);
+        assert!(json::parse(&fs::read_to_string(&hard).unwrap()).is_some());
+    }
+
+    #[cfg(unix)]
+    {
+        let alias = root.join("alias.json");
+        std::os::unix::fs::symlink(&nested, &alias).unwrap();
+        refused(&alias, None);
+        assert!(alias.is_symlink());
+        assert_eq!(fs::read_to_string(&nested).unwrap(), nested_text);
+    }
+    assert_eq!(fs::read_to_string(&page).unwrap(), page_text);
+    assert_eq!(fs::read_to_string(&direct).unwrap(), direct_text);
+    fs::remove_dir_all(root).unwrap();
+}

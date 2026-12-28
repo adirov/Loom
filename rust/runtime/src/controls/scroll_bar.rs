@@ -1,7 +1,7 @@
 use super::{
     Point,
-    batch::Scene,
-    hit::HitWalk,
+    batch::{Scene, Target},
+    hit::{Hit, HitWalk},
     scroll::{ScrollPosition, Scroller},
 };
 use crate::identity::InstanceId;
@@ -18,6 +18,27 @@ impl Bars {
             self.scrolled = self.shown.map(|old| (old, time)).or(self.scrolled);
             self.shown = next;
         }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct BarHits {
+    scroller: Option<Hit>,
+    front: Option<u32>,
+}
+
+impl BarHits {
+    pub(super) fn take(&mut self, targets: &[Target], hit: Hit) -> bool {
+        if self.scroller.is_none()
+            && let Some(t) = targets.get(hit.instance as usize)
+        {
+            let scrolls = t.tokens.or(t.scroll).is_some_and(|s| !s.horizontal && s.furthest > 0.);
+            if scrolls || t.covers || t.swallows_scroll || t.on_drag.is_some() || t.takes_press() {
+                self.front.get_or_insert(hit.instance);
+            }
+            self.scroller = scrolls.then_some(hit);
+        }
+        self.scroller.is_some()
     }
 }
 
@@ -39,24 +60,15 @@ impl Scene<'_> {
         walk: &mut HitWalk,
         point: Point,
     ) -> Option<(u32, f64, ScrollPosition, Scroller)> {
-        let mut front = None;
-        let hit = walk.first(&self.tree, self.root, point, |hit| {
-            let Some(t) = self.targets.get(hit.instance as usize) else {
-                return false;
-            };
-            let scrolls = t.tokens.or(t.scroll).is_some_and(|s| !s.horizontal && s.furthest > 0.);
-            if scrolls
-                || t.covers
-                || t.swallows_scroll
-                || t.on_drag.is_some()
-                || t.takes_press()
-            {
-                front.get_or_insert(hit.instance);
-            }
-            scrolls
-        })?;
+        let mut hits = BarHits::default();
+        walk.first(&self.tree, self.root, point, |hit| hits.take(self.targets, hit));
+        self.bar(&hits)
+    }
+
+    pub(super) fn bar(&self, hits: &BarHits) -> Option<(u32, f64, ScrollPosition, Scroller)> {
+        let hit = hits.scroller?;
         let (s, bar) = self.scroller(hit.instance)?;
-        let mut above = front.filter(|&id| !self.targets[id as usize].control.busy)?;
+        let mut above = hits.front.filter(|&id| !self.targets[id as usize].control.busy)?;
         while above != hit.instance {
             above = self.tree.nodes[above as usize]
                 .parent

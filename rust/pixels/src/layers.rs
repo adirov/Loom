@@ -1,6 +1,6 @@
 use crate::blocks::{Colors, HALVES, LANES, alphas, colors, each, padded, spread};
-use crate::canvas::{Area, Canvas, over_color, over_colors, over_levels, over_runs};
-use crate::grid::{Color, Image, Level, Spot, Spots, times};
+use crate::canvas::{Area, Canvas, over_color, over_levels, over_table, over_runs};
+use crate::grid::{Color, Image, Level, Spot, Spots, levels, times};
 use crate::number::{least, most};
 use crate::outline::{Element, Pen, Point, chorded, dashed, oriented, outline, polylines, trimmed};
 use crate::round::{Round, shaped};
@@ -201,7 +201,7 @@ impl Canvas {
         let along: Point = std::array::from_fn(|axis| gradient.end[axis] - gradient.start[axis]);
         let coverage = shaped(area, inverse, &[round], |point| round.coverage(point));
         let (length, turn) = (along[0] * along[0] + along[1] * along[1], along[1].atan2(along[0]));
-        let color = |column: i64, row: i64| {
+        let index = |column: i64, row: i64| {
             let point = inverse.center(column, row);
             let [x, y]: Point = std::array::from_fn(|axis| point[axis] / gradient.size[axis] - gradient.start[axis]);
             let part = match gradient.spread {
@@ -214,19 +214,56 @@ impl Canvas {
                     angle - angle.floor()
                 }
             };
-            table[(most(0.0, least(1.0, part)) * (STEPS - 1) as f64).round() as usize]
+            step(part)
         };
+        let color = |column: i64, row: i64| table[index(column, row)];
         let is_straight = gradient.spread == Spread::Axial && inverse.is_upright();
         let Area { columns, rows } = coverage.area();
-        let line = |row: i64| columns.clone().map(|column| color(column, row)).collect::<Vec<Color>>();
-        let shared = if is_straight && along[1] == 0.0 && !rows.is_empty() { line(rows.start) } else { Vec::new() };
-        self.change_runs(&coverage, 2, |row, first, value, out| {
+        let by_parts = inverse.is_upright()
+            && !columns.is_empty()
+            && !rows.is_empty()
+            && match gradient.spread {
+                Spread::Axial => length > 0.0,
+                Spread::Radial => along[0] != 0.0 && along[1] != 0.0,
+                Spread::Conic => false,
+            };
+        let across: Vec<f64> = if by_parts {
+            columns
+                .clone()
+                .map(|column| {
+                    let x = inverse.center(column, rows.start)[0] / gradient.size[0] - gradient.start[0];
+                    if gradient.spread == Spread::Axial { x * along[0] } else { x / along[0] }
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let down = |row: i64| {
+            let y = inverse.center(columns.start, row)[1] / gradient.size[1] - gradient.start[1];
+            if gradient.spread == Spread::Axial { y * along[1] } else { y / along[1] }
+        };
+        let in_parts = |across: f64, down: f64| {
+            step(if gradient.spread == Spread::Axial { (across + down) / length } else { across.hypot(down) })
+        };
+        let all_opaque = table.iter().all(|color| color[3] == 1.0);
+        let solid: Option<Vec<Level>> = (all_opaque && (columns.end - columns.start) * (rows.end - rows.start) >= 1024)
+            .then(|| table.iter().map(|&color| levels(times(color, 255.0))).collect());
+        let shared: Vec<usize> = if is_straight && along[1] == 0.0 && !rows.is_empty() {
+            columns.clone().map(|column| index(column, rows.start)).collect()
+        } else {
+            Vec::new()
+        };
+        self.change_runs(&coverage, 2, |_, row, first, value, out| {
+            let base = (first - columns.start) as usize;
             if is_straight && along[0] == 0.0 {
-                over_color(out, times(color(columns.start, row), value));
-            } else if shared.is_empty() {
-                over_colors(out, (first..).map(|column| times(color(column, row), value)));
+                over_color(out, times(color(columns.start, row), value), None);
+            } else if !shared.is_empty() {
+                over_table(out, value, &table, solid.as_deref(), |at| shared[base + at]);
+            } else if by_parts {
+                let down = down(row);
+                over_table(out, value, &table, solid.as_deref(), |at| in_parts(across[base + at], down));
             } else {
-                over_colors(out, shared[(first - columns.start) as usize..].iter().map(|&color| times(color, value)));
+                over_table(out, value, &table, solid.as_deref(), |at| index(first + at as i64, row));
             }
         });
     }
@@ -264,6 +301,12 @@ impl Canvas {
 
 pub(crate) fn placed(polygons: &[Vec<Point>], place: &Place) -> Vec<Vec<Point>> {
     polygons.iter().map(|polygon| oriented(polygon.iter().map(|&[x, y]| place.point(x, y)).collect())).collect()
+}
+
+fn step(part: f64) -> usize {
+    let at = most(0.0, least(1.0, part)) * (STEPS - 1) as f64;
+    let whole = at as usize;
+    whole + usize::from(at - whole as f64 >= 0.5)
 }
 
 fn ramp(colors: &[Color], places: Option<&[f64]>) -> Vec<Color> {

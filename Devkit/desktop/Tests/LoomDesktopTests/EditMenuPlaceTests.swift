@@ -33,7 +33,7 @@ final class EditMenuPlaceTests: ScreenTestCase {
         return CGPoint(x: row.midX, y: row.midY)
     }
 
-    private func press(_ name: String) throws { key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: name))), 0) }
+    private func press(_ name: String, modifiers: UInt32 = 0) throws { key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: name))), modifiers) }
 
     private func searchField(at origin: CGPoint) throws -> (stage: DesktopStage, field: LoomSearchField, screen: Screen) {
         prepareDesktopText()
@@ -117,6 +117,8 @@ final class EditMenuPlaceTests: ScreenTestCase {
         screen.painter.field?.edit.select(0..<5)
         for kind: UInt32 in 1...2 { mouse(kind, 80, 75, 1, 1, 0) }
         try press("down")
+        XCTAssertEqual(screen.openMenu?.selected, .cut)
+        try press("enter", modifiers: 1)
         XCTAssertEqual(screen.openMenu?.selected, .cut)
         try press("escape")
         XCTAssertFalse(stage.screen.showsMenu)

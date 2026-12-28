@@ -7,14 +7,14 @@ import LoomNavigation
 @testable import LoomUI
 import XCTest
 
-final class OpeningPressStageTests: OpenStageTestCase {
+final class OpeningPressStageTests: LayerWindowTestCase {
     private static let page = """
     ZStack(alignment: .topLeading) {
         Rect().frame(width: 60, height: 40).pressScale(0.9).tapOnPress().onTap { emit("open") }
             .onPress { emit("press", pressed, x, y) }.onLongPress { emit("hold") }.id("opener")
     }.fillWidth().fillHeight()
     """
-    private let size = CGSize(width: 400, height: 400), beside = CGPoint(x: 380, y: 380), over = CGPoint(x: 320, y: 200)
+    private let beside = CGPoint(x: 380, y: 380), over = CGPoint(x: 320, y: 200)
     private var view: LoomView!
     private var menu: LoomMenuPresenter!
     private var opensMenu = true, isActive = true
@@ -22,6 +22,7 @@ final class OpeningPressStageTests: OpenStageTestCase {
 
     override func setUp() {
         super.setUp()
+        size = CGSize(width: 400, height: 400)
         Screen.isWindowActive = { [unowned self] in isActive }
     }
 
@@ -45,9 +46,7 @@ final class OpeningPressStageTests: OpenStageTestCase {
         }
         window = LoomViewWindow(size: size)
         window.setFrameOrigin(CGPoint(x: 700, y: 500))
-        window.root.addSubview(view)
-        stage = try DesktopStage(window, title: "Loom")
-        stage.show()
+        try openWindow("Loom", with: view, in: window)
         settle()
     }
 
@@ -164,6 +163,8 @@ final class OpeningPressStageTests: OpenStageTestCase {
 
     private func typeAndChooseAboveAField(throughWindow: Bool) throws {
         let (field, editor) = try openMenuAboveAField(throughWindow: throughWindow)
+        field.onHostSecondaryPointer = { _, _ in XCTFail("The Menu key reached the covered field"); return true }
+        try press("menu")
         typeText(0, session: 0, text: "d")
         XCTAssertEqual(menu.levels.first?.selected, 2)
         XCTAssertEqual(editor.string, "")

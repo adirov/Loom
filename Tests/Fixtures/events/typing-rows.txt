@@ -1,0 +1,588 @@
+== a row stands above the field from the first letter on
+> {"at": 0.0, "kind": "open", "about": "a row stands above the field from the first letter on"}
+  reads.names "Names"
+  reads.name ""
+  reads.message ""
+  reads.extra ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 0.1, "kind": "focus", "id": "name"}
+  ! focus "name" true
+  focus name
+  text ""
+  selection 0 0
+  undo 0
+  redo false
+  reads.focused "Focus: name"
+> {"at": 0.2, "kind": "type", "text": "a"}
+  ! change "name" "a"
+  text "a"
+  selection 1 1
+  undo 1
+  reads.hello "Hello, a"
+  reads.name "a"
+  reads.last "Last: a"
+> {"at": 0.3, "kind": "type", "text": "bcd"}
+  ! change "name" "ab"
+  ! change "name" "abc"
+  ! change "name" "abcd"
+  text "abcd"
+  selection 4 4
+  reads.hello "Hello, abcd"
+  reads.count "4"
+  reads.name "abcd"
+  reads.last "Last: abcd"
+> {"at": 0.4, "kind": "key", "key": "left"}
+  selection 3 3
+> {"at": 0.5, "kind": "type", "text": "x"}
+  ! change "name" "abcxd"
+  text "abcxd"
+  selection 4 4
+  undo 2
+  reads.hello "Hello, abcxd"
+  reads.count "5"
+  reads.name "abcxd"
+  reads.last "Last: abcxd"
+> {"at": 0.6, "kind": "key", "key": "backspace"}
+  ! change "name" "abcd"
+  text "abcd"
+  selection 3 3
+  undo 3
+  reads.hello "Hello, abcd"
+  reads.count "4"
+  reads.name "abcd"
+  reads.last "Last: abcd"
+
+== the rows above the field leave with its text
+> {"at": 0.7, "kind": "open", "about": "the rows above the field leave with its text"}
+  reads.names "Names"
+  reads.name ""
+  reads.message ""
+  reads.extra ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 0.8, "kind": "focus", "id": "name"}
+  ! focus "name" true
+  focus name
+  text ""
+  selection 0 0
+  undo 0
+  redo false
+  reads.focused "Focus: name"
+> {"at": 0.9, "kind": "type", "text": "abc"}
+  ! change "name" "a"
+  ! change "name" "ab"
+  ! change "name" "abc"
+  text "abc"
+  selection 3 3
+  undo 1
+  reads.hello "Hello, abc"
+  reads.count "3"
+  reads.name "abc"
+  reads.last "Last: abc"
+> {"at": 1.0, "kind": "key", "key": "backspace"}
+  ! change "name" "ab"
+  text "ab"
+  selection 2 2
+  undo 2
+  reads.hello "Hello, ab"
+  reads.name "ab"
+  reads.last "Last: ab"
+  reads.count -
+> {"at": 1.1, "kind": "key", "key": "backspace"}
+  ! change "name" "a"
+  text "a"
+  selection 1 1
+  reads.hello "Hello, a"
+  reads.name "a"
+  reads.last "Last: a"
+> {"at": 1.2, "kind": "key", "key": "backspace"}
+  ! change "name" ""
+  text ""
+  selection 0 0
+  reads.name ""
+  reads.last "Last:"
+  reads.hello -
+> {"at": 1.3, "kind": "type", "text": "d"}
+  ! change "name" "d"
+  text "d"
+  selection 1 1
+  undo 3
+  reads.hello "Hello, d"
+  reads.name "d"
+  reads.last "Last: d"
+> {"at": 1.4, "kind": "key", "key": "z", "modifiers": ["ctrl"]}
+  ! change "name" ""
+  text ""
+  selection 0 0
+  undo 2
+  redo true
+  reads.name ""
+  reads.last "Last:"
+  reads.hello -
+> {"at": 1.5, "kind": "key", "key": "z", "modifiers": ["ctrl", "shift"]}
+  ! change "name" "d"
+  text "d"
+  selection 1 1
+  undo 3
+  redo false
+  reads.hello "Hello, d"
+  reads.name "d"
+  reads.last "Last: d"
+
+== a selection and an undo while rows come and go
+> {"at": 1.6, "kind": "open", "about": "a selection and an undo while rows come and go"}
+  reads.names "Names"
+  reads.name ""
+  reads.message ""
+  reads.extra ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 1.7, "kind": "focus", "id": "name"}
+  ! focus "name" true
+  focus name
+  text ""
+  selection 0 0
+  undo 0
+  redo false
+  reads.focused "Focus: name"
+> {"at": 1.8, "kind": "type", "text": "abcd"}
+  ! change "name" "a"
+  ! change "name" "ab"
+  ! change "name" "abc"
+  ! change "name" "abcd"
+  text "abcd"
+  selection 4 4
+  undo 1
+  reads.hello "Hello, abcd"
+  reads.count "4"
+  reads.name "abcd"
+  reads.last "Last: abcd"
+> {"at": 1.9, "kind": "select", "from": 1, "to": 3}
+  selection 1 3
+> {"at": 2.0, "kind": "type", "text": "x"}
+  ! change "name" "axd"
+  text "axd"
+  selection 2 2
+  undo 2
+  reads.hello "Hello, axd"
+  reads.count "3"
+  reads.name "axd"
+  reads.last "Last: axd"
+> {"at": 2.1, "kind": "key", "key": "a", "modifiers": ["ctrl"]}
+  selection 0 3
+> {"at": 2.2, "kind": "key", "key": "backspace"}
+  ! change "name" ""
+  text ""
+  selection 0 0
+  undo 3
+  reads.name ""
+  reads.last "Last:"
+  reads.count -
+  reads.hello -
+> {"at": 2.3, "kind": "key", "key": "z", "modifiers": ["ctrl"]}
+  ! change "name" "axd"
+  text "axd"
+  selection 0 3
+  undo 2
+  redo true
+  reads.hello "Hello, axd"
+  reads.count "3"
+  reads.name "axd"
+  reads.last "Last: axd"
+> {"at": 2.4, "kind": "key", "key": "right", "modifiers": ["shift"]}
+> {"at": 2.5, "kind": "key", "key": "z", "modifiers": ["ctrl"]}
+  ! change "name" "abcd"
+  text "abcd"
+  selection 1 3
+  undo 1
+  reads.hello "Hello, abcd"
+  reads.count "4"
+  reads.name "abcd"
+  reads.last "Last: abcd"
+> {"at": 2.6, "kind": "key", "key": "z", "modifiers": ["ctrl"]}
+  ! change "name" ""
+  text ""
+  selection 0 0
+  undo 0
+  reads.name ""
+  reads.last "Last:"
+  reads.count -
+  reads.hello -
+> {"at": 2.7, "kind": "key", "key": "z", "modifiers": ["ctrl", "shift"]}
+  ! change "name" "abcd"
+  text "abcd"
+  selection 1 3
+  undo 1
+  reads.hello "Hello, abcd"
+  reads.count "4"
+  reads.name "abcd"
+  reads.last "Last: abcd"
+> {"at": 2.8, "kind": "type", "text": "e"}
+  ! change "name" "aed"
+  text "aed"
+  selection 2 2
+  undo 2
+  redo false
+  reads.hello "Hello, aed"
+  reads.count "3"
+  reads.name "aed"
+  reads.last "Last: aed"
+
+== a composition brings a row
+> {"at": 2.9, "kind": "open", "about": "a composition brings a row"}
+  reads.names "Names"
+  reads.name ""
+  reads.message ""
+  reads.extra ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 3.0, "kind": "focus", "id": "name"}
+  ! focus "name" true
+  focus name
+  text ""
+  selection 0 0
+  undo 0
+  redo false
+  reads.focused "Focus: name"
+> {"at": 3.1, "kind": "mark", "text": "ni"}
+  ! change "name" "ni"
+  text "ni"
+  selection 2 2
+  marked 0 2
+  reads.hello "Hello, ni"
+  reads.name "ni"
+  reads.last "Last: ni"
+> {"at": 3.2, "kind": "mark", "text": "nih"}
+  ! change "name" "nih"
+  text "nih"
+  selection 3 3
+  marked 0 3
+  reads.hello "Hello, nih"
+  reads.count "3"
+  reads.name "nih"
+  reads.last "Last: nih"
+> {"at": 3.3, "kind": "insert", "text": "你"}
+  ! change "name" "你"
+  text "你"
+  selection 1 1
+  undo 1
+  reads.hello "Hello, 你"
+  reads.name "你"
+  reads.last "Last: 你"
+  marked -
+  reads.count -
+> {"at": 3.4, "kind": "type", "text": "a"}
+  ! change "name" "你a"
+  text "你a"
+  selection 2 2
+  undo 2
+  reads.hello "Hello, 你a"
+  reads.name "你a"
+  reads.last "Last: 你a"
+
+== the page empties the field and its rows leave
+> {"at": 3.5, "kind": "open", "about": "the page empties the field and its rows leave"}
+  reads.names "Names"
+  reads.name ""
+  reads.message ""
+  reads.extra ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 3.6, "kind": "focus", "id": "name"}
+  ! focus "name" true
+  focus name
+  text ""
+  selection 0 0
+  undo 0
+  redo false
+  reads.focused "Focus: name"
+> {"at": 3.7, "kind": "type", "text": "abc"}
+  ! change "name" "a"
+  ! change "name" "ab"
+  ! change "name" "abc"
+  text "abc"
+  selection 3 3
+  undo 1
+  reads.hello "Hello, abc"
+  reads.count "3"
+  reads.name "abc"
+  reads.last "Last: abc"
+> {"at": 3.8, "kind": "set", "state": "name", "to": ""}
+  text ""
+  selection 0 0
+  undo 0
+  reads.name ""
+  reads.count -
+  reads.hello -
+> {"at": 3.9, "kind": "type", "text": "d"}
+  ! change "name" "d"
+  text "d"
+  selection 1 1
+  undo 1
+  reads.hello "Hello, d"
+  reads.name "d"
+  reads.last "Last: d"
+> {"at": 4.0, "kind": "set", "state": "name", "to": "xyz"}
+  text "xyz"
+  selection 3 3
+  undo 0
+  reads.hello "Hello, xyz"
+  reads.count "3"
+  reads.name "xyz"
+> {"at": 4.1, "kind": "type", "text": "e"}
+  ! change "name" "xyze"
+  text "xyze"
+  selection 4 4
+  undo 1
+  reads.hello "Hello, xyze"
+  reads.count "4"
+  reads.name "xyze"
+  reads.last "Last: xyze"
+
+== the field changes its place in a list
+> {"at": 4.2, "kind": "open", "about": "the field changes its place in a list"}
+  reads.names "Names"
+  reads.name ""
+  reads.message ""
+  reads.extra ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 4.3, "kind": "focus", "id": "name"}
+  ! focus "name" true
+  focus name
+  text ""
+  selection 0 0
+  undo 0
+  redo false
+  reads.focused "Focus: name"
+> {"at": 4.4, "kind": "type", "text": "ab"}
+  ! change "name" "a"
+  ! change "name" "ab"
+  text "ab"
+  selection 2 2
+  undo 1
+  reads.hello "Hello, ab"
+  reads.name "ab"
+  reads.last "Last: ab"
+> {"at": 4.5, "kind": "set", "state": "swapped", "to": true}
+> {"at": 4.6, "kind": "type", "text": "c"}
+  ! change "name" "abc"
+  text "abc"
+  selection 3 3
+  reads.hello "Hello, abc"
+  reads.count "3"
+  reads.name "abc"
+  reads.last "Last: abc"
+> {"at": 4.7, "kind": "select", "from": 0, "to": 2}
+  selection 0 2
+> {"at": 4.8, "kind": "set", "state": "swapped", "to": false}
+> {"at": 4.9, "kind": "type", "text": "d"}
+  ! change "name" "dc"
+  text "dc"
+  selection 1 1
+  undo 2
+  reads.hello "Hello, dc"
+  reads.name "dc"
+  reads.last "Last: dc"
+  reads.count -
+> {"at": 5.0, "kind": "key", "key": "z", "modifiers": ["ctrl"]}
+  ! change "name" "abc"
+  text "abc"
+  selection 0 2
+  undo 1
+  redo true
+  reads.hello "Hello, abc"
+  reads.count "3"
+  reads.name "abc"
+  reads.last "Last: abc"
+
+== rows come above the first field while one types in the second
+> {"at": 5.1, "kind": "open", "about": "rows come above the first field while one types in the second"}
+  reads.names "Names"
+  reads.name ""
+  reads.message ""
+  reads.extra ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 5.2, "kind": "focus", "id": "message"}
+  ! focus "message" true
+  focus message
+  text ""
+  selection 0 0
+  undo 0
+  redo false
+  reads.focused "Focus: message"
+> {"at": 5.3, "kind": "type", "text": "a"}
+  ! change "message" "a"
+  text "a"
+  selection 1 1
+  undo 1
+  reads.message "a"
+  reads.last "Last: a"
+> {"at": 5.4, "kind": "set", "state": "name", "to": "Ada"}
+  reads.hello "Hello, Ada"
+  reads.count "3"
+  reads.name "Ada"
+> {"at": 5.5, "kind": "type", "text": "b"}
+  ! change "message" "ab"
+  text "ab"
+  selection 2 2
+  reads.message "ab"
+  reads.last "Last: ab"
+> {"at": 5.6, "kind": "set", "state": "name", "to": ""}
+  reads.name ""
+  reads.count -
+  reads.hello -
+> {"at": 5.7, "kind": "type", "text": "c"}
+  ! change "message" "abc"
+  text "abc"
+  selection 3 3
+  reads.message "abc"
+  reads.last "Last: abc"
+> {"at": 5.8, "kind": "focus", "id": "name"}
+  ! focus "message" false
+  ! focus "name" true
+  focus name
+  text ""
+  selection 0 0
+  undo 0
+  reads.focused "Focus: name"
+> {"at": 5.9, "kind": "type", "text": "d"}
+  ! change "name" "d"
+  text "d"
+  selection 1 1
+  undo 1
+  reads.hello "Hello, d"
+  reads.name "d"
+  reads.last "Last: d"
+> {"at": 6.0, "kind": "focus", "id": "message"}
+  ! focus "name" false
+  ! focus "message" true
+  focus message
+  text "abc"
+  selection 3 3
+  undo 0
+  reads.focused "Focus: message"
+> {"at": 6.1, "kind": "type", "text": "e"}
+  ! change "message" "abce"
+  text "abce"
+  selection 4 4
+  undo 1
+  reads.message "abce"
+  reads.last "Last: abce"
+> {"at": 6.2, "kind": "key", "key": "z", "modifiers": ["ctrl"]}
+  ! change "message" "abc"
+  text "abc"
+  selection 3 3
+  undo 0
+  redo true
+  reads.message "abc"
+  reads.last "Last: abc"
+
+== the field leaves while one types
+> {"at": 6.3, "kind": "open", "about": "the field leaves while one types"}
+  reads.names "Names"
+  reads.name ""
+  reads.message ""
+  reads.extra ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 6.4, "kind": "focus", "id": "extra"}
+  ! focus "extra" true
+  focus extra
+  text ""
+  selection 0 0
+  undo 0
+  redo false
+  reads.focused "Focus: extra"
+> {"at": 6.5, "kind": "type", "text": "ab"}
+  ! change "extra" "a"
+  ! change "extra" "ab"
+  text "ab"
+  selection 2 2
+  undo 1
+  reads.extra "ab"
+  reads.last "Last: ab"
+> {"at": 6.6, "kind": "type", "text": "c"}
+  ! change "extra" "abc"
+  ! focus "extra" false
+  reads.last "Last: abc"
+  reads.focused "Focus:"
+  focus -
+  reads.extra -
+  redo -
+  selection -
+  text -
+  undo -
+> {"at": 6.7, "kind": "type", "text": "d"}
+> {"at": 6.8, "kind": "set", "state": "extra", "to": "a"}
+  reads.extra "a"
+> {"at": 6.9, "kind": "type", "text": "e"}
+> {"at": 7.0, "kind": "focus", "id": "extra"}
+  ! focus "extra" true
+  focus extra
+  text "a"
+  selection 1 1
+  undo 0
+  redo false
+  reads.focused "Focus: extra"
+> {"at": 7.1, "kind": "type", "text": "f"}
+  ! change "extra" "af"
+  text "af"
+  selection 2 2
+  undo 1
+  reads.extra "af"
+  reads.last "Last: af"
+
+== the field leaves with a row that comes above it
+> {"at": 7.2, "kind": "open", "about": "the field leaves with a row that comes above it"}
+  reads.names "Names"
+  reads.name ""
+  reads.message ""
+  reads.extra ""
+  reads.last "Last:"
+  reads.focused "Focus:"
+> {"at": 7.3, "kind": "set", "state": "extra", "to": "ab"}
+  reads.extra "ab"
+> {"at": 7.4, "kind": "focus", "id": "extra"}
+  ! focus "extra" true
+  focus extra
+  text "ab"
+  selection 2 2
+  undo 0
+  redo false
+  reads.focused "Focus: extra"
+> {"at": 7.5, "kind": "set", "state": "name", "to": "Ada"}
+  reads.hello "Hello, Ada"
+  reads.count "3"
+  reads.name "Ada"
+> {"at": 7.6, "kind": "type", "text": "c"}
+  ! change "extra" "abc"
+  ! focus "extra" false
+  reads.last "Last: abc"
+  reads.focused "Focus:"
+  focus -
+  reads.extra -
+  redo -
+  selection -
+  text -
+  undo -
+> {"at": 7.7, "kind": "type", "text": "d"}
+> {"at": 7.8, "kind": "focus", "id": "name"}
+  ! focus "name" true
+  focus name
+  text "Ada"
+  selection 3 3
+  undo 0
+  redo false
+  reads.focused "Focus: name"
+> {"at": 7.9, "kind": "type", "text": "e"}
+  ! change "name" "Adae"
+  text "Adae"
+  selection 4 4
+  undo 1
+  reads.hello "Hello, Adae"
+  reads.count "4"
+  reads.name "Adae"
+  reads.last "Last: Adae"

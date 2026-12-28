@@ -24,8 +24,7 @@ final class ListUpdateAnimationTests: XCTestCase {
         let view = try loomView(source, width: 400, height: 600, encoded: true)
         view.structuralAnimation = 0.2
         let window = makeWindow(view, style: [.titled])
-        view.runtime.set("items", rows(ids))
-        view.updateNow()
+        set(view, "items", rows(ids))
         return (view, window)
     }
 
@@ -44,8 +43,7 @@ final class ListUpdateAnimationTests: XCTestCase {
     func testInsertedRowFadesInWithEaseOutAndExistingRowsDoNot() throws {
         let (view, window) = try make(Array(0..<15))
         defer { window.close() }
-        view.runtime.set("items", rows([0, 1, 2, 100] + Array(3..<15)))
-        view.updateNow()
+        set(view, "items", rows([0, 1, 2, 100] + Array(3..<15)))
         let layers = rowLayers(view)
         let inserted = try XCTUnwrap(layers[100])
         let fade = try XCTUnwrap(inserted.animation(forKey: "appear") as? CABasicAnimation)
@@ -53,14 +51,13 @@ final class ListUpdateAnimationTests: XCTestCase {
         XCTAssertEqual(fade.duration, 0.2, accuracy: 0.001)
         XCTAssertEqual(fade.timingFunction, CAMediaTimingFunction(name: .easeOut))
         for id in [0, 1, 2, 3, 4, 10] { XCTAssertNil(layers[id]?.animation(forKey: "appear"), "row \(id)") }
-        XCTAssertNotNil(layers[3]?.animationKeys()?.first { $0 == "position" || $0.hasPrefix(Renderer.residualPrefix) }, "rows below slide")
+        XCTAssertNotNil(layers[3]?.animationKeys()?.first { $0 == "position" || $0.hasPrefix(LoomPipelineHost.residualPrefix) }, "rows below slide")
     }
 
     func testRowsRealizedByTheUpdateWithoutBeingNewDoNotFade() throws {
         let (view, window) = try make(Array(0..<60))
         defer { window.close() }
-        view.runtime.set("items", rows(Array(20..<60)))
-        view.updateNow()
+        set(view, "items", rows(Array(20..<60)))
         let layers = rowLayers(view)
         XCTAssertFalse(layers.isEmpty)
         for (id, l) in layers where id >= 30 { XCTAssertNil(l.animation(forKey: "appear"), "row \(id)") }
@@ -69,8 +66,7 @@ final class ListUpdateAnimationTests: XCTestCase {
     func testFirstPopulationAndScrollingDoNotFade() throws {
         let (view, window) = try make([])
         defer { window.close() }
-        view.runtime.set("items", rows(Array(0..<200)))
-        view.updateNow()
+        set(view, "items", rows(Array(0..<200)))
         for (id, l) in rowLayers(view) { XCTAssertNil(l.animation(forKey: "appear"), "row \(id)") }
         let scroll = try XCTUnwrap(view.firstScroll())
         view.scroll(scroll, by: 3000)
@@ -80,8 +76,7 @@ final class ListUpdateAnimationTests: XCTestCase {
     func testGrowingRowKeepsItsBitmapAtTheTopEdge() throws {
         let (view, window) = try make(Array(0..<10))
         defer { window.close() }
-        view.runtime.set("items", rows(Array(0..<10)) { $0 == 3 ? 88 : 44 })
-        view.updateNow()
+        set(view, "items", rows(Array(0..<10)) { $0 == 3 ? 88 : 44 })
         let row = try XCTUnwrap(rowLayers(view)[3])
         let keys = row.animationKeys() ?? []
         XCTAssertTrue(keys.contains { let p = (row.animation(forKey: $0) as? CABasicAnimation)?.keyPath; return p == "bounds.size.height" || p == "bounds" }, "the height animates")

@@ -255,7 +255,12 @@ fn an_outline_a_press_and_a_picture_give_the_bytes_of_the_crate() {
         origin: None,
         stretch: None,
     });
-    let out = program(&w.0, &pixels).unwrap();
+    let worker = std::thread::Builder::new();
+    #[cfg(not(debug_assertions))]
+    let worker = worker.stack_size(64 * 1024);
+    let out = std::thread::scope(|scope| {
+        worker.spawn_scoped(scope, || program(&w.0, &pixels).unwrap()).unwrap().join().unwrap()
+    });
     assert_eq!(out, expected(&glass, Frame::window(plan.root_pixels)));
     assert!(program(&w.0, &pixels[1..]).is_none());
 }

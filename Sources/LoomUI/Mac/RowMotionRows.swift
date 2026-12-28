@@ -33,13 +33,13 @@ public extension LoomRowMotion {
 
     private static func targets(_ rows: () -> [AnyHashable: Element], in view: LoomView, root: CALayer, presented: Bool, keys: @autoclosure () -> Set<AnyHashable>?, slide: Bool = true) -> [AnyHashable: Target] {
         var targets: [AnyHashable: Target] = [:]
+        let wanted = view.rustDeferredLayout ? keys() : nil
         if view.rustDeferredLayout, slide, let scroll = view.firstScroll(),
            var content = drawnTarget(of: scroll, view: view, root: root, presented: presented, shownBy: view.scrollContentLayers(of: scroll)) {
-            content.movesTogether = true
+            content.movesTogether = presented && wanted?.isEmpty == true && !content.layers.contains { $0.animation(forKey: positionKey) != nil }
             content.frame.origin.y += scroll.contentInsetTop + scroll.contentLead - scroll.scrollPosition
             targets[ObjectIdentifier(scroll)] = content
         }
-        let wanted = view.rustDeferredLayout ? keys() : nil
         if wanted?.isEmpty == true { return targets }
         let selected = wanted.map { keys in rows().filter { keys.contains($0.key) } } ?? rows()
         let shown = view.rustPage?.layers(of: Array(selected.values))

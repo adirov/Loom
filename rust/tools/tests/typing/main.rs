@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod held;
 mod keyboard;
 mod lines;
 mod pointer;
@@ -183,6 +184,7 @@ recorded! {
     secret "typing-secret" Windows Linux;
     focus "typing-focus" Windows Linux;
     page "typing-page" Windows Linux;
+    rows_around_the_field "typing-rows" Windows Linux;
     dragged_text "typing-drag" Windows Linux;
     keys_of_windows "typing-keys-windows" Windows;
     keys_of_linux "typing-keys-linux" Linux;

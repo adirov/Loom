@@ -2,13 +2,14 @@ mod placed;
 pub use placed::{Coverage, PlacedLayer, Placement, Quad, Target};
 mod build;
 mod fast;
+mod lives;
 mod math;
 mod pack;
 mod settled;
 use crate::*;
 use math::Kernel;
 use std::ops::Range;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 type Lanes<const N: usize> = [f32; N];
 pub type Sampler<'a> = dyn FnMut(Image, [f32; 2], Detail) -> [f32; 4] + 'a;
@@ -75,12 +76,16 @@ enum Op {
 #[derive(Clone, Debug)]
 struct Frame {
     locals: Vec<usize>,
+    first: usize,
     clear: usize,
+    zero: Option<usize>,
     result: usize,
     width: usize,
     body: Range<usize>,
     depth: usize,
     cost: f64,
+    fast: OnceLock<Option<Arc<[fast::Fast]>>>,
+    is_apart: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -159,7 +164,13 @@ impl<const N: usize> Machine<N> {
                 {
                     *kernel = Kernel::Slope(k);
                     machine.slopes = true;
+                    machine.settled = false;
                 }
+            }
+        }
+        if machine.slopes {
+            for frame in Arc::make_mut(&mut machine.frames) {
+                frame.is_apart = false;
             }
         }
         Ok(machine)
@@ -279,6 +290,20 @@ impl<const N: usize> Machine<N> {
         }
         self.execute(1, &mut |_, _, _| [0.; 4]);
         Some(std::array::from_fn(|i| self.registers[self.entry().result + i][0]))
+    }
+    fn places(&mut self, range: Range<usize>) -> [[f32; 16]; N] {
+        if !self.settled {
+            let mut places = [[0.; 16]; N];
+            for (place, index) in places.iter_mut().zip(range) {
+                self.set(Input::InstanceIndex, &[index as f32]);
+                *place = self.place().unwrap_or_default();
+            }
+            return places;
+        }
+        self.set_lanes(Input::InstanceIndex, &[std::array::from_fn(|i| (range.start + i) as f32)]);
+        self.execute(u32::MAX, &mut |_, _, _| [0.; 4]);
+        let result = self.entry().result;
+        std::array::from_fn(|i| std::array::from_fn(|k| self.registers[result + k][i]))
     }
     pub fn row(&mut self, x: f32, y: f32, step: f32, out: &mut [[f32; 4]], sampler: &mut Sampler<'_>) {
         for (j, chunk) in out.chunks_mut(N).enumerate() {
@@ -465,7 +490,15 @@ fn run<const N: usize>(
                 let f = &frames[function];
                 r[f.clear..f.result + f.width].fill([0.; N]);
                 let mut called = flow.nested();
-                run(functions, functions, f.body.clone(), frames, r, &mut called, sample);
+                let is_whole = f.is_apart || flow.active == u32::MAX >> (32 - N);
+                let get = || fast::compile(functions, &frames[..=function], r.len(), false);
+                match is_whole.then(|| f.fast.get_or_init(get).as_ref()).flatten() {
+                    Some(fast) => {
+                        let code = &functions[..f.body.end];
+                        fast::run_fast(fast, 0..fast.len(), code, frames, r, &mut called, sample)
+                    }
+                    _ => run(functions, functions, f.body.clone(), frames, r, &mut called, sample),
+                }
                 flow.spared += called.spared;
                 r.copy_within(f.result..f.result + f.width, dst);
             }

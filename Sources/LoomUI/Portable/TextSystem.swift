@@ -167,27 +167,21 @@ public final class TextSystem: TextMeasurer {
     private var generation = 0
     private var typesetters = TypesetterCache()
     private var measuring: (key: TextKey, width: CGFloat)?
+    private var preparingTail: (key: TextKey, width: CGFloat, job: DispatchWorkItem)?
     private var liveResizing = false
     private var learned: [Int32: [CGFloat]] = [:]
     private(set) var learnedVersion = 0
     private var layoutCount = 0
     public private(set) var mainLayouts = 0
-    var storedHits = 0
-    public private(set) var hits: Int {
-        get { storedHits }
-        set { storedHits = newValue }
-    }
+    public private(set) var hits = 0
 
     public var measureNativeControl: LoomNativeControlMeasure?
     public var measureMedia: LoomNativeControlMeasure?
     var measureChildDocument: LoomNativeControlMeasure?
 
     public var warmed: Int { lock.withLock { warmedCount } }
-
     var evictions: Int { lock.withLock { evictionCount } }
-
     public var layouts: Int { lock.withLock { layoutCount } }
-
     var typesetterMisses: Int { lock.withLock { typesetters.misses } }
 
     public init(theme: LoomTheme) {
@@ -273,22 +267,18 @@ public final class TextSystem: TextMeasurer {
         lock.unlock()
     }
 
-    func learnedWidths(_ node: Int32) -> [CGFloat] {
-        learned[node] ?? []
-    }
+    func learnedWidths(_ node: Int32) -> [CGFloat] { learned[node] ?? [] }
 
     func forgetWidths() {
         learned.removeAll()
         learnedVersion += 1
     }
 
-    func cachedWidths(_ k: TextKey) -> [CGFloat] {
-        lock.lock()
-        defer { lock.unlock() }
-        let cache = boxCache
-        guard let i = cache.find(k) else { return [] }
-        return cache.entries[Int(i)].boxes.map { $0.width }
+    private func cachedBoxes<T>(_ key: TextKey, _ read: ([TextBox]) -> T) -> T {
+        lock.withLock { read(boxCache.find(key).map { boxCache.entries[Int($0)].boxes } ?? []) }
     }
+
+    func cachedWidths(_ k: TextKey) -> [CGFloat] { cachedBoxes(k) { $0.map(\.width) } }
 
     @inline(__always)
     private func withBoxCache(_ expected: Int? = nil, _ body: (inout BoxCache) -> Void) {
@@ -318,9 +308,7 @@ public final class TextSystem: TextMeasurer {
     }
 
     func learnWrappedWidth(_ node: Int32, _ key: TextKey, _ width: CGFloat) {
-        let resizing = lock.withLock { liveResizing }
-        guard !resizing else { return }
-        if cached(key, width: width)?.wrapped == true { learn(node, width) }
+        if !lock.withLock({ liveResizing }), cached(key, width: width)?.wrapped == true { learn(node, width) }
     }
 
     func learn(_ node: Int32, _ width: CGFloat) {
@@ -870,6 +858,7 @@ public final class TextSystem: TextMeasurer {
 
     private func resolveBox(_ raw: TextKey, width: CGFloat, node: Int32? = nil) -> TextBox {
         let k = raw.hashingContentOnce()
+        if !k.spans.isNull, Thread.isMainThread, let tail = lock.withLock({ preparingTail }), tail.width == width, tail.key == k { tail.job.wait() }
         if let b = cached(k, width: width) { hits += 1; return b }
         lock.lock(); measuring = (k, width); lock.unlock()
         let b = layout(k, width: width, generation: nil) ?? TextBox(key: k, width: width, lines: [], origins: [], size: .zero)
@@ -1054,41 +1043,45 @@ public final class TextSystem: TextMeasurer {
         return k
     }
 
-    public func warm(_ keys: [TextKey]) {
-        warm(keys.map { ($0, []) }, generation: currentGeneration)
+    public func warm(_ keys: [TextKey]) { warm(keys.map { ($0, []) }, generation: currentGeneration) }
+
+    private func warm(_ key: TextKey, width: CGFloat, generation g: Int) -> TextBox? {
+        if let known = cached(key, width: width, generation: g) { return known }
+        guard let box = layout(key, width: width, generation: g) else { return nil }
+        insert(box, generation: g)
+        lock.withLock { warmedCount += 1 }
+        return box
     }
 
     func warm(_ jobs: [(key: TextKey, widths: [CGFloat])], generation g: Int) {
         for (key, widths) in jobs {
-            let job = (key: key.hashingContentOnce(), widths: widths)
-            var ideal = cached(job.key, width: .greatestFiniteMagnitude, generation: g)
-            if ideal == nil {
-                guard let b = layout(job.key, width: .greatestFiniteMagnitude, generation: g) else { return }
-                insert(b, generation: g)
-                lock.withLock { warmedCount += 1 }
-                ideal = b
-            }
-            for w in job.widths where (ideal?.size.width ?? 0) > w && cached(job.key, width: w, generation: g) == nil {
-                guard let b = layout(job.key, width: w, generation: g) else { return }
-                insert(b, generation: g)
-                lock.withLock { warmedCount += 1 }
+            let key = key.hashingContentOnce()
+            guard let ideal = warm(key, width: .greatestFiniteMagnitude, generation: g) else { return }
+            for width in widths where ideal.size.width > width {
+                guard warm(key, width: width, generation: g) != nil else { return }
             }
         }
     }
 
     func warmWrapped(_ jobs: [(key: TextKey, width: CGFloat)], generation g: Int) {
-        for job in jobs where !isMeasuring(job.key, job.width) && cached(job.key, width: job.width, generation: g) == nil {
-            guard let b = layout(job.key, width: job.width, generation: g) else { return }
-            insert(b, generation: g)
-            lock.withLock { warmedCount += 1 }
+        for (key, width) in jobs {
+            if lock.withLock({ measuring?.width == width && measuring?.key == key }) { continue }
+            guard warm(key, width: width, generation: g) != nil else { return }
         }
     }
 
-    private func isMeasuring(_ key: TextKey, _ width: CGFloat) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        guard let measuring else { return false }
-        return measuring.width == width && measuring.key == key
+    func prepareTail(after previous: [Value], spans: [Value]) {
+        let (stream, wrap, g) = lock.withLock { (preparingTail == nil && !liveResizing ? typesetters.streamed : nil, longWraps.last, generation) }
+        guard let stream, let wrap, stream.label == wrap.label, stream.key.spans == .list(previous),
+              stream.key.host == nil, LoomHostText.id(.list(spans)) == nil else { return }
+        var key = stream.key
+        key.spans = .list(spans)
+        let job = DispatchWorkItem { [weak self, width = wrap.width] in
+            self?.warmWrapped([(key.hashingContentOnce(), width)], generation: g)
+            self?.lock.withLock { self?.preparingTail = nil }
+        }
+        lock.withLock { preparingTail = (key, wrap.width, job) }
+        prepareQueue.async(execute: job)
     }
 
     func layout(_ k: TextKey, width: CGFloat, generation g: Int?) -> TextBox? {
@@ -1287,10 +1280,7 @@ public final class TextSystem: TextMeasurer {
     }
 
     private func localNaturalBox(_ key: TextKey, palette: Int) -> TextBox? {
-        lock.lock()
-        defer { lock.unlock() }
-        guard let i = boxCache.find(key) else { return nil }
-        return boxCache.entries[Int(i)].boxes.first { $0.width == .greatestFiniteMagnitude && $0.paletteIdentity == palette }
+        cachedBoxes(key) { $0.first { $0.width == .greatestFiniteMagnitude && $0.paletteIdentity == palette } }
     }
 
     private struct TypesetterCache {
@@ -1505,18 +1495,13 @@ public final class TextSystem: TextMeasurer {
     }
 
     private func wrappedBefore(_ k: TextKey, palette: Int) -> (known: Bool, box: TextBox?) {
-        lock.lock()
-        defer { lock.unlock() }
-        guard let i = boxCache.find(k) else { return (false, nil) }
-        let boxes = boxCache.entries[Int(i)].boxes
-        return (boxes.contains { $0.wrapped },
-                boxes.last { $0.wrapped && $0.paletteIdentity == palette && $0.inkColors == nil && $0.quotes.isEmpty && $0.images.isEmpty })
+        cachedBoxes(k) { boxes in
+            (boxes.contains { $0.wrapped }, boxes.last { $0.wrapped && $0.paletteIdentity == palette && $0.inkColors == nil && $0.quotes.isEmpty && $0.images.isEmpty })
+        }
     }
 
     private func grownLabel(_ k: TextKey, theme: LoomTheme) -> LoomCoreTextBackend.GrownLabel? {
-        lock.lock()
-        let old = typesetters.streamed
-        lock.unlock()
+        let old = lock.withLock { typesetters.streamed }
         guard let old, old.theme == theme.identity, old.scale == scale, case let .list(was) = old.key.spans, case let .list(items) = k.spans, max(was.count, items.count) <= LoomSpans.maxSpans else { return nil }
         var like = old.key
         (like.text, like.spans) = (k.text, k.spans)
@@ -1549,9 +1534,7 @@ public final class TextSystem: TextMeasurer {
             let built = LoomCoreTextBackend.richLabel(rich, k, attrs, base.0, theme: theme, scale: scale, after: grown)
             string = built.label
             if string.length > 1_024, !k.strike, !k.secret, case .list = k.spans, rich.images.isEmpty {
-                lock.lock()
-                typesetters.streamed = (k, rich, string, theme.identity, scale)
-                lock.unlock()
+                lock.withLock { typesetters.streamed = (k, rich, string, theme.identity, scale) }
             }
             parsedLinks = rich.links
             parsedSpoilers = rich.spoilers

@@ -93,20 +93,20 @@ impl LoomMovieFormat {
         (self.width * self.height / 20 * 3).saturating_mul(RATE).clamp(500_000, 12_000_000)
     }
 
-    fn color(self, properties: &MediaPropertySet) -> Result<()> {
+    fn colors(self) -> [u32; 4] {
         let (primaries, matrix) = if self.bt601 {
             (MFVideoPrimaries_SMPTE170M, MFVideoTransferMatrix_BT601)
         } else {
             (MFVideoPrimaries_BT709, MFVideoTransferMatrix_BT709)
         };
         let range = if self.full_range { MFNominalRange_0_255 } else { MFNominalRange_16_235 };
-        for (key, value) in [
-            (MF_MT_VIDEO_PRIMARIES, primaries.0),
-            (MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709.0),
-            (MF_MT_YUV_MATRIX, matrix.0),
-            (MF_MT_VIDEO_NOMINAL_RANGE, range.0),
-        ] {
-            properties.Insert(key, &PropertyValue::CreateUInt32(value.cast_unsigned())?)?;
+        [primaries.0, MFVideoTransFunc_709.0, matrix.0, range.0].map(i32::cast_unsigned)
+    }
+
+    fn color(self, properties: &MediaPropertySet) -> Result<()> {
+        let keys = [MF_MT_VIDEO_PRIMARIES, MF_MT_TRANSFER_FUNCTION, MF_MT_YUV_MATRIX, MF_MT_VIDEO_NOMINAL_RANGE];
+        for (key, value) in keys.into_iter().zip(self.colors()) {
+            properties.Insert(key, &PropertyValue::CreateUInt32(value)?)?;
         }
         Ok(())
     }
@@ -254,7 +254,7 @@ pub fn loom_movie_start(id: u32, path: char_p::Ref<'_>, format: LoomMovieFormat,
     let started = thread::Builder::new()
         .name("loom-movie".into())
         .spawn(move || {
-            let result = to_new_file(&path, |stream| record(id, stream, format));
+            let result = to_new_file(&path, |stream| record(id, stream, format).map(|()| format.colors()));
             movies().remove(&id);
             finished(id, result.is_ok());
         })

@@ -220,13 +220,11 @@ public struct LoomRowPinPlan {
 
     public static func collect(in root: Element, into entries: inout [LoomRowPinEntry]) {
         entries.removeAll(keepingCapacity: true)
-        func note(_ element: Element) {
+        root.forEachInSubtree { element in
             if let spec = LoomRowPinSpec(element.style.rowPin) {
                 entries.append((element, spec, element.rowPinTop))
             }
         }
-        note(root)
-        root.forEachDescendant(note)
     }
 
     public struct Item {

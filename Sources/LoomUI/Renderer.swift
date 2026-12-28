@@ -3,440 +3,70 @@ import LoomCore
 import LoomCoreAnimation
 import LoomCoreAnimationCA
 
-final class Renderer {
-    var isPiece = false; weak var pieceDriver: LoomFrameDriver?; var frameDriver: LoomFrameDriver? { pieceDriver ?? hostView as? LoomFrameDriver }
-    var theme: LoomTheme {
+final class Renderer: LoomPageLayers, LoomRaisedWalk {
+    var sprites: [ObjectIdentifier: Element] = [:]
+    override var theme: LoomTheme {
         didSet {
             wallpaperColors = nil
             themeWallpaperColors = nil
             resolvedWallpaper = nil
             gradientColors = nil
             gradientColorCache.removeAll(keepingCapacity: true)
-            themeGeneration &+= 1
         }
     }
     var wallpaperColors: (items: [Value], rgb: [[Float]])?
     var themeWallpaperColors: (colors: [CGColor], rgb: [[Float]])?
     var resolvedWallpaper: (mode: LoomWallpaperMode?, phase: Int)?
-    private(set) lazy var screenWallpapers = NSHashTable<Element>.weakObjects()
     var gradientColors: (items: [Value], colors: [CGColor])?
     var gradientColorCache: [[Value]: [CGColor]] = [:]
-    var materialTint: (value: Value, generation: Int, color: CGColor)?
-    private(set) var themeGeneration = 0
-    private let boundLayers = LoomThemeBindings<LoomLayer>()
-    var themeBindings: [LoomLayer?] { boundLayers.slots }
-    var readsThemeWallpaper = false
-    private(set) var detaches = 0
-    private(set) var renders = 0
-    var placements = 0
-    private(set) var motionRenders = 0
-    private(set) var uniformRenders = 0
-    private(set) var recolorRenders = 0
-    private(set) var textRepaints = 0
-    private(set) var walkedRows = 0
-    var imagesReleased = false
-    private(set) var scopedRenders = 0
-    let root: CALayer
-    var scale: CGFloat = 2
-    var interfaceScale: CGFloat = 1
-    var fractionalLayerFrameIDs: Set<String> = []
-    var fractionalFrames = false
-    var segmentsCount = 0
-    var colorPickersCount = 0
-    var timePickersCount = 0
-    var codeFieldsCount = 0
-    var keyEntriesCount = 0
-    var hasVerticalSlider = false
-    var space = LoomRasterSpace.of(nil)
-    var createMargin: CGFloat = 200
-    var keepMargin: CGFloat = 520
+    private(set) var motionRenders = 0, uniformRenders = 0, recolorRenders = 0
+    private(set) var textRepaints = 0, walkedRows = 0, scopedRenders = 0
     static let defaultPrefetchSlack: CGFloat = 200
     var prefetchSlack: CGFloat = Renderer.defaultPrefetchSlack
     var deferredDetach = 4
     private(set) var prefetchWanted = false
     private var activeCreateMargin: CGFloat = 300
-    private(set) var liveLayers = 0
-    private(set) var createdLayers = 0
-    var hostedPlaybackChecks = 0
-    var hostedPlaybackSkips = 0
-    var counters = LoomRenderCounters()
-    static var skipsUnchangedRevisits = true
-    static var skipsCoveredGridWalks = true
-    static var skipsStableHostedPlayback = true
+    static var skipsUnchangedRevisits = true, skipsCoveredGridWalks = true
     private var pool: [ObjectIdentifier: [LoomLayer]] = [:]
     var captureMasks: [LoomCaptureMask] = []
     var slicedMasks: [LoomSlicedImageMask] = []
     var cubes: [ObjectIdentifier: CGFloat] = [:]
-    var cubeSettles: [ObjectIdentifier: CGFloat] = [:]
-    var glassPoolBox = LoomGlassPoolBox()
-    var glassPool: [LoomGlassKey: [LoomGlass]] {
-        get { glassPoolBox.items }
-        set { glassPoolBox.items = newValue }
-    }
-    private(set) lazy var hostedGlassPool = LoomHostedGlassPool<LoomHostedGlassSlot>()
-    var metalGlass = LoomMetalGlassBoard()
-    var glassVisible: CGRect?
-    var hostedGlassChecked: CGRect?
-    var hostedGlassTravel: CGFloat = 0
-    var hostedGlassScrolls: [ObjectIdentifier: CGPoint] = [:]
-    private(set) lazy var parkedHostedGlass = NSMapTable<LoomLayer, Element>.weakToWeakObjects()
-    private(set) lazy var liveHostedGlass = NSMapTable<LoomLayer, Element>.weakToWeakObjects()
-    var glassFactory: LoomGlassFactory?
-    var glassGroupFactory: LoomGlassGroupFactory?
-    private(set) lazy var glassTierPool = LoomGlassTierPool<LoomGlassTier>()
-    var liveGlassGroups: [ObjectIdentifier: LoomHostedGlassGroupSlot] = [:]
-    var blendingGlassGroupCount = 0
-    lazy var blendingGlassContexts = NSMapTable<Element, LoomBlendingGlassContext>.weakToStrongObjects()
-    private(set) lazy var revivableLayers = NSHashTable<CALayer>.weakObjects()
-    let gradientSpaces = LoomGradientSpaces<CAGradientLayer>()
-
-    func reviveAnimations() {
-        for layer in revivableLayers.allObjects {
-            (layer as? InfiniteProgressLayer)?.revive()
-            (layer as? BarLayer)?.linear?.revive()
-            (layer as? RadialProgressLayer)?.reviveRotation()
-        }
-    }
-    var materialPool: [LoomMaterialKey: [LoomMaterial]] = [:]
-    private(set) lazy var followingMaterials = NSHashTable<LoomMaterial>.weakObjects()
-    var windowInactive = false
-    private(set) var animation: Double = 0
-    private(set) var flushCurve: LoomCurve?
     private var animatesEverything = false
-    var rescaling = false
-    var tracking = false
-    var liveResizing = false
     var zoomGroup: LoomZoomGroup?
     private var zoomFillParent: (oldSize: CGSize, newSize: CGSize, oldVisualSize: CGSize)?
     var cachedRootPresentation: CALayer?
     var cachedHostInRoot: (host: CALayer, origin: CGPoint)?
-    private weak var cachedScrollLayer: ScrollLayer?
-    private var cachedScrollWindow: CGRect = .zero
     var shapeCurve: LoomCurve?
-    var suppressesLayoutAnimations: Bool { liveResizing || rescaling || LoomView.isReplacingAppearance }
     private var allowsTransitions: Bool { !initial && !suppressesLayoutAnimations }
-    var trust: LoomTrust = .untrusted
-    var effectBudget: LoomEffectBudget?
-    var emitterGate = LoomUserActionGate(runsPerAction: LoomEffectBudget.plugin.emitters)
-    var shaderLibrary: Int?
-    var portableShaders: Set<String> = []
-    var sprites: [ObjectIdentifier: Element] = [:]
-    var hostedLayers: LoomHostedLayerFactory?
-    var hostedLayerFilter: LoomHostedLayerFilter?
-    var followsMedia = false
 
-    func offersHostedLayer(_ e: Element) -> Bool {
-        guard hostedLayers != nil else { return false }
-        return hostedLayerFilter?(e) ?? true
-    }
-    weak var lifted: Element? {
-        didSet {
-            guard lifted !== oldValue else { return }
-            if let oldValue { observeBlendingGlassChange(oldValue, structureChanged: true) }
-            if let lifted { observeBlendingGlassChange(lifted, structureChanged: true) }
-        }
-    }
-    weak var liftHost: CALayer?
-    var presentations: [ObjectIdentifier: LoomHostedPresentation] = [:] { didSet { noteRoutes() } }
-    var presentationRoutesChanged = false
     private var activePresentation: LoomPresentationHost?
-    var raised: [ObjectIdentifier: LoomRaisedAnchor] = [:] { didSet { noteRoutes() } }
-    var raisedHost: (() -> CALayer?)?
-    var raisedClipsToRoot = true
-    var lowered: [ObjectIdentifier: LoomRaisedAnchor] = [:] { didSet { noteRoutes() } }
-    var loweredHost: (() -> CALayer?)?
-    var raisedScrollHost: ((Element) -> CALayer?)?
-    var scrollRaised: [ObjectIdentifier: LoomRaisedAnchor] = [:] { didSet { noteRoutes() } }
-    var scrollRaisedHost: ((Element) -> CALayer?)?
-    var overMedia = LoomOverMediaMarks() { didSet { noteRoutes() } }
-    private var routesRaised = false
-    private(set) var hostsLeaveTheirTree = false
-
-    private func noteRoutes() {
-        routesRaised = !raised.isEmpty || !scrollRaised.isEmpty || !overMedia.isEmpty
-        hostsLeaveTheirTree = !raised.isEmpty || !lowered.isEmpty || !presentations.isEmpty
-    }
-    var liftsOverMedia = false
-    let followHub = LoomFollowHub()
-    private(set) lazy var pausedLayers = NSHashTable<CALayer>.weakObjects()
-    var collectsCreated = false
-    var createdSincePause: [LoomLayer] = []
-    var inactivePauseMark: UInt32 = 0
-    weak var reorderGap: CALayer?
-    var slideCurve: LoomCurve?
-    private var slideSerial = 0
     var walkingLifted = false
     var matched = LoomMatchedViews<(frame: CGRect, corner: CGFloat, old: LoomLayer?)>()
     var revealShifts: [ObjectIdentifier: CGFloat] = [:]
-    private var initial = true
-    private var reattaching = false
-    var controls: [ObjectIdentifier: Element] = [:]
-    private var mediaFrames: [ObjectIdentifier: (frame: CGRect, host: CALayer)] = [:]
+    private var initial = true, reattaching = false
     var walkedControls = Set<ObjectIdentifier>()
-    private static let defaultNativeKinds: Set<NodeKind> = [.searchField, .tokenField]
-    var nativeKinds = Renderer.defaultNativeKinds {
-        didSet {
-            var views = plainViews
-            views.host(nativeKinds)
-            plainViews = views
-        }
-    }
-    private var plainViews = LoomPlainViews(hosting: Renderer.defaultNativeKinds)
 
-    @inline(__always) private func hostsNative(_ kind: NodeKind) -> Bool { plainViews.hosts(kind) }
-
-    var composer: LoomTransformComposer?
-    var pluginsMoveGlass = false {
-        didSet {
-            guard pluginsMoveGlass != oldValue else { return }
-            for group in liveGlassGroups.values where group.blends { group.membershipDirty = true }
-        }
-    }
-    var navigating = false
-    private(set) var rowShifts: [ObjectIdentifier: CGFloat] = [:]
-
-    func rowShift(_ id: ObjectIdentifier) -> CGFloat? { rowShifts[id] }
-    func addRowShift(_ id: ObjectIdentifier, _ d: CGFloat) { rowShifts[id, default: 0] += d }
-    func setRowShift(_ id: ObjectIdentifier, _ d: CGFloat) { rowShifts[id] = d }
-    func clearRowShifts() { rowShifts.removeAll(keepingCapacity: true) }
-
-    var compensateShifts = false
-    var holdsRowPlacement = false
-    var quietAppears = false
     static let quietRetire: Double = 0.04
     var rowMotionOrigins: [ObjectIdentifier: LoomRowMotionOrigin] = [:]
     var lingeringMotions: [ObjectIdentifier: LoomRowMotionLinger] = [:]
-    var contentResiduals: [ObjectIdentifier: CGFloat] = [:]
     var pinOffsets: [ObjectIdentifier: CGFloat] = [:]
     private var pendingShift: CGFloat = 0
-    private var contentMoving = false
+    private var contentMoving = false, pinning = false, scrollMoving = false
     var walkingPin = false
-    var restingRows = LoomRestingRows()
-    private var pinning = false
-    private var scrollMoving = false
-    private var visibleLift: CGFloat = 0
-    private var scrollLift: CGFloat = 0
-    private var farGlide: CGFloat = 0
+    private var visibleLift: CGFloat = 0, scrollLift: CGFloat = 0, farGlide: CGFloat = 0
     private var drawsFarRow = false
     private var rowContentID: ObjectIdentifier?
     private var rowLevel: Bool { rowContentID != nil }
     private var shiftedLayers = Set<ObjectIdentifier>()
     weak var selectionHolder: Element?
-    var scrolls: [ObjectIdentifier: Element] = [:]
-    var prefersSharedTextRasters = false
-    weak var images: LoomImageSource? {
-        didSet { if images !== oldValue { imageHandoff.removeAll() } }
-    }
-
-    private(set) var imageHandoff = LoomImageHandoff<Any>()
-
-    func handedOffImage(for key: LoomSourceImageKey, source: LoomImageSource) -> Any? {
-        guard !imageHandoff.isEmpty, source === images else { return nil }
-        return imageHandoff.contents(for: key, identity: source.contentIdentity(key.name))
-    }
-
-    func handedOffResize(for key: LoomSourceImageKey, source: LoomImageSource) -> (key: LoomSourceImageKey, contents: Any)? {
-        guard !imageHandoff.isEmpty, source === images else { return nil }
-        return imageHandoff.otherSize(of: key, identity: source.contentIdentity(key.name))
-    }
-
-    var rigidListRows = false
     private var insideRow = false
     private var holdsRowContent: Bool { rigidListRows && insideRow }
-    private lazy var pendingImages = NSHashTable<ImageLayer>.weakObjects()
-    private var hasPendingImagePriorities = false
-
-    func trackImagePriority(_ image: ImageLayer) {
-        pendingImages.add(image)
-        hasPendingImagePriorities = true
-    }
-
-    func untrackImagePriority(_ image: ImageLayer) {
-        guard hasPendingImagePriorities else { return }
-        pendingImages.remove(image)
-        hasPendingImagePriorities = pendingImages.count > 0
-    }
-
-    static let imageResizePause = 0.25
-    private let postponedImages = LoomPostponedImages<ImageLayer>(pause: Renderer.imageResizePause)
-    private(set) var postponesImages = false
-    static let shownImageLimit = 4096
-    private var shownImages = Set<String>()
-
-    var imageResizeClock: () -> CFTimeInterval = CACurrentMediaTime
-
-    var distantImagesResize: Bool { postponedImages.resizes(at: imageResizeClock()) }
-
-    func postpone(_ image: ImageLayer) { postponedImages.add(image) }
-
-    private var imageCourse: (scroll: ScrollLayer, path: LoomScrollCourse, now: TimeInterval)? {
-        guard let motion = (hostView as? LoomView)?.layerScroll, let (e, path) = motion.course, let scroll = e.renderObject as? ScrollLayer else { return nil }
-        return (scroll, path, motion.glideTime)
-    }
-
-    func fliesPastImages(named name: String) -> Bool {
-        guard !shownImages.contains(name), let (scroll, path, now) = imageCourse else { return false }
-        return path.speed(at: now) * LoomPostponedImages<ImageLayer>.glance >= scroll.bounds.height
-    }
-
-    func noteShown(imageNamed name: String) {
-        if shownImages.count >= Self.shownImageLimit { shownImages.removeAll(keepingCapacity: true) }
-        shownImages.insert(name)
-    }
-
-    func postponingImages(_ changes: () -> Void) {
-        if postponesImages { return changes() }
-        postponesImages = true
-        changes()
-        postponesImages = false
-        loadPostponedImages()
-    }
-
-    func loadPostponedImages() {
-        guard !postponedImages.isEmpty else { return }
-        cachedScrollLayer = nil
-        let passes = imageCourse.map { scroll, path, now in
-            { (image: ImageLayer) -> Bool in
-                var cell: CALayer = image
-                while let outer = cell.superlayer, outer !== scroll.content {
-                    if cell.zPosition == 1 { return false }
-                    cell = outer
-                }
-                guard cell.superlayer != nil, cell.zPosition != 1 else { return false }
-                let frame = cell.frame
-                return path.stay(from: frame.minY, to: frame.maxY, in: scroll.bounds.height, at: now) < LoomPostponedImages<ImageLayer>.glance
-            }
-        }
-        let touched = (hostView as? LoomView)?.layerScroll?.touchedScroll != nil
-        let wait = postponedImages.load(margin: createMargin, clock: imageResizeClock, passes: passes, touched: touched, isNear: { nearsViewport($0, margin: $1) }, load: { loadPostponed($0) })
-        cachedScrollLayer = nil
-        if let wait { schedulePostponedImages(after: wait) }
-    }
-
-    func updatePostponedImages() {
-        guard !postponedImages.isEmpty else { return }
-        loadPostponedImages()
-        if hasPendingImagePriorities { updateImagePriorities() }
-    }
-
-    private func loadPostponed(_ image: ImageLayer) {
-        guard let e = image.owner, e.renderObject === image else { return }
-        image.configure(e, theme: theme)
-    }
-
-    private func schedulePostponedImages(after wait: Double) {
-        let timer = Timer(timeInterval: wait, repeats: false) { [weak self] _ in
-            guard let self else { return }
-            if let wait = self.postponedImages.wake(clock: self.imageResizeClock) { return self.schedulePostponedImages(after: wait) }
-            LoomFrameCommit.deliver { [weak self] in self?.updatePostponedImages() }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-    }
-
-    private func nearsViewport(_ image: CALayer, margin: CGFloat) -> Bool {
-        LoomImageVisibility.isNear(image, root: root, margin: margin, parent: { $0.superlayer }, placement: { inner, outer in
-            if outer === root {
-                return (root.bounds, layerRect(inner, in: root))
-            }
-            guard let scroll = outer as? ScrollLayer, let e = scroll.owner else { return nil }
-            let window: CGRect
-            if cachedScrollLayer === scroll {
-                window = cachedScrollWindow
-            } else {
-                window = scroll.presentedRect(offset: e.scrollOffset, size: scroll.bounds.size)
-                cachedScrollLayer = scroll
-                cachedScrollWindow = window
-            }
-            return (window, layerRect(inner, in: scroll.content))
-        })
-    }
-
-    private func updateImagePriorities() {
-        for image in pendingImages.allObjects {
-            guard let owner = image.owner, let frame = layerFrameInRoot(owner),
-                  image.updateViewportPriority(LoomImageVisibility.isVisible(frame, of: owner, in: root.bounds, clip: layerFrameInRoot)) else {
-                pendingImages.remove(image)
-                continue
-            }
-        }
-        hasPendingImagePriorities = pendingImages.count > 0
-    }
-    var textSystem: TextSystem?
-    var pointerTransforms: LoomPointerTransforms?
-    let nativeHost = LoomRendererHost()
-    #if !LOOM_NO_SWIFT_ENGINE
     lazy var sampled = LoomSampledKeyframes(renderer: self)
-    #endif
-    var onMediaPlaybackEvent: ((Element, Value) -> Void)?
-    var scrollerInsets = NSEdgeInsets()
-    weak var hoverTarget: Element?
-    weak var pressTarget: Element?
-    weak var hoverBackground: Element?
-    private(set) lazy var statefulTargets = NSHashTable<Element>.weakObjects()
-    private(set) lazy var spoilerLayers = NSHashTable<TextLayer>.weakObjects()
-    lazy var emojiLayers = NSHashTable<LoomInlineEmoji>.weakObjects()
-    private(set) lazy var inlineMediaLayers = NSHashTable<LoomInlineEmoji>.weakObjects()
-    private(set) var playingHosts: [LoomLayer] = []
     private var retiringHosts: [ObjectIdentifier: [LoomLayer]] = [:]
     private var retiringLayers: [ObjectIdentifier: (layer: LoomLayer, masks: RetiringMasks, group: ExitGroup)] = [:]
     private var exitGroups: [ExitGroup: [ObjectIdentifier]] = [:]
-    private(set) lazy var dataHostedLayers = NSHashTable<LoomLayer>.weakObjects()
-    private(set) lazy var activeHosts = NSHashTable<LoomLayer>.weakObjects()
-    var activeSlack: HostedPlaybackSlack?
-    var idleSlack: HostedPlaybackSlack?
-    var unplacedHosts: [LoomLayer] = []
-    private(set) lazy var motionHosts = NSHashTable<LoomLayer>.weakObjects()
-    var layerHostShown = false
-    private(set) lazy var viewportPlaybackHosts = NSHashTable<LoomLayer>.weakObjects()
-    var hostedStartDwell: CFTimeInterval = 0
-    var hostedStartBudget = Int.max
-    var hostedStartScans = 0
-    var hostedScrollVelocity = CGPoint.zero
-    var heldHostedStarts = false
-    var hostedStartClock: () -> CFTimeInterval = CACurrentMediaTime
     var viewportImages: [ObjectIdentifier: ViewportImage] = [:]
-    var nativePlayback: [ObjectIdentifier: NativePlayback] = [:]
-    var playsInBackgroundWindow = false
-    var backgroundPlayback = false
-    var hasPlayableMedia: Bool { inlineMediaLayers.count > 0 || playingHosts.count > 0 || viewportPlaybackHosts.count > 0 || !nativePlayback.isEmpty }
-    var onInlineMedia: (() -> Void)?
-    var onPagerSettled: ((Element) -> Void)?
-    var holdsInput: ((Element) -> Bool)?
     private var pagerOwner: Element?
-    var pagers = false
-
-    func inlineMediaAdded() { onInlineMedia?() }
-
-    func leavesBeforeFirstFrame(_ rect: CGRect, visible: CGRect) -> Bool {
-        LoomHostedStarts.leaves(rect, visible: visible, velocity: hostedScrollVelocity)
-    }
-
-    func addPlayingHost(_ l: LoomLayer) {
-        guard l.playingHostIndex == nil else { return }
-        l.hostedGeneration = -1
-        l.playingHostIndex = playingHosts.count
-        playingHosts.append(l)
-    }
-
-    func removePlayingHost(_ l: LoomLayer) {
-        guard let i = l.playingHostIndex else { return }
-        l.playingHostIndex = nil
-        if !unplacedHosts.isEmpty { unplacedHosts.removeAll { $0 === l } }
-        let last = playingHosts.removeLast()
-        guard last !== l else { return }
-        playingHosts[i] = last
-        last.playingHostIndex = i
-    }
-
-    func updateInlinePlayback(visible: CGRect?, attachedViewport: CGRect? = nil) {
-        if viewportPlaybackHosts.count > 0 { updateViewportHostedPlayback(visible: attachedViewport) }
-        if playingHosts.count > 0 { updateHostedPlayback(visible: visible) }
-        for media in inlineMediaLayers.allObjects {
-            guard let layer = media.parent, media.hasMedia else { inlineMediaLayers.remove(media); continue }
-            media.updatePlayback(visible: backgroundPlayback ? nil : visible) { layer.convert($0, to: root) }
-        }
-    }
-    #if !LOOM_NO_SWIFT_ENGINE
     private(set) lazy var pieCharts = NSHashTable<PieChartLayer>.weakObjects()
     lazy var charts = NSHashTable<ChartLayer>.weakObjects()
     lazy var chartPreviews = NSHashTable<ChartPreviewLayer>.weakObjects()
@@ -446,48 +76,9 @@ final class Renderer {
         defer { recentChartData = cache }
         return cache.resolve(style, sharing: recentChartData)
     }
-    #endif
-    private(set) lazy var glassWaves = NSHashTable<GlassWaveLayer>.weakObjects()
-    private(set) lazy var fireTimers = NSHashTable<FireTimerLayer>.weakObjects()
-    var fireTimersVisible = false {
-        didSet {
-            guard fireTimersVisible != oldValue else { return }
-            for f in fireTimers.allObjects { f.visible = fireTimersVisible }
-            for w in glassWaves.allObjects { w.visible = fireTimersVisible }
-        }
-    }
-
-    func adopt(_ w: GlassWaveLayer) {
-        glassWaves.add(w)
-        w.state.frameDriver = frameDriver
-        w.visible = fireTimersVisible
-    }
-
-    func adopt(_ f: FireTimerLayer) {
-        fireTimers.add(f)
-        f.view = hostView as? LoomView
-        f.visible = fireTimersVisible
-    }
-    var mediaDust: NSHashTable<LoomMediaDustLayer>?
     private var hasMediaDust: Bool { (mediaDust?.count ?? 0) > 0 }
-    var particleEmitters: NSHashTable<LoomEmitterLayer>?
-    var dustFrozen = false {
-        didSet {
-            guard dustFrozen != oldValue else { return }
-            (hostView as? LoomView)?.rustPage?.surfaceChanged()
-            for t in spoilerLayers.allObjects { t.dustFrozen = dustFrozen }
-            #if !LOOM_NO_SWIFT_ENGINE
-            for p in pieCharts.allObjects { p.particlesFrozen = dustFrozen }
-            #endif
-            for d in mediaDust?.allObjects ?? [] { d.windowFrozen = dustFrozen }
-            for emitter in particleEmitters?.allObjects ?? [] { SpoilerDust.freeze(emitter, dustFrozen) }
-        }
-    }
-
-    init(theme: LoomTheme, root: CALayer) {
-        self.theme = theme
-        self.root = root
-        LoomCaches.watchMemoryPressure()
+    override var dustFrozen: Bool {
+        didSet { if dustFrozen != oldValue { for p in pieCharts.allObjects { p.particlesFrozen = dustFrozen } } }
     }
 
     convenience init(theme: LoomTheme, offscreen size: CGSize) {
@@ -497,19 +88,18 @@ final class Renderer {
     }
 
     deinit {
-        for emoji in emojiLayers.allObjects { emoji.removeAll() }
-        ImageLayer.endRequests(under: root)
-        LoomLayerTransaction.begin(animated: false)
-        Renderer.dismantle(root)
-        for layers in pool.values { layers.forEach(Renderer.dismantle) }
-        LoomLayerTransaction.commit()
+        LoomLayerTransaction.still { for layers in pool.values { layers.forEach(Self.dismantle) } }
     }
 
-    private static func dismantle(_ layer: CALayer) {
-        guard let sublayers = layer.sublayers else { return }
-        let hosted = (layer as? LoomLayer)?.hosted?.layer
-        for s in sublayers where s !== hosted { dismantle(s) }
-        layer.sublayers = nil
+    private func glassExitFade(_ e: Element, root: Element) -> ((Float) -> CAAnimation)? {
+        switch LoomExit(e, root: root, ownFade: root.style.ownFade, animation: animation) {
+        case let .transition(side, owner):
+            let motion = Self.motion(side, owner: owner)
+            return { Self.play(.side(side, seconds: motion.duration), "opacity", from: $0, to: Float(0), timing: motion.timing) }
+        case let .own(own): return { own.animation(keyPath: "opacity", from: $0, to: Float(0)) }
+        case let .timed(duration): return { CABasicAnimation("opacity", from: $0, to: 0, seconds: duration) }
+        case nil: return nil
+        }
     }
 
     private func wantsLayer(_ e: Element, host: CALayer) -> Bool {
@@ -546,12 +136,10 @@ final class Renderer {
         case .voiceBlob: return VoiceBlobLayer.self
         case .glassWave: return GlassWaveLayer.self
         case .fireTimer: return FireTimerLayer.self
-        #if !LOOM_NO_SWIFT_ENGINE
         case .pieChart: return PieChartLayer.self
         case .chart: return ChartLayer.self
         case .chartPreview: return ChartPreviewLayer.self
         case .chartLegend: return ChartLegendLayer.self
-        #endif
         case .scroll, .hscroll: return ScrollLayer.self
         case .segments: return SegmentsLayer.self
         case .colorPicker: return ColorPickerLayer.self
@@ -629,7 +217,6 @@ final class Renderer {
             l = newLayer(id)
         }
         switch id {
-        #if !LOOM_NO_SWIFT_ENGINE
         case ObjectIdentifier(PieChartLayer.self):
             let pie = l as! PieChartLayer
             pieCharts.add(pie)
@@ -639,7 +226,6 @@ final class Renderer {
             chart.frameDriver = frameDriver
             charts.add(chart)
         case ObjectIdentifier(ChartPreviewLayer.self): chartPreviews.add(l as! ChartPreviewLayer)
-        #endif
         case ObjectIdentifier(FireTimerLayer.self): adopt(l as! FireTimerLayer)
         case ObjectIdentifier(GlassWaveLayer.self): (l as? GlassWaveLayer).map(adopt)
         default: break
@@ -671,7 +257,6 @@ final class Renderer {
         case ObjectIdentifier(VoiceBlobLayer.self): l = VoiceBlobLayer()
         case ObjectIdentifier(GlassWaveLayer.self): l = GlassWaveLayer()
         case ObjectIdentifier(FireTimerLayer.self): l = FireTimerLayer()
-        #if !LOOM_NO_SWIFT_ENGINE
         case ObjectIdentifier(PieChartLayer.self): l = PieChartLayer()
         case ObjectIdentifier(ChartLayer.self):
             let chart = ChartLayer()
@@ -682,7 +267,6 @@ final class Renderer {
             preview.chartRenderer = self
             l = preview
         case ObjectIdentifier(ChartLegendLayer.self): l = ChartLegendLayer()
-        #endif
         case ObjectIdentifier(ScrollLayer.self):
             let scroll = ScrollLayer()
             scroll.scrollerInsets = scrollerInsets
@@ -714,9 +298,7 @@ final class Renderer {
         l.themeBits = []
         if pausedLayers.count > 0 { unpause(within: l) }
         if !viewportImages.isEmpty, takeViewportImage(ObjectIdentifier(l)) != nil { Renderer.resetViewport(l) }
-        #if !LOOM_NO_SWIFT_ENGINE
         if LoomLayerRedirects.isClass(l, PieChartLayer.self), let p = l as? PieChartLayer { pieCharts.remove(p) }
-        #endif
         let kind = l.owner?.kind
         if let gap = reorderGap, gap.superlayer === l { gap.removeFromSuperlayer() }
         l.removeFromSuperlayer()
@@ -735,7 +317,6 @@ final class Renderer {
             l.revealFlash = nil
         }
         l.owner = nil
-        #if !LOOM_NO_SWIFT_ENGINE
         switch kind {
         case .chart: if let chart = l as? ChartLayer { charts.remove(chart); chart.reset() }
         case .chartPreview: if let preview = l as? ChartPreviewLayer { chartPreviews.remove(preview); preview.reset() }
@@ -744,7 +325,6 @@ final class Renderer {
         }
         if l.hasKeyframes, l.mask is LoomRevealMask { l.mask = nil }
         if l.sampledTrack != nil { sampled.cancel(l) }
-        #endif
         if l.hasKeyframes { l.keyframes = nil }
         if l.hasCurve { l.curve = nil }
         if l.isHidden { l.isHidden = false; LoomLayer.geometryGeneration &+= 1 }
@@ -845,9 +425,7 @@ final class Renderer {
             case let f as FireTimerLayer:
                 f.reset()
                 fireTimers.remove(f)
-            #if !LOOM_NO_SWIFT_ENGINE
             case let r as PieChartLayer: r.reset()
-            #endif
             case let f as FieldLayer: f.clearPreview()
             default: break
             }
@@ -925,9 +503,7 @@ final class Renderer {
         let current = theme.color(e.effectiveForeground, default: "text")
         let tint = theme.colorOrNil(s.tint)
         let key = VectorRasterKey(digest: v.digest, width: Int((l.bounds.width * scale).rounded(.up)), height: Int((l.bounds.height * scale).rounded(.up)), current: LoomVectorRender.rgba(current), tint: tint.map(LoomVectorRender.rgba) ?? 1)
-        #if !LOOM_NO_SWIFT_ENGINE
         if vectorLayers(host, on: l, vector: v, style: s, resized: sizeChanged, key: key, current: current, tint: tint) { return }
-        #endif
         if host.builtLayers { host.clear() }
         if host.drawn.redrawsBitmap(for: key, shown: host.contents != nil) {
             LoomVectorLayerTools.setBitmap(host, image: LoomVectorRender.raster(v, size: host.bounds.size, scale: scale, current: current, tint: tint), scale: scale)
@@ -1294,8 +870,7 @@ final class Renderer {
     }
 
     private static func ghostFade(from: Float, to: Float, during part: ClosedRange<Double>, duration: Double) -> CAAnimation {
-        let fade = CAKeyframeAnimation("opacity", values: [from, from, to, to], times: [0, NSNumber(value: part.lowerBound), NSNumber(value: part.upperBound), 1], seconds: duration)
-        return fade
+        CAKeyframeAnimation("opacity", values: [from, from, to, to], times: [0, NSNumber(value: part.lowerBound), NSNumber(value: part.upperBound), 1], seconds: duration)
     }
 
     private func ghostRowKey(_ e: Element) -> Value {
@@ -1322,21 +897,13 @@ final class Renderer {
         LoomLayerTransaction.commit()
     }
 
-    private var retireFade: CABasicAnimation?
+    private lazy var retireFade = CABasicAnimation("opacity", from: Float(1), to: Float(0))
     private var retireFadeFrom: Float = 1
     private var retireFadeDuration: Double = -1
 
     private func cachedRetireFade(from: Float) -> CABasicAnimation {
         let duration = quietAppears ? min(animation, Renderer.quietRetire) : animation
-        let linear: CABasicAnimation
-        if let cached = retireFade {
-            linear = cached
-        } else {
-            linear = CABasicAnimation("opacity", from: Float(1), to: Float(0))
-            retireFade = linear
-            retireFadeFrom = 1
-            retireFadeDuration = -1
-        }
+        let linear = retireFade
         if retireFadeFrom != from {
             linear.fromValue = from
             retireFadeFrom = from
@@ -1386,7 +953,7 @@ final class Renderer {
                     if let top { retiringHosts[top, default: []].append(l) } else { stopHosted(l) }
                 }
                 if let member = l.surface?.hostedGlass, member.group?.owner?.blends == true {
-                    retireBlendingGlass(member, element: x, root: e)
+                    retireBlendingGlass(member, element: x, fade: glassExitFade(x, root: e))
                     l.surface?.hostedGlass = nil
                 }
                 let mask = l.slicedImageMask
@@ -1456,12 +1023,6 @@ final class Renderer {
     private var entersUnseen = false
     private var entrances = LoomSharedEntrances(make: Renderer.entrance) { fade in
         LoomCellAnimations.opacity(fade.values, seconds: fade.seconds)
-    }
-    var glassMotionPassStart: CFTimeInterval?
-    var pendingBlendingGlass: [(layer: LoomLayer, slot: LoomHostedGlassSlot, spec: LoomGlassSpec)] = []
-    var glassPlacementClock: () -> CFTimeInterval = CACurrentMediaTime
-    var scheduleGlassPlacement: (CFTimeInterval, DispatchWorkItem) -> Void = { delay, work in
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     func moveCoveredList(_ scroll: Element, padding: CGFloat, margin: CGFloat, keep lazyKeep: CGFloat,
@@ -1612,14 +1173,6 @@ final class Renderer {
                                                              skipsGrids: Renderer.skipsCoveredGridWalks) else { return nil }
         prefetchWanted = prefetchWanted || covered.projects
         return covered.prefetches
-    }
-
-    func resizeRoot(_ frame: CGRect) {
-        guard root.frame != frame else { return }
-        LoomLayerTransaction.begin(animated: false)
-        root.frame = frame
-        LoomLayerTransaction.commit()
-        updatePostponedImages()
     }
 
     func render(_ rootElement: Element, removed: [Element], animation: Double, explicit: Bool = false, flushCurve: LoomCurve? = nil, asyncText: Bool = false,
@@ -1993,57 +1546,7 @@ final class Renderer {
         return holder !== e && !holder.isDescendant(of: e)
     }
 
-    static let residualPrefix = "loom.residual."
-
-
     static let compensationCurve = LoomCurve(kind: .timing("easeOut"), duration: 0.2, delay: 0)
-
-
-    func addResidual(_ l: CALayer, from: CGPoint, to: CGPoint, oldSize: CGSize, newSize: CGSize, curve: LoomCurve) {
-        guard var motion = LoomResidualMotion(from: from, to: to, oldSize: oldSize, newSize: newSize) else { return }
-        let flagged = (l as? LoomLayer)?.mayMove ?? true
-        (l as? LoomLayer)?.mayMove = true
-        if flagged, let keys = l.animationKeys(), keys.count >= LoomMotionLayer.residualFoldLimit {
-            var residuals: [(String, CABasicAnimation)] = []
-            var foreign = false
-            for k in keys {
-                guard let a = l.animation(forKey: k) as? CABasicAnimation else { continue }
-                if k.hasPrefix(Renderer.residualPrefix) { residuals.append((k, a)) } else if LoomResidualMotion.disturbs(a.keyPath) { foreign = true }
-            }
-            if !foreign && residuals.count >= LoomMotionLayer.residualFoldLimit {
-                let now = l.convertTime(CACurrentMediaTime(), from: nil)
-                for (k, a) in residuals {
-                    let left = CGFloat(1 - LoomResidualCurve.progress(a, elapsed: LoomResidualMotion.elapsed(since: a.beginTime, now: now)))
-                    switch a.keyPath {
-                    case "position":
-                        if let p = (a.fromValue as? NSValue)?.pointValue { motion.fold(offset: p, left: left) }
-                    case "bounds.size.height":
-                        motion.fold(height: CGFloat((a.fromValue as? NSNumber)?.doubleValue ?? 0), left: left)
-                    case "bounds.size.width":
-                        motion.fold(width: CGFloat((a.fromValue as? NSNumber)?.doubleValue ?? 0), left: left)
-                    default:
-                        break
-                    }
-                    l.removeAnimation(forKey: k)
-                }
-            }
-        }
-        if motion.moves {
-            slideSerial &+= 1
-            let anim = curve.delay == 0
-                ? LoomSharedMove.additivePosition.animation(from: NSValue(point: motion.offset), curve: curve)
-                : curve.animation(keyPath: "position", from: NSValue(point: motion.offset), to: NSValue(point: .zero), additive: true)
-            l.add(anim, forKey: Renderer.residualPrefix + String(slideSerial))
-        }
-        if motion.changesHeight {
-            slideSerial &+= 1
-            l.add(curve.animation(keyPath: "bounds.size.height", from: NSNumber(value: Double(motion.growth.height)), to: NSNumber(value: 0), additive: true), forKey: Renderer.residualPrefix + String(slideSerial))
-        }
-        if motion.changesWidth {
-            slideSerial &+= 1
-            l.add(curve.animation(keyPath: "bounds.size.width", from: NSNumber(value: Double(motion.growth.width)), to: NSNumber(value: 0), additive: true), forKey: Renderer.residualPrefix + String(slideSerial))
-        }
-    }
 
     func addImplicit(_ l: CALayer, from: CGPoint, to: CGPoint, oldSize: CGSize, newSize: CGSize) {
         let curve = structuralCurve
@@ -2097,13 +1600,6 @@ final class Renderer {
         return true
     }
 
-    func slideAdditively(_ l: CALayer, from: CGPoint, to: CGPoint, curve: LoomCurve) {
-        (l as? LoomLayer)?.mayMove = true
-        let a = curve.animation(keyPath: "position", from: NSValue(point: CGPoint(x: from.x - to.x, y: from.y - to.y)), to: NSValue(point: .zero), additive: true)
-        slideSerial &+= 1
-        l.add(a, forKey: "loom.slide.\(slideSerial)")
-    }
-
     private func slideDeclared(_ l: LoomLayer, to center: CGPoint, shift: CGFloat) -> Bool {
         guard let curve = l.curve, curve.delay == 0, !l.mayMove, !l.animatesFromModel, !l.pixelSteps, l.animatedImageMask == nil else { return false }
         let running = l.animation(forKey: "position")
@@ -2116,14 +1612,6 @@ final class Renderer {
         }
         withoutLayerActions { l.position = center }
         return true
-    }
-
-    func isLifted(_ e: Element) -> Bool {
-        lifted.map { LoomShakeMotion.isDescendant(e, of: $0) } == true
-    }
-
-    func presentationHost(for element: Element) -> LoomPresentationHost? {
-        LoomPresentationPlan.route(around: element, in: presentations, outermost: false)?.host
     }
 
     private func walkLifted(_ e: Element, into liftHost: CALayer, forced: Bool, revisit: Bool) {
@@ -2586,9 +2074,7 @@ final class Renderer {
             if recordsGlassMotion { LoomMotionLayer.glassMotionRecording = previousGlassMotionRecording }
             LoomLayer.actionShift = 0
             l.animatesFromModel = false
-            #if !LOOM_NO_SWIFT_ENGINE
             let revealBox = l.hasKeyframes && l.keyframes?.values["reveal"] != nil ? (l as? TextLayer)?.box : nil
-            #endif
             let hadShader = l.shader != nil
             if created || (releasedAbsorbed && !resizeOnly) || sizeChanged || (forced && !shallow) || !e.dirty.isSubset(of: Dirty.unpainted) {
                 if resizeOnly, settleGeometry, skipResizeOnlyPaint(e, l, box: box, zooming: zooming) {
@@ -2668,11 +2154,9 @@ final class Renderer {
             l.pixelSteps = false
             l.geometryOnly = false
             if l.hasCurve { l.curve = nil }
-            #if !LOOM_NO_SWIFT_ENGINE
             if l.hasKeyframes, let k = l.keyframes, k.values["reveal"] != nil, k == s.keyframes, sizeChanged || (l as? TextLayer)?.box !== revealBox { l.keyframes = nil }
             if l.hasKeyframes, let k = l.keyframes, k.lists["text"] != nil, k == s.keyframes, (l as? TextLayer)?.textTrackStale == true { l.keyframes = nil }
             if l.hasKeyframes || (extended && s.hasKeyframes) { applyKeyframes(e, l) }
-            #endif
             if l.zIndexed || (extended && s.zIndex != 0) { applyZIndex(s, l) }
             if created && !promoted && allowsTransitions && !reattaching && !e.isRealizedRow && !((animation > 0 || s.animation > 0) && moveMatched(e, l, host: host)) { appear(e, l) }
             childHost = l.contentHost
@@ -2829,9 +2313,7 @@ final class Renderer {
         guard LoomStillViews.mayRest(e) else { return false }
         if let l = e.renderObject as? LoomLayer {
             if l.surface != nil || l.zIndexed || l.shader != nil { return false }
-            #if !LOOM_NO_SWIFT_ENGINE
             if l.sampledTrack != nil { return false }
-            #endif
         }
         return LoomStillViews.childrenRest(e)
     }
@@ -3039,22 +2521,13 @@ final class Renderer {
         l.curve = nil
         let clip = e.style.clip
         if l.modelMasksToBounds != clip { l.masksToBounds = clip }
-        if nativeBackground {
-            let bg = theme.colorOrNil(e.style.background)
-            if l.appliedBackground != bg {
-                l.backgroundColor = bg
-                l.appliedBackground = bg
-            }
-            let radius = min(e.style.cornerRadius, min(frame.width, frame.height) / 2)
-            if l.modelCornerRadius != radius { l.cornerRadius = radius }
-        } else {
-            if l.appliedBackground != nil {
-                l.backgroundColor = nil
-                l.appliedBackground = nil
-            }
-            let radius = clip ? min(e.style.cornerRadius, min(frame.width, frame.height) / 2) : 0
-            if l.modelCornerRadius != radius { l.cornerRadius = radius }
+        let bg = nativeBackground ? theme.colorOrNil(e.style.background) : nil
+        if l.appliedBackground != bg {
+            l.backgroundColor = bg
+            l.appliedBackground = bg
         }
+        let radius = nativeBackground || clip ? min(e.style.cornerRadius, min(frame.width, frame.height) / 2) : 0
+        if l.modelCornerRadius != radius { l.cornerRadius = radius }
         if sizeChanged || !l.isPainted || wasNativeBackground != nativeBackground || !e.dirty.isSubset(of: [.moved, .opacity]) || e.children.contains(where: { $0.touched }) {
             counters.flatPlanned &+= 1
             if cached && bareTextCell && paintSingleBareText(e, l, size: frame.size) {
@@ -3549,12 +3022,10 @@ final class Renderer {
         FlatRasterizer.shared.beginSync()
         let result = boundLayers.recolor { layer, element, bits in
             let keepsLines = recolor(element, layer, bits)
-            #if !LOOM_NO_SWIFT_ENGINE
             if let text = layer as? TextLayer, text.textTrackLayer != nil, text.textTrackStale {
                 text.keyframes = nil
                 applyKeyframes(element, text)
             }
-            #endif
             return keepsLines
         }
         FlatRasterizer.shared.endThemeSync()
@@ -3613,7 +3084,7 @@ final class Renderer {
         }
         if bits.contains(.effects) { applyEffects(l, e, s) }
         if bits.contains(.vector) { applyVector(l, e) }
-        if bits.contains(.surface) { applySurface(l, e) }
+        if bits.contains(.surface) { applySurface(l, e, backdrop: (hostView as? LoomView)?.rustPage?.isLive != true) }
         if let member = l.surface?.hostedGlass, member.refreshPlacement, let tier = member.group {
             placeGlassMember(member, in: tier)
         }
@@ -3625,37 +3096,6 @@ final class Renderer {
         mountBlendingGlassTier(l)
         return ok
     }
-
-    func applyTransform(_ e: Element, _ l: LoomLayer, _ s: ElementStyle) {
-        if let c = composer, let composed = c.transform(e, s, curve: s.animation > 0 ? l.curve : nil) {
-            let t = CATransform3D(composed)
-            LoomView.notePose(e, !CATransform3DIsIdentity(t))
-            if !CATransform3DEqualToTransform(l.transform, t) {
-                let animating = l.animating
-                l.animating = false
-                l.transform = t
-                l.animating = animating
-                noteHostGeometry(e, l, fresh: false)
-            }
-            return
-        }
-        let local = LoomPluginLayerPose.local(e, s, pose: true)
-        LoomView.notePose(e, local != nil)
-        if local == nil && l.pressTransform == nil {
-            if l.modelHasTransform {
-                l.transform = CATransform3DIdentity
-                noteHostGeometry(e, l, fresh: false)
-            }
-            return
-        }
-        var t = local ?? CATransform3DIdentity
-        if let press = l.pressTransform { t = CATransform3DConcat(t, press) }
-        guard !CATransform3DEqualToTransform(l.transform, t) else { return }
-        l.transform = t
-        noteHostGeometry(e, l, fresh: false)
-    }
-
-    var touchedPanels: [Element] = []
 
     @inline(never) func panels3D(_ scene: Element) -> [Element] {
         guard scene.style.panel3d != .null else { return [] }
@@ -3702,11 +3142,9 @@ final class Renderer {
             repaintDrawnBox(l, s)
             recolorRenders &+= 1
         }
-        #if !LOOM_NO_SWIFT_ENGINE
         if steps.contains(.chartRange) {
             if e.kind == .chart { (l as? ChartLayer)?.updateRange(s.chartRange) } else { (l as? ChartPreviewLayer)?.updateRange(s.chartRange) }
         }
-        #endif
         if repaint.route == .full {
             paint(e, l)
             return
@@ -3732,43 +3170,6 @@ final class Renderer {
         if let inputs = state.inputs { inputs.refresh() }
         state.refresh()
         LoomLayerTransaction.commit()
-    }
-
-    var grid: LoomInterfaceScale { LoomInterfaceScale(factor: interfaceScale, density: scale) }
-
-    func snap(_ r: CGRect) -> CGRect { loomSnapPixels(r, scale: scale) }
-
-    func layerFrame(_ e: Element, in target: CALayer) -> CGRect? {
-        guard let l = e.renderObject as? CALayer, l.superlayer != nil else { return nil }
-        return l.convert(l.bounds, to: target)
-    }
-
-    func contentFrame(_ e: Element, in host: CALayer? = nil) -> CGRect? {
-        guard e.kind == .media, let entry = mediaFrames[ObjectIdentifier(e)] else { return nil }
-        if let host, entry.host !== host { return entry.host.convert(entry.frame, to: host) }
-        return entry.frame
-    }
-
-    func contentFrame(_ e: Element, convertedTo target: CALayer) -> CGRect? {
-        guard e.kind == .media, let entry = mediaFrames[ObjectIdentifier(e)] else { return nil }
-        return entry.host.convert(entry.frame, to: target)
-    }
-
-    func contentFrameInRoot(_ e: Element) -> CGRect? {
-        guard e.kind == .media, let entry = mediaFrames[ObjectIdentifier(e)] else { return nil }
-        return frameInRoot(entry.frame, in: entry.host)
-    }
-
-    func layerFrameInRoot(_ e: Element) -> CGRect? {
-        guard let l = e.renderObject as? CALayer, l.superlayer != nil else { return nil }
-        return frameInRoot(l.bounds, in: l)
-    }
-
-    private func frameInRoot(_ frame: CGRect, in layer: CALayer) -> CGRect {
-        if !raised.isEmpty || !lowered.isEmpty, let r = raisedFrame(layer, frame: frame) { return r }
-        if !scrollRaised.isEmpty, let r = scrollRaisedFrame(layer, frame: frame) { return r }
-        if LoomShaders.live > 0, let r = shadedFrameInRoot(layer, frame: frame) { return r }
-        return layer.convert(frame, to: root)
     }
 }
 
@@ -3934,16 +3335,4 @@ extension Renderer {
         }
         for key in mine where !live.contains(key) { l.removeAnimation(forKey: key) }
     }
-}
-
-extension Renderer: LoomPausedLayerStore {
-    func holdsPaused(_ layer: LoomPausableLayer) -> Bool { (layer as? CALayer).map(pausedLayers.contains) ?? false }
-
-    func notePaused(_ layer: LoomPausableLayer) {
-        if let layer = layer as? CALayer { pausedLayers.add(layer) }
-    }
-}
-
-final class LoomGlassPoolBox {
-    var items: [LoomGlassKey: [LoomGlass]] = [:]
 }

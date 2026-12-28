@@ -1,6 +1,6 @@
 use super::{Frame, Item, Scene, Shape, layer::{drawn, whole_pixels}};
 use gpui::{BorderStyle, Bounds, Corners, Pixels, Window, px, quad, rgba};
-use std::{cell::Cell, ops::Range};
+use std::{cell::{Cell, RefCell}, ops::Range};
 
 const MARGIN: Pixels = px(2.);
 const PART: u32 = 0x00c853ff;
@@ -8,14 +8,28 @@ const WHOLE: u32 = 0xff1744ff;
 
 thread_local! {
     pub static SHOWS_DAMAGE: Cell<bool> = Cell::new(std::env::var_os("LOOM_GPUI_DAMAGE").is_some_and(|value| value == "1"));
-    pub(super) static STILL: Cell<bool> = const { Cell::new(false) };
+    static PAINTED: RefCell<Vec<Range<usize>>> = const { RefCell::new(Vec::new()) };
+}
+
+pub(super) fn painted(items: &Range<usize>) {
+    if SHOWS_DAMAGE.get() {
+        PAINTED.with_borrow_mut(|painted| painted.push(items.clone()));
+    }
+}
+
+pub(super) fn covered(item: &Item, scale: f32) -> Bounds<Pixels> {
+    let clipped = |bounds: Bounds<Pixels>| bounds.intersect(&item.clip);
+    match &item.shape {
+        Shape::Text(..) => drawn(item).unwrap_or_default(),
+        Shape::Glass(glass) => clipped(glass.effect.bounds.map(|side| px(side.as_f32() / scale))),
+        Shape::Pattern(pattern) => clipped(pattern.bounds),
+        Shape::Backdrop(backdrop) => clipped(backdrop.bounds),
+        _ => drawn(item).unwrap_or(item.clip),
+    }
 }
 
 fn place(item: &Item, viewport: &Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
-    let painted = match &item.shape {
-        Shape::Text(..) => drawn(item).unwrap_or_default(),
-        _ => drawn(item).unwrap_or(item.clip),
-    };
+    let painted = covered(item, scale);
     if painted.is_empty() { painted } else { whole_pixels(painted.dilate(MARGIN), scale).intersect(viewport) }
 }
 
@@ -58,17 +72,31 @@ impl Scene {
         places
     }
 
-    pub(super) fn mark_parts(&self, turning: &[Range<usize>], painted: &Cell<Vec<Bounds<Pixels>>>, window: &mut Window) {
-        let is_whole = STILL.take();
+    pub(super) fn places_outside(&self, kept: impl Iterator<Item = Range<usize>>) -> Vec<Bounds<Pixels>> {
+        if !SHOWS_DAMAGE.get() {
+            return Vec::new();
+        }
+        let mut start = 0;
+        let mut gone = Vec::new();
+        for items in kept.chain(std::iter::once(self.items().len()..0)) {
+            gone.extend(self.places(start..items.start));
+            start = items.end;
+        }
+        gone
+    }
+
+    pub(super) fn mark_parts(&self, still: usize, moving: impl Iterator<Item = Range<usize>>, left: &Cell<Vec<Bounds<Pixels>>>, window: &mut Window) {
         if !SHOWS_DAMAGE.get() {
             return;
         }
-        let places: Vec<_> = turning.iter().flat_map(|items| self.places(items.clone())).collect();
-        let before = painted.replace(places.clone());
-        if is_whole {
+        let painted = PAINTED.take();
+        let moved: Vec<_> = moving.flat_map(|items| self.places(items)).collect();
+        let before = left.replace(moved.clone());
+        if still > 0 && painted.iter().map(Range::len).sum::<usize>() == still {
             self.mark_whole(window);
         } else {
-            paint(&joined(places.into_iter().chain(before)), PART, window);
+            let places = painted.into_iter().flat_map(|items| self.places(items));
+            paint(&joined(places.chain(moved).chain(before)), PART, window);
         }
     }
 

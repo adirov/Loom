@@ -1,7 +1,7 @@
 use crate::{
     Frame, TableRange,
     geometry::Affine,
-    list::{ColorStop, Command, DisplayList, Error, Path, PathStyle, Trust, frame_ok},
+    list::{ColorStop, Command, DisplayList, Error, Layer, MAX_COMMANDS, Path, PathStyle, Trust, frame_ok},
     runtime::{Rgba, packed},
 };
 pub use crate::path::coordinate_count;
@@ -83,6 +83,31 @@ pub(crate) use brush::{Shade, Shades};
 mod clip;
 mod overlap;
 
+#[derive(Default)]
+struct Groups {
+    clip: Option<usize>,
+    opacity: Option<usize>,
+    stencil: std::ops::Range<u32>,
+}
+
+impl Groups {
+    fn close(self, commands: &mut Vec<Command>, layers: &mut [Layer]) -> Result<(), Error> {
+        for index in [self.opacity, self.clip].into_iter().flatten() {
+            let count = commands.len() - index - 1;
+            let Command::Group { layer, children } = &mut commands[index] else {
+                return Err(Error::Group);
+            };
+            *children = count as u32;
+            if let Layer::Mask { content, .. } = &mut layers[*layer as usize] {
+                *content = *children;
+                *children += self.stencil.len() as u32;
+                commands.extend(self.stencil.clone().map(Command::Path));
+            }
+        }
+        Ok(())
+    }
+}
+
 impl<'a> VectorDrawing<'a> {
     pub fn from_op(
         pictures: &'a [VectorPicture<'_>],
@@ -163,12 +188,12 @@ impl<'a> VectorDrawing<'a> {
         };
         let mut clips = clip::Clips::new(source, &result.coordinates);
         let mut areas = overlap::Areas::default();
-        let mut stack = vec![(source.nodes.len(), fit(source, frame), 1., [None; 2])];
+        let mut stack = vec![(source.nodes.len(), fit(source, frame), 1., Groups::default())];
         let mut i = 0;
         loop {
             while stack.last().is_some_and(|&(end, ..)| end == i) {
                 if let Some((_, _, _, groups)) = stack.pop() {
-                    Self::close_groups(&mut result.commands, groups)?;
+                    groups.close(&mut result.commands, &mut result.layers)?;
                 }
             }
             if i == source.nodes.len() {
@@ -177,7 +202,7 @@ impl<'a> VectorDrawing<'a> {
             let &(_, parent, mut opacity, _) = stack.last().ok_or(Error::Group)?;
             let mut node = source.nodes[i];
             let mut transform = affine(source, node.transform).then(parent);
-            let mut groups = [None; 2];
+            let mut groups = Groups::default();
             if node.clip >= 0 {
                 match clips.plan(i, transform, tint.is_some())? {
                     clip::Plan::Empty => {
@@ -185,12 +210,45 @@ impl<'a> VectorDrawing<'a> {
                         continue;
                     }
                     clip::Plan::Rect(bounds) => {
-                        groups[0] = Some(result.commands.len());
+                        groups.clip = Some(result.commands.len());
                         result.commands.push(Command::Group {
                             layer: result.layers.len() as u32,
                             children: 0,
                         });
                         result.layers.push(crate::list::Layer::Clip(bounds));
+                    }
+                    clip::Plan::Mask { placement, outlines, bounds } => {
+                        shades.as_deref_mut().ok_or(Error::Effect)?.reserve_mask(bounds)?;
+                        if result.paths.len() + outlines.len() > MAX_COMMANDS {
+                            return Err(Error::Limit);
+                        }
+                        let start = result.paths.len() as u32;
+                        for index in outlines {
+                            let outline = source.clip_nodes[index];
+                            let verbs = TableRange {
+                                start: outline.verb_start as u32,
+                                count: outline.verb_count as u32,
+                            };
+                            let count = coordinate_count(verbs.slice(&result.verbs).ok_or(Error::Index)?)?;
+                            result.paths.push(Path {
+                                verbs,
+                                coordinates: TableRange {
+                                    start: outline.point_start as u32,
+                                    count: count as u32,
+                                },
+                                transform: affine(source, outline.transform).then(placement),
+                                style: PathStyle::Fill { even_odd: outline.is_even_odd },
+                                color: u32::MAX,
+                                gradient: None,
+                            });
+                        }
+                        groups.stencil = start..result.paths.len() as u32;
+                        groups.clip = Some(result.commands.len());
+                        result.commands.push(Command::Group {
+                            layer: result.layers.len() as u32,
+                            children: 0,
+                        });
+                        result.layers.push(Layer::Mask { bounds, content: 0 });
                     }
                     clip::Plan::Cut {
                         outline,
@@ -222,7 +280,7 @@ impl<'a> VectorDrawing<'a> {
             let isolate = filtered || node.opacity < 1.
                 && areas.overlaps(source, &result.coordinates, i, transform, own)?;
             if isolate {
-                groups[1] = Some(result.commands.len());
+                groups.opacity = Some(result.commands.len());
                 result.commands.push(Command::Group {
                     layer: result.layers.len() as u32,
                     children: 0,
@@ -335,7 +393,7 @@ impl<'a> VectorDrawing<'a> {
                     stroke,
                 );
             }
-            Self::close_groups(&mut result.commands, groups)?;
+            groups.close(&mut result.commands, &mut result.layers)?;
         }
         result.list().validate()?;
         Ok(result)
@@ -399,17 +457,6 @@ impl<'a> VectorDrawing<'a> {
             Ok(())
         })?;
         self.list().validate()
-    }
-
-    fn close_groups(commands: &mut [Command], groups: [Option<usize>; 2]) -> Result<(), Error> {
-        for index in groups.into_iter().flatten() {
-            let count = commands.len() - index - 1;
-            let Command::Group { children, .. } = &mut commands[index] else {
-                return Err(Error::Group);
-            };
-            *children = count as u32;
-        }
-        Ok(())
     }
 
     pub fn list(&self) -> DisplayList<'_> {

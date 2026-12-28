@@ -3,7 +3,7 @@ use crate::{
     controls::{
         Point,
         actions::Tap,
-        batch::{Input, TimedInput},
+        batch::{Change, Input, TimedInput},
         wheel::Phase,
     },
     layout::{
@@ -100,7 +100,7 @@ impl Test {
             .unwrap();
     }
 
-    fn send(&mut self, event: Input<'_>) {
+    fn send(&mut self, event: Input<'_>) -> bool {
         let input = TimedInput {
             time: self.surface.now,
             event,
@@ -111,9 +111,8 @@ impl Test {
             window: zero,
             modifiers: 0,
         };
-        self.page
-            .step_inputs(&[], &[input], self.surface, &mut Host, tap)
-            .unwrap();
+        let (_, changes) = self.page.step_inputs(&[], &[input], self.surface, &mut Host, tap).unwrap();
+        changes.contains(&Change::Consumed)
     }
 
     fn point(&self, x: f64, y: f64) -> Point {
@@ -182,17 +181,21 @@ impl Test {
     }
 
     fn wheel_at(&mut self, y: f64, dx: f64, dy: f64, phase: Phase) {
+        self.wheel_with(y, dx, dy, phase, Phase::None, true);
+    }
+
+    fn wheel_with(&mut self, y: f64, dx: f64, dy: f64, phase: Phase, momentum: Phase, precise: bool) -> bool {
         let dx = if self.surface.right_to_left { -dx } else { dx };
         self.send(Input::Wheel {
             point: Point { x: 90., y },
             dx,
             dy,
             phase,
-            momentum: Phase::None,
-            precise: true,
+            momentum,
+            precise,
             modifiers: 0,
             inverted: true,
-        });
+        })
     }
 
     fn lift(&mut self) -> f64 {
@@ -283,9 +286,9 @@ fn wide_titles_scroll_under_the_finger_and_choose_what_is_shown() {
 }
 
 #[test]
-fn a_page_tells_that_it_shows_choices() {
+fn a_page_with_choices_has_no_tab_bar() {
     let test = Test::new(false);
-    assert!(test.page.snapshot().unwrap().has_tabs_or_steps());
+    assert!(!test.page.snapshot().unwrap().has_tab_bar());
 }
 
 #[test]
@@ -422,6 +425,54 @@ fn a_lift_ends_swipes_of_rows_and_views_as_in_swift() {
 }
 
 #[test]
+fn a_glide_moves_what_the_wheel_moved_as_in_swift() {
+    let mut lines = include_str!("../../tests/fixtures/wheel-glide.txt").lines();
+    let text = lines.next().unwrap();
+    let mut wrong = Vec::new();
+    for line in lines {
+        let [right_to_left, steps, expected] = line.split('|').collect::<Vec<_>>()[..] else {
+            panic!("{line}");
+        };
+        let mut test = Test::open(text, right_to_left == "true");
+        for (at, (step, expected)) in steps.split(';').zip(expected.split(';')).enumerate() {
+            let words: Vec<_> = step.split(' ').collect();
+            let n = |i: usize| words[i].parse::<f64>().unwrap();
+            test.wait(0.016);
+            let mut goes_on = expected.ends_with('+');
+            match words[0] {
+                "wait" => _ = test.wait(n(1)),
+                "calm" => test.surface.reduces_motion = true,
+                "lift" => test.wheel_at(0., 0., 0., Phase::Ended),
+                "cancel" => test.wheel_at(0., 0., 0., Phase::Cancelled),
+                "notch" => _ = test.wheel_with(n(1), 0., n(2), Phase::None, Phase::None, false),
+                "turn" => test.wheel_at(n(1), n(2), n(3), Phase::None),
+                "glide" => goes_on = test.wheel_with(n(1), n(2), n(3), Phase::None, Phase::Changed, true),
+                name => _ = test.page.step(&[Event::Handler(name, &[])], &[], test.surface, &mut Host).unwrap(),
+            }
+            test.wait(0.);
+            let page = test.page.snapshot().unwrap();
+            let tree = &page.layout.layout.tree;
+            let offset = |e: u32| match tree.n(e).kind {
+                Kind::Scroll => Some(tree.offset(e).y),
+                Kind::HScroll => Some(tree.offset(e).x),
+                _ => None,
+            };
+            let mut shown: Vec<_> = (0..page.session.instances().len())
+                .filter_map(|i| page.layout.element(i))
+                .filter_map(offset)
+                .collect();
+            shown.push(test.titles_offset());
+            let wanted: Vec<f64> = expected.split(' ').filter_map(|n| n.parse().ok()).collect();
+            if shown.len() != wanted.len() || shown.iter().zip(&wanted).any(|(a, b)| (a - b).abs() > 1e-6) || goes_on != expected.ends_with('+') {
+                wrong.push(format!("rtl {right_to_left} {steps}\n  {at} {step}: {shown:?}, Swift {wanted:?}"));
+                break;
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
+}
+
+#[test]
 fn wide_titles_keep_a_sideways_wheel_from_a_row_that_follows_it() {
     let text = include_str!("../../tests/fixtures/title-rows.txt").trim();
     for right_to_left in [false, true] {
@@ -508,9 +559,10 @@ fn an_arrow_key_goes_on_from_the_step_that_waits() {
             test.send(Input::Key("right"));
         }
     }
+    assert_eq!(test.state()[TAB], "1");
     assert_eq!(test.state()[STEP], "3");
     assert!(!test.wait(0.5));
-    assert_eq!(test.state()[LOG], "s");
+    assert_eq!(test.state()[LOG], "cts");
 }
 
 #[test]
@@ -545,6 +597,27 @@ fn a_step_that_waits_is_dropped_when_its_slider_is_disabled_or_goes_away() {
             test.click(90., 164.);
             test.send(Input::Leave);
             assert_eq!(test.state()[MARK], "2");
+        }
+    }
+}
+
+#[test]
+fn a_held_step_rises_into_a_lens_that_lands_after_the_release() {
+    for right_to_left in [false, true] {
+        for (calm, plain) in [(false, false), (true, false), (false, true)] {
+            let mut test = Test::new(right_to_left);
+            (test.surface.reduces_motion, test.surface.reduces_transparency) = (calm, plain);
+            test.wait(0.);
+            test.press(160., 124.);
+            test.wait(0.4);
+            let glass = test.thumb_look().and_then(|thumb| thumb.glass);
+            assert_eq!(glass.is_some(), !calm && !plain, "{right_to_left} {calm} {plain}");
+            if let Some(glass) = glass {
+                assert!(glass.lift > 0.9 && glass.opacity == 0., "{glass:?}");
+            }
+            test.release(160., 124., false);
+            test.wait(2.);
+            assert!(test.thumb_look().is_none_or(|thumb| thumb.glass.is_none()));
         }
     }
 }
@@ -597,6 +670,10 @@ impl Test {
     }
 
     fn thumb(&self) -> Option<f64> {
+        self.thumb_look().map(|thumb| thumb.position)
+    }
+
+    fn thumb_look(&self) -> Option<crate::display::ThumbLook> {
         let page = self.page.snapshot().unwrap();
         let items = page.session.instances();
         let step = items.iter().find(|i| i.kind == Kind::StepSlider as u8);
@@ -648,6 +725,9 @@ fn the_thumb_follows_the_finger_and_stays_on_the_step_that_waits() {
         assert_eq!((test.thumb(), &*test.state()[STEP]), (Some(2.), "0"));
         test.wait(0.05);
         assert_eq!(test.state()[STEP], "2");
+        assert!(test.wait(0.1));
+        assert_eq!(test.thumb(), Some(2.));
+        test.wait(1.);
         assert!(!test.wait(0.1));
         assert_eq!(test.thumb(), None);
     }
@@ -666,4 +746,46 @@ fn nothing_slides_when_the_system_reduces_motion() {
     test.drag(105., 124.);
     test.release(105., 124., false);
     assert_eq!(test.thumb(), Some(2.));
+}
+
+#[test]
+fn tab_then_arrows_choose_the_neighbouring_segment() {
+    for rtl in [false, true] {
+        let mut test = Test::new(rtl);
+        test.send(Input::Traverse { forward: true });
+        let (next, back) = if rtl {
+            ("left", "right")
+        } else {
+            ("right", "left")
+        };
+        for (key, expected) in [
+            (back, "0"),
+            (next, "1"),
+            (next, "2"),
+            (next, "2"),
+            (back, "1"),
+        ] {
+            test.send(Input::Key(key));
+            assert_eq!(test.state()[TAB], expected);
+        }
+        assert_eq!(test.state()[LOG], "ctctct");
+
+        test.send(Input::Traverse { forward: true });
+        for _ in 0..3 {
+            test.send(Input::Key(next));
+        }
+        assert_eq!(test.state()[WIDE], "3");
+        let s = test.page.snapshot().unwrap();
+        let wide = (0..s.session.instances().len())
+            .filter_map(|i| s.layout.element(i))
+            .filter(|e| s.layout.layout.tree.n(*e).kind == Kind::Segments)
+            .nth(1)
+            .unwrap();
+        assert!(s.display.drawing().unwrap().segment_offset(s.layout, wide) > 0.);
+
+        test.send(Input::Traverse { forward: true });
+        test.busy(true);
+        test.send(Input::Key(next));
+        assert_eq!(test.state()[HELD], "0");
+    }
 }

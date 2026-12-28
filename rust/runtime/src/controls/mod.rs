@@ -21,6 +21,7 @@ pub mod editor_menu;
 pub mod field;
 pub mod field_capture;
 pub mod field_display;
+pub mod field_drag;
 pub mod field_geometry;
 pub mod field_label;
 pub mod field_speech;

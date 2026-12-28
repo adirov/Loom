@@ -15,7 +15,7 @@ final class PieChart {
     var drift = PieChartDrift()
     private var key: Key?
     private var label: (text: String, line: LoomCounterRoll.Line?)?
-    private var totalText: (text: String, limit: CGFloat, generation: Int, line: PieChartTotal<TextBlock>)?
+    private var totalText: (text: String, limit: CGFloat, key: Key?, line: PieChartTotal<TextBlock>)?
 
     static func of(_ e: Element) -> PieChart {
         e.drawn(by: PieChart())
@@ -34,7 +34,7 @@ final class PieChart {
 
     func fittedTotal(_ type: Typesetter) -> PieChartTotal<TextBlock> {
         let text = state.model.text, limit = state.layout.totalLimit
-        if let known = totalText, known.text == text, known.limit == limit, known.generation == type.generation { return known.line }
+        if let known = totalText, known.text == text, known.limit == limit, known.key == key { return known.line }
         let ink = Ink(0, 0, 0)
         let line = PieChartTotal<TextBlock>.fitting(limit) { size, width in
             let face = Painter.pieFace(Double(size))
@@ -44,7 +44,7 @@ final class PieChart {
                 return (block, block.size.width.rounded(.up))
             }
         }
-        totalText = (text, limit, type.generation, line)
+        totalText = (text, limit, key, line)
         return line
     }
 

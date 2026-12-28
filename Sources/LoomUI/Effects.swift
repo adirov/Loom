@@ -66,24 +66,7 @@ struct LoomEffectSublayers {
     }
 }
 
-extension Renderer: LoomShaderHost, LoomMaterialHost, LoomGlassHost {
-    func blendingGlassRole(_ e: Element) -> LoomBlendingGlassRole {
-        let id = ObjectIdentifier(e)
-        return LoomBlendingGlassRole(e, in: (hostView as? LoomView)?.runtime.document,
-                                     isRaised: raised[id] != nil || lowered[id] != nil || scrollRaised[id] != nil || lifted === e)
-    }
-
-    func glassExitFade(_ e: Element, root: Element) -> ((Float) -> CAAnimation)? {
-        switch LoomExit(e, root: root, ownFade: root.style.ownFade, animation: animation) {
-        case let .transition(side, owner):
-            let motion = Self.motion(side, owner: owner)
-            return { Self.play(.side(side, seconds: motion.duration), "opacity", from: $0, to: Float(0), timing: motion.timing) }
-        case let .own(own): return { own.animation(keyPath: "opacity", from: $0, to: Float(0)) }
-        case let .timed(duration): return { CABasicAnimation("opacity", from: $0, to: 0, seconds: duration) }
-        case nil: return nil
-        }
-    }
-
+extension Renderer {
     static func pressGlassMembers(of layer: CALayer, in tier: LoomGlassTier, transform: CATransform3D, spring: LoomSpring?) {
         LoomGlassMemberPress.apply(to: layer, in: tier, transform: transform, spring: spring)
     }

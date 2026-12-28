@@ -253,6 +253,21 @@ impl Report {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum HeldKind {
+    Row,
+    Drag,
+    View,
+}
+
+#[derive(Clone, Debug)]
+pub struct Held {
+    pub kind: HeldKind,
+    pub instance: u32,
+    pub moved: f64,
+    pub samples: Vec<(f64, f64)>,
+}
+
 #[derive(Default)]
 pub struct Stream {
     pub samples: SwipeSamples,

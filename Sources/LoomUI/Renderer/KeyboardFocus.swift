@@ -40,10 +40,7 @@ extension Screen {
             chooseSegment(e, right: name == "right")
             return true
         }
-        let taken = LoomFocusedControlKey.handle(name, on: e, isBusy: isBusy(e), clear: unfocus, activate: {
-            let center = CGPoint(x: e.frame.width / 2, y: e.frame.height / 2)
-            activate(e, center, window(e).apply(center), 0, flipping: e.kind == .toggle ? e : nil)
-        }, adjust: { step(e, by: $0) })
+        let taken = LoomFocusedControlKey.handle(name, on: e, isBusy: isBusy(e), clear: unfocus, activate: { press(e, flipping: e.kind == .toggle ? e : nil) }, adjust: { step(e, by: $0) })
         if taken { hideTooltips(); loom_host_redraw() }
         return taken
     }

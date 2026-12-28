@@ -175,6 +175,11 @@ impl SceneClock {
     }
 }
 
+#[inline(never)]
+fn new_document(trust: Trust) -> Box<DocumentScene> {
+    Box::new(DocumentScene::new(trust))
+}
+
 struct Retained {
     inputs: SceneInputs,
     drawn: Option<Drawn>,
@@ -236,6 +241,23 @@ impl ScenePictures {
 
     pub fn effects(&self) -> &[DocumentEffect] {
         &self.effects
+    }
+
+    pub fn scene_effects(&self) -> Vec<crate::bindings::SceneEffect> {
+        self.effects
+            .iter()
+            .filter_map(|effect| {
+                let program = crate::shader_code::Program::new(&effect.words)?;
+                (program.work_per_pixel() <= crate::shader_code::MOST_EFFECT_WORK).then(|| {
+                    crate::bindings::SceneEffect {
+                        name: effect.name.clone(),
+                        program: 0,
+                        words: effect.words.as_slice().into(),
+                        reaches: effect.reaches,
+                    }
+                })
+            })
+            .collect()
     }
 
     fn keep_effect(&mut self, session: &Session<'_>, name: &Arc<str>) {
@@ -441,7 +463,7 @@ impl ScenePictures {
                         models: 0,
                         dark: snapshot.layout.theme.dark,
                         world: Arc::new(World(Mutex::new(Live {
-                            document: DocumentScene::new(trust),
+                            document: new_document(trust),
                             clock: SceneClock { last: now, interval: 0. },
                             size: [0.; 2],
                             moved: false,

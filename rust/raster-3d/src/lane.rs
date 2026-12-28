@@ -14,7 +14,7 @@ pub(crate) struct Lane {
     centers: Vec<u32>,
     pub(crate) samples: Vec<[u32; 4]>,
     seen: Vec<Seen>,
-    spots: Spots,
+    spots: Box<Spots>,
     pub(crate) tray: Tray,
     pub(crate) shades: Shades,
     events: crate::layers::Events,
@@ -106,7 +106,7 @@ impl Pass<'_> {
 
 impl Lane {
     pub fn bytes(&self) -> usize {
-        self.events.bytes()
+        size_of::<Spots>() + self.events.bytes()
             + 16 * (self.depth.capacity() + self.owner.capacity() + self.samples.capacity())
             + 4 * self.centers.capacity()
             + size_of::<Seen>() * self.seen.capacity()

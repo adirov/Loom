@@ -4,19 +4,21 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-private final class SpriteLayer: LoomHostedLayer {
-    let layer = CALayer()
-    func update(_ element: Element, size: CGSize, scale: CGFloat, space: CGColorSpace, theme: LoomTheme) {}
-}
-
 final class LoomLayerHostPlaneTests: XCTestCase {
-    private func reaches(_ layer: CALayer?, _ ancestor: CALayer) -> Bool {
-        var current = layer
-        while let x = current {
-            if x === ancestor { return true }
-            current = x.superlayer
+    func testALoopingEmitterKeepsItsHostedMediaAndLoadingMask() throws {
+        let doc = try document("""
+        ZStack {
+            Particles(image: "star", birthRate: 6, lifetime: 1.5).frame(width: 20, height: 20)
+            Media("status").frame(width: 16, height: 16)
+            Rect().fill(.accent).frame(width: 16, height: 16).mask { Image("peer:mask").frame(width: 16, height: 16) }
         }
-        return false
+        """)
+        let images = FakeImageSource(), media = LoomHostedArtwork(CALayer())
+        let host = LoomLayerHost(document: doc, size: CGSize(width: 20, height: 20), images: images, layers: { _ in media }, trust: .app)
+        host.playsMedia = true
+        XCTAssertTrue(media.layer.isDescendant(of: host.layer))
+        XCTAssertTrue(media.isPlayable)
+        XCTAssertEqual(images.loads.map(\.name), ["peer:mask"])
     }
 
     private let planes = """
@@ -42,35 +44,31 @@ final class LoomLayerHostPlaneTests: XCTestCase {
     func testAboveNativesDrawsInPlaceUntilTheOwnerTakesTheForeground() throws {
         let host = LoomLayerHost(document: try document(planes), initialState: ["front": .list([.string("a")])], size: CGSize(width: 100, height: 100), scale: 2)
         let inPlace = try XCTUnwrap(host.element(id: "sprite:a")?.renderObject as? CALayer)
-        XCTAssertTrue(reaches(inPlace, host.layer))
+        XCTAssertTrue(inPlace.isDescendant(of: host.layer))
         let foreground = host.foreground
         host.updateNow()
         let raised = try XCTUnwrap(host.element(id: "sprite:a")?.renderObject as? CALayer)
-        XCTAssertTrue(reaches(raised, foreground))
-        XCTAssertFalse(reaches(raised, host.layer))
+        XCTAssertTrue(raised.isDescendant(of: foreground))
+        XCTAssertFalse(raised.isDescendant(of: host.layer))
         XCTAssertEqual(foreground.convert(raised.bounds, from: raised).origin, CGPoint(x: 30, y: 40))
         XCTAssertTrue((foreground.sublayers ?? []).allSatisfy { !$0.masksToBounds }, "a foreground subtree without a clip() ancestor draws past the host's bounds as it would in place")
     }
 
     func testAHostedLayerFollowsItsKeyBetweenTheContentAndTheForegroundInOneFlush() throws {
-        let shared = SpriteLayer()
+        let shared = LoomHostedArtwork(CALayer(), playsMedia: false)
         let host = LoomLayerHost(document: try document(planes), initialState: ["back": .list([.string("gift")])], size: CGSize(width: 100, height: 100),
                                  layers: { $0.style.image == "gift" ? shared : nil }, scale: 2)
         let foreground = host.foreground
         host.updateNow()
-        XCTAssertTrue(reaches(shared.layer, host.layer))
-        host.set("back", .list([]))
-        host.set("front", .list([.string("gift")]))
-        host.updateNow()
-        let front = try XCTUnwrap(host.element(id: "sprite:gift")?.renderObject as? CALayer)
-        XCTAssertTrue(shared.layer.superlayer === front)
-        XCTAssertTrue(reaches(shared.layer, foreground))
-        host.set("front", .list([]))
-        host.set("back", .list([.string("gift")]))
-        host.updateNow()
-        let back = try XCTUnwrap(host.element(id: "sprite:gift")?.renderObject as? CALayer)
-        XCTAssertTrue(shared.layer.superlayer === back)
-        XCTAssertTrue(reaches(shared.layer, host.layer))
+        XCTAssertTrue(shared.layer.isDescendant(of: host.layer))
+        for (from, to, plane) in [("back", "front", foreground), ("front", "back", host.layer)] {
+            host.set(from, .list([]))
+            host.set(to, .list([.string("gift")]))
+            host.updateNow()
+            let owner = try XCTUnwrap(host.element(id: "sprite:gift")?.renderObject as? CALayer)
+            XCTAssertTrue(shared.layer.superlayer === owner)
+            XCTAssertTrue(shared.layer.isDescendant(of: plane))
+        }
     }
 
     func testSlotsPlaceBothPlanesInOneCoordinateSpaceAndDeliverHostPoints() throws {

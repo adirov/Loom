@@ -4,11 +4,14 @@ mod proof_pictures;
 mod symbol_fill;
 use super::{loom_image_session, runtime_samples::Samples, still, symbol};
 use loom_render::{
+    Frame,
     geometry::Affine,
     list::{Error, Revision},
     page_images::{ImageAsset, PageImages},
     page_paint::ImageRequest,
+    placement::Placement,
     runtime::{KeptRange, Size, Snapshot},
+    stand_in::StandIn,
 };
 use safer_ffi::prelude::*;
 use std::{cell::Cell, collections::{HashMap, HashSet}, rc::Rc};
@@ -23,10 +26,15 @@ pub struct HostPicture {
     pub ticket: u64,
     pub template: bool,
     pub has_tint: bool,
+    pub is_hosted: bool,
     pub fallback_tint: u32,
 }
 
 impl HostPicture {
+    pub fn placeholder(&self) -> Option<u32> {
+        (self.id == 0 && self.has_tint && self.fallback_tint & 255 != 0).then_some(self.fallback_tint)
+    }
+
     pub fn is_inked(&self) -> bool {
         self.has_tint && self.fallback_tint == 0
     }
@@ -55,6 +63,27 @@ impl Asked {
         let [width, height] = self.size.map(f64::from_bits);
         let picture = resolve(name.as_ref().into(), mode.as_ref().into(), width, height, f64::from_bits(self.scale), self.current);
         (picture.id != 0).then_some(picture)
+    }
+}
+
+thread_local! { static CHILD: Cell<u64> = const { Cell::new(0) }; }
+
+#[ffi_export]
+pub fn loom_host_page_image_child() -> u64 {
+    CHILD.get()
+}
+
+pub(crate) struct ChildImages(u64);
+
+impl ChildImages {
+    pub(crate) fn enter(handle: u64) -> Self {
+        Self(CHILD.replace(handle))
+    }
+}
+
+impl Drop for ChildImages {
+    fn drop(&mut self) {
+        CHILD.set(self.0);
     }
 }
 
@@ -132,12 +161,16 @@ struct HostRequest {
 }
 
 impl HostRequest {
-    fn answered(name: &str, mode: &str, size: [f64; 2], scale: f64, current: u32) -> Option<Self> {
+    fn answered(name: &str, mode: &str, size: [f64; 2], scale: f64, current: u32, missing: &mut HostPicture) -> Option<Self> {
         let name = char_p::Box::try_from(name.to_string()).ok()?;
         let mode = char_p::Box::try_from(mode.to_string()).ok()?;
         let mut request = Self { name, mode, size, scale, current, answer: HostPicture::default() };
         request.answer = request.ask();
-        (request.answer.id != 0).then_some(request)
+        if request.answer.id == 0 {
+            *missing = request.answer;
+            return None;
+        }
+        Some(request)
     }
 
     fn ask(&self) -> HostPicture {
@@ -166,6 +199,7 @@ struct Hold {
 pub struct NamedPictures {
     session: u64,
     pub proof_appearance: Option<bool>,
+    pub stands_in: bool,
     catalog: std::collections::HashMap<(bool, String), HostPicture>,
     symbols: HashMap<SymbolKey, Symbol>,
     origin: Origin,
@@ -176,9 +210,11 @@ pub struct NamedPictures {
     slot_images: Vec<still::DerivedImage>,
     samples: Samples,
     reported: HashSet<String>,
+    grouped: Vec<u32>,
     pub missing: std::collections::BTreeSet<String>,
     revision: Option<Revision>,
     absent: HashMap<Asked, Rc<Cell<u64>>>,
+    pending_gray: Vec<u32>,
     arrivals: u64,
 }
 
@@ -217,6 +253,14 @@ impl NamedPictures {
     }
 
     pub fn has_arrived(&mut self) -> bool {
+        if !self.pending_gray.is_empty()
+            && self.pending_gray.iter().any(|&id| self.samples.gray(id).is_some())
+        {
+            self.pending_gray.clear();
+            self.revision = None;
+            self.arrivals += 1;
+            return true;
+        }
         let Some(resolve) = RESOLVE.get() else { return false };
         let Some(picture) = self.absent.iter().filter(|(_, used)| used.get() == self.frame).find_map(|(asked, _)| asked.answer(resolve)) else { return false };
         if picture.ticket != 0 {
@@ -290,6 +334,9 @@ impl NamedPictures {
         if super::loom_image_stamp(hold.id) != hold.stamp {
             return None;
         }
+        if matches!(&origin, Origin::Host(request) if request.answer.is_hosted) {
+            self.grouped.push(hold.id);
+        }
         self.holds.push(Hold { origin, ..*hold });
         Some(self.holds.len() as u32 - 1)
     }
@@ -324,11 +371,16 @@ impl NamedPictures {
             self.frame += 1;
             self.samples.begin_frame();
             self.missing.clear();
+            self.pending_gray.clear();
             self.absent.retain(|_, used| used.get() == last);
         }
-        rows.prepare_kept(page, Affine::IDENTITY, kept, self, Self::keep, |pictures, request, instance| {
+        self.grouped.clear();
+        let is_new = rows.prepare_kept(page, Affine::IDENTITY, kept, self, Self::keep, |pictures, request, instance| {
             pictures.resolve_row(request, page, instance)
         })?;
+        if is_new {
+            std::mem::swap(&mut rows.grouped, &mut self.grouped);
+        }
         self.revision = Some(revision);
         Ok(())
     }
@@ -473,6 +525,23 @@ impl NamedPictures {
         (self.proof(name, dark), false)
     }
 
+    fn stand_in(
+        &mut self,
+        request: &ImageRequest<'_>,
+        scale: f64,
+        (page, instance): (&Snapshot<'_, '_>, Option<u32>),
+    ) -> Option<HostPicture> {
+        let instance = page.session.instances().get(instance? as usize)?;
+        if instance.kind != loom_render::Kind::Image as u8 {
+            return None;
+        }
+        let Frame { width, height, .. } = request.shape.frame;
+        let dot = StandIn::dot(Size { width, height }, scale, request.accent_rgba)?;
+        let made = still::loom_image_derive(dot.bgra.as_slice().into(), dot.width);
+        self.owned.push(made);
+        Some(HostPicture { id: made.id, ticket: made.ticket, width, height, ..Default::default() })
+    }
+
     fn resolve(
         &mut self,
         request: &mut ImageRequest<'_>,
@@ -488,9 +557,16 @@ impl NamedPictures {
         let emoji = request.inline_emoji.then(|| format!("emoji:{}", request.name));
         let own = (emoji.is_none() || request.name.contains(':')).then_some((request.name.as_ref(), request.mode.as_ref()));
         let asks = own.into_iter().chain(emoji.as_deref().map(|name| (name, "")));
+        let gray = request.grayscale && request.tint_rgba.is_none();
+        let current = if gray {
+            loom_render::sampling::gray_rgba(request.current_rgba)
+        } else {
+            request.current_rgba
+        };
+        let mut missing = HostPicture::default();
         let host = asks
             .clone()
-            .find_map(|(name, mode)| HostRequest::answered(name, mode, [width, height], scale, request.current_rgba));
+            .find_map(|(name, mode)| HostRequest::answered(name, mode, [width, height], scale, current, &mut missing));
         let mut image = host.as_ref().map(|host| host.answer).unwrap_or_default();
         self.owned.extend(ticket(image));
         if image.ticket != 0 && request.bitmap {
@@ -504,7 +580,7 @@ impl NamedPictures {
                     mode: mode.to_string(),
                     size: [width, height].map(f64::to_bits),
                     scale: scale.to_bits(),
-                    current: request.current_rgba,
+                    current,
                 }).or_default();
                 used.set(self.frame);
                 absent = Some(used.clone());
@@ -516,6 +592,7 @@ impl NamedPictures {
                 return Ok(None);
             }
         }
+        let is_vector = image.ticket != 0;
         let mut hosted = false;
         if image.id == 0 && let Some(dark) = self.proof_appearance {
             #[cfg(feature = "capture")]
@@ -560,25 +637,71 @@ impl NamedPictures {
         }
         if image.id == 0 {
             let name = request.name.as_ref();
-            self.missing.insert(name.to_owned());
-            if self.proof_appearance.is_none() && self.reported.insert(name.to_owned()) {
+            if !self.stands_in {
+                self.missing.insert(name.to_owned());
+            }
+            if (self.stands_in || self.proof_appearance.is_none()) && self.reported.insert(name.to_owned()) {
                 eprintln!("missing picture {name:?}");
             }
-            return Ok(None);
+            if self.stands_in {
+                let Some(dot) = source.and_then(|source| self.stand_in(request, scale, source)) else {
+                    return Ok(None);
+                };
+                request.placement = Placement::Stretch;
+                image = dot;
+            } else {
+                if request.bitmap || self.proof_appearance.is_some() || source.is_some_and(|(_, instance)| instance.is_none()) {
+                    return Ok(None);
+                }
+                return Ok(missing.placeholder().map(|color| ImageAsset {
+                    handle: 0,
+                    size: Size { width: frame.width, height: frame.height },
+                    tint: Some(color),
+                    time: 0.,
+                    grows: 1.,
+                    viewport: None,
+                }));
+            }
         }
-        let tint = request.tint_rgba.or_else(|| {
-            (image.template && !request.original_colors).then_some(request.accent_rgba)
-        }).or(image.has_tint.then_some(image.fallback_tint)).filter(|_| !image.is_inked());
+        let tint = request
+            .tint_rgba
+            .or_else(|| {
+                (image.template && !request.original_colors).then_some(if gray {
+                    loom_render::sampling::gray_rgba(request.accent_rgba)
+                } else {
+                    request.accent_rgba
+                })
+            })
+            .or(image.has_tint.then_some(if gray {
+                loom_render::sampling::gray_rgba(image.fallback_tint)
+            } else {
+                image.fallback_tint
+            }))
+            .filter(|_| !image.is_inked());
+        let hosted = hosted || image.is_hosted;
+        if hosted && matches!(request.placement, Placement::Viewport(_)) {
+            request.placement = Placement::Fill;
+        }
         let mut id = image.id;
+        let mut pending_gray = false;
         if hosted {
             request.sampling = Default::default();
-        } else if request.grayscale && tint.is_none() {
-            id = self.samples.gray(id).unwrap_or(id);
+        } else if gray && tint.is_none() {
+            match self.samples.gray(id) {
+                Some(grayed) => id = grayed,
+                None => {
+                    pending_gray = true;
+                    self.pending_gray.push(id);
+                }
+            }
         }
-        if id != image.id {
+        if id != image.id || pending_gray {
             self.origin = Origin::Other;
         } else if let Some(host) = host.filter(|host| host.answer.id == id && host.answer.ticket == 0) {
             self.origin = Origin::Host(host);
+        }
+        if hosted || image.is_hosted || is_vector {
+            self.grouped.push(id);
         }
         Ok(Some(ImageAsset {
             handle: id,
@@ -603,7 +726,28 @@ impl Drop for NamedPictures {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use loom_render::{Frame, list::BoxShape, text::Value};
+    use loom_render::{Frame, list::BoxShape, placement::Placement, text::Value};
+
+    #[test]
+    fn image_requests_keep_their_child_during_nested_preparation() {
+        extern "C" fn owner(_: char_p::Raw, _: char_p::Raw, _: f64, _: f64, _: f64, _: u32) -> HostPicture {
+            HostPicture { ticket: loom_host_page_image_child(), ..Default::default() }
+        }
+        let previous = MEDIA.replace(Some(owner));
+        let request = || slot_picture("icon", "fit", 20., 20., 1., 0., 0).ticket;
+        assert_eq!(request(), 0);
+        {
+            let _first = ChildImages::enter(18);
+            assert_eq!(request(), 18);
+            {
+                let _next = ChildImages::enter(21);
+                assert_eq!(request(), 21);
+            }
+            assert_eq!(request(), 18);
+        }
+        assert_eq!(request(), 0);
+        MEDIA.set(previous);
+    }
 
     #[test]
     fn hosted_slots_only_take_matching_sized_variants_and_borrow_the_catalog_ticket() {
@@ -719,6 +863,71 @@ mod tests {
     }
 
     #[test]
+    fn only_a_picture_of_the_page_itself_is_attached_to_its_scroll_view() {
+        let mut pictures = NamedPictures::default();
+        pictures.proof_appearance = Some(false);
+        for (name, id) in [("own", 1), ("\x1f4038000000000000x4038000000000000\x1flive", 2)] {
+            pictures.catalog.insert((false, name.into()), HostPicture { id, width: 48., height: 24., ..Default::default() });
+        }
+        let attached = Placement::parse("viewport 0 0 48 96").unwrap();
+        for (name, placement) in [("own", attached), ("live", Placement::Fill)] {
+            let mut image = ImageRequest { name: name.into(), placement: attached, ..request() };
+            assert!(pictures.resolve(&mut image, 1., None).unwrap().is_some());
+            assert_eq!(image.placement, placement, "{name}");
+        }
+    }
+
+    #[test]
+    fn hosted_art_keeps_its_own_pixels_even_without_a_sized_catalog_entry() {
+        let _guard = super::super::tests::exclusive();
+        let bitmap = crate::desktop::runtime_render::resources::DecodedPicture::rgba(1, 1, &[255, 0, 0, 255]).unwrap();
+        let id = bitmap.handle().unwrap();
+        let mut pictures = NamedPictures::default();
+        pictures.proof_appearance = Some(false);
+        pictures.catalog.insert((false, "live".into()), HostPicture { id, width: 1., height: 1., is_hosted: true, ..Default::default() });
+        let mut image = ImageRequest {
+            name: "live".into(),
+            placement: Placement::parse("viewport 0 0 48 96").unwrap(),
+            grayscale: true,
+            sampling: loom_render::sampling::Sampling::Nearest,
+            ..request()
+        };
+        assert_eq!(pictures.resolve(&mut image, 1., None).unwrap().unwrap().handle, id);
+        assert_eq!(image.placement, Placement::Fill);
+        assert_eq!(image.sampling, loom_render::sampling::Sampling::Linear);
+    }
+
+    #[test]
+    fn a_missing_host_picture_keeps_its_track_until_real_pixels_arrive() {
+        let _guard = super::super::tests::exclusive();
+        extern "C" fn waiting(_: char_p::Raw, _: char_p::Raw, width: f64, height: f64, _: f64, _: u32) -> HostPicture {
+            HostPicture { width, height, has_tint: true, fallback_tint: 0xbbccdd99, ..Default::default() }
+        }
+        extern "C" fn ready(_: char_p::Raw, _: char_p::Raw, width: f64, height: f64, _: f64, _: u32) -> HostPicture {
+            HostPicture { id: 7, width, height, ..Default::default() }
+        }
+        let previous = RESOLVE.replace(Some(waiting));
+        let mut images = NamedPictures::default();
+        images.session = loom_image_session();
+        let mut image = request();
+        image.tint_rgba = Some(0xff0000ff);
+        let asset = images.resolve(&mut image, 1., None).unwrap().unwrap();
+        assert_eq!((asset.size.width, asset.size.height, asset.tint), (24., 24., Some(0xbbccdd99)));
+        assert_eq!(asset.handle, 0);
+        assert!(images.owned.is_empty());
+        let slot = images.slot("missing", "fill", 36., 19., 1., 0., 0);
+        assert_eq!(slot.placeholder(), Some(0xbbccdd99));
+        assert_eq!((slot.width, slot.height), (36., 19.));
+        image.optional = true;
+        assert!(images.resolve(&mut image, 1., None).unwrap().is_none());
+        assert!(!images.has_arrived());
+        RESOLVE.set(Some(ready));
+        assert!(images.has_arrived());
+        assert_eq!(images.resolve(&mut image, 1., None).unwrap().unwrap().handle, 7);
+        RESOLVE.set(previous);
+    }
+
+    #[test]
     fn missing_images_leave_other_named_images_drawable() {
         let _guard = super::super::tests::exclusive();
         let mut images = NamedPictures::default();
@@ -798,5 +1007,58 @@ mod tests {
         assert_eq!(images.symbols.len(), 2);
         images.release();
         assert!(images.symbols.is_empty());
+    }
+
+    #[test]
+    fn pending_grayscale_reloads_once_pixels_arrive() {
+        let _guard = super::super::tests::exclusive();
+        let id = crate::desktop::media::hosted::loom_image_create();
+        assert!(id > 0);
+        let mut images = NamedPictures::default();
+        images.session = loom_image_session();
+        images.proof_appearance = Some(false);
+        images.catalog.insert((false, "cover".into()), HostPicture { id, width: 2., height: 1., ..Default::default() });
+        let mut req = ImageRequest { name: "cover".into(), grayscale: true, ..request() };
+        assert_eq!(images.resolve(&mut req, 1., None).unwrap().unwrap().handle, id);
+        assert_eq!(images.pending_gray, vec![id]);
+        assert!(!images.has_arrived());
+        let rgba = [255u8, 0, 0, 255, 255, 0, 0, 255];
+        assert!(crate::desktop::media::hosted::loom_image_push(id, 2, 1, Some(rgba.as_slice().into())));
+        assert!(images.has_arrived());
+        assert!(images.pending_gray.is_empty());
+        let gray_id = images.resolve(&mut req, 1., None).unwrap().unwrap().handle;
+        assert_ne!(gray_id, id);
+        let mut out = [0u8; 8];
+        assert!(still::loom_image_read(gray_id, out.as_mut_slice().into()));
+        assert_eq!(out, [0x82, 0x82, 0x82, 255, 0x82, 0x82, 0x82, 255]);
+        crate::desktop::media::hosted::loom_image_close(id);
+    }
+
+    #[test]
+    fn grayscale_grays_current_color_and_template_tint_unless_explicit_tint() {
+        let _guard = super::super::tests::exclusive();
+        thread_local! { static SEEN_CURRENT: Cell<u32> = const { Cell::new(0) }; }
+        extern "C" fn capture(_: char_p::Raw, _: char_p::Raw, width: f64, height: f64, _: f64, current: u32) -> HostPicture {
+            SEEN_CURRENT.set(current);
+            HostPicture { id: 9, width, height, template: true, ..Default::default() }
+        }
+        let previous = RESOLVE.replace(Some(capture));
+        let mut images = NamedPictures::default();
+        images.session = loom_image_session();
+        let mut req = ImageRequest {
+            name: "own".into(),
+            current_rgba: 0xff0000ff,
+            accent_rgba: 0xff0000ff,
+            grayscale: true,
+            ..request()
+        };
+        let asset = images.resolve(&mut req, 1., None).unwrap().unwrap();
+        assert_eq!(SEEN_CURRENT.get(), 0x828282ff);
+        assert_eq!(asset.tint, Some(0x828282ff));
+        req.tint_rgba = Some(0x00ff00ff);
+        let tinted = images.resolve(&mut req, 1., None).unwrap().unwrap();
+        assert_eq!(SEEN_CURRENT.get(), 0xff0000ff);
+        assert_eq!(tinted.tint, Some(0x00ff00ff));
+        RESOLVE.set(previous);
     }
 }

@@ -1,4 +1,4 @@
-use super::field::TextEdit;
+use super::{field::TextEdit, field_drag::FieldHold};
 use crate::display::{Display, DisplayLayer, Ink, Op, Rgba, Theme};
 use crate::model::Frame;
 use std::ops::Range;
@@ -81,6 +81,7 @@ pub struct ActiveField {
     pub prefix: String,
     pub caret: Option<Rgba>,
     pub token: Option<super::token_input::TokenKey>,
+    pub hold: FieldHold,
 }
 
 impl ActiveField {

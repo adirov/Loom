@@ -1,4 +1,5 @@
 use super::box_model::Size;
+use super::drafts::{Draft, DraftField};
 use super::engine::{Layout, Measurer, TextAnswer};
 use super::flights::Flights;
 use super::geometry::{Report, Target};
@@ -15,7 +16,7 @@ use crate::display::{
     Defaults, EffectTable, Effects, GradientSpace, GradientSpaces, HostWallpaper, Ink,
     MotionLimits, Movers, Paint, Pose, Reach, Rgba, Theme,
 };
-use crate::controls::Point;
+use crate::controls::{Point, code_entry::TypedCode, field_drag::FieldHold, field_style::FieldHost};
 use crate::identity::InstanceId;
 use crate::access::TextLink;
 use crate::model::{Frame, Value};
@@ -210,10 +211,11 @@ impl TextSpot {
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum TextPress {
     Hidden,
     Link(String),
+    Action(Box<crate::controls::text_actions::TextActionHit>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -285,6 +287,8 @@ pub trait TextHost {
     fn link_frames(&mut self, _: TextSpot, links: &[TextLink], _: &Session<'_>) -> Vec<Option<Frame>> {
         vec![None; links.len()]
     }
+    fn pointer_action(&self) -> Option<&crate::controls::text_actions::TextActionHit> { None }
+
     fn text_press(&mut self, spot: TextSpot, session: &Session<'_>) -> Option<TextPress> {
         self.text_link(spot, session).map(TextPress::Link)
     }
@@ -321,10 +325,13 @@ pub struct ImageItem<'a> {
 }
 
 pub struct PageLayout {
-    pub layout: Layout,
-    drafts: Vec<(crate::identity::InstanceId, String)>,
+    pub layout: Box<Layout>,
+    drafts: Vec<Draft>,
+    pub(crate) codes: Vec<TypedCode>,
     pub row_keep: Option<f64>,
+    pub(crate) keeps_rows: bool,
     pub reduces_transparency: bool,
+    pub fields: FieldHost,
     pub nearest_rows_only: bool,
     pub(super) overscan: Option<super::overscan::Overscan>,
     pub builds_rows_later: bool,
@@ -338,6 +345,7 @@ pub struct PageLayout {
     pub(super) inset_scroll: u32,
     pub(crate) spaces: GradientSpaces,
     pub(crate) outline: Option<super::focus_outline::FocusOutline>,
+    pub(crate) field_hold: Option<(InstanceId, FieldHold)>,
     pub(super) open_searches: Vec<InstanceId>,
     pub(crate) search_turns: Vec<(InstanceId, f64)>,
     pub(super) misspelled: Vec<super::Misspelled>,
@@ -361,6 +369,7 @@ pub struct PageLayout {
     pub(crate) movers: Movers,
     pub(crate) row_flights: Vec<crate::display::RowFlight>,
     pub(crate) row_drag: Option<Box<crate::page::row_drag::RowDrag>>,
+    pub(crate) given_rows: Option<Vec<crate::controls::reveal::RowState>>,
     pub(crate) matching: crate::display::Matches,
     pub(crate) tilts: crate::display::pointer_tilt::Tilts,
     pub(crate) answers: crate::display::Answers,
@@ -385,6 +394,7 @@ pub struct PageLayout {
     pub(crate) pinned: Vec<(u32, Vec<super::window::PinnedRow>)>,
     pub structural_animation: f64,
     pub(crate) animates: bool,
+    pub(crate) host_animates: bool,
     pub(crate) load_more: super::load_more::LoadMore,
     pub(crate) sprite_notes: Vec<crate::display::SpriteNote>,
     pub(crate) page_offset: Option<f64>,
@@ -497,10 +507,13 @@ impl PageLayout {
 impl Default for PageLayout {
     fn default() -> Self {
         Self {
-            layout: Layout::default(),
+            layout: Box::default(),
             drafts: Vec::new(),
+            codes: Vec::new(),
             row_keep: None,
+            keeps_rows: false,
             reduces_transparency: false,
+            fields: FieldHost::PLAIN,
             overscan: None,
             nearest_rows_only: false,
             builds_rows_later: false,
@@ -514,6 +527,7 @@ impl Default for PageLayout {
             inset_scroll: NIL,
             spaces: Default::default(),
             outline: None,
+            field_hold: None,
             open_searches: Vec::new(),
             search_turns: Vec::new(),
             misspelled: Vec::new(),
@@ -535,6 +549,7 @@ impl Default for PageLayout {
             movers: Movers::default(),
             row_flights: Vec::new(),
             row_drag: None,
+            given_rows: None,
             matching: Default::default(),
             tilts: Default::default(),
             answers: Default::default(),
@@ -559,6 +574,7 @@ impl Default for PageLayout {
             pinned: Vec::new(),
             structural_animation: 0.0,
             animates: false,
+            host_animates: false,
             load_more: Default::default(),
             sprite_notes: Vec::new(),
             page_offset: None,
@@ -1051,22 +1067,33 @@ impl PageLayout {
 
     pub fn content_into(&self, session: &Session<'_>, instance: u32, text: &mut String) -> Result<Value> {
         let instance = session.instances().get(instance as usize).ok_or(Error::InvalidReference)?;
-        let props = instance.properties.slice(session.properties());
+        let props = instance.properties.slice(session.properties()).ok_or(Error::InvalidReference)?;
         let kind = Kind::from_code(instance.kind).unwrap_or(Kind::Group);
-        let spans = content_into(session.values(), kind, props.ok_or(Error::InvalidReference)?, text)?;
-        if (is_field(kind) || kind == Kind::TextField)
-            && let Some((_, draft)) = self.drafts.iter().find(|d| d.0 == instance.identity)
-        {
-            text.clone_from(draft);
+        let spans = content_into(session.values(), kind, props, text)?;
+        if (is_field(kind) || kind == Kind::TextField) && !self.drafts.is_empty() {
+            let field = DraftField::of(session.values(), instance.identity, props);
+            if let Some(draft) = self.drafts.iter().find(|draft| draft.field == field) {
+                text.clone_from(&draft.text);
+            }
         }
         Ok(spans)
     }
 
-    pub(crate) fn keep_draft(&mut self, identity: crate::identity::InstanceId, text: &str) {
-        match self.drafts.iter_mut().find(|d| d.0 == identity) {
-            Some(draft) => text.clone_into(&mut draft.1),
-            None => self.drafts.push((identity, text.to_owned())),
+    pub(crate) fn names_draft(&self, session: &Session<'_>, instance: u32) -> Result<bool> {
+        let instance = session.instances().get(instance as usize).ok_or(Error::InvalidReference)?;
+        let props = instance.properties.slice(session.properties()).ok_or(Error::InvalidReference)?;
+        Ok(matches!(DraftField::of(session.values(), instance.identity, props), DraftField::Named(_)))
+    }
+
+    pub(crate) fn keep_draft(&mut self, session: &Session<'_>, instance: u32, text: &str) -> Result<()> {
+        let instance = session.instances().get(instance as usize).ok_or(Error::InvalidReference)?;
+        let props = instance.properties.slice(session.properties()).ok_or(Error::InvalidReference)?;
+        let field = DraftField::of(session.values(), instance.identity, props);
+        match self.drafts.iter_mut().find(|draft| draft.field == field) {
+            Some(draft) => text.clone_into(&mut draft.text),
+            None => self.drafts.push(Draft { field, text: text.to_owned() }),
         }
+        Ok(())
     }
 
     pub(crate) fn dusts_words(&self, e: u32) -> bool {
@@ -1150,7 +1177,7 @@ impl PageLayout {
         Ok(())
     }
 
-    pub(crate) fn serial(&self) -> u64 {
+    pub fn serial(&self) -> u64 {
         self.serial
     }
 
@@ -1395,7 +1422,7 @@ impl PageLayout {
             .find(|&e| self.bound[e as usize].identity == id)
     }
 
-    pub(super) fn ensure_by_identity(&mut self) {
+    pub(crate) fn ensure_by_identity(&mut self) {
         if self.by_identity_synced {
             return;
         }
@@ -1407,7 +1434,7 @@ impl PageLayout {
         self.by_identity_synced = true;
     }
 
-    pub(crate) fn is_hidden(&self, mut e: u32) -> bool {
+    pub fn is_hidden(&self, mut e: u32) -> bool {
         let tree = &self.layout.tree;
         while e != NIL && !tree.style(e).has(flag::HIDDEN) {
             e = tree.n(e).parent;
@@ -1614,7 +1641,7 @@ impl PageLayout {
                 self.structural_animation = duration;
             }
             self.pictures = doc.vectors().len();
-            self.animates = facts.animates;
+            self.animates = facts.animates || self.host_animates;
         }
         let instances = session.instances();
         let all = self.dirty.all;
@@ -2026,6 +2053,10 @@ impl PageLayout {
         }
         if kind == Kind::Text && hides_words(session.values(), props)? != (side & side::HIDDEN_WORDS != 0) {
             side ^= side::HIDDEN_WORDS;
+        }
+        if kind == Kind::PieChart && !self.native_loops {
+            self.counters.update(e, next.effects.as_ref().and_then(|fx| fx.pie()).map_or("", |pie| &pie.text));
+            side |= side::COUNTER;
         }
         if matches!(kind, Kind::Chart | Kind::ChartPreview | Kind::ChartLegend) {
             self.charts.update(e, kind, session.values(), props);

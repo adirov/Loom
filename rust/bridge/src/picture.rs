@@ -16,12 +16,34 @@ pub(crate) fn quote(
     secondary: u64,
     tertiary: u64,
 ) -> Option<Vec<u8>> {
+    quote_slice(width, height, points, radius, bar_width, header_height, fill, header, tint, secondary, tertiary,
+                [0., 0., points[0], points[1]])
+}
+
+pub(crate) fn quote_slice(
+    width: usize,
+    height: usize,
+    points: [f64; 2],
+    radius: f64,
+    bar_width: f64,
+    header_height: f64,
+    fill: u32,
+    header: u32,
+    tint: u32,
+    secondary: u64,
+    tertiary: u64,
+    clip: [f64; 4],
+) -> Option<Vec<u8>> {
     use loom_render::{
         Frame, geometry::Affine, list::Error,
         picture_layer::{Cap, CornerClip, Element, Join, Pen, PictureLayer},
         quote_bar::QuoteBar,
     };
-    if !points.into_iter().all(|v| v.is_finite() && v > 0. && v <= 8192.)
+    let [x, y, wide, tall] = clip;
+    if !points.into_iter().all(|v| v.is_finite() && v > 0. && v < 1_000_000.)
+        || ![x, y].into_iter().all(|v| v.is_finite() && v >= 0.)
+        || ![wide, tall].into_iter().all(|v| v.is_finite() && v > 0. && v <= 8192.)
+        || x + wide > points[0] + 1e-6 || y + tall > points[1] + 1e-6
         || ![radius, bar_width, header_height].into_iter().all(|v| v.is_finite() && (0. ..=8192.).contains(&v))
         || bar_width == 0.
     {
@@ -31,10 +53,15 @@ pub(crate) fn quote(
         width: width as f64, height: height as f64, ..Default::default()
     }).ok()?;
     let transform = Affine {
-        a: width as f64 / points[0],
-        d: height as f64 / points[1],
+        a: width as f64 / wide,
+        d: height as f64 / tall,
+        tx: -x * width as f64 / wide,
+        ty: -y * height as f64 / tall,
         ..Affine::IDENTITY
     };
+    if !transform.is_finite() {
+        return None;
+    }
     let color = |rgba: u32| rgba.to_be_bytes().map(|v| f64::from(v) / 255.);
     let ink = |[r, g, b, a]: [f64; 4]| [b * a, g * a, r * a, a].map(|v| v as f32);
     let frame = Frame { width: points[0], height: points[1], ..Default::default() };
@@ -71,7 +98,7 @@ pub(crate) fn quote(
     ];
     let mut draw = |path: &[Element], tint| image.draw_path(path, transform, ink(tint), false, [0.; 4], &pen, 0. ..1., &[]);
     draw(&path, mark.color).ok()?;
-    mark.stripes_with_radius(bar, r, |tint, points| {
+    mark.stripes_in(bar, r, y..y + tall, |tint, points| {
         if let Some((&start, rest)) = points.split_first() {
             path.clear();
             path.push(Element::Move(start));
@@ -271,6 +298,46 @@ mod tests {
     }
 
     #[test]
+    fn a_scrolled_quote_keeps_the_stripe_phase_without_a_full_height_surface() {
+        for scale in [1, 2] {
+            let row = 8 * scale;
+            let render = |height: f64, y: f64, rows: usize| super::quote_slice(
+                row, rows * scale, [8., height], 3., 3., 10., 0x00ff0040, 0xff000080,
+                0x0000ffff, 0xff0000ff, 0x00ff00ff, [0., y, 8., rows as f64],
+            ).unwrap();
+            let full = render(100., 0., 100);
+            let strip = render(25000., 18. * 600. + 20., 32);
+            assert_eq!(&full[20 * scale * row * 4..52 * scale * row * 4], strip);
+        }
+    }
+
+    #[test]
+    fn quote_slice_clips_the_header_and_stripes_without_changing_their_alignment() {
+        for scale in [1, 2] {
+            let render = |w: usize, h: usize, view| super::quote_slice(
+                w * scale, h * scale, [32., 96.], 3., 3., 13., 0x11447740, 0x006622ff,
+                0x0000ffff, 0xff0000ff, 0x00ff00ff, view,
+            );
+            let full = render(32, 96, [0., 0., 32., 96.]).unwrap();
+            for (x, y) in [(0, 0), (1, 9), (2, 64), (16, 64)] {
+                let slice = render(16, 32, [x as f64, y as f64, 16., 32.]).unwrap();
+                for row in 0..32 * scale {
+                    let start = ((y * scale + row) * 32 + x) * scale * 4;
+                    let width = 16 * scale * 4;
+                    assert_eq!(&full[start..start + width], &slice[row * width..(row + 1) * width]);
+                }
+            }
+            for view in [
+                [-1., 0., 16., 32.], [0., 65., 16., 32.],
+                [0., 0., f64::NAN, 32.], [0., 0., 16., 0.],
+                [0., f64::INFINITY, 16., 32.], [0., 0., f64::MIN_POSITIVE, 32.],
+            ] {
+                assert!(render(16, 32, view).is_none());
+            }
+        }
+    }
+
+    #[test]
     fn quote_rejects_invalid_dimensions_and_handles_monochrome_ink() {
         let bar = |w, h, points| super::quote(
             w, h, points, 3., 3., 0., 0, 0, 0x0000ffff, 0x0000ff33, 0x00ff00ff,
@@ -397,6 +464,34 @@ mod tests {
         assert_eq!(edge[2], edge[3]);
         assert_eq!(at(47, 12), [0; 4]);
         assert_eq!(at(48, 12), [0, 255, 0, 255]);
+    }
+
+    #[test]
+    fn vector_pixels_union_disjoint_clip_outlines_and_keep_their_holes() {
+        let svg = r##"<svg viewBox="0 0 64 32"><defs><clipPath id="c"><path clip-rule="evenodd" d="M2 2H26V26H2Z M10 10H18V18H10Z"/><circle cx="44" cy="14" r="10"/></clipPath></defs><g clip-path="url(#c)" opacity=".5"><rect width="64" height="32" fill="#ff0000"/><rect x="30" width="34" height="32" fill="#0000ff"/></g></svg>"##;
+        let data = loom_svg::compile(svg, &loom_svg::Limits::APP).unwrap().vector.encoded();
+        let pixels = vector(64, 32, 0, u64::MAX, &data).unwrap();
+        let at = |x: usize, y: usize| &pixels[(y * 64 + x) * 4..(y * 64 + x + 1) * 4];
+        assert_eq!(at(6, 14), [0, 0, 128, 128]);
+        assert_eq!(at(14, 14), [0; 4]);
+        assert_eq!(at(30, 14), [0; 4]);
+        assert_eq!(at(44, 14), [128, 0, 0, 128]);
+        assert_eq!(at(35, 5), [0; 4]);
+        assert_eq!(at(56, 14), [0; 4]);
+    }
+
+    #[test]
+    fn vector_pixels_keep_gradient_coordinates_inside_a_relative_clip() {
+        let svg = r##"<svg viewBox="0 0 60 30"><defs><linearGradient id="g"><stop stop-color="#ff0000"/><stop offset="1" stop-color="#0000ff"/></linearGradient><clipPath id="c" clipPathUnits="objectBoundingBox"><circle cx="0.5" cy="0.5" r="0.35"/></clipPath></defs><rect x="10" y="5" width="40" height="20" clip-path="url(#c)" fill="url(#g)"/></svg>"##;
+        let data = loom_svg::compile(svg, &loom_svg::Limits::APP).unwrap().vector.encoded();
+        let pixels = vector(60, 30, 0, u64::MAX, &data).unwrap();
+        let at = |x: usize, y: usize| &pixels[(y * 60 + x) * 4..(y * 60 + x + 1) * 4];
+        assert_eq!(at(12, 15), [0; 4]);
+        assert_eq!(at(20, 8), [0; 4]);
+        assert!(at(20, 15)[2] > at(20, 15)[0]);
+        assert!(at(40, 15)[2] < at(40, 15)[0]);
+        assert!(at(30, 15)[3] == 255);
+        assert_eq!(at(46, 15), [0; 4]);
     }
 
     #[test]

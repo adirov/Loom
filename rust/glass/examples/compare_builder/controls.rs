@@ -31,7 +31,7 @@ fn summary(plan: Option<&Plan>) -> String {
         ds(&p.canvas),
         numbers.map(|v| v.to_string()).join(","),
         dump(&p.root),
-        dump(&p.scene)
+        dump(&p.local_scene())
     )
 }
 

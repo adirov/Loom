@@ -165,7 +165,7 @@ Grouped as in Loom's documentation. Some names are properties that the compiler 
 | --- | --- | --- |
 | `accessibility`, `accessibilityLabel`, `accessibilityRole`, `accessibilityValue`, `accessibilityHelp`, `accessibilitySelected` | Supported | |
 | `accessibilityAction`, `onAccessibilityAction`, `onAccessibilityPress` | Supported | |
-| `accessibilityUnclippedFrame` | Not yet | |
+| `accessibilityUnclippedFrame` | Supported | Only an app-trusted document can expose the full frame of a partly visible view. |
 | `accessibilityAdjustable` | Not yet | A screen reader can raise and lower the value of any item, as it does a slider's. |
 
 ### Lists and scrolling

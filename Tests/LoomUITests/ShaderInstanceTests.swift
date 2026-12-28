@@ -126,12 +126,12 @@ final class ShaderInstanceTests: XCTestCase {
         let window = makeWindow(view)
         view.updateNow()
         var tries = 0
-        while (view.element(id: "target")?.renderObject as? LoomLayer)?.shader == nil, tries < 100 {
+        while view.mountedLayer("target")?.shader == nil, tries < 100 {
             settle()
             view.updateNow()
             tries += 1
         }
-        let state = try XCTUnwrap((view.element(id: "target")?.renderObject as? LoomLayer)?.shader)
+        let state = try XCTUnwrap(view.mountedLayer("target")?.shader)
         XCTAssertEqual(state.instances?.count, 3)
         XCTAssertEqual(state.place, "dotsPlace")
         func px(_ p: [UInt8], _ x: Int, _ y: Int) -> [UInt8] { Array(p[(y * 24 + x) * 4 ..< (y * 24 + x) * 4 + 4]) }
@@ -140,8 +140,7 @@ final class ShaderInstanceTests: XCTestCase {
         XCTAssertEqual(px(p, 12, 4), [255, 0, 0, 255])
         XCTAssertEqual(px(p, 20, 4), [0, 0, 0, 0], "an instance placed with no opacity is not drawn")
         XCTAssertEqual(px(p, 8, 4), [0, 0, 0, 0])
-        view.runtime.set("shift", .int(2))
-        view.updateNow()
+        set(view, "shift", .int(2))
         settle()
         p = try pixels(state, width: 24, height: 8)
         XCTAssertEqual(px(p, 3, 4), [0, 0, 0, 0])
@@ -164,7 +163,7 @@ final class ShaderInstanceTests: XCTestCase {
         let window = makeWindow(view)
         view.updateNow()
         settle()
-        let state = try XCTUnwrap((view.element(id: "target")?.renderObject as? LoomLayer)?.shader)
+        let state = try XCTUnwrap(view.mountedLayer("target")?.shader)
         XCTAssertEqual(state.instances?.count, 3)
         XCTAssertGreaterThan(state.draws, 0)
         func px(_ p: [UInt8], _ x: Int, _ y: Int) -> [UInt8] { Array(p[(y * 16 + x) * 4 ..< (y * 16 + x) * 4 + 4]) }
@@ -180,8 +179,7 @@ final class ShaderInstanceTests: XCTestCase {
         let draws = state.draws
         let firstPacked = try XCTUnwrap(state.packedInstanceBuffer)
         view.runtime.set("x", .int(8))
-        view.runtime.set("spin", .int(90))
-        view.updateNow()
+        set(view, "spin", .int(90))
         settle()
         XCTAssertEqual(view.layoutEngine.measureCount, measures)
         XCTAssertGreaterThan(state.draws, draws)
@@ -213,7 +211,7 @@ final class ShaderInstanceTests: XCTestCase {
         let view = LoomView(document: document, theme: theme, frame: CGRect(x: 0, y: 0, width: 8, height: 4), trust: .app, rendersInitially: false)
         let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 60))
         clock.advance()
-        let state = try XCTUnwrap((view.element(id: "target")?.renderObject as? LoomLayer)?.shader)
+        let state = try XCTUnwrap(view.mountedLayer("target")?.shader)
         XCTAssertNotNil(state.inputs?.bindings.first ?? nil)
         let p = try pixels(state, width: 8, height: 4)
         XCTAssertEqual(Array(p[(1 * 8 + 1) * 4 ..< (1 * 8 + 1) * 4 + 4]), [255, 0, 0, 255])
@@ -280,7 +278,7 @@ final class ShaderInstanceTests: XCTestCase {
         let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 60))
         clock.advance()
         settle()
-        let state = try XCTUnwrap((view.element(id: "target")?.renderObject as? LoomLayer)?.shader)
+        let state = try XCTUnwrap(view.mountedLayer("target")?.shader)
         XCTAssertGreaterThan(state.draws, 0)
         view.runtime.set("x", .int(60))
         for _ in 0..<30 { clock.advance() }

@@ -4,6 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
+#if !LOOM_NO_SWIFT_ENGINE
 final class MeasureCacheTextTests: XCTestCase {
     static let source = """
     state tick = 0
@@ -164,3 +165,4 @@ final class MeasureCacheTextTests: XCTestCase {
         XCTAssertEqual(system.layouts, layouts)
     }
 }
+#endif

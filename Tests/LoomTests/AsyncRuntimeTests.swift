@@ -235,12 +235,11 @@ final class AsyncRuntimeTests: XCTestCase {
     }
 
     func testTimerCancellationInvalidatesTicksBeforeCallingClock() throws {
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         state count = 0
         on start() { every(1) { count += 1 } }
         Text("ok")
-        """)
-        let rt = LoomRuntime(document: doc, trust: .app)
+        """, trust: .app)
         var ticks: [() -> Void] = []
         rt.actionTimerClock = { [weak rt] _, _, fire in
             ticks.append(fire)

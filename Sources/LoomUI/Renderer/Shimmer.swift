@@ -20,11 +20,9 @@ struct Shimmer {
         outside = cutout ? palette.ink(ColorRef(g["outside"] ?? .null)) : nil
     }
 
-    func nextFrame(at time: Double) -> Double? {
-        switch sweep.motion.moment(at: time) {
-        case .moving: return 1.0 / 60
-        case let .resting(seconds): return seconds
-        }
+    func nextFrame(at time: Double) -> Double {
+        guard case let .resting(seconds) = sweep.motion.moment(at: time) else { return 1.0 / 60 }
+        return seconds
     }
 
     func band(at time: Double) -> CGRect? {

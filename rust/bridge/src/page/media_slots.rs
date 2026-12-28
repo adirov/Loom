@@ -1,16 +1,21 @@
 use super::{frame::Writer, host};
-use loom_runtime::{layout::tree::Kind, model::Value, page::{Page, Snapshot}, session::Session};
+use loom_motion::{Rect, modal::intersection};
+use loom_runtime::{display::Affine, layout::tree::Kind, model::Value, page::{Page, Scroll, Snapshot}, session::{Input, Session}};
 
 #[derive(Default)]
 struct Ancestry {
     moves: bool,
+    unsupported: bool,
+    tracks: Vec<u32>,
     raised: bool,
     opacity: f64,
+    shift: [f64; 2],
     scrolls: Vec<u32>,
     clips: Vec<Clip>,
 }
 
 struct Clip {
+    inside: [f64; 2],
     depth: u32,
     kind: u8,
     owner: u32,
@@ -24,12 +29,50 @@ fn text<'a>(session: &'a Session<'_>, at: usize, key: u16) -> Option<&'a str> {
         .find(|p| p.key == key).and_then(|p| match p.value { Value::String(id) => session.values().string(id).ok(), _ => None })
 }
 
-pub(super) fn is_layer(session: &Session<'_>, at: usize) -> bool {
-    session.instances().get(at).is_some_and(|item| item.kind == Kind::Media as u8)
-        && text(session, at, 29).is_some_and(|source| source.starts_with("layer:"))
+pub(super) fn skip(page: &Snapshot<'_, '_>, at: usize) -> bool {
+    page.session.instances().get(at).is_some_and(|item| item.kind == Kind::Media as u8)
+        && (text(page.session, at, 29).is_some_and(|source| source.starts_with("layer:"))
+            || page.layout.element(at).is_some_and(|e| page.layout.is_hidden(e)))
 }
 
 pub(super) fn is_slot(page: &Snapshot<'_, '_>, at: usize) -> bool { ancestry(page, at).is_some() }
+
+pub(super) fn visible_playback(page: &mut Page<'_>, players: &[Input<'_>], viewport: Rect, slide: Option<Scroll>, w: &mut Writer) -> Option<()> {
+    let mut wanted = std::collections::HashMap::new();
+    for player in players {
+        let Input::List([Input::Int(key), Input::Text(name)]) = player else { return None };
+        wanted.insert(*key as u64, *name);
+    }
+    let snapshot = page.snapshot().ok()?;
+    let targets: Vec<_> = snapshot.session.instances().iter().enumerate().filter_map(|(at, item)| {
+        if item.kind != Kind::Media as u8 { return None }
+        Some((at as u32, item.identity.0, *wanted.get(&item.identity.0)?))
+    }).collect();
+    for (at, key, name) in targets {
+        if !page.is_on_hidden_page(at) && shows_ancestor(page, at, name, viewport, slide) == Some(true) { w.u64(key)?; }
+    }
+    Some(())
+}
+
+fn shows_ancestor(page: &mut Page<'_>, at: u32, name: &str, mut visible: Rect, slide: Option<Scroll>) -> Option<bool> {
+    let mut parent = page.snapshot().ok()?.session.instances().get(at as usize)?.parent;
+    let mut found = false;
+    while let Some(i) = parent {
+        let snapshot = page.snapshot().ok()?;
+        let layout = snapshot.layout;
+        let el = layout.element(i as usize)?;
+        let tree = &layout.layout.tree;
+        parent = snapshot.session.instances().get(i as usize)?.parent;
+        let matches = !found && layout.id(snapshot.session, el) == name;
+        found |= matches;
+        if !found { continue }
+        if tree.style(el).has(loom_runtime::layout::style::flag::HIDDEN) { return Some(false) }
+        if !matches && !matches!(tree.n(el).kind, Kind::Scroll | Kind::HScroll) { continue }
+        let f = page.scroll_frame(i, slide).ok()??;
+        visible = intersection(visible, Rect::new(f.x, f.y, f.width, f.height))?;
+    }
+    Some(found && visible.width() > 0. && visible.height() > 0.)
+}
 
 fn ancestry(page: &Snapshot<'_, '_>, at: usize) -> Option<Ancestry> {
     let session = page.session;
@@ -43,49 +86,83 @@ fn ancestry(page: &Snapshot<'_, '_>, at: usize) -> Option<Ancestry> {
         let parent = instances.get(i)?;
         let props = parent.properties.slice(session.properties())?;
         let (mut clips, mut corners, mut path, mut radius) = (false, Value::Null, Value::Null, 0.);
+        let mut opacity = 1.;
         for p in props {
             let number = || values.double(p.value);
             match p.key {
-                22 => found.opacity *= page.layout.element(i).and_then(|e| page.layout.moving_opacity(e)).or_else(number)?,
+                22 => opacity = number()?,
                 19 => radius = number().unwrap_or(0.),
                 109 => corners = p.value,
                 42 => clips = values.truth(p.value).ok()?,
                 201 => found.raised |= values.truth(p.value).unwrap_or(true),
-                41 | 58 | 97 | 237 | 259 if values.truth(p.value).unwrap_or(true) => return None,
+                58 if i == at => (),
+                58 | 97 | 237 | 259 if values.truth(p.value).unwrap_or(true) => return None,
                 79 => {
                     path = values.lookup(p.value, "path").unwrap_or(Value::Null);
                     let is_drawn = |field| values.lookup(p.value, field).is_ok_and(|v| v != Value::Null);
                     if path != Value::Null && ["stroke", "outline"].into_iter().any(is_drawn) { return None }
                 }
                 78 if p.value != Value::Null => return None,
-                46 | 146 | 147 => found.moves |= number() != Some(1.),
-                47 | 77 => found.moves |= number() != Some(0.),
-                host::KEYFRAMES_KEY => found.moves |= match p.value {
-                    Value::Null => false,
-                    Value::Record(id) => values.record(id).ok()?.1.iter().any(|sample| match sample {
-                        Value::List(range) => range.count != 0,
-                        Value::Record(_) | Value::Spans(_) => true,
-                        _ => false,
-                    }),
-                    _ => true,
+                46 | 146 | 147 => found.unsupported |= number() != Some(1.),
+                47 | 77 => found.unsupported |= number() != Some(0.),
+                host::KEYFRAMES_KEY => match p.value {
+                    Value::Null => {}
+                    Value::Record(id) => {
+                        let (keys, samples) = values.record(id).ok()?;
+                        for (&key, &sample) in keys.iter().zip(samples) {
+                            match sample {
+                                Value::List(range) if range.count != 0 => {
+                                    found.moves = true;
+                                    if matches!(values.string(key).ok()?, "opacity" | "x" | "y" | "scale" | "scaleX" | "scaleY") {
+                                        if found.tracks.last() != Some(&(i as u32)) { found.tracks.push(i as u32); }
+                                    } else { found.unsupported = true; }
+                                }
+                                Value::Record(_) | Value::Spans(_) => found.unsupported = true,
+                                _ => {}
+                            }
+                        }
+                    }
+                    _ => found.unsupported = true,
                 },
-                84 => found.moves |= p.value != Value::Null,
-                81 | 116 if !stays && i != at => found.moves |= p.value != Value::Null && number() != Some(1.),
+                84 => found.unsupported |= p.value != Value::Null,
+                81 | 116 if !stays && i != at => found.unsupported |= p.value != Value::Null && number() != Some(1.),
                 73 if !stays && i != at && p.value != Value::Null => return None,
-                51 if !stays && i != at && matches!(p.value, Value::String(id) if values.string(id).map_or(true, |t| t.contains('|'))) => return None,
                 _ => {}
             }
         }
+        let inside = found.shift;
+        if let Some(e) = page.layout.element(i) {
+            opacity = page.layout.moving_opacity(e).unwrap_or(opacity);
+            if found.tracks.last() != Some(&(i as u32)) {
+                let [dx, dy] = page.layout.moving_offset_delta(e);
+                found.shift[0] += dx;
+                found.shift[1] += dy;
+            }
+        }
+        found.opacity *= opacity;
         let kind = Kind::from_code(parent.kind);
         if kind == Some(Kind::Fits) { return None }
-        if clips && i != at { found.clips.push(Clip { depth: found.scrolls.len() as u32, kind: 0, owner: i as u32, corners, path, radius }) }
+        if clips && i != at { found.clips.push(Clip { inside, depth: found.scrolls.len() as u32, kind: 0, owner: i as u32, corners, path, radius }) }
         if let Some(scroll @ (Kind::Scroll | Kind::HScroll)) = kind {
             found.scrolls.push(i as u32);
-            found.clips.push(Clip { depth: found.scrolls.len() as u32, kind: 1 + u8::from(scroll == Kind::Scroll), owner: i as u32, corners: Value::Null, path: Value::Null, radius: 0. });
+            found.clips.push(Clip { inside, depth: found.scrolls.len() as u32, kind: 1 + u8::from(scroll == Kind::Scroll), owner: i as u32, corners: Value::Null, path: Value::Null, radius: 0. });
         }
         next = parent.parent.map(|n| n as usize);
     }
     Some(found)
+}
+
+fn motion(page: &mut Page<'_>, found: &Ancestry) -> Option<Affine> {
+    let mut result = Affine::scaled(1., 1.);
+    for &at in &found.tracks {
+        let frame = page.inspected_frame(at).ok()?;
+        let layout = page.snapshot().ok()?.layout;
+        let element = layout.element(at as usize)?;
+        if let Some(current) = layout.moving_transform(element, frame) {
+            result = result.then(current);
+        }
+    }
+    Some(result)
 }
 
 fn pin(session: &Session<'_>, at: usize) -> u64 {
@@ -100,14 +177,14 @@ fn pin(session: &Session<'_>, at: usize) -> u64 {
 }
 
 pub(super) fn write(page: &mut Page<'_>, w: &mut Writer) -> Option<()> {
-    let session = page.snapshot().ok()?.session;
-    let instances = session.instances();
+    let snapshot = page.snapshot().ok()?;
+    let instances = snapshot.session.instances();
     let mut order = if instances.iter().filter(|i| matches!(Kind::from_code(i.kind), Some(Kind::Media | Kind::TextField))).take(2).count() > 1 {
-        page.snapshot().ok()?.layout.platform_paint_order()
+        snapshot.layout.platform_paint_order()
     } else {
         instances.iter().enumerate().filter(|(_, i)| matches!(Kind::from_code(i.kind), Some(Kind::Media | Kind::TextField))).map(|(i, _)| i as u32).collect()
     };
-    order.retain(|&at| !is_layer(session, at as usize));
+    order.retain(|&at| !skip(&snapshot, at as usize));
     let order: Vec<_> = order.into_iter().filter(|&at| !page.is_on_hidden_page(at)).collect();
     w.count(order.len())?;
     for at in order {
@@ -116,23 +193,29 @@ pub(super) fn write(page: &mut Page<'_>, w: &mut Writer) -> Option<()> {
         w.byte(item.kind)?; w.put(&item.identity.0.to_le_bytes())?;
         if item.kind != Kind::Media as u8 { continue }
         let found = ancestry(&page.snapshot().ok()?, at)?;
-        let frame = page.inspected_frame(at as u32).ok()?;
+        let mut frame = page.inspected_frame(at as u32).ok()?;
+        frame.x += found.shift[0];
+        frame.y += found.shift[1];
+        let transform = if found.moves && !found.unsupported { Some(motion(page, &found)?) } else { None };
         let clips = found.clips.iter().map(|clip| page.inspected_frame(clip.owner)).collect::<Result<Vec<_>, _>>().ok()?;
         let session = page.snapshot().ok()?.session;
         let item = &session.instances()[at];
         w.u32(item.node.0)?;
         w.put(&pin(session, at).to_le_bytes())?;
         w.floats(&[frame.x, frame.y, frame.width, frame.height, found.opacity])?;
-        w.byte(u8::from(found.moves) | u8::from(found.raised) << 1)?;
+        w.byte(u8::from(found.unsupported) | u8::from(found.raised) << 1 | u8::from(transform.is_some()) << 2)?;
         w.count(found.scrolls.len())?;
         for scroll in found.scrolls { w.u32(scroll)?; }
         w.count(clips.len())?;
-        for (clip, frame) in found.clips.iter().zip(clips) {
+        for (clip, mut frame) in found.clips.iter().zip(clips) {
+            frame.x += found.shift[0] - clip.inside[0];
+            frame.y += found.shift[1] - clip.inside[1];
             w.byte(clip.kind)?; w.u32(clip.depth)?;
             w.floats(&[frame.x, frame.y, frame.width, frame.height, clip.radius])?;
             w.value(session.values(), clip.corners, 0)?;
             w.value(session.values(), clip.path, 0)?;
         }
+        if let Some(t) = transform { w.floats(&[t.tx, t.ty, t.a, t.d])?; }
         let locals = session.instance_locals(at as u32)?;
         w.count(locals.len())?;
         for &v in locals { w.value(session.values(), v, 0)?; }
@@ -142,6 +225,49 @@ pub(super) fn write(page: &mut Page<'_>, w: &mut Writer) -> Option<()> {
         w.put(&style)?;
     }
     Some(())
+}
+
+#[test]
+fn hidden_controls_leave_the_other_platform_slots_live() {
+    use super::{Output, motion_tests::{packet, test_page}, queries, step};
+    for sibling in ["", r#"Media("history").id("history")"#] {
+        let id = test_page(&format!(r#"state active = false
+            ZStack {{
+                {sibling}
+                ZStack {{ Media("editor").id("field") }}.hidden(active)
+            }}"#));
+        for hidden in [true, false, true] {
+            assert_eq!(step(id, Some(&packet(Some(hidden), None)), Output::Advance).state, crate::DONE);
+            let count = u32::from(!sibling.is_empty()) + u32::from(!hidden);
+            let native = queries::query(id, &[Input::Text("native"), Input::List(&[Input::Int(Kind::Media as i64)])]);
+            assert_eq!(native, Some(vec![if count == 0 { 0 } else { 3 }]));
+            let slots = queries::query(id, &[Input::Text("mediaSlots")]).unwrap();
+            assert_eq!(u32::from_le_bytes(slots[..4].try_into().unwrap()), count);
+        }
+        assert!(crate::free(id));
+    }
+}
+
+#[test]
+fn an_editor_in_a_transitioning_bar_mounts_and_leaves_with_the_bar() {
+    use super::{Output, motion_tests::{packet, test_page}, queries, step};
+    for transition in ["|slideBottom/0.15/easeOutCirc", "fade/0.2|fade/0.2"] {
+        let id = test_page(&format!(r#"state active = false
+            ZStack {{
+                if active {{
+                    ZStack {{ Media("editor").frame(width: 240, height: 30).id("field") }}
+                        .transition("{transition}").id("bar")
+                }}
+            }}"#));
+        for active in [true, false, true] {
+            assert_eq!(step(id, Some(&packet(Some(active), None)), Output::Advance).state, crate::DONE);
+            let native = queries::query(id, &[Input::Text("native"), Input::List(&[Input::Int(Kind::Media as i64)])]);
+            assert_eq!(native, Some(vec![if active { 3 } else { 0 }]), "{transition}");
+            let slots = queries::query(id, &[Input::Text("mediaSlots")]).unwrap();
+            assert_eq!(u32::from_le_bytes(slots[..4].try_into().unwrap()), u32::from(active));
+        }
+        assert!(crate::free(id));
+    }
 }
 
 #[test]
@@ -159,4 +285,53 @@ fn an_editor_only_follows_keyframes_with_samples() {
         }
         assert!(crate::free(id));
     }
+}
+
+#[test]
+fn a_hosted_offset_moves_inside_a_stationary_rounded_clip() {
+    use super::{Output, motion_tests::{packet, test_page}, queries, step};
+    let id = test_page(r#"state lifted = false
+        ZStack {
+            Media("a").fillWidth().fillHeight().offset(y: lifted ? 60 : 0).animation(duration: 0.4, curve: "easeOut").id("a")
+        }.fillWidth().fillHeight().cornerRadius(18).clip()"#);
+    let sample = |time: f64| {
+        let bytes = [b"LPI0".as_slice(), &time.to_le_bytes()].concat();
+        assert_eq!(step(id, Some(&bytes), Output::Advance).state, crate::DONE);
+        let slot = queries::query(id, &[Input::Text("mediaSlots")]).unwrap();
+        let y = |frame: usize| f64::from_le_bytes(slot[frame + 8..frame + 16].try_into().unwrap());
+        (y(25), y(79))
+    };
+    assert_eq!(step(id, Some(&packet(Some(true), None)), Output::Advance).state, crate::DONE);
+    let (first, mid, end) = (sample(0.), sample(0.1), sample(0.5));
+    assert_eq!(first, (0., 0.));
+    assert!(mid.0 > 0. && mid.0 < 60. && mid.1 == 0., "{mid:?}");
+    assert_eq!(end, (60., 0.));
+    assert!(crate::free(id));
+}
+
+#[test]
+fn native_results_follow_the_displayed_keyframe_geometry_and_opacity() {
+    let id = super::motion_tests::test_page(r#"VStack(spacing: 0) {
+        Rect().fillWidth().frame(height: 30)
+        Media("results").fillWidth().grow().id("list")
+    }.fillWidth().opacity(1).keyframes(opacity: [0.2, 1], scale: [1.1, 1], y: [15, 0], duration: 0.4, curve: "linear")"#);
+    let sample = |seconds: f64| {
+        let time = [b"LPI0".as_slice(), &seconds.to_le_bytes()].concat();
+        assert_eq!(super::step(id, Some(&time), super::Output::Advance).state, crate::DONE);
+        let handle = super::find::<super::PageHandle>(id).unwrap();
+        let mut guard = handle.lock().unwrap();
+        let page = &mut guard.as_mut().unwrap().page;
+        let at = page.named_instance("list").unwrap();
+        let found = ancestry(&page.snapshot().unwrap(), at as usize).unwrap();
+        let frame = page.inspected_frame(at).unwrap();
+        assert!(!found.unsupported);
+        (motion(page, &found).unwrap().bounds(frame), found.opacity, found.moves)
+    };
+    let start = sample(0.);
+    let mid = sample(0.2);
+    let end = sample(0.5);
+    assert!(start.0.width > mid.0.width && mid.0.width > end.0.width, "{start:?} {mid:?} {end:?}");
+    assert!(start.1 < mid.1 && mid.1 < end.1, "{start:?} {mid:?} {end:?}");
+    assert_eq!(end.0.y, 30.);
+    assert!(crate::free(id));
 }

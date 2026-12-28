@@ -157,25 +157,6 @@ final class Model3DTests: Loom3DTestCase {
         XCTAssertEqual(p4.z, 1.0, accuracy: 1e-4)
     }
 
-    func testClipSamplingLerpAndShortestPathSlerp() {
-        let q0 = F4(0, 0, 0, 1)
-        let q90Negated = -simd_quatf(angle: .pi / 2, axis: F3(0, 0, 1)).vector
-        let track = AnimationTrack3D(
-            jointIndex: 0,
-            times: [0, 1],
-            translations: [F3(0, 0, 0), F3(2, 4, 6)],
-            rotations: [q0, q90Negated],
-            scales: [F3(1, 1, 1), F3(3, 3, 3)]
-        )
-        let (t, r, s) = AnimationPlayer3D.sampleTrack(track, at: 0.5, bindT: .zero, bindR: q0, bindS: F3(1, 1, 1))
-        XCTAssertEqual(t.x, 1, accuracy: 1e-4)
-        XCTAssertEqual(t.y, 2, accuracy: 1e-4)
-        XCTAssertEqual(t.z, 3, accuracy: 1e-4)
-        XCTAssertEqual(s.x, 2, accuracy: 1e-4)
-        let expected45 = simd_quatf(angle: .pi / 4, axis: F3(0, 0, 1)).vector
-        XCTAssertEqual(abs(simd_dot(r, expected45)), 1.0, accuracy: 1e-4)
-    }
-
     func testPlaybackControlsLoopClampSpeedReverseAndStop() throws {
         let asset = try Model3DAsset(id: "two_bone", payload: twoBonePayload(), limits: .standard)
         let player = AnimationPlayer3D(asset: asset)

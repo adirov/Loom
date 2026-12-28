@@ -47,6 +47,16 @@
   - reads.digits "124536"
   + reads.digits "12453"
 
+# `.onFocus` hears in Swift that a field with the focus is gone. In Rust it doesn't.
+== typing-rows: the field leaves while one types
+> {"at": 6.6, "kind": "type", "text": "c"}
+  - ! focus "extra" false
+
+# `.onFocus` hears in Swift that a field with the focus is gone. In Rust it doesn't.
+== typing-rows: the field leaves with a row that comes above it
+> {"at": 7.6, "kind": "type", "text": "c"}
+  - ! focus "extra" false
+
 # A screen reader is told what stands in the field in Swift, in Rust what the page has saved.
 == typing-search: a search field
 > {"at": 0.4, "kind": "type", "text": " "}

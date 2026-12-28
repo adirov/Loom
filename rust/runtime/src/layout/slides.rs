@@ -36,6 +36,9 @@ impl Slide {
         state.offset.x = clamped(position.unwrap_or(target), (state.content.width - width).max(0.));
         if pager {
             state.pager_offset = if rtl { state.offset.x - target } else { target - state.offset.x };
+            if position.is_none() {
+                state.pager_keep = -1;
+            }
         }
         position.is_some()
     }
@@ -54,6 +57,14 @@ pub struct Slides {
 impl Slides {
     pub fn moving(&self) -> bool {
         self.strips.iter().any(|(_, slide)| slide.is_some())
+    }
+
+    pub(crate) fn motion(&self, page: &mut PageLayout, e: u32) -> Option<(f64, f64, f64, Curve)> {
+        let id = page.identity(e);
+        let slide = self.strips.iter().find(|(strip, _)| *strip == id)?.1.as_ref()?;
+        let tree = &mut page.layout.tree;
+        let target = if tree.is_pager(e) { tree.pager_rest(e) } else { slide.target };
+        Some((tree.offset(e).x, target + slide.distance, target, slide.curve))
     }
 
     pub fn targets(&self, page: &mut PageLayout) -> Vec<(u32, f64)> {
@@ -112,11 +123,10 @@ impl Slides {
                     curve: slide_curve(if pager { SETTLE_DURATION } else { REVEAL_DURATION }),
                 };
                 *slide = (distance != 0. && begun.place(tree, e, moment)).then_some(begun);
+                if pager && slide.is_none() {
+                    tree.own_scroll(e).pager_keep = -1;
+                }
                 started |= slide.is_some();
-            }
-            let state = tree.own_scroll(e);
-            if pager && state.pager_offset == 0. {
-                state.pager_keep = -1;
             }
         }
         if started {

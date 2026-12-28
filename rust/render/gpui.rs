@@ -354,6 +354,23 @@ fn placement(f: Frame) -> [f32; 4] {
     [f.x as f32, f.y as f32, f.width as f32, f.height as f32]
 }
 
+fn frosted(shape: BoxShape, frost: loom_render::glass::Frost, opacity: f64) -> bool {
+    use crate::desktop::backdrop::{LoomBackdrop, loom_backdrop};
+    let [x, y, w, h] = placement(shape.frame);
+    let [a, b, c, d] = shape.radii;
+    let look = LoomBackdrop {
+        blur: frost.blur as f32,
+        saturation: frost.saturation as f32,
+        brightness: frost.brightness as f32,
+        edge: frost.edge as f32,
+        opacity: opacity as f32,
+        tone: frost.tone,
+        darken: frost.darken,
+        tint: frost.tint,
+    };
+    loom_backdrop(x, y, w, h, a, b, c, d, look, loom_render::glass::FADE_LEVELS.as_slice().into())
+}
+
 fn faded(color: u32, opacity: f64) -> u32 {
     if opacity == 1. {
         return color;
@@ -425,16 +442,18 @@ struct Batch<'a> {
     exit_media: std::collections::BTreeMap<usize, exit_groups::Hosted>,
     exit_drops: std::collections::BTreeMap<usize, scene_batch::Frost>,
     exit_shadows: std::collections::BTreeMap<usize, f64>,
-    lenses: Vec<(usize, std::rc::Rc<exit_groups::Lens>)>,
-    joined: Vec<(usize, std::rc::Rc<exit_groups::Lens>)>,
+    lenses: Vec<(std::rc::Rc<gpui::BackdropEffect>, std::rc::Rc<exit_groups::Lens>)>,
+    joined: Vec<exit_groups::Joined>,
     waves: Vec<(usize, exit_groups::Wave)>,
     former: Option<&'a swap_groups::Groups>,
     swapped: Vec<swap_groups::Drawn>,
     old_text_is_drawn: bool,
     bending: Option<scene_batch::Bending>,
     has_edge: bool,
+    sweeps: Vec<(usize, std::rc::Rc<scene_batch::Sweep>)>,
     stops: Vec<(usize, Frame, f64)>,
     wholes: Vec<exit_groups::Whole>,
+    opened: Option<std::rc::Rc<exit_groups::Opened>>,
     blend: Option<super::Blend>,
     keeps_wholes: bool,
     marks: swap_groups::Marks,
@@ -456,6 +475,7 @@ struct Batch<'a> {
     scroll_snap: [f64; 2],
     exit_space: loom_render::geometry::Affine,
     pose: Pose,
+    viewport: Option<loom_render::geometry::Affine>,
     labels: Vec<resources::ShapedText>,
     clips: [RoundedRect; MAX_GROUP_DEPTH],
     depth: usize,
@@ -483,8 +503,10 @@ impl<'a> Batch<'a> {
             old_text_is_drawn: false,
             bending: None,
             has_edge: false,
+            sweeps: Vec::new(),
             stops: Vec::new(),
             wholes: Vec::new(),
+            opened: None,
             blend: None,
             keeps_wholes: false,
             marks: Default::default(),
@@ -504,6 +526,7 @@ impl<'a> Batch<'a> {
             scroll_snap: [0.; 2],
             exit_space: loom_render::geometry::Affine::IDENTITY,
             pose: Pose::default(),
+            viewport: None,
             labels: Vec::new(),
             clips: [RoundedRect::default(); MAX_GROUP_DEPTH],
             depth: 0,
@@ -624,6 +647,33 @@ impl<'a> Batch<'a> {
                 Command::Picture(i) => {
                     self.picture(self.sampled(i, 1.), opacity)?;
                 }
+                Command::ShaderFill(i) => {
+                    let fill = self.list.shader_fills[i as usize];
+                    let [x, y, w, h] = placement(fill.shape.frame);
+                    if w > 0. && h > 0. {
+                        let [a, b, c, d] = fill.shape.radii;
+                        for [u, v, z, t] in fill.arguments {
+                            crate::desktop::shader::loom_shader_argument(u, v, z, t);
+                        }
+                        crate::desktop::shader::loom_shader_paint(
+                            fill.kind as u32,
+                            fill.time,
+                            x,
+                            y,
+                            w,
+                            h,
+                            x,
+                            y,
+                            w,
+                            h,
+                            a,
+                            b,
+                            c,
+                            d,
+                            opacity as f32,
+                        );
+                    }
+                }
                 Command::GradientPicture(i) => {
                     self.gradient_picture(i, loom_render::geometry::Affine::IDENTITY, opacity)?;
                 }
@@ -638,35 +688,29 @@ impl<'a> Batch<'a> {
                             return Err(Error::Effect);
                         }
                     } else {
-                        if let Some(shadow) = g.shadow() {
-                            self.shadow(shadow, opacity);
-                        }
-                        let mut panel = g.panel;
-                        if self.effects
-                            && let Some(frost) = g.frost
-                        {
-                            use crate::desktop::backdrop::{LoomBackdrop, loom_backdrop};
-                            let [x, y, w, h] = placement(panel.shape.frame);
-                            let [a, b, c, d] = panel.shape.radii;
-                            let look = LoomBackdrop {
-                                blur: frost.blur as f32,
-                                saturation: frost.saturation as f32,
-                                brightness: frost.brightness as f32,
-                                opacity: opacity as f32,
-                                tone: frost.tone,
-                                tint: frost.tint,
-                                ..Default::default()
-                            };
-                            if loom_backdrop(x, y, w, h, a, b, c, d, look, (&[][..]).into()) {
-                                panel.color = 0;
-                            }
-                        }
-                        stage(|s| self.quad(s, panel, opacity))?;
+                        self.panel(g, opacity)?;
+                    }
+                }
+                Command::Backdrop(i) => {
+                    let b = self.list.backdrops[i as usize];
+                    if !self.effects || !frosted(b.shape, b.frost, opacity) {
+                        self.panel(b.plate, opacity)?;
                     }
                 }
             }
         }
         Ok(())
+    }
+
+    fn panel(&mut self, glass: Glass, opacity: f64) -> Result<(), Error> {
+        if let Some(shadow) = glass.shadow() {
+            self.shadow(shadow, opacity);
+        }
+        let mut panel = glass.panel;
+        if self.effects && glass.frost.is_some_and(|frost| frosted(panel.shape, frost, opacity)) {
+            panel.color = 0;
+        }
+        stage(|s| self.quad(s, panel, opacity))
     }
 
     pub(super) fn text_lines(
@@ -784,6 +828,11 @@ impl<'a> Batch<'a> {
             p.shape = p.shape.clipped(&self.clips[..self.depth], scale);
         }
         if p.shape.frame.width <= 0. || p.shape.frame.height <= 0. {
+            return Ok(());
+        }
+        if p.handle == 0 && let Some(color) = p.tint {
+            let quad = Quad { shape: p.shape, color, border: 0., border_color: 0, gradient: None };
+            stage(|s| self.emit(s, quad, opacity * f64::from(p.opacity), [0., 1.]));
             return Ok(());
         }
         let unseen = p.tint.is_some_and(|color| color & 255 == 0);
@@ -1115,6 +1164,17 @@ impl<'a> Batch<'a> {
                 }
                 Ok(())
             }
+            Layer::Project(projection) => {
+                if !soft::loom_turn_begin() {
+                    return Err(Error::Effect);
+                }
+                let result = self.draw(children, 1.);
+                let [a, b, p, c, d, q, tx, ty, r] = projection.0.map(|v| v as f32);
+                soft::loom_turn_depth(p, q, r);
+                let alpha = if result.is_ok() { opacity as f32 } else { f32::NAN };
+                soft::loom_turn_end(a, b, c, d, tx, ty, alpha);
+                result
+            }
             Layer::ContentShadow {
                 offset,
                 sigma,
@@ -1130,6 +1190,117 @@ impl<'a> Batch<'a> {
                 draw(self, children, opacity)?;
                 soft::loom_blur_end(sigma);
                 Ok(())
+            }
+            Layer::AlphaFilter { bounds, filter } => {
+                let reach = filter.radius.abs() + 3. * filter.blur;
+                soft::loom_effect_begin(
+                    bounds.x as f32,
+                    bounds.y as f32,
+                    bounds.width as f32,
+                    bounds.height as f32,
+                    reach,
+                );
+                let result = draw(self, children, opacity);
+                let [r, g, b, a] = filter.tint;
+                let arguments = [
+                    [filter.radius, filter.blur, filter.gain, filter.bias],
+                    [r, g, b, a],
+                    [if filter.invert { 1. } else { 0. }, 0., 0., 0.],
+                    [0.; 4],
+                    [0.; 4],
+                    [0.; 4],
+                    [0.; 4],
+                    [0.; 4],
+                ];
+                for v in arguments {
+                    crate::desktop::shader::loom_shader_argument(v[0], v[1], v[2], v[3]);
+                }
+                let _ = soft::loom_effect_end(
+                    9,
+                    0.,
+                    bounds.x as f32,
+                    bounds.y as f32,
+                    bounds.width as f32,
+                    bounds.height as f32,
+                    bounds.width as f32,
+                    bounds.height as f32,
+                    [].as_slice().into(),
+                    0,
+                );
+                result
+            }
+            Layer::Shader { bounds, shader } => {
+                let effect = self.list.shaders[shader as usize];
+                let starts = effect.starts.slice(self.list.shader_floats).ok_or(Error::Index)?;
+                let passes = effect.passes.slice(self.list.shader_floats).ok_or(Error::Index)?;
+                let (code, temporary) = match effect.kind {
+                    loom_render::list::ShaderKind::Builtin(kind) => (kind.code(), 0),
+                    loom_render::list::ShaderKind::Program { id, words } => {
+                        let (program, temporary) = if id > 0 {
+                            (id, 0)
+                        } else {
+                            let words = words.slice(self.list.shader_words).ok_or(Error::Index)?;
+                            let opened = crate::desktop::shader_fill::loom_program_open(words.into());
+                            (opened, opened)
+                        };
+                        if program == 0 {
+                            return draw(self, children, opacity);
+                        }
+                        ((1u32 << 16) + program, temporary)
+                    }
+                };
+                soft::loom_effect_begin(
+                    bounds.x as f32,
+                    bounds.y as f32,
+                    bounds.width as f32,
+                    bounds.height as f32,
+                    effect.reach,
+                );
+                let result = draw(self, children, opacity);
+                for v in effect.arguments {
+                    crate::desktop::shader::loom_shader_argument(v[0], v[1], v[2], v[3]);
+                }
+                for pass in passes.chunks_exact(loom_render::passes::VALUES) {
+                    soft::loom_effect_pass(pass[0], pass[1], pass[2] as u32, pass[3], pass[4], pass[5], pass[6]);
+                }
+                let _ = soft::loom_effect_end(
+                    code,
+                    effect.time,
+                    bounds.x as f32,
+                    bounds.y as f32,
+                    bounds.width as f32,
+                    bounds.height as f32,
+                    bounds.width as f32,
+                    bounds.height as f32,
+                    starts.into(),
+                    effect.columns,
+                );
+                if temporary > 0 {
+                    crate::desktop::shader_fill::loom_program_close(temporary);
+                }
+                result
+            }
+            Layer::FillBlur { shape, passes } => {
+                let values = passes.slice(self.list.shader_floats).ok_or(Error::Index)?;
+                let [x, y, w, h] = placement(shape.frame);
+                let [a, b, c, d] = shape.radii;
+                soft::loom_fill_begin(x, y, w, h);
+                let result = draw(self, children, 1.);
+                for chunk in values.chunks_exact(loom_render::passes::VALUES + 2) {
+                    soft::loom_fill_pass(
+                        chunk[0],
+                        chunk[1],
+                        chunk[2] as u32,
+                        chunk[3],
+                        chunk[4],
+                        chunk[5],
+                        chunk[6],
+                        chunk[7],
+                        chunk[8],
+                    );
+                }
+                let _ = soft::loom_fill_end(x, y, w, h, a, b, c, d, opacity as f32, w, h);
+                result
             }
         }
     }

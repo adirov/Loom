@@ -552,6 +552,43 @@ fn run(state: &mut State, input: &mut Reader, out: &mut Writer) -> Result<(), Er
                 out.numbers(&[place.label.x, place.label.y, place.font_size]);
             }
         }
+        "strip" => {
+            let (x, left, width) = (input.number(), input.number(), input.number());
+            let (left, width) = if width < 0.0 { (left + width, -width) } else { (left, width) };
+            let mut range = input.span();
+            let (clicks, paged, pages) = (input.index() as u32, input.flag(), input.maybe(Reader::index));
+            let least = input.number();
+            let snapped = |range| pages.map_or(range, |pages| strip::snapped(range, pages));
+            out.int(strip::hit(x, left, width, range, paged) as i64);
+            let start = strip::begin(x, left, width, range, clicks, paged);
+            out.int(start.is_some().into());
+            let (mut drag, next) = start.unwrap_or((None, None));
+            if let Some(next) = next {
+                range = if drag.is_some() { snapped(next) } else { next };
+                out.span(Some(range));
+                if let Some(strip::Drag::Pan(initial, _)) = &mut drag {
+                    *initial = range;
+                }
+            }
+            match drag {
+                Some(strip::Drag::Lower(offset)) => out.numbers(&[1.0, offset]),
+                Some(strip::Drag::Upper(offset)) => out.numbers(&[2.0, offset]),
+                Some(strip::Drag::Pan(initial, anchor)) => out.numbers(&[3.0, initial.lower, initial.upper, anchor]),
+                None => out.numbers(&[0.0]),
+            }
+            while !input.is_empty() {
+                let x = input.number();
+                let Some(drag) = drag else { continue };
+                let next = drag.next(x, left, width, range, least).map(snapped);
+                match next.filter(|next| strip::is_changed(range, *next)) {
+                    Some(next) => {
+                        out.span(Some(next));
+                        range = next;
+                    }
+                    None => out.int(-1),
+                }
+            }
+        }
         "tip" => tip(data, input, out),
         "origin" => out.number(TooltipLayout::origin_x(input.number(), input.number(), input.number())),
         "range" => out.span(Some(clamped_range(input.number(), input.number(), input.number()))),

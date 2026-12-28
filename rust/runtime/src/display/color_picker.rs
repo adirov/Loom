@@ -1,7 +1,7 @@
 use super::scene::{GradientShape, Pen, SceneGradient};
 use super::theme::{from_hsb, hsb};
 use super::{Cap, Effect, Join, Rgba, Shell, Step, Stroke};
-use crate::controls::pickers::{ColorGeometry, Hsv};
+use crate::controls::pickers::{ColorComponents, ColorGeometry, ColorPicker, ColorTouch, Hsv};
 use crate::model::{Frame, TableRange};
 
 const WHITE: Rgba = [1.; 4];
@@ -31,27 +31,35 @@ pub(super) fn read(text: &str) -> Option<u32> {
     known.then(|| u32::from_str_radix(digits, 16).ok()).flatten()
 }
 
-pub(super) struct Picker {
-    color: Hsv,
-    shown: Option<u32>,
+struct RGB;
+
+impl ColorComponents for RGB {
+    fn pack(&self, hsv: Hsv) -> u32 { packed(hsv) }
+    fn unpack(&self, rgb: u32) -> Hsv { unpacked(rgb) }
 }
 
-impl Default for Picker {
-    fn default() -> Self {
-        let color = Hsv { hue: 0., saturation: 1., brightness: 1. };
-        Self { color, shown: None }
-    }
+#[derive(Default)]
+pub(super) struct Picker {
+    state: ColorPicker,
 }
 
 impl Picker {
     pub fn show(&mut self, next: Option<u32>) -> Hsv {
-        if next.is_some() && next != self.shown {
-            if let Some(rgb) = next.filter(|&rgb| self.shown.is_none() || rgb != packed(self.color)) {
-                self.color = unpacked(rgb);
+        if let Some(rgb) = next { self.state.show_rgb(rgb, &RGB); }
+        self.state.color
+    }
+
+    pub fn touch(&mut self, frame: Frame, touch: ColorTouch) -> Option<u32> {
+        let geometry = ColorGeometry::new(frame.width, frame.height);
+        match touch {
+            ColorTouch::Press(p) => Some(self.state.press(p, &geometry, None, &RGB)),
+            ColorTouch::Drag(p) => self.state.drag(p, &geometry, &RGB),
+            ColorTouch::Release => self.state.release(&RGB),
+            ColorTouch::Cancel => {
+                self.state.cancel();
+                None
             }
-            self.shown = next;
         }
-        self.color
     }
 }
 
@@ -71,7 +79,7 @@ fn line(width: f64) -> Stroke {
         dash: TableRange::default(),
         phase: 0.,
         trim: None,
-        cap: Cap::Butt,
+        cap: Cap::Round,
         join: Join::Miter,
     }
 }
@@ -96,9 +104,9 @@ pub(super) fn draw(color: Hsv, bounds: Frame, pen: &mut Pen<'_>) {
         shade(pen, shell(plane, 0.), 180., [(0., clear), (1., gray)]);
     }
     if bar.width > 0. {
-        let whole = shell(bar, 14.5);
-        shade(pen, whole, 90., [(0., ink(hue, saturation, 1.)), (1., BLACK)]);
-        pen.put(Step::Border { shell: whole, stroke: line(1.) });
+        let shell = shell(bar, bar.height / 2.);
+        shade(pen, shell, 90., [(0., ink(hue, saturation, 1.)), (1., BLACK)]);
+        pen.put(Step::Border { shell, stroke: line(1.) });
     }
     if plane.height > 0. {
         let place = |at: f64, side: f64| (side * at - KNOB / 2.).min(side - KNOB).max(0.);
@@ -108,8 +116,9 @@ pub(super) fn draw(color: Hsv, bounds: Frame, pen: &mut Pen<'_>) {
             shell(Frame { x: x + inset, y: y + inset, width: side, height: side }, side / 2.)
         };
         pen.put(Step::Shadow { shell: disc(4.), offset: [0., 0.75], radius: 1.125, color: [0., 0., 0., 0.25] });
-        pen.put(Step::Fill { shell: disc(3.), color: ink(hue, saturation, brightness) });
-        pen.put(Step::Border { shell: disc(3.), stroke: line(1.) });
+        let shell = disc(3.);
+        pen.put(Step::Fill { shell, color: ink(hue, saturation, brightness) });
+        pen.put(Step::Border { shell, stroke: line(1.) });
     }
     if bar.width > 0. {
         let pointer = shell(geometry.pointer(brightness), 0.);
@@ -146,10 +155,26 @@ mod tests {
         assert_eq!(packed(picker.show(read("#"))), 0xff0000);
         assert_eq!(packed(picker.show(read("#3390ec"))), 0x3390ec);
         assert_eq!(packed(picker.show(read("3390e"))), 0x3390ec);
-        let hue = picker.color.hue;
-        picker.color.brightness = 0.;
+        let hue = picker.state.color.hue;
+        picker.state.color.brightness = 0.;
         assert_eq!(picker.show(read("#000000")).hue, hue);
         assert_eq!([read("#33\u{e9}0ec"), read("#+12345")], [None; 2]);
+    }
+
+    #[test]
+    fn the_brightness_bar_and_knob_keep_their_white_borders_on_the_fill() {
+        let mut scene = crate::display::Scene::default();
+        let bounds = Frame { width: 305., height: 130., ..Frame::default() };
+        draw(unpacked(0xc3e0e5), bounds, &mut scene.pen(1, 1));
+        let mut widths = Vec::new();
+        for pair in scene.commands.windows(2) {
+            let Step::Border { shell, stroke } = pair[1].step else { continue };
+            let (Step::Shade { shell: fill, .. } | Step::Fill { shell: fill, .. }) = pair[0].step else { panic!() };
+            assert_eq!(fill, shell);
+            assert_eq!((stroke.width, stroke.color), (1., WHITE));
+            widths.push(shell.frame.width);
+        }
+        assert_eq!(widths, [221., 39.]);
     }
 
     #[test]

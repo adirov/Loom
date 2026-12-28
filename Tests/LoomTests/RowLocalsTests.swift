@@ -195,11 +195,10 @@ final class RowLocalsTests: XCTestCase {
     }
 
     func testRowTextSourcesStayWithinBothListSizesDuringAnInsert() throws {
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         state items = [10, 20, 30]
         ScrollView { List { for item in items key item { Text(str(item)) } } }
         """)
-        let rt = LoomRuntime(document: doc)
         let list = try XCTUnwrap(rt.lazyForEaches.first)
         XCTAssertTrue(rt.applyListOps("items", [.insert(at: 1, record: .int(15))]))
         XCTAssertEqual(rt.itemCount(list), 4)
@@ -304,14 +303,13 @@ final class RowLocalsTests: XCTestCase {
     }
 
     func testOrderedRowsKeepTheirPrefixAndObserveSimultaneousStateChanges() throws {
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         state items = []
         state suffix = "!"
         VStack {
             for it in items key it.id { Text(it.name + suffix) }
         }
-        """)
-        let rt = LoomRuntime(document: doc, initialState: ["items": .list([record(1, "a"), record(2, "b"), record(3, "c")])])
+        """, state: ["items": .list([record(1, "a"), record(2, "b"), record(3, "c")])])
         let rows = try XCTUnwrap(rt.root.children.first)
         let old = rows.children
         rt.set("items", .list([record(1, "a"), record(2, "b"), record(4, "d"), record(3, "c")]))
@@ -615,7 +613,7 @@ final class RowLocalsTests: XCTestCase {
     }
 
     func testRowScopeIsSharedByItsDescendants() throws {
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         state items = [1, 2]
         VStack {
             for x in items {
@@ -627,7 +625,6 @@ final class RowLocalsTests: XCTestCase {
             }
         }
         """)
-        let rt = LoomRuntime(document: doc)
         let fe = try XCTUnwrap(rt.root.children.first)
         for row in fe.children {
             let h = try XCTUnwrap(row.children.first)

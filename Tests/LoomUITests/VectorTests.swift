@@ -13,12 +13,18 @@ final class VectorTests: XCTestCase {
         return (view, window)
     }
 
+    #if LOOM_NO_SWIFT_ENGINE
+    func host(_ view: LoomView, id: String) throws -> CALayer { try XCTUnwrap(view.rustPage?.layers(id: id).first) }
+    func built(_ layer: CALayer) -> Bool { !(layer.sublayers ?? []).isEmpty }
+    func strokes(_ layer: CALayer) -> [CAShapeLayer] { ([layer] + (layer.sublayers ?? [])).compactMap { $0 as? CAShapeLayer }.filter { $0.strokeColor != nil } }
+    #else
     func host(_ view: LoomView, id: String) throws -> LoomVectorLayer {
-        var found: Element?
-        view.runtime.root.forEachDescendant { if found == nil, $0.style.id == id { found = $0 } }
-        let layer = try XCTUnwrap(found?.renderObject as? LoomLayer)
+        let layer = try XCTUnwrap(view.element(id: id)?.renderObject as? LoomLayer)
         return try XCTUnwrap(layer.sublayers?.first { $0 is LoomVectorLayer } as? LoomVectorLayer)
     }
+    func built(_ layer: LoomVectorLayer) -> Bool { layer.builtLayers }
+    func strokes(_ layer: LoomVectorLayer) -> [CAShapeLayer] { layer.strokeLayers }
+    #endif
 
     func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> [UInt8] {
         var buf = [UInt8](repeating: 0, count: 4)
@@ -44,8 +50,10 @@ final class VectorTests: XCTestCase {
         let (view, window) = try render(source("Before", red))
         defer { window.orderOut(nil) }
         let previous = view.runtime.document.vectors
+        #if !LOOM_NO_SWIFT_ENGINE
         let preparedIcon = try XCTUnwrap(previous[0].renderCache)
         let preparedSwatch = try XCTUnwrap(previous[1].renderCache)
+        #endif
         let originalBitmap = try XCTUnwrap(try host(view, id: "swatch").contents as! CGImage?)
         XCTAssertEqual(pixel(originalBitmap, originalBitmap.width / 2, originalBitmap.height / 2), [255, 0, 0, 255])
 
@@ -55,9 +63,11 @@ final class VectorTests: XCTestCase {
         view.update(context: LoomUIContext(theme: .light, localize: { $0 }), document: next)
         view.updateNow()
 
+        #if !LOOM_NO_SWIFT_ENGINE
         XCTAssertTrue(next.vectors[0].renderCache === preparedIcon)
         XCTAssertNotNil(next.vectors[1].renderCache)
         XCTAssertFalse(next.vectors[1].renderCache === preparedSwatch)
+        #endif
         let bitmap = try XCTUnwrap(try host(view, id: "swatch").contents as! CGImage?)
         XCTAssertEqual(pixel(bitmap, bitmap.width / 2, bitmap.height / 2), [0, 0, 255, 255])
     }
@@ -88,6 +98,7 @@ final class VectorTests: XCTestCase {
         }
     }
 
+    #if !LOOM_NO_SWIFT_ENGINE
     func testLayeredSvgRefitsWhenLogicalSizeChangesAtTheSamePixelSize() throws {
         let svg = ##"<svg viewBox="0 0 2 1"><rect width="2" height="1" fill="#ff0000"/></svg>"##
         let runtime = LoomRuntime(document: try LoomCompiler.compile("Svg(\"\"\"\(svg)\"\"\")"))
@@ -102,11 +113,12 @@ final class VectorTests: XCTestCase {
             XCTAssertEqual(try XCTUnwrap(shape.path).boundingBoxOfPath, layer.bounds)
         }
     }
+    #endif
 
     func testSmallIconsAreShapeLayersThatFollowTheForeground() throws {
         let (view, window) = try render("VStack { Svg(\"\"\"\(VectorTests.icon)\"\"\").frame(width: 48, height: 48).color(.accent).id(\"icon\") }")
         let h = try host(view, id: "icon")
-        XCTAssertTrue(h.builtLayers)
+        XCTAssertTrue(built(h))
         XCTAssertNil(h.contents)
         XCTAssertFalse(h.masksToBounds)
         let shapes = h.sublayers?.compactMap { $0 as? CAShapeLayer } ?? []
@@ -126,7 +138,7 @@ final class VectorTests: XCTestCase {
             for rasterize in [false, true] {
                 let (view, window) = try render("VStack { Svg(\"\"\"\(svg)\"\"\").frame(width: 40, height: 40).rasterize(\(rasterize)).id(\"icon\") }")
                 let icon = try host(view, id: "icon")
-                XCTAssertEqual(icon.builtLayers, !rasterize)
+                XCTAssertEqual(built(icon), !rasterize)
                 let context = try XCTUnwrap(LoomRasterSpace.context(width: 80, height: 40))
                 icon.render(in: context)
                 let image = try XCTUnwrap(context.makeImage())
@@ -140,28 +152,27 @@ final class VectorTests: XCTestCase {
     func testStrokeModifierDrawsEveryStroke() throws {
         let (view, window) = try render("state p = 0.25\nVStack { Svg(\"\"\"\(VectorTests.icon)\"\"\").frame(width: 24, height: 24).stroke(end: p).animation(0.3).id(\"icon\") }")
         let h = try host(view, id: "icon")
-        XCTAssertEqual(h.strokeLayers.count, 1)
-        XCTAssertEqual(h.strokeLayers[0].strokeEnd, 0.25, accuracy: 0.001)
-        view.runtime.set("p", .double(1))
-        view.updateNow()
-        XCTAssertEqual(h.strokeLayers[0].strokeEnd, 1, accuracy: 0.001)
-        XCTAssertNotNil(h.strokeLayers[0].animation(forKey: "strokeEnd"))
+        XCTAssertEqual(strokes(h).count, 1)
+        XCTAssertEqual(try XCTUnwrap(strokes(h).first).strokeEnd, 0.25, accuracy: 0.001)
+        set(view, "p", .double(1))
+        XCTAssertEqual(try XCTUnwrap(strokes(h).first).strokeEnd, 1, accuracy: 0.001)
+        XCTAssertNotNil(try XCTUnwrap(strokes(h).first).animation(forKey: "strokeEnd"))
         _ = window
     }
 
     func testClearingAStrokeRestoresTheWholePathOnTheSameLayer() throws {
         let (view, window) = try render("state p = 0.25\nVStack { Svg(\"\"\"\(VectorTests.icon)\"\"\").frame(width: 24, height: 24).lineCap(\"round\").stroke(p).id(\"icon\") }")
         let h = try host(view, id: "icon")
-        let stroke = try XCTUnwrap(h.strokeLayers.first)
+        let stroke = try XCTUnwrap(strokes(h).first)
         XCTAssertEqual(stroke.strokeEnd, 0.25, accuracy: 0.001)
-        view.runtime.set("p", .null)
-        view.updateNow()
-        XCTAssertTrue(h.strokeLayers.first === stroke)
+        set(view, "p", .null)
+        XCTAssertTrue(strokes(h).first === stroke)
         XCTAssertEqual(stroke.strokeStart, 0)
         XCTAssertEqual(stroke.strokeEnd, 1)
         _ = window
     }
 
+    #if !LOOM_NO_SWIFT_ENGINE
     func testGradientStrokeCoversOverriddenCapsAndJoins() throws {
         let gradient = ##"<defs><linearGradient id="g" gradientUnits="userSpaceOnUse" x1="4" y1="4" x2="20" y2="20"><stop stop-color="#ff0000"/><stop offset="1" stop-color="#0000ff"/></linearGradient></defs>"##
         let line = ##"<svg viewBox="0 0 24 24">\##(gradient)<path d="M4 12H20" fill="none" stroke="url(#g)" stroke-width="4"/></svg>"##
@@ -174,20 +185,21 @@ final class VectorTests: XCTestCase {
         for drawing in drawings {
             let (view, window) = try render("VStack { Svg(\"\"\"\(drawing.svg)\"\"\").frame(width: 240, height: 240).\(drawing.modifier).id(\"stroke\") }")
             let h = try host(view, id: "stroke")
-            XCTAssertTrue(h.builtLayers)
+            XCTAssertTrue(built(h))
             let paint = try XCTUnwrap(h.sublayers?.first?.sublayers?.first as? VectorGradientLayer)
             let covered = paint.convert(paint.bounds, to: h)
             XCTAssertTrue(covered.contains(drawing.stroke), "\(drawing.modifier) paints \(covered)")
             _ = window
         }
     }
+    #endif
 
     func testRasterModeIsExactAndShared() throws {
         LoomVectorRender.cache.removeAll()
         let svg = ##"<svg viewBox="0 0 10 10"><defs><linearGradient id="g"><stop stop-color="#ff0000"/><stop offset="1" stop-color="#0000ff"/></linearGradient></defs><rect width="10" height="10" fill="url(#g)"/></svg>"##
         let (view, window) = try render("VStack { Svg(\"\"\"\(svg)\"\"\").frame(width: 50, height: 50).id(\"a\"); Svg(\"\"\"\(svg)\"\"\").frame(width: 50, height: 50).id(\"b\") }")
         let a = try host(view, id: "a"), b = try host(view, id: "b")
-        XCTAssertFalse(a.builtLayers)
+        XCTAssertFalse(built(a))
         let image = try XCTUnwrap(a.contents as! CGImage?)
         XCTAssertTrue((b.contents as! CGImage?) === image)
         XCTAssertEqual(LoomVectorRender.cache.count, 1)
@@ -196,9 +208,11 @@ final class VectorTests: XCTestCase {
         XCTAssertGreaterThan(left[0], 240)
         XCTAssertLessThan(left[2], 15)
         XCTAssertGreaterThan(right[2], 240)
+        #if !LOOM_NO_SWIFT_ENGINE
         XCTAssertGreaterThan(LoomCaches.vectorBytes, 0)
         LoomCaches.purge()
         XCTAssertEqual(LoomCaches.vectorBytes, 0)
+        #endif
         _ = window
     }
 
@@ -241,7 +255,7 @@ final class VectorTests: XCTestCase {
         for rasterize in [false, true] {
             let (view, window) = try render("VStack { Svg(\"\"\"\(svg)\"\"\").frame(width: 40, height: 10).tint(.red).rasterize(\(rasterize)).id(\"icon\") }")
             let icon = try host(view, id: "icon")
-            XCTAssertEqual(icon.builtLayers, !rasterize)
+            XCTAssertEqual(built(icon), !rasterize)
             let context = try XCTUnwrap(LoomRasterSpace.context(width: 40, height: 10))
             icon.render(in: context)
             let image = try XCTUnwrap(context.makeImage())
@@ -252,6 +266,7 @@ final class VectorTests: XCTestCase {
         }
     }
 
+    #if !LOOM_NO_SWIFT_ENGINE
     func testSvgInAFlattenedRowDrawsIntoTheRowBitmap() throws {
         let svg = ##"<svg viewBox="0 0 4 4"><rect width="4" height="4" fill="#0000ff"/></svg>"##
         let doc = try LoomCompiler.compile("VStack { HStack { Svg(\"\"\"\(svg)\"\"\").frame(width: 20, height: 20); Text(\"row\") } }")
@@ -270,4 +285,5 @@ final class VectorTests: XCTestCase {
         XCTAssertGreaterThan(p[2], 240)
         XCTAssertLessThan(p[0], 15)
     }
+    #endif
 }

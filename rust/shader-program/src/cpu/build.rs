@@ -67,12 +67,16 @@ pub(super) fn compile<const N: usize>(p: &Program, prices: &[u64]) -> Result<Mac
         let clear = b.locals.get(f.parameters).copied().unwrap_or(b.result);
         b.frames.push(Frame {
             locals: std::mem::take(&mut b.locals),
+            first: 0,
             clear,
+            zero: None,
             result: b.result,
             width: f.returns.components(),
             body: start..b.code.len(),
             depth: b.deepest,
             cost: b.cost,
+            fast: Default::default(),
+            is_apart: false,
         });
     }
     let mut used = vec![false; p.functions.len()];
@@ -107,7 +111,16 @@ pub(super) fn compile<const N: usize>(p: &Program, prices: &[u64]) -> Result<Mac
     let mut flow = Flow { active: u32::MAX, ..Flow::default() };
     run(&prepare, &b.code, 0..settled, &b.frames, &mut registers, &mut flow, &mut |_, _, _| [0.; 4]);
     prepare.drain(..settled);
-    let fast = fast::compile(&b.code, &b.frames, registers.len());
+    for i in 0..used.len() {
+        if used[i] {
+            b.frames[i].is_apart = b.code[b.frames[i].body.clone()].iter().all(|op| match *op {
+                Op::Sample(.., level) => level.is_some(),
+                Op::Call { function, .. } => b.frames[function].is_apart,
+                _ => true,
+            });
+        }
+    }
+    let fast = fast::compile(&b.code, &b.frames, registers.len(), true);
     let steps = b.code.iter().any(|op| matches!(op, Op::Sample(.., None)));
     Ok(Machine {
         kind: p.kind,

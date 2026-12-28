@@ -23,11 +23,12 @@ final class WebViewTests: XCTestCase {
 
     override class func tearDown() {
         super.tearDown()
-        let end = Date(timeIntervalSinceNow: 10)
-        while FileManager.default.fileExists(atPath: folder.path), Date() < end {
-            try? FileManager.default.removeItem(at: folder)
-            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
-        }
+        wait { (try? FileManager.default.removeItem(at: folder)) != nil || !FileManager.default.fileExists(atPath: folder.path) }
+    }
+
+    private static func wait(seconds: TimeInterval = 10, _ done: () -> Bool) {
+        let end = Date(timeIntervalSinceNow: seconds)
+        while !done(), Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
     }
 
     private final class Pane: HostWebPane {
@@ -96,8 +97,7 @@ final class WebViewTests: XCTestCase {
         func load(_ page: String) { _ = view.load(PlatformWebRequest(URL(string: "site://pages/\(page)")!)) }
 
         func wait(_ what: String = "finished", seconds: TimeInterval = 20, file: StaticString = #filePath, line: UInt = #line) {
-            let end = Date(timeIntervalSinceNow: seconds)
-            while !log.contains(what), Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+            WebViewTests.wait(seconds: seconds) { log.contains(what) }
             XCTAssertTrue(log.contains(what), "\(what) in \(log)", file: file, line: line)
         }
 
@@ -108,8 +108,7 @@ final class WebViewTests: XCTestCase {
         func ask(_ function: String, isolated: Bool = false) -> Any? {
             var answer: Result<Any?, PlatformWebScriptError>?
             view.call(function, arguments: [:], isolated: isolated) { answer = $0 }
-            let end = Date(timeIntervalSinceNow: 20)
-            while answer == nil, Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+            WebViewTests.wait(seconds: 20) { answer != nil }
             return (try? answer?.get()) ?? nil
         }
 
@@ -214,8 +213,7 @@ final class WebViewTests: XCTestCase {
             let page = typing.page
             func active() -> String { typing.browser.ask("return document.activeElement.id + '=' + document.activeElement.value") as? String ?? "" }
             func until(_ done: () -> Bool, line: UInt = #line) {
-                let end = Date(timeIntervalSinceNow: 10)
-                while !done(), Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+                Self.wait(done)
                 XCTAssertTrue(done(), "\(typing.pane.log) \(active())", line: line)
             }
             for unit in "ab".utf16 { PostMessageW(GetFocus(), UINT(WM_CHAR), WPARAM(unit), 1) }
@@ -251,7 +249,7 @@ final class WebViewTests: XCTestCase {
 
         func heard() -> String { browser.ask("return keys.splice(0).join(' ')") as? String ?? "" }
 
-        func press(_ keys: Int32..., holding held: [Int32] = [], again: Bool = false) {
+        func press(_ keys: Int32..., holding held: [Int32] = [], again: Bool = false, until done: (() -> Bool)? = nil) {
             var states = [UInt8](repeating: 0, count: 256)
             for key in held { states[Int(key)] = 0x80 }
             SetKeyboardState(&states)
@@ -259,7 +257,7 @@ final class WebViewTests: XCTestCase {
                 PostMessageW(GetFocus(), UINT(WM_KEYDOWN), WPARAM(key), again ? 0x4000_0001 : 1)
                 PostMessageW(GetFocus(), UINT(WM_KEYUP), WPARAM(key), LPARAM(bitPattern: 0xC000_0001))
             }
-            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.5))
+            if let done { WebViewTests.wait(done) } else { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.5)) }
             for key in held { states[Int(key)] = 0 }
             SetKeyboardState(&states)
         }
@@ -288,11 +286,10 @@ final class WebViewTests: XCTestCase {
 
     private func typing(in name: String = "keys", _ body: (Shown) throws -> Void) throws {
         try showing(name) { shown in
-            let end = Date(timeIntervalSinceNow: 10)
             shown.settle()
             SetActiveWindow(shown.window)
             shown.page.focus(step: 1)
-            while !shown.page.hasFocus, Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+            Self.wait { shown.page.hasFocus }
             XCTAssertEqual(shown.browser.ask("return (document.activeElement.contentDocument || document).activeElement.id") as? String, "first")
             XCTAssertEqual(shown.pane.log, ["focus"])
             shown.pane.log = []
@@ -354,8 +351,8 @@ final class WebViewTests: XCTestCase {
 
     func testAShortcutGoesToTheAppUnlessThePageKeepsIt() throws {
         try typing { typing in
-            typing.press(0x46, holding: [VK_CONTROL])
-            typing.press(0x47, holding: [VK_CONTROL, VK_SHIFT], again: true)
+            typing.press(0x46, holding: [VK_CONTROL]) { typing.pane.log.count >= 1 }
+            typing.press(0x47, holding: [VK_CONTROL, VK_SHIFT], again: true) { typing.pane.log.count >= 2 }
             XCTAssertEqual(typing.pane.log, ["f 18", "g 51"])
             XCTAssertEqual(typing.heard(), "Ctrl+70 Ctrl+71")
             _ = typing.browser.ask("kept = 70")
@@ -367,8 +364,8 @@ final class WebViewTests: XCTestCase {
 
     func testTheKeysOfAPageInAFrameReachTheAppToo() throws {
         try typing(in: "framed") { typing in
-            typing.press(VK_ESCAPE)
-            typing.press(0x46, holding: [VK_CONTROL])
+            typing.press(VK_ESCAPE) { typing.pane.log.count >= 1 }
+            typing.press(0x46, holding: [VK_CONTROL]) { typing.pane.log.count >= 2 }
             XCTAssertEqual(typing.pane.log, ["escape 0", "f 18"])
         }
     }
@@ -386,6 +383,7 @@ final class WebViewTests: XCTestCase {
 
     func testCtrlTheWheelAndTwoFingersLeaveTheSizeOfThePage() throws {
         try typing { typing in
+            try XCTSkipUnless(IsWindowVisible(typing.window), "needs a visible desktop")
             let size = typing.browser.ask("return devicePixelRatio") as? Double
             for _ in 0 ..< 3 { typing.turnWheel() }
             XCTAssertTrue(typing.heard().contains("Ctrl+wheel"))

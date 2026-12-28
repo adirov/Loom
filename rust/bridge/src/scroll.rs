@@ -1325,14 +1325,7 @@ pub fn release_bounce(value: f64, limit: f64, velocity: f64) -> f64 {
         f64::NAN
     }
 }
-pub fn bounce_speed(delta: f64, now: f64, last: f64) -> f64 {
-    let dt = if last.is_nan() {
-        1. / 60.
-    } else {
-        (now - last).clamp(1. / 240., 0.1)
-    };
-    -delta / dt
-}
+pub use loom_runtime::controls::stretch::bounce_speed;
 
 #[cfg(test)]
 mod wheel_action_tests {

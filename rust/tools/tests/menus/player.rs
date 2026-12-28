@@ -8,7 +8,7 @@ use loom_runtime::{
         keyboard::{COMMAND, CONTROL, OPTION, SHIFT},
         menu::{AsciiMenuText, MenuAction, MenuKey, MenuKeyboard, equivalent, step},
         menu_events::{MenuContext, MenuEvent, MenuRoute, outside_monitor, route},
-        submenu::{self, Activation, Arm, Focus, Load},
+        submenu::{self, Activation, Arm, Focus, Load, Way, WayStep},
     },
     layout::box_model::Size,
     model::Frame,
@@ -78,6 +78,7 @@ pub struct Level {
     hovering: Option<u64>,
     pending: Option<u64>,
     load: Option<Load>,
+    way: Way,
 }
 
 impl Level {
@@ -154,6 +155,10 @@ impl Level {
     }
 }
 
+fn point(at: Spot) -> Point {
+    Point { x: at.x, y: at.y }
+}
+
 fn flipped(r: Rect) -> Rect {
     Rect::new(r.min_x(), -r.max_y(), r.width(), r.height())
 }
@@ -162,6 +167,7 @@ enum Task {
     Open(u64, usize),
     Leave(u64, u64),
     Hover(u64, usize),
+    Rest(u64),
     Shortcut(u64, usize, u64),
     Close,
 }
@@ -290,6 +296,7 @@ impl Player {
                 let over_parent =
                     child.parent.is_some() && self.levels[at - 1].row(pointer) == child.parent;
                 if self.menu.keyboard_revision == revision
+                    && !child.way.is_on()
                     && !child.panel().contains(pointer)
                     && !over_parent
                 {
@@ -306,6 +313,14 @@ impl Player {
                 self.levels[at].hovering = None;
                 let path = self.path(at, row);
                 self.happened.push(format!("hover {path}"));
+            }
+            Task::Rest(id) => {
+                let Some(at) = self.level(id) else { return };
+                self.levels[at].opening = None;
+                if let Some(child) = self.levels.get_mut(at + 1) {
+                    child.way = Way::default();
+                }
+                self.enter(at);
             }
             Task::Shortcut(id, row, revision) => {
                 let last = self.levels.len() - 1;
@@ -380,6 +395,7 @@ impl Player {
             hovering: None,
             pending: None,
             load: None,
+            way: Way::from(point(self.pointer)),
         };
         let size = level.measure(self.style.height(), self.window);
         level.page.resize(size.width, size.height);
@@ -625,6 +641,10 @@ impl Player {
 
     fn enter(&mut self, at: usize) {
         self.keep_hovering();
+        self.levels[at].way = Way::default();
+        if self.keeps_way(at) {
+            return;
+        }
         let pointer = self.pointer;
         let level = &self.levels[at];
         let rows = level.rows_at(pointer, true);
@@ -639,14 +659,47 @@ impl Player {
         if moved.clears_selection {
             self.levels[at].select(None, true);
         }
-        if let Some((id, _)) = child.filter(|_| moved.leaves_submenu) {
-            let revision = self.menu.keyboard_revision;
-            self.after(submenu::CLOSE_DELAY, Task::Leave(id, revision));
+        if let Some((id, _)) = child {
+            if moved.leaves_submenu {
+                let revision = self.menu.keyboard_revision;
+                self.after(submenu::CLOSE_DELAY, Task::Leave(id, revision));
+            } else {
+                self.levels[at + 1].way = Way::from(point(pointer));
+            }
         }
         self.stop_opening(at);
         if let Some(row) = moved.opening {
             self.schedule(at, row);
         }
+    }
+
+    fn keeps_way(&mut self, at: usize) -> bool {
+        let pointer = point(self.pointer);
+        let Some(child) = self.levels.get_mut(at + 1) else {
+            return false;
+        };
+        let frame = child.panel();
+        let frame = Frame {
+            x: frame.min_x(),
+            y: frame.min_y(),
+            width: frame.width(),
+            height: frame.height(),
+        };
+        let step = child.way.step(pointer, frame);
+        if step == WayStep::Off {
+            return false;
+        }
+        let parent = child.parent;
+        self.levels[at].hover(parent);
+        self.arm(at, parent);
+        self.levels[at].select(parent, false);
+        if step == WayStep::Ahead || self.levels[at].opening.is_none() {
+            self.stop_opening(at);
+            let id = self.levels[at].id;
+            let timer = self.after(submenu::WAY_REST, Task::Rest(id));
+            self.levels[at].opening = Some(timer);
+        }
+        true
     }
 
     fn exit(&mut self, at: usize) {

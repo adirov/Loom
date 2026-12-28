@@ -67,7 +67,7 @@ fn scroll(page: &mut Page<'_>, distance: f64, surface: Surface) {
 
 fn is_tapped(page: &mut Page<'_>, x: f64, y: f64, surface: Surface) -> bool {
     let point = Point { x, y };
-    let events = [Touch::Press { point }, Touch::Release { point, window_local: None, cancelled: false }];
+    let events = [Touch::ClickPress { point, clicks: 1 }, Touch::Release { point, window_local: None, cancelled: false }];
     let inputs = events.map(|event| TimedInput { time: 1., event });
     let (_, changes) = page.step_inputs(&[], &inputs, surface, &mut Host, |_, _, _| unreachable!()).unwrap();
     changes.iter().any(|change| matches!(change, Change::Activate { .. }))
@@ -111,7 +111,7 @@ fn an_element_is_tapped_where_its_path_shows_it() {
 fn pinned(draws_pins: bool) -> Page<'static> {
     let data = code(include_str!("fixtures/row-pin.txt").trim());
     let plain = (loom_runtime::display::HostWallpaper::Plain, 0);
-    Page::prepare_hosted(&data, Trust::App, &[], None, &[], Default::default(), surface(false), None, Vec::new(), plain, false, draws_pins, &mut Host).unwrap()
+    Page::prepare_hosted(&data, Trust::App, &[], None, &[], Default::default(), surface(false), None, Vec::new(), plain, false, draws_pins, false, &mut Host).unwrap()
 }
 
 #[test]
@@ -144,4 +144,20 @@ fn a_host_that_moves_its_pinned_views_itself_gets_no_other_picture() {
         page.step(&[], &[], surface, &mut Host).unwrap();
         assert_eq!(state(&page), still);
     }
+}
+
+fn wheel(page: &mut Page<'_>, time: f64, dy: f64, surface: Surface) {
+    use loom_runtime::controls::{actions::Tap, wheel::Phase};
+    let event = Touch::Wheel { point: Point { x: 100., y: 500. }, dx: 0., dy, phase: Phase::None, momentum: Phase::None, precise: true, modifiers: 0, inverted: false };
+    page.step_inputs(&[], &[TimedInput { time, event }], surface, &mut Host, |_, _, _| Tap::default()).unwrap();
+}
+
+#[test]
+fn an_element_is_tapped_where_its_path_shows_it_after_the_wheel_moves_the_list() {
+    let (data, surface) = (data(), surface(false));
+    let mut page = opened(&data, surface);
+    wheel(&mut page, 1., -100., surface);
+    assert!(!is_tapped(&mut page, 11., 101., surface));
+    assert!(!is_tapped(&mut page, 61., 66., surface));
+    assert!(is_tapped(&mut page, 59., 64., surface));
 }

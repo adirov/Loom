@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     layout::{page::PageLayout, tree::Kind},
-    model::{Frame, Value},
+    model::{Frame, TableRange, Value},
     session::EvaluatedProperty,
     values::{Result, Values},
 };
@@ -22,20 +22,37 @@ const BUBBLE_FADE_DURATION: f64 = 0.2;
 struct Look {
     ink: Ink,
     marks: Vec<u8>,
-    badge: Option<String>,
+    badge: Option<Arc<Badge>>,
     particle: Option<String>,
+}
+
+#[derive(Debug, Default, PartialEq)]
+struct Badge {
+    text: String,
+    spans: Vec<BadgeSpan>,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct BadgeSpan {
+    pub bytes: TableRange,
+    pub weight: Option<String>,
+    pub size: Option<f64>,
+    pub ink: Ink,
+    pub flags: u32,
+    pub kern: f32,
 }
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct Pie {
     items: Vec<PieItem<Look>>,
     width: f64,
-    text: String,
+    pub(crate) text: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PieBubble<'a> {
     pub text: &'a str,
+    pub spans: &'a [BadgeSpan],
     pub origin: [f64; 2],
     pub opacity: f64,
 }
@@ -58,6 +75,7 @@ pub struct PieLabels<'a> {
     pub layout: PieLayout,
     pub percentages: Vec<(String, f64, [f64; 2])>,
     pub text: &'a str,
+    pub rolls: bool,
     pub foreground: Rgba,
     pub tint: Rgba,
     pub hovered: Option<&'a str>,
@@ -98,7 +116,7 @@ impl Drift {
 
 #[derive(Clone, Debug, PartialEq)]
 struct Bubble {
-    text: String,
+    badge: Arc<Badge>,
     origin: [f64; 2],
     from: f64,
     to: f64,
@@ -232,14 +250,14 @@ impl Motion {
         if self.leaving.as_ref().is_some_and(|b| !b.is_fading(time)) {
             self.leaving = None;
         }
-        if let (Some(sector), Some(text)) = (sector, item.and_then(|i| i.look.badge.as_deref())) {
+        if let (Some(sector), Some(badge)) = (sector, item.and_then(|i| i.look.badge.as_ref())) {
             let origin = layout.tooltip_origin(&sector);
             let (from, start) = self
                 .bubble
                 .as_ref()
                 .map_or((if fades && !still { 0. } else { 1. }, time), |b| (b.from, b.start));
             self.bubble = Some(Bubble {
-                text: text.to_owned(),
+                badge: Arc::clone(badge),
                 origin: [origin.x, origin.y],
                 from,
                 to: 1.,
@@ -250,7 +268,7 @@ impl Motion {
         {
             let from = bubble.opacity(time);
             self.leaving = Some(Bubble {
-                text: bubble.text,
+                badge: bubble.badge,
                 origin: bubble.origin,
                 from,
                 to: 0.,
@@ -406,7 +424,8 @@ impl Command {
             .filter_map(|bubble| {
                 let opacity = bubble.opacity(motion.time);
                 (opacity > 0.).then_some(PieBubble {
-                    text: bubble.text.as_str(),
+                    text: &bubble.badge.text,
+                    spans: &bubble.badge.spans,
                     origin: bubble.origin,
                     opacity,
                 })
@@ -418,6 +437,7 @@ impl Command {
             layout,
             percentages,
             text: &pie.text,
+            rolls: page.counters.rolls(self.element),
             foreground: page.theme.color(paint.foreground, "text"),
             tint: page.theme.color(paint.tint, "white"),
             hovered: motion.hovered.as_deref(),
@@ -430,31 +450,41 @@ impl Command {
     }
 }
 
-fn read_badge(values: Values<'_>, value: Value) -> Result<Option<String>> {
+fn read_badge(values: Values<'_>, value: Value, theme: &mut Theme) -> Result<Option<Arc<Badge>>> {
+    let mut badge = Badge::default();
     match value {
-        Value::Null => Ok(None),
-        Value::String(_) => {
-            let text = values.text(value)?;
-            Ok((!text.is_empty()).then_some(text))
-        }
+        Value::String(_) => badge.text = values.text(value)?,
         Value::List(range) => {
-            let mut text = String::new();
-            for &entry in values.list(range)? {
-                if let Value::Record(_) = entry {
-                    let fields = Fields { values, record: entry };
-                    if let Some(piece) = fields.find("text")?
-                        && !matches!(piece, Value::Null)
-                    {
-                        text.push_str(&values.text(piece)?);
-                    }
-                } else if matches!(entry, Value::String(_)) {
-                    text.push_str(&values.text(entry)?);
+            for &entry in values.list(range)?.iter().take(512) {
+                let piece = crate::layout::page::span_text(values, entry)?;
+                if piece.is_empty() {
+                    continue;
                 }
+                let start = badge.text.len();
+                if start + piece.len() > crate::values::STRING_BYTES {
+                    return Err(crate::values::Error::Limit("span text"));
+                }
+                badge.text.push_str(&piece);
+                let fields = Fields { values, record: entry };
+                let find = |name| fields.find(name).map(|v| v.unwrap_or(Value::Null));
+                let flag = |name, bit| -> Result<u32> {
+                    Ok(if values.truth(find(name)?)? { bit } else { 0 })
+                };
+                let weight = find("weight")?;
+                badge.spans.push(BadgeSpan {
+                    bytes: TableRange { start: start as u32, count: piece.len() as u32 },
+                    weight: (weight != Value::Null).then(|| values.text(weight)).transpose()?,
+                    size: values.double(find("size")?).filter(|n| n.is_finite()).map(|n| n.clamp(1., 200.)),
+                    ink: fields.ink(find("color")?, theme)?,
+                    flags: flag("italic", 1)? | flag("underline", 2)? | flag("strike", 4)?,
+                    kern: values.double(find("kern")?).filter(|n| n.is_finite())
+                        .unwrap_or_default().clamp(-100., 100.) as f32,
+                });
             }
-            Ok((!text.is_empty()).then_some(text))
         }
-        _ => Ok(None),
+        _ => return Ok(None),
     }
+    Ok((!badge.text.is_empty()).then(|| Arc::new(badge)))
 }
 
 impl Pie {
@@ -487,7 +517,7 @@ impl Pie {
                 let badge_value = fields.find("badge")?.unwrap_or(Value::Null);
                 let particle_value = fields.find("particle")?.unwrap_or(Value::Null);
                 let marks = [badge_value, particle_value];
-                let badge = read_badge(values, badge_value)?;
+                let badge = read_badge(values, badge_value, theme)?;
                 let particle = match particle_value {
                     Value::String(_) => {
                         let name = values.text(particle_value)?;
@@ -703,7 +733,7 @@ fn sample_pie(items: &[(&str, i64, Option<&str>, Option<&str>)], text: &str) -> 
                 look: Look {
                     ink: Ink::NONE,
                     marks: Vec::new(),
-                    badge: badge.map(str::to_owned),
+                    badge: badge.map(|text| Arc::new(Badge { text: text.into(), ..Badge::default() })),
                     particle: particle.map(str::to_owned),
                 },
             })
@@ -817,7 +847,7 @@ fn hover_shrinks_other_sectors_shows_and_fades_badge_and_click_hides_until_move(
     let hovered = settle(&mut motion, Some(p0), 4., 5.);
     assert_eq!(motion.hovered.as_deref(), Some("a"));
     assert_eq!(hovered.iter().map(|s| s.radius).collect::<Vec<_>>(), [91., 86., 86.]);
-    assert_eq!(motion.bubble.as_ref().map(|b| (b.text.as_str(), b.opacity(5.))), Some(("Photos", 1.)));
+    assert_eq!(motion.bubble.as_ref().map(|b| (b.badge.text.as_str(), b.opacity(5.))), Some(("Photos", 1.)));
 
     assert_eq!(motion.click(&pie, frame, p0, 5.).as_deref(), Some("a"));
     let (_, running) = motion.sample(&pie, INKS, frame, Some(p0), Some(5.05), true);

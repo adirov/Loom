@@ -262,6 +262,31 @@ func run(_ input: inout Reader, _ out: inout Writer) {
         let sector = layout.sector(slice, sliceCount: input.int(), pop: input.number())
         out.add([layout.sliceRadius, sector.center.x, sector.center.y].map(Double.init))
         if let label = sector.label { out.add([label.center.x, label.center.y, label.fontSize].map(Double.init)) }
+    case "strip":
+        typealias Strip = ChartPreviewInteraction
+        let x = CGFloat(input.number()), left = CGFloat(input.number()), area = CGRect(x: left, y: 0, width: CGFloat(input.number()), height: 40)
+        var range = input.range()
+        let clicks = input.int(), paged = input.flag(), pages = input.maybe { $0.int() }, least = input.number()
+        let hits: [Strip.Hit] = [.lowerHandle, .upperHandle, .pan, .recenter]
+        out.add(hits.firstIndex(of: Strip.hit(at: x, in: area, range: range, paged: paged))!)
+        let start = Strip.begin(at: x, in: area, range: range, clicks: clicks, paged: paged, pageCount: pages)
+        out.add(start == nil ? 0 : 1)
+        if let next = start?.range { out.add(next); range = next }
+        switch start?.drag {
+        case let .lowerHandle(offset)?: out.add([1, offset])
+        case let .upperHandle(offset)?: out.add([2, offset])
+        case let .pan(initial, anchor)?: out.add([3, initial.lowerBound, initial.upperBound, anchor])
+        case nil: out.add([0])
+        }
+        while let drag = start?.drag, !input.isEmpty {
+            if let next = Strip.continueDrag(drag, to: CGFloat(input.number()), in: area, range: range, minRange: least, pageCount: pages) {
+                out.add(next)
+                range = next
+            } else {
+                out.add(-1)
+            }
+        }
+        while !input.isEmpty { _ = input.number() }
     case "tip":
         let kind = input.kind(), visible = input.flags(), zoomed = input.flag(), index = input.int(), sum = input.number()
         var options = ChartOptions()

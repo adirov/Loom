@@ -314,6 +314,7 @@ extension LoomView: LoomGestureHost {
     public var pointerGestureActive: Bool { gestures.isActive }
     package var heldModifiers: LoomModifierFlags { LoomView.input.modifiers }
     package var isInWindow: Bool { window != nil }
+    package var inputPage: LoomInputPage? { rustPage?.isLive == true ? rustPage : nil }
     package var tracksPointer: Bool {
         get { renderer.tracking }
         set { renderer.tracking = newValue }
@@ -339,8 +340,7 @@ extension LoomView: LoomGestureHost {
     func gestureRotate(_ event: LoomInputEvent, at p: CGPoint) -> Bool { gestureRotate(at: p, phase: event.eventPhase, degrees: CGFloat(event.rotation)) }
 
     func gestureScroll(_ event: LoomInputEvent, at p: CGPoint) -> Bool {
-        let page = rustPage?.isLive == true ? rustPage : nil
-        return gestureScroll(at: p, find: page.map { page in { page.wheelTarget(at: p) } }, phase: event.eventPhase, momentum: event.eventMomentum, dx: event.scrollingDeltaX, dy: event.scrollingDeltaY,
+        gestureScroll(at: p, phase: event.eventPhase, momentum: event.eventMomentum, dx: event.scrollingDeltaX, dy: event.scrollingDeltaY,
                       timestamp: event.timestamp, precise: event.hasPreciseScrollingDeltas, modifiers: event.eventModifiers, inverted: event.isDirectionInvertedFromDevice)
     }
 }
@@ -968,7 +968,7 @@ final class LoomTokenAccessibility: NSAccessibilityElement {
 
 extension LoomView {
     func tokenField(at p: CGPoint) -> LoomTokenizedView? {
-        guard tokenFieldControls > 0, let e = rustDeferredLayout ? rustPage?.field(.tokenField, at: p) : uncoveredControl(.tokenField, at: p) else { return nil }
+        guard tokenFieldControls > 0, let e = uncoveredControl(.tokenField, at: p) else { return nil }
         return (natives[ObjectIdentifier(e)] as? LoomTokenFieldControl)?.field
     }
 

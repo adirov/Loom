@@ -1436,3 +1436,59 @@ test "long lines" {
     fs::remove_dir_all(dir).unwrap();
     assert_eq!(report.summary(), "3 passed, 0 failed", "{}", report.json());
 }
+
+#[test]
+fn sticky_rows_and_mixed_headers_keep_pinned_bounds_and_visibility() {
+    let dir = std::env::temp_dir().join(format!("loom-sticky-bounds-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("sticky.loom");
+    fs::write(
+        &path,
+        r#"state tab = 0
+state rows = [["id": 0, "tabs": true]] + map(range(40), i => ["id": i + 1, "tabs": false])
+
+VStack(spacing: 0) {
+    Text("Header").frame(height: 80).fillWidth().id("header")
+    ScrollView {
+        VStack(spacing: 0, alignment: .leading) {
+            Text("Intro").frame(height: 120).fillWidth().id("intro")
+            List(spacing: 0) {
+                for r in rows key r.id {
+                    if r.tabs {
+                        HStack(spacing: 0) {
+                            Text("Tab 0").frame(height: 40).fillWidth().onTap { tab = 0 }.id("tab-0")
+                            Text("Tab 1").frame(height: 40).fillWidth().onTap { tab = 1 }.id("tab-1")
+                        }.fillWidth().sticky().id("tabs")
+                        Text("Section note").frame(height: 36).fillWidth().id("note")
+                    } else {
+                        Text("Row \(tab) \(r.id)").frame(height: 40).fillWidth().id("row-\(r.id)")
+                    }
+                }
+            }
+        }
+    }.grow().id("scroll")
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        r#"test "sticky header pins at scroll top and non-sticky sibling scrolls away" {
+    expect(element("tabs").visible && element("tabs").frame.y == 200)
+    expect(element("note").visible && element("note").frame.y == 240)
+    scroll(400, id: "scroll")
+    expect(element("tabs").visible && element("tabs").frame.y == element("scroll").frame.y)
+    expect(element("tab-1").visible && element("tab-1").frame.y == element("scroll").frame.y)
+    expect(!element("note").visible)
+    expect(!element("intro").visible)
+    tap("tab-1")
+    expect(element("tabs").frame.y == element("scroll").frame.y && contains(element("row-12").text, "Row 1 12"))
+}
+"#,
+    )
+    .unwrap();
+    let report = runner::run(&path, &Environment::default(), None, None).unwrap();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(report.summary(), "1 passed, 0 failed", "{}", report.json());
+}

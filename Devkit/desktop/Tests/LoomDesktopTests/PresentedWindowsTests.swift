@@ -64,6 +64,12 @@ final class PresentedWindowsTests: XCTestCase {
         return try XCTUnwrap(presenter.host(of: window))
     }
 
+    private func shownWindow(drawFrame: Bool = false) throws -> (Window, HostWindow) {
+        let window = try window(), host = try show(window)
+        if drawFrame { draw(host) }
+        return (window, host)
+    }
+
     private func draw(_ host: HostWindow, _ width: Float = 100, _ height: Float = 40) { host.perform { frame(width, height, 1, 1) } }
     private func click(_ host: HostWindow) {
         host.perform { for kind: UInt32 in 0 ... 2 { mouse(kind, 50, 20, 0, 1, 0) } }
@@ -123,9 +129,7 @@ final class PresentedWindowsTests: XCTestCase {
     }
 
     func testAHiddenWindowLeavesAndComesBack() throws {
-        let window = try window()
-        let first = try show(window)
-        draw(first)
+        let (window, first) = try shownWindow(drawFrame: true)
         window.orderOut(nil)
         XCTAssertNil(presenter.host(of: window))
         XCTAssertNil(first.stage)
@@ -145,8 +149,7 @@ final class PresentedWindowsTests: XCTestCase {
     }
 
     func testTheUserClosesAWindowOnlyIfItAgrees() throws {
-        let window = try window()
-        let host = try show(window)
+        let (window, host) = try shownWindow()
         window.closeInterceptor = { true }
         XCTAssertFalse(presenter.allowsClosing(host))
         XCTAssertNotNil(presenter.host(of: window))
@@ -159,8 +162,7 @@ final class PresentedWindowsTests: XCTestCase {
     }
 
     func testAWindowThatAsksTheUserStaysUntilTheAnswer() throws {
-        let window = try window()
-        let host = try show(window)
+        let (window, host) = try shownWindow()
         window.closeInterceptor = { true }
         XCTAssertFalse(presenter.allowsClosing(host))
         XCTAssertFalse(presenter.allowsClosing(host))
@@ -191,8 +193,7 @@ final class PresentedWindowsTests: XCTestCase {
     }
 
     func testAWindowThatTheSystemClosesHearsItOnce() throws {
-        let window = try window()
-        let host = try show(window)
+        let (window, host) = try shownWindow()
         closeBySystem(host)
         host.wasClosed?()
         XCTAssertEqual(window.seen, ["shown", "closing", "hidden"])
@@ -506,9 +507,7 @@ final class PresentedWindowsTests: XCTestCase {
     }
 
     func testTheUserMovesAWindowAndTurnsItFullScreen() throws {
-        let window = try window()
-        let host = try show(window)
-        draw(host)
+        let (window, host) = try shownWindow(drawFrame: true)
         host.moved(to: WindowPlace(frame: CGRect(x: 30, y: 40, width: 100, height: 40)))
         host.moved(to: WindowPlace(frame: CGRect(x: 30, y: 40, width: 100, height: 40), state: .fullScreen))
         host.moved(to: WindowPlace(frame: CGRect(x: 30, y: 40, width: 100, height: 40)))
@@ -517,9 +516,7 @@ final class PresentedWindowsTests: XCTestCase {
     }
 
     func testThePointerIsFoundFromEveryWindowOnScreensOfDifferentHeight() throws {
-        let window = try window()
-        let host = try show(window)
-        draw(host)
+        let (window, host) = try shownWindow(drawFrame: true)
         Desktop.main.stands(at: CGPoint(x: 100, y: 50))
         host.stands(at: CGPoint(x: 1920, y: -400))
         Desktop.main.perform { mouse(0, 20, 30, 0, 0, 0) }
@@ -531,9 +528,7 @@ final class PresentedWindowsTests: XCTestCase {
     }
 
     func testAWindowThatFillsItsScreenStandsAtTheCornerItIsSeenAt() throws {
-        let window = try window()
-        let host = try show(window), normal = CGRect(x: 230, y: 40, width: 100, height: 40)
-        draw(host)
+        let (window, host) = try shownWindow(drawFrame: true), normal = CGRect(x: 230, y: 40, width: 100, height: 40)
         for state in [WindowPlace.State.maximized, .fullScreen] {
             host.stands(at: CGPoint(x: 230, y: 40))
             host.moved(to: WindowPlace(frame: normal))

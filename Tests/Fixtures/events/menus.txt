@@ -466,11 +466,9 @@
   menu.1.row.1 137 188 100 28
   menu.1.row.2 137 216 100 28
 > {"at": 2.15, "kind": "move", "x": 120, "y": 205}
-  menu.0.lit 2
 > {"at": 2.15, "kind": "wait"}
 > {"at": 2.15, "kind": "move", "x": 170, "y": 205}
   menu.1.lit 1
-  menu.0.lit -
 > {"at": 2.45, "kind": "wait"}
 
 == a submenu stays when the pointer leaves the menu
@@ -1933,3 +1931,115 @@
   menu.0.lit -
   menu.0.row.0 -
   menu.0.row.1 -
+
+== a submenu waits for a pointer that crosses other rows on its way to it
+> {"at": 11.0, "kind": "open", "about": "a submenu waits for a pointer that crosses other rows on its way to it"}
+> {"at": 11.0, "kind": "menu", "rows": "deep", "style": "document"}
+> {"at": 11.0, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 150
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+  menu.0.row.3 42 219 100 28
+  menu.0.row.4 42 247 100 28
+> {"at": 11.0, "kind": "move", "x": 80, "y": 177}
+  menu.0.lit 1
+> {"at": 11.3, "kind": "wait"}
+  menu.1 137 155 100 94
+  menu.1.row.0 137 160 100 28
+  menu.1.row.1 137 188 100 28
+  menu.1.row.2 137 216 100 28
+> {"at": 11.3, "kind": "move", "x": 100, "y": 196}
+> {"at": 11.5, "kind": "wait"}
+> {"at": 11.5, "kind": "move", "x": 98, "y": 193}
+> {"at": 11.5, "kind": "move", "x": 118, "y": 215}
+> {"at": 11.7, "kind": "wait"}
+> {"at": 11.7, "kind": "move", "x": 130, "y": 235}
+> {"at": 11.9, "kind": "wait"}
+> {"at": 11.9, "kind": "move", "x": 170, "y": 233}
+  menu.1.lit 2
+> {"at": 12.3, "kind": "wait"}
+  menu.2 232 208 100 66
+  menu.2.row.0 232 213 100 28
+  menu.2.row.1 232 241 100 28
+
+== a submenu waits for the pointer from right to left
+> {"at": 12.3, "kind": "open", "about": "a submenu waits for the pointer from right to left", "rightToLeft": true}
+> {"at": 12.3, "kind": "menu", "rows": "deep", "style": "document"}
+> {"at": 12.3, "kind": "secondary", "x": 300, "y": 130}
+  menu.0 198 130 100 150
+  menu.0.row.0 198 135 100 28
+  menu.0.row.1 198 163 100 28
+  menu.0.row.2 198 191 100 28
+  menu.0.row.3 198 219 100 28
+  menu.0.row.4 198 247 100 28
+> {"at": 12.3, "kind": "move", "x": 260, "y": 177}
+  menu.0.lit 1
+> {"at": 12.6, "kind": "wait"}
+  menu.1 103 155 100 94
+  menu.1.row.0 103 160 100 28
+  menu.1.row.1 103 188 100 28
+  menu.1.row.2 103 216 100 28
+> {"at": 12.6, "kind": "move", "x": 240, "y": 196}
+> {"at": 12.8, "kind": "wait"}
+> {"at": 12.8, "kind": "move", "x": 222, "y": 215}
+> {"at": 13.0, "kind": "wait"}
+> {"at": 13.0, "kind": "move", "x": 210, "y": 235}
+> {"at": 13.2, "kind": "wait"}
+> {"at": 13.2, "kind": "move", "x": 170, "y": 233}
+  menu.1.lit 2
+> {"at": 13.6, "kind": "wait"}
+  menu.2 203 208 100 66
+  menu.2.row.0 203 213 100 28
+  menu.2.row.1 203 241 100 28
+
+== a pointer that rests on its way to a submenu takes the row under it
+> {"at": 13.6, "kind": "open", "about": "a pointer that rests on its way to a submenu takes the row under it"}
+> {"at": 13.6, "kind": "menu", "rows": "deep", "style": "document"}
+> {"at": 13.6, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 150
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+  menu.0.row.3 42 219 100 28
+  menu.0.row.4 42 247 100 28
+> {"at": 13.6, "kind": "move", "x": 80, "y": 177}
+  menu.0.lit 1
+> {"at": 13.9, "kind": "wait"}
+  menu.1 137 155 100 94
+  menu.1.row.0 137 160 100 28
+  menu.1.row.1 137 188 100 28
+  menu.1.row.2 137 216 100 28
+> {"at": 13.9, "kind": "move", "x": 118, "y": 215}
+> {"at": 14.05, "kind": "wait"}
+> {"at": 14.9, "kind": "wait"}
+  menu.0.lit 2
+  menu.1 137 183 100 66
+  menu.1.row.0 137 188 100 28
+  menu.1.row.1 137 216 100 28
+  menu.1.row.2 -
+
+== a pointer that goes straight down takes the next row at once
+> {"at": 14.9, "kind": "open", "about": "a pointer that goes straight down takes the next row at once"}
+> {"at": 14.9, "kind": "menu", "rows": "deep", "style": "document"}
+> {"at": 14.9, "kind": "secondary", "x": 40, "y": 130}
+  menu.0 42 130 100 150
+  menu.0.row.0 42 135 100 28
+  menu.0.row.1 42 163 100 28
+  menu.0.row.2 42 191 100 28
+  menu.0.row.3 42 219 100 28
+  menu.0.row.4 42 247 100 28
+> {"at": 14.9, "kind": "move", "x": 80, "y": 177}
+  menu.0.lit 1
+> {"at": 15.2, "kind": "wait"}
+  menu.1 137 155 100 94
+  menu.1.row.0 137 160 100 28
+  menu.1.row.1 137 188 100 28
+  menu.1.row.2 137 216 100 28
+> {"at": 15.2, "kind": "move", "x": 80, "y": 205}
+  menu.0.lit 2
+> {"at": 15.6, "kind": "wait"}
+  menu.1 137 183 100 66
+  menu.1.row.0 137 188 100 28
+  menu.1.row.1 137 216 100 28
+  menu.1.row.2 -

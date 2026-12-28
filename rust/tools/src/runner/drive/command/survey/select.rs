@@ -60,7 +60,7 @@ fn git(root: &Path, argv: &[&str]) -> Result<Vec<String>, String> {
 fn changes(root: &Path, rev: &str, pages: &mut BTreeMap<String, PathBuf>) -> Result<(), String> {
     let mut paths = git(
         root,
-        &["diff", "--name-only", "-z", "--end-of-options", rev, "--"],
+        &["diff", "--relative", "--name-only", "-z", "--end-of-options", rev, "--"],
     )?;
     paths.extend(git(root, &["ls-files", "-zo", "--exclude-standard"])?);
     if paths

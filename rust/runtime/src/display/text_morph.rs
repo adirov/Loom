@@ -188,6 +188,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn native_text_morphs_do_not_drive_a_second_frame_clock() {
+        let mut page = PageLayout::default();
+        for text in ["Connecting", "Chats"] {
+            page.text_morphs.update(7, text.into(), None, [0., 0., 0., 1.]);
+            page.text_morphs.tick(Stage::at(0.));
+        }
+        assert!(page.content_moving());
+        page.set_native_loops(true);
+        assert!(page.text_morph(7).is_some());
+        assert!(!page.content_moving());
+        page.counters.update(8, "9");
+        page.counters.update(8, "10");
+        page.counters.tick(Stage::at(0.));
+        assert!(page.content_moving());
+        page.counters.tick(Stage::at(1.));
+        page.text_morphs.tick(Stage::at(1.));
+        assert!(!page.text_morphing() && !page.content_moving());
+    }
+
+    #[test]
     fn text_morph_without_source_glyphs_brings_in_every_letter() {
         let mut labels = TextMorphs::default();
         labels.update(7, String::new(), None, [0., 0., 0., 1.]);

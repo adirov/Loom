@@ -29,6 +29,7 @@ final class ChartRendererTests: LoomUITestCase {
         return view
     }
 
+    #if !LOOM_NO_SWIFT_ENGINE
     func testAllChartTypesRenderInLightAndDarkThemes() throws {
         let sample = sampleData()
         for typeName in ["line", "area", "stackedArea", "bars", "stackedBars", "percent", "step", "pie"] {
@@ -126,8 +127,7 @@ final class ChartRendererTests: LoomUITestCase {
         let tip = try XCTUnwrap(chart.sublayers?.first { $0.zPosition == 20 })
         let before = try XCTUnwrap(tip.contents) as AnyObject
         let width = tip.frame.width
-        view.runtime.set("labels", .record(["total": .string("Total of every visible series in this period")]))
-        view.updateNow()
+        set(view, "labels", .record(["total": .string("Total of every visible series in this period")]))
         XCTAssertFalse(tip.isHidden)
         XCTAssertFalse(try XCTUnwrap(tip.contents) as AnyObject === before)
         XCTAssertGreaterThan(tip.frame.width, width)
@@ -146,8 +146,7 @@ final class ChartRendererTests: LoomUITestCase {
         let tip = try XCTUnwrap(chart.sublayers?.first { $0.zPosition == 20 })
         let frame = tip.frame
         func filter(_ mask: [Value]) {
-            view.runtime.set("visible", .list(mask))
-            view.updateNow()
+            set(view, "visible", .list(mask))
         }
         XCTAssertFalse(tip.isHidden)
         XCTAssertNotNil(tip.contents)
@@ -180,8 +179,7 @@ final class ChartRendererTests: LoomUITestCase {
         let before = try XCTUnwrap(tip.contents) as AnyObject
         guard case .openPie = chart.click(at: CGPoint(x: 220, y: 120)) else { return XCTFail("Expected a pie") }
         let replacement = try XCTUnwrap(sample.series.asList).reversed()
-        view.runtime.set("series", .list(Array(replacement)))
-        view.updateNow()
+        set(view, "series", .list(Array(replacement)))
         XCTAssertEqual(chart.effectiveType, .percent)
         chart.hover(at: CGPoint(x: 220, y: 120))
         XCTAssertFalse(tip.isHidden)
@@ -208,8 +206,7 @@ final class ChartRendererTests: LoomUITestCase {
             return try XCTUnwrap(image.dataProvider?.data as Data?)
         }
         func select(_ lower: Double, _ upper: Double) {
-            view.runtime.set("r", .list([.double(lower), .double(upper)]))
-            view.updateNow()
+            set(view, "r", .list([.double(lower), .double(upper)]))
             XCTAssertEqual(chart.hoveredPieSlice, 0)
             XCTAssertFalse(tip.isHidden)
         }
@@ -453,8 +450,7 @@ final class ChartRendererTests: LoomUITestCase {
                 XCTAssertEqual(chartSamples.baseAddress, previewSamples.baseAddress)
             }
         }
-        view.runtime.set("previewSeries", sampleData(count: 5).series)
-        view.updateNow()
+        set(view, "previewSeries", sampleData(count: 5).series)
         XCTAssertNotEqual(chart.data.series, preview.data.series)
     }
 
@@ -469,8 +465,7 @@ final class ChartRendererTests: LoomUITestCase {
         let chart = try XCTUnwrap(view.element(id: "chart")?.renderObject as? ChartLayer)
         let header = try XCTUnwrap(chart.sublayers?.last)
         XCTAssertTrue(header.sublayers?.isEmpty != false)
-        view.runtime.set("title", .string("Latest title"))
-        view.updateNow()
+        set(view, "title", .string("Latest title"))
 
         header.layoutIfNeeded()
         let title = try XCTUnwrap(header.sublayers?.first)
@@ -623,8 +618,7 @@ final class ChartRendererTests: LoomUITestCase {
         }
         let before = view.runtime.value(of: "visible")
         view.mouseDown(with: try mouse(.leftMouseDown))
-        view.runtime.set("series", .list(Array(try XCTUnwrap(sample.series.asList).reversed())))
-        view.updateNow()
+        set(view, "series", .list(Array(try XCTUnwrap(sample.series.asList).reversed())))
         view.mouseUp(with: try mouse(.leftMouseUp))
         view.updateNow()
         XCTAssertEqual(view.runtime.value(of: "visible"), before)
@@ -739,12 +733,12 @@ final class ChartRendererTests: LoomUITestCase {
         }
         series["values"] = .list(Array(values.reversed()))
         first[0] = .record(series)
-        view.runtime.set("series", .list(first))
-        view.updateNow()
+        set(view, "series", .list(first))
         XCTAssertGreaterThan(chart.plotRedraws, prior.0)
         XCTAssertGreaterThan(chart.axesRedraws, prior.1)
         XCTAssertGreaterThan(preview.miniRedraws, prior.2)
     }
+    #endif
 
     func testSkeletonErrorAndCurrencyStatesRenderAndSizeCorrectly() throws {
         let source = """
@@ -761,15 +755,14 @@ final class ChartRendererTests: LoomUITestCase {
         XCTAssertGreaterThan(el.frame.height, 308)
 
         view.runtime.set("loading", .bool(false))
-        view.runtime.set("err", .string("Unavailable"))
-        view.updateNow()
+        set(view, "err", .string("Unavailable"))
         XCTAssertEqual(el.frame.height, 338)
 
-        view.runtime.set("err", .string(""))
-        view.updateNow()
+        set(view, "err", .string(""))
         XCTAssertEqual(el.frame.height, 250)
     }
 
+    #if !LOOM_NO_SWIFT_ENGINE
     func testSkeletonLegendStaysInsideTheCard() throws {
         for width in stride(from: CGFloat(280), through: 420, by: 2) {
             let view = try mount("""
@@ -798,11 +791,9 @@ final class ChartRendererTests: LoomUITestCase {
         let skeleton = try XCTUnwrap(layer.sublayers?.compactMap { $0 as? ChartSkeletonLayer }.first)
         let shimmer = try XCTUnwrap(skeleton.sublayers?.first)
         XCTAssertNotNil(shimmer.animation(forKey: "chartShimmer"))
-        view.runtime.set("loading", .bool(false))
-        view.updateNow()
+        set(view, "loading", .bool(false))
         XCTAssertNil(shimmer.animation(forKey: "chartShimmer"))
-        view.runtime.set("loading", .bool(true))
-        view.updateNow()
+        set(view, "loading", .bool(true))
         XCTAssertNotNil(shimmer.animation(forKey: "chartShimmer"))
     }
 
@@ -817,8 +808,7 @@ final class ChartRendererTests: LoomUITestCase {
         let view = try mount(source, state: ["x": sample.x, "series": sample.series])
         let layer = try XCTUnwrap(view.element(id: "chart")?.renderObject as? ChartLayer)
         XCTAssertFalse(layer.isAnimating)
-        view.runtime.set("v", .list([.string("y0")]))
-        view.updateNow()
+        set(view, "v", .list([.string("y0")]))
         var now = CACurrentMediaTime()
         for _ in 0..<40 {
             now += 0.03
@@ -838,4 +828,5 @@ final class ChartRendererTests: LoomUITestCase {
         XCTAssertEqual(CGFloat(picture.width) / message.contentsScale, message.frame.width, accuracy: 1)
         XCTAssertEqual(message.frame.midX, chart.bounds.midX, accuracy: 1)
     }
+    #endif
 }

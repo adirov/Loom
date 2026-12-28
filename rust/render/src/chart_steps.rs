@@ -689,6 +689,7 @@ impl StepFills {
     ) -> Result<Option<Self>, Error> {
         use crate::list::{ColorStop, Gradient};
         use loom_runtime::layout::legend::{self, Shown};
+        use loom_runtime::letters::characters;
         if frame.width <= 1. {
             return Ok(None);
         }
@@ -703,7 +704,7 @@ impl StepFills {
         let mut shifts = Vec::with_capacity(legend.chips.len());
         let mut counts = Vec::with_capacity(legend.chips.len());
         for chip in legend.chips {
-            counts.push(chip.title.chars().count() as u32);
+            counts.push(characters(&chip.title).count() as u32);
             names.push(chip.title);
             raw_colors.push(chip.color);
             active.push(chip.active);
@@ -714,7 +715,7 @@ impl StepFills {
             match shown {
                 Shown::Whole => name.to_owned(),
                 Shown::Prefix(n) => {
-                    let mut text: String = name.chars().take(n as usize).collect();
+                    let mut text: String = characters(name).take(n as usize).collect();
                     text.push('…');
                     text
                 }

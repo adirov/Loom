@@ -4,6 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
+#if !LOOM_NO_SWIFT_ENGINE
 final class RenderCountTests: XCTestCase {
     private var windows: [NSWindow] = []
 
@@ -71,8 +72,7 @@ final class RenderCountTests: XCTestCase {
         if !flat { view.preferLayerBackedListRendering() }
         if rtl { view.userInterfaceLayoutDirection = .rightToLeft }
         windows.append(makeWindow(view))
-        view.runtime.set("rows", .list(rows.map(\.value)))
-        view.updateNow()
+        set(view, "rows", .list(rows.map(\.value)))
         return view
     }
 
@@ -254,3 +254,4 @@ final class RenderCountTests: XCTestCase {
         ])
     }
 }
+#endif

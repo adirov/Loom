@@ -152,17 +152,6 @@ public enum ChartMath {
         return (left, right)
     }
 
-    private static func verticalTickComponents(_ value: Double, currency: String) -> (scaled: Double, suffix: String, decimalShift: Int) {
-        if currency == "TON" {
-            return (value / 1_000_000_000, "", 9)
-        }
-        if currency.isEmpty {
-            if abs(value) >= 1_000_000 { return (value / 1_000_000, "M", 6) }
-            if abs(value) >= 10_000 { return (value / 1_000, "K", 3) }
-        }
-        return (value, "", 0)
-    }
-
     private static func formatUsdAmount(_ converted: Double) -> String {
         "~$" + FixedText.string(converted, digits: abs(converted) > 1 ? 1 : 3)
     }
@@ -173,36 +162,18 @@ public enum ChartMath {
         currency: String = "",
         rate: Double? = nil
     ) -> [ChartYTick] {
-        let visibleSpan = displayedRange.upperBound - displayedRange.lowerBound
-        guard visibleSpan > 0, scale.count > 0 else { return [] }
         let isTON = currency == "TON"
-        let lastTick = scale.start + Double(scale.count - 1) * scale.step
-        let largest = max(abs(scale.start), abs(lastTick))
-        let shift = verticalTickComponents(largest, currency: currency).decimalShift
-        var fractionDigits = isTON ? 9 : scale.fractionDigits
-        if !isTON, shift > 0, scale.step > 0 {
-            let digitsForStep = Double(shift) - log10(scale.step)
-            if digitsForStep > Double(fractionDigits) {
-                fractionDigits = Int(ceil(digitsForStep)) + 1
+        var room = [LoomChartValueTick](repeating: LoomChartValueTick(), count: max(0, scale.count))
+        let axis = LoomChartValueAxis(start: scale.start, step: scale.step, lower: displayedRange.lowerBound, upper: displayedRange.upperBound, rate: rate ?? 1,
+                                      fraction_digits: max(0, scale.fractionDigits), unit: isTON ? 1 : currency.isEmpty ? 0 : 2, converts: rate != nil)
+        let shown = loom_charts_value_ticks(axis, &room, room.count), ticks = room[..<shown.count]
+        if rate != nil { return ticks.map { ChartYTick(value: $0.value, normalizedY: $0.place, label: formatUsdAmount($0.shown)) } }
+        return ChartFormatters.withTickFormatter(isTON: isTON, fractionDigits: shown.fraction_digits) { formatter in
+            ticks.map {
+                var label = formatter.string(from: NSNumber(value: $0.shown)) ?? ""
+                if $0.suffix > 0 { label += $0.suffix == 1 ? "K" : "M" }
+                return ChartYTick(value: $0.value, normalizedY: $0.place, label: label)
             }
-        }
-        return ChartFormatters.withTickFormatter(isTON: isTON, fractionDigits: fractionDigits) { formatter in
-            var ticks: [ChartYTick] = []
-            ticks.reserveCapacity(scale.count)
-            for index in 0..<scale.count {
-                let value = scale.start + Double(index) * scale.step
-                let isWholeNanoton = value == value.rounded()
-                if isTON, !isWholeNanoton { continue }
-                let label: String
-                if let rate {
-                    label = formatUsdAmount((isTON ? value / 1_000_000_000 : value) * rate)
-                } else {
-                    let (scaledValue, suffix, _) = verticalTickComponents(value, currency: currency)
-                    label = (formatter.string(from: NSNumber(value: scaledValue)) ?? "") + suffix
-                }
-                ticks.append(ChartYTick(value: value, normalizedY: (value - displayedRange.lowerBound) / visibleSpan, label: label))
-            }
-            return ticks
         }
     }
 
@@ -296,12 +267,7 @@ public enum ChartMath {
     }
 
     public static func resolvedXFormat(_ xFormat: ChartXFormat, x: [Double], stepInterval: Double) -> ChartXFormat {
-        if xFormat != .auto { return xFormat }
-        guard let first = x.first, let last = x.last else { return .day }
-        if first >= 0 && last <= 24 && stepInterval <= 2 { return .timeOfDay }
-        if stepInterval > 0 && stepInterval <= 600 { return .minutes5 }
-        if stepInterval > 0 && stepInterval < 43_200 { return .hour }
-        return .day
+        ChartXFormat.allCases[Int(loom_charts_x_format(x, x.count, xFormat.number, stepInterval))]
     }
 
     public static func horizontalTicks(
@@ -362,25 +328,9 @@ public enum ChartMath {
         type: ChartType = .line,
         dualAxis: Bool = false
     ) -> String {
-        guard let first = x.first, let last = x.last, first.isFinite, last.isFinite else { return "" }
-        let effective = resolvedXFormat(xFormat, x: x, stepInterval: stepInterval)
-        if effective == .timeOfDay || (type == .step && !dualAxis) { return "" }
-
-        let leadingInterval = type.leadingInterval(step: stepInterval)
-        let start = first - leadingInterval
-        let span = last - start
-        let offset: Double
-        switch type {
-        case .line, .area: offset = 3600
-        case .bars, .stackedBars: offset = leadingInterval
-        case .pie: offset = 86_401
-        case .step: offset = 3600
-        default: offset = 1
-        }
-        let lower = start + range.lowerBound * span
-        let upper = start + range.upperBound * span
-        let from = lower + offset <= upper ? lower + offset : lower
-        return ChartFormatters.formatRange(from: Date(timeIntervalSince1970: from), to: Date(timeIntervalSince1970: upper))
+        let title = loom_charts_range_title(x, x.count, range.lowerBound, range.upperBound, xFormat.number, stepInterval, type.number, dualAxis)
+        guard title.known else { return "" }
+        return ChartFormatters.formatRange(from: Date(timeIntervalSince1970: title.lower), to: Date(timeIntervalSince1970: title.upper))
     }
 
     public static func hitTestCartesian(

@@ -82,7 +82,7 @@ final class LoomSpriteView: SKView, SpriteHost {
     fileprivate static func drawn(_ particles: SpriteParticles, theme: LoomTheme, scale: CGFloat) -> SKEmitterNode {
         let node = SKEmitterNode(), emission = particles.emission, spread = particles.spread, side = particles.textureSize, name = particles.texture
         let size = CGSize(width: side, height: side)
-        let image = name.isEmpty ? dot(size: side, scale: scale) : (theme.images?(name) ?? ImageLayer.render(name, size: size, color: LoomTheme.rgb(0xFFFFFF), scale: scale, weight: nil))
+        let image = name.isEmpty ? LoomParticleCell.dot(size: side, scale: scale) : (theme.images?(name) ?? ImageLayer.render(name, size: size, color: LoomTheme.rgb(0xFFFFFF), scale: scale, weight: nil))
         if let image {
             node.particleTexture = SKTexture(cgImage: image)
             node.particleSize = size
@@ -110,13 +110,6 @@ final class LoomSpriteView: SKView, SpriteHost {
         return node
     }
 
-    private static func dot(size: CGFloat, scale: CGFloat) -> CGImage? {
-        let pixels = max(1, (size * scale).rounded(.down))
-        var drawing = LoomPictureDrawing(size: CGSize(width: pixels, height: pixels), space: LoomRasterSpace.sRGB)
-        drawing.fillEllipse(drawing.bounds, LoomTheme.rgb(0xFFFFFF))
-        return drawing.image()
-    }
-
     private static func sequence(_ values: [Any], _ times: [Double]) -> SKKeyframeSequence {
         SKKeyframeSequence(keyframeValues: values, times: times.map { NSNumber(value: $0) })
     }
@@ -138,15 +131,19 @@ final class LoomSpriteView: SKView, SpriteHost {
 
 extension LoomView {
     func syncSprites() {
-        guard !renderer.sprites.isEmpty || !spriteViews.isEmpty else { return }
+        let sprites = hostedSprites
+        guard !sprites.isEmpty || !spriteViews.isEmpty else { return }
         var views: [ObjectIdentifier: LoomSpriteView] = [:]
         swap(&views, &spriteViews)
         defer { swap(&views, &spriteViews) }
         func frame(_ element: Element) -> CGRect? {
+            if let layer = element.appKitLayer, rustPage?.sprites[ObjectIdentifier(layer)] != nil {
+                return layer.superlayer == nil ? nil : layer.convert(layer.bounds, to: self.layer)
+            }
             if let page = rustPage, page.isLive { return page.displayFrame(element).map(viewRect(fromProjection:)) }
             return element.appKitLayer?.superlayer == nil ? nil : rect(of: element)
         }
-        LoomSpriteView.sync(renderer.sprites, in: &views, frame: frame, attach: addSubview) { view, e in
+        LoomSpriteView.sync(sprites, in: &views, frame: frame, attach: addSubview) { view, e in
             let particles = SpriteParticles(e.style.particles, image: e.style.image, foreground: e.style.foreground)
             let theme = appliedTheme
             view.configure(particles, isDark: theme.isDark, limit: SpriteLimit(particles: LoomLimits.of(trust).particles),

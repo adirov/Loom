@@ -392,10 +392,10 @@ extension LoomGlassHost {
         orderBlendingGlass(tier, ordered)
     }
 
-    func retireBlendingGlass(_ member: LoomHostedGlassSlot, element: Element, root: Element) {
+    func retireBlendingGlass(_ member: LoomHostedGlassSlot, element: Element, fade: @autoclosure () -> ((Float) -> CAAnimation)?) {
         guard let tier = member.group,
               tier.canRetire(placed: member.placed, fadesOut: LoomSurfaceValues.field(element.style.backdrop, "fadesOut")?.isTruthy == true),
-              let fade = glassExitFade(element, root: root) else {
+              let fade = fade() else {
             recycleHostedGlass(member)
             return
         }

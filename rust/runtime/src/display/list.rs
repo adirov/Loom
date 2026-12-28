@@ -1,4 +1,5 @@
 use super::defaults::Named;
+use super::motion::FRAME;
 use super::paint::Paint;
 use super::theme::{Ink, Rgba};
 use crate::identity::InstanceId;
@@ -164,7 +165,7 @@ pub struct Display {
     pub layers: Vec<DisplayLayer>,
     pub ops: Vec<Op>,
     drawing: Option<Box<super::Scene>>,
-    thumbs: Vec<(InstanceId, f64)>,
+    thumbs: Vec<(InstanceId, super::ThumbLook)>,
     pub(super) presenting: bool,
     pub(crate) scene_only: bool,
     pub(crate) exits: super::Exits,
@@ -198,6 +199,13 @@ impl Display {
         })
     }
 
+    fn is_visible(&self, at: usize) -> bool {
+        self.ops(at).iter().any(|op| match *op {
+            Op::Fill { color, .. } | Op::Corners { color, .. } | Op::Stroke { color, .. } => color[3] > 0.,
+            Op::Text { .. } | Op::Picture { .. } | Op::Vector { .. } => true,
+        })
+    }
+
     pub fn show_texture(&mut self, layout: &PageLayout, source: u32, grid: Grid) -> Option<Size> {
         let mut drawing = self.drawing.take().unwrap_or_default();
         let size = layout.texture_scene(source, grid, &mut drawing);
@@ -218,13 +226,13 @@ impl Display {
         self.drawing.get_or_insert_default().set_timer_wall(wall);
     }
 
-    pub(crate) fn show_thumbs(&mut self, thumbs: Vec<(InstanceId, f64)>) -> bool {
+    pub(crate) fn show_thumbs(&mut self, thumbs: Vec<(InstanceId, super::ThumbLook)>) -> bool {
         let changed = self.thumbs != thumbs;
         self.thumbs = thumbs;
         changed
     }
 
-    pub fn thumb(&self, id: InstanceId) -> Option<f64> {
+    pub fn thumb(&self, id: InstanceId) -> Option<super::ThumbLook> {
         self.thumbs.iter().find(|t| t.0 == id).map(|t| t.1)
     }
 
@@ -559,16 +567,12 @@ impl PageLayout {
                 let node = self.layout.tree.n(e);
                 node.kids.count != 0 && self.posed(e, node.frame).is_some()
             });
-            if self.outline.is_none() && self.row_flights.is_empty() && self.row_drag.is_none() && !self.answers.shows() && self.signs.is_empty() && !self.scrollers.shows() && self.search_turns.is_empty() && self.tabs.element().is_none() && !self.text_morphing() && !self.counters_moving() && self.watched.is_empty() && !self.has_exit_styles() && !drawing.as_ref().is_some_and(|s| s.exits.holds_items()) && self.effects.is_empty() && !transformed_container && into.flights.iter().all(|group| group.opacity == 1. && group.blur == 0.) && !into.layers.iter().any(|layer| {
+            if self.outline.is_none() && self.row_flights.is_empty() && self.row_drag.is_none() && !self.answers.shows() && self.signs.is_empty() && !self.scrollers.shows() && self.search_turns.is_empty() && self.tabs.element().is_none() && !self.text_morphing() && !self.counters_moving() && self.watched.is_empty() && !self.has_exit_styles() && !drawing.as_ref().is_some_and(|s| s.exits.holds_items()) && self.effects.is_empty() && !transformed_container && into.flights.iter().all(|group| group.opacity == 1. && group.blur == 0.) && !into.layers.iter().enumerate().any(|(at, layer)| {
                 let node = self.layout.tree.n(layer.element);
                 let paint = &self.paints[layer.element as usize];
                 matches!(node.kind, Kind::CodeField | Kind::StepSlider | Kind::TimePicker | Kind::Spinner | Kind::Scene3D | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend)
                     || (node.kind == Kind::Media && self.is_fractional(layer.element) && super::scene::off_grid(layer.frame, grid.backing.max(1.)))
-                    || (paint.border > 0. && paint.opacity > super::scene::UNSEEN && self.is_fractional(layer.element) && {
-                        let frame = layer.frame;
-                        let pose = self.posed(layer.element, frame);
-                        super::scene::off_grid(pose.map_or(frame, |t| t.bounds(frame)), grid.density())
-                    })
+                    || (paint.opacity > super::scene::UNSEEN && into.is_visible(at) && self.stands_between_pixels(layer.element, layer.frame, grid.density()))
                     || (node.kind == Kind::Text && (paint.clips || self.layout.tree.style(layer.element).has(flag::FRACTIONAL) || self.dusts_words(layer.element)))
                     || (node.kids.count != 0 && (paint.opacity != 1.
                         || paint.border > 0.
@@ -581,6 +585,9 @@ impl PageLayout {
                 self.movers.time = Some(stage.time);
                 return flat || drawing.is_some();
             }
+        }
+        if self.row_flights.iter().any(|row| row.moving()) {
+            entrance_wake = Some(entrance_wake.map_or(FRAME, |wake: f64| wake.min(FRAME)));
         }
         let scene = drawing.get_or_insert_with(Default::default);
         scene.set_reduced_transparency(self.reduces_transparency);
@@ -699,7 +706,8 @@ impl PageLayout {
                 let lean = self.turn(e).offset;
                 let moves = self.effects.get(&e).and_then(|fx| fx.motions.as_ref()).and_then(|m| m.moves());
                 let curve = moves.or_else(|| self.movers.updates.coming().map(|update| self.limits.curve(update.curve)));
-                if self.matching.sample(e, origin, lean, own, curve) {
+                let slack = self.scroll_slack(e, grid);
+                if self.matching.sample(e, origin, slack, lean, own, curve) {
                     self.entrances.arrived(e);
                     entrance = None;
                 }
@@ -850,15 +858,22 @@ impl PageLayout {
             }
         }
         if seen.clips {
+            let mut last_clipper = NIL;
+            let mut clip = layer_clip(scope.clip);
             for at in held..into.layers.len() {
                 let clipper = into.places[at].clipper;
                 if clipper == NIL || (clipper as usize) < first {
                     into.places[at].clipper = scope.clipper;
                 } else {
-                    let clipper = clipper as usize - first + held;
-                    let around = into.layers[clipper];
-                    into.places[at].clipper = clipper as u32;
-                    into.layers[at].clip = layer_clip(crossing(around.clip, around.frame));
+                    let parent = clipper as usize - first + held;
+                    debug_assert!(parent < at);
+                    if clipper != last_clipper {
+                        let around = into.layers[parent];
+                        clip = layer_clip(crossing(around.clip, around.frame));
+                        last_clipper = clipper;
+                    }
+                    into.places[at].clipper = parent as u32;
+                    into.layers[at].clip = clip;
                 }
             }
         } else if scope.clipper != NIL {
@@ -1325,6 +1340,7 @@ impl PageLayout {
                     });
                 }
             }
+            Kind::TextField if self.fields.hosts_text_fields && !paint.has_state => {}
             Kind::Divider if !paint.has_state => ops.extend(self.content_op(e, kind, paint, frame, foreground, grid)),
             _ => {
                 let color = crate::controls::field_display::surface(kind, paint.background, theme)

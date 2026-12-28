@@ -108,8 +108,6 @@ pub struct TileScratch {
     halo: [f32; HALO_SIDE * HALO_SIDE],
     quads: Vec<Quad>,
     palette: Palette,
-    tops: [f32; CHUNK_SIDE * CHUNK_SIDE],
-    keys: [u8; CHUNK_SIDE * CHUNK_SIDE],
 }
 
 impl Default for TileScratch {
@@ -118,8 +116,6 @@ impl Default for TileScratch {
             halo: [0.0; HALO_SIDE * HALO_SIDE],
             quads: Vec::new(),
             palette: Palette::default(),
-            tops: [0.0; CHUNK_SIDE * CHUNK_SIDE],
-            keys: [0; CHUNK_SIDE * CHUNK_SIDE],
         }
     }
 }
@@ -450,15 +446,12 @@ impl<'a> Tile<'a> {
         Ok(())
     }
 
+    #[inline(never)]
     fn make_quads(&self, scratch: &mut TileScratch) {
         self.load_halo(&mut scratch.halo);
-        let TileScratch {
-            halo,
-            quads,
-            tops,
-            keys,
-            ..
-        } = scratch;
+        let TileScratch { halo, quads, .. } = scratch;
+        let mut tops = [0.0; CHUNK_SIDE * CHUNK_SIDE];
+        let mut keys = [0; CHUNK_SIDE * CHUNK_SIDE];
         let width = self.x.len();
         let depth = self.z.len();
         let stride = width + 3;

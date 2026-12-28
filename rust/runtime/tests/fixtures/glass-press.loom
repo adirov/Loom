@@ -1,0 +1,11 @@
+state taps = 0
+VStack(spacing: 0) {
+    Rect().frame(width: 100, height: 40).glass(interactive: true).onTap { taps += 1 }
+    ZStack {
+        if true {
+            Rect().frame(width: 60, height: 30).glass(interactive: true, ancestorPress: true)
+        }
+    }.frame(width: 100, height: 40).onTap { taps += 1 }
+    Media("test").frame(width: 100, height: 40).onTap { taps += 1 }
+    Rect().frame(width: 100, height: 40).ripple("#00000000").onTap { taps += 1 }
+}

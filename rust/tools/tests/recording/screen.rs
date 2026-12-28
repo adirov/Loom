@@ -74,7 +74,7 @@ impl Screen {
         self.page.snapshot().unwrap().session
     }
 
-    fn collect(&mut self) {
+    pub(crate) fn collect(&mut self) {
         let session = self.page.snapshot().unwrap().session;
         let values = session.values();
         for effect in session.effects() {

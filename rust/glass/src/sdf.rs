@@ -197,7 +197,7 @@ struct Span {
 }
 
 fn sort_by_low(spans: &mut Vec<Span>) {
-    if spans.len() < 512 {
+    if spans.len() < 512 || spans.len() > u16::MAX as usize {
         spans.sort_by(|a, b| a.low.total_cmp(&b.low));
         return;
     }
@@ -216,7 +216,7 @@ fn sort_by_low(spans: &mut Vec<Span>) {
         .collect();
     let mut next = vec![(0u32, 0u32); spans.len()];
     for shift in [0, 11, 22] {
-        let mut counts = [0u32; 2049];
+        let mut counts = [0u16; 2049];
         for &(key, _) in &order {
             counts[(key >> shift & 2047) as usize + 1] += 1;
         }

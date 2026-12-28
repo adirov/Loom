@@ -176,7 +176,9 @@ uint8_t loom_segment_turn(LoomSegmentTarget target, double x, double y, bool shi
 uint64_t loom_wheel_handler(uint64_t page, double x, double y, LoomPageSlide slide);
 typedef struct { double distance; int32_t direction; bool probe, keep, consumed; } LoomViewSwipeStep;
 LoomViewSwipeStep loom_view_swipe(uint64_t phase, double dx, double dy, double distance, bool active, bool enabled, bool rtl);
+uint64_t loom_pinch_handler(uint64_t page, double x, double y, bool rotate, LoomPageSlide slide);
 uint64_t loom_swipe_target(uint64_t page, double x, double y, bool row, LoomPageSlide slide);
+bool loom_paging_blocked(uint64_t page, double x, double y, LoomPageSlide slide);
 bool loom_wheel_blocked(uint64_t page, double x, double y, bool paging, LoomPageSlide slide);
 intptr_t loom_wheel_hit(uint64_t page, double x, double y, bool horizontal, bool bounce, LoomPageSlide slide);
 LoomControlRect loom_scroll_frame(uint64_t page, uint32_t scroll, LoomPageSlide slide);

@@ -96,6 +96,13 @@ pub struct Glass {
     pub panel: Quad,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct Backdrop {
+    pub shape: BoxShape,
+    pub frost: crate::glass::Frost,
+    pub plate: Glass,
+}
+
 pub use loom_runtime::model::Trust;
 
 pub fn blur_radius(points: f64, trust: Trust) -> f64 {
@@ -138,6 +145,7 @@ pub enum Layer {
     },
     Opacity(f32),
     Transform(Affine),
+    Project(crate::turns::Projection),
     Blur(f32),
     ContentShadow {
         offset: [f32; 2],
@@ -148,6 +156,43 @@ pub enum Layer {
         mode: u32,
         linear: bool,
     },
+    AlphaFilter {
+        bounds: Frame,
+        filter: crate::silhouette::Silhouette,
+    },
+    Shader {
+        bounds: Frame,
+        shader: u32,
+    },
+    FillBlur {
+        shape: BoxShape,
+        passes: TableRange,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShaderKind {
+    Builtin(crate::shade::Builtin),
+    Program { id: u32, words: TableRange },
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ShaderEffect {
+    pub kind: ShaderKind,
+    pub time: f32,
+    pub reach: f32,
+    pub arguments: crate::shade::Arguments,
+    pub starts: TableRange,
+    pub columns: u32,
+    pub passes: TableRange,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ShaderFill {
+    pub kind: crate::shader_fills::BuiltinFill,
+    pub shape: BoxShape,
+    pub time: f32,
+    pub arguments: crate::shader_fills::Arguments,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -158,7 +203,9 @@ pub enum Command {
     Shadow(u32),
     Text(u32),
     Picture(u32),
+    ShaderFill(u32),
     Glass(u32),
+    Backdrop(u32),
     GradientPicture(u32),
     Group { layer: u32, children: u32 },
 }
@@ -174,12 +221,18 @@ pub struct DisplayList<'a> {
     pub shadows: &'a [Shadow],
     pub text: &'a [TextLine],
     pub pictures: &'a [Picture],
+    pub shader_fills: &'a [ShaderFill],
     pub sampling: crate::sampling::Sampling,
+    pub attached: &'a [(usize, Frame)],
     pub glass: &'a [Glass],
+    pub backdrops: &'a [Backdrop],
     pub gradients: &'a [GradientPicture],
     pub layers: &'a [Layer],
     pub stops: &'a [ColorStop],
     pub programs: &'a [u8],
+    pub shaders: &'a [ShaderEffect],
+    pub shader_floats: &'a [f32],
+    pub shader_words: &'a [u32],
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
@@ -247,8 +300,18 @@ impl DisplayList<'_> {
 
     pub(crate) fn validate_layers(&self, layers: usize) -> Result<(), Error> {
         let mut covered = 0usize;
-        if self.commands.len() > MAX_COMMANDS {
+        if self.commands.len() > MAX_COMMANDS || self.attached.len() > MAX_COMMANDS {
             return Err(Error::Limit);
+        }
+        for &(at, area) in self.attached {
+            if at >= self.pictures.len() {
+                return Err(Error::Index);
+            }
+            if ![area.x, area.y, area.width, area.height].into_iter().all(f64::is_finite)
+                || area.width <= 0. || area.height <= 0.
+            {
+                return Err(Error::Geometry);
+            }
         }
         let mut ends = [0; MAX_GROUP_DEPTH];
         let mut splits = [0; MAX_GROUP_DEPTH];
@@ -304,11 +367,34 @@ impl DisplayList<'_> {
                         Layer::RoundedClip(shape) => shape_ok(shape),
                         Layer::Opacity(value) => opacity_ok(value),
                         Layer::Transform(t) => t.is_finite(),
+                        Layer::Project(p) => p.is_finite(),
                         Layer::Blend { mode, .. } => (1..=19).contains(&mode),
                         Layer::ContentShadow { offset, sigma, .. } => {
                             offset.iter().all(|v| v.is_finite()) && sigma.is_finite() && sigma >= 0.
                         }
                         Layer::Blur(sigma) => sigma.is_finite() && sigma >= 0.0,
+                        Layer::AlphaFilter { bounds, filter } => {
+                            frame_ok(bounds)
+                                && filter.radius.is_finite()
+                                && filter.blur.is_finite()
+                                && filter.blur >= 0.0
+                                && filter.gain.is_finite()
+                                && filter.bias.is_finite()
+                                && filter.tint.iter().all(|v| v.is_finite())
+                        }
+                        Layer::Shader { bounds, shader } => {
+                            let effect = self.shaders.get(shader as usize).ok_or(Error::Index)?;
+                            effect.starts.slice(self.shader_floats).ok_or(Error::Index)?;
+                            effect.passes.slice(self.shader_floats).ok_or(Error::Index)?;
+                            if let ShaderKind::Program { words, .. } = effect.kind {
+                                words.slice(self.shader_words).ok_or(Error::Index)?;
+                            }
+                            frame_ok(bounds) && effect.reach.is_finite() && effect.reach >= 0.0
+                        }
+                        Layer::FillBlur { shape, passes } => {
+                            passes.slice(self.shader_floats).ok_or(Error::Index)?;
+                            shape_ok(shape)
+                        }
                     }
                 }
                 Command::Path(i) => {
@@ -336,6 +422,10 @@ impl DisplayList<'_> {
                     let p = self.pictures.get(i as usize).ok_or(Error::Index)?;
                     p.valid()
                 }
+                Command::ShaderFill(i) => {
+                    let fill = self.shader_fills.get(i as usize).ok_or(Error::Index)?;
+                    shape_ok(fill.shape)
+                }
                 Command::GradientPicture(i) => {
                     let p = self.gradients.get(i as usize).ok_or(Error::Index)?;
                     let quad = Quad {
@@ -357,6 +447,12 @@ impl DisplayList<'_> {
                     glass.program.slice(self.programs).ok_or(Error::Index)?;
                     glass.frost.is_none_or(crate::glass::Frost::valid)
                         && self.quad_ok(glass.panel, &mut stop_work)?
+                }
+                Command::Backdrop(i) => {
+                    let backdrop = self.backdrops.get(i as usize).ok_or(Error::Index)?;
+                    shape_ok(backdrop.shape)
+                        && backdrop.frost.valid()
+                        && self.quad_ok(backdrop.plate.panel, &mut stop_work)?
                 }
             };
             if !valid {

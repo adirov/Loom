@@ -21,7 +21,7 @@ pub use loom_runtime::{
     },
     identity::InstanceId,
 };
-pub use page::{TypingHost, page_wait, set_typing_host, with_page_snapshot};
+pub use page::{TypingHost, page_wait, set_typing_host, with_page_snapshot, with_painted_page};
 mod morph;
 mod physics_2d;
 mod pixels;

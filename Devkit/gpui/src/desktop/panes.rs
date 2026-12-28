@@ -1,5 +1,6 @@
 use super::{access, carry, drops, field, frame, group, held_keys, media, place, pointer, shader, stage, surface, window, wm};
 use gpui::{AnyWindowHandle, App, DisplayId, Window};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use safer_ffi::prelude::*;
 use std::{
     cell::{Cell, RefCell},
@@ -42,9 +43,40 @@ impl Kept {
     }
 }
 
+#[derive(Default)]
+pub struct Showing(u64);
+
+impl Showing {
+    fn mark(pane: u32) -> u64 {
+        1 << (pane % u64::BITS)
+    }
+
+    pub fn show(&mut self) {
+        self.0 |= Self::mark(current());
+    }
+
+    pub fn is_here(&self) -> bool {
+        self.0 & Self::mark(current()) != 0
+    }
+
+    pub fn sweep(&mut self) -> bool {
+        let (here, was_here) = (Self::mark(current()), self.is_here());
+        self.0 &= !here;
+        if self.0 != 0 {
+            self.forget_closed();
+        }
+        was_here || self.0 != 0
+    }
+
+    fn forget_closed(&mut self) {
+        self.0 &= OPEN.with_borrow(|open| open.iter().fold(0, |marks, pane| marks | Self::mark(pane.id)));
+    }
+}
+
 struct Pane {
     id: u32,
     window: AnyWindowHandle,
+    can_stay_on_top: bool,
     active: bool,
     visible: bool,
     undrawn: bool,
@@ -118,12 +150,22 @@ pub fn windows() -> Vec<AnyWindowHandle> {
     OPEN.with_borrow(|open| open.iter().map(|pane| pane.window).collect())
 }
 
+fn supports_on_top(handle: RawWindowHandle) -> bool {
+    matches!(handle, RawWindowHandle::Win32(_) | RawWindowHandle::Xcb(_))
+}
+
+#[ffi_export]
+pub fn loom_host_can_stay_on_top() -> bool {
+    OPEN.with_borrow(|open| open.first().is_some_and(|pane| pane.can_stay_on_top))
+}
+
 pub fn opened(id: u32, window: &Window) {
     #[cfg(target_os = "windows")]
     super::window_handle::opened(id, window);
     super::shield::cover();
     OPENING.with_borrow_mut(|opening| opening.retain(|opening| *opening != id));
-    let pane = Pane { id, window: window.window_handle(), active: false, visible: true, undrawn: false, shielded: false };
+    let can_stay_on_top = HasWindowHandle::window_handle(window).is_ok_and(|handle| supports_on_top(handle.as_raw()));
+    let pane = Pane { id, window: window.window_handle(), can_stay_on_top, active: false, visible: true, undrawn: false, shielded: false };
     let first = OPEN.with_borrow_mut(|open| {
         open.push(pane);
         open.len() == 1
@@ -392,6 +434,15 @@ mod tests {
         AppContext, Bounds, InputHandler, KeyDownEvent, KeyUpEvent, Keystroke, MouseMoveEvent, PlatformInput, TestAppContext, VisualTestContext, point, px, size,
     };
 
+    #[test]
+    fn only_native_windows_with_stacking_support_offer_pin() {
+        use raw_window_handle::{WaylandWindowHandle, Win32WindowHandle, XcbWindowHandle};
+        use std::{num::{NonZeroIsize, NonZeroU32}, ptr::NonNull};
+        assert!(supports_on_top(Win32WindowHandle::new(NonZeroIsize::MIN).into()));
+        assert!(supports_on_top(XcbWindowHandle::new(NonZeroU32::MIN).into()));
+        assert!(!supports_on_top(WaylandWindowHandle::new(NonNull::dangling()).into()));
+    }
+
     #[derive(Debug, PartialEq)]
     enum Got {
         Frame(u32, f32),
@@ -407,6 +458,7 @@ mod tests {
         static GOT: RefCell<Vec<Got>> = RefCell::default();
         static ASKS: Cell<Option<u32>> = const { Cell::new(None) };
         static STEPS: Cell<bool> = const { Cell::new(false) };
+        static PAINT: RefCell<Option<Box<dyn Fn(u32)>>> = const { RefCell::new(None) };
     }
 
     fn got(value: Got) {
@@ -415,6 +467,7 @@ mod tests {
 
     extern "C" fn frame(width: f32, _: f32, _: f32, _: f64) {
         got(Got::Frame(current(), width));
+        PAINT.with_borrow(|paint| paint.iter().for_each(|paint| paint(current())));
         if STEPS.get() {
             window::loom_host_redraw();
             window::loom_host_drawing();
@@ -475,7 +528,9 @@ mod tests {
         test(&mut cx, first, second);
         drop(cx);
         HOOKS.set(None);
+        PAINT.take();
         GOT.take();
+        media::reset();
         assert_eq!(surface::live(), 0);
         assert!(windows().is_empty() && KEPT.with_borrow(HashMap::is_empty));
     }
@@ -666,6 +721,228 @@ mod tests {
             wait_until(|| !is_reading(id));
             assert_eq!(kept(id), Some((100, 75)));
             media::reset();
+        });
+    }
+
+    const BLUE: u32 = 0x0000ffff;
+    const GREEN: u32 = 0x00ff00ff;
+    const RED: u32 = 0xff0000ff;
+
+    fn picture() -> u32 {
+        media::loom_image_from((&[255u8; 4][..]).into(), 1)
+    }
+
+    fn image(id: u32, tint: u32, side: f32) {
+        media::loom_image_paint(id, 0., 0., 0., side, side, 0., 0., side, side, 0., 0., 0., 0., tint, 1., 1.);
+    }
+
+    fn pattern(id: u32) {
+        media::loom_pattern_paint(id, 1, false, 0., 0., 20., 20., 0., 0., 4., 4., 1, 0., 0., 0., 0., 1.);
+    }
+
+    fn blur(id: u32, sigma: f32) {
+        media::loom_image_blur(id, 0., 0., 0., 40., 40., 0., 0., 40., 40., 0., 0., 40., 40., 0., 0., 0., 0., sigma, 0, 1.);
+    }
+
+    fn tints(id: u32) -> Vec<u32> {
+        media::tests::prepared(id).into_iter().map(|(tint, _)| tint).collect()
+    }
+
+    fn paints(paint: impl Fn(u32) + 'static) {
+        PAINT.set(Some(Box::new(paint)));
+    }
+
+    fn close(cx: &mut TestAppContext, window: AnyWindowHandle) {
+        cx.update_window(window, |_, window, _| window.remove_window()).unwrap();
+        cx.run_until_parked();
+    }
+
+    #[test]
+    fn a_frame_of_one_window_keeps_the_pictures_of_the_other() {
+        two(|cx, first, second| {
+            let ids = [picture(), picture()];
+            let mut held = || {
+                [first, second].into_iter().for_each(|window| draw(cx, window));
+                ids.map(media::tests::prepared)
+            };
+            paints(move |pane| image(ids[pane as usize], RED, 20.));
+            let pictures = held();
+            assert_eq!(pictures.each_ref().map(Vec::len), [1, 1]);
+            assert_eq!([held(), held()], [pictures.clone(), pictures.clone()]);
+            paints(move |pane| assert_ne!(media::loom_image_keep(ids[pane as usize], RED), 0));
+            assert_eq!([held(), held()], [pictures.clone(), pictures]);
+        });
+    }
+
+    #[test]
+    fn a_frame_of_one_window_keeps_the_background_of_the_other() {
+        two(|cx, first, second| {
+            let id = picture();
+            let mut texture = || {
+                [first, second].into_iter().for_each(|window| draw(cx, window));
+                media::texture_id(id)
+            };
+            paints(move |pane| if pane == 0 { pattern(id) });
+            let shown = texture();
+            assert!(shown.is_some());
+            assert_eq!([texture(), texture()], [shown, shown]);
+            paints(|_| {});
+            assert_eq!(texture(), None);
+        });
+    }
+
+    #[test]
+    fn a_frame_of_one_window_keeps_the_blurred_pictures_of_the_other() {
+        two(|cx, first, second| {
+            let id = picture();
+            paints(move |_| blur(id, 5.));
+            draw(cx, first);
+            let kept = media::tests::blurred(id);
+            assert_eq!(kept.len(), 1);
+            for step in 0..9u8 {
+                paints(move |_| blur(id, 6. + f32::from(step)));
+                draw(cx, second);
+                let blurred = media::tests::blurred(id);
+                assert!(blurred.contains(&kept[0]) && blurred.len() <= 3, "{step}");
+            }
+            close(cx, second);
+            paints(move |_| blur(id, 5.));
+            draw(cx, first);
+            assert_eq!(media::tests::blurred(id), kept);
+        });
+    }
+
+    #[test]
+    fn a_frame_of_one_window_keeps_the_strips_of_a_3d_picture_in_the_other() {
+        two(|cx, first, second| {
+            let id = media::loom_image_create();
+            let push = move || assert!(media::strips::push(id, 10, 150, &[255; 10 * 150 * 4]));
+            paints(move |_| {
+                push();
+                image(id, 0, 20.);
+            });
+            [second, first].into_iter().for_each(|window| draw(cx, window));
+            let strips = media::tests::strips(id);
+            assert_eq!(strips.len(), 3);
+            paints(move |pane| if pane == 1 { image(id, 0, 20.) });
+            for window in [first, first, second, first, first] {
+                draw(cx, window);
+                assert_eq!(media::tests::strips(id), strips);
+            }
+            close(cx, second);
+            draw(cx, first);
+            assert!(media::tests::strips(id).is_empty());
+            push();
+            draw(cx, first);
+            assert!(media::tests::strips(id).is_empty());
+        });
+    }
+
+    #[test]
+    fn the_pictures_of_a_closed_window_go_with_the_next_frame() {
+        two(|cx, first, second| {
+            let [sharp, tiled] = [picture(), picture()];
+            paints(move |pane| {
+                if pane == 1 {
+                    image(sharp, RED, 20.);
+                    pattern(tiled);
+                }
+            });
+            [second, first].into_iter().for_each(|window| draw(cx, window));
+            assert!(tints(sharp) == [RED] && media::texture_id(tiled).is_some());
+            close(cx, second);
+            draw(cx, first);
+            assert!(tints(sharp).is_empty() && media::texture_id(tiled).is_none());
+        });
+    }
+
+    #[test]
+    fn a_window_that_no_longer_draws_holds_only_its_last_frame() {
+        two(|cx, first, second| {
+            let [shared, alone] = [picture(), picture()];
+            paints(move |_| image(shared, RED, 20.));
+            draw(cx, second);
+            for step in 1..=40 {
+                paints(move |_| [shared, alone].into_iter().for_each(|id| image(id, step << 8 | 0xff, 20.)));
+                draw(cx, first);
+                assert!(tints(shared).contains(&RED) && tints(shared).len() <= 3 && tints(alone).len() <= 2, "{step}");
+            }
+            paints(|_| {});
+            [first, first].into_iter().for_each(|window| draw(cx, window));
+            assert_eq!([shared, alone].map(tints), [vec![RED], vec![]]);
+            [second, first].into_iter().for_each(|window| draw(cx, window));
+            assert!(tints(shared).is_empty());
+        });
+    }
+
+    #[test]
+    fn a_picture_that_leaves_one_window_stays_in_the_other() {
+        two(|cx, first, second| {
+            let id = picture();
+            paints(move |pane| [RED, [GREEN, BLUE][pane as usize]].into_iter().for_each(|tint| image(id, tint, 20.)));
+            [first, second].into_iter().for_each(|window| draw(cx, window));
+            let held = media::tests::prepared(id);
+            assert_eq!(tints(id), [BLUE, GREEN, RED]);
+            paints(move |pane| if pane == 0 { image(id, RED, 20.) });
+            [second, first, second, first].into_iter().for_each(|window| draw(cx, window));
+            assert_eq!(media::tests::prepared(id), held[2..]);
+        });
+    }
+
+    #[test]
+    fn two_windows_share_the_limit_of_copies() {
+        two(|cx, first, second| {
+            let id = picture();
+            paints(move |pane| (1..=20).for_each(|tint| image(id, (tint + pane * 20) << 8 | 0xff, 20.)));
+            for window in [first, second, first, second] {
+                draw(cx, window);
+                assert!((1..=crate::budget::PREPARED_COPY_CAP).contains(&tints(id).len()));
+            }
+        });
+    }
+
+    #[test]
+    fn a_photo_that_left_both_windows_shrinks() {
+        use media::tests::{Photo, is_reading, kept, leave, paint_scaled, wait_until};
+        two(|_, _, _| {
+            let photo = Photo::new("left-both-windows", 800, 600);
+            let id = photo.open();
+            wait_until(|| paint_scaled(id, 100., 1.));
+            for (width, scale) in [(350., 2.), (100., 1.)] {
+                for pane in [1, 0] {
+                    loom_host_select_window(pane);
+                    assert!(paint_scaled(id, width, scale));
+                }
+                wait_until(|| kept(id) == Some((800, 600)));
+            }
+            leave();
+            assert!(!is_reading(id));
+            loom_host_select_window(1);
+            leave();
+            assert!(is_reading(id));
+            wait_until(|| kept(id) == Some((100, 75)));
+        });
+    }
+
+    #[test]
+    fn a_photo_that_grows_in_one_window_is_not_read_early_because_the_other_draws() {
+        use media::tests::{Photo, is_reading, kept, wait_until};
+        two(|cx, first, second| {
+            let photo = Photo::new("grows-beside", 1600, 1200);
+            let id = photo.open();
+            let shows = |width| paints(move |pane| if pane == 1 { image(id, 0, width) });
+            shows(100.);
+            wait_until(|| {
+                draw(cx, second);
+                kept(id).is_some()
+            });
+            for (width, reads) in [(100., false), (105., false), (105., true)] {
+                shows(width);
+                draw(cx, second);
+                assert_eq!(is_reading(id), reads, "{width}");
+                [first, first].into_iter().for_each(|window| draw(cx, window));
+            }
+            wait_until(|| !is_reading(id));
         });
     }
 

@@ -168,6 +168,33 @@ final class OpeningPressTests: XCTestCase {
         XCTAssertNil(view.pressTapEvent)
     }
 
+    func testOpeningPressKeepsThePressedAnchorUntilTheActionReturns() throws {
+        var opening: LoomInputEvent?, anchor: CGRect?, releases: [Bool] = []
+        let (window, view, point) = try opener(action: "popover") { view in
+            opening = view.pressTapEvent
+            anchor = view.element(id: "opener").map { view.rect(of: $0) }
+            XCTAssertEqual(view.frame(ofElement: "opener"), anchor)
+            XCTAssertEqual(view.pageRect(id: "opener"), anchor)
+            let press = LoomOpeningPress.current(in: view.window)
+            press?.protect()
+            press?.onRelease = { _, dragged in releases.append(dragged) }
+        }
+        defer { LoomOpeningPress.cancel(); window.close() }
+        let before = try XCTUnwrap(view.frame(ofElement: "opener"))
+        let down = try event(.leftMouseDown, point, in: window, number: 1)
+        view.mouseDown(with: down)
+        XCTAssertEqual(opening?.eventNumber, down.eventNumber)
+        XCTAssertEqual(anchor, before)
+        view.updateNow()
+        XCTAssertNil(view.element(id: "opener"))
+        let next = try XCTUnwrap(view.frame(ofElement: "replacement"))
+        let target = view.convert(NSPoint(x: next.midX, y: next.midY), to: nil)
+        view.mouseDragged(with: try event(.leftMouseDragged, target, in: window, number: 2))
+        view.mouseUp(with: try event(.leftMouseUp, target, in: window, number: 3))
+        XCTAssertEqual(releases, [true])
+        XCTAssertNil(view.pressTapEvent)
+    }
+
     func testPressPopoverStaysOpenWhenTheAnchorMovesBeforeMouseUp() throws {
         let popover = NSPopover()
         popover.animates = false

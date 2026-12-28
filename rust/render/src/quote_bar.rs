@@ -53,6 +53,13 @@ impl QuoteBar {
         self,
         bar: Frame,
         radius: f64,
+        draw: impl FnMut(Rgba, &[[f64; 2]]) -> Result<(), E>,
+    ) -> Result<(), E> {
+        self.stripes_in(bar, radius, 0. ..f64::INFINITY, draw)
+    }
+
+    pub fn stripes_in<E>(
+        self, bar: Frame, radius: f64, visible: std::ops::Range<f64>,
         mut draw: impl FnMut(Rgba, &[[f64; 2]]) -> Result<(), E>,
     ) -> Result<(), E> {
         let Some(stripes) = self.stripes.filter(|_| bar.height < TALLEST) else {
@@ -61,8 +68,9 @@ impl QuoteBar {
         let mut points = Vec::with_capacity(16);
         for (ink, below) in stripes.inks.into_iter().zip([0., stripes.height]) {
             let Some(ink) = ink else { continue };
-            let mut down = 0.;
-            while down < bar.height {
+            let start = (visible.start - stripes.first - below - stripes.height - SLANT) / STEP;
+            let mut down = start.ceil().max(0.) * STEP;
+            while down < bar.height && down + stripes.first + below < visible.end {
                 points.clear();
                 stripes.trace(bar.y + stripes.first + down + below, bar, radius, &mut points);
                 draw(ink, &points)?;

@@ -36,10 +36,10 @@ extension CGContext {
         restoreGState()
     }
     func placeQuote(_ rect: CGRect, radius: CGFloat, line: CGFloat, tint: CGColor, secondary: CGColor?, tertiary: CGColor?, body: TextQuote? = nil) {
-        let rgba = LoomVectorRender.rgba
+        let rgba = LoomVectorRender.rgba, visible = rect.intersection(boundingBoxOfClipPath)
         func optional(_ color: CGColor?) -> UInt64 { color.map { UInt64(rgba($0)) } ?? .max }
-        placeRaster(in: rect) { w, h in
-            guard let pixels = try? loom_picture_quote(w, h, rect.width, rect.height, radius, line, Double(body?.headerFrame?.height ?? 0), rgba(body?.fill), rgba(body?.headerFill), rgba(tint), optional(secondary), optional(tertiary)).bytes() else { return nil }
+        placeRaster(in: visible) { w, h in
+            guard let pixels = try? loom_picture_quote_slice(w, h, rect.width, rect.height, radius, line, Double(body?.headerFrame?.height ?? 0), rgba(body?.fill), rgba(body?.headerFill), rgba(tint), optional(secondary), optional(tertiary), visible.minX - rect.minX, visible.minY - rect.minY, visible.width, visible.height).bytes() else { return nil }
             return LoomBitmap.image(pixels, width: w, height: h, bytesPerRow: w * 4, space: LoomRasterSpace.sRGB)
         }
     }

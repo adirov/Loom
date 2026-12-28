@@ -1,4 +1,4 @@
-use super::{blur::reduce_to, panes, stage::{self, corners, rect}, window};
+use super::{blur::reduce_to, panes::Showing, stage::{self, corners, rect}, window};
 use crate::budget::CLOSED_PICTURES_BUDGET;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui::{App, BgraImage, Bounds, Corners, ImageFrame, ImageId, Pixels, RenderImage, Window};
@@ -52,7 +52,7 @@ pub fn release_hosted(session: u64, id: u32) {
 }
 
 #[cfg(test)]
-pub use still::{DerivedImage, loom_image_close_derived, loom_image_derive, loom_image_derived_exists, loom_image_read};
+pub use {pattern::texture_id, soft::loom_image_blur, still::{DerivedImage, loom_image_close_derived, loom_image_derive, loom_image_derived_exists, loom_image_from, loom_image_read}};
 pub use pattern::loom_pattern_paint;
 pub use pixels::{Cache as PixelCache, loom_pixels_paint, swap};
 use extent::Extent;
@@ -375,7 +375,6 @@ struct Media {
     enlarged: bool,
     shrunk: bool,
     retry: Option<Instant>,
-    panes: Vec<u32>,
     asked: Option<u32>,
     larger: Option<u32>,
     drawn: f32,
@@ -391,9 +390,8 @@ struct Media {
     pixels: Option<Pixmap>,
     prepared: HashMap<u32, Arc<RenderImage>>,
     strips: Vec<Arc<RenderImage>>,
-    used: HashSet<u32>,
-    painted: bool,
-    pane: u32,
+    used: Vec<(u32, Showing)>,
+    painted: Showing,
     idle: u32,
     softens: bool,
     reducing: bool,
@@ -444,10 +442,17 @@ impl Media {
         frames.saturating_add(reduced)
     }
 
+    fn uses(&mut self, tint: u32) {
+        let at = self.used.iter().position(|(used, _)| *used == tint).unwrap_or_else(|| {
+            self.used.push((tint, Showing::default()));
+            self.used.len() - 1
+        });
+        self.used[at].1.show();
+    }
+
     fn can_shrink(&self) -> bool {
         let is_shown_smaller = (1..self.size.0.max(self.size.1)).contains(&self.rest);
-        let is_seen_elsewhere = self.panes.iter().any(|&pane| pane != panes::current() && panes::is_open(pane));
-        self.whole && self.idle > 0 && !self.softens && self.wanted.is_none() && is_shown_smaller && !is_seen_elsewhere
+        self.whole && self.idle > 0 && !self.softens && self.wanted.is_none() && is_shown_smaller
     }
 
     fn fit(&mut self, generation: u64, id: u32) {
@@ -516,8 +521,7 @@ impl Media {
     fn retire(&mut self, retired: &mut Vec<Arc<RenderImage>>) {
         retired.extend(self.prepared.drain().map(|(_, image)| image));
         retired.append(&mut self.strips);
-        self.retire_soft(retired);
-        self.retire_soft(retired);
+        retired.extend(self.soft.drain(..).flat_map(Soft::into_images));
         self.texture = None;
     }
 
@@ -796,7 +800,7 @@ fn apply(done: Vec<Done>) -> Vec<Arc<RenderImage>> {
                 Done::Fitted(request, decoded) => {
                     let Some(media) = s.items.get_mut(request.id as usize).filter(|media| request.generation == s.generation && media.ticket == request.ticket) else { continue };
                     media.wanted = None;
-                    if let Some(decoded) = decoded.filter(|_| media.idle > 0 && !media.painted) {
+                    if let Some(decoded) = decoded.filter(|_| media.idle > 0) {
                         (media.whole, media.shrunk) = (false, true);
                         media.hold(decoded, &mut s.still_images, &mut s.retired);
                     }
@@ -809,33 +813,35 @@ fn apply(done: Vec<Done>) -> Vec<Arc<RenderImage>> {
 
 fn retire_idle(store: &mut Store) {
     for (index, media) in store.items.iter_mut().enumerate() {
-        if !media.painted && media.pane != panes::current() && panes::is_open(media.pane) {
-            continue;
-        }
-        if media.painted {
-            media.idle = 0;
+        if media.painted.is_here() {
             media.drew = std::mem::take(&mut media.drawn);
             media.extent.settle();
-            store.retired.extend(
-                media
-                    .prepared
-                    .extract_if(|key, _| !media.used.contains(key))
-                    .map(|(_, image)| image),
-            );
+        }
+        if media.painted.sweep() {
+            media.idle = 0;
+            media.used.retain_mut(|(_, used)| used.sweep());
+            if !media.prepared.is_empty() {
+                store.retired.extend(
+                    media
+                        .prepared
+                        .extract_if(|key, _| !media.used.iter().any(|(tint, _)| tint == key))
+                        .map(|(_, image)| image),
+                );
+            }
         } else {
             media.idle = media.idle.saturating_add(1);
             if media.idle >= crate::budget::PREPARED_IDLE_SWEEPS {
-                store
-                    .retired
-                    .extend(media.prepared.drain().map(|(_, image)| image));
+                if !media.prepared.is_empty() {
+                    store
+                        .retired
+                        .extend(media.prepared.drain().map(|(_, image)| image));
+                }
                 store.retired.append(&mut media.strips);
             }
             if media.idle > 1 {
                 media.read_unseen(store.generation, index as u32);
             }
         }
-        media.used.clear();
-        media.painted = false;
         media.retire_soft(&mut store.retired);
         media.retire_texture();
     }
@@ -1126,14 +1132,10 @@ pub(super) fn image_data(id: u32, time: f64, iw: f32, ih: f32, tint: u32, grows:
             media.larger = Some(media.larger.map_or(side, |larger| larger.max(side)));
             s.asked.push(index);
         }
-        if !media.panes.contains(&panes::current()) {
-            media.panes.push(panes::current());
-        }
-        media.painted = true;
-        media.pane = panes::current();
+        media.painted.show();
         media.idle = 0;
         let tint = seen(tint);
-        media.used.insert(tint);
+        media.uses(tint);
         if let Some(image) = media.prepared.get(&tint) {
             return Some(image.clone());
         }
@@ -1163,10 +1165,9 @@ pub fn loom_image_keep(id: u32, tint: u32) -> u32 {
         if media.softens || media.texture.is_some() || tint != 0 && !media.prepared.is_empty() && !media.prepared.contains_key(&tint) {
             return 0;
         }
-        media.painted = true;
-        media.pane = panes::current();
+        media.painted.show();
         media.idle = 0;
-        media.used.insert(tint);
+        media.uses(tint);
         media.stamp.max(1)
     })
 }
@@ -1187,7 +1188,7 @@ pub mod tests {
     static TEST_LOCK: Mutex<()> = Mutex::new(());
 
     pub fn take_painted(id: u32) -> bool {
-        STORE.with_borrow_mut(|s| std::mem::take(&mut s.items[id as usize - 1].painted))
+        STORE.with_borrow_mut(|s| std::mem::take(&mut s.items[id as usize - 1].painted).is_here())
     }
 
     pub fn exclusive() -> std::sync::MutexGuard<'static, ()> {
@@ -1221,6 +1222,12 @@ pub mod tests {
             thread::sleep(Duration::from_millis(10));
         }
         panic!("media job timed out");
+    }
+
+    fn showing() -> Showing {
+        let mut showing = Showing::default();
+        showing.show();
+        showing
     }
 
     pub fn dummy_image(width: u32, height: u32) -> Arc<RenderImage> {
@@ -1831,6 +1838,20 @@ pub mod tests {
         STORE.with_borrow(|s| s.items[id as usize - 1].pixels.as_ref().map(|pixels| (pixels.width, pixels.height)))
     }
 
+    pub fn prepared(id: u32) -> Vec<(u32, ImageId)> {
+        let mut prepared = STORE.with_borrow(|s| s.items[id as usize - 1].prepared.iter().map(|(&tint, image)| (tint, image.id)).collect::<Vec<_>>());
+        prepared.sort_unstable_by_key(|(tint, _)| *tint);
+        prepared
+    }
+
+    pub fn blurred(id: u32) -> Vec<ImageId> {
+        STORE.with_borrow(|s| s.items[id as usize - 1].soft.iter().flat_map(Soft::ids).collect())
+    }
+
+    pub fn strips(id: u32) -> Vec<ImageId> {
+        STORE.with_borrow(|s| s.items[id as usize - 1].strips.iter().map(|strip| strip.id).collect())
+    }
+
     pub fn is_reading(id: u32) -> bool {
         read_asked();
         STORE.with_borrow(|s| s.items[id as usize - 1].wanted.is_some())
@@ -2359,8 +2380,8 @@ pub mod tests {
                     (0, dummy_image(8, 8)),
                     (0x3390ecff, dummy_image(8, 8)),
                 ]),
-                used: HashSet::from([0, 0x3390ecff]),
-                painted: true,
+                used: [0, 0x3390ecff].map(|tint| (tint, showing())).into(),
+                painted: showing(),
                 ..Media::default()
             });
         });
@@ -2440,16 +2461,16 @@ pub mod tests {
                 (0x3390ec80, stale_a),
                 (0xff0000ff, stale_b),
             ]),
-            used: HashSet::from([0, 0x3390ecff]),
-            painted: true,
+            used: [0, 0x3390ecff].map(|tint| (tint, showing())).into(),
+            painted: showing(),
             idle: 5,
             ..Media::default()
         });
         retire_idle(&mut store);
         let media = &store.items[0];
         assert_eq!(media.idle, 0);
-        assert!(!media.painted);
-        assert!(media.used.is_empty());
+        assert!(!media.painted.is_here());
+        assert!(!media.used.iter().any(|(_, used)| used.is_here()));
         assert_eq!(media.prepared.len(), 2);
         assert!(Arc::ptr_eq(&media.prepared[&0], &kept_a));
         assert!(Arc::ptr_eq(&media.prepared[&0x3390ecff], &kept_b));

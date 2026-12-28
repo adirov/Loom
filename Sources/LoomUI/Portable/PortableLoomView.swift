@@ -77,6 +77,7 @@ public protocol LoomViewSurface: AnyObject {
     func finishMotion(of element: Element)
     func isGliding(_ element: Element) -> Bool
     func isScrollTouched(_ element: Element) -> Bool
+    func wakeForReading()
     func stopGlide(of element: Element)
     func skipNextAppearances()
     func shownOpacity(of element: Element) -> Double
@@ -288,6 +289,7 @@ public extension LoomViewSurface {
     func finishMotion(of element: Element) {}
     func isGliding(_ element: Element) -> Bool { false }
     func isScrollTouched(_ element: Element) -> Bool { false }
+    func wakeForReading() {}
     func stopGlide(of element: Element) {}
     func skipNextAppearances() {}
     func shownOpacity(of element: Element) -> Double { element.style.opacity }
@@ -635,6 +637,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     var presentationUpdate: LoomPresentationUpdate<LoomTheme>?
     private(set) var committed = false
     public private(set) var isUpdating = false
+    @_spi(LoomDiagnostics) public var hostedPageRevision: Int? { nil }
     public private(set) var renderPasses = 0
     private var queued = false
 
@@ -774,6 +777,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         if previous.identity != theme.identity { mountedEmoji = [:] }
         surface.wear(theme)
         dropRenderedText()
+        if !theme.sameFonts(previous) { contextEnvironment.theme = theme; runtime.refreshEnvironment() }
         syncThemeSources(themeChanged: previous.identity != theme.identity || previous.isDark != theme.isDark)
         LoomHostMotion.requestFrame(in: window)
         if committed { updateNow() }
@@ -847,6 +851,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
             runtime.invalidateAllLayout()
             if runtime.readsImageSizes { runtime.refreshEnvironment() }
         }
+        if heldRows.first != nil || !heldRows.lists.isEmpty { surface.wakeForReading() }
         applyScrollInsets()
         let paused = scrolling.pause()
         rebaseHeldRows()

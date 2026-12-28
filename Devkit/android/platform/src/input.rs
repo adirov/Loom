@@ -1,27 +1,15 @@
-use crate::{activity, keys};
+use crate::{activity, keys, signal};
 use android_activity::{
     AndroidApp, InputStatus,
     input::{Axis, InputEvent, KeyAction, KeyEvent, KeyMapChar, Keycode, MotionAction, MotionEvent},
 };
-use gpui::{Instant, Keystroke, Modifiers, PlatformInput, ScrollDelta, ScrollEvent, ScrollSource, TouchEvent, TouchId, TouchPhase, point};
-use std::time::Duration;
+use gpui::{Keystroke, Modifiers, PlatformInput, ScrollDelta, ScrollEvent, ScrollSource, TouchEvent, TouchId, TouchPhase, point};
 
 pub enum Received {
     Input(PlatformInput),
     Key { stroke: Keystroke, pressed: bool, held: bool },
     Modifiers(Modifiers),
     Back,
-}
-
-fn uptime() -> Duration {
-    let mut time = libc::timespec { tv_sec: 0, tv_nsec: 0 };
-    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut time) };
-    Duration::new(u64::try_from(time.tv_sec).unwrap_or(0), u32::try_from(time.tv_nsec).unwrap_or(0))
-}
-
-fn sampled_at(event_time: i64) -> Option<Instant> {
-    let age = uptime().saturating_sub(Duration::from_nanos(u64::try_from(event_time).ok()?));
-    Instant::now().checked_sub(age)
 }
 
 fn touches(event: &MotionEvent<'_>, received: &mut Vec<Received>) {
@@ -34,7 +22,7 @@ fn touches(event: &MotionEvent<'_>, received: &mut Vec<Received>) {
         _ => return,
     };
     let is_whole = matches!(phase, TouchPhase::Moved | TouchPhase::Cancelled);
-    let timestamp = sampled_at(event.event_time());
+    let timestamp = signal::instant(event.event_time());
     for pointer in event.pointers().filter(|pointer| is_whole || pointer.pointer_index() == event.pointer_index()) {
         received.push(Received::Input(PlatformInput::Touch(TouchEvent {
             id: TouchId(pointer.pointer_id() as u64),

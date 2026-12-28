@@ -14,6 +14,29 @@ fn rect(frame: Frame) -> Rect {
     Rect::new(frame.x, frame.y, frame.width, frame.height)
 }
 
+fn whole(rect: Rect, canvas: Size, scale: f64, progress: f64, dark: bool) -> LensDraw {
+    LensDraw {
+        rect,
+        canvas,
+        scale,
+        progress,
+        dark,
+        draws_pill: true,
+        follows_tabs: false,
+        parts: Parts::WHOLE,
+    }
+}
+
+pub fn thumb_program(frame: Frame, lift: f64, viewport: Frame, scale: f64, zoom: f64) -> Option<Vec<u8>> {
+    let canvas = Size::new(viewport.width / zoom, viewport.height / zoom);
+    let (shown, scale) = (rect(frame), scale * zoom);
+    let plan = lens_plan(shown, canvas, scale)?;
+    let mut builder = Builder::new(ProgramFrame::window(plan.root_pixels));
+    let mut bytes = Vec::new();
+    let is_drawn = builder.lens(whole(shown, canvas, scale, lift, false), &plan);
+    (is_drawn && builder.finish()?.encode_into(&mut bytes)).then_some(bytes)
+}
+
 pub fn tab_programs(
     look: &TabLook,
     place: Affine,
@@ -54,16 +77,7 @@ pub fn tab_programs(
         (draw(&mut builder) && builder.finish()?.encode_into(&mut bytes)).then_some(bytes)
     };
     if look.whole {
-        let lens = LensDraw {
-            rect: shown.rect,
-            canvas,
-            scale,
-            progress: shown.optics,
-            dark: look.dark,
-            draws_pill: true,
-            follows_tabs: false,
-            parts: Parts::WHOLE,
-        };
+        let lens = whole(shown.rect, canvas, scale, shown.optics, look.dark);
         return Some(vec![program(&|b| b.lens(lens, &plan))?]);
     }
     if !look.is_raised() {

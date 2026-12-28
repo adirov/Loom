@@ -18,6 +18,7 @@ public extension LoomView {
     func measurePage(in size: CGSize) -> CGSize {
         #if os(macOS) && !LOOM_PORTABLE
         if let measured = rustPage?.naturalSize(maxWidth: size.width, maxHeight: size.height) { return measured }
+        if rustOnly && bounds.isEmpty { return layoutEngine.measureOffscreen(runtime, size) }
         #endif
         return layoutEngine.measurePage(runtime, size)
     }
@@ -253,6 +254,24 @@ public struct LoomPlacement {
 
 public extension LoomView {
     func rect(of place: LoomPlacement) -> CGRect { rect(of: place.item) }
+    typealias DisplayedPart = (identity: UInt64, frame: CGRect, visible: CGRect, movable: Bool)
+    #if os(macOS) && !LOOM_PORTABLE
+    var showsRustRows: Bool { LoomRustPage.isOn && rustPage?.isLive == true }
+    func displayedPart(id: String) -> DisplayedPart? { rustPage?.displayedPart(id) }
+    func namedParts(in id: String) -> [String] { rustPage?.namedParts(id) ?? [] }
+    func attachmentLayers(id: String) -> [LoomPlatformLayer] { rustPage?.layers(id: id) ?? [] }
+    #else
+    var showsRustRows: Bool { false }
+    func displayedPart(id: String) -> DisplayedPart? { nil }
+    func namedParts(in id: String) -> [String] { [] }
+    func attachmentLayers(id: String) -> [LoomPlatformLayer] { [] }
+    #endif
+    func pressHit(at point: CGPoint) -> (identity: AnyHashable, target: Element)? {
+        #if os(macOS) && !LOOM_PORTABLE
+        if let page = rustPage, page.isLive { return page.pressHit(point) }
+        #endif
+        return interactiveElement(at: point).map { (ObjectIdentifier($0), $0) }
+    }
     func hitID(at point: CGPoint, where matches: (String) -> Bool) -> String? {
         #if os(macOS) && !LOOM_PORTABLE
         if let page = rustPage, page.isLive {

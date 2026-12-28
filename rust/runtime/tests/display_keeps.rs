@@ -632,6 +632,25 @@ fn a_header_that_sticks_is_drawn_once_and_at_its_place_while_rows_are_kept() {
 }
 
 #[test]
+fn kept_rows_use_each_parents_clip_when_the_visible_rows_change() {
+    let bytes = page(include_str!("fixtures/strip-motion.txt"));
+    let (mut kept, mut anew) = (Shown::open(&bytes), Shown::open(&bytes));
+    let bits = |layer: &DisplayLayer| {
+        let c = layer.clip;
+        [c.x, c.y, c.width, c.height].map(f64::to_bits)
+    };
+    for action in [Act::Do("add"), Act::Wheel(0, 12.25), Act::Wheel(0, 50.3), Act::Wheel(0, -52.3)] {
+        anew.display = Display::default();
+        for shown in [&mut kept, &mut anew] {
+            shown.act(action);
+            shown.show();
+        }
+        assert!(kept.display.layers.iter().map(bits).eq(anew.display.layers.iter().map(bits)), "{action:?}");
+    }
+    assert!(kept.display.kept_layers() > 0);
+}
+
+#[test]
 fn changes_inside_a_clipped_container_invalidate_kept_display_layers() {
     let bytes = page(include_str!("fixtures/clipped-branch.txt"));
     let (mut kept, mut anew) = (Shown::open(&bytes), Shown::open(&bytes));

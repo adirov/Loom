@@ -107,12 +107,21 @@ impl Kept {
     }
 
     fn begin_frame(&mut self) {
+        let drawn = std::mem::take(&mut self.drawn);
+        self.begin_steps(drawn);
+    }
+
+    fn begin_steps(&mut self, free: Vec<Rc<EffectImage>>) {
         self.stack.clear();
         self.spares.retain_mut(|spare| {
             spare.idle = spare.idle.saturating_add(1);
             spare.idle < IDLE_FRAMES
         });
-        self.spares.splice(..0, self.drawn.drain(..).map(|image| Spare { image, idle: 1 }));
+        self.free(free);
+    }
+
+    fn free(&mut self, images: Vec<Rc<EffectImage>>) {
+        self.spares.splice(..0, images.into_iter().map(|image| Spare { image, idle: 1 }));
     }
 }
 
@@ -122,6 +131,26 @@ pub fn swap(other: &mut Kept) {
 
 pub fn begin_frame() {
     KEPT.with_borrow_mut(Kept::begin_frame);
+}
+
+pub type Held = Rc<RefCell<Vec<Rc<EffectImage>>>>;
+
+pub fn begin_steps(gone: impl Iterator<Item = Held>) {
+    let free = gone.flat_map(|held| held.take()).collect();
+    KEPT.with_borrow_mut(|kept| {
+        let drawn = std::mem::take(&mut kept.drawn);
+        kept.begin_steps(free);
+        kept.free(drawn);
+    });
+}
+
+pub fn hold(held: &Held, paint: impl FnOnce()) {
+    let outer = KEPT.with_borrow_mut(|kept| {
+        kept.free(held.take());
+        std::mem::take(&mut kept.drawn)
+    });
+    paint();
+    held.replace(KEPT.with_borrow_mut(|kept| std::mem::replace(&mut kept.drawn, outer)));
 }
 
 pub fn reset() {

@@ -324,7 +324,7 @@ package final class TextBox {
         guard key.host == nil else { return LoomTextOutset.standard }
         if let cached = Self.inkLock.withLock({ cachedOutset }) { return cached }
         let figures = needsBackgroundOutset ? backgroundFigures() : []
-        let outset = LoomTextOutset.fitting(height: size.height, lines: zip(lines, origins).lazy.map { ($0.metrics, $1.y) }, figures: figures.map(\.figure))
+        let outset = LoomTextOutset.fitting(height: size.height, lines: zip(lines, origins).lazy.map { ($0.heights, $1.y) }, figures: figures.map(\.figure))
         Self.inkLock.withLock { cachedOutset = outset }
         return outset
     }

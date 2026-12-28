@@ -1,6 +1,6 @@
 use crate::controls::{
     characters::Characters,
-    code_entry::CodeEntry,
+    code_entry::{CodeEntry, TypedCode},
     field::Grapheme,
 };
 use loom_motion::{CodeDigitCells, CodeDigitPose};
@@ -19,6 +19,13 @@ pub struct CodeFieldSample {
     pub outlined: Option<usize>,
     pub disabled: bool,
     pub digits: Vec<CodeFieldDigit>,
+    pub shifts: Vec<(usize, f64)>,
+}
+
+impl CodeFieldSample {
+    pub fn shift(&self, cell: usize) -> f64 {
+        self.shifts.iter().find(|shift| shift.0 == cell).map_or(0., |shift| shift.1)
+    }
 }
 
 #[derive(Default)]
@@ -66,6 +73,7 @@ impl CodeDigits {
     pub(crate) fn update(
         &mut self,
         instance: u32,
+        typed: Option<&TypedCode>,
         count: u8,
         text: &str,
         caret: Option<usize>,
@@ -74,6 +82,9 @@ impl CodeDigits {
         time: f64,
     ) -> bool {
         self.instance = instance;
+        if let Some(typed) = typed {
+            self.entry.clone_from(&typed.entry);
+        }
         let _ = self.entry.resize(i32::from(count));
         let _ = self.entry.show(&DecimalCharacters, text);
         self.entry.focused = caret.map(|offset| self.entry.cell(offset));

@@ -31,18 +31,10 @@ final class LayerHelpersTests: XCTestCase {
     }
 
     func testQuietAndActionlessLayerDelegatesSuppressImplicitActions() throws {
-        let lens = LoomLensLayers.plain()
-        let linear = LoomLinearBar.plain()
-        let chart = ChartLayer()
-        let legend = ChartLegendLayer()
-        let preview = ChartPreviewLayer()
-        let slice = PieChartLayer.Section()
-        try assertSuppressesActions(lens.delegate)
-        try assertSuppressesActions(linear.delegate)
-        try assertSuppressesActions(chart.delegate)
-        try assertSuppressesActions(legend.delegate)
-        try assertSuppressesActions(preview.delegate)
-        try assertSuppressesActions(slice.delegate)
+        var layers: [CALayer] = [LoomLensLayers.plain(), LoomLinearBar.plain()]
+        #if !LOOM_NO_SWIFT_ENGINE
+        layers += [ChartLayer(), ChartLegendLayer(), ChartPreviewLayer(), PieChartLayer.Section()]
+        #endif
         if let blur = LoomVariableBlur(radius: 12) {
             try assertSuppressesActions(blur.layer.delegate)
         }
@@ -52,16 +44,11 @@ final class LayerHelpersTests: XCTestCase {
         CodeField(count: 4, code: $code).frame(width: 204, height: 40).id("c")
         """, width: 240, height: 60)
         let field = try XCTUnwrap(view.element(id: "c")?.renderObject as? CodeFieldLayer)
-        let boxSublayer = try XCTUnwrap(field.cellLayers.first)
-        try assertSuppressesActions(boxSublayer.delegate)
-
-        XCTAssertTrue(lens.delegate === LoomActionlessDelegate.shared)
-        XCTAssertTrue(linear.delegate === LoomActionlessDelegate.shared)
-        XCTAssertTrue(chart.delegate === LoomActionlessDelegate.shared)
-        XCTAssertTrue(legend.delegate === LoomActionlessDelegate.shared)
-        XCTAssertTrue(preview.delegate === LoomActionlessDelegate.shared)
-        XCTAssertTrue(slice.delegate === LoomActionlessDelegate.shared)
-        XCTAssertTrue(boxSublayer.delegate === LoomActionlessDelegate.shared)
+        layers.append(try XCTUnwrap(field.cellLayers.first))
+        for layer in layers {
+            try assertSuppressesActions(layer.delegate)
+            XCTAssertTrue(layer.delegate === LoomActionlessDelegate.shared)
+        }
     }
 
     func testTheRestingBackdropLooksLikeANewOneAfterEveryUpdate() throws {

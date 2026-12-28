@@ -108,7 +108,14 @@ extension LoomInteractionHost {
 }
 
 public extension LoomView {
-    func snapshot(id: String) -> LoomPixelImage? {
+    func snapshot(id: String, scale: CGFloat? = nil) -> LoomPixelImage? {
+        #if os(macOS) && !LOOM_PORTABLE
+        if showsRustRows {
+            let scale = scale ?? max(1, window?.backingScaleFactor ?? themeScale)
+            guard let frame = displayedPart(id: id)?.frame, let root = layer, LoomElementPicturePlan.fits(frame.size, scale: scale) else { return nil }
+            return LoomLayerSnapshot.image(of: attachmentLayers(id: id), in: frame, relativeTo: root, scale: scale)
+        }
+        #endif
         prepareRenderedImage()
         return interactionSnapshot(id: id)
     }

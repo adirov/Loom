@@ -472,6 +472,7 @@ public extension LoomStrokeJoin {
     }
 }
 
+#if !LOOM_NO_SWIFT_ENGINE
 public final class LoomVectorLayer: LoomActionlessCALayer {
     public var drawnKey: LoomVectorLayerKey?
     public var drawnStrokeStyle = ""
@@ -488,12 +489,17 @@ public final class LoomVectorLayer: LoomActionlessCALayer {
 }
 
 public final class VectorShapeLayer: LoomActionlessShape {}
-
 public final class VectorPlainLayer: LoomActionlessCALayer {}
-
 public final class VectorGradientLayer: LoomActionlessGradient {}
+#endif
 
 public enum LoomVectorLayerTools {
+    public static func addSublayer(_ child: LoomHostLayer, to parent: LoomHostLayer) {
+        guard let c = child.appKitLayer, let p = parent.appKitLayer else { return }
+        p.addSublayer(c)
+    }
+
+    #if !LOOM_NO_SWIFT_ENGINE
     public static func setEdges(_ layer: CALayer, hard: Bool) {
         let edges: CAEdgeAntialiasingMask = hard ? [] : [.layerLeftEdge, .layerRightEdge, .layerBottomEdge, .layerTopEdge]
         if layer.edgeAntialiasingMask != edges { layer.edgeAntialiasingMask = edges }
@@ -515,18 +521,9 @@ public enum LoomVectorLayerTools {
         return layer
     }
 
-    public static func makeStroke(
-        bounds: CGRect,
-        path: CGPath,
-        width: CGFloat,
-        cap: Int,
-        join: Int,
-        overrideCap: String,
-        overrideJoin: String,
-        miterLimit: CGFloat,
-        dash: [NSNumber]?,
-        dashPhase: CGFloat
-    ) -> (layer: VectorShapeLayer, isMiterJoin: Bool) {
+    public static func makeStroke(bounds: CGRect, path: CGPath, width: CGFloat, cap: Int, join: Int,
+                                  overrideCap: String, overrideJoin: String, miterLimit: CGFloat,
+                                  dash: [NSNumber]?, dashPhase: CGFloat) -> (layer: VectorShapeLayer, isMiterJoin: Bool) {
         let layer = VectorShapeLayer()
         layer.frame = bounds
         layer.path = path
@@ -548,15 +545,8 @@ public enum LoomVectorLayerTools {
         return path.copy(strokingWithWidth: layer.lineWidth, lineCap: cap, lineJoin: join, miterLimit: layer.miterLimit).boundingBoxOfPath
     }
 
-    public static func makeGradient(
-        bounds: CGRect,
-        transform: CGAffineTransform,
-        colors: [CGColor],
-        offsets: [Float],
-        radial: Bool,
-        start: CGPoint,
-        end: CGPoint
-    ) -> VectorGradientLayer {
+    public static func makeGradient(bounds: CGRect, transform: CGAffineTransform, colors: [CGColor], offsets: [Float],
+                                    radial: Bool, start: CGPoint, end: CGPoint) -> VectorGradientLayer {
         let layer = VectorGradientLayer()
         layer.anchorPoint = .zero
         layer.bounds = bounds
@@ -568,11 +558,6 @@ public enum LoomVectorLayerTools {
         layer.startPoint = start
         layer.endPoint = end
         return layer
-    }
-
-    public static func addSublayer(_ child: LoomHostLayer, to parent: LoomHostLayer) {
-        guard let c = child.appKitLayer, let p = parent.appKitLayer else { return }
-        p.addSublayer(c)
     }
 
     public static func setBitmap(_ host: LoomVectorLayer, image: CGImage?, scale: CGFloat) {
@@ -597,6 +582,7 @@ public enum LoomVectorLayerTools {
             layer.strokeEnd = end
         }
     }
+    #endif
 }
 
 public struct LoomSnapshotLayer {

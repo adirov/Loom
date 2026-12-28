@@ -28,7 +28,7 @@ impl Cache {
         labels: &mut ControlResources<'_>,
         instance: u32,
         text: &str,
-        count: &str,
+        count: impl FnOnce() -> String,
         look: u64,
         scale: f64,
     ) -> Option<&Run> {
@@ -43,8 +43,12 @@ impl Cache {
         {
             return self.0.get(&instance);
         }
-        let breaks: Vec<_> = (0..=text.len()).collect();
-        let pieces = loom_motion::segments(text, count, &breaks);
+        let count = count();
+        let whole = count == text;
+        let breaks: Vec<_> = (1..text.len())
+            .filter(|&i| !whole || text.as_bytes()[i - 1..=i].iter().any(u8::is_ascii_digit))
+            .collect();
+        let pieces = loom_motion::segments(text, &count, &breaks);
         if pieces.len() < 2 {
             return None;
         }
@@ -100,6 +104,7 @@ impl Run {
         labels: &mut ControlResources<'_>,
         instance: u32,
         identity: u64,
+        names: &mut Vec<String>,
     ) -> impl Iterator<Item = Option<Node>> {
         let [x, y, w, h] = style.frame;
         let dx = match style.flags {
@@ -120,13 +125,15 @@ impl Run {
                 width: g.width,
                 height: self.height,
             });
+            let mut name = names.pop().unwrap_or_default();
+            name.push_str(&g.name);
             Some(Node {
-                name: g.name.clone(),
+                name,
                 instance,
                 identity,
                 look: self.look,
                 resource: self.resource,
-                resource_instance: labels.keep(g.bytes.clone())?,
+                resource_instance: labels.keep_copy(&g.bytes)?,
                 style: glyph,
                 ..Node::default()
             })
@@ -215,5 +222,70 @@ fn tabular_digits_preserve_each_subpixel_phase_and_the_trailing_edge() {
         text.iter().map(|n| n.style.frame[0]).collect::<Vec<_>>(),
         [280., 288., 296.5, 304.5]
     );
+    assert!(crate::free(page));
+}
+
+#[test]
+fn reused_label_slots_replace_longer_rows_and_discard_missing_glyphs() {
+    use crate::page::{
+        element_into, host::tests::hosted_document, motion_tests::test_document, with_display,
+    };
+    let page = hosted_document(&test_document("Text(\"123\").counter()"), 14);
+    let (first, last) = with_display(page, |_, labels| {
+        labels.clear();
+        (
+            labels.keep(vec![1; 40]).unwrap(),
+            labels.keep_copy(&[2; 20]).unwrap(),
+        )
+    })
+    .unwrap();
+    let slot = with_display(page, |_, labels| {
+        labels.clear();
+        labels.keep_copy(&[3, 4]).unwrap()
+    })
+    .unwrap();
+    assert_eq!(slot, first);
+    let mut buf = [0; 64];
+    let answer = element_into(page, slot, &mut buf);
+    assert_eq!(answer.state, crate::DONE);
+    assert_eq!(&buf[..answer.length], [3, 4]);
+    assert_eq!(element_into(page, last, &mut buf).state, crate::REFUSED);
+    assert!(crate::free(page));
+}
+
+#[test]
+fn counter_literals_share_a_label_and_digits_keep_their_own_carets() {
+    use super::Presenter;
+    use crate::page::{
+        element_into, host::tests::hosted_document, motion_tests::test_document, with_display,
+    };
+    let page = hosted_document(&test_document(r#"Text("AB12").kerning(1.5).counter()"#), 14);
+    let mut presenter = Presenter::default();
+    let tree = with_display(page, |s, labels| {
+        presenter.collect_frame(s, 2., &mut None, Some(labels))
+    })
+    .flatten()
+    .unwrap();
+    let parts = tree
+        .nodes
+        .iter()
+        .map(|(_, n)| n)
+        .filter(|n| n.style.kind == 9)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        parts.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(),
+        ["AB", "1", "2"]
+    );
+    assert_eq!(parts[2].style.args[4], 0.25);
+    for part in parts {
+        let mut bytes = [0; 256];
+        let row = element_into(page, part.resource_instance, &mut bytes);
+        assert_eq!(row.state, crate::DONE);
+        assert!(
+            !bytes[..row.length]
+                .windows(2)
+                .any(|pair| pair == 271u16.to_le_bytes())
+        );
+    }
     assert!(crate::free(page));
 }

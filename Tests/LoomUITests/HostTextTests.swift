@@ -198,8 +198,7 @@ final class HostTextTests: HostTextTestCase {
     }
 
     private func push(_ view: LoomView, id: String, text: String, width: Int = 299, generation: UInt64? = nil) {
-        view.runtime.set("message", record(id, text: text, width: width, generation: generation))
-        view.updateNow()
+        set(view, "message", record(id, text: text, width: width, generation: generation))
     }
 
     private func drawnBox(_ view: LoomView, id: String = "t") throws -> TextBox {
@@ -378,8 +377,7 @@ final class HostTextTests: HostTextTestCase {
         XCTAssertGreaterThan(view.textSystem.hostBoxKeyCount, 0)
 
         registry.unregister(id)
-        view.runtime.set("paintColor", .string("#334455"))
-        view.updateNow()
+        set(view, "paintColor", .string("#334455"))
         XCTAssertTrue(try drawnBox(view) === installed)
         XCTAssertTrue(view.hasPendingUpdate)
         view.updateNow()
@@ -513,8 +511,7 @@ final class HostTextTests: HostTextTestCase {
             XCTAssertGreaterThan(taller.size.height, originalFrame.height)
 
             registry.register(id, taller)
-            view.runtime.set("paintColor", .string("#334455"))
-            view.updateNow()
+            set(view, "paintColor", .string("#334455"))
             XCTAssertTrue(element.textLayout === original)
             XCTAssertEqual(element.frame, originalFrame)
             XCTAssertTrue(view.hasPendingUpdate)
@@ -526,8 +523,7 @@ final class HostTextTests: HostTextTestCase {
             let tallerFrame = element.frame
 
             registry.unregister(id)
-            view.runtime.set("paintColor", .string("#556677"))
-            view.updateNow()
+            set(view, "paintColor", .string("#556677"))
             XCTAssertTrue(element.textLayout === replacement)
             XCTAssertEqual(element.frame, tallerFrame)
             XCTAssertTrue(view.hasPendingUpdate)
@@ -771,7 +767,9 @@ final class HostTextTests: HostTextTestCase {
         }
         """)
         let view = LoomView(document: doc, frame: CGRect(x: 0, y: 0, width: 160, height: 80), trust: .app, rendersInitially: false)
+        #if !LOOM_NO_SWIFT_ENGINE
         view.renderer.flattenRows = false
+        #endif
         view.updateNow()
         let scroll = try XCTUnwrap(view.firstScroll())
         let rows = try XCTUnwrap(view.runtime.lazyForEaches.first)
@@ -1020,12 +1018,10 @@ final class HostTextTests: HostTextTestCase {
         let paragraphHit = view.accessibilityHitTest(NSPoint(x: accessibility.accessibilityFrame().minX + 1, y: bounds.midY)) as? LoomAccessibilityElement
         XCTAssertEqual(paragraphHit?.accessibilityRole(), .group)
 
-        view.runtime.set("covered", .bool(true))
-        view.updateNow()
+        set(view, "covered", .bool(true))
         let coverHit = view.accessibilityHitTest(linkCenter) as? LoomAccessibilityElement
         XCTAssertEqual(coverHit?.element?.style.id, "cover")
-        view.runtime.set("covered", .bool(false))
-        view.updateNow()
+        set(view, "covered", .bool(false))
 
         window.setContentSize(NSSize(width: 250, height: 8))
         view.updateNow()

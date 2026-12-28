@@ -8,7 +8,39 @@ from check_pixel_focus_calls import compare
 from sample_pictures import landscape
 
 
+def check_badges(swift, native):
+    for theme, background in (("light", "#FFFFFF"), ("dark", "#242424")):
+        for direction in ("ltr", "rtl"):
+            with tempfile.TemporaryDirectory() as temp:
+                source = Path(temp) / "badges.loom"
+                source.write_text(f'''state items = [
+    ["id": "a", "count": 1, "color": "#00000000", "badge": [["text": "33%", "weight": "medium"], "  ", ["text": "1.2 GB", "weight": "bold", "color": "#FF3B30"]]],
+    ["id": "b", "count": 1, "color": "#00000000", "badge": [["text": "33%", "weight": "medium"], "  ", ["text": "900 MB", "weight": "bold", "color": "#2481CC", "size": 16]]],
+    ["id": "c", "count": 1, "color": "#00000000"]
+]
+ZStack {{
+    Rect().fill("{background}").frame(width: 300, height: 200)
+    PieChart(items, text: "").lineWidth(0).color(.text).tint("{background}").frame(width: 300, height: 200)
+}}
+''')
+                source.with_suffix(".mock.json").write_text(json.dumps(dict(
+                    width=300, height=200, theme=theme, direction=direction)))
+                source.with_suffix(".test.loom").write_text('''test "A pie badge follows the hovered sector" {
+    hover(172, 160)
+    advance(50)
+    advance(900)
+    hover(117, 44)
+    advance(900)
+    hover(150, 100)
+    advance(50)
+    advance(900)
+}
+''')
+                compare(swift, native, source)
+
+
 def check(swift, native):
+    check_badges(swift, native)
     with tempfile.TemporaryDirectory() as temp:
         source = Path(temp) / "pie.loom"
         source.write_text('''state shown = ["two"]

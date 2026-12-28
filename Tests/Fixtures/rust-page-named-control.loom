@@ -1,0 +1,4 @@
+state locked = true
+VStack {
+    Rect().frame(width: 60, height: 20).fill(.accent).id("child").disabled(locked)
+}.scale(0.5)

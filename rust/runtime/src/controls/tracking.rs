@@ -396,6 +396,7 @@ pub(super) enum Tracking {
     None,
     Switch(ToggleDrag, u32),
     Slider(Slide),
+    Color,
     Titles(Box<super::segments::Segments>),
     Steps,
     Bar(Option<f64>, Point),
@@ -441,7 +442,7 @@ impl Tracking {
                     instance,
                     toggle: *toggle,
                     side,
-                    center: Point {
+                    local: Point {
                         x: size.x / 2.,
                         y: size.y / 2.,
                     },

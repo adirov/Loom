@@ -172,3 +172,26 @@ fn a_new_picture_of_the_host_does_not_send_the_texts_again() {
     assert_eq!(shown(3), [10]);
     assert!(crate::free(id.id) && crate::free(page) && crate::free(sent));
 }
+
+#[test]
+fn a_badge_updates_with_the_palette_but_ignores_a_new_picture() {
+    let source = r##"VStack { Text { Span(" BETA ").badge(.accent).color("#ffffff").size(11).weight("bold") } }"##;
+    let page = crate::page::host::tests::hosted_document(&motion_tests::test_document(source), 1);
+    let id = open();
+    let sent = crate::keep(|_| 0, || Some(Mutex::new(Vec::<u32>::new()))).id;
+    let shown = |dark: bool, resources: u8| {
+        let mut packet = motion_tests::packet(None, None);
+        packet[60] = u8::from(dark);
+        packet[78] = resources;
+        assert_ne!(step(page, Some(&packet), Output::Host).state, crate::FAILED);
+        let changed = present(id.id, page, 2., sent as usize, count).unwrap();
+        let list = crate::find::<Mutex<Vec<u32>>>(sent).unwrap();
+        (changed, list.lock().unwrap().drain(..).filter(|kind| *kind == 9).count())
+    };
+    assert_eq!(shown(false, 1), (1, 1));
+    assert_eq!(shown(false, 2), (0, 0));
+    assert_eq!(shown(true, 3), (1, 1));
+    assert_eq!(shown(true, 4), (0, 0));
+    assert_eq!(shown(false, 4), (1, 1));
+    assert!(crate::free(id.id) && crate::free(page) && crate::free(sent));
+}
