@@ -4875,6 +4875,54 @@ LOOM_FILL(copied) {
 }
 
 #[test]
+fn a_shader_over_an_element_is_quick_while_it_moves_and_is_drawn_sharp_once_when_it_rests() {
+    use loom_render::scene_pictures::{FillPicture, ScenePictures, ShownTexture};
+    use loom_runtime::{model::SlotId, page::{Page, Surface}, session::{Event, Input}};
+    let source = r##"
+state turn = 0
+component Turned() {
+    MetalView("turned", [turn], textures: [["element": "art"]]).frame(width: 400, height: 400)
+}
+ZStack {
+    Rect().fill("#ffffff").frame(width: 2, height: 1).id("art").opacity(0)
+    if turn == 2 { ZStack { Turned() } } else { Turned() }
+}.frame(width: 400, height: 400)
+
+shader turned """
+LOOM_FILL(turned) {
+    float2 uv = position / u.targetSize;
+    float wave = 0;
+    for (int i = 0; i < 24; i++) { wave += sin(uv.x * i + u.args[0].x); }
+    return half4(inputs.sample0(uv + wave * 0.001));
+}
+"""
+"##;
+    let bytes = compiled(source);
+    let surface = Surface { viewport: Size { width: 400., height: 400. }, ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let art = FillPicture::new(2, 1, &[255; 8], false).unwrap();
+    let mut pictures = ScenePictures::default();
+    let mut shown = |turn: i64| {
+        let events: &[_] = &[Event::Set(SlotId(0), Input::Int(turn))];
+        let snap = page.step(events, &[], surface, &mut Room).unwrap();
+        pictures
+            .prepare_with_sprites(&snap, 1., true, |_, _| Ok(None), |_| None, |_| {
+                Ok(Some(ShownTexture { picture: Some(art.clone()), ..Default::default() }))
+            })
+            .unwrap();
+        let image = pictures.images().first().unwrap();
+        (image.width, image.pixels.clone(), pictures.refining())
+    };
+    let first = shown(0);
+    let moving = [1, 2, 3].map(&mut shown);
+    let sharp = shown(3);
+    let resting = shown(3);
+    assert!(moving.iter().all(|frame| frame.0 < first.0 && frame.2), "{:?} {}", moving.map(|frame| frame.0), first.0);
+    assert_eq!((sharp.0, first.2, sharp.2), (first.0, false, false));
+    assert!(std::sync::Arc::ptr_eq(&sharp.1, &resting.1));
+}
+
+#[test]
 fn a_shader_reads_the_picture_of_the_app_that_it_names() {
     use loom_render::scene_pictures::{FillPicture, ScenePictures, ShownTexture};
     use loom_runtime::page::{Page, Surface};

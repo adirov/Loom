@@ -366,7 +366,7 @@ impl NativePage {
     }
 
     pub(super) fn plays(&self) -> bool {
-        self.players.moves()
+        self.players.moves() || self.scenes.refining()
     }
 
     fn generation(&self) -> u64 {
