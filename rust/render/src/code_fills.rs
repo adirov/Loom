@@ -1,5 +1,4 @@
 use super::{BoxShape, Command, Error, Frame, Label, Quad, Snapshot, StepFills, TextLine, packed};
-use crate::{geometry::Affine, list::Layer};
 use loom_motion::CodeDigitMotion;
 use loom_runtime::{controls::code_entry::CodeCells, display::CodeFieldSample};
 
@@ -24,7 +23,7 @@ impl StepFills {
                     radii: [10.; 4],
                     smooth: true,
                 },
-                color: 0,
+                color: packed(page.layout.theme.token("surface"), 1.),
                 border: 1.,
                 border_color: accent,
                 gradient: None,
@@ -51,28 +50,14 @@ impl StepFills {
             let x = cell.x + fx;
             let y = cell.y + fy;
             let pose = item.pose;
-            let needs_transform = pose.scale != 1.0 || pose.rise != 0.0;
-            if needs_transform {
-                let mid_x = x + fw / 2.0;
-                let mid_y = y + fh / 2.0;
-                let layer = drawing.layers.len() as u32;
-                drawing.layers.push(Layer::Transform(Affine {
-                    a: pose.scale,
-                    b: 0.0,
-                    c: 0.0,
-                    d: pose.scale,
-                    tx: mid_x * (1.0 - pose.scale),
-                    ty: mid_y * (1.0 - pose.scale) + pose.rise,
-                }));
-                drawing.commands.push(Command::Group { layer, children: 1 });
-            }
+            let (mid_x, mid_y) = (x + fw / 2.0, y + fh / 2.0);
             drawing.commands.push(Command::Text(drawing.text.len() as u32));
             drawing.text.push(TextLine {
                 block: label.block,
                 line: 0,
-                x: x as f32,
-                baseline: (y + label.ascent) as f32,
-                scale: 1.,
+                x: (x * pose.scale + (mid_x - mid_x * pose.scale)) as f32,
+                baseline: ((y + label.ascent) * pose.scale + (mid_y + pose.rise - mid_y * pose.scale)) as f32,
+                scale: pose.scale as f32,
                 opacity: pose.opacity as f32,
                 tint: Some(ink),
             });

@@ -35,6 +35,7 @@ id LoomMacPaintGrown(CGFloat scale, CALayerContentsGravity gravity, BOOL clips, 
 @property (nonatomic, copy, nullable) CALayer *_Nullable (^shaderSource)(CALayer *resource);
 @property (nonatomic, readonly, nullable) NSString *fallbackReason;
 @property (nonatomic, nullable) CGColorRef backgroundColor;
+@property (nonatomic) CFTimeInterval removalDuration;
 @property (nonatomic, readonly) CALayer *lowerRoot;
 @property (nonatomic, readonly) CALayer *upperRoot;
 - (CALayer *)rootOfRoute:(NSUInteger)index isForeground:(BOOL)isForeground NS_SWIFT_NAME(root(route:isForeground:));

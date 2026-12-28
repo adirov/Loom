@@ -441,7 +441,7 @@ struct Batch<'a> {
     arrivals: Vec<(usize, usize, std::rc::Rc<exit_groups::Arrival>)>,
     exit_media: std::collections::BTreeMap<usize, exit_groups::Hosted>,
     exit_drops: std::collections::BTreeMap<usize, scene_batch::Frost>,
-    exit_shadows: std::collections::BTreeMap<usize, f64>,
+    exit_alphas: std::collections::BTreeMap<usize, exit_groups::Alpha>,
     lenses: Vec<(std::rc::Rc<gpui::BackdropEffect>, std::rc::Rc<exit_groups::Lens>)>,
     joined: Vec<exit_groups::Joined>,
     waves: Vec<(usize, exit_groups::Wave)>,
@@ -494,7 +494,7 @@ impl<'a> Batch<'a> {
             arrivals: Vec::new(),
             exit_media: Default::default(),
             exit_drops: Default::default(),
-            exit_shadows: Default::default(),
+            exit_alphas: Default::default(),
             lenses: Vec::new(),
             joined: Vec::new(),
             waves: Vec::new(),
@@ -647,6 +647,7 @@ impl<'a> Batch<'a> {
                 Command::Picture(i) => {
                     self.picture(self.sampled(i, 1.), opacity)?;
                 }
+                Command::Pixels(_) => return Err(Error::Effect),
                 Command::ShaderFill(i) => {
                     let fill = self.list.shader_fills[i as usize];
                     let [x, y, w, h] = placement(fill.shape.frame);

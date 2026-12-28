@@ -33,7 +33,12 @@ use loom_runtime::{
     model::{Frame, SlotId, Trust},
     session::{EvaluatedProperty, Event, Input, Instance, Session},
 };
-use std::{collections::BTreeMap, rc::Rc, time::Instant};
+use std::{
+    collections::BTreeMap,
+    rc::Rc,
+    sync::atomic::{AtomicUsize, Ordering},
+    time::Instant,
+};
 
 fn error(doc: &Document, e: loom_runtime::values::Error) -> String {
     use loom_runtime::values::Error;
@@ -708,9 +713,6 @@ impl Screen<'_> {
         Ok(())
     }
     fn timer(&self) -> Option<f64> {
-        if !self.simulate_mocks {
-            return None;
-        }
         let seconds = self.runtime.next_deadline()?;
         let mut time = seconds * 1000.;
         while time / 1000. < seconds {
@@ -723,7 +725,9 @@ impl Screen<'_> {
             return Err("advance requires milliseconds between 0 and 3600000".into());
         }
         let end = self.time + millis;
-        for _ in 0..10_000 {
+        let delivery_limit = "mock delivery limit exceeded: more than 10000 replies and timer firings in one advance; advance in smaller steps or slow the every(…) timer";
+        let mut remaining = 10_000_usize;
+        loop {
             let due = self
                 .pending
                 .iter()
@@ -732,16 +736,28 @@ impl Screen<'_> {
                 .min_by(|a, b| a.1.time.total_cmp(&b.1.time))
                 .map(|(i, p)| (i, p.time));
             let next = due.map_or(end, |(_, t)| t);
-            let next = self.timer().map_or(next, |time| time.min(next));
-            if next > self.time {
+            let timer = self.timer();
+            let next = timer.map_or(next, |time| time.min(next));
+            let runtime_due = timer == Some(next);
+            if runtime_due || next > self.time {
                 self.time = next;
-                self.runtime
-                    .step(&[Event::Clock(next / 1000.)])
-                    .map_err(reason)?;
+                let time = next / 1000.;
+                let budget = AtomicUsize::new(remaining);
+                let event = if runtime_due {
+                    Event::ClockLimited { time, limit: remaining, remaining: &budget }
+                } else {
+                    Event::Clock(time)
+                };
+                self.runtime.step(&[event]).map_err(|error| match error {
+                    loom_runtime::values::Error::Limit("clock deliveries") => delivery_limit.into(),
+                    error => reason(error),
+                })?;
+                remaining = budget.load(Ordering::Relaxed);
                 self.record()?;
                 continue;
             }
             let Some((i, _)) = due else { return Ok(()) };
+            remaining = remaining.checked_sub(1).ok_or(delivery_limit)?;
             let pending = self.pending.remove(i);
             if let (Some(journal), Some(call), Target::Handler(name)) =
                 (&self.journal, &pending.call, &pending.target)
@@ -783,7 +799,6 @@ impl Screen<'_> {
             self.record()?;
             self.updated()?;
         }
-        Err("too many mock responses".into())
     }
     pub(super) fn focused(&self) -> Option<usize> {
         self.keyboard.as_ref()?.controls.focus.map(|i| i as usize)

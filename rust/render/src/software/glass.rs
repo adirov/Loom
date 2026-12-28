@@ -250,6 +250,19 @@ fn edges(area: &Area) -> Edges {
     }
 }
 
+fn gaussian_weights(weights: &mut Vec<f32>, last: &mut f32, s: f32) {
+    if std::mem::replace(last, s) == s {
+        return;
+    }
+    let reach = (s * 3.).ceil() as usize;
+    weights.clear();
+    weights.extend((0..=reach).map(|i| (-((i * i) as f32) / (2. * s * s)).exp()));
+    let total = weights[0] + 2. * weights[1..].iter().sum::<f32>();
+    for w in weights.iter_mut() {
+        *w /= total;
+    }
+}
+
 fn blur_progressive(
     pixels: &mut [f32],
     width: usize,
@@ -257,58 +270,151 @@ fn blur_progressive(
     sigma: f32,
     level: impl Fn(usize) -> f32,
 ) {
-    let max_sigma = sigma.max(0.01);
-    let mut weights = Vec::new();
-    let mut last = -1.0f32;
-    let weigh = |weights: &mut Vec<f32>, last: &mut f32, s: f32| {
-        if std::mem::replace(last, s) == s {
-            return;
-        }
-        let reach = (s * 3.).ceil() as usize;
-        weights.clear();
-        weights.extend((0..=reach).map(|i| (-((i * i) as f32) / (2. * s * s)).exp()));
-        let total = weights[0] + 2. * weights[1..].iter().sum::<f32>();
-        for w in weights.iter_mut() {
-            *w /= total;
-        }
-    };
-    let mut rows = vec![0.0f32; pixels.len()];
-    let row_len = width * 4;
-    for y in 0..height {
-        let s = (sigma * level(y)).clamp(0.01, max_sigma);
-        weigh(&mut weights, &mut last, s);
-        let src = &pixels[y * row_len..(y + 1) * row_len];
-        let dst = &mut rows[y * row_len..(y + 1) * row_len];
-        for x in 0..width {
-            let mut sum = [0.0f32; 4];
-            let w0 = weights[0];
-            for c in 0..4 {
-                sum[c] = src[x * 4 + c] * w0;
-            }
-            for (i, &w) in weights.iter().enumerate().skip(1) {
-                let l = x.saturating_sub(i) * 4;
-                let r = (x + i).min(width - 1) * 4;
-                for c in 0..4 {
-                    sum[c] += (src[l + c] + src[r + c]) * w;
-                }
-            }
-            dst[x * 4..x * 4 + 4].copy_from_slice(&sum);
-        }
+    if width == 0 || height == 0 {
+        return;
     }
+    let max_sigma = sigma.max(0.01);
+    let sigmas: Vec<f32> = (0..height)
+        .map(|y| (sigma * level(y)).clamp(0.01, max_sigma))
+        .collect();
+    let max_reach = (max_sigma * 3.).ceil() as usize;
+    let window = max_reach.saturating_mul(2).saturating_add(1).min(height);
+    let row_len = width * 4;
+    let mut ring = vec![0.0f32; window * row_len];
+    let mut h_weights = Vec::new();
+    let mut h_last = -1.0f32;
+    let mut v_weights = Vec::new();
+    let mut v_last = -1.0f32;
+    let mut produced = 0usize;
+
     for y in 0..height {
-        let s = (sigma * level(y)).clamp(0.01, max_sigma);
-        weigh(&mut weights, &mut last, s);
+        let s = sigmas[y];
+        gaussian_weights(&mut v_weights, &mut v_last, s);
+        let need = (y + v_weights.len() - 1).min(height - 1) + 1;
+        while produced < need {
+            let sy = produced;
+            gaussian_weights(&mut h_weights, &mut h_last, sigmas[sy]);
+            let src = &pixels[sy * row_len..(sy + 1) * row_len];
+            let slot = sy % window;
+            let dst = &mut ring[slot * row_len..(slot + 1) * row_len];
+            let w0 = h_weights[0];
+            for x in 0..width {
+                let mut sum = [0.0f32; 4];
+                for c in 0..4 {
+                    sum[c] = src[x * 4 + c] * w0;
+                }
+                for (i, &w) in h_weights.iter().enumerate().skip(1) {
+                    let l = x.saturating_sub(i) * 4;
+                    let r = (x + i).min(width - 1) * 4;
+                    for c in 0..4 {
+                        sum[c] += (src[l + c] + src[r + c]) * w;
+                    }
+                }
+                dst[x * 4..x * 4 + 4].copy_from_slice(&sum);
+            }
+            produced += 1;
+        }
         let dst = &mut pixels[y * row_len..(y + 1) * row_len];
-        let center = &rows[y * row_len..(y + 1) * row_len];
-        let w0 = weights[0];
+        let center_slot = y % window;
+        let center = &ring[center_slot * row_len..(center_slot + 1) * row_len];
+        let w0 = v_weights[0];
         for (out, &v) in dst.iter_mut().zip(center) {
             *out = v * w0;
         }
-        for (i, &w) in weights.iter().enumerate().skip(1) {
-            let up = &rows[y.saturating_sub(i) * row_len..(y.saturating_sub(i) + 1) * row_len];
-            let dn = &rows[(y + i).min(height - 1) * row_len..((y + i).min(height - 1) + 1) * row_len];
+        for (i, &w) in v_weights.iter().enumerate().skip(1) {
+            let up_slot = y.saturating_sub(i) % window;
+            let dn_slot = (y + i).min(height - 1) % window;
+            let up = &ring[up_slot * row_len..(up_slot + 1) * row_len];
+            let dn = &ring[dn_slot * row_len..(dn_slot + 1) * row_len];
             for ((out, &a), &b) in dst.iter_mut().zip(up).zip(dn) {
                 *out += (a + b) * w;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn blur_progressive_ref(
+        pixels: &mut [f32],
+        width: usize,
+        height: usize,
+        sigma: f32,
+        level: impl Fn(usize) -> f32,
+    ) {
+        let max_sigma = sigma.max(0.01);
+        let mut weights = Vec::new();
+        let mut last = -1.0f32;
+        let mut rows = vec![0.0f32; pixels.len()];
+        let row_len = width * 4;
+        for y in 0..height {
+            let s = (sigma * level(y)).clamp(0.01, max_sigma);
+            gaussian_weights(&mut weights, &mut last, s);
+            let src = &pixels[y * row_len..(y + 1) * row_len];
+            let dst = &mut rows[y * row_len..(y + 1) * row_len];
+            for x in 0..width {
+                let mut sum = [0.0f32; 4];
+                let w0 = weights[0];
+                for c in 0..4 {
+                    sum[c] = src[x * 4 + c] * w0;
+                }
+                for (i, &w) in weights.iter().enumerate().skip(1) {
+                    let l = x.saturating_sub(i) * 4;
+                    let r = (x + i).min(width - 1) * 4;
+                    for c in 0..4 {
+                        sum[c] += (src[l + c] + src[r + c]) * w;
+                    }
+                }
+                dst[x * 4..x * 4 + 4].copy_from_slice(&sum);
+            }
+        }
+        for y in 0..height {
+            let s = (sigma * level(y)).clamp(0.01, max_sigma);
+            gaussian_weights(&mut weights, &mut last, s);
+            let dst = &mut pixels[y * row_len..(y + 1) * row_len];
+            let center = &rows[y * row_len..(y + 1) * row_len];
+            let w0 = weights[0];
+            for (out, &v) in dst.iter_mut().zip(center) {
+                *out = v * w0;
+            }
+            for (i, &w) in weights.iter().enumerate().skip(1) {
+                let up = &rows[y.saturating_sub(i) * row_len..(y.saturating_sub(i) + 1) * row_len];
+                let dn = &rows[(y + i).min(height - 1) * row_len..((y + i).min(height - 1) + 1) * row_len];
+                for ((out, &a), &b) in dst.iter_mut().zip(up).zip(dn) {
+                    *out += (a + b) * w;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ring_buffer_matches_full_progressive_blur() {
+        for (width, height, sigma) in [(7, 3, 2.0), (11, 13, 2.0), (9, 40, 2.0), (5, 25, 0.5)] {
+            let input: Vec<f32> = (0..width * height * 4)
+                .map(|i| ((i * 37 + 13) % 251) as f32 / 250.0)
+                .collect();
+            for profile in 0..3 {
+                let level = |y: usize| match profile {
+                    0 => y as f32 / (height.max(2) - 1) as f32,
+                    1 => {
+                        let t = y as f32 / (height.max(2) - 1) as f32;
+                        if t < 0.5 { t * 2.0 } else { (1.0 - t) * 2.0 }
+                    }
+                    _ => 1.0,
+                };
+                let mut got = input.clone();
+                let mut want = input.clone();
+                blur_progressive(&mut got, width, height, sigma, level);
+                blur_progressive_ref(&mut want, width, height, sigma, level);
+                for (i, (a, b)) in got.iter().zip(want.iter()).enumerate() {
+                    assert_eq!(
+                        a.to_bits(),
+                        b.to_bits(),
+                        "mismatch at {width}x{height} sigma={sigma} profile={profile} idx={i}: {a} != {b}"
+                    );
+                }
             }
         }
     }

@@ -148,6 +148,23 @@ final class DocumentMenuTests: DocumentMenuCase {
         }
     }
 
+    func testAnOpenMenuFollowsTheSystemTheme() throws {
+        let wasDark = SystemTheme.isDark
+        SystemTheme.isDark = false
+        defer { SystemTheme.isDark = wasDark }
+        try open(page(actions))
+        openMenu()
+        try keys("down", "down", "right")
+        XCTAssertEqual(levels.count, 2)
+        for dark in [true, false] {
+            SystemTheme.isDark = dark
+            Desktop.window.followSystemTheme()
+            draw()
+            XCTAssertEqual(menu?.presenter.style.dark, dark)
+            XCTAssertEqual(levels.map { $0.content.screen?.type.palette.isDark }, [dark, dark])
+        }
+    }
+
     func testAnAwaitedMenuReturnsThePickOrNil() throws {
         try open("""
         Rect().fillWidth().fillHeight().onTap { let picked = await ui.menu([["title": "One", "id": "one"], "Two"]); emit("got", picked ?? "none") }

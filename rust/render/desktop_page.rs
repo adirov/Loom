@@ -391,7 +391,7 @@ impl NativePage {
     }
 
     pub(super) fn plays(&self) -> bool {
-        self.players.moves() || self.scenes.refining()
+        self.players.moves() || self.scenes.refining() || self.pictures.is_fading()
     }
 
     fn generation(&self) -> u64 {
@@ -870,7 +870,11 @@ impl DesktopPage {
             self.last = None;
             self.children.truncate(self.used);
         }
-        for page in std::iter::once(&mut self.root).chain(self.children.iter_mut().map(|child| &mut child.2)) {
+        if self.root.asks_again() {
+            self.last = None;
+        }
+        for (_, child, page) in &mut self.children {
+            let _child = crate::desktop::media::named_pictures::ChildImages::enter(*child);
             if page.asks_again() {
                 self.last = None;
             }

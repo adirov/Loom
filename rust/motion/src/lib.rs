@@ -52,8 +52,8 @@ pub use press::{
 };
 pub use placement::{ripple_frame, ripple_radius};
 pub use radial::{
-    BodyKey, Content, Frame, Frames, Glyph, RadialProgress, RadialState, RingKey, RingPicture, Spin, SpinChange,
-    SpinState,
+    BodyKey, Content, Frame, Frames, Glyph, RadialProgress, RadialProgressGlyphGeometry, RadialProgressSegment,
+    RadialState, RingKey, RingPicture, Spin, SpinChange, SpinState,
 };
 pub use ring::{FlowCache, FlowMeasure, FlowPath, RingCurve, RingMotion, RingTrack};
 pub use rubber_band::{BandGeometry, RubberBand};

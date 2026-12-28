@@ -92,7 +92,7 @@ impl Painter<'_> {
         batch.waves.truncate(waves);
         batch.wholes.truncate(wholes);
         batch.exit_drops.retain(|&at, _| at < start);
-        batch.exit_shadows.retain(|&at, _| at < start);
+        batch.exit_alphas.retain(|&at, _| at < start);
         if !done {
             batch.sources.truncate(sources);
             batch.swapped.truncate(swaps);

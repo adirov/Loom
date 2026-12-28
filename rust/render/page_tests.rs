@@ -3207,6 +3207,46 @@ fn a_path_that_fades_in_as_its_parent_leaves_keeps_the_rounded_clip() {
 }
 
 #[test]
+fn a_leaving_fill_keeps_the_opacity_of_the_theme_color_until_it_is_drawn() {
+    use loom_render::runtime::{PageEvent, SlotId, StateInput};
+
+    let hex = concat!(
+        "4c4f4f4d06000c000573686f776e07236266626662660c6772617949636f6e40302e310b2339653965613340302e310923396539",
+        "65613331610723396539656133086772617949636f6e092339653965613331390a746f704c656164696e67066368616e67651373",
+        "74727563747572616c416e696d6174696f6e01010b000101020002010100020100050001010000010a110003110005020a000378",
+        "0b000378001100040a0003780b000302110005032d000308001100040a0003780b000302110005042d000310001100040a000378",
+        "0b000302110005052d000318001100050a0003780b000302110005061600049a9999999999b93f2d000320001100050a0003780b",
+        "000302110005071600049a9999999999b93f2d000328001100040a0003780b000302110005082d00033000130000060102030405",
+        "060f00012601000107020003020005090a0003780b00037802000809010a0000000800049a9999999999c93f00",
+    );
+    let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let _guard = media::tests::exclusive();
+    for scale in [1., 2.] {
+        let mut surface = PageSurface { viewport: Size { width: 60., height: 60. }, ..Default::default() };
+        surface.grid.backing = f64::from(scale);
+        let mut host = NativeHost::default();
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
+        let mut native = NativePage::default();
+        let mut capture = Capture::open(60., 60., scale).unwrap();
+        for (now, hide) in [(0., false), (0., true), (0.05, false)] {
+            surface.now = now;
+            let events = hide.then(|| PageEvent::Set(SlotId(0), StateInput::Bool(false)));
+            let snapshot = page.step(events.as_slice(), &[], surface, &mut host).unwrap();
+            let scene = native.proof_scene(&snapshot).unwrap();
+            capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+        }
+        for (x, y, pixel) in capture.expose().unwrap().enumerate_pixels() {
+            let expected = match y / scale as u32 {
+                4 | 16 | 20 | 24 => [189, 189, 189, 255],
+                8 | 12 => [188, 188, 189, 255],
+                _ => [191, 191, 191, 255],
+            };
+            assert_eq!(pixel.0, expected, "{scale}x at ({x}, {y})");
+        }
+    }
+}
+
+#[test]
 fn a_leaving_mask_covers_the_part_scrolled_into_view() {
     use loom_render::runtime::{PageEvent, SlotId, StateInput};
 

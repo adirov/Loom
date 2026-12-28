@@ -127,7 +127,7 @@ fn extras(batch: &Batch<'_>) -> [usize; 11] {
         batch.arrivals.len(),
         batch.exit_media.len(),
         batch.exit_drops.len(),
-        batch.exit_shadows.len(),
+        batch.exit_alphas.len(),
         batch.lenses.len(),
         batch.joined.len(),
         batch.waves.len(),

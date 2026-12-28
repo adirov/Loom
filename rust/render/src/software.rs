@@ -4,7 +4,7 @@ use crate::{
     geometry::{Affine, Edges},
     list::{Backdrop, BoxShape, Command, DisplayList, Error, Layer, Quad, Surface},
     picture_layer::{CornerClip, PictureLayer},
-    runtime::{Display, Op, RuntimeFrame, packed, rectangle},
+    runtime::{Display, RuntimeFrame, packed},
 };
 use loom_pixels::{Area, Outline, Place, Round, polygon_coverage, round_coverage, round_coverage_below};
 
@@ -14,6 +14,7 @@ mod gradients;
 mod layers;
 mod path;
 mod pictures;
+mod pixels;
 mod shadow;
 mod text;
 mod vector;
@@ -184,7 +185,6 @@ impl<'a> Painter<'a> {
         mut commands: &[Command],
         clip: Edges,
     ) -> Result<(), PaintError> {
-        use PaintError::Unsupported;
         while let Some((&command, rest)) = commands.split_first() {
             commands = rest;
             match command {
@@ -196,59 +196,12 @@ impl<'a> Painter<'a> {
                 }
                 Command::Layers(range) => {
                     for i in range.start..range.start + range.count {
-                        let layer = &self.runtime.display.layers[i as usize];
-                        let bounds = clip.intersect(
-                            Edges::frame(layer.clip).device(self.scale, !self.rounded_clip),
-                        );
-                        let ops = self.runtime.display.ops(i as usize);
-                        let hosted = self.runtime.hosted(layer.instance);
-                        for &op in ops {
-                            if let Op::Picture { frame, radius } = op {
-                                self.placed_picture(image, layer, frame, radius, bounds)?;
-                                continue;
-                            }
-                            if let Op::Text {
-                                frame,
-                                color,
-                                align,
-                            } = op
-                            {
-                                self.text(image, layer, frame, color, align, bounds)?;
-                                continue;
-                            }
-                            if let Op::Vector { .. } = op {
-                                self.vector(image, layer, op, bounds)?;
-                                continue;
-                            }
-                            if let Op::Corners { frame, color } = op {
-                                let (radii, smooth) = self.runtime.resources.corners(layer)?;
-                                if !radii.iter().all(|r| r.is_finite() && *r >= 0.) {
-                                    return Err(Error::Geometry.into());
-                                }
-                                let quad = Quad {
-                                    shape: BoxShape { frame, radii, smooth },
-                                    color: packed(color, layer.opacity),
-                                    ..Default::default()
-                                };
-                                self.quad(image, quad, bounds)?;
-                                continue;
-                            }
-                            let quad = rectangle(op, layer.opacity)
-                                .ok_or(Unsupported("unresolved corners"))?;
-                            self.quad(image, quad, bounds)?;
-                        }
-                        if let Some(page) = hosted {
-                            self.hosted(image, layer, page, bounds)?;
-                        } else if let Some(mut picture) =
-                            self.runtime.hosted_picture(layer.instance)
-                        {
-                            picture.opacity *= layer.opacity as f32;
-                            self.picture(image, picture, bounds)?;
-                        }
+                        self.display_layer(image, i as usize, clip)?;
                     }
                 }
                 Command::Text(i) => self.line(image, self.list.text[i as usize], clip)?,
                 Command::Picture(i) => self.picture(image, self.list.pictures[i as usize], clip)?,
+                Command::Pixels(i) => self.pixels(image, &self.list.pixels[i as usize], clip)?,
                 Command::ShaderFill(i) => {
                     self.shader_fill(image, self.list.shader_fills[i as usize], clip)?
                 }

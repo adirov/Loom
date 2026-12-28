@@ -4,6 +4,101 @@ use crate::ring::{Fetching, FlowMeasure, RingCurve, RingMotion, RingTrack};
 use std::f64::consts::{FRAC_PI_2, PI};
 use std::ops::Deref;
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RadialProgressSegment {
+    pub from: Point,
+    pub to: Point,
+}
+
+impl RadialProgressSegment {
+    pub fn interpolated(self, other: Self, t: f64) -> Self {
+        let lerp = |a: Point, b: Point| Point { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+        Self { from: lerp(self.from, other.from), to: lerp(self.to, other.to) }
+    }
+
+    pub fn length(self) -> f64 {
+        (self.to.x - self.from.x).hypot(self.to.y - self.from.y)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RadialProgressGlyphGeometry {
+    pub stem: RadialProgressSegment,
+    pub first: RadialProgressSegment,
+    pub second: RadialProgressSegment,
+    pub line_width: f64,
+}
+
+impl RadialProgressGlyphGeometry {
+    pub const RING_GAP: f64 = 1.;
+
+    pub fn arrow(diameter: f64) -> Self {
+        let factor = diameter / 50.;
+        let head = 15. * factor;
+        let length = 18. * factor;
+        let offset = factor;
+        let center = diameter / 2.;
+        let tip = Point { x: center, y: center + length / 2. + offset };
+        Self {
+            stem: RadialProgressSegment {
+                from: Point { x: center, y: center - length / 2. + offset },
+                to: Point { x: center, y: center + length / 2. - 1. + offset },
+            },
+            first: RadialProgressSegment {
+                from: Point { x: center - head / 2., y: center + length / 2. - head / 2. + offset },
+                to: tip,
+            },
+            second: RadialProgressSegment {
+                from: Point { x: center + head / 2., y: center + length / 2. - head / 2. + offset },
+                to: tip,
+            },
+            line_width: if diameter < 24. { 1.3 } else { 2. },
+        }
+    }
+
+    pub fn ring_path_diameter(diameter: f64, line_width: f64, twist: bool) -> f64 {
+        if twist { diameter - line_width - line_width * line_width } else { diameter - line_width }
+    }
+
+    pub fn ring_inner_radius(diameter: f64, line_width: f64, twist: bool) -> f64 {
+        Self::ring_path_diameter(diameter, line_width, twist) / 2. - line_width / 2.
+    }
+
+    pub fn ring_center(diameter: f64, scale: f64) -> Point {
+        Point { x: diameter / 2., y: (diameter / 2. * scale).floor() / scale }
+    }
+
+    pub fn cross(diameter: f64, ring_inner_radius: f64) -> Self {
+        let line_width = 2.;
+        let size = (if diameter < 40. { 9.0_f64 } else { 14.0_f64 })
+            .min((ring_inner_radius - line_width / 2. - Self::RING_GAP).max(0.) * 2.0_f64.sqrt());
+        let center = Point { x: diameter / 2., y: diameter / 2. };
+        Self {
+            stem: RadialProgressSegment { from: center, to: center },
+            first: RadialProgressSegment {
+                from: Point { x: center.x - size / 2., y: center.y - size / 2. },
+                to: Point { x: center.x + size / 2., y: center.y + size / 2. },
+            },
+            second: RadialProgressSegment {
+                from: Point { x: center.x + size / 2., y: center.y - size / 2. },
+                to: Point { x: center.x - size / 2., y: center.y + size / 2. },
+            },
+            line_width,
+        }
+    }
+
+    pub fn morph(diameter: f64, ring_inner_radius: f64, value: f64) -> Self {
+        let arrow = Self::arrow(diameter);
+        let cross = Self::cross(diameter, ring_inner_radius);
+        Self {
+            stem: arrow.stem.interpolated(cross.stem, value),
+            first: arrow.first.interpolated(cross.first, value),
+            second: arrow.second.interpolated(cross.second, value),
+            line_width: arrow.line_width + (cross.line_width - arrow.line_width) * value,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Glyph {
     #[default]

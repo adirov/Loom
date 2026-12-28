@@ -334,6 +334,12 @@ pub(super) fn end_blur(batch: &mut Batch<'_>, sigma: f32) {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Alpha {
+    Fill(f64),
+    Shadow(f64),
+}
+
 pub(super) struct Source {
     space: Affine,
     plain_pictures: bool,
@@ -350,7 +356,7 @@ pub(super) struct Source {
     items: Range<usize>,
     media: std::collections::BTreeMap<usize, Hosted>,
     drops: std::collections::BTreeMap<usize, super::scene_batch::Frost>,
-    shadow_alphas: std::collections::BTreeMap<usize, f64>,
+    alphas: std::collections::BTreeMap<usize, Alpha>,
     scales: Vec<(Range<usize>, drawing::ExitScale)>,
     fades: Vec<(Range<usize>, drawing::ExitOpacity)>,
     colors: Vec<(Range<usize>, drawing::ExitColor)>,
@@ -435,20 +441,26 @@ impl Source {
         self.arrivals.extend(below.arrivals.into_iter().map(|(at, child)| (at + count, child)));
         self.media.extend(below.media.into_iter().map(|(at, hosted)| (at + count, hosted)));
         self.drops.extend(below.drops.into_iter().map(|(at, drop)| (at + count, drop)));
-        self.shadow_alphas.extend(below.shadow_alphas.into_iter().map(|(at, alpha)| (at + count, alpha)));
+        self.alphas.extend(below.alphas.into_iter().map(|(at, alpha)| (at + count, alpha)));
     }
 
     fn fade(&self, local: usize, mut shape: &mut Shape, stops: &mut [(f32, gpui::Hsla)], factor: f64) {
         while let Shape::Masked(inner, _) = shape {
             shape = inner;
         }
-        if let Shape::Shadow(_, _, shadow) = shape
-            && let Some(alpha) = self.shadow_alphas.get(&local)
-        {
-            let byte = (alpha * factor * 255.).round() as u8;
-            shadow.color.a = f32::from(byte) / 255.;
-        } else {
-            adjust_opacity(shape, stops, factor);
+        use super::super::Fill;
+        let byte = |alpha: f64| (alpha * factor * 255.).round() as u8;
+        match (self.alphas.get(&local), shape) {
+            (Some(Alpha::Shadow(alpha)), Shape::Shadow(_, _, shadow)) => {
+                shadow.color.a = f32::from(byte(*alpha)) / 255.;
+            }
+            (Some(Alpha::Fill(alpha)), Shape::Quad(_, _, Fill::Solid(color), _, _)
+                | Shape::Path(_, Fill::Solid(color)) | Shape::Blend(.., Fill::Solid(color)))
+                if (color.a * 255.).round() == (alpha * 255.).round() as f32 =>
+            {
+                color.a = f32::from(byte(*alpha)) / 255.;
+            }
+            (_, shape) => { adjust_opacity(shape, stops, factor); }
         }
     }
 }
@@ -642,7 +654,7 @@ fn hold_unseen(
         scroll_snap: batch.scroll_snap,
         media: batch.exit_media.split_off(&start).into_iter().map(|(at, hosted)| (at - start, hosted)).collect(),
         drops: batch.exit_drops.split_off(&start).into_iter().map(|(at, drop)| (at - start, drop)).collect(),
-        shadow_alphas: batch.exit_shadows.split_off(&start).into_iter().map(|(at, alpha)| (at - start, alpha)).collect(),
+        alphas: batch.exit_alphas.split_off(&start).into_iter().map(|(at, alpha)| (at - start, alpha)).collect(),
         lenses: held_lenses,
         joined: held_joined,
         space: batch.exit_space,
@@ -791,7 +803,7 @@ fn captured(batch: &Batch<'_>, scene: &drawing::Scene, source: &drawing::ExitSou
         arrivals,
         media: batch.exit_media.range(start..end).map(|(&at, hosted)| (at - start, hosted.clone())).collect(),
         drops: batch.exit_drops.range(start..end).map(|(&at, &drop)| (at - start, drop)).collect(),
-        shadow_alphas: batch.exit_shadows.range(start..end).map(|(&at, &alpha)| (at - start, alpha)).collect(),
+        alphas: batch.exit_alphas.range(start..end).map(|(&at, &alpha)| (at - start, alpha)).collect(),
         scales,
         fades,
         colors,
@@ -871,7 +883,7 @@ fn unshown(batch: &mut Batch<'_>, draw: impl FnOnce(&mut Batch<'_>) -> Result<()
     batch.sweeps.truncate(sweeps);
     batch.exit_media.split_off(&start);
     batch.exit_drops.split_off(&start);
-    batch.exit_shadows.split_off(&start);
+    batch.exit_alphas.split_off(&start);
     super::swap_groups::rewind(start);
     Ok(())
 }
@@ -2302,7 +2314,7 @@ mod tests {
             arrivals: Vec::new(),
             drops: Default::default(),
             media: Default::default(),
-            shadow_alphas: Default::default(),
+            alphas: Default::default(),
             scales: Vec::new(),
             fades: Vec::new(),
             colors: Vec::new(),
@@ -2337,7 +2349,7 @@ mod tests {
             arrivals: Vec::new(),
             drops: Default::default(),
             media: Default::default(),
-            shadow_alphas: Default::default(),
+            alphas: Default::default(),
             joined: Vec::new(),
             alpha: 1.,
             id: 42,
@@ -2582,7 +2594,7 @@ mod tests {
             alpha: 1.,
             arrivals: Vec::new(),
             media: Default::default(),
-            shadow_alphas: Default::default(),
+            alphas: Default::default(),
             scales: Vec::new(),
             fades: Vec::new(),
             colors: Vec::new(),
@@ -2803,7 +2815,7 @@ mod tests {
             drops: Default::default(),
             arrivals: Vec::new(),
             media: Default::default(),
-            shadow_alphas: Default::default(),
+            alphas: Default::default(),
             scales: Vec::new(),
             fades: Vec::new(),
             colors: Vec::new(),

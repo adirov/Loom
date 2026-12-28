@@ -3,6 +3,7 @@ use crate::controls::{
     code_entry::{CodeEntry, TypedCode},
     field::Grapheme,
 };
+use super::motion::FRAME;
 use loom_motion::{CodeDigitCells, CodeDigitPose};
 use std::borrow::Cow;
 
@@ -79,8 +80,9 @@ impl CodeDigits {
         caret: Option<usize>,
         focused: bool,
         disabled: bool,
+        draws_frame: bool,
         time: f64,
-    ) -> bool {
+    ) -> Option<f64> {
         self.instance = instance;
         if let Some(typed) = typed {
             self.entry.clone_from(&typed.entry);
@@ -88,7 +90,10 @@ impl CodeDigits {
         let _ = self.entry.resize(i32::from(count));
         let _ = self.entry.show(&DecimalCharacters, text);
         self.entry.focused = caret.map(|offset| self.entry.cell(offset));
-        self.cells.show(self.entry.cells(), time);
+        let waits = !draws_frame && self.cells.differs(self.entry.cells());
+        if !waits {
+            self.cells.show(self.entry.cells(), time);
+        }
         self.sample.count = count;
         self.sample.outlined = self.entry.outlined(focused, disabled);
         self.sample.disabled = disabled;
@@ -104,6 +109,6 @@ impl CodeDigits {
                 }
             }
         }
-        self.cells.is_moving(time)
+        if waits { Some(0.) } else { self.cells.is_moving(time).then_some(FRAME) }
     }
 }

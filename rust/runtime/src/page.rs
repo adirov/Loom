@@ -184,6 +184,7 @@ pub struct Page<'doc> {
     interaction: Option<Box<Interaction>>,
     pager_turns: Vec<Turn>,
     follows_pointer: bool,
+    framed_at: Option<f64>,
     slides: crate::layout::slides::Slides,
     session: Box<Session<'doc>>,
     layout: Box<PageLayout>,
@@ -533,6 +534,7 @@ impl<'doc> Page<'doc> {
             interaction: None,
             pager_turns: Vec::new(),
             follows_pointer: false,
+            framed_at: None,
             slides: Default::default(),
             session,
             layout,
@@ -841,9 +843,18 @@ impl<'doc> Page<'doc> {
         surface: Surface,
         host: &mut (impl TextHost + AccessHost),
     ) -> Result<Snapshot<'_, 'doc>> {
-        self.step_events(events, scrolls, surface, host)?;
+        self.layout.draws_frame = self.framed_at != Some(surface.now);
+        self.framed_at = Some(surface.now);
+        let result = self.step_events(events, scrolls, surface, host);
+        self.layout.draws_frame = false;
+        result?;
         self.look_again(surface, host)?;
         self.snapshot()
+    }
+
+    fn catch_up(&mut self, surface: Surface, host: &mut (impl TextHost + AccessHost)) -> Result<()> {
+        self.step_events(&[], &[], surface, host)?;
+        self.look_again(surface, host)
     }
 
     fn step_events(
@@ -1257,16 +1268,6 @@ impl<'doc> Page<'doc> {
             self.layout.redraw();
             self.host_changed = true;
         }
-    }
-
-    pub fn follow_other_page(&mut self, offset: Option<Option<f64>>) -> Result<()> {
-        if offset.flatten().is_some_and(|offset| !offset.is_finite()) {
-            return Err(Error::InvalidReference);
-        }
-        if self.layout.follow_other_page(offset) {
-            self.show_rows_again();
-        }
-        Ok(())
     }
 
     pub fn slide_rows(&mut self, slides: impl IntoIterator<Item = (crate::identity::InstanceId, crate::display::RowSlide)>) {
@@ -2520,7 +2521,7 @@ impl<'doc> Page<'doc> {
         surface: Surface,
         host: &mut (impl TextHost + AccessHost),
     ) -> Result<bool> {
-        self.step(&[], &[], surface, host)?;
+        self.catch_up(surface, host)?;
         if contents.kinds.is_empty() {
             return Ok(false);
         }
@@ -2539,7 +2540,7 @@ impl<'doc> Page<'doc> {
         surface: Surface,
         host: &mut (impl TextHost + AccessHost),
     ) -> Result<()> {
-        self.step(&[], &[], surface, host)?;
+        self.catch_up(surface, host)?;
         self.move_drag(None, contents, surface, host)?;
         Ok(())
     }
@@ -2551,7 +2552,7 @@ impl<'doc> Page<'doc> {
         surface: Surface,
         host: &mut (impl TextHost + AccessHost),
     ) -> Result<bool> {
-        self.step(&[], &[], surface, host)?;
+        self.catch_up(surface, host)?;
         self.sync_controls()?;
         let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
         let target = state
@@ -2781,7 +2782,7 @@ impl<'doc> Page<'doc> {
         host: &mut (impl TextHost + AccessHost),
     ) -> Result<crate::controls::typing::Outcome<'t>> {
         use crate::controls::{field_display::FieldUpdate, typing::{Keeper, Outcome, Typed, Typing}};
-        self.step(&[], &[], surface, host)?;
+        self.catch_up(surface, host)?;
         self.sync_controls()?;
         self.interaction
             .as_mut()

@@ -340,6 +340,7 @@ pub(super) fn spans<'a>(
                     optional: false,
                     bitmap: false,
                     placeholder_gradient: None,
+                    first: None,
                 },
             });
         }

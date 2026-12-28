@@ -4378,20 +4378,22 @@ impl PageLayout {
             let caret = active.map(|(_, caret)| caret);
             let now = self.movers.time.unwrap_or(0.);
             let digits = pen.into.code_digits.of(self.view(e));
-            let moving = digits.update(pen.instance, typed, count, text, caret, active.is_some(), disabled, now);
+            let wake = digits.update(pen.instance, typed, count, text, caret, active.is_some(), disabled, self.draws_frame, now);
             digits.sample.shifts.clear();
             digits.sample.shifts.extend(self.signs.cell_shifts(e));
-            let moving = moving || !digits.sample.shifts.is_empty();
-            let shifts = digits.sample.shifts.clone();
+            let wake = wake.or((!digits.sample.shifts.is_empty()).then_some(FRAME));
+            let (outlined, shifts) = (digits.sample.outlined, digits.sample.shifts.clone());
             pen.into.breaks += 1;
-            if moving {
-                pen.again(FRAME);
+            if let Some(wake) = wake {
+                pen.again(wake);
             }
             let color = self.theme.color(Ink::NONE, "surface");
             for (cell, mut frame) in crate::controls::code_entry::CodeCells::new(frame, count).frames().enumerate() {
                 frame.x += shifts.iter().find(|shift| shift.0 == cell).map_or(0., |shift| shift.1);
-                let shell = Shell { frame, radii: [10.; 4], smooth: true };
-                pen.put(Step::Fill { shell, color });
+                if outlined != Some(cell) {
+                    let shell = Shell { frame, radii: [10.; 4], smooth: true };
+                    pen.put(Step::Fill { shell, color });
+                }
             }
         }
         if kind == Kind::Text && self.dusts_words(e) {

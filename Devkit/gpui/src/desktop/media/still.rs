@@ -130,6 +130,15 @@ pub fn loom_image_derive(bgra: c_slice::Ref<'_, u8>, width: u32) -> DerivedImage
     }
 }
 
+/// A copy that stays when the app gives the picture other pixels or closes it.
+pub(crate) fn copied(id: u32) -> Option<DerivedImage> {
+    let (width, bgra) = STORE.with_borrow(|s| {
+        let pixels = s.items.get(id.wrapping_sub(1) as usize)?.pixels.as_ref()?;
+        Some((pixels.width, pixels.bytes().to_vec()))
+    })?;
+    Some(loom_image_derive(bgra.as_slice().into(), width)).filter(|image| image.ticket != 0)
+}
+
 #[ffi_export]
 pub fn loom_image_derived_exists(image: DerivedImage) -> bool {
     STORE.with_borrow(|s| image.live_index(&s.items).is_some())

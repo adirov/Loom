@@ -85,7 +85,8 @@ public final class LoomMenuPresenter {
     public static let submenuDelay: Double = LoomMenuSubtree.openDelay, submenuCancelDelay: Double = LoomMenuSubtree.closeDelay
     public static let searchReset: Double = LoomMenuKeyboard.searchReset, hoverDelay: Double = LoomMenuSubtree.hoverDelay
 
-    public let style: Style, appearMode: AppearMode
+    public private(set) var style: Style
+    public let appearMode: AppearMode
     public var name: String?, maxHeight: CGFloat
     public var betterInside = false, bottomAnchor = false, staysAtTrigger = false
     public var anchorRect: CGRect?
@@ -262,6 +263,13 @@ public final class LoomMenuPresenter {
         onLevel?(content, source)
         return level
     }
+
+    #if LOOM_PORTABLE
+    public func wear(_ style: Style) {
+        self.style = style
+        for level in levels { level.surface.panel.wear(dark: style.dark, fill: style.fill, scale: level.window.backingScaleFactor) }
+    }
+    #endif
 
     public func update(source: AnyObject, entries: [LoomMenuEntry]) {
         guard !isClosed else { return }

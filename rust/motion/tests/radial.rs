@@ -8,6 +8,21 @@ fn state(glyph: Glyph, progress: f64) -> RadialState {
     RadialState { glyph, progress, force: false }
 }
 
+#[test]
+fn radial_glyph_geometry_matches_swift_scaling_and_morphing() {
+    let arrow = RadialProgressGlyphGeometry::arrow(20.);
+    assert_eq!(arrow.line_width, 1.3);
+    assert_near(arrow.stem.length(), 6.2, 1e-12);
+    let center = RadialProgressGlyphGeometry::ring_center(51., 2.);
+    assert_eq!(center, Point { x: 25.5, y: 25.5 });
+    assert_eq!(RadialProgressGlyphGeometry::ring_path_diameter(40., 2., true), 34.);
+    let cross = RadialProgressGlyphGeometry::cross(40., 10.);
+    assert_eq!(cross.line_width, 2.);
+    let middle = RadialProgressGlyphGeometry::morph(40., 10., 0.5);
+    assert_eq!(middle.line_width, 2.);
+    assert_eq!(middle.stem.from, Point { x: 20., y: 16.8 });
+}
+
 fn fetching() -> RadialProgress {
     let mut model = RadialProgress::default();
     model.set(state(Glyph::Fetching, 0.4), false, 0.0, false);

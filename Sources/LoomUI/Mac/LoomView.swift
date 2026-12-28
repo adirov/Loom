@@ -1403,20 +1403,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         guard committed, duration.isFinite, duration > 0 else { return updateNow() }
         rowMotion = duration
         let curve = LoomCurve(kind: .timing("easeOut"), duration: duration, delay: 0)
-        #if LOOM_NO_SWIFT_ENGINE
         if let session = runtime.pageSession as? LoomRustSession { session.moveRows(duration) }
         else { runtime.animateNextFlush(duration, curve: curve) }
-        #else
-        renderer.lingeringMotions.removeAll(); renderer.resetMotionReference()
-        #endif
         performQuietAppears { update(force: false, animation: duration, curve: nil) }
-        #if !LOOM_NO_SWIFT_ENGINE
-        let start = CACurrentMediaTime()
-        for (list, origin) in renderer.rowMotionOrigins {
-            renderer.lingeringMotions[list] = LoomRowMotionLinger(origin: origin, start: start, end: start + duration, curve: curve)
-        }
-        renderer.rowMotionOrigins.removeAll(); renderer.dropPendingGhosts(); renderer.applyGhostClips(for: duration)
-        #endif
         rowMotion = nil
     }
 
@@ -1429,7 +1418,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     func preparePreservedScrollOffset(_ scroll: Element) { scrollOffsetsToPreserve.insert(ObjectIdentifier(scroll)) }
     func updateForMinimalReveal() { if !committed || hasPendingUpdate { updateNow() } }
 
-    func updateForReorder(animation: Double, curve: LoomCurve?) { update(force: false, animation: animation, curve: curve) }
+    func updateForReorder(animation: Double, curve: LoomCurve?) {
+        update(force: false, animation: animation, curve: curve)
+        rustPage?.flushPendingSync(retiring: animation)
+    }
 
     private func flushRuntime() -> UpdateResult {
         let result = runtime.flush()

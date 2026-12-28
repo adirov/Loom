@@ -37,6 +37,7 @@ pub struct Scanner<'a> {
 }
 
 const EACH: u64 = 0x0101_0101_0101_0101;
+const PLAIN_BLOCK: usize = 64;
 
 fn first_byte(word: u64) -> usize {
     word.trailing_zeros() as usize / 8
@@ -190,6 +191,9 @@ impl<'a> Scanner<'a> {
             if count < 8 {
                 break;
             }
+            if self.cursor - start == PLAIN_BLOCK {
+                self.skip_plain_blocks();
+            }
         }
         while let Some(byte) = self.byte()
             && !matches!(byte, b'"' | b'\\' | 0..32)
@@ -199,6 +203,19 @@ impl<'a> Scanner<'a> {
         match self.text {
             Some(text) => text.get(start..self.cursor),
             None => std::str::from_utf8(&self.bytes[start..self.cursor]).ok(),
+        }
+    }
+
+    #[inline(never)]
+    fn skip_plain_blocks(&mut self) {
+        for block in self.bytes[self.cursor..].as_chunks::<PLAIN_BLOCK>().0 {
+            let special = block.iter().fold(false, |found, &byte| {
+                found | (byte < 32) | (byte == b'"') | (byte == b'\\')
+            });
+            if special {
+                break;
+            }
+            self.cursor += block.len();
         }
     }
 

@@ -133,6 +133,59 @@ impl TextGeometry for Rows {
         })
     }
 
+    fn across_lines(&self, from: Caret, right: bool, text: &str) -> Option<Caret> {
+        if self.rows.len() < 2 || !self.rows.iter().any(|row| row.right_to_left) {
+            return None;
+        }
+        let (i, row) = self.row(from)?;
+        if !row.units.contains(&from.index) && row.units.end != from.index {
+            return None;
+        }
+        let continues = |i: usize| {
+            self.rows
+                .get(i + 1)
+                .is_some_and(|next| self.rows[i].units.end == next.units.start)
+        };
+        let edge = |mut i: usize, end: bool| {
+            if end {
+                while continues(i) {
+                    i += 1;
+                }
+            } else {
+                while i > 0 && continues(i - 1) {
+                    i -= 1;
+                }
+            }
+            i
+        };
+        let forward = right != row.right_to_left;
+        let next = if forward && continues(i) {
+            i + 1
+        } else if !forward && i > 0 && continues(i - 1) {
+            i - 1
+        } else {
+            let later = right != crate::builtins::text::starts_right_to_left(text);
+            let last = edge(i, later);
+            let other = match (later, last) {
+                (true, _) => last + 1,
+                (false, 0) => return Some(from),
+                (false, _) => last - 1,
+            };
+            let Some(target) = self.rows.get(other) else {
+                return Some(from);
+            };
+            edge(other, right == target.right_to_left)
+        };
+        let row = &self.rows[next];
+        let stops = row.places.stops();
+        let entry = if right { stops.first() } else { stops.last() };
+        let index = entry.map_or(row.units.start, |place| place.unit);
+        Some(Caret {
+            index,
+            upstream: self.upstream(next, index),
+        })
+    }
+
     fn line(&self, at: Caret) -> Range<usize> {
         self.row(at).map_or(0..0, |(_, r)| r.units.clone())
     }
@@ -685,6 +738,95 @@ mod tests {
         Row { units, y, height: 16., right_to_left: false, places: CaretPlaces::new(&letters, false, false) }
     }
 
+    fn rtl_row(units: Range<usize>, continued: bool) -> Row {
+        let letters: Vec<_> = units
+            .clone()
+            .map(|start| {
+                let leading = (units.end - start) as f64 * 10.;
+                Letter {
+                    start,
+                    end: start + 1,
+                    leading,
+                    trailing: leading - 10.,
+                    rtl: true,
+                }
+            })
+            .collect();
+        Row {
+            units,
+            right_to_left: true,
+            places: CaretPlaces::new(&letters, true, continued),
+            ..Row::default()
+        }
+    }
+
+    #[test]
+    fn arrows_cross_paragraphs_at_the_visual_edge() {
+        let rules = super::Segmented(|s| s.char_indices().map(|(i, c)| i + c.len_utf8()).collect());
+        for (text, lines, next, back) in [
+            (
+                "abc\nאבג",
+                vec![row(0..3, 0.), rtl_row(4..7, false)],
+                124,
+                123,
+            ),
+            (
+                "אבג\nabc",
+                vec![rtl_row(0..3, false), row(4..7, 16.)],
+                123,
+                124,
+            ),
+        ] {
+            let rows = Rows {
+                rows: lines,
+                ..Rows::default()
+            };
+            for system in [System::Linux, System::Windows] {
+                let mut field = Typing::new(InstanceId(1), text, true, 0, system);
+                let start = Typed::Caret {
+                    offset: 3,
+                    clicks: 1,
+                };
+                field.apply(&rules, &rows, system, start).unwrap();
+                let trace = [next, next, next, next, next, back, back, back, back].map(|code| {
+                    let key = Typed::Key {
+                        code,
+                        letter: None,
+                        flags: 0,
+                    };
+                    field.apply(&rules, &rows, system, key).unwrap();
+                    field.editor.edit.caret()
+                });
+                assert_eq!(trace, [7, 6, 5, 4, 4, 5, 6, 7, 3]);
+            }
+        }
+    }
+
+    #[test]
+    fn shift_right_enters_a_wrapped_rtl_paragraph_on_its_last_line() {
+        let rules = super::Segmented(|s| s.char_indices().map(|(i, c)| i + c.len_utf8()).collect());
+        let rows = Rows {
+            rows: vec![row(0..3, 0.), rtl_row(4..7, true), rtl_row(7..10, false)],
+            ..Rows::default()
+        };
+        let system = System::Linux;
+        let mut field = Typing::new(InstanceId(1), "abc\nאבגדהו", true, 0, system);
+        let start = Typed::Caret {
+            offset: 3,
+            clicks: 1,
+        };
+        field.apply(&rules, &rows, system, start).unwrap();
+        let right = Typed::Key {
+            code: 124,
+            letter: None,
+            flags: super::SHIFT,
+        };
+        for end in [10, 9, 8, 7, 6, 5, 4, 4] {
+            field.apply(&rules, &rows, system, right).unwrap();
+            assert_eq!(field.editor.edit.selection(), 3..end);
+        }
+    }
+
     #[test]
     fn the_caret_stays_at_the_end_of_a_wrapped_line_and_pages_go_by_whole_lines() {
         let key = |code| Typed::Key { code, letter: None, flags: 0 };
@@ -713,6 +855,39 @@ mod tests {
                 let edit = &field.editor.edit;
                 let Frame { x, y, .. } = rows.place(super::Caret { index: edit.caret(), upstream: edit.upstream });
                 assert_eq!((edit.caret(), [x, y]), (caret, place), "{system:?} {input:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn collapsing_a_vertical_selection_moves_from_the_column_of_its_near_edge() {
+        let rows = Rows {
+            rows: vec![row(0..6, 0.), row(7..8, 16.), row(9..15, 32.)],
+            ..Rows::default()
+        };
+        for system in [System::Linux, System::Windows] {
+            for (start, toward, away, far, expected) in
+                [(5, 125, 126, 14, 1), (14, 126, 125, 5, 10)]
+            {
+                let mut field = Typing::new(InstanceId(1), "abcdef\nx\nabcdef", true, 0, system);
+                let key = |code, flags| Typed::Key {
+                    code,
+                    letter: None,
+                    flags,
+                };
+                let mut apply = |input| {
+                    field.apply(&AsciiCharacters, &rows, system, input).unwrap();
+                    field.editor.edit.caret()
+                };
+                apply(Typed::Caret {
+                    offset: start,
+                    clicks: 1,
+                });
+                assert_eq!(apply(key(toward, 0)), 8);
+                assert_eq!(apply(key(toward, super::SHIFT)), far);
+                assert_eq!(apply(key(away, 0)), expected);
+                apply(Typed::Text("!"));
+                assert_eq!(field.editor.edit.text().find('!'), Some(expected));
             }
         }
     }

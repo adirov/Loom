@@ -62,6 +62,13 @@ final class HostWindow: LoomRenderWindow {
     var flights: Flights? { screen?.flights }
     var shown: [Screen] { [screen].compactMap { $0 } + (documents?.layers.flatMap(\.screens) ?? []) }
 
+    func followSystemTheme() {
+        perform {
+            shown.forEach { $0.followSystemTheme() }
+            menu?.followTheme()
+        }
+    }
+
     func perform<T>(_ work: () throws -> T) rethrows -> T {
         let current = Desktop.window, selected = loom_host_select_window(id)
         Desktop.window = self

@@ -169,6 +169,34 @@ fn base64_refuses_wrong_letters_and_left_over_bits() {
 }
 
 #[test]
+fn long_json_strings_stop_at_the_first_special_byte() {
+    let tail = "漢".repeat(64);
+    for length in 127..=192 {
+        let prefix = "x".repeat(length);
+        let plain = format!("\"{prefix}\",\"{tail}\"");
+        let escaped = format!("\"{prefix}\\n{tail}\"");
+        let decoded = format!("{prefix}\n{tail}");
+        for (input, expected, end) in [
+            (&plain, &prefix, length + 2),
+            (&escaped, &decoded, escaped.len()),
+        ] {
+            for mut scanner in [
+                Scanner::new(input.as_bytes(), false),
+                Scanner::from_text(input, false),
+            ] {
+                assert_eq!(scanner.read_string(false).as_deref(), Some(expected.as_str()));
+                assert_eq!(scanner.cursor(), end);
+            }
+        }
+        let mut bytes = format!("\"{prefix}x{tail}\"").into_bytes();
+        for invalid in [0, 31, 0xFF] {
+            bytes[length + 1] = invalid;
+            assert_eq!(Scanner::new(&bytes, false).read_string(false), None);
+        }
+    }
+}
+
+#[test]
 fn json_refuses_broken_text_and_numbers() {
     for text in [
         &b"\"\xFF\""[..],

@@ -2523,6 +2523,9 @@ impl Painter<'_> {
         match step {
             Step::Group { .. } => Err(Error::Group),
             Step::Fill { shell, color } => {
+                let alpha = color[3] * canvas.alpha;
+                let record = batch.keeps_wholes && (alpha * 255.).fract() != 0.;
+                let start = record.then(|| stage(|s| s.frame.items.len()));
                 if self.between(command.element, shell.frame, canvas) {
                     let color = packed(color, canvas.alpha);
                     if color & 255 != 0 && shell.frame.width > 0. && shell.frame.height > 0. {
@@ -2530,10 +2533,16 @@ impl Painter<'_> {
                         super::transform::contour(quad, 0., canvas.t);
                         host::loom_path_fill(color, false);
                     }
-                    Ok(())
                 } else {
-                    fill(batch, canvas, shape(shell), color)
+                    fill(batch, canvas, shape(shell), color)?;
                 }
+                if let Some(start) = start {
+                    let end = stage(|s| s.frame.items.len());
+                    for at in start..end {
+                        batch.exit_alphas.insert(at, super::exit_groups::Alpha::Fill(alpha));
+                    }
+                }
+                Ok(())
             }
             Step::Shadow {
                 shell,
@@ -2567,7 +2576,7 @@ impl Painter<'_> {
                     1.,
                 )?;
                 if let Some(at) = start && stage(|s| s.frame.items.len()) > at {
-                    batch.exit_shadows.insert(at, alpha);
+                    batch.exit_alphas.insert(at, super::exit_groups::Alpha::Shadow(alpha));
                 }
                 Ok(())
             }

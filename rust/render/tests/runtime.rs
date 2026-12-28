@@ -4093,10 +4093,10 @@ fn a_background_lies_under_real_glass_and_over_a_flat_panel() {
         display::Step,
         page::{Page, Surface},
     };
-    let order = |glass: &str| {
+    let order = |panel: &str| {
         let bytes = compiled(&format!(
             r##"
-ZStack {{ Text("2") }}.frame(width: 40, height: 40).background("#3388cc").glass({glass})
+ZStack {{ Text("2") }}.frame(width: 40, height: 40).background("#3388cc").{panel}
 "##
         ));
         let surface = Surface { viewport: Size { width: 100., height: 100. }, ..Surface::default() };
@@ -4106,14 +4106,20 @@ ZStack {{ Text("2") }}.frame(width: 40, height: 40).background("#3388cc").glass(
         let own = scene.commands.iter().position(|c| {
             matches!(c.step, Step::Fill { color, .. } if (0..4).all(|i| (color[i] - blue[i]).abs() < 1e-6))
         });
-        let [(range, _)] = scene.glass[..] else { panic!("one glass panel") };
-        (own.unwrap(), range.start as usize, (range.start + range.count) as usize)
+        match scene.glass[..] {
+            [] => {
+                let backdrop = scene.commands.iter().position(|c| matches!(c.step, Step::Backdrop { .. })).unwrap();
+                (own.unwrap(), backdrop, backdrop + 1)
+            }
+            [(range, _)] => (own.unwrap(), range.start as usize, (range.start + range.count) as usize),
+            _ => panic!("one panel"),
+        }
     };
-    for glass in ["radius: 12, interactive: false", r#"radius: 12, look: "baked""#] {
-        let (own, start, _) = order(glass);
-        assert!(own < start, "{glass}");
+    for panel in ["glass(radius: 12, interactive: false)", r#"glass(radius: 12, look: "baked")"#, "glass(radius: 12, forceBlur: true)"] {
+        let (own, start, _) = order(panel);
+        assert!(own < start, "{panel}");
     }
-    let (own, _, end) = order("radius: 12, forceBlur: true");
+    let (own, _, end) = order(r#"backdrop(material: "menu", radius: 12)"#);
     assert!(own >= end);
 }
 
@@ -8665,7 +8671,7 @@ ZStack(alignment: .topLeading) {
 fn code_field_draws_outline_disabled_tint_and_digit_transitions_like_swift() {
     use loom_motion::CodeDigitMotion;
     use loom_render::{
-        list::{Command, Layer},
+        list::Command,
         runtime::packed,
         step_fills::{Label, StepFills},
     };
@@ -8744,7 +8750,12 @@ ZStack(alignment: .topLeading) {
     .unwrap();
     let flist = fills_focused.list();
     assert_eq!(flist.quads.len(), 1);
-    assert_eq!(flist.quads[0].color, 0);
+    assert_eq!(flist.quads[0].color, packed(focused.layout.theme.token("surface"), 1.));
+    let painted = scene_focused.commands.iter().filter_map(|c| match c.step {
+        Step::Fill { shell, .. } if c.instance == instance => Some(shell.frame.x),
+        _ => None,
+    });
+    assert_eq!(painted.collect::<Vec<_>>(), [10.]);
     assert_eq!(flist.quads[0].border, 1.);
     assert_eq!(flist.quads[0].border_color, packed(focused.layout.theme.token("accent"), 1.));
     assert!(flist.quads[0].shape.smooth);
@@ -8774,8 +8785,12 @@ ZStack(alignment: .topLeading) {
     })
     .unwrap();
     let mid_list = fills_mid.list();
-    assert!(mid_list.commands.iter().any(|c| matches!(c, Command::Group { children: 1, .. })));
-    assert!(mid_list.layers.iter().any(|l| matches!(l, Layer::Transform(_))));
+    assert!(mid_list.layers.is_empty() && mid_list.commands.iter().all(|c| matches!(c, Command::Text(_) | Command::Quad(_))));
+    for (line, digit) in mid_list.text.iter().zip(&sample_mid.digits) {
+        let (scale, middle) = (digit.pose.scale, [30. + 48. * digit.cell as f64, 21. + digit.pose.rise]);
+        assert_eq!(line.scale, scale as f32);
+        assert_eq!([line.x, line.baseline], [(middle[0] - 7. * scale) as f32, (middle[1] + 8. * scale) as f32]);
+    }
 
     surface.now = 1.3;
     let settled = page.step(&[], &[], surface, &mut Room).unwrap();

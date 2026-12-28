@@ -24,7 +24,7 @@ public final class LoomMenuPanel: LoomHostView {
     public var clipsContentHitsToReveal = false
     public var bodyRect: CGRect? { didSet { if bodyRect != oldValue { relayout() } } }
     public var backdropRect: CGRect? { didSet { if backdropRect != oldValue { relayout() } } }
-    private let look: LoomMenuPanelLook
+    private var look: LoomMenuPanelLook
     private let fill = LoomHostView(frame: .zero)
     private let shadow: LoomMenuShadowLayer?
     private let edges: [SimpleLayer]
@@ -59,6 +59,13 @@ public final class LoomMenuPanel: LoomHostView {
     }
 
     required convenience init(frame: CGRect) { self.init(content: LoomHostView(frame: frame), backdrop: .veil, fill: .clear, cornerRadius: Self.cornerRadius) }
+
+    package func wear(dark: Bool, fill: LoomColor, scale: CGFloat) {
+        look = LoomMenuPanelLook(backdrop, hasGlass: Self.supportsGlass, dark: dark, scale: scale, glassHostsContent: true, rasterizesVeil: true)
+        for (line, edge) in zip(edges, [look.rim, look.hairline]) { line.borderColor = LoomColor.loomSRGB(red: edge.gray, green: edge.gray, blue: edge.gray, alpha: edge.alpha) }
+        self.fill.backgroundColor = fill
+        materialView?.backgroundColor = LoomColor.loomSRGB(red: look.ground, green: look.ground, blue: look.ground, alpha: 1)
+    }
 
     public override func frameSizeDidChange(from previous: CGSize) {
         super.frameSizeDidChange(from: previous)

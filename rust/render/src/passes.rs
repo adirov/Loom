@@ -281,15 +281,41 @@ fn hold(cells: &mut [Color], columns: usize, [left, top, right, bottom]: [f32; 4
 }
 
 pub fn draw(pixels: &[[u8; 4]], columns: usize, origin: [f32; 2], density: [f32; 2], size: [f32; 2], passes: &[Pass]) -> Vec<u8> {
-    bytes(&run(pixels.iter().map(|pixel| pixel.map(|v| f32::from(v) / 255.)).collect(), columns, origin, density, size, passes, false))
+    let mut cells = Vec::new();
+    let mut out = Vec::new();
+    draw_into(pixels, columns, origin, density, size, passes, &mut cells, &mut out);
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn draw_into(
+    pixels: &[[u8; 4]],
+    columns: usize,
+    origin: [f32; 2],
+    density: [f32; 2],
+    size: [f32; 2],
+    passes: &[Pass],
+    cells: &mut Vec<Color>,
+    out: &mut Vec<u8>,
+) {
+    cells.clear();
+    cells.reserve(pixels.len());
+    cells.extend(pixels.iter().map(|pixel| pixel.map(|v| f32::from(v) / 255.)));
+    run_in_place(cells, columns, origin, density, size, passes, false);
+    bytes_into(cells, out);
 }
 
 pub fn run(mut cells: Vec<Color>, columns: usize, origin: [f32; 2], density: [f32; 2], size: [f32; 2], passes: &[Pass], lit: bool) -> Vec<Color> {
+    run_in_place(&mut cells, columns, origin, density, size, passes, lit);
+    cells
+}
+
+fn run_in_place(cells: &mut Vec<Color>, columns: usize, origin: [f32; 2], density: [f32; 2], size: [f32; 2], passes: &[Pass], lit: bool) {
     for pass in passes {
         let sigma: [f32; 2] = from_fn(|axis| pass.sigma[axis] * density[axis]);
         if sigma[0].max(sigma[1]) <= SMALLEST {
             if lit && pass.linear {
-                relight(&mut cells, to_gamma());
+                relight(cells, to_gamma());
             }
             continue;
         }
@@ -298,7 +324,7 @@ pub fn run(mut cells: Vec<Color>, columns: usize, origin: [f32; 2], density: [f3
         let mut width = columns;
         if let Some([x, y, w, h]) = pass.within.or(pass.extends.then_some([0., 0., size[0], size[1]])) {
             let at = |v: f32, axis: usize| v * density[axis] + origin[axis];
-            let (left, end) = hold(&mut cells, columns, [at(x, 0), at(y, 1), at(x + w, 0), at(y + h, 1)]);
+            let (left, end) = hold(cells, columns, [at(x, 0), at(y, 1), at(x + w, 0), at(y + h, 1)]);
             if pass.extends {
                 let reach = horizontal.len() / 2;
                 offset = left.saturating_sub(reach);
@@ -314,16 +340,16 @@ pub fn run(mut cells: Vec<Color>, columns: usize, origin: [f32; 2], density: [f3
             cells.truncate(rows * width);
         }
         if pass.linear && !lit {
-            relight(&mut cells, to_linear());
+            relight(cells, to_linear());
         }
         if sigma[0] > SMALLEST {
-            across(&mut cells, width, &horizontal, pass.extends);
+            across(cells, width, &horizontal, pass.extends);
         }
         if sigma[1] > SMALLEST {
-            down(&mut cells, width, &kernel(sigma[1]), pass.extends);
+            down(cells, width, &kernel(sigma[1]), pass.extends);
         }
         if pass.linear {
-            relight(&mut cells, to_gamma());
+            relight(cells, to_gamma());
         }
         if width < columns {
             cells.resize(rows * columns, [0.; 4]);
@@ -334,16 +360,20 @@ pub fn run(mut cells: Vec<Color>, columns: usize, origin: [f32; 2], density: [f3
             }
         }
     }
-    cells
 }
 
 pub fn bytes(cells: &[Color]) -> Vec<u8> {
-    let mut out = vec![0u8; cells.len() * 4];
+    let mut out = Vec::new();
+    bytes_into(cells, &mut out);
+    out
+}
+
+pub fn bytes_into(cells: &[Color], out: &mut Vec<u8>) {
+    out.resize(cells.len() * 4, 0);
     for (dst, cell) in out.as_chunks_mut::<4>().0.iter_mut().zip(cells) {
         let [r, g, b, a] = cell.map(|v| (v * 255. + 0.5) as u8);
         *dst = [r.min(a), g.min(a), b.min(a), a];
     }
-    out
 }
 
 #[cfg(test)]

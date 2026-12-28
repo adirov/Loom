@@ -44,6 +44,14 @@ pub struct ImageRequest<'a> {
     pub optional: bool,
     pub bitmap: bool,
     pub placeholder_gradient: Option<[u32; 2]>,
+    pub first: Option<First>,
+}
+
+/// `holdsFirst`: the first picture of a name stays until the name, the tint or the gray changes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum First {
+    Shown,
+    Leaving,
 }
 
 pub struct PagePaint<'a> {
@@ -179,6 +187,7 @@ impl<'a> PagePaint<'a> {
             optional: false,
             bitmap: false,
             placeholder_gradient: None,
+            first: self.values.truth(last(props, 280)).map_err(|_| Error::Index)?.then_some(First::Shown),
         })
     }
 

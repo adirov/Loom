@@ -298,7 +298,16 @@ impl Turn<'_, '_> {
         }
     }
 
-    pub(super) fn advance(&mut self, time: f64) -> Result<()> {
+    fn charge_clock_delivery(&mut self, remaining: &mut Option<&mut usize>) -> Result<()> {
+        if let Some(remaining) = remaining.as_deref_mut() {
+            *remaining = remaining
+                .checked_sub(1)
+                .ok_or(Error::Limit("clock deliveries"))?;
+        }
+        self.budget.charge(1)
+    }
+
+    pub(super) fn advance(&mut self, time: f64, mut remaining: Option<&mut usize>) -> Result<()> {
         if !time.is_finite() || time < self.state.pending.now {
             return Err(Error::InvalidReference);
         }
@@ -317,7 +326,7 @@ impl Turn<'_, '_> {
                 .next()
                 .filter(|(_, t)| *t <= time && due.is_none_or(|(_, d)| *t < d))
             {
-                self.budget.charge(1)?;
+                self.charge_clock_delivery(&mut remaining)?;
                 self.state.pending.now = when;
                 self.fire_timer(id)?;
                 continue;
@@ -325,7 +334,7 @@ impl Turn<'_, '_> {
             let Some((id, deadline)) = due else {
                 break;
             };
-            self.budget.charge(1)?;
+            self.charge_clock_delivery(&mut remaining)?;
             self.state.pending.now = deadline;
             let call = self
                 .state

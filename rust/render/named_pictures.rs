@@ -1,5 +1,7 @@
 #[path = "proof_pictures.rs"]
 mod proof_pictures;
+#[path = "first_pictures.rs"]
+mod first_pictures;
 #[path = "desktop_symbol_fill.rs"]
 mod symbol_fill;
 use super::{loom_image_session, runtime_samples::Samples, still, symbol};
@@ -7,7 +9,7 @@ use loom_render::{
     Frame,
     geometry::Affine,
     list::{Error, Revision},
-    page_images::{ImageAsset, PageImages},
+    page_images::{ImageAsset, LeavingPicture, PageImages},
     page_paint::ImageRequest,
     placement::Placement,
     runtime::{KeptRange, Size, Snapshot},
@@ -27,8 +29,13 @@ pub struct HostPicture {
     pub template: bool,
     pub has_tint: bool,
     pub is_hosted: bool,
+    pub is_lent: bool,
     pub fallback_tint: u32,
     pub fallback_end: u32,
+    pub leaving: u32,
+    pub leaving_width: f64,
+    pub leaving_height: f64,
+    pub arrival: f64,
 }
 
 impl HostPicture {
@@ -38,6 +45,14 @@ impl HostPicture {
 
     pub fn is_inked(&self) -> bool {
         self.has_tint && self.fallback_tint == 0
+    }
+
+    fn leaving(&self) -> Option<LeavingPicture> {
+        (self.leaving != 0).then_some(LeavingPicture {
+            handle: self.leaving,
+            size: Size { width: self.leaving_width, height: self.leaving_height },
+            progress: self.arrival.clamp(0., 1.) as f32,
+        })
     }
 }
 
@@ -55,16 +70,6 @@ struct Asked {
     size: [u64; 2],
     scale: u64,
     current: u32,
-}
-
-impl Asked {
-    fn answer(&self, resolve: Resolve) -> Option<HostPicture> {
-        let name = char_p::Box::try_from(self.name.clone()).ok()?;
-        let mode = char_p::Box::try_from(self.mode.clone()).ok()?;
-        let [width, height] = self.size.map(f64::from_bits);
-        let picture = resolve(name.as_ref().into(), mode.as_ref().into(), width, height, f64::from_bits(self.scale), self.current);
-        (picture.id != 0).then_some(picture)
-    }
 }
 
 thread_local! { static CHILD: Cell<u64> = const { Cell::new(0) }; }
@@ -159,19 +164,22 @@ struct HostRequest {
     scale: f64,
     current: u32,
     answer: HostPicture,
+    stamp: u32,
+    used: Cell<u64>,
 }
 
 impl HostRequest {
-    fn answered(name: &str, mode: &str, size: [f64; 2], scale: f64, current: u32, missing: &mut HostPicture) -> Option<Self> {
+    fn answered(name: &str, mode: &str, size: [f64; 2], scale: f64, current: u32, frame: u64) -> Option<Self> {
         let name = char_p::Box::try_from(name.to_string()).ok()?;
         let mode = char_p::Box::try_from(mode.to_string()).ok()?;
-        let mut request = Self { name, mode, size, scale, current, answer: HostPicture::default() };
+        let mut request = Self { name, mode, size, scale, current, answer: HostPicture::default(), stamp: 0, used: Cell::new(frame) };
         request.answer = request.ask();
-        if request.answer.id == 0 {
-            *missing = request.answer;
-            return None;
-        }
+        request.stamp = super::loom_image_stamp(request.answer.id);
         Some(request)
+    }
+
+    fn holds(&self, answer: HostPicture) -> bool {
+        answer == self.answer && super::loom_image_stamp(answer.id) == self.stamp
     }
 
     fn ask(&self) -> HostPicture {
@@ -186,8 +194,8 @@ impl HostRequest {
 enum Origin {
     #[default]
     Other,
-    Host(HostRequest),
-    Symbol(Rc<Cell<u64>>, Option<Rc<Cell<u64>>>),
+    Host(Rc<HostRequest>),
+    Symbol(Rc<Cell<u64>>, Option<Rc<HostRequest>>),
 }
 
 struct Hold {
@@ -214,9 +222,12 @@ pub struct NamedPictures {
     grouped: Vec<u32>,
     pub missing: std::collections::BTreeSet<String>,
     revision: Option<Revision>,
-    absent: HashMap<Asked, Rc<Cell<u64>>>,
     pending_gray: Vec<u32>,
+    asked: HashMap<Asked, Rc<HostRequest>>,
+    fades: HashMap<u32, LeavingPicture>,
+    is_asked: bool,
     arrivals: u64,
+    firsts: first_pictures::FirstPictures,
 }
 
 impl NamedPictures {
@@ -236,7 +247,11 @@ impl NamedPictures {
         seconds: f64,
         current: u32,
     ) -> HostPicture {
-        let image = slot_picture(name, mode, width, height, scale, seconds, current);
+        let image = if MEDIA.get().is_none() && RESOLVE.get().is_some() {
+            self.request(name, mode, [width, height], scale, current).map(|request| request.answer).unwrap_or_default()
+        } else {
+            slot_picture(name, mode, width, height, scale, seconds, current)
+        };
         if image.id == 0 && let Some(dark) = self.proof_appearance {
             return self.proof_sized(name, dark, width, height);
         }
@@ -249,6 +264,22 @@ impl NamedPictures {
         image
     }
 
+    /// Asks the app and remembers the answer, so that `has_arrived` sees another one.
+    fn request(&mut self, name: &str, mode: &str, size: [f64; 2], scale: f64, current: u32) -> Option<Rc<HostRequest>> {
+        let request = HostRequest::answered(name, mode, size, scale, current, self.frame)?;
+        if self.proof_appearance.is_some() {
+            return Some(Rc::new(request));
+        }
+        let key = Asked { name: name.to_owned(), mode: mode.to_owned(), size: size.map(f64::to_bits), scale: scale.to_bits(), current };
+        if let Some(known) = self.asked.get(&key) && known.holds(request.answer) {
+            known.used.set(self.frame);
+            return Some(known.clone());
+        }
+        let request = Rc::new(request);
+        self.asked.insert(key, request.clone());
+        Some(request)
+    }
+
     pub fn arrivals(&self) -> u64 {
         self.arrivals
     }
@@ -258,19 +289,39 @@ impl NamedPictures {
             && self.pending_gray.iter().any(|&id| self.samples.gray(id).is_some())
         {
             self.pending_gray.clear();
+            self.is_asked = false;
             self.revision = None;
             self.arrivals += 1;
             return true;
         }
-        let Some(resolve) = RESOLVE.get() else { return false };
-        let Some(picture) = self.absent.iter().filter(|(_, used)| used.get() == self.frame).find_map(|(asked, _)| asked.answer(resolve)) else { return false };
-        if picture.ticket != 0 {
-            still::loom_image_close_derived(still::DerivedImage { id: picture.id, ticket: picture.ticket });
+        if RESOLVE.get().is_none() {
+            return false;
         }
-        self.absent.clear();
+        let frame = self.frame;
+        self.is_asked = !self.asked.values().filter(|request| request.used.get() == frame && request.answer.ticket == 0).any(|request| {
+            let answer = request.ask();
+            if let Some(image) = ticket(answer) {
+                still::loom_image_close_derived(image);
+            }
+            !request.holds(answer)
+        });
+        if self.is_asked {
+            return false;
+        }
+        self.asked.clear();
+        self.fades.clear();
         self.revision = None;
         self.arrivals += 1;
         true
+    }
+
+    /// A picture is taking the place of another one, so the next frame differs.
+    pub fn is_fading(&self) -> bool {
+        !self.fades.is_empty()
+    }
+
+    fn leaving(&self, handle: u32) -> Option<LeavingPicture> {
+        self.fades.get(&handle).copied()
     }
 
     fn is_live(&self) -> bool {
@@ -319,16 +370,22 @@ impl NamedPictures {
         match &origin {
             Origin::Other => return None,
             Origin::Host(request) => {
-                let answer = request.ask();
-                if answer != request.answer {
-                    self.owned.extend(ticket(answer));
+                if !self.is_asked {
+                    let answer = request.ask();
+                    if !request.holds(answer) {
+                        self.owned.extend(ticket(answer));
+                        return None;
+                    }
+                }
+                if request.answer.leaving != 0 {
                     return None;
                 }
+                request.used.set(self.frame);
             }
             Origin::Symbol(used, absent) => {
                 used.set(self.frame);
                 if let Some(absent) = absent {
-                    absent.set(self.frame);
+                    absent.used.set(self.frame);
                 }
             }
         }
@@ -351,7 +408,7 @@ impl NamedPictures {
         let Some(asset) = self.resolve(request, page.layout.layout.scale, Some((page, instance)))? else { return Ok(None) };
         let origin = std::mem::take(&mut self.origin);
         let stamp = super::loom_image_stamp(asset.handle);
-        let stays = instance.is_some() && !request.inline_emoji && stamp != 0 && !matches!(origin, Origin::Other);
+        let stays = instance.is_some() && request.first.is_none() && !request.inline_emoji && stamp != 0 && !matches!(origin, Origin::Other);
         let hold = stays.then(|| {
             self.holds.push(Hold { id: asset.handle, stamp, origin });
             self.holds.len() as u32 - 1
@@ -373,16 +430,19 @@ impl NamedPictures {
             self.samples.begin_frame();
             self.missing.clear();
             self.pending_gray.clear();
-            self.absent.retain(|_, used| used.get() == last);
+            self.fades.clear();
+            self.asked.retain(|_, request| request.used.get() == last);
         }
         self.grouped.clear();
-        let is_new = rows.prepare_kept(page, Affine::IDENTITY, kept, self, Self::keep, |pictures, request, instance| {
+        let is_new = rows.prepare_kept(page, Affine::IDENTITY, kept, self, Self::keep, Self::leaving, |pictures, request, instance| {
             pictures.resolve_row(request, page, instance)
         })?;
         if is_new {
             std::mem::swap(&mut rows.grouped, &mut self.grouped);
         }
         self.revision = Some(revision);
+        self.is_asked = false;
+        self.firsts.keep(self.frame, |identity| page.session.instances().iter().any(|instance| instance.identity == identity));
         Ok(())
     }
 
@@ -565,28 +625,28 @@ impl NamedPictures {
         } else {
             request.current_rgba
         };
-        let mut missing = HostPicture::default();
-        let host = asks
-            .clone()
-            .find_map(|(name, mode)| HostRequest::answered(name, mode, [width, height], scale, current, &mut missing));
+        let mut absent = None;
+        let host = asks.into_iter().find_map(|(name, mode)| {
+            let asked = self.request(name, mode, [width, height], scale, current)?;
+            if asked.answer.id == 0 {
+                absent = Some(asked);
+                return None;
+            }
+            Some(asked)
+        });
+        let missing = absent.as_ref().map(|asked| asked.answer).unwrap_or_default();
         let mut image = host.as_ref().map(|host| host.answer).unwrap_or_default();
         self.owned.extend(ticket(image));
+        if request.first.is_none() {
+            self.firsts.forget(request.identity);
+        }
+        if let Some(first) = request.first
+            && let Some(held) = self.firsts.picture(request, first, Some(image).filter(|image| image.is_hosted && !image.is_lent), self.frame)
+        {
+            image = held;
+        }
         if image.ticket != 0 && request.bitmap {
             return Ok(None);
-        }
-        let mut absent = None;
-        if image.id == 0 && self.proof_appearance.is_none() {
-            for (name, mode) in asks {
-                let used = self.absent.entry(Asked {
-                    name: name.to_string(),
-                    mode: mode.to_string(),
-                    size: [width, height].map(f64::to_bits),
-                    scale: scale.to_bits(),
-                    current,
-                }).or_default();
-                used.set(self.frame);
-                absent = Some(used.clone());
-            }
         }
         if image.id == 0 && request.inline_emoji {
             let Some(dark) = self.proof_appearance else { return Ok(None) };
@@ -707,6 +767,10 @@ impl NamedPictures {
         }
         if hosted || image.is_hosted || is_vector {
             self.grouped.push(id);
+        }
+        if let Some(leaving) = image.leaving() {
+            self.grouped.push(leaving.handle);
+            self.fades.insert(id, leaving);
         }
         Ok(Some(ImageAsset {
             handle: id,
@@ -847,6 +911,7 @@ mod tests {
             optional: false,
             bitmap: false,
             placeholder_gradient: None,
+            first: None,
         }
     }
 
@@ -933,6 +998,83 @@ mod tests {
         RESOLVE.set(previous);
     }
 
+    thread_local! { static SHOWN: Cell<HostPicture> = Cell::new(HostPicture::default()); }
+
+    extern "C" fn shown(_: char_p::Raw, _: char_p::Raw, _: f64, _: f64, _: f64, _: u32) -> HostPicture {
+        SHOWN.get()
+    }
+
+    fn solid(rgba: [u8; 4]) -> crate::desktop::runtime_render::resources::DecodedPicture {
+        crate::desktop::runtime_render::resources::DecodedPicture::rgba(1, 1, &rgba).unwrap()
+    }
+
+    fn hosted(picture: &crate::desktop::runtime_render::resources::DecodedPicture) -> HostPicture {
+        HostPicture { id: picture.handle().unwrap(), width: 24., height: 24., is_hosted: true, ..Default::default() }
+    }
+
+    #[test]
+    fn a_picture_on_the_page_is_asked_for_again_until_the_app_has_another_one() {
+        let _guard = super::super::tests::exclusive();
+        let (old, new) = (solid([255, 0, 0, 255]), solid([0, 255, 0, 255]));
+        let previous = RESOLVE.replace(Some(shown));
+        let mut images = NamedPictures::default();
+        images.session = loom_image_session();
+        let mut image = request();
+        SHOWN.set(hosted(&old));
+        let mut handle = |images: &mut NamedPictures| images.resolve(&mut image, 1., None).unwrap().map(|asset| asset.handle);
+        assert_eq!(handle(&mut images), old.handle().ok());
+        assert!(!images.has_arrived());
+        SHOWN.set(hosted(&new));
+        assert!(images.has_arrived());
+        assert_eq!(handle(&mut images), new.handle().ok());
+        assert!(!images.has_arrived() && !images.is_fading());
+
+        SHOWN.set(HostPicture { leaving: old.handle().unwrap(), leaving_width: 12., leaving_height: 6., arrival: 0.25, ..hosted(&new) });
+        assert!(images.has_arrived());
+        assert_eq!(handle(&mut images), new.handle().ok());
+        let leaving = LeavingPicture { handle: old.handle().unwrap(), size: Size { width: 12., height: 6. }, progress: 0.25 };
+        assert_eq!(images.leaving(new.handle().unwrap()), Some(leaving));
+        assert!(images.is_fading());
+        SHOWN.set(hosted(&new));
+        assert!(images.has_arrived());
+        assert_eq!(handle(&mut images), new.handle().ok());
+        assert!(!images.is_fading());
+
+        SHOWN.set(HostPicture::default());
+        assert!(images.has_arrived());
+        RESOLVE.set(previous);
+    }
+
+    #[test]
+    fn a_view_with_holds_first_keeps_its_first_picture_until_its_name_or_tint_changes() {
+        use loom_render::page_paint::First;
+        let _guard = super::super::tests::exclusive();
+        let pictures = [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]].map(solid);
+        let previous = RESOLVE.replace(Some(shown));
+        let mut images = NamedPictures::default();
+        images.session = loom_image_session();
+        let mut pixel = |name: &'static str, tint, first, supply: HostPicture| {
+            SHOWN.set(supply);
+            let mut image = ImageRequest { name: name.into(), tint_rgba: tint, first, ..request() };
+            images.has_arrived();
+            let handle = images.resolve(&mut image, 1., None).unwrap()?.handle;
+            still::image_rgba(handle).map(|(_, _, rgba)| [rgba[0], rgba[1], rgba[2]])
+        };
+        let [red, green, blue] = pictures.each_ref().map(hosted);
+        let (is_red, is_green, is_blue) = (Some([255, 0, 0]), Some([0, 255, 0]), Some([0, 0, 255]));
+        let held = Some(First::Shown);
+        assert_eq!(pixel("one", None, held, HostPicture { is_lent: true, ..blue }), is_blue);
+        assert_eq!(pixel("one", None, held, red), is_red);
+        assert_eq!(pixel("one", None, held, green), is_red);
+        assert_eq!(pixel("one", None, held, HostPicture::default()), is_red);
+        assert_eq!(pixel("one", Some(0x112233ff), held, green), is_green);
+        assert_eq!(pixel("two", None, held, blue), is_blue);
+        assert_eq!(pixel("one", None, Some(First::Leaving), red), is_green);
+        assert_eq!(pixel("one", None, held, red), is_red);
+        assert_eq!(pixel("one", None, None, green), is_green);
+        RESOLVE.set(previous);
+    }
+
     #[test]
     fn an_arriving_picture_clears_the_portrait_gradient() {
         let _guard = super::super::tests::exclusive();
@@ -999,15 +1141,15 @@ mod tests {
             images.session = loom_image_session();
             let mut request = ImageRequest { name: name.into(), mode: "stretch".into(), inline_emoji, ..request() };
             assert!(images.resolve(&mut request, 2., None).unwrap().is_none());
-            let asked: HashSet<_> = images.absent.keys().map(|asked| (asked.name.as_str(), asked.mode.as_str())).collect();
+            let asked: HashSet<_> = images.asked.keys().map(|asked| (asked.name.as_str(), asked.mode.as_str())).collect();
             assert_eq!(asked, asks.iter().copied().collect());
-            assert!(images.absent.keys().all(|asked| (asked.size, asked.scale) == ([24_f64.to_bits(); 2], 2_f64.to_bits())));
+            assert!(images.asked.keys().all(|asked| (asked.size, asked.scale) == ([24_f64.to_bits(); 2], 2_f64.to_bits())));
             assert!(!images.has_arrived());
             loom_host_page_image_source(Some(supply));
             let arrived = images.has_arrived();
             let asset = images.resolve(&mut request, 2., None).unwrap().unwrap();
             loom_host_page_image_source(None);
-            assert!(arrived && images.absent.is_empty());
+            assert!(arrived && images.asked.values().all(|request| request.answer.id == 7));
             assert_eq!((asset.handle, asset.size.width, asset.size.height), (7, 24., 24.));
         };
         resolved("5368324170671202286", true, &[("emoji:5368324170671202286", "")]);

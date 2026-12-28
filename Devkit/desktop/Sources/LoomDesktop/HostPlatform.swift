@@ -33,9 +33,7 @@ extension Desktop {
         SystemTheme.isDark = application.effectiveAppearance == .dark
         appearance = application.observeAppearance {
             SystemTheme.isDark = application.effectiveAppearance == .dark
-            for window in windows.values {
-                window.perform { window.shown.forEach { $0.followSystemTheme() } }
-            }
+            windows.values.forEach { $0.followSystemTheme() }
         }
         LoomStandardLibrary.reduceMotionSource = (
             current: { Platform.current.accessibility.reduceMotion },

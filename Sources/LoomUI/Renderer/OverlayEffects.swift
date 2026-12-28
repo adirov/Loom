@@ -31,6 +31,7 @@ final class OverlayEffects {
 
     var host: ((_ name: String, _ arguments: [Value], _ call: LoomCall) -> Bool)?
     var count: Int { running.count }
+    var isIdle: Bool { requests.isEmpty && running.isEmpty }
 
     func install(in libraries: LoomLibraries, for document: Document) -> LoomLibraries {
         let names = ["effects.play", "effects.fly"].filter(document.functions.contains)

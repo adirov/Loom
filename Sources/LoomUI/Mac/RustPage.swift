@@ -1669,16 +1669,20 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         return Element.hostedTarget(old, node: Int32(node), props: view.runtime.document.nodes[node].props, locals: locals, style: style, font: leaf.font, foreground: leaf.foreground, kind: leaf.kind)
     }
 
+    private var inspected: [UInt64: (container: String, target: LentRow)] = [:]
     func inspect(_ details: Bool, in container: String? = nil, _ visit: (Element, Int, String) -> Bool) {
         if view.runtime.hasPendingChanges { view.updateNow() }
+        if container != nil { inspected = inspected.filter { $0.value.target.row != nil } }
         var skip = 0
         while var r = answer([.string("inspect"), .int(skip), .int(128), .bool(details)] + (container.map { [.string($0)] } ?? []), geometry: true, allowsPending: true),
               let next = r.count() {
             while !r.isAtEnd {
                 guard let length = r.count(), var record = r.slice(length), let depth = record.count(), let path = record.text(),
-                      let node = record.count(), let direction = record.byte(), let frame = record.rect() else { return }
+                      let identity = record.integer(8), let node = record.count(), let direction = record.byte(), let frame = record.rect() else { return }
                 let proposal = direction & 4 == 0 ? nil : record.size()
-                guard let element = readTarget(&record, node: node, inspecting: true) else { return }
+                let previous = inspected[identity].flatMap { $0.container == container ? $0.target.row : nil }
+                guard let element = readTarget(&record, node: node, keeping: previous, inspecting: true) else { return }
+                if let container { inspected[identity] = (container, LentRow(row: element)) }
                 element.adoptRustFrame(frame, direction: direction, rendered: true, proposal: proposal)
                 if let active = view.activeElement, active.node == element.node, !element.style.id.isEmpty, active.style.id == element.style.id {
                     if !visit(active, depth, path) { return }
@@ -1865,7 +1869,12 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
     }
 
     func surfaceChanged() { if isLive && waiting == nil { sync(.surface) } }
-    func flushPendingSync() { if let waiting, waiting.reason != .surface || !view.runtime.hasPendingChanges { show(waiting.reason, swift: waiting.swift) } }
+    func flushPendingSync(retiring duration: Double = 0) {
+        guard let waiting, waiting.reason != .surface || !view.runtime.hasPendingChanges else { return }
+        if duration.isFinite && duration > 0 { display.removalDuration = duration }
+        show(waiting.reason, swift: waiting.swift)
+        if duration > 0 { display.removalDuration = 0 }
+    }
 
     func sync(_ reason: LoomRustTimes.Reason, swift: Double = 0) {
         guard !isWorking, Thread.isMainThread else { return }

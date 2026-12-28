@@ -234,6 +234,12 @@ pub enum Event<'a> {
     Refresh,
     Animate(Curve),
     Clock(f64),
+    #[cfg(feature = "probe")]
+    ClockLimited {
+        time: f64,
+        limit: usize,
+        remaining: &'a std::sync::atomic::AtomicUsize,
+    },
     Reply {
         request: u64,
         branch: u8,
@@ -2383,7 +2389,13 @@ impl<'a> Session<'a> {
                         turn.action(action, &mut view.locals, 0)?;
                     }
                 }
-                Event::Clock(time) => turn.advance(time)?,
+                Event::Clock(time) => turn.advance(time, None)?,
+                #[cfg(feature = "probe")]
+                Event::ClockLimited { time, limit, remaining } => {
+                    let mut budget = limit;
+                    turn.advance(time, Some(&mut budget))?;
+                    remaining.store(budget, std::sync::atomic::Ordering::Relaxed);
+                }
                 Event::Reply {
                     request,
                     branch,
