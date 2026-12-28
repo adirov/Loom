@@ -1259,6 +1259,16 @@ impl<'doc> Page<'doc> {
         }
     }
 
+    pub fn follow_other_page(&mut self, offset: Option<Option<f64>>) -> Result<()> {
+        if offset.flatten().is_some_and(|offset| !offset.is_finite()) {
+            return Err(Error::InvalidReference);
+        }
+        if self.layout.follow_other_page(offset) {
+            self.show_rows_again();
+        }
+        Ok(())
+    }
+
     pub fn slide_rows(&mut self, slides: impl IntoIterator<Item = (crate::identity::InstanceId, crate::display::RowSlide)>) {
         if self.layout.slide_rows(slides) {
             self.show_rows_again();
