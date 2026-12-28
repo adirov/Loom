@@ -245,28 +245,6 @@ public struct Expr: Hashable {
         link(&exprs, facts)
     }
 
-    func start(before local: Int) -> Expr? {
-        guard let join = code.last else { return nil }
-        var made: [Int] = [], same = 0
-        for (index, instruction) in code.dropLast().enumerated() {
-            switch instruction {
-            case .push, .slot, .field, .binary, .concat, .call(.str, _): if same == index { same += 1 }
-            case let .local(read): if same == index, read < local { same += 1 }
-            default: break
-            }
-            guard made.count >= instruction.popCount else { return nil }
-            made.removeLast(instruction.popCount)
-            made.append(index)
-        }
-        guard made.count == join.popCount, let last = made.dropLast().lastIndex(where: { $0 < same }) else { return nil }
-        let start = Array(code[...made[last]])
-        switch join {
-        case .binary(.add): return Expr(code: start)
-        case .concat: return Expr(code: start + [.concat(UInt16(last + 1))])
-        default: return nil
-        }
-    }
-
     static func link(_ exprs: inout [Expr], _ facts: Facts) {
         let callers = facts.callers, edges = facts.edges
         guard !callers.isEmpty else { return }

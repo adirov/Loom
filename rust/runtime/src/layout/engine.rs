@@ -242,7 +242,7 @@ impl Layout {
             pass.revisit_deferred_stacks();
         }
         pass.hold_hidden_pages(root);
-        if pass.holds_hidden_pages {
+        if !pass.parked.is_empty() {
             pass.reveal_pending_pages(root);
         }
         if !pass.boundaries.is_empty() {
@@ -1290,6 +1290,7 @@ impl<M: Measurer> Pass<'_, M> {
         }
         if !self.n(e).has(bit::PENDING)
             && same_size(old, frame)
+            && (self.n(e).kind != Kind::Text || self.host.text_size_only() || self.n(e).text_width == width_key(max(0.0, frame.width - padding.horizontal())))
             && !(self.n(e).kind == Kind::HScroll && self.has_pending_page(e))
         {
             self.put(e, frame);
@@ -1388,7 +1389,9 @@ impl<M: Measurer> Pass<'_, M> {
                 self.host.image(&self.l.tree, e)
             }
             Kind::Media => {
-                if s.height.is_nan()
+                let fills = inner.height.is_finite() && (s.max_height == INF || s.grow > 0.0 && self.host_kind(e) == Some(Kind::VStack));
+                let fits = inner.width.is_finite() && s.max_width == INF && s.aspect > 0.0;
+                if s.height.is_nan() && !fills && !fits
                     && let Some(m) = self.host.media(&self.l.tree, e, inner)
                 {
                     return m;

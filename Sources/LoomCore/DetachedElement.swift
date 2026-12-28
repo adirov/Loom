@@ -83,9 +83,7 @@ extension Element {
                     case .binding:
                         style.apply(.value, value)
                         if row.kind == .text || row.kind == .textField || row.kind.isFieldInput { style.apply(.text, value) }
-                    case .svg:
-                        style.vector = value.asInt.flatMap { vectors.indices.contains($0) ? vectors[$0] : nil }
-                    default: style.apply(key, value)
+                    default: style.apply(key, value, vectors: vectors)
                     }
                 }
             }
@@ -110,25 +108,81 @@ extension Element {
         (needsLayout, subtreeNeedsLayout) = (false, false)
     }
 
-    package func adoptPageFrames(_ reader: inout LoomRustReader, ancestors: Bool = false, runtime: LoomRuntime? = nil, pose: ((Element) -> Void)? = nil) -> Bool {
+    package func adoptPageFrames(_ reader: inout LoomRustReader, ancestors: Bool = false, runtime: LoomRuntime? = nil, placed: Bool = false, pose: ((Element) -> Void)? = nil) -> Bool {
         guard reader.count() == Int(node), reader.byte() == kind.rawValue,
               let flags = reader.byte(), let choice = reader.count(), let frame = reader.rect() else { return false }
+        let was = (storedDirection, self.frame)
         adoptRustFrame(frame, direction: flags, choice: choice)
+        if was != (storedDirection, frame) { touchToRoot() }
         if ancestors, style.disabled != (flags & 8 != 0) { updateStyle { $0.disabled = flags & 8 != 0 } }
         if hasExtendedStyle { pose?(self) }
         if ancestors { return reader.isAtEnd || parent?.adoptPageFrames(&reader, ancestors: true, pose: pose) == true }
-        #if LOOM_NO_SWIFT_ENGINE && LOOM_PORTABLE
-        rendered = true
+        if runtime != nil { rendered = true }
         if flags & 4 != 0 {
             guard let content = reader.size(), let x = reader.double(), let y = reader.double(), let lead = reader.double() else { return false }
-            _ = adoptRustScroll(content: content, size: frame.size, offset: CGPoint(x: x, y: y))
-            if kind == .scroll { sticksToBottom = flags & 16 != 0 }
+            if placed {
+                guard let id = reader.integer(8) else { return false }
+                scrollInstance = id; sticksToBottom = flags & 128 != 0
+            }
+            contentSize = content; scrollOffset = CGPoint(x: x, y: y)
             contentLead = lead
         }
-        if flags & 8 != 0 {
-            guard let runtime, let lo = reader.count(), let hi = reader.count(), lo <= hi, let pin = reader.count(),
+        var measurement: (CGSize, CGSize, MeasureWidthRange)?
+        if flags & 16 != 0 {
+            guard let proposal = reader.size(), let answer = reader.size(), let range = reader.byte().flatMap(MeasureWidthRange.init(rawValue:)) else { return false }
+            measurement = (proposal, answer, range)
+        }
+        var placedTextWidth: Float?
+        defer {
+            if placed { needsLayout = false; subtreeNeedsLayout = false }
+            if let (proposal, answer, range) = measurement { setMeasurement(proposal, answer, range) }
+            else if placed { measuredFor = nil }
+            if let placedTextWidth { textMeasureWidth = placedTextWidth }
+        }
+        if placed && kind == .text {
+            guard let width = reader.double() else { return false }
+            placedTextWidth = Float(width)
+        }
+        if flags & 32 != 0 {
+            guard let shown = reader.count(), let keep = reader.count(), let offset = reader.double(), let reveal = reader.double(), let shift = reader.double(), let measures = reader.byte() else { return false }
+            pagerShown = Int(Int32(truncatingIfNeeded: shown))
+            pagerKeep = Int(Int32(truncatingIfNeeded: keep))
+            pagerOffset = offset
+            revealAnimationFrom = reveal
+            setPagerShift(shift)
+            measuresPages = measures != 0
+        }
+        if flags & 64 != 0 {
+            guard let columns = reader.count() else { return false }
+            if columns > 0 {
+                guard let cell = reader.double(), let gap = reader.double(), let rowGap = reader.double(),
+                      let width = reader.double(), let height = reader.double() else { return false }
+                gridGeometry = GridGeometry(columns: columns, cellWidth: cell, spacing: gap, rowSpacing: rowGap, width: width, cellHeight: height)
+            } else { gridGeometry = nil }
+            guard let base = reader.double(), let total = reader.double(), let estimate = reader.double(), let header = reader.double(),
+                  let count = reader.count(), var positions = reader.slice(8 * count), var heights = reader.slice(8 * count) else { return false }
+            if isLazy {
+                guard count == rowCount else { return false }
+                rowOffsets = (0..<count).compactMap { _ in positions.double().map { CGFloat($0) } }
+                rowHeights = (0..<count).compactMap { _ in heights.double().map { CGFloat($0) } }
+                (lazyState.listBase, totalHeight, estimatedRowHeight, estimatedHeaderHeight) = (base, total, estimate, header)
+                offsetsValid = true
+            }
+        }
+        if let runtime, flags & 8 != 0 {
+            if placed {
+                guard let id = reader.integer(8), let pins = reader.byte() else { return false }
+                lazyState.pageInstance = id
+                lazyState.pinsHeaders = pins != 0
+                if pins != 0 {
+                    lazyState.headerPage = runtime.pageSession
+                    lazyState.headerScroll = sequence(first: self, next: { $0.layoutParent }).first(where: { $0.kind.isScroll })
+                    lazyState.headerOffset = lazyState.headerScroll?.scrollOffset.y ?? 0
+                } else { lazyState.headerPage = nil }
+            }
+            guard let lo = reader.count(), let hi = reader.count(), lo <= hi, let pin = reader.count(),
                   let dy = reader.double(), let count = reader.count() else { return false }
-            renderedRange = lo..<hi
+            renderedRange = isConcealed ? 0..<0 : lo..<hi
             headerPin = pin < rowCount ? (pin, CGFloat(dy)) : nil
             var indices: [Int] = []
             for _ in 0..<count {
@@ -143,12 +197,12 @@ extension Element {
             }
             for index in indices {
                 let row = isLazy ? runtime.realize(self, row: index) : children.indices.contains(index) ? children[index] : nil
-                guard row?.adoptPageFrames(&reader, runtime: runtime) == true else { return false }
+                guard row?.adoptPageFrames(&reader, runtime: runtime, placed: placed) == true else { return false }
             }
+            if isLazy { storedChildren = indices.compactMap { lazyRows?[$0] } }
             return true
         }
-        #endif
-        return children.allSatisfy { $0.adoptPageFrames(&reader, runtime: runtime, pose: pose) }
+        return children.allSatisfy { $0.adoptPageFrames(&reader, runtime: runtime, placed: placed, pose: pose) }
     }
 
     package func adoptRustFrame(_ rect: CGRect, direction: UInt8, choice: Int? = nil, rendered: Bool? = nil, proposal: CGSize? = nil) {

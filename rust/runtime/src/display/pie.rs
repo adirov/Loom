@@ -71,7 +71,18 @@ pub struct PieParticlePlacement {
     pub alpha: f64,
 }
 
+pub struct PieTextLayout {
+    pub width: f64,
+    pub size: f32,
+    pub cells: Vec<[f64; 2]>,
+    pub rolling: Option<Vec<(String, f64)>>,
+}
+
 pub struct PieLabels<'a> {
+    pub total: f64,
+    pub badge: Option<(&'a str, f64)>,
+    pub leaving: bool,
+    pub fitted: &'a std::sync::OnceLock<Box<PieTextLayout>>,
     pub layout: PieLayout,
     pub percentages: Vec<(String, f64, [f64; 2])>,
     pub text: &'a str,
@@ -155,6 +166,7 @@ pub(super) struct Motion {
     drifted: f64,
     time: f64,
     arts: Vec<(usize, u32)>,
+    fitted: std::sync::OnceLock<Box<PieTextLayout>>,
 }
 
 impl Default for Motion {
@@ -173,6 +185,7 @@ impl Default for Motion {
             drifted: 0.,
             time: 0.,
             arts: Vec::new(),
+            fitted: Default::default(),
         }
     }
 }
@@ -201,6 +214,7 @@ impl Motion {
         let still = now.is_none();
         let time = now.unwrap_or_default();
         self.time = time;
+        self.fitted.take();
         let is_new = self
             .previous
             .as_ref()
@@ -434,6 +448,10 @@ impl Command {
         let bubble_backdrop = BackdropFilter::window_card(&page.theme);
         let bubble_plate = bubble_backdrop.plate().unwrap_or_else(|| page.theme.token("card"));
         Some(PieLabels {
+            total,
+            badge: motion.bubble.as_ref().map(|b| (b.badge.text.as_str(), b.opacity(motion.time))),
+            leaving: motion.leaving.is_some(),
+            fitted: &motion.fitted,
             layout,
             percentages,
             text: &pie.text,

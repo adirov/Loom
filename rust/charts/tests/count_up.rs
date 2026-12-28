@@ -43,3 +43,14 @@ fn a_count_that_leaves_the_numbers_is_an_error() {
     let far = |a, b| items(&[("a", a), ("b", b)]);
     assert_eq!(CountUp::default().begin(&far(i64::MAX, 0), &far(-1, 0), 0.0), Err(Error::OutOfRange));
 }
+
+#[test]
+fn a_new_pie_drops_old_counts_and_follows_the_first_duplicate() {
+    let mut counting = started();
+    let data = items(&[("x", 10), ("x", 50), ("y", 30)]);
+    counting.begin(&data, &[], 0.).unwrap();
+    assert_eq!(counting.counts().len(), 1);
+    assert_eq!(counting.counts()["x"].value, 29);
+    assert_eq!(counting.advance(&data, LATE), Ok(true));
+    assert!(!counting.is_running());
+}

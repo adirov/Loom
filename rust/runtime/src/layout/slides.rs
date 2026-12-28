@@ -276,7 +276,7 @@ const FARTHEST_INK: f64 = 60.;
 
 pub(crate) fn ink_margin(kind: Kind, frame: crate::model::Frame) -> Option<f64> {
     match kind {
-        Kind::Media => Some(FARTHEST_INK),
+        Kind::Media | Kind::Image => Some(FARTHEST_INK),
         Kind::Text => Some((frame.height / 4.).min(FARTHEST_INK)),
         _ => None,
     }

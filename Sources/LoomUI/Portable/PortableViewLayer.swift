@@ -7,6 +7,10 @@ import LoomNavigation
 
 public final class LoomViewLayer: SimpleLayer {
     private unowned let view: LoomHostView
+    var slotPose: LoomTransform3D?
+    fileprivate var placedSlot: LoomTransform? {
+        slotPose.map { LoomTransform(a: $0.m11, b: $0.m12, c: $0.m21, d: $0.m22, tx: $0.m41, ty: $0.m42) }
+    }
 
     fileprivate init(_ view: LoomHostView) {
         self.view = view
@@ -14,14 +18,14 @@ public final class LoomViewLayer: SimpleLayer {
         keeper = view
         cornerCurve = .continuous
         view.pose = { [weak self] in
-            guard let self, self.runs != nil || self.keyframes != nil || self.press != nil || self.isConcealed || self.isBackfaceHidden || !self.placedTransform.isIdentity else { return nil }
+            guard let self, self.slotPose != nil || self.runs != nil || self.keyframes != nil || self.press != nil || self.isConcealed || self.isBackfaceHidden || !self.placedTransform.isIdentity else { return nil }
             let transforms = self.cullsBackface || self.runs?.pose.shows("transform") == true
             let own = self.restingFrame, moved = self.transformedFrame(around: transforms ? self.anchorPoint : .zero), played = self.keyframes?.pose, pressed = self.press?.pose ?? LoomLayerKeyframes.Pose()
             let grown = transforms ? self.shownScale : played?.scale ?? CGSize(width: 1, height: 1), opacity = self.isConcealed || self.isBackfaceHidden ? 0 : self.playedOpacity
             let offset = CGPoint(x: moved.midX - own.midX + (played?.offset.x ?? 0) + pressed.offset.x, y: moved.midY - own.midY + (played?.offset.y ?? 0) + pressed.offset.y)
             let scale = CGSize(width: grown.width * pressed.scale.width, height: grown.height * pressed.scale.height)
             let content = self.shownContent, size = content == nil ? nil : self.runFrame.size
-            guard let followed = self.runs?.pose.followed?.transform else { return LoomHostViewPose(opacity: opacity, offset: offset, scale: scale, size: size, content: content) }
+            guard let followed = self.placedSlot else { return LoomHostViewPose(opacity: opacity, offset: offset, scale: scale, size: size, content: content) }
             let center = LoomPoint(x: own.midX + offset.x, y: own.midY + offset.y).applying(followed)
             return LoomHostViewPose(opacity: opacity, offset: CGPoint(x: center.x - own.midX, y: center.y - own.midY), scale: CGSize(width: scale.width * abs(followed.a), height: scale.height * abs(followed.d)), size: size, content: content)
         }
@@ -196,9 +200,9 @@ public extension LoomHostView {
     }
 
     private var placedClips: (viewport: CGRect?, rounded: [LoomRoundedClip]) {
-        let followed = (backing as? LoomViewLayer)?.runs?.pose.followed
+        let followed = (backing as? LoomViewLayer)?.placedSlot
         if followed == nil, clipLag == nil, let slid, let clips = (superview as? LoomView)?.clips(of: self, slid: slid) { return clips }
-        return lagging(followed?.viewport ?? viewport, followed.map { place in roundedClips.map { $0.moved(to: LoomRect($0.rect).applying(place.transform).cgRect) } } ?? roundedClips)
+        return lagging(viewport, followed.map { place in roundedClips.map { $0.moved(to: LoomRect($0.rect).applying(place).cgRect) } } ?? roundedClips)
     }
 
     private func lagging(_ viewport: CGRect?, _ rounded: [LoomRoundedClip]) -> (viewport: CGRect?, rounded: [LoomRoundedClip]) {
@@ -213,7 +217,7 @@ extension LoomHostView {
     var madeLayer: SimpleLayer? { (self as? LoomLayerView)?.hosted ?? (backing as? LoomViewLayer) }
 
     func stopFollowing() {
-        for key in [LoomFollowedKeyframes.key, LoomFollowedKeyframes.fadeKey] { madeLayer?.removeAnimation(forKey: key) }
+        (madeLayer as? LoomViewLayer)?.slotPose = nil
     }
 
     func glide(_ slides: Bool = true, _ move: () -> Void) {

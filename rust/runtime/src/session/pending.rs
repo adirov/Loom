@@ -64,6 +64,13 @@ impl FrameState {
 }
 
 impl Session<'_> {
+    pub fn pending_awaits(&self) -> impl ExactSizeIterator<Item = (u64, bool, bool, &str)> + '_ {
+        self.frame.pending.calls.iter().map(|(&id, call)| {
+            let owner = call.exclusive.as_ref().and_then(|key| key.2.as_deref()).unwrap_or("");
+            (id, call.exclusive.is_some(), call.deadline.is_finite(), owner)
+        })
+    }
+
     pub fn set_default_await_timeout(&mut self, seconds: f64) -> Result<()> {
         if !seconds.is_finite() || seconds <= 0.0 {
             return Err(Error::Limit("await deadline"));
@@ -254,7 +261,7 @@ impl Turn<'_, '_> {
             if fail.is_none() {
                 fail = match self.hosts.get(*f, Kind::Async, args.len(), self.trust) {
                     Ok(_) => None,
-                    Err(Error::UnboundFunction(_)) => Some("unimplemented"),
+                    Err(Error::UnboundFunction(_)) if self.trust == Trust::App => Some("unimplemented"),
                     Err(_) => Some("denied"),
                 };
             }
@@ -302,6 +309,7 @@ impl Turn<'_, '_> {
             #[cfg(feature = "probe")]
             let clock_order = self.next_clock_order()?;
             self.state.effects.push(Effect::Await {
+                direct: false,
                 request: id,
                 branch: i as u8,
                 function,
@@ -399,6 +407,7 @@ impl Turn<'_, '_> {
         time: f64,
         before_order: Option<u64>,
         mut remaining: Option<&mut usize>,
+        window: bool,
     ) -> Result<()> {
         if !time.is_finite() || time < self.state.pending.now {
             return Err(Error::InvalidReference);
@@ -410,7 +419,7 @@ impl Turn<'_, '_> {
                 break;
             }
             self.charge_clock_delivery(&mut remaining)?;
-            self.state.pending.now = delivery.time;
+            self.state.pending.now = if window { time } else { delivery.time };
             let id = delivery.id;
             if delivery.timer {
                 self.fire_timer(id)?;

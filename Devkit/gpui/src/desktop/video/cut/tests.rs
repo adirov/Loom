@@ -1,5 +1,10 @@
 use super::*;
-use crate::desktop::video::tests::{Run, format, frame_count, has_encoder, quarters_of};
+use crate::desktop::{
+    media::tests::fixture,
+    movie::{loom_movie_finish, loom_movie_frame, loom_movie_sound, loom_movie_start},
+    still::LoomMovieFormat,
+    video::tests::{Run, format, frame_count, has_encoder, quarters_of},
+};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -57,15 +62,7 @@ impl Film {
     }
 
     fn cut_to(&self, path: PathBuf, view: LoomVideoView, range: LoomVideoRange) -> Piece {
-        let id = {
-            let mut next = NEXT.lock().unwrap();
-            *next += 1;
-            *next
-        };
-        let (sender, end) = channel();
-        ENDS.lock().unwrap().insert(id, sender);
-        assert!(loom_video_cut(id, text(self.path()).as_ref(), text(&path).as_ref(), view, range, on_end));
-        Piece { id, path, end }
+        Piece::new(path, |id, output| loom_video_cut(id, text(self.path()).as_ref(), output, view, range, on_end))
     }
 }
 
@@ -76,6 +73,18 @@ struct Piece {
 }
 
 impl Piece {
+    fn new(path: PathBuf, start: impl FnOnce(u32, char_p::Ref<'_>) -> bool) -> Self {
+        let id = {
+            let mut next = NEXT.lock().unwrap();
+            *next += 1;
+            *next
+        };
+        let (sender, end) = channel();
+        ENDS.lock().unwrap().insert(id, sender);
+        assert!(start(id, text(&path).as_ref()));
+        Self { id, path, end }
+    }
+
     fn is_done(&self) -> bool {
         self.end.recv_timeout(Duration::from_secs(60)).unwrap()
     }
@@ -135,6 +144,59 @@ fn a_cut_and_its_still_show_the_same_part_in_every_direction() {
             let cut = shown(&piece.path, SECOND / 2, plain).unwrap();
             assert_eq!(corners(&cut, sides[0], sides[1]), wanted, "cut {name} {turns} {mirrored}");
         }
+    }
+}
+
+#[test]
+fn a_film_with_sound_is_shown_like_one_without() {
+    if !has_encoder(CodecSubtypes::VideoFormatH264()) {
+        return;
+    }
+    let path = std::env::temp_dir().join(format!("loom-cut-{}-sound.mp4", std::process::id()));
+    let _ = fs::remove_file(&path);
+    let format = LoomMovieFormat { width: WIDTH, height: HEIGHT, turn: 0, sound_rate: 48_000, bit_rate: 1_000_000, bt601: false, full_range: false };
+    let film = Piece::new(path, |id, path| loom_movie_start(id, path, format, on_end));
+    let area = (WIDTH * HEIGHT) as usize;
+    for index in 0..20 {
+        let planes = [vec![index as u8 * 10 + 30; area], vec![128; area / 2]].concat();
+        assert_eq!(loom_movie_frame(film.id, planes.as_slice().into(), index * SECOND / 10), 0);
+        assert_eq!(loom_movie_sound(film.id, vec![0; 9_600].as_slice().into()), 0);
+    }
+    loom_movie_finish(film.id, 2 * SECOND);
+    assert!(film.is_done());
+    for index in [0, 7, 19] {
+        let rgba = shown(&film.path, index * SECOND / 10, whole()).expect("a picture");
+        let (found, wanted) = (rgba[(area / 2 + WIDTH as usize / 2) * 4], (index * 10 + 14) * 255 / 219);
+        assert!(found.abs_diff(wanted as u8) <= 5, "{index}: {found}, not {wanted}");
+    }
+}
+
+#[test]
+fn a_webm_film_is_shown() {
+    let film = Piece { id: 0, path: std::env::temp_dir().join(format!("loom-cut-{}-sample.webm", std::process::id())), end: channel().1 };
+    fs::copy(fixture("sample.webm"), &film.path).unwrap();
+    if loom_video_info(text(&film.path).as_ref()).width == 0 {
+        return;
+    }
+    let (sender, stills) = channel();
+    let path = film.path.clone();
+    thread::spawn(move || sender.send(shown(&path, SECOND / 2, LoomVideoView { width: 64., height: 48., out_width: 64, out_height: 48, ..whole() })));
+    let rgba = stills.recv_timeout(Duration::from_secs(60)).expect("an answer").expect("a picture");
+    let corner = &rgba[(42 * 64 + 56) * 4..][..3];
+    assert!(corner.iter().zip([0, 255, 255]).all(|(a, b)| a.abs_diff(b) < 12), "{corner:?}");
+}
+
+#[test]
+fn a_vp9_film_is_shown_at_the_asked_time() {
+    let film = Piece { id: 0, path: std::env::temp_dir().join(format!("loom-cut-{}-vp9-long.mp4", std::process::id())), end: channel().1 };
+    fs::copy(fixture("vp9-long.mp4"), &film.path).unwrap();
+    if loom_video_info(text(&film.path).as_ref()).width == 0 {
+        return;
+    }
+    let view = LoomVideoView { width: 64., height: 48., out_width: 64, out_height: 48, ..whole() };
+    for index in [0, 1, 20, 45, 59] {
+        let found = shown(&film.path, (2 * index + 1) * SECOND / 60, view).expect("a picture")[0];
+        assert!(found.abs_diff((index * 3 * 255 / 219) as u8) <= 5, "{index}: {found}");
     }
 }
 

@@ -91,7 +91,7 @@ final class OuterValueRowTests: XCTestCase {
             done += 1
         }
         _ = runtime.flush()
-        LayoutEngine(measurer: ListDiffFuzzTests.Measurer()).layout(runtime.root, in: CGSize(width: 400, height: 400))
+        LoomHostLayout(measurer: ListDiffFuzzTests.Measurer()).placePage(runtime, in: CGSize(width: 400, height: 400))
     }
 
     private func state(_ runtime: LoomRuntime) throws -> [String: Value] {

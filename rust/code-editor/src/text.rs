@@ -71,6 +71,14 @@ pub(crate) fn is_newline(character: &str) -> bool {
     }
 }
 
+pub(crate) fn is_uppercase(character: &str) -> bool {
+    if let [byte] = character.as_bytes() {
+        return byte.is_ascii_uppercase();
+    }
+    character.chars().flat_map(char::to_uppercase).eq(character.chars())
+        && character.chars().flat_map(char::to_lowercase).ne(character.chars())
+}
+
 pub(crate) fn has_prefix(text: &str, prefix: &str) -> bool {
     let mut parts = loom_strings::characters(text);
     loom_strings::characters(prefix).all(|expected| parts.next() == Some(expected))

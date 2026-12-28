@@ -64,7 +64,7 @@ impl Page<'_> {
         surface: Surface,
         host: &mut (impl TextHost + AccessHost),
     ) -> Result<Outcome<'static>> {
-        let place = self.field_place(instance);
+        let place = instance as usize;
         let targets = self.interaction.as_ref().ok_or(Error::PageFault)?.view.targets();
         let busy = targets.get(instance as usize).is_some_and(|target| target.control.busy);
         let mut outcome = Outcome::default();
@@ -88,6 +88,11 @@ impl Page<'_> {
             Typed::Text(text) | Typed::Paste(text) => {
                 let typed = entry.type_text(text, busy, true, rules).map_err(|_| Error::InvalidReference)?;
                 if let Some(time) = typed {
+                    outcome.handled = true;
+                    outcome.reports.push((place, Report::Time(time)));
+                    if self.reports_edits {
+                        return Ok(outcome);
+                    }
                     let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
                     let captured = state.controls.capture(&mut self.session);
                     let identity = self.session.instances()[instance as usize].identity;
@@ -99,8 +104,6 @@ impl Page<'_> {
                         self.present_with_field(surface, host, false, None, Some(captured))?;
                         self.leave_unseen_focus(host)?;
                     }
-                    outcome.handled = true;
-                    outcome.reports.push((place, Report::Time(time)));
                 }
             }
             _ => {}

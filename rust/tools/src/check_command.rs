@@ -1,6 +1,6 @@
 use crate::arguments::{Arguments, OPTIONS};
 use crate::{
-    check::{Environment, Report, input_files},
+    check::{Environment, Report, input_files, report_path},
     docs::quote,
 };
 use std::{
@@ -19,23 +19,43 @@ fn check_path(path: &Path) -> std::io::Result<PathBuf> {
     path.canonicalize()
 }
 
+enum Input<'a> {
+    Argument(&'a Path),
+    Registered(&'a Path),
+}
+
 fn named_inputs(
-    requested: &Path,
+    input: Input<'_>,
     resolved: &Path,
     paths: &mut BTreeMap<PathBuf, PathBuf>,
 ) -> Result<Vec<PathBuf>, String> {
     let files = input_files(resolved)?;
-    if resolved.is_file() {
-        let shown = std::path::absolute(requested).map_err(|e| e.to_string())?;
-        if shown != resolved
-            && !shown.components().any(|part| part == Component::ParentDir)
-            && let Some(folder) = shown.parent()
-        {
-            paths.extend(
-                files
-                    .iter()
-                    .filter_map(|file| Some((file.clone(), folder.join(file.file_name()?)))),
-            );
+    if !resolved.is_file() {
+        return Ok(files);
+    }
+    let requested = match input {
+        Input::Registered(_) if cfg!(target_os = "macos") => return Ok(files),
+        Input::Argument(path) | Input::Registered(path) => path,
+    };
+    let absolute = std::path::absolute(requested).map_err(|e| e.to_string())?;
+    let path = if absolute
+        .components()
+        .any(|part| part == Component::ParentDir)
+    {
+        resolved
+    } else {
+        &absolute
+    };
+    if (path != resolved || cfg!(target_os = "macos"))
+        && let Some(folder) = path.parent()
+    {
+        for file in &files {
+            if let Some(name) = file.file_name() {
+                let shown = report_path(folder.join(name));
+                if shown != *file {
+                    paths.insert(file.clone(), shown);
+                }
+            }
         }
     }
     Ok(files)
@@ -61,14 +81,14 @@ fn outcome(
 
 fn target(
     env: &Environment,
-    requested: &Path,
+    input: Input<'_>,
     path: &Path,
     fix: bool,
     dry: bool,
     json: bool,
 ) -> Result<(bool, String), String> {
     let mut names = BTreeMap::new();
-    let files = named_inputs(requested, path, &mut names)?;
+    let files = named_inputs(input, path, &mut names)?;
     let folder = if path.is_file() {
         path.parent().unwrap_or(path)
     } else {
@@ -86,19 +106,27 @@ fn check(args: &[String], json: bool) -> Result<(bool, String), String> {
     if dry && !fix {
         return Err("--dry-run needs --fix".into());
     }
-    let config = parsed.runtime_environment()?;
-    let env = config.env;
-    let repo = config.root.as_deref();
-    let words = parsed.words;
-    let raw = words.first().copied().unwrap_or(".");
-    if let Some(root) = repo
-        && (words.is_empty() || !Path::new(raw).exists())
-    {
-        return repository(&env, root, words.first().copied(), fix, dry, json);
+    let mut config = parsed.runtime_environment()?;
+    let id = parsed.words.first().copied();
+    if id.is_none_or(|name| !Path::new(name).exists()) {
+        if id.is_some() {
+            config = config.discover_repository()?;
+        }
+        if let Some(root) = config.root.as_deref() {
+            return repository(&config.env, root, id, fix, dry, json);
+        }
     }
+    let raw = id.unwrap_or(".");
     let path =
         check_path(Path::new(raw)).map_err(|_| format!("screen or path not found: {raw}"))?;
-    target(&env, Path::new(raw), &path, fix, dry, json)
+    target(
+        &config.env,
+        Input::Argument(Path::new(raw)),
+        &path,
+        fix,
+        dry,
+        json,
+    )
 }
 
 pub fn run(args: &[String]) -> ExitCode {
@@ -132,14 +160,14 @@ fn repository(
     dry: bool,
     json: bool,
 ) -> Result<(bool, String), String> {
-    let screens = crate::files::screens(root, true);
+    let screens = crate::files::matching_screens(root, true, id);
     if let Some(id) = id {
         let path = screens
             .get(id)
             .ok_or_else(|| format!("screen or path not found: {id}"))?;
         return target(
             env,
-            path,
+            Input::Registered(path),
             &check_path(path).map_err(|e| e.to_string())?,
             fix,
             dry,
@@ -153,7 +181,7 @@ fn repository(
     let mut names = BTreeMap::new();
     for file in screens.into_values() {
         let path = check_path(&file).map_err(|e| e.to_string())?;
-        files.extend(named_inputs(&file, &path, &mut names)?);
+        files.extend(named_inputs(Input::Registered(&file), &path, &mut names)?);
     }
     files.sort();
     let report = env.run_files(&files, root, fix, dry)?;

@@ -40,6 +40,13 @@ final class AccessibilityInfoTests: XCTestCase {
         XCTAssertEqual(["button", "buttonWithChildren", "group", "groupWithChildren", ""].map(LoomAccessibilityRole.exposesChildren), [false, true, false, true, false])
     }
 
+    func testRustAccessibilityRolesDecodeInternalRoles() {
+        XCTAssertEqual(LoomAccessibilityRole(rawValue: 16), .scrollBar)
+        XCTAssertEqual(LoomAccessibilityRole(rawValue: 17), .codeField)
+        XCTAssertEqual(LoomAccessibilityRole(rawValue: 18), .timePicker)
+        XCTAssertEqual(LoomAccessibilityRole(rawValue: 19), .tokens)
+    }
+
     func testEveryControlHasItsRole() throws {
         let views: [(String, LoomAccessibilityRole?)] = [
             ("Text(\"Hi\")", .staticText), ("Button(\"Go\") { }", .button), ("Toggle($on)", .checkBox), ("Slider(value: $v)", .slider),

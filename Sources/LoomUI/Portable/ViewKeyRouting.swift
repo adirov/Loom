@@ -18,6 +18,7 @@ public extension LoomView {
 
     @discardableResult
     func handleTaking(_ name: String, _ arguments: [Value] = [], directInput: Bool = false) -> Bool {
+        if name == "key" || name == "fieldKey", !LoomDocumentModal.allowsKeys(self) { return false }
         let outer = eventPassed
         eventPassed = false
         defer { eventPassed = outer }

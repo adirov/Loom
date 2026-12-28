@@ -294,8 +294,7 @@ pub(crate) fn call(
                 (0, first)
             };
             let count = hi.saturating_sub(lo).clamp(0, COLLECTION_LIMIT as i64);
-            let items: Vec<_> = (0..count).map(|i| Int(lo + i)).collect();
-            arena.list(&items)?
+            arena.import_items(None, count as usize, |_, i| Ok(Int(lo + i as i64)))?
         }
         16 => list.first().copied().unwrap_or(Null),
         17 => list.last().copied().unwrap_or(Null),
@@ -310,8 +309,19 @@ pub(crate) fn call(
                 Record(id) if field.is_some() => v.record(id)?.0.len(),
                 _ => 0,
             };
-            let mut sum = Int(0);
-            for i in 0..count {
+            let mut total = 0i64;
+            let mut start = 0;
+            if field.is_none() {
+                while let Some(&Int(n)) = list.get(start) {
+                    let Some(next) = total.checked_add(n) else {
+                        break;
+                    };
+                    total = next;
+                    start += 1;
+                }
+            }
+            let mut sum = Int(total);
+            for i in start..count {
                 let v = Values { constants, arena };
                 let term = match a {
                     List(range) => {
@@ -337,8 +347,12 @@ pub(crate) fn call(
             sum
         }
         20 if matches!(a, String(_)) => return text::call(constants, arena, op, args),
-        20 if matches!(a, List(_)) && list.len() <= 1 => a,
-        20 => arena.list(&list.iter().rev().copied().collect::<Vec<_>>())?,
+        20 => match a {
+            List(_) if list.len() <= 1 => a,
+            List(_) if list.len() > COLLECTION_LIMIT => Null,
+            List(range) => arena.reversed_list(constants, range)?,
+            _ => arena.empty_list(),
+        },
         21 => {
             let List(mut range) = a else { return Ok(Null) };
             let len = i64::from(range.count);
@@ -360,14 +374,32 @@ pub(crate) fn call(
         25 => Bool(!v.truth(a)?),
         26 => {
             let i = v.integer(a).unwrap_or(0);
-            let text = if i < 0 {
-                format!("-{:x}", i.unsigned_abs())
-            } else {
-                format!("{i:x}")
-            };
-            arena.string(text)?
+            let mut digits = [0; 17];
+            let mut start = digits.len();
+            let mut n = i.unsigned_abs();
+            loop {
+                start -= 1;
+                digits[start] = b"0123456789abcdef"[(n & 15) as usize];
+                n >>= 4;
+                if n == 0 {
+                    break;
+                }
+            }
+            if i < 0 {
+                start -= 1;
+                digits[start] = b'-';
+            }
+            arena.push_text(std::str::from_utf8(&digits[start..]).unwrap())?
         }
-        28 => Int(text::text(v, a)?.encode_utf16().count() as i64),
+        28 => {
+            let source = text::text(v, a)?;
+            let units = if source.len() < 8 {
+                source.encode_utf16().count()
+            } else {
+                text::utf16_count(&source)
+            };
+            Int(units as i64)
+        }
         46 | 47 => {
             let (String(text), String(part)) = (a, b) else {
                 return Ok(Null);

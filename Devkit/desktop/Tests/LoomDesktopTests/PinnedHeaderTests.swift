@@ -199,7 +199,7 @@ final class PinnedHeaderTests: XCTestCase {
                 XCTAssertGreaterThan(conditionals.count, 4)
                 for e in conditionals {
                     let holds = e.children.contains { $0.style.id.hasPrefix("head-") }
-                    XCTAssertEqual(screen.painter.headers.mayHoldHeader(e), holds, "\(offset)")
+                    XCTAssertEqual(e.mayHoldHeader, holds, "\(offset)")
                     if !holds { XCTAssertTrue(screen.painter.showsPlainly(e), "\(offset)") }
                 }
             }
@@ -408,7 +408,7 @@ final class PinnedHeaderTests: XCTestCase {
         XCTAssertEqual(loops.count, 2)
         for loop in loops {
             let list = try XCTUnwrap(loop.layoutParent)
-            XCTAssertEqual(screen.painter.headers.mayPin(in: list), list.style.id == "sticky")
+            XCTAssertEqual(list.hasPinnedHeaders, list.style.id == "sticky")
         }
     }
 

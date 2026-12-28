@@ -47,21 +47,20 @@ package protocol LoomHostLinkMeasurer: TextMeasurer {
 
 package extension TextMeasurer {
     func pageMeasurement(_ kind: UInt32, _ request: LoomRustReader) -> [UInt8]? {
-        if let host = self as? LoomRustMeasurer { return host.pageMeasurement(kind, request) }
+        if let host = self as? LoomRustMeasurer { return host.pageMeasurement(kind == 22 ? 0 : kind, request) }
         var request = request
         let area = kind == 20 ? request.rect() : nil
         let width = kind == 1 || kind == 20 ? 0 : request.double()
-        guard let width, kind != 0 || request.integer(8) != nil else { return nil }
+        guard let width, (kind != 0 && kind != 22) || request.integer(8) != nil else { return nil }
         let height = kind == 5 ? request.double() : nil
         if kind == 5, height == nil || request.integer(8) == nil { return nil }
         guard let rows = request.rows(), let leaf = Element.detached(rows, vectors: [], contentOnly: kind != 6) else { return nil }
         let item = leaf.element, limit = width.isFinite ? CGFloat(width) : .greatestFiniteMagnitude
         defer { withExtendedLifetime(leaf.ancestors) {} }
         switch kind {
-        case 0:
+        case 0, 22:
             var out = LoomRustPacket.size(measureText(item, maxWidth: limit))
-            out[5] = 3
-            out.append(textBrokeLines(item).map { $0 ? 2 : 1 } ?? 0)
+            if kind == 0 { out[5] = 3; out.append(textBrokeLines(item).map { $0 ? 2 : 1 } ?? 0) }
             return out
         case 1: return LoomRustPacket.size(imageSize(item))
         case 5: return mediaSize(item, offered: CGSize(width: width, height: height ?? 0)).map(LoomRustPacket.size)

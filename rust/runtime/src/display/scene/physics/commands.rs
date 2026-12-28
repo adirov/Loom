@@ -40,7 +40,7 @@ impl Simulation {
         Ok(self.names.bits(&wanted).unwrap_or(u32::MAX) & !0x4000_0000)
     }
 
-    fn body_named(&self, name: &str) -> Option<i32> {
+    pub(super) fn body_named(&self, name: &str) -> Option<i32> {
         let mut best: Option<(u64, i32)> = None;
         for m in self.members.values() {
             if m.label.as_deref() == Some(name)
@@ -553,7 +553,7 @@ mod tests {
             pairs: Default::default(),
             layers: Default::default(),
             bounds: false,
-            paused: false,
+            paused: false, continuous: false, inertia: 0.,
             hz: 60,
             substeps: 4,
             tick_hz: 60.,
@@ -566,6 +566,7 @@ mod tests {
         Body {
             kind,
             drag: false,
+            break_impulse: 0.,
             platformer: None,
             shape: None,
             radius: None,

@@ -31,7 +31,7 @@ pub(super) fn submit(
     solid_clip: Option<super::Frame>,
 ) -> Result<(), Error> {
     submit_page(frame, batch, solid_clip)?;
-    for &picture in frame.resources.departing_pictures() {
+    for &picture in frame.resources.departing_pictures().iter().filter(|_| batch.draws_content()) {
         batch.departing(picture)?;
     }
     Ok(())
@@ -246,6 +246,18 @@ pub(super) fn draw(
                     let attached = attached(batch, list, exact.unwrap_or(Affine::IDENTITY));
                     let pictures = attached.as_deref().unwrap_or(list.pictures);
                     drawing(batch, DisplayList { pictures, ..list }, opacity, exact)?;
+                    if let Some(cover) = resources.layout().and_then(|layout| layout.flight_cover(layer.element)) {
+                        let crop = cover.crop;
+                        let (width, height) = (frame.width / crop.width, frame.height / crop.height);
+                        let mut picture = Picture {
+                            handle: cover.picture, time: 0., tint: None, grows: 0., opacity: cover.opacity as f32,
+                            shape: BoxShape { frame, radii: [radius.max(0.) as f32; 4], smooth: false },
+                            image: super::Frame { x: frame.x - crop.x * width, y: frame.y - crop.y * height, width, height },
+                        };
+                        if let Some(t) = exact { picture = picture.transformed(t); }
+                        DisplayList { commands: &[Command::Picture(0)], pictures: &[picture], ..Default::default() }.validate()?;
+                        batch.picture(picture, opacity)?;
+                    }
                     continue;
                 }
                 let mut image = resources.picture(layer, frame)?;
@@ -649,10 +661,10 @@ pub(super) fn draw(
                     let Some(plan) = vector_clip::prepare(batch, sources, trust, op, stroke, opacity, exact)? else {
                         continue;
                     };
-                    drawing(batch, plan.list(), opacity, exact)?;
+                    super::exit_groups::vector(batch, plan.list(), opacity, exact)?;
                 } else {
                     let list = resources.vector(layer, frame, picture, color, tint)?;
-                    drawing(batch, list, opacity, exact)?;
+                    super::exit_groups::vector(batch, list, opacity, exact)?;
                 }
             }
             Op::Fill { .. } | Op::Stroke { .. } => unreachable!(),
@@ -697,6 +709,10 @@ pub(super) fn draw(
             ..Affine::IDENTITY
         }
         .then(t);
+        batch.host_path.push(layer.instance);
+        if page.display.drawing().is_some_and(|scene| scene.airborne > 0) {
+            batch.airborne.push((batch.host_path.clone(), origin));
+        }
         let [x, y, w, h] = placement(t.bounds(layer.frame));
         host::loom_clip_push(x, y, w, h);
         batch.hosted_depth += 1;
@@ -720,6 +736,7 @@ pub(super) fn draw(
         batch.bending = bending;
         batch.viewport = viewport;
         batch.hosted_depth -= 1;
+        batch.host_path.pop();
         host::loom_clip_pop();
         answer?;
     }

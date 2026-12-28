@@ -86,6 +86,24 @@ fn a_handler_can_return_the_updated_slot_in_one_turn() {
 }
 
 #[test]
+fn placed_tree_applies_state_before_measuring_children() {
+    let page = motion_tests::test_page("state side = 4\nHStack { Rect().frame(width: side, height: 8) }");
+    let place = |writes: &[Vec<u8>]| {
+        let surface = list(&[int(80), int(40), int(0), int(1), int(2), int(0), int(0), int(0)]);
+        ask(page, &[text("placedTree"), surface, list(writes)])
+    };
+    let width = |bytes: Vec<u8>| {
+        let child = 50 + u32::from_le_bytes(bytes[46..50].try_into().unwrap()) as usize;
+        f64::from_le_bytes(bytes[child + 30..child + 38].try_into().unwrap())
+    };
+    assert_eq!(width(place(&[]).unwrap()), 4.);
+    assert_eq!(width(place(&[list(&[int(0), num(6.5)])]).unwrap()), 6.5);
+    assert!(place(&[list(&[int(0), int(9)]), list(&[int(9), int(4)])]).is_none());
+    assert_eq!(width(place(&[]).unwrap()), 6.5);
+    assert!(crate::free(page));
+}
+
+#[test]
 fn render_measures_only_unbounded_proposal_axes() {
     let page = motion_tests::test_page("Rect().frame(width: 30, height: 20)");
     let handle = crate::find::<super::PageHandle>(page).unwrap();
@@ -451,6 +469,9 @@ fn a_page_keeps_the_answers_of_the_app_until_the_app_refreshes_it() {
 
 #[test]
 fn host_row_duration_applies_to_one_render_after_the_change() {
+    use loom_runtime::display::{Command, Effect, Step};
+    use loom_runtime::model::Frame;
+
     let source = r#"state tall = false
         on grow() { tall = true }
         on animated() { withAnimation(0.4) { tall = true } }
@@ -458,17 +479,17 @@ fn host_row_duration_applies_to_one_render_after_the_change() {
         ScrollView { List(spacing: 0) { for i in range(8) key i {
             Rect().fill(.red).frame(height: tall && i == 0 ? 80 : 40).fillWidth()
         } } }"#;
-    let frames = |via_host: bool| {
+    let frames = |via_host: bool, flags| {
         let page = motion_tests::test_page(source);
         let draw = |now: f64, action: &str, duration: Option<f64>| {
-            let surface = list(&[int(180), int(160), num(now), int(1), int(2), int(16), vec![0], int(1)]);
+            let surface = list(&[int(180), int(160), num(now), int(1), int(2), int(flags), vec![0], int(1)]);
             if !action.is_empty() {
                 ask(page, &[text("send"), num(now), list(&[int(1), text(action), list(&[])])]).unwrap();
             }
             let mut request = vec![text("render"), surface, list(&[])];
             request.extend(duration.map(num));
             ask(page, &request).unwrap();
-            crate::with_page_snapshot(page, |page| format!("{:?}", page.display.drawing().unwrap().commands)).unwrap()
+            crate::with_page_snapshot(page, |page| page.display.drawing().unwrap().commands.clone()).unwrap()
         };
         let shown = [
             draw(1., "", None),
@@ -480,10 +501,35 @@ fn host_row_duration_applies_to_one_render_after_the_change() {
         assert!(crate::free(page));
         shown
     };
-    let rows = frames(true);
-    assert!(rows == frames(false));
-    assert!(rows[0] == rows[1] && rows[1] != rows[2] && rows[2] != rows[3]);
-    assert!(rows[0] == rows[4]);
+    let visible = |commands: &[Command], first: f64| {
+        let Step::Group { effect: Effect::Clip(clip), end } = commands[0].step else { panic!("missing list clip") };
+        assert_eq!(end as usize, commands.len());
+        assert_eq!(clip.frame, Frame { x: 0., y: 0., width: 180., height: 160. });
+        assert_eq!(clip.radii, [0.; 4]);
+        let mut fills = Vec::new();
+        let mut top = 0.;
+        for (i, row) in commands[1..].iter().enumerate() {
+            let Step::Fill { shell, .. } = row.step else { panic!("expected row fill") };
+            let height = if i == 0 { first } else { 40. };
+            assert_eq!((shell.frame.x, shell.frame.width), (0., 180.));
+            assert!((shell.frame.y - top).abs() < 1e-8 && (shell.frame.height - height).abs() < 1e-8);
+            if shell.frame.y < clip.frame.height {
+                fills.push(*row);
+            }
+            top += height;
+        }
+        assert!(top >= clip.frame.height);
+        (commands[0].element, commands[0].instance, clip, fills)
+    };
+    let halfway = 40. + 40. * loom_motion::Curve::named("easeOut", 0.4, 0.).progress(0.2);
+    for flags in [16, 16 | 4096] {
+        let rows = frames(true, flags);
+        assert_eq!(rows, frames(false, flags));
+        assert_eq!(rows[0], rows[4]);
+        assert_eq!(visible(&rows[0], 40.), visible(&rows[1], 40.));
+        assert_ne!(visible(&rows[1], 40.), visible(&rows[2], halfway));
+        assert_ne!(visible(&rows[2], halfway), visible(&rows[3], 80.));
+    }
 }
 
 #[test]
@@ -560,6 +606,46 @@ fn a_press_on_a_spacer_row_draws_and_releases_the_wave_without_a_native_layer() 
     assert!(draw(2.2) > resting);
     pointer("pointer", 2.3, list(&[int(1), int(50), int(40), vec![0], vec![1]])).unwrap();
     assert_eq!(draw(3.), resting);
+    assert!(crate::free(page.id));
+}
+
+#[test]
+fn a_page_with_desktop_pins_runs_actions_before_and_after_the_first_render() {
+    extern "C" fn noop(_: u64, _: u32, _: u64, _: usize) {}
+    let config = commands(&[list(&[]), vec![7, 0, 0, 0, 0], vec![0], vec![2], text("drawsPins")]);
+    let doc = motion_tests::test_document("state n = 1\nRect().height(n)\non add() { n = n + 1 }");
+    let page = open_hosted(Some(&doc), 2, Some(&config), host::Asker::new(0, noop));
+    assert_eq!(page.state, crate::DONE);
+    for n in 2..=3 {
+        ask(page.id, &[text("send"), int(n), list(&[int(1), text("add"), list(&[])])]).unwrap();
+        let surface = list(&[100, 80, n, 1, 1, 0, 0, 0].map(int));
+        ask(page.id, &[text("render"), surface, list(&[])]).unwrap();
+        assert_eq!(ask(page.id, &[text("read"), int(0)]).unwrap(), int(n));
+    }
+    assert!(crate::free(page.id));
+}
+
+#[test]
+fn a_restricted_page_keeps_its_element_limit_between_turns() {
+    extern "C" fn noop(_: u64, _: u32, _: u64, _: usize) {}
+    let doc = motion_tests::test_document("state n = 2\nVStack { for i in range(n) { Rect() } }");
+    let open = |limit| {
+        let config = commands(&[list(&[]), vec![7, 0, 0, 0, 0], vec![0], vec![2], text("elementLimit"), int(limit)]);
+        open_hosted(Some(&doc), 0, Some(&config), host::Asker::new(0, noop))
+    };
+    assert_eq!(open(1).reason, super::Reason::ElementLimit as u32);
+    assert_eq!(open(0).reason, super::Reason::Invalid as u32);
+    let page = open(10);
+    assert_eq!(page.state, crate::DONE);
+    let set = |n| {
+        let command = list(&[text("send"), int(1), list(&[int(0), int(0), int(n)])]);
+        step(page.id, Some(&[b"LPS1LPI1".to_vec(), command].concat()), Output::Advance)
+    };
+    ask(page.id, &[text("bindings"), list(&[])]).unwrap();
+    assert_eq!(set(20).reason, super::Reason::ElementLimit as u32);
+    assert_eq!(ask(page.id, &[text("read"), int(0)]).unwrap(), int(2));
+    assert!(read(set(3)).is_some());
+    assert_eq!(ask(page.id, &[text("read"), int(0)]).unwrap(), int(3));
     assert!(crate::free(page.id));
 }
 
@@ -668,6 +754,8 @@ impl PointerPage {
         assert_eq!(page.state, crate::DONE, "{source}");
         let surface = list(&[100, 80, 1, 1, 1, 0, 0, 0].map(int));
         ask(page.id, &[text("render"), surface, list(&[])]).unwrap();
+        let revision = crate::with_page_snapshot(page.id, |snapshot| snapshot.revision).unwrap();
+        assert!(super::page_presented(page.id, revision));
         Self(page.id)
     }
 
@@ -1133,6 +1221,72 @@ fn recorded_page(bytes: &[u8], trust: u32, surface: Vec<u8>) -> PointerPage {
     PointerPage(opened.id)
 }
 
+fn pinch_state(id: u64, route: &str, heard: &mut usize) -> String {
+    let handle = crate::find::<super::PageHandle>(id).unwrap();
+    let mut guard = handle.lock().unwrap();
+    let page = &mut guard.as_mut().unwrap().page;
+    let at = page.named_instance("content").unwrap();
+    let frame = page.control_frame(at).unwrap();
+    let view = page.snapshot().unwrap();
+    let values = view.session.values();
+    let (loom_runtime::model::Value::List(log), state) = view.session.state().split_last().unwrap() else {
+        panic!("missing gesture log")
+    };
+    let mut parts = vec![route.to_owned()];
+    parts.extend(state.iter().map(|&v| values.text(v).unwrap()));
+    parts.push(format!("{},{},{},{}", frame.x, frame.y, frame.width, frame.height));
+    let calls = values.list(*log).unwrap();
+    parts.extend(calls[*heard..].iter().map(|&v| values.text(v).unwrap()));
+    *heard = calls.len();
+    parts.join(" ")
+}
+
+#[test]
+fn hosted_pinch_and_rotation_keep_separate_targets_as_in_swift() {
+    let source = include_str!("../../../runtime/tests/fixtures/pinch-rotate.json").replace("\r\n", "\n");
+    let fixture = loom_compiler::json::parse(&source).unwrap();
+    let events = fixture.as_record().unwrap().get("events").unwrap().as_list().unwrap();
+    let mut swift = include_str!("../../../runtime/tests/fixtures/pinch-rotate.txt").lines();
+    assert_eq!(swift.next().unwrap(), format!("crc32 {:08x}", loom_wire_bytes::crc32(source.as_bytes())));
+    let document = loom_wire_bytes::decode_base64(swift.next().unwrap().as_bytes()).unwrap();
+    for name in ["cancelled pinch", "nested targets keep their pinch", "pinch and rotation on different targets"] {
+        let mut steps = events.iter().map(|e| e.as_record().unwrap());
+        let open = steps.find(|e| e.get("about").and_then(|v| v.as_str()) == Some(name)).unwrap();
+        let now = open.get("at").unwrap().as_double().unwrap();
+        let surface = list(&[int(400), int(300), num(now), int(1), int(2), int(0), vec![0], int(0)]);
+        let page = recorded_page(&document, 2, surface);
+        let mut expected = swift.clone().skip_while(|line| *line != name).skip(1);
+        let mut heard = 0;
+        assert_eq!(pinch_state(page.0, "-", &mut heard), expected.next().unwrap(), "{name}");
+        let mut count = 0;
+        for event in steps {
+            let string = |key| event.get(key).unwrap().as_str().unwrap();
+            let number = |key| event.get(key).unwrap().as_double().unwrap();
+            let rotate = match string("kind") {
+                "open" => break,
+                "magnify" => false,
+                "rotate" => true,
+                other => panic!("{other}"),
+            };
+            let phase = match string("phase") {
+                "began" => 1,
+                "changed" => 4,
+                "ended" => 8,
+                "cancelled" => 16,
+                other => panic!("{other}"),
+            };
+            let extra = [vec![1 + u8::from(rotate)], int(phase), num(number("by"))];
+            let reply = page.send_at(16, [number("x"), number("y")], &extra, number("at"));
+            let changed = u32::from_le_bytes(reply[12..16].try_into().unwrap()) as usize;
+            let [0, 0, 0, 0, _, flags, ..] = reply[16 + 4 * changed..] else { panic!("unexpected pointer reply for {name}") };
+            let route = if flags & 4 != 0 { "taken" } else { "passed" };
+            count += 1;
+            assert_eq!(pinch_state(page.0, route, &mut heard), expected.next().unwrap(), "{name}, step {count}");
+        }
+        assert_eq!(count, 6, "{name}");
+    }
+}
+
 #[test]
 fn hosted_drops_keep_empty_text_and_reveal_files_only_on_landing_as_in_swift() {
     let recording = include_str!("../../../runtime/tests/fixtures/drops.txt");
@@ -1340,6 +1494,41 @@ fn installed_action_bindings_apply_to_an_open_page() {
     assert!(ask(page, &[text("bindings"), list(&[])]).is_some());
     assert!(press().is_none());
     assert_eq!(count(), int(2));
+    assert!(crate::free(page));
+}
+
+#[test]
+fn surface_and_ink_change_together_or_are_refused_together() {
+    let page = motion_tests::test_page(r#"Rect().fill(.accent).fillWidth().fillHeight()"#);
+    let settings = |width, flags| list(&[width, 80, 1, 1, 2, flags, 0, 1, 9, 11].map(int));
+    let palette = |color: [f64; 4]| {
+        let token = [vec![7, 1, 0, 0, 0], text("accent")[1..].to_vec(), list(&color.map(num))].concat();
+        list(&[token, vec![0]])
+    };
+    let read = || crate::with_page_snapshot(page, |s| (s.revision, s.viewport.width, s.layout.theme.token("accent"))).unwrap();
+    let red = [1., 0., 0., 1.];
+    let green = [0., 1., 0., 1.];
+    ask(page, &[text("render"), settings(120, 0), list(&[]), palette(red)]).unwrap();
+    let start = read();
+    assert_eq!((start.1, start.2), (120., red));
+    assert!(ask(page, &[text("render"), list(&[]), list(&[]), palette(green)]).is_none());
+    assert!(ask(page, &[text("render"), settings(180, 7), list(&[]), list(&[int(2), int(3)])]).is_none());
+    assert_eq!(read(), start);
+    assert!(ask(page, &[text("render"), settings(120, 7), list(&[list(&[int(999), int(1)])]), palette(green)]).is_none());
+    assert!(ask(page, &[text("render"), settings(10000001, 7), list(&[]), palette(green)]).is_none());
+    ask(page, &[text("render"), settings(120, 0), list(&[])]).unwrap();
+    assert_eq!(read().2, red);
+    ask(page, &[text("render"), settings(180, 7), list(&[]), palette(green), num(0.2)]).unwrap();
+    let updated = read();
+    assert_eq!((updated.1, updated.2), (180., green));
+    assert!(updated.0 > start.0);
+    let handle = super::find::<super::PageHandle>(page).unwrap();
+    {
+        let guard = handle.lock().unwrap();
+        let surface = guard.as_ref().unwrap().surface;
+        assert!(surface.dark && surface.right_to_left && surface.reduces_motion);
+        assert_eq!(surface.grid.backing, 2.);
+    }
     assert!(crate::free(page));
 }
 
@@ -1696,6 +1885,64 @@ fn scope_tracks_the_presented_revision_and_names_within_an_occurrence() {
 }
 
 #[test]
+fn restarting_sources_does_not_repeat_an_await_or_edit_a_replacement() {
+    extern "C" fn noop(_: u64, _: u32, _: u64, _: usize) {}
+    let document = motion_tests::test_document(r#"
+        import time
+        state rows = []
+        state tick = 0 from time.now(10)
+        on load() { after(1) { rows.append(4) }; await time.sleep(5); rows.append(9) }
+        Rect()
+    "#);
+    let bindings = list(&[
+        list(&[text("time.now"), int(2), int(0), int(0), int(2)]),
+        list(&[text("time.sleep"), int(3), int(0), int(1), int(1)]),
+    ]);
+    let config = [b"LPI1".to_vec(), list(&[
+        list(&[100, 80, 0, 1, 1, 0, 0, 0].map(int)), bindings, list(&[list(&[int(1), int(0)])]),
+        vec![7, 0, 0, 0, 0], vec![0], vec![2],
+    ])].concat();
+    let open = || {
+        let answer = open_hosted(Some(&document), 2, Some(&config), host::Asker::new(0, noop));
+        assert_eq!(answer.state, crate::DONE);
+        answer.id
+    };
+    let page = open();
+    let send = |id, now, event| {
+        let packet = [b"LPS1LPI1".to_vec(), list(&[text("send"), int(now), event])].concat();
+        step(id, Some(&packet), Output::Advance)
+    };
+    let activate = || {
+        let result = ask(page, &[text("resume")]).unwrap();
+        assert_eq!(&result[16..21], &[1, 0, 0, 0, 4]);
+        u64::from_le_bytes(result[25..33].try_into().unwrap()) as usize
+    };
+    let first = activate();
+    let start = list(&[int(1), text("load"), list(&[])]);
+    let waiting = read(send(page, 1, start.clone())).unwrap();
+    assert_eq!(&waiting[16..21], &[1, 0, 0, 0, 0]);
+    assert_eq!(ask(page, &[text("resume")]).unwrap().len(), 20);
+    ask(page, &[text("suspend")]).unwrap();
+    let second = activate();
+    assert!(second > first);
+    let update = |generation| send(page, 2, list(&[int(4), int(1), int(generation), int(7)]));
+    assert_eq!(update(first).reason, super::Reason::Stale as u32);
+    assert!(read(update(second)).is_some());
+    assert_eq!(ask(page, &[text("read"), int(0)]).unwrap(), list(&[int(4)]));
+    assert_eq!(ask(page, &[text("read"), int(1)]).unwrap(), int(7));
+    ask(page, &[text("cancelAwaits")]).unwrap();
+    let finish = |request| list(&[int(5), int(request), int(0), vec![2], vec![0]]);
+    assert_eq!(send(page, 3, finish(1)).reason, super::Reason::Stale as u32);
+    assert!(read(send(page, 3, start)).is_some());
+    assert!(ask(page, &[text("awaiting"), int(2), int(0)]).is_some());
+    assert!(crate::free(page));
+    let replacement = open();
+    assert_eq!(send(page, 4, finish(2)).reason, super::Reason::Stale as u32);
+    assert_eq!(ask(replacement, &[text("read"), int(0)]).unwrap(), list(&[]));
+    assert!(crate::free(replacement));
+}
+
+#[test]
 fn cancellation_does_not_cancel_the_next_exclusive_call_or_accept_a_late_reply() {
     let page = motion_tests::test_page(r#"
         import time
@@ -1731,6 +1978,28 @@ fn cancellation_does_not_cancel_the_next_exclusive_call_or_accept_a_late_reply()
 }
 
 #[test]
+fn direct_input_excludes_coincident_timers_resumes_and_programmatic_actions() {
+    let page = motion_tests::test_page(r#"
+        import time
+        on load() { emit("key"); await time.sleep(1); emit("done") }
+        on plan() { after(1) { emit("timer") } }
+        Rect()
+    "#);
+    let sleep = list(&[text("time.sleep"), int(3), int(0), int(1), int(1)]);
+    ask(page, &[text("bindings"), list(&[sleep])]).unwrap();
+    let send = |at, event: &[Vec<u8>]| ask(page, &[text("send"), int(at), list(event)]).unwrap();
+    let emit = |tag, name| [vec![tag], text(name)[1..].to_vec(), list(&[])[1..].to_vec()].concat();
+    send(1, &[int(1), text("plan"), list(&[])]);
+    let user = send(2, &[int(9), int(0), list(&[]), text(""), vec![2]]);
+    assert!(user[20..].starts_with(&[emit(3, "timer"), emit(131, "key"), vec![128]].concat()));
+    let resume = send(2, &[int(5), int(1), int(0), vec![2], vec![0]]);
+    assert_eq!(resume[20..], emit(3, "done"));
+    let automatic = send(2, &[int(9), int(0), list(&[]), text("")]);
+    assert!(automatic[20..].starts_with(&[emit(3, "key"), vec![0]].concat()));
+    assert!(crate::free(page));
+}
+
+#[test]
 fn exclusive_owners_and_recorded_events_survive_a_resumption() {
     let page = motion_tests::test_page(r#"
         import time
@@ -1747,6 +2016,8 @@ fn exclusive_owners_and_recorded_events_survive_a_resumption() {
     assert_eq!(&start("row1", 2)[16..20], &1u32.to_le_bytes());
     assert_eq!(&start("row1", 7)[16..20], &0u32.to_le_bytes());
     assert_eq!(&start("row3", 9)[16..20], &1u32.to_le_bytes());
+    let waiting = || ask(page, &[text("awaits")]).unwrap();
+    assert_eq!(&waiting()[..4], &2u32.to_le_bytes());
     for (id, n) in [(2, 9), (1, 2)] {
         let reply = finish(id);
         assert_eq!(&reply[20..24], &2u32.to_le_bytes());
@@ -1754,6 +2025,59 @@ fn exclusive_owners_and_recorded_events_survive_a_resumption() {
                                   vec![3], text("forwarded")[1..].to_vec(), list(&[int(n)])[1..].to_vec()].concat());
     }
     assert_eq!(ask(page, &[text("read"), int(0)]).unwrap(), int(11));
+    assert_eq!(waiting(), 0u32.to_le_bytes());
+    assert!(crate::free(page));
+}
+
+#[test]
+fn a_restricted_page_keeps_its_lower_element_limit_after_opening() {
+    extern "C" fn noop(_: u64, _: u32, _: u64, _: usize) {}
+    let doc = motion_tests::test_document(r#"
+        state n = 1
+        on grow() { n = 40 }
+        VStack { for i in range(n) { Rect() } }
+    "#);
+    let open = |limit| {
+        let config = commands(&[list(&[]), vec![7, 0, 0, 0, 0], vec![0], vec![2], text("rawInputs"), text("elementLimit"), int(limit)]);
+        open_hosted(Some(&doc), 0, Some(&config), host::Asker::new(0, noop))
+    };
+    assert_eq!(open(1).reason, super::Reason::ElementLimit as u32);
+    assert_eq!(open(100_001).state, crate::REFUSED);
+    let page = open(16);
+    assert_eq!(page.state, crate::DONE);
+    let event = list(&[int(9), int(0), list(&[]), text("")]);
+    let request = [b"LPS1LPI1".to_vec(), list(&[text("send"), int(1), event])].concat();
+    assert_eq!(step(page.id, Some(&request), Output::Advance).reason, super::Reason::ElementLimit as u32);
+    assert_eq!(ask(page.id, &[text("read"), int(0)]).unwrap(), int(1));
+    assert!(crate::free(page.id));
+}
+
+#[test]
+fn an_emitted_event_keeps_the_animation_for_the_answer_of_the_host() {
+    let page = motion_tests::test_page(r#"
+        state open = false
+        on ask() { withAnimation(0.3) { emit("load") } }
+        on idle() { withAnimation(0.5) { open = false } }
+        Rect()
+    "#);
+    let send = |name| ask(page, &[text("send"), int(1), list(&[int(1), text(name), list(&[])])]).unwrap();
+    assert_eq!(&send("ask")[..4], &300u32.to_le_bytes());
+    assert_eq!(&send("idle")[..4], &0u32.to_le_bytes());
+    assert!(crate::free(page));
+}
+
+#[test]
+fn a_refused_edit_does_not_consume_time_or_a_due_effect() {
+    let page = motion_tests::test_page("state n = 0\non go() { after(1) { n += 1; emit(\"fired\", n) } }\nRect()");
+    let send = |at, event: &[Vec<u8>]| ask(page, &[text("send"), int(at), list(event)]);
+    let tick = [int(2), int(0)];
+    send(1, &[int(1), text("go"), list(&[])]).unwrap();
+    assert!(send(3, &[int(0), int(9), int(7)]).is_none());
+    assert_eq!(ask(page, &[text("read"), int(0)]).unwrap(), int(0));
+    let delivered = send(2, &tick).unwrap();
+    assert_eq!(&delivered[24..], [vec![3], text("fired")[1..].to_vec(), list(&[int(1)])[1..].to_vec()].concat());
+    assert_eq!(send(2, &tick).unwrap().len(), 20);
+    assert_eq!(ask(page, &[text("read"), int(0)]).unwrap(), int(1));
     assert!(crate::free(page));
 }
 
@@ -1772,7 +2096,9 @@ fn a_host_clock_fires_only_the_live_timer_and_keeps_the_actions_in_rust() {
     let start = || ask(page, &[text("send"), int(1), list(&[int(1), text("go"), list(&[])]), vec![2]]).unwrap();
     let fire = |timer| ask(page, &[text("tick"), int(timer)]);
     let value = || ask(page, &[text("read"), int(0)]).unwrap();
+    let timers = || ask(page, &[text("timers")]).unwrap();
     let scheduled = start();
+    assert_eq!(&timers()[..4], &1u32.to_le_bytes());
     assert_eq!(scheduled[4..12], f64::INFINITY.to_le_bytes());
     assert_eq!(&scheduled[16..20], &3u32.to_le_bytes());
     assert!(fire(1).is_none());
@@ -1781,6 +2107,7 @@ fn a_host_clock_fires_only_the_live_timer_and_keeps_the_actions_in_rust() {
     assert!(fire(2).is_none());
     assert_eq!(value(), int(2));
     assert!(fire(3).is_some());
+    assert_eq!(timers(), 0u32.to_le_bytes());
     assert_eq!(value(), int(4));
     start();
     ask(page, &[text("cancel")]).unwrap();
@@ -1827,4 +2154,63 @@ fn ordinary_accessibility_skips_the_protected_group_and_keeps_its_neighbor() {
         assert_eq!(rows.windows(7).any(|s| s == b"Private"), allowed);
     }
     assert!(crate::free(id));
+}
+
+#[test]
+fn a_record_write_reports_only_changed_fields_and_falls_back_for_new_keys() {
+    let page = motion_tests::test_page(r#"
+        state data = ["count": 1, "title": "same"]
+        Rect().opacity(data.count)
+    "#);
+    let send = |count, name: &str| {
+        let record = [vec![7, 2, 0, 0, 0], text(name)[1..].to_vec(), text("same"), text("count")[1..].to_vec(), int(count)].concat();
+        ask(page, &[text("send"), int(1), list(&[int(0), int(0), record, vec![2]])]).unwrap()
+    };
+    assert_eq!(&send(2, "title")[24..], [1u32.to_le_bytes().to_vec(), text("count")[1..].to_vec()].concat());
+    assert_eq!(&send(2, "title")[20..], 0u32.to_le_bytes());
+    assert_eq!(&send(3, "label")[24..], 0u32.to_le_bytes());
+    assert!(crate::free(page));
+}
+
+#[test]
+fn projected_host_writes_compare_the_first_and_last_values_once() {
+    let page = motion_tests::test_page(r#"
+        state name = "first"
+        state log = []
+        Rect().onChange(of: name) { log.append([oldValue, newValue]) }
+    "#);
+    let flush = || ask(page, &[text("projectChanges"), list(&[])]).unwrap();
+    let send = |value| ask(page, &[text("send"), int(1), list(&[int(0), int(0), text(value)])]).unwrap();
+    let log = || ask(page, &[text("read"), int(1)]).unwrap();
+    flush();
+    send("second");
+    send("first");
+    flush();
+    assert_eq!(log(), list(&[]));
+    send("middle");
+    send("final");
+    assert_eq!(log(), list(&[]));
+    flush();
+    flush();
+    assert_eq!(log(), list(&[list(&[text("first"), text("final")])]));
+    send("next");
+    flush();
+    assert_eq!(log(), list(&[list(&[text("first"), text("final")]), list(&[text("final"), text("next")])]));
+    assert!(crate::free(page));
+}
+
+#[test]
+fn placing_host_frames_does_not_repeat_the_previous_action() {
+    let page = motion_tests::test_page(r#"Rect()
+on press() { emit("sent") }"#);
+    let surface = list(&[100, 80, 1, 1, 1, 0, 0, 0].map(int));
+    let emitted = |reply: Vec<u8>| reply.windows(4).filter(|value| *value == b"sent").count();
+    for _ in 0..2 {
+        let action = list(&[int(1), text("press"), list(&[])]);
+        assert_eq!(emitted(ask(page, &[text("send"), int(1), action]).unwrap()), 1);
+        let options = list(&[vec![1], vec![1], vec![1], int(250), int(16384), int(64), vec![1], list(&[])]);
+        let place = [text("place"), surface.clone(), options, list(&[]), list(&[]), vec![1], int(0), vec![0]];
+        assert_eq!(emitted(ask(page, &place).unwrap()), 0);
+    }
+    assert!(crate::free(page));
 }

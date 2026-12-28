@@ -171,7 +171,7 @@ impl Capture {
                 let damage = self
                     .presenter
                     .borrow_mut()
-                    .update_scene(self.surface, revision, input, Some(super::damage::any));
+                    .update_scene(self.surface, revision, input, Some(super::damage::any), None);
                 media::read_asked();
                 damage
             })

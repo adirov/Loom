@@ -66,6 +66,10 @@ impl PageLayout {
         self.openings.iter().any(|opening| opening.place.is_some())
     }
 
+    pub fn awaits_rows_in(&self, scroll: InstanceId) -> bool {
+        self.openings.iter().any(|o| o.place.is_some_and(|(id, _)| id == scroll))
+    }
+
     pub fn build_more_rows(&mut self) {
         if !self.awaits_rows() {
             return;

@@ -6,6 +6,8 @@ const BUBBLE_PADDING_X: f64 = 16.;
 const BUBBLE_PADDING_Y: f64 = 10.;
 
 pub struct PieTotal<'a> {
+    pub width: f64,
+    pub fitted: &'a std::sync::OnceLock<Box<loom_runtime::display::PieTextLayout>>,
     pub text: &'a str,
     pub size: f32,
     pub cells: &'a [[f64; 2]],
@@ -113,6 +115,8 @@ impl StepFills {
                     let origin = pie.layout.total_frame(total);
                     let tint = packed(pie.foreground, 1.);
                     let rolled = roll(PieTotal {
+                        width: total.width,
+                        fitted: pie.fitted,
                         text: pie.text,
                         size: size as f32,
                         cells: &places,

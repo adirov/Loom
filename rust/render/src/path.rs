@@ -4,7 +4,7 @@ use crate::{
     list::{DisplayList, Error, Gradient},
 };
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PathStyle {
     Fill {
         even_odd: bool,

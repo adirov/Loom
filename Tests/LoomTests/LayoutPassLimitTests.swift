@@ -20,12 +20,12 @@ final class LayoutPassLimitTests: XCTestCase {
     func testDeeplyNestedViewsTakeABoundedNumberOfMeasurements() throws {
         for levels in [12, 48] {
             let runtime = LoomRuntime(document: try LoomCompiler.compile(nest(levels: levels)))
-            let engine = LayoutEngine(measurer: RelayoutFuzzTests.Measurer())
-            engine.layout(runtime.root, in: screen)
+            let engine = LoomHostLayout(measurer: RelayoutFuzzTests.Measurer())
+            engine.placePage(runtime, in: screen)
             let limit = max(16_384, 64 * viewCount(runtime.root)) + 2 * viewCount(runtime.root)
             guard engine.measureCount <= limit else { return XCTFail("\(levels) levels took \(engine.measureCount) measurements") }
             let measured = engine.measureCount
-            engine.layout(runtime.root, in: screen)
+            engine.placePage(runtime, in: screen)
             XCTAssertEqual(engine.measureCount, measured)
         }
     }
@@ -36,9 +36,9 @@ final class LayoutPassLimitTests: XCTestCase {
             let document = try LoomCompiler.compile(RelayoutFuzzTests.source(RelayoutFuzzTests.tree(seed: seed, wide: true)))
             let runtime = LoomRuntime(document: document)
             let measurer = RelayoutFuzzTests.Measurer()
-            let engine = LayoutEngine(measurer: measurer)
+            let engine = LoomHostLayout(measurer: measurer)
             engine.leastPassLimit = 1
-            engine.layout(runtime.root, in: screen)
+            engine.placePage(runtime, in: screen)
             if engine.measureCount > viewCount(runtime.root) { beyond += 1 }
             var shot = RelayoutFuzzTests.Shot()
             RelayoutFuzzTests.shot(runtime.root, &shot, measurer)
@@ -55,9 +55,9 @@ final class LayoutPassLimitTests: XCTestCase {
             let document = try LoomCompiler.compile("state extra = false\n" + RelayoutFuzzTests.source(tree))
             let runtime = LoomRuntime(document: document)
             let measurer = RelayoutFuzzTests.Measurer()
-            let engine = LayoutEngine(measurer: measurer)
+            let engine = LoomHostLayout(measurer: measurer)
             (engine.leastPassLimit, engine.measuresPerView) = (viewCount(runtime.root) / 2, 0)
-            engine.layout(runtime.root, in: screen)
+            engine.placePage(runtime, in: screen)
             var shot = RelayoutFuzzTests.Shot()
             RelayoutFuzzTests.shot(runtime.root, &shot)
             if shot != RelayoutFuzzTests.fresh(document, [:], screen) { approximate += 1 }
@@ -66,7 +66,7 @@ final class LayoutPassLimitTests: XCTestCase {
             runtime.set("extra", .bool(changes))
             runtime.flush()
             let size = changes ? screen : CGSize(width: 391, height: 800)
-            engine.layout(runtime.root, in: size)
+            engine.placePage(runtime, in: size)
             shot = RelayoutFuzzTests.Shot()
             RelayoutFuzzTests.shot(runtime.root, &shot, measurer)
             XCTAssertTrue(shot == RelayoutFuzzTests.fresh(document, ["extra": .bool(changes)], size), "seed \(seed)")
@@ -103,12 +103,12 @@ final class LayoutPassLimitTests: XCTestCase {
     func testAskingForManySizesNeverUsesUpTheLimit() throws {
         let document = try LoomCompiler.compile("VStack { Text(\"one two three four five six seven eight nine ten\") }")
         let runtime = LoomRuntime(document: document)
-        let engine = LayoutEngine(measurer: RelayoutFuzzTests.Measurer())
+        let engine = LoomHostLayout(measurer: RelayoutFuzzTests.Measurer())
         (engine.leastPassLimit, engine.measuresPerView) = (20, 0)
         for width in stride(from: CGFloat(40), through: 440, by: 1) {
             let fresh = LoomRuntime(document: document)
             let size = CGSize(width: width, height: .infinity)
-            XCTAssertEqual(engine.size(runtime.root, size), LayoutEngine(measurer: RelayoutFuzzTests.Measurer()).size(fresh.root, size))
+            XCTAssertEqual(engine.measurePage(runtime, size), LoomHostLayout(measurer: RelayoutFuzzTests.Measurer()).measurePage(fresh, size))
         }
         XCTAssertGreaterThan(engine.measureCount, 20)
     }
@@ -127,13 +127,13 @@ final class LayoutPassLimitTests: XCTestCase {
         for onlySizes in [false, true] {
             let runtime = LoomRuntime(document: document)
             let measurer = RelayoutFuzzTests.Measurer()
-            let engine = LayoutEngine(measurer: measurer)
+            let engine = LoomHostLayout(measurer: measurer)
             (engine.leastPassLimit, engine.measuresPerView) = (30, 0)
-            engine.layout(runtime.root, in: screen)
+            engine.placePage(runtime, in: screen)
             for count in 1...60 {
                 runtime.set("count", .int(count))
                 runtime.flush()
-                if onlySizes { _ = engine.rootSize(runtime.root, in: screen) } else { engine.layout(runtime.root, in: screen) }
+                if onlySizes { _ = engine.measurePage(runtime, screen) } else { engine.placePage(runtime, in: screen) }
                 var shot = RelayoutFuzzTests.Shot()
                 RelayoutFuzzTests.shot(runtime.root, &shot)
                 XCTAssertEqual(shot, RelayoutFuzzTests.fresh(document, ["count": .int(count)], screen), "\(count)")
@@ -151,11 +151,11 @@ final class LayoutPassLimitTests: XCTestCase {
         }
         """)
         let runtime = LoomRuntime(document: document)
-        let engine = LayoutEngine(measurer: RelayoutFuzzTests.Measurer())
+        let engine = LoomHostLayout(measurer: RelayoutFuzzTests.Measurer())
         (engine.leastPassLimit, engine.measuresPerView) = (60, 0)
         for round in 0..<150 {
             let size = CGSize(width: [120, 200, 280][round % 3], height: 400)
-            engine.layout(runtime.root, in: size)
+            engine.placePage(runtime, in: size)
             var shot = RelayoutFuzzTests.Shot()
             RelayoutFuzzTests.shot(runtime.root, &shot)
             XCTAssertEqual(shot, RelayoutFuzzTests.fresh(document, [:], size), "round \(round)")

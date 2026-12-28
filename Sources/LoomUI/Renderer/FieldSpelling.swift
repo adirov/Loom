@@ -9,7 +9,8 @@ struct FieldSpelling {
     static let mostLetters = 4_096
     static let longestTurn: UInt64 = 4_000_000
 
-    private(set) var marks: [Range<Int>] = []
+    var sent: UInt64?
+    private(set) var marks: [Range<Int>] = [] { didSet { if marks != oldValue { sent = nil } } }
     private(set) var text = ""
     private var letters: [UInt16] = []
     private var session = LoomTextCheckingSession()
@@ -26,10 +27,7 @@ struct FieldSpelling {
 
     mutating func update(_ edit: LoomTextEdit, _ checker: LoomSpellingChecker, seen: Range<Int> = 0..<Int.max, isLeft: Bool = false) {
         follow(edit.text)
-        guard edit.marked == nil else {
-            isComposing = true
-            return
-        }
+        guard edit.marked == nil else { isComposing = true; return }
         let types = (edit.isTyping || isComposing) && !isLeft && edit.selection.isEmpty
         isComposing = false
         if revision != checker.revision {
@@ -44,8 +42,6 @@ struct FieldSpelling {
         check(seen, typingAt: types ? edit.caret : nil, checker)
     }
 
-    func mark(at offset: Int) -> Range<Int>? { marks.first { $0.lowerBound <= offset && offset <= $0.upperBound } }
-
     private mutating func add(_ range: Range<Int>) {
         pending.insert(integersIn: range.isEmpty ? max(0, range.lowerBound - 1)..<min(letters.count, range.upperBound + 1) : range)
     }
@@ -53,7 +49,7 @@ struct FieldSpelling {
     private mutating func follow(_ new: String) {
         guard text != new || text.utf16.count != new.utf16.count else { return }
         let old = letters
-        (text, letters) = (new, Array(new.utf16))
+        (text, letters, sent) = (new, Array(new.utf16), marks.isEmpty ? sent : nil)
         var start = 0, end = 0
         let shared = min(old.count, letters.count)
         while start < shared, old[start] == letters[start] { start += 1 }
@@ -124,25 +120,15 @@ extension FieldLayout {
 extension Painter {
     static let misspelled = (light: Ink(rgb: 0xFF3B30), dark: Ink(rgb: 0xFF453A))
 
-    func spelling(_ active: Field?, _ e: Element, _ layout: FieldLayout, _ c: Canvas) {
-        guard let speller = Screen.speller, Field.checksSpelling(e) else { return }
+    func checkSpelling(_ active: Field?, _ e: Element, _ layout: FieldLayout) -> Field? {
+        guard let speller = Screen.speller, Field.checksSpelling(e) else { return nil }
         let last = leftFields.first { $0.element === e && $0.spelling.text == (active?.edit.text ?? texts.text(e)) }
-        guard let field = active ?? last else { return }
+        guard let field = active ?? last else { return nil }
         let seen = layout.visible
-        if let active {
-            if let last {
-                active.spelling = last.spelling
-                leftFields.removeAll { $0 === last }
-            }
-            active.spelling.update(active.edit, speller, seen: seen)
-        } else if field.spelling.needsUpdate(speller, seen: seen) {
-            field.spelling.update(field.edit, speller, seen: seen, isLeft: true)
-        }
+        if let active, let last { active.spelling = last.spelling; leftFields.removeAll { $0 === last } }
+        if active != nil || field.spelling.needsUpdate(speller, seen: seen) { field.spelling.update(field.edit, speller, seen: seen, isLeft: active == nil) }
         if field.spelling.waits(in: seen), field.edit.marked == nil { again(1.0 / 60) }
-        let marks = field.spelling.marks
-        guard !marks.isEmpty else { return }
-        let ink = palette.isDark ? Self.misspelled.dark : Self.misspelled.light
-        for dot in layout.dots(under: marks) { c.fill(dot, Radii(Double(dot.width) / 2), ink) }
+        return field
     }
 
     func leave(_ field: Field) {
@@ -157,23 +143,17 @@ extension Screen {
     func spellingMenu(_ field: Field, over offset: Int, at p: CGPoint, enabled: Set<EditMenu.Command>) -> EditMenu? {
         guard let speller = Self.speller, let e = field.element, Field.checksSpelling(e) else { return nil }
         field.spelling.update(field.edit, speller)
-        guard let range = field.spelling.mark(at: offset) else { return nil }
+        guard let range = field.spelling.marks.first(where: { $0.lowerBound <= offset && offset <= $0.upperBound }) else { return nil }
         let word = field.edit[range], room = Int((Double(top.size.height) - EditMenu.spellingHeight) / EditMenu.row)
         let waiting = EditMenu(at: p, commands: EditMenu.Misspelling(range: range, word: word, guesses: []).commands + EditMenu.Command.editing, enabled: [], in: top.size, rightToLeft: rightToLeft)
-        var made: EditMenu?
-        speller.suggestions(for: word, limit: min(TextEditorMenuPolicy.maxSpellingGuesses, max(1, room)), isWanted: { [weak panel = waiting.panel] in panel != nil }) { [weak self, weak panel = waiting.panel] guesses in
-            guard let self else { return }
-            let menu = self.menu(for: EditMenu.Misspelling(range: range, word: word, guesses: guesses), at: p, enabled: enabled)
-            made = menu
-            guard let panel, self.openMenu?.panel === panel else { return }
-            self.openMenu = menu
+        openMenu = waiting
+        speller.suggestions(for: word, limit: min(TextEditorMenuPolicy.maxSpellingGuesses, max(1, room)), isWanted: { [weak self, weak panel = waiting.panel] in panel != nil && self?.openMenu?.panel === panel }) { [weak self, weak panel = waiting.panel] guesses in
+            guard let self, let panel, self.openMenu?.panel === panel else { return }
+            let miss = EditMenu.Misspelling(range: range, word: word, guesses: guesses)
+            self.openMenu = EditMenu(at: p, commands: miss.commands + EditMenu.Command.editing, enabled: enabled.union(miss.commands).subtracting([.noGuesses]), misspelling: miss, on: self)
             RenderWindows.holding(self.top).perform { loom_host_redraw() }
         }
-        return made ?? waiting
-    }
-
-    private func menu(for misspelling: EditMenu.Misspelling, at p: CGPoint, enabled: Set<EditMenu.Command>) -> EditMenu {
-        EditMenu(at: p, commands: misspelling.commands + EditMenu.Command.editing, enabled: enabled.union(misspelling.commands).subtracting([.noGuesses]), misspelling: misspelling, on: self)
+        return openMenu
     }
 
     func choose(_ command: EditMenu.Command, for misspelling: EditMenu.Misspelling) -> Bool {

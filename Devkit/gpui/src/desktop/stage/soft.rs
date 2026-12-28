@@ -512,12 +512,13 @@ impl Group {
     }
 
     fn gather_within(area: &Bounds<Pixels>, items: &[super::Item], start: usize, stops: &[Stop], drawn: &[Drawn]) -> Option<Self> {
-        Self::collect(area, items, start, stops, drawn, false)
+        Self::collect(area, items, start, stops, drawn, false, 0)
     }
 
-    fn collect(area: &Bounds<Pixels>, items: &[super::Item], start: usize, stops: &[Stop], drawn: &[Drawn], partial: bool) -> Option<Self> {
+    fn collect(area: &Bounds<Pixels>, items: &[super::Item], start: usize, stops: &[Stop], drawn: &[Drawn], partial: bool, spare: usize) -> Option<Self> {
         let mut group = Self { fit_pixels: false, is_sharp: false, lacks_steps: false, is_partial: false, start: None, parts: Vec::new(), areas: Vec::new(), bounds: Bounds::default() };
         let mut cursor: Option<usize> = None;
+        let mut letters = 0;
         for (index, item) in items.iter().enumerate() {
             let is_seen = item.clip.intersects(area) && layer::drawn(item).is_none_or(|drawn| drawn.intersects(area));
             if !is_seen && !matches!(item.shape, Shape::Group(..)) {
@@ -566,6 +567,7 @@ impl Group {
                             Mark::Glyph { origin, font_id, glyph_id, size, color, is_emoji } => {
                                 let params = glyphs::parameters(font_id, glyph_id, size, is_emoji);
                                 let (side, [x, y]) = (f32::from(size), origin);
+                                letters += 1;
                                 group.add(item.clip, rect(x - side, y - 1.5 * side, 3. * side, 2.5 * side), Part::Glyph { origin, params, color, zooms: *zooms });
                             }
                         }
@@ -587,7 +589,7 @@ impl Group {
                     group.areas.push(*bounds);
                 }
             }
-            if group.parts.len() > MAX_PARTS {
+            if group.parts.len().saturating_sub(letters.min(spare)) > MAX_PARTS {
                 return None;
             }
         }
@@ -922,7 +924,7 @@ impl Group {
                 }
                 Part::Path(index, bounds, ink) => {
                     let drawn = &drawn[*index].contours;
-                    let (Some(path), Some(paint)) = (outline(&drawn.steps), ink.paint(bounds)) else { continue };
+                    let (Some(path), Some(paint)) = (drawn.soft_path.get_or_init(|| outline(&drawn.steps)).as_ref(), ink.paint(bounds)) else { continue };
                     match drawn.style {
                         PathStyleKey::Fill(even_odd) => map.fill_path(&path, &paint, rule(even_odd), view, mask),
                         PathStyleKey::Stroke { width, cap, join, miter } => {
@@ -2394,7 +2396,7 @@ pub fn loom_turn_end(a: f32, b: f32, c: f32, d: f32, tx: f32, ty: f32, opacity: 
 }
 
 fn snapshot(s: &mut super::Stage, start: usize, bounds: Bounds<Pixels>, partial: bool) -> Option<Pixmap> {
-    let group = Group::collect(&boundless(), s.frame.items.get(start..)?, start, &s.frame.stops, &s.layers.drawn, partial)?;
+    let group = Group::collect(&boundless(), s.frame.items.get(start..)?, start, &s.frame.stops, &s.layers.drawn, partial, 0)?;
     render_snapshot(group, bounds, s.scale, &s.layers.drawn, &mut s.layers.sources, &mut s.layers.glyphs)
 }
 

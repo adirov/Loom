@@ -184,6 +184,7 @@ pub struct SwapPart {
     pub guarded: bool,
     pub place: [f64; 2],
     pub shown: [f64; 2],
+    pub fade: Option<loom_motion::element_transition::EnteringOpacity>,
 }
 
 pub(crate) struct Track {
@@ -269,7 +270,7 @@ impl super::Scene {
 impl Swaps {
     pub(super) fn cleanup(&self, id: InstanceId) -> Option<f64> {
         let (transition, start) = self.tracks.get(&id)?.active?;
-        (transition.movement != SwapMove::Flip).then_some(start + transition.duration)
+        Some(start + transition.duration)
     }
 
     pub(super) fn clear(&mut self) {
@@ -415,6 +416,7 @@ impl PageLayout {
                     guarded: hidden,
                     place: [x + layer.x, y + layer.y],
                     shown: [x + shown.x, y + shown.y],
+                    fade: self.entrances.fade_in(child),
                 });
             }
         }

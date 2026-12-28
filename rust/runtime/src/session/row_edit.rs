@@ -218,8 +218,19 @@ pub(super) fn equal_rows<'a>(
     }
 }
 
+#[inline(always)]
+fn is_plain_same(value: Value, same_constants: bool) -> bool {
+    match value {
+        Value::Null | Value::Bool(_) | Value::Int(_) | Value::Double(_) => true,
+        Value::String(id) => same_constants && id.0 < crate::values::DYNAMIC,
+        _ => false,
+    }
+}
+
 pub(super) fn same(a: Values<'_>, x: Value, b: Values<'_>, y: Value, depth: usize) -> Option<bool> {
-    if x == y && std::ptr::eq(a.arena, b.arena) {
+    let same_constants = std::ptr::eq(a.constants, b.constants);
+    let same_arena = std::ptr::eq(a.arena, b.arena) && same_constants;
+    if x == y && (same_arena || is_plain_same(x, same_constants)) {
         return Some(true);
     }
     if depth > COMPARED_DEPTH {
@@ -230,6 +241,9 @@ pub(super) fn same(a: Values<'_>, x: Value, b: Values<'_>, y: Value, depth: usiz
             return Some(false);
         }
         for (&x, &y) in xs.iter().zip(ys) {
+            if x == y && (same_arena || is_plain_same(x, same_constants)) {
+                continue;
+            }
             if !same(a, x, b, y, depth + 1)? {
                 return Some(false);
             }
@@ -241,18 +255,29 @@ pub(super) fn same(a: Values<'_>, x: Value, b: Values<'_>, y: Value, depth: usiz
         (Value::Bool(x), Value::Bool(y)) => x == y,
         (Value::Int(x), Value::Int(y)) => x == y,
         (Value::Double(x), Value::Double(y)) => x == y || x.to_bits() == y.to_bits(),
-        (Value::String(x), Value::String(y)) => a.string(x).ok()? == b.string(y).ok()?,
+        (Value::String(x), Value::String(y)) => {
+            (same_constants && x == y && x.0 < crate::values::DYNAMIC)
+                || a.string(x).ok()? == b.string(y).ok()?
+        }
         (Value::List(x), Value::List(y)) => all(a.list(x).ok()?, b.list(y).ok()?)?,
         (Value::Record(x), Value::Record(y)) => {
             let ((ak, av), (bk, bv)) = (a.record(x).ok()?, b.record(y).ok()?);
-            let name = |(&x, &y)| a.string(x).ok() == b.string(y).ok();
-            ak.len() == bk.len() && ak.iter().zip(bk).all(name) && all(av, bv)?
+            let keys_match = ak.len() == bk.len()
+                && ((same_arena && (std::ptr::eq(ak.as_ptr(), bk.as_ptr()) || ak == bk))
+                    || ak.iter().zip(bk).all(|(&x, &y)| {
+                        (same_arena && x == y)
+                            || (same_constants && x == y && x.0 < crate::values::DYNAMIC)
+                            || a.string(x).ok() == b.string(y).ok()
+                    }));
+            keys_match && all(av, bv)?
         }
         (Value::Spans(x), Value::Spans(y)) => {
             let (x, y) = (a.spans(x).ok()?, b.spans(y).ok()?);
             let mut equal = x.plain == y.plain
                 && x.runs.len() == y.runs.len()
-                && a.string(x.text).ok()? == b.string(y.text).ok()?;
+                && ((same_arena && x.text == y.text)
+                    || (same_constants && x.text == y.text && x.text.0 < crate::values::DYNAMIC)
+                    || a.string(x.text).ok()? == b.string(y.text).ok()?);
             for (x, y) in x.runs.iter().zip(y.runs) {
                 equal = equal
                     && x.location == y.location
@@ -413,5 +438,66 @@ impl Session<'_> {
             list.patched = None;
         }
         Ok(edits)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::binary::Constants;
+    use crate::values::Arena;
+
+    #[test]
+    fn same_handles_shared_and_distinct_arenas_and_constants() {
+        let c1 = Constants::from_strings(vec!["id", "text", "alpha"]);
+        let c2 = Constants::from_strings(vec!["other", "text", "beta"]);
+        let mut a1 = Arena::default();
+        a1.app = true;
+        let mut a2 = Arena::default();
+        a2.app = true;
+
+        let make = |c: &Constants<'_>, a: &mut Arena, text: &str, dyn_key: &str| {
+            Input::Record(&[
+                ("id", Input::Int(7)),
+                ("text", Input::Text(text)),
+                (dyn_key, Input::Double(f64::NAN)),
+            ])
+            .value(c, a)
+            .unwrap()
+        };
+        let r1 = make(&c1, &mut a1, "alpha", "extra");
+        let r2 = make(&c1, &mut a1, "alpha", "extra");
+        let r3 = make(&c1, &mut a1, "alpha", "other_key");
+        let r4 = make(&c1, &mut a2, "alpha", "extra");
+        let r5 = make(&c2, &mut a2, "beta", "extra");
+
+        let v1 = Values { constants: &c1, arena: &a1 };
+        let v2_same_c = Values { constants: &c1, arena: &a2 };
+        let v2_diff_c = Values { constants: &c2, arena: &a2 };
+
+        assert_eq!(same(v1, r1, v1, r2, 0), Some(true));
+        assert_eq!(same(v1, r1, v1, r3, 0), Some(false));
+        assert_eq!(same(v1, r1, v2_same_c, r4, 0), Some(true));
+        assert_eq!(same(v1, r1, v2_diff_c, r5, 0), Some(false));
+        assert_eq!(
+            same(
+                v1,
+                Value::String(StringId(0)),
+                v2_diff_c,
+                Value::String(StringId(0)),
+                0,
+            ),
+            Some(false)
+        );
+        assert_eq!(
+            same(
+                v1,
+                Value::String(StringId(1)),
+                v2_diff_c,
+                Value::String(StringId(1)),
+                0,
+            ),
+            Some(true)
+        );
     }
 }

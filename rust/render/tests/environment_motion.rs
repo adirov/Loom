@@ -271,7 +271,7 @@ fn reading(
         .effects()
         .iter()
         .map(|effect| {
-            let Effect::Emit { name, args } = effect else {
+            let Effect::Emit { name, args, .. } = effect else {
                 panic!("unexpected effect {effect:?}")
             };
             let args = args

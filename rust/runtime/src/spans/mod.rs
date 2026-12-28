@@ -7,7 +7,7 @@ use crate::binary::Constants;
 use crate::model::{StringId, Value};
 use crate::values::{Arena, COLLECTION_LIMIT, Error, Result, STRING_BYTES, Values};
 use loom_text_tools::{TextEdits, TextMark};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 const MAX_RUNS: usize = 512;
@@ -42,6 +42,21 @@ fn excluded(name: &str) -> bool {
     matches!(name, "offset" | "length" | "replacement" | "text")
 }
 
+#[derive(Default)]
+struct Style {
+    base: Option<(StringId, Value)>,
+    marks: BTreeMap<usize, (StringId, Value)>,
+}
+
+impl Style {
+    fn current(&self) -> Option<(StringId, Value)> {
+        self.marks
+            .last_key_value()
+            .map(|(_, &item)| item)
+            .or(self.base)
+    }
+}
+
 fn styles(
     v: Values<'_>,
     records: &[u32],
@@ -50,13 +65,13 @@ fn styles(
     base: Value,
     merged: bool,
 ) -> Result<Vec<(Vec<StringId>, Vec<Value>)>> {
-    let mut base_fields = BTreeMap::new();
+    let mut fields = BTreeMap::<&str, Style>::new();
     if let Value::Record(id) = base {
         let (keys, values) = v.record(id)?;
         for (&key, &item) in keys.iter().zip(values) {
             let name = v.string(key)?;
             if !excluded(name) {
-                base_fields.insert(name, (key, item));
+                fields.entry(name).or_default().base = Some((key, item));
             }
         }
     }
@@ -85,7 +100,6 @@ fn styles(
     }
     events.sort_unstable();
     let mut events = events.into_iter().peekable();
-    let mut active: BTreeMap<&str, BTreeMap<usize, (StringId, Value)>> = BTreeMap::new();
     let mut out = Vec::with_capacity(points.len() - 1);
     let mut value_nodes = 1usize;
     for i in 0..points.len() - 1 {
@@ -97,31 +111,38 @@ fn styles(
                     continue;
                 }
                 if add {
-                    active.entry(name).or_default().insert(index, (key, item));
-                } else if let Some(fields) = active.get_mut(name) {
-                    fields.remove(&index);
-                    if fields.is_empty() {
-                        active.remove(name);
+                    let field = fields.entry(name).or_default();
+                    if points.len() == 2 {
+                        field.base = Some((key, item));
+                    } else {
+                        field.marks.insert(index, (key, item));
+                    }
+                } else if let Some(field) = fields.get_mut(name) {
+                    field.marks.remove(&index);
+                    if field.marks.is_empty() && field.base.is_none() {
+                        fields.remove(name);
                     }
                 }
             }
         }
-        let mut fields = base_fields.clone();
-        for (&name, versions) in &active {
-            if let Some((_, &field)) = versions.last_key_value() {
-                fields.insert(name, field);
-            }
-        }
-        if i + 2 == points.len() {
-            if let Some(key) = spoiler_key {
-                fields.insert("spoiler", (key, Value::Bool(true)));
-            }
+        if i + 2 == points.len()
+            && let Some(key) = spoiler_key
+        {
+            let field = fields.entry("spoiler").or_default();
+            field.base = Some((key, Value::Bool(true)));
+            field.marks.clear();
         }
         value_nodes += fields.len() + 2;
         if value_nodes > 1 << 20 {
             return Err(Error::Limit("text run fields"));
         }
-        out.push(fields.into_values().unzip())
+        let mut keys = Vec::with_capacity(fields.len() + 1);
+        let mut values = Vec::with_capacity(fields.len() + 1);
+        for (key, value) in fields.values().filter_map(Style::current) {
+            keys.push(key);
+            values.push(value);
+        }
+        out.push((keys, values));
     }
     Ok(out)
 }
@@ -147,13 +168,17 @@ pub(crate) fn text_runs(
     if units.is_empty() {
         return arena.list(&[]);
     }
-    let mut cuts = BTreeSet::from([0, units.len()]);
+    let mut points = Vec::with_capacity(2 * ranges.len() + 2);
+    points.push(0);
     for range in ranges.iter().flatten() {
-        cuts.insert(range.start);
-        cuts.insert(range.end);
+        points.push(range.start);
+        points.push(range.end);
     }
-    let merged = cuts.len() > MAX_RUNS + 1;
-    let mut points: Vec<_> = cuts.into_iter().take(MAX_RUNS).collect();
+    points.push(units.len());
+    points.sort_unstable();
+    points.dedup();
+    let merged = points.len() > MAX_RUNS + 1;
+    points.truncate(MAX_RUNS);
     if points.last() != Some(&units.len()) {
         points.push(units.len());
     }

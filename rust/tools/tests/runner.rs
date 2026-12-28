@@ -55,6 +55,48 @@ test "query" { expect(!element("absent").exists) }
 }
 
 #[test]
+fn runner_reads_binary_sprite_sheets_alongside_svg_files() {
+    let dir = std::env::temp_dir().join(format!("loom-run-assets-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let page = dir.join("main.loom");
+    let sheet = dir.join("hero.aseprite");
+    fs::write(
+        &sheet,
+        include_bytes!("../../../Tests/Fixtures/aseprite/tags3.aseprite"),
+    )
+    .unwrap();
+    fs::write(
+        dir.join("badge.svg"),
+        r#"<svg viewBox="0 0 4 4"><path d="M0 0L4 4" stroke="currentColor"/></svg>"#,
+    )
+    .unwrap();
+    fs::write(
+        &page,
+        r#"title "Art"
+spritesheet hero(aseprite: "hero.aseprite")
+VStack { Sprite("hero").id("sheet"); Svg("badge.svg").id("badge") }"#,
+    )
+    .unwrap();
+    fs::write(
+        page.with_extension("test.loom"),
+        r#"test "assets" { expect(element("sheet").exists && element("badge").exists) }"#,
+    )
+    .unwrap();
+    let run = || {
+        runner::run(&page, &Environment::default(), None, None)
+            .unwrap()
+            .summary()
+    };
+    let valid = run();
+    fs::remove_file(sheet).unwrap();
+    let missing = run();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(valid, "1 passed, 0 failed");
+    assert!(missing.contains("main.loom:2 "), "{missing}");
+    assert!(missing.contains("spritesheet aseprite:"), "{missing}");
+}
+
+#[test]
 fn cli_test_filter_matches_case_and_canonical_equivalence() {
     let dir = std::env::temp_dir().join(format!("loom-test-filter-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
@@ -106,6 +148,42 @@ fn cli_test_filter_matches_case_and_canonical_equivalence() {
         assert_eq!(selected, wanted, "{filter:?}");
     }
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn expectations_match_equivalent_text_without_coercing_arguments() {
+    let dir = std::env::temp_dir().join(format!("loom-expect-text-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("chat.loom");
+    fs::write(
+        &path,
+        r#"import text
+state rtl = false
+on send(message) {
+    rtl = text.rightToLeft(message)
+    emit("envoyé", message, ["body": [message]], 42)
+}
+Text(str(rtl))
+"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        r#"test "sent" {
+    handle("send", args: ["café"])
+    expectCall("text.rightToLeft", args: ["café"])
+    expectCall("text.rightToLeft", args: ["cafe"], count: 0)
+    expectEvent("envoyé", args: ["café", ["body": ["café"]], 42])
+    expectEvent("envoyé", args: ["Café", ["body": ["café"]], 42], count: 0)
+    expectEvent("envoyé", args: ["café", ["body": ["café"]], 42.0], count: 0)
+    expectEvent("envoyé", args: ["café"], count: 0)
+}
+"#,
+    )
+    .unwrap();
+    let report = runner::run(&path, &Environment::default(), None, None).unwrap();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(report.summary(), "1 passed, 0 failed", "{}", report.json());
 }
 
 #[test]
@@ -258,6 +336,39 @@ Text(amount)"#,
     assert!(report.starts_with("1 passed, 2 failed"), "{report}");
     assert!(report.contains("tally takes 2 arguments, the test passes 1"));
     assert!(report.contains("clear is an action function"));
+}
+
+#[test]
+fn document_calls_match_equivalent_names_and_keep_the_function_kind() {
+    let dir = std::env::temp_dir().join(format!("loom-function-names-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("math.loom"), "func Kilo(n) = n * 1000").unwrap();
+    fs::write(
+        dir.join("main.loom"),
+        "import \"./math.loom\"\nstate n = 1\nfunc café(x) = x + n\nfunc ändern() { n = 2 }\nText(n)",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("main.test.loom"),
+        "test \"local\" { expect(cafe\u{301}(2) == 3) expect(call(\"cafe\u{301}\", [2]) == 3) }
+         test \"imported\" { expect(Kilo(2) == 2000) expect(call(\"Kilo\", [2]) == 2000) }
+         test \"distinct\" { expect(call(\"cafe\", [2]) == 3) }
+         test \"action\" { expect(call(\"a\u{308}ndern\") == nil) }",
+    )
+    .unwrap();
+    let report = runner::run(&dir, &Environment::default(), None, None)
+        .unwrap()
+        .summary();
+    fs::remove_dir_all(dir).unwrap();
+    assert!(report.starts_with("2 passed, 2 failed"), "{report}");
+    assert!(
+        report.contains("unknown function cafe in a test"),
+        "{report}"
+    );
+    assert!(
+        report.contains("a\u{308}ndern is an action function"),
+        "{report}"
+    );
 }
 
 #[test]

@@ -37,11 +37,13 @@ final class FlatStylesTests: XCTestCase {
 
     func testAMirroredPictureNeedsALayer() throws {
         for (picture, flat) in [(#"Image("back")"#, true), (#"Image("back").flipsForRightToLeft()"#, false)] {
-            try root("HStack { " + picture + " }") { row in
+            let runtime = LoomRuntime(document: try LoomCompiler.compile("HStack { " + picture + " }"), trust: .app)
+            do {
+                let row = try XCTUnwrap(runtime.root)
                 XCTAssertTrue(Flattener.hasFlatStyles(row, scope: .row) { _ in false })
-                let engine = LayoutEngine(measurer: FixedTextMeasurer(text: CGSize(width: 10, height: 10), image: CGSize(width: 10, height: 10)))
+                let engine = LoomHostLayout(measurer: FixedTextMeasurer(text: CGSize(width: 10, height: 10), image: CGSize(width: 10, height: 10)))
                 engine.rightToLeft = true
-                engine.layout(row, in: CGSize(width: 100, height: 40))
+                engine.placePage(runtime, in: CGSize(width: 100, height: 40))
                 XCTAssertEqual(Flattener.hasFlatStyles(row, scope: .row) { _ in false }, flat, picture)
             }
         }

@@ -18,7 +18,7 @@ final class SplitHostTests: XCTestCase {
 
     private final class Columns: LoomSplitDelegate, LoomSplitTrailingOwner {
         let window: LoomViewWindow, split: LoomSplit, list = Pane(), chat = Pane(), folders = Pane()
-        var width: CGFloat = 300, reserved: CGFloat = 0, time = 0.0, resizes: [LoomLiveResizeEvent] = []
+        var width: CGFloat = 300, reserved: CGFloat = 0, time = 0.0, resizes: [LoomLiveResizeEvent] = [], folded = false
         let splitOwnerIsCovered = false, splitOwnerNavigationMinY: CGFloat = 0
         let page = LoomView(document: LoomPlans.split, frame: CGRect(x: 0, y: 0, width: 1400, height: 300))
 
@@ -36,6 +36,7 @@ final class SplitHostTests: XCTestCase {
 
         func splitViewDidNeedSwapToLayout(state: LoomSplitState) {
             split.mustMinimisize = state == .minimisize
+            folded = state == .minimisize && !split.isFolding
             let size = state == .minimisize ? 90 : width
             if state == .single {
                 if split.contains(pane: list) { split.remove(pane: list) }
@@ -161,11 +162,28 @@ final class SplitHostTests: XCTestCase {
         columns.drag(by: 80)
         XCTAssertEqual(frame(columns.list).width, 380)
         XCTAssertEqual(columns.chat.slot.0, 380)
-        columns.drag(by: -350)
+        columns.split.clockNow = { columns.time }
+        columns.drag(by: -350) {
+            XCTAssertEqual([0, 9, 0.1].map { columns.seam(after: $0) }, [380, 380, 235], "the list folds in a slide while the divider is held")
+            XCTAssertFalse(columns.folded)
+        }
+        XCTAssertEqual(columns.seam(after: 0.2), 90)
+        XCTAssertTrue(columns.folded, "the end of the slide is told")
         XCTAssertEqual(columns.split.state, .minimisize)
         XCTAssertEqual(frame(columns.list).width, 90)
-        columns.drag(by: 250)
+        columns.drag(by: 250) {
+            XCTAssertEqual([0, 9, 0.1].map { columns.seam(after: $0) }, [90, 90, 195])
+            for (x, seams) in [(0, [195, 195, 142]), (260, [142, 142, 221]), (330, [281, 420]), (300, [390, 390])] as [(Double, [CGFloat])] {
+                columns.split.view.onEmit?("drag", [.bool(false), .bool(false), .double(5), .double(100), .double(x), .double(0)])
+                XCTAssertEqual((seams.count == 3 ? [0, 0, 0.1] : [0, 0.2]).map { columns.seam(after: $0) }, seams, "a slide turns where it stands and ends under the pointer")
+            }
+        }
         XCTAssertEqual(columns.split.state, .dual)
+        XCTAssertFalse(columns.split.isAnimating)
+        columns.drag(by: -400) { _ = [0, 0, 0.1].map { columns.seam(after: $0) }; columns.split.applySidebarSide(.trailing, animated: true) }
+        XCTAssertTrue(columns.split.isFolding && !columns.folded, "the list goes on folding while it changes its side")
+        columns.split.setFrameSize(CGSize(width: 900, height: 300))
+        XCTAssertTrue(columns.folded && columns.seam(after: 0, right: true) == 90, "a slide that a resize ends is told too")
     }
 
     func testOnlyTheDividerShowsAResizePointer() {

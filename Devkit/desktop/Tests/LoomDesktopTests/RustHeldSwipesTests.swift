@@ -4,6 +4,7 @@
 import LoomCompiler
 import LoomCore
 import LoomUI
+import LoomWireBytes
 import XCTest
 
 final class RustHeldSwipesTests: XCTestCase {
@@ -11,9 +12,7 @@ final class RustHeldSwipesTests: XCTestCase {
     private let rest: Act = { _ in }
     private let lift: Act = { _ = $0.lift() }
     private let back: Act = { $0.scrollActions.glide($0.runtime.root, to: .offset(0)) }
-    private let night: Act = { screen in
-        do { screen.wear(try Palette(file: nil, name: "Night")) } catch { XCTFail("\(error)") }
-    }
+    private let night: Act = { screen in do { screen.wear(try Palette(file: nil, name: "Night")) } catch { XCTFail("\(error)") } }
     private let drag = ".onSwipeDrag(leading: true, trailing: true) { log = log + phase + str(translation) + \",\" }.offset(x: log == \"\" ? 0 : 20)"
     private let view = ".onSwipe { log = log + str(i) + str(direction) + \",\" }"
     private static let options = """
@@ -22,15 +21,10 @@ final class RustHeldSwipesTests: XCTestCase {
     """
 
     private func wheel(_ y: Double, _ dx: Double, _ dy: Double = 0) -> Act { { _ = $0.scroll(CGPoint(x: 150, y: y), dx: dx, dy: dy, precise: true) } }
-
     private func side(_ y: Double, _ dx: Double, _ count: Int = 8) -> [Act] { Array(repeating: wheel(y, dx), count: count) }
-
     private func press(_ x: Double, _ y: Double) -> Act { { $0.down(CGPoint(x: x, y: y), button: 0, clicks: 1, modifiers: 0) } }
-
     private func move(_ x: Double, _ y: Double) -> Act { { $0.move(CGPoint(x: x, y: y), held: true) } }
-
     private func release(_ x: Double, _ y: Double) -> Act { { $0.up(CGPoint(x: x, y: y), button: 0, clicks: 1, modifiers: 0) } }
-
     private func rests(_ count: Int) -> [Act] { Array(repeating: rest, count: count) }
 
     private func rows(_ modifier: String = ".reveal(\(options)) { log = log + str(i) + action + \",\" }", rows: String = "LazyVStack(spacing: 0)", key: String = "i", footer: String = "") -> String {
@@ -45,33 +39,44 @@ final class RustHeldSwipesTests: XCTestCase {
         """
     }
 
+    private struct Recording: Decodable {
+        struct Frame: Decodable { let log: String?, places: String, image: Int }
+        let images: [Data], cases: [String: [Frame]], wheels: [[Double]], icons: [[String]]
+    }
+    private static let swift = Result {
+        #if os(Windows)
+        let (name, size) = ("RustHeldSwipes.windows", 2924254)
+        #else
+        let (name, size) = ("RustHeldSwipes", 3151432)
+        #endif
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("CheckScreens/\(name).json.zst")
+        let bytes = try XCTUnwrap(LoomZstandard.frames(Array(Data(contentsOf: file))[...], expected: size))
+        return try JSONDecoder().decode(Recording.self, from: Data(bytes))
+    }
+    private var reference = 0
+
     private func compare(_ source: String, _ acts: [Act], pictures: [Int], drawn: Int? = nil, scales: [Double] = [1], directions: [Bool] = [false], prepare: @escaping (Screen) -> Void = { _ in }, line: UInt = #line) throws {
         hold(RustHostedPage.isOn, true) { RustHostedPage.isOn = $0 }
         hold(Screen.rustWheel, true) { Screen.rustWheel = $0 }
         hold(Screen.reportsLift, true) { Screen.reportsLift = $0 }
-        let size = CGSize(width: 300, height: 300)
-        func run(rust: Bool, steps: Int, scale: Double, rightToLeft: Bool) throws -> (picture: Data, log: Value?, places: [String]) {
-            RustHostedPage.isOn = rust
-            let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: ["rows": .list((0 ..< 40).map(Value.int))], rightToLeft: rightToLeft)
-            prepare(screen)
-            var places: [String] = [], held = 0
-            let picture = try film(screen, size, scale, steps: steps) { step in
-                held += screen.drawsRustPage ? 1 : 0
-                acts[step](screen)
-                places.append(screen.swipedRow.map { "\($0.id) \($0.isOpen) \($0.isTracked)" } ?? "none")
-            }
-            if rust, drawn == nil || steps == acts.count { XCTAssertGreaterThanOrEqual(held, drawn ?? steps, line: line) } else if !rust { XCTAssertEqual(held, 0, line: line) }
-            return (picture, screen.runtime.value(of: "log"), places)
-        }
-        for scale in scales {
-            for rightToLeft in directions {
-                for steps in pictures + [acts.count] {
-                    let rust = try run(rust: true, steps: steps, scale: scale, rightToLeft: rightToLeft), swift = try run(rust: false, steps: steps, scale: scale, rightToLeft: rightToLeft)
-                    let name = "\(steps) at \(scale), right to left \(rightToLeft)"
-                    XCTAssertEqual(rust.log, swift.log, name, line: line)
-                    if let at = zip(rust.places, swift.places).enumerated().first(where: { $1.0 != $1.1 }) { XCTFail("\(name), step \(at.offset): \(at.element)", line: line) }
-                    XCTAssertTrue(rust.picture == swift.picture, name, line: line)
+        let size = CGSize(width: 300, height: 300), swift = try Self.swift.get()
+        for (scale, rightToLeft) in scales.flatMap({ scale in directions.map { (scale, $0) } }) {
+            for steps in pictures + [acts.count] {
+                let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: ["rows": .list((0 ..< 40).map(Value.int))], rightToLeft: rightToLeft)
+                prepare(screen)
+                var places: [String] = [], held = 0
+                let picture = try film(screen, size, scale, steps: steps) { step in
+                    held += screen.drawsRustPage ? 1 : 0
+                    acts[step](screen)
+                    places.append(screen.swipedRow.map { "\($0.id) \($0.isOpen) \($0.isTracked)" } ?? "none")
                 }
+                if drawn == nil || steps == acts.count { XCTAssertGreaterThanOrEqual(held, drawn ?? steps, line: line) }
+                let frame = try XCTUnwrap(swift.cases[name]?.dropFirst(reference).first, line: line)
+                reference += 1
+                let detail = "\(steps) at \(scale), right to left \(rightToLeft)"
+                XCTAssertEqual(screen.runtime.value(of: "log"), frame.log.map(Value.string), detail, line: line)
+                XCTAssertEqual(places.joined(separator: "|"), frame.places, detail, line: line)
+                XCTAssertEqual(picture, swift.images[frame.image], detail, line: line)
             }
         }
     }
@@ -167,7 +172,7 @@ final class RustHeldSwipesTests: XCTestCase {
             screen.claimedWheel = { heard.append($1.dx) }
         })
         let turns = heard.split(separator: 0).map(Array.init)
-        XCTAssertEqual(turns.count, 6)
+        XCTAssertEqual(turns, try Self.swift.get().wheels)
         XCTAssertTrue(turns.allSatisfy { $0 == turns[0] && $0.count == 8 })
     }
 
@@ -194,7 +199,7 @@ final class RustHeldSwipesTests: XCTestCase {
         try compare(rows(), side(75, -30, 10) + [lift] + rests(20), pictures: [8, 14], prepare: dress)
         let changes = ".reveal(trailing: [[\"id\": pinned ? \"unpin\" : \"pin\", \"title\": \"Pin\", \"animationGroup\": \"pin\"]]) { log = log + str(i) + action }"
         try compare(rows(changes), open + [{ $0.runtime.set("pinned", .bool(true)) }] + rests(10) + [press(270, 75), release(270, 75), rest], pictures: [40, 41, 44], prepare: dress)
-        for pair in stride(from: 0, to: played.count, by: 2) { XCTAssertEqual(played[pair], played[pair + 1], "\(pair)") }
+        XCTAssertEqual(played, try Self.swift.get().icons)
         XCTAssertTrue(played.contains { $0.contains("pin true") })
     }
 }

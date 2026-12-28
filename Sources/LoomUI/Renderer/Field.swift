@@ -7,9 +7,7 @@ final class FieldTexts {
         case secret(String)
 
         var name: String {
-            switch self {
-            case let .id(name), let .secret(name): return name
-            }
+            switch self { case let .id(name), let .secret(name): return name }
         }
     }
 
@@ -67,6 +65,7 @@ final class FieldTexts {
         return drafts.map { .list([$0.place, .string($0.text)]) }
     }
 
+    var holdsSecret: Bool { kept.contains { key, text in if case .secret = key { !text.isEmpty } else { false } } }
     var holdsSearch: Bool { !searches.isEmpty }
 
     func forgetSearch(_ e: Element) { searches.removeAll { $0.element === e } }

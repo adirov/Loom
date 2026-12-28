@@ -107,19 +107,19 @@ impl Player {
         moved
     }
 
-    fn hover(&mut self, content_changed: bool) {
+    fn hover(&self, content_changed: bool) -> Touch<'static> {
         let point = self.pointer.unwrap_or(Point { x: -1., y: -1. });
-        self.touch(&[Touch::Hover {
+        Touch::Hover {
             point,
             leave_local: None,
             content_changed,
-        }]);
+        }
     }
 
     fn rest(&mut self, point: Point, now: f64) -> (Option<String>, f64) {
         self.surface.now = now;
         self.pointer = Some(point);
-        self.hover(false);
+        self.touch(&[self.hover(false)]);
         self.wake(now)
     }
 
@@ -143,7 +143,7 @@ impl Player {
             "wait" => (),
             "move" => {
                 self.pointer = Some(place());
-                self.hover(false);
+                self.touch(&[self.hover(false)]);
             }
             "drag" => {
                 let point = place();
@@ -155,13 +155,13 @@ impl Player {
                         modifiers: 0,
                     },
                     Touch::MovePress { point, threshold },
+                    self.hover(false),
                 ]);
-                self.hover(false);
             }
             "down" => {
                 let point = place();
                 self.pointer = Some(point);
-                self.hover(false);
+                self.touch(&[self.hover(false)]);
                 if secondary {
                     let segments = None;
                     self.touch(&[Touch::ContextMenu { point, segments }]);
@@ -201,12 +201,12 @@ impl Player {
                     inverted: false,
                 }]);
                 if moved {
-                    self.hover(true);
+                    self.touch(&[self.hover(true)]);
                 }
             }
             "leave" => {
                 self.pointer = None;
-                self.hover(false);
+                self.touch(&[self.hover(false)]);
             }
             "key" => {
                 self.touch(&[Touch::Key(event.text("key").unwrap())]);

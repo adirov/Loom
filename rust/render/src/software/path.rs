@@ -38,7 +38,8 @@ impl Painter<'_> {
             return Ok(());
         }
         let pen = pen.unwrap_or(Pen { width: 0., cap: Cap::Butt, join: Join::Miter, miter_limit: 4. });
-        let device = path.transform.then(Affine { a: self.scale, d: self.scale, ..Affine::IDENTITY });
+        let zoom = self.scale * self.moved.magnitude();
+        let device = path.transform.then(self.moved).then(Affine { a: self.scale, d: self.scale, ..Affine::IDENTITY });
         if !device.is_finite() {
             return Err(Error::Geometry.into());
         }
@@ -82,8 +83,8 @@ impl Painter<'_> {
                 let (fill, stroke) = if is_fill { (white, [0.; 4]) } else { ([0.; 4], white) };
                 layer.draw_path(&elements, device, fill, even_odd, stroke, &pen, 0.0..1.0, &lengths)?;
                 let stops = gradient.stops.slice(self.list.stops).ok_or(Error::Index)?;
-                let stroke_half = if is_fill { 0. } else { pen.width * self.scale / 2. };
-                let reach = pen.width * self.scale / 2. * pen.miter_limit.max(1.) + 1.;
+                let stroke_half = if is_fill { 0. } else { pen.width * zoom / 2. };
+                let reach = pen.width * zoom / 2. * pen.miter_limit.max(1.) + 1.;
                 let Some(mut shown) = self.gradient(&layer, bounds, gradient.angle, stops, stroke_half, reach)? else {
                     return Ok(());
                 };

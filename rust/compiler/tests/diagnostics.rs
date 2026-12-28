@@ -27,6 +27,22 @@ fn equivalent_spellings_declare_the_same_state() {
 }
 
 #[test]
+fn fixture_duplicates_report_the_second_spelling() {
+    for (keyword, source, column, message) in [
+        ("test", "test \"Kite\" {}\ntest \"Kite\" {}", 6, "duplicate test Kite"),
+        ("scenario", "scenario \"Café\" {}\nscenario \"Cafe\u{301}\" {}", 10, "duplicate scenario Cafe\u{301}"),
+        ("test", "test \"a\" {\n    set(Kite: 1, Kite: 2)\n}", 24, "duplicate argument Kite"),
+    ] {
+        let error = loom_compiler::fixture::parse(source, keyword).unwrap_err();
+        assert_eq!((error.line, error.column, error.message.as_str()), (2, column, message));
+    }
+    let source = "test \"Kite\" { set(Cafe: 1, Cafe\u{301}: 2) }\ntest \"kite\" {}";
+    let blocks = loom_compiler::fixture::parse(source, "test").unwrap();
+    assert_eq!(blocks[0].name, "Kite");
+    assert_eq!(blocks[0].steps[0].arguments[1].0.as_deref(), Some("Cafe\u{301}"));
+}
+
+#[test]
 fn state_types_follow_equivalent_names() {
     for (assignment, message) in [
         ("cafe\u{301} = \"bad\"", "expected int, got string"),

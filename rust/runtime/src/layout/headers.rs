@@ -218,8 +218,14 @@ impl PageLayout {
         Some([origin - free, (last - free).max(0.)])
     }
 
-    pub(crate) fn has_headers(&self, rows: u32) -> bool {
+    pub fn has_headers(&self, rows: u32) -> bool {
         self.facts.get(&self.identity(rows)).is_some_and(|learned| !learned.facts.sticky.is_empty())
+    }
+
+    pub fn header_at(&self, rows: u32, viewport: super::box_model::Size, offset: f64) -> Option<(u32, f64)> {
+        let mut seen = self.window(rows, viewport)?;
+        seen.top += offset - self.layout.tree.offset(seen.scroll?).y;
+        self.sticking(rows, &seen)
     }
 
     pub fn row_window(&self, rows: u32, viewport: super::box_model::Size) -> (std::ops::Range<u32>, Option<(u32, f64)>) {

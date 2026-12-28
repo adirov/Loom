@@ -1,14 +1,23 @@
 use super::{
-    Arena, ArenaMark, CHUNKED, DYNAMIC, LazyBacking, LazyChunk, TableRange, is_lazy, lazy_parts,
+    Arena, ArenaMark, CHUNKED, DYNAMIC, KNOWN_ORDERS, LazyBacking, LazyChunk, TableRange, is_lazy,
+    lazy_parts,
 };
+use crate::hashing::Map;
 use crate::model::{StringId, Value};
 use crate::span_storage::SpanStorage;
-use std::collections::HashMap;
 use std::sync::Arc;
 
 const UNKNOWN: u32 = u32::MAX;
 const MAX_PRESERVED_KEYS: usize = 4096;
 const MAX_PRESERVED_TEXT: usize = 64 * 1024;
+const MAX_SCRATCH_TEXT: usize = 128 * 1024;
+const MAX_SCRATCH_VEC: usize = 8_192;
+const MAX_SCRATCH_MAP: usize = 2_048;
+
+#[inline(always)]
+fn pack_range(start: u32, count: u32) -> u64 {
+    (u64::from(start) << 32) | u64::from(count)
+}
 
 fn empty_lazy_backing() -> Arc<LazyBacking> {
     Arc::new(LazyBacking {
@@ -19,6 +28,65 @@ fn empty_lazy_backing() -> Arc<LazyBacking> {
         sorted_for_input: [0; 32],
         sorted_input: true,
     })
+}
+
+#[derive(Default)]
+pub(super) struct SweepScratch {
+    text: String,
+    ends: Vec<u32>,
+    items: Vec<Value>,
+    keys: Vec<StringId>,
+    records: Vec<(TableRange, TableRange)>,
+    strings: Vec<u32>,
+    record_map: Vec<u32>,
+    spans_map: Vec<u32>,
+    lists: Map<u64, u32>,
+    shapes: Map<u64, u32>,
+}
+
+impl SweepScratch {
+    fn clear_and_trim(&mut self) {
+        self.text.clear();
+        if self.text.capacity() > MAX_SCRATCH_TEXT {
+            self.text.shrink_to(MAX_SCRATCH_TEXT);
+        }
+        self.ends.clear();
+        if self.ends.capacity() > MAX_SCRATCH_VEC {
+            self.ends.shrink_to(MAX_SCRATCH_VEC);
+        }
+        self.items.clear();
+        if self.items.capacity() > MAX_SCRATCH_VEC {
+            self.items.shrink_to(MAX_SCRATCH_VEC);
+        }
+        self.keys.clear();
+        if self.keys.capacity() > MAX_SCRATCH_VEC {
+            self.keys.shrink_to(MAX_SCRATCH_VEC);
+        }
+        self.records.clear();
+        if self.records.capacity() > MAX_SCRATCH_VEC {
+            self.records.shrink_to(MAX_SCRATCH_VEC);
+        }
+        self.strings.clear();
+        if self.strings.capacity() > MAX_SCRATCH_VEC {
+            self.strings.shrink_to(MAX_SCRATCH_VEC);
+        }
+        self.record_map.clear();
+        if self.record_map.capacity() > MAX_SCRATCH_VEC {
+            self.record_map.shrink_to(MAX_SCRATCH_VEC);
+        }
+        self.spans_map.clear();
+        if self.spans_map.capacity() > MAX_SCRATCH_VEC {
+            self.spans_map.shrink_to(MAX_SCRATCH_VEC);
+        }
+        self.lists.clear();
+        if self.lists.capacity() > MAX_SCRATCH_MAP {
+            self.lists.shrink_to(MAX_SCRATCH_MAP);
+        }
+        self.shapes.clear();
+        if self.shapes.capacity() > MAX_SCRATCH_MAP {
+            self.shapes.shrink_to(MAX_SCRATCH_MAP);
+        }
+    }
 }
 
 struct Young {
@@ -38,15 +106,19 @@ pub(crate) struct Sweep<'a> {
     strings: Vec<u32>,
     records: Vec<u32>,
     spans: Vec<u32>,
-    lists: HashMap<(u32, u32), u32>,
-    shapes: HashMap<(u32, u32), u32>,
-    chunk_strings: HashMap<u32, u32>,
-    chunk_records: HashMap<u32, u32>,
-    chunk_lists: HashMap<(u32, u32), u32>,
-    chunk_shapes: HashMap<(usize, u32, u32), u32>,
+    lists: Map<u64, u32>,
+    shapes: Map<u64, u32>,
+    last_shapes: [(u64, u32); 4],
+    saved_shapes: [(u32, u32); KNOWN_ORDERS],
+    has_saved_shapes: bool,
+    chunk_strings: Map<u32, u32>,
+    chunk_records: Map<u32, u32>,
+    chunk_lists: Map<u64, u32>,
+    chunk_shapes: Map<(usize, u32, u32), u32>,
     seen_chunks: Vec<bool>,
     list_slack: Option<u32>,
     mutated_old: Vec<(u32, u32)>,
+    scratch: Option<Box<SweepScratch>>,
 }
 
 impl Arena {
@@ -57,31 +129,75 @@ impl Arena {
             .filter(|&first| (first as usize) < mark.items)
             .map(|first| (first, 0u32))
             .collect();
+        let mut saved_shapes = [(UNKNOWN, 0u32); KNOWN_ORDERS];
+        let mut has_saved_shapes = false;
+        for (slot, known) in saved_shapes.iter_mut().zip(self.orders.known.iter()) {
+            if let Some(shape) = known.shape
+                && (shape.start + shape.count) as usize > mark.keys
+            {
+                *slot = (shape.start, shape.count);
+                has_saved_shapes = true;
+            }
+        }
         let text = self.ends[..mark.ends].last().copied().unwrap_or(0) as usize;
         let chunks = self.chunks.split_off(mark.chunks);
+        let mut scratch = self.sweep_scratch.take().unwrap_or_default();
+        scratch.text.clear();
+        scratch.text.push_str(&self.text[text..]);
+        scratch.ends.clear();
+        let base_text = text as u32;
+        scratch
+            .ends
+            .extend(self.ends[mark.ends..].iter().map(|&end| end - base_text));
+        scratch.items.clear();
+        scratch.items.extend_from_slice(&self.items[mark.items..]);
+        scratch.keys.clear();
+        scratch.keys.extend_from_slice(&self.keys[mark.keys..]);
+        scratch.records.clear();
+        scratch
+            .records
+            .extend_from_slice(&self.records[mark.records..]);
+        let spans = self.spans.after(mark.spans);
+        scratch.strings.clear();
+        scratch.strings.resize(scratch.ends.len(), UNKNOWN);
+        scratch.record_map.clear();
+        scratch.record_map.resize(scratch.records.len(), UNKNOWN);
+        scratch.spans_map.clear();
+        scratch.spans_map.resize(spans.count(), UNKNOWN);
+        scratch.lists.clear();
+        scratch.shapes.clear();
         let young = Young {
-            text: self.text[text..].to_owned(),
-            ends: self.ends[mark.ends..].iter().map(|end| end - text as u32).collect(),
-            items: self.items[mark.items..].to_vec(),
-            keys: self.keys[mark.keys..].to_vec(),
-            records: self.records[mark.records..].to_vec(),
-            spans: self.spans.after(mark.spans),
+            text: std::mem::take(&mut scratch.text),
+            ends: std::mem::take(&mut scratch.ends),
+            items: std::mem::take(&mut scratch.items),
+            keys: std::mem::take(&mut scratch.keys),
+            records: std::mem::take(&mut scratch.records),
+            spans,
             chunks,
         };
+        let strings = std::mem::take(&mut scratch.strings);
+        let records = std::mem::take(&mut scratch.record_map);
+        let spans_map = std::mem::take(&mut scratch.spans_map);
+        let lists = std::mem::take(&mut scratch.lists);
+        let shapes = std::mem::take(&mut scratch.shapes);
         self.rewind(mark);
         Sweep {
-            strings: vec![UNKNOWN; young.ends.len()],
-            records: vec![UNKNOWN; young.records.len()],
-            spans: vec![UNKNOWN; young.spans.count()],
-            lists: HashMap::new(),
-            shapes: HashMap::new(),
-            chunk_strings: HashMap::new(),
-            chunk_records: HashMap::new(),
-            chunk_lists: HashMap::new(),
-            chunk_shapes: HashMap::new(),
+            strings,
+            records,
+            spans: spans_map,
+            lists,
+            shapes,
+            last_shapes: [(u64::MAX, UNKNOWN); 4],
+            saved_shapes,
+            has_saved_shapes,
+            chunk_strings: Map::default(),
+            chunk_records: Map::default(),
+            chunk_lists: Map::default(),
+            chunk_shapes: Map::default(),
             seen_chunks: Vec::new(),
             list_slack,
             mutated_old,
+            scratch: Some(scratch),
             arena: self,
             mark,
             young,
@@ -210,15 +326,19 @@ impl Arena {
             strings: vec![UNKNOWN; young.ends.len()],
             records: vec![UNKNOWN; young.records.len()],
             spans: vec![UNKNOWN; young.spans.count()],
-            lists: HashMap::new(),
-            shapes: HashMap::new(),
-            chunk_strings: HashMap::new(),
-            chunk_records: HashMap::new(),
-            chunk_lists: HashMap::new(),
-            chunk_shapes: HashMap::new(),
+            lists: Map::default(),
+            shapes: Map::default(),
+            last_shapes: [(u64::MAX, UNKNOWN); 4],
+            saved_shapes: [(UNKNOWN, 0); KNOWN_ORDERS],
+            has_saved_shapes: false,
+            chunk_strings: Map::default(),
+            chunk_records: Map::default(),
+            chunk_lists: Map::default(),
+            chunk_shapes: Map::default(),
             seen_chunks,
             list_slack: old.list_slack.map(|(start, _)| start),
             mutated_old: Vec::new(),
+            scratch: None,
             arena: self,
             mark,
             young,
@@ -233,108 +353,232 @@ impl Drop for Sweep<'_> {
                 self.arena.mutated_old_lists.push(first);
             }
         }
-        if self.seen_chunks.is_empty() {
-            return;
-        }
-        let Some(last_seen) = self.seen_chunks.iter().rposition(|&seen| seen) else {
-            self.arena.chunks.clear();
-            return;
-        };
-        self.arena.chunks.truncate(last_seen + 1);
-        let mut empty: Option<Arc<LazyBacking>> = None;
-        let mut backings: Vec<usize> = Vec::new();
-        let mut chunk_bytes = 0usize;
-        for (idx, chunk) in self.arena.chunks.iter_mut().enumerate() {
-            if !self.seen_chunks[idx] {
-                if chunk.row_count != 0
-                    || !chunk.backing.data.blocks.is_empty()
-                    || chunk.materialized().is_some()
-                {
-                    let blank = empty.get_or_insert_with(empty_lazy_backing).clone();
-                    *chunk = LazyChunk::new(blank, 0, 0);
+        if !self.seen_chunks.is_empty() {
+            if let Some(last_seen) = self.seen_chunks.iter().rposition(|&seen| seen) {
+                self.arena.chunks.truncate(last_seen + 1);
+                let mut empty: Option<Arc<LazyBacking>> = None;
+                let mut backings: Vec<usize> = Vec::new();
+                let mut chunk_bytes = 0usize;
+                for (idx, chunk) in self.arena.chunks.iter_mut().enumerate() {
+                    if !self.seen_chunks[idx] {
+                        if chunk.row_count != 0
+                            || !chunk.backing.data.blocks.is_empty()
+                            || chunk.materialized().is_some()
+                        {
+                            let blank = empty.get_or_insert_with(empty_lazy_backing).clone();
+                            *chunk = LazyChunk::new(blank, 0, 0);
+                        }
+                        continue;
+                    }
+                    let ptr = Arc::as_ptr(&chunk.backing) as usize;
+                    if !backings.contains(&ptr) {
+                        backings.push(ptr);
+                        chunk_bytes = chunk_bytes
+                            .saturating_add(chunk.backing.data.total_bytes)
+                            .saturating_add(chunk.backing.data.offsets.len() * size_of::<u32>());
+                    }
+                    if chunk.backing.data.snapshot.is_none()
+                        && let Some(data) = chunk.materialized()
+                    {
+                        chunk_bytes = chunk_bytes
+                            .saturating_add(data.text.len())
+                            .saturating_add(data.ends.len() * size_of::<u32>())
+                            .saturating_add(data.items.len() * size_of::<Value>())
+                            .saturating_add(data.keys.len() * size_of::<StringId>())
+                            .saturating_add(data.records.len() * size_of::<(TableRange, TableRange)>());
+                    }
                 }
-                continue;
-            }
-            let ptr = Arc::as_ptr(&chunk.backing) as usize;
-            if !backings.contains(&ptr) {
-                backings.push(ptr);
-                chunk_bytes = chunk_bytes
-                    .saturating_add(chunk.backing.data.total_bytes)
-                    .saturating_add(chunk.backing.data.offsets.len() * size_of::<u32>());
-            }
-            if chunk.backing.data.snapshot.is_none()
-                && let Some(data) = chunk.materialized()
-            {
-                chunk_bytes = chunk_bytes
-                    .saturating_add(data.text.len())
-                    .saturating_add(data.ends.len() * size_of::<u32>())
-                    .saturating_add(data.items.len() * size_of::<Value>())
-                    .saturating_add(data.keys.len() * size_of::<StringId>())
-                    .saturating_add(data.records.len() * size_of::<(TableRange, TableRange)>());
+                self.count(chunk_bytes);
+            } else {
+                self.arena.chunks.clear();
             }
         }
-        self.count(chunk_bytes);
+        if self.has_saved_shapes {
+            for (known, &(start, count)) in self
+                .arena
+                .orders
+                .known
+                .iter_mut()
+                .zip(self.saved_shapes.iter())
+            {
+                if start != UNKNOWN
+                    && known.shape.is_none()
+                    && let Some(&moved) = self.shapes.get(&pack_range(start, count))
+                {
+                    known.shape = Some(TableRange { start: moved, count });
+                }
+            }
+        }
+        if let Some(mut scratch) = self.scratch.take() {
+            scratch.text = std::mem::take(&mut self.young.text);
+            scratch.ends = std::mem::take(&mut self.young.ends);
+            scratch.items = std::mem::take(&mut self.young.items);
+            scratch.keys = std::mem::take(&mut self.young.keys);
+            scratch.records = std::mem::take(&mut self.young.records);
+            scratch.strings = std::mem::take(&mut self.strings);
+            scratch.record_map = std::mem::take(&mut self.records);
+            scratch.spans_map = std::mem::take(&mut self.spans);
+            scratch.lists = std::mem::take(&mut self.lists);
+            scratch.shapes = std::mem::take(&mut self.shapes);
+            scratch.clear_and_trim();
+            self.arena.sweep_scratch = Some(scratch);
+        }
     }
 }
 
 impl Sweep<'_> {
+    #[inline(always)]
     fn count(&mut self, bytes: usize) {
         self.arena.bytes = (self.arena.bytes + bytes).min(self.arena.limit());
     }
 
+    #[inline(always)]
     fn string(&mut self, id: StringId) -> StringId {
+        if id.0 < DYNAMIC {
+            return id;
+        }
         if is_lazy(id.0) {
-            let (chunk_idx, local) = lazy_parts(id.0);
-            let Some(rel) = chunk_idx.checked_sub(self.mark.chunks) else {
-                if let Some(seen) = self.seen_chunks.get_mut(chunk_idx) {
-                    *seen = true;
-                }
-                return id;
-            };
-            if let Some(&kept) = self.chunk_strings.get(&id.0) {
-                return StringId(DYNAMIC | kept);
-            }
-            let text = self.young.chunks[rel]
-                .string(chunk_idx, local)
-                .unwrap_or("")
-                .to_owned();
-            let kept = self.arena.ends.len() as u32;
-            self.arena.text.push_str(&text);
-            self.arena.ends.push(self.arena.text.len() as u32);
-            self.count(text.len() + size_of::<u32>());
-            self.chunk_strings.insert(id.0, kept);
-            return StringId(DYNAMIC | kept);
+            return self.lazy_string(id);
         }
         let Some(at) = id.0.checked_sub(DYNAMIC + self.mark.ends as u32) else {
             return id;
         };
         let at = at as usize;
-        if self.strings[at] == UNKNOWN {
-            let start = if at == 0 { 0 } else { self.young.ends[at - 1] };
-            let text = &self.young.text[start as usize..self.young.ends[at] as usize];
-            self.strings[at] = self.arena.ends.len() as u32;
-            self.arena.text.push_str(text);
-            self.arena.ends.push(self.arena.text.len() as u32);
-            let bytes = text.len() + size_of::<u32>();
-            self.count(bytes);
+        let mapped = self.strings[at];
+        if mapped != UNKNOWN {
+            return StringId(DYNAMIC | mapped);
         }
-        StringId(DYNAMIC | self.strings[at])
+        let start = if at == 0 { 0 } else { self.young.ends[at - 1] };
+        let text = &self.young.text[start as usize..self.young.ends[at] as usize];
+        let next = self.arena.ends.len() as u32;
+        self.strings[at] = next;
+        self.arena.text.push_str(text);
+        self.arena.ends.push(self.arena.text.len() as u32);
+        self.count(text.len() + size_of::<u32>());
+        StringId(DYNAMIC | next)
     }
 
+    #[cold]
+    #[inline(never)]
+    fn lazy_string(&mut self, id: StringId) -> StringId {
+        let (chunk_idx, local) = lazy_parts(id.0);
+        let Some(rel) = chunk_idx.checked_sub(self.mark.chunks) else {
+            if let Some(seen) = self.seen_chunks.get_mut(chunk_idx) {
+                *seen = true;
+            }
+            return id;
+        };
+        if let Some(&kept) = self.chunk_strings.get(&id.0) {
+            return StringId(DYNAMIC | kept);
+        }
+        let text = self.young.chunks[rel]
+            .string(chunk_idx, local)
+            .unwrap_or("")
+            .to_owned();
+        let kept = self.arena.ends.len() as u32;
+        self.arena.text.push_str(&text);
+        self.arena.ends.push(self.arena.text.len() as u32);
+        self.count(text.len() + size_of::<u32>());
+        self.chunk_strings.insert(id.0, kept);
+        StringId(DYNAMIC | kept)
+    }
+
+    #[inline(always)]
     fn items(&mut self, range: TableRange) -> TableRange {
         self.items_with_slack(range, 0)
     }
 
+    #[inline(always)]
+    fn copy_young_string(
+        young: &Young,
+        mark_ends: usize,
+        strings: &mut [u32],
+        arena: &mut Arena,
+        id: StringId,
+    ) -> StringId {
+        let Some(at) = id.0.checked_sub(DYNAMIC + mark_ends as u32) else {
+            return id;
+        };
+        let at = at as usize;
+        let mapped = strings[at];
+        if mapped != UNKNOWN {
+            return StringId(DYNAMIC | mapped);
+        }
+        let start = if at == 0 { 0 } else { young.ends[at - 1] };
+        let text = &young.text[start as usize..young.ends[at] as usize];
+        let next = arena.ends.len() as u32;
+        strings[at] = next;
+        arena.text.push_str(text);
+        arena.ends.push(arena.text.len() as u32);
+        arena.bytes = (arena.bytes + text.len() + size_of::<u32>()).min(arena.limit());
+        StringId(DYNAMIC | next)
+    }
+
     fn items_with_slack(&mut self, range: TableRange, slack: usize) -> TableRange {
         let from = range.start as usize - self.mark.items;
+        let count = range.count as usize;
         let start = self.arena.items.len();
-        let end = start + range.count as usize + slack;
-        self.arena.items.resize(end, Value::Null);
-        for at in 0..range.count as usize {
-            let value = self.value(self.young.items[from + at]);
-            self.arena.items[start + at] = value;
+        self.arena.items.reserve(count + slack);
+        let mut first_nested = count;
+        for (at, &item) in self.young.items[from..from + count].iter().enumerate() {
+            match item {
+                Value::String(id) if id.0 >= DYNAMIC && !is_lazy(id.0) => {
+                    let moved = Self::copy_young_string(
+                        &self.young,
+                        self.mark.ends,
+                        &mut self.strings,
+                        self.arena,
+                        id,
+                    );
+                    self.arena.items.push(Value::String(moved));
+                }
+                Value::String(id) if id.0 >= DYNAMIC => {
+                    first_nested = at;
+                    break;
+                }
+                Value::List(inner) if inner.start >= DYNAMIC => {
+                    first_nested = at;
+                    break;
+                }
+                Value::Record(id) if id >= DYNAMIC => {
+                    first_nested = at;
+                    break;
+                }
+                Value::Spans(id) if id >= DYNAMIC => {
+                    first_nested = at;
+                    break;
+                }
+                plain => self.arena.items.push(plain),
+            }
         }
-        self.count(range.count as usize * size_of::<Value>());
+        if first_nested < count {
+            self.arena
+                .items
+                .extend_from_slice(&self.young.items[from + first_nested..from + count]);
+            if slack > 0 {
+                self.arena.items.resize(start + count + slack, Value::Null);
+            }
+            for at in first_nested..count {
+                match self.young.items[from + at] {
+                    Value::String(id) if id.0 >= DYNAMIC => {
+                        self.arena.items[start + at] = Value::String(self.string(id));
+                    }
+                    Value::List(inner) if inner.start >= DYNAMIC => {
+                        self.arena.items[start + at] = Value::List(self.list(inner));
+                    }
+                    Value::Record(id) if id >= DYNAMIC => {
+                        self.arena.items[start + at] = Value::Record(self.record(id));
+                    }
+                    Value::Spans(id) if id >= DYNAMIC => {
+                        self.arena.items[start + at] = Value::Spans(self.span(id));
+                    }
+                    _ => {}
+                }
+            }
+        } else if slack > 0 {
+            self.arena.items.resize(start + count + slack, Value::Null);
+        }
+        self.count(count * size_of::<Value>());
         TableRange { start: start as u32, ..range }
     }
 
@@ -346,100 +590,141 @@ impl Sweep<'_> {
         if ((range.start + range.count) as usize) <= self.mark.keys {
             return range;
         }
-        let known = self.shapes.get(&(range.start, range.count)).copied();
-        let start = known.unwrap_or_else(|| {
+        let packed = pack_range(range.start, range.count);
+        for slot in &self.last_shapes {
+            if slot.0 == packed {
+                return TableRange { start: slot.1, ..range };
+            }
+        }
+        let start = if let Some(&known) = self.shapes.get(&packed) {
+            known
+        } else {
             let base = range.start as usize;
-            let keys: Vec<_> = (0..range.count as usize)
-                .map(|at| {
-                    let idx = base + at;
-                    let key = if idx < self.mark.keys {
-                        self.arena.keys[idx]
-                    } else {
-                        self.young.keys[idx - self.mark.keys]
-                    };
-                    self.string(key)
-                })
-                .collect();
+            let count = range.count as usize;
             let start = self.arena.keys.len() as u32;
-            self.count(size_of_val(keys.as_slice()));
-            self.arena.keys.extend(keys);
-            self.shapes.insert((range.start, range.count), start);
+            self.arena.keys.reserve(count);
+            for at in 0..count {
+                let idx = base + at;
+                let key = if idx < self.mark.keys {
+                    self.arena.keys[idx]
+                } else {
+                    self.young.keys[idx - self.mark.keys]
+                };
+                let moved = self.string(key);
+                self.arena.keys.push(moved);
+            }
+            self.count(count * size_of::<StringId>());
+            self.shapes.insert(packed, start);
             start
-        });
+        };
+        self.last_shapes[3] = self.last_shapes[2];
+        self.last_shapes[2] = self.last_shapes[1];
+        self.last_shapes[1] = self.last_shapes[0];
+        self.last_shapes[0] = (packed, start);
         TableRange { start, ..range }
     }
 
     fn record(&mut self, id: u32) -> u32 {
+        if id < DYNAMIC {
+            return id;
+        }
         if is_lazy(id) {
-            let (chunk_idx, local) = lazy_parts(id);
-            let Some(rel) = chunk_idx.checked_sub(self.mark.chunks) else {
-                if let Some(seen) = self.seen_chunks.get_mut(chunk_idx) {
-                    *seen = true;
-                }
-                return id;
-            };
-            if let Some(&kept) = self.chunk_records.get(&id) {
-                return DYNAMIC | kept;
-            }
-            let (keys_range, vals_copy, local_keys) = {
-                let data = self.young.chunks[rel].data(chunk_idx);
-                let (kr, vr) = data.records[local];
-                let vals = data.items[vr.start as usize..(vr.start + vr.count) as usize].to_vec();
-                let lk = if kr.start >= CHUNKED {
-                    let s = (kr.start - CHUNKED) as usize;
-                    Some(data.keys[s..s + kr.count as usize].to_vec())
-                } else {
-                    None
-                };
-                (kr, vals, lk)
-            };
-            let shape = if let Some(lk) = local_keys {
-                let key = (rel, keys_range.start, keys_range.count);
-                let start = if let Some(&s) = self.chunk_shapes.get(&key) {
-                    s
-                } else {
-                    let moved: Vec<_> = lk.into_iter().map(|k| self.string(k)).collect();
-                    let s = self.arena.keys.len() as u32;
-                    self.count(size_of_val(moved.as_slice()));
-                    self.arena.keys.extend(moved);
-                    self.chunk_shapes.insert(key, s);
-                    s
-                };
-                TableRange {
-                    start,
-                    count: keys_range.count,
-                }
-            } else {
-                self.shape(keys_range)
-            };
-            let start = self.arena.items.len();
-            self.arena.items.resize(start + vals_copy.len(), Value::Null);
-            for (i, v) in vals_copy.into_iter().enumerate() {
-                let moved = self.value(v);
-                self.arena.items[start + i] = moved;
-            }
-            self.count(keys_range.count as usize * size_of::<Value>());
-            let vals = TableRange {
-                start: start as u32,
-                count: keys_range.count,
-            };
-            let kept = self.arena.records.len() as u32;
-            self.arena.records.push((shape, vals));
-            self.count(size_of::<(TableRange, TableRange)>());
-            self.chunk_records.insert(id, kept);
-            return DYNAMIC | kept;
+            return self.lazy_record(id);
         }
         let Some(at) = id.checked_sub(DYNAMIC + self.mark.records as u32) else {
             return id;
         };
-        if self.records[at as usize] == UNKNOWN {
-            let (keys, values) = self.young.records[at as usize];
-            let made = (self.shape(keys), self.items(values));
-            self.records[at as usize] = self.arena.records.len() as u32;
-            self.arena.records.push(made);
-            self.count(size_of::<(TableRange, TableRange)>());
+        let at = at as usize;
+        let mapped = self.records[at];
+        if mapped != UNKNOWN {
+            return DYNAMIC | mapped;
         }
-        DYNAMIC | self.records[at as usize]
+        let (keys, values) = self.young.records[at];
+        let made = (self.shape(keys), self.items(values));
+        let next = self.arena.records.len() as u32;
+        self.records[at] = next;
+        self.arena.records.push(made);
+        self.count(size_of::<(TableRange, TableRange)>());
+        DYNAMIC | next
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn lazy_record(&mut self, id: u32) -> u32 {
+        let (chunk_idx, local) = lazy_parts(id);
+        let Some(rel) = chunk_idx.checked_sub(self.mark.chunks) else {
+            if let Some(seen) = self.seen_chunks.get_mut(chunk_idx) {
+                *seen = true;
+            }
+            return id;
+        };
+        if let Some(&kept) = self.chunk_records.get(&id) {
+            return DYNAMIC | kept;
+        }
+        let (keys_range, vals_copy, local_keys) = {
+            let data = self.young.chunks[rel].data(chunk_idx);
+            let (kr, vr) = data.records[local];
+            let vals = data.items[vr.start as usize..(vr.start + vr.count) as usize].to_vec();
+            let lk = if kr.start >= CHUNKED {
+                let s = (kr.start - CHUNKED) as usize;
+                Some(data.keys[s..s + kr.count as usize].to_vec())
+            } else {
+                None
+            };
+            (kr, vals, lk)
+        };
+        let shape = if let Some(lk) = local_keys {
+            let key = (rel, keys_range.start, keys_range.count);
+            let start = if let Some(&s) = self.chunk_shapes.get(&key) {
+                s
+            } else {
+                let s = self.arena.keys.len() as u32;
+                self.arena.keys.reserve(lk.len());
+                for k in lk {
+                    let moved = self.string(k);
+                    self.arena.keys.push(moved);
+                }
+                self.count(keys_range.count as usize * size_of::<StringId>());
+                self.chunk_shapes.insert(key, s);
+                s
+            };
+            TableRange {
+                start,
+                count: keys_range.count,
+            }
+        } else {
+            self.shape(keys_range)
+        };
+        let start = self.arena.items.len();
+        self.arena.items.reserve(vals_copy.len());
+        self.arena.items.extend_from_slice(&vals_copy);
+        for (i, v) in vals_copy.into_iter().enumerate() {
+            match v {
+                Value::String(id) if id.0 >= DYNAMIC => {
+                    self.arena.items[start + i] = Value::String(self.string(id));
+                }
+                Value::List(inner) if inner.start >= DYNAMIC => {
+                    self.arena.items[start + i] = Value::List(self.list(inner));
+                }
+                Value::Record(id) if id >= DYNAMIC => {
+                    self.arena.items[start + i] = Value::Record(self.record(id));
+                }
+                Value::Spans(id) if id >= DYNAMIC => {
+                    self.arena.items[start + i] = Value::Spans(self.span(id));
+                }
+                _ => {}
+            }
+        }
+        self.count(keys_range.count as usize * size_of::<Value>());
+        let vals = TableRange {
+            start: start as u32,
+            count: keys_range.count,
+        };
+        let kept = self.arena.records.len() as u32;
+        self.arena.records.push((shape, vals));
+        self.count(size_of::<(TableRange, TableRange)>());
+        self.chunk_records.insert(id, kept);
+        DYNAMIC | kept
     }
 
     fn list(&mut self, range: TableRange) -> TableRange {
@@ -447,41 +732,7 @@ impl Sweep<'_> {
             return range;
         }
         if is_lazy(range.start) {
-            if range.count == 0 {
-                return TableRange {
-                    start: DYNAMIC | self.mark.items as u32,
-                    count: 0,
-                };
-            }
-            let (chunk_idx, local) = lazy_parts(range.start);
-            let Some(rel) = chunk_idx.checked_sub(self.mark.chunks) else {
-                if let Some(seen) = self.seen_chunks.get_mut(chunk_idx) {
-                    *seen = true;
-                }
-                return range;
-            };
-            if let Some(&kept) = self.chunk_lists.get(&(range.start, range.count)) {
-                return TableRange {
-                    start: DYNAMIC | kept,
-                    ..range
-                };
-            }
-            let vals = {
-                let data = self.young.chunks[rel].data(chunk_idx);
-                data.items[local..local + range.count as usize].to_vec()
-            };
-            let start = self.arena.items.len();
-            self.arena.items.resize(start + vals.len(), Value::Null);
-            for (i, v) in vals.into_iter().enumerate() {
-                let moved = self.value(v);
-                self.arena.items[start + i] = moved;
-            }
-            self.count(range.count as usize * size_of::<Value>());
-            self.chunk_lists.insert((range.start, range.count), start as u32);
-            return TableRange {
-                start: DYNAMIC | start as u32,
-                ..range
-            };
+            return self.lazy_list(range);
         }
         let first = range.start - DYNAMIC;
         if range.count == 0 {
@@ -503,8 +754,10 @@ impl Sweep<'_> {
             }
             return range;
         }
-        let known = self.lists.get(&(first, range.count)).copied();
-        let start = known.unwrap_or_else(|| {
+        let packed = pack_range(first, range.count);
+        let start = if let Some(&known) = self.lists.get(&packed) {
+            known
+        } else {
             let slack = if self.list_slack == Some(range.start) {
                 let want = if range.count >= 64 { 128 } else { 16 };
                 want.min(super::COLLECTION_LIMIT.saturating_sub(range.count as usize))
@@ -517,42 +770,108 @@ impl Sweep<'_> {
             if slack > 0 {
                 self.arena.list_slack = Some((DYNAMIC | start, range.count + slack as u32));
             }
-            self.lists.insert((first, range.count), start);
+            self.lists.insert(packed, start);
             start
-        });
+        };
         TableRange { start: DYNAMIC | start, ..range }
     }
 
+    #[cold]
+    #[inline(never)]
+    fn lazy_list(&mut self, range: TableRange) -> TableRange {
+        if range.count == 0 {
+            return TableRange {
+                start: DYNAMIC | self.mark.items as u32,
+                count: 0,
+            };
+        }
+        let (chunk_idx, local) = lazy_parts(range.start);
+        let Some(rel) = chunk_idx.checked_sub(self.mark.chunks) else {
+            if let Some(seen) = self.seen_chunks.get_mut(chunk_idx) {
+                *seen = true;
+            }
+            return range;
+        };
+        let packed = pack_range(range.start, range.count);
+        if let Some(&kept) = self.chunk_lists.get(&packed) {
+            return TableRange {
+                start: DYNAMIC | kept,
+                ..range
+            };
+        }
+        let vals = {
+            let data = self.young.chunks[rel].data(chunk_idx);
+            data.items[local..local + range.count as usize].to_vec()
+        };
+        let start = self.arena.items.len();
+        self.arena.items.reserve(vals.len());
+        self.arena.items.extend_from_slice(&vals);
+        for (i, v) in vals.into_iter().enumerate() {
+            match v {
+                Value::String(id) if id.0 >= DYNAMIC => {
+                    self.arena.items[start + i] = Value::String(self.string(id));
+                }
+                Value::List(inner) if inner.start >= DYNAMIC => {
+                    self.arena.items[start + i] = Value::List(self.list(inner));
+                }
+                Value::Record(id) if id >= DYNAMIC => {
+                    self.arena.items[start + i] = Value::Record(self.record(id));
+                }
+                Value::Spans(id) if id >= DYNAMIC => {
+                    self.arena.items[start + i] = Value::Spans(self.span(id));
+                }
+                _ => {}
+            }
+        }
+        self.count(range.count as usize * size_of::<Value>());
+        self.chunk_lists.insert(packed, start as u32);
+        TableRange {
+            start: DYNAMIC | start as u32,
+            ..range
+        }
+    }
+
     fn span(&mut self, id: u32) -> u32 {
+        if id < DYNAMIC {
+            return id;
+        }
         let Some(at) = id.checked_sub(DYNAMIC + self.mark.spans.0 as u32) else {
             return id;
         };
-        if self.spans[at as usize] == UNKNOWN {
-            let (text, mut runs, plain) = self.young.spans.taken(at as usize, self.mark.spans.1);
+        let at = at as usize;
+        if self.spans[at] == UNKNOWN {
+            let (text, mut runs, plain) = self.young.spans.taken(at, self.mark.spans.1);
             let text = self.string(text);
             for run in &mut runs {
                 run.attributes = self.value(run.attributes);
             }
             let (made, bytes) = self.arena.spans.keep(text, &runs, plain);
-            self.spans[at as usize] = made;
+            self.spans[at] = made;
             self.count(bytes);
         }
-        DYNAMIC | self.spans[at as usize]
+        DYNAMIC | self.spans[at]
     }
 
+    #[inline(always)]
     pub(crate) fn value(&mut self, value: Value) -> Value {
         match value {
-            Value::String(id) => Value::String(self.string(id)),
-            Value::List(range) => Value::List(self.list(range)),
-            Value::Record(id) => Value::Record(self.record(id)),
-            Value::Spans(id) => Value::Spans(self.span(id)),
+            Value::String(id) if id.0 >= DYNAMIC => Value::String(self.string(id)),
+            Value::List(range) if range.start >= DYNAMIC => Value::List(self.list(range)),
+            Value::Record(id) if id >= DYNAMIC => Value::Record(self.record(id)),
+            Value::Spans(id) if id >= DYNAMIC => Value::Spans(self.span(id)),
             other => other,
         }
     }
 
     pub(crate) fn values(&mut self, values: &mut [Value]) {
         for value in values {
-            *value = self.value(*value);
+            match *value {
+                Value::String(id) if id.0 >= DYNAMIC => *value = Value::String(self.string(id)),
+                Value::List(range) if range.start >= DYNAMIC => *value = Value::List(self.list(range)),
+                Value::Record(id) if id >= DYNAMIC => *value = Value::Record(self.record(id)),
+                Value::Spans(id) if id >= DYNAMIC => *value = Value::Spans(self.span(id)),
+                _ => {}
+            }
         }
     }
 }
@@ -739,5 +1058,81 @@ mod tests {
         assert_eq!(items.len(), 65);
         assert_eq!(view.text(items[0]).unwrap(), "{id: 777, label: row-10}");
         assert_eq!(view.text(items[64]).unwrap(), "{id: 999, label: tail}");
+    }
+
+    #[test]
+    fn sweep_reuses_scratch_preserves_known_order_shapes_and_compact_drops_scratch() {
+        let constants = Constants::from_strings(vec!["id", "title", "meta", "tag"]);
+        let mut arena = Arena {
+            app: true,
+            ..Default::default()
+        };
+        let mark = arena.mark();
+        let make_row = |arena: &mut Arena, i: i64| {
+            let meta = Input::Record(&[
+                ("tag", Input::Text("news")),
+                ("score", Input::Int(i * 10)),
+            ]);
+            let extra = Input::Record(&[
+                ("a", Input::Int(1)),
+                ("b", Input::Bool(true)),
+                ("c", Input::Text("leaf")),
+            ]);
+            let badge = Input::Record(&[
+                ("x", Input::Int(i)),
+                ("y", Input::Int(i + 1)),
+                ("z", Input::Int(i + 2)),
+                ("w", Input::Text("ok")),
+            ]);
+            Input::Record(&[
+                ("id", Input::Int(i)),
+                ("title", Input::Text("hello")),
+                ("meta", meta),
+                ("extra", extra),
+                ("badge", badge),
+            ])
+            .value(&constants, arena)
+            .unwrap()
+        };
+        let mut rows = Vec::new();
+        for i in 0..8 {
+            rows.push(make_row(&mut arena, i));
+        }
+        let mut list = arena.list(&rows).unwrap();
+        let wanted = Values { constants: &constants, arena: &arena }.text(list).unwrap();
+
+        let mut held = [list];
+        arena.sweep(mark).values(&mut held);
+        list = held[0];
+        assert!(arena.sweep_scratch.is_some());
+        assert_eq!(Values { constants: &constants, arena: &arena }.text(list).unwrap(), wanted);
+        assert!(arena.orders.known.iter().any(|k| k.shape.is_some()));
+
+        let next_row = make_row(&mut arena, 99);
+        let Value::List(list_range) = list else { panic!() };
+        let old_learned = Values { constants: &constants, arena: &arena }
+            .list(list_range)
+            .unwrap()[7];
+        let (Value::Record(old_id), Value::Record(new_id)) = (old_learned, next_row) else {
+            panic!()
+        };
+        let view = Values { constants: &constants, arena: &arena };
+        let (old_keys, _) = view.record(old_id).unwrap();
+        let (new_keys, _) = view.record(new_id).unwrap();
+        assert!(std::ptr::eq(old_keys.as_ptr(), new_keys.as_ptr()));
+
+        let mut held2 = [list, next_row];
+        let wanted_next = view.text(next_row).unwrap();
+        arena.sweep(mark).values(&mut held2);
+        assert!(arena.sweep_scratch.is_some());
+        let view = Values { constants: &constants, arena: &arena };
+        assert_eq!(view.text(held2[0]).unwrap(), wanted);
+        assert_eq!(view.text(held2[1]).unwrap(), wanted_next);
+
+        arena.compact(mark).values(&mut held2);
+        assert!(arena.sweep_scratch.is_none());
+        let view = Values { constants: &constants, arena: &arena };
+        assert_eq!(view.text(held2[0]).unwrap(), wanted);
+        assert_eq!(view.text(held2[1]).unwrap(), wanted_next);
     }
 }

@@ -504,6 +504,44 @@ fn an_ordinary_scroll_moves_a_leaving_row_but_a_carried_scroll_does_not() {
 }
 
 #[test]
+fn without_an_animation_only_a_list_held_in_place_carries_its_leaving_row() {
+    let bytes = bytes(include_str!("fixtures/carried-exits.txt").trim_end());
+    let size = Size { width: 40., height: 120. };
+    for (low, start, change, end, shift) in [
+        (false, 200., "before", 240., 0.),
+        (true, 240., "before", 280., -40.),
+        (true, 240., "after", 280., -40.),
+    ] {
+        let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let mut page = PageLayout::default();
+        let mut scene = Scene::default();
+        if low {
+            session.step(&[Event::Handler("lower", &[])]).unwrap();
+        }
+        page.show(&mut session, &mut Host, size).unwrap();
+        let list = page.root();
+        if !low {
+            page.layout.own_scroll(list).offset.y = 200.;
+            page.show(&mut session, &mut Host, size).unwrap();
+        }
+        page.scene_at(Stage::at(0.), size, Grid::default(), &mut scene);
+        session.step(&[Event::Handler("leave", &[])]).unwrap();
+        page.show(&mut session, &mut Host, size).unwrap();
+        page.scene_at(Stage::at(1.), size, Grid::default(), &mut scene);
+        let before = scene.exits.samples[0].pose.offset.y;
+        assert_eq!(page.layout.own_scroll(list).offset.y, start);
+        session.step(&[Event::Handler(change, &[])]).unwrap();
+        page.show(&mut session, &mut Host, size).unwrap();
+        page.scene_at(Stage::at(1.1), size, Grid::default(), &mut scene);
+        assert_eq!(page.layout.own_scroll(list).offset.y, end);
+        let [sample] = scene.exits.samples.as_slice() else {
+            panic!("expected one leaving row");
+        };
+        assert_eq!(sample.pose.offset.y - before, shift, "{change}");
+    }
+}
+
+#[test]
 fn a_reveal_carries_an_exit_through_a_plain_stack_but_not_its_own_layer() {
     use loom_runtime::layout::tree::Kind;
     use loom_runtime::model::{Property, PropertyValue, TableRange, Value};

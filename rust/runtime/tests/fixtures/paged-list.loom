@@ -1,0 +1,8 @@
+state rows = ["head": [], "pinned": [], "rest": []]
+ScrollView {
+    List(spacing: 0) {
+        for row in rows.head key row.id { Rect().frame(height: row.h) }.rowHeight(row.h)
+        for row in rows.pinned key row.id { Rect().frame(height: row.h) }.rowHeight(row.h).onMove { emit("move", from, to) }
+        for row in rows.rest key row.id { Rect().frame(height: row.h ?? 70) }.rowHeight(row.h)
+    }
+}.fillWidth().fillHeight()

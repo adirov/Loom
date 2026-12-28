@@ -285,7 +285,8 @@ impl PageLayout {
         Some(sides)
     }
 
-    fn is_far(&self, e: u32, clip: Frame, origin: [f64; 2]) -> bool {
+    #[inline(always)]
+    pub(super) fn is_far(&self, e: u32, clip: Frame, origin: [f64; 2]) -> bool {
         outside(self.reaches[e as usize].still, clip, origin)
     }
 
@@ -348,15 +349,6 @@ impl PageLayout {
             return self.layout.tree.n(e).bits & MOVES == MOVES;
         }
         false
-    }
-
-    #[inline(always)]
-    pub(super) fn may_nap(&self, e: u32) -> bool {
-        const MOVES: u16 = bit::REACHED | bit::ROAMS;
-        self.movers.naps.listens
-            && self.movers.lag == 0.0
-            && self.movers.tail == 0.0
-            && self.layout.tree.n(e).bits & MOVES == MOVES
     }
 
     pub(super) fn far_visit(&mut self, e: u32, clip: Frame, origin: [f64; 2], into: &mut Scene) -> Option<Option<Visit>> {

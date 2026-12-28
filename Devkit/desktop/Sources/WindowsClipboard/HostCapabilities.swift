@@ -26,10 +26,7 @@ final class HostCapture: WindowsCaptureHost, WindowsCameraHost {
                                    failed: @escaping (PlatformCameraFailure) -> Void) -> PlatformObservation? {
         guard !symbolicLink.isEmpty, !symbolicLink.utf8.contains(0) else { return nil }
         return CameraFrames.observe(sample: sample, failed: failed) { id in
-            WindowsPlatform.onMain {
-                guard CameraFrames.active(id) else { return }
-                loom_camera_start(id, symbolicLink, { CameraFrames.active($0) }, { CameraFrames.deliver($0, $1) }, { CameraFrames.finish($0, $1) })
-            }
+            loom_camera_start(id, symbolicLink, { CameraFrames.active($0) }, { CameraFrames.deliver($0, $1) }, { CameraFrames.finish($0, $1) })
         }
     }
 

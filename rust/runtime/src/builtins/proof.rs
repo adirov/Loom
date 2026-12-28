@@ -824,6 +824,9 @@ fn text_runs_swift_reference() {
         mark(0, 1, &[(link, date)]),
         mark(0, 1, &[(link, other)]),
     ];
+    let base = mark(0, 0, &[(link, date)]);
+    let layers = [mark(1, 3, &[(link, other)]), mark(0, 2, &[(link, today)])];
+    let full = [mark(0, 5, &[(link, other)]), mark(0, 5, &[(link, today)])];
     let text = arena.string("a".repeat(511) + "D next").unwrap();
     let marks = arena.list(&marks).unwrap();
     let out = call(&constants, &mut arena, 104, &[text, marks]).unwrap();
@@ -863,6 +866,28 @@ fn text_runs_swift_reference() {
     {
         assert_eq!(v.lookup(run, "link"), Ok(link));
         assert!(matches!(v.lookup(run, "text"), Ok(Value::String(id)) if v.string(id) == Ok(text)));
+    }
+
+    for (marks, expected) in [
+        (layers, &[today, today, other, date][..]),
+        (full, &[today][..]),
+    ] {
+        let marks = arena.list(&marks).unwrap();
+        let Value::List(list) = call(&constants, &mut arena, 104, &[text, marks, base]).unwrap()
+        else {
+            panic!("textRuns")
+        };
+        let v = Values {
+            constants: &constants,
+            arena: &arena,
+        };
+        let links: Vec<_> = v
+            .list(list)
+            .unwrap()
+            .iter()
+            .map(|&run| v.lookup(run, "link").unwrap())
+            .collect();
+        assert_eq!(links, expected);
     }
 }
 
@@ -1148,6 +1173,60 @@ fn expression_benchmark() {
     }
     std::hint::black_box(&kept);
     println!("{name} {count} {sum} {}", start.elapsed().as_nanos());
+}
+
+#[test]
+fn reverse_copies_only_the_selected_slice_and_leaves_the_source_intact() {
+    let c = Constants::default();
+    let mut a = Arena::default();
+    let original = [Int(0), Int(1), Null, Bool(true), Int(4)];
+    let source = a.list(&original).unwrap();
+    let slice = call(&c, &mut a, 21, &[source, Int(1), Int(4)]).unwrap();
+    let mark = a.mark();
+    let before = a.used_bytes();
+    let List(reversed) = call(&c, &mut a, 20, &[slice]).unwrap() else {
+        panic!()
+    };
+    assert_eq!(a.used_bytes() - before, 3 * size_of::<Value>());
+    let v = Values {
+        constants: &c,
+        arena: &a,
+    };
+    let List(range) = source else { panic!() };
+    assert_eq!(v.list(reversed).unwrap(), &[Bool(true), Null, Int(1)]);
+    assert_eq!(v.list(range).unwrap(), &original);
+    a.rewind(mark);
+    assert_eq!(a.used_bytes(), before);
+    assert_eq!(call(&c, &mut a, 20, &[Null]), Ok(a.empty_list()));
+}
+
+#[test]
+fn range_charges_only_the_clamped_items() {
+    let c = Constants::default();
+    let mut a = Arena::default();
+    let args = [Int(i64::MIN), Int(i64::MAX)];
+    let bytes = COLLECTION_LIMIT * size_of::<Value>();
+    a.charge(a.limit() - bytes).unwrap();
+    let List(range) = call(&c, &mut a, 15, &args).unwrap() else {
+        panic!()
+    };
+    let v = Values {
+        constants: &c,
+        arena: &a,
+    };
+    let items = v.list(range).unwrap();
+    assert_eq!(items.len(), COLLECTION_LIMIT);
+    assert_eq!(items[0], Int(i64::MIN));
+    assert_eq!(
+        items[COLLECTION_LIMIT - 1],
+        Int(i64::MIN + COLLECTION_LIMIT as i64 - 1)
+    );
+    assert_eq!(a.used_bytes(), a.limit());
+    assert_eq!(
+        call(&c, &mut a, 15, &[Int(1)]),
+        Err(Error::Limit("value arena"))
+    );
+    assert_eq!(call(&c, &mut a, 15, &[Int(3), Int(2)]), Ok(a.empty_list()));
 }
 
 #[test]
@@ -1487,11 +1566,16 @@ fn malformed_helper_facts_are_rejected() {
 
 #[test]
 fn utf16_lengths_and_markers_cross_block_edges() {
+    let c = Constants::default();
+    let mut arena = Arena::default();
     for prefix in 0..130 {
         for suffix in ["", "a", "¡", "ñ", "日", "🪺", "é", "👩‍💻", "✈️", "🧑🏾‍🚀", "👩🏾‍🦽‍➡️"]
         {
             let s = "z".repeat(prefix) + suffix;
-            assert_eq!(text::utf16_count(&s), s.encode_utf16().count());
+            let expected = s.encode_utf16().count();
+            assert_eq!(text::utf16_count(&s), expected);
+            let input = arena.push_text(&s).unwrap();
+            assert_eq!(call(&c, &mut arena, 28, &[input]), Ok(Int(expected as i64)));
             assert!(!spans::emphasis::has_marker(&s));
             for mark in ["*", "~", "[", "\x60", "\\", "|"] {
                 assert!(spans::emphasis::has_marker(&format!("{s}{mark}{s}")));
@@ -1580,6 +1664,36 @@ fn all_unicode_scalars_match_swift_properties() {
 }
 
 #[test]
+fn sum_resumes_at_the_first_non_integer_or_overflow() {
+    let c = Constants::default();
+    let mut a = Arena::default();
+    let suffix = a.push_text("x").unwrap();
+    for items in [
+        [Int(2), Int(-4), Int(7), Int(0)],
+        [Int(i64::MAX), Int(1), Int(-1), Int(2)],
+        [Int(i64::MIN), Int(-1), Int(1), Int(2)],
+        [Int(1), Int(2), Double(0.5), Int(4)],
+        [Int(1), Int(2), suffix, Int(4)],
+    ] {
+        let list = a.list(&items).unwrap();
+        let expected = items
+            .into_iter()
+            .try_fold(Int(0), |sum, n| binary(&c, &mut a, 0, sum, n))
+            .unwrap();
+        let actual = call(&c, &mut a, 18, &[list]).unwrap();
+        let v = Values {
+            constants: &c,
+            arena: &a,
+        };
+        if matches!(expected, String(_)) {
+            assert_eq!(v.text(actual).unwrap(), v.text(expected).unwrap());
+        } else {
+            assert_eq!(actual, expected);
+        }
+    }
+}
+
+#[test]
 fn joining_numbers_keeps_their_text_and_the_byte_limit() {
     let constants = Constants::default();
     let arena = Arena::default();
@@ -1603,6 +1717,26 @@ fn joining_numbers_keeps_their_text_and_the_byte_limit() {
     let joined = join(v, &[Int(1), Double(2.0)], &sep).unwrap().unwrap();
     assert_eq!(joined.len(), STRING_BYTES);
     assert_eq!(join(v, &[Int(1), Double(2.5)], &sep).unwrap(), None);
+}
+
+#[test]
+fn hex_uses_lowercase_signed_magnitude_without_padding() {
+    let c = Constants::default();
+    let mut a = Arena::default();
+    for i in [i64::MIN, -256, -15, -1, 0, 1, 15, 16, 0x409af7, i64::MAX] {
+        let String(id) = call(&c, &mut a, 26, &[Int(i)]).unwrap() else {
+            panic!()
+        };
+        let v = Values {
+            constants: &c,
+            arena: &a,
+        };
+        let sign = if i < 0 { "-" } else { "" };
+        assert_eq!(
+            v.string(id).unwrap(),
+            format!("{sign}{:x}", i.unsigned_abs())
+        );
+    }
 }
 
 #[test]

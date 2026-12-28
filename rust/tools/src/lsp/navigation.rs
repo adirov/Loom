@@ -15,8 +15,11 @@ use std::{
 };
 
 pub fn file(uri: &str) -> Option<PathBuf> {
-    let tail = after_prefix(uri, "file://")?;
-    let path = after_prefix(tail, "localhost").unwrap_or(tail);
+    let tail = after_prefix(uri, "file:")?;
+    let path = match tail.strip_prefix("//") {
+        Some(local) => after_prefix(local, "localhost").unwrap_or(local),
+        None => tail,
+    };
     if !path.starts_with('/') || path.contains(['?', '#']) {
         return None;
     }
@@ -66,13 +69,7 @@ pub fn uri(path: &Path) -> String {
     #[cfg(not(unix))]
     let raw = raw.replace('\\', "/");
     let path = raw.strip_prefix("//?/").unwrap_or(&raw);
-    let linked = path.strip_prefix("/private").filter(|path| {
-        cfg!(target_os = "macos")
-            && ["/tmp/", "/var/", "/etc/"]
-                .iter()
-                .any(|s| path.starts_with(s))
-    });
-    let path = linked.unwrap_or(path);
+    let path = files::shown_path(path);
     if !path.starts_with('/') {
         out.push('/')
     }
@@ -168,14 +165,23 @@ struct Document {
 
 pub(super) struct Navigation<'a> {
     docs: &'a BTreeMap<String, Rc<Open>>,
+    module_paths: &'a BTreeMap<String, PathBuf>,
+    modules: &'a BTreeMap<String, String>,
     cached: RefCell<HashMap<PathBuf, Document>>,
     pub prelude: Option<(String, Rc<Open>)>,
 }
 
 impl<'a> Navigation<'a> {
-    pub fn new(docs: &'a BTreeMap<String, Rc<Open>>, prelude: Option<(String, Rc<Open>)>) -> Self {
+    pub fn new(
+        docs: &'a BTreeMap<String, Rc<Open>>,
+        prelude: Option<(String, Rc<Open>)>,
+        module_paths: &'a BTreeMap<String, PathBuf>,
+        modules: &'a BTreeMap<String, String>,
+    ) -> Self {
         Self {
             docs,
+            module_paths,
+            modules,
             cached: RefCell::new(HashMap::new()),
             prelude,
         }
@@ -188,16 +194,26 @@ impl<'a> Navigation<'a> {
         })
     }
     fn module(&self, path: &str, importer: Option<&Path>) -> Option<Document> {
+        if let Some(target) = self.module_paths.get(path) {
+            return self.document(target.clone(), || self.modules.get(path).cloned());
+        }
         let from = importer?;
         let root = files::module_root(from);
         let target = from.parent()?.join(path).canonicalize().ok()?;
         if !target.starts_with(root) || target == root {
             return None;
         }
+        self.document(target, || {
+            files::module(root, path, from.to_str())
+                .ok()
+                .map(|m| m.text)
+        })
+    }
+    fn document(&self, target: PathBuf, read: impl FnOnce() -> Option<String>) -> Option<Document> {
         if let Some(doc) = self.cached.borrow().get(&target) {
             return Some(doc.clone());
         }
-        let source = files::module(root, path, from.to_str()).ok()?;
+        let source = read()?;
         let doc = self
             .docs
             .keys()
@@ -206,7 +222,7 @@ impl<'a> Navigation<'a> {
             .unwrap_or_else(|| Document {
                 uri: uri(&target),
                 path: Some(target.clone()),
-                open: Rc::new(Open::new(source.text, None)),
+                open: Rc::new(Open::new(source, None)),
             });
         self.cached.borrow_mut().insert(target, doc.clone());
         Some(doc)

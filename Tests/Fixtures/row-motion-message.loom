@@ -4,10 +4,10 @@ state width = 200
 VStack(alignment: .leading, spacing: 0) {
     Rect().frame(width: 10, height: head)
     VStack(alignment: .leading, spacing: 0) {
-        Rect().frame(width: 60, height: 20).id("text")
-        if lines > 1 { Rect().frame(width: 60, height: 30).id("more") }
-        Rect().frame(width: 20, height: 10).id("time")
-        Rect().frame(width: 20, height: 10).animation(0.25).id("mark")
-    }.frame(width: width).background("#3366ff").id("r1")
+        Rect().fill("#335577").frame(width: 60, height: 20).id("text")
+        if lines > 1 { Rect().fill("#335577").frame(width: 60, height: 30).id("more") }
+        Rect().fill("#335577").frame(width: 20, height: 10).id("time")
+        Rect().fill("#335577").frame(width: 20, height: 10).animation(0.25).id("mark")
+    }.frame(width: width).background("#3366ff").clip().id("r1")
     Spacer()
 }.fillWidth().fillHeight()

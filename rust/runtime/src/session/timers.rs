@@ -28,13 +28,13 @@ impl Timer {
 #[derive(Clone, Default)]
 pub(super) struct Timers {
     sequence: u64,
-    hosted: bool,
+    pub(super) hosted: bool,
     entries: BTreeMap<u64, Timer>,
 }
 
 impl Session<'_> {
-    pub fn host_timers(&mut self, enabled: bool) {
-        self.frame.timers.hosted = enabled;
+    pub fn timers(&self) -> impl ExactSizeIterator<Item = (u64, u8, Option<&str>)> {
+        self.frame.timers.entries.iter().map(|(&id, t)| (id, t.kind, t.key.as_deref()))
     }
 }
 
@@ -234,7 +234,13 @@ impl Turn<'_, '_> {
             return Ok(());
         }
         if timer.kind == 1 {
-            let next = self.hosts.deadline(timer.deadline, timer.interval);
+            let late = self.state.pending.now - timer.deadline;
+            let beats = if !timer.hosted && late > 0.1 {
+                (late / timer.interval).floor() + 1.
+            } else {
+                1.
+            };
+            let next = self.hosts.deadline(timer.deadline, beats * timer.interval);
             if !next.is_finite() || next <= timer.deadline {
                 return Err(Error::Limit("timer precision"));
             }

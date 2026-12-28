@@ -55,12 +55,12 @@ public struct PinnedRow {
 }
 
 extension Painter {
-    func pin(of loop: Element) -> PinnedRow? { loop.kind == .forEach ? PinnedRow(loop, headers.pinnedHeader(of: loop)) : nil }
+    func pin(of loop: Element) -> PinnedRow? { PinnedRow(loop) }
 
-    func pin(around parent: Element) -> PinnedRow? { headers.mayHoldHeader(parent) ? PinnedRow.around(parent) : nil }
+    func pin(around parent: Element) -> PinnedRow? { parent.mayHoldHeader ? PinnedRow.around(parent) : nil }
 
     func pins(in list: Element) -> [PinnedRow] {
-        guard headers.mayPin(in: list) else { return [] }
+        guard list.hasPinnedHeaders else { return [] }
         var found: [PinnedRow] = []
         func visit(_ e: Element) {
             for child in e.children where child.kind.isTransparent {

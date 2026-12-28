@@ -24,7 +24,7 @@ final class RevealAlignmentTests: XCTestCase {
 
     private func layout() {
         _ = runtime.flush()
-        LayoutEngine(measurer: ZeroTextMeasurer()).layout(runtime.root, in: CGSize(width: 200, height: 140))
+        LoomHostLayout(measurer: ZeroTextMeasurer()).placePage(runtime, in: CGSize(width: 200, height: 140))
     }
 
     private func alignment(_ row: Element, in scroll: Element, _ edge: LoomRevealEdge, previous: Element? = nil, presented: CGFloat? = nil) -> LoomMinimalRevealAlignment {

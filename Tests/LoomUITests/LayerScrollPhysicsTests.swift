@@ -13,7 +13,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
         clock = 1000
     }
 
-    private func make(rows: Int = 300, height: CGFloat = 400, modifier: String = "") throws -> (LoomView, NSWindow, Element, ScrollLayer) {
+    private func makeSurface(rows: Int = 300, height: CGFloat = 400, modifier: String = "") throws -> (LoomView, NSWindow, Element) {
         let source = """
         ScrollView {
             VStack(spacing: 0) {
@@ -28,6 +28,11 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
         view.updateNow()
         view.layerScrollMotion.glide.now = { [unowned self] in self.clock }
         let scroll = try XCTUnwrap(view.firstScroll())
+        return (view, window, scroll)
+    }
+
+    private func make(rows: Int = 300, height: CGFloat = 400, modifier: String = "") throws -> (LoomView, NSWindow, Element, ScrollLayer) {
+        let (view, window, scroll) = try makeSurface(rows: rows, height: height, modifier: modifier)
         let layer = try XCTUnwrap(scroll.renderObject as? ScrollLayer)
         return (view, window, scroll, layer)
     }
@@ -317,7 +322,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
     }
 
     func testSystemMomentumDeltasNeverMoveTheContent() throws {
-        let (view, _, scroll, _) = try make()
+        let (view, _, scroll) = try makeSurface()
         view.scroll(scroll, toOffset: 2000, animated: false)
         let motion = view.layerScrollMotion
         try flick(view, speed: 3000)
@@ -352,7 +357,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
     }
 
     func testTheSystemMomentumEndOfAnAcceleratedScrollNeedsSeventyPointsPerSecond() throws {
-        let (view, _, scroll, _) = try make()
+        let (view, _, scroll) = try makeSurface()
         view.scroll(scroll, toOffset: 2000, animated: false)
         let motion = view.layerScrollMotion
         try flick(view, speed: 3000, scrollCount: 3)
@@ -365,7 +370,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
     }
 
     func testTheSystemMomentumEndAveragesTheMomentumDeltasOfTheGlide() throws {
-        let (view, _, scroll, _) = try make()
+        let (view, _, scroll) = try makeSurface()
         view.scroll(scroll, toOffset: 2000, animated: false)
         let motion = view.layerScrollMotion
         try flick(view, speed: 3000, scrollCount: 3)
@@ -382,41 +387,44 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
     }
 
     func testADragPastTheEdgeSwitchesToTheUnacceleratedDeltaOnceStretched() throws {
-        let (view, _, scroll, layer) = try make()
-        layer.contentsScale = 2
+        let (view, _, scroll) = try makeSurface()
+        view.renderer.scale = 2
         let probe = try event(10, phase: 2, scrollCount: 50, at: clock)
         XCTAssertEqual(probe.scrollingDeltaY, 15, "a scroll count of 50 accelerates the 10 pt point delta by half")
-        let geometry = ScrollRubberBandModel.Geometry(minimumOffset: 0, maximumOffset: Double(scroll.maxScrollOffset), clipHeight: Double(scroll.frame.height))
+        let track = LoomScrollStretch.Track(scroll)
+        func sample(_ time: Double, raw: Double = 10) -> LoomTrackpad.Sample {
+            .init(x: 0, y: 15, rawX: 0, rawY: raw, time: time, phase: UInt64(LoomEventPhase.changed.rawValue), momentum: 0, count: 50)
+        }
         try send(view, 0, phase: 128)
         clock += frame
         try send(view, 10, phase: 1, scrollCount: 50)
         view.layerScrollMotion.tick(frame)
-        var reference = ScrollTrackpadGestureModel(origin: 0, geometry: geometry, initialDeltaX: 0, initialDeltaY: 10, timestamp: clock, pointsPerPixel: 0.5)
-        reference.synchronize()
+        let reference = try XCTUnwrap(LoomTrackpad(sample(clock), track, 0, 2))
+        _ = reference.step(track, 0)
         XCTAssertEqual(Double(scroll.scrollOffset.y), reference.canonicalOrigin)
         var sawStretch = false
         for i in 0..<30 {
             clock += frame
             try send(view, 10, phase: 2, scrollCount: 50)
             view.layerScrollMotion.tick(frame)
-            reference.receive(ScrollGestureVelocityModel.Event(acceleratedDeltaX: 0, acceleratedDeltaY: 15, unacceleratedDeltaX: 0, unacceleratedDeltaY: 10, timestamp: clock, phase: .changed, scrollCount: 50))
-            reference.synchronize()
+            reference.receive(sample(clock))
+            _ = reference.step(track, reference.canonicalOrigin)
             sawStretch = sawStretch || reference.isStretched
             XCTAssertEqual(Double(scroll.scrollOffset.y), reference.canonicalOrigin, "event \(i)")
         }
         XCTAssertTrue(sawStretch)
         XCTAssertLessThan(scroll.scrollOffset.y, -10)
-        var accelerated = ScrollTrackpadGestureModel(origin: 0, geometry: geometry, initialDeltaX: 0, initialDeltaY: 10, timestamp: 0, pointsPerPixel: 0.5)
-        accelerated.synchronize()
+        let accelerated = try XCTUnwrap(LoomTrackpad(sample(0), track, 0, 2))
+        _ = accelerated.step(track, 0)
         for i in 0..<30 {
-            accelerated.receive(ScrollGestureVelocityModel.Event(acceleratedDeltaX: 0, acceleratedDeltaY: 15, unacceleratedDeltaX: 0, unacceleratedDeltaY: 15, timestamp: Double(i + 1) * frame, phase: .changed, scrollCount: 50))
-            accelerated.synchronize()
+            accelerated.receive(sample(Double(i + 1) * frame, raw: 15))
+            _ = accelerated.step(track, accelerated.canonicalOrigin)
         }
         XCTAssertNotEqual(accelerated.canonicalOrigin, reference.canonicalOrigin, "the accelerated delta would stretch further")
     }
 
     func testTheSystemMomentumEndLeavesAStretchedGlideAlone() throws {
-        let (view, _, scroll, _) = try make()
+        let (view, _, scroll) = try makeSurface()
         let maxY = scroll.maxScrollOffset
         view.scroll(scroll, toOffset: maxY - 400, animated: false)
         let motion = view.layerScrollMotion

@@ -1,6 +1,6 @@
 use super::{stay, taskbar, window_icon::square};
 use gpui::App;
-use image::RgbaImage;
+use image::{Rgba, Rgba32FImage, RgbaImage, buffer::ConvertBuffer};
 use safer_ffi::prelude::*;
 use std::{
     cell::RefCell,
@@ -282,7 +282,15 @@ fn load(path: &Path) -> Option<RgbaImage> {
 }
 
 pub(super) fn pixels(image: &RgbaImage, side: u32) -> Option<Vec<u8>> {
-    let pixels = square(image, side, |[red, green, blue, alpha]| u32::from_be_bytes([alpha, red, green, blue]))?;
+    let mut image: Rgba32FImage = image.convert();
+    for Rgba([colors @ .., alpha]) in image.pixels_mut() {
+        *alpha /= 2.;
+        colors.iter_mut().for_each(|color| *color *= *alpha);
+    }
+    let pixels = square(&image, side, |[red, green, blue, alpha]| {
+        let [red, green, blue] = [red, green, blue].map(|color| color / alpha.max(f32::MIN_POSITIVE));
+        u32::from_be_bytes([2. * alpha, red, green, blue].map(|value| (value * 255.).round() as u8))
+    })?;
     Some(pixels.into_iter().flat_map(u32::to_le_bytes).collect())
 }
 
@@ -849,6 +857,16 @@ pub(super) mod tests {
         assert_eq!(at(0, 1), [30, 20, 10, 40]);
         assert_eq!(at(3, 2), [30, 20, 10, 40]);
         assert_eq!(at(0, 3), [0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn the_edge_of_a_scaled_picture_keeps_its_color() {
+        let image = RgbaImage::from_fn(8, 8, |x, _| Rgba(if x < 4 { [250, 120, 10, 255] } else { [0; 4] }));
+        for side in [3, 5, 8, 11] {
+            let bytes = pixels(&image, side).unwrap();
+            let shown: Vec<_> = bytes.as_chunks::<4>().0.iter().filter(|pixel| pixel[3] > 0).collect();
+            assert!(shown.iter().all(|pixel| pixel[..3] == [10, 120, 250]), "{side}: {shown:?}");
+        }
     }
 
     #[test]

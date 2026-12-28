@@ -4,7 +4,7 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class TransitionTests: XCTestCase {
+final class TransitionTests: ScreenTestCase {
     func testRowsRemovedBeforeDrawingAreReleased() throws {
         for animation in [0.0, 0.3] {
             try checkRemoval(animation: animation, drawn: false)
@@ -43,19 +43,11 @@ final class TransitionTests: XCTestCase {
             }
         }
 
-        func show(_ rows: [Int], animated: Double = 0) {
-            if animated > 0 { session.runtime.animateNextFlush(animated) }
-            session.runtime.set("rows", .list(rows.map { .int($0) }))
-        }
-
-        func list() throws -> Element { try XCTUnwrap(session.runtime.lazyForEaches.first?.verticalListPlace?.scroll) }
-
         @discardableResult
         func draw(_ time: Double, on: Bool? = nil, animated: Double = 0) -> [Drawn] {
-            if animated > 0 { session.runtime.animateNextFlush(animated) }
-            if let on { session.runtime.set("on", .bool(on)) }
+            session.runtime.animateNextFlush(animated)
             drawn = []
-            wake = frame(time)
+            wake = frame(time, on.map { ["on": .bool($0)] } ?? [:])
             return drawn
         }
     }
@@ -334,9 +326,9 @@ final class TransitionTests: XCTestCase {
     """
 
     func testALeavingViewStaysInPlaceWhileItsSiblingsSlide() throws {
-        let stage = try Stage(column), before = stage.draw(0)
-        stage.draw(1, on: false, animated: 1)
-        let during = stage.draw(1.5), end = stage.draw(3)
+        let stage = try make(column), before = stage.art(0)
+        stage.art(1, on: false, animated: 1)
+        let during = stage.art(1.5), end = stage.art(3)
         XCTAssertEqual(end.map(\.name), ["a", "c"])
         guard during.map(\.name) == ["a", "b", "c"], end.count == 2 else { return XCTFail("\(during)") }
         XCTAssertEqual(during[1], Drawn(name: "b", alpha: 0.5, rect: before[1].rect))
@@ -530,155 +522,152 @@ final class TransitionTests: XCTestCase {
         XCTAssertEqual(drawn.map(\.alpha), [0.5, 0.5, 1])
     }
 
-    private func rows(_ rows: [Int], _ modifiers: String = "", in container: String = "List(spacing: 0)") throws -> Stage {
-        try Stage("""
-        state rows = \(rows)
-        ScrollView { \(container) { for row in rows key row { Image("\\(row)").frame(width: 40, height: 40)\(modifiers) } } }.fillWidth().fillHeight()
+    private func rows(_ rows: [Int], _ modifiers: String = "", in container: String = "List(spacing: 0)", structural: Bool = false) throws -> Screen {
+        try make("""
+        \(structural ? "meta structuralAnimation = 1\n" : "")state rows = \(rows)
+        ScrollView { \(container) { for row in rows key row { Image("\\(row)").frame(width: 40, height: 40)\(modifiers) } } }.scrollIndicators(false).fillWidth().fillHeight()
         """)
     }
 
-    private func marked(_ row: String, _ exit: String = "fade/1/linear") throws -> Stage {
-        try Stage("""
+    private func marked(_ row: String, _ exit: String = "fade/1/linear") throws -> Screen {
+        try make("""
         state on = false
         state rows = \(Array(0..<60))
-        ScrollView { List(spacing: 0) { for row in rows key row { \(row) { Image("\\(row)").frame(width: 40, height: 40) if on { Image("mark").frame(width: 10, height: 10).transition("fade/1/linear|\(exit)") } } } } }.fillWidth().fillHeight()
+        ScrollView { List(spacing: 0) { for row in rows key row { \(row) { Image("\\(row)").frame(width: 40, height: 40) if on { Image("mark").frame(width: 10, height: 10).transition("fade/1/linear|\(exit)") } } } } }.scrollIndicators(false).fillWidth().fillHeight()
         """)
     }
 
     func testARemovedRowFadesOutInItsPlaceWhileTheRowsBelowCloseTheGap() throws {
         let stage = try rows(Array(0..<10))
-        let old = stage.draw(0), places = Dictionary(uniqueKeysWithValues: old.map { ($0.name, $0.rect) })
+        let old = stage.art(0), places = Dictionary(uniqueKeysWithValues: old.map { ($0.name, $0.rect) })
         XCTAssertEqual(old.prefix(5).map(\.name), ["0", "1", "2", "3", "4"])
         stage.show([0] + Array(2..<10), animated: 1)
-        XCTAssertEqual(stage.draw(1).prefix(5), old.prefix(5))
-        let half = stage.draw(1.5)
+        XCTAssertEqual(stage.art(1).prefix(5), old.prefix(5))
+        let half = stage.art(1.5)
         XCTAssertEqual(half.prefix(5).map(\.name), ["0", "1", "2", "3", "4"])
         XCTAssertEqual(half.map(\.alpha), half.map { $0.name == "1" ? 0.5 : 1 })
         XCTAssertEqual(half[1].rect, places["1"])
         XCTAssertGreaterThan(half[2].rect.minY, 40)
         XCTAssertLessThan(half[2].rect.minY, 80)
-        let end = stage.draw(2.1)
+        let end = stage.art(2.1)
         XCTAssertEqual(end.prefix(4).map(\.name), ["0", "2", "3", "4"])
         XCTAssertEqual(end[1], Drawn(name: "2", alpha: 1, rect: places["1"] ?? .zero))
-        XCTAssertNil(stage.wake)
+        XCTAssertNil(stage.hostedPage?.nextWake)
     }
 
     func testAnInsertedRowFadesInWhileTheRowsBelowMakeRoom() throws {
         let stage = try rows(Array(0..<10))
-        let old = stage.draw(0)
+        let old = stage.art(0)
         stage.show([0, 99] + Array(1..<10), animated: 1)
-        XCTAssertEqual(stage.draw(1).filter { $0.name == "99" }, [])
-        let half = stage.draw(1.5)
+        XCTAssertEqual(stage.art(1).filter { $0.name == "99" }, [])
+        let half = stage.art(1.5)
         XCTAssertEqual(half.prefix(4).map(\.name), ["0", "99", "1", "2"])
         XCTAssertEqual(half.filter { $0.alpha != 1 }.map(\.name), ["99"])
         XCTAssertGreaterThan(half[1].alpha, 0)
         XCTAssertEqual(half[1].rect, old[1].rect)
         XCTAssertGreaterThan(half[2].rect.minY, 40)
         XCTAssertLessThan(half[2].rect.minY, 80)
-        XCTAssertEqual(stage.draw(2.1).filter { $0.alpha != 1 }, [])
-        XCTAssertNil(stage.wake)
+        XCTAssertEqual(stage.art(2.1).filter { $0.alpha != 1 }, [])
+        XCTAssertNil(stage.hostedPage?.nextWake)
     }
 
     func testARowOrACellPlaysItsOwnTransitionWithoutAnAnimatedUpdate() throws {
         for container in ["List(spacing: 0)", "LazyGrid(columns: 3, spacing: 10)"] {
             let stage = try rows(Array(0..<9), fades, in: container)
-            let old = stage.draw(0)
+            let old = stage.art(0)
             stage.show([0, 99] + Array(2..<9))
-            stage.draw(1)
-            let half = stage.draw(1.5)
+            stage.art(1)
+            let half = stage.art(1.5)
             XCTAssertEqual(half.filter { $0.alpha != 1 }.map(\.alpha), [0.5, 0.5], container)
             XCTAssertEqual(Set(half.filter { $0.alpha != 1 }.map(\.name)), ["1", "99"], container)
             XCTAssertEqual(half.filter { $0.alpha != 1 }.map(\.rect), [old[1].rect, old[1].rect], container)
-            let end = stage.draw(2.1)
+            let end = stage.art(2.1)
             XCTAssertEqual(end.map(\.name), old.map { $0.name == "1" ? "99" : $0.name }, container)
             XCTAssertEqual(end.filter { $0.alpha != 1 }, [], container)
-            XCTAssertNil(stage.wake, container)
+            XCTAssertNil(stage.hostedPage?.nextWake, container)
         }
     }
 
     func testTheDefaultAnimationOfTheStructureFadesRows() throws {
-        let stage = try rows(Array(0..<10))
-        stage.session.structuralAnimation = 1
-        stage.draw(0)
+        let stage = try rows(Array(0..<10), structural: true)
+        stage.art(0)
         stage.show([0, 99] + Array(2..<10))
-        stage.draw(1)
-        let half = stage.draw(1.5).filter { $0.alpha != 1 }
+        stage.art(1)
+        let half = stage.art(1.5).filter { $0.alpha != 1 }
         XCTAssertEqual(Set(half.map(\.name)), ["1", "99"])
-        XCTAssertEqual(stage.draw(2.1).filter { $0.alpha != 1 }, [])
-        XCTAssertNil(stage.wake)
+        XCTAssertEqual(stage.art(2.1).filter { $0.alpha != 1 }, [])
+        XCTAssertNil(stage.hostedPage?.nextWake)
     }
 
     func testRowsThatScrollIntoSightPlayNothing() throws {
         for modifiers in ["", fades] {
-            let stage = try rows(Array(0..<90), modifiers)
-            stage.session.structuralAnimation = 1
-            XCTAssertEqual(stage.draw(0).first?.name, "0")
+            let stage = try rows(Array(0..<90), modifiers, structural: true)
+            XCTAssertEqual(stage.art(0).first?.name, "0")
             let list = try stage.list()
             for (time, offset) in [(1.0, 40.0), (2, 800), (3, 1000), (4, 0), (5, 2400)] {
-                list.scrollOffset.y = offset
-                let drawn = stage.draw(time)
+                stage.scroll(list, to: offset)
+                let drawn = stage.art(time)
                 XCTAssertEqual(drawn.filter { $0.alpha != 1 }, [])
                 XCTAssertTrue(drawn.contains { $0.name == "\(Int(offset / 40))" })
-                XCTAssertTrue(stage.painter.transitions.isEmpty)
+                XCTAssertEqual(stage.hostedPage?.hasTransitions, false)
             }
         }
     }
 
     func testRowsThatAnUpdateBringsIntoSightPlayNothing() throws {
-        let stage = try rows(Array(0..<60))
-        stage.session.structuralAnimation = 1
-        stage.draw(0)
+        let stage = try rows(Array(0..<60), structural: true)
+        stage.art(0)
         let list = try stage.list()
-        list.scrollOffset.y = 800
-        stage.draw(1)
+        stage.scroll(list, to: 800)
+        stage.art(1)
         stage.show([99] + Array(22..<60))
-        list.scrollOffset.y = 0
-        XCTAssertEqual(stage.draw(2).filter { $0.alpha != 1 }, [])
-        XCTAssertEqual(stage.draw(2.5).filter { $0.alpha != 1 }, [])
-        XCTAssertEqual(stage.draw(4).first?.name, "99")
-        XCTAssertTrue(stage.painter.transitions.isEmpty)
+        stage.scroll(list, to: 0)
+        XCTAssertEqual(stage.art(2).filter { $0.alpha != 1 }, [])
+        XCTAssertEqual(stage.art(2.5).filter { $0.alpha != 1 }, [])
+        XCTAssertEqual(stage.art(4).first?.name, "99")
+        XCTAssertEqual(stage.hostedPage?.hasTransitions, false)
     }
 
     func testTheFirstRowsOfAListPlayNothingAndTheLastOnesFadeOut() throws {
         let stage = try rows([])
-        stage.draw(0)
+        stage.art(0)
         stage.show([0, 1, 2], animated: 1)
-        let old = stage.draw(1)
+        let old = stage.art(1)
         XCTAssertEqual(old.map(\.name), ["0", "1", "2"])
         XCTAssertEqual(old.map(\.alpha), [1, 1, 1])
-        XCTAssertTrue(stage.painter.transitions.isEmpty)
-        stage.draw(2.1)
+        XCTAssertEqual(stage.hostedPage?.hasTransitions, false)
+        stage.art(2.1)
         stage.show([], animated: 1)
-        stage.draw(3)
-        XCTAssertEqual(stage.draw(3.5), old.map { Drawn(name: $0.name, alpha: 0.5, rect: $0.rect) })
-        XCTAssertEqual(stage.draw(4.1), [])
-        XCTAssertNil(stage.wake)
+        stage.art(3)
+        XCTAssertEqual(stage.art(3.5), old.map { Drawn(name: $0.name, alpha: 0.5, rect: $0.rect) })
+        XCTAssertEqual(stage.art(4.1), [])
+        XCTAssertNil(stage.hostedPage?.nextWake)
     }
 
     func testRowsOutOfSightPlayNothing() throws {
         for new in [Array(0..<6) + Array(7..<60), Array(0..<6) + [99] + Array(6..<60)] {
             let stage = try rows(Array(0..<60), fades)
-            stage.draw(0)
-            XCTAssertGreaterThan(stage.session.runtime.lazyForEaches.first?.children.count ?? 0, 6)
+            stage.art(0)
+            XCTAssertGreaterThan(stage.runtime.lazyForEaches.first?.children.count ?? 0, 6)
             stage.show(new)
-            XCTAssertEqual(stage.draw(1).filter { $0.alpha != 1 }, [])
-            XCTAssertTrue(stage.painter.transitions.isEmpty)
-            XCTAssertNil(stage.wake)
+            XCTAssertEqual(stage.art(1).filter { $0.alpha != 1 }, [])
+            XCTAssertEqual(stage.hostedPage?.hasTransitions, false)
+            XCTAssertNil(stage.hostedPage?.nextWake)
         }
     }
 
     func testTwoUpdatesBeforeAFrameFadeOutTheRowsThatWereDrawn() throws {
         let stage = try rows(Array(0..<60))
-        stage.draw(0)
+        stage.art(0)
         let list = try stage.list()
-        list.scrollOffset.y = 400
-        let old = stage.draw(1)
+        stage.scroll(list, to: 400)
+        let old = stage.art(1)
         for rows in [[0, 1, 2, 3, 4, 5, 6, 9, 98, 10, 11, 97, 13], [0, 1, 2, 3, 4, 5, 6, 9, 11, 13]] {
             stage.show(rows + Array(14..<60), animated: 1)
             _ = stage.session.layout(in: stage.size)
         }
-        stage.draw(2)
-        let half = stage.draw(2.5).filter { $0.alpha != 1 }
+        stage.art(2)
+        let half = stage.art(2.5).filter { $0.alpha != 1 }
         XCTAssertEqual(half.map(\.name), ["10", "12"])
         XCTAssertEqual(half.map(\.rect), old.filter { ["10", "12"].contains($0.name) }.map(\.rect))
     }
@@ -686,47 +675,47 @@ final class TransitionTests: XCTestCase {
     func testARemovedRowStaysOnTheScreenWhenTheListHoldsTheRowsAroundIt() throws {
         for (modifiers, animated) in [("", 1.0), (fades, 0)] {
             let stage = try rows(Array(0..<60), modifiers)
-            stage.draw(0)
-            try stage.list().scrollOffset.y = 400
-            let old = stage.draw(1)
+            stage.art(0)
+            try stage.scroll(stage.list(), to: 400)
+            let old = stage.art(1)
             stage.show(Array(0..<8) + [9, 11] + Array(13..<60), animated: animated)
-            stage.draw(2)
+            stage.art(2)
             XCTAssertEqual(try stage.list().scrollOffset.y, 320)
             let leaves = old.filter { ["10", "12"].contains($0.name) }.map(\.rect)
-            let half = stage.draw(2.5)
+            let half = stage.art(2.5)
             XCTAssertEqual(half.filter { $0.alpha != 1 }.map(\.name), ["10", "12"])
             XCTAssertEqual(half.filter { $0.alpha != 1 }.map(\.rect), leaves)
             XCTAssertEqual(half.first { $0.name == "11" }, old.first { $0.name == "11" })
             stage.show(Array(0..<5) + [97, 98] + Array(5..<8) + [9, 11] + Array(13..<60))
-            stage.draw(2.6)
+            stage.art(2.6)
             XCTAssertEqual(try stage.list().scrollOffset.y, 400)
-            XCTAssertEqual(stage.draw(2.7).filter { $0.alpha != 1 }.map(\.rect), leaves)
-            XCTAssertEqual(stage.draw(3.1).filter { $0.alpha != 1 }, [])
+            XCTAssertEqual(stage.art(2.7).filter { $0.alpha != 1 }.map(\.rect), leaves)
+            XCTAssertEqual(stage.art(3.1).filter { $0.alpha != 1 }, [])
         }
     }
 
     func testARemovedRowStaysInItsPlaceWhenOnlyAnotherListHoldsItsRows() throws {
-        let list = "ScrollView { List(spacing: 0) { for row in rows key row { Image(\"\\(row)\").frame(width: 40, height: 40) } } }.frame(width: 100, height: 200)"
-        let stage = try Stage("state rows = \(Array(0..<60))\nHStack(spacing: 0) { \(list) \(list) }")
-        stage.draw(0)
-        let other = try XCTUnwrap(stage.session.runtime.lazyForEaches.last?.verticalListPlace?.scroll)
-        other.scrollOffset.y = 400
-        let old = stage.draw(1)
+        let list = "ScrollView { List(spacing: 0) { for row in rows key row { Image(\"\\(row)\").frame(width: 40, height: 40) } } }.scrollIndicators(false).frame(width: 100, height: 200)"
+        let stage = try make("state rows = \(Array(0..<60))\nHStack(spacing: 0) { \(list) \(list) }")
+        stage.art(0)
+        let other = try XCTUnwrap(stage.runtime.lazyForEaches.last?.verticalListPlace?.scroll)
+        stage.scroll(other, to: 400)
+        let old = stage.art(1)
         stage.show([0] + Array(2..<60), animated: 1)
-        stage.draw(2)
+        stage.art(2)
         XCTAssertEqual(other.scrollOffset.y, 360)
-        XCTAssertEqual(stage.draw(2.5).filter { $0.alpha != 1 }, old.filter { $0.name == "1" }.map { Drawn(name: "1", alpha: 0.5, rect: $0.rect) })
+        XCTAssertEqual(stage.art(2.5).filter { $0.alpha != 1 }, old.filter { $0.name == "1" }.map { Drawn(name: "1", alpha: 0.5, rect: $0.rect) })
     }
 
     func testAViewAtTheTopOfARowStaysOnTheScreenWhenTheListHoldsItsRows() throws {
         let stage = try marked("Group")
-        stage.draw(0, on: true)
-        try stage.list().scrollOffset.y = 400
-        func marks(_ time: Double) -> [Drawn] { stage.draw(time).filter { $0.name == "mark" && (0..<200).contains($0.rect.minY) } }
+        stage.art(0, on: true)
+        try stage.scroll(stage.list(), to: 400)
+        func marks(_ time: Double) -> [Drawn] { stage.art(time).filter { $0.name == "mark" && (0..<200).contains($0.rect.minY) } }
         let places = marks(1).map { $0.rect.minY.rounded() }
         XCTAssertFalse(places.isEmpty)
         stage.show(Array(4..<60))
-        stage.draw(2, on: false)
+        stage.art(2, on: false)
         XCTAssertLessThan(try stage.list().scrollOffset.y, 400)
         let half = marks(2.5)
         XCTAssertEqual(half.map(\.alpha), places.map { _ in 0.5 })
@@ -734,26 +723,26 @@ final class TransitionTests: XCTestCase {
     }
 
     func testARemovedRowOfAListInARowKeepsItsPlaceInThatRow() throws {
-        let stage = try Stage("""
+        let stage = try make("""
         state groups = \(Array(0..<30))
         state rows = [0, 1, 2]
-        ScrollView { List(spacing: 0) { for group in groups key group { VStack(spacing: 0) { List(spacing: 0) { for row in rows key row { Image("\\(group)-\\(row)").frame(width: 40, height: 40)\(fades) } } } } } }.fillWidth().fillHeight()
+        ScrollView { List(spacing: 0) { for group in groups key group { VStack(spacing: 0) { List(spacing: 0) { for row in rows key row { Image("\\(group)-\\(row)").frame(width: 40, height: 40)\(fades) } } } } } }.scrollIndicators(false).fillWidth().fillHeight()
         """)
-        stage.draw(0)
-        try stage.list().scrollOffset.y = 480
-        stage.draw(1)
-        stage.session.runtime.set("groups", .list((1..<30).map { .int($0) }))
+        stage.art(0)
+        try stage.scroll(stage.list(), to: 480)
+        stage.art(1)
+        stage.runtime.set("groups", .list((1..<30).map { .int($0) }))
         stage.show([0, 2])
-        stage.draw(2)
+        stage.art(2)
         XCTAssertLessThan(try stage.list().scrollOffset.y, 480)
-        let half = stage.draw(2.5), top = try XCTUnwrap(half.first { $0.name == "4-0" }), leaves = try XCTUnwrap(half.first { $0.name == "4-1" })
+        let half = stage.art(2.5), top = try XCTUnwrap(half.first { $0.name == "4-0" }), leaves = try XCTUnwrap(half.first { $0.name == "4-1" })
         XCTAssertEqual(leaves.alpha, 0.5)
         XCTAssertEqual(leaves.rect.minY - top.rect.minY, 40, accuracy: 0.01)
     }
 
     func testARemovedRowStaysOnTheScreenWhenItsListMovesToo() throws {
         for (modifiers, background, animated) in [("", "", 1.0), (fades, "", 0), (fades, ".background(.red)", 0)] {
-            let stage = try Stage("""
+            let stage = try make("""
             state on = true
             state above = [0, 1, 2]
             state rows = \(Array(0..<60))
@@ -761,21 +750,21 @@ final class TransitionTests: XCTestCase {
                 if on { Rect().frame(height: 40) }
                 List(spacing: 0) { for row in above key row { Rect().frame(height: 40) } }
                 List(spacing: 0) { for row in rows key row { Image("\\(row)").frame(width: 40, height: 40)\(modifiers) } }\(background)
-            } }.fillWidth().fillHeight()
+            } }.scrollIndicators(false).fillWidth().fillHeight()
             """)
-            stage.draw(0)
-            try stage.list().scrollOffset.y = 400
-            let old = stage.draw(1)
-            func removed(_ time: Double) -> [Drawn] { stage.draw(time).filter { $0.name == "8" } }
+            stage.art(0)
+            try stage.scroll(stage.list(), to: 400)
+            let old = stage.art(1)
+            func removed(_ time: Double) -> [Drawn] { stage.art(time).filter { $0.name == "8" } }
             stage.show(Array(0..<8) + Array(9..<60), animated: animated)
-            stage.draw(2, on: false)
+            stage.art(2, on: false)
             XCTAssertEqual(try stage.list().scrollOffset.y, 360)
             let place = old.filter { $0.name == "8" }.map(\.rect)
             XCTAssertEqual(place.count, 1)
             XCTAssertEqual(removed(2.25).map(\.rect), place)
-            stage.session.runtime.set("above", .list([.int(0), .int(2)]))
+            stage.runtime.set("above", .list([.int(0), .int(2)]))
             stage.show(Array(1..<8) + Array(9..<60))
-            stage.draw(2.5)
+            stage.art(2.5)
             XCTAssertEqual(try stage.list().scrollOffset.y, 280)
             XCTAssertEqual(removed(2.75), place.map { Drawn(name: "8", alpha: 0.25, rect: $0) })
             XCTAssertEqual(removed(3.1), [])
@@ -783,67 +772,67 @@ final class TransitionTests: XCTestCase {
     }
 
     func testAPartOfAViewWithItsOwnLayerStaysInThatView() throws {
-        let stage = try Stage("""
+        let stage = try make("""
         state on = true
         state rows = \(Array(0..<3))
         ScrollView { VStack(spacing: 0) {
             VStack(spacing: 0) { Image("next").frame(width: 40, height: 40) if on { Image("a").frame(width: 40, height: 40)\(fades) } }.background(.red)
             List(spacing: 0) { for row in rows key row { Rect().frame(height: 40) } }
             List(spacing: 0) { for row in range(60) key row { Image("\\(row)").frame(width: 40, height: 40) } }
-        } }.fillWidth().fillHeight()
+        } }.scrollIndicators(false).fillWidth().fillHeight()
         """)
-        stage.draw(0)
-        try stage.list().scrollOffset.y = 50
-        stage.draw(1)
+        stage.art(0)
+        try stage.scroll(stage.list(), to: 50)
+        stage.art(1)
         stage.show([0])
-        stage.draw(2, on: false)
-        let half = stage.draw(2.5), next = try XCTUnwrap(half.first { $0.name == "next" }), leaves = try XCTUnwrap(half.first { $0.name == "a" })
+        stage.art(2, on: false)
+        let half = stage.art(2.5), next = try XCTUnwrap(half.first { $0.name == "next" }), leaves = try XCTUnwrap(half.first { $0.name == "a" })
         XCTAssertEqual(leaves.rect.minY - next.rect.minY, 40)
     }
 
     func testAReusedRowDoesNotFadeOutTheLoopOfItsOldRow() throws {
         for modifiers in ["", fades] {
-            let stage = try Stage("""
+            let stage = try make("""
+            meta structuralAnimation = 1
             state rows = \(Array(0..<90))
-            ScrollView { List(spacing: 0) { for row in rows key row { HStack(spacing: 0) { for part in range(row < 30 ? 3 : 1) key part { Image("\\(row)-\\(part)").frame(width: 40, height: 40)\(modifiers) } } } } }.fillWidth().fillHeight()
+            ScrollView { List(spacing: 0) { for row in rows key row { HStack(spacing: 0) { for part in range(row < 30 ? 3 : 1) key part { Image("\\(row)-\\(part)").frame(width: 40, height: 40)\(modifiers) } } } } }.scrollIndicators(false).fillWidth().fillHeight()
             """)
-            stage.session.structuralAnimation = 1
-            stage.draw(0)
-            try stage.list().scrollOffset.y = 1600
-            XCTAssertEqual(stage.draw(1).filter { $0.alpha != 1 }, [])
-            XCTAssertTrue(stage.painter.transitions.isEmpty, modifiers)
-            stage.draw(1.1)
+            stage.art(0)
+            try stage.scroll(stage.list(), to: 1600)
+            XCTAssertEqual(stage.art(1).filter { $0.alpha != 1 }, [])
+            XCTAssertEqual(stage.hostedPage?.hasTransitions, false, modifiers)
+            stage.art(1.1)
             stage.show(Array(0..<41) + [99] + Array(41..<90))
-            stage.draw(2)
-            XCTAssertEqual(Set(stage.draw(2.5).filter { $0.alpha != 1 }.map(\.name)), ["99-0"], modifiers)
+            stage.art(2)
+            XCTAssertEqual(Set(stage.art(2.5).filter { $0.alpha != 1 }.map(\.name)), ["99-0"], modifiers)
         }
     }
 
     func testAPartInsideARowPlaysAfterManyRowsCameBeforeIt() throws {
         let stage = try marked("ZStack(alignment: .topLeading)")
-        stage.draw(0)
-        try stage.list().scrollOffset.y = 400
-        stage.draw(1)
+        stage.art(0)
+        try stage.scroll(stage.list(), to: 400)
+        stage.art(1)
         stage.show(Array(100..<140) + Array(0..<60))
-        stage.draw(2)
-        stage.draw(3, on: true)
-        XCTAssertEqual(stage.draw(3.5).filter { $0.name == "mark" && (0..<200).contains($0.rect.minY) }.map(\.alpha), [0.5, 0.5, 0.5, 0.5, 0.5])
+        stage.art(2)
+        stage.art(3, on: true)
+        XCTAssertEqual(stage.art(3.5).filter { $0.name == "mark" && (0..<200).contains($0.rect.minY) }.map(\.alpha), [0.5, 0.5, 0.5, 0.5, 0.5])
     }
 
     func testARemovedRowMovesWithItsListWhenAViewComesAboveIt() throws {
-        let stage = try Stage("""
+        let stage = try make("""
         state on = false
         state rows = \(Array(0..<9))
         ScrollView { VStack(spacing: 0) {
             if on { Rect().frame(height: 40) }
             List(spacing: 0) { for row in rows key row { Image("\\(row)").frame(width: 40, height: 40) } }
-        } }.fillWidth().fillHeight()
+        } }.scrollIndicators(false).fillWidth().fillHeight()
         """)
-        stage.draw(0)
+        stage.art(0)
         stage.show([0] + Array(2..<9))
-        stage.draw(1, on: true, animated: 1)
+        stage.art(1, on: true, animated: 1)
         for time in [1.25, 1.5, 1.75] {
-            let drawn = stage.draw(time), first = try XCTUnwrap(drawn.first { $0.name == "0" }), leaves = try XCTUnwrap(drawn.first { $0.name == "1" })
+            let drawn = stage.art(time), first = try XCTUnwrap(drawn.first { $0.name == "0" }), leaves = try XCTUnwrap(drawn.first { $0.name == "1" })
             XCTAssertGreaterThan(first.rect.minY, 0)
             XCTAssertEqual(leaves.rect.minY - first.rect.minY, 40, accuracy: 0.01)
         }
@@ -851,58 +840,59 @@ final class TransitionTests: XCTestCase {
 
     func testARemovedRowScrollsWithItsList() throws {
         let stage = try rows(Array(0..<60))
-        stage.draw(0)
-        let old = stage.draw(1)
+        stage.art(0)
+        let old = stage.art(1)
         stage.show([0, 1, 2] + Array(4..<60), animated: 1)
-        stage.draw(2)
-        try stage.list().scrollOffset.y = 60
-        XCTAssertEqual(stage.draw(2.5).filter { $0.alpha != 1 }, [Drawn(name: "3", alpha: 0.5, rect: old[3].rect.offsetBy(dx: 0, dy: -60))])
+        stage.art(2)
+        try stage.scroll(stage.list(), to: 60)
+        XCTAssertEqual(stage.art(2.5).filter { $0.alpha != 1 }, [Drawn(name: "3", alpha: 0.5, rect: old[3].rect.offsetBy(dx: 0, dy: -60))])
     }
 
     func testAPartInsideAnOldRowPlays() throws {
         let stage = try marked("ZStack(alignment: .topLeading)")
-        let list = try { stage.draw(0); return try stage.list() }()
+        let list = try { stage.art(0); return try stage.list() }()
         for (start, offset) in [(1.0, 0.0), (10, 800)] {
-            list.scrollOffset.y = offset
-            stage.draw(start)
-            stage.draw(start + 1, on: true)
-            XCTAssertEqual(stage.draw(start + 1.5).filter { $0.name == "mark" && (0..<200).contains($0.rect.minY) }.map(\.alpha), [0.5, 0.5, 0.5, 0.5, 0.5])
-            XCTAssertEqual(stage.draw(start + 2.1).filter { $0.name == "mark" }.map(\.alpha).filter { $0 != 1 }, [])
-            stage.draw(start + 3, on: false)
-            let half = stage.draw(start + 3.5).filter { $0.name == "mark" }
+            stage.scroll(list, to: offset)
+            stage.art(start)
+            stage.art(start + 1, on: true)
+            XCTAssertEqual(stage.art(start + 1.5).filter { $0.name == "mark" && (0..<200).contains($0.rect.minY) }.map(\.alpha), [0.5, 0.5, 0.5, 0.5, 0.5])
+            XCTAssertEqual(stage.art(start + 2.1).filter { $0.name == "mark" }.map(\.alpha).filter { $0 != 1 }, [])
+            stage.art(start + 3, on: false)
+            let half = stage.art(start + 3.5).filter { $0.name == "mark" }
             XCTAssertEqual(half.map(\.alpha), [0.5, 0.5, 0.5, 0.5, 0.5])
-            XCTAssertEqual(stage.draw(start + 4.1).filter { $0.name == "mark" }, [])
-            XCTAssertNil(stage.wake)
+            XCTAssertEqual(stage.art(start + 4.1).filter { $0.name == "mark" }, [])
+            XCTAssertNil(stage.hostedPage?.nextWake)
         }
     }
 
     func testANewViewAtTheTopOfAnOldRowShowsAtOnceAndFadesOut() throws {
         let stage = try marked("Group")
-        stage.draw(0)
-        XCTAssertEqual(Set(stage.draw(1, on: true).filter { $0.name == "mark" }.map(\.alpha)), [1])
-        XCTAssertTrue(stage.painter.transitions.isEmpty)
-        stage.draw(2, on: false)
-        XCTAssertEqual(Set(stage.draw(2.5).filter { $0.name == "mark" }.map(\.alpha)), [0.5])
-        XCTAssertEqual(stage.draw(3.1).filter { $0.name == "mark" }, [])
+        stage.art(0)
+        XCTAssertEqual(Set(stage.art(1, on: true).filter { $0.name == "mark" }.map(\.alpha)), [1])
+        XCTAssertEqual(stage.hostedPage?.hasTransitions, false)
+        stage.art(2, on: false)
+        XCTAssertEqual(Set(stage.art(2.5).filter { $0.name == "mark" }.map(\.alpha)), [0.5])
+        XCTAssertEqual(stage.art(3.1).filter { $0.name == "mark" }, [])
     }
 
     func testAReusedRowDoesNotShowThePartThatLeavesItsOldRow() throws {
         let stage = try marked("ZStack(alignment: .topLeading)", "fade/10/linear")
-        stage.draw(0)
-        stage.draw(1, on: true)
-        stage.draw(3)
-        stage.draw(4, on: false)
-        XCTAssertFalse(stage.draw(5).filter { $0.name == "mark" }.isEmpty)
-        try stage.list().scrollOffset.y = 1600
-        let drawn = stage.draw(6)
+        stage.art(0)
+        stage.art(1, on: true)
+        stage.art(3)
+        stage.art(4, on: false)
+        XCTAssertFalse(stage.art(5).filter { $0.name == "mark" }.isEmpty)
+        try stage.scroll(stage.list(), to: 1600)
+        let drawn = stage.art(6)
         XCTAssertTrue(drawn.contains { $0.name == "40" })
         XCTAssertEqual(drawn.filter { $0.name == "mark" }, [])
     }
 
     func testAQuietUpdateShowsRowsAtOnce() throws {
-        let stage = try rows(Array(0..<10))
+        let stage = try Stage(#"state rows = [0,1,2,3,4,5,6,7,8,9]"# + "\n" + #"ScrollView { List(spacing: 0) { for row in rows key row { Image("\(row)").frame(width: 40, height: 40) } } }.fillWidth().fillHeight()"#)
         stage.draw(0)
-        stage.show([0, 99] + Array(2..<10), animated: 1)
+        stage.session.runtime.animateNextFlush(1)
+        stage.session.runtime.set("rows", .list(([0, 99] + Array(2..<10)).map(Value.int)))
         stage.painter.transitions.quiet = true
         XCTAssertEqual(stage.draw(1).filter { $0.name == "1" || $0.alpha != 1 }, [])
         XCTAssertTrue(stage.painter.transitions.isEmpty)

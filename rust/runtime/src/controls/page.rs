@@ -957,10 +957,15 @@ impl ControlPage {
     }
 
     pub fn sync(&mut self, session: &Session<'_>, page: &mut PageLayout) -> Result<()> {
+        self.sync_drawn(session, page, None)
+    }
+
+    pub(crate) fn sync_drawn(&mut self, session: &Session<'_>, page: &mut PageLayout, scene: Option<&crate::display::Scene>) -> Result<()> {
+        let physics = scene.filter(|s| s.physics_worlds().is_some());
         self.restore_projected();
         page.follow_page();
         self.unpin();
-        if (self.keeps(session, page) || self.is_untouched(session, page))
+        if physics.is_none() && (self.keeps(session, page) || self.is_untouched(session, page))
             && self.follow_scrolls(&page.layout.tree)
         {
             self.follow_paths(page);
@@ -1133,8 +1138,16 @@ impl ControlPage {
                 target.control.busy |= parent.control.busy;
                 target.mirrored_coordinates = parent.mirrored_coordinates;
             }
-            let pose = page.pose(e);
+            let mut pose = page.pose(e);
             let effects = (!node.transparent).then(|| page.effects.get(&e)).flatten();
+            if effects.is_some_and(|fx| fx.has_body()) && let Some(scene) = physics {
+                if let Some([x, y, cos, sin]) = scene.body_pose(item.identity) {
+                    pose.offset = [x, y];
+                    pose.rotation = sin.atan2(cos).to_degrees();
+                } else if scene.broken_body(item.identity) {
+                    node.hidden = true;
+                }
+            }
             let own_matrix = effects.and_then(|fx| fx.matrix().map(|m| **m));
             let look = effects
                 .and_then(|fx| fx.tilt().map(std::sync::Arc::as_ref))
@@ -1582,10 +1595,14 @@ impl ControlPage {
         }
         let captured = controls.capture(session);
         actions.links = controls.links.opened();
-        actions.dispatch(
+        use super::batch::Input;
+        let direct = inputs.iter().any(|i| matches!(i.event, Input::ClickPress { .. } | Input::Release { cancelled: false, .. } | Input::Key(_)))
+            && !inputs.iter().any(|i| matches!(i.event, Input::RepeatsKey));
+        actions.dispatch_input(
             session,
             &self.targets,
             controls.changes(),
+            direct,
             |id, local, press| {
                 if local.is_none()
                     && let Some(window) = self.drawn_frame(id)
@@ -1688,6 +1705,15 @@ impl ControlPage {
     }
 
     pub fn foreground_hit(&mut self, point: Point) -> bool {
+        self.foreground_in(0, point, false)
+    }
+
+    pub(crate) fn foreground_in(&mut self, root: u32, mut point: Point, local: bool) -> bool {
+        if local {
+            let Some(node) = self.nodes.get(root as usize) else { return false };
+            point.x += node.frame.x;
+            point.y += node.frame.y;
+        }
         if !self.ready {
             return false;
         }
@@ -1702,7 +1728,7 @@ impl ControlPage {
             content_poses: &[],
         };
         let mut walk = super::hit::HitWalk::default();
-        walk.foreground_hit(&tree, 0, point, |i| tree.nodes[i as usize].above_natives)
+        walk.foreground_hit(&tree, root, point, |i| tree.nodes[i as usize].above_natives)
     }
 
     pub fn foreground_hit_where(
@@ -1871,6 +1897,10 @@ impl ControlPage {
 
     pub fn slid_frame(&self, instance: u32, slide: Option<crate::page::Scroll>) -> Option<crate::model::Frame> {
         self.placed(instance, self.nodes.get(instance as usize)?.frame, slide, None, |node, frame| self.posed(node, frame))
+    }
+
+    pub(crate) fn unposed_frame(&self, instance: u32) -> Option<Frame> {
+        self.placed(instance, self.nodes.get(instance as usize)?.frame, None, None, |_, frame| frame)
     }
 
     pub fn inspected_frame(&self, instance: u32) -> Option<crate::model::Frame> {

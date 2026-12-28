@@ -64,16 +64,13 @@ impl Batch<'_> {
 
     pub(super) fn exact_quad(
         &mut self,
-        mut q: Quad,
+        q: Quad,
         transform: Affine,
         opacity: f64,
     ) -> Result<(), Error> {
         let scale = transform.magnitude();
         if transform.straight() && !q.shape.needs_contour() {
-            q.shape.frame = transform.bounds(q.shape.frame);
-            q.shape.radii = q.shape.radii.map(|value| (f64::from(value) * scale) as f32);
-            q.border = (f64::from(q.border) * scale) as f32;
-            stage(|s| self.quad(s, q, opacity))?;
+            stage(|s| self.quad(s, q.transformed(transform), opacity))?;
             return Ok(());
         }
         if q.color & 255 != 0 || q.gradient.is_some() {
@@ -120,21 +117,7 @@ impl Batch<'_> {
                 Command::Group { layer, children } => {
                     let (inside, after) = rest.split_at(children as usize);
                     let layer = match self.list.layers[layer as usize] {
-                        Layer::Composite(bounds) => Layer::Composite(transform.bounds(bounds)),
-                        Layer::Cut { bounds, mode } => Layer::Cut {
-                            bounds: transform.bounds(bounds),
-                            mode,
-                        },
-                        Layer::Mask { bounds, content } => Layer::Mask {
-                            bounds: transform.bounds(bounds),
-                            content,
-                        },
-                        Layer::Clip(f) if straight => Layer::Clip(transform.bounds(f)),
-                        Layer::RoundedClip(mut s) if straight => {
-                            s.frame = transform.bounds(s.frame);
-                            s.radii = s.radii.map(|r| (f64::from(r) * scale) as f32);
-                            Layer::RoundedClip(s)
-                        }
+                        layer @ (Layer::Clip(_) | Layer::RoundedClip(_)) if straight => layer.transformed(transform),
                         Layer::Clip(f) => {
                             let shape = loom_render::list::BoxShape {
                                 frame: f,
@@ -153,24 +136,7 @@ impl Batch<'_> {
                             commands = after;
                             continue;
                         }
-                        Layer::Transform(t) => Layer::Transform(t.then(transform)),
-                        Layer::Blur(sigma) => Layer::Blur((f64::from(sigma) * scale) as f32),
-                        Layer::ContentShadow {
-                            offset,
-                            sigma,
-                            color,
-                        } => {
-                            let [dx, dy] = offset.map(f64::from);
-                            Layer::ContentShadow {
-                                offset: [
-                                    (dx * transform.a + dy * transform.c) as f32,
-                                    (dx * transform.b + dy * transform.d) as f32,
-                                ],
-                                sigma: (f64::from(sigma) * scale) as f32,
-                                color,
-                            }
-                        }
-                        layer => layer,
+                        layer => layer.transformed(transform),
                     };
                     self.group(layer, inside, opacity, Some(transform))?;
                     commands = after;
@@ -277,17 +243,12 @@ impl Batch<'_> {
         opacity: f64,
     ) -> Result<(), Error> {
         let scale = transform.magnitude();
-        let straight = transform.straight();
-        let local_blur = f64::from(s.blur);
-        s.blur = (local_blur * scale) as f32;
-        if straight {
-            s.shape.frame = transform.bounds(s.shape.frame);
-            s.shape.radii = s.shape.radii.map(|r| (f64::from(r) * scale) as f32);
-            s.offset = s.offset.map(|v| (f64::from(v) * scale) as f32);
-            s.spread = (f64::from(s.spread) * scale) as f32;
-            self.shadow(s, opacity);
+        if transform.straight() {
+            self.shadow(s.transformed(transform), opacity);
             return Ok(());
         }
+        let local_blur = f64::from(s.blur);
+        s.blur = (local_blur * scale) as f32;
         if !s.inset {
             let spread = f64::from(s.spread);
             s.shape.frame.x += f64::from(s.offset[0]) - spread;
@@ -375,11 +336,15 @@ fn spread_corner_radius(radius: f32, spread: f32) -> f32 {
 }
 
 fn append_contour(shape: loom_render::list::BoxShape, inset: f64, transform: Affine) {
-    let point = |x, y| {
-        let (x, y) = transform.apply(x, y);
-        [host::finite(x as f32), host::finite(y as f32)]
-    };
-    stage(|s| {
+    stage(|s| s.trace_contour(shape, inset, transform));
+}
+
+impl host::Stage {
+    pub(super) fn trace_contour(&mut self, shape: loom_render::list::BoxShape, inset: f64, transform: Affine) {
+        let point = |x, y| {
+            let (x, y) = transform.apply(x, y);
+            [host::finite(x as f32), host::finite(y as f32)]
+        };
         loom_render::glass::rounded_contour(shape, inset, |verb, points| {
             let step = match verb {
                 0 => {
@@ -398,7 +363,7 @@ fn append_contour(shape: loom_render::list::BoxShape, inset: f64, transform: Aff
                 }
                 _ => Step::Close,
             };
-            s.steps.push(step);
+            self.steps.push(step);
         });
-    });
+    }
 }

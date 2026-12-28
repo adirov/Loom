@@ -29,9 +29,7 @@ extension LoomView {
     }
 
     func moveFocus(from entry: LoomLayer, forward: Bool) {
-        if let element = focusables().first(where: { $0.renderObject === entry }) {
-            focused = element
-        }
+        if let owner = focusedKeyField?.owner, owner.renderObject === entry { focused = owner }
         moveFocus(forward: forward)
     }
 }

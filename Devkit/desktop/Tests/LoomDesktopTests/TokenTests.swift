@@ -1,11 +1,13 @@
+import CLoomHost
 @testable import LoomRenderer
-import LoomCore
+@testable import LoomCore
 import XCTest
 
 final class TokenTests: DesktopTextTestCase {
     override var size: CGSize { CGSize(width: 300, height: 200) }
 
-    private func openTokens(_ field: String, people: Int = 3, named: Bool = true, query: String = "", rightToLeft: Bool = false, focused: Bool = false) throws -> Screen {
+    private func openTokens(_ field: String, people: Int = 3, named: Bool = true, query: String = "", rightToLeft: Bool = false, focused: Bool = false, hosted: Bool = false) throws -> Screen {
+        if hosted { hold(RustHostedPage.isOn, true) { RustHostedPage.isOn = $0 } }
         let screen = try open("""
         state people = \(list(people, named: named))
         state query = "\(query)"
@@ -71,85 +73,83 @@ final class TokenTests: DesktopTextTestCase {
         return CGPoint(x: clear ? frame.maxX - 14.5 : frame.minX + 4, y: frame.midY)
     }
 
+    private func chips(_ screen: Screen, at time: Double? = nil, in bounds: CGSize? = nil, scale: Double = 1) throws -> [LoomPresentedChip] {
+        if let time { screen.frame(bounds ?? size, scale: scale, time: time) }
+        let handle = try XCTUnwrap(screen.hostedPage?.handle)
+        var items: [LoomPresentedChip] = []
+        while case let chip = loom_host_page_chip(handle, UInt32(items.count)), chip.part != 0 { items.append(chip) }
+        XCTAssertFalse(items.isEmpty)
+        return items
+    }
+
+    private func hitToken(_ screen: Screen, _ point: CGPoint) throws -> UInt64? {
+        var hit = try XCTUnwrap(screen.hostedPage?.observe([.string("tokenAt"), .string("t"), .double(point.x), .double(point.y)]))
+        return try XCTUnwrap(hit.byte()) == 0 ? nil : XCTUnwrap(hit.integer(8))
+    }
     func testTokenMotionWakesOnlyWhileMovingAndShakesTheFailedPart() throws {
         hold(LoomStandardLibrary.reduceMotionOverride, false) { LoomStandardLibrary.reduceMotionOverride = $0 }
-        let screen = try openTokens("TokenField(\"Find\", text: $query, tokens: people, failed: query == \"bad\" ? [2] : []).id(\"t\")")
-        let e = try element(screen, "t")
-        XCTAssertNil(screen.painter.wake)
+        let screen = try openTokens(#"TokenField("Find", text: $query, tokens: people, failed: query == "bad" ? [2] : []).id("t")"#, hosted: true)
+        func wake(_ time: Double? = nil) throws -> Double { try XCTUnwrap(chips(screen, at: time).first).wake }
+        XCTAssertEqual(try wake(), .infinity)
         send(screen, "drop", [.int(1)])
         XCTAssertEqual(tokens(screen).map(\.label), ["P2", "P3"])
-        XCTAssertEqual(screen.painter.wake, 1.0 / 60)
-        screen.frame(size, scale: 1, time: 1)
-        XCTAssertNil(screen.painter.wake)
+        XCTAssertEqual(try wake(), 1.0 / 60)
+        XCTAssertEqual(try wake(1), .infinity)
         screen.show(["query": .string("bad")])
-        screen.frame(size, scale: 1, time: 2)
-        for token in screen.type.tokens(e).tokens {
-            XCTAssertEqual(screen.painter.shakes.offset(e, cell: Int(token.part), at: screen.painter.time), token.id == 2 ? -3 : nil)
-        }
-        screen.frame(size, scale: 1, time: 3)
-        XCTAssertNil(screen.painter.wake)
+        let failed = try chips(screen, at: 2)
+        XCTAssertEqual(failed.map(\.id), [2, 3])
+        for token in failed { XCTAssertEqual(token.shake.isNaN ? nil : token.shake, token.id == 2 ? -3 : nil) }
+        XCTAssertEqual(try wake(3), .infinity)
         let retired = point(screen, 1)
         screen.send("drop", [.int(3)])
-        screen.frame(size, scale: 1, time: 4)
-        XCTAssertEqual(screen.painter.wake, 1.0 / 60)
-        XCTAssertNil(screen.type.tokens(e).hit(retired, in: e))
-        screen.frame(size, scale: 1, time: 4.21)
-        XCTAssertNil(screen.painter.wake)
+        XCTAssertEqual(try wake(4), 1.0 / 60)
+        XCTAssertNil(try hitToken(screen, retired))
+        XCTAssertEqual(try wake(4.21), .infinity)
     }
 
     func testTokenMotionRetargetsAcrossRows() throws {
         hold(LoomStandardLibrary.reduceMotionOverride, false) { LoomStandardLibrary.reduceMotionOverride = $0 }
         for reduced in [false, true] {
             LoomStandardLibrary.reduceMotionOverride = reduced
-            let screen = try openTokens(Self.plain, people: 8, named: false), e = try element(screen, "t")
-            let before = tokens(screen), last = before[7].part
+            let screen = try openTokens(Self.plain, people: 8, named: false, hosted: true), before = tokens(screen)
+            func chip(_ id: Int64, at time: Double? = nil) throws -> LoomPresentedChip { try XCTUnwrap(chips(screen, at: time, scale: 2).first { $0.id == id }) }
             screen.send("drop", [.int(1)])
             send(screen, "add", [.int(9)])
-            let list = screen.type.tokens(e), addition = try XCTUnwrap(list.tokens.last)
-            XCTAssertEqual(list.leaving.map(\.id), [1])
-            XCTAssertEqual(list.hit(CGPoint(x: 10, y: 10), in: e)?.token.id, 2)
-            let entry = try XCTUnwrap(list.moving[addition.part]), exit = try XCTUnwrap(list.moving[before[0].part])
-            XCTAssertEqual(entry.scale.value(at: 0), reduced ? 1 : 0.6)
-            XCTAssertEqual(entry.opacity.value(at: 0), 0)
-            XCTAssertEqual(exit.scale.value(at: 0.07) < 1, !reduced)
-            XCTAssertEqual(exit.opacity.value(at: 0.07), 1 - entry.opacity.value(at: 0.07), accuracy: 0.001)
+            XCTAssertEqual(try chips(screen).filter(\.leaving).map(\.id), [1])
+            XCTAssertEqual(try chip(9).scale, reduced ? 1 : 0.6)
+            XCTAssertEqual(try chip(9).opacity, 0)
+            XCTAssertEqual(try hitToken(screen, CGPoint(x: 10, y: 10)), 2)
             screen.repaint(dark: true)
-            screen.frame(size, scale: 2, time: 0.07)
-            let point = try XCTUnwrap(screen.type.tokens(e).moving[last]).position.value(at: 0.07)
+            XCTAssertEqual(try chip(1, at: 0.07).scale < 1, !reduced)
+            XCTAssertEqual(try chip(1).opacity, 1 - (try chip(9).opacity), accuracy: 0.001)
+            let point = try chip(8)
             XCTAssertTrue(point.y > frame(screen, 6).minY && point.y < before[7].frame.minY)
             screen.send("drop", [.int(2)])
-            screen.frame(size, scale: 2, time: 0.07)
-            XCTAssertEqual(screen.type.tokens(e).moving[last]?.position.value(at: 0.07), point)
-            screen.frame(size, scale: 2, time: reduced ? 0.28 : 0.6)
-            XCTAssertNil(screen.painter.wake)
+            XCTAssertEqual(try [chip(8, at: 0.07).x, chip(8).y], [point.x, point.y])
+            XCTAssertEqual(try chips(screen, at: reduced ? 0.28 : 0.6, scale: 2).first?.wake, .infinity)
         }
     }
 
     func testTokensFollowTheWidthOfTheFieldWithoutMotion() throws {
-        let screen = try openTokens(Self.plain, people: 8, named: false), e = try element(screen, "t"), narrow = CGSize(width: 180, height: 200)
+        let screen = try openTokens(Self.plain, people: 8, named: false, hosted: true), narrow = CGSize(width: 180, height: 200)
         let wide = tokens(screen).map(\.frame)
-        screen.frame(narrow, scale: 1, time: 1)
+        XCTAssertEqual(try chips(screen, at: 1, in: narrow).last?.wake, .infinity)
         XCTAssertNotEqual(tokens(screen).map(\.frame), wide)
-        XCTAssertNil(screen.painter.wake)
         screen.send("drop", [.int(1)])
-        screen.frame(narrow, scale: 1, time: 1)
-        let list = screen.type.tokens(e), last = try XCTUnwrap(list.tokens.last)
-        XCTAssertNotNil(list.moving[last.part])
-        screen.frame(size, scale: 1, time: 1.07)
-        XCTAssertNil(screen.type.tokens(e).moving[last.part])
-        XCTAssertEqual(screen.type.tokens(e).leaving.map(\.id), [1])
+        XCTAssertEqual(try chips(screen, at: 1, in: narrow).first { $0.id == 8 }?.moving, true)
+        XCTAssertEqual(try chips(screen, at: 1.07).first { $0.id == 8 }?.moving, false)
+        XCTAssertEqual(try chips(screen).filter(\.leaving).map(\.id), [1])
     }
 
     func testTokenMotionEndsWithItsWindow() throws {
-        let other = try openTokens(Self.plain)
-        weak var fading: TokenList?
+        let other = try openTokens(Self.plain, hosted: true)
+        weak var fading: RustHostedPage?
         do {
-            let screen = try openTokens(Self.plain, people: 40, named: false)
+            let screen = try openTokens(Self.plain, people: 40, named: false, hosted: true)
             send(screen, "drop", [.int(1)])
-            fading = try screen.type.tokens(element(screen, "t"))
-            XCTAssertEqual(fading?.leaving.count, 1)
-            other.frame(size, scale: 1, time: 0.05)
-            XCTAssertNil(other.painter.wake)
+            fading = screen.hostedPage
+            XCTAssertEqual(try chips(screen).filter(\.leaving).map(\.id), [1])
+            XCTAssertEqual(try chips(other, at: 0.05).first?.wake, .infinity)
         }
         XCTAssertNil(fading)
     }

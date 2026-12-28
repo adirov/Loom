@@ -6,7 +6,7 @@ import XCTest
 final class HeldRowTests: XCTestCase {
     private final class Page {
         let runtime: LoomRuntime
-        private let engine = LayoutEngine(measurer: ZeroTextMeasurer())
+        private let engine = LoomHostLayout(measurer: ZeroTextMeasurer())
 
         init(_ source: String) throws {
             runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app)
@@ -19,7 +19,7 @@ final class HeldRowTests: XCTestCase {
                 for list in runtime.lazyForEaches { for index in 0..<list.rowCount { runtime.realize(list, row: index) } }
                 _ = runtime.flush()
             }
-            engine.layout(runtime.root, in: CGSize(width: 200, height: 200))
+            engine.placePage(runtime, in: CGSize(width: 200, height: 200))
         }
 
         func set(_ name: String, _ rows: ClosedRange<Int>, building: Bool = true) {

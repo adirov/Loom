@@ -8,6 +8,7 @@ use loom_charts::{
 };
 
 pub struct Sector {
+    pub angle: f64,
     pub series: usize,
     pub path: loom_vectors::path::Path,
     pub label: Option<(String, f64, [f64; 2])>,
@@ -37,7 +38,7 @@ impl Sector {
             let center = [x + distance * angle.cos(), y + distance * angle.sin()];
             (format!("{}%", slice.percent), size, center)
         });
-        Some(Self { series: slice.series, path, label })
+        Some(Self { series: slice.series, angle, path, label })
     }
 }
 
@@ -438,7 +439,8 @@ impl ChartSource<'_> {
             let slice_count = pie_slices.len();
             let mut sectors = Vec::with_capacity(slice_count);
             for (index, &slice) in pie_slices.iter().enumerate() {
-                let pop = if hovered_slice == Some(index) { 1. } else { 0. };
+                let pop = self.motion.and_then(|motion| motion.pops.get(index)).copied()
+                    .unwrap_or_else(|| f64::from(hovered_slice == Some(index)));
                 if let Some(sector) = Sector::new(plot, slice, slice_count, pop) {
                     sectors.push(sector);
                 }

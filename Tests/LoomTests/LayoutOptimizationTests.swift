@@ -11,11 +11,11 @@ final class LayoutOptimizationTests: XCTestCase {
                 if show { Rect().frame(height: 20) }
             }
             """))
-            let engine = LayoutEngine(measurer: FixedMeasurer())
+            let engine = LoomHostLayout(measurer: FixedMeasurer())
             for visible in [false, true, false] {
                 rt.set("show", .bool(visible))
                 _ = rt.flush()
-                engine.layout(rt.root, in: CGSize(width: 200, height: CGFloat.infinity))
+                engine.placePage(rt, in: CGSize(width: 200, height: CGFloat.infinity), realizedRowsOnly: true)
                 XCTAssertEqual(rt.root.frame.height, visible ? 20 : 0, grid)
             }
         }
@@ -168,15 +168,15 @@ final class LayoutOptimizationTests: XCTestCase {
                 Rect().frame(width: 70, height: 12)
             }
             """)
-            let engine = LayoutEngine(measurer: Measurer())
-            engine.layout(runtime.root, in: size)
+            let engine = LoomHostLayout(measurer: Measurer())
+            engine.placePage(runtime, in: size, realizedRowsOnly: true)
             let row = runtime.root.layoutChildren[0]
             let original = row.frame
             for inset in [0, 10, 0] {
                 clearDirty(runtime.root)
                 runtime.set("inset", .int(inset))
                 XCTAssertTrue(runtime.flush().needsLayout)
-                engine.layout(runtime.root, in: size)
+                engine.placePage(runtime, in: size, realizedRowsOnly: true)
                 XCTAssertEqual(row.frame, inset == 0 ? CGRect(x: 0, y: 0, width: 240, height: 60) : original, margin)
                 XCTAssertEqual(runtime.root.layoutChildren[1].frame.minY, 60, margin)
             }
@@ -194,15 +194,15 @@ final class LayoutOptimizationTests: XCTestCase {
         """)
         let size = CGSize(width: 200, height: 100)
         let runtime = LoomRuntime(document: document)
-        let engine = LayoutEngine(measurer: Measurer())
-        engine.layout(runtime.root, in: size)
+        let engine = LoomHostLayout(measurer: Measurer())
+        engine.placePage(runtime, in: size, realizedRowsOnly: true)
         let stack = runtime.root.layoutChildren[0]
         let row = stack.layoutChildren[0]
         for percentage in [false, true, false] {
             clearDirty(runtime.root)
             runtime.set("percentage", .bool(percentage))
             _ = runtime.flush()
-            engine.layout(runtime.root, in: size)
+            engine.placePage(runtime, in: size, realizedRowsOnly: true)
             XCTAssertEqual(stack.frame.height, percentage ? 100 : 50)
             XCTAssertEqual(row.frame.minY, percentage ? 25 : 0)
             XCTAssertEqual(row.frame.height, 50)
@@ -221,14 +221,14 @@ final class LayoutOptimizationTests: XCTestCase {
         """)
         let size = CGSize(width: 50, height: 100)
         let runtime = LoomRuntime(document: document)
-        let engine = LayoutEngine(measurer: Measurer())
-        engine.layout(runtime.root, in: size)
+        let engine = LoomHostLayout(measurer: Measurer())
+        engine.placePage(runtime, in: size, realizedRowsOnly: true)
         let row = runtime.root.layoutChildren[0]
         XCTAssertEqual(row.layoutChildren.map { $0.frame.width }, [29, 21])
         clearDirty(runtime.root)
         runtime.set("fixed", .bool(false))
         _ = runtime.flush()
-        engine.layout(runtime.root, in: size)
+        engine.placePage(runtime, in: size, realizedRowsOnly: true)
         XCTAssertEqual(row.layoutChildren.map { $0.frame.width }, [25, 25])
         XCTAssertEqual(row.layoutChildren[1].frame.minX, 25)
     }
@@ -250,13 +250,13 @@ final class LayoutOptimizationTests: XCTestCase {
             """
             let runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app)
             let list = try XCTUnwrap(runtime.lazyForEaches.first)
-            let layout = LayoutEngine(measurer: Measurer())
+            let layout = LoomHostLayout(measurer: Measurer())
             for index in 0..<100 { runtime.realize(list, row: index) }
             let last = try XCTUnwrap(list.lazyRows?[99]?.children.first)
             for extent in [24.0, 24.25, 24.375, 23.875, 24.0] {
                 runtime.set("extent", .double(extent))
                 _ = runtime.flush()
-                layout.layout(runtime.root, in: CGSize(width: 320, height: 480))
+                layout.placePage(runtime, in: CGSize(width: 320, height: 480), realizedRowsOnly: true)
                 let end = CGFloat(99 / columns) * (extent + 0.5)
                 XCTAssertEqual(list.rowOffsets[99], end, container)
                 XCTAssertEqual(horizontal ? last.frame.minX : last.frame.minY, end, container)
@@ -273,12 +273,12 @@ final class LayoutOptimizationTests: XCTestCase {
             """
             let runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app)
             let list = try XCTUnwrap(runtime.lazyForEaches.first)
-            let layout = LayoutEngine(measurer: Measurer())
+            let layout = LoomHostLayout(measurer: Measurer())
             let size = CGSize(width: 320, height: 480)
-            layout.layout(runtime.root, in: size)
+            layout.placePage(runtime, in: size, realizedRowsOnly: true)
             for index in [0, 1, 50, 99] { runtime.realize(list, row: index) }
             _ = runtime.flush()
-            layout.layout(runtime.root, in: size)
+            layout.placePage(runtime, in: size, realizedRowsOnly: true)
             XCTAssertEqual(list.rowOffsets[50], 50 * extent)
             XCTAssertEqual(list.rowOffsets[99], 99 * extent)
             XCTAssertEqual(list.totalHeight, 100 * extent)
@@ -302,14 +302,14 @@ final class LayoutOptimizationTests: XCTestCase {
                 """
                 let runtime = LoomRuntime(document: try Document(data: LoomCompiler.compile(source).encoded()), trust: .app)
                 let list = try XCTUnwrap(runtime.lazyForEaches.first)
-                let layout = LayoutEngine(measurer: Measurer())
+                let layout = LoomHostLayout(measurer: Measurer())
                 _ = try XCTUnwrap(runtime.realize(list, row: 0))
                 let last = try XCTUnwrap(runtime.realize(list, row: 99))
                 let child = try XCTUnwrap(last.children.first)
                 for gap in [0, 6, 2, 0] {
                     runtime.set("gap", .int(gap))
                     _ = runtime.flush()
-                    layout.layout(runtime.root, in: CGSize(width: 320, height: 480))
+                    layout.placePage(runtime, in: CGSize(width: 320, height: 480), realizedRowsOnly: true)
                     let start = section ? 15 + gap : 0
                     let end = CGFloat(start + 99 * (24 + gap))
                     XCTAssertEqual(list.rowOffsets[55], CGFloat(start + 55 * (24 + gap)))
@@ -328,8 +328,8 @@ final class LayoutOptimizationTests: XCTestCase {
         for width: CGFloat in [71.25, 186.75, 295.5] {
             let proposal = CGSize(width: width, height: .infinity)
             let runtime = LoomRuntime(document: document)
-            let engine = LayoutEngine(measurer: Measurer())
-            engine.layout(runtime.root, in: proposal)
+            let engine = LoomHostLayout(measurer: Measurer())
+            engine.placePage(runtime, in: proposal, realizedRowsOnly: true)
             clearDirty(runtime.root)
             for step in 0..<48 {
                 let values: [(String, Value)] = [
@@ -343,10 +343,10 @@ final class LayoutOptimizationTests: XCTestCase {
                 let update = runtime.flush()
                 if update.needsLayout {
                     layouts += 1
-                    engine.layout(runtime.root, in: proposal)
+                    engine.placePage(runtime, in: proposal, realizedRowsOnly: true)
                 }
                 let fresh = LoomRuntime(document: document, initialState: Dictionary(uniqueKeysWithValues: values))
-                LayoutEngine(measurer: Measurer()).layout(fresh.root, in: proposal)
+                LoomHostLayout(measurer: Measurer()).placePage(fresh, in: proposal, realizedRowsOnly: true)
                 assertLayout(runtime.root, fresh.root, at: "width \(width), step \(step)")
                 clearDirty(runtime.root)
             }
@@ -366,9 +366,9 @@ final class LayoutOptimizationTests: XCTestCase {
             }
             """)
             let runtime = LoomRuntime(document: try Document(data: document.encoded()))
-            let engine = LayoutEngine(measurer: Measurer())
+            let engine = LoomHostLayout(measurer: Measurer())
             for (extent, space) in [(180, 82), (90, 4), (86, 0), (85, 0), (60, 0), (40, 0), (90, 4), (180, 82)] {
-                engine.layout(runtime.root, in: CGSize(width: extent, height: extent))
+                engine.placePage(runtime, in: CGSize(width: extent, height: extent), realizedRowsOnly: true)
                 let children = runtime.root.children
                 let edge = vertical ? children[0].frame.maxY : children[0].frame.maxX
                 let gap = children[1].frame.size
@@ -388,15 +388,15 @@ final class LayoutOptimizationTests: XCTestCase {
         }.fillWidth()
         """)
         let runtime = LoomRuntime(document: document)
-        let engine = LayoutEngine(measurer: Measurer())
+        let engine = LoomHostLayout(measurer: Measurer())
         var text: Element?
         runtime.root.forEachDescendant { if $0.kind == .text { text = $0 } }
         let label = try XCTUnwrap(text)
 
-        engine.layout(runtime.root, in: CGSize(width: 71.25, height: .infinity))
+        engine.placePage(runtime, in: CGSize(width: 71.25, height: .infinity), realizedRowsOnly: true)
         XCTAssertEqual(label.frame.width, 36)
 
-        engine.layout(runtime.root, in: CGSize(width: 140, height: CGFloat.infinity))
+        engine.placePage(runtime, in: CGSize(width: 140, height: CGFloat.infinity), realizedRowsOnly: true)
         XCTAssertEqual(label.frame.width, 72.5)
     }
 
@@ -421,15 +421,15 @@ final class LayoutOptimizationTests: XCTestCase {
                 Spacer()
             }
             """)
-            let engine = LayoutEngine(measurer: Measurer())
-            engine.layout(runtime.root, in: size)
+            let engine = LoomHostLayout(measurer: Measurer())
+            engine.placePage(runtime, in: size, realizedRowsOnly: true)
             let fits = runtime.root.layoutChildren[0]
             let spacer = runtime.root.layoutChildren[1]
             for flexible in [true, false, true] {
                 clearDirty(runtime.root)
                 runtime.set("flexible", .bool(flexible))
                 XCTAssertTrue(runtime.flush().needsLayout, alternatives)
-                engine.layout(runtime.root, in: size)
+                engine.placePage(runtime, in: size, realizedRowsOnly: true)
                 let height: CGFloat = flexible ? 50 : 10
                 XCTAssertEqual(fits.frame.height, height, alternatives)
                 XCTAssertEqual(fits.layoutChildren[0].frame.height, selectedGrows ? height : 10, alternatives)
@@ -452,26 +452,26 @@ final class LayoutOptimizationTests: XCTestCase {
         XCTAssertEqual(fits.children.count, 2)
         let first = try XCTUnwrap(fits.children.first)
         let second = try XCTUnwrap(fits.children.last)
-        let engine = LayoutEngine(measurer: Measurer())
+        let engine = LoomHostLayout(measurer: Measurer())
         let proposal = CGSize(width: 40, height: 20)
         let firstFrame = CGRect(x: 0, y: 0, width: 24, height: 13.5)
         let secondFrame = CGRect(x: 0, y: 0, width: 16, height: 13.5)
 
-        engine.layout(fits, in: proposal)
+        engine.placePage(runtime, in: proposal, realizedRowsOnly: true)
         XCTAssertEqual(fits.fitsChoice, 0)
         assertFrame(first.frame, firstFrame, at: "first fit alternative")
         assertFrame(second.frame, .zero, at: "second fit alternative, unchosen")
 
         runtime.set("wide", .bool(true))
         XCTAssertTrue(runtime.flush().needsLayout)
-        engine.layout(fits, in: proposal)
+        engine.placePage(runtime, in: proposal, realizedRowsOnly: true)
         XCTAssertEqual(fits.fitsChoice, 1)
         assertFrame(first.frame, .zero, at: "first fit alternative, unchosen")
         assertFrame(second.frame, secondFrame, at: "second fit alternative")
 
         runtime.set("hide", .bool(true))
         XCTAssertTrue(runtime.flush().needsLayout)
-        engine.layout(fits, in: proposal)
+        engine.placePage(runtime, in: proposal, realizedRowsOnly: true)
         XCTAssertEqual(fits.fitsChoice, 0)
         XCTAssertTrue(second.style.hidden)
         assertFrame(first.frame, CGRect(x: 0, y: 0, width: 40, height: 13.5), at: "first fit alternative, clamped")
@@ -487,7 +487,7 @@ final class LayoutOptimizationTests: XCTestCase {
         """)
         let outer = runtime.root.children[0], inner = runtime.root.children[1]
         let measurer = Measurer()
-        let engine = LayoutEngine(measurer: measurer)
+        let engine = LoomHostLayout(measurer: measurer)
         var texts: [String] = []
         var widths: [CGFloat] = []
         var nested: CGSize?
@@ -496,7 +496,7 @@ final class LayoutOptimizationTests: XCTestCase {
         measurer.onText = { element, width in
             texts.append(element.style.text)
             widths.append(width)
-            if element === outer, nested == nil { nested = engine.size(inner, proposal) }
+            if element === outer, nested == nil { nested = engine.probe(runtime, inner, proposal) }
             if let placement = placement, element === outer {
                 self.assertFrame(element.frame, placement, at: "outer placement callback")
                 XCTAssertTrue(element.needsLayout)
@@ -507,31 +507,31 @@ final class LayoutOptimizationTests: XCTestCase {
         defer { measurer.onText = nil }
 
         let measured = CGSize(width: 17.5, height: 40.5)
-        XCTAssertEqual(engine.size(outer, proposal), measured)
+        XCTAssertEqual(engine.probe(runtime, outer, proposal), measured)
         XCTAssertEqual(nested, CGSize(width: 36.25, height: 13.5))
-        XCTAssertEqual(engine.size(outer, proposal), measured)
-        XCTAssertEqual(engine.size(inner, CGSize(width: CGFloat.infinity, height: CGFloat.infinity)), nested)
+        XCTAssertEqual(engine.probe(runtime, outer, proposal), measured)
+        XCTAssertEqual(engine.probe(runtime, inner, CGSize(width: CGFloat.infinity, height: CGFloat.infinity)), nested)
         let nonfinite = CGSize(width: CGFloat.nan, height: CGFloat.nan)
-        XCTAssertEqual(engine.size(outer, nonfinite), measured)
-        XCTAssertEqual(engine.size(outer, nonfinite), measured)
+        XCTAssertEqual(engine.probe(runtime, outer, nonfinite), measured)
+        XCTAssertEqual(engine.probe(runtime, outer, nonfinite), measured)
         XCTAssertEqual(engine.measureCount, 5)
 
         clearDirty(runtime.root)
         let frame = CGRect(x: -0.0, y: 4, width: 17.5, height: 40.5)
         outer.styleStamp &+= 1
         placement = frame
-        engine.place(outer, frame)
+        engine.place(runtime, outer, frame)
         XCTAssertFalse(outer.needsLayout)
         XCTAssertFalse(outer.subtreeNeedsLayout)
         XCTAssertEqual(outer.frame.origin.x.bitPattern, CGFloat(-0.0).bitPattern)
         XCTAssertTrue(outer.touched)
         XCTAssertTrue(runtime.root.touched)
         XCTAssertTrue(outer.dirty.contains(.moved))
-        engine.place(outer, frame)
+        engine.place(runtime, outer, frame)
         XCTAssertFalse(outer.needsLayout)
         XCTAssertFalse(outer.subtreeNeedsLayout)
         clearDirty(runtime.root)
-        engine.place(outer, CGRect(x: 0, y: 4, width: 17.5, height: 40.5))
+        engine.place(runtime, outer, CGRect(x: 0, y: 4, width: 17.5, height: 40.5))
         XCTAssertEqual(outer.frame.origin.x.bitPattern, CGFloat(0).bitPattern)
         XCTAssertFalse(outer.touched)
         XCTAssertFalse(runtime.root.touched)
@@ -551,14 +551,14 @@ final class LayoutOptimizationTests: XCTestCase {
         let text = try XCTUnwrap(parent.children.first, "placement re-entry text")
         let nested = LoomRuntime(document: try LoomCompiler.compile("Text(\"nested\")"))
         let measurer = Measurer()
-        let engine = LayoutEngine(measurer: measurer)
-        engine.layout(root, in: CGSize(width: 100, height: 50))
+        let engine = LoomHostLayout(measurer: measurer)
+        engine.placePage(runtime, in: CGSize(width: 100, height: 50), realizedRowsOnly: true)
         clearDirty(root)
 
         let frame = CGRect(x: 3, y: 4, width: 18, height: 27)
         measurer.onText = { element, _ in
             guard element === text else { return }
-            engine.layout(nested.root, in: CGSize(width: 60, height: 20))
+            engine.placePage(nested, in: CGSize(width: 60, height: 20), realizedRowsOnly: true)
             self.assertFrame(text.frame, frame, at: "placement re-entry outer text")
             for (name, ancestor) in [("parent", parent), ("root", root)] {
                 XCTAssertTrue(ancestor.touched, "placement re-entry \(name) touched")
@@ -568,12 +568,12 @@ final class LayoutOptimizationTests: XCTestCase {
         }
         defer { measurer.onText = nil }
 
-        engine.place(text, frame)
+        engine.place(runtime, text, frame)
         assertFrame(nested.root.frame, CGRect(x: 0, y: 0, width: 60, height: 20), at: "placement re-entry nested text")
     }
 
     func testPlacementAppliesNegativeMarginsAndClampsSize() throws {
-        let engine = LayoutEngine(measurer: Measurer())
+        let engine = LoomHostLayout(measurer: Measurer())
         let frame = CGRect(x: 3, y: 4, width: 12, height: 8)
         let cases: [(name: String, margin: String, expected: CGRect)] = [
             ("negative leading margin", "leading: -5", CGRect(x: -2, y: 4, width: 17, height: 8)),
@@ -582,7 +582,7 @@ final class LayoutOptimizationTests: XCTestCase {
         ]
         for test in cases {
             let runtime = try loomRuntime("Text(\"margin\").margin(\(test.margin))")
-            engine.place(runtime.root, frame)
+            engine.place(runtime, runtime.root, frame)
             XCTAssertEqual(runtime.root.frame, test.expected, test.name)
         }
     }
@@ -593,18 +593,18 @@ final class LayoutOptimizationTests: XCTestCase {
         """)
         let text = try XCTUnwrap(runtime.root)
         let measurer = Measurer()
-        let engine = LayoutEngine(measurer: measurer)
+        let engine = LoomHostLayout(measurer: measurer)
         var widths: [CGFloat] = []
         measurer.onText = { element, width in
             XCTAssertTrue(element === text)
             widths.append(width)
         }
 
-        engine.place(text, CGRect(x: 1, y: 2, width: CGFloat.infinity, height: 12))
+        engine.place(runtime, text, CGRect(x: 1, y: 2, width: CGFloat.infinity, height: 12))
         assertFrame(text.frame, CGRect(x: 4.25, y: 3.5, width: CGFloat.infinity, height: 8), at: "wide text")
-        engine.place(text, CGRect(x: 1, y: 2, width: 18, height: 12))
+        engine.place(runtime, text, CGRect(x: 1, y: 2, width: 18, height: 12))
         assertFrame(text.frame, CGRect(x: 4.25, y: 3.5, width: 10, height: 8), at: "wide text resized")
-        engine.place(text, CGRect(x: 1, y: 2, width: 7, height: 12))
+        engine.place(runtime, text, CGRect(x: 1, y: 2, width: 7, height: 12))
         assertFrame(text.frame, CGRect(x: 4.25, y: 3.5, width: 0, height: 8), at: "wide text clamped")
         XCTAssertEqual(widths.map(\.bitPattern), [CGFloat.infinity, 5.5, 0].map(\.bitPattern))
         XCTAssertEqual(engine.measureCount, 0)
@@ -619,7 +619,7 @@ final class LayoutOptimizationTests: XCTestCase {
         let scroll = try XCTUnwrap(runtime.root)
         let image = try XCTUnwrap(scroll.children.first)
         let measurer = Measurer()
-        let engine = LayoutEngine(measurer: measurer)
+        let engine = LoomHostLayout(measurer: measurer)
         var frames: [CGRect] = []
         measurer.onImage = { element in
             XCTAssertTrue(element === image)
@@ -627,7 +627,7 @@ final class LayoutOptimizationTests: XCTestCase {
         }
         scroll.scrollOffset = CGPoint(x: 100, y: 9)
         let size = CGSize(width: 40, height: 29)
-        engine.layout(scroll, in: size)
+        engine.placePage(runtime, in: size, realizedRowsOnly: true)
         let imageFrame = CGRect(x: 2, y: 1.5, width: 80, height: 17.25)
         XCTAssertEqual(frames.count, 2)
         if frames.count == 2 {
@@ -637,7 +637,7 @@ final class LayoutOptimizationTests: XCTestCase {
         assertFrame(image.frame, imageFrame, at: "icon")
         XCTAssertEqual(scroll.contentSize, CGSize(width: 84, height: 29))
         XCTAssertEqual(scroll.scrollOffset, CGPoint(x: 44, y: 0))
-        engine.layout(scroll, in: size)
+        engine.placePage(runtime, in: size, realizedRowsOnly: true)
         XCTAssertEqual(frames.count, 2)
     }
 }

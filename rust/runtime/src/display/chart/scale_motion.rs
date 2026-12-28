@@ -4,18 +4,21 @@ use crate::{
 };
 use loom_charts::{Span, VerticalScale, align_scales, vertical_scale};
 
-#[derive(Clone, Copy)]
 pub(super) struct Axes {
+    range: Span,
+    weights: Vec<f64>,
+    slices: Vec<loom_charts::PieSlice>,
     left: Span,
     right: Option<Span>,
     visible: [bool; 2],
     header: bool,
+    percent: bool,
     animated: bool,
 }
 
 impl ChartSource<'_> {
     fn target(&self) -> Result<Option<Axes>> {
-        if !matches!(self.kind, ChartKind::Step | ChartKind::Line | ChartKind::Area) {
+        if !matches!(self.kind, ChartKind::Step | ChartKind::Line | ChartKind::Area | ChartKind::Pie | ChartKind::Percent) {
             return Ok(None);
         }
         let data = self.data(1 << 20)?;
@@ -33,10 +36,14 @@ impl ChartSource<'_> {
             .transpose()?
             .unwrap_or(true);
         Ok(Some(Axes {
+            range: selection.range,
+            weights: selection.visible.iter().copied().map(f64::from).collect(),
+            slices: if self.kind == ChartKind::Pie { selection.pie(&data, None, None) } else { Vec::new() },
             left,
             right,
             visible,
             header: selection.header,
+            percent: self.kind == ChartKind::Percent,
             animated,
         }))
     }
@@ -81,12 +88,12 @@ impl Shown {
         self.right = target.right.map(|to| mix(self.right.unwrap_or(to), to));
     }
 
-    fn settle(&mut self, target: Self) -> bool {
+    fn settle(&mut self, target: Self, moving: bool) -> bool {
         let far = |from: Span, to: Span| {
             (from.lower - to.lower).abs().max((from.upper - to.upper).abs())
                 > (to.upper - to.lower).max(1e-6) * 0.002
         };
-        let active = far(self.left, target.left)
+        let active = moving || far(self.left, target.left)
             || self.right.zip(target.right).is_some_and(|(from, to)| far(from, to));
         if !active {
             *self = target
@@ -95,10 +102,42 @@ impl Shown {
     }
 }
 
+pub struct ChartMotion {
+    pub range: Span,
+    pub tooltip: std::sync::OnceLock<crate::model::Frame>,
+    pub weights: Vec<f64>,
+    pub pops: Vec<f64>,
+}
+
+impl ChartMotion {
+    fn new(axes: &Axes) -> Self {
+        Self { tooltip: Default::default(), range: axes.range, weights: axes.weights.clone(), pops: vec![0.; axes.slices.len()] }
+    }
+
+    fn follow(&mut self, axes: &Axes, picked: Option<usize>, factor: f64) -> bool {
+        let mut moving = false;
+        let mut follow = |value: &mut f64, to: f64, tolerance| {
+            *value += (to - *value) * factor;
+            moving |= (*value - to).abs() > tolerance;
+        };
+        follow(&mut self.range.lower, axes.range.lower, 0.0001);
+        follow(&mut self.range.upper, axes.range.upper, 0.0001);
+        for (weight, &to) in self.weights.iter_mut().zip(&axes.weights) {
+            follow(weight, to, 0.002);
+        }
+        for (index, pop) in self.pops.iter_mut().enumerate() {
+            follow(pop, f64::from(Some(index) == picked), 0.005);
+        }
+        moving
+    }
+}
+
 struct Track {
     axes: Axes,
+    view: ChartMotion,
     last: Option<(f64, f64, Shown)>,
     moving: bool,
+    waiting: bool,
 }
 
 #[derive(Default)]
@@ -117,10 +156,14 @@ impl StepScales {
             s.target()
         });
         if let Ok(Some(axes)) = axes {
-            self.tracks
-                .entry(element)
-                .or_insert(Track { axes, last: None, moving: false })
-                .axes = axes;
+            if let Some(track) = self.tracks.get_mut(&element)
+                && track.view.weights.len() == axes.weights.len()
+                && track.view.pops.len() == axes.slices.len()
+            {
+                track.axes = axes;
+            } else {
+                self.tracks.insert(element, Track { view: ChartMotion::new(&axes), axes, last: None, moving: false, waiting: false });
+            }
         } else {
             self.forget(element)
         }
@@ -130,37 +173,70 @@ impl StepScales {
         self.tracks.get(&element)?.last.map(|(_, _, axes)| axes)
     }
 
-    pub(crate) fn tick(&mut self, tree: &Tree, stage: Stage) -> bool {
+    pub(crate) fn moving(&self, element: u32) -> bool {
+        self.tracks.get(&element).is_some_and(|track| track.moving)
+    }
+
+    pub(super) fn view(&self, element: u32) -> Option<&ChartMotion> {
+        Some(&self.tracks.get(&element)?.view)
+    }
+
+    pub(crate) fn snap(&mut self, element: u32) {
+        if let Some(track) = self.tracks.get_mut(&element) { track.last = None; }
+    }
+
+    pub(crate) fn tick(&mut self, tree: &Tree, stage: Stage, charts: &Charts) -> bool {
         let mut changed = false;
         self.moving = false;
         for (&element, track) in &mut self.tracks {
-            let axes = track.axes;
+            let axes = &track.axes;
+            track.view.tooltip.take();
             let height =
                 (tree.n(element).frame.height - if axes.header { 75. } else { 47. }).max(1.);
-            let (left, right) = scales(axes.left, axes.right, height, axes.visible, false);
+            let (left, right) = scales(axes.left, axes.right, height, axes.visible, axes.percent);
             let target = Shown {
                 left: left.range(),
                 right: right.map(|r| r.range()),
             };
+            let frame = tree.n(element).frame;
+            let picked = charts.hovered(element).and_then(|[x, y]| {
+                if axes.slices.is_empty() { return None; }
+                let width = (frame.width - 32.).max(1.);
+                let point = loom_charts::Point { x: x - 16., y: y - if axes.header { 40. } else { 12. } };
+                let center = loom_charts::Point { x: width * 0.5, y: height * 0.5 };
+                loom_charts::hit_pie(point, center, width.min(height) * 0.5, &axes.slices)
+            });
             let mut next = target;
             let moved = std::mem::take(&mut track.moving);
             if let Some((h, time, mut shown)) = track.last {
                 if axes.animated
                     && !stage.reduces_motion
                     && height == h
-                    && shown != target
                     && stage.time.is_finite()
                     && time.is_finite()
                 {
-                    if moved {
+                    let advance = moved && !track.waiting && stage.time > time;
+                    track.waiting = (!moved || track.waiting) && stage.time == time;
+                    let factor = if advance { 1. - (-18. * (stage.time - time).clamp(0.001, 0.05)).exp() } else { 0. };
+                    if advance {
                         shown.advance(target, stage.time - time);
                     }
-                    track.moving = shown.settle(target);
-                    self.moving |= track.moving;
+                    let moving = track.view.follow(axes, picked, factor);
+                    track.moving = shown.settle(target, moving);
                     next = shown;
                 }
                 changed |= Some(next) != track.last.map(|(_, _, v)| v);
             }
+            if !track.moving {
+                track.waiting = false;
+                track.view.range = axes.range;
+                track.view.weights.copy_from_slice(&axes.weights);
+                for (index, pop) in track.view.pops.iter_mut().enumerate() {
+                    *pop = f64::from(Some(index) == picked);
+                }
+            }
+            self.moving |= track.moving;
+            changed |= moved || track.moving;
             track.last = Some((height, stage.time, next));
         }
         changed
@@ -182,17 +258,17 @@ mod tests {
             right: Some(Span::new(0., 60.)),
         };
         shown.advance(target, 1.);
-        assert!(shown.settle(target));
+        assert!(shown.settle(target, false));
         assert_eq!(shown.left.lower, 30. * (1. - (-0.9f64).exp()));
         assert_eq!(shown.right, target.right);
         for _ in 0..60 {
             shown.advance(target, 1. / 60.);
-            if !shown.settle(target) {
+            if !shown.settle(target, false) {
                 break;
             }
         }
         assert_eq!(shown, target);
         shown.advance(target, 0.);
-        assert!(!shown.settle(target));
+        assert!(!shown.settle(target, false));
     }
 }

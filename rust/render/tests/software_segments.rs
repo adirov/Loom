@@ -2,12 +2,13 @@
 use loom_compiler::{Options, libraries::Libraries};
 use loom_render::{
     Frame,
-    bindings::Prepared,
+    bindings::{Prepared, SegmentLabel},
     geometry::Affine,
     list::{BoxShape, Command, DisplayList, Error, Layer, Quad, Surface, TextLine, Trust},
     page_images::{ImageAsset, PageImages},
     runtime::{AccessHost, Display, Grid, Page, PageSurface, RuntimeFrame, Size},
     scene_drawing::SceneDrawing,
+    scene_lens::Coverage,
     software::{Glyph, GlyphMask, GlyphSource, PaintError, paint, paint_with_text},
     step_fills::{Label, StepFills},
     text::{TextAnswer, TextHost, TextItem},
@@ -36,6 +37,16 @@ fn surface(width: f32, height: f32, scale: f32) -> Surface {
 }
 
 fn scene(source: &str, screen: Surface, dark: bool, rtl: bool) -> Result<SceneDrawing, Error> {
+    labelled_scene(source, screen, dark, rtl, None)
+}
+
+fn labelled_scene(
+    source: &str,
+    screen: Surface,
+    dark: bool,
+    rtl: bool,
+    segment_label: Option<SegmentLabel>,
+) -> Result<SceneDrawing, Error> {
     let options = Options {
         trust: loom_compiler::Trust::App,
         prelude: None,
@@ -80,6 +91,7 @@ fn scene(source: &str, screen: Surface, dark: bool, rtl: bool) -> Result<SceneDr
     let bindings = Prepared {
         layout: Some(snapshot.layout),
         steps: &steps,
+        segment_label,
         ..Prepared::default()
     };
     let bounds = Frame { width: viewport.width, height: viewport.height, ..Frame::default() };
@@ -107,11 +119,11 @@ fn the_flat_plate_and_a_translucent_background_each_have_one_round_edge() {
                 let once = paint(screen, expected, &Display::default()).unwrap();
                 let painted = paint(screen, drawing.list(), &drawing.content).unwrap();
                 assert_eq!(painted.bgra(), once.bgra());
+                let [glass] = drawing.list().glass else { panic!("expected one panel") };
+                assert!(glass.program.count > 0 && !glass.shadow);
                 let effects = Surface { effects: true, ..screen };
-                assert_eq!(
-                    paint(effects, drawing.list(), &drawing.content).err(),
-                    Some(PaintError::Unsupported("SegmentsGlass"))
-                );
+                let lens = paint(effects, drawing.list(), &drawing.content).unwrap();
+                assert_ne!(lens.bgra(), once.bgra());
             }
         }
     }
@@ -160,7 +172,7 @@ fn the_inset_frame_owns_the_plate_and_the_scrolling_clip() {
     let list = drawing.list();
     let frame = Frame { x: 0., y: 0., width: 120., height: 40. };
     let plate = list.commands.iter().find_map(|command| match command {
-        Command::SegmentPlate(Some(i)) => Some(list.quads[*i as usize].shape),
+        Command::Glass(i) => Some(list.glass[*i as usize].panel.shape),
         _ => None,
     }).unwrap();
     assert_eq!((plate.frame, plate.radii), (frame, [20.; 4]));
@@ -200,4 +212,33 @@ fn glass_markers_are_named_and_disabled_controls_keep_their_ordinary_opacity() {
     assert!(disabled.list().layers.iter().any(|layer| matches!(
         layer, Layer::Opacity(alpha) if (*alpha - 0.45).abs() < 1e-6
     )));
+}
+
+#[test]
+fn a_sized_control_is_one_lens_with_its_letters_inside() {
+    fn block(_: &str, font: f32, scale: f32, [x, y]: [f32; 2], _: bool, read: bool) -> Option<(f32, Option<Coverage>)> {
+        assert_eq!((font, scale), (13., 2.));
+        let coverage = Coverage {
+            pixels: vec![255; 40 * 12],
+            bounds: [(x * scale) as i32, (y * scale) as i32 - 12, 40, 12],
+        };
+        Some((20., read.then_some(coverage)))
+    }
+
+    fn blank(text: &str, font: f32, scale: f32, point: [f32; 2], light: bool, _: bool) -> Option<(f32, Option<Coverage>)> {
+        block(text, font, scale, point, light, false)
+    }
+
+    let source = r##"ZStack { Rect().fill("#34c759").frame(width: 166, height: 40) Segments(titles: ["A", "B"], selected: 1, glassSize: "xl").frame(width: 166, height: 40) }"##;
+    let screen = Surface { effects: true, ..surface(166., 40., 2.) };
+    let picture = |label| {
+        let drawing = labelled_scene(source, screen, false, false, Some(label)).unwrap();
+        let list = drawing.list();
+        assert_eq!((list.glass.len(), list.text.len()), (1, 0));
+        assert!(list.glass[0].program.count > 0);
+        paint(screen, list, &drawing.content).unwrap()
+    };
+    let (lettered, empty) = (picture(block), picture(blank));
+    let changed = lettered.bgra().as_chunks::<4>().0.iter().zip(empty.bgra().as_chunks::<4>().0).filter(|(a, b)| a != b).count();
+    assert!((2 * 40 * 10..2 * 48 * 20).contains(&changed), "{changed}");
 }

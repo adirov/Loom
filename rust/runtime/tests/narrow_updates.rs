@@ -65,7 +65,7 @@ fn state(page: &Session<'_>) -> Vec<String> {
         page.next_deadline()
     ));
     all.extend(page.effects().iter().map(|effect| match effect {
-        Effect::Emit { name, args } => {
+        Effect::Emit { name, args, .. } => {
             let args: Vec<_> = args.iter().map(describe).collect();
             format!("{name:?} {args:?}")
         }

@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 //! `Tests/LoomToolsPortableTests/LiveChangePortableTests.swift`, test for test.
 
+mod support;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use loom_tools::live::{LiveChange, LiveRules};
@@ -288,9 +290,10 @@ fn recompiles_sources_and_dependents_or_everything_known() {
 }
 
 mod registry {
+    use super::support::Folder;
     use std::cell::RefCell;
     use std::fs;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
     use std::rc::Rc;
     use std::time::Duration;
 
@@ -336,11 +339,8 @@ mod registry {
         }
     }
 
-    fn checkout(name: &str) -> PathBuf {
-        let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join("live-registry")
-            .join(name);
-        let _ = fs::remove_dir_all(&root);
+    fn checkout() -> Folder {
+        let root = Folder::new();
         fs::create_dir_all(root.join("packages/App/Sources/App")).unwrap();
         root
     }
@@ -368,7 +368,7 @@ mod registry {
 
     #[test]
     fn unchanged_source_is_not_compiled_again_and_a_change_publishes_once() {
-        let root = checkout("unchanged");
+        let root = checkout();
         let file = screen(&root, "home");
         fs::write(&file, "one").unwrap();
         let (mut registry, script) = start(&root);
@@ -387,7 +387,7 @@ mod registry {
 
     #[test]
     fn a_failed_compile_is_retried_on_a_rescan_and_keeps_the_last_document() {
-        let root = checkout("retry");
+        let root = checkout();
         let file = screen(&root, "home");
         fs::write(&file, "good").unwrap();
         let (mut registry, _) = start(&root);
@@ -412,7 +412,7 @@ mod registry {
 
     #[test]
     fn a_module_change_recompiles_the_screens_that_import_it() {
-        let root = checkout("modules");
+        let root = checkout();
         let file = screen(&root, "home");
         let module = screen(&root, "parts");
         fs::write(&module, "m1").unwrap();
@@ -427,7 +427,7 @@ mod registry {
 
     #[test]
     fn a_deleted_source_clears_its_document() {
-        let root = checkout("deleted");
+        let root = checkout();
         let file = screen(&root, "home");
         fs::write(&file, "one").unwrap();
         let (mut registry, _) = start(&root);
@@ -440,7 +440,7 @@ mod registry {
 
     #[test]
     fn a_refused_service_moves_every_later_compile_in_process() {
-        let root = checkout("transient");
+        let root = checkout();
         let file = screen(&root, "home");
         fs::write(&file, "ok").unwrap();
         let (mut registry, script) = start(&root);
@@ -454,7 +454,7 @@ mod registry {
 
     #[test]
     fn events_in_a_burst_are_flushed_once_after_the_quiet_time() {
-        let root = checkout("burst");
+        let root = checkout();
         let file = screen(&root, "home");
         fs::write(&file, "one").unwrap();
         let (mut registry, _) = start(&root);

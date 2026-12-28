@@ -4,21 +4,25 @@ import LoomCore
 
 struct LoomTextFindScope: Equatable {
     let width: CGFloat, rowCount: Int
-    private let state: [Value], stateNames: [String], displayOrder: [Int]?
-    var revision: UInt64?, identity: UInt64?
+    private let state: [Value], slots: [Int], displayOrder: [Int]?
+    var revision: UInt64?, identity: UInt64?, environment: UInt64?
     init(_ count: Int, _ width: CGFloat, _ revision: UInt64, _ identity: UInt64) {
-        (rowCount, self.width, self.revision, self.identity, state, stateNames, displayOrder) = (count, width, revision, identity, [], [], nil)
+        (rowCount, self.width, self.revision, self.identity, state, slots, displayOrder) = (count, width, revision, identity, [], [], nil)
     }
     init(of list: Element, in runtime: LoomRuntime) {
-        stateNames = runtime.textProjectionSlots(for: list).map { runtime.document.state[$0].name }
-        state = stateNames.map { runtime.value(of: $0) ?? .null }
+        let page = runtime.pageSession
+        var reply = page?.handle?.observe([.string("findInputs"), .int(Int(list.node))])
+        environment = reply?.integer(8)
+        var inputs: [Int] = []
+        while let slot = reply?.count() { inputs.append(slot) }
+        (slots, state) = (inputs, page.map { inputs.map($0.read) } ?? [])
         width = list.layoutParent!.frame.width - list.layoutParent!.style.padding.horizontal
         (rowCount, displayOrder) = (list.rowCount, list.displayOrder)
     }
     func holds(for list: Element, in runtime: LoomRuntime) -> Bool {
         guard !list.isInactiveAlternative, list.rowCount == rowCount, list.displayOrder == displayOrder, let parent = list.layoutParent,
               parent.frame.width - parent.style.padding.horizontal == width,
-              stateNames.map({ runtime.value(of: $0) ?? .null }) == state else { return false }
+              let page = runtime.pageSession, slots.map(page.read) == state else { return false }
         return Self.isShown(list, in: runtime.root) { _ in true }
     }
     static func canSearch(_ list: Element, in runtime: LoomRuntime) -> Bool {

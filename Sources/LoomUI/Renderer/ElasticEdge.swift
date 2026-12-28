@@ -36,6 +36,7 @@ extension Screen {
     func stretchEdge(_ p: CGPoint, by delta: Double, along axis: ScrollAxis) {
         let owner = glideOwner
         if owner == nil, let child = wheelPath.screens.last ?? child(p) { return child.stretchEdge(child.local(p), by: delta, along: axis) }
+        if owner == nil || owner?.kind == .page, parent != nil, stretchRustPage(p, by: delta, vertical: axis == .vertical) { return }
         guard owner == nil || owner?.kind == .scroll,
               let e = owner?.element ?? hit(p, { $0.isScrollArea && ScrollAxis($0) == axis })?.element ?? hit(p, { axis == .vertical && $0.kind == .scroll && $0.style.elastic != .none })?.element,
               ScrollAxis(e) == axis, track(e).stretches(e, by: CGFloat(delta)) else { return }

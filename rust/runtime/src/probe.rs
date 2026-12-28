@@ -35,12 +35,11 @@ mod counting {
         static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
     }
 
-    pub struct Probe(());
+    pub struct Probe(Option<State>);
 
     impl Probe {
         pub fn start() -> Self {
-            STATE.with_borrow_mut(|state| *state = Some(State::default()));
-            Self(())
+            STATE.with_borrow_mut(|state| Self(state.replace(State::default())))
         }
 
         pub fn take(&self) -> Counts {
@@ -50,7 +49,7 @@ mod counting {
 
     impl Drop for Probe {
         fn drop(&mut self) {
-            STATE.with_borrow_mut(|state| *state = None);
+            STATE.with_borrow_mut(|state| *state = self.0.take());
         }
     }
 

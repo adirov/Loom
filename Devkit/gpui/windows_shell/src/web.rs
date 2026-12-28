@@ -89,7 +89,7 @@ pub enum Event {
     Permission { kind: i32, reply: Reply<Option<bool>> },
     Resource { url: String, reply: Reply<Option<Response>> },
     Closed,
-    Crashed { ended: bool },
+    Crashed,
     Focused(bool),
     Left { back: bool },
     Pressed { button: i32, x: i32, y: i32 },
@@ -110,6 +110,11 @@ pub struct Page {
     controller: RefCell<Option<ICoreWebView2Controller>>,
     waiting: RefCell<VecDeque<Work>>,
     scripts: Cell<usize>,
+    sources: RefCell<Vec<String>>,
+    address: RefCell<String>,
+    renewed: Cell<Option<u64>>,
+    background: Cell<Option<[u8; 3]>>,
+    fit: Cell<Option<(RECT, f64)>>,
     wanted: Cell<Option<i32>>,
     shown: Cell<bool>,
     placed: RefCell<(Area, Vec<RECT>)>,
@@ -176,6 +181,11 @@ impl Page {
                 controller: RefCell::default(),
                 waiting: RefCell::default(),
                 scripts: Cell::default(),
+                sources: RefCell::default(),
+                address: RefCell::default(),
+                renewed: Cell::default(),
+                background: Cell::default(),
+                fit: Cell::default(),
                 wanted: Cell::default(),
                 shown: Cell::default(),
                 placed: RefCell::default(),
@@ -338,8 +348,13 @@ impl Page {
                     if let Ok(args) = args.cast::<ICoreWebView2NavigationStartingEventArgs3>() {
                         args.NavigationKind(&mut kind)?;
                     }
+                    let id = number(|id| args.NavigationId(id));
+                    if let Some(page) = live(&page).filter(|page| !frame && page.renewed.get().is_some_and(|renewed| renewed == 0 || renewed == id)) {
+                        page.renewed.set(Some(id));
+                        kind = COREWEBVIEW2_NAVIGATION_KIND_RELOAD;
+                    }
                     let navigation = Navigation {
-                        id: number(|id| args.NavigationId(id)),
+                        id,
                         url: string(|url| args.Uri(url)),
                         kind: kind.0,
                         user: flag(|user| args.IsUserInitiated(user)),
@@ -382,8 +397,11 @@ impl Page {
             let page = Rc::downgrade(self);
             web.add_SourceChanged(
                 &SourceChangedEventHandler::create(Box::new(move |web, args| {
+                    let Some(page) = live(&page) else { return Ok(()) };
+                    let address = string(|url| web.ok_or(E_INVALIDARG)?.Source(url));
+                    page.address.replace(address.clone());
                     if !flag(|new| args.as_ref().map_or(Ok(()), |args| args.IsNewDocument(new))) {
-                        tell(&page, Event::Address(string(|url| web.ok_or(E_INVALIDARG)?.Source(url))));
+                        page.client.receive(Event::Address(address));
                     }
                     Ok(())
                 })),
@@ -430,7 +448,7 @@ impl Page {
                                 page.fail();
                             }
                         }
-                        COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED => tell(&page, Event::Crashed { ended: false }),
+                        COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED => tell(&page, Event::Crashed),
                         _ => {}
                     }
                     Ok(())
@@ -550,7 +568,34 @@ impl Page {
     fn fail(&self) {
         self.waiting.borrow_mut().clear();
         if !self.ended.replace(true) && self.opened.get() && !self.closed.get() {
-            self.client.receive(Event::Crashed { ended: true });
+            self.client.receive(Event::Crashed);
+        }
+    }
+
+    fn renew(self: &Rc<Self>) {
+        if self.closed.get() || !self.ended.replace(false) {
+            return;
+        }
+        let controller = self.controller.borrow_mut().take();
+        if let Some(controller) = controller {
+            let _ = unsafe { controller.Close() };
+        }
+        self.scripts.set(0);
+        for source in self.sources.take() {
+            self.add_script(&source);
+        }
+        if let Some([red, green, blue]) = self.background.get() {
+            self.set_background(red, green, blue);
+        }
+        if let Some(is_dark) = self.is_dark.take() {
+            self.dress(is_dark);
+        }
+        if let Some(fit) = self.fit.get() {
+            self.show(self.shown.get(), Some(fit));
+            self.ask_for_keys();
+        }
+        if unsafe { self.create() }.is_err() {
+            self.fail();
         }
     }
 
@@ -578,11 +623,13 @@ impl Page {
     }
 
     pub fn add_script(self: &Rc<Self>, source: &str) {
+        self.sources.borrow_mut().push(source.into());
         let (source, page) = (HSTRING::from(source), Rc::downgrade(self));
         self.enqueue(move |this, web| {
             this.scripts.set(this.scripts.get() + 1);
+            let owner = web.clone();
             let added = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |status, _| {
-                if let Some(page) = live(&page) {
+                if let Some(page) = live(&page).filter(|page| page.web() == Some(owner)) {
                     page.scripts.set(page.scripts.get() - 1);
                     if status.is_ok() { page.flush() } else { page.fail() }
                 }
@@ -594,16 +641,26 @@ impl Page {
         });
     }
 
-    pub fn navigate(&self, url: &str) {
+    pub fn navigate(self: &Rc<Self>, url: &str) {
+        self.renew();
+        self.renewed.set(None);
+        if self.address.borrow().is_empty() {
+            self.address.replace(url.into());
+        }
         let url = HSTRING::from(url);
         self.enqueue(move |page, web| {
             if unsafe { web.Navigate(&url) }.is_err() {
-                page.client.receive(Event::Crashed { ended: false });
+                page.client.receive(Event::Crashed);
             }
         });
     }
 
-    pub fn reload(&self) {
+    pub fn reload(self: &Rc<Self>) {
+        if self.ended.get() {
+            let address = self.address.borrow().clone();
+            self.navigate(&address);
+            return self.renewed.set(Some(0));
+        }
         self.enqueue(|_, web| {
             let _ = unsafe { web.Reload() };
         });
@@ -628,6 +685,7 @@ impl Page {
 
     pub fn set_background(&self, red: u8, green: u8, blue: u8) {
         if !self.options.transparent {
+            self.background.set(Some([red, green, blue]));
             self.enqueue(move |page, _| {
                 let color = COREWEBVIEW2_COLOR { A: 255, R: red, G: green, B: blue };
                 if let Some(controller) = &*page.controller.borrow() {
@@ -770,6 +828,7 @@ impl Page {
 
     fn show(&self, visible: bool, place: Option<(RECT, f64)>) {
         let visible = visible && self.unseen.get() != Some(self.window());
+        self.fit.set(place.or(self.fit.get()));
         self.enqueue(move |page, _| {
             if let Some(controller) = &*page.controller.borrow() {
                 unsafe {
@@ -879,8 +938,10 @@ fn hear(page: &Weak<Page>, args: Option<ICoreWebView2WebMessageReceivedEventArgs
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
     use windows::Win32::{
         Graphics::Gdi::{COMPLEXREGION, GetWindowRgnBox, RGN_ERROR},
+        System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess},
         UI::WindowsAndMessaging::{DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, WM_WINDOWPOSCHANGING, WS_POPUP},
     };
 
@@ -896,6 +957,54 @@ mod tests {
             false
         }
         fn receive(&self, _: Event) {}
+    }
+
+    #[derive(Clone, Default)]
+    struct Heard(Rc<RefCell<Vec<&'static str>>>);
+
+    impl Client for Heard {
+        fn allows(&self, navigation: Navigation) -> bool {
+            self.0.borrow_mut().push(if navigation.kind == COREWEBVIEW2_NAVIGATION_KIND_RELOAD.0 { "reloads" } else { "loads" });
+            true
+        }
+        fn takes(&self, _: u32, _: bool) -> bool {
+            false
+        }
+        fn receive(&self, event: Event) {
+            match event {
+                Event::Crashed => self.0.borrow_mut().push("crashed"),
+                Event::Resource { url, reply } => reply(Some(Response { status: 200, headers: vec![("Content-Type".into(), "text/plain".into())], body: url.into() })),
+                _ => {}
+            }
+        }
+    }
+
+    fn until(patience: Duration, mut done: impl FnMut() -> bool) -> bool {
+        let start = Instant::now();
+        while !done() {
+            if start.elapsed() > patience {
+                return false;
+            }
+            let mut message = MSG::default();
+            while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
+                unsafe { DispatchMessageW(&message) };
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        true
+    }
+
+    fn finds(page: &Page, truth: &str) -> bool {
+        let answer = Rc::new(RefCell::new(Some(String::new())));
+        until(Duration::from_secs(60), || {
+            let last = answer.borrow_mut().take();
+            let is_true = last.as_ref().is_some_and(|last| last.contains("true"));
+            if last.is_some() && !is_true {
+                let answer = answer.clone();
+                page.call("Runtime.evaluate", &format!(r#"{{"expression":"{truth}"}}"#), move |text| *answer.borrow_mut() = Some(text.unwrap_or_default()));
+            }
+            is_true
+        })
     }
 
     unsafe extern "system" fn count(pane: HWND, message: u32, first: WPARAM, second: LPARAM, _: usize, _: usize) -> LRESULT {
@@ -967,6 +1076,49 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert_eq!([&left, &taken, &busy].map(|page| (page.closed.get(), page.take(&options))), [(true, false), (false, true), (false, true)]);
+    }
+
+    #[test]
+    fn a_page_comes_back_after_its_browser_process_ended() {
+        if !available() {
+            return;
+        }
+        let folder = std::env::temp_dir().join(format!("loom_web_ended_{}", std::process::id()));
+        let options = Options { folder: folder.to_string_lossy().into(), private: true, schemes: vec!["page".into()], ..Default::default() };
+        let heard = Heard::default();
+        let window = unsafe { CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), PCWSTR::null(), WS_POPUP, 0, 0, 400, 300, None, None, None, None) }.unwrap();
+        let area = Area { x: 0, y: 0, width: 200, height: 100 };
+        let page = Page::open(options, Box::new(heard.clone())).unwrap();
+        page.add_script("window.hello=1");
+        page.place(window.0 as u64, area, area, 1., &[], true);
+        let end = || {
+            assert!(until(Duration::from_secs(60), || page.web().is_some()));
+            unsafe {
+                let mut browser = 0;
+                page.web().unwrap().BrowserProcessId(&mut browser).unwrap();
+                TerminateProcess(OpenProcess(PROCESS_TERMINATE, false, browser).unwrap(), 1).unwrap();
+            }
+            assert!(until(Duration::from_secs(60), || page.ended.get()));
+        };
+        page.navigate("page://loom/first");
+        end();
+        page.reload();
+        for (text, is_dark) in [("first", true), ("first", false), ("second", true)] {
+            page.dress(is_dark);
+            let truth = format!("hello==1&&innerWidth>0&&document.body.innerText=='page://loom/{text}'&&matchMedia('(prefers-color-scheme:dark)').matches=={is_dark}");
+            assert!(finds(&page, &truth), "{truth} after {:?}", heard.0);
+            if text == "second" {
+                break;
+            }
+            end();
+            if is_dark { page.reload() } else { page.navigate("page://loom/second") }
+        }
+        page.close();
+        let _ = unsafe { DestroyWindow(window) };
+        until(Duration::from_secs(20), || std::fs::remove_dir_all(&folder).is_ok());
+        let mut steps = heard.0.take();
+        steps.dedup();
+        assert_eq!(steps.split_off(usize::from(steps[0] == "loads")), ["crashed", "reloads", "crashed", "reloads", "crashed", "loads"]);
     }
 
     #[test]

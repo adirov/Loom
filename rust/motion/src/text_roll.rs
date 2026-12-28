@@ -45,18 +45,19 @@ impl RollingDigit {
         let position = progress * f64::from(self.steps);
         let step = |at: f64| at.clamp(0., f64::from(self.steps)) as u32;
         (step(position.floor())..=step(position.ceil())).filter_map(move |step| {
-            let distance = f64::from(step) - position;
-            let amount = distance.abs().min(1.);
-            let opacity = f64::from((1. - amount) as f32);
-            (opacity > 0.).then_some((
-                step % 10,
-                ContentPose {
-                    offset: distance.clamp(-1., 1.) * RISE,
-                    scale: 1. - (1. - LEAST_SCALE) * amount,
-                    opacity,
-                },
-            ))
+            let pose = Self::pose(step, position);
+            (pose.opacity > 0.).then_some((step % 10, pose))
         })
+    }
+
+    pub fn pose(step: u32, position: f64) -> ContentPose {
+        let distance = f64::from(step) - position;
+        let amount = distance.abs().min(1.);
+        ContentPose {
+            offset: distance.clamp(-1., 1.) * RISE,
+            scale: 1. - (1. - LEAST_SCALE) * amount,
+            opacity: f64::from((1. - amount) as f32),
+        }
     }
 }
 

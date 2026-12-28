@@ -9,6 +9,8 @@ use crate::model::Frame;
 use crate::session::Session;
 use loom_motion::Curve;
 
+const AT_ONCE: f64 = 0.001;
+
 #[derive(Clone, Copy)]
 pub(crate) struct Update {
     pub curve: Curve,
@@ -186,7 +188,8 @@ impl PageLayout {
     pub fn asked_size(&self, e: u32) -> Option<[f64; 2]> {
         let shown = self.movers.shown(e)?.frame;
         let rest = self.layer(e, self.layout.tree.n(e).frame);
-        (shown.width != rest.width || shown.height != rest.height).then_some([rest.width, rest.height])
+        if shown.width == rest.width && shown.height == rest.height { return None; }
+        self.movers.motions.get(&e).map(|motion| motion.picture_size)
     }
 
     fn was_hidden(&self, e: u32) -> bool {
@@ -248,7 +251,7 @@ impl PageLayout {
         updates.hidden.clear();
         self.pinned.clear();
         self.layout.left_offsets.clear();
-        let follows = is_asked || self.structural_animation > 0.0;
+        let follows = is_asked || self.structural_animation > 0.0 || self.movers.shows_exits;
         self.layout.left_places = follows.then(Vec::new);
     }
 
@@ -264,9 +267,13 @@ impl PageLayout {
         let is_structural = self.movers.updates.rearranged;
         let structural = (self.structural_animation > 0.0 && (is_structural || places.iter().any(grows)))
             .then(|| Update { curve: Curve::named("easeOut", self.structural_animation, 0.0), only_moves: true });
-        let faded = self.queue_row_moves(asked.or(structural).map(|update| update.curve));
-        let Some(update) = asked.or(structural) else { return };
-        self.entrances.update_duration = self.entrances.update_duration.max(update.curve.duration);
+        let update = asked.or(structural);
+        self.entrances.update_duration = update.map_or(0., |update| update.curve.duration).max(self.entrances.update_duration);
+        let update = update.filter(|update| update.curve.duration > AT_ONCE);
+        let faded = self.queue_row_moves(update.map(|update| update.curve));
+        if update.is_none() && (!self.movers.shows_exits || self.layout.left_offsets.is_empty()) { return; }
+        self.shift_scrolls(update.is_some());
+        if update.is_none() && self.movers.updates.shifts.is_empty() { return; }
         for (e, old) in places {
             let node = self.layout.tree.n(e);
             if !self.layout.tree.is_live(e) || node.kind.transparent() || !self.was_shown(e) || !faded.is_empty() && self.is_part_of(e, &faded) {
@@ -274,14 +281,17 @@ impl PageLayout {
             }
             let layer = self.layer(e, old);
             self.movers.updates.left.entry(e).or_insert(layer);
-            self.movers.lending = true;
-            self.layout.tree.forget_reach(e);
+            if update.is_some() {
+                self.movers.lending = true;
+                self.layout.tree.forget_reach(e);
+            }
         }
-        self.shift_scrolls();
-        self.movers.updates.lend(update);
+        if let Some(update) = update {
+            self.movers.updates.lend(update);
+        }
     }
 
-    fn shift_scrolls(&mut self) {
+    fn shift_scrolls(&mut self, is_animated: bool) {
         let offsets = std::mem::take(&mut self.layout.left_offsets);
         for (at, &(scroll, old)) in offsets.iter().enumerate() {
             let tree = &self.layout.tree;
@@ -293,11 +303,14 @@ impl PageLayout {
             if by == [0.0; 2] {
                 continue;
             }
-            let held = if tree.n(scroll).kind == Kind::HScroll {
+            let pinned = self.pinned.iter().find(|pinned| pinned.0 == scroll);
+            let drift = pinned.and_then(|(_, _, rows)| self.drift(scroll, rows));
+            if !is_animated && (drift.is_none() || pinned.is_some_and(|pin| pin.1)) {
+                continue;
+            }
+            let held = if !is_animated || tree.n(scroll).kind == Kind::HScroll {
                 by[1]
             } else {
-                let pinned = self.pinned.iter().find(|pinned| pinned.0 == scroll);
-                let drift = pinned.and_then(|(_, rows)| self.drift(scroll, rows));
                 drift.unwrap_or(if tree.sticks_to_bottom(scroll) { 0.0 } else { by[1] })
             };
             let slid = by[1] - held;

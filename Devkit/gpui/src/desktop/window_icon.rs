@@ -1,5 +1,5 @@
 use gpui::Window;
-use image::{RgbaImage, imageops};
+use image::{ImageBuffer, Pixel, Primitive, Rgba, RgbaImage, imageops};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use safer_ffi::prelude::*;
 use std::{
@@ -51,7 +51,10 @@ fn straight([red, green, blue, alpha]: [u8; 4]) -> u32 {
     (alpha as u32) << 24 | channel(red) << 16 | channel(green) << 8 | channel(blue)
 }
 
-pub(super) fn square(icon: &RgbaImage, side: u32, color: impl Fn([u8; 4]) -> u32) -> Option<Vec<u32>> {
+pub(super) fn square<S: Primitive + 'static>(icon: &ImageBuffer<Rgba<S>, Vec<S>>, side: u32, color: impl Fn([S; 4]) -> u32) -> Option<Vec<u32>>
+where
+    Rgba<S>: Pixel<Subpixel = S>,
+{
     let (width, height, left, top) = fit(icon.width(), icon.height(), side)?;
     let mut pixels = vec![0; side as usize * side as usize];
     for (x, y, pixel) in imageops::resize(icon, width, height, imageops::FilterType::Lanczos3).enumerate_pixels() {
@@ -95,7 +98,6 @@ pub fn loom_window_icon_push(width: u32, height: u32, rgba: c_slice::Ref<'_, u8>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use image::Rgba;
 
     #[test]
     fn each_window_tracks_its_own_icon_and_scale() {

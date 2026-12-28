@@ -156,6 +156,12 @@ final class LoomDeveloperSession: LoomTestScreen {
         test.mocks.startLiveDelivery()
     }
 
+    func element(_ id: String) -> Element? {
+        let first = view.element(id: id)
+        guard first?.frame.isEmpty == true else { return first }
+        return view.elements(where: { $0.style.id == id && !$0.frame.isEmpty }, limit: 1).first ?? first
+    }
+
     func isVisible(_ element: Element) -> Bool { view.automationVisible(element) }
 
     func hiddenReason(_ element: Element) -> String? { view.automationHiddenReason(element) }

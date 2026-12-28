@@ -189,9 +189,17 @@ impl Values<'_> {
     }
 }
 
+#[inline(never)]
+fn crlf_pairs(bytes: &[u8]) -> usize {
+    bytes.windows(2).filter(|w| *w == b"\r\n").count()
+}
+
 pub(crate) fn character_count(text: &str) -> Result<i64> {
     if text.is_ascii() {
-        return Ok((text.len() - text.matches("\r\n").count()) as i64);
+        let pairs = text
+            .find('\r')
+            .map_or(0, |i| crlf_pairs(&text.as_bytes()[i..]));
+        return Ok((text.len() - pairs) as i64);
     }
     let count = crate::letters::count(text).ok_or(Error::Unsupported("grapheme boundaries"))?;
     Ok(count as i64)
@@ -253,6 +261,19 @@ pub(crate) fn binary(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ascii_count_merges_only_adjacent_crlf_pairs() {
+        for n in [0, 1, 7, 15, 16, 31, 32, 63, 64, 127] {
+            for ending in [
+                "", "\r", "\n", "\r\n", "\r\r\n", "\n\r", "\r\n\r\n", "\rX\n",
+            ] {
+                let text = "a".repeat(n) + ending;
+                let expected = text.len() - text.matches("\r\n").count();
+                assert_eq!(character_count(&text).unwrap(), expected as i64);
+            }
+        }
+    }
 
     #[test]
     fn texts_and_lists_count_as_numbers_like_in_swift() {

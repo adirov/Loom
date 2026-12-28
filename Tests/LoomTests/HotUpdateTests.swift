@@ -44,9 +44,9 @@ final class HotUpdateTests: XCTestCase {
     func testRandomUpdatesLayOutLikeAFreshRuntime() throws {
         let doc = try LoomCompiler.compile(HotUpdateTests.source)
         let rt = LoomRuntime(document: doc)
-        let le = LayoutEngine(measurer: M())
+        let le = LoomHostLayout(measurer: M())
         let size = CGSize(width: 320, height: 600)
-        le.layout(rt.root, in: size)
+        le.placePage(rt, in: size)
         var rng = SystemRandomNumberGenerator()
         for step in 0..<120 {
             switch Int.random(in: 0..<5, using: &rng) {
@@ -57,12 +57,12 @@ final class HotUpdateTests: XCTestCase {
             }
             if step % 4 == 0 { rt.set("tick", .int(step)) }
             let r = rt.flush()
-            if r.needsLayout { le.layout(rt.root, in: size) }
+            if r.needsLayout { le.placePage(rt, in: size) }
             clearAsRenderer(rt.root, keepChildrenTouched: step % 2 == 0)
             var state: [String: Value] = [:]
             for name in ["tick", "show", "hide", "items"] { state[name] = rt.value(of: name) }
             let fresh = LoomRuntime(document: doc, initialState: state)
-            LayoutEngine(measurer: M()).layout(fresh.root, in: size)
+            LoomHostLayout(measurer: M()).placePage(fresh, in: size)
             var a: [CGRect] = [], b: [CGRect] = []
             frames(rt.root, &a)
             frames(fresh.root, &b)
@@ -72,8 +72,8 @@ final class HotUpdateTests: XCTestCase {
 
     func testEveryChangedElementIsTouchedUpToTheRootInEachFlush() throws {
         let rt = try loomRuntime(HotUpdateTests.source)
-        let le = LayoutEngine(measurer: M())
-        le.layout(rt.root, in: CGSize(width: 320, height: 600))
+        let le = LoomHostLayout(measurer: M())
+        le.placePage(rt, in: CGSize(width: 320, height: 600))
         for step in 1...6 {
             clearAsRenderer(rt.root, keepChildrenTouched: step % 2 == 1)
             rt.set("tick", .int(step))
@@ -94,14 +94,14 @@ final class HotUpdateTests: XCTestCase {
                     p = x.parent
                 }
             }
-            le.layout(rt.root, in: CGSize(width: 320, height: 600))
+            le.placePage(rt, in: CGSize(width: 320, height: 600))
         }
     }
 
     func testTextChangeKeepsLayoutChildrenAndHiddenChangeRebuildsThem() throws {
         let rt = try loomRuntime(HotUpdateTests.source)
-        let le = LayoutEngine(measurer: M())
-        le.layout(rt.root, in: CGSize(width: 320, height: 600))
+        let le = LoomHostLayout(measurer: M())
+        le.placePage(rt, in: CGSize(width: 320, height: 600))
         let stack = rt.root.children[0]
         let rows = stack.layoutChildren
         XCTAssertEqual(rows.count, 12 + 1 + 1 + 3)
@@ -177,14 +177,14 @@ final class HotUpdateTests: XCTestCase {
         """)
         let rt = LoomRuntime(document: doc)
         let size = CGSize(width: 300, height: 400)
-        let le = LayoutEngine(measurer: M())
-        le.layout(rt.root, in: size)
+        let le = LoomHostLayout(measurer: M())
+        le.placePage(rt, in: size)
         for (a, b) in [("bottom", "trailing"), ("center", "center"), ("firstBaseline", "leading"), ("bottomTrailing", "trailing"), ("top", "leading"), ("", "stretch")] {
             rt.set("a", .string(a))
             rt.set("b", .string(b))
-            if rt.flush().needsLayout { le.layout(rt.root, in: size) }
+            if rt.flush().needsLayout { le.placePage(rt, in: size) }
             let fresh = LoomRuntime(document: doc, initialState: ["a": .string(a), "b": .string(b)])
-            LayoutEngine(measurer: M()).layout(fresh.root, in: size)
+            LoomHostLayout(measurer: M()).placePage(fresh, in: size)
             var x: [CGRect] = [], y: [CGRect] = []
             frames(rt.root, &x)
             frames(fresh.root, &y)
@@ -219,16 +219,16 @@ final class HotUpdateTests: XCTestCase {
         """)
         let m = Counting()
         let rt = LoomRuntime(document: doc)
-        let le = LayoutEngine(measurer: m)
+        let le = LoomHostLayout(measurer: m)
         let size = CGSize(width: 260, height: 600)
-        le.layout(rt.root, in: size)
+        le.placePage(rt, in: size)
         for t in 1...5 {
             rt.set("tick", .int(t))
             m.calls = 0
-            if rt.flush().needsLayout { le.layout(rt.root, in: size) }
+            if rt.flush().needsLayout { le.placePage(rt, in: size) }
             XCTAssertLessThanOrEqual(m.calls, 20 * 10, "tick \\(t)")
             let fresh = LoomRuntime(document: doc, initialState: ["tick": .int(t)])
-            LayoutEngine(measurer: M()).layout(fresh.root, in: size)
+            LoomHostLayout(measurer: M()).placePage(fresh, in: size)
             var a: [CGRect] = [], b: [CGRect] = []
             frames(rt.root, &a)
             frames(fresh.root, &b)

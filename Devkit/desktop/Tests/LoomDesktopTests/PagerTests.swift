@@ -77,16 +77,11 @@ final class PagerTests: ScreenTestCase {
             VStack { Image("second").frame(width: 40, height: 40) }.fillWidth().fillHeight()
         }
         """, size: size)
-        var drawn: [String] = []
-        screen.draw { name, _, _ in
-            drawn.append(name)
-            return true
-        }
+        hold(RustHostedPage.isOn, true) { RustHostedPage.isOn = $0 }
         func pages(at time: Double) -> [String] {
-            screen.frame(size, scale: 1, time: time)
-            drawn = []
-            screen.frame(size, scale: 1, time: time)
-            return drawn
+            for _ in 0..<2 { screen.frame(size, scale: 1, time: time) }
+            XCTAssertTrue(screen.drawsRustPage)
+            return screen.hostedPage?.presentedArt()?.map(\.name) ?? []
         }
         XCTAssertEqual(pages(at: 0), ["first"])
         screen.scroll(point, dx: -40, dy: 0, precise: true)
@@ -97,7 +92,6 @@ final class PagerTests: ScreenTestCase {
         _ = pages(at: 5.5)
         XCTAssertEqual(pages(at: 6), ["second"])
     }
-
 
     private func open(_ source: String, _ state: [String: Value] = [:], rightToLeft: Bool = false) throws -> Screen {
         let screen = try make(source, state, rightToLeft: rightToLeft)

@@ -4,9 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class FlightTests: XCTestCase {
-    var windows: [NSWindow] = []
-
+final class FlightTests: LoomUITestCase {
     override func setUp() {
         LoomFlights.reduceMotion = { false }
     }
@@ -15,17 +13,15 @@ final class FlightTests: XCTestCase {
         for window in windows {
             for record in LoomFlights.pending where record.window === window { LoomFlights.drop(record, animated: false) }
             for landing in LoomFlights.landings where landing.record.window === window { LoomFlights.land(landing) }
-            window.contentView = nil
-            window.close()
         }
-        windows = []
+        super.tearDown()
         LoomStandardLibrary.reduceMotionOverride = nil
         LoomFlights.reduceMotion = LoomFlights.defaultReduceMotion
     }
 
     private func view(_ source: String, frame: NSRect, in content: NSView) throws -> LoomView {
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, frame: frame)
+        let view = try loomView(source, width: frame.width, height: frame.height, encoded: true)
+        view.frame = frame
         content.addSubview(view)
         view.updateNow()
         return view
@@ -33,9 +29,13 @@ final class FlightTests: XCTestCase {
 
     private func makeWindow() -> NSView {
         let content = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 400))
-        let window = NSWindow(content)
-        windows.append(window)
+        keepWindow(content)
         return content
+    }
+
+    private func landing(_ row: Element, in view: LoomView) -> LoomFlightLanding? {
+        guard let page = view.rustPage, let id = page.lentIdentity(row) else { return nil }
+        return LoomFlights.landings.first { $0.view === view && $0.identity == id && page.presents($0.host) }
     }
 
     private let composer = """
@@ -101,11 +101,11 @@ final class FlightTests: XCTestCase {
 
         XCTAssertFalse(LoomFlights.isPending("send", in: content.window))
         XCTAssertTrue(LoomFlights.isLanding("send", in: content.window))
-        XCTAssertTrue(list.renderer.presentations[ObjectIdentifier(row)]?.element === row, "the target is lifted above the documents")
+        XCTAssertNotNil(self.landing(row, in: list), "the target is lifted above the documents")
 
         awaitMain(after: 0.4)
         XCTAssertFalse(LoomFlights.isActive("send", in: content.window))
-        XCTAssertTrue(list.renderer.presentations.isEmpty, "the target goes back to its document")
+        XCTAssertFalse(try XCTUnwrap(list.rustPage?.layers(id: "row2")).isEmpty, "the target goes back to its document")
         XCTAssertNil(LoomFlights.ghost(named: ghost))
     }
 
@@ -162,7 +162,7 @@ final class FlightTests: XCTestCase {
         let ghost = try view("""
         Image("\(name)").contentMode("stretch").frame(width: 100, height: 20).id("ghost")
         """, frame: NSRect(x: 0, y: 200, width: 100, height: 20), in: content)
-        let layer = try XCTUnwrap(ghost.element(id: "ghost")?.renderObject as? CALayer)
+        let layer = try XCTUnwrap(ghost.rustPage?.layers(id: "ghost").first)
         XCTAssertNotNil(layer.contents)
     }
 
@@ -187,10 +187,11 @@ final class FlightTests: XCTestCase {
         XCTAssertEqual(landings(list).map { $0["k"]?.asInt }, [2])
         XCTAssertEqual(landings(list).first?["tw"]?.asDouble, 20)
         let button = try XCTUnwrap(list.element(id: "button2"))
-        XCTAssertTrue(list.renderer.presentations[ObjectIdentifier(button)]?.element === button)
+        XCTAssertNotNil(landing(button, in: list))
     }
 
     private let plainRows = """
+    state canLand = true
     state rows = [1]
     state got = []
     ZStack(alignment: .topLeading) {
@@ -200,7 +201,7 @@ final class FlightTests: XCTestCase {
                     ZStack(alignment: .topLeading) { Text("row \\(k)") }.frame(width: 120, height: 30).id("inner\\(k)")
                 }.frame(height: 30).fillWidth()
                     .onFlight { got = got + [mergeRecord(landing, ["k": k])] }
-                    .flightTarget(k == 2 ? "send" : "", hold: 0.2)
+                    .flightTarget(k == 2 ? (canLand ? "send" : "later") : "", hold: 0.2)
                     .id("row\\(k)")
             }
         }
@@ -217,26 +218,27 @@ final class FlightTests: XCTestCase {
         XCTAssertEqual(landings(list).map { $0["k"]?.asInt }, [2])
         XCTAssertFalse(LoomFlights.isPending("send", in: content.window), "the parked snapshot goes when the row takes over")
         let row = try XCTUnwrap(list.element(id: "row2"))
-        XCTAssertTrue(list.renderer.presentations[ObjectIdentifier(row)]?.element === row)
+        XCTAssertNotNil(self.landing(row, in: list))
     }
 
     func testALiftedRowDropsItsEntranceAndIsNotClipped() throws {
         let content = makeWindow()
         let list = try view(plainRows, frame: NSRect(x: 0, y: 100, width: 400, height: 300), in: content)
         let input = try view(composer, frame: NSRect(x: 0, y: 0, width: 400, height: 60), in: content)
+        list.runtime.set("canLand", .bool(false))
         list.runtime.set("rows", .list([.int(1), .int(2)]))
         list.updateNow()
         let row = try XCTUnwrap(list.element(id: "row2"))
-        let layer = try XCTUnwrap(row.renderObject as? CALayer)
+        let layer = try XCTUnwrap(list.rustPage?.layers(id: "row2").first)
         for key in [LoomRowMotion.fadeKey, LoomRowMotion.enterKey, LoomRowMotion.positionKey, LoomRowMotion.boundsKey] {
             let animation = CABasicAnimation(keyPath: "opacity")
             animation.duration = 10
             layer.add(animation, forKey: key)
         }
         XCTAssertTrue(input.launchFlight("send"))
-        LoomFlights.pending.first?.known = []
+        list.runtime.set("canLand", .bool(true))
         list.updateNow()
-        let landing = try XCTUnwrap(LoomFlights.landings.first { $0.element === row })
+        let landing = try XCTUnwrap(self.landing(row, in: list))
         XCTAssertEqual(layer.animationKeys() ?? [], [], "the flight replaces the row's own entrance")
         XCTAssertEqual(landing.host.layer?.masksToBounds, false, "the row shows whole while it is away from its place")
     }
@@ -263,12 +265,10 @@ final class FlightTests: XCTestCase {
         list.runtime.set("rows", .list((1 ... 5).map { .int($0) }))
         list.updateNow()
         XCTAssertTrue(LoomFlights.isPending("send", in: content.window), "a row that is not whole in the viewport waits")
-        var scroll: Element?
-        list.runtime.root.forEachDescendant { if $0.kind == .scroll { scroll = $0 } }
-        let scrolled = try XCTUnwrap(scroll ?? list.runtime.root)
+        let scrolled = try XCTUnwrap(list.firstScroll())
         list.scroll(scrolled, toOffset: scrolled.maxScrollOffset, animated: false)
         XCTAssertTrue(LoomFlights.isLanding("send", in: content.window))
-        let image = try XCTUnwrap(list.element(id: "photo5")?.renderObject as? ImageLayer)
+        let image = try XCTUnwrap(list.rustPage?.layers(id: "photo5").first)
         let poster = try XCTUnwrap(image.sublayers?.first { $0.name == ImageLayer.placeholderName })
         XCTAssertEqual(poster.contentsRect, CGRect(x: 0, y: 0, width: 1, height: 1))
     }

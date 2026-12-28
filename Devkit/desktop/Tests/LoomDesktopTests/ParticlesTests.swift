@@ -28,16 +28,6 @@ final class ParticlesTests: XCTestCase {
         return screen
     }
 
-    private func element(_ screen: Screen) throws -> Element {
-        try XCTUnwrap(screen.hit(CGPoint(x: 1, y: 1)) { $0.kind == .particles }).element
-    }
-
-    @discardableResult
-    private func spriteStep(_ screen: Screen, _ time: Double) throws -> Particles {
-        screen.frame(size, scale: 1, time: time)
-        return Particles.of(try element(screen))
-    }
-
     @discardableResult
     private func step(_ screen: Screen, _ time: Double) throws -> RustHostedPage.ParticleFrame {
         screen.frame(size, scale: 1, time: time)
@@ -360,50 +350,45 @@ final class ParticlesTests: XCTestCase {
             Rect().frame(width: 100, height: 100).particles(birthRate: 10, lifetime: 1, velocity: 0, engine: "spritekit")
         }
         """)
-        let view = try XCTUnwrap(screen.hit(CGPoint(x: 1, y: 1)) { $0.style.particles != .null }).element
-        let particles = Particles()
-        let palette = try Palette(file: nil, name: "Day")
-        _ = particles.update(view, palette, 0, in: size)
-        _ = particles.update(view, palette, 0.55, in: size)
-        XCTAssertEqual(particles.sparks.count, 6)
+        XCTAssertEqual(try step(screen, 0.55).sparks.count, 6)
     }
 
     func testSpriteBurstMovesInScreenCoordinatesAndStopsAtItsLastDeath() throws {
         let screen = try open(#"engine: "spritekit", count: 2, birthRate: 2, lifetime: 1, velocity: 20, xAcceleration: 8, yAcceleration: 4, spin: 180"#)
-        let particles = try spriteStep(screen, 0.5)
+        let particles = try step(screen, 0.5)
         XCTAssertEqual(particles.sparks.count, 2)
         let first = try XCTUnwrap(particles.sparks.first)
         XCTAssertEqual(first.x, 51, accuracy: 1e-8)
         XCTAssertEqual(first.y, 40.5, accuracy: 1e-8)
         XCTAssertEqual(first.turn, -.pi / 2, accuracy: 1e-8)
-        XCTAssertEqual(try spriteStep(screen, 1).sparks, [first])
-        XCTAssertEqual(screen.painter.paced, Particles.frame)
-        XCTAssertTrue(try spriteStep(screen, 1.5).sparks.isEmpty)
-        XCTAssertNil(screen.painter.wake ?? screen.painter.paced)
+        XCTAssertEqual(try step(screen, 1).sparks, [first])
+        XCTAssertEqual(screen.hostedPage?.nextWake, Particles.frame)
+        XCTAssertTrue(try step(screen, 1.5).sparks.isEmpty)
+        XCTAssertNil(screen.hostedPage?.nextWake)
     }
 
     func testSpritePauseDrainsTheLiveSetAndOnlyFiniteBurstsRestart() throws {
         for count in [0, 2] {
             let screen = try open("engine: \"spritekit\", count: \(count), birthRate: 2, lifetime: 2, velocity: 10, direction: 0")
-            try spriteStep(screen, 0.25)
+            try step(screen, 0.25)
             XCTAssertTrue(screen.send("halt", [.bool(true)]))
-            XCTAssertEqual(try spriteStep(screen, 0.25).sparks.count, 1)
-            XCTAssertEqual(try spriteStep(screen, 0.75).sparks.map(\.x), [57.5])
+            XCTAssertEqual(try step(screen, 0.25).sparks.count, 1)
+            XCTAssertEqual(try step(screen, 0.75).sparks.map(\.x), [57.5])
             XCTAssertTrue(screen.send("halt", [.bool(false)]))
-            XCTAssertEqual(try spriteStep(screen, 0.75).sparks.map(\.x), count == 0 ? [57.5] : [50])
-            XCTAssertEqual(try spriteStep(screen, 1).sparks.map(\.x), count == 0 ? [60, 50] : [52.5])
+            XCTAssertEqual(try step(screen, 0.75).sparks.map(\.x), count == 0 ? [57.5] : [50])
+            XCTAssertEqual(try step(screen, 1).sparks.map(\.x), count == 0 ? [60, 50] : [52.5])
             XCTAssertTrue(screen.send("halt", [.bool(true)]))
-            try spriteStep(screen, 1)
-            XCTAssertTrue(try spriteStep(screen, 4).sparks.isEmpty)
-            XCTAssertNil(screen.painter.wake ?? screen.painter.paced)
+            try step(screen, 1)
+            XCTAssertTrue(try step(screen, 4).sparks.isEmpty)
+            XCTAssertNil(screen.hostedPage?.nextWake)
         }
     }
 
     func testSpriteFieldsChangeTrajectoriesAndAreIndependentOfFrameCadence() throws {
         func sample(_ field: String, strength: Double, walked: Bool = false) throws -> Spark {
             let screen = try open("engine: \"spritekit\", count: 1, velocity: 20, direction: 0, field: \"\(field)\", strength: \(strength)")
-            if walked { for i in 1...75 { try spriteStep(screen, Double(i) / 76) } }
-            return try XCTUnwrap(spriteStep(screen, 1).sparks.first)
+            if walked { for i in 1...75 { try step(screen, Double(i) / 76) } }
+            return try XCTUnwrap(step(screen, 1).sparks.first)
         }
         let straight = try sample("unknown", strength: 1)
         XCTAssertEqual(try sample("gravity", strength: 2).y, 59.8, accuracy: 1e-8)
@@ -423,13 +408,13 @@ final class ParticlesTests: XCTestCase {
 
     func testSpriteTracksReplaceSpeedAndCombineColorAlphaWithParticleAlpha() throws {
         let screen = try open(##"engine: "spritekit", lifetime: 4, count: 1, size: 27, image: "spark", scales: [1, 3, 2], alphas: [1, 0], times: [0, 0.25, 1], colors: ["#ff0000", "#00ff0080", "#0000ff"], scaleSpeed: -10, alphaSpeed: -5"##)
-        let particles = try spriteStep(screen, 1)
+        let particles = try step(screen, 1)
         let key = try XCTUnwrap(particles.sparks.first)
         XCTAssertEqual(particles.sides, [27])
         XCTAssertEqual(particles.names, ["spark"])
         XCTAssertEqual(key.scale, 3)
         XCTAssertEqual(key.ink, Ink(0, 1, 0, 0.75 * 128 / 255))
-        let between = try XCTUnwrap(spriteStep(screen, 2.5).sparks.first)
+        let between = try XCTUnwrap(step(screen, 2.5).sparks.first)
         XCTAssertEqual(between.scale, 2.5)
         XCTAssertEqual(between.ink.g, 0.5)
         XCTAssertEqual(between.ink.b, 0.5)
@@ -439,18 +424,24 @@ final class ParticlesTests: XCTestCase {
     func testSpriteRangesVaryAtBirthWithinTheSpecifiedFullWidths() throws {
         let source = #"engine: "spritekit", birthRate: 64, count: 32, lifetime: 2, lifetimeRange: 1, velocity: 0, rangeX: 12, rangeY: 8, spinRange: 90, alphaRange: 0.6, scaleRange: 0.8"#
         let screen = try open(source)
-        let first = try spriteStep(screen, 0.5).sparks
+        let first = try step(screen, 0.5).sparks
+        let sample = try XCTUnwrap(first.first)
+        XCTAssertEqual(sample.x, 44.75235367404169, accuracy: 1e-12)
+        XCTAssertEqual(sample.y, 48.64888258637046, accuracy: 1e-12)
+        XCTAssertEqual(sample.turn, -0.7359846478202573, accuracy: 1e-12)
+        XCTAssertEqual(sample.scale, 0.9546382851612678, accuracy: 1e-12)
+        XCTAssertEqual(sample.ink.a, 0.9383489602666696, accuracy: 1e-12)
         XCTAssertEqual(first.count, 32)
         XCTAssertTrue(first.allSatisfy { (44...56).contains($0.x) && (46...54).contains($0.y) && abs($0.turn) <= .pi / 4 })
         XCTAssertTrue(first.allSatisfy { (0.6...1.4).contains($0.scale) && (0.7...1).contains($0.ink.a) })
         for values in [first.map(\.x), first.map(\.y), first.map(\.scale), first.map(\.turn), first.map(\.ink.a)] {
             XCTAssertGreaterThan(Set(values).count, 4)
         }
-        XCTAssertEqual(try spriteStep(try open(source), 1.49).sparks, first)
-        let survivors = try spriteStep(screen, 2.25).sparks
+        XCTAssertEqual(try step(try open(source), 1.49).sparks, first)
+        let survivors = try step(screen, 2.25).sparks
         XCTAssertGreaterThan(survivors.count, 0)
         XCTAssertLessThan(survivors.count, first.count)
-        XCTAssertTrue(try spriteStep(screen, 3).sparks.isEmpty)
+        XCTAssertTrue(try step(screen, 3).sparks.isEmpty)
     }
 
     func testSpriteClockFreezesWhenInactiveHiddenOrCulledAndReleasesOnRemoval() throws {
@@ -468,30 +459,31 @@ final class ParticlesTests: XCTestCase {
             }
         }
         """)
-        weak var particles: Particles?
-        particles = try spriteStep(screen, 0.5)
-        XCTAssertEqual(particles?.sparks.first?.x, 60)
+        let first = try step(screen, 0.5)
+        XCTAssertEqual(first.sparks.first?.x, 60)
         screen.painter.glass.keyWindow = { false }
         screen.painter.isActive = { false }
-        try spriteStep(screen, 4)
-        XCTAssertEqual(particles?.sparks.first?.x, 60)
-        XCTAssertNil(screen.painter.wake ?? screen.painter.paced)
+        XCTAssertEqual(try step(screen, 4).sparks.first?.x, 60)
+        XCTAssertNil(screen.hostedPage?.nextWake)
         screen.painter.isActive = { true }
-        try spriteStep(screen, 5)
+        try step(screen, 5)
+        var time = 5.0
         for action in ["toggle", "move"] {
             XCTAssertTrue(screen.send(action))
-            screen.frame(size, scale: 1, time: screen.painter.time + 3)
-            XCTAssertNil(screen.painter.wake ?? screen.painter.paced)
+            screen.frame(size, scale: 1, time: time + 3)
+            XCTAssertNil(screen.hostedPage?.nextWake)
             XCTAssertTrue(screen.send(action))
-            try spriteStep(screen, screen.painter.time + 4)
-            XCTAssertEqual(particles?.sparks.first?.x, 60)
+            time += 7
+            let resumed = try step(screen, time)
+            XCTAssertEqual(resumed.id, first.id)
+            XCTAssertEqual(resumed.sparks.first?.x, 60)
         }
-        try spriteStep(screen, screen.painter.time + 0.5)
-        XCTAssertEqual(particles?.sparks.first?.x, 70)
+        XCTAssertEqual(try step(screen, time + 0.5).sparks.first?.x, 70)
         XCTAssertTrue(screen.send("remove"))
-        screen.frame(size, scale: 1, time: screen.painter.time + 1)
-        XCTAssertNil(screen.painter.wake ?? screen.painter.paced)
-        XCTAssertNil(particles)
+        screen.frame(size, scale: 1, time: time + 1.5)
+        XCTAssertNil(screen.hostedPage?.nextWake)
+        XCTAssertNil(screen.hostedPage?.particles())
+        XCTAssertNil(screen.hostedPage?.particleLayer)
     }
 
     func testSpriteMoveAndResizeOnlyAffectLaterBirthsAndOnlyVisibleColorsRestart() throws {
@@ -509,49 +501,49 @@ final class ParticlesTests: XCTestCase {
                 color: "dot", velocity: 0).frame(width: moved ? 200 : 100, height: 100)
         }
         """)
-        let particles = try spriteStep(screen, 0.25)
+        let particles = try step(screen, 0.25)
         XCTAssertEqual(particles.sparks.map(\.x), [25])
         XCTAssertTrue(screen.send("move"))
-        XCTAssertEqual(try spriteStep(screen, 1).sparks.map(\.x), [25, 25, 150])
-        XCTAssertEqual(particles.sparks.map(\.ink), Array(repeating: Ink(0, 0, 1), count: 3))
+        let moved = try step(screen, 1)
+        XCTAssertEqual(moved.sparks.map(\.x), [25, 25, 150])
+        XCTAssertEqual(moved.sparks.map(\.ink), Array(repeating: Ink(0, 0, 1), count: 3))
         XCTAssertTrue(screen.send("recolor"))
-        XCTAssertEqual(try spriteStep(screen, 1.25).sparks, [Spark(x: 150, y: 25, ink: Ink(1, 0, 0))])
+        XCTAssertEqual(try step(screen, 1.25).sparks, [Spark(x: 150, y: 25, ink: Ink(1, 0, 0))])
     }
 
     func testSpriteLimitsDiscardExpiredBirthsAndRejectMalformedInput() throws {
-        let palette = try Palette(file: nil, name: "Night")
-        let e = try element(open(#"engine: "spritekit", birthRate: 9999999, lifetime: 1, velocity: 0, count: 9999999"#))
-        let p = Particles.of(e)
-        XCTAssertTrue(p.update(e, palette, 0, in: size, limit: 300))
-        XCTAssertTrue(p.update(e, palette, 50, in: size, limit: 300))
-        XCTAssertEqual(p.sparks.count, 300)
-        XCTAssertFalse(p.update(e, palette, 102, in: size, limit: 300))
-        XCTAssertTrue(p.sparks.isEmpty)
-        XCTAssertTrue(p.update(e, palette, 0, in: size))
-        XCTAssertTrue(p.update(e, palette, 600, in: size))
-        XCTAssertEqual(p.sparks.count, Int(Particles.most))
-        XCTAssertFalse(p.update(e, palette, .greatestFiniteMagnitude, in: size))
-        XCTAssertTrue(p.sparks.isEmpty)
+        let options = #"engine: "spritekit", birthRate: 9999999, lifetime: 1, velocity: 0, count: 9999999"#
+        for (trust, sample, end, count) in [(LoomTrust.untrusted, 50.0, 102.0, 300), (.app, 600, .greatestFiniteMagnitude, Int(Particles.most))] {
+            let page = try open(options, trust: trust)
+            XCTAssertTrue(try more(page, 0))
+            XCTAssertTrue(try more(page, sample))
+            XCTAssertEqual(page.hostedPage?.particles()?.sparks.count, count)
+            XCTAssertFalse(try more(page, end))
+            XCTAssertEqual(page.hostedPage?.particles()?.sparks.isEmpty, true)
+        }
         let malformed = try open(#"engine: "spritekit", size: "inf", birthRate: 1, scales: ["nan", 2], alphas: [1, 1], times: ["nan", "inf"], field: "noise", strength: "nan""#)
-        let samples = try spriteStep(malformed, 0.5).sparks
+        let samples = try step(malformed, 0.5).sparks
         XCTAssertEqual(samples.count, 1)
         for value in samples {
             XCTAssertTrue([value.x, value.y, value.scale, value.ink.a].allSatisfy(\.isFinite))
         }
         for archive in [#""Fire.sks""#, #"engine: "spritekit", image: "Fire.sks""#] {
             let archived = try open(archive)
-            XCTAssertTrue(try spriteStep(archived, 1).sparks.isEmpty)
-            XCTAssertNil(archived.painter.wake ?? archived.painter.paced)
+            archived.frame(size, scale: 1, time: 1)
+            XCTAssertNotNil(archived.hostedPage)
+            XCTAssertNil(archived.hostedPage?.particleLayer)
+            XCTAssertNil(archived.hostedPage?.particles())
+            XCTAssertNil(archived.hostedPage?.nextWake)
         }
     }
 
     func testSpritePausingBetweenFramesPreservesBirthsBeforeThePause() throws {
         let scene = try open(#"engine: "spritekit", birthRate: 4, velocity: 20, direction: 0"#)
         XCTAssertTrue(scene.send("halt", [.bool(true)]))
-        XCTAssertEqual(try spriteStep(scene, 0.625).sparks.map(\.x), [62.5, 57.5, 52.5])
+        XCTAssertEqual(try step(scene, 0.625).sparks.map(\.x), [62.5, 57.5, 52.5])
         XCTAssertTrue(scene.send("halt", [.bool(false)]))
-        XCTAssertEqual(try spriteStep(scene, 1.625).sparks.map(\.x), [82.5, 77.5, 72.5])
-        XCTAssertEqual(try spriteStep(scene, 1.75).sparks.map(\.x), [85, 80, 75, 50])
+        XCTAssertEqual(try step(scene, 1.625).sparks.map(\.x), [82.5, 77.5, 72.5])
+        XCTAssertEqual(try step(scene, 1.75).sparks.map(\.x), [85, 80, 75, 50])
     }
 
     func testSpriteKeyRestartsAnInvisibleBirthAndAChangingClockDoesNotReviveIt() throws {
@@ -564,21 +556,21 @@ final class ParticlesTests: XCTestCase {
                 .foreground("#800080").frame(width: 100, height: 100)
         }
         """)
-        XCTAssertTrue(try spriteStep(scene, 0).sparks.isEmpty)
-        XCTAssertEqual(scene.painter.paced, Particles.frame)
-        let spark = try XCTUnwrap(spriteStep(scene, 0.5).sparks.first)
+        XCTAssertTrue(try step(scene, 0).sparks.isEmpty)
+        XCTAssertEqual(scene.hostedPage?.nextWake, Particles.frame)
+        let spark = try XCTUnwrap(step(scene, 0.5).sparks.first)
         XCTAssertEqual(spark.ink, Ink(rgb: 0x800080))
         XCTAssertTrue((10...20).contains(hypot(spark.x - 50, spark.y - 50)))
         XCTAssertLessThanOrEqual(abs(atan2(spark.y - 50, spark.x - 50)), Double.pi / 9)
-        XCTAssertTrue(try spriteStep(scene, 2).sparks.isEmpty)
-        XCTAssertNil(scene.painter.wake ?? scene.painter.paced)
-        XCTAssertTrue(try spriteStep(scene, 12).sparks.isEmpty)
+        XCTAssertTrue(try step(scene, 2).sparks.isEmpty)
+        XCTAssertNil(scene.hostedPage?.nextWake)
+        XCTAssertTrue(try step(scene, 12).sparks.isEmpty)
         XCTAssertTrue(scene.send("restart"))
-        XCTAssertTrue(try spriteStep(scene, 12).sparks.isEmpty)
-        XCTAssertEqual(scene.painter.paced, Particles.frame)
-        XCTAssertEqual(try spriteStep(scene, 12.5).sparks, [spark])
-        XCTAssertTrue(try spriteStep(scene, 0).sparks.isEmpty)
-        XCTAssertEqual(try spriteStep(scene, 0.5).sparks, [spark])
+        XCTAssertTrue(try step(scene, 12).sparks.isEmpty)
+        XCTAssertEqual(scene.hostedPage?.nextWake, Particles.frame)
+        XCTAssertEqual(try step(scene, 12.5).sparks, [spark])
+        XCTAssertTrue(try step(scene, 0).sparks.isEmpty)
+        XCTAssertEqual(try step(scene, 0.5).sparks, [spark])
     }
 
     func testMovingAFieldDoesNotAdvanceItsParticlesTwiceWithinAFrame() throws {
@@ -591,8 +583,8 @@ final class ParticlesTests: XCTestCase {
         }
         """)
         XCTAssertTrue(scene.send("move"))
-        let first = try XCTUnwrap(spriteStep(scene, 0.125).sparks.first)
-        XCTAssertEqual(try spriteStep(scene, 0.125).sparks, [first])
+        let first = try XCTUnwrap(step(scene, 0.125).sparks.first)
+        XCTAssertEqual(try step(scene, 0.125).sparks, [first])
     }
 
     func testMovingAFieldPreservesTheElapsedFractionOfALongStep() throws {
@@ -605,29 +597,28 @@ final class ParticlesTests: XCTestCase {
         }
         """)
         XCTAssertTrue(scene.send("move"))
-        XCTAssertEqual(try spriteStep(scene, 1).sparks.first?.y, 50)
-        let next = try XCTUnwrap(spriteStep(scene, 1.0001).sparks.first)
+        XCTAssertEqual(try step(scene, 1).sparks.first?.y, 50)
+        let next = try XCTUnwrap(step(scene, 1.0001).sparks.first)
         XCTAssertEqual(next.y, 50.000000392, accuracy: 1e-10)
-        XCTAssertEqual(try XCTUnwrap(spriteStep(scene, 1.1).sparks.first).y, 50.392, accuracy: 1e-9)
-        XCTAssertEqual(try XCTUnwrap(spriteStep(scene, 2.5).sparks.first).y, 138.2, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(step(scene, 1.1).sparks.first).y, 50.392, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(step(scene, 2.5).sparks.first).y, 138.2, accuracy: 1e-9)
     }
 
     func testFullSpriteEmittersKeepTheSameBirthsWhenWalkingAndJumping() throws {
-        let palette = try Palette(file: nil, name: "Day")
-        for limit in [300, 1500] {
-            let e = try element(open("engine: \"spritekit\", birthRate: \(limit), lifetime: 1, velocity: 20, direction: 0"))
-            let walked = Particles()
+        for (trust, limit) in [(LoomTrust.untrusted, 300), (.app, 1500)] {
+            let options = "engine: \"spritekit\", birthRate: \(limit), lifetime: 1, velocity: 20, direction: 0"
+            let walked = try open(options, trust: trust), jumped = try open(options, trust: trust)
             for frame in 0...180 {
                 let time = Double(frame) / 60
-                XCTAssertTrue(walked.update(e, palette, time, in: size, limit: limit))
+                let live = try step(walked, time).sparks
+                XCTAssertNotNil(walked.hostedPage?.nextWake)
                 guard frame >= 60 else { continue }
-                let jumped = Particles()
-                XCTAssertTrue(jumped.update(e, palette, 0, in: size, limit: limit))
-                XCTAssertTrue(jumped.update(e, palette, time, in: size, limit: limit))
-                XCTAssertTrue(walked.sparks == jumped.sparks, "limit \(limit), frame \(frame)")
+                XCTAssertTrue(try more(jumped, 0))
+                XCTAssertTrue(live == (try step(jumped, time)).sparks, "limit \(limit), frame \(frame)")
+                XCTAssertNotNil(jumped.hostedPage?.nextWake)
                 if frame == 61 {
-                    XCTAssertEqual(walked.sparks.count, limit)
-                    XCTAssertEqual(walked.sparks.last?.x, 50)
+                    XCTAssertEqual(live.count, limit)
+                    XCTAssertEqual(live.last?.x, 50)
                 }
             }
         }
@@ -635,7 +626,7 @@ final class ParticlesTests: XCTestCase {
 
     func testAdditiveRenderModeShortBurstsAndUntrustedLimits() throws {
         let additive = try open(#"renderMode: "additive", duration: 0.005, birthRate: 100, lifetime: 1, velocity: 0"#)
-        let burst = try spriteStep(additive, 0.015)
+        let burst = try step(additive, 0.015)
         XCTAssertTrue(burst.additive)
         XCTAssertEqual(burst.sparks.count, 2)
         let standard = try open("birthRate: 1000, lifetime: 30, duration: 20", trust: .untrusted)
@@ -644,7 +635,7 @@ final class ParticlesTests: XCTestCase {
         XCTAssertLessThanOrEqual(limited, Int(LoomLimits.untrusted.particles))
         XCTAssertTrue(try step(standard, 21).sparks.isEmpty)
         let sprite = try open(#"engine: "spritekit", count: 1, birthRate: 1, lifetime: 30, velocity: 0"#, trust: .untrusted)
-        XCTAssertEqual(try spriteStep(sprite, 5).sparks.count, 1)
-        XCTAssertTrue(try spriteStep(sprite, 11).sparks.isEmpty)
+        XCTAssertEqual(try step(sprite, 5).sparks.count, 1)
+        XCTAssertTrue(try step(sprite, 11).sparks.isEmpty)
     }
 }

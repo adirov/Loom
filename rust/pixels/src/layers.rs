@@ -1,5 +1,5 @@
 use crate::blocks::{Colors, HALVES, LANES, alphas, colors, each, padded, spread};
-use crate::canvas::{Area, Canvas, over_color, over_levels, over_table, over_runs};
+use crate::canvas::{Area, Canvas, over_color, over_levels, over_runs, over_table, over_table_axial};
 use crate::grid::{Color, Image, Level, Spot, Spots, levels, times};
 use crate::number::{least, most};
 use crate::outline::{Element, Pen, Point, chorded, dashed, oriented, outline, polylines, trimmed};
@@ -242,28 +242,56 @@ impl Canvas {
             let y = inverse.center(columns.start, row)[1] / gradient.size[1] - gradient.start[1];
             if gradient.spread == Spread::Axial { y * along[1] } else { y / along[1] }
         };
-        let in_parts = |across: f64, down: f64| {
-            step(if gradient.spread == Spread::Axial { (across + down) / length } else { across.hypot(down) })
-        };
+        let is_vertical = is_straight && along[0] == 0.0;
         let all_opaque = table.iter().all(|color| color[3] == 1.0);
-        let solid: Option<Vec<Level>> = (all_opaque && (columns.end - columns.start) * (rows.end - rows.start) >= 1024)
+        let precomputed: Option<Vec<Level>> = (!is_vertical && (columns.end - columns.start) * (rows.end - rows.start) >= 256)
             .then(|| table.iter().map(|&color| levels(times(color, 255.0))).collect());
         let shared: Vec<usize> = if is_straight && along[1] == 0.0 && !rows.is_empty() {
             columns.clone().map(|column| index(column, rows.start)).collect()
         } else {
             Vec::new()
         };
-        self.change_runs(&coverage, 2, |_, row, first, value, out| {
+        let inv_length = if length > 0.0 { 1.0 / length } else { 0.0 };
+        self.change_runs(&coverage, 2, |lut, row, first, value, out| {
             let base = (first - columns.start) as usize;
-            if is_straight && along[0] == 0.0 {
+            if is_vertical {
                 over_color(out, times(color(columns.start, row), value), None);
             } else if !shared.is_empty() {
-                over_table(out, value, &table, solid.as_deref(), |at| shared[base + at]);
+                let row_ids = &shared[base..base + out.len()];
+                over_table(out, value, &table, precomputed.as_deref(), all_opaque, Some(lut), |at| row_ids[at]);
             } else if by_parts {
                 let down = down(row);
-                over_table(out, value, &table, solid.as_deref(), |at| in_parts(across[base + at], down));
+                let row_across = &across[base..base + out.len()];
+                if gradient.spread == Spread::Axial {
+                    over_table_axial(
+                        out,
+                        value,
+                        &table,
+                        precomputed.as_deref(),
+                        all_opaque,
+                        Some(lut),
+                        row_across,
+                        down,
+                        inv_length,
+                        step,
+                    );
+                } else {
+                    let down_sq = down * down;
+                    let safe_down = down.abs() < 1e100;
+                    over_table(out, value, &table, precomputed.as_deref(), all_opaque, Some(lut), |at| {
+                        let a = row_across[at];
+                        let dist = if safe_down && a.abs() < 1e100 {
+                            (a * a + down_sq).sqrt()
+                        } else {
+                            a.hypot(down)
+                        };
+                        step(dist)
+                    });
+                }
             } else {
-                over_table(out, value, &table, solid.as_deref(), |at| index(first + at as i64, row));
+                over_table(out, value, &table, precomputed.as_deref(), all_opaque, Some(lut), |at| {
+                    index(first + at as i64, row)
+                });
             }
         });
     }

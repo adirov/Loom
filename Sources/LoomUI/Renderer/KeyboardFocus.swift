@@ -36,13 +36,18 @@ extension Screen {
         cancelDrag() || closeSwipes() || operate("escape")
     }
 
-    func operate(_ name: String) -> Bool {
-        guard let e = focused, hostHasFocus else { return nestedScreens.contains { $0.operate(name) } }
+    func takesFocusedKey(_ name: String) -> Bool { focused.map { LoomFocusedControlKey.action(for: name, on: $0) != nil || $0.kind == .segments && ["left", "right"].contains(name) } == true }
+
+    func operate(_ name: String, modifiers: UInt32 = 0) -> Bool {
+        guard let e = focused, hostHasFocus else { return nestedScreens.contains { $0.operate(name, modifiers: modifiers) } }
+        #if LOOM_PORTABLE && !os(Android)
+        if drawsRustPage { guard takesFocusedKey(name) else { return false }; if name == "escape" || !isBusy(e) { rustKey(name, modifiers: modifiers, window: nil) }; return true }
+        #endif
         if e.kind == .segments, name == "left" || name == "right" {
             chooseSegment(e, right: name == "right")
             return true
         }
-        let taken = LoomFocusedControlKey.handle(name, on: e, isBusy: isBusy(e), clear: unfocus, activate: { press(e, flipping: e.kind == .toggle ? e : nil) }, adjust: { step(e, by: $0) })
+        let taken = LoomFocusedControlKey.handle(name, on: e, isBusy: isBusy(e), clear: unfocus, activate: { press(e, modifiers, flipping: e.kind == .toggle ? e : nil) }, adjust: { step(e, by: $0) })
         if taken { hideTooltips(); loom_host_redraw() }
         return taken
     }

@@ -73,6 +73,7 @@ final class TokenList {
     var query = ""
     var typed: String?
     var removed: Set<UInt32> = []
+    func presented() { (typed, removed) = (nil, []) }
     private let source: Value
     private let lastPart: UInt32
     let width: CGFloat
@@ -129,8 +130,6 @@ final class TokenList {
 
     func suits(_ e: Element, width: CGFloat) -> Bool { width == self.width && e.rightToLeft == mirrored && e.style.steps == source }
 
-    func adds(to old: TokenList) -> Bool { !Set(tokens.map(\.id)).isSubset(of: old.tokens.map(\.id)) }
-
     func overflow(_ e: Element) -> CGFloat { max(0, height + e.style.padding.vertical - e.frame.height) }
 
     func origin(_ e: Element) -> CGPoint {
@@ -159,8 +158,7 @@ final class TokenList {
 
     func key(_ name: String, selected: Bool, text: String) -> LoomTokenStep.Key? {
         if name == (mirrored ? "right" : "left") {
-            if selected || text.isEmpty { return .left }
-            return mirrored || LoomTextDirection.startsRightToLeft(text) ? nil : .left
+            return selected || text.isEmpty || (!mirrored && !LoomTextDirection.startsRightToLeft(text)) ? .left : nil
         }
         if name == (mirrored ? "left" : "right") { return .right }
         return ["backspace": .deleteBackward, "enter": .insertNewline][name]
@@ -170,15 +168,12 @@ final class TokenList {
 extension Typesetter {
     func tokens(_ e: Element, width: CGFloat) -> TokenList {
         let old = e.textLayout as? TokenList, text = e.style.text
-        if let old, old.suits(e, width: width) {
-            old.query = text
-            return old
-        }
+        if let old, old.suits(e, width: width) { old.query = text; return old }
         let shown = (e.renderObject as? Look)?.fieldContent as? TokenList
         let made = TokenList(e, self, width: width, after: old ?? (shown?.link === e.link ? shown : nil))
         made.query = text
         e.textLayout = made
-        if let old, made.adds(to: old) { grown.append((e, (old.typed ?? old.query) == text, old.overflow(e))) }
+        if !LoomSwiftTrial.rustOnly, let old, !Set(made.tokens.map(\.id)).isSubset(of: old.tokens.map(\.id)) { grown.append((e, (old.typed ?? old.query) == text, old.overflow(e))) }
         return made
     }
 
@@ -188,7 +183,7 @@ extension Typesetter {
 extension Painter {
     func tokens(_ e: Element, _ look: Look, _ c: Canvas, _ bounds: CGRect, input: (Canvas) -> Void) {
         let list = type.tokens(e), s = e.style
-        (list.typed, list.removed) = (nil, [])
+        list.presented()
         e.contentSize = CGSize(width: bounds.width, height: list.height + s.padding.vertical)
         if e.scrollOffset.y > e.maxScrollOffset { e.scrollOffset.y = e.maxScrollOffset }
         if !s.stripWheel { c.fill(bounds, Radii(10).clamped(bounds.size), palette.ink(.token("surface"), "surface")) }

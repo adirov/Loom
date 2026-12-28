@@ -16,8 +16,9 @@ public enum LoomModules {
         return { path, importer in
             let base: URL
             if let importer {
-                guard importer.hasPrefix(prefix) else { throw LoomOverrideError("module importer leaves the source directory") }
-                base = root.appendingPathComponent(String(importer.dropFirst(prefix.count))).deletingLastPathComponent()
+                let source = URL(fileURLWithPath: importer).resolvedFile
+                guard (importer as NSString).isAbsolutePath, source.path.hasPrefix(prefix) else { throw LoomOverrideError("module importer leaves the source directory") }
+                base = source.deletingLastPathComponent()
             } else {
                 base = root
             }

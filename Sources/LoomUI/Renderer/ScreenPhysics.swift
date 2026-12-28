@@ -22,25 +22,18 @@ extension Screen: LoomPhysicsHost {
     #endif
     public var pixelsPerPoint: CGFloat { scale }
     public var usesPortableEffects: Bool { true }
-    public var physicsTheme: LoomTheme { painter.palette.loomTheme }
+    public var physicsTheme: LoomTheme {
+        LoomTheme(colors: painter.palette.colors.mapValues {
+            LoomColor.loomSRGB(red: CGFloat($0.r), green: CGFloat($0.g), blue: CGFloat($0.b), alpha: CGFloat($0.a))
+        }, isDark: painter.palette.isDark)
+    }
     public var isPhysicsFocused: Bool { painter.glass.keyWindow() }
     public var hasPhysicsWindow: Bool { true }
 
     public func beginPhysicsLetters(_ element: Element) -> LoomPhysicsLetters? {
         let key = ObjectIdentifier(element)
-        guard let letters = DesktopPhysicsLetters(element: element, type: type, onEnd: { [weak self] in
-            self?.physicsLetterSets.removeValue(forKey: key)
-        }) else { return nil }
+        guard let letters = DesktopPhysicsLetters(element: element, type: type, onEnd: { [weak self] in self?.physicsLetterSets[key] = nil }) else { return nil }
         physicsLetterSets[key] = WeakPhysicsLetters(value: letters)
-        return letters
-    }
-
-    func activePhysicsLetters(for element: Element) -> DesktopPhysicsLetters? {
-        let key = ObjectIdentifier(element)
-        guard let letters = physicsLetterSets[key]?.value, letters.isActive else {
-            physicsLetterSets.removeValue(forKey: key)
-            return nil
-        }
         return letters
     }
 
@@ -54,31 +47,28 @@ extension Screen: LoomPhysicsHost {
             let px = Double(sample.px), py = Double(sample.py)
             let axx = Double(sample.axx), axy = Double(sample.axy)
             let ayx = Double(sample.ayx), ayy = Double(sample.ayy)
-            let polygon: [CGPoint]
-            if sample.shape == 1 {
-                polygon = (0..<12).map { step in
-                    let angle = 2 * Double.pi * Double(step) / 12
-                    let u = cos(angle), v = sin(angle)
-                    return CGPoint(x: px + u * axx + v * ayx, y: py + u * axy + v * ayy)
-                }
-            } else {
-                polygon = [
-                    CGPoint(x: px - axx - ayx, y: py - axy - ayy),
-                    CGPoint(x: px + axx - ayx, y: py + axy - ayy),
-                    CGPoint(x: px + axx + ayx, y: py + axy + ayy),
-                    CGPoint(x: px - axx + ayx, y: py - axy + ayy),
-                ]
+            func point(_ u: Double, _ v: Double) -> CGPoint {
+                CGPoint(x: px + u * axx + v * ayx, y: py + u * axy + v * ayy)
             }
+            let polygon = sample.shape == 1 ? (0..<12).map { i in
+                let angle = Double.pi * Double(i) / 6
+                return point(cos(angle), sin(angle))
+            } : [point(-1, -1), point(1, -1), point(1, 1), point(-1, 1)]
             canvas.fill(polygon, ink)
         }
     }
 
     func paintPhysicsLetters(_ element: Element, _ placed: Typesetter.Placed, _ canvas: Canvas, _ visible: Area) -> Bool {
-        activePhysicsLetters(for: element)?.draw(placed, canvas, visible) == true
+        let key = ObjectIdentifier(element)
+        guard let letters = physicsLetterSets[key]?.value, letters.isActive else {
+            physicsLetterSets[key] = nil
+            return false
+        }
+        return letters.draw(placed, canvas, visible)
     }
 
     func makePhysics() -> LoomPhysicsSimulation? {
-        guard LoomPhysicsSimulation.applies(to: document) else { return nil }
+        guard runtime.pageSession == nil, LoomPhysicsSimulation.applies(to: document) else { return nil }
         return LoomPhysicsSimulation(host: self, document: document, pointerTime: { [clock] in clock.now })
     }
 
@@ -92,23 +82,17 @@ extension Screen: LoomPhysicsHost {
 
     public func physicsPictureChanged() { loom_host_redraw() }
 
-    func pressBody(at p: CGPoint) -> Bool { physicsSimulation?.pointerDown(at: p) == true }
-
-    func dragBody(to p: CGPoint, held: Bool) -> Bool {
-        guard let physicsSimulation, physicsSimulation.holdsPointer else { return false }
-        return held ? physicsSimulation.pointerDragged(to: p) : physicsSimulation.pointerUp(at: p)
-    }
-
-    func releaseBody(at p: CGPoint) -> Bool { physicsSimulation?.pointerUp(at: p) == true }
-
-    func cancelBody() { physicsSimulation?.pointerCancelled() }
-}
-
-private extension Palette {
-    var loomTheme: LoomTheme {
-        LoomTheme(colors: colors.mapValues {
-            LoomColor.loomSRGB(red: CGFloat($0.r), green: CGFloat($0.g), blue: CGFloat($0.b), alpha: CGFloat($0.a))
-        }, isDark: isDark)
+    @discardableResult func bodyPointer(_ phase: BodyPointer, _ p: CGPoint) -> Bool {
+        #if LOOM_PORTABLE && !os(Android)
+        if drawsRustPage, painter.bodies != nil { return hostedPage?.physicsPointer(phase.rawValue, p) == true }
+        #endif
+        guard let physicsSimulation else { return false }
+        switch phase {
+        case .down: return physicsSimulation.pointerDown(at: p)
+        case .drag: return physicsSimulation.pointerDragged(to: p)
+        case .up: return physicsSimulation.pointerUp(at: p)
+        case .cancel: physicsSimulation.pointerCancelled(); return false
+        }
     }
 }
 
@@ -146,9 +130,8 @@ private extension SoftBody {
 import Foundation
 
 extension Screen {
-    func pressBody(at p: CGPoint) -> Bool { false }
-    func dragBody(to p: CGPoint, held: Bool) -> Bool { false }
-    func releaseBody(at p: CGPoint) -> Bool { false }
-    func cancelBody() {}
+    @discardableResult func bodyPointer(_ phase: BodyPointer, _ p: CGPoint) -> Bool { false }
 }
 #endif
+
+enum BodyPointer: Int { case down = 4, drag, up, cancel }

@@ -6,6 +6,7 @@ import LoomNavigation
 typealias LoomHostedPresentation = LoomPresentationRoute
 
 public final class LoomPresentationHost: LoomHostView {
+    var blocksMisses = false
     public var followsElementFrame = false
     weak var owner: LoomView?
     weak var element: Element?
@@ -28,7 +29,7 @@ public final class LoomPresentationHost: LoomHostView {
     }
 
     public override func hitTest(_ point: CGPoint) -> LoomHostView? {
-        guard presented != nil else { return super.hitTest(point) }
+        guard owner != nil else { return super.hitTest(point) }
         guard alphaValue > 0, userInteractionEnabled, viewport?.contains(point) != false else { return nil }
         return presentedHit(at: CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)) { view in hitTest(point) { view.acceptsNativeHit($0, $1, in: self) } }
     }
@@ -56,11 +57,9 @@ extension LoomView {
         LoomPresentationPlan.route(around: element, in: presentationRoutes, outermost: true)
     }
 
-    func foregroundHit(_ element: Element, _ point: CGPoint) -> Bool { LoomStillPoses.foregroundHit(element, point, shape: inHitShape) }
-
     func renders(_ element: Element, in host: LoomPresentationHost) -> Bool {
-        guard let route = presentation(of: element), route.element === element, route.host === host else { return false }
-        return element.isShown(in: runtime.root)
+        guard let route = presentationRoutes[ObjectIdentifier(element)], route.element === element, route.host === host else { return false }
+        return route.foreground(self, .zero) != nil
     }
 
     func place(of element: Element) -> CGRect {

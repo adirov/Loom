@@ -28,7 +28,14 @@ impl Units {
     }
 
     pub fn is_name(&self, index: usize) -> bool {
-        char::from_u32(self.0[index].into()).is_some_and(is_name)
+        let unit = self.0[index];
+        if let Some(c) = char::from_u32(unit.into()) {
+            return is_name(c);
+        }
+        let start = if unit < 0xdc00 { index } else { index - 1 };
+        char::decode_utf16(self.0[start..].iter().copied())
+            .next()
+            .is_some_and(|c| c.is_ok_and(is_name))
     }
 
     pub fn name_start(&self, end: usize) -> usize {

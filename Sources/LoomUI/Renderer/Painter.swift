@@ -46,7 +46,6 @@ public final class Painter {
     let tilts: PointerTilts
     var bodies: ElementBodies? { didSet { tilts.bodies = bodies } }
     let cubes: Cubes
-    let headers: LoomHeaderPins
     let transitions: Transitions
     public var palette: Palette { type.palette }
     public var scale: CGFloat = 1
@@ -137,7 +136,7 @@ public final class Painter {
     var reorder: Reorder?
     private var liftedCanvas: Canvas?
     var holdsRaised = false
-    private var scrollPlanes: Set<RaisedPlane> = []
+    private(set) var scrollPlanes: Set<RaisedPlane> = []
     var overMedia: [ObjectIdentifier: Element] = [:]
     var raisedPlane: ((Element) -> RaisedPlane?)?
     var holdsContent = false
@@ -198,11 +197,7 @@ public final class Painter {
     var hoveredChart: Element?
     var chartPointer = CGPoint.zero
     var art: ((String, Canvas, CGRect) -> Bool)?
-    var menu: EditMenu? {
-        didSet {
-            if menu == nil, oldValue != nil { closingMenu = oldValue }
-        }
-    }
+    var menu: EditMenu? { didSet { if menu == nil, oldValue?.isReady == true { closingMenu = oldValue } } }
     var closingMenu: EditMenu?
     #if LOOM_PORTABLE
     var inkScene: LoomInkScene?
@@ -299,7 +294,6 @@ public final class Painter {
         cutHolders = blendPaths.isEmpty ? [] : document.memoized("cutHolders") { document.cutHolders }
         usesMask = document.uses(.mask)
         repeats = document.uses(.replicate)
-        headers = LoomHeaderPins(document)
         transitions = Transitions(document, scrollPaths)
         portableFills = PortableFills(document)
     }
@@ -328,6 +322,14 @@ public final class Painter {
         RenderWindows.parts[RenderWindows.current.id, default: [:]][part] = draw
         spoil()
         return nil
+    }
+
+    private func blink(_ first: Range<Double>, _ draw: @escaping () -> Void) {
+        play { [time] elapsed in
+            let length = first.upperBound - first.lowerBound, (turns, phase) = modf(max(0, time + elapsed - first.lowerBound) / length)
+            if turns.truncatingRemainder(dividingBy: 2) == 0 { draw() }
+            return (1 - phase) * length + 0.01
+        }
     }
 
     private func scatter(_ draw: @escaping (Double) -> Void) {
@@ -377,7 +379,7 @@ public final class Painter {
         isCalm = tilts.isEmpty && cubes.isEmpty && swipes.isEmpty && presses.isEmpty && pressed == nil && fades.isEmpty && reorder == nil && textDrag?.isActive != true && fieldDrop == nil && tabs?.isEmpty != false && rowPins?.isFollowing != true && rowMoves.isEmpty && pulses.isEmpty
         if let trust = followed?.runtime.trust { limits = LoomLimits.of(trust) }
         transitions.begin(root, size: size, scale: scale, at: time, rests: isFixture, blurLimit: limits.blur, order: { self.ordered($0) })
-        prepareExternalGlassPresses(in: root)
+        if prepareExternalGlassPresses(in: root) { again(Self.glassFrame) }
         replays = reusesRows && isCalm && swells.isEmpty && externalGlassPresses.isEmpty && ripples.isEmpty && shakes.isEmpty && bodies == nil && flights == nil
         if !transitions.isEmpty {
             isCalm = false
@@ -644,7 +646,7 @@ public final class Painter {
         switch e.kind {
         case .fits, .hscroll: return false
         case .forEach, .conditional, .group, .bind: return e.layoutParentKind != .fits && pin(around: e) == nil
-        default: return !headers.mayPin(in: e)
+        default: return !e.hasPinnedHeaders
         }
     }
 
@@ -937,7 +939,7 @@ public final class Painter {
     }
 
     private func drawOnce(_ e: Element, _ canvas: Canvas, _ visible: Area) {
-        if skipsContainers, !raises(e), headers.mayPin(in: e) || showsAll(e) && !(pinsHeaders && e.kind.isTransparent), !mayHoldCut(e), !lights.lie(in: e) {
+        if skipsContainers, !raises(e), e.hasPinnedHeaders || showsAll(e) && !(pinsHeaders && e.kind.isTransparent), !mayHoldCut(e), !lights.lie(in: e) {
             listed += 1
             let isListed = isListing, pinned = pins(in: e)
             let moved = Set(pinned.flatMap(\.views).flatMap { $0.kind.isTransparent ? $0.layoutChildren : [$0] }.map(ObjectIdentifier.init))
@@ -2063,11 +2065,13 @@ public final class Painter {
     private func draw(_ parts: [LayerPart], of e: Element, _ c: Canvas, at origin: CGPoint, _ visible: Area) {
         for part in parts {
             if part.dust != nil || part.document != nil { spoil() }
-            if let step = part.step {
-                let time = time, window = window
+            let time = time, window = window, paint = { _ = part.draw(on: c, at: origin, in: window, time: time) { _, _, _ in } }
+            if let first = part.blink {
+                blink(first.lowerBound - mediaOffset ..< first.upperBound - mediaOffset, paint)
+            } else if let step = part.step {
                 if refused({ elapsed in
                     let wait = step(elapsed)
-                    _ = part.draw(on: c, at: origin, in: window, time: time) { _, _, _ in }
+                    paint()
                     return wait
                 }) != nil { _ = step(-1) }
             } else if part.draw(on: c, at: origin, in: window, time: time, embed: { _ = embed?($0, e, $1, $2, Radii(), $1.t.area($2).shared(visible)) }) { again(Dust.frame) }
@@ -2643,18 +2647,21 @@ public final class Painter {
             for dot in dots { inner.fill(dot, Radii(Double(dot.width) / 2), Field.ink(e, palette)) }
             if dots.isEmpty, layout.search?.model.hasText != false { inner.text(layout.block, x: layout.left + layout.hang, y: layout.top, width: Double(layout.area.width), align: layout.align) }
             #if LOOM_PORTABLE
-            spelling(active, e, layout, inner)
+            if let marks = checkSpelling(active, e, layout)?.spelling.marks, !marks.isEmpty {
+                let ink = palette.isDark ? Self.misspelled.dark : Self.misspelled.light
+                for dot in layout.dots(under: marks) { inner.fill(dot, Radii(Double(dot.width) / 2), ink) }
+            }
             #endif
             if let spot = drop?.spot { inner.fill(layout.caret(spot.offset, at: spot), palette.ink(e.style.caretColor, "accent")) }
             guard let active else { return }
             if active.blinks != inFront { (active.blinks, active.since) = (inFront, time) }
-            let edit = active.edit, phase = max(0, time - active.since)
+            let edit = active.edit
             for rect in layout.rects(edit.marked ?? 0..<0) {
                 inner.fill(CGRect(x: rect.minX, y: rect.maxY - 1, width: rect.width, height: 1), palette.ink(foreground(e), "text"))
             }
             guard edit.selection.isEmpty, drop == nil, inFront else { return }
-            if phase.truncatingRemainder(dividingBy: 1) < 0.5 { inner.fill(layout.caret(edit.caret), palette.ink(e.style.caretColor, "accent")) }
-            again(0.5 - phase.truncatingRemainder(dividingBy: 0.5) + 0.01)
+            let caret = layout.caret(edit.caret), ink = palette.ink(e.style.caretColor, "accent")
+            blink(active.since ..< active.since + 0.5) { inner.fill(caret, ink) }
         }
     }
 

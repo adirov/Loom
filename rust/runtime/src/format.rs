@@ -24,7 +24,7 @@ pub fn fill(format: &str, values: &[String]) -> Option<String> {
             _ => None,
         }
     };
-    let mut out: Vec<u8> = Vec::new();
+    let mut out = String::new();
     let mut next = 0;
     let mut literal_start = 0;
     let mut i = 0;
@@ -59,29 +59,43 @@ pub fn fill(format: &str, values: &[String]) -> Option<String> {
             i += 1;
             continue;
         };
-        let literal = &bytes[literal_start..i];
+        let literal = &format[literal_start..i];
         if out.len() + literal.len() + text.len() > STRING_BYTES {
             return None;
         }
-        out.extend_from_slice(literal);
-        out.extend_from_slice(text.as_bytes());
+        out.reserve(literal.len() + text.len());
+        out.push_str(literal);
+        out.push_str(text);
         i = end;
         literal_start = i;
     }
     if literal_start == 0 {
         return Some(format.to_string());
     }
-    let tail = &bytes[literal_start..];
+    let tail = &format[literal_start..];
     if out.len() + tail.len() > STRING_BYTES {
         return None;
     }
-    out.extend_from_slice(tail);
-    Some(String::from_utf8_lossy(&out).into_owned())
+    out.push_str(tail);
+    Some(out)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn replacements_preserve_multibyte_literals_and_the_output_limit() {
+        let args = ["é".to_string(), "🦀".to_string()];
+        assert_eq!(
+            fill("雨%2$@文%%🙂{0}%я%@界", &args).as_deref(),
+            Some("雨🦀文%🙂é%яé界")
+        );
+        let exact = ["x".repeat(STRING_BYTES - "雨界".len())];
+        assert_eq!(fill("雨%@界", &exact).unwrap().len(), STRING_BYTES);
+        assert_eq!(fill("雨%@界!", &exact), None);
+        assert_eq!(fill("雨界!%@", &exact), None);
+    }
+
     #[test]
     fn fills_long_integers_and_keeps_plain_percent_signs() {
         for (template, args, expected) in [

@@ -88,6 +88,18 @@ fn load_directory(profile: &mut Profile, dir: &Path) -> Result<Option<String>, S
     for v in required(&data, "libraries")?.as_list().ok_or("Expected an array")? {
         profile.libraries.declare(Library::from_manifest(&json_bytes(&path(v)?)?)?);
     }
+    if let Some(modules) = data.get("modules").and_then(Value::as_record) {
+        for (name, entry) in modules.iter() {
+            if !name.split_once(':').is_some_and(|(prefix, key)| {
+                !prefix.is_empty() && prefix != "loom" && !key.is_empty() && !name.contains(['/', '\\'])
+            }) {
+                return Err(format!("Invalid host module {name}"));
+            }
+            let text = read(&path(entry)?, 1 << 20)?.replace("\r\n", "\n");
+            let id = name.to_string();
+            profile.host.entry(id.clone()).or_insert(crate::ModuleSource { id, text });
+        }
+    }
     if let Some(p) = file("icons")? {
         let table = Table::open(bytes(&p, MAX_ICON_SET_BYTES, "Icon table too large")?, Limits::SKIN_ICON)?;
         if table.len() > MAX_ICON_SET_ENTRIES {

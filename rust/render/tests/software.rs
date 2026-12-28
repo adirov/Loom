@@ -1122,9 +1122,7 @@ fn a_scaled_group_is_drawn_smaller_around_its_middle_at_both_scales() {
     assert_eq!(reds(&square(""), 1), block(2, 1, 4, 4));
     assert_eq!(reds(&square(".scale(0.5)"), 1), block(3, 2, 2, 2));
     assert_eq!(reds(&square(".scale(0.5)"), 2), block(6, 4, 4, 4));
-    // Doubled, the square reaches past the picture; the outer pixels sample
-    // the clear neighbour of the layer and stay partly covered.
-    assert_eq!(reds(&square(".scale(2)"), 1), block(1, 0, 6, 6));
+    assert_eq!(reds(&square(".scale(2)"), 1), block(0, 0, 8, 6));
 }
 
 #[test]
@@ -1139,11 +1137,9 @@ fn a_turned_square_stays_a_square_and_a_collapsed_group_shows_nothing() {
 #[test]
 fn a_group_that_is_moved_out_of_its_clip_is_cut_by_the_clip() {
     let clipped = "ZStack { ZStack { Rect().frame(width: 4, height: 4).background(\"#FF0000\") }.frame(width: 8, height: 6).scale(2) }.frame(width: 8, height: 6).clip()";
-    assert_eq!(reds(clipped, 1), block(1, 0, 6, 6));
+    assert_eq!(reds(clipped, 1), block(0, 0, 8, 6));
     let inner = "ZStack { ZStack { ZStack { Rect().frame(width: 4, height: 4).background(\"#FF0000\") }.frame(width: 8, height: 6).scale(2) }.frame(width: 6, height: 4).clip() }.frame(width: 8, height: 6)";
-    // The inner box starts at the clip's left edge, so its soft first column stays
-    // soft, and nothing is left outside the 6 x 4 clip.
-    assert_eq!(reds(inner, 1), block(2, 1, 5, 4));
+    assert_eq!(reds(inner, 1), block(1, 1, 6, 4));
 }
 
 const CROP: [usize; 2] = [120, 100];
@@ -1187,11 +1183,11 @@ fn transformed_groups_against_the_mac_snapshots_at_2x() {
         [
             "scale-half 0/0",
             "scale-three-quarters 180/1",
-            "scale-one-and-a-half 720/31",
+            "scale-one-and-a-half 0/0",
             "turn-quarter 0/0",
             "turn-thirty 295/46",
             "turn-and-scale 268/55",
-            "rounded-scaled 260/28",
+            "rounded-scaled 228/61",
             "two-boxes-turned 720/76",
             "mask-box 92/23",
             "mask-faded 0/0",

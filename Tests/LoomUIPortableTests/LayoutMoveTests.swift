@@ -12,7 +12,7 @@ final class LayoutMoveTests: XCTestCase {
         let list = try XCTUnwrap(runtime.lazyForEaches.first)
         for index in 0..<list.rowCount { runtime.realize(list, row: index) }
         _ = runtime.flush()
-        LayoutEngine(measurer: ZeroTextMeasurer()).layout(runtime.root, in: CGSize(width: 200, height: 200))
+        LoomHostLayout(measurer: ZeroTextMeasurer()).placePage(runtime, in: CGSize(width: 200, height: 200))
         return list
     }
 

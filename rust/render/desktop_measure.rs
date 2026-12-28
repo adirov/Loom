@@ -287,7 +287,7 @@ impl TextHost for DesktopMeasurer {
             let width = clusters.iter().map(|c| f64::from(c.advance)).sum::<f64>().ceil();
             return Some(TextAnswer { size: Size { width, height: 22. }, reusable: false });
         }
-        Some(self.page_text(item, width, session, props, Value::Null))
+        Some(self.page_text(item, width, session, props, Value::Null, None))
     }
 
     fn page_text(
@@ -297,6 +297,7 @@ impl TextHost for DesktopMeasurer {
         session: &Session<'_>,
         props: &[EvaluatedProperty],
         spans: Value,
+        _: Option<bool>,
     ) -> TextAnswer {
         let answer = requested(
             session,

@@ -615,7 +615,7 @@ public final class TextSystem: TextMeasurer {
     }
 
     private static func width(_ maxWidth: CGFloat) -> CGFloat {
-        maxWidth.isFinite ? max(0, maxWidth.rounded(.down)) : .greatestFiniteMagnitude
+        maxWidth.isFinite ? max(0, (maxWidth + 1e-6).rounded(.down)) : .greatestFiniteMagnitude
     }
 
     private func current(_ e: Element, width: CGFloat, maxWidth: CGFloat) -> TextBox? {

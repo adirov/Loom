@@ -85,14 +85,27 @@ fn bytes(n: f64) -> Text {
     }
 }
 
-fn duration(seconds: f64) -> Text {
-    let n = seconds.clamp(0.0, 1e9) as u64;
-    let (h, m, s) = (n / 3600, n / 60 % 60, n % 60);
-    if h > 0 {
-        format!("{h}:{m:02}:{s:02}")
-    } else {
-        format!("{m}:{s:02}")
+fn duration(seconds: f64, arena: &mut Arena) -> Result<Value> {
+    fn pair(n: u32) -> [u8; 2] {
+        [b'0' + (n / 10) as u8, b'0' + (n % 10) as u8]
     }
+
+    let n = seconds.clamp(0.0, 1e9) as u32;
+    let (h, m, s) = (n / 3600, n / 60 % 60, n % 60);
+    let mut clock = *b"000000:00:00";
+    clock[10..].copy_from_slice(&pair(s));
+    clock[7..9].copy_from_slice(&pair(m));
+    let mut start = if m < 10 { 8 } else { 7 };
+    if h > 0 {
+        start = 6;
+        let mut hours = h;
+        while hours != 0 {
+            start -= 1;
+            clock[start] += (hours % 10) as u8;
+            hours /= 10;
+        }
+    }
+    arena.push_text(std::str::from_utf8(&clock[start..]).unwrap())
 }
 
 const DECIMAL_BASES: [u32; 77] = [
@@ -113,18 +126,23 @@ pub(crate) fn decimal_digit(ch: char) -> Option<u8> {
     (offset < 10).then(|| b'0' + offset as u8)
 }
 
-fn unicode_digits(text: &str) -> Text {
-    let mut out = Text::new();
-    for cluster in loom_strings::characters(text) {
+fn unicode_digits(text: &str) -> impl Iterator<Item = u8> {
+    loom_strings::characters(text).filter_map(|cluster| {
         let mut chars = cluster.chars();
-        if let Some(ch) = chars.next()
-            && chars.next().is_none()
-            && let Some(digit) = decimal_digit(ch)
-        {
-            out.push(char::from(digit));
+        let ch = chars.next()?;
+        if chars.next().is_some() {
+            return None;
         }
+        decimal_digit(ch)
+    })
+}
+
+fn digit_number(digits: impl Iterator<Item = u8>) -> Value {
+    let mut n = None;
+    for digit in digits.take(18) {
+        n = Some(n.unwrap_or(0i64) * 10 + i64::from(digit - b'0'));
     }
-    out
+    n.map_or(Null, Int)
 }
 
 pub(crate) fn call(c: &Constants<'_>, a: &mut Arena, name: &str, args: &[Value]) -> Result<Value> {
@@ -566,15 +584,14 @@ pub(crate) fn resolve(
         }
         "text.number" | "text.digits" => {
             let s = super::text::text(v, first)?;
-            let owned;
             let properties = if s.is_ascii() {
                 s.as_ref()
             } else if facts.is_empty() {
-                owned = unicode_digits(&s);
-                if name == "text.digits" {
-                    return a.string(owned);
+                let digits = unicode_digits(&s);
+                if name == "text.number" {
+                    return Ok(digit_number(digits));
                 }
-                owned.as_str()
+                return a.string(digits.map(char::from).collect());
             } else {
                 let [String(id)] = facts else {
                     return Err(Error::Unsupported("Unicode decimal digit values"));
@@ -588,11 +605,7 @@ pub(crate) fn resolve(
             };
             let digits = properties.bytes().filter(u8::is_ascii_digit);
             if name == "text.number" {
-                let mut n = None;
-                for digit in digits.take(18) {
-                    n = Some(n.unwrap_or(0i64) * 10 + i64::from(digit - b'0'));
-                }
-                return Ok(n.map_or(Null, Int));
+                return Ok(digit_number(digits));
             }
             if matches!(first, String(_)) && s.bytes().all(|b| b.is_ascii_digit()) {
                 return Ok(first);
@@ -689,7 +702,7 @@ pub(crate) fn resolve(
             };
             match name {
                 "format.bytes" => bytes(n),
-                "format.duration" => duration(n),
+                "format.duration" => return duration(n, a),
                 "format.double" if args.len() == 1 => crate::number::description(n),
                 "format.percent" => {
                     let digits = v.integer(second).unwrap_or(0).clamp(0, 4) as usize;
@@ -735,6 +748,26 @@ mod tests {
     }
 
     #[test]
+    fn duration_keeps_unpadded_leading_units_and_clamps_before_formatting() {
+        let c = Constants::default();
+        let mut a = Arena::default();
+        for (seconds, expected) in [
+            (-1.0, "0:00"),
+            (9.9, "0:09"),
+            (60.0, "1:00"),
+            (599.0, "9:59"),
+            (600.0, "10:00"),
+            (3599.99, "59:59"),
+            (3600.0, "1:00:00"),
+            (36061.0, "10:01:01"),
+            (1e12, "277777:46:40"),
+        ] {
+            let value = call(&c, &mut a, "format.duration", &[Double(seconds)]).unwrap();
+            assert_eq!(text_of(&c, &a, value), expected);
+        }
+    }
+
+    #[test]
     fn unicode_decimal_digits_extract_across_scripts_and_mixed_text() {
         let cases = [
             ("۵۰", "50", Some(50)),
@@ -746,6 +779,11 @@ mod tests {
             ("Привет", "", None),
             ("Bot 🤖 42", "42", Some(42)),
             ("٠٩", "09", Some(9)),
+            (
+                "１２３４-۵۶۷۸-90-१२३४-٥٦٧8️⃣９０1",
+                "12345678901234567901",
+                Some(123_456_789_012_345_679),
+            ),
         ];
         for (input, expected_digits, expected_number) in cases {
             let c = Constants::default();

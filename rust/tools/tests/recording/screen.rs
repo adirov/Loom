@@ -78,7 +78,7 @@ impl Screen {
         let session = self.page.snapshot().unwrap().session;
         let values = session.values();
         for effect in session.effects() {
-            if let Effect::Emit { name, args } = effect {
+            if let Effect::Emit { name, args, .. } = effect {
                 let name = values.string(*name).unwrap().to_owned();
                 let args = args.iter().map(|value| export(values, *value).unwrap());
                 self.calls.push((name, args.collect()));

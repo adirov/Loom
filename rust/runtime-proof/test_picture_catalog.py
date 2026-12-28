@@ -92,6 +92,28 @@ class PictureCatalogTests(unittest.TestCase):
             prepare_recording(self.output, [], self.folder, pages, records)
         self.assertFalse(self.output.exists())
 
+    def test_unmapped_recording_bundle_still_reserves_its_identifier(self):
+        first = dict(page="/first/generated/a.loom", bundle="/first/bundles/42", recorded=True)
+        second = dict(page="/second/generated/b.loom",
+                      bundle=str(PureWindowsPath("C:/second/bundles/42")), recorded=True)
+        for pages in ({}, {"generated/b.loom": dict(images=[self.entry])}):
+            for records in ([first, second], [second, first]):
+                with self.subTest(pages=pages, records=records):
+                    with self.assertRaisesRegex(ValueError, "duplicate recording bundle"):
+                        prepare_recording(self.output, [], self.folder, pages, records)
+                    self.assertFalse(self.output.exists())
+
+    def test_unrecorded_rows_do_not_reserve_bundle_identifiers(self):
+        page = "generated/b.loom"
+        pages = {page: dict(images=[self.entry])}
+        records = [dict(recorded=False, page="generated/a.loom", bundle="/first/bundles/42"),
+                   dict(recorded=True, page=page, bundle="/second/bundles/42"),
+                   dict(recorded=True, page="generated/c.loom", bundle="/second/bundles/43")]
+        self.assertEqual(prepare_recording(self.output, [], self.folder, pages, records), 1)
+        self.assertEqual((self.output / "bundles/42/1/day" / self.key).read_bytes(),
+                         (self.folder / "host").read_bytes())
+        self.assertFalse((self.output / "bundles/43").exists())
+
     def test_page_names_keep_marker_priority_and_posix_paths(self):
         paths = [
             (str(PureWindowsPath("C:/work/telegram/packages/ChatUI/Sources/Loom/a.loom")),

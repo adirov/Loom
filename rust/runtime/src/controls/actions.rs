@@ -736,6 +736,17 @@ impl Actions {
         changes: &[Change],
         tap: impl FnMut(u32, Option<Point>, bool) -> Tap,
     ) -> Result<bool> {
+        self.dispatch_input(session, targets, changes, false, tap)
+    }
+
+    pub(super) fn dispatch_input(
+        &mut self,
+        session: &mut Session<'_>,
+        targets: &[Target],
+        changes: &[Change],
+        direct: bool,
+        tap: impl FnMut(u32, Option<Point>, bool) -> Tap,
+    ) -> Result<bool> {
         self.collect(session, targets, changes, tap)?;
         if self.calls.is_empty() {
             return Ok(false);
@@ -785,6 +796,11 @@ impl Actions {
                 },
                 Call::Focus(slot, value) => Event::Set(*slot, Input::Text(value)),
                 Call::LeaveHovered => Event::LeaveHovered,
+                Call::Run { instance, property, arguments } if direct && matches!(*property, 35 | 36 | 68 | 234) => Event::UserActivation {
+                    instance: *instance,
+                    property: *property,
+                    arguments: &self.arguments[arguments.clone()],
+                },
                 Call::Run {
                     instance,
                     property,

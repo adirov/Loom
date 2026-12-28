@@ -164,10 +164,11 @@ impl Simulation {
     }
 
     fn gather(&mut self, frame: &mut Frame) {
-        if self.heard.0 == 0 {
+        if self.heard.0 == 0 && self.fragile.is_empty() {
             return;
         }
-        let heard = |name| self.heard.has(name);
+        let handlers = self.heard;
+        let heard = |name| handlers.has(name);
         let named = |ids: &[Arc<str>; 2]| ids.iter().any(|id| !id.is_empty());
         if heard("sensor") {
             for e in self.world.sensor_begin_events() {
@@ -207,13 +208,29 @@ impl Simulation {
                 note(notes, "physicsContactBegin", ids(e), Some(impulse.into()));
             }
         }
-        if heard("physicsContactImpulse") {
+        if heard("physicsContactImpulse") || !self.fragile.is_empty() {
+            let mut broken = std::collections::BTreeMap::new();
             self.world.visit_contact_impulses(|a, b, impulse| {
-                if notes.len() < PER_FRAME && self.reports(a, b) {
+                if heard("physicsContactImpulse") && notes.len() < PER_FRAME && self.reports(a, b) {
                     let ids = [self.event_id(a), self.event_id(b)];
                     note(notes, "physicsContactImpulse", ids, Some(impulse.into()));
                 }
+                for body in [a, b] {
+                    if let Some(&(id, threshold)) = self.fragile.get(&body) && impulse >= threshold {
+                        let entry = broken.entry(body).or_insert((id, impulse));
+                        entry.1 = entry.1.max(impulse);
+                    }
+                }
             });
+            for (body, (id, impulse)) in broken {
+                if self.heard.has("physicsBreak") && notes.len() < PER_FRAME {
+                    note(notes, "physicsBreak", [self.event_id(body), "body".into()], Some(impulse.into()));
+                }
+                if let Some(m) = self.members.get(&id) {
+                    self.shattered.insert(id, (m.body.clone(), false));
+                    self.remove(id);
+                }
+            }
         }
         if heard("physicsWake") || heard("physicsSleep") {
             let mut turned: Vec<_> = self
@@ -273,6 +290,70 @@ fn tell(session: &mut Session<'_>, notes: &[Note]) -> Result<()> {
     Ok(())
 }
 
+enum ReadingValue {
+    Position([Input<'static>; 2]),
+    Angle(Input<'static>),
+    All(Vec<(Arc<str>, [Input<'static>; 3])>),
+}
+
+struct Reading {
+    slot: crate::model::SlotId,
+    generation: u64,
+    value: ReadingValue,
+}
+
+impl Simulations {
+    fn readings(&mut self, session: &Session<'_>) -> Vec<Reading> {
+        let mut sources = session.physics_sources().peekable();
+        if sources.peek().is_none() { return Vec::new(); }
+        let now = self.worlds.values().map(|s| s.clock.steps() as f64 * s.clock.dt() * 1000.).fold(0., f64::max);
+        let rest = !self.worlds.values().any(|s| s.active());
+        let limit = match session.trust() { Trust::Untrusted => 100., Trust::User => 16., Trust::App => 0. };
+        let values = session.values();
+        let mut readings = Vec::new();
+        for (slot, generation, kind, args) in sources {
+            let all = kind == "p2d.positions";
+            let delay = args.get(usize::from(!all)).and_then(|&v| values.double(v))
+                .filter(|&v| v.is_finite() && v >= 0.).unwrap_or(if all { 250. } else { 100. }).max(limit);
+            if let Some(&(last, then)) = self.last_read.get(&slot.0)
+                && last == generation && then <= now && (then == now || !rest && now - then < delay)
+            {
+                continue;
+            }
+            let name = match args.first() {
+                Some(Value::String(id)) => values.string(*id).ok(),
+                _ => None,
+            };
+            let worlds = self.order.iter().filter_map(|key| self.worlds.get(key));
+            let sample = |s: &Simulation, body| {
+                let pos = s.world.position(body) * s.config.scale;
+                [pos.x, pos.y, s.world.angle(body).to_degrees()].map(|v| Input::Double((f64::from(v) * 10.).round() / 10.))
+            };
+            let value = if all {
+                let mut bodies = std::collections::BTreeMap::new();
+                for sim in worlds {
+                    let mut members: Vec<_> = sim.members.values().filter(|m| m.label.is_some()).collect();
+                    members.sort_unstable_by_key(|m| m.order);
+                    for m in members {
+                        if let Some(id) = m.label.as_ref().filter(|id| !id.is_empty()) {
+                            bodies.insert(id.clone(), sample(sim, m.id));
+                        }
+                    }
+                }
+                ReadingValue::All(bodies.into_iter().collect())
+            } else {
+                let Some(name) = name else { continue };
+                let mut found = worlds.filter_map(|s| s.body_named(name).map(|id| sample(s, id)));
+                let Some([x, y, angle]) = found.next() else { continue };
+                if kind == "p2d.angle" { ReadingValue::Angle(angle) } else { ReadingValue::Position([x, y]) }
+            };
+            self.last_read.insert(slot.0, (generation, now));
+            readings.push(Reading { slot, generation, value });
+        }
+        readings
+    }
+}
+
 pub(crate) fn advance(worlds: &Mutex<Simulations>, session: &mut Session<'_>, time: f64) -> Result<()> {
     let lock = || worlds.lock().map_err(|_| crate::values::Error::PageFault);
     let (heard, trust) = (session.heard(), session.trust());
@@ -316,6 +397,19 @@ pub(crate) fn advance(worlds: &Mutex<Simulations>, session: &mut Session<'_>, ti
         for notes in [&frame.collisions, &frame.sensors, &frame.notes] {
             tell(session, notes)?;
         }
+    }
+    let readings = lock()?.readings(session);
+    for Reading { slot, generation, value } in readings {
+        let record;
+        let value = match &value {
+            ReadingValue::Angle(angle) => *angle,
+            ReadingValue::Position(xy) => Input::List(xy),
+            ReadingValue::All(bodies) => {
+                record = bodies.iter().map(|(name, items)| (name.as_ref(), Input::List(items))).collect::<Vec<_>>();
+                Input::Record(&record)
+            }
+        };
+        session.step(&[Event::Source { slot, generation, value }])?;
     }
     Ok(())
 }

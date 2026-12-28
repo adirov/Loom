@@ -21,7 +21,7 @@ use ::windows::{
             MF_MT_VIDEO_ROTATION, MF_MT_YUV_MATRIX, MFNominalRange_0_255, MFVideoTransferMatrix_BT601,
         },
     },
-    core::{AgileReference, Error, GUID, HRESULT, HSTRING, Interface, Result},
+    core::{Error, GUID, HRESULT, HSTRING, Interface, Result, RuntimeType},
 };
 use loom_win32_shell::webcam::{Picture, Webcam};
 use safer_ffi::prelude::*;
@@ -32,7 +32,11 @@ use std::{
         atomic::{AtomicI32, Ordering},
         mpsc::{self, RecvTimeoutError},
     },
+    time::{Duration, Instant},
 };
+use windows_future::{IAsyncAction, IAsyncOperation};
+
+const OPENING: Duration = Duration::from_secs(10);
 
 thread_local! {
     static PIXELS: Cell<Option<Pixels>> = const { Cell::new(None) };
@@ -73,7 +77,7 @@ pub fn loom_camera_start(
     let camera = Camera { id, active, frame };
     let link = link.to_str();
     let started = if link.is_empty() || link.starts_with(r"\\?\") {
-        camera.start(link, finish)
+        camera.start(link.to_owned(), finish)
     } else {
         camera.start_webcam(link.to_owned(), finish)
     };
@@ -117,24 +121,69 @@ fn color_source(capture: &MediaCapture) -> Result<MediaFrameSource> {
 }
 
 impl Camera {
-    fn start(self, link: &str, finish: extern "C" fn(u32, u32)) -> Result<()> {
+    fn wait_action(&self, action: &IAsyncAction, timeout: Duration, check_active: bool) -> Result<()> {
+        let (sender, done) = mpsc::channel();
+        action.when(move |result| {
+            let _ = sender.send(result);
+        })?;
+        let started = Instant::now();
+        loop {
+            if (check_active && !self.active()) || started.elapsed() >= timeout {
+                let _ = action.Cancel();
+                return Err(E_FAIL.into());
+            }
+            match done.recv_timeout(WAIT) {
+                Ok(result) => return result,
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => {
+                    let _ = action.Cancel();
+                    return Err(E_FAIL.into());
+                }
+            }
+        }
+    }
+
+    fn wait_operation<T: RuntimeType + Send + 'static>(&self, operation: &IAsyncOperation<T>, timeout: Duration) -> Result<T> {
+        let (sender, done) = mpsc::channel();
+        operation.when(move |result| {
+            let _ = sender.send(result);
+        })?;
+        let started = Instant::now();
+        loop {
+            if !self.active() || started.elapsed() >= timeout {
+                let _ = operation.Cancel();
+                return Err(E_FAIL.into());
+            }
+            match done.recv_timeout(WAIT) {
+                Ok(result) => return result,
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => {
+                    let _ = operation.Cancel();
+                    return Err(E_FAIL.into());
+                }
+            }
+        }
+    }
+
+    fn start(self, link: String, finish: extern "C" fn(u32, u32)) -> Result<()> {
         if link.is_empty() || !self.active() {
             return Err(E_FAIL.into());
         }
-        let settings = MediaCaptureInitializationSettings::new()?;
-        settings.SetVideoDeviceId(&HSTRING::from(link))?;
-        settings.SetStreamingCaptureMode(StreamingCaptureMode::Video)?;
-        settings.SetSharingMode(MediaCaptureSharingMode::SharedReadOnly)?;
-        settings.SetMemoryPreference(MediaCaptureMemoryPreference::Cpu)?;
-        let capture = MediaCapture::new()?;
-        let reference = AgileReference::new(&capture)?;
-        let opening = capture.InitializeWithSettingsAsync(&settings)?;
         std::thread::Builder::new()
             .spawn(move || {
                 let result = (|| -> Result<()> {
                     let _apartment = winsafe::CoInitializeEx(winsafe::co::COINIT::MULTITHREADED).map_err(|_| E_FAIL)?;
-                    let capture = reference.resolve()?;
-                    let result = opening.join().and_then(|()| self.stream(&capture));
+                    if !self.active() {
+                        return Ok(());
+                    }
+                    let settings = MediaCaptureInitializationSettings::new()?;
+                    settings.SetVideoDeviceId(&HSTRING::from(link.as_str()))?;
+                    settings.SetStreamingCaptureMode(StreamingCaptureMode::Video)?;
+                    settings.SetSharingMode(MediaCaptureSharingMode::SharedReadOnly)?;
+                    settings.SetMemoryPreference(MediaCaptureMemoryPreference::Cpu)?;
+                    let capture = MediaCapture::new()?;
+                    let opening = capture.InitializeWithSettingsAsync(&settings)?;
+                    let result = self.wait_action(&opening, OPENING, true).and_then(|()| self.stream(&capture));
                     let _ = capture.Close();
                     result
                 })();
@@ -199,9 +248,8 @@ impl Camera {
             return Ok(());
         }
         let source = color_source(capture)?;
-        let reader = capture
-            .CreateFrameReaderWithSubtypeAsync(&source, &MediaEncodingSubtypes::Nv12()?)?
-            .join()?;
+        let creating = capture.CreateFrameReaderWithSubtypeAsync(&source, &MediaEncodingSubtypes::Nv12()?)?;
+        let reader = self.wait_operation(&creating, STALL)?;
         let result = self.read(capture, &reader);
         let _ = reader.Close();
         result
@@ -228,7 +276,8 @@ impl Camera {
         if !self.active() {
             return Ok(());
         }
-        match reader.StartAsync()?.join()? {
+        let starting = reader.StartAsync()?;
+        match self.wait_operation(&starting, STALL)? {
             MediaFrameReaderStartStatus::Success => {}
             MediaFrameReaderStartStatus::DeviceNotAvailable => {
                 return Err(MF_E_VIDEO_RECORDING_DEVICE_INVALIDATED.into());
@@ -259,7 +308,8 @@ impl Camera {
             result?;
             delivered = super::Instant::now();
         }
-        reader.StopAsync()?.join()
+        let stopping = reader.StopAsync()?;
+        self.wait_action(&stopping, STALL, false)
     }
 
     fn deliver(&self, frame: &MediaFrameReference) -> Result<()> {

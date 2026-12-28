@@ -24,6 +24,7 @@ extension LoomView {
     }
 
     func ancestorTransform(of e: Element) -> LoomTransform3D {
+        if e.kind == .media, let pose = rustPage?.mountedPose(e) { return pose }
         var total = LoomTransform3D.identity
         var x: Element? = e
         while let element = x {

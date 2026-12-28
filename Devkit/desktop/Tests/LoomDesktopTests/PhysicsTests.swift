@@ -3,13 +3,22 @@
 @testable import Loom2D
 @testable import LoomUI
 import LoomCompiler
-import LoomCore
+@testable import LoomCore
 import LoomNavigation
 import XCTest
 
 final class PhysicsTests: SteppedScreenTestCase {
     override var size: CGSize { CGSize(width: 320, height: 480) }
     override var holdsClock: Bool { true }
+
+    override func setUp() { super.setUp(); prepareDesktopText() }
+
+    private func moves(_ screen: Screen) -> Bool { screen.hostedPage?.isMoving == true || !screen.clock.frames.isEmpty }
+    private func stats(_ screen: Screen) throws -> (worlds: Int, bodies: Int, steps: Int, updates: Int, held: Bool, running: Bool) {
+        if let old = screen.physicsSimulation { return (old.stats.worlds, old.world.bodyCount, old.stats.steps, old.stats.worlds, old.holdsPointer, old.stats.running) }
+        var r = try XCTUnwrap(screen.hostedPage?.observe([.string("physicsStats")]))
+        return try (XCTUnwrap(r.count()), XCTUnwrap(r.count()), Int(XCTUnwrap(r.integer(8))), Int(XCTUnwrap(r.integer(8))), XCTUnwrap(r.byte()) == 1, XCTUnwrap(r.byte()) == 1)
+    }
 
     private static let example = """
     import p2d
@@ -21,6 +30,7 @@ final class PhysicsTests: SteppedScreenTestCase {
     state height = 480
     on collide(a, b, speed) { hits = hits + [a + "|" + b] }
     on settle() { rests += 1 }
+    on shake() { p2d.shake(500) }
     ZStack(align: .topLeading) {
         if shown {
             Physics(gravity: [0, 1600], paused: still) {
@@ -76,11 +86,11 @@ final class PhysicsTests: SteppedScreenTestCase {
         XCTAssertEqual(screen.runtime.value(of: "rests"), .int(1))
         XCTAssertEqual(try element(screen, "a").frame, frame)
         XCTAssertGreaterThan(try center(screen, "a").y, 200)
-        let steps = try XCTUnwrap(screen.physicsSimulation).stats.steps
-        XCTAssertTrue(screen.clock.frames.isEmpty)
+        let steps = try stats(screen).steps
+        XCTAssertFalse(moves(screen))
         XCTAssertNil(screen.clock.next)
         run(screen, 0.5)
-        XCTAssertEqual(screen.physicsSimulation?.stats.steps, steps)
+        XCTAssertEqual(try stats(screen).steps, steps)
         XCTAssertEqual(screen.runtime.value(of: "rests"), .int(1))
     }
 
@@ -88,10 +98,7 @@ final class PhysicsTests: SteppedScreenTestCase {
         let screen = try open("""
         state hits = 0
         state speed = 0
-        on collide(a, b, v) {
-            hits += 1
-            speed = v
-        }
+        on collide(a, b, v) { hits += 1; speed = v }
         Physics(gravity: [0, 1000], bounds: false) {
             Rect().frame(width: 60, height: 40).offset(x: 100, y: 0).body(.dynamic).id("card")
             Rect().frame(width: 320, height: 20).offset(x: 0, y: 240).body(.static).id("floor")
@@ -101,13 +108,16 @@ final class PhysicsTests: SteppedScreenTestCase {
         XCTAssertEqual(screen.runtime.value(of: "hits"), .int(1))
         XCTAssertEqual(screen.runtime.value(of: "speed")?.asDouble ?? 0, (2 * 1000 * 200.0).squareRoot(), accuracy: 20)
         XCTAssertEqual(try center(screen, "card").y, 220, accuracy: 1)
-        XCTAssertTrue(screen.clock.frames.isEmpty)
+        XCTAssertFalse(moves(screen))
     }
 
     func testATurnedBodyIsDrawnAndHitWhereItIs() throws {
         let screen = try open("""
         import p2d
         state taps = 0
+        state rotation = -1 from p2d.angle("bar", 0)
+        state allBodies = [:] from p2d.positions(0)
+        on turn() { p2d.place("bar", 160, 300, 90) }
         Physics(gravity: [0, 0]) {
             ZStack(align: .topLeading) {
                 Rect().frame(width: 20, height: 20).onTap { taps += 1 }.id("corner")
@@ -115,11 +125,12 @@ final class PhysicsTests: SteppedScreenTestCase {
         }.frame(width: 320, height: 480)
         """)
         let bar = try element(screen, "bar"), corner = try element(screen, "corner")
-        let physics = try XCTUnwrap(screen.physicsSimulation)
-        physics.perform("p2d.place", [.string("bar"), .int(160), .int(300), .int(90)])
+        _ = screen.runtime.handle("turn", [])
         run(screen, 1.0 / 30)
         let painted = screen.painter.pose(bar)
         XCTAssertEqual(painted.b, 1, accuracy: 1e-5)
+        XCTAssertEqual(screen.runtime.value(of: "rotation")?.asDouble, 90)
+        XCTAssertEqual(screen.runtime.value(of: "allBodies"), .record(["bar": .list([.double(160), .double(300), .double(90)])]))
         XCTAssertEqual(try center(screen, "bar").x, 160, accuracy: 0.01)
         XCTAssertEqual(try center(screen, "bar").y, 300, accuracy: 0.01)
         let end = try center(screen, "corner")
@@ -134,12 +145,13 @@ final class PhysicsTests: SteppedScreenTestCase {
     func testATurnedBodyWithPaddingIsHitWhereItIsDrawn() throws {
         let screen = try open("""
         import p2d
+        on turn() { p2d.place("bar", 160, 300, 90) }
         Physics(gravity: [0, 0]) {
             Image("").frame(width: 120, height: 40).padding(leading: 40).offset(x: 100, y: 100).body(.dynamic).accessibilityLabel("Bar").id("bar")
         }.frame(width: 320, height: 480)
         """)
         let bar = try element(screen, "bar")
-        try XCTUnwrap(screen.physicsSimulation).perform("p2d.place", [.string("bar"), .int(160), .int(300), .int(90)])
+        _ = screen.runtime.handle("turn", [])
         run(screen, 1.0 / 30)
         let shown = try XCTUnwrap(screen.accessNodes().first { $0.label == "Bar" }).frame
         XCTAssertEqual(shown.width, 40, accuracy: 0.001)
@@ -150,10 +162,10 @@ final class PhysicsTests: SteppedScreenTestCase {
         }
     }
 
-    private func shot(_ source: String, _ prepare: (LoomPhysicsSimulation) -> Void = { _ in }) throws -> Data {
+    private func shot(_ source: String, _ prepare: (Screen) -> Void = { _ in }) throws -> Data {
         let screen = try open(source)
-        prepare(try XCTUnwrap(screen.physicsSimulation))
-        return try pictureData(screen)
+        prepare(screen)
+        return try paintedData(size) { scale in screen.frame(self.size, scale: scale, time: self.time) }
     }
 
     func testTheLinksOfARopeAreDrawn() throws {
@@ -201,7 +213,7 @@ final class PhysicsTests: SteppedScreenTestCase {
         XCTAssertGreaterThan(end.y, start.y + 200)
         XCTAssertTrue(screen.hit(end) { $0 === it }?.element === it)
         XCTAssertNil(screen.hit(start) { $0 === it })
-        XCTAssertEqual(screen.physicsSimulation?.stats.running, false)
+        XCTAssertEqual(try stats(screen).running, false)
         screen.down(end, button: 0, clicks: 1, modifiers: 0)
         for i in 1...20 {
             screen.move(CGPoint(x: end.x + Double(i) * 6, y: end.y - Double(i) * 3), held: true)
@@ -211,7 +223,7 @@ final class PhysicsTests: SteppedScreenTestCase {
         XCTAssertGreaterThan(try center(screen, "it").x, end.x + 60)
         screen.up(CGPoint(x: end.x + 120, y: end.y - 60), button: 0, clicks: 1, modifiers: 0)
         run(screen, 12)
-        XCTAssertEqual(screen.physicsSimulation?.stats.running, false)
+        XCTAssertEqual(try stats(screen).running, false)
     }
 
     func testAScrolledBodyOnASpringLagsBehind() throws {
@@ -226,12 +238,12 @@ final class PhysicsTests: SteppedScreenTestCase {
         }.frame(width: 320, height: 480)
         """)
         run(screen, 1)
-        XCTAssertTrue(screen.clock.frames.isEmpty)
+        XCTAssertFalse(moves(screen))
         XCTAssertEqual(try center(screen, "row").y, 220, accuracy: 0.01)
         XCTAssertTrue(screen.scroll(CGPoint(x: 100, y: 100), dx: 0, dy: -30, precise: true))
         screen.frame(size, scale: 1, time: time)
         XCTAssertEqual(try center(screen, "row").y, 220, accuracy: 0.5)
-        XCTAssertFalse(screen.clock.frames.isEmpty)
+        XCTAssertTrue(moves(screen))
         run(screen, 6)
         XCTAssertEqual(try center(screen, "row").y, 190, accuracy: 0.5)
     }
@@ -239,12 +251,13 @@ final class PhysicsTests: SteppedScreenTestCase {
     func testThePictureFollowsTheBody() throws {
         let source = """
         import p2d
+        on place(x, y, angle) { p2d.place("bar", x, y, angle) }
         Physics(gravity: [0, 0]) {
             Rect().fill("#ff0000").frame(width: 60, height: 20).offset(x: 20, y: 20).body(.dynamic).id("bar")
         }.frame(width: 320, height: 480)
         """
-        func place(_ x: Double, _ y: Double, _ angle: Double) -> (LoomPhysicsSimulation) -> Void {
-            { $0.perform("p2d.place", [.string("bar"), .double(x), .double(y), .double(angle)]) }
+        func place(_ x: Double, _ y: Double, _ angle: Double) -> (Screen) -> Void {
+            { _ = $0.runtime.handle("place", [.double(x), .double(y), .double(angle)]) }
         }
         let start = try shot(source)
         XCTAssertEqual(try shot(source, place(50, 30, 0)), start)
@@ -270,11 +283,11 @@ final class PhysicsTests: SteppedScreenTestCase {
         XCTAssertGreaterThan(try center(screen, "a").x, held.x + 10)
         XCTAssertGreaterThan(try center(screen, "a").y, held.y + 3)
         run(screen, 8)
-        XCTAssertTrue(screen.clock.frames.isEmpty)
+        XCTAssertFalse(moves(screen))
         screen.down(try center(screen, "a"), button: 0, clicks: 1, modifiers: 0)
-        XCTAssertFalse(screen.clock.frames.isEmpty)
+        XCTAssertTrue(moves(screen))
         screen.move(try center(screen, "a"), held: false)
-        XCTAssertEqual(screen.physicsSimulation?.holdsPointer, false)
+        XCTAssertEqual(try stats(screen).held, false)
     }
 
     func testPauseHoldsTheWorldWithoutFrames() throws {
@@ -282,7 +295,7 @@ final class PhysicsTests: SteppedScreenTestCase {
         run(screen, 0.2)
         set(screen, "still", .bool(true))
         let place = try center(screen, "a")
-        XCTAssertTrue(screen.clock.frames.isEmpty)
+        XCTAssertFalse(moves(screen))
         run(screen, 1)
         XCTAssertEqual(try center(screen, "a"), place)
         set(screen, "still", .bool(false))
@@ -293,27 +306,29 @@ final class PhysicsTests: SteppedScreenTestCase {
     func testRemovalAndResizing() throws {
         let screen = try open(Self.example)
         run(screen, 5)
-        XCTAssertEqual(screen.physicsSimulation?.world.bodyCount, 3)
+        XCTAssertEqual(try stats(screen).bodies, 3)
         XCTAssertLessThanOrEqual(try center(screen, "a").y, 480)
         set(screen, "x", .int(250))
         XCTAssertEqual(try center(screen, "post").x, 272, accuracy: 0.01)
         run(screen, 5)
         XCTAssertGreaterThan(try center(screen, "a").y, 480 - 87)
         XCTAssertLessThan(try center(screen, "a").y, 480 - 42)
-        XCTAssertTrue(screen.clock.frames.isEmpty)
+        XCTAssertFalse(moves(screen))
         set(screen, "height", .int(900))
         run(screen, 5)
         XCTAssertGreaterThan(try center(screen, "a").y, 900 - 87)
         set(screen, "shown", .bool(false))
-        XCTAssertEqual(screen.physicsSimulation?.world.bodyCount, 0)
-        XCTAssertTrue(screen.clock.frames.isEmpty)
+        XCTAssertEqual(try stats(screen).bodies, 0)
+        XCTAssertFalse(moves(screen))
         set(screen, "shown", .bool(true))
-        XCTAssertEqual(screen.physicsSimulation?.world.bodyCount, 3)
+        XCTAssertEqual(try stats(screen).bodies, 3)
         XCTAssertEqual(try center(screen, "a").y, 63, accuracy: 0.001)
     }
 
     func testBrokenBodiesAreGoneUntilAReset() throws {
         let screen = try open("""
+        import p2d
+        on resetWorld() { p2d.reset() }
         Physics(gravity: [0, 1000]) {
             Rect().fill("red").frame(width: 32, height: 32).offset(x: 40, y: 20).body(.breakable, breakImpulse: 0.005).id("fragile")
         }.frame(width: 320, height: 480)
@@ -322,7 +337,7 @@ final class PhysicsTests: SteppedScreenTestCase {
         run(screen, 2)
         XCTAssertNil(screen.hit(start) { $0 === fragile })
         XCTAssertEqual(screen.painter.bodies?.hides(fragile), true)
-        screen.physicsSimulation?.perform("p2d.reset", [])
+        _ = screen.runtime.handle("resetWorld", [])
         screen.frame(size, scale: 1, time: time)
         XCTAssertTrue(screen.hit(start) { $0 === fragile }?.element === fragile)
     }
@@ -343,9 +358,8 @@ final class PhysicsTests: SteppedScreenTestCase {
         }.frame(width: 320, height: 480)
         """)
         run(screen, 1)
-        XCTAssertTrue(screen.clock.frames.isEmpty)
-        let go = try center(screen, "go")
-        screen.click(go)
+        XCTAssertFalse(moves(screen))
+        screen.click(try center(screen, "go"))
         XCTAssertEqual(screen.runtime.value(of: "under"), .string("ball"))
         run(screen, 0.5)
         XCTAssertEqual(screen.runtime.value(of: "ball")?.asList?.first?.asDouble ?? 0, 90, accuracy: 3)
@@ -365,8 +379,8 @@ final class PhysicsTests: SteppedScreenTestCase {
             set(screen, "v", value)
             run(screen, 0.3)
             for id in ["a", "b"] {
-                guard let pose = screen.physicsSimulation?.pose(of: try element(screen, id)) else { continue }
-                XCTAssertTrue(pose.dx.isFinite && pose.dy.isFinite && pose.cos.isFinite, "\(value) \(id)")
+                let pose = screen.window(try element(screen, id))
+                XCTAssertTrue(pose.tx.isFinite && pose.ty.isFinite && pose.a.isFinite, "\(value) \(id)")
             }
         }
     }
@@ -374,7 +388,7 @@ final class PhysicsTests: SteppedScreenTestCase {
     func testTheSameDocumentGivesTheSamePlaces() throws {
         func places() throws -> [CGPoint] {
             let screen = try open(Self.example)
-            screen.physicsSimulation?.perform("p2d.shake", [.int(500)])
+            _ = screen.runtime.handle("shake", [])
             var out: [CGPoint] = []
             for _ in 0..<60 {
                 run(screen, 1.0 / 60)
@@ -394,7 +408,7 @@ final class PhysicsTests: SteppedScreenTestCase {
         }.frame(width: 320, height: 480)
         """)
         run(screen, 0.4)
-        XCTAssertEqual(screen.physicsSimulation?.stats.worlds, 2)
+        XCTAssertEqual(try stats(screen).worlds, 2)
         XCTAssertGreaterThan(try center(screen, "left").y, 60)
         XCTAssertEqual(try center(screen, "right").y, 10, accuracy: 0.001)
         screen.down(CGPoint(x: 170, y: 10), button: 0, clicks: 1, modifiers: 0)
@@ -415,9 +429,9 @@ final class PhysicsTests: SteppedScreenTestCase {
         """)
         let start = try center(screen, "card")
         screen.down(start, button: 0, clicks: 1, modifiers: 0)
-        XCTAssertEqual(screen.physicsSimulation?.holdsPointer, true)
+        XCTAssertEqual(try stats(screen).held, true)
         screen.settlePress()
-        XCTAssertEqual(screen.physicsSimulation?.holdsPointer, false)
+        XCTAssertEqual(try stats(screen).held, false)
         screen.up(start, button: 0, clicks: 1, modifiers: 0)
         XCTAssertEqual(screen.runtime.value(of: "taps"), .int(0))
         screen.down(start, button: 0, clicks: 1, modifiers: 0)
@@ -425,7 +439,7 @@ final class PhysicsTests: SteppedScreenTestCase {
         run(screen, 0.1)
         screen.settlePress()
         XCTAssertEqual(screen.runtime.value(of: "drops"), .int(0))
-        XCTAssertEqual(screen.physicsSimulation?.holdsPointer, false)
+        XCTAssertEqual(try stats(screen).held, false)
     }
 
     func testFieldsAndPressHandlersWorkOnADraggableBody() throws {
@@ -441,12 +455,12 @@ final class PhysicsTests: SteppedScreenTestCase {
         """)
         let search = try center(screen, "search")
         screen.down(search, button: 0, clicks: 1, modifiers: 0)
-        XCTAssertEqual(screen.physicsSimulation?.holdsPointer, false)
+        XCTAssertEqual(try stats(screen).held, false)
         screen.up(search, button: 0, clicks: 1, modifiers: 0)
         XCTAssertTrue(try element(screen, "search") === screen.painter.field?.element)
         let handle = try center(screen, "handle")
         screen.down(handle, button: 0, clicks: 1, modifiers: 0)
-        XCTAssertEqual(screen.physicsSimulation?.holdsPointer, true)
+        XCTAssertEqual(try stats(screen).held, true)
         XCTAssertEqual(screen.runtime.value(of: "presses"), .list([.bool(true)]))
         screen.up(handle, button: 0, clicks: 1, modifiers: 0)
         XCTAssertEqual(screen.runtime.value(of: "presses"), .list([.bool(true), .bool(false)]))
@@ -467,11 +481,11 @@ final class PhysicsTests: SteppedScreenTestCase {
         """)
         let go = try center(screen, "go")
         screen.down(go, button: 0, clicks: 1, modifiers: 0)
-        XCTAssertEqual(screen.physicsSimulation?.holdsPointer, false)
+        XCTAssertEqual(try stats(screen).held, false)
         screen.up(go, button: 0, clicks: 1, modifiers: 0)
         XCTAssertEqual(screen.runtime.value(of: "taps"), .int(1))
         screen.down(CGPoint(x: 120, y: 60), button: 0, clicks: 1, modifiers: 0)
-        XCTAssertEqual(screen.physicsSimulation?.holdsPointer, true)
+        XCTAssertEqual(try stats(screen).held, true)
         screen.up(CGPoint(x: 120, y: 60), button: 0, clicks: 1, modifiers: 0)
         screen.click(CGPoint(x: 250, y: 300))
         XCTAssertEqual(screen.runtime.value(of: "background"), .int(1))
@@ -510,64 +524,44 @@ final class PhysicsTests: SteppedScreenTestCase {
             Rect().frame(width: 20, height: 20).offset(x: x, y: 20).body(.static).id("post")
         }
         """)
-        let physics = try XCTUnwrap(screen.physicsSimulation)
         screen.frame(size, scale: 1, time: 0)
-        physics.stats.worlds = 99
+        screen.physicsSimulation?.stats.worlds = 99
+        let initial = try stats(screen).updates
         screen.frame(size, scale: 1, time: 0)
-        XCTAssertEqual(physics.stats.worlds, 99)
+        XCTAssertEqual(try stats(screen).updates, initial)
         set(screen, "x", .int(40))
-        XCTAssertEqual(physics.stats.worlds, 1)
+        XCTAssertNotEqual(try stats(screen).updates, initial)
+        XCTAssertEqual(try stats(screen).worlds, 1)
         XCTAssertEqual(try center(screen, "post").x, 50, accuracy: 0.001)
-        physics.stats.worlds = 99
+        screen.physicsSimulation?.stats.worlds = 99
+        let changed = try stats(screen).updates
         screen.frame(CGSize(width: 400, height: 500), scale: 1, time: 0)
-        XCTAssertEqual(physics.stats.worlds, 1)
-    }
-
-    private func broken(_ children: String, _ modifiers: String) -> String {
-        """
-        Physics(gravity: [0, 1000]) {
-            \(children)
-        }.frame(width: 320, height: 480)\(modifiers)
-        """
+        XCTAssertNotEqual(try stats(screen).updates, changed)
+        XCTAssertEqual(try stats(screen).worlds, 1)
     }
 
     private let fragile = "Rect().fill(\"#ff0000\").frame(width: 32, height: 32).offset(x: 40, y: 20).body(.breakable, breakImpulse: 0.005)"
     private let pane = "ZStack { Rect().frame(width: 8, height: 8) }.frame(width: 60, height: 40).glass(radius: 10)"
 
-    private func glassPrograms(_ source: String) throws -> [[UInt8]] {
-        GlassSetting.requested = .gpui
-        GlassSetting.supported = { true }
-        defer { GlassSetting.requested = nil }
-        var programs: [[UInt8]] = []
-        time = 0
-        let screen = try make(source)
-        screen.clock.uptime = { 0 }
-        screen.painter.glass.keyWindow = { true }
-        screen.painter.glass.send = {
-            programs.append($0)
-            return true
+    private func shattered(_ children: String, _ style: String) throws -> Data {
+        try shot("Physics(gravity: [0, 1000]) { \(children) }.frame(width: 320, height: 480)\(style)") { screen in
+            screen.painter.glass.keyWindow = { true }
+            run(screen, 2)
         }
-        run(screen, 2)
-        programs = []
-        screen.frame(size, scale: 1, time: time)
-        return programs
     }
 
     func testABrokenBodyCoversNoGlass() throws {
         let panes = "\(pane).offset(x: 200, y: 200)\n\(pane).offset(x: 40, y: 20)"
         let group = ".glassGroup(spacing: 0)"
-        let alone = try glassPrograms(broken(panes, group))
-        XCTAssertFalse(alone.isEmpty)
-        XCTAssertEqual(try glassPrograms(broken("\(pane).offset(x: 200, y: 200)\n\(fragile)\n\(pane).offset(x: 40, y: 20)", group)), alone)
+        let alone = try shattered(panes, group)
+        XCTAssertNotEqual(alone, try shattered("", group))
+        XCTAssertEqual(try shattered("\(pane).offset(x: 200, y: 200)\n\(fragile)\n\(pane).offset(x: 40, y: 20)", group), alone)
     }
 
     func testABrokenBodyCutsNoHoleInDust() throws {
         let post = "Rect().frame(width: 20, height: 20).offset(x: 200, y: 200)"
         let dust = ".particles(style: \"spoiler\", revealed: false)"
-        func shatter(_ physics: LoomPhysicsSimulation) {
-            for _ in 0..<120 { physics.tick(1.0 / 60) }
-        }
-        XCTAssertEqual(try shot(broken("\(fragile)\n\(post)", dust), shatter), try shot(broken(post, dust), shatter))
+        XCTAssertEqual(try shattered("\(fragile)\n\(post)", dust), try shattered(post, dust))
     }
 
     func testAGameGoesOnWhenItsWindowComesBack() throws {
@@ -588,11 +582,10 @@ final class PhysicsTests: SteppedScreenTestCase {
         screen.clock.uptime = { 0 }
         view.updateNow()
         run(screen, 0.1)
-        let physics = try XCTUnwrap(screen.physicsSimulation)
         for shown in [false, true, false, true] {
             isKey = shown
             run(screen, 0.2)
-            XCTAssertEqual(physics.stats.running, shown)
+            XCTAssertEqual(try stats(screen).running, shown)
         }
     }
 
@@ -600,6 +593,6 @@ final class PhysicsTests: SteppedScreenTestCase {
         let screen = try open("VStack { Text(\"a\") Rect().frame(width: 10, height: 10) }")
         XCTAssertNil(screen.physicsSimulation)
         XCTAssertNil(screen.painter.bodies)
-        XCTAssertTrue(screen.clock.frames.isEmpty)
+        XCTAssertFalse(moves(screen))
     }
 }

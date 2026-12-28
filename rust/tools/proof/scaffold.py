@@ -14,6 +14,8 @@ def compare(swift, rust):
     equal = total = 0
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp).resolve() / "demo"
+        cases.extend([["screen", str(root / "current.loom")], ["component", str(root / "nested" / "card")],
+                      ["screen", "skipped/../card.loom"]])
         def run(program, args):
             root.mkdir()
             output = []

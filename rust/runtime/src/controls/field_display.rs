@@ -117,7 +117,7 @@ impl Blink {
         self.since = time;
     }
 
-    fn delay(phase: f64) -> f64 {
+    pub fn delay(phase: f64) -> f64 {
         0.5 - phase % 0.5 + 0.01
     }
 

@@ -363,7 +363,11 @@ extension Screen: LoomViewSurface {
     public var observesLiveScroll: Bool { hostingView?.observesLiveScroll == true }
     public func liveScrolled(_ e: Element, started: Bool) { hostingView?.liveScrolled(e, started: started, gesture: liveScrollIsGesture) }
     public func isScrollTouched(_ element: Element) -> Bool { Self.touchedScroll === element }
-    public func isGliding(_ element: Element) -> Bool { glideOwner.map { $0.element === element && $0.time != nil } ?? false }
+    public func isGliding(_ element: Element) -> Bool { glideOffset(of: element) != nil }
+    public func glideOffset(of element: Element) -> CGFloat? {
+        guard glideOwner?.time != nil, let target = glideTarget, target.element === element else { return nil }
+        return target.offset
+    }
     public func skipNextAppearances() {
         painter.transitions.quiet = true
         #if LOOM_PORTABLE && !os(Android)
@@ -389,7 +393,7 @@ extension Screen: LoomViewSurface {
 
     public func stopGlide(of element: Element) {
         slides[ObjectIdentifier(element)] = nil
-        guard glideOwner?.element === element || glidesInRust(element) else { return }
+        guard glideTarget?.element === element else { return }
         endGlide()
         endLiveScroll()
     }
@@ -519,7 +523,7 @@ extension Screen: LoomViewSurface {
     }
 
     public func placedText(_ element: Element, revealed: Bool, by measurer: TextMeasurer) -> LoomShownText? {
-        guard let type = measurer as? Typesetter, element.textLayout != nil, type.hosted(element) == nil else { return nil }
+        guard let type = measurer as? Typesetter, !element.frame.isEmpty, type.hosted(element) == nil else { return nil }
         let placed = type.placed(element)
         return LoomShownText(string: placed.string, glyphs: placed.glyphs(revealed: revealed).map { .init(range: $0.range, rect: $0.rect, line: $0.line) })
     }
@@ -1394,6 +1398,7 @@ public final class DesktopStage: LoomWindowSystem {
         }
         followText()
         LoomView.updateWaiting()
+        for view in order where view.followsScroll && (view.surface as? Screen)?.hostedPage?.advanceSlots(at: time) == true { view.mountMedia() }
         for view in order where view.runtime.hasPagers && !view.subviews.isEmpty {
             guard let page = view.surface as? Screen, !page.drawsRustPage else { continue }
             page.stepSlides(at: time, pagers: true)
@@ -1463,7 +1468,7 @@ public final class DesktopStage: LoomWindowSystem {
             if let child { page.inLayers[item.id] = child }
             let ink = Ink(item.fill), ground = item.ground ?? item.frame
             var part = LayerPart(picture: drawn[item.id]?.id, leaving: leaving?.id, arrival: leaving == nil ? 1 : item.fade?.progress ?? 1, fill: ink, tint: item.picture?.tint.flatMap(Ink.init), shape: item.clip, ground: (ink?.a ?? 0) > 0 && !ground.contains(item.clip) ? ground : nil,
-                             pictureFrame: frame.offsetBy(dx: item.frame.minX, dy: item.frame.minY), radii: Radii(item.shape), opacity: item.opacity, turn: item.turn, blend: item.blend.flatMap { Blend($0) }, dust: item.dust.map { $0.painted(in: item.frame) }, cuts: item.cuts.map { ($0.frame, Radii(Double($0.radius))) } + item.clips.map { ($0.rect, Radii($0.corners, isSmooth: $0.isContinuous)) },
+                             pictureFrame: frame.offsetBy(dx: item.frame.minX, dy: item.frame.minY), radii: Radii(item.shape), opacity: item.opacity, turn: item.turn, blend: item.blend.flatMap { Blend($0) }, dust: item.dust.map { $0.painted(in: item.frame) }, blink: item.host?.blink, cuts: item.cuts.map { ($0.frame, Radii(Double($0.radius))) } + item.clips.map { ($0.rect, Radii($0.corners, isSmooth: $0.isContinuous)) },
                              document: child == nil ? nil : (item.id, CGRect(origin: item.frame.origin, size: item.ownSize), item.scale))
             if let layer = item.layer, layer.changesPicture, let picture = drawn[item.id], leaving == nil, item.fade == nil, item.blend == nil, item.dust == nil, item.document == nil, item.cuts.isEmpty, item.clips.isEmpty {
                 part.step = { [weak layer] elapsed in
@@ -1500,7 +1505,12 @@ public final class DesktopStage: LoomWindowSystem {
             } else if let view = item.document {
                 hosts = show(view, as: id) != nil
             }
-            let ink = Ink(item.fill) ?? .clear
+            if let blink = item.host?.blink {
+                let size = CGRect(origin: .zero, size: item.ownSize)
+                screen.painter.dusts[id] = LayerPart(fill: Ink(item.fill), shape: size, pictureFrame: size, blink: blink)
+                raises = true
+            }
+            let ink = item.host?.blink == nil ? Ink(item.fill) ?? .clear : .clear
             let rounded = item.shape
             let own = item.ownSize
             var fields: [String: Value] = [
@@ -1735,7 +1745,7 @@ public final class DesktopStage: LoomWindowSystem {
     }
 
     private func putInPlace(_ document: LoomView) -> Set<ObjectIdentifier> {
-        guard document.paintsDocument, document.surface is Screen else { return [] }
+        guard !LoomSwiftTrial.rustOnly, document.paintsDocument, document.surface is Screen else { return [] }
         var standing: Set<ObjectIdentifier> = []
         for (element, view, visible) in document.hostedLayersInPlace where !view.isHidden && view.shownMask == nil && !Self.isSunk(view) {
             var placed: [Placed] = []

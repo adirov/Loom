@@ -7,6 +7,7 @@ import LoomCompiler
     var runtime: LoomRuntime { get }
     func update()
     func settle()
+    func element(_ id: String) -> Element?
     func pinShift(_ element: Element) -> CGFloat
     func isVisible(_ element: Element) -> Bool
     func hiddenReason(_ element: Element) -> String?
@@ -397,21 +398,9 @@ extension LoomTestScreen {
         return (total, leaf)
     }
 
-    private func element(_ id: String) -> Element? {
-        guard let root = runtime.root else { return nil }
-        var first: Element?
-        func visit(_ element: Element) -> Element? {
-            if element.style.id == id, (element === root || !element.isInactiveAlternative) {
-                if first == nil { first = element }
-                if !frame(of: element).isEmpty { return element }
-            }
-            for child in element.children {
-                if let found = visit(child) { return found }
-            }
-            return nil
-        }
-        let sized = visit(root)
-        return sized ?? first
+    @_spi(LoomDesktop) public func element(_ id: String) -> Element? {
+        guard let root = runtime.root, let first = LoomInputLookup.element(id: id, in: root) else { return nil }
+        return first.frame.isEmpty ? matches(id).first { !$0.frame.isEmpty } ?? first : first
     }
 
     private func duplicates(_ id: String) -> String {

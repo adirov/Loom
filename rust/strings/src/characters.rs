@@ -12,19 +12,30 @@ enum Class {
     RegionalIndicator,
 }
 
-static FREQUENT: [Class; 0x3400] = {
-    let mut classes = [Class::Other; 0x3400];
+static FREQUENT: [Class; 0x3400] = classes(0);
+const EMOJI_START: u32 = 0x1f000;
+static EMOJI: [Class; 0xb00] = classes(EMOJI_START);
+
+const fn classes<const N: usize>(start: u32) -> [Class; N] {
+    let mut classes = [Class::Other; N];
     let mut edge = 0;
     while edge + 1 < EDGES.len() {
-        let mut at = u32::from_le_bytes(EDGES[edge]) >> 3;
-        while at < u32::from_le_bytes(EDGES[edge + 1]) >> 3 && at < 0x3400 {
-            classes[at as usize] = Class::of(EDGES[edge]);
+        let mut at = (u32::from_le_bytes(EDGES[edge]) >> 3).saturating_sub(start);
+        let end = (u32::from_le_bytes(EDGES[edge + 1]) >> 3).saturating_sub(start);
+        while at < end && at < N as u32 {
+            classes[at as usize] = if let Some(c) = char::from_u32(start + at)
+                && is_flag(c)
+            {
+                Class::RegionalIndicator
+            } else {
+                Class::of(EDGES[edge])
+            };
             at += 1;
         }
         edge += 1;
     }
     classes
-};
+}
 
 static PLAIN: [u64; 0x800] = {
     let mut bits = [u64::MAX; 0x800];
@@ -104,7 +115,9 @@ fn class(c: char) -> Class {
     let value = u32::from(c);
     match FREQUENT.get(value as usize) {
         Some(class) => *class,
-        None if is_flag(c) => Class::RegionalIndicator,
+        None if (EMOJI_START..EMOJI_START + EMOJI.len() as u32).contains(&value) => {
+            EMOJI[(value - EMOJI_START) as usize]
+        }
         None if matches!(value, 0x3400..0xa66f | 0xac00..0xd7a4) => Class::Other,
         None => {
             let end = (value + 1) << 3;
@@ -129,7 +142,7 @@ fn joins_syllable(before: char, after: char) -> bool {
     }
 }
 
-fn is_flag(c: char) -> bool {
+const fn is_flag(c: char) -> bool {
     matches!(c, '\u{1f1e6}'..='\u{1f1ff}')
 }
 

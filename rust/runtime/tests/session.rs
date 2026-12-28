@@ -292,7 +292,7 @@ fn ordinary_action_operations_mutate_lists_records_and_locals() {
         .map(|&v| page.values().text(v).unwrap())
         .collect::<Vec<_>>();
     assert_eq!(state, ["6", "[6, 9]", "{n: 5}", "true"]);
-    let [loom_runtime::host::Effect::Emit { name, args }] = page.effects() else {
+    let [loom_runtime::host::Effect::Emit { name, args, .. }] = page.effects() else {
         panic!()
     };
     assert_eq!(page.values().string(*name).unwrap(), "seen");
@@ -1286,7 +1286,7 @@ fn emit_counts_only_nested_handlers_then_forwards_at_the_swift_boundary() {
         Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
     page.step(&[Event::Handler("again", &[])]).unwrap();
     assert_eq!(page.state()[0], Value::Int(9));
-    let [Effect::Emit { name, args }] = page.effects() else {
+    let [Effect::Emit { name, args, .. }] = page.effects() else {
         panic!()
     };
     assert!(args.is_empty());

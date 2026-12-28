@@ -1,6 +1,7 @@
 use super::{
     backdrop::{MAX_SIGMA, step},
-    blend::{Blend, MIX, area},
+    blend::{Blend, MIX},
+    stage::GPUI_TOLERANCE,
 };
 use gpui::{
     BackdropEffect, Bounds, EffectBinding, EffectBlend, EffectContents, EffectEntryPoints, EffectFormat, EffectImage,
@@ -157,6 +158,16 @@ pub fn reset() {
     KEPT.with_borrow_mut(|kept| *kept = Kept::default());
 }
 
+fn area(bounds: Bounds<Pixels>, scale: f32) -> Option<Bounds<ScaledPixels>> {
+    let near = |v: Pixels| ScaledPixels::from((f32::from(v) * scale + GPUI_TOLERANCE).floor());
+    let far = |v: Pixels| ScaledPixels::from((f32::from(v) * scale - GPUI_TOLERANCE).ceil());
+    let area = Bounds::from_corners(
+        gpui::point(near(bounds.left()), near(bounds.top())),
+        gpui::point(far(bounds.right()), far(bounds.bottom())),
+    );
+    (!bounds.is_empty() && !area.is_empty()).then_some(area)
+}
+
 fn draw((shader, vertex): (EffectShader, &'static str), fragment: &'static str, bindings: Vec<EffectBinding>, target: EffectTarget, area: Option<Bounds<ScaledPixels>>) -> EffectStep {
     EffectStep::Draw {
         shader,
@@ -237,6 +248,24 @@ impl Group {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::px;
+
+    #[test]
+    fn a_group_is_put_back_on_every_pixel_that_its_content_is_clipped_to() {
+        let pixels = |left, right, scale| {
+            let bounds = Bounds::from_corners(gpui::point(px(left), px(left)), gpui::point(px(right), px(right)));
+            let area = area(bounds, scale).unwrap();
+            [area.left(), area.top(), area.right(), area.bottom()].map(ScaledPixels::as_f32)
+        };
+        assert_eq!(pixels(371., 721., 1.25), [463., 463., 902., 902.]);
+        assert_eq!(pixels(10., 20., 1.), [10., 10., 20., 20.]);
+        assert_eq!(pixels(10.25, 20.75, 1.), [10., 10., 21., 21.]);
+        assert_eq!(pixels(3., 7., 1.5), [4., 4., 11., 11.]);
+        assert_eq!(pixels(3., 7., 1.75), [5., 5., 13., 13.]);
+        assert_eq!(pixels(3.25, 7.75, 2.), [6., 6., 16., 16.]);
+        assert_eq!(area(Bounds::new(gpui::point(px(3.3), px(3.3)), gpui::size(px(0.), px(5.))), 1.25), None);
+        assert_eq!(area(Bounds::new(gpui::point(px(3.), px(3.)), gpui::size(px(0.002), px(5.))), 1.), None);
+    }
 
     #[test]
     fn a_kept_picture_serves_smaller_sizes_too() {

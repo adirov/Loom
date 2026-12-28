@@ -1,21 +1,12 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
-import LoomCompiler
 import LoomCore
 import XCTest
 
-final class ToggleChoiceTests: XCTestCase {
-    private let size = CGSize(width: 44, height: 24)
-    private var events: [String] = []
+final class ToggleChoiceTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 44, height: 24) }
 
-    private func open(_ toggle: String) throws -> Screen {
-        let source = "state on = false\nstate busy = false\n\(toggle).accessibilityLabel(\"Sound\")"
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-        events = []
-        screen.hear { name, args in self.events.append(([name] + args.map(\.text)).joined(separator: " ")) }
-        screen.frame(size, scale: 1, time: 0)
-        return screen
-    }
+    private func open(_ toggle: String) throws -> Screen { try super.open("state on = false\nstate busy = false\n\(toggle).accessibilityLabel(\"Sound\")") }
 
     private func node(_ screen: Screen) throws -> Access.Node { try XCTUnwrap(screen.accessNodes().first { $0.label == "Sound" }) }
 
@@ -38,9 +29,10 @@ final class ToggleChoiceTests: XCTestCase {
         XCTAssertEqual(try press(screen), true)
         XCTAssertEqual(try press(screen), false)
         XCTAssertEqual(try press(screen), true)
-        XCTAssertEqual(events, ["set true", "set false", "set true"])
         XCTAssertEqual(try set(screen, "on", true), true)
         XCTAssertEqual(try set(screen, "on", false), false)
+        XCTAssertEqual(try press(screen), true)
+        XCTAssertEqual(events, ["set true", "set false", "set true", "set true"])
     }
 
     func testTheNextRenderedValueDecidesWhereTheSwitchStays() throws {
@@ -58,6 +50,12 @@ final class ToggleChoiceTests: XCTestCase {
         XCTAssertEqual(events, ["set true"])
         XCTAssertEqual(try press(screen, at: 30, dragging: -14), false)
         XCTAssertEqual(events, ["set true", "set false"])
+    }
+
+    func testAnActionThatTurnsItsOwnStateRunsOnce() throws {
+        let screen = try open("state sets = 0\nToggle(value: on).onChange { on = !on; sets = sets + 1; emit(\"set\", on, sets) }")
+        XCTAssertEqual([try press(screen), try press(screen, at: 30, dragging: -14)], [true, false])
+        XCTAssertEqual(events, ["set true 1", "set false 2"])
     }
 
     func testAControlledSwitchWaitsForItsValue() throws {
@@ -93,9 +91,7 @@ final class ToggleChoiceTests: XCTestCase {
         let requested = GlassSetting.requested
         GlassSetting.requested = .flat
         defer { GlassSetting.requested = requested }
-        func shot(_ body: String, width: CGFloat = 44, _ steps: String...) throws -> Data {
-            return try pictureData(body, CGSize(width: width, height: 24), steps)
-        }
+        func shot(_ body: String, width: CGFloat = 44, _ steps: String...) throws -> Data { try pictureData(body, CGSize(width: width, height: 24), steps) }
         func toggle(_ on: Bool) -> String { "Toggle(value: \(on)).onChange { emit(\"set\", newValue) }" }
         func row(_ on: Bool) -> String { "HStack { Spacer(); Toggle(value: \(on)).frame(width: 44, height: 24) }.frame(width: 100, height: 24).pressOpacity(1).onTap { emit(\"row\") }" }
         let off = try shot(toggle(false)), on = try shot(toggle(true))

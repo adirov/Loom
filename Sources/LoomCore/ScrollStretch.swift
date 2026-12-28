@@ -31,10 +31,6 @@ public struct LoomScrollStretch {
             loom_stretch_held(edges, offset)
         }
 
-        package var geometry: ScrollRubberBandModel.Geometry {
-            .init(minimumOffset: start ? 0 : -Double(Self.unbounded), maximumOffset: Double(max(0, furthest) + (end ? 0 : Self.unbounded)), clipHeight: Double(length))
-        }
-
         package func glide(at time: Double, from offset: CGFloat, velocity: CGFloat, scale: CGFloat, frames: LoomGlideFrames? = nil) -> LoomGlidePlan {
             LoomGlidePlan(at: time, from: offset, velocity: velocity, maxY: furthest, clipHeight: length, bounceTop: start, bounceBottom: end, scale: scale, frames: frames)
         }

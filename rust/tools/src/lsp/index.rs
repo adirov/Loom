@@ -208,7 +208,6 @@ pub struct Index {
     pub keywords: Pool,
     pub types: Pool,
     pub components: Pool,
-    pub strings: Vec<Search>,
     pub libraries: BTreeMap<String, IndexedLibrary>,
     pub modifier_docs: HashMap<String, Rc<Entry>>,
     docs: HashMap<String, Doc>,
@@ -479,8 +478,6 @@ impl Index {
         let entries = prelude(source, &host.name, &host.prelude_docs);
         let entries = entries.into_iter().map(Rc::new).collect();
         let components = items(&mut docs, entries, "component", true);
-        let mut strings: Vec<_> = host.strings.keys().collect();
-        strings.sort_by(|a, b| loom_strings::order(a, b));
         let libraries = libraries
             .into_iter()
             .map(|library| {
@@ -503,7 +500,6 @@ impl Index {
             timers,
             types,
             components,
-            strings: strings.into_iter().map(|s| Search::new(s)).collect(),
             libraries,
             modifier_docs,
             docs,

@@ -61,7 +61,7 @@ pub(crate) fn count(text: &str) -> Option<usize> {
     if single(text) {
         return Some(length(text));
     }
-    (text.len() <= crate::values::STRING_BYTES).then(|| characters(text).count())
+    (text.len() <= MAX_BYTES).then(|| characters(text).count())
 }
 
 pub fn letter_has_one_spelling(c: char) -> bool {
@@ -209,6 +209,12 @@ fn unicode_borders(text: &str, part: &str, is_end: bool) -> Option<bool> {
         return None;
     }
     if is_end {
+        if text.ends_with(part) {
+            let at = text.len() - part.len();
+            if is_edge(text, at) {
+                return Some(true);
+            }
+        }
         let part_count = characters(part).count();
         let mut lead = characters(text);
         for _ in 0..part_count {

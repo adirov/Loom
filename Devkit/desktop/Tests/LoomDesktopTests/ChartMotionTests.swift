@@ -1,12 +1,13 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
-import LoomCore
+@testable import LoomCore
 import XCTest
 
 final class ChartMotionTests: ScreenTestCase {
     override var size: CGSize { CGSize(width: 400, height: 340) }
     private var now = 0.0
+    override func setUp() { super.setUp(); prepareDesktopText() }
 
     private func open(_ type: String = "line", chart: String = "", bound: Bool = true, names: [String] = ["Joined", "Left"]) throws -> Screen {
         let days = (0..<11).map { "\(1_704_067_200 + $0 * 86_400).0" }.joined(separator: ", ")
@@ -28,78 +29,80 @@ final class ChartMotionTests: ScreenTestCase {
             ChartPreview(type: .\(type), series: series, x: days\(bound ? ", range: $range, visible: $visible" : "")).height(48).fillWidth()
             ChartLegend(series: series\(bound ? ", visible: $visible" : "")).fillWidth()
         }
-        """)
+        """, held: true)
         now = 0
         screen.frame(size, scale: 2, time: 0)
         return screen
     }
 
     private func run(_ screen: Screen, frames: Int) {
-        for _ in 0..<frames {
-            now += 1.0 / 60
-            screen.frame(size, scale: 2, time: now)
-        }
+        for _ in 0..<frames { now += 1.0 / 60; screen.frame(size, scale: 2, time: now) }
     }
 
-    private func find(_ screen: Screen, _ kind: NodeKind) throws -> Element {
-        try XCTUnwrap(screen.runtime.root.first(kind))
+    private typealias Plot = (isMoving: Bool, isPie: Bool, area: CGRect, target: ClosedRange<Double>, range: ClosedRange<Double>, left: ClosedRange<Double>, right: ClosedRange<Double>?, weights: [Double], piePop: [Double], leftTicks: [String], rightTicks: [String], paths: [[Double]], angles: [Double], tooltip: CGRect?)
+    private func plot(_ screen: Screen, after frames: Int = 0) throws -> Plot {
+        run(screen, frames: frames)
+        var r = try XCTUnwrap(screen.hostedPage?.observe([.string("chart"), .int(0)]))
+        func range() throws -> ClosedRange<Double> { try XCTUnwrap(r.double())...XCTUnwrap(r.double()) }
+        func numbers() throws -> [Double] { try XCTUnwrap(r.items { $0.double() }) }
+        let moves = try XCTUnwrap(r.byte()), pie = try XCTUnwrap(r.byte()), area = try XCTUnwrap(r.rect())
+        let target = try range(), shown = try range(), left = try range(), right = try XCTUnwrap(r.byte()) == 1 ? try range() : nil
+        let weights = try numbers(), pops = try numbers(), ticks = try XCTUnwrap(r.items { $0.text() }), other = try XCTUnwrap(r.items { $0.text() })
+        let paths = try (0..<XCTUnwrap(r.count())).map { _ in try numbers() }
+        return try (moves != 0, pie != 0, area, target, shown, left, right, weights, pops, ticks, other, paths, numbers(), r.rect())
     }
 
-    private func chart(_ screen: Screen) throws -> ChartState { ChartState.of(try find(screen, .chart)) }
-
-    private func plot(_ screen: Screen) throws -> ChartPlot { try chart(screen).plot(CGSize(width: 400, height: 250)) }
+    private func legend(_ screen: Screen, at time: Double? = nil) throws -> (isShaking: Bool, frames: [CGRect], shifts: [Double], visibleMask: [Bool]) {
+        var r = try XCTUnwrap(screen.hostedPage?.observe([.string("chartLegend"), .int(0), .double(time ?? now)]))
+        let shakes = try XCTUnwrap(r.byte()), chips = try (0..<XCTUnwrap(r.count())).map { _ in try (XCTUnwrap(r.rect()), XCTUnwrap(r.double()), XCTUnwrap(r.byte()) == 1) }
+        return (shakes != 0, chips.map(\.0), chips.map(\.1), chips.map(\.2))
+    }
 
     private func tapChip(_ screen: Screen, _ index: Int) throws {
-        let legend = try find(screen, .chartLegend), frame = ChartLegend.of(legend).frames(screen.type, width: 400)[index]
-        let point = CGPoint(x: frame.midX, y: 298 + frame.midY)
-        screen.click(point)
+        let frame = try XCTUnwrap(legend(screen).frames.dropFirst(index).first)
+        screen.click(CGPoint(x: frame.midX, y: 298 + frame.midY))
     }
 
     func testAChangedRangeSlidesToItsNewEnd() throws {
         let screen = try open()
         _ = screen.runtime.handle("narrow", [])
-        run(screen, frames: 1)
-        XCTAssertEqual(try plot(screen).plane.range, 0...1)
-        run(screen, frames: 3)
-        let middle = try plot(screen).plane.range.upperBound
+        XCTAssertEqual(try plot(screen, after: 1).range, 0...1)
+        let middle = try plot(screen, after: 3).range.upperBound
         XCTAssertGreaterThan(middle, 0.5)
         XCTAssertLessThan(middle, 1)
-        XCTAssertEqual(try chart(screen).range, 0...0.5)
-        run(screen, frames: 60)
-        XCTAssertEqual(try plot(screen).plane.range, 0...0.5)
-        XCTAssertFalse(try chart(screen).isMoving)
+        XCTAssertEqual(middle, 0.7032848298702995, accuracy: 1e-12)
+        XCTAssertEqual(try plot(screen).left.upperBound, 1054.9272448054494, accuracy: 1e-10)
+        XCTAssertEqual(try plot(screen).target, 0...0.5)
+        XCTAssertEqual(try plot(screen, after: 60).range, 0...0.5)
+        XCTAssertFalse(try plot(screen).isMoving)
     }
 
     func testARangeChangeBelowTheAnimationThresholdStillReachesItsTarget() throws {
         let screen = try open()
         _ = screen.runtime.handle("trim", [])
-        run(screen, frames: 1)
-        XCTAssertEqual(try plot(screen).plane.range, 0...0.99995)
-        XCTAssertFalse(try chart(screen).isMoving)
+        XCTAssertEqual(try plot(screen, after: 1).range, 0...0.99995)
+        XCTAssertFalse(try plot(screen).isMoving)
     }
 
     func testRetargetingStartsFromTheDisplayedRangeAndReducedMotionFinishesIt() throws {
         hold(LoomStandardLibrary.reduceMotionOverride, false) { LoomStandardLibrary.reduceMotionOverride = $0 }
         let screen = try open()
         _ = screen.runtime.handle("narrow", [])
-        run(screen, frames: 4)
-        let middle = try plot(screen).plane.range.upperBound
+        let middle = try plot(screen, after: 4).range.upperBound
         XCTAssertGreaterThan(middle, 0.5)
         XCTAssertLessThan(middle, 1)
         _ = screen.runtime.handle("widen", [])
-        run(screen, frames: 1)
-        let returning = try plot(screen).plane.range.upperBound
+        let returning = try plot(screen, after: 1).range.upperBound
         XCTAssertGreaterThan(returning, middle)
         XCTAssertLessThan(returning, 1)
         LoomStandardLibrary.reduceMotionOverride = true
-        run(screen, frames: 1)
-        XCTAssertEqual(try plot(screen).plane.range, 0...1)
-        XCTAssertFalse(try chart(screen).isMoving)
+        XCTAssertEqual(try plot(screen, after: 1).range, 0...1)
+        XCTAssertFalse(try plot(screen).isMoving)
     }
 
     func testChangingOnlyTheRightAxisReplotsTheSecondSeries() throws {
         func screen(dual: Bool) throws -> Screen {
-            let screen = try Screen(document: LoomCompiler.compile("""
+            let screen = try make("""
             state dual = \(dual)
             state series = [
                 ["id": "a", "name": "A", "color": "#34C759", "values": [0.0, 500.0, 1000.0]],
@@ -107,41 +110,40 @@ final class ChartMotionTests: ScreenTestCase {
             ]
             on flip() { dual = !dual }
             VStack { Chart(type: .line, series: series, x: [1.0, 2.0, 3.0], dualAxis: dual).height(250).fillWidth() }
-            """), title: "", size: size, state: [:])
+            """, held: true)
             screen.frame(size, scale: 2, time: 0)
             return screen
         }
         for dual in [false, true] {
             let current = try screen(dual: dual)
             let before = try plot(current), expected = try plot(screen(dual: !dual))
-            XCTAssertEqual(before.plane.left, expected.plane.left)
-            XCTAssertNotEqual(before.plane.right, expected.plane.right)
-            XCTAssertNotEqual(before.shapes(hovered: nil).last?.path, expected.shapes(hovered: nil).last?.path)
+            XCTAssertEqual(before.left, expected.left)
+            XCTAssertNotEqual(before.right, expected.right)
+            XCTAssertNotEqual(before.paths.last, expected.paths.last)
             _ = current.runtime.handle("flip", [])
-            run(current, frames: 1)
-            let changed = try plot(current)
+            let changed = try plot(current, after: 1)
             XCTAssertEqual(changed.rightTicks, expected.rightTicks)
-            XCTAssertEqual(changed.plane.right, expected.plane.right)
-            XCTAssertEqual(changed.shapes(hovered: nil).map(\.path), expected.shapes(hovered: nil).map(\.path))
-            XCTAssertFalse(try chart(current).isMoving)
+            XCTAssertEqual(changed.right, expected.right)
+            XCTAssertEqual(changed.paths, expected.paths)
+            XCTAssertFalse(try plot(current).isMoving)
         }
     }
 
     func testAHiddenSeriesFadesWhileTheScaleMoves() throws {
         let screen = try open(), before = try plot(screen)
         try tapChip(screen, 0)
-        run(screen, frames: 4)
-        let middle = try plot(screen)
-        XCTAssertGreaterThan(middle.plane.weights[0], 0)
-        XCTAssertLessThan(middle.plane.weights[0], 1)
-        XCTAssertEqual(middle.plane.weights[1], 1)
-        XCTAssertLessThan(middle.plane.left.upperBound, before.plane.left.upperBound)
+        let middle = try plot(screen, after: 4)
+        XCTAssertGreaterThan(middle.weights[0], 0)
+        XCTAssertLessThan(middle.weights[0], 1)
+        XCTAssertEqual(middle.weights[0], 0.40656965974059917, accuracy: 1e-12)
+        XCTAssertEqual(middle.left.upperBound, 684.0332821433237, accuracy: 1e-10)
+        XCTAssertEqual(middle.weights[1], 1)
+        XCTAssertLessThan(middle.left.upperBound, before.left.upperBound)
         XCTAssertNotEqual(middle.leftTicks, before.leftTicks)
-        run(screen, frames: 90)
-        let after = try plot(screen)
-        XCTAssertEqual(after.plane.weights, [0, 1])
-        XCTAssertLessThan(after.plane.left.upperBound, middle.plane.left.upperBound)
-        XCTAssertLessThan(after.plane.left.upperBound, 200)
+        let after = try plot(screen, after: 90)
+        XCTAssertEqual(after.weights, [0, 1])
+        XCTAssertLessThan(after.left.upperBound, middle.left.upperBound)
+        XCTAssertLessThan(after.left.upperBound, 200)
     }
 
     func testDraggingThePreviewFollowsThePointerAtOnce() throws {
@@ -149,34 +151,28 @@ final class ChartMotionTests: ScreenTestCase {
             let screen = try open(bound: bound)
             screen.down(CGPoint(x: 384, y: 274), button: 0, clicks: 1, modifiers: 0)
             screen.move(CGPoint(x: 200, y: 274), held: true)
-            run(screen, frames: 1)
-            let dragged = try plot(screen)
-            XCTAssertEqual(dragged.plane.range, 0...0.5)
-            XCTAssertFalse(try chart(screen).isMoving)
+            let dragged = try plot(screen, after: 1)
+            XCTAssertEqual(dragged.range, 0...0.5)
+            XCTAssertFalse(try plot(screen).isMoving)
             screen.up(CGPoint(x: 200, y: 274), button: 0, clicks: 1, modifiers: 0)
-            run(screen, frames: 30)
-            XCTAssertEqual(try plot(screen).plane.left, dragged.plane.left)
+            XCTAssertEqual(try plot(screen, after: 30).left, dragged.left)
         }
     }
 
     func testAHoveredPieSliceMovesOutAndBack() throws {
         let screen = try open("pie")
-        let state = try chart(screen), slice = try plot(screen).slices[0]
-        XCTAssertEqual(state.motion.piePop, [0, 0])
-        let angle = (slice.startAngle + slice.endAngle) / 2, area = try plot(screen).area
+        let initial = try plot(screen)
+        XCTAssertEqual(try plot(screen).piePop, [0, 0])
+        let angle = try XCTUnwrap(initial.angles.first), area = initial.area
         let point = CGPoint(x: area.midX + cos(angle) * 30, y: area.midY + sin(angle) * 30)
         screen.move(point, held: false)
-        run(screen, frames: 4)
-        XCTAssertGreaterThan(state.motion.piePop[0], 0)
-        XCTAssertLessThan(state.motion.piePop[0], 1)
-        run(screen, frames: 60)
-        XCTAssertEqual(state.motion.piePop, [1, 0])
-        XCTAssertFalse(state.isMoving)
+        XCTAssertGreaterThan(try plot(screen, after: 4).piePop[0], 0)
+        XCTAssertLessThan(try plot(screen).piePop[0], 1)
+        XCTAssertEqual(try plot(screen, after: 60).piePop, [1, 0])
+        XCTAssertFalse(try plot(screen).isMoving)
         screen.move(CGPoint(x: 2, y: 338), held: false)
-        run(screen, frames: 4)
-        XCTAssertGreaterThan(state.motion.piePop[0], 0)
-        run(screen, frames: 60)
-        XCTAssertEqual(state.motion.piePop, [0, 0])
+        XCTAssertGreaterThan(try plot(screen, after: 4).piePop[0], 0)
+        XCTAssertEqual(try plot(screen, after: 60).piePop, [0, 0])
     }
 
     func testTheTooltipStandsOnDevicePixels() throws {
@@ -184,42 +180,39 @@ final class ChartMotionTests: ScreenTestCase {
             let screen = try open()
             screen.move(CGPoint(x: 53, y: 120), held: false)
             screen.frame(size, scale: scale, time: 1)
-            XCTAssertEqual(try XCTUnwrap(chart(screen).tooltip).minX, x, accuracy: 1e-9)
+            XCTAssertEqual(try XCTUnwrap(plot(screen).tooltip).minX, x, accuracy: 1e-9)
         }
     }
 
     func testAPointerAtRestGetsItsTooltipAgainWhenAPieOpensOrTheRangeChanges() throws {
         for (type, extra, change) in [("line", "", "raise"), ("percent", ", zoomToPie: true", "")] {
-            let screen = try open(type, chart: extra), state = try chart(screen), point = CGPoint(x: 240, y: 150)
+            let screen = try open(type, chart: extra), point = CGPoint(x: 240, y: 150)
             screen.move(point, held: false)
-            run(screen, frames: 1)
-            XCTAssertNotNil(state.tooltip)
+            XCTAssertNotNil(try plot(screen, after: 1).tooltip)
             if change.isEmpty {
                 screen.click(point)
-                XCTAssertEqual(state.shownType, .pie)
+                XCTAssertTrue(try plot(screen).isPie)
             } else {
                 _ = screen.runtime.handle(change, [])
             }
-            run(screen, frames: 40)
-            XCTAssertNotNil(state.tooltip, type)
+            XCTAssertNotNil(try plot(screen, after: 40).tooltip, type)
         }
     }
 
     func testAPointerThatCameWhileTheChartLoadedGetsItsTooltipWhenItIsReady() throws {
-        let screen = try open(chart: ", loading: range[1] < 1"), state = try chart(screen)
+        let screen = try open(chart: ", loading: range[1] < 1")
         _ = screen.runtime.handle("narrow", [])
         run(screen, frames: 1)
         screen.move(CGPoint(x: 240, y: 150), held: false)
         run(screen, frames: 1)
         _ = screen.runtime.handle("widen", [])
-        run(screen, frames: 30)
-        XCTAssertNotNil(state.tooltip)
+        XCTAssertNotNil(try plot(screen, after: 30).tooltip)
     }
 
     func testTheTooltipNamesTheDayUnderARestingPointerWhileTheRangeMoves() throws {
-        let screen = try open(), state = try chart(screen), area = try plot(screen).area, pointer = CGPoint(x: 126.4, y: 120)
+        let screen = try open(), area = try plot(screen).area, pointer = CGPoint(x: 126.4, y: 120)
         func expectTheTooltip(within distance: CGFloat, of x: CGFloat, line: UInt = #line) throws {
-            let box = try XCTUnwrap(state.tooltip)
+            let box = try XCTUnwrap(plot(screen).tooltip)
             XCTAssertLessThan(min(abs(box.minX - 8 - x), abs(box.maxX + 8 - x)), distance, "\(box) \(x)", line: line)
         }
         screen.move(pointer, held: false)
@@ -227,30 +220,29 @@ final class ChartMotionTests: ScreenTestCase {
         try expectTheTooltip(within: 1, of: area.minX + 0.3 * area.width)
         _ = screen.runtime.handle("narrow", [])
         for _ in 0..<90 {
-            run(screen, frames: 1)
-            let range = try plot(screen).plane.range, day = 0.1 * area.width / (range.upperBound - range.lowerBound)
+            let range = try plot(screen, after: 1).range, day = 0.1 * area.width / (range.upperBound - range.lowerBound)
             try expectTheTooltip(within: day / 2 + 1, of: pointer.x)
         }
-        XCTAssertEqual(try plot(screen).plane.range, 0...0.5)
+        XCTAssertEqual(try plot(screen).range, 0...0.5)
         try expectTheTooltip(within: 1, of: area.minX + 0.2 * area.width)
     }
 
     func testTheLastVisibleSeriesShakesItsChip() throws {
-        let screen = try open(), legend = ChartLegend.of(try find(screen, .chartLegend))
+        let screen = try open()
         try tapChip(screen, 0)
         run(screen, frames: 60)
-        XCTAssertEqual(legend.shift(1, at: now), 0)
+        XCTAssertEqual(try legend(screen, at: now).shifts[1], 0)
         try tapChip(screen, 1)
-        XCTAssertEqual(legend.state.visibleMask, [false, true])
+        XCTAssertEqual(try legend(screen).visibleMask, [false, true])
         run(screen, frames: 1)
         let start = now
-        XCTAssertEqual(legend.shift(1, at: start), 0)
-        XCTAssertEqual(legend.shift(1, at: start + 0.28 / 6), -5, accuracy: 1e-6)
-        XCTAssertEqual(legend.shift(1, at: start + 0.28 / 4), 0, accuracy: 1e-6)
-        XCTAssertEqual(legend.shift(1, at: start + 0.28 / 3), 5, accuracy: 1e-6)
-        XCTAssertEqual(legend.shift(0, at: start + 0.28 / 3), 0)
+        XCTAssertEqual(try legend(screen, at: start).shifts[1], 0)
+        XCTAssertEqual(try legend(screen, at: start + 0.28 / 6).shifts[1], -5, accuracy: 1e-6)
+        XCTAssertEqual(try legend(screen, at: start + 0.28 / 4).shifts[1], 0, accuracy: 1e-6)
+        XCTAssertEqual(try legend(screen, at: start + 0.28 / 3).shifts[1], 5, accuracy: 1e-6)
+        XCTAssertEqual(try legend(screen, at: start + 0.28 / 3).shifts[0], 0)
         run(screen, frames: 20)
-        XCTAssertFalse(legend.isShaking)
+        XCTAssertFalse(try legend(screen).isShaking)
     }
 
     func testChartsJumpWithReducedMotionOrWithoutAnimation() throws {
@@ -260,34 +252,31 @@ final class ChartMotionTests: ScreenTestCase {
             LoomStandardLibrary.reduceMotionOverride = reduced
             let screen = try open(chart: reduced ? "" : ", animated: false")
             _ = screen.runtime.handle("narrow", [])
-            run(screen, frames: 1)
-            XCTAssertEqual(try plot(screen).plane.range, 0...0.5)
+            XCTAssertEqual(try plot(screen, after: 1).range, 0...0.5)
             try tapChip(screen, 0)
-            run(screen, frames: 1)
-            XCTAssertEqual(try plot(screen).plane.weights, [0, 1])
-            XCTAssertFalse(try self.chart(screen).isMoving)
+            XCTAssertEqual(try plot(screen, after: 1).weights, [0, 1])
+            XCTAssertFalse(try self.plot(screen).isMoving)
         }
     }
 
     func testChangedValuesAreDrawnWithinTheSameScale() throws {
-        let screen = try open(), before = try plot(screen).shapes(hovered: nil).map(\.path)
+        let screen = try open(), before = try plot(screen).paths
         _ = screen.runtime.handle("raise", [])
-        run(screen, frames: 1)
-        XCTAssertNotEqual(try plot(screen).shapes(hovered: nil).map(\.path), before)
-        XCTAssertFalse(try chart(screen).isMoving)
+        XCTAssertNotEqual(try plot(screen, after: 1).paths, before)
+        XCTAssertFalse(try plot(screen).isMoving)
     }
 
     func testALegendWithOneSeriesHasNoChips() throws {
         let screen = try open(names: ["Joined"])
-        XCTAssertEqual(ChartLegend.of(try find(screen, .chartLegend)).frames(screen.type, width: 400), [])
+        XCTAssertEqual(try legend(screen).frames, [])
     }
 
     func testAChartWithAnErrorKeepsTheHeightOfItsCard() throws {
-        let screen = try Screen(document: LoomCompiler.compile("""
+        let screen = try make("""
         VStack { Chart(type: .line, series: [], x: [], error: "No data").fillWidth() }
-        """), title: "", size: size, state: [:])
+        """, held: true)
         screen.frame(size, scale: 1, time: 0)
-        XCTAssertEqual(try find(screen, .chart).frame.height, 338)
+        XCTAssertEqual(try XCTUnwrap(screen.runtime.root.first(.chart)).frame.height, 338)
     }
 }
 

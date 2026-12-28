@@ -127,6 +127,10 @@ impl<'a> PagePaint<'a> {
         }
     }
 
+    pub fn shown_image_name(&self, layout: &PageLayout, layer: &DisplayLayer) -> Result<std::borrow::Cow<'a, str>, Error> {
+        self.text(last(self.properties(layer)?, layout.state_image(layer.element).unwrap_or(29)))
+    }
+
     pub fn image(
         &self,
         layout: &PageLayout,
@@ -146,7 +150,7 @@ impl<'a> PagePaint<'a> {
             return Err(Error::Index);
         }
         let props = self.properties(layer)?;
-        let name = self.text(last(props, layout.state_image(layer.element).unwrap_or(29)))?;
+        let name = self.shown_image_name(layout, layer)?;
         let mode = self.text(last(props, 126))?;
         let placement = crate::placement::Placement::parse(&mode).unwrap_or_default();
         let paint = layout.paint(layer.element);
@@ -219,7 +223,8 @@ impl<'a> PagePaint<'a> {
             height: (frame.height - padding.vertical()).max(0.),
         };
         let target = inset(node.frame);
-        let request = crate::runtime::Size { width: target.width, height: target.height };
+        let [width, height] = layout.asked_size(layer.element).unwrap_or([target.width, target.height]);
+        let request = crate::runtime::Size { width, height };
         Ok((inset(layer.frame), request))
     }
 
@@ -286,7 +291,7 @@ impl<'a> PagePaint<'a> {
         drawing: &crate::drawing::Scene,
         include_held: bool,
         wanted: impl Fn(Kind) -> bool,
-        mut visit: impl FnMut(Kind, DisplayLayer, crate::geometry::Affine, f64, bool, bool) -> Result<(), Error>,
+        mut visit: impl FnMut(usize, Kind, DisplayLayer, crate::geometry::Affine, f64, bool, bool) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let mut transform = crate::geometry::Affine::IDENTITY;
         let mut opacity = 1.;
@@ -372,7 +377,7 @@ impl<'a> PagePaint<'a> {
                         ops: 0,
                     };
                     let held = index < hidden_until && !layout.prepares_entering_media();
-                    visit(kind, layer, transform, opacity, held, index < projected_until)?;
+                    visit(index, kind, layer, transform, opacity, held, index < projected_until)?;
                 }
                 _ => {}
             }
@@ -388,7 +393,7 @@ impl<'a> PagePaint<'a> {
     ) -> Result<Vec<PresentedMedia<'a>>, Error> {
         let mut found = Vec::new();
         if let Some(drawing) = display.drawing() {
-            self.visit_controls(layout, drawing, include_held, |kind| kind == Kind::Media, |_, layer, transform, opacity, held, _| {
+            self.visit_controls(layout, drawing, include_held, |kind| kind == Kind::Media, |_, _, layer, transform, opacity, held, _| {
                 if let Some(slot) = self.media_slot(&layer)? {
                     found.push(PresentedMedia { held, layer, slot, transform, opacity });
                 }

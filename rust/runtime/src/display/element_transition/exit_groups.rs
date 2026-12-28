@@ -173,7 +173,7 @@ impl Sample {
         (pose, inner.then(about(scale, center)).then(Affine::moved(pose.offset.x, pose.offset.y)))
     }
 
-    fn painted_at(&self, commands: &[Command]) -> usize {
+    pub fn painted_at(&self, commands: &[Command]) -> usize {
         let end = || commands.iter().rev().find_map(|command| match command.step {
             Step::Group { effect: Effect::Clip(_) | Effect::Opacity(_) | Effect::Blur(_) | Effect::Transform(_), end }
                 if Some(command.element) == self.host => Some(end as usize),
@@ -778,8 +778,9 @@ impl ExitGroups {
         self.leaving_hosts.dedup();
     }
 
+    #[inline(always)]
     pub(crate) fn dresses(&self, element: u32) -> bool {
-        self.dresses.binary_search(&element).is_ok()
+        !self.dresses.is_empty() && self.dresses.binary_search(&element).is_ok()
     }
 
     pub fn spaces(&self, commands: &[Command]) -> Vec<(Range<usize>, Affine)> {
@@ -1274,7 +1275,7 @@ impl ExitGroups {
                     Some((at..end, ExitOpacity::eased(track, now).filter(|_| leaves)?))
                 }));
             }
-            self.follow(page, commands, changed);
+            self.follow(page, commands, turns, changed);
         }
         if !self.samples.is_empty() {
             self.places.sort_by_key(|place| place.start);
@@ -1313,7 +1314,7 @@ impl ExitGroups {
         self.rebuild_leaving_hosts();
     }
 
-    fn follow(&mut self, page: &PageLayout, commands: &[Command], changed: bool) {
+    fn follow(&mut self, page: &PageLayout, commands: &[Command], origins: &[(usize, [f64; 2])], changed: bool) {
         let movers = &page.movers;
         let was = std::mem::replace(&mut self.known, [movers.runs, commands.len()]);
         let turned = was != self.known || changed || movers.is_turned || !movers.glides || self.slides.is_turned();
@@ -1334,7 +1335,7 @@ impl ExitGroups {
         self.memory.stir(page);
         for source in &mut self.sources {
             source.slides = if movers.glides && self.memory.is_stirred(source.element) {
-                slides.capture(page, commands, source.start..source.end, source.element, source.is_carried())
+                slides.capture(page, commands, origins, source.start..source.end, source.element, source.is_carried())
             } else {
                 0..0
             };

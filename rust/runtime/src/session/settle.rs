@@ -51,6 +51,7 @@ impl FrameState {
             slots,
             instances,
             properties,
+            deferred_changes,
             locals,
             ..
         } = self;
@@ -70,6 +71,11 @@ impl FrameState {
                 *value = sweep.value(*value);
             }
             for value in list.window.before.iter_mut().map(|before| &mut before.1) {
+                *value = sweep.value(*value);
+            }
+        }
+        if let Some(changes) = deferred_changes {
+            for value in changes.values_mut() {
                 *value = sweep.value(*value);
             }
         }

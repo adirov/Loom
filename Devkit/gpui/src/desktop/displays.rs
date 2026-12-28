@@ -1,4 +1,7 @@
-use super::place::{LoomWindowPlace, SCREENS, Screen};
+use super::{
+    panes,
+    place::{self, LoomWindowPlace, SCREENS, Screen},
+};
 use display_info::DisplayInfo;
 use gpui::{App, DisplayId, point, px};
 use safer_ffi::prelude::*;
@@ -103,6 +106,16 @@ fn displays() -> Vec<(String, LoomDisplay)> {
         .collect()
 }
 
+fn tell_windows(cx: &mut App) {
+    for handle in panes::windows() {
+        let _ = handle.update(cx, |_, window, cx| {
+            panes::enter(window);
+            place::tell_work_area(panes::current(), window, cx);
+            place::moved(window, cx);
+        });
+    }
+}
+
 pub fn watch(cx: &mut App) {
     cx.observe_displays(|_, cx| {
         let burst = BURST.get() + 1;
@@ -113,6 +126,7 @@ pub fn watch(cx: &mut App) {
                 && let Some(changed) = CHANGED.get()
             {
                 changed();
+                cx.update(tell_windows);
             }
         })
         .detach();
@@ -154,8 +168,57 @@ pub fn loom_displays_list(display: extern "C" fn(char_p::Raw, LoomDisplay)) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{sync::mpsc, thread};
+    use crate::desktop::window::screen_view;
+    use gpui::{Bounds, Pixels, TestAppContext, size};
+    use std::{cell::RefCell, sync::mpsc, thread};
     use winsafe::SetLastError;
+
+    fn area(x: f32, width: f32, height: f32) -> Bounds<Pixels> {
+        Bounds::new(point(px(x), px(0.)), size(px(width), px(height)))
+    }
+
+    #[test]
+    fn every_window_learns_its_work_area_and_corner_once_the_app_has_arranged_the_screens() {
+        thread_local! {
+            static AREAS: RefCell<Vec<(u32, [f32; 3])>> = const { RefCell::new(Vec::new()) };
+            static CORNERS: RefCell<Vec<f32>> = const { RefCell::new(Vec::new()) };
+        }
+        extern "C" fn told(id: u32, area: LoomWindowPlace) {
+            AREAS.with_borrow_mut(|areas| areas.push((id, [area.x, area.width, area.height])));
+        }
+        extern "C" fn moved(x: f32, _: f32) {
+            CORNERS.with_borrow_mut(|corners| corners.push(x));
+        }
+        fn arrange(x: f32, width: f32, height: f32) {
+            let (frame, work) = (area(x, width, height), area(x, width, height - 40.));
+            SCREENS.set(vec![Screen { id: DisplayId::new(1), frame, work, offset: point(px(-x), px(0.)) }]);
+        }
+        extern "C" fn changed() {
+            arrange(2560., 1280., 720.);
+        }
+        place::loom_host_on_work_area(told);
+        place::loom_host_on_corner(moved);
+        loom_displays_observe(changed);
+        arrange(1920., 1920., 1080.);
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
+        cx.update(watch);
+        let windows = [0, 1].map(|_| cx.open_window(size(px(480.), px(320.)), screen_view));
+        assert_eq!(AREAS.take(), [0, 1].map(|id| (id, [1920., 1920., 1040.])));
+        for window in windows {
+            window.update(&mut cx, |_, window, cx| {
+                panes::enter(window);
+                place::moved(window, cx);
+            }).unwrap();
+        }
+        let corners = CORNERS.take();
+        cx.platform().simulate_display_added(DisplayId::new(2), None);
+        cx.advance_clock(SETTLE);
+        cx.run_until_parked();
+        assert_eq!(AREAS.take(), [0, 1].map(|id| (id, [2560., 1280., 680.])));
+        assert_eq!(corners.len(), 2);
+        assert_eq!(CORNERS.take(), corners.iter().map(|x| x + 640.).collect::<Vec<_>>());
+        SCREENS.take();
+    }
 
     #[test]
     fn a_device_without_monitors_is_named_after_an_unrelated_error() {

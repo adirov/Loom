@@ -25,12 +25,13 @@ def answer(program, steps):
 
 def main(program, recorder=None):
     path = FIXTURES / "switches-swift.txt"
+    played = list(scripts(path.read_text(encoding="utf-8")))
+    compiled = None
     if recorder:
         with tempfile.TemporaryDirectory() as temp:
             bundle = Path(temp) / "page"
             subprocess.run([recorder, "prepare", FIXTURES / "switches.loom", bundle], check=True)
-            (FIXTURES / "switches.txt").write_text((bundle / "page.loomb").read_bytes().hex() + "\n", encoding="utf-8")
-    played = list(scripts(path.read_text(encoding="utf-8").replace(" |", " | ")))
+            compiled = (bundle / "page.loomb").read_bytes().hex() + "\n"
     with ThreadPoolExecutor(os.cpu_count()) as pool:
         lines = []
         for name, events in played:
@@ -38,6 +39,8 @@ def main(program, recorder=None):
             answers = pool.map(lambda one: answer(program, one), steps)
             lines += [f"# {name}", *(f"{event} |{text}" for event, text in zip(events, answers))]
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    if compiled is not None:
+        (FIXTURES / "switches.txt").write_text(compiled, encoding="utf-8")
 
 
 if __name__ == "__main__":

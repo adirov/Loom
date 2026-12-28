@@ -146,7 +146,8 @@ pub fn loom_image_derived_exists(image: DerivedImage) -> bool {
 
 #[ffi_export]
 pub fn loom_image_close_derived(image: DerivedImage) {
-    STORE.with_borrow_mut(|s| {
+    let _ = STORE.try_with(|s| {
+        let mut s = s.borrow_mut();
         if let Some(index) = image.live_index(&s.items) {
             s.release(index);
         }

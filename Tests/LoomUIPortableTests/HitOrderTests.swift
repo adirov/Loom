@@ -11,7 +11,7 @@ final class HitOrderTests: XCTestCase {
 
     private struct Page {
         let runtime: LoomRuntime
-        private let engine = LayoutEngine(measurer: FixedTextMeasurer())
+        private let engine = LoomHostLayout(measurer: FixedTextMeasurer())
 
         init(_ source: String, rightToLeft: Bool = false) throws {
             runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app)
@@ -21,7 +21,7 @@ final class HitOrderTests: XCTestCase {
 
         func layout() {
             _ = runtime.flush()
-            engine.layout(runtime.root, in: CGSize(width: 200, height: 200))
+            engine.placePage(runtime, in: CGSize(width: 200, height: 200))
         }
 
         func rows(_ indices: Range<Int>) throws -> Element {

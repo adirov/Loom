@@ -133,6 +133,26 @@ impl RoundMask {
         mask
     }
 
+    pub fn segments(&self) -> Option<&Segments> {
+        self.tracks.iter().flatten().next().map(|(_, segments)| segments)
+    }
+
+    pub fn can_play(&self) -> bool {
+        let Some(keys) = self.segments() else { return false };
+        if !keys.covers_all() || keys.keys().windows(2).any(|w| w[0] >= w[1]) || self.tracks.iter().flatten().any(|(_, segments)| segments != keys)
+            || self.is_inverted && (self.smooth != Some(false) || keys.keys().len() > 256)
+        {
+            return false;
+        }
+        let [width, height, radius, ..] = &self.tracks;
+        let Some((radii, _)) = radius else { return !self.is_inverted };
+        let (Some((w, _)), Some((h, _))) = (width, height) else { return false };
+        radii.iter().enumerate().all(|(i, &r)| {
+            2. * r <= w[i].min(h[i]) && (!self.is_inverted || r > 0.)
+                && keys.curve(i).is_none_or(|[_, a, _, b]| (0.0..=1.).contains(&a) && (0.0..=1.).contains(&b))
+        })
+    }
+
     pub fn sample(&self, progress: Option<f64>, size: [f64; 2]) -> Window {
         let [width, height, radius, x, y] = std::array::from_fn(|at| {
             let (values, segments) = self.tracks[at].as_ref()?;
@@ -179,6 +199,14 @@ impl RectMask {
             })
             .collect();
         Self { frames, segments }
+    }
+
+    pub fn can_play(&self) -> bool {
+        self.segments.covers_all() && self.segments.keys().windows(2).all(|w| w[0] < w[1]) && self.frames.iter().flatten().all(|v| v.abs() <= FARTHEST)
+    }
+
+    pub fn segments(&self) -> &Segments {
+        &self.segments
     }
 
     pub fn sample(&self, progress: Option<f64>) -> Option<Window> {

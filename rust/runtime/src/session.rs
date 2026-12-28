@@ -234,6 +234,7 @@ pub enum Event<'a> {
     Refresh,
     Animate(Curve),
     Clock(f64),
+    WindowClock(f64),
     Timer(u64),
     #[cfg(feature = "probe")]
     ClockLimited {
@@ -283,6 +284,8 @@ pub enum Event<'a> {
         value: Input<'a>,
     },
     Action(ActionId, &'a [Input<'a>]),
+    UserAction(ActionId, &'a [Input<'a>], &'a str),
+    UserActivation { instance: u32, property: u16, arguments: &'a [Input<'a>] },
     ActionFor(ActionId, &'a [Input<'a>], &'a str),
     Handler(&'a str, &'a [Input<'a>]),
     SourceHandler {
@@ -325,6 +328,8 @@ pub struct EvaluatedProperty {
 
 #[derive(Default)]
 struct FrameState {
+    search_row: bool,
+    search_state: Option<u64>,
     hovered: appearance::Hovered,
     views: Vec<appearance::View>,
     local_plan: Option<locals::Plan>,
@@ -334,6 +339,7 @@ struct FrameState {
     written: Vec<SlotId>,
     moved: moved_rows::MovedRows,
     watches: Vec<changes::Watch>,
+    deferred_changes: Option<Box<changes::Prior>>,
     changed: Option<Vec<u32>>,
     altered: Option<Vec<u32>>,
     rearranged: Option<Rearranged>,
@@ -506,6 +512,7 @@ pub struct Session<'a> {
     compact_at: usize,
     settled: settle::Settled,
     projecting: bool,
+    projects_changes: bool,
     environment_revision: u64,
     slot_revisions: Vec<u64>,
     last_list_edit: Option<patch_rows::ListRevision>,
@@ -884,7 +891,7 @@ impl<'a> Turn<'a, '_> {
         row: Option<(u32, Value)>,
     ) -> Result<u32> {
         self.budget.charge(1 + locals.len())?;
-        if self.state.instances.len() >= 100_000 + self.state.leaving {
+        if self.state.instances.len() >= self.hosts.element_limit + self.state.leaving {
             return Err(Error::Limit("element count"));
         }
         let id = self.state.instances.len() as u32;
@@ -1311,7 +1318,9 @@ impl<'a> Turn<'a, '_> {
                     }
                     #[cfg(feature = "probe")]
                     let clock_order = self.next_clock_order()?;
+                    self.state.animation_ms = self.state.animation_ms.max(self.animation_ms);
                     self.state.effects.push(Effect::Action {
+                        direct: false,
                         function: call.function,
                         args,
                         #[cfg(feature = "probe")]
@@ -1337,7 +1346,8 @@ impl<'a> Turn<'a, '_> {
                         result?;
                     } else {
                         self.journal(Moment::Emitted { name: label, arguments: &args });
-                        self.state.effects.push(Effect::Emit { name, args });
+                        self.state.animation_ms = self.state.animation_ms.max(self.animation_ms);
+                        self.state.effects.push(Effect::Emit { name, args, direct: false });
                     }
                 }
                 ActionOp::Toggle(id) => {
@@ -1495,6 +1505,9 @@ impl<'a> Session<'a> {
             .as_deref_mut()
             .and_then(|env| env.opening_sources.take());
         let mut hosts = Hosts::resolve(&document, bindings)?;
+        if let Some(limit) = environment.as_ref().and_then(|env| env.element_limit) {
+            hosts.element_limit = limit;
+        }
         hosts.environment = environment;
         if !live_sources
             && document
@@ -1608,6 +1621,7 @@ impl<'a> Session<'a> {
             settled: settle::Settled::new(&frame.arena, imported.0, imported.1),
             compact_at: frame.arena.compaction_threshold(),
             projecting: false,
+            projects_changes: false,
             environment_revision: 1,
             slot_revisions: vec![1; document.slots.len()],
             last_list_edit: None,
@@ -1652,6 +1666,10 @@ impl<'a> Session<'a> {
                 })
                 .collect::<Result<Vec<_>>>()?;
             let mut budget = Budget::for_trust(self.trust);
+            if expr.0 as usize >= self.document.program.expressions.len() {
+                return Err(Error::InvalidReference);
+            }
+            let span = crate::probe::evaluation(expr);
             let value = Machine {
                 hosts: &self.hosts,
                 document: &self.document,
@@ -1663,6 +1681,7 @@ impl<'a> Session<'a> {
                 stack: &mut Vec::new(),
             }
             .eval(expr, &locals)?;
+            drop(span);
             budget.check_time()?;
             read(self.values(), value)
         }));
@@ -1760,6 +1779,13 @@ impl<'a> Session<'a> {
                 session.step(&[Event::Handler("tick", &[Input::Double(elapsed)])])?;
             }
             Ok(())
+        })
+    }
+
+    pub(crate) fn physics_sources(&self) -> impl Iterator<Item = (SlotId, u64, &str, &[Value])> {
+        self.document.sources.iter().zip(&self.frame.subscriptions).filter_map(|(source, sub)| {
+            let name = self.document.constants.string(self.document.functions[source.call.function as usize])?;
+            matches!(name, "p2d.position" | "p2d.angle" | "p2d.positions").then_some((source.slot, sub.generation, name, sub.args.as_slice()))
         })
     }
 
@@ -1863,6 +1889,18 @@ impl<'a> Session<'a> {
             .map(|delivery| (delivery.time, delivery.order))
     }
 
+    fn record_positions(values: Values<'_>, old: Value, new: Value) -> Vec<usize> {
+        let (Value::Record(a), Value::Record(b)) = (old, new) else { return Vec::new() };
+        let (Ok((ka, a)), Ok((kb, b))) = (values.record(a), values.record(b)) else { return Vec::new() };
+        if ka.len() != kb.len() || ka.len() > 256 { return Vec::new() }
+        let mut positions = Vec::new();
+        for (i, (&x, &y)) in a.iter().zip(b).enumerate() {
+            if ka[i] != kb[i] && values.string(ka[i]).ok() != values.string(kb[i]).ok() { return Vec::new() }
+            if !matches!(values.equivalent(x, y), Ok(true)) { positions.push(i); }
+        }
+        positions
+    }
+
     fn set_scalar_tree(&mut self, slot: SlotId, input: Write<'_>) -> Result<bool> {
         let index = slot.0 as usize;
         let old = *self.frame.slots.get(index).ok_or(Error::InvalidReference)?;
@@ -1902,6 +1940,9 @@ impl<'a> Session<'a> {
                 {
                     unchanged = !matches!(input, Write::Handler { .. });
                     return Ok(None);
+                }
+                if self.frame.edit_positions.is_some() {
+                    self.frame.edit_positions = Some(Self::record_positions(turn.values(), old, value));
                 }
                 turn.state.list_nodes.remove(&slot);
                 turn.state.slots[index] = value;
@@ -1969,10 +2010,30 @@ impl<'a> Session<'a> {
         self.dispatch(events, &[])
     }
 
-    pub fn step_with_positions(&mut self, events: &[Event<'_>]) -> Result<Vec<usize>> {
-        self.frame.edit_positions = Some(Vec::new());
-        let result = self.step(events);
+    pub fn step_at(&mut self, now: f64, mut events: Vec<Event<'_>>, hosted: bool, tracing: bool, track_positions: bool) -> Result<Vec<usize>> {
+        let previous = self.frame.pending.now;
+        if !now.is_finite() || now < previous {
+            return Err(Error::InvalidReference);
+        }
+        let timers = std::mem::replace(&mut self.frame.timers.hosted, hosted);
+        let handlers = std::mem::replace(&mut self.frame.records_handlers, tracing);
+        self.frame.edit_positions = track_positions.then(Vec::new);
+        let result = if events.is_empty() {
+            self.step(&[Event::WindowClock(now)])
+        } else {
+            if self.next_deadline().is_some_and(|due| due <= now) {
+                events.insert(0, Event::WindowClock(now));
+            } else {
+                self.frame.pending.now = now;
+            }
+            self.step(&events)
+        };
         let positions = self.frame.edit_positions.take().unwrap_or_default();
+        if result.is_err() {
+            self.frame.pending.now = previous;
+            self.frame.timers.hosted = timers;
+            self.frame.records_handlers = handlers;
+        }
         result.map(|()| positions)
     }
 
@@ -2007,7 +2068,7 @@ impl<'a> Session<'a> {
 
     pub fn activate_sources(&mut self) -> Result<()> {
         if self.live_sources {
-            return Ok(());
+            return self.step(&[]);
         }
         self.live_sources = true;
         if let Err(error) = self.step(&[Event::Refresh]) {
@@ -2019,10 +2080,6 @@ impl<'a> Session<'a> {
 
     pub fn awaiting(&self, request: u64, branch: u8) -> bool {
         self.frame.pending.waiting(request, branch)
-    }
-
-    pub fn record_handlers(&mut self, enabled: bool) {
-        self.frame.records_handlers = enabled;
     }
 
     pub fn accepts_callback(&self, event: &Event<'_>) -> bool {
@@ -2056,7 +2113,7 @@ impl<'a> Session<'a> {
     fn run(&mut self, events: &[Event<'_>], leaving: &[&appearance::View], keep_rows: bool) -> Result<()> {
         let idle = match events {
             [] => true,
-            [Event::Clock(time)] => {
+            [Event::Clock(time) | Event::WindowClock(time)] => {
                 if !time.is_finite() || *time < self.frame.pending.now {
                     return Err(Error::InvalidReference);
                 }
@@ -2162,6 +2219,12 @@ impl<'a> Session<'a> {
             };
             next.edit_positions = self.frame.edit_positions.as_ref().map(|_| Vec::new());
             next.records_handlers = self.frame.records_handlers;
+            if self.projects_changes
+                && !self.frame.watches.is_empty()
+                && events.iter().any(|e| matches!(e, Event::Set(..)))
+            {
+                next.deferred_changes = Some(Box::default());
+            }
             let mark = next.arena.mark();
             let imported = next.arena.used_bytes();
             if !reuse {
@@ -2379,6 +2442,7 @@ impl<'a> Session<'a> {
         for event in events {
             turn.budget.charge(1)?;
             turn.target = None;
+            let start = turn.state.effects.len();
             match *event {
                 Event::Rows(id, ref range) | Event::RowsWith(id, ref range, _) => {
                     let list = self.frame.lists.get(&id).ok_or(Error::InvalidReference)?;
@@ -2437,7 +2501,8 @@ impl<'a> Session<'a> {
                         turn.action(action, &mut view.locals, 0)?;
                     }
                 }
-                Event::Clock(time) => turn.advance(time, None, None)?,
+                Event::Clock(time) => turn.advance(time, None, None, false)?,
+                Event::WindowClock(time) => turn.advance(time, None, None, true)?,
                 Event::Timer(id) => {
                     if turn.state.timers.accepts(id) { turn.fire_timer(id)?; }
                 }
@@ -2449,7 +2514,7 @@ impl<'a> Session<'a> {
                     remaining,
                 } => {
                     let mut budget = limit;
-                    turn.advance(time, before_order, Some(&mut budget))?;
+                    turn.advance(time, before_order, Some(&mut budget), false)?;
                     remaining.store(budget, std::sync::atomic::Ordering::Relaxed);
                 }
                 Event::Reply {
@@ -2487,9 +2552,13 @@ impl<'a> Session<'a> {
                 }
                 Event::Set(slot, input) => {
                     let value = input.value(&self.document.constants, &mut turn.state.arena)?;
+                    if turn.state.edit_positions.is_some() {
+                        let old = *turn.state.slots.get(slot.0 as usize).ok_or(Error::InvalidReference)?;
+                        turn.state.edit_positions = Some(Self::record_positions(turn.values(), old, value));
+                    }
                     turn.assign(slot, value)?;
                 }
-                Event::Action(action, arguments) | Event::ActionFor(action, arguments, _) => {
+                Event::Action(action, arguments) | Event::ActionFor(action, arguments, _) | Event::UserAction(action, arguments, _) => {
                     if arguments.len() > 255 {
                         return Err(Error::Limit("action locals"));
                     }
@@ -2497,8 +2566,13 @@ impl<'a> Session<'a> {
                         .iter()
                         .map(|v| v.value(&self.document.constants, &mut turn.state.arena))
                         .collect::<Result<Vec<_>>>()?;
-                    let owner = if let Event::ActionFor(_, _, owner) = *event { Some(owner) } else { None };
-                    turn.action_for(action, &mut locals, 0, owner)?;
+                    let owner = if let Event::ActionFor(_, _, owner) | Event::UserAction(_, _, owner) = *event { Some(owner) } else { None };
+                    match turn.action_for(action, &mut locals, 0, owner) {
+                        Err(Error::Limit(limit @ ("timer limit" | "state memory limit"))) if owner.is_some() => {
+                            turn.state.effects.push(Effect::ActionStopped(limit));
+                        }
+                        result => result?,
+                    }
                 }
                 Event::Handler(name, args)
                 | Event::SourceHandler {
@@ -2532,7 +2606,8 @@ impl<'a> Session<'a> {
                     crate::journal::performed(turn.values(), h.action.0, Value::Null, &locals);
                     turn.action(h.action, &mut locals, 0)?;
                 }
-                Event::Activate { instance, property }
+                Event::UserActivation { instance, property, .. }
+                | Event::Activate { instance, property }
                 | Event::ActivateWith {
                     instance, property, ..
                 } => {
@@ -2567,7 +2642,7 @@ impl<'a> Session<'a> {
                         .rev()
                         .find(|p| p.key == 48)
                         .map_or(Value::Null, |p| p.value);
-                    if let Event::ActivateWith { arguments, .. } = event {
+                    if let Event::ActivateWith { arguments, .. } | Event::UserActivation { arguments, .. } = event {
                         let plain_tap = property == 35
                             && !props.iter().any(|p| {
                                 (p.key == 36 && p.action == Some(action))
@@ -2587,6 +2662,14 @@ impl<'a> Session<'a> {
                     }
                     crate::journal::performed(turn.values(), action.0, element, &locals[given..]);
                     turn.action(action, &mut locals, 0)?;
+                }
+            }
+            if matches!(event, Event::UserAction(..) | Event::UserActivation { .. }) {
+                for effect in &mut turn.state.effects[start..] {
+                    match effect {
+                        Effect::Action { direct, .. } | Effect::Await { direct, .. } | Effect::Emit { direct, .. } => *direct = true,
+                        _ => {}
+                    }
                 }
             }
         }

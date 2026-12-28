@@ -74,9 +74,9 @@ final class ListDiffFuzzTests: XCTestCase {
     func run(key: String, lazy: Bool, trust: LoomTrust, seed: UInt64) throws -> String? {
         let document = try LoomCompiler.compile("state items = []\n" + ListDiffFuzzTests.source(key: key, lazy: lazy))
         let runtime = LoomRuntime(document: document, lazy: lazy, trust: trust)
-        let engine = LayoutEngine(measurer: Measurer())
+        let engine = LoomHostLayout(measurer: Measurer())
         let size = CGSize(width: 300, height: 400)
-        engine.layout(runtime.root, in: size)
+        engine.placePage(runtime, in: size)
         var gen = Generator(state: seed &* 0x9e37_79b9_7f4a_7c15 &+ 1)
         var items: [Value] = []
         for step in 0..<60 {
@@ -131,10 +131,10 @@ final class ListDiffFuzzTests: XCTestCase {
             for (_, old, _) in before where !taken.contains(ObjectIdentifier(old)) {
                 if old.parent != nil, fe.children.contains(where: { $0 === old }) { return "step \(step): a row of a key that left is still shown" }
             }
-            engine.layout(runtime.root, in: size)
+            engine.placePage(runtime, in: size)
             if !lazy {
                 let fresh = LoomRuntime(document: document, initialState: ["items": .list(items)], lazy: lazy, trust: trust)
-                LayoutEngine(measurer: Measurer()).layout(fresh.root, in: size)
+                LoomHostLayout(measurer: Measurer()).placePage(fresh, in: size)
                 var a: [CGRect] = [], b: [CGRect] = []
                 ListDiffFuzzTests.frames(runtime.root, &a)
                 ListDiffFuzzTests.frames(fresh.root, &b)

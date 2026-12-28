@@ -3,7 +3,7 @@ use loom_game::{
     BLOCKED, Cell, CodeTable, Colliders, GID_MASK, GridPathfinder, MAX_LAYERS, MAX_OBJECTS,
     MAX_TILESETS, MapObject, TileRect, Tilemap,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 pub const CHUNK_DRAWS_PER_FRAME: usize = 6;
@@ -101,13 +101,41 @@ pub trait Physics {
     fn wake_movers(&mut self);
 }
 
+#[derive(Default)]
+struct Triggers {
+    names: Vec<Arc<str>>,
+    ids: HashMap<Arc<str>, u32>,
+}
+
+impl Triggers {
+    fn index(&mut self, name: &Arc<str>) -> u32 {
+        // All chunks clone the same Arc from the map's CodeTable for equivalent names.
+        const DIRECT: usize = 8;
+        if let Some(i) = self.names.iter().take(DIRECT).position(|known| Arc::ptr_eq(known, name)) {
+            return i as u32 + 1;
+        }
+        if let Some(&id) = self.ids.get(name) {
+            return id;
+        }
+        if self.names.len() == MAX_TRIGGERS {
+            return 0;
+        }
+        self.names.push(name.clone());
+        let id = self.names.len() as u32;
+        if self.names.len() > DIRECT {
+            self.ids.insert(name.clone(), id);
+        }
+        id
+    }
+}
+
 fn add_colliders(
     world: &mut impl Physics,
     c: &Colliders,
     layout: Layout,
     options: &Options,
     scale: f32,
-    triggers: &mut Vec<Arc<str>>,
+    triggers: &mut Triggers,
 ) -> Option<i32> {
     if c.solids.is_empty()
         && c.one_ways.is_empty()
@@ -157,18 +185,7 @@ fn add_colliders(
         );
     }
     for t in &c.triggers {
-        let index = if let Some(i) = triggers
-            .iter()
-            .position(|n| loom_strings::equal(n, &t.name))
-        {
-            i + 1
-        } else if triggers.len() < MAX_TRIGGERS {
-            triggers.push(t.name.clone());
-            triggers.len()
-        } else {
-            0
-        };
-        world.shape(id, make(t.rect, false, Some(index as u32)));
+        world.shape(id, make(t.rect, false, Some(triggers.index(&t.name))));
     }
     Some(id)
 }
@@ -182,7 +199,7 @@ pub struct Tiles {
     dirty: Vec<usize>,
     codes: Option<CodeTable>,
     blocked: Option<Vec<u8>>,
-    triggers: Vec<Arc<str>>,
+    triggers: Triggers,
     physics_scale: Option<f32>,
     cache: Cache,
 }
@@ -219,7 +236,7 @@ impl Tiles {
             dirty: (0..n).collect(),
             codes: None,
             blocked: None,
-            triggers: Vec::new(),
+            triggers: Triggers::default(),
             physics_scale: None,
             cache: Cache::default(),
         })
@@ -234,7 +251,7 @@ impl Tiles {
         self.layout
     }
     pub fn triggers(&self) -> &[Arc<str>] {
-        &self.triggers
+        &self.triggers.names
     }
     pub fn bodies(&self) -> impl Iterator<Item = i32> + '_ {
         self.slots.iter().filter_map(|s| s.body)
@@ -244,6 +261,7 @@ impl Tiles {
             return None;
         }
         self.triggers
+            .names
             .get(index.checked_sub(1)? as usize)
             .map(AsRef::as_ref)
     }

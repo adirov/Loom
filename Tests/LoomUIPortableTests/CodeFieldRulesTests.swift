@@ -13,6 +13,7 @@ final class CodeFieldRulesTests: XCTestCase {
         XCTAssertEqual(row.map { key($0) }, (0...9).map { .digit($0) })
         XCTAssertEqual(pad.map { key($0) }, (0...9).map { .digit($0) })
         XCTAssertNil(LoomKeyNames.digit(90))
+        XCTAssertEqual(["5", "\u{0665}"].map { key(0, $0) }, [.digit(5), .digit(5)])
     }
 
     func testEditingKeysMoveDeleteAndSubmit() {

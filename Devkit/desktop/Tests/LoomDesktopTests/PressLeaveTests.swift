@@ -5,7 +5,6 @@ import XCTest
 
 final class PressLeaveTests: XCTestCase {
     private let size = CGSize(width: 200, height: 100), inside = CGPoint(x: 50, y: 50), outside = CGPoint(x: 150, y: 50)
-    private var drawn: [(name: String, alpha: Double)] = []
     private var events: [String] = []
 
     private func open(_ modifiers: String = "") throws -> Screen {
@@ -17,18 +16,17 @@ final class PressLeaveTests: XCTestCase {
         """), title: "", size: size, state: [:])
         screen.clock.uptime = { 0 }
         screen.hear { name, _ in self.events.append(name) }
-        screen.draw { name, canvas, _ in
-            self.drawn.append((name, canvas.alpha))
-            return true
-        }
         _ = paint(screen, 0)
         return screen
     }
 
     private func paint(_ screen: Screen, _ time: Double) -> (name: String, alpha: Double) {
-        drawn = []
         screen.frame(size, scale: 1, time: time)
-        return drawn[0]
+        guard let art = screen.hostedPage?.presentedArt()?.first else {
+            XCTFail("Missing pressed image at \(time)")
+            return ("", .nan)
+        }
+        return (art.name, art.opacity)
     }
 
     private func press(_ screen: Screen) { screen.down(inside, button: 0, clicks: 1, modifiers: 0) }
@@ -99,10 +97,6 @@ final class PressLeaveTests: XCTestCase {
         }
         """), title: "", size: size, state: [:])
         screen.clock.uptime = { 0 }
-        screen.draw { name, canvas, _ in
-            self.drawn.append((name, canvas.alpha))
-            return true
-        }
         _ = paint(screen, 0)
         for (time, name, next) in [(1.0, "a", "b"), (5, "b", "a"), (9, "a", "b")] {
             press(screen)
@@ -123,12 +117,14 @@ final class PressLeaveTests: XCTestCase {
         let entering = paint(screen, 0.025).alpha
         XCTAssertGreaterThan(entering, 0.6)
         XCTAssertLessThan(entering, 1)
+        XCTAssertEqual(entering, 0.6790386449660573, accuracy: 1e-9)
         XCTAssertEqual(paint(screen, 0.05).alpha, 0.6, accuracy: 1e-9)
         screen.up(inside, button: 0, clicks: 1, modifiers: 0)
         XCTAssertEqual(paint(screen, 0.05).alpha, 0.6, accuracy: 1e-9)
         let leaving = paint(screen, 0.1).alpha
         XCTAssertGreaterThan(leaving, 0.6)
         XCTAssertLessThan(leaving, 1)
+        XCTAssertEqual(leaving, 0.7634042365421583, accuracy: 1e-9)
         press(screen)
         XCTAssertEqual(paint(screen, 0.1).alpha, leaving, accuracy: 1e-9)
         XCTAssertEqual(paint(screen, 0.2).alpha, 0.6, accuracy: 1e-9)

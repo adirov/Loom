@@ -1803,25 +1803,56 @@ fn drawing_document(source: &str) -> Vec<u8> {
 
 #[test]
 fn a_page_names_the_particles_that_rust_cannot_draw() {
+    use loom_runtime::display::{Effect, Mixing, Step};
     use loom_runtime::page::{Page, Surface};
     for (particles, lost) in [
         ("birthRate: 30", false),
         ("style: \"spoiler\"", false),
         ("style: \"spoiler\", revealed: true", false),
-        ("birthRate: 30, renderMode: \"additive\"", true),
-        ("birthRate: 30, engine: \"spritekit\"", true),
+        ("birthRate: 30, renderMode: \"additive\"", false),
+        ("birthRate: 30, engine: \"spritekit\"", false),
         ("birthRate: 30, image: \"fire.sks\"", true),
         ("birthRate: 30, image: \"star\", spin: 90", true),
         ("birthRate: 30).mask(\"shimmer\"", false),
-        ("birthRate: 30, renderMode: \"additive\").mask(\"shimmer\"", true),
+        ("birthRate: 30, renderMode: \"additive\").mask(\"shimmer\"", false),
     ] {
         let bytes = drawing_document(&format!("ZStack {{ Rect().frame(width: 40, height: 40).particles({particles}) }}.fillWidth().fillHeight()"));
         let surface = Surface { viewport: Size { width: 100., height: 100. }, ..Surface::default() };
         let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
         let snapshot = page.snapshot().unwrap();
         let scene = snapshot.display.drawing().unwrap();
+        if particles.contains("additive") {
+            assert!(scene.commands.iter().any(|c| matches!(c.step,
+                Step::Group { effect: Effect::Mix(Mixing::Mode { index: 17, linear: false }), .. })));
+        }
+        if particles.contains("spritekit") {
+            assert!(scene.commands.iter().any(|c| matches!(c.step,
+                Step::Fill { shell, .. } if shell.frame.width == 8. && shell.frame.height == 8.)));
+        }
         assert_eq!(scene.missing.iter().any(|&(e, key)| key == 82 && !snapshot.layout.draws_particles(e)), lost, "{particles}");
         assert_eq!(scene.missing.iter().any(|&(_, key)| key == 79), particles.contains("shimmer"), "{particles}");
+    }
+}
+
+#[test]
+fn sprite_particles_are_clipped_to_the_emitter_but_ordinary_particles_can_escape() {
+    use loom_runtime::display::{Effect, Step};
+    use loom_runtime::page::{Page, Surface};
+    for engine in ["", "engine: \"spritekit\", count: 1, "] {
+        let bytes = drawing_document(&format!(r#"ZStack {{
+            Particles({engine}birthRate: 1, lifetime: 3, velocity: 20, direction: 0, size: 8).frame(width: 40, height: 40)
+        }}.fillWidth().fillHeight()"#));
+        let surface = Surface { viewport: Size { width: 100., height: 100. }, ..Surface::default() };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+        page.step(&[], &[], Surface { now: 1., ..surface }, &mut Lines).unwrap();
+        let snapshot = page.snapshot().unwrap();
+        let scene = snapshot.display.drawing().unwrap();
+        let dot = scene.commands.iter().position(|c| matches!(c.step, Step::Fill { shell, .. }
+            if shell.frame.x == 66. && shell.frame.width == 8.)).unwrap();
+        let clipped = scene.commands[..dot].iter().any(|c| matches!(c.step,
+            Step::Group { effect: Effect::Clip(shell), end } if end as usize > dot
+                && shell.frame.x == 30. && shell.frame.y == 30. && shell.frame.width == 40. && shell.frame.height == 40.));
+        assert_eq!(clipped, !engine.is_empty());
     }
 }
 
@@ -6606,6 +6637,40 @@ HStack(spacing: 0) {
 }
 
 #[test]
+fn a_change_of_one_millisecond_is_shown_at_once() {
+    use loom_render::drawing::Step;
+    use loom_runtime::layout::tree::Kind;
+    use loom_runtime::page::{Page, Surface};
+    use loom_runtime::session::Event;
+    let bytes = compiled(r##"
+meta structuralAnimation = 0.2
+state wide = false
+state q = ""
+on turn() { withAnimation(0.001) { wide = !wide } }
+on slide() { withAnimation(0.3) { wide = !wide } }
+HStack(spacing: 0) {
+    if !wide { Rect().frame(width: 40, height: 30) }
+    SearchField(text: $q, placeholder: "Search").frame(height: 30).fillWidth()
+}.frame(width: 400, height: 30)
+"##);
+    for (handler, x) in [("turn", 0.), ("slide", 40.)] {
+        let mut surface = Surface {
+            viewport: Size { width: 400., height: 30. },
+            ..Surface::default()
+        };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        let _ = page.snapshot().unwrap();
+        surface.now = 0.05;
+        let first = page.step(&[Event::Handler(handler, &[])], &[], surface, &mut Room).unwrap();
+        let field = first.display.drawing().unwrap().commands.iter().find_map(|command| match command.step {
+            Step::Control { kind: Kind::SearchField, frame } => Some(frame.x),
+            _ => None,
+        });
+        assert_eq!(field, Some(x), "{handler}");
+    }
+}
+
+#[test]
 fn a_view_that_its_keyframes_still_hide_is_kept_for_its_exit_and_asks_for_no_pictures() {
     use loom_runtime::page::{Page, Surface};
     for (transition, kept) in [(".transition(\"|fade/1\")", true), ("", false)] {
@@ -7513,6 +7578,97 @@ ZStack(alignment: .topLeading) {
     assert!(page.takes_click(below_field, false).unwrap());
     assert!(page.foreground_hit(point).unwrap());
     assert!(page.hides_native(field).unwrap());
+}
+
+#[test]
+fn the_parts_of_a_page_share_its_steps_out_between_them() {
+    use loom_render::planes::{ABOVE, BELOW, CONTENT, Runs};
+    use loom_runtime::{display::Step, page::{Page, Surface}};
+    let source = r##"
+ZStack(alignment: .topLeading) {
+    ZStack { Rect().fill("#ffff00").frame(width: 80, height: 80) }.belowNatives()
+    ZStack(alignment: .topLeading) {
+        Rect().fill("#ff0000").frame(width: 80, height: 20)
+        Rect().fill("#00ffff").frame(width: 20, height: 20).margin(top: 40).aboveNatives()
+    }.frame(width: 80, height: 80).clip().opacity(0.5)
+}.frame(width: 80, height: 80)
+"##;
+    let bytes = compiled(source);
+    let surface = Surface { viewport: Size { width: 80., height: 80. }, ..Surface::default() };
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let snapshot = page.snapshot().unwrap();
+    let scene = snapshot.display.drawing().unwrap();
+    let mut runs = Runs::default();
+    let steps = |runs: &Runs, hides: u32| {
+        let (part, mut at, mut steps) = (runs.part(hides), 0, Vec::new());
+        while let Some(command) = scene.commands.get(at) {
+            if let Some(next) = part.and_then(|part| part.passes(at, command.step)) {
+                at = next;
+                continue;
+            }
+            if !matches!(command.step, Step::Group { .. }) {
+                steps.push(at);
+            }
+            at += 1;
+        }
+        steps
+    };
+    assert!(runs.part(0).is_none());
+    let whole = steps(&runs, 0);
+    runs.read(snapshot.session, Some(scene), &[]);
+    assert!(runs.has(ABOVE) && runs.has(BELOW) && runs.part(0).is_none());
+    let parts = [BELOW, CONTENT, ABOVE].map(|plane| steps(&runs, !(1 << plane)));
+    assert!(parts.iter().all(|part| !part.is_empty()));
+    assert_eq!(parts.concat(), whole);
+}
+
+#[test]
+fn a_part_in_a_scroll_stays_under_the_views_unless_it_leaves_a_row() {
+    use loom_render::planes::{ABOVE, Runs};
+    use loom_runtime::page::{Page, Surface};
+    let part = r##"Rect().fill("#ff0000").frame(width: 20, height: 20)"##;
+    for (source, is_raised) in [
+        (format!("VStack {{ {part}.aboveNatives() }}"), true),
+        (format!("ScrollView {{ {part}.aboveNatives() }}"), false),
+        (format!("ScrollView {{ {part}.aboveNatives(inScroll: true) }}"), false),
+        (format!("List {{ {part}.aboveNatives() }}"), false),
+        (format!("ScrollView(.horizontal) {{ {part}.aboveNatives() }}"), false),
+        (format!("ScrollView(.horizontal) {{ {part}.aboveNatives(inScroll: true) }}"), true),
+        (format!("ScrollView {{ ScrollView(.horizontal) {{ {part}.aboveNatives(inScroll: true) }} }}"), false),
+    ] {
+        let surface = Surface { viewport: Size { width: 80., height: 80. }, ..Surface::default() };
+        let bytes = compiled(&format!("ZStack {{ {source} }}.opacity(0.5)"));
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        let (snapshot, mut runs) = (page.snapshot().unwrap(), Runs::default());
+        assert!(snapshot.display.drawing().is_some());
+        runs.read(snapshot.session, snapshot.display.drawing(), &[]);
+        assert_eq!(runs.has(ABOVE), is_raised, "{source}");
+    }
+}
+
+#[test]
+fn parts_raised_in_scrolls_leave_the_content_for_the_part_of_their_scroll() {
+    use loom_render::planes::{ABOVE, BELOW, COUNT, CONTENT, Runs};
+    use loom_runtime::page::{Page, Surface};
+    let scroll = |ink| format!(r##"ScrollView {{ ZStack {{ Rect().fill("{ink}").frame(width: 20, height: 20) }}.id("{ink}") }}.frame(width: 40, height: 40)"##);
+    let bytes = compiled(&format!("HStack {{ {} {} }}.opacity(0.5)", scroll("#ff0000"), scroll("#00ff00")));
+    let surface = Surface { viewport: Size { width: 80., height: 80. }, ..Surface::default() };
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let (snapshot, mut runs) = (page.snapshot().unwrap(), Runs::default());
+    let scene = snapshot.display.drawing().unwrap();
+    let fills: Vec<_> = scene.commands.iter().enumerate().filter(|(_, command)| matches!(command.step, loom_runtime::display::Step::Fill { .. })).map(|(at, _)| at).collect();
+    let instances = snapshot.session.instances();
+    let parts: Vec<_> = fills.iter().map(|&at| instances[instances[scene.commands[at].instance as usize].parent.unwrap() as usize].identity).zip(0..).collect();
+    assert_eq!(parts.len(), 2);
+    runs.read(snapshot.session, Some(scene), &parts);
+    assert!([ABOVE, BELOW, CONTENT].iter().all(|&plane| !runs.has(plane)));
+    for (index, &at) in fills.iter().enumerate() {
+        let part = runs.part(!(1 << (COUNT + index))).unwrap();
+        assert_eq!(fills.iter().map(|&at| part.passes(at, scene.commands[at].step).is_none()).collect::<Vec<_>>(), fills.iter().map(|&other| other == at).collect::<Vec<_>>());
+    }
+    let far: Vec<_> = parts.iter().map(|part| (part.0, part.1 + 40)).collect();
+    runs.read(snapshot.session, Some(scene), &far);
+    assert!(runs.part(0).is_none() && runs.has(31));
 }
 
 #[test]
@@ -8543,6 +8699,118 @@ ZStack {
         let slid = slides.at(part, scene.exits.time, 1.5);
         let sides = slid.by.iter().chain(&slid.growth).zip(by.iter().chain(&growth));
         assert!(sides.into_iter().all(|(side, goal)| (side - goal).abs() < 1e-6), "{look}: {slid:?}");
+    }
+}
+
+#[test]
+fn a_new_scale_is_kept_if_its_parent_leaves_after_the_first_frame() {
+    use loom_runtime::page::{Page, Surface};
+    let bytes = compiled(r##"
+ZStack {
+    Circle().frame(width: 20, height: 20).color("#63da6e").keyframes(scale: [0.5, 1], duration: 1, curve: "linear")
+}.frame(width: 50, height: 50).transition("|fade/1/linear")
+"##);
+    let surface = Surface { viewport: Size { width: 50., height: 50. }, now: 1., ..Surface::default() };
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let snap = page.snapshot().unwrap();
+    let sources = &snap.display.drawing().unwrap().exits.sources;
+    let scales: Vec<_> = sources.iter().flat_map(|source| &source.scales).map(|(_, scale)| scale.sample(1.5)).collect();
+    assert_eq!(scales, [Some((1.5, [25., 25.]))]);
+}
+
+#[test]
+fn a_part_that_scales_or_turns_goes_on_around_its_own_point_while_its_view_leaves() {
+    use loom_runtime::{
+        display::{Affine, Step},
+        model::SlotId,
+        page::{Page, Surface},
+        session::{Event, Input},
+    };
+    let around = |x: f64, y: f64, t: Affine| Affine::moved(-x, -y).then(t).then(Affine::moved(x, y));
+    let (smaller, turned) = (Affine::scaled(0.8, 0.8), Affine::turned(40f64.to_radians()));
+    for (change, look, expected) in [
+        (".scale(moved ? 0.5 : 1.5)", "", around(50., 30., smaller)),
+        (".scale(moved ? 0.5 : 1.5).anchor(.topLeading)", "", around(45., 25., smaller)),
+        (".scale(moved ? 0.5 : 1.5).offset(x: 10)", "", around(60., 30., smaller)),
+        (".scale(moved ? 0.5 : 1.5)", ".offset(y: 10)", around(50., 40., smaller)),
+        (".scale(moved ? 0.5 : 1.5)", ".rotation(90)", around(50., 30., smaller)),
+        (".rotation(moved ? 160 : 0)", "", around(50., 30., turned)),
+        (".rotation(moved ? 160 : 0)", ".scale(0.5)", around(50., 30., turned)),
+        (".scale(moved ? 0.5 : 1.5).offset(x: moved ? 40 : 0)", "", around(60., 30., smaller).then(Affine::moved(10., 0.))),
+    ] {
+        let bytes = compiled(&r##"
+state moved = false
+ZStack {
+    if !moved || moved {
+        ZStack {
+            ZStack {
+                Rect().fill("#0000ff").frame(width: 10, height: 10)CHANGE.animation(duration: 1, curve: "linear")
+            }.frame(width: 20, height: 20)LOOK
+        }.frame(width: 100, height: 60).transition("fade|fade")
+    }
+}.frame(width: 100, height: 60)
+"##.replace("CHANGE", change).replace("LOOK", look));
+        let mut surface = Surface { viewport: Size { width: 100., height: 60. }, now: 0., ..Surface::default() };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        surface.now = 1.;
+        page.step(&[Event::Set(SlotId(0), Input::Bool(true))], &[], surface, &mut Room).unwrap();
+        surface.now = 1.25;
+        let moving = page.step(&[], &[], surface, &mut Room).unwrap();
+        let scene = moving.display.drawing().unwrap();
+        let slides = &scene.exits.slides;
+        let is_box = |at: usize| matches!(scene.commands[at].step, Step::Fill { color, .. } if color[2] == 1.);
+        let (part, _) = slides.places(scene.exits.sources[0].slides.clone()).find(|(_, at)| is_box(*at)).unwrap();
+        let slid = slides.at(part, scene.exits.time, 1.5);
+        let whole = Affine::moved(slid.by[0], slid.by[1]).then(slid.turn.unwrap());
+        let sides = |t: Affine| [t.a, t.b, t.c, t.d, t.tx, t.ty];
+        assert!(sides(whole).iter().zip(sides(expected)).all(|(side, goal)| (side - goal).abs() < 1e-6), "{change} {look}: {whole:?} {expected:?}");
+    }
+}
+
+#[test]
+fn a_border_goes_on_to_its_new_width_and_color_while_its_view_leaves() {
+    use loom_runtime::{
+        display::Step,
+        model::SlotId,
+        page::{Page, Surface},
+        session::{Event, Input},
+    };
+    for (change, look, growth, green) in [
+        (".border(\"#0000ff\", moved ? 8 : 2)", "", 1.5, None),
+        (".border(\"#0000ff\", moved ? 8 : 2)", ".scale(0.5)", 0.75, None),
+        (".border(\"#0000ff\", moved ? 2 : 8).scale(2)", "", -3., None),
+        (".border(moved ? \"#00ff00\" : \"#0000ff\", 4)", "", 0., Some(0.5)),
+        (".border(moved ? \"#00ff0080\" : \"#0000ff80\", 4)", ".offset(y: 5)", 0., Some(0.5)),
+    ] {
+        let bytes = compiled(&r##"
+state moved = false
+ZStack {
+    if !moved || moved {
+        ZStack {
+            ZStack {
+                Rect().fill("#ff0000").frame(width: 20, height: 20)CHANGE.animation(duration: 1, curve: "linear")
+            }.frame(width: 20, height: 20)LOOK
+        }.frame(width: 100, height: 60).transition("fade|fade")
+    }
+}.frame(width: 100, height: 60)
+"##.replace("CHANGE", change).replace("LOOK", look));
+        let mut surface = Surface { viewport: Size { width: 100., height: 60. }, now: 0., ..Surface::default() };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        surface.now = 1.;
+        page.step(&[Event::Set(SlotId(0), Input::Bool(true))], &[], surface, &mut Room).unwrap();
+        surface.now = 1.25;
+        let moving = page.step(&[], &[], surface, &mut Room).unwrap();
+        let scene = moving.display.drawing().unwrap();
+        let slides = &scene.exits.slides;
+        let mut parts = slides.places(scene.exits.sources[0].slides.clone());
+        let (part, _) = parts.find(|(_, at)| matches!(scene.commands[*at].step, Step::Border { .. })).unwrap();
+        let edge = slides.at(part, scene.exits.time, 1.5).edge.unwrap();
+        assert!((edge.growth - growth).abs() < 1e-6, "{change} {look}: {edge:?}");
+        let color = edge.color(1.);
+        assert_eq!(color.is_some(), green.is_some(), "{change} {look}: {edge:?}");
+        if let (Some([_, shown, _, alpha]), Some(green)) = (color, green) {
+            assert!((shown - green).abs() < 0.2 && (alpha - 1.).abs() < 0.01, "{change} {look}: {edge:?}");
+        }
     }
 }
 
@@ -11509,6 +11777,38 @@ fn a_field_whose_frame_the_app_draws_has_no_plate_and_its_text_starts_at_the_edg
                 (true, true) => (8., 192.),
             };
             assert_eq!((label.frame.x, label.frame.width), place, "{look} {rtl} {bare}");
+        }
+    }
+}
+
+struct FieldViews;
+impl loom_runtime::access::AccessHost for FieldViews {}
+impl TextHost for FieldViews {
+    fn text(&mut self, item: TextItem<'_>, width: f64) -> TextAnswer {
+        Room.text(item, width)
+    }
+    fn image(&mut self, _: &str) -> Size {
+        Size::default()
+    }
+    fn page_control(&mut self, _: u32, width: f64, _: &Session<'_>) -> Option<Size> {
+        (width == 100.).then_some(Size { width, height: 30. })
+    }
+}
+
+#[test]
+fn only_a_field_the_app_gives_a_view_loses_the_page_text() {
+    use loom_runtime::{controls::field_style::FieldHost, display::Op, page::{Page, Surface}};
+    for (value, opacity) in [("", ""), ("abc", ""), ("abc", ".opacity(0.5)")] {
+        let source = format!("state text = \"{value}\"\nVStack {{ TextField(\"Name\", text: $text).frame(width: 200, height: 30)\nTextField(\"Bio\", text: $text).frame(width: 100, height: 30) }}{opacity}");
+        let bytes = compiled(&source);
+        let base = Surface { viewport: Size { width: 200., height: 80. }, grid: loom_runtime::display::Grid { factor: 1., backing: 1. }, ..Surface::default() };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], base, &mut FieldViews).unwrap();
+        for hosts_text_fields in [false, true, false] {
+            let fields = FieldHost { hosts_text_fields, ..FieldHost::PLAIN };
+            page.step(&[], &[], Surface { fields, ..base }, &mut FieldViews).unwrap();
+            let view = page.snapshot().unwrap();
+            let texts = view.display.ops.iter().filter(|op| matches!(op, Op::Text { .. })).count();
+            assert_eq!(texts, if hosts_text_fields { 1 } else { 2 }, "{value} {opacity} {hosts_text_fields}");
         }
     }
 }

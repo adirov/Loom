@@ -66,6 +66,8 @@ thread_local! {
     static WORK_AREA: Cell<Option<extern "C" fn(u32, LoomWindowPlace)>> = const { Cell::new(None) };
     static STARTS: RefCell<HashMap<u32, Start>> = RefCell::default();
     static FLOATS: RefCell<HashSet<u32>> = RefCell::default();
+    #[cfg(target_os = "windows")]
+    static CORNERED: RefCell<HashSet<u32>> = RefCell::default();
     static MOVES: RefCell<HashMap<u32, LoomWindowPlace>> = RefCell::default();
     static SCALES: RefCell<HashMap<u32, f32>> = RefCell::default();
     static AREAS: RefCell<HashMap<u32, Area>> = RefCell::default();
@@ -272,6 +274,8 @@ pub fn opening(id: u32, extent: Size<Pixels>, near: Option<DisplayId>, cx: &App)
     let screens = listed(cx);
     let works: Vec<_> = screens.iter().map(|screen| screen.work).collect();
     if start.in_content {
+        #[cfg(target_os = "windows")]
+        CORNERED.with_borrow_mut(|cornered| cornered.insert(id));
         let work = most(frame, works.iter().map(|work| (*work, *work))).or_else(|| work_area(panes::front_id()));
         if let Some(work) = work {
             tell(id, work);
@@ -366,6 +370,8 @@ pub fn closed(id: u32) {
     SCALES.with_borrow_mut(|scales| scales.remove(&id));
     STARTS.with_borrow_mut(|starts| starts.remove(&id));
     FLOATS.with_borrow_mut(|floats| floats.remove(&id));
+    #[cfg(target_os = "windows")]
+    CORNERED.with_borrow_mut(|cornered| cornered.remove(&id));
 }
 
 #[cfg(target_os = "linux")]
@@ -386,6 +392,18 @@ fn content(window: &Window) -> Size<Pixels> {
 fn corner(window: &Window) -> Point<Pixels> {
     let frame = window.bounds();
     frame.origin + decoration(frame.size, content(window))
+}
+
+#[cfg(target_os = "windows")]
+pub fn stand(id: u32, window: &mut Window) {
+    if !CORNERED.with_borrow_mut(|cornered| cornered.remove(&id)) || window.is_maximized() || window.is_fullscreen() {
+        return;
+    }
+    let frame = window.bounds();
+    let shift = decoration(frame.size, content(window));
+    if shift != Point::default() {
+        window.set_bounds(Bounds::new(frame.origin - shift, frame.size), None);
+    }
 }
 
 pub fn move_asked(cx: &mut App) {
@@ -874,6 +892,38 @@ mod tests {
         });
         for (told, real) in SEEN.take() {
             assert!(real.is_some_and(|real| (told.x - real.x).abs() <= px(1.) && (told.y - real.y).abs() <= px(1.)), "{told:?} instead of {real:?}");
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn a_window_positioned_again_opens_where_its_content_was() {
+        thread_local! { static SEEN: RefCell<Vec<(Point<Pixels>, Point<Pixels>)>> = const { RefCell::new(Vec::new()) }; }
+        gpui_platform::application().run(|cx| {
+            cx.spawn(async move |cx| {
+                let mut asked = point(px(160.), px(120.));
+                for id in 41..44 {
+                    loom_host_reframe_window(id, LoomWindowPlace { state: 0, x: asked.x.into(), y: asked.y.into(), width: 400., height: 300. });
+                    crate::desktop::panes::loom_host_open_window(id, c"Call".try_into().unwrap(), 400., 300.);
+                    cx.update(|cx| crate::desktop::window::open_asked(cx));
+                    cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
+                    cx.update(|cx| {
+                        panes::each_open(cx, |open, window| {
+                            if open == id {
+                                SEEN.with_borrow_mut(|seen| seen.push((asked, corner(window))));
+                                asked = corner(window);
+                            }
+                        });
+                    });
+                }
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+        });
+        let seen = SEEN.take();
+        assert_eq!(seen.len(), 3);
+        for (asked, got) in seen {
+            assert!((got.x - asked.x).abs() <= px(1.) && (got.y - asked.y).abs() <= px(1.), "{got:?} instead of {asked:?}");
         }
     }
 

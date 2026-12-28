@@ -16,6 +16,7 @@ final class SoundTests: XCTestCase {
         let saved = Platform.current
         defer { Platform.install(saved) }
         WindowsPlatform.install()
+        XCTAssertTrue(Platform.current.sounds.isAudible(.system))
         let file = folder.appendingPathComponent("Звук.wav")
         try silence.write(to: file)
         let sound = try XCTUnwrap(Platform.current.sounds.sound(contentsOf: file, byReference: false))

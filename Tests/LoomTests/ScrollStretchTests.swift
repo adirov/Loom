@@ -13,9 +13,6 @@ final class ScrollStretchTests: XCTestCase {
     }
 
     func testAnEdgeGivesLikeTheRubberBandOfTheMac() {
-        var band = ScrollRubberBandModel(geometry: .init(minimumOffset: 0, maximumOffset: 1000, clipHeight: 400), pointsPerPixel: 1)
-        for _ in 0 ..< 30 { band.addDelta(20, velocity: 0) }
-        XCTAssertEqual(band.scrollPosition, -40)
         XCTAssertEqual(pulled(from: 0, by: 20, times: 30, along: track).offset, -40)
         XCTAssertEqual(pulled(from: 1000, by: -20, times: 6, along: track).offset, 1026)
     }

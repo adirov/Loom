@@ -1,62 +1,11 @@
 import CLoomBridge
-import LoomBridge
 import Foundation
 import LoomCore
-
-extension LoomInputEvent {
-    var loomTrackpadSample: ScrollGestureVelocityModel.Event {
-        let raw = rawScrollDelta
-        return .init(acceleratedDeltaX: scrollingDeltaX, acceleratedDeltaY: scrollingDeltaY, unacceleratedDeltaX: raw.x,
-                     unacceleratedDeltaY: raw.y, timestamp: timestamp, phase: eventPhase, momentumPhase: eventMomentum, scrollCount: raw.count)
-    }
-}
-
-private extension ScrollGestureVelocityModel.Event {
-    var wheel: LoomWheelSample {
-        .init(x: acceleratedDeltaX, y: acceleratedDeltaY, rawX: unacceleratedDeltaX, rawY: unacceleratedDeltaY,
-              time: timestamp, phase: UInt64(phase.rawValue), momentum: UInt64(momentumPhase.rawValue), count: Int64(scrollCount))
-    }
-}
-
-final class LoomTrackpad {
-    private let rust: LoomBridgeObject?
-    private var legacy: ScrollTrackpadGestureModel?
-    var canonicalOrigin: Double { rust?.use { loom_trackpad_origin($0) } ?? legacy?.canonicalOrigin ?? 0 }
-    var isStretched: Bool { rust?.use { loom_trackpad_stretched($0) } ?? legacy?.isStretched ?? false }
-    var releaseVelocity: Double { rust?.use { loom_trackpad_velocity($0) } ?? legacy?.releaseVelocity ?? 0 }
-
-    init(_ sample: ScrollGestureVelocityModel.Event, _ track: LoomScrollStretch.Track, _ origin: CGFloat, _ scale: CGFloat) {
-        rust = loomRustControls ? try? LoomBridgeObject(loom_trackpad_new(track.edges, origin, scale, sample.wheel)) : nil
-        if rust == nil {
-            legacy = .init(origin: origin, geometry: track.geometry, initialDeltaX: sample.unacceleratedDeltaX,
-                           initialDeltaY: sample.unacceleratedDeltaY, timestamp: sample.timestamp, pointsPerPixel: 1 / scale)
-        }
-    }
-
-    func receive(_ sample: ScrollGestureVelocityModel.Event, momentum: Bool = false) {
-        if let rust { rust.use { loom_trackpad_receive($0, sample.wheel, momentum) } }
-        else if momentum { legacy?.observeMomentum(sample) }
-        else { legacy?.receive(sample) }
-    }
-
-    func freezes(_ shown: CGFloat) -> Bool {
-        rust?.use { loom_trackpad_freezes($0, shown) } ?? (legacy?.systemMomentumEndFreezesGlide(atShownOrigin: shown) == true)
-    }
-
-    func step(_ track: LoomScrollStretch.Track, _ shown: CGFloat, lift: Bool = false) -> LoomWheelStep {
-        if let rust { return rust.use { loom_trackpad_step($0, track.edges, shown, lift) } }
-        legacy?.geometry = track.geometry
-        if let origin = legacy?.canonicalOrigin, abs(origin - shown) > 1e-6 { legacy?.moveCanonicalOrigin(to: shown) }
-        let origin = (lift ? legacy?.lift().origin : legacy?.synchronize().canonicalOrigin) ?? Double(shown), clamped = track.held(origin)
-        if clamped != origin { legacy?.moveCanonicalOrigin(to: clamped) }
-        return .init(origin: clamped, velocity: releaseVelocity, by: clamped - shown, place: track.stretches(shown) || track.stretches(clamped))
-    }
-}
 
 extension LoomLayerScrollMotion {
     func traceInput(_ event: LoomInputEvent) {
         let sample = event.loomTrackpadSample, now = LoomHostClock.now
-        LoomGlideTrace.log("input phase=\(sample.phase.rawValue) momentum=\(sample.momentumPhase.rawValue) dy=\(LoomGlideTrace.f(CGFloat(-sample.acceleratedDeltaY))) raw=\(LoomGlideTrace.f(CGFloat(-sample.unacceleratedDeltaY))) count=\(sample.scrollCount) precise=\(event.hasPreciseScrollingDeltas ? 1 : 0) t=\(String(format: "%.4f", sample.timestamp - LoomTraceClock.origin)) age=\(String(format: "%.1f", (now - sample.timestamp) * 1000)) touched=\(touchedScroll == nil ? 0 : 1) glide=\(glide.owned ? 1 : 0)")
+        LoomGlideTrace.log("input phase=\(sample.phase) momentum=\(sample.momentum) dy=\(LoomGlideTrace.f(CGFloat(-sample.y))) raw=\(LoomGlideTrace.f(CGFloat(-sample.rawY))) count=\(sample.count) precise=\(event.hasPreciseScrollingDeltas ? 1 : 0) t=\(String(format: "%.4f", sample.time - LoomTraceClock.origin)) age=\(String(format: "%.1f", (now - sample.time) * 1000)) touched=\(touchedScroll == nil ? 0 : 1) glide=\(glide.owned ? 1 : 0)")
     }
 
     func absorbSystemMomentum(_ event: LoomInputEvent, _ policy: LoomWheelPolicy?) -> Bool {
@@ -80,7 +29,7 @@ extension LoomLayerScrollMotion {
         return true
     }
 
-    func beginTrackpad(_ e: Element, _ sample: ScrollGestureVelocityModel.Event) {
+    func beginTrackpad(_ e: Element, _ sample: LoomTrackpad.Sample) {
         let scale = max(1, view?.rustScrollSurface == true ? view?.renderer.scale ?? 2 : (e.renderObject as? LoomMotionLayer)?.contentsScale ?? 2)
         trackpad = LoomTrackpad(sample, track(e), e.scrollPosition, scale)
         (trackpadElement, trackpadGestureEnded) = (e, false)

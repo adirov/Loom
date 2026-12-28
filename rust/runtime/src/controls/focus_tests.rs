@@ -877,3 +877,127 @@ fn a_list_pulled_past_its_end_comes_back_when_the_window_stops_bouncing() {
     assert!(released.iter().any(|change| matches!(change, Change::Scroll { offset, .. } if *offset == 100.)), "{released:?}");
     assert_eq!(scene.targets[0].scroll.unwrap().value, 100.);
 }
+
+#[test]
+fn a_pulled_list_lets_go_after_a_quiet_wheel_only_where_the_host_ends_scrolls_at_rest() {
+    use super::{scroll::ScrollPosition, stretch::Policy, wheel::Phase};
+    for rests in [false, true] {
+        let mut f = Fixture::default();
+        let mut c = Controls::default();
+        let mut scene = f.scene();
+        scene.targets[0].scroll = Some(ScrollPosition {
+            value: 100.,
+            horizontal: false,
+            furthest: 100.,
+            viewport: 30.,
+            page_length: 6.,
+            sticks_to_bottom: false,
+        });
+        scene.targets[0].scroll_policy = Policy { elastic_start: true, elastic_end: true, ..Default::default() };
+        let pull = Input::Wheel {
+            point: Point { x: 5., y: 5. },
+            dx: 0.,
+            dy: -30.,
+            precise: true,
+            phase: Phase::None,
+            momentum: Phase::None,
+            modifiers: 0,
+            inverted: false,
+        };
+        let pulled = c.batch(
+            &mut scene,
+            &[
+                TimedInput { time: 1., event: Input::HostRests(rests) },
+                TimedInput { time: 1., event: pull },
+            ],
+        );
+        assert!(pulled.iter().any(|change| matches!(change, Change::Scroll { offset, .. } if *offset > 100.)), "{pulled:?}");
+        let held = scene.targets[0].scroll.unwrap().value;
+        // No lift arrives; the quiet that follows is what ends the pull.
+        for time in [1.2, 1.4, 1.6] {
+            c.batch(&mut scene, &[TimedInput { time, event: Input::ReportSteps }]);
+        }
+        let now = scene.targets[0].scroll.unwrap().value;
+        if rests {
+            assert!(now < held, "the pull lets go at rest: {held} then {now}");
+        } else {
+            assert_eq!(now, held, "the pull is held for as long as Rust holds it");
+        }
+    }
+}
+
+#[test]
+fn a_lift_after_a_pull_too_small_to_show_is_still_taken() {
+    use super::{scroll::ScrollPosition, stretch::Policy, wheel::Phase};
+    for pulls in [true, false] {
+        let mut f = Fixture::default();
+        let mut c = Controls::default();
+        let mut scene = f.scene();
+        scene.targets[0].scroll = Some(ScrollPosition {
+            value: 0.,
+            horizontal: false,
+            furthest: 100.,
+            viewport: 30.,
+            page_length: 6.,
+            sticks_to_bottom: false,
+        });
+        scene.targets[0].scroll_policy = Policy { elastic_start: true, elastic_end: true, ..Default::default() };
+        let wheel = |dy, phase| Input::Wheel {
+            point: Point { x: 5., y: 5. },
+            dx: 0.,
+            dy,
+            precise: true,
+            phase,
+            momentum: Phase::None,
+            modifiers: 0,
+            inverted: false,
+        };
+        // Nine pixels at the start of a list stretch it by less than one pixel.
+        let pull = if pulls { 9. } else { -9. };
+        c.batch(&mut scene, &[TimedInput { time: 1., event: wheel(pull, Phase::None) }]);
+        let lifted = c.batch(&mut scene, &[TimedInput { time: 1.01, event: wheel(0., Phase::Ended) }]);
+        assert_eq!(lifted.contains(&Change::Consumed), pulls, "pulled {pulls}: {lifted:?}");
+    }
+}
+
+#[test]
+fn a_page_in_a_window_stretches_a_list_only_where_the_window_hands_the_pull_back() {
+    use super::{scroll::ScrollPosition, stretch::Policy, wheel::Phase};
+    let mut f = Fixture::default();
+    let mut c = Controls::default();
+    let mut scene = f.scene();
+    scene.targets[0].scroll = Some(ScrollPosition {
+        value: 0.,
+        horizontal: false,
+        furthest: 100.,
+        viewport: 30.,
+        page_length: 6.,
+        sticks_to_bottom: false,
+    });
+    scene.targets[0].scroll_policy = Policy { elastic_start: true, elastic_end: true, ..Default::default() };
+    let point = Point { x: 5., y: 5. };
+    let pull = Input::Wheel {
+        point,
+        dx: 0.,
+        dy: 30.,
+        precise: true,
+        phase: Phase::None,
+        momentum: Phase::None,
+        modifiers: 0,
+        inverted: false,
+    };
+    let moved = |changes: &[Change]| changes.iter().any(|change| matches!(change, Change::Scroll { offset, .. } if *offset < 0.));
+    // An embedded page leaves a pull at the start of its list to the window.
+    let kept = c.batch(
+        &mut scene,
+        &[
+            TimedInput { time: 1., event: Input::WheelRules { rolls: false, embedded: true } },
+            TimedInput { time: 1., event: pull },
+        ],
+    );
+    assert!(!moved(&kept), "{kept:?}");
+    // The window had no list for it and hands it back.
+    let stretched = c.batch(&mut scene, &[TimedInput { time: 1.01, event: Input::StretchEdge { point, delta: 30., vertical: true } }]);
+    assert!(moved(&stretched), "{stretched:?}");
+    assert!(scene.targets[0].scroll.unwrap().value < 0.);
+}

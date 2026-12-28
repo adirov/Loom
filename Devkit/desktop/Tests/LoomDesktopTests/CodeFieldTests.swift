@@ -1,6 +1,6 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
-import LoomCore
+@testable import LoomCore
 import XCTest
 
 final class CodeFieldTests: DesktopTextTestCase {
@@ -36,9 +36,7 @@ final class CodeFieldTests: DesktopTextTestCase {
         }
     }
 
-    private func type(_ text: String, in screen: Screen) throws {
-        screen.edit(0, session: try XCTUnwrap(screen.painter.field).session, range: nil, text: text, selected: nil)
-    }
+    private func type(_ text: String, in screen: Screen) throws { screen.edit(0, session: try XCTUnwrap(screen.rustCodeInput?.field.session ?? screen.painter.field?.session), range: nil, text: text, selected: nil) }
 
     private func click(_ x: CGFloat, in screen: Screen, _ field: Element, button: UInt32 = 0) {
         let frame = screen.absoluteFrame(field), p = CGPoint(x: frame.minX + x, y: frame.midY)
@@ -48,12 +46,17 @@ final class CodeFieldTests: DesktopTextTestCase {
     private func cells(_ screen: Screen, _ field: Element) -> String {
         time += 1
         screen.frame(size, scale: 1, time: time)
+        if screen.drawsRustPage {
+            guard var cells = screen.hostedPage?.observe([.string("codeCells"), .string(field.style.id), .double(time + 1)]) else { return "" }
+            return (0..<4).map { _ in cells.byte().map { $0 == .max ? "_" : String($0) } ?? "" }.joined()
+        }
         guard let digits = (field.renderObject as? Look)?.digits else { return "" }
         return (0..<4).map { cell in digits.digits(in: cell, at: time + 1).filter { $0.pose.opacity == 1 }.map { String($0.text) }.first ?? "_" }.joined()
     }
 
     private func focused(_ screen: Screen, _ field: Element) -> Int? {
-        guard let active = screen.painter.field, active.element === field, let caret = screen.caret(active.session, active.edit.selection) else { return nil }
+        let rust = screen.rustCodeInput.flatMap { $0.element === field ? $0.field.frame : nil }
+        guard let caret = rust ?? screen.painter.field.flatMap({ $0.element === field ? screen.caret($0.session, $0.edit.selection) : nil }) else { return nil }
         let origin = screen.absoluteFrame(field).origin
         return LoomCodeCells(count: 4, in: field.frame.size).index(at: CGPoint(x: caret.midX - origin.x, y: caret.midY - origin.y))
     }
@@ -62,10 +65,7 @@ final class CodeFieldTests: DesktopTextTestCase {
         let (screen, field) = try open("12")
         XCTAssertTrue(screen.focus(on: "code"))
         XCTAssertEqual(focused(screen, field), 2)
-        func after(_ key: String) -> Int? {
-            press(key, in: screen)
-            return focused(screen, field)
-        }
+        func after(_ key: String) -> Int? { press(key, in: screen); return focused(screen, field) }
         XCTAssertEqual(["tab", "tab", "tab", "shift+tab", "left", "right"].map(after), [3, 0, 1, 0, 3, 0])
         XCTAssertEqual(events, [])
         press("shift+tab", in: screen)

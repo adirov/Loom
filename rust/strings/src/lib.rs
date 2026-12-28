@@ -39,6 +39,37 @@ pub fn canonical(text: &str) -> Cow<'_, str> {
     if text.is_ascii() || text.chars().all(stands_alone) { Cow::Borrowed(text) } else { Cow::Owned(composed(text)) }
 }
 
+pub fn macos_file_name(text: &str) -> String {
+    fn flush(output: &mut String, marks: &mut Vec<(u32, u8)>) {
+        marks.sort_by_key(|&(_, class)| class);
+        output.extend(marks.drain(..).filter_map(|(scalar, _)| char::from_u32(scalar)));
+    }
+
+    let mut output = String::with_capacity(text.len());
+    let mut marks = Vec::new();
+    let mut append = |scalar, class| {
+        if class == 0 {
+            if !marks.is_empty() {
+                flush(&mut output, &mut marks);
+            }
+            output.extend(char::from_u32(scalar));
+        } else {
+            marks.push((scalar, class));
+        }
+    };
+    for c in text.chars() {
+        let class = combining_class(c);
+        match u32::from(c) {
+            0..=127 | 0x2000..=0x2fff | 0xf900..=0xfaff | 0x105c9 | 0x105e4 | 0x2f800..=0x2faff => {
+                append(c.into(), class)
+            }
+            _ => decompose(c, class, &mut append),
+        }
+    }
+    flush(&mut output, &mut marks);
+    output
+}
+
 #[inline]
 pub fn equal(a: &str, b: &str) -> bool {
     if a.as_ptr() == b.as_ptr() {

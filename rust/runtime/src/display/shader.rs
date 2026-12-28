@@ -45,6 +45,7 @@ pub type ShaderArguments = [[f32; 4]; SLOTS];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShaderInstance {
+    pub key: Option<Arc<str>>,
     pub values: [f32; 11],
     pub cell: u16,
     pub glyph: Option<Arc<str>>,
@@ -271,7 +272,7 @@ pub struct Shader {
     clock: Option<ClockSpec>,
     mosaic: Option<(Arc<[f32]>, u32)>,
     textures: [Option<ShaderTexture>; 2],
-    instances: Option<Arc<[ShaderInstance]>>,
+    pub(super) instances: Option<Arc<[ShaderInstance]>>,
     glyph_atlas: Option<ShaderGlyphAtlas>,
 }
 
@@ -741,7 +742,12 @@ fn read_instance(values: Values<'_>, item: Value) -> Result<Option<ShaderInstanc
         }
         _ => return Ok(None),
     };
+    let key = match fields.find("key")? {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(Arc::from(values.text(value)?)),
+    };
     Ok(Some(ShaderInstance {
+        key,
         values: out,
         cell,
         glyph,
@@ -903,6 +909,7 @@ fn append_trail(
         vals[8] = copy_y.clamp(-INSTANCE_ARG_LIMIT, INSTANCE_ARG_LIMIT) as f32;
         vals[9] = copy_scale.clamp(-INSTANCE_ARG_LIMIT, INSTANCE_ARG_LIMIT) as f32;
         out.push(ShaderInstance {
+            key: None,
             values: vals,
             cell: base.cell,
             glyph: base.glyph.clone(),
@@ -1323,7 +1330,7 @@ impl Shader {
     }
 
     pub(super) fn can_glide(&self) -> bool {
-        self.animates_arguments || !self.passes.is_empty() || !self.blurs.is_empty()
+        self.animates_arguments || !self.passes.is_empty() || !self.blurs.is_empty() || self.instances.is_some()
     }
 
     pub(super) fn needs_argument(&self, slot: usize, value: [f32; 4]) -> bool {

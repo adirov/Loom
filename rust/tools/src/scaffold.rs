@@ -66,9 +66,22 @@ fn contents(kind: &str, name: &str) -> Result<Vec<(String, String)>, String> {
     Ok(files)
 }
 
+fn existing_alias(path: &Path) -> &Path {
+    let Some(text) = path.to_str() else {
+        return path;
+    };
+    let shown = files::shown_path(text);
+    if shown != text && path.exists() {
+        Path::new(shown)
+    } else {
+        path
+    }
+}
+
 pub fn create(root: &Path, kind: &str, path: Option<&str>) -> Result<Vec<PathBuf>, String> {
     let default = format!("example.{kind}");
     let target = root.join(path.unwrap_or(&default));
+    let target = existing_alias(&target);
     let name = if target.extension().is_some_and(|s| s == "loom") {
         target.file_stem()
     } else {
@@ -77,9 +90,8 @@ pub fn create(root: &Path, kind: &str, path: Option<&str>) -> Result<Vec<PathBuf
     .and_then(|s| s.to_str())
     .unwrap_or("");
     let files = contents(kind, name)?;
-    let folder = target.parent().unwrap_or(root);
-    fs::create_dir_all(folder).map_err(|e| e.to_string())?;
-    let folder = folder.canonicalize().map_err(|e| e.to_string())?;
+    let folder = files::absolute(target.parent().unwrap_or(root)).map_err(|e| e.to_string())?;
+    fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
     let paths = files
         .iter()
         .map(|(name, _)| folder.join(name))
@@ -123,7 +135,8 @@ pub(crate) fn command_with_usage(args: &[String], portable: bool) -> Result<Stri
 
 fn generate(parsed: Arguments<'_>) -> Result<String, String> {
     let root = std::env::current_dir().map_err(|e| e.to_string())?;
-    let paths = create(&root, parsed.words[0], parsed.words.get(1).copied())?;
+    let root = existing_alias(&root);
+    let paths = create(root, parsed.words[0], parsed.words.get(1).copied())?;
     if parsed.json {
         let files = paths
             .iter()
@@ -132,10 +145,15 @@ fn generate(parsed: Arguments<'_>) -> Result<String, String> {
             .join(",");
         return Ok(format!(r#"{{"files":[{files}],"ok":true}}"#));
     }
+    let local = paths
+        .first()
+        .and_then(|path| path.parent())
+        .map(existing_alias)
+        == Some(root);
     let shown = paths
         .iter()
         .map(|p| {
-            if p.parent() == Some(&root) {
+            if local {
                 p.file_name().unwrap().to_string_lossy().into_owned()
             } else {
                 p.display().to_string()

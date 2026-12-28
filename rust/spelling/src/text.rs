@@ -394,7 +394,7 @@ fn joined(letters: &[u16], range: Range<usize>) -> Option<Joined> {
 
 fn word(letters: &[u16], range: Range<usize>, script: Script, parts: Vec<Word>) -> Word {
     let raw = &letters[range.clone()];
-    let shown = if raw.iter().all(|&letter| letter < 0x300 && letter != 0xAD) {
+    let mut shown = if raw.iter().all(|&letter| letter < 0x300 && letter != 0xAD) {
         raw.to_vec()
     } else {
         composed(raw.iter().filter_map(|&letter| match letter {
@@ -405,6 +405,9 @@ fn word(letters: &[u16], range: Range<usize>, script: Script, parts: Vec<Word>) 
             _ => Some(letter),
         }))
     };
+    if script == Script::Cyrillic {
+        drop_stress(&mut shown);
+    }
     Word {
         letters: shown,
         range,
@@ -412,6 +415,16 @@ fn word(letters: &[u16], range: Range<usize>, script: Script, parts: Vec<Word>) 
         parts,
         joined: None,
     }
+}
+
+fn drop_stress(word: &mut Vec<u16>) {
+    let mut before = 0;
+    word.retain(|&letter| {
+        let is_stress = matches!(letter, 0x300 | 0x301)
+            && !matches!(Letters::usual().lower(before), 0x437 | 0x441);
+        before = letter;
+        !is_stress
+    });
 }
 
 fn script(word: &[u16]) -> Option<Script> {
@@ -458,6 +471,40 @@ mod tests {
         );
         assert_eq!(wrong.len(), 1);
         assert_eq!(wrong[0], 17..24);
+    }
+
+    #[test]
+    fn a_stress_mark_is_no_part_of_a_cyrillic_word() {
+        let aff = b"SET UTF-8\nTRY \n";
+        let dic = "7\nзамок\nбольшая\nсеверо-запад\nАнна\nїжак\nавиабилет\nкүн\n";
+        let dictionary = Dictionary::read(aff, dic.as_bytes()).unwrap();
+        let wrong = |text: &str| {
+            let letters: Vec<_> = text.encode_utf16().collect();
+            let mut found = Vec::new();
+            for word in words(&letters, 0..letters.len()) {
+                word.misspellings(
+                    &mut found,
+                    || false,
+                    |part| dictionary.accepts(&String::from_utf16_lossy(&part.letters)),
+                );
+            }
+            found
+        };
+        let right = "за\u{301}мок замо\u{301}к больша\u{301}я се\u{301}веро-за\u{301}пад А\u{301}нна ї\u{301}жак а\u{300}виабиле\u{301}т кү\u{301}н";
+        assert_eq!(wrong(right), []);
+        assert_eq!(wrong("за\u{301}мак замок"), [0..6]);
+        assert_eq!(wrong("замок\u{301} замок"), [0..6]);
+        let shown = |text: &str| {
+            let letters: Vec<_> = text.encode_utf16().chain([0x20]).collect();
+            let word = finished(&letters).unwrap().word;
+            (word.range, String::from_utf16_lossy(&word.letters))
+        };
+        assert_eq!(shown("больша\u{301}я"), (0..8, "большая".into()));
+        for kept in ["и\u{306}од", "з\u{301}еница", "x\u{301}yz", "замо\u{304}к"] {
+            let (range, letters) = shown(kept);
+            assert_eq!(range, 0..kept.encode_utf16().count());
+            assert_eq!(letters.replace('й', "и\u{306}"), kept);
+        }
     }
 
     #[test]

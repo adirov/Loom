@@ -7,7 +7,7 @@ final class ChatlistFoldersPagerTests: XCTestCase {
     private final class Side {
         let runtime: LoomRuntime
         let measurer = RelayoutFuzzTests.Measurer()
-        let engine: LayoutEngine
+        let engine: LoomHostLayout
         let size: CGSize
 
         init(holds: Bool = true, size: CGSize = CGSize(width: 420, height: 800), page: Int = 0) throws {
@@ -26,7 +26,7 @@ final class ChatlistFoldersPagerTests: XCTestCase {
                 "page": .int(page),
                 "shown": .int(page)
             ], trust: .app)
-            engine = LayoutEngine(measurer: measurer)
+            engine = LoomHostLayout(measurer: measurer)
             engine.holdsHiddenPages = holds
             self.size = size
             layout()
@@ -54,11 +54,11 @@ final class ChatlistFoldersPagerTests: XCTestCase {
 
         func layout(_ size: CGSize? = nil) {
             _ = runtime.flush()
-            engine.layout(runtime.root, in: size ?? self.size)
-            realize()
+            engine.placePage(runtime, in: size ?? self.size, realizedRowsOnly: true)
+            realize(size ?? self.size)
         }
 
-        func realize() {
+        func realize(_ size: CGSize) {
             for _ in 0..<16 {
                 var changed = false
                 for fe in runtime.lazyForEaches {
@@ -72,7 +72,7 @@ final class ChatlistFoldersPagerTests: XCTestCase {
                         if parent.kind == .scroll { scroller = parent; break }
                         node = parent
                     }
-                    let viewport = scroller?.frame.height ?? self.size.height
+                    let viewport = scroller?.frame.height ?? size.height
                     let top = (scroller?.scrollOffset.y ?? 0) - offset
                     let offsets = fe.rowOffsets
                     var i = 0
@@ -83,7 +83,7 @@ final class ChatlistFoldersPagerTests: XCTestCase {
                 }
                 guard changed else { break }
                 _ = runtime.flush()
-                engine.layout(runtime.root, in: size)
+                engine.placePage(runtime, in: size, realizedRowsOnly: true)
             }
         }
 
@@ -237,10 +237,10 @@ final class ChatlistFoldersPagerTests: XCTestCase {
             Text("six seven eight nine ten eleven")
         }
         """, state: ["page": .int(0)])
-        let engine = LayoutEngine(measurer: RelayoutFuzzTests.Measurer())
+        let engine = LoomHostLayout(measurer: RelayoutFuzzTests.Measurer())
         engine.holdsHiddenPages = true
         _ = runtime.flush()
-        engine.layout(runtime.root, in: CGSize(width: CGFloat.infinity, height: CGFloat.infinity))
+        engine.placePage(runtime, in: CGSize(width: CGFloat.infinity, height: CGFloat.infinity))
         let pager = try XCTUnwrap(runtime.root)
         XCTAssertTrue(pager.measuresPages)
         XCTAssertNotNil(pager.layoutChildren[0].measuredFor)

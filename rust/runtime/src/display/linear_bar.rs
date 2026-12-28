@@ -52,12 +52,12 @@ impl Motion {
 
     fn sample(
         &mut self,
-        mut parts: LinearParts,
         target: LinearParts,
         curve: Option<Curve>,
         time: f64,
         scale: f64,
     ) -> LinearParts {
+        let mut parts = target;
         if self.end != Some(target) {
             let from = self
                 .shown
@@ -213,7 +213,7 @@ impl Bar {
                 } else {
                     layout(animation.target)
                 };
-                parts = state.sample(parts, target, animation.curve, animation.time, scale);
+                parts = state.sample(target, animation.curve, animation.time, scale);
                 if visible && state.glide.is_some() {
                     state.wait = Some(super::motion::FRAME);
                 }
@@ -340,7 +340,7 @@ mod tests {
             let mut show = |time, value| {
                 let parts = geometry.parts(value, &bounds, scale, None);
                 state
-                    .sample(parts, parts, curve, time, scale)
+                    .sample(parts, curve, time, scale)
                     .progress
                     .width()
             };

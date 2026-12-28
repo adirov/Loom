@@ -24,16 +24,7 @@ extension LoomView {
         if let page = rustPage, page.isLive { return page.findText(state, &budget) }
         return .init(generation: state.generation, segments: [], omissions: [.pendingUpdate])
     }
-    func laidText(of element: Element) -> NSString? { (element.textLayout as? TextBox)?.string }
-    func buildRow(_ index: Int, of list: Element) -> Element? {
-        runtime.realize(list, row: index).map { row in updateNow(); return row }
-    }
     func revealsText(of element: Element) -> Bool { rustPage?.isLive != true && (element.renderObject as? TextLayer)?.revealed == true }
-    func readProjectedRow(_ projected: (runtime: LoomRuntime, row: Element), like live: Element?, width: CGFloat, image: ((String) -> LoomPixelImage?)?,
-                          budget: inout Int) -> (LoomRenderedTextSnapshot, LoomRenderedTextState)? {
-        runtime.document.refused("draw.projectedRow", #function, projected.row.style.id)
-        return nil
-    }
     var findRevealScale: CGFloat { themeScale }
     func didRevealFindMatch() {}
     func findHighlightTarget(for entry: LoomRenderedTextEntry) -> CALayer? { layer == nil ? nil : entry.layer }

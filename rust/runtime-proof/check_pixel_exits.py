@@ -11,6 +11,35 @@ from replay import prepare
 
 
 def check(swift, native):
+    for second in ("", '<path fill="#3176cd" d="M4 4L45 22L45 46Z"/>'):
+        replay_exit(swift, native, "filled paths shrink as their parent moves", '''state shown = true
+on hide() { shown = false }
+ZStack(alignment: .topLeading) {
+    Rect().fill("#242424").frame(width: 158, height: 78)
+    ZStack(alignment: .topLeading) {
+        if shown {
+            ZStack(alignment: .topLeading) {
+                Svg("""
+                    <svg width="50" height="50">
+                        <path fill="#fff" d="M4 4H41Q45 4 45 12V34Q43.5 46 32 46H14Q6.3 46 6.3 38V12Q6.3 4 14 4Z"/>
+                        SECOND
+                    </svg>
+                    """).frame(width: 50, height: 50)
+            }.frame(width: 50, height: 70).margin(leading: 105).transition("|shrink@0.01/0.2/easeOut")
+        }
+    }.frame(width: 160, height: 70).margin(top: shown ? 22 : 0)
+}.frame(width: 160, height: 80)'''.replace("SECOND", second), scales=(1, 1.25, 2))
+    replay_exit(swift, native, "a group leaving on the first frame of a child scale", '''state shown = false
+on show() { shown = true }
+on hide() { shown = false }
+ZStack {
+    Rect().fill("#242424").frame(width: 120, height: 60)
+    if shown {
+        ZStack {
+            Circle().frame(width: 44, height: 44).color("#63da6e").keyframes(scale: [0.4, 1], duration: 1, curve: "linear")
+        }.frame(width: 50, height: 50).transition("|fade/0.3/linear")
+    }
+}.frame(width: 160, height: 80)''', [{"handle": {"name": "show", "args": []}}])
     timed_fade = '''state shown = false
 on show() {
     withAnimation(0.2) { shown = true }
@@ -193,6 +222,10 @@ ZStack {
     matched_panel = timed_panel.replace("height: 68)", 'height: 68).matchedGeometry("back")')
     replay_exit(swift, native, "a timed panel in a matching document awaits its slot", matched_panel, expire, slots=("emptySlot",))
     replay_exit(swift, native, "a timer removes an unsupported slot in a panel", timed_panel, expire, slots=("emptySlot",))
+    reveal_panel = [{"handle": {"name": "show", "args": []}}, {"advance": 50}, {"advance": 150}, {"advance": 300}]
+    for name, panel in (("normal", timed_panel), ("matching", matched_panel)):
+        shared = panel.replace("if visible {", 'Media("emptySlot").frame(width: 8, height: 8)\n    if visible {')
+        replay_exit(swift, native, f"a visible slot shares a name with one entering a {name} panel", shared, reveal_panel, slots=("emptySlot",))
     with patch.dict("os.environ", LOOM_PROOF_BENCH_PICTURES="1"):
         replay_exit(swift, native, "timer removes a panel before the next media frame",
                     timed_panel.replace("emptySlot", "sticker:3"), expire)
@@ -409,6 +442,15 @@ ZStack(alignment: .topLeading) {
         ("a text by an offset", f'VStack(spacing: 2) {{ Text("Ab12").font(size: 15).color("#ffffff"){down}\n{hint} }}'),
         ("a part by an offset with a spring", f'VStack(spacing: 2) {{ {box}.offset(x: step > 0 ? 9 : -5, y: step > 0 ? 14 : 0).animation(spring: 0.5)\n{hint} }}'),
         ("a round corner", f'{box}.cornerRadius(step > 0 ? 12 : 0).animation(0.5)'),
+        ("a view by a scale", f'{box}.scale(step > 0 ? 0.6 : 1).animation(0.5)'),
+        ("a part by a scale", f'VStack(spacing: 2) {{ {box}.anchor(.topLeading).scale(step > 0 ? 0.6 : 1).animation(0.5)\n{hint} }}'),
+        ("a text by a scale", f'VStack(spacing: 2) {{ Text("Ab12").font(size: 15).color("#ffffff").scale(step > 0 ? 0.6 : 1).animation(0.5)\n{hint} }}'),
+        ("a part by a turn", f'VStack(spacing: 2) {{ {box}.rotation(step > 0 ? 40 : 0).animation(0.5)\n{hint} }}'),
+        ("a round part turning five degrees", f'VStack(spacing: 2) {{ {box}.cornerRadius(8).rotation(step > 0 ? 5 : 0).animation(0.5)\n{hint} }}'),
+        ("a round part turning around its top left", f'VStack(spacing: 2) {{ {box}.cornerRadius(3.5).anchor(.topLeading).rotation(step > 0 ? -50.5 : 0).animation(0.5)\n{hint} }}'),
+        ("a part by a scale on two axes", f'VStack(spacing: 2) {{ {box}.scale(x: step > 0 ? 0.5 : 1.2, y: step > 0 ? 1.3 : 0.8).animation(0.5)\n{hint} }}'),
+        ("a border by its width", f'VStack(spacing: 2) {{ {box}.border("#ffffff", step > 0 ? 8 : 1).animation(0.5)\n{hint} }}'),
+        ("a round border by its color", f'VStack(spacing: 2) {{ {box}.cornerRadius(9).border(step > 0 ? "#ffffff" : "#3366cc", 3).animation(0.5)\n{hint} }}'),
         ("a part by its opacity", f'VStack(spacing: 2) {{ {box}{dims}\n{hint} }}'),
         ("a part of a round card by its opacity", f'ZStack {{ {box}{dims} }}.frame(width: 90, height: 40).background("#336699").cornerRadius(14).clip()'),
     ):

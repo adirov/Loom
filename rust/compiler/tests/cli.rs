@@ -46,6 +46,33 @@ node[0] text children=[] props=["text=expr(0)", "onTap=action(0)"]
 }
 
 #[test]
+fn output_cannot_replace_the_prelude_or_a_library() {
+    let dir = std::env::temp_dir().join(format!("loom-cli-inputs-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("page.loom"), "Greeting()").unwrap();
+    let inputs = [
+        ("base.loom", r#"component Greeting() { Text("Hello") }"#),
+        ("one.json", r#"{"name":"one","summary":"","functions":[]}"#),
+        ("two.json", r#"{"name":"two","summary":"","functions":[]}"#),
+    ];
+    for (name, text) in inputs {
+        fs::write(dir.join(name), text).unwrap();
+    }
+    let run = |output: &str| Command::new(env!("CARGO_BIN_EXE_loomc-source"))
+        .current_dir(&dir)
+        .args(["page.loom", "--prelude", "base.loom", "--library", "one.json", "--library", "two.json", "-o", output])
+        .output()
+        .unwrap();
+    assert!(run("page.loomb").status.success());
+    for (name, text) in inputs {
+        let result = run(&format!("./{name}"));
+        assert_eq!(result.status.code(), Some(2));
+        assert_eq!(fs::read_to_string(dir.join(name)).unwrap(), text);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn swift_module_root_and_bounded_file_errors() {
     let folder = std::env::temp_dir().join(format!("loom-module-test-{}", std::process::id()));
     let root = folder.join("Loom");
@@ -82,6 +109,31 @@ fn swift_module_root_and_bounded_file_errors() {
     let result = run("../parts.loom");
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
     fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn compile_with_the_module_names_of_an_exported_profile() {
+    let folder = std::env::temp_dir().join(format!("loom-profile-modules-{}", std::process::id()));
+    let host = folder.join("host");
+    fs::create_dir_all(host.join("modules")).unwrap();
+    let manifest = host.join("profile.json");
+    let module = host.join("modules/0.loom");
+    let run = || Command::new(env!("CARGO_BIN_EXE_loomc-source"))
+        .current_dir(&folder)
+        .args(["page.loom", "--profile", "host", "-o", "page.loomb"])
+        .output()
+        .unwrap();
+    fs::write(folder.join("page.loom"), "import parts from \"telegram:parts\"\nparts.Tile()").unwrap();
+    fs::write(&manifest, r#"{"name":"App","libraries":[],"modules":{"telegram:parts":"modules/0.loom"}}"#).unwrap();
+    fs::write(&module, "component Tile() { Text(\"Call\") }").unwrap();
+    let result = run();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert!(folder.join("page.loomb").metadata().unwrap().len() > 0);
+    fs::write(&module, vec![b' '; (1 << 20) + 1]).unwrap();
+    assert!(!run().status.success());
+    fs::write(&manifest, r#"{"name":"App","libraries":[],"modules":{"telegram:parts":"../page.loom"}}"#).unwrap();
+    assert!(String::from_utf8_lossy(&run().stderr).contains("outside the profile"));
+    fs::remove_dir_all(folder).unwrap();
 }
 
 #[test]

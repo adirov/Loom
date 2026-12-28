@@ -293,7 +293,7 @@ impl Turn<'_, '_> {
     ) -> Result<()> {
         let (items, count) = self.ordered_items(id, node, items, scope)?;
         let instance = &self.state.instances[id as usize];
-        let window = if self.in_list(id) {
+        let window = if !self.state.search_row && self.in_list(id) {
             let key = instance.identity;
             let requested = self.windows.remove(&key).unwrap_or_default();
             let window = match requested.before {

@@ -125,89 +125,45 @@ public final class LoomEvaluationProbe {
         case stackLimit = "expression stack limit"
     }
 
-    struct Frame {
-        var expr: Int32
-        var start, child: UInt64
-        var base, count: Int
+    struct Count {
+        var calls = 0, evaluations = 0
+        var own: UInt64 = 0, total: UInt64 = 0
     }
 
-    struct PendingFault {
-        var fault: Fault
-        var frames: [Int32]
-        var arguments: [[Value]]
-    }
-
-    var calls: [Int] = [], evaluations: [Int] = []
-    var selfNanos: [UInt64] = [], totalNanos: [UInt64] = []
-    var active: [Int32] = []
-    var frames: [Frame] = []
-    var pending: PendingFault?
+    private(set) var counts: [Int: Count] = [:]
     public private(set) var evaluationCount = 0
-    var evaluationNanos: UInt64 = 0
+    private(set) var evaluationNanos: UInt64 = 0
 
-    init() {
-        frames.reserveCapacity(64)
-    }
-
-    func prepare(_ count: Int) {
-        guard calls.count < count else { return }
-        let extra = count - calls.count
-        calls += repeatElement(0, count: extra)
-        evaluations += repeatElement(0, count: extra)
-        selfNanos += repeatElement(0, count: extra)
-        totalNanos += repeatElement(0, count: extra)
-        active += repeatElement(0, count: extra)
-    }
-
-    @inline(__always)
-    static func now() -> UInt64 { LoomTraceClock.uptimeNanoseconds() }
-
-    func enter(_ expr: Int32, base: Int, count: Int) {
-        let i = Int(expr)
-        if i >= calls.count { prepare(i + 1) }
-        guard i >= 0 else { return }
-        calls[i] += 1
-        active[i] += 1
-        frames.append(Frame(expr: expr, start: Self.now(), child: 0, base: base, count: count))
-    }
-
-    func leave() {
-        guard let frame = frames.popLast() else { return }
-        let elapsed = Self.now() &- frame.start
-        let i = Int(frame.expr)
-        guard i >= 0 && i < calls.count else { return }
-        selfNanos[i] &+= elapsed > frame.child ? elapsed - frame.child : 0
-        active[i] -= 1
-        if active[i] == 0 { totalNanos[i] &+= elapsed }
-        if frames.isEmpty {
+    func evaluate(_ page: LoomRustSession, _ expr: Int32, _ locals: [Value]) -> Value {
+        let start = LoomTraceClock.uptimeNanoseconds()
+        guard var reply = page.request([.string("evalProfile"), .int(Int(expr)), .list(locals)]),
+              let result = reply.value() else { return .null }
+        if reply.isAtEnd {
+            let elapsed = LoomTraceClock.uptimeNanoseconds() &- start
+            add(Int(expr), calls: 1, evaluations: 1, own: elapsed, total: elapsed)
             evaluationNanos &+= elapsed
-        } else {
-            frames[frames.count - 1].child &+= elapsed
+        } else if let nanos = reply.integer(8) {
+            evaluationNanos &+= nanos
+            while let index = reply.count(), let calls = reply.count(), let evaluations = reply.count(),
+                  let own = reply.integer(8), let total = reply.integer(8) {
+                add(index, calls: calls, evaluations: evaluations, own: own, total: total)
+            }
         }
+        return result
     }
 
-    func beginEvaluation(_ expr: Int32) {
-        let i = Int(expr)
-        if i >= evaluations.count { prepare(i + 1) }
-        if i >= 0 { evaluations[i] += 1 }
-        evaluationCount += 1
-        enter(expr, base: -1, count: 0)
-    }
-
-    func endEvaluation() -> PendingFault? {
-        leave()
-        guard frames.isEmpty, let found = pending else { return nil }
-        pending = nil
-        return found
+    private func add(_ index: Int, calls: Int, evaluations: Int, own: UInt64, total: UInt64) {
+        var count = counts[index] ?? Count()
+        count.calls += calls
+        count.evaluations += evaluations
+        count.own &+= own
+        count.total &+= total
+        counts[index] = count
+        evaluationCount += evaluations
     }
 
     func clearCounters() {
-        for i in calls.indices {
-            calls[i] = 0
-            evaluations[i] = 0
-            selfNanos[i] = 0
-            totalNanos[i] = 0
-        }
+        counts.removeAll(keepingCapacity: true)
         evaluationCount = 0
         evaluationNanos = 0
     }
@@ -271,16 +227,16 @@ public final class LoomProfiler {
         let symbols = document.symbols
         var rows: [Row] = []
         var functionCalls = 0
-        for i in probe.calls.indices where probe.calls[i] > 0 {
+        for (i, count) in probe.counts.sorted(by: { $0.key < $1.key }) {
             let e = Int32(i)
-            let evaluations = probe.evaluations[i]
+            let evaluations = count.evaluations
             let named = symbols?.exprs[e]
-            if named != nil { functionCalls += probe.calls[i] - evaluations }
+            if named != nil { functionCalls += count.calls - evaluations }
             let symbol = named ?? Self.expressionSymbol(e, document: document, owners: owners)
             rows.append(Row(name: symbol.name, kind: symbol.kind, site: symbol.site,
                             owner: named == nil ? nil : owners[e].map { Self.ownerText($0, document: document) },
-                            calls: probe.calls[i], evaluations: evaluations,
-                            selfMs: Double(probe.selfNanos[i]) / 1_000_000, totalMs: Double(probe.totalNanos[i]) / 1_000_000))
+                            calls: count.calls, evaluations: evaluations,
+                            selfMs: Double(count.own) / 1_000_000, totalMs: Double(count.total) / 1_000_000))
         }
         rows.sort { $0.selfMs != $1.selfMs ? $0.selfMs > $1.selfMs : $0.calls > $1.calls }
         return Report(label: label, evaluations: probe.evaluationCount, functionCalls: functionCalls,

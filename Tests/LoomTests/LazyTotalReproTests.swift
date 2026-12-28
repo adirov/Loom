@@ -19,14 +19,14 @@ final class LazyTotalReproTests: XCTestCase {
         _ = runtime.flush()
     }
 
-    private func layout(_ runtime: LoomRuntime, _ engine: LayoutEngine, _ size: CGSize) {
+    private func layout(_ runtime: LoomRuntime, _ engine: LoomHostLayout, _ size: CGSize) {
         realize(runtime)
-        engine.layout(runtime.root, in: size)
+        engine.placePage(runtime, in: size, realizedRowsOnly: true)
         settle(runtime.root)
     }
 
-    private func make(_ document: Document) -> (LoomRuntime, LayoutEngine) {
-        (LoomRuntime(document: document), LayoutEngine(measurer: RelayoutFuzzTests.Measurer()))
+    private func make(_ document: Document) -> (LoomRuntime, LoomHostLayout) {
+        (LoomRuntime(document: document), LoomHostLayout(measurer: RelayoutFuzzTests.Measurer()))
     }
 
     func testLazyRowsBesideRewrapTextKeepTheirTotalHeight() throws {

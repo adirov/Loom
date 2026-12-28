@@ -190,7 +190,28 @@ pub struct Moving {
     exit: Option<(f64, Curve)>,
     held: Point,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EnteringOpacity {
+    curve: Curve,
+    start: f64,
+    drawn: f64,
+}
+
+impl EnteringOpacity {
+    pub fn factor(self, time: f64) -> f64 {
+        let alpha = |time| self.curve.progress(time - self.start).clamp(0., 1.);
+        let from = alpha(self.drawn);
+        if time > self.drawn && from > 0. { alpha(time) / from } else { 1. }
+    }
+}
+
 impl Moving {
+    pub fn fade_in(&self, drawn: f64) -> Option<EnteringOpacity> {
+        self.opacity.filter(|s| s.from == [0.] && s.to == [1.] && s.active(drawn))
+            .map(|s| EnteringOpacity { curve: s.curve, start: s.start, drawn })
+    }
+
     pub fn pose(&self, time: f64) -> Pose {
         let mut offset = self.held;
         for shift in &self.shifts {
@@ -214,6 +235,10 @@ impl Moving {
                 .flatten().chain(self.shifts.iter().map(|s| s.start)).reduce(f64::min)
         })?;
         Some([start, self.end()])
+    }
+
+    pub fn has_constant_offset(&self) -> bool {
+        self.shifts.is_empty() && self.held.x.is_finite() && self.held.y.is_finite()
     }
 
     pub fn travels(&self) -> bool {

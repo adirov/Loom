@@ -110,6 +110,9 @@ thread_local! {
     static FOLLOWING: Cell<bool> = const { Cell::new(false) };
     static AWAITED: Cell<Option<Instant>> = const { Cell::new(None) };
     static WATCH: RefCell<Option<Task<()>>> = const { RefCell::new(None) };
+    static WAKE_TASK: RefCell<Option<Task<()>>> = const { RefCell::new(None) };
+    static LINK_TASK: RefCell<Option<Task<()>>> = const { RefCell::new(None) };
+    static TURN_TASK: RefCell<Option<Task<()>>> = const { RefCell::new(None) };
     #[cfg(feature = "capture")]
     static CAPTURING: Cell<bool> = const { Cell::new(false) };
     #[cfg(feature = "capture")]
@@ -155,6 +158,9 @@ pub struct Kept {
     following: bool,
     awaited: Option<Instant>,
     watch: Option<Task<()>>,
+    wake_task: Option<Task<()>>,
+    link_task: Option<Task<()>>,
+    turn_task: Option<Task<()>>,
 }
 
 impl Kept {
@@ -202,6 +208,9 @@ pub fn swap(kept: &mut Kept) {
     kept.following = FOLLOWING.replace(kept.following);
     kept.awaited = AWAITED.replace(kept.awaited);
     WATCH.with_borrow_mut(|v| swap(v, &mut kept.watch));
+    WAKE_TASK.with_borrow_mut(|v| swap(v, &mut kept.wake_task));
+    LINK_TASK.with_borrow_mut(|v| swap(v, &mut kept.link_task));
+    TURN_TASK.with_borrow_mut(|v| swap(v, &mut kept.turn_task));
 }
 
 pub fn share(kept: &mut Kept) {
@@ -294,6 +303,7 @@ fn stage_frame(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Opt
         STAGED_AT.set(time);
         PACED.set(None);
         LINKED.set(None);
+        LINK_TASK.take();
         REFRESH.set(window.refresh_interval(cx).map_or(0., |interval| interval.as_secs_f64()));
         #[cfg(feature = "capture")]
         DUE.set(None);
@@ -319,6 +329,10 @@ pub fn loom_host_page_begin() { RUST_PAGE.with_borrow_mut(|page| page.begin()); 
 
 #[cfg(feature = "desktop")]
 #[ffi_export]
+pub fn loom_host_page_begin_at(time: f64) { RUST_PAGE.with_borrow_mut(|page| page.begin_at(time)); }
+
+#[cfg(feature = "desktop")]
+#[ffi_export]
 pub fn loom_host_page_ready(occurrence: u64) {
     RUST_PAGE.with_borrow_mut(|page| page.ready(occurrence))
 }
@@ -337,6 +351,12 @@ pub fn loom_host_page_clip(left: f64, top: f64, right: f64, bottom: f64, a: f64,
 }
 
 #[cfg(feature = "desktop")]
+#[ffi_export]
+pub fn loom_host_page_part(part: u32, holds: u32) {
+    RUST_PAGE.with_borrow_mut(|page| page.split(stage::runtime_render::Split { part: part.min(31) as usize, holds }));
+}
+
+#[cfg(feature = "desktop")]
 fn note_rust_page_shield(guarded: bool) {
     PENDING.with_borrow_mut(|p| {
         if guarded {
@@ -352,6 +372,7 @@ fn show_rust_page(
     handle: u64,
     draw: impl FnOnce(&mut stage::runtime_render::DesktopPages) -> Result<bool, stage::runtime_render::Error>,
 ) -> bool {
+    text::ensure_system();
     let shown = RUST_PAGE.with_borrow_mut(|page| {
         let is_seen = draw(page).map_err(|error| page.failed(handle, error)).ok()?;
         Some((page.is_guarded(), page.plays(), if is_seen { page.wait(handle, STAGED_AT.get()) } else { f64::INFINITY }))
@@ -371,6 +392,45 @@ fn show_rust_page(
 pub fn loom_host_page_draw(handle:u64, width:f32, height:f32, scale:f32) -> bool {
     let surface = stage::runtime_render::Surface { width, height, scale, effects:glass::loom_glass_supported() };
     show_rust_page(handle, |page| page.draw(handle, surface).map(|()| true))
+}
+
+#[cfg(feature = "desktop")]
+#[derive_ReprC]
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct LoomPresentedChip {
+    pub id: i64,
+    pub instance: u32,
+    pub part: u32,
+    pub leaving: bool,
+    pub moving: bool,
+    pub x: f64,
+    pub y: f64,
+    pub scale: f64,
+    pub opacity: f64,
+    pub shake: f64,
+    pub wake: f64,
+}
+
+#[cfg(feature = "desktop")]
+#[ffi_export]
+pub fn loom_host_page_chip(handle: u64, index: u32) -> LoomPresentedChip {
+    let Some((instance, chip, wake)) = RUST_PAGE.with_borrow(|pages| pages.token(handle, index as usize)) else {
+        return LoomPresentedChip::default();
+    };
+    LoomPresentedChip {
+        id: chip.id,
+        instance,
+        part: chip.part,
+        leaving: chip.leaving,
+        moving: chip.moving,
+        x: chip.position[0],
+        y: chip.position[1],
+        scale: chip.scale,
+        opacity: chip.opacity,
+        shake: chip.shake.unwrap_or(f64::NAN),
+        wake,
+    }
 }
 
 #[cfg(feature = "desktop")]
@@ -511,21 +571,20 @@ fn follow(window: &mut Window, cx: &App) {
 }
 
 fn rest_until(due: f64, window: &mut Window, cx: &mut App) {
-    let wait = due - now();
+    let wait = (due - now()).min(3600.);
     if wait <= REFRESH.get() {
+        LINK_TASK.take();
         return follow(window, cx);
     }
-    window
-        .spawn(cx, async move |cx| {
-            cx.background_executor().timer(Duration::from_secs_f64(wait)).await;
-            let _ = cx.update(|window, cx| {
-                panes::enter(window);
-                if LINKED.get() == Some(due) {
-                    follow(window, cx);
-                }
-            });
-        })
-        .detach();
+    LINK_TASK.set(Some(window.spawn(cx, async move |cx| {
+        cx.background_executor().timer(Duration::from_secs_f64(wait)).await;
+        let _ = cx.update(|window, cx| {
+            panes::enter(window);
+            if LINKED.get() == Some(due) {
+                follow(window, cx);
+            }
+        });
+    })));
 }
 
 #[cfg(feature = "capture")]
@@ -614,31 +673,33 @@ fn turn_scene(window: &mut Window, cx: &mut App) {
 }
 
 fn await_turn(window: &mut Window, cx: &mut App) {
-    let Some(at) = next_turn().filter(|_| next_look().is_none()) else { return };
+    let Some(at) = next_turn().filter(|_| next_look().is_none()) else {
+        TURN_AT.set(None);
+        TURN_TASK.take();
+        return;
+    };
     if TURN_AT.replace(Some(at)) == Some(at) {
         return;
     }
     let delay = Duration::from_secs_f64((at - now()).clamp(0.001, 3600.));
-    window
-        .spawn(cx, async move |cx| {
-            cx.background_executor().timer(delay).await;
-            let _ = cx.update(|window, cx| {
+    TURN_TASK.set(Some(window.spawn(cx, async move |cx| {
+        cx.background_executor().timer(delay).await;
+        let _ = cx.update(|window, cx| {
+            panes::enter(window);
+            if TURN_AT.get() != Some(at) {
+                return;
+            }
+            if next_turn() != Some(at) || next_look().is_some() || !surface::request_redraw() {
+                return TURN_AT.set(None);
+            }
+            await_frame(window, cx);
+            window.on_next_frame(|window, cx| {
                 panes::enter(window);
-                if TURN_AT.get() != Some(at) {
-                    return;
-                }
-                if next_turn() != Some(at) || next_look().is_some() || !surface::request_redraw() {
-                    return TURN_AT.set(None);
-                }
-                await_frame(window, cx);
-                window.on_next_frame(|window, cx| {
-                    panes::enter(window);
-                    TURN_AT.set(None);
-                    turn_scene(window, cx);
-                });
+                TURN_AT.set(None);
+                turn_scene(window, cx);
             });
-        })
-        .detach();
+        });
+    })));
 }
 
 pub fn forget() {
@@ -656,6 +717,9 @@ pub fn forget() {
     FOLLOWING.set(false);
     AWAITED.set(None);
     WATCH.take();
+    WAKE_TASK.take();
+    LINK_TASK.take();
+    TURN_TASK.take();
     #[cfg(feature = "capture")]
     {
         TICK.set(None);
@@ -860,6 +924,9 @@ pub fn settle(window: &mut Window, cx: &mut App) {
     let linked = pending.link.filter(|wait| wait.is_finite()).map(|wait| STAGED_AT.get() + wait - EARLY);
     if pending.link.is_some() {
         LINKED.set(linked);
+        if linked.is_none() {
+            LINK_TASK.take();
+        }
     }
     #[cfg(feature = "capture")]
     if TICK.get().is_some() {
@@ -880,22 +947,21 @@ pub fn settle(window: &mut Window, cx: &mut App) {
     let generation = GENERATION.get() + 1;
     GENERATION.set(generation);
     if delay <= 0.02 {
+        WAKE_TASK.take();
         if surface::request_redraw() {
             request_frame(window, cx);
         }
         return;
     }
-    window
-        .spawn(cx, async move |cx| {
-            cx.background_executor().timer(Duration::from_secs_f64(delay.min(3600.))).await;
-            let _ = cx.update(|window, cx| {
-                panes::enter(window);
-                if GENERATION.get() == generation && surface::request_redraw() {
-                    request_frame(window, cx);
-                }
-            });
-        })
-        .detach();
+    WAKE_TASK.set(Some(window.spawn(cx, async move |cx| {
+        cx.background_executor().timer(Duration::from_secs_f64(delay.min(3600.))).await;
+        let _ = cx.update(|window, cx| {
+            panes::enter(window);
+            if GENERATION.get() == generation && surface::request_redraw() {
+                request_frame(window, cx);
+            }
+        });
+    })));
 }
 
 pub struct Screen {
@@ -1627,6 +1693,8 @@ pub(super) fn open_asked(cx: &mut App) {
         let window = cx.open_window(options, move |window, cx| {
             let screen = cx.new(|cx| pane_view(asked.id, window, cx));
             place::opened(bounds);
+            #[cfg(target_os = "windows")]
+            place::stand(asked.id, window);
             screen
         });
         await_later(asked.id, window, cx);
@@ -1860,6 +1928,19 @@ impl Drop for Capturing {
     fn drop(&mut self) {
         CAPTURING.set(self.0);
     }
+}
+
+#[cfg(all(feature = "capture", feature = "desktop"))]
+#[ffi_export]
+pub fn loom_host_stage_frame(width: f32, height: f32, scale: f32, time: f64, frame: extern "C" fn(f32, f32, f32, f64)) {
+    if CAPTURING.get() {
+        return frame(width, height, scale, time);
+    }
+    stage::begin(stage::rect(0., 0., width, height), scale);
+    RUST_PAGE.with_borrow_mut(|pages| pages.frame());
+    frame(width, height, scale, time);
+    let scene = stage::end();
+    let _ = RUST_PAGE.with_borrow_mut(|pages| pages.take()).unwrap_or(scene);
 }
 
 #[cfg(feature = "capture")]
@@ -3733,6 +3814,33 @@ mod tests {
         assert_eq!(visual.window_title().as_deref(), Some("Settings"));
     }
 
+    #[test]
+    fn wake_and_link_timers_are_cancelled_on_replace_and_forget() {
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
+        let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
+        cx.update_window(handle.into(), |_, window, cx| {
+            STAGED_AT.set(now());
+            REFRESH.set(0.);
+            loom_host_wake(10.);
+            loom_host_link(10.);
+            settle(window, cx);
+            assert!(WAKE_TASK.with_borrow(Option::is_some));
+            assert!(LINK_TASK.with_borrow(Option::is_some));
+            loom_host_wake(0.01);
+            settle(window, cx);
+            assert!(WAKE_TASK.with_borrow(Option::is_none));
+            assert!(LINK_TASK.with_borrow(Option::is_some));
+            loom_host_wake(10.);
+            settle(window, cx);
+            assert!(WAKE_TASK.with_borrow(Option::is_some));
+            forget();
+            assert!(WAKE_TASK.with_borrow(Option::is_none));
+            assert!(LINK_TASK.with_borrow(Option::is_none));
+            assert!(TURN_TASK.with_borrow(Option::is_none));
+        })
+        .unwrap();
+    }
+
     #[cfg(target_os = "windows")]
     #[test]
     fn a_window_reopens_on_the_screen_where_it_was_left() {
@@ -4033,6 +4141,53 @@ mod tests {
         assert_eq!(fits.iter().filter(|fits| **fits).count(), 16);
         assert!(!fits[16]);
         loom_host_page_begin();
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn the_parts_of_a_page_lie_under_and_over_the_views_between_them() {
+        const PAGE: &str = "4c4f4f4d040005000723666666663030072366663030303007233030666666660a746f704c656164696e67000000000006110003110005010a0003a0010b0003a00100020001ed00020100110003110005020a0003a0010b00032800110005110005030a0003280b00032867000350c9000200020005020005040a0003a0010b0003a0012a0002160004000000000000e03f020203020003020005040a0003a0010b0003a0010201040500000700";
+        thread_local! { static SHOWN: Cell<(u64, bool)> = const { Cell::new((0, false)) }; }
+        extern "C" fn placed(_: f32, _: f32, scale: f32, _: f64) {
+            let (page, is_split) = SHOWN.get();
+            glass::ask_renderer(now(), || Some(true));
+            let tick = [b"LPI0".as_slice(), &11_f64.to_le_bytes()].concat();
+            assert_eq!(loom_bridge::loom_page_advance(page, tick.as_ptr(), tick.len()).state, 0);
+            for part in 0..if is_split { 3 } else { 1 } {
+                loom_host_page_begin();
+                loom_host_page_part(part, if is_split { 6 } else { 0 });
+                assert!(loom_host_page_place(page, 80., 80., scale, 0., 0., 1., 1., false, 0));
+                if is_split && part < 2 {
+                    stage::loom_quad(20. * part as f32, 0., 20., 80., 0., 0., 0., 0., 0x0000_ffff, 0., 0);
+                }
+            }
+        }
+        extern "C" fn stop(_: u32) -> bool { false }
+        let _guard = media::tests::exclusive();
+        let file = std::env::temp_dir().join(format!("loom-page-parts-{}.png", std::process::id()));
+        let path = std::ffi::CString::new(file.to_str().unwrap()).unwrap();
+        let [whole, split] = [false, true].map(|is_split| {
+            let page = open_page(PAGE, 1., false, false);
+            SHOWN.set((page, is_split));
+            assert!(loom_host_capture(path.as_c_str().into(), 80., 80., 1., placed, mouse, scroll, key, stop));
+            assert!(loom_bridge::loom_bridge_free(page));
+            image::open(&file).unwrap().to_rgba8()
+        });
+        glass::reset();
+        std::fs::remove_file(file).unwrap();
+        let blue = image::Rgba([0, 0, 255, 255]);
+        for (x, y, pixel) in split.enumerate_pixels() {
+            let shown = match (x, y) {
+                (..40, 40..60) if x < 20 => continue,
+                (20..40, _) | (..20, 20..) => blue,
+                (..20, _) => continue,
+                _ => *whole.get_pixel(x, y),
+            };
+            assert_eq!(*pixel, shown, "{x} {y}");
+        }
+        for (x, y) in [(10, 10), (10, 50)] {
+            assert!(![blue, *whole.get_pixel(x, y)].contains(split.get_pixel(x, y)), "{x} {y}");
+        }
     }
 
     #[cfg(feature = "capture")]

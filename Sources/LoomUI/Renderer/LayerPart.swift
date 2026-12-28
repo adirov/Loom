@@ -16,6 +16,7 @@ struct LayerPart {
     var turn = 0.0
     var blend: Blend?
     var dust: ((Canvas, CGRect) -> Bool)?
+    var blink: Range<Double>?
     var cuts: [(rect: CGRect, radii: Radii)] = []
     var document: (name: String, frame: CGRect, scale: CGSize)?
     var step: ((Double) -> Double?)?

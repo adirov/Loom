@@ -27,10 +27,6 @@ public extension LoomView {
         }
     }
 
-    internal func applyLayoutDirection() {
-        if turnLayout(rightToLeft: isRightToLeftLayout), committed { updateNow() }
-    }
-
     var isRevealActive: Bool { surface.holdsSwipedRow }
     var isReordering: Bool { surface.isReordering }
     var allowsRevealDirection: ((CGFloat) -> Bool)? {
@@ -65,6 +61,7 @@ public extension LoomView {
     }
 
     func hostedGlassFrame(id: String) -> CGRect? {
+        surface.wakeForReading()
         guard let element = element(id: id), !element.style.backdrop.isNull else { return nil }
         if let frame = (surface as? LoomDesktopGlassPressSurface)?.pressedGlassFrame(of: element) { return frame }
         return rect(of: element)
@@ -162,8 +159,9 @@ extension LoomFlights {
 }
 
 extension LoomView {
-    func flightSnapshot(of source: Element, local _: CGRect) -> LoomPixelImage? {
-        window.flatMap { surface.picture(of: source, scale: max(1, $0.backingScaleFactor)) }
+    func flightSource(_ id: String, capture: Bool) -> (Element, CGRect, LoomHostLayer?, LoomPixelImage?)? {
+        guard let root = runtime.root, let (source, local) = LoomFlightLaunch.prepare(id: id, in: root, isRendered: isRendered, localFrame: layoutFrame) else { return nil }
+        return (source, local, source.renderObject as? LoomHostLayer, capture ? window.flatMap { surface.picture(of: source, scale: max(1, $0.backingScaleFactor)) } : nil)
     }
 }
 #endif

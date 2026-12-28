@@ -263,6 +263,62 @@ impl crate::list::GradientPicture {
     }
 }
 
+impl crate::list::BoxShape {
+    pub fn transformed(mut self, transform: Affine) -> Self {
+        let scale = transform.magnitude();
+        self.frame = transform.bounds(self.frame);
+        self.radii = self.radii.map(|r| (f64::from(r) * scale) as f32);
+        self
+    }
+}
+
+impl crate::list::Quad {
+    pub fn transformed(mut self, transform: Affine) -> Self {
+        self.shape = self.shape.transformed(transform);
+        self.border = (f64::from(self.border) * transform.magnitude()) as f32;
+        self
+    }
+}
+
+impl crate::list::Shadow {
+    pub fn transformed(mut self, transform: Affine) -> Self {
+        let scale = transform.magnitude();
+        self.shape = self.shape.transformed(transform);
+        self.offset = self.offset.map(|v| (f64::from(v) * scale) as f32);
+        self.blur = (f64::from(self.blur) * scale) as f32;
+        self.spread = (f64::from(self.spread) * scale) as f32;
+        self
+    }
+}
+
+impl crate::list::Layer {
+    pub fn transformed(self, transform: Affine) -> Self {
+        let scale = transform.magnitude();
+        match self {
+            Self::Composite(bounds) => Self::Composite(transform.bounds(bounds)),
+            Self::Cut { bounds, mode } => Self::Cut { bounds: transform.bounds(bounds), mode },
+            Self::Mask { bounds, content } => Self::Mask { bounds: transform.bounds(bounds), content },
+            Self::Clip(frame) => Self::Clip(transform.bounds(frame)),
+            Self::RoundedClip(shape) => Self::RoundedClip(shape.transformed(transform)),
+            Self::Transform(t) => Self::Transform(t.then(transform)),
+            Self::Place(t) => Self::Place(t.then(transform)),
+            Self::Blur(sigma) => Self::Blur((f64::from(sigma) * scale) as f32),
+            Self::ContentShadow { offset, sigma, color } => {
+                let [dx, dy] = offset.map(f64::from);
+                Self::ContentShadow {
+                    offset: [
+                        (dx * transform.a + dy * transform.c) as f32,
+                        (dx * transform.b + dy * transform.d) as f32,
+                    ],
+                    sigma: (f64::from(sigma) * scale) as f32,
+                    color,
+                }
+            }
+            layer => layer,
+        }
+    }
+}
+
 impl crate::list::Picture {
     pub fn transformed(mut self, transform: Affine) -> Self {
         let scale = transform.magnitude();

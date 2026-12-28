@@ -259,12 +259,14 @@ impl Charts {
     }
 
     pub(crate) fn tick(&mut self, time: f64) -> bool {
+        let same_frame = self.now == time;
         self.now = time;
         if self.shakes.is_empty() {
             return false;
         }
         let steps = (SHAKE_OFFSETS.len() - 1) as f64;
         self.shakes.retain(|_, (_, start)| {
+            if same_frame && start.is_none() { return true; }
             let began = *start.get_or_insert(time);
             let place = ((time - began).max(0.) / SHAKE_DURATION) * steps;
             (place as usize) < SHAKE_OFFSETS.len() - 1
@@ -277,10 +279,14 @@ impl Charts {
     }
 
     pub(crate) fn chip_shake(&self, element: u32) -> Option<(usize, f64)> {
+        self.shift_at(element, self.now)
+    }
+
+    pub(crate) fn shift_at(&self, element: u32, time: f64) -> Option<(usize, f64)> {
         let &(index, start) = self.shakes.get(&element)?;
         let began = start.unwrap_or(self.now);
         let steps = (SHAKE_OFFSETS.len() - 1) as f64;
-        let place = ((self.now - began).max(0.) / SHAKE_DURATION) * steps;
+        let place = ((time - began).max(0.) / SHAKE_DURATION) * steps;
         let step = place as usize;
         if step >= SHAKE_OFFSETS.len() - 1 {
             return None;
@@ -362,6 +368,16 @@ fn contains(frame: Frame, point: Point) -> bool {
 }
 
 impl PageLayout {
+    pub fn chart_moves(&self, element: u32) -> bool { self.step_scales.moving(element) }
+
+    pub fn chart_chips(&self, element: u32) -> &[Frame] {
+        self.charts.chips.get(&element).map_or(&[], Vec::as_slice)
+    }
+
+    pub fn chart_shake(&self, element: u32, time: f64) -> Option<(usize, f64)> {
+        self.charts.shift_at(element, time)
+    }
+
     fn chart_source<'a>(&self, session: &'a Session<'_>, element: u32) -> Result<(ChartSource<'a>, &'a [EvaluatedProperty])> {
         let props = properties(session, self.instance_of(element))?;
         let mut source = ChartSource::read(session.values(), props)?;
@@ -389,9 +405,6 @@ impl PageLayout {
     }
 
     fn show_pie(&mut self, session: &Session<'_>, element: u32, zoom: Option<PieZoom>) -> Result<()> {
-        if self.charts.hovered.is_some_and(|(e, _)| e == element) {
-            self.charts.hovered = None;
-        }
         let [_, sibling_preview] = card(&self.layout.tree, element);
         for target in [Some(element), sibling_preview].into_iter().flatten() {
             let copy = zoom.clone();
@@ -507,6 +520,7 @@ impl PageLayout {
                 self.charts.hovered = None;
             }
             self.choose(session, chart, |chosen| chosen.range.select(range))?;
+            self.step_scales.snap(chart);
         }
         changes.push(Change::ChartRange { instance, range: [range.lower, range.upper] });
         Ok(true)

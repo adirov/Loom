@@ -269,6 +269,7 @@ pub(crate) type GameLink = std::sync::Arc<std::sync::Mutex<crate::display::GameQ
 type SceneLink = std::sync::Weak<dyn SceneHost>;
 
 pub(crate) struct Hosts<'a> {
+    pub(super) element_limit: usize,
     pub(super) leased_lists: Vec<u32>,
     pub(crate) game_queries: Option<GameLink>,
     scene: std::sync::OnceLock<std::sync::Mutex<SceneLink>>,
@@ -333,6 +334,7 @@ impl<'a> Hosts<'a> {
             functions.push(start..overloads.len());
         }
         Ok(Self {
+            element_limit: crate::environment::Environment::MAX_ELEMENTS,
             leased_lists: Vec::new(),
             functions,
             overloads,
@@ -340,6 +342,19 @@ impl<'a> Hosts<'a> {
             scene: Default::default(),
             environment: None,
         })
+    }
+
+    pub(crate) fn for_search(&self, doc: &Document<'a>, env: crate::environment::Environment<'a>) -> Result<Self> {
+        let mut isolated = Self::resolve(doc, &[])?;
+        for (at, entries) in self.functions.iter().enumerate() {
+            if let Some(entry) = self.overloads[entries.clone()].iter().find(|f| f.kind == Kind::Pure && !f.standard) {
+                let start = isolated.overloads.len();
+                isolated.overloads.push(Resolved { access: Trust::User, replies: &[], ..*entry });
+                isolated.functions[at] = start..start + 1;
+            }
+        }
+        isolated.environment = Some(Box::new(env));
+        Ok(isolated)
     }
 
     pub(crate) fn replace_bindings(&mut self, other: Self) {
@@ -493,6 +508,7 @@ impl<'a> Hosts<'a> {
 pub enum Effect {
     Timer { id: u64, schedule: Option<(u8, f64)> },
     Await {
+        direct: bool,
         request: u64,
         branch: u8,
         function: u32,
@@ -506,13 +522,16 @@ pub enum Effect {
         branch: u8,
     },
     Action {
+        direct: bool,
         function: u32,
         args: Vec<Value>,
         #[cfg(feature = "probe")]
         clock_order: u64,
     },
+    ActionStopped(&'static str),
     Handled { name: StringId, args: Vec<Value> },
     Emit {
+        direct: bool,
         name: StringId,
         args: Vec<Value>,
     },
@@ -582,6 +601,7 @@ impl Effect {
         };
         Ok(match *self {
             Self::Await {
+                direct,
                 request,
                 branch,
                 function,
@@ -590,6 +610,7 @@ impl Effect {
                 #[cfg(feature = "probe")]
                 clock_order,
             } => Self::Await {
+                direct,
                 request,
                 branch,
                 function,
@@ -601,18 +622,22 @@ impl Effect {
             Self::Timer { id, schedule } => Self::Timer { id, schedule },
             Self::CancelAwait { request, branch } => Self::CancelAwait { request, branch },
             Self::Action {
+                direct,
                 function,
                 ref args,
                 #[cfg(feature = "probe")]
                 clock_order,
             } => Self::Action {
+                direct,
                 function,
                 args: copy(args)?,
                 #[cfg(feature = "probe")]
                 clock_order,
             },
+            Self::ActionStopped(limit) => Self::ActionStopped(limit),
             Self::Handled { name, ref args } => Self::Handled { name, args: copy(args)? },
-            Self::Emit { name, ref args } => Self::Emit {
+            Self::Emit { name, ref args, direct } => Self::Emit {
+                direct,
                 name,
                 args: copy(args)?,
             },

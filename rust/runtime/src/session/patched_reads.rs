@@ -581,7 +581,7 @@ impl<'a> Turn<'a, '_> {
                 .count();
         let count = to - old_inst;
         self.budget.charge(count - 1)?;
-        if self.state.instances.len() + count - 1 > 100_000 + self.state.leaving {
+        if self.state.instances.len() + count - 1 > self.hosts.element_limit + self.state.leaving {
             return Err(Error::Limit("element count"));
         }
         let mut prop_start = usize::MAX;

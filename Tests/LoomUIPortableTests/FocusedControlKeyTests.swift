@@ -7,9 +7,9 @@ final class FocusedControlKeyTests: XCTestCase {
     private func control(_ source: String, rightToLeft: Bool = false) throws -> Element {
         let runtime = LoomRuntime(document: try LoomCompiler.compile("state level = 0.5\nVStack { \(source) }"), trust: .app)
         _ = runtime.flush()
-        let engine = LayoutEngine(measurer: ZeroTextMeasurer())
+        let engine = LoomHostLayout(measurer: ZeroTextMeasurer())
         engine.rightToLeft = rightToLeft
-        engine.layout(runtime.root, in: CGSize(width: 100, height: 100))
+        engine.placePage(runtime, in: CGSize(width: 100, height: 100))
         return try XCTUnwrap(runtime.root.children.first)
     }
 

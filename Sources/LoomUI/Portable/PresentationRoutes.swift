@@ -4,6 +4,22 @@ import LoomCore
 class LoomPresentationRoute {
     weak var element: Element?
     weak var host: LoomPresentationHost?
+    private var mounted: (page: UInt64, key: Int)?
+
+    func foreground(_ owner: LoomView, _ point: CGPoint) -> Bool? {
+        guard let element, let page = owner.presentedPage else { return nil }
+        var paths = [ObjectIdentifier: [Value]]()
+        let target: Value
+        if let mounted {
+            guard mounted.page == page.id else { return nil }
+            target = .int(mounted.key)
+        } else if let path = owner.runtime.pagePath(to: element, &paths) { target = .list(path) }
+        else { return nil }
+        guard var r = page.observe([.string("presentation"), target, .double(point.x), .double(point.y)]),
+              let key = r.integer(8), let hit = r.byte() else { return nil }
+        mounted = (page.id, Int(truncatingIfNeeded: key))
+        return hit != 0
+    }
 
     init(element: Element, host: LoomPresentationHost) {
         self.element = element
@@ -28,11 +44,13 @@ extension LoomPresentationPlan {
 
 extension LoomPresentationHost {
     func presentedHit(at local: CGPoint, native: (LoomView) -> LoomPlatformView?) -> LoomPlatformView? {
-        guard let owner, let element,
-              let inParent = LoomPresentationHostPlan.hitTestParentPoint(local: local, bounds: bounds, elementFrame: element.frame, isHidden: isHidden, rendered: owner.renders(element, in: self)) else { return nil }
-        if owner.foregroundHit(element, inParent) { return owner }
-        let hit = native(owner)
-        return hit === self ? nil : hit
+        guard !isHidden, bounds.contains(local), let owner, let element else { return nil }
+        let barrier: LoomPlatformView? = blocksMisses ? self : nil
+        guard let route = owner.presentationRoutes[ObjectIdentifier(element)], route.host === self,
+              owner.renders(element, in: self), let above = route.foreground(owner, local) else { return barrier }
+        if above { return owner }
+        guard let hit = native(owner), hit !== self else { return barrier }
+        return hit
     }
 }
 

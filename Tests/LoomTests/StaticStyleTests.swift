@@ -112,7 +112,7 @@ final class StaticStyleTests: XCTestCase {
     }
 
     private func snapshot(_ runtime: LoomRuntime) -> Snapshot {
-        LayoutEngine(measurer: FixedMeasurer()).layout(runtime.root, in: CGSize(width: 320, height: 2000))
+        LoomHostLayout(measurer: FixedMeasurer()).placePage(runtime, in: CGSize(width: 320, height: 2000))
         var result = Snapshot()
         runtime.root.forEachDescendant {
             _ = $0.alignCode

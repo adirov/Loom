@@ -8,14 +8,14 @@ How the engine is put together: the pipeline from source to layers, the modules,
 source.loom ──LoomCompiler──▶ Document ──encoded()──▶ .loomb bytes
                                   ▲                          │
                                   └──── Document(data:) ◀────┘  (bounded, validated)
-Document ──LoomRuntime──▶ Element tree ──LayoutEngine──▶ frames ──Renderer──▶ CALayers on macOS, GPUI on Linux and Windows
+Document ──LoomRuntime──▶ Element tree ──Rust page──▶ frames ──Renderer──▶ CALayers on macOS, GPUI on Linux and Windows
               ▲ state slots, actions                                   (LoomView hosts)
 ```
 
 - **Compile.** `LoomCompiler.compile(source, prelude:, libraries:, trust:)` parses the language, inlines components, resolves module imports and checks every library call against the document's trust. The result is a `Document`: a tree of nodes with props, an expression table and action bytecode. Literal properties are folded directly. Dynamic properties reuse the emitted instructions when fold analysis found a runtime dependency before evaluation and produced no new helper expressions. A folder build also reuses parsed modules across source files when their bytes match. It records each screen’s dependencies and links each screen separately.
 - **Encode and decode.** `document.encoded()` writes the compact binary `.loomb`; `Document(data:limits:)` reads it back and validates every index, jump target, depth and size against `DecodeLimits`. The binary holds no native code, only data the runtime interprets. Its format version is described in [Format versions](#format-versions).
 - **Run.** `LoomRuntime` holds the state slots, evaluates expressions with dependency tracking, runs actions and handlers, and builds the `Element` tree, including lazy rows.
-- **Lay out and render.** `LayoutEngine` computes frames; `Renderer` maps elements to Core Animation layers. `LoomView` (an `NSView`) hosts the result and owns input, scrolling, native controls and accessibility. `LoomLayerHost` renders the same pipeline into a plain `CALayer` for components embedded as sublayers, without input (see the [hosting](../Sources/LoomCompiler/Docs/hosting.md#layer-hosts) topic).
+- **Lay out and render.** The Rust page computes frames. The portable host submits `place` and reads `placedFrames` for layout or `hostFrames` when the page already holds the layout. The renderer uses those frames for drawing and input. `LoomView` (an `NSView`) hosts the result and owns input, scrolling, native controls and accessibility. `LoomLayerHost` renders the same pipeline into a plain `CALayer` for components embedded as sublayers, without input (see the [hosting](../Sources/LoomCompiler/Docs/hosting.md#layer-hosts) topic).
 
 ## Format versions
 

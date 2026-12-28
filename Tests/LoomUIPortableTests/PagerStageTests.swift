@@ -6,7 +6,7 @@ import XCTest
 final class PagerStageTests: XCTestCase {
     private final class Stage: PagerStage, LoomRuntimeDelegate {
         let runtime: LoomRuntime
-        let engine = LayoutEngine(measurer: ZeroTextMeasurer())
+        let engine = LoomHostLayout(measurer: ZeroTextMeasurer())
         var size = CGSize(width: 200, height: 100)
         var held: [Element] = []
         var log: [String] = []
@@ -30,7 +30,7 @@ final class PagerStageTests: XCTestCase {
 
         func layOut() {
             _ = runtime.flush()
-            engine.layout(runtime.root, in: size)
+            engine.placePage(runtime, in: size)
         }
 
         func isRendered(_ element: Element) -> Bool { element.rendered }
@@ -456,7 +456,7 @@ final class HorizontalSwipeOwnerTests: XCTestCase {
             Rect().frame(height: 20)
         }.fillWidth()
         """))
-        LayoutEngine(measurer: ZeroTextMeasurer()).layout(runtime.root, in: CGSize(width: 200, height: 200))
+        LoomHostLayout(measurer: ZeroTextMeasurer()).placePage(runtime, in: CGSize(width: 200, height: 200))
         let views = runtime.root.layoutChildren
         return (views[0], views[1], views[2], views[3], views[4])
     }

@@ -89,11 +89,21 @@ fn changed_survey_keeps_tracked_paths_relative_to_the_selected_project() {
         assert!(output.status.success(), "git {args:?}: {output:?}");
     };
     git(&["init", "-q"]);
-    git(&["add", "."]);
-    git(&[
-        "-c", "user.name=Local fixture", "-c", "user.email=fixture@example.invalid", "-c",
-        "commit.gpgsign=false", "commit", "-qm", "fixture",
-    ]);
+    let commit = || {
+        git(&["add", "."]);
+        git(&[
+            "-c",
+            "user.name=Local fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "fixture",
+        ]);
+    };
+    commit();
     let run = |folder: &std::path::Path, pick: &str| {
         let output = Command::new(env!("CARGO_BIN_EXE_loom-tools"))
             .arg("survey")
@@ -122,4 +132,31 @@ fn changed_survey_keeps_tracked_paths_relative_to_the_selected_project() {
     assert_eq!(counts(run(&project, "--changed")), wanted(1));
     git(&["add", "apps/star/welcome.loom"]);
     assert_eq!(counts(run(&project, "--changed")), wanted(1));
+
+    let pages = project.join("Loom");
+    fs::create_dir_all(pages.join("nested")).unwrap();
+    fs::write(project.join("welcome.mock.json"), "{}").unwrap();
+    fs::write(pages.join("old.loom"), r#"func message() = "Title""#).unwrap();
+    fs::write(
+        pages.join("nested/page.loom"),
+        "import old from \"../old.loom\"\nText(old.message())",
+    )
+    .unwrap();
+    commit();
+    git(&["config", "--local", "diff.renames", "true"]);
+    git(&[
+        "mv",
+        "apps/star/welcome.mock.json",
+        "apps/star/other.mock.json",
+    ]);
+    assert_eq!(counts(run(&project, "--changed")), wanted(2));
+    git(&[
+        "mv",
+        "apps/star/other.mock.json",
+        "apps/star/welcome.mock.json",
+    ]);
+    git(&["mv", "apps/star/Loom/old.loom", "apps/star/Loom/new.loom"]);
+    let summary = run(&project, "--changed");
+    assert_eq!(summary.integer("findings"), Some(1));
+    assert_eq!(counts(summary), wanted(2));
 }

@@ -2,18 +2,23 @@ use loom_tools::{
     Record, Value, json,
     theme_export::{decode, export, exported, exported_image_names, hex, ordered_payloads},
 };
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{cell::RefCell, fs, path::PathBuf, rc::Rc};
 
 struct Fixture(PathBuf);
 
 impl Fixture {
     fn new() -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let path =
-            std::env::temp_dir().join(format!("loom-theme-export-{}-{nanos}", std::process::id()));
+        let path = std::env::temp_dir().join(format!(
+            "loom-theme-export-{}-{nanos}-{id}",
+            std::process::id()
+        ));
         fs::create_dir_all(&path).unwrap();
         Fixture(path)
     }
@@ -201,4 +206,32 @@ fn missing_image_provider_still_writes_theme_json() {
     );
     assert!(directory.join("themes.json").exists());
     assert!(exported_image_names(directory).is_empty());
+}
+
+#[test]
+fn export_preserves_neighbors_even_when_an_image_cannot_be_replaced() {
+    let fixture = Fixture::new();
+    let directory = &fixture.0;
+    let images = directory.join("images");
+    fs::create_dir_all(images.join("blocked.png")).unwrap();
+    let neighbors = [
+        directory.join("themes.json.tmp"),
+        directory.join(format!(".loom-theme-{}-0", std::process::id())),
+        images.join("icon.png.tmp"),
+        images.join("blocked.png.tmp"),
+    ];
+    for path in &neighbors {
+        fs::write(path, b"keep").unwrap();
+    }
+
+    let names = ["icon".into(), "blocked".into()];
+    export(&[], directory, &names, Some(&|_| Some(b"image".to_vec())));
+    for path in &neighbors {
+        assert_eq!(fs::read(path).unwrap(), b"keep");
+    }
+    assert!(directory.join("themes.json").is_file());
+    assert_eq!(fs::read(images.join("icon.png")).unwrap(), b"image");
+    assert!(images.join("blocked.png").is_dir());
+    assert_eq!(fs::read_dir(directory).unwrap().count(), 4);
+    assert_eq!(fs::read_dir(images).unwrap().count(), 4);
 }

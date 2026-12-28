@@ -248,6 +248,11 @@ public struct LoomHostTextLayout {
         return LoomEmbeddedText.rects([range], lines: lines, origins: origins)[0]
     }
 
+    public var inkBand: (top: CGFloat, height: CGFloat)? {
+        guard let metrics = lines.first?.metrics, let first = origins.first, let last = origins.last else { return nil }
+        return (first.y - metrics.ascent.rounded(), last.y - first.y + metrics.ascent.rounded() + metrics.descent.rounded())
+    }
+
     public func measuredGlyphInk() -> LoomHostGlyphInk {
         glyphInk ?? LoomHostGlyphInk(LoomEmbeddedText.inkBounds(lines: lines, origins: origins))
     }

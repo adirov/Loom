@@ -11,14 +11,17 @@ const FADE: &str = "// é 🙂 日本\nVStack {\n    Text(\"Saved\")\n        .k
 struct Folder(PathBuf);
 impl Folder {
     fn new() -> Self {
+        Self::under(std::env::temp_dir().canonicalize().unwrap())
+    }
+    fn under(parent: PathBuf) -> Self {
         static ID: AtomicUsize = AtomicUsize::new(0);
-        let path = std::env::temp_dir().join(format!(
+        let path = parent.join(format!(
             "loom-fix-{}-{}",
             std::process::id(),
             ID.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir(&path).unwrap();
-        Self(path.canonicalize().unwrap())
+        Self(path)
     }
     fn write(&self, name: &str, text: &str) -> PathBuf {
         let path = self.0.join(name);
@@ -274,14 +277,19 @@ fn check_reports_the_requested_directory_path() {
 
     let project = Folder::new();
     project.write("status.loom", FADE);
-    let workspace = Folder::new();
+    let workspace = if cfg!(target_os = "macos") {
+        Folder::under("/tmp".into())
+    } else {
+        Folder::new()
+    };
     let linked = workspace.0.join("project");
     symlink(&project.0, &linked).unwrap();
     let file = linked.join("status.loom");
+    let physical = workspace.0.canonicalize().unwrap();
 
     let output = Command::new(env!("CARGO_BIN_EXE_loom-tools"))
         .args(["check", "--json"])
-        .arg(&file)
+        .arg(physical.join("project/status.loom"))
         .output()
         .unwrap();
     assert!(output.status.success());
@@ -289,6 +297,56 @@ fn check_reports_the_requested_directory_path() {
     let issues = report.field("issues").as_list().unwrap();
     assert_eq!(issues.len(), 1);
     assert_eq!(issues[0].string("file"), file.to_str());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn check_distinguishes_named_files_from_folder_and_repository_walks() {
+    use loom_tools::{json, protocol::Fields};
+    use std::process::Command;
+
+    let root = Folder::under("/tmp".into());
+    let dir = root.0.join("packages/Café/Sources/App/Loom");
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("status.loom");
+    fs::write(&file, FADE).unwrap();
+    fs::write(
+        file.with_extension("mock.json"),
+        r#"{"scenarios":{"empty":2}}"#,
+    )
+    .unwrap();
+    let physical = file.canonicalize().unwrap();
+    let named = root.0.join("packages/Cafe\u{301}/Sources/App/Loom/status.loom");
+    for (args, expected) in [
+        (vec![physical.to_str().unwrap()], &named),
+        (vec!["packages/Café/Sources/App/Loom/status.loom"], &named),
+        (vec!["packages/Café/Sources/App/Loom"], &physical),
+        (
+            vec!["status", "--repo", root.0.to_str().unwrap()],
+            &physical,
+        ),
+        (vec!["--repo", root.0.to_str().unwrap()], &physical),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_loom-tools"))
+            .current_dir(&root.0)
+            .args(["check", "--json"])
+            .args(&args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        let report = json::read(&output.stdout, 4096, 24, true).unwrap();
+        let issues = report.field("issues").as_list().unwrap();
+        let mock = expected.with_extension("mock.json");
+        assert_eq!(issues.len(), 2);
+        assert_eq!(issues[0].string("file"), expected.to_str(), "{args:?}");
+        assert_eq!(issues[1].string("file"), mock.to_str(), "{args:?}");
+        let message = format!("{}: scenarios must be named objects", mock.display());
+        assert_eq!(
+            issues[1].string("message"),
+            Some(message.as_str()),
+            "{args:?}"
+        );
+    }
 }
 
 #[cfg(unix)]

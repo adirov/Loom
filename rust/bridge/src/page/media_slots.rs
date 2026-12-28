@@ -1,13 +1,15 @@
 use super::{frame::Writer, host};
-use loom_motion::{Rect, modal::intersection};
+use loom_motion::{Rect, modal::intersection, transforms::Matrix};
 use loom_runtime::{display::Affine, layout::tree::Kind, model::Value, page::{Page, Scroll, Snapshot}, session::{Input, Session}};
 
 #[derive(Default)]
 struct Ancestry {
     moves: bool,
     disabled: bool,
+    restriction: Option<Value>,
     unsupported: bool,
     tracks: Vec<u32>,
+    matrices: Vec<u32>,
     raised: bool,
     own: [f64; 2],
     opacity: f64,
@@ -97,6 +99,13 @@ fn ancestry(page: &Snapshot<'_, '_>, at: usize) -> Option<Ancestry> {
                 109 => corners = p.value,
                 42 => clips = values.truth(p.value).ok()?,
                 201 => found.raised |= values.truth(p.value).unwrap_or(true),
+                69 => if let Value::String(id) = p.value {
+                    match values.string(id).ok()? {
+                        "none" => found.restriction = Some(p.value),
+                        "sensitive" if found.restriction.is_none() => found.restriction = Some(p.value),
+                        _ => {}
+                    }
+                },
                 58 if i == at => (),
                 58 => found.disabled |= values.truth(p.value).unwrap_or(true),
                 97 | 237 | 259 if values.truth(p.value).unwrap_or(true) => return None,
@@ -127,7 +136,7 @@ fn ancestry(page: &Snapshot<'_, '_>, at: usize) -> Option<Ancestry> {
                     }
                     _ => found.unsupported = true,
                 },
-                84 => found.unsupported |= p.value != Value::Null,
+                84 if p.value != Value::Null => found.matrices.push(i as u32),
                 81 | 116 if !stays && i != at => found.unsupported |= p.value != Value::Null && number() != Some(1.),
                 73 if !stays && i != at && p.value != Value::Null => return None,
                 _ => {}
@@ -281,7 +290,8 @@ fn record(page: &mut Page<'_>, at: u32, controls: bool, w: &mut Writer) -> Optio
     w.byte(item.kind)?; w.put(&item.identity.0.to_le_bytes())?;
     if !controls && item.kind == Kind::TextField as u8 { return Some(()) }
     let mut found = ancestry(&page.snapshot().ok()?, at)?;
-    let mut frame = page.inspected_frame(at as u32).ok()?;
+    let inspect = if found.matrices.is_empty() { Page::inspected_frame } else { Page::unposed_frame };
+    let mut frame = inspect(page, at as u32).ok()?;
     let layout = page.snapshot().ok()?.layout;
     let element = layout.element(at)?;
     let pad = layout.insets(element);
@@ -295,31 +305,61 @@ fn record(page: &mut Page<'_>, at: u32, controls: bool, w: &mut Writer) -> Optio
     frame.width = (frame.width - pad.horizontal()).max(0.);
     frame.height = (frame.height - pad.vertical()).max(0.);
     let transform = if found.moves && !found.unsupported { Some(motion(page, &found)?) } else { None };
-    let clips = found.clips.iter().map(|clip| page.inspected_frame(clip.owner)).collect::<Result<Vec<_>, _>>().ok()?;
+    let mut matrix = None;
+    if !found.matrices.is_empty() && !found.unsupported {
+        let mut total = Matrix::IDENTITY;
+        for &index in &found.matrices {
+            let bounds = page.unposed_frame(index).ok()?;
+            let layout = page.snapshot().ok()?.layout;
+            let Some(own) = layout.mounted_transform(layout.element(index as usize)?, bounds) else {
+                found.unsupported = true;
+                break;
+            };
+            total = total.concat(own);
+        }
+        if !found.unsupported {
+            matrix = Some(total);
+        }
+    }
+    let mut clips = found.clips.iter().map(|clip| inspect(page, clip.owner)).collect::<Result<Vec<_>, _>>().ok()?;
+    let mut origin = [0., 0.];
+    for (clip, rect) in found.clips.iter().zip(&mut clips).rev() {
+        rect.x += found.shift[0] - clip.inside[0];
+        rect.y += found.shift[1] - clip.inside[1];
+        if controls {
+            let parent = origin;
+            origin = [rect.x, rect.y];
+            rect.x -= parent[0];
+            rect.y -= parent[1];
+        }
+    }
+    frame.x -= origin[0];
+    frame.y -= origin[1];
     let session = page.snapshot().ok()?.session;
     let item = &session.instances()[at];
     w.u32(item.node.0)?;
     w.put(&pin(session, at).to_le_bytes())?;
     w.floats(&[frame.x, frame.y, frame.width, frame.height, found.opacity])?;
-    w.byte(u8::from(found.unsupported) | u8::from(found.raised) << 1 | u8::from(transform.is_some()) << 2 | u8::from(lift.is_some()) << 3 | u8::from(found.disabled) << 4)?;
+    let slides = controls && found.shift != [0.; 2];
+    w.byte(u8::from(slides) << 6 | u8::from(found.unsupported) | u8::from(found.raised) << 1 | u8::from(transform.is_some()) << 2 | u8::from(lift.is_some()) << 3 | u8::from(found.disabled) << 4 | u8::from(matrix.is_some()) << 5)?;
     w.count(found.scrolls.len())?;
     for scroll in found.scrolls { w.u32(scroll)?; }
     w.count(clips.len())?;
-    for (clip, mut frame) in found.clips.iter().zip(clips) {
-        frame.x += found.shift[0] - clip.inside[0];
-        frame.y += found.shift[1] - clip.inside[1];
+    for (clip, frame) in found.clips.iter().zip(clips) {
         w.byte(clip.kind)?; w.u32(clip.depth)?;
         w.floats(&[frame.x, frame.y, frame.width, frame.height, clip.radius])?;
         w.value(session.values(), clip.corners, 0)?;
         w.value(session.values(), clip.path, 0)?;
     }
     if let Some(t) = transform { w.floats(&[t.tx, t.ty, t.a, t.d])?; }
+    if let Some(m) = matrix { w.floats(&m.0)?; }
+    if slides { w.floats(&found.shift)?; }
     w.floats(&found.own)?;
     let locals = session.instance_locals(at as u32)?;
     w.count(locals.len())?;
     for &v in locals { w.value(session.values(), v, 0)?; }
     let mut style = Vec::new();
-    host::append_element(session, at as u32, &mut style)?;
+    host::append_slot(session, at as u32, found.restriction, &mut style)?;
     w.count(style.len())?;
     w.put(&style)?;
     Some(())
@@ -384,6 +424,21 @@ fn a_slot_tells_its_own_opacity_apart_from_the_one_of_its_parents() {
 }
 
 #[test]
+fn a_page_without_a_layout_has_no_slots_until_its_first_step() {
+    use super::{Output, motion_tests::{packet, test_document}, queries, step};
+    let document = test_document(r#"ZStack { Media("a").id("a") Media("b").id("b") }"#);
+    let id = super::host::tests::deferred_document(&document, 1);
+    let count = || {
+        let slots = queries::query(id, &[Input::Text("mediaSlots")]).unwrap();
+        u32::from_le_bytes(slots[..4].try_into().unwrap())
+    };
+    assert_eq!(count(), 0);
+    assert_eq!(step(id, Some(&packet(None, None)), Output::Advance).state, crate::DONE);
+    assert_eq!(count(), 2);
+    assert!(crate::free(id));
+}
+
+#[test]
 fn an_editor_in_a_transitioning_bar_mounts_and_leaves_with_the_bar() {
     use super::{Output, motion_tests::{packet, test_page}, queries, step};
     for transition in ["|slideBottom/0.15/easeOutCirc", "fade/0.2|fade/0.2"] {
@@ -420,6 +475,20 @@ fn an_editor_only_follows_keyframes_with_samples() {
         }
         assert!(crate::free(id));
     }
+}
+
+#[test]
+fn a_hosted_matrix_anchors_at_the_parent_and_composes_inside_out() {
+    use super::{motion_tests::test_page, queries};
+    let id = test_page(r#"ZStack {
+        VStack { Media("card").frame(width: 100, height: 60) }
+            .transform(matrix: [1, 0, 0, 1, 30, 0])
+    }.transform(matrix: [1, 0, 0, 1, 0, 14])"#);
+    let packet = queries::query(id, &[Input::Text("mediaSlots")]).unwrap();
+    assert_eq!(packet[65] & 33, 32);
+    let component = |index: usize| f64::from_le_bytes(packet[74 + index * 8..82 + index * 8].try_into().unwrap());
+    assert_eq!((component(12), component(13)), (30., 14.));
+    assert!(crate::free(id));
 }
 
 #[test]
@@ -518,11 +587,19 @@ fn changed_slots_follow_occurrences_and_release_once() {
         ZStack {
             ZStack {
                 for key in (swap ? [2, 1] : [1, 2]) key key {
-                    Media("child").frame(width: 80, height: 60).id("same")
+                    Media("child").frame(width: 80 + key, height: 60).id("same")
                 }
             }.clip()
             if !swap { Media("composer:field").frame(width: 100, height: 24) }
         }"#);
+    let nodes = super::with_page_snapshot(id, |s| s.session.instances().iter().take(5).map(|r| Input::Int(r.node.0.into())).collect::<Vec<_>>()).unwrap();
+    let frame = |key| queries::query(id, &[Input::Text("frame"), Input::List(&[
+        nodes[0], Input::Int(0), Input::Null, nodes[1], Input::Int(0), Input::Null,
+        nodes[2], Input::Int(0), Input::Null, nodes[3], Input::Int(-1), Input::Int(key), nodes[4], Input::Int(0), Input::Null,
+    ])]);
+    let width = |key| f64::from_le_bytes(frame(key).unwrap()[16..24].try_into().unwrap());
+    assert_eq!((width(1), width(2)), (81., 82.));
+    assert_eq!(frame(3), None);
     let kinds = [Input::Int(Kind::Media as i64)];
     let changes = |since| queries::query(id, &[Input::Text("mediaSlots"), Input::List(&kinds), Input::Int(since), Input::Bool(false)]).expect("slot changes");
     let read = |b: &[u8], i: usize| u32::from_le_bytes(b[i..i+4].try_into().unwrap()) as usize;
@@ -544,6 +621,7 @@ fn changed_slots_follow_occurrences_and_release_once() {
     assert_ne!(a[0].1, a[1].1);
     assert_eq!(changes(cursor(&first)).len(), 16);
     assert_eq!(step(id, Some(&packet(Some(true), None)), Output::Advance).state, crate::DONE);
+    assert_eq!((width(1), width(2)), (81., 82.));
     let second = changes(cursor(&first));
     assert_eq!(read(&second, 12), 1);
     assert_eq!(second[16..24], a[2].1.to_le_bytes());

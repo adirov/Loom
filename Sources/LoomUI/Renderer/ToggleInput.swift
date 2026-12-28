@@ -59,12 +59,12 @@ extension Screen {
         activate(e, center, window(e).apply(center), modifiers, flipping: toggle, to: side)
     }
 
-    func isOn(_ toggle: Element) -> Bool { painter.toggleChoice(toggle) ?? (currentValue(toggle.style) != 0) }
+    func isOn(_ toggle: Element) -> Bool { (drawsRustPage ? rustSide(of: toggle) : painter.toggleChoice(toggle)) ?? (currentValue(toggle.style) != 0) }
 
     func activate(_ e: Element, _ local: CGPoint, _ p: CGPoint, _ modifiers: UInt32, flipping toggle: Element?, to side: Bool? = nil) {
         guard let toggle else { return activate(e, local, p, modifiers) }
         let side = side ?? !isOn(toggle), isKept = toggle.style.binding == nil && LoomToggleChoice.isKept(by: toggle, in: e)
         activate(e, local, p, modifiers, turning: side)
-        if isKept { painter.toggleChoices[ObjectIdentifier(toggle)] = LoomToggleChoice(toggle, side: side) }
+        if isKept, drawsRustPage { _ = rustSide(of: toggle, turnedTo: side) } else if isKept { painter.toggleChoices[ObjectIdentifier(toggle)] = LoomToggleChoice(toggle, side: side) }
     }
 }

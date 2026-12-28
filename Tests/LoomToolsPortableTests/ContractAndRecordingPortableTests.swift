@@ -5,27 +5,6 @@ import LoomCompiler
 @_spi(LoomDesktop) @testable import LoomTools
 
 final class ContractAndRecordingPortableTests: XCTestCase {
-    private final class Measurer: TextMeasurer {
-        func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize { CGSize(width: 20, height: 12) }
-        func imageSize(_ element: Element) -> CGSize { .zero }
-    }
-
-    private func makePortableContractHost(_ document: Document) -> LoomContractHost {
-        let session = LoomLayoutSession(document: document, measurer: Measurer(), libraries: .standard, trust: .user)
-        let delegate = RuntimeSink()
-        session.runtime.delegate = delegate
-        return LoomContractHost(
-            runtime: session.runtime,
-            update: {
-                _ = session.layout(in: CGSize(width: 400, height: 640))
-            },
-            setOnEmit: { handler in
-                delegate.onEmit = handler
-                session.runtime.delegate = delegate
-            }
-        )
-    }
-
     func testPortableContractTestsCatchValidBrokenAndConditionalFailures() throws {
         let contract = LoomComponentContract(
             name: "Probe",
@@ -41,8 +20,7 @@ final class ContractAndRecordingPortableTests: XCTestCase {
         )
         let valid = try LoomContractTests.run(
             ["Probe": contract],
-            prelude: #"component Probe(h = 32) { Text("Open").frame(height: h).id("press").accessibility(role: "button").onTap { emit("open") } }"#,
-            makeHost: makePortableContractHost
+            prelude: #"component Probe(h = 32) { Text("Open").frame(height: h).id("press").accessibility(role: "button").onTap { emit("open") } }"#
         )
         XCTAssertEqual(valid["passed"] as? Bool, true, "\(valid)")
         XCTAssertEqual(valid["checked"] as? Int, 1)
@@ -50,8 +28,7 @@ final class ContractAndRecordingPortableTests: XCTestCase {
 
         let broken = try LoomContractTests.run(
             ["Probe": contract],
-            prelude: #"component Probe(h = 32) { Text("Open").frame(height: 10).id("press") }"#,
-            makeHost: makePortableContractHost
+            prelude: #"component Probe(h = 32) { Text("Open").frame(height: 10).id("press") }"#
         )
         XCTAssertEqual(broken["passed"] as? Bool, false)
         let failureText = String(describing: broken["failures"])
@@ -74,8 +51,7 @@ final class ContractAndRecordingPortableTests: XCTestCase {
         let compared = try LoomContractTests.run(
             ["Opt": conditionalContract],
             prelude: prelude,
-            reference: prelude,
-            makeHost: makePortableContractHost
+            reference: prelude
         )
         XCTAssertEqual(compared["passed"] as? Bool, true, "\(compared)")
         let conditional = try XCTUnwrap(compared["conditional"] as? [String: [String]])
@@ -100,7 +76,7 @@ final class ContractAndRecordingPortableTests: XCTestCase {
 
         var now = 0.0
         let trace = try LoomRecordingTrace<Int>(document: document, seconds: 1, live: false, clock: { now })
-        let session = LoomLayoutSession(document: document, measurer: Measurer(), libraries: .standard, trust: .app)
+        let session = try StubTestScreen(document, scenario: LoomScenario(), size: CGSize(width: 320, height: 240))
         let runtime = session.runtime
         try trace.attach(to: runtime)
         XCTAssertTrue(trace.isAttached(to: runtime))
@@ -113,7 +89,7 @@ final class ContractAndRecordingPortableTests: XCTestCase {
         for step in 1...3 {
             now = Double(step)
             runtime.handle("advance")
-            _ = session.layout(in: CGSize(width: 320, height: 240))
+            session.update()
             trace.capture(size: CGSize(width: 320, height: 240), slots: runtime.slots, scroll: step, scrollKey: nil, rows: rows(for: "Bob"))
         }
         XCTAssertEqual(trace.frames.count, 2)

@@ -1281,11 +1281,10 @@ final class LayoutSessionTests: XCTestCase {
         """, ["photos": .list(Self.messages(240))])
         let scroll = try scrolled(session, to: 1_085)
         let grid = try XCTUnwrap(session.runtime.lazyForEaches.first)
-        var sections = GridSectionCursor(try XCTUnwrap(grid.sectionRows))
-        let columns = try XCTUnwrap(grid.gridGeometry).columns
+        XCTAssertNotNil(grid.sectionRows)
+        XCTAssertEqual(try XCTUnwrap(grid.gridGeometry).columns, 3)
         let indices = [58, 59, 60, 61, 63, 58, 60, 62]
-        XCTAssertEqual(indices.map { sections.column($0, columns: columns) },
-                       indices.map { grid.gridColumn($0) })
+        XCTAssertEqual(indices.map { grid.gridColumn($0) }, [0, 1, nil, 0, 2, 0, nil, 1])
         let beforeBoundary = visibleRows(scroll)
         XCTAssertEqual(try XCTUnwrap(beforeBoundary["58"]).minY, -5)
         XCTAssertEqual(try XCTUnwrap(beforeBoundary["59"]).minY, -5)

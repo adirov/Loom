@@ -16,8 +16,8 @@ pub(super) enum Place {
 }
 
 impl Place {
-    pub(super) fn of([from, to]: [f64; 2], [start, end]: [f64; 2]) -> Self {
-        if from >= start && to <= end {
+    pub(super) fn of([[from, to], [first, last]]: [[f64; 2]; 2], [start, end]: [f64; 2]) -> Self {
+        if first >= start && last <= end {
             Self::Inside
         } else if to < start - 2.0 * CULL_MARGIN || from > end + 2.0 * CULL_MARGIN {
             Self::Away

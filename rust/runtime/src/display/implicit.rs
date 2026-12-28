@@ -8,6 +8,8 @@ pub(in crate::display) struct Playback {
     pub turn: Option<Loop>,
     pub fade: Option<Loop>,
     pub fill: Option<Loop>,
+    pub shadow: Option<Loop>,
+    pub border: Option<Loop>,
 }
 
 impl<T: Copy + Blended> Track<T> {
@@ -29,9 +31,9 @@ impl Track<[f64; 2]> {
 }
 
 impl Motion {
-    pub(in crate::display) fn hand_over(&mut self, kind: Kind, bare: bool, stroked: bool, model: &Shown) -> bool {
+    pub(in crate::display) fn hand_over(&mut self, kind: Kind, bare: bool, stroked: bool, model: &Shown, shadow_alpha: f64, plain_border: bool) -> bool {
         if !self.runs() || self.playing.is_some() || self.settling.is_some() || self.depth.is_some()
-            || self.border.runs() || self.edge.runs() || self.blur.runs() || self.shadow.runs() || self.trim.runs() && !stroked
+            || self.blur.runs() || self.shadow.runs() && (model.shadow.is_none() || kind == Kind::Slider) || self.trim.runs() && !stroked
             || self.path.as_ref().is_some_and(|path| path.running()) || self.sides.as_ref().is_some_and(|s| s.runs())
             || self.shader.as_ref().is_some_and(|shader| shader.runs())
         {
@@ -46,6 +48,20 @@ impl Motion {
             return false;
         }
         let mut plan = Playback::default();
+        if self.border.runs() || self.edge.runs() {
+            if !plain_border || !uniform(model.radii) || model.border <= 0. { return false; }
+            let mut border = Tracks::default();
+            self.border.samples(&mut border, 25, 1., |v| [v.max(0.)]);
+            self.edge.samples(&mut border, 26, 255., |v| v.color.unwrap_or([0.; 4]));
+            if !border.rows.is_empty() { plan.border = Some(border.play(LoopPart::Border)); }
+        }
+        if self.shadow.runs() {
+            let mut shadow = Tracks::default();
+            self.shadow.opacity.samples(&mut shadow, 16, 255., |v| [shadow_alpha * v.clamp(0., 1.)]);
+            self.shadow.radius.samples(&mut shadow, 23, 1., |v| [v.max(0.)]);
+            self.shadow.offset.samples(&mut shadow, 24, 1., |v| v);
+            if !shadow.rows.is_empty() { plan.shadow = Some(shadow.play(LoopPart::Shadow)); }
+        }
         let mut slide = Tracks::default();
         let mut turn = Tracks::default();
         let mut fade = Tracks::default();
@@ -79,7 +95,7 @@ impl Motion {
         if self.trim.runs() {
             self.trim_loop = self.trim.sampled_trim();
         }
-        if self.trim_loop.is_none() && plan.slide.is_none() && plan.turn.is_none() && plan.fade.is_none() && plan.fill.is_none() { return false; }
+        if self.trim_loop.is_none() && plan.slide.is_none() && plan.turn.is_none() && plan.fade.is_none() && plan.fill.is_none() && plan.shadow.is_none() && plan.border.is_none() { return false; }
         self.playback = Some(Box::new(plan));
         true
     }

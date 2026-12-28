@@ -16,6 +16,15 @@ fn check(a: &str, b: &str, same: bool, before: bool, after: bool) {
 }
 
 #[test]
+fn mac_file_names_decompose_and_order_marks_but_keep_the_excluded_symbols() {
+    let name = "Café/한/à\u{316}Å≠神\u{105c9}\u{2f804}.loom";
+    let shown = "Cafe\u{301}/\u{1112}\u{1161}\u{11ab}/a\u{316}\u{300}Å≠神\u{105c9}\u{2f804}.loom";
+    assert_eq!(loom_strings::macos_file_name(name), shown);
+    assert_eq!(loom_strings::macos_file_name(shown), shown);
+    assert_eq!(loom_strings::macos_file_name("á\u{20d3}"), "a\u{20d3}\u{301}");
+}
+
+#[test]
 fn equality_of_views_into_one_text() {
     let text = format!("{}e\u{301}\u{e9}", "x".repeat(128));
     let (prefix, tail) = text.split_at(128);

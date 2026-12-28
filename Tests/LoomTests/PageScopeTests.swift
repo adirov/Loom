@@ -14,6 +14,16 @@ final class PageScopeTests: XCTestCase {
         XCTAssertEqual(page.read(0), runtime.value(of: "n"))
     }
 
+    func testMalformedEffectsDoNotPublishChanges() throws {
+        let runtime = LoomRuntime(document: try LoomCompiler.compile("state n = 0\nRect()"), trust: .app)
+        let page = try XCTUnwrap(runtime.pageSession)
+        page.dirty = false
+        var reader = LoomRustReader([0,0,0,0, 0,0,0,0,0,0,240,127, 1,0,0,0, 0,0,0,0, 1,0,0,0, 3])
+        XCTAssertNil(page.deliver(&reader, nil, [], nil))
+        XCTAssertEqual(page.failure as? LoomPageFailure, .invalid)
+        XCTAssertFalse(page.dirty)
+    }
+
     func testScopeBelongsToOneLivePage() throws {
         let document = try LoomCompiler.compile(#"VStack { Rect().frame(height: 10).id("label") Rect().frame(height: 10).id("label") }.id("stack")"#)
         let first = try XCTUnwrap(LoomHeadlessPage.open(document: document, trust: .app))

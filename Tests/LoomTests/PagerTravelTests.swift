@@ -1,6 +1,6 @@
 import Foundation
 import LoomCompiler
-import LoomCore
+@testable import LoomCore
 import XCTest
 
 final class PagerTravelTests: XCTestCase {
@@ -9,10 +9,10 @@ final class PagerTravelTests: XCTestCase {
         state page = \(page)
         Pager(selection: $page) { for i in range(\(pages)) key i { Rect() } }.padding(h: 10)
         """))
-        let engine = LayoutEngine(measurer: ZeroMeasurer())
+        let engine = LoomHostLayout(measurer: ZeroMeasurer())
         engine.rightToLeft = rightToLeft
         let pager = try XCTUnwrap(runtime.root)
-        engine.layout(pager, in: CGSize(width: width, height: 100))
+        engine.placePage(runtime, in: CGSize(width: width, height: 100))
         return pager
     }
 
@@ -44,7 +44,7 @@ final class PagerTravelTests: XCTestCase {
         for rightToLeft in [false, true] {
             let pager = try pager(page: 1, rightToLeft: rightToLeft)
             for offset in [CGFloat(-200), -70.5, 0, 35, 200] {
-                let x = LayoutEngine.pagerScroll(pager, page: 1, offset: offset, width: pager.pageWidth)
+                let x = pager.pagerScroll(page: 1, offset: offset, width: pager.pageWidth)
                 XCTAssertEqual(pager.pagerOffset(showing: x), offset)
             }
         }

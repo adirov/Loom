@@ -54,7 +54,7 @@ pub fn loom_program_open(words: c_slice::Ref<'_, u32>) -> u32 {
 
 #[ffi_export]
 pub fn loom_program_close(program: u32) {
-    STORE.with_borrow_mut(|s| s.programs.remove(&program));
+    let _ = STORE.try_with(|s| s.borrow_mut().programs.remove(&program));
 }
 
 #[ffi_export]

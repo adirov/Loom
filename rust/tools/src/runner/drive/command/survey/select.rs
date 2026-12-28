@@ -60,7 +60,16 @@ fn git(root: &Path, argv: &[&str]) -> Result<Vec<String>, String> {
 fn changes(root: &Path, rev: &str, pages: &mut BTreeMap<String, PathBuf>) -> Result<(), String> {
     let mut paths = git(
         root,
-        &["diff", "--relative", "--name-only", "-z", "--end-of-options", rev, "--"],
+        &[
+            "diff",
+            "--relative",
+            "--no-renames",
+            "--name-only",
+            "-z",
+            "--end-of-options",
+            rev,
+            "--",
+        ],
     )?;
     paths.extend(git(root, &["ls-files", "-zo", "--exclude-standard"])?);
     if paths
@@ -90,8 +99,12 @@ fn changes(root: &Path, rev: &str, pages: &mut BTreeMap<String, PathBuf>) -> Res
                 .filter(|name| name.ends_with(".loom"))
             {
                 let path = file.parent().unwrap().join(name);
+                let target = path.canonicalize().ok().or_else(|| {
+                    let folder = path.parent()?.canonicalize().ok()?;
+                    Some(folder.join(path.file_name()?))
+                });
                 imports
-                    .entry(path.canonicalize().unwrap_or(path))
+                    .entry(target.unwrap_or(path))
                     .or_default()
                     .push(file);
             }

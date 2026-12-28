@@ -2,8 +2,50 @@ use loom_compiler::ModuleSource;
 use std::{
     fs,
     io::Read,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
+
+pub(crate) fn shown_path(path: &str) -> &str {
+    let short = path.strip_prefix("/private").filter(|path| {
+        cfg!(target_os = "macos")
+            && ["/var", "/tmp", "/etc"]
+                .iter()
+                .any(|folder| Path::new(path).starts_with(folder))
+    });
+    short.unwrap_or(path)
+}
+
+#[test]
+fn path_aliases_match_whole_directory_names() {
+    for path in ["/tmp", "/var/folders/a", "/etc/example"] {
+        let full = format!("/private{path}");
+        let expected = if cfg!(target_os = "macos") {
+            path
+        } else {
+            &full
+        };
+        assert_eq!(shown_path(&full), expected);
+    }
+    for path in [
+        "/private/tmpfile",
+        "/private/variants",
+        "/other/private/tmp",
+    ] {
+        assert_eq!(shown_path(path), path);
+    }
+}
+
+pub(crate) fn absolute(path: &Path) -> std::io::Result<PathBuf> {
+    let mut parts = PathBuf::new();
+    for part in std::path::absolute(path)?.components() {
+        if part == Component::ParentDir {
+            parts.pop();
+        } else {
+            parts.push(part)
+        }
+    }
+    Ok(parts)
+}
 
 fn posix(error: std::io::Error) -> String {
     if cfg!(unix)
@@ -115,7 +157,7 @@ fn module_file_observing(
     Ok((path, data))
 }
 
-fn module_text(data: Vec<u8>) -> Result<String, String> {
+pub(crate) fn module_text(data: Vec<u8>) -> Result<String, String> {
     let mut text = String::from_utf8(data).map_err(|_| "module must be UTF-8 and at most 1 MiB")?;
     if text.starts_with('\u{feff}') {
         text.remove(0);
@@ -250,16 +292,27 @@ pub fn parse_module(source: &str) -> Option<loom_compiler::syntax::FileAst> {
 }
 
 pub fn screens(root: &Path, exclude_modules: bool) -> std::collections::BTreeMap<String, PathBuf> {
+    matching_screens(root, exclude_modules, None)
+}
+
+pub(crate) fn matching_screens(
+    root: &Path,
+    exclude_modules: bool,
+    id: Option<&str>,
+) -> std::collections::BTreeMap<String, PathBuf> {
     let mut screens = std::collections::BTreeMap::new();
     if let Ok(packages) = fs::read_dir(root.join("packages")) {
         for package in packages.flatten() {
-            if let Ok(targets) = fs::read_dir(package.path().join("Sources")) {
-                for target in targets.flatten() {
-                    if let Ok(items) = fs::read_dir(target.path().join("Loom")) {
+            let sources = package.path().join("Sources");
+            if let Ok(targets) = fs::read_dir(&sources) {
+                let folders = targets.flatten().map(|target| target.path());
+                for folder in std::iter::once(sources).chain(folders) {
+                    if let Ok(items) = fs::read_dir(folder.join("Loom")) {
                         for file in items.flatten() {
                             let path = file.path();
                             if path.extension().is_some_and(|e| e == "loom")
                                 && let Some(stem) = path.file_stem().and_then(|n| n.to_str())
+                                && id.is_none_or(|name| name == stem)
                                 && !stem.ends_with(".test")
                                 && !stem.ends_with(".mock")
                             {
@@ -282,6 +335,31 @@ pub fn screens(root: &Path, exclude_modules: bool) -> std::collections::BTreeMap
     }
     screens
 }
+
+#[test]
+fn checking_one_id_keeps_the_same_module_and_sidecar_rules() {
+    let root = std::env::temp_dir().join(format!("loom-check-id-{}", std::process::id()));
+    let pages = root.join("packages/Chat/Sources/Chat/Loom");
+    fs::create_dir_all(&pages).unwrap();
+    for name in ["chat", "chat.list", "chat.list.test", "chat.list.mock"] {
+        fs::write(pages.join(format!("{name}.loom")), r#"Text("Chat")"#).unwrap();
+    }
+    fs::write(
+        pages.join("row.loom"),
+        "component Row(label) { Text(label) }",
+    )
+    .unwrap();
+    let select = |id| matching_screens(&root, true, Some(id));
+    let selected = select("chat.list");
+    assert_eq!(selected.len(), 1);
+    assert_eq!(selected["chat.list"], pages.join("chat.list.loom"));
+    for id in ["row", "chat.list.mock", "chat.list.test", "missing"] {
+        assert!(select(id).is_empty());
+    }
+    assert_eq!(screens(&root, true).len(), 2);
+    fs::remove_dir_all(root).unwrap();
+}
+
 pub fn screen(root: Option<&Path>, raw: &str) -> Option<PathBuf> {
     Path::new(raw)
         .canonicalize()

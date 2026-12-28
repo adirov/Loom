@@ -10,7 +10,6 @@ enum LoomRunValue: LoomAnimatable {
     case path(LoomShapePath)
     case fade(LoomLayerFade)
     case arrival(LoomContentsFade)
-    case followed(LoomFollowedPlace)
 
     init?(_ value: Any) {
         if let path = value as? LoomShapePath {
@@ -89,10 +88,6 @@ extension LoomLayerPose where Value == LoomRunValue {
         return value
     }
 
-    var followed: LoomFollowedPlace? {
-        guard case let .followed(value)? = value(of: LoomFollowedKeyframes.key) else { return nil }
-        return value
-    }
 }
 
 struct LoomLayerStill {
@@ -214,20 +209,6 @@ final class LoomLayerRuns: LoomHostMotionPlayer {
         let changes = next.differs(from: pose, ignoring: LoomRunProperty.arrival)
         pose = next
         if changes { layer?.changed() } else { layer?.redraw() }
-    }
-}
-
-extension LoomFollowedKeyframes {
-    func play(on layer: SimpleLayer) {
-        let runs = LoomLayerRuns.of(layer)
-        runs.add(run(Self.key) { now in self.place(at: now).map { .followed($0) } }, forKey: Self.key)
-        runs.add(run("opacity") { now in self.opacity(at: now).map { .number(CGFloat($0)) } }, forKey: Self.fadeKey)
-    }
-
-    private func run(_ keyPath: String, _ live: @escaping (Double) -> LoomRunValue?) -> LoomLayerRun {
-        var run = LoomLayerRun(keyPath, values: [], begin: 0, duration: end.isFinite ? end : 1)
-        (run.live, run.repeats) = (live, !end.isFinite)
-        return run
     }
 }
 #endif

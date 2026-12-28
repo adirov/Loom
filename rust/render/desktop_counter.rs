@@ -176,6 +176,13 @@ impl Counters {
         } else {
             glyphs.clear();
         }
+        #[cfg(feature = "capture")]
+        total.fitted.get_or_init(|| Box::new(loom_render::drawing::PieTextLayout {
+            width: total.width,
+            size: total.size,
+            cells: total.cells.to_vec(),
+            rolling: roll.as_ref().zip(time).map(|(roll, now)| roll.glyphs(now).map(|g| (g.text.to_owned(), g.x)).collect()),
+        }));
         self.totals.insert(key, Total { text: total.text.to_owned(), size: total.size, line: next, roll, glyphs });
         Ok(lines)
     }

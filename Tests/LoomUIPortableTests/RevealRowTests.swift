@@ -17,7 +17,7 @@ final class RevealRowTests: XCTestCase {
 
     private func layout() {
         _ = runtime.flush()
-        LayoutEngine(measurer: ZeroTextMeasurer()).layout(runtime.root, in: CGSize(width: 200, height: 200))
+        LoomHostLayout(measurer: ZeroTextMeasurer()).placePage(runtime, in: CGSize(width: 200, height: 200))
     }
 
     private func step(to y: CGFloat, height: CGFloat = 20, in scroll: Element, shown: CGFloat? = nil) -> LoomRevealRow.Step {

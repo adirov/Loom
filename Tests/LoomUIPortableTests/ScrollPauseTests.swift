@@ -6,7 +6,7 @@ import XCTest
 final class ScrollPauseTests: XCTestCase {
     private final class Page {
         let runtime: LoomRuntime
-        private let engine = LayoutEngine(measurer: FixedTextMeasurer())
+        private let engine = LoomHostLayout(measurer: FixedTextMeasurer())
         var scroll: Element { runtime.root }
 
         init(_ kind: String = "", content: Int = 300) throws {
@@ -19,7 +19,7 @@ final class ScrollPauseTests: XCTestCase {
 
         func layout() {
             _ = runtime.flush()
-            engine.layout(runtime.root, in: CGSize(width: 100, height: 100))
+            engine.placePage(runtime, in: CGSize(width: 100, height: 100))
         }
 
         func resize(_ length: Int) {
@@ -125,5 +125,21 @@ final class ScrollPauseTests: XCTestCase {
         XCTAssertEqual(flight.to, 40)
         page.resize(90)
         XCTAssertEqual(flight.destination(in: scroll), 0)
+    }
+    func testOnlyBranchesWithAScrollAreaAreSearched() {
+        let nodes = [Node(kind: .vstack, children: [1, 4]), Node(kind: .conditional, children: [2]), Node(kind: .group, children: [3]), Node(kind: .hscroll, children: [5]),
+                     Node(kind: .hstack, children: [5, 5]), Node(kind: .text), Node(kind: .vstack, children: [99])]
+        XCTAssertEqual(LoomRuntime.branches(nodes, holding: \.isScroll), [true, true, true, false, false, false, true])
+    }
+
+    func testTheScrollAreasOfAPageAreFoundWithoutItsOtherRows() throws {
+        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        component Strip(n) { VStack { Text(n) if n % 2 == 0 { ScrollView(.horizontal) { Text(n) } } else { Text("none") } } }
+        ScrollView { VStack { for i in range(6) key i { Strip(i) } for i in range(50) key i { HStack { Text(i) } } ScrollView { Text("last") } } }
+        """), trust: .app), found = runtime.scrollElements(andTokenFields: true)
+        var all: [Int32: [ObjectIdentifier]] = [:]
+        runtime.root.forEachInSubtree { if $0.kind.isScroll || $0.kind == .tokenField { all[$0.node, default: []].append(ObjectIdentifier($0)) } }
+        XCTAssertGreaterThan(all.values.joined().count, 4)
+        XCTAssertEqual(found.mapValues { $0.map(ObjectIdentifier.init) }, all)
     }
 }

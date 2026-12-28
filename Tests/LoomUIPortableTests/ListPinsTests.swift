@@ -6,7 +6,7 @@ import XCTest
 final class ListPinsTests: XCTestCase {
     private final class Page {
         let runtime: LoomRuntime
-        private let engine = LayoutEngine(measurer: FixedTextMeasurer())
+        private let engine = LoomHostLayout(measurer: FixedTextMeasurer())
         private let size: CGSize
 
         init(_ source: String, height: CGFloat = 100, rightToLeft: Bool = false) throws {
@@ -20,7 +20,7 @@ final class ListPinsTests: XCTestCase {
             _ = runtime.flush()
             for list in runtime.lazyForEaches { for index in 0..<list.rowCount { runtime.realize(list, row: index) } }
             _ = runtime.flush()
-            engine.layout(runtime.root, in: size)
+            engine.placePage(runtime, in: size)
         }
 
         func set(_ name: String, _ value: [Int]) {

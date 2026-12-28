@@ -34,8 +34,12 @@ pub struct SceneEffect {
     pub reaches: bool,
 }
 
+pub type SegmentLabel =
+    fn(&str, f32, f32, [f32; 2], bool, bool) -> Option<(f32, Option<crate::scene_lens::Coverage>)>;
+
 #[derive(Default)]
 pub struct Prepared<'a> {
+    pub segment_label: Option<SegmentLabel>,
     pub token_fields: &'a [(u32, crate::token_field::Layer)],
     pub steps: &'a [(u32, crate::step_fills::StepFills)],
     pub tooltip: Option<&'a crate::tooltip::TooltipDrawing>,
@@ -97,6 +101,18 @@ impl Bindings for Prepared<'_> {
     }
     fn segment_icon(&self, element: u32, index: usize) -> Option<&crate::page_images::ImageAsset> {
         self.image_rows?.0.segment_icons.get(&(element, index))
+    }
+
+    fn segment_label(
+        &self,
+        text: &str,
+        font: f32,
+        scale: f32,
+        point: [f32; 2],
+        light: bool,
+        read: bool,
+    ) -> Option<(f32, Option<crate::scene_lens::Coverage>)> {
+        self.segment_label?(text, font, scale, point, light, read)
     }
 
     fn step_fills(&self, instance: u32) -> Option<DisplayList<'_>> {

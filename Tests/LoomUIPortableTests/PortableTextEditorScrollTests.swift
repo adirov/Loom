@@ -66,7 +66,7 @@ final class PortableTextEditorScrollTests: XCTestCase {
 
     func testTheCaretRestsWhileItsWindowOrTheAppIsInactive() {
         defer { LoomPortableInput.shared.isActive = true }
-        let state = { [self] in [editor.caretPaint().count, editor.blinkTimer == nil ? 0 : 1] }
+        let state = { [self] in [editor.caretPaint().count, view.subviews.contains { $0.blink != nil } ? 1 : 0] }
         window.isKeyWindow = true
         editor.caretBlinkInterval = 0.5
         _ = RunLoop.main.run(mode: .default, before: .distantPast)

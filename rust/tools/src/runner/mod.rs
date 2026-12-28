@@ -194,24 +194,10 @@ fn run_file(
     let screen = file.with_extension("").with_extension("loom");
     let source = read(&screen)?;
     let text = source.trim_start_matches('\u{feff}');
-    let root = files::module_root(&screen);
-    let resolve = |name: &str, from: Option<&str>| env.resolve(root, name, from);
     let libraries = registry(&screen, env).map_err(|e| (1, e))?;
     let registry = libraries.as_ref();
-    let options = Options {
-        libraries: registry,
-        trust: env.trust,
-        prelude: env.prelude.as_ref(),
-        resolver: Some(&resolve),
-        source_id: screen.to_str(),
-        lints: false,
-        pixels: false,
-    };
-    let resource = |name: &str| files::text_resource(&screen, name);
-    let compile = |source: &str| {
-        loom_compiler::compile_with_source_map(source, &options, Some(&resource), false)
-            .map(|(compiled, _)| compiled)
-    };
+    let compile =
+        |source: &str| compiled_with_observer(&screen, source, env, registry, true, &|_| {});
     let mut result = compile(text);
     if result
         .as_ref()

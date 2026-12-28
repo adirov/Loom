@@ -18,7 +18,7 @@ final class RowMotionSnapshotTests: XCTestCase {
     private func layout() {
         for index in 0 ..< list.rowCount { runtime.realize(list, row: index) }
         _ = runtime.flush()
-        LayoutEngine(measurer: ZeroTextMeasurer()).layout(runtime.root, in: CGSize(width: 200, height: 60))
+        LoomHostLayout(measurer: ZeroTextMeasurer()).placePage(runtime, in: CGSize(width: 200, height: 60))
     }
 
     private func show(_ rows: [Int?], tall: Int? = 0) {

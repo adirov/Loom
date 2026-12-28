@@ -121,6 +121,11 @@ impl Signs {
     pub(super) fn light(&self, e: u32) -> bool {
         self.lights.iter().any(|light| light.host == e)
     }
+
+    #[inline(always)]
+    pub(super) fn has_lights(&self) -> bool {
+        !self.lights.is_empty()
+    }
 }
 
 impl PageLayout {

@@ -143,7 +143,7 @@ final class FirstListChangeTests: XCTestCase {
             for row in 0..<list.rowCount where list.lazyRows?[row] == nil { runtime.realize(list, row: row) }
         }
         _ = runtime.flush()
-        if layout != .unplaced { LayoutEngine(measurer: ListDiffFuzzTests.Measurer()).layout(runtime.root, in: CGSize(width: 300, height: 400)) }
+        if layout != .unplaced { LoomHostLayout(measurer: ListDiffFuzzTests.Measurer()).placePage(runtime, in: CGSize(width: 300, height: 400)) }
     }
 
     private func change(_ runtime: LoomRuntime, from old: Model, to new: Model, _ layout: Layout) {

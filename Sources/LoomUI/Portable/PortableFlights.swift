@@ -64,14 +64,12 @@ public extension LoomView {
     @discardableResult
     func launchFlight(_ id: String, snapshot: LoomPixelImage? = nil, snapshotFrame: CGRect? = nil, anchors: [String: CGPoint] = [:],
                       parks: Bool = false, timeout: Double = 1, drop: LoomFlightDrop = .fade, conceals: Bool = false) -> Bool {
-        guard let window, let root = runtime.root,
-              let (source, local) = LoomFlightLaunch.prepare(id: id, in: root, isRendered: isRendered, localFrame: layoutFrame) else { return false }
+        guard let window, let (source, local, layer, picture) = flightSource(id, capture: snapshot == nil && !LoomFlights.reduceMotion()) else { return false }
         let frame = convert(local, to: nil)
-        let image = snapshot ?? (LoomFlights.reduceMotion() ? nil : flightSnapshot(of: source, local: local))
-        let launch = LoomFlightLaunch(id: id, frame: frame, cornerRadius: source.style.cornerRadius, snapshot: image,
+        let launch = LoomFlightLaunch(id: id, frame: frame, cornerRadius: source.style.cornerRadius, snapshot: snapshot ?? picture,
                                       snapshotFrame: snapshotFrame.map { convert($0, to: nil) },
                                       anchors: anchors.mapValues { convert($0, to: nil) }, parks: parks, timeout: timeout,
-                                      drop: drop, conceals: conceals ? source.renderObject as? LoomHostLayer : nil)
+                                      drop: drop, conceals: conceals ? layer : nil)
         return LoomFlights.launch(launch, in: window, concealsElement: conceals ? source : nil)
     }
 }

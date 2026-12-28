@@ -68,10 +68,18 @@ public struct LoomPinRows: Equatable {
     private let indices: [Value: Int]
 
     public init(offsets: [CGFloat], heights: [CGFloat], origin: CGFloat, indices: [Value: Int]) {
-        self.offsets = offsets
-        self.heights = heights
-        self.origin = origin
-        self.indices = indices
+        (self.offsets, self.heights, self.origin, self.indices) = (offsets, heights, origin, indices)
+    }
+
+    package init?(_ reply: LoomRustReader?) {
+        guard var reader = reply, let origin = reader.double(), let count = reader.count() else { return nil }
+        var offsets: [CGFloat] = [], heights: [CGFloat] = [], indices: [Value: Int] = [:]
+        for _ in 0..<count {
+            guard let offset = reader.double(), let height = reader.double() else { return nil }
+            offsets.append(offset); heights.append(height)
+        }
+        for index in 0..<count { guard let key = reader.value() else { return nil }; if indices[key] == nil { indices[key] = index } }
+        self.init(offsets: offsets, heights: heights, origin: origin, indices: indices)
     }
 
     public func index(of key: Value) -> Int? {
@@ -125,21 +133,15 @@ public struct LoomRowPinHeldState {
         let old = floating
         guard old != now else { return [] }
         floating = now
-        var changes: [LoomRowPinHeldChange] = []
-        for id in old.keys.sorted() where now[id] == nil {
-            changes.append(LoomRowPinHeldChange(id: id, held: false, away: false))
-        }
-        for (id, away) in now.sorted(by: { $0.key < $1.key }) where old[id] != away {
-            changes.append(LoomRowPinHeldChange(id: id, held: true, away: away))
-        }
-        return changes
+        let removed = old.keys.filter { now[$0] == nil }.sorted()
+        let changed = now.keys.filter { old[$0] != now[$0] }.sorted()
+        return removed.map { LoomRowPinHeldChange(id: $0, held: false, away: false) }
+            + changed.map { LoomRowPinHeldChange(id: $0, held: true, away: now[$0] == true) }
     }
 
     public static func report(_ changes: [LoomRowPinHeldChange], to runtime: LoomRuntime) -> Bool {
         guard !changes.isEmpty, runtime.hasHandler("rowPinHeld") else { return false }
-        for change in changes {
-            runtime.handle("rowPinHeld", [.string(change.id), .bool(change.held), .bool(change.away)])
-        }
+        for change in changes { runtime.handle("rowPinHeld", [.string(change.id), .bool(change.held), .bool(change.away)]) }
         return true
     }
 }
@@ -165,24 +167,20 @@ public struct LoomRowPinScrollState {
     private var seen: LoomRowPinScrollView?
     public private(set) var moving = false
 
-    public mutating func reset() {
-        seen = nil
-    }
+    public mutating func reset() { seen = nil }
 
     public mutating func moved(to now: LoomRowPinScrollView, handler: Bool) -> LoomRowPinScrollChange? {
         let old = seen
         seen = now
         guard let old, old.offset != now.offset, abs(old.limit - old.offset - now.limit + now.offset) > 0.01, handler,
               old.rows == now.rows || !now.rows.keepsRow(of: old.rows, from: old.offset, to: old.offset + old.height, movedBy: now.offset - old.offset) else { return nil }
-        let starts = !moving
-        moving = true
-        return LoomRowPinScrollChange(starts: starts)
+        defer { moving = true }
+        return LoomRowPinScrollChange(starts: !moving)
     }
 
     public mutating func rested() -> Bool {
-        guard moving else { return false }
-        moving = false
-        return true
+        defer { moving = false }
+        return moving
     }
 }
 
@@ -190,9 +188,7 @@ public struct LoomRowPinRowCache {
     private var keys: (list: ObjectIdentifier, generation: Int, count: Int, rows: LoomRuntime.RowKeyIndices)?
     private var stale = false
 
-    public mutating func reset() {
-        stale = true
-    }
+    public mutating func reset() { stale = true }
 
     public mutating func rows(of scroll: Element, in runtime: LoomRuntime) -> LoomPinRows? {
         for list in runtime.lazyForEaches {
@@ -241,32 +237,21 @@ public struct LoomRowPinPlan {
         let pins = specs.map { $0.spec.pin(in: rows, height: $0.height, viewport: viewport) }
         items = specs.indices.map { index in
             guard let pin = pins[index] else { return nil }
-            let level = specs[index].spec.level
-            let edge = specs[index].spec.edge
-            let leaders = level == 0 ? [] : specs.indices.filter { specs[$0].spec.level < level && specs[$0].spec.edge == edge && pins[$0] != nil }
-            return Item(spec: specs[index].spec, pin: pin, leading: leaders.compactMap { pins[$0] }, leaders: leaders)
+            let spec = specs[index].spec
+            let leaders = spec.level == 0 ? [] : specs.indices.filter { specs[$0].spec.level < spec.level && specs[$0].spec.edge == spec.edge && pins[$0] != nil }
+            return Item(spec: spec, pin: pin, leading: leaders.compactMap { pins[$0] }, leaders: leaders)
         }
         self.viewport = viewport
     }
 
     public struct Placement {
-        public let top: CGFloat
-        public let shift: CGFloat
+        public let top, shift: CGFloat
         public let leader: Int?
         public let heldAway: Bool?
     }
 
     public func placement(_ item: Item, at offset: CGFloat, scale: CGFloat, glide: [CGFloat]) -> Placement {
-        let top: CGFloat
-        let leader: Int?
-        if item.leading.isEmpty {
-            top = item.pin.top(at: offset)
-            leader = nil
-        } else {
-            let stacked = item.pin.stacked(at: offset, below: item.leading, viewport: viewport)
-            top = stacked.top
-            leader = stacked.leader.map { item.leaders[$0] }
-        }
+        let (top, leader) = position(item, at: offset)
         let density = max(1, scale)
         func snap(_ y: CGFloat) -> CGFloat { (y * density).rounded() / density }
         let distance = abs(top - item.pin.start)
@@ -277,6 +262,7 @@ public struct LoomRowPinPlan {
 
     public func placement(_ item: Item, at offset: CGFloat, scale: CGFloat, heldAlong path: [CGFloat], awayAt spot: CGFloat) -> Placement {
         let base = placement(item, at: offset, scale: scale, glide: [])
+        if path.count == 1, path[0] == offset, spot == offset { return base }
         let held = path.contains { isHeld(item, at: $0) }
         return Placement(top: base.top, shift: base.shift, leader: base.leader, heldAway: held ? isAway(item, at: spot) : nil)
     }
@@ -285,22 +271,16 @@ public struct LoomRowPinPlan {
         placement.shift + origin - own - rowTop
     }
 
-    public func top(_ item: Item, at offset: CGFloat) -> CGFloat {
-        item.leading.isEmpty ? item.pin.top(at: offset) : item.pin.top(at: offset, below: item.leading, viewport: viewport)
+    private func position(_ item: Item, at offset: CGFloat) -> (top: CGFloat, leader: Int?) {
+        if item.leading.isEmpty { return (item.pin.top(at: offset), nil) }
+        let stacked = item.pin.stacked(at: offset, below: item.leading, viewport: viewport)
+        return (stacked.top, stacked.leader.map { item.leaders[$0] })
     }
 
-    public func leader(of item: Item, at offset: CGFloat) -> Int? {
-        guard !item.leading.isEmpty else { return nil }
-        return item.pin.stacked(at: offset, below: item.leading, viewport: viewport).leader.map { item.leaders[$0] }
-    }
-
-    public func isAway(_ item: Item, at offset: CGFloat) -> Bool {
-        abs(top(item, at: offset) - item.pin.start) >= item.pin.height / 2
-    }
-
-    public func isHeld(_ item: Item, at offset: CGFloat) -> Bool {
-        isHeld(item, top: top(item, at: offset), at: offset)
-    }
+    public func top(_ item: Item, at offset: CGFloat) -> CGFloat { position(item, at: offset).top }
+    public func leader(of item: Item, at offset: CGFloat) -> Int? { position(item, at: offset).leader }
+    public func isAway(_ item: Item, at offset: CGFloat) -> Bool { abs(top(item, at: offset) - item.pin.start) >= item.pin.height / 2 }
+    public func isHeld(_ item: Item, at offset: CGFloat) -> Bool { isHeld(item, top: top(item, at: offset), at: offset) }
 
     private func isHeld(_ item: Item, top: CGFloat, at offset: CGFloat) -> Bool {
         abs(top - item.pin.start) > LoomSpanPin.tolerance && top + item.pin.height > offset

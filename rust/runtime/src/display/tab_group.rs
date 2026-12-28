@@ -497,6 +497,12 @@ impl Tabs {
 }
 
 impl PageLayout {
+    pub fn tab_item(&self, e: u32) -> Option<[f64; 2]> {
+        let tabs = self.tabs.group.as_ref().filter(|tabs| tabs.items.contains(&e))?;
+        let [offset, scale] = tabs.shown(e, self).unwrap_or([0., 1.]);
+        Some([self.layout.tree.n(e).frame.x + offset, scale])
+    }
+
     pub fn tab_marker(&self) -> Option<[f64; 13]> {
         let tabs = self.tabs.group.as_ref().filter(|tabs| !tabs.items.is_empty())?;
         let now = tabs.now;

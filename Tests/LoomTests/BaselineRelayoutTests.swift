@@ -34,17 +34,17 @@ final class BaselineRelayoutTests: XCTestCase {
         }
         """)
         let runtime = LoomRuntime(document: document)
-        let engine = LayoutEngine(measurer: RelayoutFuzzTests.Measurer())
-        engine.layout(runtime.root, in: CGSize(width: 320, height: 800))
+        let engine = LoomHostLayout(measurer: RelayoutFuzzTests.Measurer())
+        engine.placePage(runtime, in: CGSize(width: 320, height: 800))
         settle(runtime.root)
-        engine.layout(runtime.root, in: CGSize(width: 150, height: 800))
+        engine.placePage(runtime, in: CGSize(width: 150, height: 800))
         settle(runtime.root)
-        engine.layout(runtime.root, in: CGSize(width: 320, height: 800))
+        engine.placePage(runtime, in: CGSize(width: 320, height: 800))
         var incremental: [CGRect] = []
         Self.frames(runtime.root, &incremental)
 
         let fresh = LoomRuntime(document: document)
-        LayoutEngine(measurer: RelayoutFuzzTests.Measurer()).layout(fresh.root, in: CGSize(width: 320, height: 800))
+        LoomHostLayout(measurer: RelayoutFuzzTests.Measurer()).placePage(fresh, in: CGSize(width: 320, height: 800))
         var expected: [CGRect] = []
         Self.frames(fresh.root, &expected)
 
@@ -68,11 +68,11 @@ final class BaselineRelayoutTests: XCTestCase {
             let label = Value.string("one two three four five six seven eight nine ten")
             func frames(_ edits: [Value]) -> [CGRect] {
                 let runtime = LoomRuntime(document: document)
-                let engine = LayoutEngine(measurer: RelayoutFuzzTests.Measurer())
+                let engine = LoomHostLayout(measurer: RelayoutFuzzTests.Measurer())
                 for edit in edits {
                     runtime.set("label", edit)
                     _ = runtime.flush()
-                    engine.layout(runtime.root, in: size)
+                    engine.placePage(runtime, in: size)
                     settle(runtime.root)
                 }
                 var out: [CGRect] = []
@@ -87,8 +87,8 @@ final class BaselineRelayoutTests: XCTestCase {
         func measurements(align: String) throws -> Int {
             let row = "HStack(align: .\(align)) { VStack { VStack { VStack { Text(\"one\"); Text(\"two\") }; Text(\"three\") }; Text(\"four\") }; Text(\"five\") }"
             let document = try LoomCompiler.compile("VStack {\n\(Array(repeating: row, count: 20).joined(separator: "\n"))\n}")
-            let engine = LayoutEngine(measurer: RelayoutFuzzTests.Measurer())
-            engine.layout(LoomRuntime(document: document).root, in: CGSize(width: 320, height: 800))
+            let engine = LoomHostLayout(measurer: RelayoutFuzzTests.Measurer())
+            engine.placePage(LoomRuntime(document: document), in: CGSize(width: 320, height: 800))
             return engine.measureCount
         }
         XCTAssertLessThanOrEqual(try measurements(align: "firstBaseline"), 2 * (try measurements(align: "center")))
@@ -122,16 +122,16 @@ extension BaselineRelayoutTests {
         }
         """)
         let measurer = RelayoutFuzzTests.Measurer()
-        let engine = LayoutEngine(measurer: measurer)
-        engine.layout(runtime.root, in: CGSize(width: 320, height: 800))
+        let engine = LoomHostLayout(measurer: measurer)
+        engine.placePage(runtime, in: CGSize(width: 320, height: 800))
         settle(runtime.root)
-        engine.layout(runtime.root, in: CGSize(width: 0, height: 800))
+        engine.placePage(runtime, in: CGSize(width: 0, height: 800))
         settle(runtime.root)
         _ = runtime.applyListOps("rows", [.remove(key: .int(1), at: nil)])
         _ = runtime.flush()
-        engine.layout(runtime.root, in: CGSize(width: 0, height: 800))
+        engine.placePage(runtime, in: CGSize(width: 0, height: 800))
         settle(runtime.root)
-        engine.layout(runtime.root, in: CGSize(width: 12, height: 800))
+        engine.placePage(runtime, in: CGSize(width: 12, height: 800))
 
         var stale = 0
         func walk(_ e: Element) {

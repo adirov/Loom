@@ -379,6 +379,80 @@ fn a_window_whose_screen_went_comes_back_on_another() {
     });
 }
 
+#[cfg(target_os = "windows")]
+#[test]
+fn a_hidden_window_whose_monitor_went_comes_back_on_another() {
+    use crate::desktop::notify_icon::tests::enter_hidden_desktop;
+    use std::{sync::mpsc, thread, time::Instant};
+    use winsafe::{GetSystemMetrics, gui::{WindowMain, WindowMainOpts}};
+
+    const WAIT: Duration = Duration::from_secs(20);
+    let is_on_a_monitor = |window: &HWND| {
+        let mut place = WINDOWPLACEMENT::default();
+        window.GetWindowPlacement(&mut place).is_ok() && !is_out_of_reach(window, &place)
+    };
+    let run = move |state, gone| {
+        let _desktop = enter_hidden_desktop();
+        let (ready, wait) = mpsc::channel();
+        let owner = thread::spawn(move || {
+            let _desktop = enter_hidden_desktop();
+            let window = WindowMain::new(WindowMainOpts { class_name: "LoomStayTest", title: "", style: co::WS::OVERLAPPEDWINDOW, size: (400, 300), ..Default::default() });
+            let created = window.clone();
+            window.on().wm_create(move |_| {
+                let _ = ready.send(created.clone());
+                Ok(0)
+            });
+            window.run_main(Some(co::SW::SHOWNOACTIVATE)).unwrap();
+        });
+        let main = wait.recv_timeout(WAIT).unwrap();
+        let (hidden, placed) = mpsc::channel();
+        let there = main.clone();
+        main.run_ui_thread(move || {
+            let window = there.hwnd();
+            let away = |x| window.SetWindowPos(HwndPlace::None, POINT::with(x, 40), SIZE::default(), co::SWP::NOSIZE | co::SWP::NOZORDER | co::SWP::NOACTIVATE);
+            if gone && state == co::SW::SHOWMINIMIZED {
+                away(GetSystemMetrics(co::SM::XVIRTUALSCREEN) + GetSystemMetrics(co::SM::CXVIRTUALSCREEN) - 8)?;
+            }
+            window.ShowWindow(state);
+            window.ShowWindow(co::SW::HIDE);
+            if gone && state != co::SW::SHOWMINIMIZED {
+                away(GetSystemMetrics(co::SM::XVIRTUALSCREEN) + GetSystemMetrics(co::SM::CXVIRTUALSCREEN) - 8)?;
+            }
+            let _ = hidden.send((window.GetWindowRect()?, window.IsZoomed(), is_on_a_monitor(window)));
+            open(|cx, first| {
+                HIDDEN.set(Some(Way::Handle(processes::handle(window))));
+                window::loom_host_activate_main();
+                ask(cx, first);
+            });
+            Ok(())
+        });
+        let (before, zoomed, stayed) = placed.recv_timeout(WAIT).unwrap();
+        let window = main.hwnd();
+        let start = Instant::now();
+        while !(window.IsWindowVisible() && !window.IsIconic() && is_on_a_monitor(window)) && start.elapsed() < WAIT {
+            thread::sleep(Duration::from_millis(10));
+        }
+        let seen = (window.IsWindowVisible(), window.IsIconic(), window.IsZoomed(), is_on_a_monitor(window));
+        let after = window.GetWindowRect().unwrap();
+        main.close();
+        owner.join().unwrap();
+        assert_eq!(stayed, !gone, "{state}");
+        assert_eq!(seen, (true, false, zoomed, true), "{state} {gone}");
+        if !gone && state != co::SW::SHOWMINIMIZED {
+            assert!(after == before, "{state}");
+        }
+    };
+    thread::spawn(move || {
+        for state in [co::SW::SHOWNORMAL, co::SW::SHOWMAXIMIZED, co::SW::SHOWMINIMIZED] {
+            for gone in [false, true] {
+                run(state, gone);
+            }
+        }
+    })
+    .join()
+    .unwrap();
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn a_scaled_window_comes_back_at_the_same_size_on_x11() {

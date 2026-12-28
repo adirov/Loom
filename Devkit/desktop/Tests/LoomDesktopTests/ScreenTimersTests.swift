@@ -12,14 +12,12 @@ final class ScreenTimersTests: DocumentsCase {
         LoomStandardLibrary.reduceMotionOverride = true
         hold(GlassHost.capturing, false) { GlassHost.capturing = $0 }
         try write("next", #"title "Next" Text("Next")"#)
-        try write("card", """
-        meta presentation = "modal"
-        Text("Card").frame(width: 100, height: 40)
-        """)
-        try write("popover", """
-        meta presentation = "popover"
-        Text("Popover").frame(width: 100, height: 40)
-        """)
+        for (name, presentation) in [("card", "modal"), ("popover", "popover")] {
+            try write(name, """
+            meta presentation = "\(presentation)"
+            Text("\(name.capitalized)").frame(width: 100, height: 40)
+            """)
+        }
     }
 
     private func timed(keeps: Bool, every interval: Double = 0.02) throws -> Screen {
@@ -81,7 +79,7 @@ final class ScreenTimersTests: DocumentsCase {
             window.screen = screen
             func paint(_ time: Double) throws { _ = try captureData(size) { _ in window.perform { screen.frame(size, scale: 1, time: time) } } }
             try paint(1)
-            XCTAssertTrue(screen.runtime.handle("run", []) && screen.drawsRustPage == RustHostedPage.isOn)
+            XCTAssertTrue(screen.runtime.handle("run", []) && screen.drawsRustPage == (RustHostedPage.rustOnly || RustHostedPage.isOn))
             return try [{ window.isOccluded = hidden; self.spin(0.45) }, { window.isOccluded = false; try paint(1.5) }, { self.spin(0.25) }].map { (work: () throws -> Void) in
                 (heard, window.redraws) = ("", 0)
                 try work()
@@ -159,6 +157,7 @@ final class ScreenTimersTests: DocumentsCase {
         }
         """)
         let parent = try Screen(Options([path("parent")])), child = try timed(keeps: false)
+        child.clock.uptime = { [unowned self] in time }
         parent.embedded = { $0 == "child" ? child : nil }
         Desktop.screen = parent
         draw()

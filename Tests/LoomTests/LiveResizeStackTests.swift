@@ -42,7 +42,7 @@ final class LiveResizeStackTests: XCTestCase {
 
     struct Page {
         let runtime: LoomRuntime
-        let engine = LayoutEngine(measurer: Fuzz.Measurer())
+        let engine = LoomHostLayout(measurer: Fuzz.Measurer())
 
         init(rows: Int) throws {
             let document = try LoomCompiler.compile(LiveResizeStackTests.page)
@@ -58,7 +58,7 @@ final class LiveResizeStackTests: XCTestCase {
 
         func layout(_ size: CGSize) {
             _ = runtime.flush()
-            engine.layout(runtime.root, in: size)
+            engine.placePage(runtime, in: size, realizedRowsOnly: true)
             settle(runtime.root)
         }
 
@@ -106,16 +106,16 @@ final class LiveResizeStackTests: XCTestCase {
                 for rows in runtime.lazyForEaches {
                     for index in 0..<rows.rowCount { XCTAssertNotNil(runtime.realize(rows, row: index)) }
                 }
-                let engine = LayoutEngine(measurer: Fuzz.Measurer())
+                let engine = LoomHostLayout(measurer: Fuzz.Measurer())
                 engine.resizeMargin = 0
-                engine.layout(runtime.root, in: CGSize(width: first, height: 200))
+                engine.placePage(runtime, in: CGSize(width: first, height: 200), realizedRowsOnly: true)
                 engine.visibleResizeOnly = true
-                engine.layout(runtime.root, in: CGSize(width: last, height: 200))
+                engine.placePage(runtime, in: CGSize(width: last, height: 200), realizedRowsOnly: true)
                 engine.visibleResizeOnly = false
-                if engine.takeDeferredResize() { engine.layout(runtime.root, in: CGSize(width: last, height: 200)) }
+                if engine.takeDeferredResize() { engine.placePage(runtime, in: CGSize(width: last, height: 200), realizedRowsOnly: true) }
                 let height = runtime.root.contentSize.height
                 runtime.root.invalidateSubtreeLayout()
-                engine.layout(runtime.root, in: CGSize(width: last, height: 200))
+                engine.placePage(runtime, in: CGSize(width: last, height: 200), realizedRowsOnly: true)
                 XCTAssertEqual(height, runtime.root.contentSize.height, "\(list) from \(first) to \(last)")
             }
         }

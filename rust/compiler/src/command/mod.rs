@@ -67,9 +67,12 @@ fn compile(args: &[String], validate: Validate) -> Result<u8, Box<dyn std::error
         return Ok(1);
     }
     if let (Some(path), Some(bytes)) = (output, out.bytes) {
-        if would_overwrite(path, Path::new(input))? {
-            eprintln!("the output path would overwrite the input source");
-            return Ok(2);
+        let sources = std::iter::once(Path::new(input)).chain(option("--prelude")).chain(libraries);
+        for source in sources {
+            if would_overwrite(path, source)? {
+                eprintln!("the output path would overwrite the input source");
+                return Ok(2);
+            }
         }
         write_output(path, &bytes).map_err(|_| format!("{}: cannot write the output", path.display()))?;
     }

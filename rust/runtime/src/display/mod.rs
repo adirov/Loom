@@ -6,6 +6,7 @@ mod scroller;
 pub(crate) use scroller::Scrollers;
 mod concealed;
 pub(crate) use concealed::Concealed;
+pub use concealed::FlightCover;
 mod signs;
 pub use signs::Sign;
 pub(crate) use signs::Signs;
@@ -33,7 +34,7 @@ pub use host_layers::{HostLayer, HostPicture};
 mod uncover;
 pub(crate) use uncover::{Hidden, UncoveredTexts};
 mod text_roll;
-pub use text_roll::TextRoll;
+pub use text_roll::{RollTiming, TextRoll};
 pub(crate) use text_roll::TextRolls;
 mod fill_blur;
 pub use fill_blur::FillBlur;
@@ -58,7 +59,7 @@ mod backdrop;
 pub use backdrop::{BackdropFilter, Cover, Fade};
 pub use effects::Replicas;
 mod pie;
-pub use pie::{BadgeSpan, PieBubble, PieLabels, PieParticle, PieParticlePlacement, pie_particle_places};
+pub use pie::{BadgeSpan, PieBubble, PieLabels, PieTextLayout, PieParticle, PieParticlePlacement, pie_particle_places};
 mod chart;
 pub(crate) use chart::StepScales;
 pub(crate) mod chart_loading;
@@ -86,7 +87,7 @@ pub(crate) use element_transition::Partings;
 pub(crate) use row_moves::RowMoves;
 mod row_slides;
 pub use row_slides::RowSlide;
-pub use motion::{ExitColor, ExitSlides, Slid, SlidSides};
+pub use motion::{ExitColor, ExitSlides, Slid, SlidEdge, SlidSides, Uneven};
 pub use voice_blob::{LeavingWave, VoiceBand, VoicePlayback};
 mod keyframes;
 mod loops;
@@ -191,6 +192,13 @@ impl crate::layout::page::PageLayout {
 
     pub fn moving_transform(&self, element: u32, frame: crate::model::Frame) -> Option<Affine> {
         self.movers.shown(element).map(|shown| self.turned(element, shown.turn, frame))
+    }
+
+    pub fn mounted_transform(&self, element: u32, frame: crate::model::Frame) -> Option<loom_motion::transforms::Matrix> {
+        use loom_motion::transforms::Matrix;
+        let local = self.movers.matrix(element, self.effects.get(&element).map(|value| value.as_ref()))?;
+        let [x, y] = self.pivot(element, frame);
+        Some(local.translated(-x, -y, 0.).concat(Matrix::IDENTITY.translated(x, y, 0.)))
     }
 
     pub fn moving_offset_delta(&self, element: u32) -> [f64; 2] {

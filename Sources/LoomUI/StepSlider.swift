@@ -291,14 +291,6 @@ final class StepSliderLayer: LoomLayer {
         restoreThumb()
     }
 
-    func step(_ delta: Int) -> Int? {
-        guard let next = state.step(delta) else { return nil }
-        cancelPendingSelection()
-        LoomLayerTransaction.still { showPosition() }
-        updateLens(from: nil, animation: .immediate)
-        return next
-    }
-
     func reset() {
         cancelPendingSelection()
         state = LoomStepSliderState()

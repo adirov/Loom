@@ -83,11 +83,11 @@ final class ScrollActions {
         for (request, keyed) in pending {
             guard let target = request.resolveTarget(target: keyed, in: session.runtime, find: { id in session.runtime.root.flatMap { LoomInputLookup.element(id: id, in: $0) } }, onRealized: {
                 session.keptElements.append($0)
-                screen.relayout()
+                layOut($0, session, screen)
             }) else { continue }
             if target.hiddenPage != nil {
                 session.keptElements.append(target)
-                session.engine.layOutHiddenPages(around: target) { screen.relayout() }
+                layOut(target, session, screen)
             }
             guard let destination = request.destination(from: target, goal: goal(target)), destination.offset.isFinite else { continue }
             let scroll = destination.scroll
@@ -149,12 +149,19 @@ final class ScrollActions {
 
     private func settle(_ request: LoomScrollRequest, _ target: Element, _ scroll: Element, _ screen: Screen, _ session: LoomLayoutSession) {
         session.keptElements.append(target)
-        session.engine.layOutHiddenPages(around: target) { screen.relayout() }
+        layOut(target, session, screen)
         for _ in 0..<3 {
             guard let end = revisedOffset(request, target, scroll), abs(end - scroll.scrollPosition) > 0.5 else { break }
             screen.apply(ScrollStep(to: end, of: scroll), to: scroll, fromAction: true)
-            session.engine.layOutHiddenPages(around: target) { screen.relayout() }
+            layOut(target, session, screen)
         }
+    }
+
+    private func layOut(_ target: Element, _ session: LoomLayoutSession, _ screen: Screen) {
+        let held = session.engine.holdsHiddenPages
+        if target.hiddenPage != nil { session.engine.holdsHiddenPages = false }
+        screen.relayout()
+        session.engine.holdsHiddenPages = held
     }
 
     private func goal(_ scroll: Element) -> CGFloat? {

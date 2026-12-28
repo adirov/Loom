@@ -1,7 +1,7 @@
 use super::command::document;
 use super::{
+    descriptions::DESCRIPTIONS,
     index_sources,
-    reference::VIEWS,
     search::{Index, Section},
     sections,
 };
@@ -10,7 +10,7 @@ use crate::{
     protocol::{Fields, encode},
 };
 use loom_compiler::libraries::Library;
-use std::{cell::OnceCell, collections::HashSet};
+use std::cell::OnceCell;
 
 pub const SYMBOL_PAGES: &[&str] = &[
     "state",
@@ -86,13 +86,26 @@ pub fn with<T>(f: impl FnOnce(&Catalog) -> T) -> T {
 
 impl Catalog {
     fn new() -> Self {
+        let mut entries = items(include_str!("../../resources/entries.jsonl"));
+        for entry in &mut entries {
+            if !matches!(get(entry, "kind"), "view" | "modifier") {
+                continue;
+            }
+            let detail = DESCRIPTIONS
+                .get(get(entry, "name"))
+                .map_or_else(|| get(entry, "summary"), String::as_str);
+            let detail = Value::string(detail);
+            if let Value::Record(record) = entry {
+                record.set("detail", detail);
+            }
+        }
         let manifests = items(include_str!("../../resources/libraries.jsonl"));
         let documents = manifests.iter().map(|manifest| {
             let library = Library::from_json(&encode(manifest)).expect("invalid bundled library");
             document(&library, manifest)
         });
         Self {
-            entries: items(include_str!("../../resources/entries.jsonl")),
+            entries,
             libraries: documents.collect(),
             manifests,
             host: Vec::new(),
@@ -149,31 +162,6 @@ impl Catalog {
                 prior: 1.,
             });
         }
-        let mut covered = HashSet::new();
-        for &topic in SYMBOL_PAGES {
-            if let Some(text) = super::page(topic) {
-                for s in sections::sections(text)
-                    .into_iter()
-                    .filter(|s| s.level == 3)
-                {
-                    covered.extend(sections::names(s.heading).filter(|s| {
-                        VIEWS.contains(s) || s.chars().next().is_some_and(char::is_lowercase)
-                    }));
-                }
-                for line in text.lines().filter_map(|l| l.strip_prefix("- `")) {
-                    for mark in line.split('`').step_by(2).take(4) {
-                        let word = mark
-                            .trim_start_matches('.')
-                            .split(|c: char| !c.is_alphanumeric() && c != '_')
-                            .next()
-                            .unwrap_or("");
-                        if !word.is_empty() {
-                            covered.insert(word);
-                        }
-                    }
-                }
-            }
-        }
         for topic in super::topics() {
             let Some(text) = super::page(topic) else {
                 continue;
@@ -185,7 +173,10 @@ impl Catalog {
                     .filter(|s| {
                         s.names.is_empty()
                             || s.id.contains('#')
-                            || !s.names.split_whitespace().all(|w| covered.contains(w))
+                            || !s
+                                .names
+                                .split_whitespace()
+                                .all(|w| DESCRIPTIONS.contains_key(w))
                     }),
             );
         }

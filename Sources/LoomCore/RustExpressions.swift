@@ -6,10 +6,8 @@ struct RustExpressions {
     private static let hostKey = "LoomCore.RustExpressions.environment"
     private let program: LoomBridgeObject?
     private var slotCount = 0
-    private let localReads: LocalReadSummaries?
 
-    init(_ expressions: [Expr], slots: Int, narrowsLocals: Bool = true) {
-        localReads = narrowsLocals ? LocalReadSummaries(expressions) : nil
+    init(_ expressions: [Expr], slots: Int) {
         var count = slots, functions = 0
         for expression in expressions {
             for instruction in expression.code {
@@ -35,7 +33,7 @@ struct RustExpressions {
     func evaluate(_ index: Int32, slots: [Value], locals: [Value], env: LoomEnvironment?, work: inout Int, app: Bool = false) -> Value {
         guard let program, let expression = UInt32(exactly: index), locals.count <= 255, slots.count <= slotCount else { return .null }
         let state = slots.count == slotCount ? slots : slots + Array(repeating: .null, count: slotCount - slots.count)
-        let payload = LoomRustPacket(.list([.list(state), .list(localReads?.picked(Int(index), from: locals) ?? locals)])).bytes
+        let payload = LoomRustPacket(.list([.list(state), .list(locals)])).bytes
         let thread = Thread.current.threadDictionary, previous = thread[Self.hostKey]
         thread[Self.hostKey] = env
         defer { thread[Self.hostKey] = previous }

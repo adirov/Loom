@@ -17,6 +17,13 @@
 #define LOOM_PAGE_UNAVAILABLE 6u
 #define LOOM_PAGE_PENDING 7u
 #define LOOM_PAGE_TIMER_LIMIT 8u
+#define LOOM_PAGE_FRAME_LIMIT 9u
+#define LOOM_PAGE_TIME_LIMIT 10u
+#define LOOM_PAGE_ELEMENT_LIMIT 11u
+#define LOOM_PAGE_ACTION_LIMIT 12u
+#define LOOM_PAGE_EXPRESSION_LIMIT 13u
+#define LOOM_PAGE_ARENA_LIMIT 14u
+#define LOOM_PAGE_STATE_LIMIT 15u
 
 typedef struct { uint64_t id; size_t length; uint32_t state; uint32_t reason; } LoomBridgeAnswer;
 

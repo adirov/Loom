@@ -183,11 +183,11 @@ impl Document<'_> {
             let mut has_swallows_scroll = false;
             let mut has_blocks_paging = false;
             let mut has_pager = false;
-            let mut has_roll = false;
+            let mut has_media_clock = false;
             for p in &self.tree.properties {
                 match p.key {
                     267 | 268 => has_appearance = true,
-                    173 => has_roll = true,
+                    170 | 173 => has_media_clock = true,
                     192 => has_pager = true,
                     217 => loads_more = true,
                     73 => matches_views = true,
@@ -220,7 +220,7 @@ impl Document<'_> {
                 .iter()
                 .any(|&id| self.constants.string(id) == Some("time.media"))
                 || self.constants.has_string("since")
-                || has_roll;
+                || has_media_clock;
             let animates = self
                 .program
                 .operations

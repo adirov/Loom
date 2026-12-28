@@ -12,7 +12,7 @@ final class RenderCullingTests: XCTestCase {
         runtime = LoomRuntime(document: try LoomCompiler.compile(source))
         for rows in runtime.lazyForEaches { for index in 0..<rows.rowCount { runtime.realize(rows, row: index) } }
         _ = runtime.flush()
-        LayoutEngine(measurer: ZeroTextMeasurer()).layout(runtime.root, in: CGSize(width: 200, height: 400))
+        LoomHostLayout(measurer: ZeroTextMeasurer()).placePage(runtime, in: CGSize(width: 200, height: 400))
     }
 
     private func view(_ id: String) throws -> Element {
@@ -43,7 +43,7 @@ final class RenderCullingTests: XCTestCase {
             if on { XCTAssertEqual(runtime.root.boundaryCount, 1) }
             XCTAssertEqual(views.isPlain(row), !on)
             XCTAssertEqual(Flattener.hasFlatKinds(row), !on)
-            LayoutEngine(measurer: ZeroTextMeasurer()).layout(runtime.root, in: CGSize(width: 200, height: 400))
+            LoomHostLayout(measurer: ZeroTextMeasurer()).placePage(runtime, in: CGSize(width: 200, height: 400))
         }
     }
 

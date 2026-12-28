@@ -281,7 +281,7 @@ fn rows_preserve_emitted_values_and_idle_reuses_the_snapshot() {
         .unwrap();
     assert_eq!(updated.session.state()[0], Value::Int(4));
     assert!(updated.session.instances().len() > count);
-    let [Effect::Emit { name, args }] = updated.session.effects() else {
+    let [Effect::Emit { name, args, .. }] = updated.session.effects() else {
         panic!()
     };
     let values = updated.session.values();

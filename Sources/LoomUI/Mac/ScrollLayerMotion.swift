@@ -33,7 +33,7 @@ extension LoomRowPins {
     func apply(_ step: LoomRowPinState.Step, in view: LoomView, direct: Bool, scrolling: Bool, glide: LoomGlidePath?,
                frames: (LoomGlidePath) -> (times: [TimeInterval], values: [CGFloat])) {
         let pin = view.rustPage?.pinnedLayer(of: step.element)
-        if step.moved { pin?.transform = CATransform3DMakeTranslation(0, step.shift, 0) }
+        if !view.rustDeferredLayout, step.moved { pin?.placePin(step.shift) }
         if direct, follower.isEmpty, let row = step.element.parent, view.renderer.restingRows.rests(row), pin?.animationKeys() == nil { return }
         let track = glide.map(frames)
         for layer in view.rowPinLayers(step.element) {
@@ -73,6 +73,8 @@ extension LoomGlideFollower {
 }
 
 extension CALayer {
+    func placePin(_ shift: CGFloat) { if transform.m42 != shift { transform = CATransform3DMakeTranslation(0, shift, 0) } }
+
     static let listMoveEntrance = "loom.listMove.enter"
 
     func fadeInListMove(curve: LoomCurve) {

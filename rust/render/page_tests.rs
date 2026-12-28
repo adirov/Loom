@@ -188,7 +188,7 @@ fn software_letters_use_the_prepared_page_without_a_window() {
                 let image = result.unwrap_or_else(|e| panic!("{name} at {scale}x: {e:?}"));
                 let pixels = image.bgra().as_chunks::<4>().0;
                 let top = pixels.iter().map(|p| p[3]).max().unwrap();
-                assert_eq!(top == 0, name == "blank", "{name} at {scale}x");
+                assert_eq!(top == 0, matches!(name, "blank" | "hidden"), "{name} at {scale}x");
                 if name == "half" {
                     assert!(top <= 128, "{top} at {scale}x");
                 }
@@ -244,17 +244,21 @@ fn a_shot_needs_no_pictures_and_views_of_the_app_and_a_comparison_refuses_the_pa
 #[test]
 fn a_page_of_particles_has_the_pixels_of_the_window() {
     use loom_render::{runtime::Grid, scene_drawing::SceneDrawing, software::paint_with_pictures};
-    let hex = concat!(
+    let sparks = concat!(
         "4c4f4f4d06000b000962697274685261746506636f6c6f72730d656d697373696f6e52616e676508",
         "6c69666574696d65057363616c650a7363616c6552616e67650876656c6f636974790d76656c6f63",
         "69747952616e67650723666663633030072366663333303001080102030405060708000000000001",
         "19000352000800037806020509050a03d00504000000000000f83f049a9999999999d93f04333333",
         "333333d33f033c03140a0003780b00035000000000070000",
     );
-    let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let dust = concat!(
+        "4c4f4f4d060004000872657665616c6564057374796c650773706f696c6572010201020000000000",
+        "011100030a0003500b0003285200080001050300000000070000",
+    );
     let _guard = media::tests::exclusive();
     let size = Size { width: 60., height: 40. };
-    for scale in [1f32, 2.] {
+    for (hex, scale) in [(sparks, 1f32), (sparks, 2.), (dust, 1.), (dust, 2.)] {
+        let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
         let surface = |now| PageSurface { viewport: size, now, grid: Grid { backing: scale.into(), ..Default::default() }, ..Default::default() };
         let mut host = NativeHost::default();
         let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface(0.), &mut host).unwrap();
@@ -278,6 +282,45 @@ fn a_page_of_particles_has_the_pixels_of_the_window() {
             assert!(r.abs_diff(red).max(g.abs_diff(green)).max(b.abs_diff(blue)) <= 2, "{scale}");
         }
     }
+}
+
+#[test]
+fn text_on_a_path_is_drawn_without_a_window() {
+    use loom_render::{runtime::Grid, scene_drawing::SceneDrawing, software::paint_with_text};
+    let hex = concat!(
+        "4c4f4f4d090006000c416c6f6e6720612070617468072366666666666605696e7365740672616469",
+        "757304726563740103030405000000000001030006000005011900031c1200050209040800031c03",
+        "2806040300030003c80103780a0003c8010b00037800000000070000",
+    );
+    let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let _guard = media::tests::exclusive();
+    let size = Size { width: 100., height: 60. };
+    let whole = Frame { width: size.width, height: size.height, ..Frame::default() };
+    with_glyphs(|glyphs| for scale in [1f32, 2.] {
+        let surface = PageSurface { viewport: size, grid: Grid { backing: scale.into(), ..Default::default() }, ..Default::default() };
+        let mut host = DesktopMeasurer::new(scale.into());
+        host.proof(false);
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
+        let snapshot = page.snapshot().unwrap();
+        let mut native = NativePage::default();
+        let prepared = native.proof_scene(&snapshot).unwrap();
+        let runtime = prepared.frame();
+        let mut capture = Capture::open(100., 60., scale).unwrap();
+        capture.render(prepared.revision(), Input::Runtime(runtime)).unwrap();
+        let window = capture.expose().unwrap();
+        let screen = Surface { width: 100., height: 60., scale, effects: true };
+        let layers = [Command::Layers(TableRange { start: 0, count: snapshot.display.layers.len() as u32 })];
+        let scene = snapshot.display.drawing().map(|scene| SceneDrawing::new(scene, whole, runtime.resources, snapshot.display).unwrap());
+        let image = match &scene {
+            Some(drawing) => paint_with_text(screen, drawing.list(), drawing.frame(runtime), glyphs),
+            None => paint_with_text(screen, DisplayList { commands: &layers, ..Default::default() }, runtime, glyphs),
+        }
+        .unwrap();
+        let pairs: Vec<_> = window.as_raw().as_chunks::<4>().0.iter().zip(image.bgra().as_chunks::<4>().0).map(|(a, b)| (a[0], b[2])).collect();
+        let [there, here] = pairs.iter().fold([0; 2], |[a, b], &(x, y)| [a + u32::from(x), b + u32::from(y)]);
+        assert!(there > 20_000 && there.abs_diff(here) * 50 < there, "{scale}: {there} {here}");
+        assert!(pairs.iter().all(|&(a, b)| a.abs_diff(b) <= 64), "{scale}");
+    });
 }
 
 #[test]
@@ -538,6 +581,7 @@ fn pictures_between_pixels_and_with_a_place_of_their_own_have_the_pixels_of_the_
 
 #[test]
 fn a_movement_that_also_drives_a_control_has_the_pixels_of_the_window() {
+    let _guard = media::tests::exclusive();
     let driven = concat!(
         "4c4f4f4d06000a000723666638303430086475726174696f6e076f70616369747906706172616d73",
         "0178017905737065656407233430613066660a746f704c656164696e670205020304050601070000",
@@ -560,6 +604,7 @@ fn a_movement_that_also_drives_a_control_has_the_pixels_of_the_window() {
 
 #[test]
 fn letters_have_the_place_and_the_shape_of_the_window() {
+    let _guard = media::tests::exclusive();
     let words = concat!(
         "4c4f4f4d06000f000f57696e646d696c6c2c2031343a303507236666666666660d61206c6f6e6765",
         "72206c696e65072334306130666605636f6c6f720474657874067765696768740723666636303430",
@@ -570,7 +615,7 @@ fn letters_have_the_place_and_the_shape_of_the_window() {
         "04333333333333d33f2d0004333333333333e33f000000040200050e010003040a0003d0010b0003",
         "c0010400010203040000070000",
     );
-    for scale in [1., 1.25, 1.5, 2.] {
+    for scale in [1., 1.25, 1.5, 1.75, 2.] {
         beside_the_window(words, scale, |window, painter| {
             let mut drawn = 0;
             for (at, (&[r, g, b, _], &[blue, green, red, _])) in window.iter().zip(painter).enumerate() {
@@ -584,7 +629,115 @@ fn letters_have_the_place_and_the_shape_of_the_window() {
 }
 
 #[test]
+fn square_boxes_stand_on_the_pixels_of_the_window() {
+    let snapped = concat!(
+        "4c4f4f4d04000900046f70656e072334306130666607236666363034300723666666666666066120",
+        "6c696e65072332303330343007233830343066660a746f704c656164696e67000101020000000711",
+        "0003110005020a00033e0b00031200110005110005030a000400000000004035400b00030e140005",
+        "0415000302000300040000050519000316120005031100050600110003110005070a0003520b0003",
+        "26000200030a00032a0b0003122a000201030600010a000352000000050100030603000400000000",
+        "000015400a0003d0010b0003c001020005080500010204050600000700",
+    );
+    let scene = concat!(
+        "4c4f4f4d04000a00046f70656e072334306130666607236666363034300723666666666666066120",
+        "6c696e65072332303330343007233830343066660a646966666572656e63650a746f704c65616469",
+        "6e670001010200000008110003110005020a00033e0b00031200110005110005030a000400000000",
+        "004035400b00030e1400050415000302000300040000050519000316120005031100050600110003",
+        "110005070a0003520b000326000200030a00032a0b0003122a00020103110004110005040a000342",
+        "0b00030a56000508000600010a000352000000050100030603000400000000000015400a0003d001",
+        "0b0003c00102000509060001020405060700000700",
+    );
+    let loose = concat!(
+        "4c4f4f4d06000500046f70656e07233430666638300a746f704c656164696e6709706978656c536e",
+        "61700101040001010200000002110004110005020a0003360b00030cfc0001000000050100030603",
+        "000400000000000015400a0003d0010b0003c00102000503010001000008000200",
+    );
+    for (page, corners) in [(snapped, 0), (scene, 0), (loose, 4)] {
+        has_the_pixels_of_the_window(page, corners);
+    }
+}
+
+fn has_the_pixels_of_the_window(page: &str, spare: usize) {
+    let _guard = media::tests::exclusive();
+    for scale in [1., 1.25, 1.5, 1.75, 2.] {
+        beside_the_window(page, scale, |window, painter| {
+            let (mut drawn, mut other) = (0, 0);
+            for (&[r, g, b, _], &[blue, green, red, _]) in window.iter().zip(painter) {
+                drawn += usize::from(r.max(g).max(b) > 0);
+                let far = r.abs_diff(red).max(g.abs_diff(green)).max(b.abs_diff(blue));
+                other += usize::from(far > 1);
+            }
+            assert!(drawn > 150 && other <= spare, "{scale}: drawn {drawn}, other {other}");
+        });
+    }
+}
+
+#[test]
+fn moved_and_scaled_groups_have_the_pixels_of_the_window() {
+    let moved = concat!(
+        "4c4f4f4d04000c00046f70656e0857696e646d696c6c072366666666666607233430613066660661",
+        "206c696e65072366663630343007233230333034300723343066663830076c656164696e6705736d",
+        "616c6c0a746f704c656164696e67000101020000000a030003000005021900031a12000503001100",
+        "04110005040a00033c0b000310130003060003000400000505190003161200050611000507001200",
+        "03110005080a0003120b000312000100010100030402020300000402000509010003042c00043333",
+        "3333333315402d00046666666666661240030001040300030000050a1900031a1200050300110006",
+        "110005060a0003140b00031413000304140005031500030200010004010003042e00049a99999999",
+        "99e93f2c00030c2d0003740206070200030200050b0a0003d0010b0003c0010205080900000700",
+    );
+    let nested = concat!(
+        "4c4f4f4d04000f00046f70656e072334306130666607236666666666660723383034306666072366",
+        "66343038300468616c660723666636303430036d69780673637265656e076c656164696e6702696e",
+        "036e657207233430666638300a746f704c656164696e670001010200000012110005110005020a00",
+        "033c0b000310140005031500030200110003110005040a0003520b000326000200030a00032a0b00",
+        "03122a00020101110003110005050a0003520b000326000200040a00032a0b000312130003082a00",
+        "02010303000300000506190003161200050300110003110005070a0003120b000312000100020100",
+        "0304160004000000000000e03f02050603000300000508190003161200050300110004110005040a",
+        "0003260b000312130003040001000201000304560005090208090000050200050a010003042e0004",
+        "9a9999999999f13f2c00049a999999999922402d00046666666666661a4005000204070a03000300",
+        "00050b1900031a12000503000300030000050c190003121200050d000600010a00031c0000000301",
+        "0003022c00049a9999999999d93f2d0004cdccccccccccf43f020d0e010004010003042e0004cdcc",
+        "ccccccccf43f2c00049a99999999194e402d00043333333333b33440020c0f0200030200050e0a00",
+        "03d0010b0003c001020b101100000700",
+    );
+    for page in [moved, nested] {
+        has_the_pixels_of_the_window(page, 0);
+    }
+}
+
+#[test]
+fn chosen_people_have_the_pixels_of_the_window() {
+    let still = concat!(
+        "4c4f4f4d060007000171026964057469746c6503416e6e034d6178035a6f65010202030001010500",
+        "00000001250007210005002502004100060308000302050408000304050508000306050642000601",
+        "0304e300020a0003c8010b0003a00100000000070000",
+    );
+    let moved = concat!(
+        "4c4f4f4d060007000171026964057469746c6503416e6e034d617807233430613066660102020300",
+        "01010500000000032500072100050025020041000602080003020504080003040505420006010304",
+        "e300020a0003b4010b000378001100030a00030a0b00030a11000506000200060a0003c8010b0003",
+        "a0012c00049a9999999999d93f2d0004333333333333d33f2e00049a9999999999f13f1600049a99",
+        "99999999e93f020001020000070000",
+    );
+    for page in [still, moved] {
+        has_the_pixels_of_the_window(page, 400);
+    }
+}
+
+#[test]
+fn a_moved_group_brings_its_words_in_from_beyond_the_page() {
+    let page = concat!(
+        "4c4f4f4d040007000948657920746865726507236666666666660465646765072334306130666607",
+        "236666363034300a746f704c656164696e67000000000005030005000005011900031c1200050269",
+        "0003ec016700031000030005000005031900031c12000504690003c40167000340001100050a0003",
+        "180b00031211000505690003fc0267000368000200050a0003e0030b0003a001020005062c0003db",
+        "01160004cdccccccccccec3f030001020200030a0003d0010b0003c0010200050601030400000700",
+    );
+    has_the_pixels_of_the_window(page, 0);
+}
+
+#[test]
 fn lines_under_and_through_words_have_the_pixels_of_the_window() {
+    let _guard = media::tests::exclusive();
     let bars = concat!(
         "4c4f4f4d0600100012c2a0c2a0c2a0c2a0c2a0c2a0c2a0c2a0c2a0072366666666666614c2a0c2a0",
         "c2a0c2a0c2a0c2a0c2a0c2a0c2a0c2a0072334306130666605636f6c6f720473697a650474657874",
@@ -2508,7 +2661,7 @@ fn rows_that_only_move_keep_their_symbol() {
     let _guard = media::tests::exclusive();
     let bytes = kept_rows_page();
     let mut rows = KeptRows::open(&bytes, 0);
-    assert_eq!(rows.scroll(0.).1, 5);
+    assert_eq!(rows.scroll(0.).1, 7);
     let first = rows.scroll(5.).0;
     for distance in [5., 5., -5., -5.] {
         let (shown, asked) = rows.scroll(distance);
@@ -2977,7 +3130,7 @@ fn a_kept_row_can_leave_and_come_back_without_a_leak() {
         let mut rows = KeptRows::open(&bytes, shade);
         let mut round = || {
             let shown = [5., 240., 5., -5., -240., -5.].map(|distance| rows.scroll(distance).0.len());
-            assert!(shown.iter().all(|&shown| shown >= looks) && live_host_images() <= 6);
+            assert!(shown.iter().all(|&shown| shown >= looks) && live_host_images() <= 7);
             (shown, media::count())
         };
         round();
@@ -5107,7 +5260,7 @@ fn changed_columns(a: &image::RgbaImage, b: &image::RgbaImage) -> Vec<u32> {
 fn a_secure_field_shows_its_caret_and_selection_between_the_dots() {
     let _guard = media::tests::exclusive();
     crate::desktop::text::tests::install_bundled();
-    for scale in [1., 1.25, 1.5, 2.] {
+    for scale in [1., 1.25, 1.5, 1.75, 2.] {
         let mut capture = Capture::open(220., 52., scale as f32).unwrap();
         let mut shot = |text: &str, selection, now| field_picture(&mut capture, scale, true, text, selection, now);
         let away = shot("illi", None, 0.);
@@ -5226,7 +5379,7 @@ fn misspelled_words_have_dots_under_them() {
     let bytes = field_with_lines();
     let _guard = media::tests::exclusive();
     crate::desktop::text::tests::install_bundled();
-    for scale in [1., 1.25, 1.5, 2.] {
+    for scale in [1., 1.25, 1.5, 1.75, 2.] {
         let mut capture = Capture::open(100., 60., scale as f32).unwrap();
         let mut measure = DesktopMeasurer::new(scale);
         let mut surface = PageSurface { viewport: Size { width: 100., height: 60. }, ..Default::default() };

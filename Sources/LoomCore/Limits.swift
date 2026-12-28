@@ -4,9 +4,6 @@ import LoomGeometry
 public enum LoomRuntimeLimits {
     public static let sourceBytes = 1 << 20
     public static let sourceSubscriptions = 32
-    public static let actionWork = 1_000_000
-    public static let frameWork = 4_000_000
-    public static let appExpressionSteps = 4_000_000
     public static let stateBytes = 16 << 20
     public static let stringBytes = 1 << 20
     public static let valueNodes = 1 << 20

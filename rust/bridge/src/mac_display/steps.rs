@@ -1,16 +1,123 @@
 use super::{Node, PathRows, Place, Snapshot, Style, Tree};
 use crate::page::ControlResources;
 use loom_render::{
-    list::{Command, Error},
+    TableRange,
+    list::{Command, DisplayList, Error, Gradient, Layer, Quad, Surface},
     page_images::PageImages,
     step_fills::{Label, StepFills},
 };
 use loom_runtime::{
     controls::step_slider,
-    display::{Scene, pie_particle_places},
+    display::{Pixels, Scene, pie_particle_places},
+    hashing::Map,
     layout::tree::Kind,
     model::{Frame, Value},
 };
+use std::sync::Arc;
+
+/// The chart pictures of the last frame. A chart with the same drawing keeps its picture.
+#[derive(Default)]
+pub(super) struct ChartCache {
+    now: Map<(u64, usize), ChartPicture>,
+    before: Map<(u64, usize), ChartPicture>,
+}
+
+struct ChartPicture {
+    surface: Surface,
+    drawing: Arc<StepFills>,
+    ink: Vec<Command>,
+    image: Arc<Pixels>,
+}
+
+impl ChartCache {
+    const PREVIEW: usize = 2;
+
+    pub(super) fn begin(&mut self) {
+        std::mem::swap(&mut self.now, &mut self.before);
+        self.now.clear();
+    }
+
+    /// Lets go of the pictures of charts that left the page.
+    pub(super) fn end(&mut self) {
+        self.before.clear();
+    }
+
+    fn picture(
+        &mut self,
+        key: (u64, usize),
+        drawing: &Arc<StepFills>,
+        ink: Vec<Command>,
+        frame: Frame,
+        scale: f64,
+        remaining: &mut usize,
+    ) -> Option<Arc<Pixels>> {
+        let surface =
+            Surface { width: frame.width as f32, height: frame.height as f32, scale: scale as f32, effects: true };
+        let width = (surface.width * surface.scale).ceil() as u32;
+        let height = (surface.height * surface.scale).ceil() as u32;
+        *remaining = remaining.checked_sub(width.checked_mul(height)? as usize)?;
+        let list = DisplayList { commands: &ink, text: &[], ..drawing.list() };
+        let kept = self.before.remove(&key).filter(|old| {
+            old.surface == surface && same_ink(&DisplayList { commands: &old.ink, text: &[], ..old.drawing.list() }, &list)
+        });
+        let image = if let Some(old) = kept {
+            old.image
+        } else {
+            let image = loom_render::software::paint(surface, list, &Default::default()).ok()?;
+            if image.bgra().len() != (width * height) as usize * 4 {
+                return None;
+            }
+            Arc::new(Pixels { width, height, bgra: image.bgra().to_vec() })
+        };
+        self.now.insert(key, ChartPicture { surface, drawing: drawing.clone(), ink, image: image.clone() });
+        Some(image)
+    }
+}
+
+/// Compares what the commands draw, not where their rows are, so a moving crosshair keeps the plot.
+fn same_ink(a: &DisplayList<'_>, b: &DisplayList<'_>) -> bool {
+    fn rows<T: PartialEq>(a: &[T], at: TableRange, b: &[T], to: TableRange) -> bool {
+        let cut = |start: u32, count: u32| start as usize..start as usize + count as usize;
+        matches!(
+            (a.get(cut(at.start, at.count)), b.get(cut(to.start, to.count))),
+            (Some(a), Some(b)) if a == b
+        )
+    }
+    let gradient = |x: Option<Gradient>, y: Option<Gradient>| match (x, y) {
+        (None, None) => true,
+        (Some(x), Some(y)) => x.angle == y.angle && rows(a.stops, x.stops, b.stops, y.stops),
+        _ => false,
+    };
+    a.commands.len() == b.commands.len()
+        && a.commands.iter().zip(b.commands).all(|(x, y)| match (*x, *y) {
+            (Command::Quad(x), Command::Quad(y)) => {
+                a.whole.quads.get(x as usize) == b.whole.quads.get(y as usize) && matches!((a.quads.get(x as usize), b.quads.get(y as usize)), (Some(x), Some(y))
+                    if Quad { gradient: None, ..*x } == (Quad { gradient: None, ..*y }) && gradient(x.gradient, y.gradient))
+            }
+            (Command::Path(x), Command::Path(y)) => {
+                matches!((a.paths.get(x as usize), b.paths.get(y as usize)), (Some(x), Some(y))
+                    if x.style == y.style
+                        && x.color == y.color
+                        && x.transform == y.transform
+                        && gradient(x.gradient, y.gradient)
+                        && rows(a.verbs, x.verbs, b.verbs, y.verbs)
+                        && rows(a.coordinates, x.coordinates, b.coordinates, y.coordinates))
+            }
+            (Command::Shadow(x), Command::Shadow(y)) => {
+                matches!((a.shadows.get(x as usize), b.shadows.get(y as usize)), (Some(x), Some(y)) if x == y)
+            }
+            (Command::Group { layer: x, children: n }, Command::Group { layer: y, children: m }) => {
+                n == m
+                    && a.whole.layers.get(x as usize) == b.whole.layers.get(y as usize)
+                    && match (a.layers.get(x as usize), b.layers.get(y as usize)) {
+                        (Some(Layer::Clip(x)), Some(Layer::Clip(y))) => x == y,
+                        (Some(Layer::RoundedClip(x)), Some(Layer::RoundedClip(y))) => x == y,
+                        _ => false,
+                    }
+            }
+            _ => false,
+        })
+}
 
 fn rgba(color: u32) -> [f64; 4] {
     color.to_be_bytes().map(|v| f64::from(v) / 255.)
@@ -22,39 +129,16 @@ pub(super) fn chart_preview(
     frame: Frame,
     scale: f64,
     remaining: &mut usize,
-) -> Option<Option<loom_runtime::display::Pixels>> {
+    identity: u64,
+    cache: &mut ChartCache,
+) -> Option<Option<Arc<Pixels>>> {
     let source = cmd.chart(page.session, page.layout).ok()??;
     let local = Frame { x: 0., y: 0., ..frame };
     let Some(drawing) = StepFills::step_preview(&source, page, local).ok()? else {
         return Some(None);
     };
-    Some(Some(raster_chart(drawing.list(), frame, scale, remaining)?))
-}
-
-fn raster_chart(
-    list: loom_render::list::DisplayList<'_>,
-    frame: Frame,
-    scale: f64,
-    remaining: &mut usize,
-) -> Option<loom_runtime::display::Pixels> {
-    let surface = loom_render::list::Surface {
-        width: frame.width as f32,
-        height: frame.height as f32,
-        scale: scale as f32,
-        effects: true,
-    };
-    let width = (surface.width * surface.scale).ceil() as u32;
-    let height = (surface.height * surface.scale).ceil() as u32;
-    *remaining = remaining.checked_sub(width.checked_mul(height)? as usize)?;
-    let image = loom_render::software::paint(surface, list, &Default::default()).ok()?;
-    if image.bgra().len() != (width * height) as usize * 4 {
-        return None;
-    }
-    Some(loom_runtime::display::Pixels {
-        width,
-        height,
-        bgra: image.bgra().to_vec(),
-    })
+    let ink = drawing.list().commands.to_vec();
+    Some(Some(cache.picture((identity, ChartCache::PREVIEW), &Arc::new(drawing), ink, frame, scale, remaining)?))
 }
 
 fn pie_sections<'a>(
@@ -149,6 +233,7 @@ pub(super) fn chart(
     labels: &mut ControlResources<'_>,
     scale: f64,
     remaining: &mut usize,
+    cache: &mut ChartCache,
     kind: Kind,
     tree: &mut Tree,
     reserve: &mut impl FnMut(u64, u32) -> Option<(Place, u64)>,
@@ -198,8 +283,9 @@ pub(super) fn chart(
         }
     };
     let Some(drawing) = drawing else { return Some(Vec::new()) };
+    let drawing = Arc::new(drawing);
     let list = drawing.list();
-    for plane in drawing.chart_planes() {
+    for (index, plane) in drawing.chart_planes().into_iter().enumerate() {
         let mut ink = Vec::new();
         let mut text = Vec::new();
         for (at, command) in plane.iter().enumerate() {
@@ -243,13 +329,12 @@ pub(super) fn chart(
             }
         }
         if !ink.is_empty() {
-            let content = loom_render::list::DisplayList { commands: &ink, text: &[], ..list };
-            let image = raster_chart(content, frame, scale, remaining)?;
+            let image = cache.picture((identity, index), &drawing, ink, frame, scale, remaining)?;
             let mut node = Node { identity, instance: cmd.instance, ..Node::default() };
             node.style.kind = 22;
             node.style.rect(frame);
             node.style.args = [f64::from(image.width), f64::from(image.height), 0., 0., frame.width, frame.height];
-            node.pixels = Some(std::sync::Arc::new(image));
+            node.pixels = Some(image);
             parts.push(node);
         }
         parts.extend(text);
@@ -503,7 +588,7 @@ pub(super) fn segments(
 #[cfg(test)]
 mod tests {
     use super::super::Presenter;
-    use crate::page::{host::tests::hosted_document, motion_tests::test_document};
+    use crate::page::{host::tests::hosted_document, motion_tests::{hover, test_document}};
 
     #[test]
     fn direct_pie_uses_sector_paths_and_native_labels_instead_of_a_control() {
@@ -554,6 +639,96 @@ mod tests {
             assert!(nodes().any(|n| n.style.kind == 9 && !matches!(n.name.as_str(), "✓ Alpha" | "✓ Beta")), "{kind}");
             crate::free(id);
         }
+    }
+
+    #[test]
+    fn a_chart_is_painted_again_only_when_its_drawing_size_or_scale_changes() {
+        use std::sync::Arc;
+        let open = |last: u32, height: u32| {
+            hosted_document(&test_document(&format!(
+                r##"VStack {{
+                    Chart(type: .line, series: [["id":"a", "name":"Alpha", "color":"#2ea6ff", "values":[10,20,30,{last}]]],
+                          x: [1704067200,1704153600,1704240000,1704326400]).frame(width: 240, height: {height})
+                    ChartPreview(type: .line, series: [["id":"a", "name":"Alpha", "color":"#2ea6ff", "values":[10,20,30,{last}]]],
+                          x: [1,2,3,4], range: [0.1,0.8]).frame(width: 240, height: 48)
+                }}"##
+            )), 4)
+        };
+        let paint = |presenter: &mut Presenter, id, scale| -> Vec<_> {
+            presenter.direct_controls = true;
+            let tree = crate::page::with_display(id, |s, labels| presenter.collect_frame(s, scale, &mut None, Some(labels)))
+                .flatten()
+                .unwrap();
+            tree.nodes.iter().filter_map(|(_, n)| n.pixels.clone()).collect()
+        };
+        let mut presenter = Presenter::default();
+        let first = open(40, 180);
+        let images = paint(&mut presenter, first, 2.);
+        assert!(images.len() >= 2);
+        for _ in 0..2 {
+            let again = paint(&mut presenter, first, 2.);
+            assert_eq!(again.len(), images.len());
+            assert!(images.iter().zip(&again).all(|(a, b)| Arc::ptr_eq(a, b)));
+        }
+        let mut last = images;
+        for (id, scale) in [(first, 1.), (open(15, 180), 1.), (open(15, 200), 1.), (first, 2.)] {
+            let next = paint(&mut presenter, id, scale);
+            assert_eq!(next, paint(&mut Presenter::default(), id, scale));
+            assert_ne!(next[0], last[0]);
+            last = next;
+        }
+        for x in [130., 180.] {
+            hover(first, x, 200.);
+            let next = paint(&mut presenter, first, 2.);
+            assert_eq!(next, paint(&mut Presenter::default(), first, 2.));
+            assert!(next.len() > last.len());
+            assert!(Arc::ptr_eq(&next[0], &last[0]));
+        }
+    }
+
+    #[test]
+    fn a_kept_chart_picture_follows_the_theme_its_place_and_its_page() {
+        use std::sync::Arc;
+        let chart = r##"Chart(type: .line, series: [["id":"a", "name":"Alpha", "color":"#2ea6ff", "values":[10,20,30,5]]],
+                              x: [1704067200,1704153600,1704240000,1704326400]).frame(width: 240, height: 120)
+                        ChartPreview(type: .line, series: [["id":"a", "name":"Alpha", "color":"#2ea6ff", "values":[10,20,30,5]]],
+                              x: [1,2,3,4], range: [0.1,0.8]).frame(width: 240, height: 48)"##;
+        let open = |body: &str, flags| {
+            crate::page::host::tests::hosted_surface(&test_document(&format!("VStack {{ {body} }}")), 4, flags)
+        };
+        let paint = |presenter: &mut Presenter, id| -> Vec<_> {
+            presenter.direct_controls = true;
+            let tree = crate::page::with_display(id, |s, labels| presenter.collect_frame(s, 2., &mut None, Some(labels)))
+                .flatten()
+                .unwrap();
+            presenter.charts.end();
+            tree.nodes.iter().filter_map(|(_, n)| n.pixels.clone()).collect()
+        };
+        let one = open(chart, 0);
+        let mut presenter = Presenter::default();
+        let light = paint(&mut presenter, one);
+        assert!(light.len() >= 2);
+        // The same page in dark mode, below another view, and twice.
+        for id in [open(chart, 1), open(&format!("Text(\"Above\")\n{chart}"), 0), open(&format!("{chart}\n{chart}"), 0), one] {
+            let next = paint(&mut presenter, id);
+            assert_eq!(next, paint(&mut Presenter::default(), id));
+        }
+        assert_ne!(light, paint(&mut presenter, open(chart, 1)));
+        let twice = open(&format!("{chart}\n{chart}"), 0);
+        let pair = paint(&mut presenter, twice);
+        assert_eq!(pair.len(), light.len() * 2);
+        hover(twice, 160., 110.);
+        let crossed = paint(&mut presenter, twice);
+        assert_eq!(crossed, paint(&mut Presenter::default(), twice));
+        assert!(crossed.len() > pair.len());
+        assert!(pair.iter().all(|old| crossed.iter().any(|new| Arc::ptr_eq(old, new))));
+        // A chart that left the page leaves no picture behind.
+        let held: Vec<_> = crossed.iter().map(Arc::downgrade).collect();
+        drop((pair, crossed));
+        assert!(paint(&mut presenter, open("Text(\"Empty\")", 0)).is_empty());
+        assert!(held.iter().all(|image| image.strong_count() == 0));
+        assert!(presenter.charts.now.is_empty() && presenter.charts.before.is_empty());
+        assert_eq!(paint(&mut presenter, one), light);
     }
 
     #[test]

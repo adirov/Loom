@@ -7,7 +7,72 @@ const CONDITION: u16 = 38;
 const ITEMS: u16 = 39;
 const TEMPLATE_DEPTH: usize = 128;
 
+#[derive(Clone, Copy, PartialEq)]
+struct Prefix {
+    expr: ExprId,
+    end: usize,
+    parts: usize,
+    join: bool,
+}
+
+impl Prefix {
+    fn before(doc: &Document<'_>, expr: ExprId, local: u8) -> Option<Self> {
+        use Instruction::*;
+        let (last, code) = kept_rows::Uses::code(doc, expr).ok()?.split_last()?;
+        let count = match *last {
+            Binary(0) => 2,
+            Concat(n) if n > 1 => n as usize,
+            _ => return None,
+        };
+        let mut available = true;
+        let mut parts = Vec::new();
+        for (i, op) in code.iter().enumerate() {
+            available &= matches!(op, Push(_) | Slot(_) | Field(_) | Binary(_) | Concat(_) | Call(1, _))
+                || matches!(op, Local(read) if *read < local);
+            let pop = match *op {
+                Push(_) | Slot(_) | Local(_) => 0,
+                Field(_) | Unary(_) => 1,
+                Binary(_) | Index => 2,
+                Concat(n) | List(n) => n as usize,
+                Call(_, n) | Host(_, n) | Apply(_, n) => n as usize,
+                _ => return None,
+            };
+            parts.truncate(parts.len().checked_sub(pop)?);
+            parts.push(available.then_some(i + 1));
+        }
+        if parts.len() != count { return None; }
+        parts.pop();
+        let n = parts.iter().take(4).take_while(|p| p.is_some()).count();
+        let end = parts.get(n.checked_sub(1)?)?.as_ref()?;
+        Some(Self { expr, end: *end, parts: n, join: matches!(last, Concat(_)) })
+    }
+
+    fn possible(&self, turn: &mut Turn<'_, '_>, scope: &[Value], id: &str) -> Result<bool> {
+        let mut stack = [Value::Null; 4];
+        if turn.eval_prefix(self.expr, scope, self.end, &mut stack)? != self.parts {
+            return Ok(true);
+        }
+        let matches = |text: &str| id.bytes().zip(text.bytes())
+            .find(|&(a, b)| a != b || !a.is_ascii())
+            .is_none_or(|(a, b)| !a.is_ascii() || !b.is_ascii());
+        if self.join {
+            let text = crate::builtins::join(turn.values(), &stack[..self.parts], "")?;
+            Ok(text.as_deref().is_none_or(matches))
+        } else if let Value::String(key) = stack[0] {
+            Ok(matches(turn.values().string(key)?))
+        } else {
+            Ok(true)
+        }
+    }
+}
+
 struct Search<'t> {
+    base: u8,
+    bind: bool,
+    evaluations: std::cell::Cell<u32>,
+    ids: Vec<Option<ExprId>>,
+    starts: HashMap<u32, Vec<Prefix>>,
+    skipped: HashSet<u32>,
     id: &'t str,
     carriers: HashSet<u32, BuildHasherDefault<WordHasher>>,
     lets: HashMap<usize, Vec<PropertyValue>>,
@@ -28,7 +93,20 @@ impl Search<'_> {
         Ok(values.canonical(&values.text(value)?)? == self.id)
     }
 
-    fn collect(&mut self, turn: &mut Turn<'_, '_>, id: NodeId, depth: usize) -> Result<bool> {
+    fn resolved(&self, turn: &mut Turn<'_, '_>, prop: PropertyValue, scope: &[Value]) -> Result<Value> {
+        if matches!(prop, PropertyValue::Expression(_)) {
+            self.evaluations.set(self.evaluations.get() + 1);
+        }
+        turn.resolved(prop, scope)
+    }
+
+    fn possible(&self, turn: &mut Turn<'_, '_>, prefix: Prefix, scope: &[Value]) -> Result<bool> {
+        self.evaluations.set(self.evaluations.get() + 1);
+        prefix.possible(turn, scope, self.id)
+    }
+
+    fn collect(&mut self, turn: &mut Turn<'_, '_>, id: NodeId, depth: usize,
+               scope: &[Value], aliases: &[Option<ExprId>]) -> Result<bool> {
         if depth > TEMPLATE_DEPTH {
             return Err(Error::Limit("element depth"));
         }
@@ -36,13 +114,44 @@ impl Search<'_> {
         let doc = turn.doc;
         let node = doc.tree.node(id).ok_or(Error::InvalidReference)?;
         let children = node.children.slice(&doc.tree.children).ok_or(Error::InvalidReference)?;
+        let origin = |expr, bindings: &[Option<ExprId>]| -> Result<ExprId> {
+            Ok(match kept_rows::Uses::code(doc, expr)? {
+                [Instruction::Local(i)] => bindings.get(*i as usize).copied().flatten().unwrap_or(expr),
+                _ => expr,
+            })
+        };
+        let mut bound;
+        let aliases = if node.kind == 28 && turn.trust == Trust::App {
+            bound = aliases.to_vec();
+            bound.resize(node.locals as usize, None);
+            for prop in node.properties.slice(&doc.tree.properties).ok_or(Error::InvalidReference)? {
+                bound.push(match prop.value {
+                    PropertyValue::Expression(x) => Some(origin(x, &bound)?),
+                    _ => None,
+                });
+            }
+            &bound[..]
+        } else { aliases };
+        let first = self.ids.len();
         let mut carries = false;
         for &child in children {
-            carries |= self.collect(turn, child, depth + 1)?;
+            carries |= self.collect(turn, child, depth + 1, scope, aliases)?;
         }
         let read = match node.kind {
             15 => property(doc, node, CONDITION).filter(|_| carries),
-            16 => property(doc, node, ITEMS).filter(|_| carries),
+            16 => {
+                let mut starts = Vec::new();
+                for &expr in &self.ids[first..] {
+                    let start = expr.and_then(|x| Prefix::before(doc, x, node.locals));
+                    if start.is_none() || start == expr.and_then(|x| Prefix::before(doc, x, self.base)) {
+                        starts.clear();
+                        break;
+                    }
+                    if let Some(start) = start && starts.last() != Some(&start) { starts.push(start); }
+                }
+                if !starts.is_empty() { self.starts.insert(id.0, starts); }
+                property(doc, node, ITEMS).filter(|_| carries)
+            }
             28 => {
                 let props = node.properties.slice(&doc.tree.properties);
                 let props = props.ok_or(Error::InvalidReference)?;
@@ -53,10 +162,25 @@ impl Search<'_> {
             }
             _ => match property(doc, node, ID) {
                 Some(PropertyValue::Constant(value)) => {
-                    carries |= self.is(turn.values(), value)?;
+                    if self.is(turn.values(), value)? {
+                        self.ids.push(None);
+                        carries = true;
+                    }
                     None
                 }
-                Some(value @ PropertyValue::Expression(_)) => {
+                Some(value @ PropertyValue::Expression(expr)) => {
+                    if turn.trust == Trust::App {
+                        let x = origin(expr, aliases)?;
+                        turn.budget.charge(kept_rows::Uses::code(doc, x)?.len())?;
+                        if let Some(prefix) = Prefix::before(doc, x, self.base)
+                            && !self.possible(turn, prefix, scope)?
+                        {
+                            self.skipped.insert(id.0);
+                            if carries { self.carriers.insert(id.0); }
+                            return Ok(carries);
+                        }
+                        self.ids.push(Some(x));
+                    }
                     carries = true;
                     Some(value)
                 }
@@ -119,7 +243,7 @@ impl Search<'_> {
         match node.kind {
             15 => {
                 let condition = property(doc, &node, CONDITION).ok_or(Error::InvalidReference)?;
-                let value = turn.resolved(condition, scope)?;
+                let value = self.resolved(turn, condition, scope)?;
                 let branch = usize::from(!turn.values().truth(value)?);
                 match children.get(branch) {
                     Some(&child) => self.carries(turn, child, scope),
@@ -132,8 +256,19 @@ impl Search<'_> {
                 let outer = scope.get(base..).unwrap_or_default().to_vec();
                 let length = scope.len();
                 scope.resize(base, Value::Null);
-                let items = turn.resolved(items, scope)?;
+                let items = self.resolved(turn, items, scope)?;
                 let (items, count) = turn.items(items)?;
+                if let Some(starts) = self.starts.get(&id.0).filter(|s| s.len() < count as usize) {
+                    let mut possible = false;
+                    for &prefix in starts {
+                        if self.possible(turn, prefix, scope)? { possible = true; break; }
+                    }
+                    if !possible {
+                        scope.resize(base.min(length), Value::Null);
+                        scope.extend(outer);
+                        return Ok(false);
+                    }
+                }
                 for index in 0..count {
                     turn.place(node, items, index, scope)?;
                     if self.any(turn, children, scope)? {
@@ -151,8 +286,8 @@ impl Search<'_> {
                 scope.resize(base, Value::Null);
                 let props = node.properties.slice(&doc.tree.properties);
                 for prop in props.ok_or(Error::InvalidReference)? {
-                    let value = if self.needed.contains(&scope.len()) {
-                        turn.resolved(prop.value, scope)?
+                    let value = if self.bind && self.needed.contains(&scope.len()) {
+                        self.resolved(turn, prop.value, scope)?
                     } else {
                         Value::Null
                     };
@@ -167,8 +302,7 @@ impl Search<'_> {
             }
             _ => {
                 let id = match property(doc, &node, ID) {
-                    Some(PropertyValue::Constant(value)) => Some(value),
-                    Some(PropertyValue::Expression(expr)) => Some(turn.eval(expr, scope)?),
+                    Some(prop) if !self.skipped.contains(&id.0) => Some(self.resolved(turn, prop, scope)?),
                     _ => None,
                 };
                 match id {
@@ -242,55 +376,95 @@ impl Session<'_> {
         let instance = &self.frame.instances[found.instance as usize];
         let doc = &self.document;
         let node = *doc.tree.node(instance.node).ok_or(Error::InvalidReference)?;
-        let children = node.children.slice(&doc.tree.children);
-        let children = children.ok_or(Error::InvalidReference)?.to_vec();
-        let mut scope = instance
+        let scope = instance
             .locals
             .slice(&self.frame.locals)
             .ok_or(Error::InvalidReference)?
             .to_vec();
+        let mut retained = built.retained.iter().copied().peekable();
+        self.search_rows(node, id, |_| Ok((items, count, scope)), true, |i| {
+            retained.next_if_eq(&i).is_some() || built.range.contains(&i)
+        }).map(|r| r.0)
+    }
+
+    pub fn projected_row_with_id(
+        &mut self, source: u32, id: &str, displayed: Input<'_>, locals: &[Input<'_>], built: &[u32], bind: bool,
+    ) -> Result<(Option<u32>, u32)> {
+        let node = *self.document.tree.node(NodeId(source)).ok_or(Error::InvalidReference)?;
+        if node.kind != 16 || locals.len() > node.locals as usize { return Err(Error::InvalidReference); }
+        let built: HashSet<_> = built.iter().copied().collect();
+        self.search_rows(node, id, |turn| {
+            let mut left = crate::values::STATE_BYTES;
+            let mut import = |x: &Input<'_>| x.import(&turn.doc.constants, &mut turn.state.arena, &mut left, 1);
+            let mut scope = locals.iter().map(&mut import).collect::<Result<Vec<_>>>()?;
+            scope.resize(node.locals as usize, Value::Null);
+            let value = match displayed {
+                Input::Null => turn.resolved(property(turn.doc, &node, ITEMS).ok_or(Error::InvalidReference)?, &scope)?,
+                Input::List(_) | Input::Rows(_) => import(&displayed)?,
+                _ => return Err(Error::InvalidReference),
+            };
+            let (items, count) = turn.items(value)?;
+            Ok((items, count, scope))
+        }, bind, |i| built.contains(&i))
+    }
+
+    fn search_rows(&mut self, node: Node, id: &str,
+        rows: impl FnOnce(&mut Turn<'_, '_>) -> Result<(Value, u32, Vec<Value>)>,
+        bind: bool, mut built: impl FnMut(u32) -> bool,
+    ) -> Result<(Option<u32>, u32)> {
         let id = self.values().canonical(id)?.into_owned();
         let mark = self.frame.arena.mark();
         let result = self.with_turn(|turn| {
+            let (items, count, mut scope) = rows(turn)?;
+            let children = node.children.slice(&turn.doc.tree.children).ok_or(Error::InvalidReference)?;
             let mut search = Search {
-                id: &id,
+                id: &id, base: node.locals, bind,
+                evaluations: std::cell::Cell::new(0),
+                starts: HashMap::new(), ids: Vec::new(), skipped: HashSet::new(),
                 carriers: HashSet::default(),
                 lets: HashMap::new(),
                 needed: HashSet::new(),
                 expressions: Vec::new(),
             };
             let mut carries = false;
-            for &child in &children {
-                carries |= search.collect(turn, child, 0)?;
+            for &child in children {
+                carries |= search.collect(turn, child, 0, &scope, &[])?;
             }
-            if !carries {
-                return Ok(None);
-            }
-            search.find_needed(turn)?;
-            let mut retained = built.retained.iter().copied().peekable();
-            for index in 0..count {
-                if retained.next_if_eq(&index).is_some() || built.range.contains(&index) {
-                    continue;
+            if carries {
+                search.find_needed(turn)?;
+                for index in 0..count {
+                    if built(index) { continue; }
+                    let row_mark = turn.state.arena.mark();
+                    turn.place(node, items, index, &mut scope)?;
+                    if search.any(turn, children, &mut scope)? {
+                        return Ok((Some(index), search.evaluations.get()));
+                    }
+                    turn.state.arena.rewind(row_mark);
                 }
-                let row_mark = turn.state.arena.mark();
-                turn.place(node, items, index, &mut scope)?;
-                if search.any(turn, &children, &mut scope)? {
-                    return Ok(Some(index));
-                }
-                turn.state.arena.rewind(row_mark);
             }
-            Ok(None)
+            Ok((None, search.evaluations.get()))
         });
         self.frame.arena.rewind(mark);
         result
     }
 }
 
-impl Session<'_> {
+impl<'a> Session<'a> {
     pub fn with_search_row<T>(
         &mut self,
         id: InstanceId,
         row: u32,
+        read: impl FnOnce(&Self) -> Result<T>,
+    ) -> Result<T> {
+        self.project_search_row(id, row, None, 2048, read)
+    }
+
+    pub fn project_search_row<T>(
+        &mut self,
+        id: InstanceId,
+        row: u32,
+        environment: Option<Environment<'a>>,
+        limit: usize,
         read: impl FnOnce(&Self) -> Result<T>,
     ) -> Result<T> {
         let list = self.frame.lists.get(&id).ok_or(Error::InvalidReference)?;
@@ -306,10 +480,19 @@ impl Session<'_> {
         let items = list.items;
         let mut scope = source.locals.slice(&self.frame.locals).ok_or(Error::InvalidReference)?.to_vec();
         scope.truncate(node.locals as usize);
-        let isolated = Hosts::resolve(&self.document, &[])?;
+        let mut isolated = match environment {
+            Some(env) => self.hosts.for_search(&self.document, env)?,
+            None => Hosts::resolve(&self.document, &[])?,
+        };
+        isolated.element_limit = limit.min(2048);
+        if self.frame.search_state != Some(self.revision) {
+            restricted::StateUsage::admit(self.values(), &self.frame.slots)?;
+            self.frame.search_state = Some(self.revision);
+        }
         let hosts = std::mem::replace(&mut self.hosts, isolated);
         let trust = std::mem::replace(&mut self.trust, Trust::User);
         let mut frame = std::mem::take(&mut self.frame);
+        self.frame.search_row = true;
         std::mem::swap(&mut frame.arena, &mut self.frame.arena);
         std::mem::swap(&mut frame.slots, &mut self.frame.slots);
         let mark = self.frame.arena.mark();
@@ -317,9 +500,6 @@ impl Session<'_> {
             projection.with_turn(|turn| {
                 let root = turn.add(index, 0, None, &scope, None)?;
                 turn.add_rows(root, node, items, &mut scope, 0, std::iter::once(row))?;
-                if turn.state.instances.len() > 2048 {
-                    return Err(Error::Limit("search row"));
-                }
                 Ok(())
             })?;
             read(projection)

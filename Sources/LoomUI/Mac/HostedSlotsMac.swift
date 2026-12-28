@@ -19,8 +19,6 @@ public extension LoomHostedLayer {
 }
 
 extension LoomView {
-    func foregroundHit(_ element: Element, _ point: CGPoint) -> Bool { Self.foregroundHit(element, point) }
-
     @inline(__always) static func inHitShape(_ e: Element, _ p: CGPoint) -> Bool {
         let shape = e.kind == .media ? (e.renderObject as? LoomLayer)?.hosted as? LoomHostedHitShape : nil
         return e.inHitShape(p, hosted: shape?.takesPointer(at: p))

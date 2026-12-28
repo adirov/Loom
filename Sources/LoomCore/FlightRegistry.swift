@@ -4,7 +4,9 @@ import Foundation
 public final class LoomFlightRecord {
     public static let ghostPrefix = "loom.flight:"
 
-    public let serial: Int, launch: LoomFlightLaunch, picture: AnyObject?
+    public let serial: Int, launch: LoomFlightLaunch
+    public package(set) var picture: AnyObject?
+    package var capture: (() -> AnyObject?)?
     package private(set) weak var window: AnyObject?
     package var known: [LoomFlightWeakElement]
     private var pageTargets: [ObjectIdentifier: [Value]] = [:]
@@ -43,8 +45,9 @@ public final class LoomFlightRecord {
         return targets
     }
 
-    package func isKnown(_ element: Element) -> Bool { known.contains { $0.element === element } }
+    package func standInEnd(since: Double, hold: Double) -> Double { loom_flight_end(since, hold, launch.timeout) }
 
+    package func isKnown(_ element: Element) -> Bool { known.contains { $0.element === element } }
     public func isFlight(_ id: String, in window: AnyObject?) -> Bool { loom_flight_same(launch.id == id, self.window === window) }
 }
 
@@ -53,9 +56,7 @@ public struct LoomFlightWeakElement {
 
     public static func targets(of id: String, in root: Element) -> [LoomFlightWeakElement] {
         var known: [LoomFlightWeakElement] = []
-        root.forEachDescendant { e in
-            if e.style.flightTargetId == id { known.append(LoomFlightWeakElement(element: e)) }
-        }
+        root.forEachDescendant { if $0.style.flightTargetId == id { known.append(Self(element: $0)) } }
         return known
     }
 
@@ -75,9 +76,7 @@ public struct LoomFlightRegistry<Landing: LoomFlightLandingEntry> {
     public init() {}
 
     public var isEmpty: Bool { pending.isEmpty && landings.isEmpty }
-
     public func isPending(_ id: String, in window: AnyObject?) -> Bool { pending.contains { $0.isFlight(id, in: window) } }
-
     public func isLanding(_ id: String, in window: AnyObject?) -> Bool { landings.contains { $0.record.isFlight(id, in: window) } }
 
     public func record(named name: String) -> LoomFlightRecord? {
@@ -87,9 +86,7 @@ public struct LoomFlightRegistry<Landing: LoomFlightLandingEntry> {
 
     package func snapshot(named name: String) -> LoomPixelImage? { record(named: name)?.launch.snapshot }
 
-    package func usesOverlay(of window: AnyObject) -> Bool {
-        pending.contains { $0.window === window && $0.parked != nil } || landings.contains { $0.record.window === window }
-    }
+    package func usesOverlay(of window: AnyObject) -> Bool { pending.contains { $0.window === window && $0.parked != nil } || landings.contains { $0.record.window === window } }
 
     public func holdsConcealed(_ layer: LoomHostLayer) -> Bool { pending.contains { $0.launch.conceals === layer } || landings.contains { $0.record.launch.conceals === layer } }
     public func holdsConcealed(_ element: Element) -> Bool { pending.contains { $0.concealedElement === element } || landings.contains { $0.record.concealedElement === element } }
@@ -110,7 +107,6 @@ public struct LoomFlightRegistry<Landing: LoomFlightLandingEntry> {
     }
 
     public mutating func take(_ record: LoomFlightRecord) { pending.removeAll { $0 === record } }
-
     public mutating func add(_ landing: Landing) { landings.append(landing) }
 
     @discardableResult

@@ -19,6 +19,8 @@ use std::{
 pub(crate) type Call = extern "C" fn(u64, u32, u64, usize);
 
 pub(crate) const TEXT: u32 = 0;
+pub(super) const TEXT_SIZE: u32 = 22;
+pub(super) const PROJECTED_LEAF: u32 = 23;
 pub(crate) const PICTURE: u32 = 1;
 pub(crate) const FUNCTION: u32 = 2;
 pub(crate) const BUILTIN: u32 = 3;
@@ -568,7 +570,11 @@ pub(crate) fn answer(request: u64, bytes: Option<&[u8]>) -> bool {
 }
 
 pub(crate) fn append_element(page: &Session<'_>, instance: u32, bytes: &mut Vec<u8>) -> Option<()> {
-    append_rows(page, instance, None, None, false, Rows::Element, bytes)
+    append_slot(page, instance, None, bytes)
+}
+
+pub(super) fn append_slot(page: &Session<'_>, instance: u32, restriction: Option<Value>, bytes: &mut Vec<u8>) -> Option<()> {
+    append_rows(page, instance, None, restriction.map(|role| (69, role)), false, Rows::Element, bytes)
 }
 
 pub(super) fn append_press(page: &Session<'_>, instance: u32, bytes: &mut Vec<u8>) -> Option<()> {
@@ -1046,11 +1052,11 @@ pub(crate) mod tests {
             let page = &mut guard.as_mut().unwrap().page;
             page.ensure_display().unwrap();
             let area = Frame { x: 0., y: 0., width: 320., height: 480. };
-            let rows = page.told(&Links, area).unwrap().unwrap();
+            let rows = page.told(&Links, area, &mut crate::page::Measurements::default()).unwrap().unwrap();
             assert_eq!(rows.len(), if trust == 2 { 4 } else { 2 });
             if trust == 2 {
                 let clip = Frame { x: rows[1].frame.x, width: 20., ..area };
-                let clipped = page.told(&Links, clip).unwrap().unwrap();
+                let clipped = page.told(&Links, clip, &mut crate::page::Measurements::default()).unwrap().unwrap();
                 assert_eq!((clipped[1].role, clipped[1].part, clipped[1].link.as_deref()), (ToldRole::Link, 1, Some("first")));
                 assert_eq!((clipped[2].part, clipped[2].link.as_deref()), (2, Some("second")));
                 assert_eq!((clipped[1].frame.width, clipped[2].frame.width), (8., 4.));

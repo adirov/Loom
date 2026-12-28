@@ -61,7 +61,6 @@ package.targets = [
         .target(name: "LoomAsepriteImport", dependencies: ["CLoomBridge", "LoomBridge", "LoomGame"]),
         .testTarget(name: "LoomAsepriteImportTests", dependencies: ["LoomAsepriteImport", "LoomGame", "LoomCore", "LoomCompiler"]),
         .target(name: "LoomCore", dependencies: ["CLoomBridge", "LoomBridge", "LoomCoreAnimation", "LoomGeometry", "LoomSIMD", "LoomGame", "LoomWireBytes"],
-                exclude: omitSwiftEngine ? ["Layout.swift", "LazyGrid.swift"] + (portableOnly ? [] : ["LayoutSession.swift", "PinnedHeader.swift"]) : [],
                 swiftSettings: engineSettings + (portableOnly ? [.define("LOOM_PORTABLE")] : [])),
         .target(name: "LoomCompiler", dependencies: ["LoomGeometry", "LoomCore", "LoomGame", "LoomTiledImport", "LoomAsepriteImport", "LoomBridge"],
                 resources: [.copy("Docs")],

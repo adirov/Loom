@@ -6,15 +6,23 @@ import LoomCompiler
 public struct LoomContractHost {
     public let runtime: LoomRuntime
     public let update: () -> Void
+    let elements: () -> [Element]
     public let setOnEmit: (((String, [Value]) -> Void)?) -> Void
 
     public init(
         runtime: LoomRuntime,
         update: @escaping () -> Void,
+        elements: (() -> [Element])? = nil,
         setOnEmit: @escaping (((String, [Value]) -> Void)?) -> Void
     ) {
         self.runtime = runtime
         self.update = update
+        self.elements = elements ?? {
+            guard let root = runtime.root else { return [] }
+            var all = [root]
+            root.forEachDescendant { all.append($0) }
+            return all
+        }
         self.setOnEmit = setOnEmit
     }
 }
@@ -24,7 +32,8 @@ public enum LoomContractTests {
         let view = LoomView(document: document, context: LoomUIContext(theme: .light, localize: { $0 }),
                             frame: CGRect(x: 0, y: 0, width: 400, height: 640), trust: .user, startsSources: false, rendersInitially: false)
         view.shapesOffMain = false
-        return LoomContractHost(runtime: view.runtime, update: { view.updateNow() }, setOnEmit: { view.onEmit = $0 })
+        return LoomContractHost(runtime: view.runtime, update: { view.updateNow() },
+                                elements: { view.elements(where: { _ in true }, limit: .max) }, setOnEmit: { view.onEmit = $0 })
     }
 
     public struct Outcome {
@@ -59,11 +68,12 @@ public enum LoomContractTests {
         let host = try makeHost(try compile(source))
         host.runtime.developerTimerClock = { _, _, _ in nil }
         host.update()
+        let sizes = host.elements()
         var issues = [String]()
         for (index, rule) in rules.enumerated() {
             let (id, key, expression) = rule
             guard let element = elements.first(where: { $0.style.id == id }),
-                  let raw = host.runtime.root.descendant(id: "size.\(index)")?.style.text,
+                  let raw = sizes.first(where: { $0.style.id == "size.\(index)" })?.style.text,
                   let expected = Double(raw), expected.isFinite else {
                 issues.append("size \(id).\(key) could not evaluate \(expression)")
                 continue
@@ -133,12 +143,7 @@ public enum LoomContractTests {
         let host = try makeHost(document)
         host.runtime.developerTimerClock = { _, _, _ in nil }
         host.update()
-        var elements = [Element]()
-        func visit(_ e: Element) {
-            elements.append(e)
-            e.children.forEach(visit)
-        }
-        visit(host.runtime.root)
+        let elements = host.elements()
         for id in contract.ids {
             if let e = elements.first(where: { $0.style.id == id }) {
                 result.frames[id] = [e.frame.minX, e.frame.minY, e.frame.width, e.frame.height].map(Double.init)

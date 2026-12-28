@@ -131,6 +131,7 @@ open class LoomHostView: NSObject, LoomFocusHost, LoomMoving {
     public var viewport: CGRect? { didSet { if viewport != oldValue { LoomHostMotion.requestFrame(in: window) } } }
     public var roundedClips: [LoomRoundedClip] = [] { didSet { if roundedClips != oldValue { LoomHostMotion.requestFrame(in: window) } } }
     public var maskedCorners = CACornerMask.all { didSet { if maskedCorners != oldValue { LoomHostMotion.requestFrame(in: window) } } }
+    package var blink: Range<Double>? { didSet { if blink != oldValue { LoomHostMotion.requestFrame(in: window) } } }
     open var backgroundColor: LoomColor = .clear { didSet { if backgroundColor != oldValue { LoomHostMotion.requestFrame(in: window) } } }
     private let motion = LoomHostMotion.timeline.makeLayer()
     package var hasMotion: Bool { isSliding || isGrowing || isFading }

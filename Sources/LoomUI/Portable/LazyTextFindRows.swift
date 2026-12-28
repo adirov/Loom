@@ -12,11 +12,11 @@ struct LoomLazyTextFindRow {
 }
 
 struct LoomLazyTextFindBasis: Equatable {
-    private let scope: LoomTextFindScope, inputs: [Value], font: FontSpec, foreground: ColorRef?
+    private let scope: LoomTextFindScope, font: FontSpec, foreground: ColorRef?
     private let locale: Locale?, timeZone: TimeZone?, themeIdentity: Int, fontsRevision: Int, scale: CGFloat, visibilityGeneration: UInt64
 
     init(of list: Element, scope: LoomTextFindScope, in view: LoomView) {
-        (self.scope, inputs) = (scope, view.runtime.textProjectionInputs(for: list))
+        self.scope = scope
         (font, foreground) = (list.effectiveFont, list.effectiveForeground)
         (locale, timeZone) = (view.runtime.environment?.loomLocale, view.runtime.environment?.loomTimeZone)
         (themeIdentity, fontsRevision) = (view.theme.identity, LoomTextMetrics.fontsRevision)

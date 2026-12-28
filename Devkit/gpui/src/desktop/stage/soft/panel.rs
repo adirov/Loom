@@ -6,6 +6,7 @@ use std::collections::HashMap;
 
 const MAX_SIDE: f32 = 16_384.;
 const MAX_PAGE_BYTES: usize = 32 << 20;
+const SPARE_LETTERS: usize = 1 << 16;
 const FAILED: u32 = 0;
 const UNCHANGED: u32 = 1;
 const DRAWN: u32 = 2;
@@ -55,7 +56,7 @@ fn draw(s: &mut Stage, start: usize, id: u32, region: Bounds<Pixels>, resolution
     if region.is_empty() || !(longest > 0. && longest <= MAX_SIDE) {
         return None;
     }
-    let mut group = Group::collect(&boundless(), &s.frame.items[start..], start, &s.frame.stops, &s.layers.drawn, true)?;
+    let mut group = Group::collect(&boundless(), &s.frame.items[start..], start, &s.frame.stops, &s.layers.drawn, true, SPARE_LETTERS)?;
     group.bounds = region;
     let mut key = Vec::new();
     group.write_key(&mut key, resolution, 0., &s.layers.drawn);
@@ -312,6 +313,25 @@ mod tests {
         });
         let drawn = pixels(1, drawn).unwrap();
         assert_eq!([drawn[2], drawn[12], drawn[17]], [[0; 4], [0; 4], [255, 0, 0, 255]]);
+        reset();
+    }
+
+    #[test]
+    fn a_panel_draws_more_letters_than_a_layer_holds() {
+        use super::super::super::{loom_text_paint, text};
+        let _guard = exclusive();
+        reset();
+        text::reset();
+        text::tests::install_bundled();
+        text::loom_text_begin();
+        text::loom_text_span(c"a".into(), c"IBM Plex Sans".into(), 13., 400., 0, 0x000000ff, 0., 0.);
+        text::loom_text_line(0, u32::MAX, false, 0, 0);
+        let letter = text::loom_text_end();
+        for (id, letters) in [(1, 4096), (2, 4097)] {
+            let made = panel(id, 1., || (0..letters).for_each(|_| loom_text_paint(letter, 0, 2., 8., 1., 1., false, 0)));
+            assert_eq!(made.state, DRAWN, "{letters} letters");
+            assert!(pixels(id, made).unwrap().iter().any(|pixel| pixel[3] > 0));
+        }
         reset();
     }
 

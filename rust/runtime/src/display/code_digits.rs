@@ -33,7 +33,7 @@ impl CodeFieldSample {
 pub(crate) struct CodeDigits {
     pub(crate) instance: u32,
     entry: CodeEntry,
-    cells: CodeDigitCells,
+    pub(crate) cells: CodeDigitCells,
     pub(crate) sample: CodeFieldSample,
 }
 

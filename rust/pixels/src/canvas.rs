@@ -252,33 +252,92 @@ impl Table {
         }
         self.source = Some(key);
     }
-
-    fn put(&self, level: Level) -> Level {
-        std::array::from_fn(|channel| self.levels[channel][usize::from(level[channel])])
-    }
 }
 
 const TABLE_FROM: usize = 32;
 
-pub(crate) fn over_color(out: &mut [Level], source: Color, mut table: Option<&mut Table>) {
+#[inline(always)]
+fn blocks_equal(a: &Levels, b: &Levels) -> bool {
+    let a = a.as_flattened();
+    let b = b.as_flattened();
+    let (ac, _) = a.as_chunks::<8>();
+    let (bc, _) = b.as_chunks::<8>();
+    let mut diff = 0u64;
+    for (x, y) in ac.iter().zip(bc) {
+        diff |= u64::from_ne_bytes(*x) ^ u64::from_ne_bytes(*y);
+    }
+    diff == 0
+}
+
+#[inline(always)]
+fn block_is_clear(block: &Levels) -> bool {
+    let (chunks, _) = block.as_flattened().as_chunks::<8>();
+    let mut acc = 0u64;
+    for x in chunks {
+        acc |= u64::from_ne_bytes(*x);
+    }
+    acc == 0
+}
+
+#[inline(always)]
+fn block_is_uniform(block: &Levels) -> bool {
+    let first = u32::from_ne_bytes(block[0]);
+    let pair = u64::from(first) | (u64::from(first) << 32);
+    let (chunks, _) = block.as_flattened().as_chunks::<8>();
+    let mut diff = 0u64;
+    for x in chunks {
+        diff |= u64::from_ne_bytes(*x) ^ pair;
+    }
+    diff == 0
+}
+
+pub(crate) fn over_color(out: &mut [Level], source: Color, table: Option<&mut Table>) {
     if source[3] == 1.0 {
         out.fill(levels(times(source, 255.0)));
     } else if source[3] > 0.0 && out.len() < LANES / 2 {
         out.iter_mut().for_each(|out| *out = over(source, *out));
     } else if source[3] > 0.0 {
-        let mut table = table.filter(|_| out.len() >= TABLE_FROM);
-        if let Some(table) = table.as_deref_mut() {
+        if let Some(table) = table.filter(|_| out.len() >= TABLE_FROM) {
             table.prepare(source);
+            let [b, g, r, a] = &table.levels;
+            let mut last = [[0; 4]; LANES];
+            let mut result = [[b[0], g[0], r[0], a[0]]; LANES];
+            in_blocks(out, |_, block| {
+                if !blocks_equal(block, &last) {
+                    last = *block;
+                    if block_is_uniform(&last) {
+                        let p = last[0];
+                        result = [[
+                            b[usize::from(p[0])],
+                            g[usize::from(p[1])],
+                            r[usize::from(p[2])],
+                            a[usize::from(p[3])],
+                        ]; LANES];
+                    } else {
+                        for (dst, src) in result.iter_mut().zip(last) {
+                            *dst = [
+                                b[usize::from(src[0])],
+                                g[usize::from(src[1])],
+                                r[usize::from(src[2])],
+                                a[usize::from(src[3])],
+                            ];
+                        }
+                    }
+                }
+                *block = result;
+            });
+            return;
         }
         let mut last = [[0; 4]; LANES];
-        let source = same(source);
-        let mut result = rounded(&source);
+        let source_block = same(source);
+        let mut result = rounded(&source_block);
         in_blocks(out, |_, block| {
-            if *block != last {
+            if !blocks_equal(block, &last) {
                 last = *block;
-                result = match &table {
-                    Some(table) => last.map(|level| table.put(level)),
-                    None => rounded(&over_block(&source, &colors(block))),
+                result = if block_is_uniform(&last) {
+                    [over(source, last[0]); LANES]
+                } else {
+                    rounded(&over_block(&source_block, &colors(block)))
                 };
             }
             *block = result;
@@ -286,37 +345,212 @@ pub(crate) fn over_color(out: &mut [Level], source: Color, mut table: Option<&mu
     }
 }
 
+#[inline(always)]
+fn blend_table_block(
+    block: &mut Levels,
+    ids: [usize; LANES],
+    value: f32,
+    table: &[Color],
+    precomputed: Option<&[Level]>,
+    all_opaque: bool,
+    lut: Option<&mut Table>,
+) {
+    if value == 1.0 {
+        if let Some(solid) = precomputed {
+            if all_opaque || block_is_clear(block) {
+                for (level, id) in block.iter_mut().zip(ids) {
+                    *level = solid[id];
+                }
+                return;
+            }
+        }
+        let first = ids[0];
+        if ids[LANES - 1] == first && ids.iter().all(|&id| id == first) {
+            let c = table[first];
+            if c[3] == 0.0 {
+                return;
+            }
+            if c[3] == 1.0 {
+                let filled = precomputed.map_or_else(|| levels(times(c, 255.0)), |s| s[first]);
+                block.fill(filled);
+                return;
+            }
+            over_color(block, c, lut);
+            return;
+        }
+        let mut sources = [0.0; LANES * 4];
+        let mut min_alpha = 1.0f32;
+        let mut max_alpha = 0.0f32;
+        for (source, id) in sources.as_chunks_mut::<4>().0.iter_mut().zip(ids) {
+            let c = table[id];
+            let a = c[3];
+            if a < min_alpha {
+                min_alpha = a;
+            }
+            if a > max_alpha {
+                max_alpha = a;
+            }
+            *source = c;
+        }
+        if max_alpha == 0.0 {
+            return;
+        }
+        if min_alpha == 1.0 {
+            if let Some(solid) = precomputed {
+                for (level, id) in block.iter_mut().zip(ids) {
+                    *level = solid[id];
+                }
+            } else {
+                *block = rounded(&sources);
+            }
+            return;
+        }
+        let under = if block_is_uniform(block) {
+            same(color(block[0]))
+        } else {
+            colors(block)
+        };
+        let result = rounded(&over_block(&sources, &under));
+        if min_alpha > 0.0 {
+            *block = result;
+        } else {
+            for ((level, new), source) in block.iter_mut().zip(result).zip(sources.as_chunks::<4>().0) {
+                if source[3] > 0.0 {
+                    *level = new;
+                }
+            }
+        }
+        return;
+    }
+    let mut sources = [0.0; LANES * 4];
+    for (source, id) in sources.as_chunks_mut::<4>().0.iter_mut().zip(ids) {
+        *source = times(table[id], value);
+    }
+    let under = if block_is_uniform(block) {
+        same(color(block[0]))
+    } else {
+        colors(block)
+    };
+    let result = rounded(&over_block(&sources, &under));
+    for ((level, new), source) in block.iter_mut().zip(result).zip(sources.as_chunks::<4>().0) {
+        if source[3] > 0.0 {
+            *level = new;
+        }
+    }
+}
+
+pub(crate) fn over_table_axial(
+    out: &mut [Level],
+    value: f32,
+    table: &[Color],
+    precomputed: Option<&[Level]>,
+    all_opaque: bool,
+    mut lut: Option<&mut Table>,
+    across: &[f64],
+    down: f64,
+    inv_length: f64,
+    step_fn: impl Fn(f64) -> usize,
+) {
+    let (blocks, rest) = out.as_chunks_mut::<LANES>();
+    let (xs_blocks, xs_rest) = across.as_chunks::<LANES>();
+    if all_opaque && value == 1.0 && let Some(solid) = precomputed {
+        for (block, xs) in blocks.iter_mut().zip(xs_blocks) {
+            let p0 = (xs[0] + down) * inv_length;
+            let p1 = (xs[LANES - 1] + down) * inv_length;
+            if p0 <= 0.0 && p1 <= 0.0 {
+                block.fill(solid[0]);
+            } else if p0 >= 1.0 && p1 >= 1.0 {
+                block.fill(solid[solid.len() - 1]);
+            } else {
+                for (level, &a) in block.iter_mut().zip(xs) {
+                    *level = solid[step_fn((a + down) * inv_length)];
+                }
+            }
+        }
+        for (out, &a) in rest.iter_mut().zip(xs_rest) {
+            *out = solid[step_fn((a + down) * inv_length)];
+        }
+        return;
+    }
+    for (block, xs) in blocks.iter_mut().zip(xs_blocks) {
+        let p0 = (xs[0] + down) * inv_length;
+        let p1 = (xs[LANES - 1] + down) * inv_length;
+        if p0 <= 0.0 && p1 <= 0.0 {
+            let c = if value == 1.0 { table[0] } else { times(table[0], value) };
+            if c[3] > 0.0 {
+                over_color(block, c, lut.as_deref_mut());
+            }
+            continue;
+        }
+        if p0 >= 1.0 && p1 >= 1.0 {
+            let last = table.len() - 1;
+            let c = if value == 1.0 { table[last] } else { times(table[last], value) };
+            if c[3] > 0.0 {
+                over_color(block, c, lut.as_deref_mut());
+            }
+            continue;
+        }
+        let ids: [usize; LANES] = std::array::from_fn(|lane| step_fn((xs[lane] + down) * inv_length));
+        blend_table_block(block, ids, value, table, precomputed, all_opaque, lut.as_deref_mut());
+    }
+    for (out, &a) in rest.iter_mut().zip(xs_rest) {
+        let id = step_fn((a + down) * inv_length);
+        let source = if value == 1.0 { table[id] } else { times(table[id], value) };
+        if source[3] > 0.0 {
+            *out = if source[3] == 1.0 || *out == [0; 4] {
+                if value == 1.0 && let Some(solid) = precomputed {
+                    solid[id]
+                } else {
+                    levels(times(source, 255.0))
+                }
+            } else {
+                over(source, *out)
+            };
+        }
+    }
+}
+
 pub(crate) fn over_table(
     out: &mut [Level],
     value: f32,
     table: &[Color],
-    solid: Option<&[Level]>,
+    precomputed: Option<&[Level]>,
+    all_opaque: bool,
+    mut lut: Option<&mut Table>,
     index: impl Fn(usize) -> usize,
 ) {
     let (blocks, rest) = out.as_chunks_mut::<LANES>();
     let whole = blocks.len() * LANES;
-    for (n, block) in blocks.iter_mut().enumerate() {
-        let ids: [usize; LANES] = std::array::from_fn(|lane| index(n * LANES + lane));
-        match solid {
-            Some(solid) if value == 1.0 => block.iter_mut().zip(ids).for_each(|(level, id)| *level = solid[id]),
-            _ => {
-                let mut sources = [0.0; LANES * 4];
-                for (source, id) in sources.as_chunks_mut::<4>().0.iter_mut().zip(ids) {
-                    *source = times(table[id], value);
-                }
-                let result = rounded(&over_block(&sources, &colors(block)));
-                for ((level, new), source) in block.iter_mut().zip(result).zip(sources.as_chunks::<4>().0) {
-                    if source[3] > 0.0 {
-                        *level = new;
-                    }
-                }
+    if all_opaque && value == 1.0 && let Some(solid) = precomputed {
+        for (n, block) in blocks.iter_mut().enumerate() {
+            let base = n * LANES;
+            for (lane, level) in block.iter_mut().enumerate() {
+                *level = solid[index(base + lane)];
             }
         }
+        for (lane, out) in rest.iter_mut().enumerate() {
+            *out = solid[index(whole + lane)];
+        }
+        return;
+    }
+    for (n, block) in blocks.iter_mut().enumerate() {
+        let base = n * LANES;
+        let ids: [usize; LANES] = std::array::from_fn(|lane| index(base + lane));
+        blend_table_block(block, ids, value, table, precomputed, all_opaque, lut.as_deref_mut());
     }
     for (lane, out) in rest.iter_mut().enumerate() {
-        let source = times(table[index(whole + lane)], value);
+        let id = index(whole + lane);
+        let source = if value == 1.0 { table[id] } else { times(table[id], value) };
         if source[3] > 0.0 {
-            *out = over(source, *out);
+            *out = if source[3] == 1.0 || *out == [0; 4] {
+                if value == 1.0 && let Some(solid) = precomputed {
+                    solid[id]
+                } else {
+                    levels(times(source, 255.0))
+                }
+            } else {
+                over(source, *out)
+            };
         }
     }
 }
@@ -380,5 +614,121 @@ fn faded(level: Level, part: f32) -> Level {
         if part > 0.0 { levels(color(level).map(|value| value * part * 255.0)) } else { [0; 4] }
     } else {
         level
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Table, over, over_color, over_table, over_table_axial};
+    use crate::grid::{Color, Level, levels, times};
+
+    fn scalar_over_table(out: &mut [Level], value: f32, table: &[Color], index: impl Fn(usize) -> usize) {
+        for (i, pixel) in out.iter_mut().enumerate() {
+            let source = times(table[index(i)], value);
+            if source[3] > 0.0 {
+                *pixel = over(source, *pixel);
+            }
+        }
+    }
+
+    #[test]
+    fn over_color_matches_scalar_across_lengths_and_backgrounds() {
+        let sources: [Color; 4] = [
+            [0.2, 0.4, 0.6, 0.75],
+            [0.1, 0.0, 0.3, 0.35],
+            [0.8, 0.5, 0.2, 1.0],
+            [0.0, 0.0, 0.0, 0.0],
+        ];
+        let mut lut = Table::default();
+        for &source in &sources {
+            for len in [1usize, 7, 16, 31, 32, 65] {
+                for mode in 0..3 {
+                    let initial: Vec<Level> = (0..len)
+                        .map(|i| match mode {
+                            0 => [0; 4],
+                            1 => [40, 120, 200, 255],
+                            _ => [(i * 17) as u8, (i * 31) as u8, (i * 53) as u8, ((i * 29) | 1) as u8],
+                        })
+                        .collect();
+                    let mut expected = initial.clone();
+                    if source[3] > 0.0 {
+                        for pixel in &mut expected {
+                            *pixel = over(source, *pixel);
+                        }
+                    }
+                    let mut with_lut = initial.clone();
+                    over_color(&mut with_lut, source, Some(&mut lut));
+                    assert_eq!(with_lut, expected);
+                    let mut without_lut = initial;
+                    over_color(&mut without_lut, source, None);
+                    assert_eq!(without_lut, expected);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn over_table_and_axial_match_scalar_across_stops_and_backgrounds() {
+        let table: Vec<Color> = (0..64)
+            .map(|i| {
+                let a = match i {
+                    0..=15 => 0.0,
+                    16..=47 => (i - 15) as f32 / 33.0,
+                    _ => 1.0,
+                };
+                [0.25 * a, 0.6 * a, 0.9 * a, a]
+            })
+            .collect();
+        let precomputed: Vec<Level> = table.iter().map(|&c| levels(times(c, 255.0))).collect();
+        let step_fn = |part: f64| {
+            let at = part.clamp(0.0, 1.0) * 63.0;
+            let whole = at as usize;
+            whole + usize::from(at - whole as f64 >= 0.5)
+        };
+        let mut lut = Table::default();
+        for value in [1.0f32, 0.5] {
+            for mode in 0..3 {
+                let initial: Vec<Level> = (0..99)
+                    .map(|i| match mode {
+                        0 => [0; 4],
+                        1 => [30, 90, 150, 220],
+                        _ => [(i * 13) as u8, (i * 29) as u8, (i * 47) as u8, (i * 7) as u8],
+                    })
+                    .collect();
+                let across: Vec<f64> = (0..99).map(|i| i as f64 * 0.02 - 0.4).collect();
+                let down = 0.05;
+                let inv_length = 1.0;
+
+                let mut expected = initial.clone();
+                scalar_over_table(&mut expected, value, &table, |at| step_fn((across[at] + down) * inv_length));
+
+                let mut got_axial = initial.clone();
+                over_table_axial(
+                    &mut got_axial,
+                    value,
+                    &table,
+                    Some(&precomputed),
+                    false,
+                    Some(&mut lut),
+                    &across,
+                    down,
+                    inv_length,
+                    step_fn,
+                );
+                assert_eq!(got_axial, expected);
+
+                let mut got_general = initial;
+                over_table(
+                    &mut got_general,
+                    value,
+                    &table,
+                    Some(&precomputed),
+                    false,
+                    Some(&mut lut),
+                    |at| step_fn((across[at] + down) * inv_length),
+                );
+                assert_eq!(got_general, expected);
+            }
+        }
     }
 }

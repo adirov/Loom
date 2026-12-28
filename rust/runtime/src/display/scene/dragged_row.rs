@@ -1,4 +1,4 @@
-use super::{Affine, Effect, Frame, Grid, Kind, NIL, PageLayout, Pen, Scene, Scope, Shell, Shift, Step, Traversal, is_even_affine};
+use super::{Affine, Effect, Frame, Kind, NIL, PageLayout, Pen, Scene, Scope, Shell, Shift, Step, Traversal, is_even_affine};
 use crate::display::motion::FRAME;
 use crate::display::theme::Rgba;
 use crate::layout::style::flag;
@@ -87,7 +87,7 @@ impl Traversal<'_> {
         e == drag.list
     }
 
-    pub(super) fn slide_row(&mut self, row: u32, scope: &Scope<'_>, grid: Grid, into: &mut Scene) {
+    pub(super) fn slide_row(&mut self, row: u32, scope: &Scope<'_>, into: &mut Scene) {
         let Some(drag) = self.row_drag.as_deref() else { return };
         let Some(shown) = drag.shown() else { return };
         if row == shown.row {
@@ -106,21 +106,22 @@ impl Traversal<'_> {
         }
         let by = drag.slide(self.identity(row), shown.time());
         if by.x == 0. && by.y == 0. {
-            return self.follow(row, scope, grid, into);
+            return self.follow(row, scope, into);
         }
         let turn = Affine::moved(by.x, by.y);
-        let Shift { t, is_uneven } = *scope.shift.unwrap_or(&Shift::NONE);
+        let Shift { t, is_uneven } = *scope.shift().unwrap_or(&Shift::NONE);
         let whole = turn.then(t);
         let shift = Shift { t: whole, is_uneven: is_uneven && is_even_affine(whole) };
         let mut pen = Pen { element: row, instance: self.instance_of(row), unseen: false, into };
         let level = pen.level();
         pen.open(Effect::Transform(turn));
-        let scope = Scope { clip: moved(scope.clip, [-by.x, -by.y]), shift: Some(&shift), ..*scope };
-        self.follow(row, &scope, grid, pen.into);
+        let rare = super::ScopeRare { shift: Some(&shift), ..scope.rare_or_empty() };
+        let scope = Scope { clip: moved(scope.clip, [-by.x, -by.y]), rare: Some(&rare), ..*scope };
+        self.follow(row, &scope, pen.into);
         pen.close(level);
     }
 
-    pub(super) fn show_dragged_row(&mut self, scope: &Scope<'_>, grid: Grid, into: &mut Scene) {
+    pub(super) fn show_dragged_row(&mut self, scope: &Scope<'_>, into: &mut Scene) {
         let Some(row) = self.row_drag.as_deref() else { return };
         let Some((&drag, RowCanvas { origin, ink, turn, opacity })) = row.shown().zip(row.canvas) else { return };
         let turn = Affine::moved(drag.at.x - drag.slot.x, drag.at.y - drag.slot.y).then(turn);
@@ -146,11 +147,12 @@ impl Traversal<'_> {
             pen.put(Step::Fill { shell: Shell { frame: slot, radii: [0.; 4], smooth: false }, color });
         }
         let first = pen.into.commands.len();
-        let inner = Scope { clip: slot, ink, origin, shift: Some(&shift), ..*scope };
+        let rare = super::ScopeRare { shift: Some(&shift), ..scope.rare_or_empty() };
+        let inner = Scope { clip: slot, ink, origin, rare: Some(&rare), ..*scope };
         for at in 0..self.layout.tree.children(drag.row).len() {
             let child = self.layout.tree.children(drag.row)[at];
             if !self.layout.tree.style(child).has(flag::HIDDEN) && !self.paints[child as usize].masks {
-                self.follow(child, &inner, grid, pen.into);
+                self.follow(child, &inner, pen.into);
             }
         }
         for command in &mut pen.into.commands[first..] {

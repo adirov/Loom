@@ -6,6 +6,7 @@ import LoomCore
 import XCTest
 
 final class RustHostedLooksTests: XCTestCase {
+    private var reference = HostedFrames()
     private let source = """
     state count = 0
     VStack(spacing: 0) {
@@ -18,12 +19,11 @@ final class RustHostedLooksTests: XCTestCase {
     }.frame(width: 400, height: 300, alignment: .top)
     """
 
-    private func pictures(rust: Bool, _ steps: [Options.Step], scale: Int, in folder: URL, icons: URL? = nil) throws -> Data {
-        let was = RustHostedPage.isOn
-        defer { RustHostedPage.isOn = was }
-        RustHostedPage.isOn = rust
+    private func pictures(rust: Bool, _ steps: [Options.Step] = [], scale: Int = 1, in folder: URL, options: [String]? = nil) throws -> Data {
+        if !rust && RustHostedPage.rustOnly { return try reference.next(name).picture }
+        hold(RustHostedPage.isOn, rust) { RustHostedPage.isOn = $0 }
         let page = folder.appendingPathComponent("page.loom")
-        let screen = try Screen(Options([page.path, "--icons", (icons ?? folder).path, "--size", "400,300"]))
+        let screen = try Screen(Options([page.path, "--size", "400,300"] + (options ?? ["--icons", folder.path])))
         let data = try pictureData(screen, ["--scale", String(scale)], steps: steps)
         XCTAssertEqual(screen.drawsRustPage, rust)
         return data
@@ -62,20 +62,10 @@ final class RustHostedLooksTests: XCTestCase {
             Rect().frame(width: 200, height: 40).background("#ff8000").keyframes(opacity: [0, 1], duration: 1, repeat: true)
         }.frame(width: 400, height: 300, alignment: .top)
         """
-        let page = folder.appendingPathComponent("page.loom")
-        try Data(source.utf8).write(to: page)
-        let was = RustHostedPage.isOn
-        defer { RustHostedPage.isOn = was }
-        func picture(rust: Bool, fixture: Bool) throws -> Data {
-            RustHostedPage.isOn = rust
-            let screen = try Screen(Options([page.path, "--size", "400,300"] + (fixture ? ["--fixture"] : [])))
-            let data = try pictureData(screen, ["--scale", "1"], steps: [])
-            XCTAssertEqual(screen.drawsRustPage, rust)
-            return data
-        }
-        let atRest = try picture(rust: true, fixture: true)
-        XCTAssertEqual(atRest, try picture(rust: false, fixture: true))
-        XCTAssertNotEqual(atRest, try picture(rust: true, fixture: false))
+        try Data(source.utf8).write(to: folder.appendingPathComponent("page.loom"))
+        let atRest = try pictures(rust: true, in: folder, options: ["--fixture"])
+        XCTAssertEqual(atRest, try pictures(rust: false, in: folder, options: ["--fixture"]))
+        XCTAssertNotEqual(atRest, try pictures(rust: true, in: folder, options: []))
     }
 
     func testIconsOfFilesAndOfASetHaveTheirOwnSizeAndColorsAsInSwift() throws {
@@ -102,6 +92,7 @@ final class RustHostedLooksTests: XCTestCase {
                 XCTAssertNotEqual(picture.id, 0)
             }
             func picture(rust: Bool, scale: Double, wheels: Int) throws -> Data {
+                if !rust && RustHostedPage.rustOnly { return try reference.next(name).picture }
                 RustHostedPage.isOn = rust
                 let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:], images: Images(icons: icons, media: nil))
                 return try film(screen, size, scale, steps: 90) { step in
@@ -143,6 +134,7 @@ final class RustHostedLooksTests: XCTestCase {
         func pictures(rust: Bool, moves: String, end: @escaping (Screen) -> Void) throws -> [Data] {
             RustHostedPage.isOn = rust
             return try ([2, 8, 20, 22, 26] + Array(30...50) + [60]).map { steps in
+                if !rust && RustHostedPage.rustOnly { return try reference.next(name).picture }
                 let screen = try Screen(document: document, title: "", size: size, state: [:])
                 let picture = try film(screen, size, 1, steps: steps) { step in
                     if step > 0 { XCTAssertEqual(screen.drawsRustPage, rust, "\(step)") }
@@ -185,6 +177,7 @@ final class RustHostedLooksTests: XCTestCase {
         try Data("{\(looks.map { ##""\##($0)": {"file": "mark.svg", \##($1)}"## }.joined(separator: ", "))}".utf8).write(to: folder.appendingPathComponent("icons.json"))
         hold(RustHostedPage.isOn, false) { RustHostedPage.isOn = $0 }
         func picture(_ body: String, rust: Bool, scale: Double) throws -> Data {
+            if !rust && RustHostedPage.rustOnly { return try reference.next(name).picture }
             RustHostedPage.isOn = rust
             let screen = try Screen(document: LoomCompiler.compile("ZStack { \(body) }.frame(width: 80, height: 60)"), title: "", size: CGSize(width: 80, height: 60), state: [:], images: Images(icons: folder, media: nil))
             return try film(screen, CGSize(width: 80, height: 60), scale, steps: 1) { _ in XCTAssertEqual(screen.drawsRustPage, rust) }

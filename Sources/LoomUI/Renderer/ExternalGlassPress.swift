@@ -6,16 +6,18 @@ import LoomGeometry
 @_spi(LoomDesktop) import LoomUI
 #endif
 
-struct ExternalGlassPress {
+final class ExternalGlassPress {
     public weak var element: Element?
     let id: String
+    let forwarded: Bool
     let from: LoomTransform3D
     let target: LoomTransform3D
     let start: Double
     let timing: LoomCurve?
     let length: Double
 
-    init(_ element: Element, from: LoomTransform3D, to target: LoomTransform3D, start: Double, timing: LoomCurve?) {
+    init(_ element: Element, from: LoomTransform3D, to target: LoomTransform3D, start: Double, timing: LoomCurve?, forwarded: Bool) {
+        self.forwarded = forwarded
         (self.element, id, self.from, self.target, self.start, self.timing) = (element, element.style.id, from, target, start, timing)
         let size = element.layerFrame.size, frame = Painter.glassFrame
         let way = max(abs(from.m11 - target.m11) * size.width + abs(from.m41 - target.m41), abs(from.m22 - target.m22) * size.height + abs(from.m42 - target.m42))
@@ -33,19 +35,24 @@ struct ExternalGlassPress {
 
     func isMoving(at time: Double) -> Bool { time - start < length }
 
+    private var sample: (time: Double, pose: LoomTransform3D)?
+
     func transform(at time: Double) -> LoomTransform3D {
         guard let timing, isMoving(at: time) else { return target }
-        return from.interpolated(to: target, by: CGFloat(timing.progress(at: time - start)))
+        if let sample, sample.time == time { return sample.pose }
+        let pose = from.interpolated(to: target, by: CGFloat(timing.progress(at: time - start)))
+        sample = (time, pose)
+        return pose
     }
 }
 
 extension Painter {
-    func setExternalGlassPress(_ element: Element, to target: LoomTransform3D, timing: LoomCurve?) {
+    func setExternalGlassPress(_ element: Element, to target: LoomTransform3D, timing: LoomCurve?, forwarded: Bool = false) {
         let key = ObjectIdentifier(element)
         let held = externalGlassPresses[key].flatMap { $0.element === element && $0.id == element.style.id ? $0 : nil }
         let target = reducesMotion && element !== tabs?.group ? .identity : target
         let timing = reducesMotion ? nil : timing
-        if let held, held.target == target, timing != nil { return }
+        if let held, held.forwarded == forwarded, held.target == target, timing != nil { return }
         if held == nil, target.isIdentity { return }
         let now = GlassClock.now()
         let from = held?.transform(at: now) ?? .identity
@@ -53,25 +60,31 @@ extension Painter {
         if target.isIdentity, curve == nil {
             externalGlassPresses[key] = nil
         } else {
-            externalGlassPresses[key] = ExternalGlassPress(element, from: from, to: target, start: now, timing: curve)
+            externalGlassPresses[key] = ExternalGlassPress(element, from: from, to: target, start: now, timing: curve, forwarded: forwarded)
         }
         loom_host_redraw()
     }
 
-    func prepareExternalGlassPresses(in root: Element) {
-        guard !externalGlassPresses.isEmpty else { return }
+    func prepareExternalGlassPresses(in root: Element, forwardedOnly: Bool = false) -> Bool {
+        guard !externalGlassPresses.isEmpty else { return false }
         externalGlassPressTime = GlassClock.now()
+        var moving = false
         externalGlassPresses = externalGlassPresses.filter { _, press in
             guard let element = press.element, element.style.id == press.id, element === tabs?.group || canPressGlass(element, in: root) else { return false }
             let moves = !reducesMotion && press.isMoving(at: externalGlassPressTime)
-            if moves { again(Self.glassFrame) }
+            if moves && (!forwardedOnly || press.forwarded) { moving = true }
             return moves || !press.target.isIdentity
         }
+        return moving
+    }
+
+    func shownGlassPress(_ press: ExternalGlassPress) -> LoomTransform3D {
+        reducesMotion ? press.target : press.transform(at: externalGlassPressTime)
     }
 
     func externalGlassPose(_ element: Element, size: CGSize) -> Affine? {
         guard let press = externalGlassPresses[ObjectIdentifier(element)], press.element === element else { return nil }
-        let pose = reducesMotion ? press.target : press.transform(at: externalGlassPressTime)
+        let pose = shownGlassPress(press)
         guard !pose.isIdentity else { return nil }
         let anchor = element.style.transformAnchor
         let x = Double(size.width * anchor.x), y = Double(size.height * anchor.y)
@@ -95,7 +108,7 @@ extension Painter {
     public func pressGlass(_ element: Element, transform: LoomTransform3D?, timing: LoomCurve?) -> Bool {
         let target = transform ?? .identity
         guard ExternalGlassPress.supports(target) else { return false }
-        painter.setExternalGlassPress(element, to: target, timing: timing)
+        painter.setExternalGlassPress(element, to: target, timing: timing, forwarded: true)
         return true
     }
 

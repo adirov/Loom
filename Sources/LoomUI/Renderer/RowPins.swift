@@ -90,7 +90,7 @@ final class RowPins {
             moves = moves || now?.moves == true
             return now?.shift
         }
-        if moves { screen.redraw() }
+        if moves { screen.painter.again(1.0 / 60) }
         return placed
     }
     #endif
@@ -136,8 +136,14 @@ final class RowPins {
     }
 
     private var list: (scroll: Element, rows: LoomPinRows)? {
-        guard let runtime = source?.runtime, let scroll = runtime.root.firstScrollDescendant else { return nil }
-        return state.rowCache.rows(of: scroll, in: runtime).map { (scroll: scroll, rows: $0) }
+        guard let source, let scroll = source.runtime.root.firstScrollDescendant else { return nil }
+        #if LOOM_PORTABLE && !os(Android)
+        if RustHostedPage.rustOnly || source.hostedPage != nil {
+            guard let page = source.hostedPage, let place = page.places(source.runtime).first(where: { $0.element === scroll })?.place else { return nil }
+            return page.pinRows(place.instance).map { (scroll, $0) }
+        }
+        #endif
+        return state.rowCache.rows(of: scroll, in: source.runtime).map { (scroll, $0) }
     }
 }
 

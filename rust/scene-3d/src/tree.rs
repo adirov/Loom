@@ -355,6 +355,9 @@ impl Scene {
     pub(crate) fn bodies(&mut self) -> &mut rigid::Bodies {
         &mut self.data.bodies
     }
+    pub(crate) fn emitters(&self) -> impl Iterator<Item = &Emitter> {
+        self.data.emitters.iter().map(|(_, emitter)| emitter)
+    }
     pub(crate) fn is_panel(&self, id: Id) -> bool {
         self.data.panels.iter().any(|p| p.0 == id)
     }

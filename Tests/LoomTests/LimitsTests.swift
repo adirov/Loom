@@ -125,6 +125,7 @@ final class LimitsTests: XCTestCase {
 
     func testAnEagerListUpdateUnderTheElementBudgetKeepsEveryRow() throws {
         let r = try loomRuntime("state items = []\nVStack { for item in items { Text(\"\\(item)\") } }", state: ["items": .list((0..<30).map(Value.int))], maximumElements: 100, encoded: true)
+        XCTAssertNotNil(r.pageSession)
         _ = r.flush()
         let built = r.liveElements
         r.set("items", .list((0..<31).map(Value.int)))

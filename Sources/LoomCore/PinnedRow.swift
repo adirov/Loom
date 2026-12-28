@@ -1,6 +1,28 @@
 import LoomGeometry
 
 extension Element {
+    public var mayHoldHeader: Bool {
+        guard kind.isTransparent else { return false }
+        var loop = self
+        while loop.kind != .forEach {
+            guard let parent = loop.parent, parent.kind.isTransparent else { return false }
+            loop = parent
+        }
+        return loop.hasPinnedHeaders && (loop === self || children.contains { loop.stickyNodes.contains($0.node) })
+    }
+
+    public var hasPinnedHeaders: Bool {
+        if kind == .forEach { return isLazy && lazyState.pinsHeaders }
+        return (kind == .list || kind == .grid || kind.isTransparent) && children.contains { $0.kind.isTransparent && $0.hasPinnedHeaders }
+    }
+
+    public var pinnedHeader: (row: Element, dy: CGFloat)? {
+        guard let pin = headerPin, pin.dy > 0, let row = lazyRows?[pin.index] else { return nil }
+        return (row, pin.dy)
+    }
+
+    public func headerShift(of child: Element) -> CGFloat? { shift(of: child) { $0.pinnedHeader } }
+
     public func stickyViews(in row: Element) -> [Element] {
         guard !stickyNodes.isEmpty else { return [row] }
         var views: [Element] = [], isMixed = false

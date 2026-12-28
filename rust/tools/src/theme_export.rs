@@ -9,7 +9,8 @@ use loom_strings::key_order;
 use std::{
     collections::BTreeMap,
     fs,
-    path::{Path, PathBuf},
+    io::{ErrorKind, Write},
+    path::Path,
     rc::Rc,
 };
 
@@ -189,13 +190,21 @@ pub fn export(
 }
 
 fn write_atomic(path: &Path, data: &[u8]) {
-    let mut temporary = path.as_os_str().to_owned();
-    temporary.push(".tmp");
-    let temporary = PathBuf::from(temporary);
-    if fs::write(&temporary, data).is_ok() && fs::rename(&temporary, path).is_ok() {
+    for attempt in 0..32 {
+        let temporary =
+            path.with_file_name(format!(".loom-theme-{}-{attempt}", std::process::id()));
+        let mut file = match fs::File::create_new(&temporary) {
+            Ok(file) => file,
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
+            Err(_) => return,
+        };
+        let written = file.write_all(data);
+        drop(file);
+        if written.is_err() || fs::rename(&temporary, path).is_err() {
+            let _ = fs::remove_file(&temporary);
+        }
         return;
     }
-    let _ = fs::remove_file(&temporary);
 }
 
 pub fn exported_image_names(directory: &Path) -> Vec<String> {

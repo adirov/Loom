@@ -34,8 +34,7 @@ final class LiveRegistryTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        let base = caches.appendingPathComponent("loom-live-registry-tests/\(UUID().uuidString)")
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("loom-live-registry-\(UUID().uuidString)")
         root = base
         directory = base.appendingPathComponent("packages/Demo/Sources/Demo/Loom")
         bundled = base.appendingPathComponent("bundle/Loom")

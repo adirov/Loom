@@ -5,7 +5,6 @@ import LoomCore
 public struct Access {
     public enum Role: UInt32 {
         case group, button, checkBox, radioButton, text, link, image, slider, progress, meter, field, area, search, secret, radioGroup, row, menuItem, tabGroup, tab, toggle, scrollBar
-
         init(_ role: LoomAccessibilityRole) {
             switch role {
             case .button: self = .button
@@ -18,11 +17,12 @@ public struct Access {
             case .slider: self = .slider
             case .levelIndicator: self = .meter
             case .progressIndicator: self = .progress
-            case .group: self = .group
+            case .group, .timePicker, .tokens: self = .group
             case .row: self = .row
             case .menuItem: self = .menuItem
             case .tabGroup: self = .tabGroup
-            case .textField: self = .field
+            case .textField, .codeField: self = .field
+            case .scrollBar: self = .scrollBar
             case .radioGroup: self = .radioGroup
             }
         }

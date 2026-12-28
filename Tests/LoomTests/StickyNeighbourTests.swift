@@ -21,19 +21,19 @@ final class StickyNeighbourTests: XCTestCase {
         items.firstIndex { self.id(of: $0) == id } ?? -1
     }
 
-    private func runtime(_ source: String, items: [Value], extra: [String: Value] = [:]) throws -> (LoomRuntime, LayoutEngine) {
+    private func runtime(_ source: String, items: [Value], extra: [String: Value] = [:]) throws -> (LoomRuntime, LoomHostLayout) {
         var state = extra
         state["items"] = .list(items)
         let rt = LoomRuntime(document: try LoomCompiler.compile(source), initialState: state, trust: .app)
         _ = rt.flush()
-        let engine = LayoutEngine(measurer: FixedMeasurer())
-        engine.layout(rt.root, in: CGSize(width: 320, height: 480))
+        let engine = LoomHostLayout(measurer: FixedMeasurer())
+        engine.placePage(rt, in: CGSize(width: 320, height: 480))
         return (rt, engine)
     }
 
-    private func layout(_ rt: LoomRuntime, _ engine: LayoutEngine) {
+    private func layout(_ rt: LoomRuntime, _ engine: LoomHostLayout) {
         _ = rt.flush()
-        engine.layout(rt.root, in: CGSize(width: 320, height: 480))
+        engine.placePage(rt, in: CGSize(width: 320, height: 480))
     }
 
     private func forEach(_ rt: LoomRuntime) throws -> Element { try XCTUnwrap(rt.lazyForEaches.first) }
@@ -80,7 +80,7 @@ final class StickyNeighbourTests: XCTestCase {
             let before = rt.stats.evaluations
             XCTAssertTrue(rt.applyListOps("items", ops))
             _ = rt.flush()
-            engine.layout(rt.root, in: CGSize(width: 320, height: 480))
+            engine.placePage(rt, in: CGSize(width: 320, height: 480))
             let work = rt.stats.evaluations - before
             XCTAssertEqual(try forEach(rt).stickyRows, Array(stride(from: 0, through: 1_000, by: 40)))
             return work
@@ -196,22 +196,22 @@ final class StickyNeighbourTests: XCTestCase {
         var items = [cell(0, day: "only")]
         empty.set("items", .list(items))
         _ = empty.flush()
-        engine.layout(empty.root, in: CGSize(width: 320, height: 480))
+        engine.placePage(empty, in: CGSize(width: 320, height: 480))
         try assertMatchesRebuild(empty, source: document, items: items)
         XCTAssertTrue(empty.applyListOps("items", [.insert(at: 1, record: cell(1, day: "only"))]))
         items.append(cell(1, day: "only"))
         _ = empty.flush()
-        engine.layout(empty.root, in: CGSize(width: 320, height: 480))
+        engine.placePage(empty, in: CGSize(width: 320, height: 480))
         try assertMatchesRebuild(empty, source: document, items: items)
         XCTAssertTrue(empty.applyListOps("items", [.remove(key: .int(0), at: 0)]))
         items.removeFirst()
         _ = empty.flush()
-        engine.layout(empty.root, in: CGSize(width: 320, height: 480))
+        engine.placePage(empty, in: CGSize(width: 320, height: 480))
         try assertMatchesRebuild(empty, source: document, items: items)
         XCTAssertTrue(empty.applyListOps("items", [.remove(key: .int(1), at: 0)]))
         items.removeFirst()
         _ = empty.flush()
-        engine.layout(empty.root, in: CGSize(width: 320, height: 480))
+        engine.placePage(empty, in: CGSize(width: 320, height: 480))
         XCTAssertEqual(try forEach(empty).stickyRows, [])
     }
 

@@ -35,9 +35,21 @@ public extension LoomView {
         return node
     }
     func nextFocus(forward: Bool, from matches: (Element) -> Bool) -> Element? {
-        let stops = LoomFocusTraversal.order(in: runtime, keeping: nil) { $0.isInteractive }
-        guard let current = stops.first(where: matches) else { return nil }
-        return LoomFocusTraversal.next(in: stops, after: current, forward: forward)
+        guard LoomDocumentModal.allowsKeys(self) else { return nil }
+        #if os(macOS) && !LOOM_PORTABLE
+        return rustPage?.nextFocus(forward: forward, from: matches)
+        #else
+        guard let current = pageSlots.mounts.first(where: { matches($0.value.element) })?.key,
+              let next = nextTab(forward, .int(Int(truncatingIfNeeded: current))) else { return nil }
+        if let mount = pageSlots.mounts[next.id] { return mount.element }
+        guard var item = presentedPage?.observe([.string("inputTarget"), .int(next.index), next.identity]) else { return nil }
+        return readTarget(&item, node: next.node)
+        #endif
+    }
+    internal func nextTab(_ forward: Bool, _ from: Value) -> (id: UInt64, identity: Value, index: Int, node: Int, scrolls: LoomRustReader)? {
+        guard var r = presentedPage?.observe([.string("tabStop"), .bool(forward), from]),
+              let item = r.integer(8), item != .max, let index = r.count(), let id = r.integer(8) else { return nil }
+        return (id, .int(Int(truncatingIfNeeded: id)), index, Int(item >> 32), r)
     }
     func isPageRoot(_ element: Element?) -> Bool { element === runtime.root }
     func dispatchLongPress(on element: Element, directInput: Bool) {
@@ -87,8 +99,42 @@ extension LoomRuntime: LoomStateSession {
     public func detachDelegate() { delegate = nil }
 }
 
+extension LoomView {
+    func readTarget(_ reply: inout LoomRustReader, node: Int, keeping previous: Element? = nil, inspecting: Bool = false) -> Element? {
+        reply.target(runtime.document, node, previous, inspecting)
+    }
+
+    func readPageTree(_ reply: inout LoomRustReader, pose: ((Element) -> Void)? = nil) -> Element? {
+        reply.readTree(runtime.document, pose: pose)
+    }
+}
+
 extension LoomRustReader {
-    mutating func readLeaf(into style: inout Style, keeping kept: LoomRustSpans? = nil, keepsRounding: Bool = false, inspecting: Bool = false) -> (kind: NodeKind, font: FontSpec, foreground: ColorRef?)? {
+    package mutating func target(_ document: Document, _ node: Int, _ previous: Element?, _ inspecting: Bool) -> Element? {
+        var style = Style()
+        guard document.nodes.indices.contains(node), let locals = values(),
+              let leaf = readLeaf(into: &style, keepsRounding: true, inspecting: inspecting, vectors: document.vectors) else { return nil }
+        let old = previous.flatMap { $0.node == node && $0.kind == leaf.kind ? $0 : nil }
+        return Element.hostedTarget(old, node: Int32(node), props: document.nodes[node].props, locals: locals, style: style, font: leaf.font, foreground: leaf.foreground, kind: leaf.kind)
+    }
+
+    mutating func readTree(_ document: Document, pose: ((Element) -> Void)? = nil) -> Element? {
+        var elements: [Element] = []
+        while !self.isAtEnd {
+            guard let parent = self.count(), elements.isEmpty || elements.indices.contains(parent), let node = self.count(), let kind = self.byte(),
+                  let direction = self.byte(), let choice = self.count(), let rect = self.rect(), let size = self.count(), var target = self.slice(size),
+                  let item = target.target(document, node, nil, true), item.kind.rawValue == kind else { return nil }
+            item.adoptRustFrame(rect, direction: direction, choice: choice, rendered: true)
+            if item.hasExtendedStyle { pose?(item) }
+            if !elements.isEmpty { item.attach(to: elements[parent]) }
+            elements.append(item)
+        }
+        return elements.first
+    }
+}
+
+extension LoomRustReader {
+    mutating func readLeaf(into style: inout Style, keeping kept: LoomRustSpans? = nil, keepsRounding: Bool = false, inspecting: Bool = false, vectors: [LoomVector] = []) -> (kind: NodeKind, font: FontSpec, foreground: ColorRef?)? {
         guard let kind = byte().flatMap(NodeKind.init(rawValue:)), let own = count() else { return nil }
         for _ in 0 ..< own {
             guard let code = integer(2) else { return nil }
@@ -97,7 +143,7 @@ extension LoomRustReader {
             }
             guard let v = key == .spans && kept != nil ? spans(kept!) : value() else { return nil }
             if key == .binding { style.apply(.value, v); if kind == .text || kind == .textField || kind.isFieldInput { style.apply(.text, v) } }
-            else if key != .svg { style.apply(key, v) }
+            else { style.apply(key, v, vectors: vectors) }
         }
         var font = style.font, foreground = style.foreground
         while !isAtEnd {

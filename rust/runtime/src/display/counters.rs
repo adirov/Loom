@@ -43,7 +43,7 @@ impl Counters {
     }
 
     pub(crate) fn tick(&mut self, stage: Stage) -> bool {
-        let now = Some(stage.time).filter(|time| time.is_finite() && !stage.reduces_motion);
+        let now = Some(stage.time).filter(|time| time.is_finite() && !stage.reduces_motion && !stage.rests);
         let passed = self.time != now;
         self.time = now;
         if self.starts.is_empty() {

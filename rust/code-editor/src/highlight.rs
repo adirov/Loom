@@ -1,5 +1,6 @@
 use crate::lines::LineOffsetIndex;
 use crate::range::NsRange;
+use crate::text::is_uppercase;
 use crate::typing::Syntax;
 use loom_compiler::{SyntaxScan, TokenKind};
 use std::collections::{HashMap, HashSet};
@@ -86,12 +87,6 @@ pub struct SynToken {
 pub struct SynPage {
     pub start: usize,
     pub tokens: Vec<SynToken>,
-}
-
-fn is_uppercase(character: &str) -> bool {
-    let lower: String = character.chars().flat_map(char::to_lowercase).collect();
-    let upper: String = character.chars().flat_map(char::to_uppercase).collect();
-    upper == character && lower != character
 }
 
 fn syn_tokens(scan: &SyntaxScan) -> Vec<SynToken> {

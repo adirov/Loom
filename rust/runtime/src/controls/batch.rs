@@ -257,6 +257,7 @@ pub enum Input<'a> {
     Press {
         point: Point,
     },
+    MissedLayers(&'a [u64]),
     ClickPress {
         point: Point,
         clicks: u32,
@@ -279,6 +280,7 @@ pub enum Input<'a> {
     ReportSteps,
     Leave,
     HoldShift,
+    KeepPage,
     RepeatsKey,
     DragBegin {
         point: Point,
@@ -320,6 +322,7 @@ pub enum Input<'a> {
     },
     HoverAction { point: Option<Point>, slide: Option<(u32, f64)> },
     LeaveLook,
+    LeaveHover(Point),
     Finger {
         event: FingerEvent,
         point: Point,
@@ -344,6 +347,14 @@ pub enum Input<'a> {
     },
     /// Whether the window lets a list stretch past its end (`LoomView.scrollElasticity`).
     HostBounces(bool),
+    /// Whether the host ends a scroll that no lift ends once the wheel has been quiet (`Screen.endsScrollAtRest`).
+    HostRests(bool),
+    /// A pull that a host above this page left unclaimed, to stretch the list under `point`.
+    StretchEdge {
+        point: Point,
+        delta: f64,
+        vertical: bool,
+    },
     DropSwipe,
     SwipeRules {
         late: bool,
@@ -593,10 +604,12 @@ pub struct Controls {
     wheel_chain: Vec<super::chain::Target>,
     wheel_owner: Option<u32>,
     wheel_field: Option<crate::identity::InstanceId>,
+    pub(crate) editor_wheel: Option<super::chain::Target>,
     rolls_wheel: bool,
     wheel_in_child: bool,
     pub(super) lift_speed: Point,
     pub(super) host_stops_bounce: bool,
+    pub(super) host_rests: bool,
     late_swipe: bool,
     refused_swipes: [bool; 2],
     drops_swipe: bool,
@@ -605,6 +618,8 @@ pub struct Controls {
     wheel_lifted: bool,
     pub(super) wheel_pulled: bool,
     wheel_phased: bool,
+    host_wheel: bool,
+    handler_glide: Option<Point>,
     pub(super) glide: Option<super::edge::Glide>,
     view_swipe: Option<(u32, f64)>,
     row_swipe: Option<super::reveal::Gesture>,
@@ -626,6 +641,7 @@ pub struct Controls {
     bar_time: f64,
     bars_are_frozen: bool,
     holds_shift: bool,
+    keeps_page: bool,
     repeats_key: bool,
     pointer: Option<Point>,
     pub(crate) keys_scroll: KeysScroll,
@@ -644,6 +660,7 @@ impl Target {
 
 pub(super) fn pressed(walk: &mut HitWalk, scene: &Scene<'_>, p: Point) -> Option<Hit> {
     let mut cover = NativeCover::new(scene.tree.nodes.iter().any(|node| node.above_natives));
+    let mut selectable = false;
     let mut control = None;
     let first = walk.first(&scene.tree, scene.root, p, |hit| {
         let Some(t) = scene.targets.get(hit.instance as usize) else {
@@ -652,9 +669,10 @@ pub(super) fn pressed(walk: &mut HitWalk, scene: &Scene<'_>, p: Point) -> Option
         if cover.hides(scene.tree.nodes, scene.targets, hit.instance, |_| true) {
             return false;
         }
-        if control.is_none() && t.takes_press() {
+        if control.is_none() && t.takes_press() && (!selectable || t.keeps_press()) {
             control = Some(hit);
         }
+        selectable |= t.is_text && t.selectable;
         t.takes_press_first
     });
     let is_free = |hit: &Hit| !scene.targets[hit.instance as usize].control.busy;
@@ -662,7 +680,7 @@ pub(super) fn pressed(walk: &mut HitWalk, scene: &Scene<'_>, p: Point) -> Option
 }
 
 impl Scene<'_> {
-    fn slide(&mut self, by: Option<(u32, f64)>) -> Option<(u32, Point)> {
+    pub(crate) fn slide(&mut self, by: Option<(u32, f64)>) -> Option<(u32, Point)> {
         let (scroll, distance) = by?;
         let offset = self.tree.nodes.get_mut(scroll as usize)?.scroll_offset.as_mut()?;
         let place = *offset;
@@ -670,7 +688,7 @@ impl Scene<'_> {
         Some((scroll, place))
     }
 
-    fn put_back(&mut self, place: Option<(u32, Point)>) {
+    pub(crate) fn put_back(&mut self, place: Option<(u32, Point)>) {
         if let Some((scroll, place)) = place {
             self.tree.nodes[scroll as usize].scroll_offset = Some(place);
         }
@@ -839,11 +857,13 @@ impl Controls {
     ) -> &[Change] {
         self.changes.clear();
         self.holds_shift = false;
+        self.keeps_page = false;
         self.repeats_key = false;
         self.links.begin_batch();
         self.pending_field = None;
         self.bar_time = events.first().map_or(self.bar_time, |input| input.time);
         self.follow_steps(scene, events);
+        let mut missed = Vec::new();
         let mut is_held = false;
         for (position, input) in events.iter().enumerate() {
             is_held |= matches!(input.event, Input::MovePress { .. });
@@ -856,7 +876,10 @@ impl Controls {
             }
             let rolls = matches!(input.event, Input::Wheel { .. });
             self.links.follow(&input.event);
-            if matches!(input.event, Input::Press { .. } | Input::ClickPress { .. } | Input::CancelScroll) {
+            if matches!(input.event, Input::CancelScroll)
+                || matches!(input.event, Input::Press { .. } | Input::ClickPress { .. })
+                    && (self.wheel_lifted || self.wheel_owner.is_none())
+            {
                 self.stop_glide();
             }
             self.bar_time = input.time;
@@ -1364,6 +1387,17 @@ impl Controls {
                         self.drag = None;
                     }
                 }
+                Input::MissedLayers(ids) => {
+                    for (i, target) in scene.targets.iter().enumerate() {
+                        if ids.binary_search(&target.identity.0).is_ok()
+                            && let Some(node) = scene.tree.nodes.get_mut(i)
+                            && !node.hidden
+                        {
+                            missed.push(i);
+                            node.hidden = true;
+                        }
+                    }
+                }
                 Input::PressHandlerBegin { point, replacing } => {
                     if self.press_handler.is_some() && !replacing {
                         continue;
@@ -1464,6 +1498,9 @@ impl Controls {
                     leave_local,
                     content_changed,
                 } => {
+                    if !is_held && !content_changed && self.press.is_some() {
+                        self.cancel_tracking(scene);
+                    }
                     let relights = content_changed || !is_held || self.presses_view(scene);
                     self.hover(scene, point, leave_local, content_changed, relights, input.time);
                 }
@@ -1474,7 +1511,12 @@ impl Controls {
                     self.hover_action(scene, hit.map(|h| Hit { instance: h.instance, point: h.local }), None, point, false);
                     scene.put_back(place);
                 }
+                Input::LeaveHover(point) => {
+                    self.leave_removed();
+                    self.hover_action(scene, None, None, Some(point), false);
+                }
                 Input::LeaveLook => {
+                    self.set_press_look(None);
                     if let Some(tips) = &mut self.tips {
                         tips.aim(None, None, input.time);
                     }
@@ -1571,7 +1613,11 @@ impl Controls {
                             self.glide = (!phased).then(Default::default);
                         }
                     } else if self.glide.is_some() {
-                        self.glide(scene, point, Point { x: dx, y: dy }, input.time);
+                        if let Some(field) = self.turned_field(scene) {
+                            self.turn_tokens(scene, field, -dy, momentum);
+                        } else {
+                            self.glide(scene, point, Point { x: dx, y: dy }, input.time);
+                        }
                         continue;
                     }
                     if precise {
@@ -1602,7 +1648,32 @@ impl Controls {
                         continue;
                     }
                     let mut route = std::mem::take(&mut self.scroll);
-                    let outcome = route.route(phase, momentum, || {
+                    let (target, resolved, owner, _) = route.bindings();
+                    let implicit = self.host_wheel && precise && phase == Phase::None && momentum == Phase::None;
+                    if momentum == Phase::None && let Some(last) = self.handler_glide.take()
+                        && let ScrollOutcome::Deliver { instance, phase, momentum } = route.route(Phase::None, Phase::Ended, || None)
+                        && let Some(action) = scene.targets.get(instance as usize).and_then(|t| t.on_scroll)
+                        && let Some(local) = self.walk.local_point(&scene.tree, scene.root, instance, last)
+                    {
+                        self.changes.push(Change::Wheel {
+                            instance, action, delta: Point::default(), local, phase, momentum,
+                            time: input.time, precise: true, modifiers, inverted,
+                        });
+                    }
+                    if implicit && resolved && target.is_none() && self.wheel_handler(scene, point).is_some()
+                        && self.hit(scene, point, |_, t| t.scroll.is_some()).is_none()
+                    {
+                        self.scroll = route;
+                        continue;
+                    }
+                    let handler_phase = if !implicit { phase } else if resolved { Phase::Changed } else { Phase::Began };
+                    let handler_momentum = if self.host_wheel && owner.is_some() && momentum == Phase::Changed {
+                        if self.handler_glide.replace(point).is_some() { momentum } else { Phase::Began }
+                    } else {
+                        self.handler_glide = None;
+                        momentum
+                    };
+                    let outcome = route.route(handler_phase, handler_momentum, || {
                         if field.is_some() { None } else { self.wheel_handler(scene, point) }
                     });
                     self.scroll = route;
@@ -1680,6 +1751,7 @@ impl Controls {
                                 && let Some(action) = t.on_scroll
                             {
                                 self.glide = None;
+                                if self.host_wheel { self.changes.push(Change::Consumed); }
                                 let Some(mut local) =
                                     self.walk
                                         .local_point(&scene.tree, scene.root, instance, point)
@@ -1709,7 +1781,7 @@ impl Controls {
                         }
                     }
                 }
-                Input::HoldShift | Input::RepeatsKey => {}
+                Input::HoldShift | Input::KeepPage | Input::RepeatsKey => {}
                 Input::DropSwipe => {
                     let router = std::mem::take(&mut self.wheel_router);
                     self.drops_swipe = self.row_swipe.is_some() || self.view_swipe.is_some();
@@ -1726,6 +1798,15 @@ impl Controls {
                     if !bounces {
                         self.drop_edge(scene);
                     }
+                }
+                Input::HostRests(rests) => {
+                    self.host_wheel = true;
+                    self.host_rests = rests;
+                }
+                Input::StretchEdge { point, delta, vertical } => {
+                    use super::wheel::Axis;
+                    let along = if vertical { Axis::Vertical } else { Axis::Horizontal };
+                    self.stretch_edge(scene, point, delta, along, None, input.time);
                 }
                 Input::WheelRules { rolls, embedded } => {
                     self.rolls_wheel = rolls;
@@ -1868,6 +1949,7 @@ impl Controls {
                 }
             }
         }
+        for i in missed { scene.tree.nodes[i].hidden = false; }
         self.follow_bar(scene, Input::ReportSteps);
         &self.changes
     }
@@ -1959,8 +2041,16 @@ impl Controls {
         !self.steps.is_empty() || self.edge.is_some() || self.holds_bar()
     }
 
+    pub(crate) fn step_thumb(&self, id: InstanceId) -> Option<&super::step_slider::StepSlider> {
+        self.steps.thumb(id)
+    }
+
+    pub(crate) fn step_wake(&self, time: f64) -> Option<f64> {
+        self.steps.wake(time)
+    }
+
     pub fn steps_move(&self, time: f64) -> bool {
-        self.edge.is_some() || self.steps.moving(time)
+        self.edge.is_some() || self.step_wake(time).is_some_and(|wait| wait <= crate::display::FRAME)
     }
 
     pub fn thumbs(&mut self, time: f64) -> Vec<(InstanceId, ThumbLook)> {
@@ -1979,7 +2069,7 @@ impl Controls {
         matches!(press.tracking, Tracking::Titles(_)).then_some(press.instance)
     }
 
-    fn follow_steps(&mut self, scene: &Scene<'_>, events: &[TimedInput<'_>]) {
+    pub(crate) fn follow_steps(&mut self, scene: &Scene<'_>, events: &[TimedInput<'_>]) {
         if let Some(event) = events.first() {
             let effects = self.effects();
             self.steps.follow(event.time, effects, |id, pressed| {
@@ -2122,6 +2212,9 @@ impl Controls {
             Input::Release { .. } | Input::CancelPress => self.bars_are_frozen = false,
             Input::Hover { point, content_changed, .. } => {
                 self.bars_are_frozen &= content_changed || is_held;
+                if !content_changed && !is_held && self.holds_bar() {
+                    self.press = None;
+                }
                 self.pointer = Some(point);
                 self.show_bar(scene, Some(point));
             }
@@ -2130,6 +2223,7 @@ impl Controls {
                 self.show_bar(scene, None);
             }
             Input::HoldShift => self.holds_shift = true,
+            Input::KeepPage => self.keeps_page = true,
             Input::RepeatsKey => self.repeats_key = true,
             _ => {}
         }
@@ -2180,7 +2274,9 @@ impl Controls {
                 Some(grab)
             }
             ScrollerPress::Pages(distance) => {
-                s.move_by(distance);
+                if !std::mem::take(&mut self.keeps_page) {
+                    s.move_by(distance);
+                }
                 None
             }
         };
@@ -2390,8 +2486,12 @@ impl Controls {
             self.wheel_router.reset();
             self.wheel_owner = None;
         }
+        let wanted = s.value + distance;
         if s.move_by(distance) {
             self.move_scroll(scene, field, s);
+            if momentum != Phase::None && wanted == s.value {
+                self.changes.push(Change::Consumed);
+            }
         } else if momentum == Phase::None {
             self.changes.push(Change::Consumed);
         }
@@ -2591,6 +2691,12 @@ impl Controls {
                 .map(|h| h.instance)
         });
         self.wheel_chain.clear();
+        if self.wheel_owner.is_none() && let Some(editor) = self.editor_wheel
+            && self.hit(scene, point, |_, t| t.scroll.is_some() || t.is_cursor_field)
+                .is_some_and(|hit| hit.instance == editor.instance && scene.targets[hit.instance as usize].identity == editor.id)
+        {
+            self.wheel_chain.push(editor);
+        }
         while let Some(id) = target {
             let t = &scene.targets[id as usize];
             if let Some(s) = t.scroll
@@ -2625,6 +2731,11 @@ impl Controls {
         let mut turned = None;
         let mut moved = None;
         let (axis, left) = router.route(&chain, pixels, precise, time, |step| {
+            if let Some(editor) = &mut self.editor_wheel && step.instance == editor.instance {
+                editor.offset = step.offset;
+                self.changes.push(Change::Consumed);
+                return;
+            }
             let mut place = (step.instance, step.offset);
             let target = &scene.targets[step.instance as usize];
             if rolls && target.scroll.is_some_and(|s| !s.horizontal) {
@@ -2646,6 +2757,7 @@ impl Controls {
             self.wheel_owner = chain
                 .iter()
                 .find(|t| t.axis == axis && t.limit > 0.)
+                .filter(|t| self.editor_wheel.is_none_or(|editor| editor.id != t.id))
                 .map(|t| t.instance);
         }
         if let Some((instance, offset)) = turned {
@@ -2986,8 +3098,10 @@ impl Controls {
         instances.get(self.focus? as usize).map(|instance| instance.identity)
     }
 
-    pub(crate) fn keeps_hover(&self) -> bool {
-        self.keeps_hovered && self.hover.is_some()
+    pub(crate) fn tracks_instances(&self) -> bool {
+        self.press.is_some() || self.press_handler.is_some() || self.drag.is_some()
+            || self.focus.is_some() || self.hover.is_some() || self.hover_color.is_some()
+            || self.hover_content.is_some() || self.pinches.iter().any(|p| p.instance.is_some())
     }
 
     pub(crate) fn capture(&self, session: &mut crate::session::Session<'_>) -> CapturedInstances {

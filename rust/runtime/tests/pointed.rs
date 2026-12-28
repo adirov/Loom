@@ -95,7 +95,7 @@ fn touches(words: &[&str]) -> Vec<Touch<'static>> {
         "drag" => vec![Touch::MovePress { point: point(), threshold: 4. }],
         "press" => vec![Touch::MovePress { point: point(), threshold: 4. }, hover(point())],
         "move" => vec![hover(point())],
-        "down" => vec![Touch::ClickPress { point: point(), clicks: 1 }, hover(point())],
+        "down" => vec![hover(point()), Touch::ClickPress { point: point(), clicks: 1 }],
         "lift" => vec![Touch::Release { point: point(), window_local: None, cancelled: false }, hover(point())],
         "up" => vec![Touch::Release { point: point(), window_local: None, cancelled: false }],
         "out" => vec![hover(Point { x: -1., y: -1. })],

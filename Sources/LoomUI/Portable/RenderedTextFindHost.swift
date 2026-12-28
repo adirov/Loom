@@ -16,13 +16,13 @@ extension LoomView {
         precondition(Thread.isMainThread)
         let state = renderedTextState ?? LoomRenderedTextState(); renderedTextState = state
         state.invalidate(); state.clearHighlights()
-        var budget = loomRustControls ? loom_find_budget(maximumGlyphs) : min(max(0, maximumGlyphs), 1_048_576)
+        var budget = loom_find_budget(maximumGlyphs)
         guard !hasPendingUpdate else { return LoomRenderedTextSnapshot(generation: state.generation, segments: [], omissions: [.pendingUpdate]) }
         return collectLiveText(state: state, budget: &budget)
     }
     public func isCurrent(_ snapshot: LoomRenderedTextSnapshot) -> Bool {
         precondition(Thread.isMainThread)
-        return loomRustControls ? loom_find_current(hasPendingUpdate, renderedTextState?.generation == snapshot.generation) : !hasPendingUpdate && renderedTextState?.generation == snapshot.generation
+        return loom_find_current(hasPendingUpdate, renderedTextState?.generation == snapshot.generation)
     }
     public func clearFindHighlights() { precondition(Thread.isMainThread); renderedTextState?.clearHighlights() }
     public func renderedRowsDidChange() { invalidateRenderedText() }
@@ -57,7 +57,7 @@ extension LoomView {
         return true
     }
     func findEntry(_ match: LoomRenderedTextMatch) -> LoomRenderedTextEntry? {
-        guard loomRustControls ? loom_find_access(true, hasPendingUpdate, isHiddenOrHasHiddenAncestor, false) : (!hasPendingUpdate && !isHiddenOrHasHiddenAncestor),
+        guard loom_find_access(true, hasPendingUpdate, isHiddenOrHasHiddenAncestor, false),
               let entry = renderedTextState?.registry.entry(for: match), let element = entry.element, validateFindEntry(entry, element: element) else { return nil }
         return entry
     }
@@ -71,11 +71,11 @@ extension LoomView {
     ) -> LoomRenderedTextSnapshot {
         var segments: [LoomRenderedTextSegment] = [], omissions: Set<LoomRenderedTextSnapshot.Omission> = []
         func visit(_ element: Element, _ context: Context) {
-            let policy = loomRustControls ? loom_find_visit(budget, element.style.hidden, opacity(element), element.isLazy, element.children.count, element.rowCount, element.kind == .text) : nil
-            guard policy?.visit ?? (budget >= 0 && !element.style.hidden && opacity(element) > 0) else { return }
-            if policy?.missing ?? (element.isLazy && element.children.count < element.rowCount) { omissions.insert(.unrealizedContent) }
+            let policy = loom_find_visit(budget, element.style.hidden, opacity(element), element.isLazy, element.children.count, element.rowCount, element.kind == .text)
+            guard policy.visit else { return }
+            if policy.missing { omissions.insert(.unrealizedContent) }
             let next = step(element, context)
-            if policy?.read ?? (element.kind == .text), let found = read(element, next, &budget, &omissions) {
+            if policy.read, let found = read(element, next, &budget, &omissions) {
                 segments += state.registry.add(found.glyphs, of: found.string, entry: found.makeEntry)
             }
             for child in element.children where element.hostsChosenAlternative(child) { visit(child, next) }
@@ -106,7 +106,7 @@ extension LoomView {
             if scroll.kind == .scroll {
                 let geometry = LoomRevealGeometry(viewport: scroll.frame.height, insetTop: scroll.contentInsetTop, insetBottom: scroll.contentInsetBottom, contentHeight: scroll.contentSize.height, scale: scale)
                 if let y = reveal.offset(in: geometry, convert: convert) { self.scroll(scroll, toOffset: y, animated: false) }
-            } else { self.scroll(scroll, byX: reveal.distance(from: loomRustControls ? scroll.scrollPosition : scroll.scrollOffset.x, viewport: scroll.frame.width, content: scroll.contentSize.width, convert: convert)) }
+            } else { self.scroll(scroll, byX: reveal.distance(from: scroll.scrollPosition, viewport: scroll.frame.width, content: scroll.contentSize.width, convert: convert)) }
         }
         return true
     }

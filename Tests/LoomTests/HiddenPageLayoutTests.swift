@@ -8,11 +8,11 @@ final class HiddenPageLayoutTests: XCTestCase {
     private struct Side {
         let runtime: LoomRuntime
         let measurer = Fuzz.Measurer()
-        let engine: LayoutEngine
+        let engine: LoomHostLayout
 
         init(_ document: Document, holds: Bool = true, state: [String: Value] = [:]) {
             runtime = LoomRuntime(document: document, initialState: state)
-            engine = LayoutEngine(measurer: measurer)
+            engine = LoomHostLayout(measurer: measurer)
             engine.holdsHiddenPages = holds
         }
 
@@ -27,7 +27,7 @@ final class HiddenPageLayoutTests: XCTestCase {
 
         func layout(_ size: CGSize) {
             _ = runtime.flush()
-            engine.layout(runtime.root, in: size)
+            engine.placePage(runtime, in: size)
             settle(runtime.root)
         }
 
@@ -170,19 +170,19 @@ final class HiddenPageLayoutTests: XCTestCase {
     }
 
     func testReplacingAPagedDocumentReleasesTheOldPager() throws {
-        let engine = LayoutEngine(measurer: Fuzz.Measurer())
+        let engine = LoomHostLayout(measurer: Fuzz.Measurer())
         let size = CGSize(width: 320, height: 480)
         weak var pager: Element?
         try autoreleasepool {
             let original = LoomRuntime(document: try LoomCompiler.compile(Self.rows))
             engine.holdsHiddenPages = true
-            engine.layout(original.root, in: size)
+            engine.placePage(original, in: size)
             XCTAssertTrue(original.root.isPager)
             pager = original.root
         }
         let replacement = LoomRuntime(document: try LoomCompiler.compile(#"Text("replacement")"#))
         engine.holdsHiddenPages = false
-        engine.layout(replacement.root, in: size)
+        engine.placePage(replacement, in: size)
         withExtendedLifetime(engine) { XCTAssertNil(pager) }
     }
 

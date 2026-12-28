@@ -90,6 +90,7 @@ VStack(spacing: 8) {
 ```
 
 - Rows that appear because the user scrolls never animate.
+- `withAnimation(0.001) { … }` shows a change at once, also one that adds, removes or moves views while the screen has a `structuralAnimation`.
 - `meta structuralAnimation = 0.2` is read by the app's screen host and by LoomDesktop, which then animate structural changes of every update. The engine itself does not read it (the default is no structural animation), so write `withAnimation` and `.transition` for motion that must work everywhere.
 - A row without a stable key is re-created instead of moved (the `lists` topic, for).
 

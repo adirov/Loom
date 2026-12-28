@@ -36,8 +36,10 @@ final class TextFindProjectionTests: XCTestCase {
         let list = try XCTUnwrap(runtime.lazyForEaches.first)
         let asked = live.asked
         let environment = environment(projection, functions: document.functions, live: live)
-        let row = try XCTUnwrap(runtime.projectLazyRow(list, index: index, environment: environment, maximumElements: 64, batch: .init(runtime)))
-        return (texts(row.row), environment.unsupported, live.asked - asked)
+        var reply = try XCTUnwrap(runtime.pageSession?.searchRow(list, index, width: nil, limit: 64, environment: environment, text: nil))
+        XCTAssertEqual(reply.value(), .int(index))
+        let row = try XCTUnwrap(reply.readTree(document))
+        return (texts(row), environment.unsupported, live.asked - asked)
     }
 
     func testRowsAreReadWithTheWordsOfTheSearch() throws {

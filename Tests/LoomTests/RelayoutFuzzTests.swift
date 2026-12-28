@@ -308,7 +308,8 @@ final class RelayoutFuzzTests: XCTestCase {
             out.frames.append(.null)
             return
         }
-        if let measurer, e.kind == .text, e.frame.width > 0, let w = measurer.laidOut[ObjectIdentifier(e)] {
+        if measurer != nil, e.kind == .text, e.frame.width > 0, !e.textMeasureWidth.isNaN {
+            let w = CGFloat(e.textMeasureWidth)
             let inner = max(0, e.frame.width - e.storedStyle.padding.horizontal)
             if Measurer.measure(e, w) != Measurer.measure(e, inner) { out.stale.append(out.frames.count) }
         }
@@ -320,7 +321,7 @@ final class RelayoutFuzzTests: XCTestCase {
 
     static func fresh(_ document: Document, _ state: [String: Value], _ size: CGSize) -> Shot {
         let runtime = LoomRuntime(document: document, initialState: state)
-        LayoutEngine(measurer: Measurer()).layout(runtime.root, in: size)
+        LoomHostLayout(measurer: Measurer()).placePage(runtime, in: size)
         var out = Shot()
         shot(runtime.root, &out)
         return out
@@ -342,11 +343,11 @@ final class RelayoutFuzzTests: XCTestCase {
         let runtime = LoomRuntime(document: document)
         for name in names { state[name] = runtime.value(of: name) }
         let measurer = Measurer()
-        let engine = LayoutEngine(measurer: measurer)
+        let engine = LoomHostLayout(measurer: measurer)
         let widths: [CGFloat] = [90, 150, 233.5, 320, 500]
         let heights: [CGFloat] = [260, 800, .infinity]
         var size = CGSize(width: 320, height: 800)
-        engine.layout(runtime.root, in: size)
+        engine.placePage(runtime, in: size)
         settle(runtime.root)
         var gen = Generator(state: 0xbeef_0000_1234_5678 &+ seed &* 0x2545_f491_4f6c_dd1d)
         var outcome = Outcome()
@@ -367,7 +368,7 @@ final class RelayoutFuzzTests: XCTestCase {
             }
             _ = runtime.flush()
             let before = engine.measureCount
-            engine.layout(runtime.root, in: size)
+            engine.placePage(runtime, in: size)
             outcome.measures += engine.measureCount - before
             settle(runtime.root)
             var a = Shot()
@@ -383,7 +384,7 @@ final class RelayoutFuzzTests: XCTestCase {
                 var path = ""
                 if at < kinds.count { var x: Element? = kinds[at]; while let y = x { path = "\(y.kind)" + (path.isEmpty ? "" : ">") + path; x = y.parent } }
                 runtime.root.invalidateSubtreeLayout()
-                engine.layout(runtime.root, in: size)
+                engine.placePage(runtime, in: size)
                 var full = Shot()
                 shot(runtime.root, &full)
                 outcome.failure = "seed \(seed) step \(step) size \(size) full-relayout-matches-fresh \(full == b) path \(path): element \(at) \(at < a.frames.count ? "\(a.frames[at])" : "-") vs fresh \(at < b.frames.count ? "\(b.frames[at])" : "-"); stale texts \(a.stale); content \(a.content) vs \(b.content); choices \(a.choices) vs \(b.choices)\n\(text)"
@@ -400,11 +401,11 @@ final class RelayoutFuzzTests: XCTestCase {
             let document = try LoomCompiler.compile(source)
             let runtime = LoomRuntime(document: document)
             let measurer = Measurer()
-            let engine = LayoutEngine(measurer: measurer)
+            let engine = LoomHostLayout(measurer: measurer)
             for step in 0..<32 {
                 let width = CGFloat(gen.next(3200)) / 4
                 let size = CGSize(width: width, height: 800)
-                engine.layout(runtime.root, in: size)
+                engine.placePage(runtime, in: size)
                 settle(runtime.root)
                 var result = Shot()
                 Self.shot(runtime.root, &result, measurer)
@@ -425,9 +426,9 @@ final class RelayoutFuzzTests: XCTestCase {
             "VStack { HStack { Text(\"one\"); Text(\"two\") }; Text(\"three\") }"
         ] {
             let runtime = LoomRuntime(document: try LoomCompiler.compile(source))
-            let engine = LayoutEngine(measurer: Measurer())
+            let engine = LoomHostLayout(measurer: Measurer())
             func measure(_ width: CGFloat) -> CGSize {
-                engine.size(runtime.root, CGSize(width: width, height: 800))
+                engine.measurePage(runtime, CGSize(width: width, height: 800))
             }
             let wide = measure(400)
             let before = engine.measureCount
@@ -448,10 +449,10 @@ final class RelayoutFuzzTests: XCTestCase {
             let document = try LoomCompiler.compile("Text(\"short\")" + modifier)
             let runtime = LoomRuntime(document: document)
             let measurer = Measurer()
-            let engine = LayoutEngine(measurer: measurer)
+            let engine = LoomHostLayout(measurer: measurer)
             let proposal = CGSize(width: 400, height: 500)
-            _ = engine.size(runtime.root, proposal)
-            _ = engine.size(runtime.root, proposal)
+            _ = engine.measurePage(runtime, proposal)
+            _ = engine.measurePage(runtime, proposal)
             XCTAssertEqual(measurer.calls, 1, modifier)
             XCTAssertEqual(measurer.lineBreakQueries, modifier.isEmpty ? 1 : 0, modifier)
             XCTAssertEqual(runtime.root.widthRange, modifier.isEmpty ? .narrower : .exact, modifier)
@@ -463,22 +464,22 @@ final class RelayoutFuzzTests: XCTestCase {
         state label = "one"
         VStack { Text(label); Text("two") }.padding(4)
         """)
-        let engine = LayoutEngine(measurer: Measurer())
+        let engine = LoomHostLayout(measurer: Measurer())
         let proposal = CGSize(width: 400, height: 500)
-        engine.layout(runtime.root, in: proposal)
+        engine.placePage(runtime, in: proposal)
         settle(runtime.root)
         XCTAssertEqual(runtime.root.widthRange, .narrower)
 
         runtime.set("label", .string("much longer"))
         _ = runtime.flush()
-        engine.layout(runtime.root, in: proposal)
+        engine.placePage(runtime, in: proposal)
         XCTAssertEqual(runtime.root.widthRange, .exact)
         XCTAssertTrue(runtime.root.layoutChildren.allSatisfy { $0.widthRange == .narrower })
 
-        engine.layout(runtime.root, in: CGSize(width: 350, height: 500))
+        engine.placePage(runtime, in: CGSize(width: 350, height: 500))
         XCTAssertEqual(runtime.root.widthRange, .narrower)
         let before = engine.measureCount
-        _ = engine.size(runtime.root, CGSize(width: 300, height: 500))
+        _ = engine.measurePage(runtime, CGSize(width: 300, height: 500))
         XCTAssertEqual(engine.measureCount, before)
     }
 
@@ -486,11 +487,11 @@ final class RelayoutFuzzTests: XCTestCase {
         for limit in [1, 2, 0] {
             let source = "VStack { Text(\"one two three four five six\").lineLimit(\(limit)) }"
             let runtime = LoomRuntime(document: try LoomCompiler.compile(source))
-            let engine = LayoutEngine(measurer: Measurer())
-            let size = engine.size(runtime.root, CGSize(width: 88, height: 800))
+            let engine = LoomHostLayout(measurer: Measurer())
+            let size = engine.measurePage(runtime, CGSize(width: 88, height: 800))
             XCTAssertLessThan(size.width, 88)
             let before = engine.measureCount
-            _ = engine.size(runtime.root, CGSize(width: 87, height: 800))
+            _ = engine.measurePage(runtime, CGSize(width: 87, height: 800))
             XCTAssertGreaterThan(engine.measureCount, before)
         }
     }
@@ -500,16 +501,16 @@ final class RelayoutFuzzTests: XCTestCase {
         state label = "one"
         VStack { Text(label).lineLimit(1) }
         """)
-        let engine = LayoutEngine(measurer: Measurer())
+        let engine = LoomHostLayout(measurer: Measurer())
         let proposal = CGSize(width: 100, height: 500)
-        engine.layout(runtime.root, in: proposal)
+        engine.placePage(runtime, in: proposal)
         settle(runtime.root)
         let original = runtime.root.measured
         XCTAssertEqual(runtime.root.widthRange, .narrower)
 
         runtime.set("label", .string("one longwordwithoutanyspaces"))
         _ = runtime.flush()
-        engine.layout(runtime.root, in: proposal)
+        engine.placePage(runtime, in: proposal)
         XCTAssertEqual(runtime.root.measured, original)
         XCTAssertEqual(runtime.root.widthRange, .exact)
     }
@@ -518,9 +519,9 @@ final class RelayoutFuzzTests: XCTestCase {
         let runtime = try loomRuntime("""
         HStack { Text("one two three four"); Text("five six seven") }
         """)
-        let engine = LayoutEngine(measurer: Measurer())
+        let engine = LoomHostLayout(measurer: Measurer())
         func measure(_ width: CGFloat) -> CGSize {
-            engine.size(runtime.root, CGSize(width: width, height: 500))
+            engine.measurePage(runtime, CGSize(width: width, height: 500))
         }
         let ideal = measure(500)
         for width in [100, 90, 80, 70] { _ = measure(CGFloat(width)) }
@@ -543,10 +544,10 @@ final class RelayoutFuzzTests: XCTestCase {
         }
         """)
         let runtime = LoomRuntime(document: doc)
-        let engine = LayoutEngine(measurer: Measurer())
+        let engine = LoomHostLayout(measurer: Measurer())
         let size = CGSize(width: 320, height: 800)
         for width in [size.width, 150, size.width] {
-            engine.layout(runtime.root, in: CGSize(width: width, height: size.height))
+            engine.placePage(runtime, in: CGSize(width: width, height: size.height))
             settle(runtime.root)
         }
         var afterResize = Shot()

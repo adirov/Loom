@@ -110,7 +110,7 @@ final class ReorderTests: ScreenTestCase {
         func top(at now: Double) throws -> Double {
             time = now
             screen.frame(size, scale: 1, time: now)
-            return try XCTUnwrap(corners)
+            return try XCTUnwrap(screen.drawsRustPage ? screen.hostedPage?.pictureClip("a").map { Double($0.minY) } : corners)
         }
         press(screen, 100, 20)
         drag(screen, 100, 60)

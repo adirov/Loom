@@ -52,6 +52,19 @@ impl Placement {
         Self { flat: Transform::from_row(t.sx + x * p, t.ky + y * p, t.kx + x * q, t.sy + y * q, t.tx + x * r, t.ty + y * r), depth: self.depth }
     }
 
+    pub fn then(&self, [a, b, c, d, x, y]: [f32; 6]) -> Self {
+        let (t, [p, q, r]) = (self.flat, self.depth);
+        let flat = Transform::from_row(
+            a * t.sx + c * t.ky + x * p,
+            b * t.sx + d * t.ky + y * p,
+            a * t.kx + c * t.sy + x * q,
+            b * t.kx + d * t.sy + y * q,
+            a * t.tx + c * t.ty + x * r,
+            b * t.tx + d * t.ty + y * r,
+        );
+        Self { flat, depth: self.depth }
+    }
+
     pub fn bits(&self) -> [u32; 9] {
         let (t, [p, q, r]) = (self.flat, self.depth);
         [t.sx, t.kx, t.ky, t.sy, t.tx, t.ty, p, q, r].map(f32::to_bits)

@@ -4,6 +4,7 @@ import LoomNavigation
 @_exported import struct LoomNavigation.LoomSwipeTracker
 
 public final class LoomPresentationHost: NSView {
+    var blocksMisses = false
     public var followsElementFrame = false
     private(set) var loadedForeground: CALayer?
     weak var owner: LoomView?
@@ -132,15 +133,23 @@ extension LoomFlights {
 
 enum LoomFlightStandIns {
     static let fadeKey = LoomPresentationHostPlan.standInFadeKey
-    static var queue = LoomFlightStandInQueue<CALayer, ImageLayer>()
+    static var queue = LoomFlightStandInQueue<CALayer, CALayer>()
 
-    static func watch(_ poster: CALayer, image: ImageLayer, until: CFTimeInterval) {
+    static func show(_ snapshot: LoomPixelImage, crop: CGRect, on image: CALayer, until: CFTimeInterval) {
+        image.sublayers?.first { $0.name == ImageLayer.placeholderName }?.removeFromSuperlayer()
+        let poster = CALayer()
+        poster.name = ImageLayer.placeholderName
+        poster.contents = snapshot
+        poster.contentsGravity = .resize
+        poster.contentsRect = crop
+        poster.frame = image.bounds
+        image.addSublayer(poster)
         queue.add(poster, over: image, until: until)
         check()
     }
 
     static func check() {
-        let pass = queue.check(at: CACurrentMediaTime(), covers: { $0.superlayer === $1 }, isDrawn: { hasVisiblePixels($0.contents) })
+        let pass = queue.check(at: CACurrentMediaTime(), covers: { $0.superlayer === $1 }, isDrawn: { hasVisiblePixels($0.contents) || $0.sublayers?.contains { $0.name != ImageLayer.placeholderName && hasVisiblePixels($0.contents) } == true })
         for poster in pass.dropped { poster.removeFromSuperlayer() }
         for poster in pass.fading { fade(poster) }
         guard pass.schedulesNext else { return }
@@ -191,29 +200,12 @@ extension LoomView {
         return true
     }
 
-    func standIn(_ snapshot: LoomPixelImage, inside target: Element, of arrival: LoomFlightArrival, until: CFTimeInterval) {
-        let placed = layoutFrame(of: target).origin
-        let shown = rect(of: target).origin
-        let shift = CGPoint(x: placed.x - shown.x, y: placed.y - shown.y)
-        target.forEachDescendant { child in
-            guard child.kind == .image, let image = child.renderObject as? ImageLayer, image.owner === child, image.isSourceBacked, image.superlayer != nil,
-                  let crop = arrival.crop(rect(of: child).offsetBy(dx: shift.x, dy: shift.y)) else { return }
-            let poster = CALayer()
-            poster.contents = snapshot
-            poster.contentsGravity = .resize
-            poster.contentsRect = crop
-            poster.frame = image.bounds
-            guard attachImagePlaceholder(poster, to: child, clip: image.sourceKey?.options ?? LoomImageOptions()) else { return }
-            LoomFlightStandIns.watch(poster, image: image, until: until)
-        }
-    }
-
     var presentationRoutes: [ObjectIdentifier: LoomHostedPresentation] {
         get { renderer.presentations }
         set { renderer.presentations = newValue }
     }
 
-    func renders(_ element: Element, in host: LoomPresentationHost) -> Bool { rustDeferredLayout ? rustPage?.presents(host) == true : element.rendered }
+    func renders(_ element: Element, in host: LoomPresentationHost) -> Bool { rustPage?.presents(host) == true }
 
     func showPresentationRoutes() {
         renderer.presentationRoutesChanged = true

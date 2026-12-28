@@ -38,14 +38,14 @@ final class LayoutScratchReuseTests: XCTestCase {
             }
         }
         """)
-        let engine = LayoutEngine(measurer: FixedMeasurer())
+        let engine = LoomHostLayout(measurer: FixedMeasurer())
         var frames: [[CGRect]] = []
         for iteration in 0..<6 {
             if iteration > 0 {
                 runtime.set("step", .int(iteration))
                 _ = runtime.flush()
             }
-            engine.layout(runtime.root, in: CGSize(width: 220, height: 200))
+            engine.placePage(runtime, in: CGSize(width: 220, height: 200), realizedRowsOnly: true)
             var snapshot: [CGRect] = []
             runtime.root.forEachDescendant { snapshot.append($0.frame) }
             frames.append(snapshot)
@@ -84,16 +84,16 @@ final class LayoutScratchReuseTests: XCTestCase {
             }
         }
         """)
-        let engine = LayoutEngine(measurer: FixedMeasurer())
+        let engine = LoomHostLayout(measurer: FixedMeasurer())
         engine.visibleResizeOnly = true
-        engine.layout(runtime.root, in: CGSize(width: 320, height: 180))
+        engine.placePage(runtime, in: CGSize(width: 320, height: 180), realizedRowsOnly: true)
         let scroll = try XCTUnwrap(runtime.root.kind == .scroll ? runtime.root : runtime.root.children.first { $0.kind == .scroll })
         scroll.scrollOffset.y = 600
         runtime.root.invalidateSubtreeLayout()
-        engine.layout(runtime.root, in: CGSize(width: 320, height: 180))
+        engine.placePage(runtime, in: CGSize(width: 320, height: 180), realizedRowsOnly: true)
         scroll.scrollOffset.y = 0
         runtime.root.invalidateSubtreeLayout()
-        engine.layout(runtime.root, in: CGSize(width: 320, height: 180))
+        engine.placePage(runtime, in: CGSize(width: 320, height: 180), realizedRowsOnly: true)
         let stack = try XCTUnwrap(scroll.layoutChildren.first)
         XCTAssertEqual(stack.layoutChildren.count, 40)
         XCTAssertFalse(stack.layoutChildren[0].needsLayout)

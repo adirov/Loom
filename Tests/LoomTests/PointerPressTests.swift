@@ -76,7 +76,7 @@ final class PointerPressTests: XCTestCase {
     func testHoldActivationAndKeyboardScrollRules() throws {
         let doc = LoomRuntime(document: try LoomCompiler.compile("VStack { Segments(titles: [\"A\", \"B\"], selected: 0).onLongPress {}.id(\"seg\"); Button(\"Go\") {}.disabled(true).id(\"btn\"); HStack {}.disabled(true).onTap {}.id(\"row\"); ScrollView { Rect().frame(width: 100, height: 400) }.frame(width: 100, height: 100).hidden(true).id(\"hidden\"); ScrollView { Rect().frame(width: 100, height: 400) }.frame(width: 100, height: 100).id(\"shown\") }"))
         _ = doc.flush()
-        LayoutEngine(measurer: ZeroMeasurer()).layout(doc.root, in: CGSize(width: 200, height: 300))
+        LoomHostLayout(measurer: ZeroMeasurer()).placePage(doc, in: CGSize(width: 200, height: 300))
         let seg = try XCTUnwrap(doc.root.descendant(id: "seg")), btn = try XCTUnwrap(doc.root.descendant(id: "btn")), row = try XCTUnwrap(doc.root.descendant(id: "row"))
         XCTAssertFalse(LoomPointerPress.takesHold(seg))
         XCTAssertNil(LoomPointerPress.holdAction(of: seg))

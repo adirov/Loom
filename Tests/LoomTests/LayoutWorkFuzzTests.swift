@@ -8,11 +8,11 @@ final class LayoutWorkFuzzTests: XCTestCase {
     struct Side {
         let runtime: LoomRuntime
         let measurer = Fuzz.Measurer()
-        let engine: LayoutEngine
+        let engine: LoomHostLayout
 
         init(_ document: Document) {
             runtime = LoomRuntime(document: document)
-            engine = LayoutEngine(measurer: measurer)
+            engine = LoomHostLayout(measurer: measurer)
         }
 
         var scroll: Element? {
@@ -27,7 +27,7 @@ final class LayoutWorkFuzzTests: XCTestCase {
 
         func layout(_ size: CGSize) {
             _ = runtime.flush()
-            engine.layout(runtime.root, in: size)
+            engine.placePage(runtime, in: size, realizedRowsOnly: true)
             settle(runtime.root)
         }
 

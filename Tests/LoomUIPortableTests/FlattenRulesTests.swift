@@ -48,7 +48,7 @@ final class FlattenRulesTests: XCTestCase {
         let runtime = LoomRuntime(document: try LoomCompiler.compile("ScrollView { \(container) { for n in [1] key n { \(cell) } } }"), trust: .app)
         for rows in runtime.lazyForEaches { runtime.realize(rows, row: 0) }
         _ = runtime.flush()
-        LayoutEngine(measurer: FixedTextMeasurer(text: CGSize(width: 10, height: 10), image: CGSize(width: 10, height: 10))).layout(runtime.root, in: CGSize(width: 200, height: 400))
+        LoomHostLayout(measurer: FixedTextMeasurer(text: CGSize(width: 10, height: 10), image: CGSize(width: 10, height: 10))).placePage(runtime, in: CGSize(width: 200, height: 400))
         func find(_ e: Element) -> Element? { e.style.id == "cell" ? e : e.children.lazy.compactMap(find).first }
         return try withExtendedLifetime(runtime) { Flattener.textCellKind(try XCTUnwrap(find(XCTUnwrap(runtime.root)), cell), margin: margin) { $0 != .token("surface") } }
     }

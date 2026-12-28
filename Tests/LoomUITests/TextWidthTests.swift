@@ -31,16 +31,19 @@ final class TextWidthTests: RustPageTestCase {
     }
 
     private func pictures(_ layer: CALayer) -> [ObjectIdentifier: AnyObject] {
-        var result: [ObjectIdentifier: AnyObject] = [:]
-        if let contents = layer.contents as AnyObject? { result[ObjectIdentifier(contents)] = contents }
+        var result = (layer.contents as AnyObject?).map { [ObjectIdentifier($0): $0] } ?? [:]
         for child in layer.sublayers ?? [] { result.merge(pictures(child)) { $1 } }
         return result
     }
 
     private func set(_ values: [String: Value], in view: LoomView) {
         for (name, value) in values { view.runtime.set(name, value) }
-        view.updateNow()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        view.updateNow(); RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+    }
+
+    func testAWidthThatLostARoundingErrorStillHoldsItsText() throws {
+        let view = try rendered("Text(\"$71,03\").id(\"amount\")", width: 90, height: 40), text = try XCTUnwrap(view.element(id: "amount")), size = view.textSystem.measureText(text, maxWidth: 90)
+        XCTAssertEqual(view.textSystem.measureText(text, maxWidth: size.width.nextDown), size)
     }
 
     func testCompactPicturesHoldLettersNearTheEdge() throws {
@@ -71,19 +74,16 @@ final class TextWidthTests: RustPageTestCase {
                 let name = "\(text) \(kind) \(scale)x"
                 let plan = TextRasterizer.plan(box, color: ink, size: size, scale: scale, inset: Insets(), align: element.style.textAlign, space: LoomRasterSpace.sRGB)
                 guard plan.mode != 0 else { wide.append(name); continue }
-                compact += 1
-                XCTAssertLessThan(plan.size.width, 200, name)
+                compact += 1; XCTAssertLessThan(plan.size.width, 200, name)
                 guard let full = TextRasterizer.draw(box, color: ink, size: size, scale: scale, inset: Insets(), align: element.style.textAlign, space: LoomRasterSpace.sRGB),
                       let small = TextRasterizer.raster(plan, box: box, color: ink, scale: scale) else { return XCTFail(name) }
                 let all = pixels(full), part = pixels(small), edge = Int(TextLayer.outset.width * scale)
                 let left = plan.mode == 1 ? edge : full.width - edge - small.width, top = (full.height - small.height) / 2
                 var wrong = 0
-                for y in 0 ..< full.height {
-                    for x in 0 ..< full.width {
-                        let isInside = (left ..< left + small.width).contains(x) && (top ..< top + small.height).contains(y)
-                        if all[y * full.width + x] != (isInside ? part[(y - top) * small.width + x - left] : 0) { wrong += 1 }
-                    }
-                }
+                for y in 0 ..< full.height { for x in 0 ..< full.width {
+                    let isInside = (left ..< left + small.width).contains(x) && (top ..< top + small.height).contains(y)
+                    if all[y * full.width + x] != (isInside ? part[(y - top) * small.width + x - left] : 0) { wrong += 1 }
+                } }
                 XCTAssertEqual(wrong, 0, name)
             }
         }

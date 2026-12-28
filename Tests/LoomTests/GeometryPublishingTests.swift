@@ -5,11 +5,11 @@ import XCTest
 final class GeometryPublishingTests: XCTestCase {
     private func make(_ source: String, width: CGFloat = 100, rightToLeft: Bool = false) throws -> (LoomRuntime, () -> Void) {
         let runtime = LoomRuntime(document: try LoomCompiler.compile(source))
-        let engine = LayoutEngine(measurer: FixedMeasurer())
+        let engine = LoomHostLayout(measurer: FixedMeasurer())
         engine.rightToLeft = rightToLeft
         let layout = {
             _ = runtime.flush()
-            engine.layout(runtime.root, in: CGSize(width: width, height: 60))
+            engine.placePage(runtime, in: CGSize(width: width, height: 60))
         }
         layout()
         return (runtime, layout)

@@ -119,7 +119,7 @@ public struct LoomFlightArrival {
         self.init(spots: spots, source: rect(launch.frame), snapshot: rect(launch.snapshotFrame ?? launch.frame), anchors: launch.anchors.mapValues(point), since: since)
     }
 
-    public func standInEnd(at spot: Spot, of record: LoomFlightRecord) -> TimeInterval { loom_flight_end(since, spot.target.hold, record.launch.timeout) }
+    public func standInEnd(at spot: Spot, of record: LoomFlightRecord) -> TimeInterval { record.standInEnd(since: since, hold: spot.target.hold) }
 
     public static func spots(for record: LoomFlightRecord, in root: Element, visible: CGRect, isRendered: (Element) -> Bool = { $0.rendered && $0.renderObject != nil }, frame: (Element) -> CGRect) -> [Spot] {
         var spots: [Spot] = []

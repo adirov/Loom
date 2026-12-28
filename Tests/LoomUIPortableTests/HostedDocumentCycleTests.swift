@@ -108,7 +108,7 @@ final class HostedDocumentCycleTests: XCTestCase {
         var queued = 0
         var layouts = 0
         var sizes: [CGSize] = []
-        private lazy var engine = LayoutEngine(measurer: self)
+        private lazy var engine = LoomHostLayout(measurer: self)
 
         init(_ source: String) throws {
             runtime = LoomRuntime(document: try LoomCompiler.compile(source))
@@ -126,11 +126,11 @@ final class HostedDocumentCycleTests: XCTestCase {
             defer { cycle.end() }
             let result = runtime.flush()
             let measures = cycle.measures(width: nil, changed: force || result.needsLayout)
-            let measured = measures ? Cycle.fitted(engine.size(runtime.root, CGSize(width: CGFloat.infinity, height: .infinity))) : cycle.intrinsicSize
+            let measured = measures ? Cycle.fitted(engine.measurePage(runtime, CGSize(width: CGFloat.infinity, height: .infinity))) : cycle.intrinsicSize
             let pass = cycle.pass(force: force, needsLayout: result.needsLayout, removes: !result.removed.isEmpty, size: measured,
                                   contentFrame: runtime.root.frame, animation: result.animation, structuralAnimation: 0)
             if pass.laysOut {
-                engine.layout(runtime.root, in: measured)
+                engine.placePage(runtime, in: measured)
                 layouts += 1
             }
             if cycle.commit(measured: measured) { sizes.append(measured) }

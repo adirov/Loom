@@ -250,6 +250,10 @@ pub struct TextPrep {
 }
 
 pub trait TextHost {
+    fn projected_leaf(&mut self, _session: &Session<'_>, _instance: u32, _frame: Frame, _width: Option<f64>, _placed: bool) -> Option<Size> {
+        None
+    }
+
     fn media_time(&mut self) -> Option<f64> { None }
     fn segment_width(&mut self, _label: &str, _size: f32) -> Option<f64> { None }
     fn marker_width(&mut self, _size: f32) -> Option<f64> { None }
@@ -264,7 +268,7 @@ pub trait TextHost {
     fn icon_size(&mut self, name: &str) -> Option<Size> {
         Some(self.image(name)).filter(|s| s.width > 0. && s.height > 0.)
     }
-    fn page_text(&mut self, item: TextItem<'_>, width: f64, session: &Session<'_>, props: &[EvaluatedProperty], _spans: Value) -> TextAnswer {
+    fn page_text(&mut self, item: TextItem<'_>, width: f64, session: &Session<'_>, props: &[EvaluatedProperty], _spans: Value, _line_breaks: Option<bool>) -> TextAnswer {
         self.styled_text(item, width, session.values(), props)
     }
     fn page_image(&mut self, item: ImageItem<'_>, _: &Session<'_>) -> Size {
@@ -346,18 +350,22 @@ pub struct PageLayout {
     pub reduces_transparency: bool,
     pub nests_glass: bool,
     pub fields: FieldHost,
+    pub(crate) hosted_fields: std::collections::HashSet<u32>,
     pub host_texts: std::collections::HashSet<String>,
     pub nearest_rows_only: bool,
     pub(super) overscan: Option<super::overscan::Overscan>,
     pub builds_rows_later: bool,
+    pub frames_only: bool,
     pub(super) openings: Vec<super::opening::Opening>,
     pub theme: Theme,
     pub(crate) defaults: Defaults,
     pub(crate) wallpaper: (HostWallpaper, i64),
     pub(crate) native_loops: bool,
     pub(super) host_insets: Option<[f64; 2]>,
-    host_rows: Vec<HostRows>,
+    pub(crate) host_rows: Vec<HostRows>,
+    pub(crate) host_heights: Vec<(u32, Vec<f64>)>,
     pub(super) inset_scrolls: Vec<u32>,
+    pub(crate) host_kept: Vec<(u64, u32)>,
     pub(crate) spaces: GradientSpaces,
     pub(crate) outline: Option<super::focus_outline::FocusOutline>,
     pub(crate) field_hold: Option<(InstanceId, FieldHold)>,
@@ -405,12 +413,13 @@ pub struct PageLayout {
     pub(crate) uncovered_texts: crate::display::UncoveredTexts,
     marked: Option<(InstanceId, MarkedText)>,
     pub(crate) found_marks: crate::display::FoundMarks,
+    pub(crate) raised_in_scrolls: Vec<(InstanceId, usize)>,
     pub(crate) host_layers: Map<InstanceId, Vec<crate::display::HostLayer>>,
     pub(crate) watched: Map<u32, crate::display::Watched>,
     pub(crate) entrances: crate::display::Entrances,
     pub(crate) partings: crate::display::Partings,
     pub(crate) row_moves: crate::display::RowMoves,
-    pub(crate) pinned: Vec<(u32, Vec<super::window::PinnedRow>)>,
+    pub(crate) pinned: Vec<(u32, bool, Vec<super::window::PinnedRow>)>,
     pub structural_animation: f64,
     pub(crate) animates: bool,
     pub(crate) host_animates: bool,
@@ -420,6 +429,7 @@ pub struct PageLayout {
     pub(crate) other_page_offset: Option<Option<f64>>,
     pub(crate) pin_shifts: HashMap<InstanceId, f64>,
     pub(crate) game_queries: Option<crate::host::GameLink>,
+    pub(crate) physics_focused: bool,
     pub(crate) physics_heard: crate::display::PhysicsHeard,
     pub(crate) physics_trust: crate::model::Trust,
     pub(crate) limits: MotionLimits,
@@ -538,10 +548,12 @@ impl Default for PageLayout {
             reduces_transparency: false,
             nests_glass: false,
             fields: FieldHost::PLAIN,
+            hosted_fields: Default::default(),
             host_texts: Default::default(),
             overscan: None,
             nearest_rows_only: false,
             builds_rows_later: false,
+            frames_only: false,
             openings: Vec::new(),
             theme: Theme::standard(false),
             defaults: Defaults::default(),
@@ -549,7 +561,9 @@ impl Default for PageLayout {
             native_loops: false,
             host_insets: None,
             host_rows: Vec::new(),
+            host_heights: Vec::new(),
             inset_scrolls: Vec::new(),
+            host_kept: Vec::new(),
             spaces: Default::default(),
             outline: None,
             field_hold: None,
@@ -595,6 +609,7 @@ impl Default for PageLayout {
             uncovered_texts: Default::default(),
             marked: None,
             found_marks: Default::default(),
+            raised_in_scrolls: Default::default(),
             host_layers: Default::default(),
             watched: Default::default(),
             entrances: Default::default(),
@@ -610,6 +625,7 @@ impl Default for PageLayout {
             other_page_offset: None,
             pin_shifts: HashMap::new(),
             game_queries: None,
+            physics_focused: true,
             physics_heard: Default::default(),
             physics_trust: crate::model::Trust::Untrusted,
             pointed: Default::default(),
@@ -1262,13 +1278,14 @@ impl PageLayout {
         width: f64,
     ) -> Result<Size> {
         let mut measurer = PageMeasurer {
+            frames_only: self.frames_only,
             segment_widths: None,
             session,
             bound: &self.bound,
             host,
             failure: None,
         };
-        measurer.answer(e, width).map(|answer| answer.size)
+        measurer.answer(&self.layout.tree, e, width).map(|answer| answer.size)
     }
 
     pub(super) fn set_outline(&mut self, next: Option<super::focus_outline::FocusOutline>) {
@@ -1663,7 +1680,7 @@ impl PageLayout {
         !session.is_only_lazy_list(self.identity(list))
     }
 
-    pub(super) fn learn(&mut self, session: &mut Session<'_>) -> Result<()> {
+    pub(crate) fn learn(&mut self, session: &mut Session<'_>) -> Result<()> {
         self.note(session);
         if self.learned == session.revision() {
             return Ok(());
@@ -1698,11 +1715,28 @@ impl PageLayout {
                 let steady = session.environment_revision() <= known.revision;
                 let changed = session.follow_facts(id, &mut known.facts, covering.filter(|_| steady))?;
                 known.revision = revision;
-                let keeps_rows = in_place
+                let mut keeps_rows = in_place
                     && !changed
                     && known.facts.heights.is_empty()
                     && self.structural_animation == 0.0;
-                if (changed || !edit.is_none_or(Edit::is_nothing)) && !keeps_rows {
+                if self.frames_only && keeps_rows && let Some(span) = covering
+                    && let Some(list) = self.live(id) && self.layout.tree.is_lazy(list) {
+                    let rows = self.layout.tree.rows_mut(list);
+                    let mut reset = false;
+                    for i in span.start..span.new_end.min(rows.count()) {
+                        if rows.elements[i] == NIL && rows.heights[i] != 0. {
+                            rows.heights[i] = 0.;
+                            rows.request_reflow(i, i, false);
+                            reset = true;
+                        }
+                    }
+                    if reset {
+                        rows.invalidate_offsets();
+                        keeps_rows = false;
+                        self.laid = None;
+                    }
+                }
+                if (changed || !edit.is_none_or(Edit::is_nothing) || in_place && self.frames_only && covering.is_some()) && !keeps_rows {
                     self.versions += 1;
                     self.relearned = true;
                     (known.in_place, known.version) = (in_place, self.versions);
@@ -2470,7 +2504,7 @@ impl PageLayout {
         let facts = learned.map(|learned| &learned.facts);
         let version = learned.map_or(0, |learned| learned.version);
         let hint = |at: usize| {
-            facts.and_then(|f| f.heights.get(at)).map_or(0.0, |&h| super::rows::stored(h))
+            facts.and_then(|f| f.heights.get(at).copied()).filter(|h| *h >= 0.0).map_or(0.0, super::rows::stored)
         };
         let keys = facts.map_or(&[][..], |f| &f.keys);
         self.bound[e as usize].side |= side::KEYS;
@@ -2499,6 +2533,12 @@ impl PageLayout {
             let edit = learned.and_then(|learned| learned.edit);
             let in_place = learned.is_some_and(|learned| learned.in_place);
             tree.rows_mut(e).follow(known, keys, count, edit, in_place, hint);
+            if self.layout.holds_hidden_pages && tree.rows(e).offsets_placed && tree.rows(e).offsets.is_empty()
+                && tree.is_off_slide(e) && let Some(list) = tree.host(e) && !tree.style(list).has(flag::GRID)
+            {
+                let spacing = super::style::or(tree.style(list).spacing, 0.);
+                tree.rows_mut(e).refill(spacing);
+            }
         } else {
             tree.rows_mut(e).elements.fill(NIL);
         }
@@ -2511,6 +2551,17 @@ impl PageLayout {
             known.extend_from_slice(keys);
         }
         *laid = version;
+        if let Some((_, hints)) = self.host_heights.iter().find(|(node, _)| *node == session.instances()[index].node.0)
+            && hints.len() == count
+        {
+            let rows = tree.rows_mut(e);
+            for (at, &height) in hints.iter().enumerate() {
+                if height != 0. && rows.heights[at] != height {
+                    rows.heights[at] = height;
+                    rows.request_reflow(at, at, false);
+                }
+            }
+        }
         let headers = facts.map_or(&[][..], |f| &f.sections);
         if tree.rows(e).headers != headers {
             let rows = tree.rows_mut(e);
@@ -2711,7 +2762,7 @@ impl PageLayout {
         if self.layout.legends.values().any(|legend| legend.above == super::legend::CARD_HEIGHT && legend.letters.len() > 1) {
             self.chart_widths = crate::display::chart_loading::measure(host);
         }
-        if host.wants_prepare_texts() {
+        if !self.frames_only && host.wants_prepare_texts() {
             self.collect_dirty_texts(session);
             let count = self.scratch.prep.len();
             let can_probe = count >= 8
@@ -2740,6 +2791,7 @@ impl PageLayout {
                 host.set_deferring_texts(true);
                 {
                     let mut probe = PageMeasurer {
+                        frames_only: self.frames_only,
                         segment_widths: Some(&mut self.segment_widths),
                         session,
                         bound: &self.bound,
@@ -2784,6 +2836,7 @@ impl PageLayout {
             }
         }
         let mut measure = PageMeasurer {
+            frames_only: self.frames_only,
             segment_widths: Some(&mut self.segment_widths),
             session,
             bound: &self.bound,
@@ -2797,6 +2850,16 @@ impl PageLayout {
                 if !self.charts.is_empty() {
                     let bound = &self.bound;
                     self.charts.measure(&self.layout, session, |e| bound[e as usize].instance, host);
+                }
+                self.hosted_fields.clear();
+                if self.fields.hosts_text_fields {
+                    for (element, node) in self.layout.tree.nodes.iter().enumerate() {
+                        if node.kind == Kind::TextField
+                            && host.page_control(self.bound[element].instance, node.frame.width, session).is_some()
+                        {
+                            self.hosted_fields.insert(element as u32);
+                        }
+                    }
                 }
                 if self.is_calm() {
                     self.laid = Some(self.layout_key(viewport));
@@ -2812,28 +2875,60 @@ impl PageLayout {
         host: &mut H,
         proposal: Size,
     ) -> Result<Size> {
+        self.host_element(session, host, None, proposal, None, false).map(|v| v.0)
+    }
+
+    pub(crate) fn host_element<H: TextHost>(
+        &mut self,
+        session: &Session<'_>,
+        host: &mut H,
+        id: Option<InstanceId>,
+        proposal: Size,
+        origin: Option<Point>,
+        stale: bool,
+    ) -> Result<(Size, Frame, Size, u8)> {
         self.laid = None;
         self.sync(session)?;
         if self.root == NIL {
             return Err(Error::InvalidReference);
         }
+        let element = match id {
+            Some(id) => {
+                self.ensure_by_identity();
+                self.live(id).ok_or(Error::InvalidReference)?
+            }
+            None => self.root,
+        };
         let mut measure = PageMeasurer {
+            frames_only: self.frames_only,
             segment_widths: Some(&mut self.segment_widths),
             session,
             bound: &self.bound,
             host,
             failure: None,
         };
-        let answer = self.layout.root_size(&mut measure, self.root, proposal);
+        let answer = if let Some(p) = origin {
+            if stale {
+                self.layout.tree.invalidate(element);
+                self.layout.tree.m(element).text_width = f32::NAN;
+            }
+            let mut pass = super::engine::Pass { l: &mut self.layout, host: &mut measure };
+            pass.place(element, Frame { x: p.x, y: p.y, width: proposal.width, height: proposal.height });
+            proposal
+        } else {
+            self.layout.root_size(&mut measure, element, proposal)
+        };
+        let node = self.layout.tree.n(element);
         match measure.failure {
             Some(error) => Err(error),
-            None => Ok(answer),
+            None => Ok((answer, node.frame, node.proposal, node.range as u8)),
         }
     }
 }
 
 struct PageMeasurer<'a, 'd, H> {
     segment_widths: Option<&'a mut Map<u32, Vec<f64>>>,
+    frames_only: bool,
     session: &'a Session<'d>,
     bound: &'a [Bound],
     host: &'a mut H,
@@ -2856,8 +2951,13 @@ impl<'a, H: TextHost> PageMeasurer<'a, '_, H> {
         self.session.instances().get(index as usize).map(|i| i.identity)
     }
 
-    fn answer(&mut self, e: u32, max_width: f64) -> Result<TextAnswer> {
+    fn answer(&mut self, tree: &Tree, e: u32, max_width: f64) -> Result<TextAnswer> {
         let (instance, props) = self.properties(e);
+        if self.frames_only
+            && let Some(size) = self.host.projected_leaf(self.session, instance, tree.n(e).frame, Some(max_width), false)
+        {
+            return Ok(TextAnswer { size, reusable: true });
+        }
         let values = self.session.values();
         let line_limit = last(props, &[LINE_LIMIT]).and_then(|v| values.integer(v));
         if self.host.page_text_uses_session() {
@@ -2871,6 +2971,7 @@ impl<'a, H: TextHost> PageMeasurer<'a, '_, H> {
                 self.session,
                 props,
                 Value::Null,
+                self.frames_only.then(|| tree.style(e).accepts_width_range(true) && tree.style(e).reuses_text_width()),
             ));
         }
         let kind = Kind::from_code(self.session.instances()[instance as usize].kind);
@@ -2881,7 +2982,7 @@ impl<'a, H: TextHost> PageMeasurer<'a, '_, H> {
                 line_limit: line_limit.unwrap_or(0),
                 instance,
             },
-            max_width, self.session, props, spans,
+            max_width, self.session, props, spans, None,
         ))
     }
 }
@@ -2920,6 +3021,7 @@ impl<H: TextHost> Measurer for PageMeasurer<'_, '_, H> {
         }
         if tree.n(e).kind != Kind::Segments { return None; }
         let titles = crate::display::SegmentTitles::read(self.session.values(), props).ok()?;
+        if self.frames_only { return titles.measure(tree.style(e), max_width, |label, size| self.host.segment_width(label, size)); }
         let widths = self.segment_widths.as_mut()?.entry(e).or_default();
         widths.clear();
         for (index, label) in titles.labels.iter().enumerate() {
@@ -2934,8 +3036,8 @@ impl<H: TextHost> Measurer for PageMeasurer<'_, '_, H> {
         self.host.page_media(self.bound[e as usize].instance, offered, self.session)
     }
 
-    fn text(&mut self, _: &Tree, e: u32, max_width: f64) -> TextAnswer {
-        self.answer(e, max_width).unwrap_or_else(|error| {
+    fn text(&mut self, tree: &Tree, e: u32, max_width: f64) -> TextAnswer {
+        self.answer(tree, e, max_width).unwrap_or_else(|error| {
             self.failure.get_or_insert(error);
             TextAnswer {
                 size: Size::default(),
@@ -2945,7 +3047,7 @@ impl<H: TextHost> Measurer for PageMeasurer<'_, '_, H> {
     }
 
     fn text_size_only(&self) -> bool {
-        self.host.text_size_only()
+        !self.frames_only && self.host.text_size_only()
     }
 
     fn text_broke(&mut self, _: &Tree, e: u32) -> Option<bool> {
@@ -2960,8 +3062,17 @@ impl<H: TextHost> Measurer for PageMeasurer<'_, '_, H> {
         self.host.field_baseline(self.session, self.bound[e as usize].instance, height)
     }
 
+    fn image_placed(&mut self, tree: &Tree, e: u32) {
+        if self.frames_only {
+            self.host.projected_leaf(self.session, self.bound[e as usize].instance, tree.n(e).frame, None, true);
+        }
+    }
+
     fn image(&mut self, tree: &Tree, e: u32) -> Size {
         let (instance, props) = self.properties(e);
+        if self.frames_only && let Some(size) = self.host.projected_leaf(self.session, instance, tree.n(e).frame, None, false) {
+            return size;
+        }
         let style = tree.style(e);
         let given = |side: f64| side.is_finite().then_some(side);
         if self.host.page_image_uses_session() {

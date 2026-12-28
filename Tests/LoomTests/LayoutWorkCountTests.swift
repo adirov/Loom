@@ -16,13 +16,13 @@ final class LayoutWorkCountTests: XCTestCase {
     final class Page {
         let runtime: LoomRuntime
         let measurer = RelayoutFuzzTests.Measurer()
-        let engine: LayoutEngine
+        let engine: LoomHostLayout
         var size: CGSize
         var realized = 0
 
         init(_ source: String, size: CGSize, state: [String: Value] = [:]) throws {
             runtime = LoomRuntime(document: try LoomCompiler.compile(source), initialState: state, trust: .app)
-            engine = LayoutEngine(measurer: measurer)
+            engine = LoomHostLayout(measurer: measurer)
             self.size = size
             layout()
         }
@@ -39,11 +39,11 @@ final class LayoutWorkCountTests: XCTestCase {
 
         func layout() {
             _ = runtime.flush()
-            engine.layout(runtime.root, in: size)
+            engine.placePage(runtime, in: size, realizedRowsOnly: true)
             for _ in 0..<16 {
                 guard realizeWindow() else { break }
                 _ = runtime.flush()
-                engine.layout(runtime.root, in: size)
+                engine.placePage(runtime, in: size, realizedRowsOnly: true)
             }
         }
 
@@ -469,12 +469,12 @@ final class LayoutWorkCountTests: XCTestCase {
         }
         """), trust: .app)
         let log = WidthLog()
-        let engine = LayoutEngine(measurer: log)
+        let engine = LoomHostLayout(measurer: log)
         func update(_ words: Int) -> [CGFloat] {
             log.widths = []
             runtime.set("answer", .string(String(repeating: "word ", count: words)))
             _ = runtime.flush()
-            engine.layout(runtime.root, in: CGSize(width: 200, height: 1000))
+            engine.placePage(runtime, in: CGSize(width: 200, height: 1000), realizedRowsOnly: true)
             return log.widths
         }
         _ = update(31)
@@ -515,7 +515,7 @@ final class LayoutWorkCountTests: XCTestCase {
         let doc = try LoomCompiler.compile(source)
         let runtime = LoomRuntime(document: doc, trust: .app)
         let log = WideningLog()
-        let engine = LayoutEngine(measurer: log)
+        let engine = LoomHostLayout(measurer: log)
         let viewport = CGSize(width: 520, height: 1000)
         func step(_ chars: Int, width: CGFloat) -> [CGFloat] {
             log.widths = []
@@ -523,11 +523,11 @@ final class LayoutWorkCountTests: XCTestCase {
             let text = String(repeating: "a", count: chars)
             runtime.set("answer", .string(text))
             _ = runtime.flush()
-            engine.layout(runtime.root, in: viewport)
+            engine.placePage(runtime, in: viewport, realizedRowsOnly: true)
             let fresh = LoomRuntime(document: doc, initialState: ["answer": .string(text)], trust: .app)
             let freshLog = WideningLog()
             freshLog.stepWidth = width
-            LayoutEngine(measurer: freshLog).layout(fresh.root, in: viewport)
+            LoomHostLayout(measurer: freshLog).placePage(fresh, in: viewport, realizedRowsOnly: true)
             var actual: [CGRect] = [], expected: [CGRect] = []
             func collect(_ e: Element, _ out: inout [CGRect]) {
                 out.append(e.frame)
@@ -563,25 +563,25 @@ final class LayoutWorkCountTests: XCTestCase {
         let doc = try LoomCompiler.compile(source)
         let runtime = LoomRuntime(document: doc, trust: .app)
         let measurer = RelayoutFuzzTests.Measurer()
-        let engine = LayoutEngine(measurer: measurer)
+        let engine = LoomHostLayout(measurer: measurer)
         let viewport = CGSize(width: 520, height: 600)
         _ = runtime.flush()
-        engine.layout(runtime.root, in: viewport)
-        let bubble = try XCTUnwrap(LayoutEngine.descendant(of: runtime.root, id: "bubble"))
+        engine.placePage(runtime, in: viewport, realizedRowsOnly: true)
+        let bubble = try XCTUnwrap(runtime.root.layoutDescendant(id: "bubble"))
         XCTAssertEqual(bubble.frame.width, 380)
         let countBefore = engine.measureCount
         let callsBefore = measurer.calls
-        XCTAssertEqual(engine.size(bubble, CGSize(width: 380, height: CGFloat.infinity)), bubble.frame.size)
-        XCTAssertEqual(engine.size(bubble, CGSize(width: 450, height: CGFloat.infinity)), bubble.frame.size)
+        XCTAssertEqual(engine.probe(runtime, bubble, CGSize(width: 380, height: CGFloat.infinity)), bubble.frame.size)
+        XCTAssertEqual(engine.probe(runtime, bubble, CGSize(width: 450, height: CGFloat.infinity)), bubble.frame.size)
         XCTAssertEqual(engine.measureCount, countBefore)
         XCTAssertEqual(measurer.calls, callsBefore)
         for wide in [false, true] {
             runtime.set("wide", .bool(wide))
             _ = runtime.flush()
-            engine.layout(runtime.root, in: viewport)
+            engine.placePage(runtime, in: viewport, realizedRowsOnly: true)
             let fresh = LoomRuntime(document: doc, initialState: ["wide": .bool(wide)], trust: .app)
-            LayoutEngine(measurer: RelayoutFuzzTests.Measurer()).layout(fresh.root, in: viewport)
-            XCTAssertEqual(LayoutEngine.descendant(of: runtime.root, id: "bubble")?.frame, LayoutEngine.descendant(of: fresh.root, id: "bubble")?.frame)
+            LoomHostLayout(measurer: RelayoutFuzzTests.Measurer()).placePage(fresh, in: viewport, realizedRowsOnly: true)
+            XCTAssertEqual(runtime.root.layoutDescendant(id: "bubble")?.frame, fresh.root.layoutDescendant(id: "bubble")?.frame)
         }
     }
 }

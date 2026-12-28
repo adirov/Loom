@@ -9,18 +9,22 @@ final class KeyTests: ScreenTestCase {
 
     override func tearDown() { (Desktop.screen, Desktop.leave) = (nil, nil) }
 
-    private func show(_ screen: Screen) -> Screen {
+    private func show(_ screen: Screen, embedding children: [String: Screen]) -> Screen {
         screen.hear { name, args in self.events.append(([name] + args.map(\.text)).joined(separator: " ")) }
         screen.frame(size, scale: 1, time: 0)
         Desktop.screen = screen
+        if !children.isEmpty {
+            screen.embedded = { children[$0] }
+            screen.frame(size, scale: 1, time: 0)
+        }
         return screen
     }
 
-    private func open(_ source: String) throws -> Screen {
-        show(try make(source))
+    private func open(_ source: String, embedding children: [String: Screen] = [:]) throws -> Screen {
+        show(try make(source), embedding: children)
     }
 
-    private func openWithPass(_ source: String) throws -> Screen {
+    private func openWithPass(_ source: String, embedding children: [String: Screen] = [:]) throws -> Screen {
         let folder = try temporaryFolder()
         let library = #"""
         [{"name":"ui","summary":"","functions":[{"name":"pass","summary":"","kind":"action","access":"user"}, {"name":"unfocus","summary":"","kind":"action","access":"user"},
@@ -29,7 +33,7 @@ final class KeyTests: ScreenTestCase {
         for (name, text) in ["screen.loom": "import ui\n" + source, "prelude.loom": "", "TelegramLibraries.json": library] {
             try Data(text.utf8).write(to: folder.appendingPathComponent(name))
         }
-        return show(try Screen(Options([folder.appendingPathComponent("screen.loom").path, "--prelude", folder.appendingPathComponent("prelude.loom").path])))
+        return show(try Screen(Options([folder.appendingPathComponent("screen.loom").path, "--prelude", folder.appendingPathComponent("prelude.loom").path])), embedding: children)
     }
 
     private func frame(_ screen: Screen, after seconds: Double) {
@@ -146,9 +150,7 @@ final class KeyTests: ScreenTestCase {
 
     func testAShortcutGoesToTheEmbeddedScreenUnderThePointerFirst() throws {
         let child = try openWithPass("on key(name) { if name == \"search\" { emit(\"child\", name) } else { ui.pass() } }\nRect().fillWidth().fillHeight()")
-        let window = try open("on key(name) { emit(\"window\", name) }\nMedia(\"screen:child\").fillWidth().fillHeight()")
-        window.embedded = { $0 == "screen:child" ? child : nil }
-        window.frame(size, scale: 1, time: 0)
+        let window = try open("on key(name) { emit(\"window\", name) }\nMedia(\"screen:child\").fillWidth().fillHeight()", embedding: ["screen:child": child])
         window.move(CGPoint(x: 100, y: 50), held: false)
         XCTAssertEqual(try press("f", modifiers: 18), ["child search"])
         XCTAssertEqual(try press("t", modifiers: 18), ["window cmdT"])
@@ -159,9 +161,7 @@ final class KeyTests: ScreenTestCase {
             try openWithPass("on key(name) { if name == \"tab\" || name == \"search\" { emit(\"\(name)\", name) } else { ui.pass() } }\nButton(\"One\") { }.id(\"button\")")
         }
         let first = try child("first"), second = try child("second")
-        let window = try open("VStack(spacing: 0) { Media(\"screen:first\").frame(width: 200, height: 50); Media(\"screen:second\").frame(width: 200, height: 50) }")
-        window.embedded = { $0 == "screen:first" ? first : $0 == "screen:second" ? second : nil }
-        window.frame(size, scale: 1, time: 0)
+        let window = try open("VStack(spacing: 0) { Media(\"screen:first\").frame(width: 200, height: 50); Media(\"screen:second\").frame(width: 200, height: 50) }", embedding: ["screen:first": first, "screen:second": second])
         first.key("tab", modifiers: 0)
         XCTAssertNotNil(first.focused)
         window.move(CGPoint(x: 100, y: 75), held: false)
@@ -171,9 +171,7 @@ final class KeyTests: ScreenTestCase {
 
     func testMarkedTextOrAnOpenMenuInAnEmbeddedScreenKeepsShortcuts() throws {
         let child = try open("TextField(\"Name\").id(\"name\").frame(width: 200, height: 100)")
-        let window = try open("on key(name) { emit(\"window\", name) }\nMedia(\"screen:child\").fillWidth().fillHeight()")
-        window.embedded = { $0 == "screen:child" ? child : nil }
-        window.frame(size, scale: 1, time: 0)
+        let window = try open("on key(name) { emit(\"window\", name) }\nMedia(\"screen:child\").fillWidth().fillHeight()", embedding: ["screen:child": child])
         var session: UInt32 = 0
         child.onFieldSync = { field, _ in session = UInt32(field?.editor.sessionID ?? 0) }
         XCTAssertTrue(child.focus(on: "name"))
@@ -387,9 +385,7 @@ final class KeyTests: ScreenTestCase {
         let window = try open("""
         on key(name) { emit("window", name) }
         VStack(spacing: 0) { Rect().frame(width: 200, height: 50); Media("screen:child").frame(width: 200, height: 50) }
-        """)
-        window.embedded = { $0 == "screen:child" ? child : nil }
-        window.frame(size, scale: 1, time: 0)
+        """, embedding: ["screen:child": child])
         window.move(CGPoint(x: 100, y: 75), held: false)
         XCTAssertEqual(try press("left"), ["child left"])
         XCTAssertEqual(try press("right"), ["window right"])
@@ -406,9 +402,7 @@ final class KeyTests: ScreenTestCase {
         state open = true
         on key(name) { emit("window", name) }
         VStack(spacing: 0) { if open { Media("screen:child").frame(width: 200, height: 100) } }
-        """)
-        window.embedded = { $0 == "screen:child" ? child : nil }
-        window.frame(size, scale: 1, time: 0)
+        """, embedding: ["screen:child": child])
         window.move(CGPoint(x: 100, y: 50), held: false)
         XCTAssertEqual(try press("enter"), ["child return"])
         window.show(["open": .bool(false)])
@@ -641,9 +635,7 @@ final class KeyTests: ScreenTestCase {
         state open = false
         on show() { open = true; ui.focus("search") }
         VStack(spacing: 0) { Media("screen:child").frame(width: 200, height: 50); if open { TextField("Search").id("search") } }
-        """)
-        window.embedded = { $0 == "screen:child" ? child : nil }
-        window.frame(size, scale: 1, time: 0)
+        """, embedding: ["screen:child": child])
         XCTAssertTrue(child.focus(on: "inner"))
         window.send("show")
         window.frame(size, scale: 1, time: 1)
@@ -742,9 +734,7 @@ final class KeyTests: ScreenTestCase {
         on key(name) { emit("child", name) }
         TextField("Name").id("name").onTap { emit("sent") }.frame(width: 200, height: 100)
         """)
-        let page = try open("on key(name) { emit(\"page\", name) }\nMedia(\"screen:child\").fillWidth().fillHeight()")
-        page.embedded = { $0 == "screen:child" ? child : nil }
-        page.frame(size, scale: 1, time: 0)
+        _ = try open("on key(name) { emit(\"page\", name) }\nMedia(\"screen:child\").fillWidth().fillHeight()", embedding: ["screen:child": child])
         XCTAssertTrue(child.focus(on: "name"))
         child.type("ab")
         XCTAssertEqual(try press("left") + press("backspace") + press("enter"), ["sent"])
@@ -757,9 +747,7 @@ final class KeyTests: ScreenTestCase {
         on fieldKey(name) { emit("window", name) }
         on paste(id, text) { emit("window paste", text) }
         Media("screen:child").fillWidth().fillHeight()
-        """)
-        window.embedded = { $0 == "screen:child" ? child : nil }
-        window.frame(size, scale: 1, time: 0)
+        """, embedding: ["screen:child": child])
         XCTAssertTrue(child.focus(on: "name"))
         XCTAssertEqual(try press("tab"), ["child tab name"])
         events = []

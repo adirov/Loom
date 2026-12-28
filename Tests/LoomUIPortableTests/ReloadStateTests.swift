@@ -6,7 +6,7 @@ import XCTest
 final class ReloadStateTests: XCTestCase {
     private final class Page {
         let runtime: LoomRuntime
-        private let engine = LayoutEngine(measurer: ZeroTextMeasurer())
+        private let engine = LoomHostLayout(measurer: ZeroTextMeasurer())
 
         init(_ source: String, state: [String: Value] = [:], rightToLeft: Bool = false) throws {
             runtime = LoomRuntime(document: try LoomCompiler.compile(source), initialState: state, trust: .app)
@@ -18,7 +18,7 @@ final class ReloadStateTests: XCTestCase {
             _ = runtime.flush()
             for list in runtime.lazyForEaches { for index in 0..<list.rowCount { runtime.realize(list, row: index) } }
             _ = runtime.flush()
-            engine.layout(runtime.root, in: CGSize(width: 200, height: 400))
+            engine.placePage(runtime, in: CGSize(width: 200, height: 400))
         }
 
         func element(_ id: String) throws -> Element { try XCTUnwrap(runtime.root.descendant(id: id), id) }

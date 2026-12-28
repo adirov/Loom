@@ -1,7 +1,7 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
-import LoomCore
+@testable import LoomCore
 import XCTest
 
 final class ScrollPathTests: XCTestCase {
@@ -23,13 +23,14 @@ final class ScrollPathTests: XCTestCase {
     }
 
     private func scroll(_ screen: Screen, to offset: CGFloat) throws {
-        try XCTUnwrap(screen.element(withId: "scroll")).scrollOffset.y = offset
+        screen.wakeForReading()
+        try XCTUnwrap(screen.element(withId: "scroll")).settleScroll(at: offset)
         screen.frame(Self.size, scale: 1, time: screen.clock.now + 0.001)
     }
 
     private func place(_ id: String, in screen: Screen) throws -> CGRect {
-        let e = try XCTUnwrap(screen.element(withId: id))
-        return screen.window(e).bounds(CGRect(origin: .zero, size: e.frame.size))
+        var reply = screen.hostedPage?.observe([.string("drawnFrame"), .string(id)])
+        return try XCTUnwrap(reply?.rect())
     }
 
     private func click(_ screen: Screen, _ x: CGFloat, _ y: CGFloat) -> [String] {
@@ -223,16 +224,10 @@ final class ScrollPathTests: XCTestCase {
         }.background(.card).clip().cornerRadius(10).offset(x: 50).scrollPath(offset: 0, at: [0, 200], x: [50, 0])
         """)
         try scroll(page, to: 200)
-        var corners: CGRect?
-        page.painter.art = { name, canvas, _ in
-            if name == "a" { corners = canvas.clips.last { !$0.radii.isZero }?.rect }
-            return true
-        }
-        defer { page.painter.art = nil }
         page.down(CGPoint(x: 50, y: 10), button: 0, clicks: 1, modifiers: 0)
         page.move(CGPoint(x: 50, y: 50), held: true)
         for time in [1, 2] { page.frame(Self.size, scale: 1, time: Double(time)) }
-        XCTAssertEqual(corners, CGRect(x: 0, y: 0, width: 100, height: 120))
+        XCTAssertEqual(page.hostedPage?.pictureClip("a"), CGRect(x: 0, y: 0, width: 100, height: 120))
     }
 
     func testAPictureIsAskedForInItsNewSizeOnlyWhereThePathShowsIt() throws {
@@ -278,14 +273,10 @@ final class ScrollPathTests: XCTestCase {
         """)
         try scroll(page, to: 200)
         var places: [CGRect] = []
-        page.painter.art = { _, canvas, rect in
-            places.append(canvas.t.bounds(rect))
-            return true
-        }
-        defer { page.painter.art = nil }
         for (turned, time) in [(false, 1), (true, 1), (true, 1.5)] as [(Bool, Double)] {
             page.runtime.set("turned", .bool(turned))
             page.frame(Self.size, scale: 1, time: time)
+            places += try XCTUnwrap(page.hostedPage?.presentedArt()).map { $0.place.bounds(CGRect(origin: .zero, size: $0.size)) }
         }
         XCTAssertEqual(places, Array(repeating: CGRect(x: 30, y: 100, width: 40, height: 40), count: 3))
     }

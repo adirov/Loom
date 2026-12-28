@@ -1,5 +1,5 @@
 use crate::geometry::{Rect, Size};
-use crate::text::has_prefix;
+use crate::text::{has_prefix, is_uppercase};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
@@ -23,12 +23,6 @@ fn content_height(lines: usize) -> usize {
 
 fn row_y(index: usize) -> f64 {
     (6 + index * ROW_STEP) as f64
-}
-
-fn is_uppercase(character: &str) -> bool {
-    let lower: String = character.chars().flat_map(char::to_lowercase).collect();
-    let upper: String = character.chars().flat_map(char::to_uppercase).collect();
-    upper == character && lower != character
 }
 
 fn role(text: &str) -> Role {

@@ -7,7 +7,7 @@ protocol LoomPageRows {
     func holdPosition(_ position: LoomView.LoomScrollPosition?, _ scroll: Element?, _ update: Bool, _ once: Bool)
     func revealText(_ entry: LoomRenderedTextEntry, _ rects: [CGRect]) -> Bool
     func searchScope(_ list: Element) -> LoomTextFindScope?
-    func searchRow(_ list: Element, _ index: Int, _ budget: Int) -> LoomLazyTextFindRow?
+    func searchRow(_ list: Element, _ index: Int, _ budget: Int, width: CGFloat, environment: LoomFindProjectionEnvironment) -> LoomLazyTextFindRow?
     func showRow(_ list: Element, _ index: Int) -> Bool
 }
 public struct LoomTextFindLocation: Hashable {
@@ -52,7 +52,6 @@ public final class LoomLazyTextSearch {
         precondition(Thread.isMainThread)
         guard status == .searching, validate(), let view, let list, let runtime else { return }
         let first = processedRows, deadline = LoomHostClock.now + LoomLazyTextFindPlan.rowBudgetSeconds
-        let batch = LoomRuntime.TextProjectionBatch(runtime)
         let page = view.rowPage, rows = page == nil ? view.findRows(of: list, scope: scope, projection: projection) : nil
         while true {
             let next = loom_find_walk(processedRows, totalRows, first, maximumRows, buffer.remainingGlyphs, matches.count, LoomHostClock.now, deadline)
@@ -61,7 +60,7 @@ public final class LoomLazyTextSearch {
             if next == -3 { _ = buffer.advanceRow(); buffer.markOmittedAndIncomplete(); return }
             let index = buffer.advanceRow()
             let kept = rows?.row(at: index, glyphs: buffer.remainingGlyphs, projection: projection)
-            let projected = page == nil ? kept ?? readRow(index, of: list, in: runtime, for: view, batch: batch) : page?.searchRow(list, index, buffer.remainingGlyphs)
+            let projected = kept ?? readRow(index, of: list, in: runtime, for: view)
             guard let row = projected else { buffer.markOmitted(); continue }
             if !row.texts.isComplete { buffer.markOmitted() }
             for match in row.texts.matches(query) {
@@ -78,38 +77,31 @@ public final class LoomLazyTextSearch {
         }
         buffer.finishBatchIfComplete()
     }
-    private func readRow(_ index: Int, of list: Element, in runtime: LoomRuntime, for view: LoomView, batch: LoomRuntime.TextProjectionBatch) -> LoomLazyTextFindRow? {
+    private func readRow(_ index: Int, of list: Element, in runtime: LoomRuntime, for view: LoomView) -> LoomLazyTextFindRow? {
         let environment = LoomFindProjectionEnvironment(functions: runtime.document.functions, projection: projection, live: runtime.environment)
-        guard let projected = runtime.projectLazyRow(list, index: index, environment: environment, maximumElements: LoomLazyTextFindPlan.maxProjectedElements, batch: batch), !environment.unsupported,
-              LoomLazyTextFindSupport.supports(projected.runtime.root, hasImage: { projection.image?($0) != nil }, isHostText: { LoomHostText.id($0) != nil }) else { return nil }
+        #if LOOM_PORTABLE
+        guard let text = view.surface.textMeasurer(view.projectionTheme(images: projection.image)),
+              var reply = runtime.pageSession?.searchRow(list, index, width: scope.width, limit: LoomLazyTextFindPlan.maxProjectedElements, environment: environment, text: text),
+              !environment.unsupported, let size = reply.size(), let key = reply.value(), let row = reply.readTree(runtime.document),
+              LoomLazyTextFindSupport.supports(row, hasImage: { projection.image?($0) != nil }, isHostText: { LoomHostText.id($0) != nil }) else { return nil }
+        row.place(size)
         var budget = buffer.remainingGlyphs
-        guard let (texts, state) = view.readProjectedRow(projected, like: list.lazyRows?[index], width: scope.width, image: projection.image, budget: &budget) else { return nil }
-        return LoomLazyTextFindRow(key: projected.row.key, texts: texts, paths: state.entries.map { $0.element.flatMap { LoomTextFindPath.path(of: $0, within: projected.row) } },
+        let (texts, state) = view.readProjectedRow(row, like: list.lazyRows?[index], measurer: text, budget: &budget)
+        return LoomLazyTextFindRow(key: key, texts: texts, paths: state.entries.map { $0.element.flatMap { LoomTextFindPath.path(of: $0, within: row) } },
                                    words: environment.words, glyphs: buffer.remainingGlyphs - budget)
+        #else
+        return view.rowPage?.searchRow(list, index, buffer.remainingGlyphs, width: scope.width, environment: environment)
+        #endif
     }
     @discardableResult
     public func reveal(_ match: LoomLazyTextMatch) -> LoomRenderedTextMatch? {
         precondition(Thread.isMainThread)
-        guard validate(), match.search == id, let result = buffer.record(at: match.index), let view, let list, let runtime else { return nil }
-        let resultRange = NSRange(location: result.location, length: result.length)
-        if let page = view.rowPage {
-            guard page.showRow(list, result.row), let rendered = renderedMatch(match, in: view.renderedTextSnapshot()), view.reveal(rendered) else { return nil }
-            return renderedMatch(match, in: view.renderedTextSnapshot())
-        }
-        guard let index = runtime.lazyIndex(of: result.key, in: list, hint: result.row),
-              let row = view.buildRow(index, of: list) else { return nil }
-        guard validate(), let top = row.layoutChildren.first,
-              let target = LoomTextFindPath.scroll(to: top, of: list, frame: \.layoutFrameInRoot) else { return nil }
-        view.scroll(target.scroll, toOffset: target.offset, animated: false)
-        view.updateNow()
-        guard let element = LoomTextFindPath.element(at: result.path, within: row, build: { _ = view.buildRow($1, of: $0) }), let text = view.laidText(of: element),
-              LoomShownTextSelection.holds(resultRange, length: text.length), text.substring(with: resultRange) == result.text else { return nil }
-        LoomTextFindPath.center(element, frame: \.layoutFrameInRoot) { strip, distance in
-            view.scroll(strip, byX: distance)
-            view.updateNow()
-        }
-        let snapshot = view.renderedTextSnapshot()
-        guard let rendered = renderedMatch(match, in: snapshot), view.reveal(rendered) else { return nil }
+        guard validate(), match.search == id, let result = buffer.record(at: match.index), let view, let list else { return nil }
+        #if LOOM_PORTABLE
+        guard view.showSearchRow(list, result.row), let rendered = renderedMatch(match, in: view.renderedTextSnapshot()), view.revealSearchMatch(rendered) else { return nil }
+        #else
+        guard view.rowPage?.showRow(list, result.row) == true, let rendered = renderedMatch(match, in: view.renderedTextSnapshot()), view.reveal(rendered) else { return nil }
+        #endif
         return renderedMatch(match, in: view.renderedTextSnapshot())
     }
     public func renderedMatch(_ match: LoomLazyTextMatch, in snapshot: LoomRenderedTextSnapshot) -> LoomRenderedTextMatch? {

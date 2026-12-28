@@ -75,7 +75,7 @@ impl LoomScreenShare {
                     full: false,
                     time,
                 };
-                stream.send(Pixels::Bytes(nv12(&picture)), frame);
+                stream.send(Pixels::Bytes(nv12(&picture.pixels, picture.width as usize)), frame);
             }
             while stream.active() && let Some(left) = next.checked_duration_since(Instant::now()).filter(|left| !left.is_zero()) {
                 if self.is_closed() {
@@ -217,19 +217,18 @@ mod tests {
 
     #[test]
     fn colours_become_limited_range_bt709() {
-        let picture = |pixels: [[u8; 4]; 4]| nv12(&Picture { width: 2, height: 2, pixels: pixels.concat() });
+        let picture = |pixels: [[u8; 4]; 4]| nv12(pixels.as_flattened(), 2);
         assert_eq!(picture([[255; 4]; 4]), [235, 235, 235, 235, 128, 128]);
         assert_eq!(picture([[0, 0, 0, 255]; 4]), [16, 16, 16, 16, 128, 128]);
         assert_eq!(picture([[255, 0, 0, 255]; 4]), [63, 63, 63, 63, 102, 240]);
-        assert_eq!(picture([[0, 255, 0, 0]; 4]), [172, 172, 172, 172, 42, 26]);
+        assert_eq!(picture([[0, 255, 0, 0]; 4]), [173, 173, 173, 173, 42, 26]);
         assert_eq!(picture([[0, 0, 255, 255]; 4]), [32, 32, 32, 32, 240, 118]);
         assert_eq!(picture([[255, 255, 255, 0], [0; 4], [0; 4], [0; 4]]), [235, 16, 16, 16, 128, 128]);
         let [red, green, blue, black] = [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [0, 0, 0, 255]];
         let rows = [[red, red, green, green], [red, red, green, green], [blue, blue, red, black], [blue, blue, black, green]];
-        let light = [[63, 63, 172, 172], [63, 63, 172, 172], [32, 32, 63, 16], [32, 32, 16, 172]];
+        let light = [[63, 63, 173, 173], [63, 63, 173, 173], [32, 32, 63, 16], [32, 32, 16, 173]];
         let colour = [[102, 240, 42, 26], [240, 118, 100, 131]];
-        let picture = Picture { width: 4, height: 4, pixels: rows.concat().concat() };
-        assert_eq!(nv12(&picture), [light.concat(), colour.concat()].concat());
+        assert_eq!(nv12(&rows.concat().concat(), 4), [light.concat(), colour.concat()].concat());
     }
 
     #[test]
@@ -297,7 +296,7 @@ mod tests {
         let mut last = -1;
         for event in frames {
             let Event::Frame { width, height, time, pixels } = event else { panic!("{event:?}") };
-            assert_eq!((width, height, &pixels), (150, 100, &nv12(&picture)));
+            assert_eq!((width, height, &pixels), (150, 100, &nv12(&picture.pixels, 150)));
             assert!(time > last);
             last = time;
         }

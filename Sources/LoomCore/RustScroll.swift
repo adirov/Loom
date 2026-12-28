@@ -69,16 +69,40 @@ package struct LoomRustPlace {
         return true
     }
 
-    package mutating func hold(shown: CGFloat) {
-        guard row != nil, let element, element.rendered else { return }
-        shift = element.scrollPosition - offset.y - shown
-    }
-
     package mutating func adopt() {
         guard let element, element.rendered, element.kind != .hscroll else { return }
         let target = element.scrollPosition - shift
         _ = element.adoptRustScroll(content: content, size: size, offset: offset)
         element.settleScroll(at: target)
         shift = 0
+    }
+}
+
+extension LoomRuntime {
+    package static func branches(_ nodes: [Node], holding isWanted: (NodeKind) -> Bool) -> [Bool] {
+        var known = [Bool?](repeating: nil, count: nodes.count)
+        func holds(_ index: Int32) -> Bool {
+            guard nodes.indices.contains(Int(index)) else { return true }
+            if let known = known[Int(index)] { return known }
+            let found = nodes[Int(index)].children.reduce(false) { holds($1) || nodes.indices.contains(Int($1)) && isWanted(nodes[Int($1)].kind) || $0 }
+            known[Int(index)] = found
+            return found
+        }
+        return nodes.indices.map { holds(Int32($0)) }
+    }
+
+    package func elements(_ isWanted: (Element) -> Bool, branches: [Bool] = []) -> [Int32: [Element]] {
+        var result: [Int32: [Element]] = [:]
+        func visit(_ e: Element) {
+            if isWanted(e) { result[e.node, default: []].append(e) }
+            if !branches.indices.contains(Int(e.node)) || branches[Int(e.node)] { e.children.forEach(visit) }
+        }
+        visit(root)
+        return result
+    }
+
+    package func scrollElements(andTokenFields tokens: Bool = false) -> [Int32: [Element]] {
+        let isWanted = { (kind: NodeKind) in kind.isScroll || tokens && kind == .tokenField }
+        return elements({ isWanted($0.kind) }, branches: document.memoized(tokens ? "scroll and token branches" : "scroll branches") { Self.branches(document.nodes, holding: isWanted) })
     }
 }

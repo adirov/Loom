@@ -135,7 +135,7 @@ final class WheelTests: ScreenTestCase {
             XCTAssertEqual(strip.rightToLeft, rightToLeft)
             func turn(_ dy: Double, dx: Double = 0, precise: Bool = false) -> CGFloat {
                 _ = screen.scroll(point, dx: dx, dy: dy, precise: precise)
-                return strip.leadingScrollOffset(strip.scrollOffset.x)
+                return strip.leadingScrollOffset(screen.shownOffset(of: strip).x)
             }
             XCTAssertEqual(turn(20), 0, "up at the start, \(direction)")
             XCTAssertEqual(turn(-20), 20, "down at the start, \(direction)")
@@ -157,17 +157,17 @@ final class WheelTests: ScreenTestCase {
             """, rightToLeft: rightToLeft)
             let strip = try XCTUnwrap(screen.hit(point) { $0.kind == .hscroll }).element, page = try XCTUnwrap(screen.hit(point) { $0.kind == .scroll }).element
             XCTAssertEqual(strip.rightToLeft, rightToLeft)
-            func travelled() -> CGFloat { strip.leadingScrollOffset(strip.scrollOffset.x) }
+            func travelled() -> CGFloat { strip.leadingScrollOffset(screen.shownOffset(of: strip).x) }
             XCTAssertEqual(travelled(), 0, direction)
             XCTAssertTrue(screen.scroll(point, dx: 0, dy: -20, precise: false))
             XCTAssertEqual(travelled(), 20, direction)
             XCTAssertTrue(screen.scroll(point, dx: 0, dy: -20, precise: false))
             XCTAssertEqual(travelled(), 30, direction)
-            XCTAssertEqual(page.scrollOffset.y, 0, direction)
+            XCTAssertEqual(screen.shownOffset(of: page).y, 0, direction)
             XCTAssertTrue(screen.scroll(point, dx: 0, dy: -20, precise: false))
-            XCTAssertEqual(page.scrollOffset.y, 20, direction)
+            XCTAssertEqual(screen.shownOffset(of: page).y, 20, direction)
             XCTAssertTrue(screen.scroll(point, dx: 0, dy: -10, precise: true))
-            XCTAssertEqual([travelled(), page.scrollOffset.y], [30, 30], direction)
+            XCTAssertEqual([travelled(), screen.shownOffset(of: page).y], [30, 30], direction)
         }
     }
 

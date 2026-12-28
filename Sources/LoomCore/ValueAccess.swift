@@ -30,16 +30,6 @@ extension Operand {
 }
 
 extension VM {
-    static func cost(_ v: Value) -> Int {
-        switch v {
-        case let .list(l): return l.count
-        case let .record(r): return r.count
-        case let .spans(s): return s.count
-        case let .string(s): return s.utf8.count >> 5
-        default: return 0
-        }
-    }
-
     @inline(never)
     static func chargedField(_ base: Value, _ site: LoomFieldSite, _ steps: inout Int) -> Value {
         if case let .string(s) = base { steps += s.utf8.count >> 5 }
@@ -79,17 +69,6 @@ extension VM {
             default: return .null
             }
         default: return .null
-        }
-    }
-
-    @inline(__always)
-    static func precedes(_ a: Value, _ b: Value, earlier: Bool) -> Bool {
-        switch (a, b) {
-        case let (.int(x), .int(y)): return earlier ? x <= y : x < y
-        case let (.string(x), .string(y)): return earlier ? x <= y : x < y
-        default:
-            let order = sortOrder(a, b)
-            return order == 0 ? earlier : order < 0
         }
     }
 

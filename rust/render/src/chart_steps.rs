@@ -379,7 +379,13 @@ impl StepFills {
         let mut drawing = Self::default();
         let (area, local) = (chart.plot, chart.local_plot);
         let secondary = packed(theme.token("secondary"), 1.);
-        let colors = Self::chart_colors(snapshot, &chart.colors);
+        let mut colors = Self::chart_colors(snapshot, &chart.colors);
+        if let Some(motion) = source.motion {
+            for (color, &weight) in colors.iter_mut().zip(&motion.weights) {
+                let alpha = (f64::from(*color & 255) * weight).round() as u32;
+                *color = *color & !255 | alpha.min(255);
+            }
+        }
         for sector in &chart.sectors {
             let path = &sector.path;
             if path.verbs.len() > MAX_COMMANDS.saturating_sub(drawing.verbs.len()) {
@@ -626,6 +632,7 @@ impl StepFills {
                     width: plan.width,
                     height: plan.height,
                 };
+                if let Some(motion) = source.motion { let _ = motion.tooltip.set(box_frame); }
                 let radius = plan.corner_radius as f32;
                 let shadow_color = if theme.dark { 0x00000059 } else { 0x00000024 };
                 drawing.commands.push(Command::Shadow(drawing.shadows.len() as u32));

@@ -21,8 +21,7 @@ const EVERY_KIND: ExternalContentKinds = ExternalContentKinds { image: true, tex
 const ONLY_TEXT: ExternalContentKinds = ExternalContentKinds { image: false, text: true };
 const GPUI_DROP_FOLDER: &str = "gpui-drop-";
 const TEXT_LIMIT: usize = 4 << 20;
-const PICTURE_LIMIT: usize = 16 << 20;
-const BITMAP_LIMIT: usize = 64 << 20;
+const PICTURE_LIMIT: usize = ExternalContent::MAX_BYTES;
 
 const MOVED: u32 = 0;
 const DROPPED: u32 = 1;
@@ -107,11 +106,7 @@ fn parts(item: &ClipboardItem) -> Option<(Option<&str>, Option<(&str, &[u8])>)> 
         _ => None,
     });
     let picture = item.entries().iter().find_map(|entry| match entry {
-        ClipboardEntry::Image(image) => {
-            let kind = image.format.mime_type();
-            let limit = if kind == "image/bmp" { BITMAP_LIMIT } else { PICTURE_LIMIT };
-            (image.bytes().len() <= limit).then_some((kind, image.bytes()))
-        }
+        ClipboardEntry::Image(image) if image.bytes().len() <= PICTURE_LIMIT => Some((image.format.mime_type(), image.bytes())),
         _ => None,
     });
     (text.is_some() || picture.is_some()).then_some((text, picture))
@@ -257,6 +252,8 @@ mod tests {
         assert_eq!(CHANGES.take(), [(MOVED, 1), (LEFT, 1), (MOVED, 2), (DROPPED, 2)]);
     }
 
+    const LARGE_PICTURE: usize = (16 << 20) + 1;
+
     fn picture(count: usize, format: ImageFormat) -> ClipboardEntry {
         Image::from_bytes(format, vec![7; count]).into()
     }
@@ -275,7 +272,10 @@ mod tests {
         assert_eq!(found(vec![picture(3, ImageFormat::PNG), text(2)]), Some((Some(2), png(3))));
         assert_eq!(found(vec![picture(PICTURE_LIMIT, ImageFormat::PNG), text(TEXT_LIMIT + 1)]), Some((None, png(PICTURE_LIMIT))));
         assert_eq!(found(vec![picture(PICTURE_LIMIT + 1, ImageFormat::PNG), text(TEXT_LIMIT)]), Some((Some(TEXT_LIMIT), None)));
-        assert_eq!(found(vec![picture(PICTURE_LIMIT + 1, ImageFormat::BMP)]), Some((None, Some(("image/bmp".into(), PICTURE_LIMIT + 1)))));
+        for format in [ImageFormat::PNG, ImageFormat::JPEG, ImageFormat::GIF, ImageFormat::WEBP, ImageFormat::TIFF, ImageFormat::BMP] {
+            let kind = format.mime_type().to_owned();
+            assert_eq!(found(vec![picture(LARGE_PICTURE, format)]), Some((None, Some((kind, LARGE_PICTURE)))));
+        }
         assert_eq!(found(vec![picture(PICTURE_LIMIT + 1, ImageFormat::JPEG)]), None);
     }
 
@@ -321,6 +321,7 @@ mod tests {
             assert_eq!(drag(FileDropEvent::Exited), (vec![], vec![LEFT]));
             assert_eq!(drag(submit(vec![picture(3, ImageFormat::PNG), text(2)])), (vec![(true, true, 3)], vec![DROPPED]));
             assert_eq!(drag(submit(vec![text(2)])), (vec![(true, false, 0)], vec![DROPPED]));
+            assert_eq!(drag(submit(vec![picture(LARGE_PICTURE, ImageFormat::PNG)])), (vec![(false, true, LARGE_PICTURE)], vec![DROPPED]));
             assert_eq!(drag(submit(vec![text(TEXT_LIMIT + 1)])), (vec![], vec![LEFT]));
         })
         .unwrap();

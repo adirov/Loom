@@ -32,7 +32,10 @@ fn is_right_to_left_script(c: char) -> bool {
     matches!(c as u32, 0x590..=0x8ff | 0xfb1d..=0xfdff | 0xfe70..=0xfeff | 0x10800..=0x10fff | 0x1e800..=0x1efff)
 }
 
-pub fn contains_right_to_left(text: &str) -> bool {
+pub fn contains_right_to_left(mut text: &str) -> bool {
+    while text.as_bytes().first_chunk::<16>().is_some_and(|chunk| chunk.is_ascii()) {
+        text = &text[16..];
+    }
     text.chars().any(|c| c == '\u{200f}' || is_right_to_left_script(c))
 }
 
@@ -535,6 +538,12 @@ pub(super) fn call(
             }
             let needle = v.string(n)?;
             let replacement = v.string(r)?;
+            if let ([from], [to]) = (needle.as_bytes(), replacement.as_bytes()) {
+                if from == to || !source.as_bytes().contains(from) {
+                    return Ok(a);
+                }
+                return arena.string(source.replace(needle, replacement));
+            }
             if needle.len() > STRING_BYTES || replacement.len() > STRING_BYTES {
                 return Ok(Null);
             }
@@ -563,7 +572,6 @@ pub(super) fn call(
                             }
                         }
                     }
-                    [one] => out.extend(source.bytes().map(|b| if b == byte { *one } else { b })),
                     [] => out.extend(source.bytes().filter(|&b| b != byte)),
                     bytes => {
                         for b in source.bytes() {
@@ -904,6 +912,23 @@ mod tests {
     }
 
     #[test]
+    fn replacing_single_bytes_keeps_the_limit_and_reuses_an_unchanged_string() {
+        let c = Constants::default();
+        let mut a = Arena::default();
+        let body = "é".repeat((STRING_BYTES - 4) / 2);
+        let source = a.string(format!("\n{body}\r\n\n")).unwrap();
+        let newline = a.push_text("\n").unwrap();
+        let space = a.push_text(" ").unwrap();
+        let result = call(&c, &mut a, 45, &[source, newline, space]).unwrap();
+        let Value::String(id) = result else { panic!() };
+        let v = Values { constants: &c, arena: &a };
+        assert_eq!(v.string(id).unwrap(), format!(" {body}\r  "));
+        let before = a.used_bytes();
+        assert_eq!(call(&c, &mut a, 45, &[result, newline, space]), Ok(result));
+        assert_eq!(a.used_bytes(), before);
+    }
+
+    #[test]
     fn words_handles_unicode_grapheme_clusters() {
         let constants = Constants::default();
         let mut arena = Arena::default();
@@ -1057,6 +1082,12 @@ mod tests {
         }
         assert!(is_right_to_left(&"\u{05D0}".repeat(4096)));
         assert!(["a \u{5d0} b", "a\u{200f}", "\u{1e900}"].into_iter().all(super::contains_right_to_left));
+        for n in [15, 16, 17, 31, 32, 33] {
+            let prefix = "a".repeat(n);
+            assert!(!super::contains_right_to_left(&prefix));
+            assert!(super::contains_right_to_left(&format!("{prefix}\u{061c}")));
+            assert!(super::contains_right_to_left(&format!("{prefix}🪐\u{200f}")));
+        }
         assert!(!super::contains_right_to_left("a\u{200e} \u{4e2d}"));
         assert!(!is_right_to_left(&"\u{05D0}".repeat(4097)));
         assert!(is_right_to_left(&"\u{10D00}".repeat(2048)));

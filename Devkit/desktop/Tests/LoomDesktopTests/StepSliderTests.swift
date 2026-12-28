@@ -1,7 +1,7 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
-import LoomCore
+@testable import LoomCore
 import XCTest
 
 final class StepSliderTests: XCTestCase {
@@ -26,18 +26,21 @@ final class StepSliderTests: XCTestCase {
         return screen
     }
 
-    private func click(_ screen: Screen, _ x: CGFloat, _ y: CGFloat = 47) {
-        screen.click(CGPoint(x: x, y: y))
-    }
-
     private func press(_ screen: Screen, _ x: CGFloat, _ y: CGFloat = 47) -> String? {
         picked = []
-        click(screen, x, y)
+        screen.click(CGPoint(x: x, y: y))
         screen.frame(size, scale: 1, time: screen.clock.now + 0.42)
         return picked.last
     }
 
-    private func thumb(_ screen: Screen, at time: Double) -> CGFloat? { screen.painter.stepThumbs.values.first?.state.position(at: time) }
+    private func thumb(_ screen: Screen, at time: Double) -> (position: CGFloat?, wake: Double?) {
+        guard RustHostedPage.rustOnly || screen.drawsRustPage else { return (screen.painter.stepThumbs.values.first?.state.position(at: time), screen.painter.wake) }
+        guard screen.drawsRustPage, var slider = screen.runtime.root else { XCTFail("No root on the page"); return (nil, nil) }
+        slider.forEachDescendant { if $0.kind == .stepSlider { slider = $0 } }
+        guard let page = screen.hostedPage, let id = page.handles([slider]).first?.id,
+              var value = page.observe([.string("stepThumb"), .int(id), .double(time)]) else { XCTFail("No step slider on the page"); return (nil, nil) }
+        return (value.double().map { CGFloat($0) }, value.double())
+    }
 
     private func drag(_ screen: Screen, _ points: [CGFloat]) {
         screen.down(CGPoint(x: points[0], y: 47), button: 0, clicks: 1, modifiers: 0)
@@ -52,13 +55,7 @@ final class StepSliderTests: XCTestCase {
         screen.frame(size, scale: 1, time: screen.clock.now + 0.42)
     }
 
-    private func shot(_ screen: Screen) throws -> Data {
-        return try pictureData(screen)
-    }
-
-    private func titles(_ count: Int, _ shown: [Int: String]) -> String {
-        "[" + (0..<count).map { "[\"title\": \"\(shown[$0] ?? "")\"]" }.joined(separator: ", ") + "]"
-    }
+    private func titles(_ count: Int, _ shown: [Int: String]) -> String { "[" + (0..<count).map { "[\"title\": \"\(shown[$0] ?? "")\"]" }.joined(separator: ", ") + "]" }
 
     func testAPressPicksTheNearestDrawnStep() throws {
         let screen = try open(#"["1h", "1d", "1w", "Never"]"#)
@@ -84,15 +81,15 @@ final class StepSliderTests: XCTestCase {
 
     func testTheThumbFollowsThePointerAndSnapsOnRelease() throws {
         let steps = #"[["label": "1h"], ["label": "1d"], ["label": "1w"], ["label": "Never"]]"#
-        let screen = try open(steps), first = try shot(screen), second = try shot(open(steps, value: 1))
+        let screen = try open(steps), first = try pictureData(screen), second = try pictureData(open(steps, value: 1))
         screen.down(CGPoint(x: 14, y: 30), button: 0, clicks: 1, modifiers: 0)
         screen.move(CGPoint(x: 90, y: 30), held: true)
-        let held = try shot(screen)
+        let held = try pictureData(screen)
         XCTAssertNotEqual(held, first)
         XCTAssertNotEqual(held, second)
         release(screen, 90)
         screen.frame(size, scale: 1, time: screen.clock.now + 2)
-        XCTAssertEqual(try shot(screen), second)
+        XCTAssertEqual(try pictureData(screen), second)
     }
 
     func testADisabledOrBusySliderDropsItsDrag() throws {
@@ -101,37 +98,36 @@ final class StepSliderTests: XCTestCase {
             drag(screen, [14, 201])
             screen.show(["locked": .bool(true)])
             screen.frame(size, scale: 1, time: 0)
-            XCTAssertNil(thumb(screen, at: 0), modifier)
+            XCTAssertNil(thumb(screen, at: 0).position, modifier)
             release(screen, 201)
             XCTAssertEqual(picked, [], modifier)
         }
     }
 
     func testAClickReportsItsStepOnceTheThumbHasSettled() throws {
-        GlassSetting.requested = .flat
-        defer { GlassSetting.requested = nil }
+        hold(GlassSetting.requested, .flat) { GlassSetting.requested = $0 }
         let screen = try open(#"["1h", "1d", "1w", "Never"]"#)
-        click(screen, 386)
+        screen.click(CGPoint(x: 386, y: 47))
         XCTAssertEqual(picked, [])
         screen.frame(size, scale: 1, time: 0.1)
-        let moving = try XCTUnwrap(thumb(screen, at: 0.1))
+        let moving = try XCTUnwrap(thumb(screen, at: 0.1).position)
         XCTAssertGreaterThan(moving, 1)
         XCTAssertLessThan(moving, 2.5)
-        XCTAssertEqual(screen.painter.wake, 1.0 / 60)
+        XCTAssertEqual(thumb(screen, at: screen.clock.now).wake, 1.0 / 60)
         screen.frame(size, scale: 1, time: 0.36)
-        XCTAssertEqual(thumb(screen, at: 0.36), 3)
+        XCTAssertEqual(thumb(screen, at: 0.36).position, 3)
         XCTAssertEqual(picked, [])
         screen.frame(size, scale: 1, time: 0.42)
         XCTAssertEqual(picked, ["3"])
-        XCTAssertNil(screen.painter.wake)
+        XCTAssertNil(thumb(screen, at: screen.clock.now).wake)
     }
 
     func testReducedMotionMovesTheThumbAtOnceAndReportsAsLate() throws {
         hold(LoomStandardLibrary.reduceMotionOverride, true) { LoomStandardLibrary.reduceMotionOverride = $0 }
         let screen = try open(#"["1h", "1d", "1w", "Never"]"#)
-        click(screen, 386)
+        screen.click(CGPoint(x: 386, y: 47))
         screen.frame(size, scale: 1, time: 0)
-        XCTAssertEqual(thumb(screen, at: 0), 3)
+        XCTAssertEqual(thumb(screen, at: 0).position, 3)
         screen.frame(size, scale: 1, time: 0.41)
         XCTAssertEqual(picked, [])
         screen.frame(size, scale: 1, time: 0.42)
@@ -143,7 +139,7 @@ final class StepSliderTests: XCTestCase {
             for up in [false, true] {
                 picked = []
                 let screen = try open(#"["1h", "1d", "1w", "Never"]"#)
-                click(screen, 386)
+                screen.click(CGPoint(x: 386, y: 47))
                 screen.frame(size, scale: 1, time: 0.1)
                 if keyboard {
                     screen.key("tab", modifiers: 0)
@@ -160,10 +156,10 @@ final class StepSliderTests: XCTestCase {
 
     func testADisabledSliderDropsItsPendingClick() throws {
         let screen = try open(#"["1h", "1d", "1w", "Never"]"#, modifier: ".padding(h: 14, v: 12).disabled(locked)", meta: "state locked = false")
-        click(screen, 386)
+        screen.click(CGPoint(x: 386, y: 47))
         screen.show(["locked": .bool(true)])
         screen.frame(size, scale: 1, time: 0.2)
-        XCTAssertNil(thumb(screen, at: 0.2))
+        XCTAssertNil(thumb(screen, at: 0.2).position)
         screen.show(["locked": .bool(false)])
         screen.frame(size, scale: 1, time: 0.3)
         screen.frame(size, scale: 1, time: 0.5)
@@ -174,7 +170,7 @@ final class StepSliderTests: XCTestCase {
         for busyAt in [0.2, 0.42] {
             picked = []
             let screen = try open(#"["1h", "1d", "1w", "Never"]"#, modifier: ".padding(h: 14, v: 12).busy(saving)", change: "saving = true; ", meta: "state saving = false")
-            click(screen, 386)
+            screen.click(CGPoint(x: 386, y: 47))
             if busyAt < 0.42 { screen.show(["saving": .bool(true)]) }
             for time in [busyAt, 0.42, 1] {
                 screen.frame(size, scale: 1, time: time)
@@ -193,7 +189,7 @@ final class StepSliderTests: XCTestCase {
 
     func testAClickTakenBackBeforeItsReportReportsNothing() throws {
         let screen = try open(#"["1h", "1d", "1w", "Never"]"#)
-        click(screen, 386)
+        screen.click(CGPoint(x: 386, y: 47))
         XCTAssertNil(press(screen, 14))
     }
 
@@ -209,14 +205,14 @@ final class StepSliderTests: XCTestCase {
         screen.clock.uptime = { 0 }
         screen.emitted = { [unowned self] in picked.append("\($0) \($1.map(\.text).joined())"); return true }
         screen.frame(size, scale: 1, time: 0)
-        click(screen, 386)
+        screen.click(CGPoint(x: 386, y: 47))
         screen.frame(size, scale: 1, time: 0.1)
-        click(screen, 200, 117)
+        screen.click(CGPoint(x: 200, y: 117))
         screen.frame(size, scale: 1, time: 0.45)
         XCTAssertEqual(picked, ["first 2"])
         screen.frame(size, scale: 1, time: 0.6)
         XCTAssertEqual(picked, ["first 2", "second 1"])
-        click(screen, 386, 117)
+        screen.click(CGPoint(x: 386, y: 117))
         screen.show(["shown": .bool(false)])
         screen.frame(size, scale: 1, time: 0.8)
         screen.frame(size, scale: 1, time: 2)
@@ -224,17 +220,16 @@ final class StepSliderTests: XCTestCase {
     }
 
     func testARefusedStepCanBePickedAgain() throws {
-        GlassSetting.requested = .flat
-        defer { GlassSetting.requested = nil }
+        hold(GlassSetting.requested, .flat) { GlassSetting.requested = $0 }
         let screen = try open(#"["1h", "1d", "1w", "Never"]"#, change: "")
         XCTAssertEqual(press(screen, 386), "3")
         XCTAssertEqual(press(screen, 386), "3")
         XCTAssertEqual(press(screen, 14), "0")
         XCTAssertEqual(press(screen, 386), "3")
-        XCTAssertEqual(try XCTUnwrap(screen.painter.wake), 1, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(thumb(screen, at: screen.clock.now).wake), 1, accuracy: 0.001)
         XCTAssertEqual(screen.accessNodes().first?.value, "Never")
         screen.frame(size, scale: 1, time: 3)
-        XCTAssertNil(screen.painter.wake)
+        XCTAssertNil(thumb(screen, at: screen.clock.now).wake)
         XCTAssertEqual(screen.accessNodes().first?.value, "1h")
         XCTAssertEqual(press(screen, 386), "3")
     }
@@ -282,12 +277,12 @@ final class StepSliderTests: XCTestCase {
         let pictures = try [
             make(titles(3, [:])), make(titles(3, [:]), value: 1), make(titles(4, [:])), make(#"["A", "B", "C"]"#), make(markers),
             make(markers, meta: #"meta tokens = ["text": "accent"]"#), make(markers, meta: #"meta tokens = ["card": "accent"]"#),
-        ].map(shot)
+        ].map { try pictureData($0) }
         XCTAssertEqual(Set(pictures).count, pictures.count)
     }
 
     func testCrowdedStepsKeepTheirTitles() throws {
-        let pictures = try [[:], [0: "First"], [100: "Last"], [0: "First", 50: "Middle", 100: "Last"]].map { try shot(make(titles(101, $0))) }
+        let pictures = try [[:], [0: "First"], [100: "Last"], [0: "First", 50: "Middle", 100: "Last"]].map { try pictureData(make(titles(101, $0))) }
         XCTAssertEqual(Set(pictures).count, pictures.count)
     }
 
@@ -297,7 +292,7 @@ final class StepSliderTests: XCTestCase {
     }
 
     private func inks(_ screen: Screen, in parts: [ClosedRange<Double>]) throws -> [(columns: ClosedRange<Int>, pixels: [[UInt8]])] {
-        let picture = try XCTUnwrap(TestPNG.decode(shot(screen))), band = 0..<30 * (picture.width / Int(size.width))
+        let picture = try XCTUnwrap(TestPNG.decode(pictureData(screen))), band = 0..<30 * (picture.width / Int(size.width))
         func pixel(_ x: Int, _ y: Int) -> [UInt8] { Array(picture.rgba[(y * picture.width + x) * 4..<(y * picture.width + x) * 4 + 4]) }
         let page = pixel(0, 0)
         return try parts.map { part in
@@ -331,7 +326,7 @@ final class StepSliderTests: XCTestCase {
     func testRightToLeftTitlesKeepTheirDistanceToTheOtherEdge() throws {
         let steps = #"["Rag", "", "Forever"]"#, halves = [0...0.5, 0.5...1.0]
         let left = try inks(make(steps), in: halves), right = try inks(make(steps, rightToLeft: true), in: halves)
-        let last = try XCTUnwrap(TestPNG.decode(shot(make(steps)))).width - 1
+        let last = try XCTUnwrap(TestPNG.decode(pictureData(make(steps)))).width - 1
         for (title, mirrored) in [(left[0], right[1]), (left[1], right[0])] {
             XCTAssertEqual(mirrored.columns.lowerBound, last - title.columns.upperBound, accuracy: 2)
             XCTAssertEqual(mirrored.columns.upperBound, last - title.columns.lowerBound, accuracy: 2)
@@ -344,7 +339,7 @@ final class StepSliderTests: XCTestCase {
     func testALeftToRightPartOfARightToLeftPageKeepsItsSteps() throws {
         func open(_ modifier: String, rightToLeft: Bool) throws -> Data {
             let source = ##"VStack { StepSlider(value: 1, steps: ["Rag", "", "Forever"]).padding(h: 14, v: 12).fillWidth() }.fillWidth()"## + modifier
-            return try shot(Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:], rightToLeft: rightToLeft))
+            return try pictureData(Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:], rightToLeft: rightToLeft))
         }
         let left = try open("", rightToLeft: false)
         XCTAssertEqual(try open(".layoutDirection(.leftToRight)", rightToLeft: true), left)

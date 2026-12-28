@@ -22,15 +22,14 @@ final class RowMotionTests: XCTestCase {
     }
 
     private func makeView(_ fixture: String, state: [String: Value] = [:]) throws -> LoomView {
-        let view = LoomView(document: try LoomCompiler.compile(Self.fixture(fixture)), context: LoomUIContext(theme: .light, localize: { $0 }),
-                            initialState: state, frame: NSRect(x: 0, y: 0, width: 200, height: 200), trust: .app)
+        let view = try loomView(Self.fixture(fixture), width: 200, height: 200, state: state, trust: .app)
         view.structuralAnimation = 0
         view.updateNow()
         return view
     }
 
     private func layer(_ id: String, in view: LoomView) throws -> CALayer {
-        try XCTUnwrap(view.element(id: id)?.renderObject as? CALayer, id)
+        try XCTUnwrap(view.rustPage?.layers(id: id).first, id)
     }
 
     private func change(_ state: [String: Int], in view: LoomView, _ motion: LoomRowMotion, _ plan: LoomRowMotionPlan, reshaping: Set<AnyHashable> = []) {
@@ -44,8 +43,8 @@ final class RowMotionTests: XCTestCase {
         try makeView("row-motion-list", state: ["rows": .list(rows.map(Value.int))])
     }
 
-    private func targets(_ view: LoomView, root: CALayer, presented: Bool) -> [AnyHashable: LoomRowMotion.Target] {
-        rows(view).compactMapValues { LoomRowMotion.drawnTarget(of: $0, view: view, root: root, presented: presented) }
+    private func targets(_ view: LoomView, root: CALayer) -> [AnyHashable: LoomRowMotion.Target] {
+        rows(view).compactMapValues { LoomRowMotion.drawnTarget(of: $0, view: view, root: root, presented: false, shownBy: view.captureLayers(of: $0)) }
     }
 
     private func rows(_ view: LoomView) -> [AnyHashable: Element] {
@@ -75,7 +74,7 @@ final class RowMotionTests: XCTestCase {
     func testAKeyedInsertSlidesTheSurvivorsAndFadesTheNewRow() throws {
         let view = try makeList([1, 2, 3])
         let root = try XCTUnwrap(view.layer)
-        let before = targets(view, root: root, presented: false)
+        let before = targets(view, root: root)
         let motion = LoomRowMotion(policy: try policy())
         motion.scheduleRestore = { _, work in work() }
         motion.begin(view: view, rows: { self.rows(view) })
@@ -83,7 +82,7 @@ final class RowMotionTests: XCTestCase {
         view.updateNow()
         motion.end(LoomRowMotionPlan(slides: true, fadeIn: [0]), view: view, rows: { self.rows(view) })
 
-        let after = targets(view, root: root, presented: false)
+        let after = targets(view, root: root)
         for id in 1 ... 3 {
             let was = try XCTUnwrap(before[AnyHashable(id)])
             let now = try XCTUnwrap(after[AnyHashable(id)])
@@ -168,7 +167,7 @@ final class RowMotionTests: XCTestCase {
         XCTAssertEqual(time.timingFunction, CAMediaTimingFunction(name: .linear))
         XCTAssertEqual(try top("time"), start, accuracy: 0.5)
         XCTAssertEqual(abs(try top("time", shown: false) - start), 30, accuracy: 0.5)
-        XCTAssertNotNil(try layer("mark", in: view).animation(forKey: "position"))
+        XCTAssertNotNil(try layer("mark", in: view).animation(forKey: "transform.translation.y"))
         for id in ["text", "more", "mark"] { XCTAssertNil(try slide(id), id) }
 
         change(["head": 10], in: view, motion, plan, reshaping: [1])

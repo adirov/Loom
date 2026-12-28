@@ -414,10 +414,6 @@ extension RowSwipes {
         }
     }
 
-    func answer(_ call: LoomRustSwipe.Call, on e: Element) {
-        if let action = call.isReport ? e.style.onReveal : e.style.onSwipe { perform(action, e, [call.argument]) }
-    }
-
     private func known(_ row: LoomRustSwipe) -> RowSwipe? { ([open] + closing).lazy.compactMap { $0 }.first { $0.rustId == row.id && $0.direction == row.run.direction } }
 }
 #endif

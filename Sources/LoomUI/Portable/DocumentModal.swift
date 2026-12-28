@@ -303,6 +303,11 @@ public final class LoomDocumentModal: NSObject {
         (host as? LoomView)?.documentTextInput ?? host
     }
 
+    package static func allowsKeys(_ view: LoomView) -> Bool {
+        guard let window = view.window else { return true }
+        return stack.last { $0.blocksContentInteraction && $0.isPresented(in: window) }?.contains(view) ?? true
+    }
+
     private var activeModal: LoomDocumentModal? {
         Self.stack.last { $0.blocksContentInteraction && $0.isPresented(in: stage.window) }
     }

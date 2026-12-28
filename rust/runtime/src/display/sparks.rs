@@ -1,3 +1,4 @@
+mod sprite;
 use super::effects::Fields;
 use super::theme::{Ink, Rgba, Theme};
 use super::timing::MotionLimits;
@@ -58,6 +59,8 @@ pub(super) struct Emitter {
     keys: Vec<ColorKeyframe>,
     inks: Vec<Ink>,
     playing: bool,
+    sprite: Option<Box<sprite::Sprite>>,
+    pub(super) additive: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -81,6 +84,7 @@ pub(super) struct Flow {
     runs: Vec<Run>,
     sources: Vec<(f64, Area)>,
     since: f64,
+    simulation: Option<Box<sprite::Simulation>>,
     playing: bool,
 }
 
@@ -134,17 +138,13 @@ impl Emitter {
     ) -> Result<Option<Self>> {
         if !matches!(fields.record, Value::Record(_))
             || fields.input("style")?.text() == Some("spoiler")
-            || fields.input("renderMode")?.text() == Some("additive")
-            || fields.input("engine")?.text() == Some("spritekit")
         {
             return Ok(None);
         }
+        let sprite = fields.input("engine")?.text() == Some("spritekit");
+        let additive = fields.input("renderMode")?.text() == Some("additive");
         let burst = rules::burst_duration(fields.input("duration")?.finite(), limits.duration);
-        let cap = if *limits == MotionLimits::UNTRUSTED {
-            300
-        } else {
-            1500
-        };
+        let cap = limits.particles;
         let mut inks = Vec::new();
         let mut keys = Vec::new();
         if let Some(colors) = fields.list("colors")?
@@ -167,7 +167,7 @@ impl Emitter {
         }
         let own = [fields.record];
         let records = match fields.list("cells")? {
-            Some(cells) if !cells.is_empty() => &cells[..cells.len().min(CELLS)],
+            Some(cells) if !sprite && !cells.is_empty() => &cells[..cells.len().min(CELLS)],
             _ => &own[..],
         };
         let mut cells = Vec::with_capacity(records.len());
@@ -194,7 +194,7 @@ impl Emitter {
             let names = [cell.input("image")?, fields.input("image")?];
             let art = names.iter().find_map(|name| name.text()).or(image).unwrap_or("");
             let spin = [rules::radians(n("spin", 0.)?), rules::radians(n("spinRange", 0.)?)];
-            if art.ends_with(".sks") || !art.is_empty() && spin != [0.; 2] {
+            if art.ends_with(".sks") || !sprite && !art.is_empty() && spin != [0.; 2] {
                 return Ok(None);
             }
             cells.push(Cell {
@@ -218,21 +218,26 @@ impl Emitter {
                 art: (!art.is_empty()).then(|| art.into()),
             });
         }
-        let mut rates: Vec<_> = cells.iter().map(|cell| cell.rates).collect();
-        rules::configure_cells(
-            &mut rates,
-            limits.duration,
-            cap as f64,
-            None,
-            None,
-            burst,
-            |cell| cell.lifetime + cell.lifetime_range,
-        );
-        for (cell, rates) in cells.iter_mut().zip(rates) {
-            cell.rates = rates;
-        }
+        let sprite = if sprite {
+            Some(Box::new(sprite::Sprite::read(fields, &mut cells[0], cap, limits.duration, theme.dark)?))
+        } else {
+            let mut rates: Vec<_> = cells.iter().map(|cell| cell.rates).collect();
+            rules::configure_cells(
+                &mut rates,
+                limits.duration,
+                cap as f64,
+                None,
+                None,
+                burst,
+                |cell| cell.lifetime + cell.lifetime_range,
+            );
+            for (cell, rates) in cells.iter_mut().zip(rates) {
+                cell.rates = rates;
+            }
+            None
+        };
         Ok(Some(Self {
-            seed,
+            seed, sprite, additive,
             shape: match fields.input("shape")?.text() {
                 Some("circle" | "sphere") => Shape::Circle,
                 Some("rectangle" | "cuboid") => Shape::Rectangle,
@@ -259,8 +264,14 @@ impl Emitter {
         }))
     }
 
+    pub(super) fn is_sprite(&self) -> bool { self.sprite.is_some() }
+
+    pub(super) fn textures(&self) -> Vec<(&str, f64)> {
+        self.cells.iter().map(|cell| (cell.art.as_deref().unwrap_or(""), cell.size)).collect()
+    }
+
     pub(super) fn loops_image(&self) -> bool {
-        self.playing && self.burst.is_none() && matches!(self.cells.as_slice(), [cell] if cell.art.is_some())
+        self.sprite.is_none() && !self.additive && self.playing && self.burst.is_none() && matches!(self.cells.as_slice(), [cell] if cell.art.is_some())
     }
 
     pub(super) fn is_plain(&self) -> bool {
@@ -286,7 +297,8 @@ impl Emitter {
             (a.rates, a.size, a.velocity, a.angle, a.acceleration, a.spin, a.scale, a.alpha, a.spread, &a.art)
                 == (b.rates, b.size, b.velocity, b.angle, b.acceleration, b.spin, b.scale, b.alpha, b.spread, &b.art)
         };
-        self.seed == other.seed
+        self.seed == other.seed && self.sprite == other.sprite && self.additive == other.additive
+            && (self.sprite.is_none() || self.keys == other.keys && self.cells == other.cells)
             && (self.shape, self.mode, self.burst, self.cap) == (other.shape, other.mode, other.burst, other.cap)
             && self.inks == other.inks
             && self.keys.iter().map(|key| key.time).eq(other.keys.iter().map(|key| key.time))
@@ -342,7 +354,7 @@ impl Emitter {
 
 impl Flow {
     pub(super) fn new(emitter: Arc<Emitter>, now: f64) -> Self {
-        Self { emitter, runs: Vec::new(), sources: Vec::new(), since: now, playing: false }
+        Self { simulation: emitter.is_sprite().then(Box::default), emitter, runs: Vec::new(), sources: Vec::new(), since: now, playing: false }
     }
 
     fn take(&mut self, emitter: &Arc<Emitter>, now: f64) {
@@ -353,11 +365,15 @@ impl Flow {
         }
     }
 
-    pub(super) fn update(&mut self, emitter: &Arc<Emitter>, size: [f64; 2], now: f64) {
+    pub(super) fn update(&mut self, emitter: &Arc<Emitter>, size: [f64; 2], now: f64, base: Rgba) {
         if !now.is_finite() {
             return;
         }
         self.take(emitter, now);
+        if let (Some(simulation), Some(sprite)) = (&mut self.simulation, &emitter.sprite) {
+            simulation.update(emitter, sprite, size, now - self.since, base);
+            return;
+        }
         if emitter.playing && !self.playing {
             let base = self.runs.last().map_or(0., |run| run.base + run.length);
             let length = emitter.burst.unwrap_or(f64::INFINITY);
@@ -400,6 +416,7 @@ impl Flow {
     }
 
     pub(super) fn reaches(&self, frame: crate::model::Frame, clip: crate::model::Frame) -> bool {
+        if self.simulation.is_some() { return true; }
         let reach = self.emitter.cells.iter().map(|cell| cell.motion().0).fold(0., f64::max);
         self.sources.iter().any(|(_, area)| {
             let [x, y] = area.center;
@@ -414,6 +431,9 @@ impl Flow {
     pub(super) fn emit(&self, base: Rgba, now: f64, mut paint: impl FnMut(Spark) -> bool) -> Option<f64> {
         if !now.is_finite() {
             return None;
+        }
+        if let Some(simulation) = &self.simulation {
+            return simulation.emit(paint);
         }
         let emitter = &*self.emitter;
         let mut live = false;
@@ -496,8 +516,9 @@ impl Flow {
         let is_emitting = self.playing
             && emitter.cells.iter().any(|cell| cell.rates.birth_rate > 0.)
             && self.runs.last().is_some_and(|run| now < run.from + run.length);
+        let short_burst = is_emitting && emitter.burst.is_some_and(|duration| duration < SLOW_FRAME);
         (live || is_emitting)
-            .then(|| if emitter.cells.iter().all(|cell| cell.motion().1) { SLOW_FRAME } else { FRAME })
+            .then(|| if !short_burst && emitter.cells.iter().all(|cell| cell.motion().1) { SLOW_FRAME } else { FRAME })
     }
 }
 
@@ -527,8 +548,16 @@ impl Emission {
         self.runs = runs;
     }
 
+    pub(super) fn unseen(&mut self) {
+        if self.flow.emitter.is_sprite() { self.runs = false; }
+    }
+
     pub(super) fn advance(&mut self, emitter: &Arc<Emitter>, time: f64, runs: bool) -> f64 {
+        let previous = self.now;
         self.move_to(time, runs);
+        if emitter.is_sprite() && self.now < previous {
+            self.flow = Flow::new(emitter.clone(), self.now);
+        }
         self.flow.take(emitter, self.now);
         self.now - self.flow.since
     }
@@ -542,6 +571,7 @@ mod tests {
     fn emitter() -> Emitter {
         Emitter {
             seed: rules::seed(b"test"),
+            sprite: None, additive: false,
             shape: Shape::Point,
             mode: Mode::Surface,
             placement: [None; 4],
@@ -573,7 +603,7 @@ mod tests {
     fn flow(emitter: Emitter, frame: Frame) -> Flow {
         let emitter = Arc::new(emitter);
         let mut flow = Flow::new(emitter.clone(), 0.);
-        flow.update(&emitter, [frame.width, frame.height], 0.);
+        flow.update(&emitter, [frame.width, frame.height], 0., [1.; 4]);
         flow
     }
 
@@ -654,8 +684,8 @@ mod tests {
         let paused = Arc::new(Emitter { playing: false, ..emitter_like(&playing) });
         let size = [20., 40.];
         let mut flow = Flow::new(playing.clone(), 0.);
-        flow.update(&playing, size, 0.);
-        flow.update(&paused, size, 0.6);
+        flow.update(&playing, size, 0., [1.; 4]);
+        flow.update(&paused, size, 0.6, [1.; 4]);
         let ages = |flow: &Flow, now| {
             let mut found = vec![];
             let more = flow.emit([1.; 4], now, |spark| {
@@ -666,10 +696,10 @@ mod tests {
         };
         assert_eq!(ages(&flow, 0.75), (vec![0.75, 0.5, 0.25], true));
         assert_eq!(ages(&flow, 2.), (vec![], false));
-        flow.update(&playing, size, 2.);
+        flow.update(&playing, size, 2., [1.; 4]);
         let (found, more) = ages(&flow, 2.2);
         assert!(more && found.len() == 1 && (found[0] - 0.05).abs() < 1e-9);
-        flow.update(&playing, size, -1.);
+        flow.update(&playing, size, -1., [1.; 4]);
         assert_eq!(ages(&flow, -1.), (vec![0.], true));
     }
 
@@ -689,8 +719,8 @@ mod tests {
         second.placement = [Some(1.), Some(0.), None, None];
         let (first, second) = (Arc::new(first), Arc::new(second));
         let mut flow = Flow::new(first.clone(), 0.);
-        flow.update(&first, [100., 100.], 0.);
-        flow.update(&second, [100., 100.], 0.3);
+        flow.update(&first, [100., 100.], 0., [1.; 4]);
+        flow.update(&second, [100., 100.], 0.3, [1.; 4]);
         let mut spots = vec![];
         flow.emit([1.; 4], 0.5, |spark| {
             spots.push(spark.spot[0]);

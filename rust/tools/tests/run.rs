@@ -133,13 +133,14 @@ fn run_records_what_a_scenario_does() {
         ("later", vec!["result shop.stock 7", "state left 7 5"]),
     ];
     for (scenario, expected) in cases {
+        let reported = journal_path_before_write(&output);
         let text = run(scenario).unwrap();
         let expected = [&OPENING[..], &expected[..]].concat();
         let count = expected.len();
         assert_eq!(lines(&output), expected, "{scenario}");
         assert_eq!(
             text,
-            format!("Recorded {count} entries in {}", output.display())
+            format!("Recorded {count} entries in {}", reported.display())
         );
     }
     let message = "shop.load: mock responses exhausted at call 2";
@@ -149,6 +150,64 @@ fn run_records_what_a_scenario_does() {
         command(&[file("page.loom")], Fonts::Fixed).unwrap_err(),
         "loomc run requires --journal <out.json>"
     );
+    fs::remove_dir_all(root).unwrap();
+}
+
+fn journal_path_before_write(path: &Path) -> std::path::PathBuf {
+    if cfg!(target_os = "macos")
+        && let Ok(tail) = path.strip_prefix("/private")
+        && let Ok(destination) = path.canonicalize()
+    {
+        let alias = Path::new("/").join(tail);
+        if alias.canonicalize().is_ok_and(|p| p == destination) {
+            return alias;
+        }
+    }
+    path.to_owned()
+}
+
+#[cfg(unix)]
+#[test]
+fn run_reports_the_journal_path_before_each_write() {
+    let root = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("loom-run-path-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(root.join("actual")).unwrap();
+    std::os::unix::fs::symlink("actual", root.join("linked dir")).unwrap();
+    let page = root.join("page.loom");
+    fs::write(&page, "Spacer()").unwrap();
+    for (requested, output, json_output) in [
+        ("actual/../actual/plain.json", "actual/plain.json", false),
+        ("linked dir/out.json", "linked dir/out.json", true),
+    ] {
+        let mut args = vec![
+            page.to_str().unwrap().to_owned(),
+            "--journal".into(),
+            root.join(requested).to_str().unwrap().to_owned(),
+        ];
+        if json_output {
+            args.push("--json".into());
+        }
+        let output = root.join(output);
+        for written in [false, true] {
+            assert_eq!(output.exists(), written);
+            let expected = journal_path_before_write(&output);
+            let text = command(&args, Fonts::Fixed).unwrap();
+            if json_output {
+                let result = json::parse(&text).unwrap();
+                assert_eq!(result.string("journal"), expected.to_str());
+                assert_eq!(result.integer("entries"), Some(0));
+            } else {
+                assert_eq!(
+                    text,
+                    format!("Recorded 0 entries in {}", expected.display())
+                );
+            }
+            assert!(lines(&output).is_empty());
+        }
+    }
     fs::remove_dir_all(root).unwrap();
 }
 

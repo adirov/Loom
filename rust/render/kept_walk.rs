@@ -10,6 +10,7 @@ use crate::desktop::{
 use gpui::{Bounds, Pixels};
 use loom_render::{
     drawing::{Command, Effect, Scene, Step},
+    planes::Part,
     runtime::{Bindings, KeptRange, Op},
 };
 use std::{cell::RefCell, ops::Range};
@@ -70,7 +71,7 @@ pub(in super::super) struct KeptWalk<'a> {
 }
 
 impl<'a> KeptWalk<'a> {
-    pub(in super::super) fn new(scene: &'a Scene, resources: &dyn Bindings, last: &'a Rows, mut now: Rows, surface: Surface, session: u64) -> Self {
+    pub(in super::super) fn new(scene: &'a Scene, resources: &dyn Bindings, last: &'a Rows, mut now: Rows, surface: Surface, session: u64, part: Option<Part<'_>>) -> Self {
         now.clear();
         now.kept.clear();
         now.drawn = Some((surface, session));
@@ -81,7 +82,7 @@ impl<'a> KeptWalk<'a> {
             && scene.exits.samples.is_empty()
             && !scene.exits.sources.iter().any(|source| source.is_unseen);
         if is_plain && last.drawn == now.drawn {
-            now.kept.extend(scene.kept_since(last.turn).iter().filter(|kept| resources.keeps(kept.first..kept.first + kept.count)));
+            now.kept.extend(scene.kept_since(last.turn).iter().filter(|kept| resources.keeps(kept.first..kept.first + kept.count) && !part.is_some_and(|part| part.cuts(kept.first as usize..(kept.first + kept.count) as usize))));
         }
         Self { last, now }
     }

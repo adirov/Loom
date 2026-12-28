@@ -26,7 +26,7 @@ def compare(swift, rust):
         ([op("set",parameter="0",value='"Hi 🐝"')],None),([op("doesNotExist")],None),([add]*65,None),
         ([op("replace",offset=str(len(base.split('Text("Other")')[0].encode("utf-16-le"))//2),old='Text("Other").id("other")',value='Text("New")')],None),
     ]
-    total=equal=0
+    total=equal=successful_writes=0
     with tempfile.TemporaryDirectory() as tmp:
         root=Path(tmp)
         for i,(edits,output) in enumerate(cases):
@@ -45,10 +45,18 @@ def compare(swift, rust):
                 total+=1
                 if a==b:
                     equal+=1
+                    if output == "edited.loom":
+                        if (a[0] == 0 and b".padding(8)" in a[3].get(output, b"")
+                                and a[3].get("card.loom") == base.encode("utf-8")
+                                and a[3].get("other.loom") == b'Text("Other")\n'):
+                            successful_writes += 1
+                        else:
+                            print(i, flags, "positive edit did not write the edited screen")
                 else:
                     print(i,flags,a[:3],b[:3])
     print(f"{equal}/{total} identical structural edit transcripts and files")
-    return equal==total
+    print(f"{successful_writes}/2 successful output-file controls")
+    return equal==total and successful_writes==2
 
 
 if __name__=="__main__":

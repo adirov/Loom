@@ -167,6 +167,43 @@ fn emitter_stage(nodes: &str, trust: Trust) -> (Vec<u8>, DocumentScene) {
 }
 
 #[test]
+fn unchanged_emitters_keep_their_images_when_scene_ticks_stop() {
+    let bytes = compile(
+        r#"state spinning = true
+        state image = "gold"
+        Scene3D(ticks: spinning) {
+            Emitter3D(image: "dust", rate: 4, life: 3, warmUp: 1)
+            Emitter3D(image: image, rate: 5, life: 3, warmUp: 1)
+        }.frame(width: 96, height: 96)"#,
+    );
+    let mut session = Session::open(
+        decode(&bytes, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let root = DocumentScene::containers(&session, 0, None, 4)[0];
+    let mut scene = DocumentScene::new(Trust::App);
+    for (events, expected) in [
+        (vec![], ["dust", "gold"]),
+        (
+            vec![Event::Set(SlotId(0), Input::Bool(false))],
+            ["dust", "gold"],
+        ),
+        (
+            vec![Event::Set(SlotId(1), Input::Text("silver"))],
+            ["dust", "silver"],
+        ),
+    ] {
+        session.step(&events).unwrap();
+        let frame = scene
+            .frame_session(&session, 1, root, 0.1, [96.; 2], &mut NoPhysics, &mut Rest)
+            .unwrap();
+        assert_eq!(frame.snapshot.emitters().count(), 2);
+        assert_eq!(scene.emitter_images().collect::<Vec<_>>(), expected);
+    }
+}
+
+#[test]
 #[allow(non_snake_case)]
 fn testClippedParticlesLeaveRoomForVisibleOnes() {
     let (bytes, mut scene) = emitter_stage(

@@ -3,6 +3,25 @@ use loom_tools::{json, protocol::Fields, runner::graph::command};
 use std::fs;
 
 #[test]
+fn finds_pages_directly_under_sources_and_in_named_targets() {
+    let root = std::env::temp_dir().join(format!("graph-calls-{}", std::process::id()));
+    let flat = root.join("packages/Calls/Sources/Loom");
+    let nested = root.join("packages/Chat/Sources/Chat/Loom");
+    for folder in [&flat, &nested] {
+        fs::create_dir_all(folder).unwrap();
+    }
+    for name in ["call.peer", "call.peer.mock", "call.peer.test"] {
+        fs::write(flat.join(format!("{name}.loom")), r#"Text("Call")"#).unwrap();
+    }
+    fs::write(nested.join("chat.loom"), r#"Text("Chat")"#).unwrap();
+    let pages = loom_tools::files::screens(&root, true);
+    fs::remove_dir_all(&root).unwrap();
+    assert_eq!(pages.len(), 2);
+    assert_eq!(pages["call.peer"], flat.join("call.peer.loom"));
+    assert_eq!(pages["chat"], nested.join("chat.loom"));
+}
+
+#[test]
 fn inspects_screen_edges_reverse_users_pagination_and_errors() {
     let root = std::env::temp_dir().join(format!("graph-shop-{}", std::process::id()));
     let loom = root.join("packages/Shop/Sources/Shop/Loom");

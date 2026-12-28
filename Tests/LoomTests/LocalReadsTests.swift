@@ -42,7 +42,15 @@ final class LocalReadsTests: XCTestCase {
         XCTAssertEqual(summaries.picked(0, from: [row, .string("text")]), [.null, .string("text")])
     }
 
-    func testPagesOfTheRepositoryGiveTheSameResultsWithNarrowedLocals() throws {
+    func testARowIsBuiltWithoutHandingOverTheListsAroundIt() throws {
+        let document = try LoomCompiler.compile("state big = []\nVStack { for r in [\"one\"] key r { let a = big\nlet b = big\nlet c = big\nText(r).opacity(count(a) + count(b) + count(c)) } }")
+        let big = Value.list((0..<6).map { .string(String(repeating: "\($0)", count: 1_000_000)) })
+        let runtime = LoomRuntime(document: document, initialState: ["big": big], trust: .app)
+        func texts(_ e: Element) -> [String] { [e.style.rawText] + e.children.flatMap(texts) }
+        XCTAssertTrue(texts(runtime.root).contains("one"), "a packet over 16 MB is refused and the text stays empty")
+    }
+
+    func testPagesOfTheRepositoryGiveTheSameResultsWithNarrowedValues() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         var pages = 0, expressions = 0, compared = 0, full = 0, narrowed = 0, differing: [String] = []
         for folder in ["Tests/Fixtures", "Devkit/desktop/fixtures", "Devkit/desktop/demo", "Benchmarks/LoomLayoutBench/Scenes",
@@ -57,9 +65,8 @@ final class LocalReadsTests: XCTestCase {
                     if case let .local(local) = instruction { return max(most, Int(local) + 1) }
                     return most
                 }
-                guard count > 0, count <= 255 else { continue }
-                let lean = RustExpressions(exprs, slots: slots.count)
-                let whole = RustExpressions(exprs, slots: slots.count, narrowsLocals: false)
+                guard count <= 255 else { continue }
+                let program = RustExpressions(exprs, slots: slots.count)
                 let summaries = LocalReadSummaries(exprs)
                 for index in exprs.indices {
                     var seen: Set<Int> = [index], queue = [index], names: Set<String> = []
@@ -88,12 +95,13 @@ final class LocalReadsTests: XCTestCase {
                     }
                     for seed in 0..<6 {
                         let locals = (0..<count).map { invented(seed * 13 + $0, 3) }
+                        let state = slots.indices.map { invented(seed * 17 + $0 + 5, 3) }
                         var before = 0, after = 0
-                        let expected = whole.evaluate(Int32(index), slots: slots, locals: locals, env: nil, work: &before, app: true)
-                        let got = lean.evaluate(Int32(index), slots: slots, locals: locals, env: nil, work: &after, app: true)
+                        let read = summaries.picked(index, from: locals), expected = program.evaluate(Int32(index), slots: state, locals: locals, env: nil, work: &before, app: true)
+                        let got = program.evaluate(Int32(index), slots: state, locals: read, env: nil, work: &after, app: true)
                         compared += 1
                         full += LoomRustPacket(.list(locals)).bytes.count
-                        narrowed += LoomRustPacket(.list(summaries.picked(index, from: locals))).bytes.count
+                        narrowed += LoomRustPacket(.list(read)).bytes.count
                         if String(describing: expected) != String(describing: got) || before != after {
                             differing.append("\(file.lastPathComponent) #\(index) seed \(seed): work \(before) \(after) \(exprs[index].code)")
                         }
@@ -101,7 +109,7 @@ final class LocalReadsTests: XCTestCase {
                 }
             }
         }
-        print("local reads: \(pages) pages, \(expressions) expressions with locals, \(compared) comparisons, bytes \(full) -> \(narrowed)")
+        print("local reads: \(pages) pages, \(expressions) expressions, \(compared) comparisons, bytes \(full) -> \(narrowed)")
         XCTAssertGreaterThan(compared, 1000)
         XCTAssertTrue(differing.isEmpty, "\(differing.count): \(differing.prefix(10).joined(separator: "\n"))")
     }

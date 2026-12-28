@@ -1,3 +1,4 @@
+use super::super::sounds::player;
 use loom_win32_shell::hello::ensure_apartment;
 use safer_ffi::prelude::*;
 use std::{
@@ -145,8 +146,7 @@ fn to_planes(bgra: &[u8], [width, height]: [usize; 2], planes: &mut [u8]) {
 
 fn open(path: &str, number: u32, steps: &Sender<Step>, waits: &Arc<AtomicBool>) -> Result<MediaPlayer> {
     let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(path))?.join()?;
-    let player = MediaPlayer::new()?;
-    player.CommandManager()?.SetIsEnabled(false)?;
+    let player = player()?;
     player.SetAutoPlay(false)?;
     player.SetIsVideoFrameServerEnabled(true)?;
     let tell = |step: fn(u32) -> Step| {

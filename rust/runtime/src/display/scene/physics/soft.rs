@@ -23,6 +23,7 @@ pub(in crate::display) struct Spec {
     tear: f32,
     damping: f32,
     pinned: bool,
+    drag: bool,
     gravity: f32,
     sides: super::Sides,
     name: Arc<str>,
@@ -42,6 +43,7 @@ impl Spec {
             tear: number(f, "tear", 0., 0., 20.)?,
             damping: number(f, "linearDamping", 4., 0., 60.)?,
             pinned: flag(f, "pinned", false)?,
+            drag: flag(f, "drag", false)?,
             gravity: number(f, "gravityScale", 1., -10., 10.)?,
             sides: super::Sides::read(f)?,
             name: name.into(),
@@ -61,6 +63,7 @@ impl Spec {
             tear: 0.,
             damping: 4.,
             pinned: false,
+            drag: false,
             gravity: 1.,
             sides: super::Sides::all(),
             name: "".into(),
@@ -75,6 +78,7 @@ impl Spec {
 pub(super) struct Soft {
     pub(super) id: InstanceId,
     pub(super) drawn: bool,
+    pub(super) shift: [f64; 2],
     spec: Arc<Spec>,
     size: [f64; 2],
     body: ParticleBody,
@@ -99,6 +103,13 @@ impl Soft {
             self.shown.push([f64::from(point.x), f64::from(point.y)]);
         }
         self.center = sum / self.shown.len() as f32;
+    }
+
+    pub(super) fn name(&self) -> &str { &self.spec.name }
+
+    pub(super) fn drag(&mut self, point: Option<V3>) -> &str {
+        self.body.update_grab(point);
+        self.name()
     }
 
     pub(super) fn form(&self) -> Form<'_> {
@@ -197,6 +208,7 @@ impl Simulation {
             text.push('Z');
             text
         });
+        soft.shift = shift;
         Some(Placed { shift, outline })
     }
 
@@ -229,7 +241,7 @@ impl Simulation {
         });
         body.gravity_scale = spec.gravity;
         (body.category, body.mask) = spec.sides.bits(&mut self.names);
-        Some(Soft { id, drawn: true, spec: spec.clone(), size, body, center: V3::ZERO, shown: Vec::new() })
+        Some(Soft { id, drawn: true, shift: [0.; 2], spec: spec.clone(), size, body, center: V3::ZERO, shown: Vec::new() })
     }
 
     pub(super) fn step_softs(&mut self, elapsed: f64) {
@@ -344,18 +356,30 @@ impl Simulation {
         ))
     }
 
-    pub(super) fn hit_soft(&self, x: f32, y: f32) -> Option<&str> {
+    fn soft_at(&self, x: f32, y: f32) -> Option<usize> {
         let point = V3::new(x, y, 0.);
-        self.softs.iter().rev().find_map(|soft| {
-            let hit = if soft.body.kind == ParticleKind::Soft && contains(&soft.shown, f64::from(x), f64::from(y)) {
+        self.softs.iter().rposition(|soft| {
+            if soft.body.kind == ParticleKind::Soft && contains(&soft.shown, f64::from(x), f64::from(y)) {
                 true
             } else {
                 let reach = soft.body.radius + 7.;
                 soft.body.positions.iter().any(|&p| (p - point).len_sq() <= reach * reach)
-            };
-            hit.then_some(soft.spec.name.as_ref())
+            }
         })
     }
+
+    pub(super) fn hit_soft(&self, x: f32, y: f32) -> Option<&str> {
+        Some(&self.softs[self.soft_at(x, y)?].spec.name)
+    }
+
+    pub(super) fn begin_soft_drag(&mut self, p: V2) -> Option<(InstanceId, V3)> {
+        let at = self.soft_at(p.x, p.y)?;
+        let soft = &mut self.softs[at];
+        if !soft.spec.drag { return None; }
+        let offset = soft.body.begin_grab(V3::new(p.x, p.y, 0.), f32::MAX)?;
+        Some((soft.id, offset))
+    }
+
 
     pub(super) fn nearest_soft(&self, a: V2, b: V2, mask: u32, within: f32) -> Option<(f32, V2, String)> {
         let mut best: Option<(f32, V2, String)> = None;

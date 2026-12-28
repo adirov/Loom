@@ -356,19 +356,13 @@ final class FieldTests: DesktopTextTestCase {
             Rect().frame(width: 200, height: 40).onTap { emit("tap") }
         }
         """, size: size)
-        func click(_ y: CGFloat) {
-            screen.click(CGPoint(x: 20, y: y))
-        }
-        click(20)
-        XCTAssertEqual(screen.painter.field?.element?.style.id, "name")
-        let field = screen.painter.field
-        click(20)
-        XCTAssertTrue(screen.painter.field === field)
-        click(60)
-        XCTAssertNil(screen.painter.field)
-        click(20)
-        click(100)
-        XCTAssertNil(screen.painter.field)
+        func click(_ y: CGFloat) -> UInt32? { screen.click(CGPoint(x: 20, y: y)); return screen.editorSession }
+        let session = try XCTUnwrap(click(20))
+        XCTAssertEqual((screen.rustFieldElement ?? screen.painter.field?.element)?.style.id, "name")
+        XCTAssertEqual(click(20), session)
+        XCTAssertNil(click(60))
+        XCTAssertNotNil(click(20))
+        XCTAssertNil(click(100))
     }
 
     func testAPressAroundAnEmbeddedScreenEndsItsEditing() throws {

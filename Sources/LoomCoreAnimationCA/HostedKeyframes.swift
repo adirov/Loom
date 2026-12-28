@@ -422,28 +422,24 @@ public final class LoomRowMotion {
     private var captured: [AnyHashable: LoomRowCapture] = [:]
     private var ghosts: [AnyHashable: (image: CGImage, frame: CGRect)] = [:]
     private var fading: [AnyHashable: CALayer] = [:]
-    private var pending = LoomRowMotionPlan()
+    private var pending = LoomRowMotionPlan(), began = 0.0
     private var keepMargin = LoomRowKeepMargin()
     public var scheduleRestore: (TimeInterval, @escaping () -> Void) -> Void = { delay, work in
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
-    public init(policy: Policy) {
-        self.policy = policy
-    }
+    public init(policy: Policy) { self.policy = policy }
 
     public func begin<Host: LoomRowMotionHost>(view: Host?, removing: Set<AnyHashable> = [], reshaping: Set<AnyHashable> = [], targets: (Host, CALayer) -> [AnyHashable: Target]) {
         depth += 1
-        guard depth == 1 else { return }
-        guard let view, !view.isRescaling, let root = view.layer else { return }
+        guard depth == 1, let view, !view.isRescaling, let root = view.layer else { return }
         let targets = targets(view, root)
         guard !targets.isEmpty else { return }
+        began = CACurrentMediaTime()
         let margins = view.renderMargins
         if let raised = keepMargin.raise(margins.keep, to: view.bounds.height) { view.renderMargins = (margins.create, raised) }
         func frames(of layers: [CALayer], including include: (CALayer) -> Bool = { _ in true }) -> [ObjectIdentifier: CGRect] {
-            var result: [ObjectIdentifier: CGRect] = [:]
-            for layer in layers where include(layer) { result[ObjectIdentifier(layer)] = Self.frame(of: layer, presented: true, in: root) }
-            return result
+            layers.reduce(into: [:]) { if include($1) { $0[ObjectIdentifier($1)] = Self.frame(of: $1, presented: true, in: root) } }
         }
         for (id, target) in targets {
             let drawnFrames = target.hostedView == nil && !target.movesTogether ? frames(of: target.layers) {
@@ -481,9 +477,7 @@ public final class LoomRowMotion {
         let down = LoomRowMotionRuntimePlan.verticalDirection(isFlipped: view.isFlipped)
         let held = motion.anchor.flatMap { anchor in
             targets[anchor].flatMap { target in
-                captured[anchor]?.heldShift(to: target.frame, drawnBy: target.isLayerless && target.hostedView == nil ? target.layers : nil) {
-                    Self.frame(of: $0, presented: false, in: root)
-                }
+                captured[anchor]?.heldShift(to: target.frame, drawnBy: target.isLayerless && target.hostedView == nil ? target.layers : nil) { LoomLayerPresentation.owned($0) < self.began ? Self.frame(of: $0, presented: false, in: root) : nil }
             }
         } ?? 0
         func settled(_ layer: CALayer) -> CGRect? {
@@ -499,15 +493,14 @@ public final class LoomRowMotion {
             for layer in target.layers {
                 if motion.resizes, previous?.wasClipping == true, step.clipsFrom == nil, layer.mask?.name == Self.clipKey { layer.mask = nil }
                 if let old = step.start {
-                    if movesParts, let from = previous?.drawnFrames[ObjectIdentifier(layer)],
-                       let to = settled(layer) {
+                    let drawn = LoomLayerPresentation.owned(layer) < began ? previous?.drawnFrames[ObjectIdentifier(layer)] : nil
+                    if movesParts, let from = drawn, let to = settled(layer) {
                         moveDrawnLayer(layer, from: from, to: to, in: root, resizes: motion.resizes)
                     } else {
                         animate(layer, from: old, to: destination, root: root, entering: entering, resizes: motion.resizes)
                     }
                     if step.holdsParts, let previous, let to = settled(layer) {
-                        let start = previous.innerStart(of: layer, from: old, to: destination, settled: to)
-                        holdInner(layer, start: start, end: to.minY, captured: previous.inner, root: root, shift: held)
+                        holdInner(layer, start: drawn?.minY ?? (old.minY + to.minY - destination.minY), end: to.minY, captured: previous.inner, root: root, shift: held)
                     }
                 }
                 if fades { fadeIn(layer) }
@@ -535,8 +528,7 @@ public final class LoomRowMotion {
                 if fades { fadeIn(layer) }
             }
         }
-        for id in motion.fadeOut where targets[id] == nil {
-            guard let ghost = ghosts[id] else { continue }
+        for (id, ghost) in ghosts where motion.fadeOut.contains(id) && targets[id] == nil {
             let layer = CALayer()
             layer.contents = ghost.image
             layer.contentsGravity = .resize
@@ -694,7 +686,7 @@ public final class LoomRowMotion {
     }
 
     private func holdInner(_ layer: CALayer, start: CGFloat, end: CGFloat, captured: [ObjectIdentifier: CGFloat], root: CALayer, shift: CGFloat) {
-        Self.innerMotion(presented: false, root: root, shift: shift).hold(layer, start: start, end: end, captured: captured, movesItself: Self.movesItself) { child, parent, distance in
+        Self.innerMotion(presented: false, root: root, shift: shift).hold(layer, start: start, end: end, captured: captured, isNew: { LoomLayerPresentation.owned($0) >= self.began }, movesItself: Self.movesItself) { child, parent, distance in
             child.removeAnimation(forKey: Self.innerKey)
             guard distance != 0 else { return }
             child.add(Self.slide(from: NSMakePoint(0, distance * Self.axisSign(from: root, to: parent)), duration: policy.duration, timing: policy.timing), forKey: Self.innerKey)
@@ -711,7 +703,7 @@ public final class LoomRowMotion {
         guard let superlayer = layer.superlayer else { return nil }
         guard presented else { return root.convert(layer.frame, from: superlayer) }
         let key = LoomRowMotionRuntimePlan.glideKey, content = gliding(above: layer, below: root)
-        if !LoomLayerPresentation.evaluatesAnimations, layer.animation(forKey: key) == nil, let presentation = layer.presentation(), let ancestor = root.presentation() {
+        if !LoomLayerPresentation.evaluatesAnimations, layer.animation(forKey: key) == nil, let presentation = layer.presentation(), LoomLayerPresentation.owned(presentation) == LoomLayerPresentation.owned(layer), let ancestor = root.presentation() {
             if let content, let moving = content.presentation() {
                 return root.convert(presentation.convert(presentation.bounds, to: moving), from: content)
             }

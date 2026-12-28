@@ -22,6 +22,7 @@ public enum LoomLayerPresentation {
     }
 
     public static var evaluatesAnimations = false
+    static func owned(_ layer: CALayer) -> Double { layer.value(forKey: "loomOwned") as? Double ?? 0 }
 
     public static func shownBounds(of layer: CALayer, at time: CFTimeInterval = CACurrentMediaTime()) -> CGRect? {
         evaluatesAnimations ? geometry(of: layer, at: time).bounds : layer.presentation()?.bounds

@@ -96,6 +96,7 @@ impl Translations {
 
 #[derive(Default)]
 pub struct Environment<'a> {
+    pub(crate) element_limit: Option<usize>,
     pub(crate) palette: HashMap<String, crate::display::Rgba>,
     integers: Option<&'a LocaleInteger>,
     symbols: Option<&'a (dyn Fn(&str) -> bool + Sync)>,
@@ -122,6 +123,14 @@ pub struct Environment<'a> {
 type Formatting = dyn Fn(Values<'_>, &str, &[Value]) -> Option<String> + Send + Sync;
 
 impl<'a> Environment<'a> {
+    pub(crate) const MAX_ELEMENTS: usize = 100_000;
+
+    pub fn with_element_limit(mut self, limit: usize) -> Option<Self> {
+        if !(1..=Self::MAX_ELEMENTS).contains(&limit) { return None; }
+        self.element_limit = Some(limit);
+        Some(self)
+    }
+
     pub fn with_snapshot(mut self, read: std::sync::Arc<crate::session::SnapshotRead>) -> Self {
         self.snapshot = Some(read);
         self

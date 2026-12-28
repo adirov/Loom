@@ -82,6 +82,7 @@ impl KnownOrder {
 struct KnownOrders {
     known: Vec<KnownOrder>,
     seen: [u64; KNOWN_ORDERS],
+    by_len: [u8; 32],
     next: usize,
     last: usize,
     clock: u64,
@@ -91,9 +92,35 @@ struct KnownOrders {
 }
 
 impl KnownOrders {
+    #[inline(always)]
+    fn note_last(&mut self, idx: usize, len: usize) {
+        self.last = idx;
+        if len < self.by_len.len() {
+            self.by_len[len] = (idx + 1) as u8;
+        }
+    }
+
     #[inline]
     fn position<'s>(&self, names: impl ExactSizeIterator<Item = &'s str> + Clone) -> Option<usize> {
-        if let Some(recent) = self.known.get(self.last)
+        let len = names.len();
+        let hinted = if len < self.by_len.len() {
+            let slot = self.by_len[len];
+            if slot > 0 {
+                let idx = (slot - 1) as usize;
+                if let Some(known) = self.known.get(idx)
+                    && known.matches(names.clone())
+                {
+                    return Some(idx);
+                }
+                Some(idx)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if hinted != Some(self.last)
+            && let Some(recent) = self.known.get(self.last)
             && recent.matches(names.clone())
         {
             return Some(self.last);
@@ -101,7 +128,9 @@ impl KnownOrders {
         self.known
             .iter()
             .enumerate()
-            .find(|&(idx, known)| idx != self.last && known.matches(names.clone()))
+            .find(|&(idx, known)| {
+                idx != self.last && hinted != Some(idx) && known.matches(names.clone())
+            })
             .map(|(idx, _)| idx)
     }
 }
@@ -191,6 +220,7 @@ pub(crate) struct Arena {
     keys: Vec<StringId>,
     records: Vec<(TableRange, TableRange)>,
     bytes: usize,
+    sweep_scratch: Option<Box<sweep::SweepScratch>>,
 }
 
 impl Arena {
@@ -483,6 +513,16 @@ impl Arena {
         ))
     }
 
+    pub(crate) fn reversed_list(
+        &mut self,
+        constants: &Constants<'_>,
+        range: TableRange,
+    ) -> Result<Value> {
+        let (copy, start) = self.clone_list_with_slack(constants, range, 0)?;
+        self.items[start..].reverse();
+        Ok(copy)
+    }
+
     #[inline]
     pub(crate) fn list_append_room(&self, range: TableRange) -> usize {
         if let Some((start, cap)) = self.list_slack
@@ -583,7 +623,7 @@ impl Arena {
             return Ok(made);
         };
         self.orders.clock += 1;
-        self.orders.last = found;
+        self.orders.note_last(found, keys.len());
         let known = &mut self.orders.known[found];
         known.used = self.orders.clock;
         if known.order.len() != keys.len() {
@@ -621,9 +661,9 @@ impl Arena {
         let shape = known.shape?;
         self.orders.clock += 1;
         known.used = self.orders.clock;
-        self.orders.last = found;
         let mut dest = [0u16; 32];
         dest[..count].copy_from_slice(&known.dest);
+        self.orders.note_last(found, count);
         Some((shape, dest, count))
     }
 
@@ -646,7 +686,7 @@ impl Arena {
             return Err(error);
         }
         self.orders.clock += 1;
-        self.orders.last = found;
+        self.orders.note_last(found, count);
         let known = &mut self.orders.known[found];
         known.used = self.orders.clock;
         let values = TableRange {
@@ -2694,5 +2734,55 @@ mod tests {
         assert_eq!(v.text(small_rec).unwrap(), "{keep: 42}");
         assert_eq!(v.text(kept_before).unwrap(), "earlier");
         assert_eq!(v.text(fresh_text).unwrap(), "tiny");
+    }
+
+    #[test]
+    fn known_orders_by_len_hint_handles_interleaved_and_colliding_arities() {
+        let c = Constants::from_strings(vec!["a", "b", "c", "d", "e", "f", "x", "y"]);
+        let mut a = Arena {
+            app: true,
+            ..Default::default()
+        };
+        let mut out = Vec::new();
+        for i in 0..6 {
+            let two = Input::Record(&[("b", Input::Int(i)), ("a", Input::Int(i + 1))])
+                .value(&c, &mut a)
+                .unwrap();
+            let four_a = Input::Record(&[
+                ("d", Input::Int(i)),
+                ("b", Input::Int(2)),
+                ("c", Input::Int(3)),
+                ("a", Input::Int(1)),
+            ])
+            .value(&c, &mut a)
+            .unwrap();
+            let four_b = Input::Record(&[
+                ("y", Input::Int(i)),
+                ("x", Input::Int(20)),
+                ("b", Input::Int(30)),
+                ("a", Input::Int(10)),
+            ])
+            .value(&c, &mut a)
+            .unwrap();
+            let six = Input::Record(&[
+                ("f", Input::Int(6)),
+                ("e", Input::Int(5)),
+                ("d", Input::Int(4)),
+                ("c", Input::Int(3)),
+                ("b", Input::Int(2)),
+                ("a", Input::Int(i)),
+            ])
+            .value(&c, &mut a)
+            .unwrap();
+            out.push((two, four_a, four_b, six));
+        }
+        let v = Values { constants: &c, arena: &a };
+        for (i, &(two, four_a, four_b, six)) in out.iter().enumerate() {
+            let i = i as i64;
+            assert_eq!(v.text(two).unwrap(), format!("{{a: {}, b: {}}}", i + 1, i));
+            assert_eq!(v.text(four_a).unwrap(), format!("{{a: 1, b: 2, c: 3, d: {}}}", i));
+            assert_eq!(v.text(four_b).unwrap(), format!("{{a: 10, b: 30, x: 20, y: {}}}", i));
+            assert_eq!(v.text(six).unwrap(), format!("{{a: {}, b: 2, c: 3, d: 4, e: 5, f: 6}}", i));
+        }
     }
 }

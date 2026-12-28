@@ -5,14 +5,6 @@ import LoomCore
 enum LoomLazyTextFindSupport {
     static let maxSupportedNodes = 2048
 
-    static func place(_ runtime: LoomRuntime, width: CGFloat, with layout: LoomHostLayout) -> CGSize? {
-        let measured = layout.measurePage(runtime, CGSize(width: width, height: .infinity))
-        guard loom_find_measure(measured.width, measured.height) else { return nil }
-        let size = CGSize(width: width, height: measured.height)
-        guard layout.placePage(runtime, in: size) else { return nil }
-        return size
-    }
-
     static func supportsKind(_ kind: NodeKind, isPager: Bool, width: Double?, height: Double?) -> Bool {
         loom_find_supports(kind.rawValue, isPager, width ?? .nan, height ?? .nan)
     }

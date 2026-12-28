@@ -72,8 +72,8 @@ final class LazyRowRecycleTests: XCTestCase {
     }
 
     private func layout(_ rt: LoomRuntime) {
-        let engine = LayoutEngine(measurer: FixedMeasurer())
-        engine.layout(rt.root, in: CGSize(width: 320, height: 480))
+        let engine = LoomHostLayout(measurer: FixedMeasurer())
+        engine.placePage(rt, in: CGSize(width: 320, height: 480))
     }
 
     private func freshRow(_ source: String, state: [String: Value], row: Int) throws -> (Element, LoomRuntime) {

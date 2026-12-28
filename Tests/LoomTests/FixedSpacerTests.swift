@@ -6,7 +6,7 @@ final class FixedSpacerTests: XCTestCase {
     private func spacers(_ source: String, in size: CGSize) throws -> [CGFloat] {
         let rt = LoomRuntime(document: try LoomCompiler.compile(source))
         _ = rt.flush()
-        LayoutEngine(measurer: FixedMeasurer()).layout(rt.root, in: size)
+        LoomHostLayout(measurer: FixedMeasurer()).placePage(rt, in: size)
         var out: [CGFloat] = []
         rt.root.forEachDescendant { if $0.kind == .spacer { out.append($0.frame.height) } }
         return out
@@ -26,7 +26,7 @@ final class FixedSpacerTests: XCTestCase {
     func testHorizontalFixedSpacer() throws {
         let rt = LoomRuntime(document: try LoomCompiler.compile("HStack(spacing: 0) { Text(\"ab\"); Spacer().frame(width: 12); Text(\"cd\"); Spacer() }"))
         _ = rt.flush()
-        LayoutEngine(measurer: FixedMeasurer()).layout(rt.root, in: CGSize(width: 200, height: 40))
+        LoomHostLayout(measurer: FixedMeasurer()).placePage(rt, in: CGSize(width: 200, height: 40))
         let t = rt.root.layoutChildren
         XCTAssertEqual(t[1].frame.width, 12)
         XCTAssertEqual(t[2].frame.minX, 26)

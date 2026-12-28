@@ -47,7 +47,7 @@ The grid keeps the lazy list's model, so everything `List` does applies per cell
 
 - **One offset per item.** `rowOffsets[i]` is the top of the grid row that holds item `i`, so all the cells of one row share an offset, and the offsets are non-decreasing. Every consumer that binary-searches offsets (realisation, the renderer's row ranges, hit windows, anchors, held positions, sticky headers) works unchanged. The places that step back to the start of a row are grid-aware: `Element.gridRowStart(i)` is used when realising the first visible row (so a row straddling the top realises every column), in the renderer's row range and in the hit window.
 - **Columns.** `Element.gridColumn(i)` is `(i - sectionStart) % columns`. The section start is found by binary search in `sectionRows`, so no per-item column array is stored. `GridGeometry` (columns, cell width, spacings, width) lives in the forEach's scroll state box, which is allocated only for lazy lists.
-- **Layout** (`LayoutEngine.lazyGrid`, `LoomCore/LazyGrid.swift`):
+- **Layout** in [lists.rs](../rust/runtime/src/layout/lists.rs) and [rows.rs](../rust/runtime/src/layout/rows.rs)
   - It measures only the realised cells whose layout is dirty, or every realised cell when the width or geometry changed.
   - When a measured cell changes height in a variable-height grid, the layout checks the other cells in its row. If a sibling is at least as tall as both the old and new heights, the cell keeps its new size without moving later rows. The check stops at section headers.
   - Changes that can affect row height and keyed edits that request reflow (`reflowFrom`) refill the offsets from the start of the affected grid row to the end. This is O(n − first changed) arithmetic and creates no elements.

@@ -34,6 +34,7 @@ use loom_runtime::{
     identity::InstanceId,
     journal::Recording,
     layout::tree::{Kind as LayoutKind, NIL},
+    letters::letter_has_one_spelling,
     model::{Frame, SlotId, Trust},
     session::{EvaluatedProperty, Event, Input, Instance, Session},
 };
@@ -570,7 +571,7 @@ impl Screen<'_> {
         for effect in self.runtime.effects().iter().skip(known) {
             let order = effect.clock_order();
             let (function, args, target) = match effect {
-                Effect::Emit { name, args } => {
+                Effect::Emit { name, args, .. } => {
                     let name = values.string(*name).map_err(reason)?;
                     let args = args
                         .iter()
@@ -609,7 +610,7 @@ impl Screen<'_> {
                     args,
                     ..
                 } => (*function, args, Some(Target::Source(*slot, *generation))),
-                Effect::Handled { .. } | Effect::Timer { .. } => continue,
+                Effect::ActionStopped(_) | Effect::Handled { .. } | Effect::Timer { .. } => continue,
                 Effect::CancelAwait { request, branch } => {
                     self.pending.retain(
                         |p| !matches!(p.target,Target::Reply(r,b,_) if r==*request&&b==*branch),
@@ -1646,7 +1647,7 @@ pub(super) struct ScreenResolver<'a, 'b>(pub(super) std::cell::RefCell<&'a mut S
 
 impl Resolver for ScreenResolver<'_, '_> {
     fn document_function(&self, name: &str) -> bool {
-        self.0.borrow().functions.contains_key(name)
+        self.0.borrow().function(name).is_some()
     }
     fn resolve(&self, name: &str, args: &[Value]) -> Result<Value, String> {
         self.0.borrow_mut().resolve(name, args)
@@ -1654,9 +1655,20 @@ impl Resolver for ScreenResolver<'_, '_> {
 }
 
 impl Screen<'_> {
+    fn function(&self, name: &str) -> Option<loom_compiler::DocumentFunction> {
+        self.functions.get(name).copied().or_else(|| {
+            if name.chars().all(letter_has_one_spelling) {
+                return None;
+            }
+            self.functions
+                .iter()
+                .find_map(|(key, function)| loom_strings::equal(key, name).then_some(*function))
+        })
+    }
+
     fn invoke(&mut self, name: &str, args: &[Value]) -> Result<Value, String> {
         use loom_compiler::DocumentFunction as Function;
-        match self.functions.get(name).copied() {
+        match self.function(name) {
             Some(Function::Pure { index, arity }) => {
                 if args.len() != arity {
                     let plural = if arity == 1 { "" } else { "s" };
@@ -1734,9 +1746,9 @@ impl Screen<'_> {
                 };
                 self.invoke(function, values)
             }
-            "imageSize" if !self.functions.contains_key(name) => {
-                Builtin::ImageSize.check_count(name, args.len()).map(|()| Value::Null)
-            }
+            "imageSize" if self.function(name).is_none() => Builtin::ImageSize
+                .check_count(name, args.len())
+                .map(|()| Value::Null),
             _ => self.invoke(name, args),
         }
     }

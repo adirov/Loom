@@ -64,6 +64,7 @@ public final class LoomDocumentModalView: LoomDocumentModalBase {
         loomView.backgroundToken = "clear"
         loomView.acceptsFocus = false
         containerHost.followsElementFrame = true
+        containerHost.blocksMisses = true
         loomView.media = { [weak self] element, _ in self?.makeMedia(element) }
         loomView.onEmit = { [weak self] event, args in self?.onEvent?(event, args) }
         loomView.onUpdate = { [weak self] _ in

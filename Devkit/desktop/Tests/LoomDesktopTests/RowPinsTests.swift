@@ -92,7 +92,8 @@ final class RowPinsTests: XCTestCase {
         var scroll: Element { list.runtime.lazyForEaches[0].verticalListPlace!.scroll }
 
         func scroll(to offset: CGFloat) {
-            scroll.scrollOffset.y = offset
+            list.wakeForReading()
+            scroll.settleScroll(at: offset)
             frame()
         }
 
@@ -163,18 +164,14 @@ final class RowPinsTests: XCTestCase {
     }
 
     func testThePinsAreDrawnWhereTheyStand() throws {
-        func shot(_ body: (URL) throws -> Bool) throws -> Data {
-            let file = temporaryFile(".png")
-            XCTAssertTrue(try body(file))
-            return try Data(contentsOf: file)
-        }
         let pins = "Rect().fill(\"#c00000\").frame(height: 20).fillWidth()"
         let pair = try Pair("ZStack(alignment: .topLeading) { \(pins).rowPin(from: 0, to: 9, line: 8); \(pins).rowPin(from: 10, to: 19, line: 8); \(pins).rowPin(from: 99) }.fillWidth().fillHeight()")
         let twin = try Screen(document: LoomCompiler.compile("ZStack(alignment: .topLeading) { \(Self.rows.split(separator: "\n")[1]); \(pins).offset(y: 8); \(pins).offset(y: 70) }.fillWidth().fillHeight()"
             .replacingOccurrences(of: "in rows", with: "in range(40)")), title: "", size: Self.size, state: [:])
-        func run(_ screen: Screen, _ file: URL) throws -> Bool { try Desktop.run(screen, Options(["pins.loom", "--size", "200x300", "--scale", "2", "--shot", file.path])) }
-        pair.scroll.scrollOffset.y = 430
-        XCTAssertEqual(try shot { try run(pair.page, $0) }, try shot { try run(twin, $0) })
+        let options = ["--size", "200x300", "--scale", "2"]
+        pair.list.wakeForReading()
+        pair.scroll.settleScroll(at: 430)
+        XCTAssertEqual(try pictureData(pair.page, options), try pictureData(twin, options))
     }
 
     func testRowsArriveAndLeaveWhileAPinFloats() throws {
@@ -192,7 +189,7 @@ final class RowPinsTests: XCTestCase {
         ] as [([Int], CGFloat, [CGFloat], [String])] {
             pair.set(rows: rows)
             pair.frame()
-            XCTAssertEqual(pair.scroll.scrollOffset.y, offset)
+            XCTAssertEqual(pair.list.shownOffset(of: pair.scroll).y, offset)
             check(pair.tops(ids), tops, "\(rows)")
             XCTAssertEqual(pair.log(), log, "\(rows)")
         }
@@ -235,16 +232,16 @@ final class RowPinsTests: XCTestCase {
         pair.frame()
         pair.set(rows: Array(-2..<40))
         pair.frame()
-        XCTAssertEqual(pair.scroll.scrollOffset.y, 605)
+        XCTAssertEqual(pair.list.shownOffset(of: pair.scroll).y, 605)
         pair.set(rows: Array(-2..<60))
         pair.frame()
         pair.set(rows: Array(-4..<58))
         pair.frame()
-        XCTAssertEqual(pair.scroll.scrollOffset.y, 705)
+        XCTAssertEqual(pair.list.shownOffset(of: pair.scroll).y, 705)
         XCTAssertFalse(pair.log().contains { $0.hasPrefix("scroll") })
         pair.set(rows: Array(-6..<56))
         pair.scroll(to: 745)
-        XCTAssertEqual(pair.scroll.scrollOffset.y, 845)
+        XCTAssertEqual(pair.list.shownOffset(of: pair.scroll).y, 845)
         XCTAssertEqual(pair.log().last, "scroll true")
         pair.scroll(to: pair.scroll.maxScrollOffset)
         pair.frame(after: 0.21)
@@ -252,7 +249,7 @@ final class RowPinsTests: XCTestCase {
             _ = pair.log()
             pair.set(rows: rows)
             pair.frame()
-            XCTAssertEqual(pair.scroll.scrollOffset.y, end)
+            XCTAssertEqual(pair.list.shownOffset(of: pair.scroll).y, end)
             XCTAssertFalse(pair.log().contains { $0.hasPrefix("scroll") }, "\(end)")
         }
         pair.frame()
@@ -265,13 +262,13 @@ final class RowPinsTests: XCTestCase {
         _ = pair.log()
         XCTAssertTrue(pair.list.runtime.handle("jump", [.double(1200)]))
         pair.frame()
-        XCTAssertLessThan(pair.scroll.scrollOffset.y, 1000)
+        XCTAssertLessThan(pair.list.shownOffset(of: pair.scroll).y, 1000)
         XCTAssertEqual(pair.log(), ["rows 18 35", "d0 false false", "d1 true true", "d2 true true", "scroll true"])
         for _ in 0..<40 {
             pair.frame(after: 1.0 / 60)
-            check(pair.tops(["d1"]), [min(8, (980 - pair.scroll.scrollOffset.y).rounded())])
+            check(pair.tops(["d1"]), [min(8, (980 - pair.list.shownOffset(of: pair.scroll).y).rounded())])
         }
-        XCTAssertEqual(pair.scroll.scrollOffset.y, 1200)
+        XCTAssertEqual(pair.list.shownOffset(of: pair.scroll).y, 1200)
         XCTAssertEqual(pair.log(), ["d1 false false", "scroll false"])
     }
 
@@ -355,7 +352,7 @@ final class RowPinsTests: XCTestCase {
         var seen: Set<Int> = []
         for _ in 0..<12 {
             let shown = try XCTUnwrap(pair.pins.painter.rowPins?.pose(of: next, at: pair.time)).shift
-            let place = (pair.list.painter.animated(row)?.frame ?? row.frame).minY - pair.scroll.scrollOffset.y
+            let place = (pair.list.painter.animated(row)?.frame ?? row.frame).minY - pair.list.shownOffset(of: pair.scroll).y
             XCTAssertEqual(shown, place, accuracy: 0.51)
             seen.insert(Int(shown))
             pair.frame(after: 0.02)
@@ -447,7 +444,7 @@ final class RowPinsTests: XCTestCase {
         }
         XCTAssertTrue(pair.page.scroll(CGPoint(x: 50, y: 100), dx: 0, dy: -700, precise: true))
         pair.frame()
-        XCTAssertEqual(pair.scroll.scrollOffset.y, 700)
+        XCTAssertEqual(pair.list.shownOffset(of: pair.scroll).y, 700)
         for y in [4, 15, 40] as [CGFloat] { click(y) }
         XCTAssertEqual(events, ["row 14", "day 1", "row 14"])
     }
@@ -469,7 +466,7 @@ final class RowPinsTests: XCTestCase {
             pair.frame()
             XCTAssertEqual(hovered, [name])
         }
-        XCTAssertEqual(pair.scroll.scrollOffset.y, 485)
+        XCTAssertEqual(pair.list.shownOffset(of: pair.scroll).y, 485)
         pair.frame()
         XCTAssertEqual(pair.pins.painter.rowPins?.moved, false)
     }

@@ -312,8 +312,18 @@ impl Steps {
         self.0.is_empty()
     }
 
-    pub fn moving(&self, time: f64) -> bool {
-        self.0.iter().any(|thumb| thumb.moving(time))
+    pub fn thumb(&self, id: InstanceId) -> Option<&StepSlider> {
+        self.0.iter().find(|t| t.id == id).map(|t| &t.state)
+    }
+
+    pub fn wake(&self, now: f64) -> Option<f64> {
+        self.0.iter().filter_map(|t| {
+            if t.state.settle(now).is_some() || t.lens.is_installed() {
+                Some(crate::display::FRAME)
+            } else {
+                t.waiting.map(|(_, due)| due).or(t.state.held_until()).map(|due| (due - now).max(0.))
+            }
+        }).min_by(f64::total_cmp)
     }
 
     pub fn looks(&mut self, time: f64) -> Vec<(InstanceId, ThumbLook)> {

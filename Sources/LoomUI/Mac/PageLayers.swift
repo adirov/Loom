@@ -298,7 +298,7 @@ class LoomPageLayers: LoomHostedMediaHost, LoomSurfaceHost, LoomTextLayerHost, L
     }
 
     func layerFrameInRoot(_ e: Element) -> CGRect? {
-        guard let l = e.renderObject as? CALayer, l.superlayer != nil else { return nil }
+        guard let l = e.renderObject as? CALayer, l.superlayer != nil else { return (hostView as? LoomView)?.rustPage?.displayFrame(e) }
         return frameInRoot(l.bounds, in: l)
     }
 

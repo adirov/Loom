@@ -29,6 +29,10 @@ extension LoomView {
         runtime.set(LoomView.environmentDirectionSlot, .bool(layoutEngine.rightToLeft))
     }
 
+    func applyLayoutDirection() {
+        if turnLayout(rightToLeft: isRightToLeftLayout), committed { forceUpdate() }
+    }
+
     func turnLayout(rightToLeft: Bool) -> Bool {
         guard layoutEngine.rightToLeft != rightToLeft else { return false }
         layoutEngine.rightToLeft = rightToLeft

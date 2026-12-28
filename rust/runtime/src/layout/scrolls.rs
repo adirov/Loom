@@ -96,6 +96,10 @@ impl Layout {
             {
                 return false;
             }
+            if !self.holds_hidden_pages {
+                self.invalidate(pager);
+                return false;
+            }
             if self.has_pending_page(pager) {
                 self.invalidate(pager);
             }

@@ -61,11 +61,11 @@ mod token_batch;
 #[path = "scene_batch.rs"]
 mod scene_batch;
 
-use loom_render::clip::RoundedRect;
+use loom_render::{clip::RoundedRect, planes::{self, CONTENT, Part}};
 
 #[path = "desktop_page.rs"]
 mod desktop_page;
-pub(crate) use desktop_page::{DesktopPages, Placing};
+pub(crate) use desktop_page::{DesktopPages, Placing, Split};
 #[cfg(all(test, feature = "capture"))]
 use desktop_page::DesktopPage;
 #[cfg(any(feature = "capture", feature = "desktop-tools"))]
@@ -153,6 +153,7 @@ pub struct Presenter {
     recovery: Recovery,
     pose: Pose,
     clips: Vec<RoundedRect>,
+    hides: planes::Hidden,
     reads_below: bool,
     awaits: bool,
     turns: bool,
@@ -237,7 +238,7 @@ impl Presenter {
         revision: Revision,
         list: impl Into<Input<'a>>,
     ) -> Result<Damage, Error> {
-        self.update_scene(surface, revision, list, Some(damage::changed))
+        self.update_scene(surface, revision, list, Some(damage::changed), None)
     }
 
     fn update_scene<'a>(
@@ -246,6 +247,7 @@ impl Presenter {
         revision: Revision,
         list: impl Into<Input<'a>>,
         compare: Option<fn(&Scene, &Scene, Surface) -> Damage>,
+        part: Option<Part<'a>>,
     ) -> Result<Damage, Error> {
         if self.last == Some((surface, revision)) {
             return Ok(Damage::None);
@@ -255,7 +257,7 @@ impl Presenter {
         self.recovery.omitted.clear();
         self.recovery.failed = None;
         loop {
-            let result = self.compile_scene(surface, revision, list, compare);
+            let result = self.compile_scene(surface, revision, list, compare, part);
             if result.is_ok() || !self.recovery.retry() { return result; }
         }
     }
@@ -266,6 +268,7 @@ impl Presenter {
         revision: Revision,
         list: Input<'_>,
         compare: Option<fn(&Scene, &Scene, Surface) -> Damage>,
+        part: Option<Part<'_>>,
     ) -> Result<Damage, Error> {
         let solid_clip = list.validated_solid_clip()?;
         let effects = glass::loom_glass_supported();
@@ -278,7 +281,7 @@ impl Presenter {
         batch.vector_revision = Some((revision.session, revision.resources));
         batch.previous = Some(&self.exits);
         batch.former = Some(&self.swaps);
-        (batch.pose, batch.exit_space) = (self.pose, self.pose.t);
+        (batch.pose, batch.exit_space, batch.part) = (self.pose, self.pose.t, part);
         batch.round(self.clips.iter().copied());
         AWAITS_PICTURE.set(false);
         self.samples.begin_drawing();
@@ -296,7 +299,7 @@ impl Presenter {
                 batch.runtime = Some(frame);
                 let is_plain = self.pose == Pose::default() && self.clips.is_empty();
                 batch.kept = frame.display.drawing().filter(|_| is_plain).map(|scene| {
-                    scene_batch::KeptWalk::new(scene, frame.resources, last_rows, std::mem::take(rows), surface, revision.session)
+                    scene_batch::KeptWalk::new(scene, frame.resources, last_rows, std::mem::take(rows), surface, revision.session, part)
                 });
                 batch.next_row = batch.kept.as_ref().map_or(usize::MAX, scene_batch::KeptWalk::first);
                 self.exits.submit(frame, &mut batch, solid_clip.filter(|_| is_plain))
@@ -304,6 +307,10 @@ impl Presenter {
         };
         let compiled = compiled.and_then(|()| {
             let Input::Runtime(frame) = list else { return Ok(()) };
+            scene_batch::airborne(&mut batch, frame, self.pose.t)?;
+            if !batch.draws_content() {
+                return Ok(());
+            }
             for menu in frame.resources.edit_menus() {
                 batch.list = menu.list();
                 batch.exact(menu.transform.then(self.pose.t), batch.list.commands, menu.opacity * self.pose.alpha)?;
@@ -493,6 +500,7 @@ struct Batch<'a> {
     sources: Vec<exit_groups::Source>,
     arrivals: Vec<(usize, usize, std::rc::Rc<exit_groups::Arrival>)>,
     exit_media: std::collections::BTreeMap<usize, exit_groups::Hosted>,
+    exit_paths: std::collections::BTreeMap<usize, std::rc::Rc<exit_groups::VectorFill>>,
     exit_drops: std::collections::BTreeMap<usize, scene_batch::Frost>,
     exit_alphas: exit_groups::Alphas,
     lenses: Vec<(std::rc::Rc<gpui::BackdropEffect>, std::rc::Rc<exit_groups::Lens>)>,
@@ -502,6 +510,7 @@ struct Batch<'a> {
     swapped: Vec<swap_groups::Drawn>,
     old_text_is_drawn: bool,
     turned_swap: bool,
+    stretched_swap: bool,
     bending: Option<scene_batch::Bending>,
     has_edge: bool,
     sweeps: Vec<(usize, std::rc::Rc<scene_batch::Sweep>)>,
@@ -530,9 +539,12 @@ struct Batch<'a> {
     is_refused: std::cell::Cell<bool>,
     recovery: Option<Recovery>,
     hosted_depth: usize,
+    host_path: Vec<u32>,
+    airborne: Vec<(Vec<u32>, loom_render::geometry::Affine)>,
     scroll_snap: [f64; 2],
     exit_space: loom_render::geometry::Affine,
     pose: Pose,
+    part: Option<Part<'a>>,
     viewport: Option<loom_render::geometry::Affine>,
     labels: Vec<resources::ShapedText>,
     clips: [RoundedRect; MAX_GROUP_DEPTH],
@@ -551,6 +563,7 @@ impl<'a> Batch<'a> {
             sources: Vec::new(),
             arrivals: Vec::new(),
             exit_media: Default::default(),
+            exit_paths: Default::default(),
             exit_drops: Default::default(),
             exit_alphas: Default::default(),
             lenses: Vec::new(),
@@ -560,6 +573,7 @@ impl<'a> Batch<'a> {
             swapped: Vec::new(),
             old_text_is_drawn: false,
             turned_swap: false,
+            stretched_swap: false,
             bending: None,
             has_edge: false,
             sweeps: Vec::new(),
@@ -586,9 +600,12 @@ impl<'a> Batch<'a> {
             is_refused: Default::default(),
             recovery: None,
             hosted_depth: 0,
+            host_path: Vec::new(),
+            airborne: Vec::new(),
             scroll_snap: [0.; 2],
             exit_space: loom_render::geometry::Affine::IDENTITY,
             pose: Pose::default(),
+            part: None,
             viewport: None,
             labels: Vec::new(),
             clips: [RoundedRect::default(); MAX_GROUP_DEPTH],
@@ -741,7 +758,6 @@ impl<'a> Batch<'a> {
                 Command::GradientPicture(i) => {
                     self.gradient_picture(i, loom_render::geometry::Affine::IDENTITY, opacity)?;
                 }
-                Command::SegmentPlate(_) => return Err(Error::SegmentsGlass),
                 Command::Glass(i) => {
                     let g = self.list.glass[i as usize];
                     if self.effects && g.program.count > 0 {
@@ -865,6 +881,10 @@ impl<'a> Batch<'a> {
             super::loom_clip_pop();
         }
         Ok(())
+    }
+
+    fn draws_content(&self) -> bool {
+        !self.part.is_some_and(|part| part.hides(CONTENT))
     }
 
     fn round(&mut self, clips: impl Iterator<Item = RoundedRect>) {
@@ -1223,8 +1243,8 @@ impl<'a> Batch<'a> {
                 super::loom_clip_pop();
                 Ok(())
             }
-            Layer::Transform(t) if self.direct_translation(t, children, opacity) => self.exact(t, children, opacity),
-            Layer::Transform(t) => {
+            Layer::Transform(t) | Layer::Place(t) if self.direct_translation(t, children, opacity) => self.exact(t, children, opacity),
+            Layer::Transform(t) | Layer::Place(t) => {
                 if !soft::loom_turn_begin() {
                     return Err(Error::Effect);
                 }

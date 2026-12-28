@@ -108,7 +108,7 @@ impl Shape {
                     *target = [source[2], source[1], source[0], 255];
                 }
             }
-            return Some(crate::nv12(&crate::Picture { width: width as u32, height: height as u32, pixels }));
+            return Some(crate::nv12(&pixels, width));
         }
         let mut picture = vec![0; luma / 2 * 3];
         let (y, colors) = picture.split_at_mut(luma);

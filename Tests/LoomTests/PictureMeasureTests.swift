@@ -36,7 +36,7 @@ final class PictureMeasureTests: XCTestCase {
     }
 
     private func frame(_ id: String, in root: Element) throws -> CGRect {
-        try XCTUnwrap(LayoutEngine.descendant(of: root, id: id)).frame
+        try XCTUnwrap(root.layoutDescendant(id: id)).frame
     }
 
     private func layout(_ source: String, _ album: Album, state: [String: Value] = [:]) throws -> LoomLayoutSession {
@@ -94,16 +94,16 @@ final class PictureMeasureTests: XCTestCase {
         _ = runtime.flush()
         let tile = try XCTUnwrap(row.layoutChildren.first)
         let album = Album()
-        let engine = LayoutEngine(measurer: album)
+        let engine = LoomHostLayout(measurer: album)
         let cellWidth: CGFloat = 301.0 / 3
         let proposal = CGSize(width: cellWidth, height: .infinity)
 
-        XCTAssertEqual(engine.size(tile, proposal), CGSize(width: 100, height: 100))
+        XCTAssertEqual(engine.probe(runtime, tile, proposal), CGSize(width: 100, height: 100))
         XCTAssertTrue(album.texts.isEmpty)
         XCTAssertTrue(album.asked.isEmpty)
 
         let viewport = CGSize(width: 301, height: 200)
-        engine.layout(runtime.root, in: viewport)
+        engine.placePage(runtime, in: viewport, realizedRowsOnly: true)
         XCTAssertEqual(Set(album.texts), ["0:42"])
         XCTAssertFalse(album.asked.contains("photo"))
         XCTAssertEqual(album.placed, ["photo"])
@@ -113,12 +113,12 @@ final class PictureMeasureTests: XCTestCase {
         XCTAssertEqual(try frame("duration", in: tile), CGRect(x: 16, y: 2, width: 28, height: 16))
 
         let count = album.texts.count
-        engine.layout(runtime.root, in: viewport)
+        engine.placePage(runtime, in: viewport, realizedRowsOnly: true)
         XCTAssertEqual(album.texts.count, count)
 
         runtime.set("duration", .string("12:04"))
         _ = runtime.flush()
-        engine.layout(runtime.root, in: viewport)
+        engine.placePage(runtime, in: viewport, realizedRowsOnly: true)
         XCTAssertTrue(album.texts.contains("12:04"))
         XCTAssertEqual(tile.frame.size, CGSize(width: cellWidth, height: 100))
         XCTAssertEqual(try frame("badge", in: tile), CGRect(x: cellWidth - 67 + 5, y: 75, width: 57, height: 20))
@@ -135,31 +135,31 @@ final class PictureMeasureTests: XCTestCase {
                 .aspect(2).padding(3).margin(2).id("tile")
         }
         """)
-        let tile = try XCTUnwrap(LayoutEngine.descendant(of: runtime.root, id: "tile"))
+        let tile = try XCTUnwrap(runtime.root.layoutDescendant(id: "tile"))
         let album = Album()
-        let engine = LayoutEngine(measurer: album)
+        let engine = LoomHostLayout(measurer: album)
         let sizes: [(CGFloat, CGSize)] = [
             (91.75, CGSize(width: 104, height: 56)),
             (109.75, CGSize(width: 113, height: 58.5)),
             (151.25, CGSize(width: 124, height: 60)),
         ]
         for (width, expected) in sizes {
-            XCTAssertEqual(engine.size(tile, CGSize(width: width, height: .infinity)), expected)
+            XCTAssertEqual(engine.probe(runtime, tile, CGSize(width: width, height: .infinity)), expected)
             XCTAssertEqual(tile.widthRange, .exact)
         }
         let measurements = engine.measureCount
         for (width, expected) in sizes.reversed() {
-            XCTAssertEqual(engine.size(tile, CGSize(width: width, height: .infinity)), expected)
+            XCTAssertEqual(engine.probe(runtime, tile, CGSize(width: width, height: .infinity)), expected)
         }
         XCTAssertEqual(engine.measureCount, measurements)
         XCTAssertTrue(album.texts.isEmpty)
 
         let cell = CGRect(x: 0, y: 0, width: 109.75, height: 58.5)
-        engine.place(tile, cell)
+        engine.place(runtime, tile, cell)
         XCTAssertEqual(tile.frame, CGRect(x: 2, y: 2, width: 105.75, height: 54.5))
         XCTAssertEqual(try frame("photo", in: tile), CGRect(x: 3, y: 3, width: 99.75, height: 48.5))
         let count = album.texts.count
-        engine.place(tile, cell)
+        engine.place(runtime, tile, cell)
         XCTAssertEqual(album.texts.count, count)
     }
 
@@ -169,11 +169,11 @@ final class PictureMeasureTests: XCTestCase {
             ZStack { Text("0:42") }.frame(width: "100%").aspect(2).id("tile")
         }
         """)
-        let tile = try XCTUnwrap(LayoutEngine.descendant(of: runtime.root, id: "tile"))
+        let tile = try XCTUnwrap(runtime.root.layoutDescendant(id: "tile"))
         let album = Album()
-        let engine = LayoutEngine(measurer: album)
+        let engine = LoomHostLayout(measurer: album)
 
-        XCTAssertEqual(engine.size(tile, CGSize(width: CGFloat.infinity, height: 120)), CGSize(width: 28, height: 16))
+        XCTAssertEqual(engine.probe(runtime, tile, CGSize(width: CGFloat.infinity, height: 120)), CGSize(width: 28, height: 16))
         XCTAssertEqual(album.texts, ["0:42"])
     }
 

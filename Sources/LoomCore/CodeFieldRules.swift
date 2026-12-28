@@ -2,7 +2,7 @@ public enum LoomCodeFieldKey: Equatable {
     case digit(Int), delete, move(right: Bool), submit, leave(forward: Bool), refuse, ignore, pass
 
     public init(_ event: LoomInputEvent, locked: Bool, busy: Bool) {
-        self.init(event.keyCode == 48 ? "tab" : LoomKeyNames.navigation(event.keyCode), digit: LoomKeyNames.digit(event.keyCode), isTyped: event.characters?.isEmpty == false,
+        self.init(event.keyCode == 48 ? "tab" : LoomKeyNames.navigation(event.keyCode), digit: LoomKeyNames.digit(event.keyCode) ?? event.characters.flatMap { LoomCodeEntry.digits(in: $0).first }, isTyped: event.characters?.isEmpty == false,
                   modifiers: event.eventModifiers, locked: locked, busy: busy)
     }
 

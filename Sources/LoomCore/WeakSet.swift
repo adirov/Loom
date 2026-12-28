@@ -6,7 +6,7 @@ public struct LoomWeakSet<Member: AnyObject> {
 
     public init() {}
 
-    public var live: [Member] { boxes.values.compactMap(\.member) }
+    public var live: [Member] { boxes.values.compactMap { $0.member } }
 
     public mutating func insert(_ member: Member) {
         if boxes.count >= limit {

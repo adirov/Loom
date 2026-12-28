@@ -10,9 +10,9 @@ final class RootBindLayoutTests: XCTestCase {
 
     private func frames(_ body: String, of window: CGSize = CGSize(width: 300, height: 400)) throws -> [CGRect] {
         let runtime = LoomRuntime(document: try LoomCompiler.compile("state n = 0\ncomponent Card() {\n\(body)\n}\nCard()"))
-        let engine = LayoutEngine(measurer: Measurer())
-        var frames = [CGRect(origin: .zero, size: engine.rootSize(runtime.root, in: CGSize(width: window.width, height: .infinity)))]
-        engine.layout(runtime.root, in: window)
+        let engine = LoomHostLayout(measurer: Measurer())
+        var frames = [CGRect(origin: .zero, size: engine.measurePage(runtime, CGSize(width: window.width, height: .infinity)))]
+        engine.placePage(runtime, in: window)
         func walk(_ element: Element) {
             if !element.kind.isTransparent { frames.append(element.frame) }
             element.children.forEach(walk)

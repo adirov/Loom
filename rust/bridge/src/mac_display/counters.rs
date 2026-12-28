@@ -1,5 +1,6 @@
 use super::{Frame, Map, Node, Place, Snapshot, Style, Tree};
 use crate::page::{ControlResources, host::counter_text};
+use loom_runtime::display::{Loop, LoopPart, RollTiming};
 use loom_motion::{COUNTER_ROLL, ContentPose, CounterSegment, CurveKind, RollingDigit, is_nondecreasing};
 
 const DIGIT: u32 = 512;
@@ -25,6 +26,13 @@ struct Glyph {
     digit: Option<RollingDigit>,
 }
 
+impl Glyph {
+    fn transform(&self, height: f64, pose: ContentPose) -> [f64; 4] {
+        let inset = 1. - pose.scale;
+        [pose.opacity, pose.scale, (self.phase + self.advance / 2.) * inset, height * (pose.offset + inset / 2.)]
+    }
+}
+
 pub(super) struct Run {
     look: u64,
     resource: u64,
@@ -35,12 +43,17 @@ pub(super) struct Run {
     segments: Vec<CounterSegment>,
     decreasing: bool,
     turns: Option<u32>,
+    prepared: Option<(RollTiming, Vec<Loop>)>,
 }
 
 #[derive(Default)]
 pub(super) struct Cache(Map<u32, Run>);
 
 impl Cache {
+    pub(super) fn retire_rolls(&mut self) {
+        self.0.retain(|_, run| run.prepared.is_none());
+    }
+
     pub(super) fn get(
         &mut self,
         page: &Snapshot<'_, '_>,
@@ -51,7 +64,7 @@ impl Cache {
         look: u64,
         scale: f64,
         turns: Option<u32>,
-    ) -> Option<&Run> {
+    ) -> Option<&mut Run> {
         if text.encode_utf16().take(129).count() > 128
             || turns.is_none() && (!text.is_ascii() || text.len() < 2)
         {
@@ -65,7 +78,7 @@ impl Cache {
                     && r.turns == turns
             })
         {
-            return self.0.get(&instance);
+            return self.0.get_mut(&instance);
         }
         let mut digits = match turns {
             Some(turns) => RollingDigit::all(text, |_| false, turns)?,
@@ -130,9 +143,10 @@ impl Cache {
                 segments: pieces,
                 decreasing,
                 turns,
+                prepared: None,
             },
         );
-        self.0.get(&instance)
+        self.0.get_mut(&instance)
     }
 }
 
@@ -142,7 +156,7 @@ impl Run {
     }
 
     pub(super) fn parts(
-        &self,
+        &mut self,
         style: &Style,
         labels: &mut ControlResources<'_>,
         instance: u32,
@@ -150,6 +164,7 @@ impl Run {
         tree: &mut Tree,
         reserve: &mut impl FnMut(u64, u32) -> Option<(Place, u64)>,
         page: &Snapshot<'_, '_>,
+        element: u32,
         progress: f64,
     ) -> Option<Vec<u64>> {
         let [x, y, w, h] = style.frame;
@@ -163,6 +178,21 @@ impl Run {
         let animate = self.turns.is_none() && page.layout.counter_time().is_some();
         let reversed = animate && page.session.instances().get(instance as usize)?.properties.slice(page.session.properties())?
             .iter().rev().find(|p| p.key == 134 && p.action.is_none()).is_some_and(|p| page.session.values().truth(p.value) == Ok(true));
+        let timing = if self.turns.is_some() && labels.native_rolls.is_some()
+            && self.glyphs.iter().filter_map(|g| g.digit).map(|d| d.steps + 1).sum::<u32>() <= 256
+        {
+            page.layout.roll_timing(element)
+        } else { None };
+        if let Some(timing) = timing && self.prepared.as_ref().is_none_or(|(old, _)| *old != timing) {
+            let mut layers = Vec::new();
+            for g in &self.glyphs {
+                if let Some(digit) = g.digit {
+                    layers.extend(timing.layers(digit, |pose| g.transform(self.height, pose)));
+                }
+            }
+            self.prepared = Some((timing, layers));
+        }
+        let mut layers = self.prepared.iter().flat_map(|(_, tracks)| tracks);
         for (g, segment) in self.glyphs.iter().zip(&self.segments) {
             let mut glyph = style.clone();
             glyph.flags = super::ANIMATED_TEXT | if animate && segment.numeric {
@@ -177,6 +207,7 @@ impl Run {
                 width: g.advance.ceil() + 4.,
                 height: self.height,
             });
+            let mut variants = [None; 10];
             let mut label = |tree: &mut Tree, value: Option<u32>| -> Option<Node> {
                 let mut name = tree.labels.pop().unwrap_or_default();
                 if let Some(value) = value {
@@ -184,11 +215,14 @@ impl Run {
                 } else {
                     name.push_str(&segment.text);
                 }
-                let resource_instance = if name == segment.text {
+                let resource_instance = if let Some(id) = value.and_then(|v| variants[v as usize]) {
+                    id
+                } else if name == segment.text {
                     labels.keep_copy(&g.bytes)?
                 } else {
                     labels.keep(counter_text(page, instance, &name, Some(g.phase))?)?
                 };
+                if let Some(v) = value { variants[v as usize] = Some(resource_instance); }
                 Some(Node {
                     name,
                     instance,
@@ -201,17 +235,21 @@ impl Run {
                 })
             };
             if let Some(digit) = g.digit {
-                for (value, pose) in digit.shown(progress) {
-                    let part = label(tree, Some(value));
+                let mut add = |step, pose| -> Option<()> {
+                    let part = label(tree, Some(step % 10));
                     let parts = tree.add_parts([part], reserve)?;
                     let (place, id) = reserve(identity, 6)?;
-                    let scale = pose.scale;
-                    let tx = (g.phase + g.advance / 2.) * (1. - scale);
-                    let ty = self.height * (pose.offset + (1. - scale) / 2.);
+                    let [opacity, scale, tx, ty] = g.transform(self.height, pose);
+                    let mut radii = [0.; 4];
+                    let looped = if let Some(timing) = timing.filter(|_| digit.steps != 0) {
+                        radii[2..].copy_from_slice(&[1., timing.start]);
+                        Some(Box::new((layers.next()?.clone(), LoopPart::Turn)))
+                    } else { None };
                     let style = Style {
                         kind: 6,
                         flags: 64,
-                        color: [0., 0., 0., pose.opacity],
+                        color: [0., 0., 0., opacity],
+                        radii,
                         frame: glyph.frame,
                         args: [scale, 0., 0., scale, tx, ty],
                         ..Style::default()
@@ -223,11 +261,20 @@ impl Run {
                             instance,
                             style,
                             children: parts,
+                            looped,
                             ..Node::default()
                         },
                         place,
                     );
                     children.push(id);
+                    Some(())
+                };
+                if timing.is_some() {
+                    for step in 0..=digit.steps {
+                        add(step, ContentPose { opacity: f64::from(step == digit.steps), ..ContentPose::REST })?;
+                    }
+                } else {
+                    for (value, pose) in digit.shown(progress) { add(value, pose)?; }
                 }
             } else {
                 let (place, id) = reserve(identity, glyph.kind)?;
@@ -236,6 +283,7 @@ impl Run {
                 children.push(id);
             }
         }
+        if timing.is_some() { labels.native_rolls.as_mut()?.push(element); }
         Some(children)
     }
 }

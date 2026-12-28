@@ -50,7 +50,7 @@ impl Style {
         let inside = !self.is_group() || near(at(self, self.inner), at(next, next.inner));
         match (outside, inside) {
             (true, true) => Change::Same,
-            _ if matches!(self.kind, 24 | 25) => Change::Look,
+            _ if matches!(self.kind, 24 | 25) || self.kind == 4 && self.flags & 512 != 0 => Change::Look,
             (_, true) => Change::Place,
             _ if self.slides_inside() => Change::Place,
             _ => Change::Look,

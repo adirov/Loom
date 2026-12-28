@@ -454,3 +454,45 @@ fn imported_members_follow_equivalent_alias_spellings() {
     assert_eq!(client.help(&format!("{other}dot([1], ‸)))")), "");
     assert_eq!(client.hover(&format!("{other}do‸t([1], [2])))")), "");
 }
+
+#[test]
+fn a_parameter_hides_equivalent_state_completions_only_in_its_scope() {
+    let mut client = Client::new(Host::default());
+    for (state, local) in [("café", "cafe\u{301}"), ("cafe\u{301}", "café")] {
+        let start = format!("state {state} = \"global\"\nfunc title({local}: string) = ");
+        for (source, name, signature) in [
+            (
+                format!("{start}caf‸é\nText(title(\"local\"))"),
+                local,
+                format!("let {local}: string"),
+            ),
+            (
+                format!("{start}{state}‸\nText(title(\"local\"))"),
+                local,
+                format!("let {local}: string"),
+            ),
+            (
+                format!("{start}{local}\nText(caf‸é)"),
+                state,
+                format!("state {state}"),
+            ),
+        ] {
+            let list = client.at_mark("completion", &source);
+            let mut candidates = list
+                .field("items")
+                .as_list()
+                .unwrap()
+                .iter()
+                .filter(|i| i.string("label").is_some_and(|s| s.starts_with("caf")));
+            let item = candidates.next().unwrap();
+            assert!(candidates.next().is_none());
+            assert_eq!(item.string("label"), Some(name));
+            assert_eq!(item.field("textEdit").string("newText"), Some(name));
+            let resolved = client.ask("completionItem/resolve", &encode(item));
+            let text = resolved.field("documentation").string("value").unwrap();
+            assert!(text.contains(&signature), "{text}");
+        }
+    }
+    let source = "state cafe = 1\nfunc title(cafE) = caf‸E";
+    assert!(client.inserted(source).starts_with("cafE cafe"));
+}

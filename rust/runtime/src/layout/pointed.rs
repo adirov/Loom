@@ -55,6 +55,11 @@ fn state_target<'a>(session: &'a Session<'_>, instance: &'a Instance) -> Result<
 }
 
 impl PageLayout {
+    pub fn highlighted(&self) -> Option<u32> {
+        self.mounted_instance(self.pointed.colored?)
+    }
+
+
     pub fn state_image(&self, element: u32) -> Option<u16> {
         self.state_images.get(&element).copied()
     }

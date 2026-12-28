@@ -1,0 +1,15 @@
+state rows = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+state low = false
+
+on lower() { low = true }
+on leave() { rows = [0, 1, 2, 3, 4, 5, 6, 8, 9] }
+on before() { rows = [20, 0, 1, 2, 3, 4, 5, 6, 8, 9] }
+on after() { rows = [0, 1, 2, 3, 4, 5, 6, 8, 9, 21] }
+
+ScrollView {
+    List(spacing: 0) {
+        for row in rows key row {
+            Rect().fill("#ff0000").frame(width: 40, height: 40).transition("fade/1/linear|fade/1/linear")
+        }
+    }
+}.anchor(low ? "bottom" : "top").frame(width: 40, height: 120)

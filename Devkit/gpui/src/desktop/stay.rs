@@ -14,7 +14,7 @@ use std::{
     time::Duration,
 };
 #[cfg(target_os = "windows")]
-use winsafe::co;
+use winsafe::{HMONITOR, HWND, HwndPlace, POINT, RECT, SIZE, WINDOWPLACEMENT, co, prelude::*};
 
 #[cfg(target_os = "linux")]
 mod x11;
@@ -207,8 +207,31 @@ fn restored(frame: Bounds<Pixels>, window: &Window, cx: &App) -> Bounds<DevicePi
     place::on_screen(frame, cx).to_device_pixels(window.scale_factor() / window.content_scale())
 }
 
+#[cfg(target_os = "windows")]
+fn is_out_of_reach(window: &HWND, place: &WINDOWPLACEMENT) -> bool {
+    const GRIP: i32 = 80;
+    let frame = if window.IsIconic() { Ok(place.rcNormalPosition) } else { window.GetWindowRect() };
+    frame.is_ok_and(|frame| {
+        let inner = RECT { left: frame.left + GRIP, top: frame.top + GRIP, right: frame.right - GRIP, bottom: frame.bottom - GRIP };
+        HMONITOR::MonitorFromRect(inner, co::MONITOR::DEFAULTTONULL) == HMONITOR::NULL
+    })
+}
+
+#[cfg(target_os = "windows")]
+fn return_to_a_monitor(window: &HWND) {
+    const FAR: i32 = 30_000;
+    let mut place = WINDOWPLACEMENT::default();
+    if window.GetWindowPlacement(&mut place).is_err() || !is_out_of_reach(window, &place) {
+        return;
+    }
+    let normal = place.rcNormalPosition;
+    let _ = window.SetWindowPos(HwndPlace::None, POINT::with(FAR, normal.top), SIZE::default(), co::SWP::NOSIZE | co::SWP::NOZORDER | co::SWP::NOACTIVATE);
+    place.rcNormalPosition = RECT { left: FAR, right: FAR + normal.right - normal.left, ..normal };
+    let _ = window.SetWindowPlacement(&place);
+}
+
 fn show(window: &Window, cx: &App, asked: bool) {
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     let _ = cx;
     let Some(way) = HIDDEN.take() else { return if asked { activate(window) } };
     let comes = match &way {
@@ -227,6 +250,8 @@ fn show(window: &Window, cx: &App, asked: bool) {
                 (false, true) => co::SW::SHOW,
                 (false, false) => co::SW::SHOWNA,
             };
+            let handle = *handle;
+            cx.spawn(async move |_| processes::find(handle).iter().for_each(return_to_a_monitor)).detach();
             window.ShowWindowAsync(way).is_ok()
         }),
         #[cfg(any(target_os = "linux", target_os = "windows", test))]

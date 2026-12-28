@@ -223,7 +223,7 @@ final class FocusTraversalTests: XCTestCase {
         let (header, top) = try XCTUnwrap(rows.stickyHeader(top: 600))
         XCTAssertEqual(header, 0)
         rows.pinnedRow = (try XCTUnwrap(runtime.realize(rows, row: header)), top - rows.rowOffsets[header])
-        session.engine.layout(scroll, in: size)
+        session.engine.placePage(runtime, in: size, realizedRowsOnly: true)
         var found: Element?
         scroll.forEachDescendant { if $0.style.id == "clear-0" { found = $0 } }
         let clear = try XCTUnwrap(found)
@@ -248,10 +248,10 @@ final class FocusTraversalTests: XCTestCase {
         ScrollView { List(spacing: 0) { for r in rows key r.id { Button(r.title) { emit("open", r.id) }.frame(height: 40).id("r\\(r.id)") } } }
         """
         func view(_ rows: [Int]) throws -> (LoomRuntime, () -> Void) {
-            let runtime = LoomRuntime(document: try LoomCompiler.compile(source, trust: .app), trust: .app), engine = LayoutEngine(measurer: FixedMeasurer())
+            let runtime = LoomRuntime(document: try LoomCompiler.compile(source, trust: .app), trust: .app), engine = LoomHostLayout(measurer: FixedMeasurer())
             let layout = { [size] in
                 _ = runtime.flush()
-                engine.layout(runtime.root, in: size)
+                engine.placePage(runtime, in: size, realizedRowsOnly: true)
             }
             layout()
             for row in rows { runtime.realize(runtime.lazyForEaches[0], row: row) }

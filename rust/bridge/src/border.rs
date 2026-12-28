@@ -5250,6 +5250,7 @@ mod page_tests {
     }
 
     mod selection;
+    mod search_focus;
 
     #[test]
     fn glass_press_answers_include_the_pressed_pane_and_its_frame() {

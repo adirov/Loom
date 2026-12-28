@@ -26,6 +26,7 @@ pub mod selection_shape;
 mod path;
 pub mod stand_in;
 pub mod placement;
+pub mod planes;
 pub mod quote_bar;
 pub mod radial;
 pub mod runtime;

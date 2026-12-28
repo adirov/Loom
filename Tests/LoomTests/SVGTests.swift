@@ -635,8 +635,8 @@ final class SVGTests: XCTestCase {
             func imageSize(_ element: Element) -> CGSize { .zero }
         }
         let runtime = LoomRuntime(document: try Document(data: doc.encoded()))
-        let engine = LayoutEngine(measurer: Measurer())
-        engine.layout(runtime.root, in: CGSize(width: 300, height: 300))
+        let engine = LoomHostLayout(measurer: Measurer())
+        engine.placePage(runtime, in: CGSize(width: 300, height: 300))
         XCTAssertEqual(runtime.root.children[0].frame.size, CGSize(width: 40, height: 20))
         XCTAssertEqual(runtime.root.children[1].frame.size, CGSize(width: 100, height: 50))
     }

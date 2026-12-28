@@ -74,6 +74,13 @@ impl<'a> Args<'a> {
     }
 }
 
+fn same_arguments(expected: &[Value], actual: &[Value]) -> bool {
+    expected.len() == actual.len()
+        && expected.iter().zip(actual).all(|(a, b)| {
+            std::mem::discriminant(a) == std::mem::discriminant(b) && loom_compiler::vm::equal(a, b)
+        })
+}
+
 impl Screen<'_> {
     fn expect(&mut self, e: &Expr) -> Result<(), String> {
         let resolver = super::screen::ScreenResolver(std::cell::RefCell::new(&mut *self));
@@ -344,7 +351,9 @@ impl Screen<'_> {
                 let values = args.arguments()?;
                 let count = source
                     .iter()
-                    .filter(|(n, v)| n == name && values.is_none_or(|a| a == v.as_slice()))
+                    .filter(|(n, v)| {
+                        loom_strings::equal(n, name) && values.is_none_or(|a| same_arguments(a, v))
+                    })
                     .count();
                 let expected = match args.named.get("count") {
                     None => 1,
@@ -524,6 +533,7 @@ impl Screen<'_> {
                     Some(id) => id.as_str().and_then(|id| self.index(id)),
                     None => (0..self.runtime.instances().len()).find(|&i| {
                         self.viewport.scrollable(i)
+                            && self.viewport.active(i)
                             && !self.ancestors(i).any(|n| self.flag(n, PropKey::Hidden))
                     }),
                 };

@@ -106,7 +106,7 @@ impl Client for Bridge {
             Event::Permission { kind, reply } => self.ask(PERMISSION, kind, none, Waiting::Permission(reply)),
             Event::Resource { url, reply } => self.ask(RESOURCE, 0, url, Waiting::Resource(reply)),
             Event::Closed => send(self.0, CLOSED, 0, 0, none.clone(), none),
-            Event::Crashed { ended } => send(self.0, CRASHED, 0, ended.into(), none.clone(), none),
+            Event::Crashed => send(self.0, CRASHED, 0, 0, none.clone(), none),
             Event::Focused(focused) => send(self.0, FOCUSED, 0, focused.into(), none.clone(), none),
             Event::Left { back } => send(self.0, LEFT, 0, back.into(), none.clone(), none),
             Event::Pressed { button, x, y } => {

@@ -534,7 +534,11 @@ fn shared() -> Arc<dyn PlatformTextSystem> {
 
 #[ffi_export]
 pub fn loom_ink_begin() -> bool {
-    if system().is_some() {
+    ensure_system()
+}
+
+pub(super) fn ensure_system() -> bool {
+    if STATE.with_borrow(|s| s.system.is_some()) {
         return false;
     }
     let platform = shared();
@@ -1134,7 +1138,7 @@ impl<'a> Shaper<'a> {
             let mut runs = runs(styles, splits);
             runs[0].len += before.len();
             runs[styles.len() - 1].len += after.len();
-            within(&self.system.layout_line(line.clone(), px(styles[0].1.size), &runs, None), &line, before.len()..before.len() + text.len())
+            within(&layout_line(self.system, &line, px(styles[0].1.size), &runs), &line, before.len()..before.len() + text.len())
         };
         let layout = shape(&[]);
         let splits = changes_inside_glyphs(&layout, styles);
@@ -1155,7 +1159,7 @@ impl<'a> Shaper<'a> {
         let size = px(styles[0].1.size);
         if let [(len, style)] = styles {
             let run = [plain_run(*len, &style.font)];
-            self.system.layout_line(clean, size, &run, None)
+            layout_line(self.system, &clean, size, &run)
         } else if styles.len() <= 4 {
             let mut from = 0;
             let buf: [TextRun; 4] = std::array::from_fn(|i| {
@@ -1163,17 +1167,17 @@ impl<'a> Shaper<'a> {
                 let len = if i < styles.len() { *end - std::mem::replace(&mut from, *end) } else { 0 };
                 plain_run(len, &style.font)
             });
-            let mut layout = self.system.layout_line(clean.as_ref(), size, &buf[..styles.len()], None);
+            let mut layout = layout_line(self.system, &clean, size, &buf[..styles.len()]);
             let splits = changes_inside_glyphs(&layout, styles);
             if !splits.is_empty() {
-                layout = self.system.layout_line(clean, size, &runs(styles, &splits), None);
+                layout = layout_line(self.system, &clean, size, &runs(styles, &splits));
             }
             layout
         } else {
-            let mut layout = self.system.layout_line(clean.as_ref(), size, &runs(styles, &[]), None);
+            let mut layout = layout_line(self.system, &clean, size, &runs(styles, &[]));
             let splits = changes_inside_glyphs(&layout, styles);
             if !splits.is_empty() {
-                layout = self.system.layout_line(clean, size, &runs(styles, &splits), None);
+                layout = layout_line(self.system, &clean, size, &runs(styles, &splits));
             }
             layout
         }
@@ -1353,6 +1357,30 @@ fn clusters_of(text: &str, advances: &[(usize, f32)], colored: impl FnOnce() -> 
         }
         units += length;
     }
+}
+
+pub(super) fn layout_line(system: &WindowTextSystem, line: &str, size: Pixels, runs: &[TextRun]) -> Arc<LineLayout> {
+    let layout = system.layout_line(line, size, runs, None);
+    if runs.iter().all(|run| run.font.fallbacks.is_none()) || !line.contains(is_country_letter) {
+        return layout;
+    }
+    let boxed = boxed_letters(line, &layout);
+    if boxed == line { layout } else { system.layout_line(boxed, size, runs, None) }
+}
+
+fn boxed_letters(line: &str, layout: &LineLayout) -> String {
+    let glyphs = layout.runs.iter().flat_map(|run| run.glyphs.iter()).map(|glyph| (glyph.index, glyph.is_emoji));
+    let mut drawn: Vec<_> = glyphs.filter(|(index, _)| line[*index..].starts_with(is_country_letter)).collect();
+    drawn.sort_by_key(|(index, _)| *index);
+    let (mut drawn, mut ends_flag) = (drawn.into_iter(), false);
+    let boxed = |c: char| {
+        if !is_country_letter(c) || std::mem::take(&mut ends_flag) {
+            return c;
+        }
+        ends_flag = drawn.next().is_some_and(|(_, is_flag)| is_flag);
+        if ends_flag { c } else { char::from_u32(c as u32 - 0x1F1E6 + 0x1F130).unwrap_or(c) }
+    };
+    line.chars().map(boxed).collect()
 }
 
 const HANGUL_FILLER: char = '\u{3164}';
@@ -2379,11 +2407,15 @@ pub(super) fn add_fallbacks(face: &mut Font, text: &str) {
     if !cfg!(target_os = "windows") {
         return;
     }
-    let has_flag = text.contains(|c| matches!(c, '\u{1F1E6}'..='\u{1F1FF}'));
+    let has_flag = text.contains(is_country_letter);
     let fonts: Vec<String> = [(has_flag, "Loom Flags"), (text.contains(is_missing_emoji), "Loom Emoji")].into_iter().filter(|(needed, _)| *needed).map(|(_, name)| name.into()).collect();
     if !fonts.is_empty() {
         face.fallbacks = Some(FontFallbacks::from_fonts(fonts));
     }
+}
+
+fn is_country_letter(c: char) -> bool {
+    matches!(c, '\u{1F1E6}'..='\u{1F1FF}')
 }
 
 fn is_missing_emoji(c: char) -> bool {
@@ -3506,6 +3538,31 @@ pub mod tests {
         let count = loom_text_shape(c"a🇩🇪🇧🇷 b".into(), c"Segoe UI".into(), 20., 400., 0, 0.);
         let flags: Vec<_> = (0..count).map(|index| loom_text_cluster(index)).filter(|c| c.color && c.advance > 0.).map(|c| (c.start, c.length)).collect();
         assert_eq!(flags, [(1, 4), (5, 4)]);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn country_letters_that_make_no_flag_are_drawn_in_boxes() {
+        let system = bundled();
+        install(system.clone());
+        for (text, drawn) in [
+            ("🇭 🇪 🇱 🇱 🇴", "🄷 🄴 🄻 🄻 🄾"),
+            ("🇪🇳 and 🇺🇰", "🄴🄽 and 🅄🄺"),
+            ("🇩🇪🇧🇷🇷", "🇩🇪🇧🇷🅁"),
+            ("🇽🇩🇪 and 🇦", "🅇🇩🇪 and 🄰"),
+            ("שלום 🇦 ו 🇩🇪", "שלום 🄰 ו 🇩🇪"),
+        ] {
+            let mut style = style(400., 0.);
+            add_fallbacks(&mut style.font, text);
+            let glyphs = |text: &str| {
+                let layout = layout_line(&system, text, px(20.), &[plain_run(text.len(), &style.font)]);
+                let glyphs = layout.runs.iter().flat_map(|run| run.glyphs.iter().map(|glyph| (run.font_id, glyph.id, glyph.index, glyph.position.x)));
+                glyphs.collect::<Vec<_>>()
+            };
+            assert_eq!(glyphs(text), glyphs(drawn), "{text}");
+        }
+        let widths = |text: &std::ffi::CStr| (0..loom_text_shape(text.into(), c"Segoe UI".into(), 20., 400., 0, 0.)).map(|index| loom_text_cluster(index).advance).collect::<Vec<_>>();
+        assert_eq!(widths(c"🇦 b"), widths(c"🄰 b"));
     }
 
     #[cfg(target_os = "windows")]

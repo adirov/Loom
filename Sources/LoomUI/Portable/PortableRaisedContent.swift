@@ -28,12 +28,6 @@ extension LoomView {
 
     @_spi(LoomDesktop) public func raises(_ element: Element) -> Bool { wantedSpace(of: element) != nil }
 
-    @_spi(LoomDesktop) public var raisesOverViews: Bool {
-        let views = subviews.filter { !$0.isHidden }.map(\.shownFrame)
-        func lies(_ e: Element) -> Bool { !e.style.hidden && (raises(e) && views.contains { !$0.intersection(rect(of: e)).isEmpty } || e.children.contains(where: lies)) }
-        return (runtime.document.uses(.aboveNatives) || !overMedia.isEmpty) && lies(runtime.root)
-    }
-
     private func wantedSpace(of e: Element) -> LoomRaisedSpace? {
         if e.style.aboveNatives {
             return LoomRaisedSpace.aboveNatives(e, inScrolls: raisesInScrolls, liftsOverMedia: liftsOverMedia, scrollsDown: Self.scrollsDown)

@@ -17,30 +17,24 @@ public protocol LoomInkBackend: LoomPictureBackend {
 }
 
 public final class LoomContextInk {
-    private let document: Document
-    let runtime: LoomRuntime
+    let page: LoomInkPage
     private let measurer = LoomLabelMeasurer()
-    private lazy var layout = LoomHostLayout(measurer: measurer)
+    private var resources = 0
     private var labels: [String: LoomCoreTextBackend.Label] = [:]
 
-    public init(document: Document, trust: LoomTrust) {
-        self.document = document
-        runtime = LoomRuntime(document: document, libraries: .standard, trust: trust)
-        layout.fractionalFrames = true
-    }
+    public init(document: Document, trust: LoomTrust) { page = LoomInkPage(document, trust, measurer) }
 
     public func prepare(state: [String: Value], size: CGSize, theme: LoomTheme, fonts: [String: LoomFont], labels: [String: LoomCoreTextBackend.Label] = [:]) {
-        let resolved = resolve(state: state, theme: theme, fonts: fonts)
-        measurer.theme = resolved
+        measurer.theme = resolve(theme: theme, fonts: fonts)
         self.labels = labels
-        runtime.invalidateAllLayout()
-        _ = layout.placePage(runtime, in: size)
+        resources &+= 1
+        page.place(state, size, scale: 2, resources: resources)
     }
 
     private var inkBackend: LoomInkBackend? { LoomPictureBackends.current as? LoomInkBackend }
 
     var scene: LoomInkScene {
-        LoomInkScene(document: document, root: runtime.root, frame: CGRect(origin: .zero, size: size), theme: measurer.theme, labels: labels)
+        LoomInkScene(document: page.document, root: page.root, frame: CGRect(origin: .zero, size: size), theme: measurer.theme, labels: labels)
     }
 
     public func attachmentImage() -> LoomImage? { renderedImage(scale: 2).map { LoomImage($0, size: size) } }

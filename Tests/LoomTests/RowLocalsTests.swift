@@ -77,16 +77,16 @@ final class RowLocalsTests: XCTestCase {
             guard case let .record(record) = value, let height = record["h"]?.asDouble else { return nil }
             return CGFloat(height)
         }
-        let engine = LayoutEngine(measurer: FixedMeasurer())
+        let engine = LoomHostLayout(measurer: FixedMeasurer())
         func layout() {
-            if rt.flush().needsLayout { engine.layout(rt.root, in: CGSize(width: 320, height: 480)) }
+            if rt.flush().needsLayout { engine.placePage(rt, in: CGSize(width: 320, height: 480)) }
         }
         rt.set("items", .list((0..<100).map { item($0, 24) }))
         layout()
         let list = try XCTUnwrap(rt.lazyForEaches.first)
         let last = try XCTUnwrap(rt.realize(list, row: 99))
         _ = rt.flush()
-        engine.layout(rt.root, in: CGSize(width: 320, height: 480))
+        engine.placePage(rt, in: CGSize(width: 320, height: 480))
         func verify(_ shift: CGFloat, file: StaticString = #filePath, line: UInt = #line) {
             layout()
             let expected = CGFloat(99 * 27) + shift
@@ -110,11 +110,11 @@ final class RowLocalsTests: XCTestCase {
         rt.rowHeightHint = nil
         XCTAssertTrue(rt.applyListOps("items", [.patch(key: 81, fields: ["h": 25], at: 81)]))
         verify(39.75 - 24 + list.rowHeightEstimate)
-        XCTAssertFalse(LayoutEngine.measured(list.rowHeights[81]))
+        XCTAssertFalse(LoomRowGeometry.measured(list.rowHeights[81]))
         rt.rowHeightHint = { _, _ in 0 }
         XCTAssertTrue(rt.applyListOps("items", [.patch(key: 81, fields: ["h": 0], at: 81)]))
         verify(39.75 - 24)
-        XCTAssertTrue(LayoutEngine.measured(list.rowHeights[81]))
+        XCTAssertTrue(LoomRowGeometry.measured(list.rowHeights[81]))
     }
 
     func testSeparatedHeightHintsReflowAllChangedRowsInOneSnapshot() throws {
@@ -135,11 +135,11 @@ final class RowLocalsTests: XCTestCase {
             return CGFloat(height)
         }
         var items = (0..<100).map { item($0, 24) }
-        let engine = LayoutEngine(measurer: FixedMeasurer())
+        let engine = LoomHostLayout(measurer: FixedMeasurer())
         func layout() {
             rt.set("items", .list(items))
             _ = rt.flush()
-            engine.layout(rt.root, in: CGSize(width: 320, height: 480))
+            engine.placePage(rt, in: CGSize(width: 320, height: 480))
         }
         layout()
         let list = try XCTUnwrap(rt.lazyForEaches.first)
@@ -277,7 +277,7 @@ final class RowLocalsTests: XCTestCase {
             let rows = try old.indices.map { try XCTUnwrap(rt.realize(list, row: $0)) }
             _ = rt.flush()
             if laidOut {
-                LayoutEngine(measurer: FixedMeasurer()).layout(rt.root, in: CGSize(width: 320, height: 480))
+                LoomHostLayout(measurer: FixedMeasurer()).placePage(rt, in: CGSize(width: 320, height: 480))
             }
             XCTAssertEqual(list.offsetsValid, laidOut)
             let heights = old.indices.map { CGFloat(20 + $0) }

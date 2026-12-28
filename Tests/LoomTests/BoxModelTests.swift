@@ -20,7 +20,7 @@ final class BoxModelTests: XCTestCase {
     private func layout(_ source: String, _ size: CGSize, measurer: TextMeasurer = FixedMeasurer()) throws -> Element {
         let rt = LoomRuntime(document: try LoomCompiler.compile(source))
         _ = rt.flush()
-        LayoutEngine(measurer: measurer).layout(rt.root, in: size)
+        LoomHostLayout(measurer: measurer).placePage(rt, in: size)
         return rt.root
     }
 
@@ -44,15 +44,15 @@ final class BoxModelTests: XCTestCase {
             Rect().frame(height: 500)
         }.id("scroll")
         """)
-        let engine = LayoutEngine(measurer: FixedMeasurer())
-        engine.layout(runtime.root, in: CGSize(width: 100, height: 200))
+        let engine = LoomHostLayout(measurer: FixedMeasurer())
+        engine.placePage(runtime, in: CGSize(width: 100, height: 200))
         let scroll = find(runtime.root, "scroll")
         scroll.elasticOffsets = true
         scroll.scrollOffset.y = 300
-        engine.layout(runtime.root, in: CGSize(width: 100, height: 300))
+        engine.placePage(runtime, in: CGSize(width: 100, height: 300))
         XCTAssertEqual(scroll.scrollOffset.y, 200)
         scroll.scrollOffset.y = 220
-        engine.layout(runtime.root, in: CGSize(width: 100, height: 350))
+        engine.placePage(runtime, in: CGSize(width: 100, height: 350))
         XCTAssertEqual(scroll.scrollOffset.y, 170)
     }
 
@@ -155,10 +155,10 @@ final class BoxModelTests: XCTestCase {
         }
         """))
         _ = rt.flush()
-        let engine = LayoutEngine(measurer: FixedMeasurer())
+        let engine = LoomHostLayout(measurer: FixedMeasurer())
         engine.rightToLeft = true
         for width: CGFloat in [100, 240, 100] {
-            engine.layout(rt.root, in: CGSize(width: width, height: 20))
+            engine.placePage(rt, in: CGSize(width: width, height: 20))
             XCTAssertEqual(find(rt.root, "tile").frame.maxX, width)
         }
     }
@@ -257,11 +257,11 @@ final class BoxModelTests: XCTestCase {
             Text("Last").id("last")
         }
         """))
-        let engine = LayoutEngine(measurer: FixedMeasurer())
+        let engine = LoomHostLayout(measurer: FixedMeasurer())
         for open in [false, true, false] {
             rt.set("open", .bool(open))
             _ = rt.flush()
-            engine.layout(rt.root, in: CGSize(width: 200, height: CGFloat.infinity))
+            engine.placePage(rt, in: CGSize(width: 200, height: CGFloat.infinity))
             XCTAssertEqual(find(rt.root, "last").frame.minY, open ? 100 : 0)
         }
     }
@@ -395,12 +395,12 @@ final class BoxModelTests: XCTestCase {
             Text("B").font(size: 12).id("outer")
         }
         """)
-        let engine = LayoutEngine(measurer: BaselineMeasurer())
+        let engine = LoomHostLayout(measurer: BaselineMeasurer())
         for width in [200, 80, 120, 40, 250, 200] {
             runtime.set("width", .int(width))
             _ = runtime.flush()
             let root = try XCTUnwrap(runtime.root)
-            engine.layout(root, in: CGSize(width: 320, height: 160))
+            engine.placePage(runtime, in: CGSize(width: 320, height: 160))
             let row = find(root, "growing")
             let top = find(root, "middle").frame.minY + row.frame.minY
             XCTAssertEqual(row.frame.width, CGFloat(width))
@@ -429,9 +429,9 @@ final class BoxModelTests: XCTestCase {
             """
             let runtime = LoomRuntime(document: try LoomCompiler.compile(source))
             _ = runtime.flush()
-            let engine = LayoutEngine(measurer: BaselineMeasurer())
+            let engine = LoomHostLayout(measurer: BaselineMeasurer())
             for width in [320, 180, 320] {
-                engine.layout(runtime.root, in: CGSize(width: width, height: 160))
+                engine.placePage(runtime, in: CGSize(width: width, height: 160))
             }
             return engine.measureCount
         }
@@ -570,11 +570,11 @@ final class BoxModelTests: XCTestCase {
             state loose = false
             VStack(spacing: 0) { HStack { Text("Note").id("note") } }.\(modifier)
             """))
-            let engine = LayoutEngine(measurer: LineMeasurer())
+            let engine = LoomHostLayout(measurer: LineMeasurer())
             for (loose, height) in [(false, 10), (true, 20), (false, 10)] as [(Bool, CGFloat)] {
                 runtime.set("loose", .bool(loose))
                 _ = runtime.flush()
-                engine.layout(runtime.root, in: CGSize(width: 200, height: 200))
+                engine.placePage(runtime, in: CGSize(width: 200, height: 200))
                 XCTAssertEqual(find(runtime.root, "note").frame.height, height, "\(modifier) loose \(loose)")
             }
         }

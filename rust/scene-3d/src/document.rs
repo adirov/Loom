@@ -367,9 +367,10 @@ impl DocumentScene {
         }
     }
     pub fn emitter_images(&self) -> impl Iterator<Item = &str> {
-        self.emitters
-            .iter()
-            .map(|(_, spec)| spec.image.as_str())
+        self.driver
+            .scene
+            .emitters()
+            .map(|emitter| emitter.spec().image.as_str())
             .filter(|name| !name.is_empty())
     }
 

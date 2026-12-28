@@ -1,25 +1,26 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
+@testable import LoomCore
 import LoomCompiler
 import XCTest
 
 final class HoverTargetTests: ScreenTestCase {
     override var size: CGSize { CGSize(width: 200, height: 40) }
-    private var drawn: [String] = []
 
     private func open(_ source: String) throws -> Screen {
         let screen = try make(source)
-        screen.draw { name, _, _ in
-            self.drawn.append(name)
-            return true
-        }
         screen.frame(size, scale: 1, time: 0)
         return screen
     }
 
     private func highlighted(_ screen: Screen, _ x: Double) -> String? {
         screen.move(CGPoint(x: x, y: 20), held: false)
-        return screen.highlighted?.style.id
+        return highlight(screen)
+    }
+
+    private func highlight(_ screen: Screen) -> String? {
+        guard var result = screen.hostedPage?.observe([.string("highlighted")]) else { XCTFail("No Rust highlight state"); return nil }
+        return result.isAtEnd ? nil : result.text()
     }
 
     private func row(_ button: String = "", _ above: String = "") -> String {
@@ -40,7 +41,7 @@ final class HoverTargetTests: ScreenTestCase {
         XCTAssertEqual(highlighted(screen, 180), "button")
         XCTAssertEqual(highlighted(screen, 20), "row")
         screen.exit()
-        XCTAssertNil(screen.highlighted)
+        XCTAssertNil(highlight(screen))
     }
 
     func testAViewAboveWithoutAHoverColorKeepsTheHighlight() throws {
@@ -72,9 +73,8 @@ final class HoverTargetTests: ScreenTestCase {
         """)
         func images(_ x: Double) -> [String] {
             screen.move(CGPoint(x: x, y: 20), held: false)
-            drawn = []
             screen.frame(size, scale: 1, time: 0)
-            return drawn
+            return screen.hostedPage?.presentedArt()?.map(\.name) ?? []
         }
         XCTAssertEqual(images(20), ["outer over", "inner"])
         XCTAssertEqual(images(120), ["outer", "inner over"])

@@ -1,15 +1,11 @@
 use super::{
     navigation,
-    server::{Local, Open, range},
+    server::{Host, Local, Open, range},
     text::Text,
 };
 use crate::{Value, check::Environment, files, fixture, profile};
 use loom_compiler::{CompileError, Options};
-use std::{
-    collections::{BTreeMap, HashMap},
-    path::Path,
-    rc::Rc,
-};
+use std::{collections::BTreeMap, path::Path, rc::Rc};
 
 pub(super) type Found = BTreeMap<String, Vec<Value>>;
 
@@ -49,18 +45,26 @@ pub(super) fn local(file: &Path, env: &Environment) -> Result<Option<Local>, Com
     }))
 }
 
+fn module_path<'a>(host: &'a Host, id: &'a str) -> &'a Path {
+    host.module_paths
+        .get(id)
+        .map_or_else(|| Path::new(id), |path| path.as_path())
+}
+
 pub(super) fn resolve(
     file: Option<&Path>,
     docs: &BTreeMap<String, Rc<Open>>,
     env: &Environment,
+    host: &Host,
     name: &str,
     from: Option<&str>,
 ) -> Result<loom_compiler::ModuleSource, String> {
     let root = files::module_root(file.unwrap_or(Path::new("")));
     let mut module = env.resolve(root, name, from)?;
+    let target = module_path(host, &module.id);
     if let Some((_, open)) = docs
         .iter()
-        .find(|(u, _)| navigation::file(u).as_deref() == Some(Path::new(&module.id)))
+        .find(|(u, _)| navigation::file(u).as_deref() == Some(target))
     {
         module.text = open.text.as_str().into();
     }
@@ -81,7 +85,7 @@ pub(super) fn check(
     doc: &Open,
     docs: &BTreeMap<String, Rc<Open>>,
     env: &Environment,
-    strings: &HashMap<String, String>,
+    host: &Host,
     prelude_error: Option<&CompileError>,
 ) -> (Found, bool) {
     let file = navigation::file(uri);
@@ -115,7 +119,7 @@ pub(super) fn check(
         }
     } else {
         let resolve =
-            |name: &str, from: Option<&str>| resolve(file.as_deref(), docs, env, name, from);
+            |name: &str, from: Option<&str>| resolve(file.as_deref(), docs, env, host, name, from);
         let options = Options {
             trust: env.trust,
             prelude: env.prelude.as_ref(),
@@ -132,7 +136,7 @@ pub(super) fn check(
         let compiled = match prelude_error {
             Some(error) => Err(error.clone()),
             None => files::check(source, &options, &mut || {
-                crate::check::localization::unknown(source, strings, |text, line| {
+                crate::check::localization::unknown(source, &host.strings, |text, line| {
                     errors.push((true, CompileError::new(text, line, 1)))
                 })
             }),
@@ -149,6 +153,7 @@ pub(super) fn check(
             Ok(c) => errors.extend(c.warnings.into_iter().map(|e| (e.strict, e))),
         }
     }
+    doc.local.get_or_init(|| local.map(Rc::new));
     if let Some(e) = manifest_error {
         errors.insert(0, e)
     }
@@ -160,7 +165,7 @@ pub(super) fn check(
             .as_deref()
             .filter(|&f| Some(Path::new(f)) != file.as_deref() && f != name);
         let (uri, text) = if let Some(target) = target {
-            let target = Path::new(target);
+            let target = module_path(host, target);
             if let Some((u, d)) = docs
                 .iter()
                 .find(|(u, _)| navigation::file(u).as_deref() == Some(target))
@@ -170,9 +175,8 @@ pub(super) fn check(
                 let u = navigation::uri(target);
                 let text = closed.entry(u.clone()).or_insert_with(|| {
                     let body = files::bytes(target, 1 << 20, true)
-                        .ok()
-                        .and_then(|b| String::from_utf8(b).ok())
-                        .unwrap_or_else(|| source.into());
+                        .and_then(files::module_text)
+                        .unwrap_or_else(|_| source.into());
                     Text::new(body)
                 });
                 (u, &*text)

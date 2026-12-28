@@ -40,17 +40,13 @@ public enum LoomFocusTraversal {
     }
 
     private static func includes(_ child: Element, in parent: Element) -> Bool {
-        if parent.kind == .fits || parent.isPager { return selectedChild(of: parent) === child }
-        return true
+        !(parent.kind == .fits || parent.isPager) || selectedChild(of: parent) === child
     }
 
     package static func isSelected(_ element: Element) -> Bool {
-        var child = element
-        while let parent = child.layoutParent {
-            if !includes(child, in: parent) { return false }
-            child = parent
+        sequence(first: element, next: \.layoutParent).allSatisfy { child in
+            child.layoutParent.map { includes(child, in: $0) } ?? true
         }
-        return true
     }
 
     public static func isVisible(_ element: Element, in runtime: LoomRuntime, forTab: Bool) -> Bool {
@@ -86,12 +82,7 @@ public enum LoomFocusTraversal {
     }
 
     public static func fieldId(_ e: Element) -> String? {
-        var x: Element? = e
-        while let c = x {
-            if !c.style.id.isEmpty { return c.style.id }
-            x = c.parent
-        }
-        return nil
+        sequence(first: e, next: \.parent).first { !$0.style.id.isEmpty }?.style.id
     }
 
     public static func next(in items: [Element], after focused: Element?, forward: Bool) -> Element? {

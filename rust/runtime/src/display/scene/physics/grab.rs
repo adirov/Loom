@@ -3,11 +3,13 @@ use loom_physics_2d::{
     joints::{JointDef, JointType},
     math::length,
 };
+use loom_physics::math::V3;
 use std::time::Instant;
 
 pub(super) struct Grab {
     pub(super) body: Option<InstanceId>,
     pub(super) joint: Option<i32>,
+    soft: Option<(InstanceId, V3)>,
     start: V2,
     last: V2,
     time: Instant,
@@ -67,8 +69,10 @@ impl super::super::Scene {
 
 impl Simulation {
     pub(super) fn release_grab(&mut self) {
-        if let Some(joint) = self.grab.take().and_then(|g| g.joint) {
-            self.world.destroy_joint(joint);
+        let Some(grab) = self.grab.take() else { return };
+        if let Some(joint) = grab.joint { self.world.destroy_joint(joint); }
+        if let Some((key, _)) = grab.soft && let Some(soft) = self.softs.iter_mut().find(|s| s.id == key) {
+            soft.drag(None);
         }
     }
 
@@ -98,19 +102,21 @@ impl Simulation {
                         joint = Some(id);
                     }
                 }
-                if !drag && joint.is_none() {
+                let soft = if body.is_none() { self.begin_soft_drag(q) } else { None };
+                if !drag && joint.is_none() && soft.is_none() {
                     return tap.then(|| note("tap", "", q, V2::ZERO));
                 }
                 self.grab = Some(Grab {
                     body,
                     joint,
+                    soft,
                     start: q,
                     last: q,
                     time: now,
                     velocity: V2::ZERO,
                     moved: false,
                 });
-                Some(note(if tap && body.is_none() { "tap" } else { "" }, "", q, V2::ZERO))
+                Some(note(if tap && body.is_none() && soft.is_none() { "tap" } else { "" }, "", q, V2::ZERO))
             }
             5 => {
                 let grab = self.grab.as_mut()?;
@@ -122,7 +128,11 @@ impl Simulation {
                 if let Some(id) = grab.joint {
                     self.world.set_joint_target(id, wp);
                 }
-                let label = grab.body.and_then(|key| self.members.get(&key)?.label.as_deref()).unwrap_or("");
+                let label = if let Some((key, offset)) = grab.soft {
+                    self.softs.iter_mut().find(|s| s.id == key)?.drag(Some(V3::new(q.x, q.y, 0.) + offset))
+                } else {
+                    grab.body.and_then(|key| self.members.get(&key)?.label.as_deref()).unwrap_or("")
+                };
                 Some(note(if drag && grab.moved { "drag" } else { "" }, label, q, V2::ZERO))
             }
             6 => {
@@ -130,7 +140,8 @@ impl Simulation {
                 let body = grab.body.and_then(|id| self.members.get(&id));
                 let event = if drag && grab.moved {
                     let v = body.map_or(grab.velocity, |m| self.world.linear_velocity(m.id) * self.config.scale);
-                    note("drop", body.and_then(|m| m.label.as_deref()).unwrap_or(""), q, v)
+                    let soft = grab.soft.and_then(|(key, _)| self.softs.iter().find(|s| s.id == key)).map(|s| s.name());
+                    note("drop", soft.or_else(|| body.and_then(|m| m.label.as_deref())).unwrap_or(""), q, v)
                 } else if tap && !grab.moved && body.is_some_and(|m| !m.body.drag) {
                     note("tap", "", grab.start, V2::ZERO)
                 } else {

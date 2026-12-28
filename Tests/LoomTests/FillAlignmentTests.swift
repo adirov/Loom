@@ -5,7 +5,7 @@ import XCTest
 final class FillAlignmentTests: XCTestCase {
     private func size(_ modifiers: String) throws -> CGSize {
         let runtime = LoomRuntime(document: try LoomCompiler.compile("ZStack { HStack { Rect().frame(width: 40, height: 20) }\(modifiers) }"))
-        LayoutEngine(measurer: FixedMeasurer()).layout(runtime.root, in: CGSize(width: 300, height: 100))
+        LoomHostLayout(measurer: FixedMeasurer()).placePage(runtime, in: CGSize(width: 300, height: 100))
         let row = try XCTUnwrap(runtime.root.children.first)
         return CGSize(width: row.frame.width, height: row.frame.height)
     }

@@ -185,6 +185,7 @@ impl GameQueries {
             && let Ok(mut sims) = sims.lock()
         {
             sims.perform(name, args, values);
+            sims.changed = true;
         }
     }
 

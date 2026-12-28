@@ -9,9 +9,7 @@ final class ChildScreenTests: DesktopTextTestCase {
 
     private func draw(_ screen: Screen, scale: Double = 1) { screen.frame(size, scale: scale, time: 0) }
 
-    private func element(_ id: String, in screen: Screen) throws -> Element { try LoomDesktopTests.element(screen, id) }
-
-    private func frame(_ id: String, in screen: Screen) throws -> CGRect { try element(id, in: screen).frame }
+    private func frame(_ id: String, in screen: Screen) throws -> CGRect { try LoomDesktopTests.element(screen, id).frame }
 
     func testReplacingMessagesReleasesTheOpeningList() throws {
         let document = try LoomCompiler.compile("state messages = []\nRect()")
@@ -216,7 +214,7 @@ final class ChildScreenTests: DesktopTextTestCase {
         let child = try make("state title = \"\"\nVStack { Text(title).lineLimit(20).id(\"title\") }")
         window.embedded = { _ in child }
         draw(window)
-        let title = child.type.placed(try element("title", in: child))
+        let title = child.type.placed(try LoomDesktopTests.element(child, "title"))
         XCTAssertGreaterThan(title.block.lines, 2)
         XCTAssertEqual(child.size.width, 80)
         XCTAssertGreaterThanOrEqual(child.size.height, title.block.size.height)
@@ -370,7 +368,7 @@ final class ChildScreenTests: DesktopTextTestCase {
         }
         draw(page)
         func heard(at x: CGFloat, _ y: CGFloat) throws -> [String] {
-            let p = CGPoint(x: x, y: y), scroll = try XCTUnwrap(below.hit(p) { $0.kind == .scroll }?.element)
+            let host = below.drawsRustPage ? below.hostedPage : nil, p = CGPoint(x: x, y: y), scroll = try XCTUnwrap(below.hit(p) { $0.kind == .scroll }?.element)
             events = []
             page.move(p, held: false)
             for button in [0, 1] as [UInt32] {
@@ -382,8 +380,8 @@ final class ChildScreenTests: DesktopTextTestCase {
             page.files = ["a"]
             page.dropFiles(at: p)
             page.scroll(p, dx: 0, dy: -30, precise: true)
-            if scroll.scrollOffset.y != 0 { events.append("below scrolls") }
-            scroll.scrollOffset.y = 0
+            if (host?.scrollOffset?.y ?? scroll.scrollOffset.y) != 0 { events.append("below scrolls") }
+            if let host, let id = host.handles([scroll]).first?.id { XCTAssertTrue(host.turnScrollBar(UInt64(bitPattern: Int64(id)), to: .int(0))) } else { scroll.settleScroll(at: 0) }
             page.move(CGPoint(x: -10, y: -10), held: false)
             return events
         }

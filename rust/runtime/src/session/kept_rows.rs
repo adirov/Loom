@@ -476,7 +476,7 @@ impl<'a> Turn<'a, '_> {
     ) -> Result<()> {
         let inner = &old.instances[rows.start + 1..rows.end];
         self.budget.charge(inner.len())?;
-        if self.state.instances.len() + inner.len() > 100_000 + self.state.leaving {
+        if self.state.instances.len() + inner.len() > self.hosts.element_limit + self.state.leaving {
             return Err(Error::Limit("element count"));
         }
         let properties = span(&old.instances[rows.clone()], |i| i.properties);

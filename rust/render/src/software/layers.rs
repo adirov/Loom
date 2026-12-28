@@ -68,7 +68,7 @@ fn op_bounds(ops: &[Op]) -> Edges {
 impl<'a> Painter<'a> {
     pub(super) fn own_pose(&self, layer: &DisplayLayer) -> Pose {
         let runtime = self.runtime;
-        if self.transformed && runtime.display.surface().is_none() {
+        if self.placed && runtime.display.surface().is_none() {
             return Pose::default();
         }
         runtime.resources.layout().map_or_else(Pose::default, |layout| layer_pose(layout, layer))
@@ -82,8 +82,12 @@ impl<'a> Painter<'a> {
     ) -> Result<(), PaintError> {
         let display = self.runtime.display;
         let layer = &display.layers[index];
+        if layer.opacity <= 0. {
+            return Ok(());
+        }
         let ops = display.ops(index);
-        let clip = clip.intersect(Edges::frame(layer.clip).device(self.scale, !self.rounded_clip));
+        let layout = self.runtime.resources.layout();
+        let clip = clip.intersect(self.clip_edges(self.moved.bounds(layer.clip), layout.is_some()));
         let page = self.runtime.hosted(layer.instance);
         let bitmap = if page.is_none() {
             self.runtime.hosted_picture(layer.instance)
@@ -100,9 +104,9 @@ impl<'a> Painter<'a> {
             }
         }
         let pose = self.own_pose(layer);
-        let placed = pose != Pose::default();
+        let placed = pose != Pose::default() || self.moved != Affine::IDENTITY;
         let place = if placed {
-            Some(transform(layer.frame, pose)?)
+            Some(transform(layer.frame, pose)?.then(self.moved))
         } else {
             None
         };
@@ -148,7 +152,7 @@ impl<'a> Painter<'a> {
             let placed = place.map_or(frame, |t| t.bounds(frame));
             clip.intersect(Edges::frame(placed).device(self.scale, true))
         };
-        if !bounds.positive() || layer.opacity <= 0. {
+        if !bounds.positive() {
             return draw(image, layer, Edges::default());
         }
         let mut group = PictureLayer::covering(bounds.points(1.))?;
@@ -204,7 +208,7 @@ impl<'a> Painter<'a> {
             bounds = Edges::frame(moved.bounds(bounds.points(1.)));
         }
         let mut bounds = bounds.device(painter.scale, true);
-        if !bounds.positive() || !clip.positive() || layer.opacity <= 0. {
+        if !bounds.positive() || !clip.positive() {
             return self.layer_ops(image, layer, ops, Edges::default(), moved);
         }
         if holds {
@@ -291,12 +295,7 @@ impl<'a> Painter<'a> {
                     )?;
                     continue;
                 }
-                quad.shape.frame = bounds;
-                if quad.shape.radii != [0.; 4] || quad.border > 0. {
-                    let scale = t.magnitude();
-                    quad.shape.radii = quad.shape.radii.map(|r| (f64::from(r) * scale) as f32);
-                    quad.border = (f64::from(quad.border) * scale) as f32;
-                }
+                quad = quad.transformed(t);
                 if !quad.shape.valid() || !quad.border.is_finite() {
                     return Err(Error::Geometry.into());
                 }
@@ -309,6 +308,8 @@ impl<'a> Painter<'a> {
                     self.straight(image, quad, rect, clip)?;
                     continue;
                 }
+            } else if !self.transformed && self.runtime.resources.layout().is_some_and(|layout| !layout.is_fractional(layer.element)) {
+                quad = quad.on_pixels(self.scale);
             }
             self.quad(image, quad, clip)?;
         }
@@ -479,6 +480,7 @@ impl<'a> Painter<'a> {
                 effects: self.effects,
                 rounded_clip: self.rounded_clip,
                 transformed: self.transformed,
+                placed: self.placed,
                 moved: Affine::IDENTITY,
                 projected: self.projected,
                 depth: self.depth + 1,
@@ -561,7 +563,7 @@ impl<'a> Painter<'a> {
         Self::turned_pixels(image, device, &content, clip, 1., false)
     }
 
-    fn turned_pixels(
+    pub(super) fn turned_pixels(
         image: &mut PictureLayer,
         device: Affine,
         content: &PictureLayer,

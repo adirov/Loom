@@ -7,7 +7,31 @@ pub(super) struct Watch {
     pub dependency: Option<SlotId>,
 }
 
-type Prior = HashMap<(InstanceId, usize), Value>;
+pub(super) type Prior = HashMap<(InstanceId, usize), Value>;
+
+impl Session<'_> {
+    pub fn project_changes(&mut self, rows: &[HostRows]) -> Result<()> {
+        self.projects_changes = true;
+        let mut events = Vec::new();
+        if self.frame.deferred_changes.as_ref().is_some_and(|prior| !prior.is_empty()) {
+            events.push(Event::Refresh);
+        }
+        if !rows.is_empty() {
+            let mut lists = HashMap::with_capacity(self.frame.lists.len());
+            for (&id, list) in &self.frame.lists {
+                let node = self.frame.instances[list.instance as usize].node.0;
+                lists.entry(node).and_modify(|entry| *entry = None).or_insert(Some((id, &list.window)));
+            }
+            for row in rows {
+                let Some(Some((id, window))) = lists.remove(&row.node) else { continue };
+                if window.range != row.range || window.retained != row.retained {
+                    events.push(Event::RowsWith(id, row.range.clone(), &row.retained));
+                }
+            }
+        }
+        self.step(&events)
+    }
+}
 
 pub(super) fn identical(values: Values<'_>, a: Value, b: Value, remaining: &mut usize) -> Option<bool> {
     *remaining = remaining.checked_sub(1)?;
@@ -148,10 +172,9 @@ impl FrameState {
             .iter()
             .map(|w| {
                 let i = &self.instances[w.instance as usize];
-                (
-                    (i.identity, w.property - i.properties.start as usize),
-                    self.properties[w.property].value,
-                )
+                let key = (i.identity, w.property - i.properties.start as usize);
+                let first = self.deferred_changes.as_ref().and_then(|values| values.get(&key));
+                (key, first.copied().unwrap_or(self.properties[w.property].value))
             })
             .collect()
     }
@@ -187,7 +210,11 @@ impl Turn<'_, '_> {
                 if std::mem::discriminant(&old) != std::mem::discriminant(&new)
                     || !self.values().equivalent(old, new)?
                 {
-                    batch.push((watch.dependency, watch.instance, watch.action, new, old));
+                    if let Some(changes) = &mut self.state.deferred_changes {
+                        changes.insert(key, old);
+                    } else {
+                        batch.push((watch.dependency, watch.instance, watch.action, new, old));
+                    }
                 }
             }
             if batch.is_empty() {

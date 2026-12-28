@@ -93,6 +93,7 @@ fn put(level: u8, under: u8, rest: u16) -> u8 {
     level.saturating_add(((product + (product >> 8)) >> 8) as u8)
 }
 
+#[inline(always)]
 pub(crate) fn in_blocks(out: &mut [Level], mut work: impl FnMut(usize, &mut Levels)) {
     let (blocks, rest) = out.as_chunks_mut::<LANES>();
     let whole = blocks.len() * LANES;

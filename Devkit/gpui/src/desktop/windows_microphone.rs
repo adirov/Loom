@@ -27,6 +27,7 @@ const LONGEST_TAPE: usize = 4;
 const LARGEST_TAPE: usize = 1_536_000;
 const OPENING: Duration = Duration::from_secs(5);
 const CHECK: Duration = Duration::from_millis(500);
+const LISTENING: Duration = Duration::from_millis(10);
 const FIRST_SOUND: Duration = Duration::from_secs(10);
 const STALLED: Duration = Duration::from_secs(2);
 const LONGEST_SEARCH: Duration = Duration::from_secs(5);
@@ -198,9 +199,11 @@ struct Recording {
     worker: OnceLock<Thread>,
 }
 
-enum Next {
+type Opened<I> = (<I as Inputs>::Device, <I as Inputs>::Stream, Arc<Tape>);
+
+enum Next<I: Inputs> {
     Closed,
-    Reopen,
+    Opened(Opened<I>),
     Lost { was_heard: bool },
     End(End),
 }
@@ -330,12 +333,16 @@ impl Recording {
         heard
     }
 
-    fn replaced<I: Inputs>(&self, inputs: &I, endpoint: &str, lost: &I::Device, was_heard: bool) -> Next {
+    fn replaced<I: Inputs>(&self, inputs: &I, endpoint: &str, lost: &I::Device, was_heard: bool) -> Next<I> {
         let started = Instant::now();
         while started.elapsed() < REPLACED {
+            if inputs.is_denied() {
+                return Next::End(End::Denied);
+            }
             let is_back = was_heard && started.elapsed() >= CHECK;
-            if inputs.find(endpoint).is_some_and(|device| is_back || !inputs.is_same(&device, lost)) {
-                return Next::Reopen;
+            let found = inputs.find(endpoint).filter(|device| !self.is_closed() && (is_back || !inputs.is_same(device, lost)));
+            if let Some(next) = found.and_then(|device| inputs.open(&device).map(|(stream, tape)| (device, stream, tape))) {
+                return Next::Opened(next);
             }
             let paused = Instant::now();
             while let Some(left) = CHECK.checked_sub(paused.elapsed()) {
@@ -348,8 +355,9 @@ impl Recording {
         Next::End(End::Lost)
     }
 
-    fn hear<I: Inputs>(&self, inputs: &I, endpoint: &str, device: &I::Device, tape: &Tape) -> Next {
+    fn hear<I: Inputs>(&self, inputs: &I, endpoint: &str, device: &I::Device, tape: &Tape) -> Next<I> {
         let (opened, mut checked, mut heard) = (Instant::now(), Instant::now(), None);
+        let mut starting: Option<Opened<I>> = None;
         loop {
             let is_lost = tape.lost.load(Ordering::Acquire);
             if self.collect(tape) {
@@ -365,6 +373,10 @@ impl Recording {
             if let Some(end) = end {
                 return Next::End(end);
             }
+            starting = starting.filter(|(_, _, tape)| !tape.lost.load(Ordering::Acquire));
+            if let Some(next) = starting.take_if(|(_, _, tape)| tape.written.load(Ordering::Acquire) > 0) {
+                return Next::Opened(next);
+            }
             let is_lost = is_lost || is_stalled(heard, opened);
             if is_lost || checked.elapsed() >= CHECK {
                 checked = Instant::now();
@@ -374,15 +386,35 @@ impl Recording {
                 if is_lost {
                     return Next::Lost { was_heard: heard.is_some() };
                 }
-                if endpoint.is_empty() && inputs.find("").is_some_and(|current| !inputs.is_same(&current, device)) {
-                    return Next::Reopen;
+                if endpoint.is_empty()
+                    && let Some(current) = inputs.find("")
+                    && starting.as_ref().is_none_or(|(next, ..)| !inputs.is_same(&current, next))
+                {
+                    let other = Some(current).filter(|current| !self.is_closed() && !inputs.is_same(current, device));
+                    starting = other.and_then(|current| {
+                        let is_open = AtomicBool::new(false);
+                        thread::scope(|scope| {
+                            let listener = scope.spawn(|| {
+                                while !is_open.load(Ordering::Acquire) {
+                                    if self.collect(tape) {
+                                        heard = Some(Instant::now());
+                                    }
+                                    thread::park_timeout(LISTENING);
+                                }
+                            });
+                            let next = inputs.open(&current).map(|(stream, tape)| (current, stream, tape));
+                            is_open.store(true, Ordering::Release);
+                            listener.thread().unpark();
+                            next
+                        })
+                    });
                 }
             }
             thread::park_timeout(CHECK);
         }
     }
 
-    fn listen(&self, inputs: &impl Inputs, endpoint: &str) -> Next {
+    fn listen<I: Inputs>(&self, inputs: &I, endpoint: &str) -> Next<I> {
         if inputs.is_denied() {
             return Next::End(End::Denied);
         }
@@ -393,32 +425,31 @@ impl Recording {
         let Some((stream, tape)) = inputs.open(&device) else {
             return Next::End(if inputs.is_denied() { End::Denied } else { End::Unavailable });
         };
-        self.change(|queue| {
-            queue.follow(tape.rate);
-            queue.opened = true;
-        });
-        let next = self.hear(inputs, endpoint, &device, &tape);
-        drop(stream);
-        self.collect(&tape);
-        match next {
-            Next::Lost { was_heard } => self.replaced(inputs, endpoint, &device, was_heard),
-            next => next,
+        let mut opened = (device, stream, tape);
+        loop {
+            let (device, stream, tape) = opened;
+            self.change(|queue| {
+                queue.follow(tape.rate);
+                queue.opened = true;
+            });
+            let next = self.hear(inputs, endpoint, &device, &tape);
+            drop(stream);
+            self.collect(&tape);
+            let next = match next {
+                Next::Lost { was_heard } => self.replaced(inputs, endpoint, &device, was_heard),
+                next => next,
+            };
+            let Next::Opened(next) = next else { return next };
+            opened = next;
         }
     }
 
     fn run(&self, inputs: &impl Inputs, endpoint: &str) {
         self.worker.get_or_init(thread::current);
-        loop {
-            match self.listen(inputs, endpoint) {
-                Next::Closed => return,
-                Next::Reopen | Next::Lost { .. } => {}
-                Next::End(end) => {
-                    self.change(|queue| queue.end = Some(end));
-                    if lock(&self.queue).opened {
-                        (self.ready)(self.id);
-                    }
-                    return;
-                }
+        if let Next::End(end) = self.listen(inputs, endpoint) {
+            self.change(|queue| queue.end = Some(end));
+            if lock(&self.queue).opened {
+                (self.ready)(self.id);
             }
         }
     }
@@ -706,6 +737,10 @@ mod tests {
         denied: AtomicBool,
         default: AtomicU32,
         chosen: AtomicU32,
+        refusals: AtomicU32,
+        failures: AtomicU32,
+        silences: AtomicU32,
+        meanwhile: AtomicUsize,
         opened: Mutex<Vec<(u32, Arc<Tape>)>>,
     }
 
@@ -713,6 +748,16 @@ mod tests {
         fn unplug(&self, recording: &Recording) {
             lock(&self.opened).last().unwrap().1.lost.store(true, Ordering::SeqCst);
             recording.worker.get().unwrap().unpark();
+        }
+
+        fn refuses(&self, count: &AtomicU32) -> bool {
+            let refuses = count.load(Ordering::SeqCst) > 0 && count.fetch_sub(1, Ordering::SeqCst) > 0;
+            if refuses && let Some((_, old)) = lock(&self.opened).last().filter(|(_, old)| !old.lost.load(Ordering::SeqCst)) {
+                old.write(&[0.5f32], 1);
+                until(|| old.read.load(Ordering::SeqCst) == old.written.load(Ordering::SeqCst));
+                self.meanwhile.fetch_add(1, Ordering::SeqCst);
+            }
+            refuses
         }
     }
 
@@ -743,7 +788,18 @@ mod tests {
 
         fn open(&self, device: &u32) -> Option<(Line, Arc<Tape>)> {
             let tape = Tape::new(8_000);
+            if self.refuses(&self.refusals) {
+                return None;
+            }
+            if self.refuses(&self.failures) {
+                tape.lost.store(true, Ordering::SeqCst);
+                return Some((Line(tape.clone()), tape));
+            }
+            if self.refuses(&self.silences) {
+                return Some((Line(tape.clone()), tape));
+            }
             tape.write(&[*device as f32 / 8.], 1);
+            thread::current().unpark();
             lock(&self.opened).push((*device, tape.clone()));
             Some((Line(tape.clone()), tape))
         }
@@ -777,7 +833,7 @@ mod tests {
             recording.close();
         }
         thread.join().unwrap();
-        assert_eq!(calls(id), if devices > 0 { 2 * devices - 1 } else { 3 });
+        assert_eq!(calls(id), desk.meanwhile.load(Ordering::SeqCst) + if devices > 0 { 2 * devices - 1 } else { 3 });
         let mut queue = lock(&recording.queue);
         parts.extend(drain(&mut queue, 8));
         let opened = lock(&desk.opened).iter().map(|(device, _)| *device).collect();
@@ -812,6 +868,79 @@ mod tests {
         for (endpoint, default, sound) in [("", 0, 4_096), ("chosen", 3, 8_192)] {
             let (opened, parts, end) = follow(endpoint, 0, |desk, recording| unplug(desk, recording, default));
             assert_eq!((opened.len(), parts, end), (1, vec![(false, vec![sound, i16::MIN])], Some(End::Lost)));
+        }
+    }
+
+    #[test]
+    fn the_old_device_goes_on_until_the_new_one_is_heard() {
+        let started = Instant::now();
+        let (opened, parts, end) = follow("", 2, |desk, _| {
+            desk.refusals.store(1, Ordering::SeqCst);
+            desk.failures.store(1, Ordering::SeqCst);
+            desk.default.store(3, Ordering::SeqCst);
+        });
+        assert!(started.elapsed() < STALLED + CHECK * 2);
+        assert_eq!((opened, end), (vec![1, 3], None));
+        assert_eq!(parts, [(false, vec![4_096, 16_384, 16_384, i16::MIN]), (true, vec![12_288])]);
+    }
+
+    #[test]
+    fn a_new_device_without_a_sound_changes_nothing() {
+        let (opened, parts, end) = follow("", 1, |desk, _| {
+            desk.silences.store(1, Ordering::SeqCst);
+            desk.default.store(3, Ordering::SeqCst);
+            until(|| desk.silences.load(Ordering::SeqCst) == 0);
+            desk.default.store(1, Ordering::SeqCst);
+            thread::sleep(CHECK * 3);
+        });
+        assert_eq!((opened, parts, end), (vec![1], vec![(false, vec![4_096, 16_384])], None));
+    }
+
+    #[test]
+    fn a_replacement_that_refuses_is_tried_again_for_two_seconds() {
+        for (refusals, devices, expected) in [(1, 2, (vec![1, 3], None)), (u32::MAX, 0, (vec![1], Some(End::Lost)))] {
+            let (opened, _, end) = follow("", devices, |desk, recording| {
+                desk.refusals.store(refusals, Ordering::SeqCst);
+                desk.default.store(3, Ordering::SeqCst);
+                desk.unplug(recording);
+            });
+            assert_eq!((opened, end), expected);
+        }
+    }
+
+    #[test]
+    fn access_that_is_taken_away_ends_the_wait_for_a_device() {
+        for is_unplugged in [false, true] {
+            let (opened, _, end) = follow("", 0, |desk, recording| {
+                desk.refusals.store(u32::MAX, Ordering::SeqCst);
+                desk.default.store(3, Ordering::SeqCst);
+                if is_unplugged {
+                    desk.unplug(recording);
+                }
+                until(|| desk.refusals.load(Ordering::SeqCst) < u32::MAX);
+                desk.denied.store(true, Ordering::SeqCst);
+            });
+            assert_eq!((opened, end), (vec![1], Some(End::Denied)));
+        }
+    }
+
+    #[test]
+    fn closing_ends_the_wait_for_a_device() {
+        for is_unplugged in [false, true] {
+            let desk = Arc::new(Desk { default: 1.into(), ..Default::default() });
+            let recording = Recording::new(24, ready);
+            let (shared, lines) = (recording.clone(), desk.clone());
+            let thread = thread::spawn(move || shared.run(&*lines, ""));
+            until(|| lock(&recording.queue).blocks.front().is_some_and(|block| !block.samples.is_empty()));
+            desk.refusals.store(u32::MAX, Ordering::SeqCst);
+            desk.default.store(3, Ordering::SeqCst);
+            if is_unplugged {
+                desk.unplug(&recording);
+            }
+            until(|| desk.refusals.load(Ordering::SeqCst) < u32::MAX);
+            recording.close();
+            thread.join().unwrap();
+            assert_eq!((lock(&desk.opened).len(), lock(&recording.queue).end), (1, None));
         }
     }
 

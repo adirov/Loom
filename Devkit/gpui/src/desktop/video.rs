@@ -1,7 +1,7 @@
 mod cut;
 mod tag;
 
-use loom_win32_shell::hello::ensure_apartment;
+use loom_win32_shell::{hello::ensure_apartment, nv12};
 use safer_ffi::prelude::*;
 use std::{
     collections::HashMap,
@@ -72,9 +72,6 @@ const COLORS: [u32; 4] = [
     MFVideoTransferMatrix_BT709.0.cast_unsigned(),
     MFNominalRange_16_235.0.cast_unsigned(),
 ];
-const LUMA: [i32; 3] = [11_966, 40_254, 4_064];
-const BLUE: [i32; 3] = [-6_596, -22_189, 28_785];
-const RED: [i32; 3] = [28_784, -26_145, -2_639];
 
 static EXPORTS: LazyLock<Mutex<HashMap<u32, Export>>> = LazyLock::new(Mutex::default);
 
@@ -222,43 +219,6 @@ pub(super) fn to_new_file(path: &str, fill: impl FnOnce(&IRandomAccessStream) ->
             Err(error)
         }
     }
-}
-
-fn weighed(color: [i32; 3], weights: [i32; 3], base: i32, shift: u32) -> u8 {
-    let sum: i32 = color
-        .iter()
-        .zip(weights)
-        .map(|(value, weight)| value * weight)
-        .sum();
-    ((sum + (base << shift) + (1 << (shift - 1))) >> shift).clamp(0, 255) as u8
-}
-
-fn nv12(rgba: &[u8], width: usize) -> Vec<u8> {
-    let pixels = rgba.as_chunks::<4>().0;
-    let pairs = rgba.chunks_exact(width * 8);
-    let stride = width / 2 * 2;
-    let mut planes = vec![0; pixels.len() + pairs.len() * stride];
-    let (luma, mut chroma) = planes.split_at_mut(pixels.len());
-    for (dest, pixel) in luma.iter_mut().zip(pixels) {
-        let color = [0, 1, 2].map(|channel| i32::from(pixel[channel]));
-        *dest = weighed(color, LUMA, 16, 16);
-    }
-    for rows in pairs {
-        let (top, bottom) = rows.split_at(width * 4);
-        let (row, rest) = chroma.split_at_mut(stride);
-        chroma = rest;
-        let blocks = top.as_chunks::<8>().0.iter().zip(bottom.as_chunks::<8>().0);
-        for (dest, (top, bottom)) in row.as_chunks_mut::<2>().0.iter_mut().zip(blocks) {
-            let color = [0, 1, 2].map(|channel| {
-                i32::from(top[channel])
-                    + i32::from(top[channel + 4])
-                    + i32::from(bottom[channel])
-                    + i32::from(bottom[channel + 4])
-            });
-            *dest = [weighed(color, BLUE, 128, 18), weighed(color, RED, 128, 18)];
-        }
-    }
-    planes
 }
 
 fn sample(rgba: &[u8], width: usize, time: i64, duration: i64) -> Result<MediaStreamSample> {

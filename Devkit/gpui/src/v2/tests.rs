@@ -3931,6 +3931,8 @@ fn idle_releases_cached_layers_pool_and_scene() {
     assert!(s.cache.layer_count() > 0);
     assert!(s.cache.target_bytes().0 > 0);
     s.idle(false);
+    assert!(s.cache.target_bytes().1 > 0);
+    s.idle(false);
     assert_eq!(s.cache.target_bytes().1, 0);
     s.idle(true);
     assert_eq!(s.cache.layer_count(), 0);

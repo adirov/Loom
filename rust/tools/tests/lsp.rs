@@ -99,6 +99,8 @@ fn spellings(uri: &str) -> Vec<String> {
     let tail = uri.strip_prefix("file://").expect("a file:// URI");
     vec![
         uri.into(),
+        format!("file:{tail}"),
+        format!("FiLe:{tail}"),
         format!("file://{}", tail.replacen(':', "%3A", 1)),
         format!("file://localhost{tail}"),
         format!("FILE://{tail}"),
@@ -237,6 +239,11 @@ fn remote_malformed_and_nonlocal_uris_stay_refused() {
         "file:///C:/one.loom%zz",
         "file:///C:/one.loom%2",
         "file:///C%zz:/one.loom",
+        "file:one.loom",
+        "file:localhost/one.loom",
+        "file:/one.loom?query",
+        "file:/one.loom#fragment",
+        "file:/one%zz.loom",
         "file://",
         "file:",
         "FILE",
@@ -286,6 +293,25 @@ fn definitions_and_references_match_for_every_local_uri_spelling() {
             assert_eq!(uris, [parts.as_str(), uri.as_str(), two.as_str()], "{uri}");
         }
     }
+}
+
+#[test]
+fn definition_uses_an_edited_module_opened_without_an_authority() {
+    let folder = Folder::new("edited", &[("parts.loom", PARTS), ("one.loom", ONE)]);
+    let uri = navigation::uri(&folder.0.join("one.loom"));
+    let parts = navigation::uri(&folder.0.join("parts.loom")).replacen("file://", "file:", 1);
+    let replies = exchange(
+        &mut Server::default(),
+        &[
+            r#"{"id":1,"method":"initialize","params":{}}"#.into(),
+            open(&uri, ONE),
+            open(&parts, &format!("\n{PARTS}")),
+            ask(2, "definition", &uri, 1, 8),
+        ],
+    );
+    let place = replies[1].field("result");
+    assert_eq!(place.string("uri"), Some(parts.as_str()));
+    assert_eq!(span(place.field("range")), [1, 10, 1, 14]);
 }
 
 #[test]

@@ -20,14 +20,14 @@ pub struct Revision {
     pub resources: u64,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BoxShape {
     pub frame: Frame,
     pub radii: [f32; 4],
     pub smooth: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Quad {
     pub shape: BoxShape,
     pub color: u32,
@@ -36,7 +36,7 @@ pub struct Quad {
     pub gradient: Option<Gradient>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Gradient {
     pub angle: f32,
     pub stops: TableRange,
@@ -50,13 +50,13 @@ pub struct GradientPicture {
     pub radius: Option<[f64; 2]>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ColorStop {
     pub at: f32,
     pub color: u32,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shadow {
     pub shape: BoxShape,
     pub offset: [f32; 2],
@@ -154,6 +154,7 @@ pub enum Layer {
     },
     Opacity(f32),
     Transform(Affine),
+    Place(Affine),
     Project(crate::turns::Projection),
     Blur(f32),
     ContentShadow {
@@ -215,10 +216,15 @@ pub enum Command {
     Pixels(u32),
     ShaderFill(u32),
     Glass(u32),
-    SegmentPlate(Option<u32>),
     Backdrop(u32),
     GradientPicture(u32),
     Group { layer: u32, children: u32 },
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Whole<'a> {
+    pub quads: &'a [bool],
+    pub layers: &'a [bool],
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -229,6 +235,7 @@ pub struct DisplayList<'a> {
     pub coordinates: &'a [f32],
     pub dashes: &'a [f32],
     pub quads: &'a [Quad],
+    pub whole: Whole<'a>,
     pub shadows: &'a [Shadow],
     pub text: &'a [TextLine],
     pub pictures: &'a [Picture],
@@ -390,7 +397,7 @@ impl DisplayList<'_> {
                         Layer::Composite(frame) | Layer::Clip(frame) => frame_ok(frame),
                         Layer::RoundedClip(shape) => shape_ok(shape),
                         Layer::Opacity(value) => opacity_ok(value),
-                        Layer::Transform(t) => t.is_finite(),
+                        Layer::Transform(t) | Layer::Place(t) => t.is_finite(),
                         Layer::Project(p) => p.is_finite(),
                         Layer::Blend { mode, .. } => (1..=19).contains(&mode),
                         Layer::ContentShadow { offset, sigma, .. } => {
@@ -426,8 +433,7 @@ impl DisplayList<'_> {
                     path.validate(self, &mut path_work)?
                         && self.brush_ok(path.gradient, &mut stop_work)?
                 }
-                Command::SegmentPlate(None) => true,
-                Command::Quad(i) | Command::SegmentPlate(Some(i)) => self.quad_ok(
+                Command::Quad(i) => self.quad_ok(
                     *self.quads.get(i as usize).ok_or(Error::Index)?,
                     &mut stop_work,
                 )?,

@@ -460,7 +460,7 @@ public final class LoomMenuPresenter {
         let path = self.path(level, row: row), revision = entriesRevision
         if let shouldPick, !shouldPick(path, entry) { return }
         guard !isClosed, revision == entriesRevision else { return }
-        let rect = level.content.visiblePopoverAnchor("menu.\(row)")
+        let rect = level.content.popoverTarget("menu.\(row)", holding: byMouse && level.content.runtime.isHandlingDirectInput ? .bool(true) : nil)?.rect
         guard shortcut || rect != nil else { close(); return }
         arm(level, nil)
         if let rect, let image = LoomModalMorphContext.picture(of: level.content, rect) {

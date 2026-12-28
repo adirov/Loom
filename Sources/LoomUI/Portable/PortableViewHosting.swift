@@ -66,9 +66,14 @@ public extension LoomView {
         cancelPendingMinimalReveal()
         surface.wakeForReading()
         updateNow()
+        let scale = window?.backingScaleFactor ?? LoomRevealRuntimePlan.defaultRasterScale
+        #if LOOM_NO_SWIFT_ENGINE
+        guard surface.revealRow(id, scale: scale, animated: animated && showsGlides, flash: flash) else { return false }
+        LoomHostMotion.requestFrame(in: window)
+        return true
+        #else
         return keepingRows { row in
             guard let shown = row(id), !shown.style.hidden else { return false }
-            let scale = window?.backingScaleFactor ?? LoomRevealRuntimePlan.defaultRasterScale
             let near = LoomRevealFlashGeometry.scrollAncestor(shown).flatMap { scroll in
                 glide(to: shown, id: id, in: scroll, animated: animated) { row, scroll in
                     let frame = LoomRevealFlashGeometry.revealRowFrame(row, absoluteFrame: LoomFocusTraversal.absoluteFrame)
@@ -78,6 +83,7 @@ public extension LoomView {
             if flash { light(shown, id: id, near: near) }
             return true
         }
+        #endif
     }
 
     func shake(id: String, silent: Bool = false) {

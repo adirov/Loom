@@ -1,6 +1,7 @@
 use super::{super::play::*, join::{ROUND, part}, *};
 use loom_win32_shell::graphics::lose_devices;
 use std::{env, process::Command, sync::Arc, time::Instant};
+use winsafe::{EnumWindows, GetCurrentProcessId};
 
 type Picture = (usize, usize, Vec<u8>);
 
@@ -183,6 +184,29 @@ fn alone(test: &str) -> bool {
         .unwrap();
     assert!(status.success());
     false
+}
+
+#[test]
+fn no_window_of_an_open_film_keeps_other_programs_waiting() {
+    if !alone("no_window_of_an_open_film_keeps_other_programs_waiting") {
+        return;
+    }
+    let film = shades(ROUND);
+    let player = Player::new(&film.path);
+    player.event(0);
+    let (send, answers) = channel();
+    let mut asked = 0;
+    let _ = EnumWindows(|window| {
+        if window.GetWindowThreadProcessId().1 == GetCurrentProcessId() {
+            let send = send.clone();
+            thread::spawn(move || send.send(window.GetWindowText().is_ok()));
+            asked += 1;
+        }
+        true
+    });
+    for _ in 0..asked {
+        assert!(answers.recv_timeout(Duration::from_secs(5)).is_ok());
+    }
 }
 
 fn brighter(frames: i64) -> Take {

@@ -1,12 +1,11 @@
-use super::{Batch, BoxShape, Error, Picture, Quad, runtime_batch, stage};
+use super::{Batch, Error, runtime_batch, stage};
 use loom_render::{
     Frame,
     clip::RoundedRect,
     geometry::{Affine, Edges},
     list::{DisplayList, MAX_GROUP_DEPTH},
     page_images::ImageAsset,
-    search_icon::{IconMark, SearchIcon},
-    token_field::{Chip, Colors, Layer, View},
+    token_field::{Chip, Colors, Cross, Layer, View},
 };
 use safer_ffi::{layout::Opaque, prelude::*};
 
@@ -186,46 +185,21 @@ impl Batch<'_> {
         for chip in layer.field.visible(layer.view) {
             self.spend(2)?;
             let alpha = opacity * f64::from(chip.line.opacity);
-            let quad = Quad {
-                shape: BoxShape {
-                    frame: chip.frame,
-                    radii: [(chip.frame.height / 2.) as f32; 4],
-                    smooth: false,
-                },
-                color: chip.fill,
-                ..Default::default()
-            };
+            let quad = chip.plate();
             if let Some(t) = exact {
                 self.exact_quad(quad, t, alpha)?;
             } else {
                 stage(|s| self.quad(s, quad, alpha))?;
             }
             self.text_lines(&[chip.line], exact, opacity)?;
-            let frame = chip.clear;
-            if let Some(icon) = &layer.icon {
-                self.spend(1)?;
-                let picture = Picture {
-                    handle: icon.handle,
-                    time: icon.time,
-                    shape: BoxShape {
-                        frame,
-                        ..Default::default()
-                    },
-                    image: frame,
-                    tint: icon.tint,
-                    opacity: 1.,
-                    grows: icon.grows,
-                };
-                self.picture(exact.map_or(picture, |t| picture.transformed(t)), alpha)?;
-            } else {
-                let mark = IconMark {
-                    icon: SearchIcon::Clear,
-                    frame,
-                    color: layer.view.colors.text,
-                };
-                mark.draw(exact.unwrap_or(Affine::IDENTITY), |list| {
-                    runtime_batch::drawing(self, list, alpha * 0.7, None)
-                })?;
+            match layer.cross(chip) {
+                Cross::Picture(picture) => {
+                    self.spend(1)?;
+                    self.picture(exact.map_or(picture, |t| picture.transformed(t)), alpha)?;
+                }
+                Cross::Mark(mark) => mark.draw(exact.unwrap_or(Affine::IDENTITY), |list| {
+                    runtime_batch::drawing(self, list, alpha * Cross::MARK_OPACITY, None)
+                })?,
             }
         }
         Ok(())

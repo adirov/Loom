@@ -15,6 +15,9 @@ pub struct SceneDrawing {
     commands: Vec<Command>,
     paths: super::scene_masks::ScenePaths,
     quads: Vec<Quad>,
+    whole_quads: Vec<bool>,
+    whole_layers: Vec<bool>,
+    is_whole: bool,
     layers: Vec<Layer>,
     pictures: Vec<Picture>,
     shader_fills: Vec<ShaderFill>,
@@ -47,6 +50,8 @@ fn clip(shell: Shell) -> Layer {
     }
 }
 
+const UNCUT: Frame = Frame { x: -1e9, y: -1e9, width: 2e9, height: 2e9 };
+
 fn group(effect: Effect, start: usize, viewport: Frame) -> Result<Layer, Error> {
     Ok(match effect {
         Effect::Clip(shell) => clip(shell),
@@ -54,14 +59,10 @@ fn group(effect: Effect, start: usize, viewport: Frame) -> Result<Layer, Error> 
         Effect::Composite(bounds) => Layer::Composite(bounds),
         Effect::Opacity(alpha) => Layer::Opacity(alpha as f32),
         Effect::Blur(radius) => Layer::Blur(radius as f32),
-        Effect::Transform(t) => Layer::Transform(crate::geometry::Affine {
-            a: t.a,
-            b: t.b,
-            c: t.c,
-            d: t.d,
-            tx: t.tx,
-            ty: t.ty,
-        }),
+        Effect::Transform(t) => {
+            let t = crate::geometry::Affine { a: t.a, b: t.b, c: t.c, d: t.d, tx: t.tx, ty: t.ty };
+            if crate::turns::even(t) { Layer::Place(t) } else { Layer::Transform(t) }
+        }
         Effect::Shadow {
             offset,
             radius,
@@ -139,12 +140,14 @@ struct GlassGroupContext<'a> {
 fn is_drawn(scene: &Scene, layout: Option<&PageLayout>, (element, key): (u32, u16)) -> bool {
     const KEYFRAMES: u16 = 72;
     const MASK: u16 = 79;
+    const PARTICLES: u16 = 82;
     match key {
         KEYFRAMES => layout.is_some_and(|layout| layout.only_drives_control(element)),
         MASK => scene.commands.iter().any(|item| item.element == element && matches!(
             item.step,
             Step::Group { effect: Effect::Mask { kind: MaskKind::Sweep | MaskKind::Shimmer, .. }, .. }
         )),
+        PARTICLES => layout.is_some_and(|layout| layout.draws_particles(element)),
         _ => false,
     }
 }
@@ -193,6 +196,7 @@ impl SceneDrawing {
         let mut baked_rim: Option<(usize, BoxShape, f64, bool)> = None;
         for (at, item) in scene.commands.iter().enumerate() {
             let step = anchors.place(at, item, resources.layout(), display);
+            drawing.mark_whole(resources.layout().is_some_and(|layout| !layout.is_fractional(item.element)));
             if has_groups && !joined.contains(&at) {
                 while scene
                     .glass_groups
@@ -237,26 +241,26 @@ impl SceneDrawing {
             {
                 glass_index += 1;
                 let end = at + range.count as usize;
-                if style.lens
-                    && let Some(control) = scene.commands.get(end)
-                    && control.element == item.element
-                    && let Step::Control { kind: Kind::Segments, frame } = control.step
-                    && let Some(page) = resources.layout()
-                    && let Some(color) = page.segment_plate(control.element)
-                {
-                    let plate = page.paint(control.element).background.shown().is_none().then(|| {
-                        let index = drawing.quads.len() as u32;
-                        drawing.quads.push(Quad {
-                            shape: BoxShape::segment(frame),
-                            color: packed(color, 1.),
-                            ..Quad::default()
-                        });
-                        index
+                let plate = scene
+                    .commands
+                    .get(end)
+                    .filter(|control| style.lens && control.element == item.element)
+                    .and_then(|control| {
+                        let Step::Control { kind: Kind::Segments, frame } = control.step else {
+                            return None;
+                        };
+                        let page = resources.layout()?;
+                        let color = page.segment_plate(control.element)?;
+                        Some(if page.paint(control.element).background.shown().is_none() {
+                            Quad {
+                                shape: BoxShape::segment(frame),
+                                color: packed(color, 1.),
+                                ..Quad::default()
+                            }
+                        } else {
+                            Quad::default()
+                        })
                     });
-                    drawing.commands.push(Command::SegmentPlate(plate));
-                    skip_glass_until = end;
-                    continue;
-                }
                 let lens = style.lens && scene.allows_lenses();
                 let baked = style.baked && scene.allows_lenses();
                 if lens && joined.binary_search(&at).is_ok() && end <= scene.commands.len() {
@@ -285,7 +289,7 @@ impl SceneDrawing {
                         style.dark,
                         active,
                         |text, font, point, light, read| {
-                            resources.segment_label(text, font, point, light, read)
+                            resources.segment_label(text, font, scale as f32, point, light, read)
                         },
                     )
                 {
@@ -374,10 +378,10 @@ impl SceneDrawing {
                     }
                     let index = drawing.glass.len() as u32;
                     drawing.glass.push(Glass {
-                        shadow,
+                        shadow: shadow && plate.is_none(),
                         frost,
                         program,
-                        panel,
+                        panel: plate.unwrap_or(panel),
                     });
                     if let Some(bounds) = clip_frame {
                         let clip_layer = drawing.layers.len() as u32;
@@ -878,7 +882,17 @@ impl SceneDrawing {
                                 .binary_search_by_key(&item.instance, |p| p.0)
                                 .is_ok()) =>
                 {
-                    drawing.content(item.instance, item.element, frame, viewport, None)
+                    let content = drawing.content(item.instance, item.element, frame, None);
+                    if kind == Kind::Media
+                        && let Some(shape) = resources.hosted_clip(drawing.content.layers.last().ok_or(Error::Index)?)?
+                    {
+                        let layer = drawing.layers.len() as u32;
+                        drawing.layers.push(Layer::RoundedClip(shape));
+                        following.push((at, content));
+                        Command::Group { layer, children: 1 }
+                    } else {
+                        content
+                    }
                 }
                 Step::Pixels { shell, picture, frame } => {
                     let source = scene.pixels.get(picture as usize).ok_or(Error::Index)?;
@@ -1181,7 +1195,7 @@ impl SceneDrawing {
                 }
                 Step::Control { kind: Kind::TextField | Kind::SearchField | Kind::TokenField, frame } => {
                     match fields.at(item.instance, frame) {
-                        Some(label) => drawing.content(item.instance, item.element, frame, viewport, Some(label)),
+                        Some(label) => drawing.content(item.instance, item.element, frame, Some(label)),
                         None => drawing.quad(Quad::default()),
                     }
                 }
@@ -1194,7 +1208,7 @@ impl SceneDrawing {
                         | Op::Picture { frame, .. }
                         | Op::Vector { frame, .. } => frame,
                     };
-                    drawing.content(item.instance, item.element, frame, viewport, Some(op))
+                    drawing.content(item.instance, item.element, frame, Some(op))
                 }
                 Step::Backdrop { shell, filter } => {
                     let plate = plate(resources.layout(), scene, item.element, shell, &filter);
@@ -1688,7 +1702,7 @@ impl SceneDrawing {
                 Step::Control {
                     kind: Kind::Media,
                     frame,
-                } => drawing.content(item.instance, item.element, frame, viewport, None),
+                } => drawing.content(item.instance, item.element, frame, None),
                 Step::Control { kind: Kind::Particles, .. } => drawing.quad(Quad::default()),
                 Step::Letters { copy, .. } => {
                     let shown = resources.letters(item.instance, copy)?;
@@ -1734,6 +1748,7 @@ impl SceneDrawing {
             };
             drawing.commands.push(cmd);
         }
+        drawing.mark_whole(false);
         if !preceding.is_empty()
             || !following.is_empty()
             || !extra_stencils.is_empty()
@@ -1767,7 +1782,7 @@ impl SceneDrawing {
             let Command::Group { layer, children } = cmd else {
                 continue;
             };
-            let Layer::Transform(t) = self.layers[layer as usize] else {
+            let (Layer::Transform(t) | Layer::Place(t)) = self.layers[layer as usize] else {
                 continue;
             };
             if t == Affine::IDENTITY || !t.straight() {
@@ -1777,7 +1792,7 @@ impl SceneDrawing {
             if !group.iter().all(|&child| match child {
                 Command::Pixels(_) => true,
                 Command::Group { layer, .. } => {
-                    matches!(self.layers[layer as usize], Layer::Transform(t) if t == Affine::IDENTITY)
+                    matches!(self.layers[layer as usize], Layer::Transform(t) | Layer::Place(t) if t == Affine::IDENTITY)
                 }
                 _ => false,
             }) {
@@ -2037,6 +2052,12 @@ impl SceneDrawing {
         Ok(())
     }
 
+    fn mark_whole(&mut self, next: bool) {
+        self.whole_quads.resize(self.quads.len(), self.is_whole);
+        self.whole_layers.resize(self.layers.len(), self.is_whole);
+        self.is_whole = next;
+    }
+
     fn quad(&mut self, quad: Quad) -> Command {
         let at = self.quads.len() as u32;
         self.quads.push(quad);
@@ -2048,7 +2069,6 @@ impl SceneDrawing {
         instance: u32,
         element: u32,
         frame: Frame,
-        clip: Frame,
         op: Option<Op>,
     ) -> Command {
         let start = self.content.layers.len() as u32;
@@ -2056,7 +2076,7 @@ impl SceneDrawing {
             instance,
             element,
             frame,
-            clip,
+            clip: UNCUT,
             opacity: 1.,
             ops: self.content.ops.len() as u32,
         });
@@ -2073,6 +2093,7 @@ impl SceneDrawing {
             dashes: &self.paths.dashes,
             layers: &self.layers,
             quads: &self.quads,
+            whole: crate::list::Whole { quads: &self.whole_quads, layers: &self.whole_layers },
             shadows: &self.shadows,
             glass: &self.glass,
             backdrops: &self.backdrops,

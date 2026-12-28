@@ -41,6 +41,17 @@ impl Session<'_> {
     }
 
     pub fn row_inputs(&self, id: InstanceId) -> Result<RowInputs> {
+        self.collect_row_inputs(id, false)
+    }
+
+    pub fn search_inputs(&self, id: InstanceId) -> Result<(u64, u64, Vec<SlotId>)> {
+        let inputs = self.collect_row_inputs(id, true)?;
+        let revision = self.newest(&inputs)?;
+        let environment = if inputs.asks_host { revision } else { self.environment_revision };
+        Ok((environment, revision, inputs.slots))
+    }
+
+    fn collect_row_inputs(&self, id: InstanceId, text: bool) -> Result<RowInputs> {
         let list = self.frame.lists.get(&id).ok_or(Error::InvalidReference)?;
         let mut inputs = RowInputs::default();
         let mut expressions = Vec::new();
@@ -51,8 +62,8 @@ impl Session<'_> {
         while let Some(index) = ancestors {
             let i = &self.frame.instances[index as usize];
             ancestors = i.parent;
-            if matches!(i.kind, 16 | 28) {
-                nodes.push(i.node);
+            if text || matches!(i.kind, 16 | 28) {
+                nodes.push((i.node, index == list.instance));
             }
         }
         let read = |value, inputs: &mut RowInputs, expressions: &mut Vec<ExprId>| match value {
@@ -60,7 +71,7 @@ impl Session<'_> {
             PropertyValue::Expression(expr) => expressions.push(expr),
             _ => (),
         };
-        while let Some(index) = nodes.pop() {
+        while let Some((index, inside)) = nodes.pop() {
             let node = self
                 .document
                 .tree
@@ -72,21 +83,26 @@ impl Session<'_> {
                 .ok_or(Error::InvalidReference)?;
             budget.charge(1 + properties.len())?;
             for (at, prop) in properties.iter().enumerate() {
-                if node.kind == 28 {
+                if text {
+                    if !matches!(prop.key, 228 | 229) {
+                        read(prop.value, &mut inputs, &mut expressions);
+                    }
+                } else if node.kind == 28 {
                     let local = node.locals as usize + at;
                     bound.entry(local).or_default().push(prop.value);
                 } else if matches!(prop.key, 38 | 39 | 40 | 136 | 198 | 290) {
                     read(prop.value, &mut inputs, &mut expressions);
                 }
             }
-            if index == self.frame.instances[list.instance as usize].node
-                || matches!(node.kind, 15 | 19 | 28)
-            {
+            let descend = if text { inside } else {
+                index == self.frame.instances[list.instance as usize].node || matches!(node.kind, 15 | 19 | 28)
+            };
+            if descend {
                 let children = node
                     .children
                     .slice(&self.document.tree.children)
                     .ok_or(Error::InvalidReference)?;
-                nodes.extend_from_slice(children);
+                nodes.extend(children.iter().map(|&child| (child, true)));
             }
         }
         let program = &self.document.program;

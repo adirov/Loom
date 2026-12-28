@@ -122,15 +122,21 @@ fn fold(cluster: &str, out: &mut String) {
         out.push(byte.to_ascii_lowercase() as char);
         return;
     }
+    let start = out.len();
     for c in canonical(cluster).chars() {
         match c {
             'ß' | 'ẞ' => out.push_str("ss"),
             'ς' => out.push('σ'),
+            'µ' => out.push('μ'),
             'և' | '\u{fb00}'..='\u{fb06}' | '\u{fb13}'..='\u{fb17}' => {
                 out.extend(c.to_uppercase().flat_map(char::to_lowercase));
             }
             _ => out.extend(c.to_lowercase()),
         }
+    }
+    if let std::borrow::Cow::Owned(normalized) = canonical(&out[start..]) {
+        out.truncate(start);
+        out.push_str(&normalized);
     }
 }
 
@@ -234,6 +240,8 @@ mod tests {
             ("ﬃ", "fi", vec![]),
             ("ﬃ", "ff", vec![]),
             ("ı İ i", "I", vec![4..5]),
+            ("µg", "μg", vec![0..2]),
+            ("Μαΐου / ΜΑΪ́ΟΥ", "Μαΐου", vec![0..5, 8..15]),
         ] {
             let mut found = Vec::new();
             matches(text, query, |range| found.push(range));

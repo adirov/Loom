@@ -449,6 +449,19 @@ impl PageLayout {
         true
     }
 
+    pub(crate) fn forward_glass_presses(&mut self, presses: impl IntoIterator<Item = (crate::identity::InstanceId, [f64; 4])>) {
+        self.ensure_by_identity();
+        let next = presses.into_iter().filter_map(|(id, pose)| Some((self.live(id)?, pose))).collect();
+        let held = &mut self.answers.pulls.forwarded;
+        // tick_answers invalidates the new targets. Also cover any that just let go.
+        for e in std::mem::replace(held, next).into_keys() {
+            if !held.contains_key(&e) {
+                self.layout.tree.forget_reach(e);
+            }
+        }
+        self.answers.is_due = true;
+    }
+
     pub(crate) fn follow_press(&mut self, session: &Session<'_>, time: f64) -> Result<()> {
         let Some((e, old)) = self.answers.press else { return Ok(()) };
         let style = self.answer_style(session, e)?;

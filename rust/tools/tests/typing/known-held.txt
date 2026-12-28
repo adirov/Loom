@@ -47,10 +47,6 @@
 > {"at": 0.8, "kind": "key", "key": "enter", "modifiers": ["shift"]}
   - ! send "12"
 
-== typing-return: backspace in an empty field asks to remove
-> {"at": 3.1, "kind": "key", "key": "backspace"}
-  - ! remove "code"
-
 # The held page updates the focused field but does not call onFocus. The window leaves those fields to Swift.
 == typing-accents: accents of two code points
 > {"at": 0.1, "kind": "focus", "id": "name"}

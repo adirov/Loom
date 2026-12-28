@@ -1,6 +1,8 @@
 use super::{
     entries::{Entry, Kind, Parameter},
-    index::{Index, IndexedLibrary, Item, LIMIT, Pool, Search, cancel, pool, rank, ranked},
+    index::{
+        Index, Indexed, IndexedLibrary, Item, LIMIT, Pool, Search, cancel, pool, rank, ranked,
+    },
     physics,
     server::Hints,
     symbols::{Scope, Symbols, is_comparison},
@@ -10,7 +12,7 @@ use loom_compiler::{
     Builtin, EachOp, Options, Prelude, Token, TokenKind, Trust, TypeCompletion,
     libraries::Libraries,
 };
-use loom_strings::equal;
+use loom_strings::{canonical, equal};
 use std::{collections::BTreeMap, ops::Range, rc::Rc};
 
 const COLOR_CALLS: &[&str] = &[
@@ -117,11 +119,13 @@ pub struct Data<'a> {
     pub symbols: &'a Symbols,
     pub index: &'a Index,
     pub hints: &'a Hints,
+    pub localized_keys: &'a dyn Fn() -> &'a [Search],
     pub trust: Trust,
     pub prelude: Option<&'a Prelude>,
     pub libraries: &'a Libraries,
     pub modules: &'a BTreeMap<String, String>,
-    pub resolver: Option<Resolve<'a>>,
+    pub resolver: Resolve<'a>,
+    pub has_modules: bool,
     pub source_id: Option<&'a str>,
     pub cursor: usize,
     pub byte: usize,
@@ -344,9 +348,19 @@ fn is_builtin(name: &str) -> bool {
     Builtin::named(name).is_some() || EachOp::named(name).is_some()
 }
 
-fn unique(pool: &mut Pool) {
-    let mut seen = std::collections::HashSet::new();
-    pool.retain(|i| seen.insert(i.item.label.clone()))
+fn unique_items(pool: &mut Pool, partial: &str) -> Vec<Item> {
+    let mut seen = std::collections::HashSet::with_capacity(pool.len());
+    pool.retain_mut(|candidate| {
+        let name = canonical(&candidate.item.label).into_owned();
+        if name != candidate.item.label {
+            *candidate = Rc::new(Indexed {
+                item: candidate.item.clone(),
+                search: Search::new(&name),
+            });
+        }
+        seen.insert(name)
+    });
+    rank(pool, &canonical(partial))
 }
 
 impl Data<'_> {
@@ -478,7 +492,7 @@ impl Data<'_> {
         }
         match callee {
             "l10n" | "tr" | "l10nPlural" => {
-                let found = ranked(&self.index.strings, partial, LIMIT, |s: &Search| s);
+                let found = ranked((self.localized_keys)(), partial, LIMIT, |s| s);
                 let items = found.into_iter().map(|search| {
                     let name = &search.name;
                     let call = format!("l10n(\"{name}\")");
@@ -1001,8 +1015,7 @@ impl Data<'_> {
         }
         let mut found = pool(items);
         found.extend(self.index.methods.iter().cloned());
-        unique(&mut found);
-        rank(&found, partial)
+        unique_items(&mut found, partial)
     }
 
     fn bare_completions(&self, from: usize, partial: &str, scope: Scope) -> Vec<Item> {
@@ -1064,8 +1077,7 @@ impl Data<'_> {
             found.extend(pool(values))
         }
         found.extend(index.functions.iter().cloned());
-        unique(&mut found);
-        rank(&found, partial)
+        unique_items(&mut found, partial)
     }
 
     fn slots(&self) -> Vec<Item> {
@@ -1123,12 +1135,13 @@ impl Data<'_> {
 
     fn load(&self, path: &str, alias: Option<&str>) -> Vec<Item> {
         const MODULE_LIMIT: usize = 1 << 20;
-        let known = self.modules.get(path).map(String::as_str);
-        let text = known
-            .or_else(|| loom_compiler::builtin_module(path))
+        let text = loom_compiler::builtin_module(path)
             .map(str::to_owned)
             .or_else(|| {
-                let module = self.resolver?(path, self.source_id).ok()?;
+                if !self.has_modules && !self.modules.contains_key(path) {
+                    return None;
+                }
+                let module = (self.resolver)(path, self.source_id).ok()?;
                 (module.text.len() <= MODULE_LIMIT).then_some(module.text)
             });
         let Some(file) = text.and_then(|text| crate::files::parse_module(&text)) else {
@@ -1203,7 +1216,7 @@ impl Data<'_> {
         if !self.source.contains("type") && !self.source.contains("enum") {
             return None;
         }
-        if self.resolver.is_none() && self.prelude.is_none() && !has_types(&self.symbols.tokens) {
+        if !self.has_modules && self.prelude.is_none() && !has_types(&self.symbols.tokens) {
             return None;
         }
         let name_end = self.units.name_end(range.end);
@@ -1239,7 +1252,7 @@ impl Data<'_> {
             trust: self.trust,
             prelude: self.prelude,
             libraries: self.libraries,
-            resolver: self.resolver,
+            resolver: self.has_modules.then_some(self.resolver),
             source_id: self.source_id,
             lints: false,
             pixels: false,
@@ -1441,10 +1454,10 @@ impl Data<'_> {
             entry.clone()
         } else if let Some((owner, member)) = name.split_once('.') {
             let mut members = self.module_members(owner)?.into_iter();
-            members.find(|i| i.label == member)?.doc
+            members.find(|i| equal(&i.label, member))?.doc
         } else {
             let mut items = self.module_items().into_iter();
-            items.find(|i| i.label == name)?.doc
+            items.find(|i| equal(&i.label, name))?.doc
         };
         let count = entry.parameters.len();
         let labelled = call
@@ -1560,7 +1573,7 @@ impl Data<'_> {
             return Some((range, library.entry.clone()));
         }
         let mut modules = self.module_items().into_iter();
-        if let Some(item) = modules.find(|i| i.label == word) {
+        if let Some(item) = modules.find(|i| equal(&i.label, &word)) {
             return Some((range, item.doc));
         }
         let entry = index.doc(&word)?;
@@ -1640,7 +1653,7 @@ impl Data<'_> {
             }
             if chain.len() == 1 {
                 if let Some(items) = self.module_members(root)
-                    && let Some(item) = items.into_iter().find(|i| i.label == word)
+                    && let Some(item) = items.into_iter().find(|i| equal(&i.label, word))
                 {
                     return Some((range, item.doc));
                 }

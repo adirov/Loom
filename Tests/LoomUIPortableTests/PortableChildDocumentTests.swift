@@ -165,6 +165,20 @@ final class PortableChildDocumentTests: XCTestCase {
         XCTAssertEqual(view.rect(of: below).minY, child.convert(child.bounds, to: view).maxY)
     }
 
+    func testThePagePlacesAChildThroughItsAncestorMatrix() throws {
+        let view = try open("""
+        state dx = 30
+        VStack { Media("card").frame(width: 100, height: 60) }.transform(matrix: [1, 0, 0, 1, dx, 0])
+        """, [:])
+        let host = LoomHostView()
+        view.media = { _, _ in LoomHostedControl(host, transforms: true) }
+        XCTAssertEqual(host.shownFrame.minX - host.frame.minX, 30)
+        view.set("dx", .int(40)); view.updateNow()
+        XCTAssertEqual(host.shownFrame.minX - host.frame.minX, 40)
+        view.set("dx", .int(0)); view.updateNow()
+        XCTAssertEqual(host.shownFrame, host.frame)
+    }
+
     func testRepeatedChildrenStayWithTheirKeysWhileTheComposerWaitsForItsSibling() throws {
         let view = try open("""
         state swap = false

@@ -1222,7 +1222,7 @@ struct RareLayout: StylePart {
         }
     }
 
-    package mutating func apply(_ key: PropKey, _ v: Value) {
+    package mutating func apply(_ key: PropKey, _ v: Value, vectors: [LoomVector] = []) {
         switch key {
         case .text: text = v.text
         case .spacing: spacing = Style.finite(v)
@@ -1498,7 +1498,7 @@ struct RareLayout: StylePart {
         case .scrollerInsets: self.scrollerInsets = v
         case .alignSelf: self.alignSelf = v
         case .rasterize: self.rasterize = v
-        case .svg: break
+        case .svg: self.vector = v.asInt.flatMap { vectors.indices.contains($0) ? vectors[$0] : nil }
         case .spans:
             self.spans = v
             if !rawText.isEmpty { rawText = "" }

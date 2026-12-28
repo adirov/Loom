@@ -4,11 +4,14 @@ use super::{
 use crate::{
     list::{MAX_COMMANDS, TextLine, frame_ok},
     page_text::{
-        BlockPart, QuoteBox, TextBackground, TextLayer, field_clip, icon_clip,
+        BlockPart, QuoteBox, TextBackground, TextLayer, TurnedLine, field_clip, icon_clip,
     },
+    geometry::Affine,
     quote_bar,
     selection_shape::{self, Step},
+    token_field::{self, Cross},
     runtime::{Align, DisplayLayer, Rgba},
+    turns::turned_scale,
     word_dust::{SIDE, specks, visible_words},
 };
 use loom_pixels::{Area, Element, Image, Outline, Place, Run, Runs};
@@ -164,8 +167,9 @@ impl Painter<'_> {
         if !entry.attachments.is_empty() && self.pictures.is_none() {
             return Err(Unsupported("text attachment"));
         }
-        if !entry.turns.is_empty() {
-            return Err(Unsupported("turned text"));
+        if let Some(field) = resources.token_field(layer.instance) {
+            clip = clip.intersect(self.edges(field.view.bounds));
+            self.chips(image, field, layer.opacity, clip)?;
         }
         let shift = resources.search_shift(layer)?;
         if !resources.text_parts(layer)?.parts.is_empty() {
@@ -206,9 +210,14 @@ impl Painter<'_> {
         if !entry.backgrounds.is_empty() {
             self.backgrounds(image, entry.backgrounds, false, layer.opacity, words)?;
         }
-        for mut line in entry.lines.iter().copied() {
-            line.opacity *= layer.opacity as f32;
-            self.line(image, line.transformed(self.moved)?, words)?;
+        if entry.turns.is_empty() {
+            for mut line in entry.lines.iter().copied() {
+                line.opacity *= layer.opacity as f32;
+                self.line(image, line.transformed(self.moved)?, words)?;
+            }
+        }
+        for (&line, &turned) in entry.lines.iter().zip(entry.turns) {
+            self.letter(image, line, turned, [frame.x, frame.y], layer.opacity as f32, words)?;
         }
         if !entry.backgrounds.is_empty() {
             self.backgrounds(image, entry.backgrounds, true, layer.opacity, words)?;
@@ -230,6 +239,90 @@ impl Painter<'_> {
             self.inline_content(image, layer, entry, clip, outer)?;
         }
         Ok(())
+    }
+
+    fn chips(
+        &self,
+        image: &mut PictureLayer,
+        field: &token_field::Layer,
+        opacity: f64,
+        clip: Edges,
+    ) -> Result<(), PaintError> {
+        for chip in field.field.visible(field.view) {
+            let alpha = opacity * f64::from(chip.line.opacity);
+            let mut plate = chip.plate().transformed(self.moved);
+            plate.color = faded(plate.color, alpha);
+            if !self.transformed {
+                plate = plate.on_pixels(self.scale);
+            }
+            self.quad(image, plate, clip)?;
+            let mut line = chip.line.transformed(self.moved)?;
+            line.opacity *= opacity as f32;
+            self.line(image, line, clip)?;
+            match field.cross(chip) {
+                Cross::Picture(picture) => {
+                    let mut picture = picture.transformed(self.moved);
+                    picture.opacity *= alpha as f32;
+                    self.picture(image, picture, clip)?;
+                }
+                Cross::Mark(mut mark) => {
+                    mark.color = faded(mark.color, alpha * Cross::MARK_OPACITY);
+                    mark.draw(self.moved, |list| self.listing(list).draw(image, list.commands, clip))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn letter(
+        &self,
+        image: &mut PictureLayer,
+        line: TextLine,
+        letter: TurnedLine,
+        [x, y]: [f64; 2],
+        opacity: f32,
+        clip: Edges,
+    ) -> Result<(), PaintError> {
+        let placed = |t: Affine| {
+            let (x, baseline) = t.apply(letter.origin[0], letter.origin[1]);
+            Ok::<_, Error>(TextLine { x: x as f32, baseline: baseline as f32, ..line.transformed(t)? })
+        };
+        let t = letter.turn.then(self.moved);
+        if t.straight() {
+            let line = placed(t)?;
+            return self.line(image, TextLine { opacity: line.opacity * opacity, ..line }, clip);
+        }
+        if t.inverse().is_none() {
+            return Ok(());
+        }
+        let size = turned_scale(t);
+        let line = placed(Affine { a: size, d: size, tx: -x * size, ty: -y * size, ..Affine::IDENTITY })?;
+        let source = self.glyphs.ok_or(PaintError::Unsupported("text"))?;
+        let mut bounds: Option<Edges> = None;
+        source.glyphs(line, self.scale as f32, &mut |glyph| {
+            let ([left, top], width, height) = match glyph {
+                Glyph::Mask(mask) => (mask.origin, mask.width, mask.coverage.len() / mask.width.max(1)),
+                Glyph::Picture(picture) => (picture.origin, picture.width, picture.bgra.len() / 4 / picture.width.max(1)),
+            };
+            let [left, top] = [left, top].map(f64::from);
+            let ink = Edges { left, top, right: left + width as f64, bottom: top + height as f64 };
+            bounds = Some(bounds.map_or(ink, |bounds| bounds.union(ink)));
+            Ok(())
+        })?;
+        let Some(bounds) = bounds else { return Ok(()) };
+        let bounds = Edges { left: bounds.left - 1., top: bounds.top - 1., right: bounds.right + 1., bottom: bounds.bottom + 1. };
+        let mut upright = PictureLayer::covering(bounds.points(1.))?;
+        self.line(&mut upright, line, bounds)?;
+        let (tx, ty) = t.apply(x, y);
+        let device = Affine {
+            a: t.a / size,
+            b: t.b / size,
+            c: t.c / size,
+            d: t.d / size,
+            tx: tx * self.scale,
+            ty: ty * self.scale,
+        };
+        Self::turned_pixels(image, device, &upright, clip, opacity, false)
     }
 
     fn dust(

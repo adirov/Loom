@@ -65,5 +65,56 @@ final class ObservedWindowReleaseTests: XCTestCase {
         XCTAssertEqual(heard, 1)
         XCTAssertEqual(any, 3)
     }
+
+    func testAClosedWindowIsFreedWhileItsListenersAreStillThere() {
+        let observations = LoomHostObservations()
+        withExtendedLifetime(observations) {
+            releasesItsWindow { window in
+                let view = LoomHostView(frame: window.root.bounds)
+                window.root.addSubview(view)
+                observations.watch(LoomHostView.frameDidChangeNotification, of: view) {}
+                observations.watch(LoomHostView.boundsDidChangeNotification, of: window) {}
+                return view
+            }
+        }
+    }
+
+    #if compiler(>=6.4)
+    func testAPostDoesNotTakeLongerForListenersOfOtherViews() {
+        let center = NotificationCenter(), name = Notification.Name("ObservedWindowReleaseTests"), view = NSObject(), others = (0..<2000).map { _ in NSObject() }
+        var heard = 0, tokens = [center.observe(name, of: view) { heard += 1 }]
+        defer { tokens.forEach(center.removeObserver) }
+        func shortest() -> TimeInterval {
+            (0..<5).map { _ in
+                let start = ProcessInfo.processInfo.systemUptime
+                for _ in 0..<20 { center.post(name: name, object: view) }
+                return ProcessInfo.processInfo.systemUptime - start
+            }.min()!
+        }
+        let alone = shortest()
+        tokens += others.map { center.observe(name, of: $0) { XCTFail("called for another view") } }
+        XCTAssertLessThan(shortest(), alone * 50)
+        XCTAssertEqual(heard, 200)
+    }
+
+    func testAnObserverOfAFreedViewDoesNotHearTheNextOneAtItsAddress() {
+        let center = NotificationCenter(), name = Notification.Name("ObservedWindowReleaseTests")
+        var tokens: [any NSObjectProtocol] = [], heard = 0, reused = 0
+        defer { tokens.forEach(center.removeObserver) }
+        for _ in 0..<200 {
+            var address: ObjectIdentifier?
+            autoreleasepool {
+                let view = NSObject()
+                address = ObjectIdentifier(view)
+                tokens.append(center.observe(name, of: view) { heard += 1 })
+            }
+            let next = NSObject()
+            if ObjectIdentifier(next) == address { reused += 1 }
+            center.post(name: name, object: next)
+        }
+        XCTAssertGreaterThan(reused, 0)
+        XCTAssertEqual(heard, 0)
+    }
+    #endif
 }
 #endif

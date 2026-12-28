@@ -59,7 +59,7 @@ final class FlatPlanTests: XCTestCase {
         let runtime = LoomRuntime(document: try LoomCompiler.compile("HStack(alignment: .top, spacing: 0) { \(source)\n Spacer() }.padding(leading: 11, top: 5)"), trust: .app)
         return try withExtendedLifetime(runtime) {
             _ = runtime.flush()
-            LayoutEngine(measurer: FixedTextMeasurer(image: CGSize(width: 20, height: 20))).layout(runtime.root, in: CGSize(width: 200, height: 100))
+            LoomHostLayout(measurer: FixedTextMeasurer(image: CGSize(width: 20, height: 20))).placePage(runtime, in: CGSize(width: 200, height: 100))
             let row = try XCTUnwrap(runtime.root.children.first)
             XCTAssertEqual(row.frame.origin, CGPoint(x: 11, y: 5))
             return FlatDrawing(row, theme: Palette(), grid: LoomInterfaceScale(factor: factor, density: scale), shaper: shaper) { lifts && $0.style.image == "avatar" }

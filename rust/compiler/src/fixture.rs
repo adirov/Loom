@@ -93,7 +93,7 @@ impl Cursor {
                     _ => None,
                 };
                 if let Some(label) = &label
-                    && !seen.insert(label.clone())
+                    && !seen.insert(loom_strings::canonical(label).into_owned())
                 {
                     self.pos += 2;
                     return Err(self.error(format!("duplicate argument {label}")));
@@ -144,7 +144,7 @@ pub fn parse(source: &str, keyword: &str) -> Result<Vec<Block>, CompileError> {
             TokenKind::String(s) if !s.is_empty() => s.clone(),
             _ => return Err(cursor.error("expected a quoted name")),
         };
-        if !names.insert(name.clone()) {
+        if !names.insert(loom_strings::canonical(&name).into_owned()) {
             return Err(cursor.error(format!("duplicate {keyword} {name}")));
         }
         cursor.pos += 1;

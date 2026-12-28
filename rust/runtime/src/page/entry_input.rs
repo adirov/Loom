@@ -10,7 +10,6 @@ use crate::{
     },
     layout::{page::TextHost, tree::Kind},
     model::{Frame, Value},
-    session::Instance,
     values::{Error, Result},
 };
 
@@ -31,9 +30,27 @@ impl Page<'_> {
         self.session.instances().get(instance as usize).is_some_and(|node| node.kind == Kind::KeyEntry as u8)
     }
 
-    pub(super) fn field_place(&self, instance: u32) -> usize {
-        let is_picker = |node: &&Instance| [Kind::TimePicker as u8, Kind::KeyEntry as u8, Kind::CodeField as u8].contains(&node.kind);
-        self.session.instances()[..instance as usize].iter().filter(is_picker).count()
+    pub fn perform_entry_reports(&mut self, outcome: &Outcome<'_>, surface: Surface, host: &mut (impl TextHost + AccessHost)) -> Result<()> {
+        let entries = outcome.reports.iter().filter_map(|(at, report)| {
+            let item = self.session.instances().get(*at)?;
+            (item.kind == Kind::KeyEntry as u8 && matches!(report, Report::Entry(_) | Report::Submit(_))).then_some((item.identity, report))
+        }).collect::<Vec<_>>();
+        if entries.is_empty() { return Ok(()) }
+        crate::session::Session::project_with(self, |page| &mut page.session, |page| {
+            for (owner, report) in entries {
+                let Some(at) = page.layout.mounted_instance(owner) else { continue };
+                match report {
+                    Report::Entry(action) => {
+                        action.with_record(|record| page.run_field(at, &[(36, record)], None, surface, host)).transpose()?;
+                    }
+                    Report::Submit(text) => {
+                        page.run_field(at, &[(35, crate::session::Input::Text(text))], None, surface, host)?;
+                    }
+                    _ => {}
+                }
+            }
+            Ok(())
+        })
     }
 
     pub fn turn_entry(&mut self) -> Vec<(usize, Report<'static>)> {
@@ -49,7 +66,7 @@ impl Page<'_> {
         });
         let entered = next.map(|(instance, _)| (instance, true));
         let turned = left.into_iter().chain(entered);
-        turned.map(|(instance, on)| (self.field_place(instance), Report::Entry(Action::Focus(on)))).collect()
+        turned.map(|(instance, on)| (instance as usize, Report::Entry(Action::Focus(on)))).collect()
     }
 
     pub(super) fn point_entry(&mut self, instance: u32, kind: &'static str, press: Press, was_focused: bool) -> Result<Outcome<'static>> {
@@ -64,7 +81,7 @@ impl Page<'_> {
         let at = HitWalk::default().point_inside(&scene.tree, scene.root, instance, press.point);
         if let Some(at) = at.filter(|_| !control.disabled && !control.busy) {
             let action = Action::Pointer { kind, at, clicks, shift: press.extends, was_focused };
-            outcome.reports.push((self.field_place(instance), Report::Entry(action)));
+            outcome.reports.push((instance as usize, Report::Entry(action)));
         }
         Ok(outcome)
     }
@@ -98,7 +115,7 @@ impl Page<'_> {
         if action == Action::Ignored {
             return Ok(Outcome::default());
         }
-        let place = self.field_place(instance);
+        let place = instance as usize;
         if action == Action::Submit {
             let reports = vec![(place, Report::Submit(entry.text().to_owned()))];
             return Ok(Outcome { handled: true, reports, ..Outcome::default() });

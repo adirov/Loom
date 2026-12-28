@@ -236,3 +236,39 @@ ZStack(alignment: .topLeading) {
     );
     assert_eq!(summary, "1 passed, 0 failed");
 }
+
+#[test]
+fn implicit_scroll_follows_the_chosen_view_that_fits() {
+    let view = include_str!("../../../Tests/Fixtures/scroll-target-width.loom");
+    for (width, id) in [(400, "narrow"), (600, "wide")] {
+        let summary = run_case(
+            "scroll-choice",
+            &format!("meta width = {width}\n{view}"),
+            &format!(
+                r#"test "scroll" {{
+    scroll(40)
+    expect(element("{id}").scrollOffset == 40)
+    scroll(to: 130)
+    expect(element("{id}").scrollOffset == 130)
+}}"#
+            ),
+        );
+        assert_eq!(summary, "1 passed, 0 failed");
+    }
+}
+
+#[test]
+fn implicit_scroll_fails_when_only_an_unchosen_view_can_scroll() {
+    let summary = run_case(
+        "scroll-absent",
+        r#"ViewThatFits {
+    Rect().frame(width: 50, height: 50)
+    ScrollView { Rect().frame(height: 900) }.frame(width: 100, height: 100)
+}"#,
+        r#"test "scroll" { scroll(40) }"#,
+    );
+    assert!(
+        summary.ends_with("scroll: no matching scroll element"),
+        "{summary}"
+    );
+}

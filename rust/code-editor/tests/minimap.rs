@@ -83,3 +83,9 @@ fn diagnostic_slider_and_scroll_geometry() {
     near(layout.scroll_offset(-10.0, 1000.0, 200.0), 0.0);
     near(layout.scroll_offset(200.0, 1000.0, 200.0), 800.0);
 }
+
+#[test]
+fn view_names_start_with_a_whole_uppercase_character() {
+    let raster = Raster::new("A\u{301}bc\na\u{301}bc\nǅuro\nİsim\nßeta\n123", 68.);
+    assert_eq!(rows(&raster).1, [Role::View, Role::Normal, Role::Normal, Role::View, Role::Normal, Role::Normal]);
+}

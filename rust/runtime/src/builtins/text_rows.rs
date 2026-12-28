@@ -255,7 +255,7 @@ fn clusters(
                 width: dots,
             });
         }
-        let has_rtl = base_rtl || super::text::contains_right_to_left(row) || row.contains('\u{061c}');
+        let has_rtl = base_rtl || super::text::contains_right_to_left(row);
         let (order, levels) = visual_order(&pieces, base_rtl, has_rtl);
         let mut x = 0.;
         for (glyph, &pos) in order.iter().enumerate() {

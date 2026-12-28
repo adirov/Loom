@@ -46,8 +46,8 @@ final class ElementLifetimeTests: XCTestCase {
             let (rt, fe) = try lazyList()
             for i in 0..<30 { rt.realize(fe, row: i) }
             _ = rt.flush()
-            let engine = LayoutEngine(measurer: FixedMeasurer())
-            engine.layout(rt.root, in: CGSize(width: 300, height: 600))
+            let engine = LoomHostLayout(measurer: FixedMeasurer())
+            engine.placePage(rt, in: CGSize(width: 300, height: 600))
             rt.root.forEachDescendant { if held.count < 400 { held.append($0) } }
         }
         for e in held {
@@ -64,7 +64,7 @@ final class ElementLifetimeTests: XCTestCase {
 
     func testFreeingRowsMidScroll() throws {
         let (rt, fe) = try lazyList(5000)
-        let engine = LayoutEngine(measurer: FixedMeasurer())
+        let engine = LoomHostLayout(measurer: FixedMeasurer())
         var kept: [Element] = []
         var top = 0
         for i in 0..<40 { rt.realize(fe, row: i) }
@@ -75,7 +75,7 @@ final class ElementLifetimeTests: XCTestCase {
             top += 1
             if step % 50 == 0 { rt.set("selected", .int(top + 5)) }
             let r = rt.flush()
-            if r.needsLayout { engine.layout(rt.root, in: CGSize(width: 300, height: 600)) }
+            if r.needsLayout { engine.placePage(rt, in: CGSize(width: 300, height: 600)) }
             for e in r.changed { rt.clearDirty(e) }
             if step % 13 == 0 { kept.removeFirst(min(3, kept.count)) }
         }

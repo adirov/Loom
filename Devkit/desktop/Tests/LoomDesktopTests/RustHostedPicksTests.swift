@@ -6,8 +6,7 @@ import LoomCompiler
 import XCTest
 
 final class RustHostedPicksTests: XCTestCase {
-    private var time = 0.0
-    private var told: [String] = []
+    private var reference = HostedFrames(), time = 0.0, told: [String] = []
 
     private static let size = CGSize(width: 320, height: 100)
     private static let pages = [
@@ -55,6 +54,11 @@ final class RustHostedPicksTests: XCTestCase {
     }
 
     private func film(_ line: String, rust: Bool, _ scale: Double, rtl: Bool) throws -> [Data] {
+        if !rust && RustHostedPage.rustOnly {
+            let frame = try reference.next(name)
+            told = try XCTUnwrap(frame.events)
+            return try XCTUnwrap(frame.film)
+        }
         let screen = try open(line, rust: rust, rtl: rtl), y = line.hasPrefix("Step") ? 60.0 : 50.0
         let from = CGPoint(x: 160, y: y), to = CGPoint(x: 236, y: y)
         var shots = [try shot(screen, scale)]
@@ -77,6 +81,7 @@ final class RustHostedPicksTests: XCTestCase {
                 GlassSetting.systemReducesTransparency = isFlat
                 let swift = try film(line, rust: false, scale, rtl: rtl), said = told
                 let rust = try film(line, rust: true, scale, rtl: rtl)
+                XCTAssertEqual(rust.count, swift.count)
                 XCTAssertEqual(zip(swift, rust).enumerated().filter { $1.0 != $1.1 }.map(\.offset), [], "\(line) \(scale) \(rtl) \(isFlat)")
                 XCTAssertGreaterThan(Set(swift).count, 3)
                 XCTAssertEqual(told, said)

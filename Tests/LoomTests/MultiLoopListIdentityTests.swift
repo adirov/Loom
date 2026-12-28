@@ -44,7 +44,7 @@ final class MultiLoopListIdentityTests: XCTestCase {
         let first: Value = ["id": 1, "rank": .int(ranks[0])]
         let second: Value = ["id": 2, "rank": .int(ranks[1])]
         let runtime = LoomRuntime(document: document, initialState: ["rows": .list([first, second])], trust: .app)
-        let engine = LayoutEngine(measurer: ZeroMeasurer())
+        let engine = LoomHostLayout(measurer: ZeroMeasurer())
         let size = CGSize(width: 320, height: 240)
 
         func rowsInLoops() throws -> [[Element]] {
@@ -56,12 +56,12 @@ final class MultiLoopListIdentityTests: XCTestCase {
             return loops(in: runtime.root).map(\.children)
         }
 
-        engine.layout(runtime.root, in: size)
+        engine.placePage(runtime, in: size, realizedRowsOnly: true)
         let before = try rowsInLoops()
         let keys: [[Value]] = [[1, 2], ranks.map(Value.int)]
         XCTAssertEqual(before.map { $0.map(\.key) }, keys)
         if lazy {
-            engine.layout(runtime.root, in: size)
+            engine.placePage(runtime, in: size, realizedRowsOnly: true)
             XCTAssertTrue(runtime.lazyForEaches.allSatisfy(\.offsetsValid))
         }
         let scrollOffsets = before.enumerated().map { loopIndex, loop in

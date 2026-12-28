@@ -1147,7 +1147,7 @@ impl EffectScheduler {
                         )
                     });
                 }
-                Effect::Handled { .. } | Effect::Timer { .. } | Effect::Emit { .. } => {}
+                Effect::ActionStopped(_) | Effect::Handled { .. } | Effect::Timer { .. } | Effect::Emit { .. } => {}
             }
         }
     }

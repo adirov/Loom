@@ -6,7 +6,7 @@ final class TabGroupSessionTests: XCTestCase {
     private typealias Step = LoomTabGroupSession.Step
 
     private final class Bar: LoomTabGroupSession {
-        private let engine = LayoutEngine(measurer: ZeroMeasurer())
+        private let engine = LoomHostLayout(measurer: ZeroMeasurer())
         private var steps: [Step] = []
         var page: LoomRuntime?
         var lens = Lens.flat
@@ -36,7 +36,7 @@ final class TabGroupSessionTests: XCTestCase {
         func layOut() {
             guard let page else { return }
             _ = page.flush()
-            engine.layout(page.root, in: CGSize(width: 440, height: 100))
+            engine.placePage(page, in: CGSize(width: 440, height: 100))
         }
 
         func steps(of change: () -> Void) -> [Step] {

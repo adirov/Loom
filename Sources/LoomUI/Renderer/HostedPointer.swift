@@ -116,7 +116,6 @@ extension Screen {
 
     public func exit(at point: CGPoint? = nil, whileScrolling: Bool = false) {
         stopInput(at: point, whileScrolling: whileScrolling)
-        hostedPointer([[.int(2), .double(-1), .double(-1), .null, .bool(false)]], at: .zero, modifiers: 0)
         hover(nil, leavingAt: point)
     }
 
@@ -141,6 +140,9 @@ extension Screen {
         guard inSwift else { return }
         if let parent, parent.hoveredChild !== self { return parent.pressedChild == nil && parent.hoveredHolders.contains { $0 === self } ? hover(p) : () }
         if let child = child(p) {
+            #if LOOM_PORTABLE && !os(Android)
+            if drawsRustPage { _ = hostedPage?.settle() }
+            #endif
             enterChild(child, at: p)
             let moved = movesUnderPointer
             if child.drawsRustPage { child.lookAfterRustScroll(child.local(p)) } else { child.hoverAfterScroll(child.local(p)) }
@@ -148,9 +150,6 @@ extension Screen {
             hoverAround(p, cause: .content)
         } else {
             exitChildren(at: p)
-            #if LOOM_PORTABLE
-            if drawsRustPage, painter.scrollPaths?.moved == true { hostedPointer([[.int(2), .double(Double(p.x)), .double(Double(p.y)), .null, .bool(true)]], at: p, modifiers: 0) }
-            #endif
             hover(p)
         }
     }

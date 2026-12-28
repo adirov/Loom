@@ -190,6 +190,12 @@ public final class LoomTypesetEditor: LoomTextEditor, LoomDocumentTextInput {
 
     override func correctTypedWord(after typed: String) { startCorrection(after: typed) }
 
+    override func restartBlink() {
+        let now = LoomHostMotion.now()
+        caretVisible = true
+        carets.forEach { $0.blink = caretBlinkInterval > 0 ? now ..< now + caretBlinkInterval : nil }
+    }
+
     override func display(_ base: [TextEditorPaint]?, caret: [TextEditorPaint], invalidating area: CGRect?) {
         guard let view else { return }
         if let base {
@@ -205,7 +211,9 @@ public final class LoomTypesetEditor: LoomTextEditor, LoomDocumentTextInput {
                 paintDots(in: changed)
             }
         }
+        let shown = carets.count
         carets = show(caret.flatMap(shapes), in: carets, .above)
+        if carets.count > shown { restartBlink() }
     }
 
     private typealias Shape = (rect: CGRect, color: LoomColor)

@@ -181,7 +181,7 @@ mod tests {
             layers: Default::default(),
             scale: 50.,
             bounds: false,
-            paused: false,
+            paused: false, continuous: false, inertia: 0.,
             hz: 120,
             substeps: 4,
             tick_hz: 30.,
@@ -191,6 +191,7 @@ mod tests {
         let body = Body {
             kind: BodyType::Kinematic,
             drag: false,
+            break_impulse: 0.,
             platformer: Some(Spec {
                 keys: true,
                 values: [None; OPTIONS.len()],

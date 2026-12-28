@@ -49,7 +49,7 @@ public final class LoomRevealLight {
 }
 
 extension LoomView {
-    private var showsGlides: Bool { window != nil && !isHiddenOrHasHiddenAncestor && !LoomView.input.reducesMotion }
+    var showsGlides: Bool { window != nil && !isHiddenOrHasHiddenAncestor && !LoomView.input.reducesMotion }
 
     func revealed(_ id: String, known: Element?) -> Element? {
         if let known, known.style.id == id, known === runtime.root || known.isDescendant(of: runtime.root) { return known }

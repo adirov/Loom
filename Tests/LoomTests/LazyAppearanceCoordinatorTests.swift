@@ -13,7 +13,7 @@ final class LazyAppearanceCoordinatorTests: XCTestCase {
         let coordinator = LoomLazyAppearanceCoordinator(runtime: runtime)
         XCTAssertFalse(coordinator.enabled)
         XCTAssertFalse(coordinator.requestSchedule())
-        let passes = coordinator.flush(updating: false, switches: LayoutEngine(measurer: FixedMeasurer()).alternativeSwitchCount) {}
+        let passes = coordinator.flush(updating: false, switches: LoomHostLayout(measurer: FixedMeasurer()).alternativeSwitchCount) {}
         XCTAssertEqual(passes, 0)
     }
 
@@ -37,7 +37,7 @@ final class LazyAppearanceCoordinatorTests: XCTestCase {
         XCTAssertTrue(coordinator.requestSchedule())
 
         var updated = 0
-        let engine = LayoutEngine(measurer: FixedMeasurer())
+        let engine = LoomHostLayout(measurer: FixedMeasurer())
         XCTAssertEqual(coordinator.flush(updating: true, switches: engine.alternativeSwitchCount) { updated += 1 }, 0)
         coordinator.flushing = true
         XCTAssertEqual(coordinator.flush(updating: false, switches: engine.alternativeSwitchCount) { updated += 1 }, 0)

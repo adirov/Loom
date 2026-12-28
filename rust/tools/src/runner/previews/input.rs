@@ -140,6 +140,7 @@ mod tests {
             prelude_docs: None,
             docs: Default::default(),
             modules: Default::default(),
+            module_paths: Default::default(),
             icons: None,
             contracts,
             libraries: Vec::new(),

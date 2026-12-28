@@ -9,6 +9,7 @@ use crate::values::{Error, Result, Values};
 use loom_charts::{ChartData, ChartKind};
 
 pub struct ChartSource<'a> {
+    pub motion: Option<&'a scale_motion::ChartMotion>,
     shown: Option<scale_motion::Shown>,
     chosen_range: Option<loom_charts::Span>,
     picked: Option<Vec<String>>,
@@ -50,7 +51,7 @@ impl Command {
     pub fn chart<'a>(
         &self,
         session: &'a Session<'_>,
-        layout: &PageLayout,
+        layout: &'a PageLayout,
     ) -> Result<Option<ChartSource<'a>>> {
         let Step::Control {
             kind: kind @ (Kind::Chart | Kind::ChartPreview | Kind::ChartLegend),
@@ -74,6 +75,7 @@ impl Command {
             .ok_or(Error::InvalidReference)?;
         let mut source = ChartSource::read(session.values(), properties)?;
         source.shown = layout.step_scales.shown(self.element);
+        source.motion = layout.step_scales.view(self.element);
         source.choose(&layout.charts, self.element);
         Ok(Some(source))
     }
@@ -111,6 +113,7 @@ impl<'a> ChartSource<'a> {
         Ok(Self {
             shown: None,
             chosen_range: None,
+            motion: None,
             picked: None,
             hovered: None,
             chip_shake: None,
@@ -182,6 +185,7 @@ pub enum ChartStage {
 }
 
 pub struct ChartSelection {
+    pub weights: Vec<f64>,
     pub range: loom_charts::Span,
     pub visible: Vec<bool>,
     pub dual_axis: bool,
@@ -190,6 +194,16 @@ pub struct ChartSelection {
 }
 
 impl ChartSource<'_> {
+    pub fn target_range(&self) -> Result<loom_charts::Span> {
+        self.shown_range(self.settings()?.minimum)
+    }
+
+    pub fn axes(&self) -> Option<(loom_charts::Span, Option<loom_charts::Span>)> {
+        self.shown.map(|s| (s.left, s.right))
+    }
+
+    pub fn shows_pie(&self) -> bool { self.kind == ChartKind::Pie || self.pie_zoom.is_some() }
+
     pub fn error_message(&self) -> Result<Option<&str>> {
         let mut base = self.options;
         for _ in 0..crate::values::VALUE_DEPTH {
@@ -313,7 +327,8 @@ impl ChartSource<'_> {
         let ids: Vec<_> = data.series().iter().map(|s| s.name()).collect();
         let visible = self.visibility(&ids)?;
         Ok(ChartSelection {
-            range,
+            weights: self.motion.map_or_else(|| visible.iter().copied().map(f64::from).collect(), |motion| motion.weights.clone()),
+            range: self.motion.map_or(range, |motion| motion.range),
             visible,
             dual_axis: settings.dual_axis,
             header: settings.header,
@@ -404,7 +419,6 @@ pub enum ChartMark<'a> {
 pub struct ChartPlot {
     shown: Option<scale_motion::Shown>,
     layout: loom_charts::PlotLayout,
-    weights: Vec<f64>,
 }
 
 impl ChartPlot {
@@ -442,10 +456,7 @@ impl ChartPlot {
             }
             return Ok(());
         }
-        self.weights.clear();
-        self.weights
-            .extend(selection.visible.iter().map(|&shown| f64::from(shown)));
-        let (left, right) = selection.y_range(data, kind, Some(&self.weights))?;
+        let (left, right) = selection.y_range(data, kind, Some(&selection.weights))?;
         let left = vertical_scale(left, frame.height, kind == ChartKind::Percent);
         let (left, right) = match right {
             Some(r) => {
@@ -470,7 +481,7 @@ impl ChartPlot {
             range: selection.range,
             left: self.shown.map_or(left.range(), |s| s.left),
             right: self.shown.map_or(right, |s| s.right),
-            weights: &self.weights,
+            weights: &selection.weights,
             hovered: None,
             preview: false,
         };

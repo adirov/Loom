@@ -89,7 +89,7 @@ impl<'a> Charts<'a> {
         let shown = self.page.snapshot().unwrap();
         let values = shown.session.values();
         for effect in shown.session.effects() {
-            if let Effect::Emit { name, args } = effect {
+            if let Effect::Emit { name, args, .. } = effect {
                 let args = args.iter().map(|&v| format!(" {}", text(values, v)));
                 self.calls.push(values.string(*name).unwrap().to_owned() + &args.collect::<String>());
             }

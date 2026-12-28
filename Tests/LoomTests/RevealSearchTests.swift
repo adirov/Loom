@@ -14,6 +14,30 @@ final class RevealSearchTests: XCTestCase {
         mutating func pick<T>(_ values: [T]) -> T { values[below(values.count)] }
     }
 
+    func testNestedLookupUsesTheDisplayedItems() throws {
+        let libraries = LoomLibraries([LoomLibrary(name: "probe", summary: "Items", functions: [
+            LoomFunction("cells", ["section"], kind: .pure, access: .public, summary: "Cells")
+        ])])
+        var reads = 0
+        libraries.implement("probe.cells") { _ in reads += 1; return ["first", "second"] }
+        let runtime = LoomRuntime(document: try LoomCompiler.compile(#"""
+        import probe
+        List {
+            for section in range(5) key section {
+                LazyGrid(columns: 1) {
+                    for item in probe.cells(section) key item { Text(item).id("item-" + item) }
+                }
+            }
+        }
+        """#, libraries: libraries), libraries: libraries, trust: .app)
+        let outer = try XCTUnwrap(runtime.lazyForEaches.first)
+        runtime.realize(outer, row: 3)
+        let inner = try XCTUnwrap(runtime.lazyForEaches.first { $0 !== outer })
+        reads = 0
+        XCTAssertEqual(runtime.realizeRow(withId: "item-second", in: inner).flatMap(runtime.rowKey), "second")
+        XCTAssertEqual(reads, 0)
+    }
+
     func testAJumpToAFarRowReadsNoCellsOfTheRowsBeforeIt() throws {
         let libraries = LoomLibraries([LoomLibrary(name: "probe", summary: "Sections", functions: ["title", "cells"].map {
             LoomFunction($0, ["section"], kind: .pure, access: .public, summary: "A part of a section")
@@ -178,6 +202,8 @@ final class RevealSearchTests: XCTestCase {
         }
 
         let count = 12, others = ["", "a", "a.1", "u.1", "set_1", "K", "\u{E9}1", "none"]
+        let path = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Fixtures/reveal-rows.txt")
+        var reference = try String(contentsOf: path, encoding: .utf8).split(whereSeparator: { $0.isWhitespace }).compactMap { Int($0) }.makeIterator()
         var found = 0, missing = 0, evaluations = [0, 0]
         for _ in 0..<150 {
             let views = random.below(2) == 0 ? list() : "ViewThatFits {\n\(list()).frame(width: 600)\n\(list())\n}"
@@ -187,7 +213,7 @@ final class RevealSearchTests: XCTestCase {
             var state: [String: Value] = ["sections": .list((0..<count).map { record($0, 2) })]
             func runtime(_ trust: LoomTrust) -> LoomRuntime {
                 let runtime = LoomRuntime(document: document, initialState: state, trust: trust)
-                LayoutEngine(measurer: FixedMeasurer()).layout(runtime.root, in: CGSize(width: 200, height: 30))
+                LoomHostLayout(measurer: FixedMeasurer()).placePage(runtime, in: CGSize(width: 200, height: 30))
                 return runtime
             }
             func everyID() -> [String] {
@@ -218,6 +244,8 @@ final class RevealSearchTests: XCTestCase {
                 XCTAssertEqual(ids(below: runtimes[0].root), ids(below: runtimes[1].root), source)
                 let pick = random.pick(random.below(3) == 0 ? others : known), asked = random.below(6) == 0 ? pick + "1" : pick
                 let before = runtimes.map(\.stats.evaluations), rows = runtimes.map { $0.realizeRow(withId: asked) }
+                let expected = place(of: rows[1], in: runtimes[1]).map { $0[0] * count + $0[1] } ?? -1
+                XCTAssertEqual(reference.next(), expected, "\(asked.debugDescription)\n\(source)")
                 XCTAssertEqual(place(of: rows[0], in: runtimes[0]), place(of: rows[1], in: runtimes[1]), "\(asked.debugDescription)\n\(source)")
                 XCTAssertEqual(builtRows(runtimes[0]), builtRows(runtimes[1]), "\(asked.debugDescription)\n\(source)")
                 guard let place = place(of: rows[1], in: runtimes[1]) else {
@@ -231,53 +259,9 @@ final class RevealSearchTests: XCTestCase {
             }
             XCTAssertNil(runtimes[1].exceeded, source)
         }
+        XCTAssertNil(reference.next())
         XCTAssertGreaterThan(found, 400)
         XCTAssertGreaterThan(missing, 400)
         XCTAssertLessThan(evaluations[0], evaluations[1])
-    }
-
-    func testRandomExpressionsBeginWithTheirStart() {
-        var random = Randomness(seed: 11)
-        let long = Value.string(String(repeating: "s", count: VM.stringLimit - 2)), short: [Value] = ["", "a", "a.", "\u{301}", "b", 1, .null, true, ["a"]]
-        func value() -> Value { random.below(20) == 0 ? long : random.pick(short) }
-        func code(_ depth: Int, from start: Int) -> [Instr] {
-            func part(from start: Int) -> [Instr] { code(random.below(depth), from: start) }
-            switch random.below(depth == 0 ? 4 : 11) {
-            case 0: return [.slot(Int32(random.below(2)))]
-            case 1: return [.local(Int32(random.below(4)))]
-            case 2, 3: return [.push(value())]
-            case 4: return part(from: start) + [.call(.str, 1)]
-            case 5, 6, 7:
-                let left = part(from: start)
-                return left + part(from: start + left.count) + [.binary(random.below(4) == 0 ? .eq : .add)]
-            case 8, 9:
-                var parts: [Instr] = []
-                let count = 1 + random.below(3)
-                for _ in 0..<count { parts += part(from: start + parts.count) }
-                return parts + [.concat(UInt16(count))]
-            default:
-                let condition = part(from: start), yes = part(from: start + condition.count + 1)
-                let otherwise = start + condition.count + yes.count + 2
-                let no = part(from: otherwise)
-                var branches = condition
-                branches.append(.jumpIfFalse(Int32(otherwise)))
-                branches += yes
-                branches.append(.jump(Int32(otherwise + no.count)))
-                return branches + no
-            }
-        }
-        var starts = 0
-        for round in 0..<1_500 {
-            let expression = Expr(code: code(4, from: 0)), slots = [value(), value()], locals = (0..<4).map { _ in value() }
-            let text = VM.eval(expression, slots: slots, locals: locals, env: nil).text
-            for local in 0...4 {
-                guard let start = expression.start(before: local) else { continue }
-                XCTAssertFalse(start.code.contains { if case let .local(read) = $0 { return read >= local } else { return false } }, "round \(round) local \(local)")
-                guard case let .string(first) = VM.eval(start, slots: slots, locals: locals, env: nil) else { continue }
-                starts += 1
-                XCTAssertTrue(text.isEmpty || Array(text.utf8.prefix(first.utf8.count)) == Array(first.utf8), "round \(round) local \(local)")
-            }
-        }
-        XCTAssertGreaterThan(starts, 400)
     }
 }

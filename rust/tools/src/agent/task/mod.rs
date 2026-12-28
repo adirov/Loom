@@ -18,7 +18,7 @@ use goal::Goal;
 use loom_compiler::{CompileError, Compiled, Options};
 use std::{
     collections::HashSet,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
 };
 
 type Result<T> = std::result::Result<T, String>;
@@ -103,35 +103,18 @@ fn shortened(text: &str) -> String {
     loom_strings::characters(text).take(240).collect()
 }
 
-fn shown(path: &str) -> &str {
-    let short = path.strip_prefix("/private").filter(|path| {
-        cfg!(target_os = "macos")
-            && ["/var/", "/tmp/", "/etc/"]
-                .iter()
-                .any(|f| path.starts_with(f))
-    });
-    short.unwrap_or(path)
-}
-
 pub(crate) fn standardized(path: &Path) -> PathBuf {
-    let mut parts = PathBuf::new();
-    for part in std::path::absolute(path).unwrap_or_default().components() {
-        if part == Component::ParentDir {
-            parts.pop();
-        } else {
-            parts.push(part)
-        }
-    }
+    let parts = files::absolute(path).unwrap_or_default();
     parts
         .to_str()
-        .map(shown)
+        .map(files::shown_path)
         .map(PathBuf::from)
         .unwrap_or(parts)
 }
 
 fn imported<'a>(error: &'a CompileError, file: &Path) -> Option<&'a str> {
     let module = error.file.as_deref().filter(|f| Path::new(f) != file)?;
-    Some(shown(module))
+    Some(files::shown_path(module))
 }
 
 fn describe(error: &CompileError, file: &Path) -> String {

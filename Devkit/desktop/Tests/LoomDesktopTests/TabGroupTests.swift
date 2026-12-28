@@ -1,7 +1,7 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
-import LoomCore
+@testable import LoomCore
 import XCTest
 
 final class TabGroupTests: ScreenTestCase {
@@ -45,7 +45,7 @@ final class TabGroupTests: ScreenTestCase {
 
     private func open(_ source: String = bar, state: [String: Value] = [:], rightToLeft: Bool = false) throws -> Screen {
         let screen = try make(source, state, rightToLeft: rightToLeft)
-        screen.frame(size, scale: 2, time: 0)
+        frame(screen, at: 0, local: false)
         return screen
     }
 
@@ -55,9 +55,7 @@ final class TabGroupTests: ScreenTestCase {
 
     private func wake(_ screen: Screen) -> Double? { screen.drawsRustPage ? screen.hostedPage?.nextWake : screen.painter.wake }
 
-    private func shownMarker(_ screen: Screen, at time: Double) throws -> TabGroup.Marker {
-        try XCTUnwrap(screen.drawsRustPage ? screen.hostedPage?.tabMarker() : screen.painter.tabs?.marker(at: time))
-    }
+    private func shownMarker(_ screen: Screen, at time: Double) throws -> TabGroup.Marker { try XCTUnwrap(screen.drawsRustPage ? screen.hostedPage?.tabMarker() : screen.painter.tabs?.marker(at: time)) }
 
     private func marker(_ screen: Screen, at time: Double) throws -> CGRect {
         frame(screen, at: time, local: false)
@@ -457,6 +455,7 @@ final class TabGroupTests: ScreenTestCase {
     }
 
     func testTheMarkerHasTheLookOfTheMac() throws {
+        hold(RustHostedPage.isOn, true) { RustHostedPage.isOn = $0 }
         let tile = "Rect().fill(\"#00c000\").frame(width: 98, height: 20)", bar = Self.bar.replacingOccurrences(of: "Rect().frame(", with: "ZStack { \(tile) }.frame(")
         XCTAssertNotEqual(bar, Self.bar)
         func plain(_ marker: String, _ tiles: [(x: Int, scale: Double)]) -> String {
@@ -487,10 +486,11 @@ final class TabGroupTests: ScreenTestCase {
         }
         var twin = ""
         let landing = try shot(bar, dark: false, [press, .wait(1), .mouse(3, item(1).x + 5, 34), .wait(1), .mouse(2, item(1).x + 5, 34), .wait(0.1)], onTestClock: true) { screen in
-            let now = Desktop.ahead, tabs = try XCTUnwrap(screen.painter.tabs), marker = try self.shownMarker(screen, at: now), window = marker.plates.map { $0.frame.offsetBy(dx: 20, dy: 10) }
+            let page = try XCTUnwrap(screen.hostedPage), marker = try XCTUnwrap(page.tabMarker()), window = marker.plates.map { $0.frame.offsetBy(dx: 20, dy: 10) }
             let shown = try ["a", "c", "d", "b"].map { tab in
-                let e = try XCTUnwrap(screen.element(withId: "tabs.item." + tab)), pose = tabs.pose(of: e, at: now)?.pose ?? TabGroupPoses.Pose()
-                return "\(tile).scale(\(pose.scale)).offset(x: \(e.frame.minX + 20 + pose.offset), y: 24)"
+                var pose = try XCTUnwrap(page.observe([.string("tabItem"), .string("tabs.item." + tab)]))
+                let x = try XCTUnwrap(pose.double()), scale = try XCTUnwrap(pose.double())
+                return "\(tile).scale(\(scale)).offset(x: \(x + 20), y: 24)"
             }
             XCTAssertEqual(marker.pill, 1 - marker.plates[1].opacity, accuracy: 0.001)
             XCTAssertEqual(marker.plates[1].opacity, 0.35, accuracy: 0.25)

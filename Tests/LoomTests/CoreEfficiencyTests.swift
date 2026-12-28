@@ -108,8 +108,8 @@ final class CoreEfficiencyTests: XCTestCase {
             func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize { CGSize(width: 40, height: 17) }
             func imageSize(_ element: Element) -> CGSize { .zero }
         }
-        let le = LayoutEngine(measurer: M())
-        le.layout(rt.root, in: CGSize(width: 300, height: 400))
+        let le = LoomHostLayout(measurer: M())
+        le.placePage(rt, in: CGSize(width: 300, height: 400))
         XCTAssertEqual(fe.estimatedRowHeight, 20)
         XCTAssertEqual(Array(fe.rowOffsets.prefix(6)), [0, 22, 54, 76, 108, 130])
         XCTAssertEqual(fe.rowOffsets[49], 130 + 44 * 22)

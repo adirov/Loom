@@ -2,35 +2,19 @@ import Foundation
 @_spi(LoomTools) import LoomCore
 @_spi(LoomDesktop) @testable import LoomTools
 
-private final class StubMeasurer: TextMeasurer {
-    func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize { CGSize(width: 40, height: 20) }
-    func imageSize(_ element: Element) -> CGSize { .zero }
-}
-
 class StubTestScreen: LoomTestScreen {
-    let test: LoomTestState
-    let session: LoomLayoutSession
+    private let session: LoomDeveloperSession
+    var test: LoomTestState { session.test }
     var runtime: LoomRuntime { session.runtime }
-    var updates = 0
+    var updates = 1
 
-    init(_ document: Document, scenario: LoomScenario, diagnostics: LoomDiagnostics? = nil, profiler: LoomProfiler? = nil) throws {
-        test = try LoomTestState(scenario, for: document, registry: .standard, recordCalls: false)
-        if let diagnostics {
-            session = diagnostics.withRecording {
-                LoomLayoutSession(document: document, measurer: StubMeasurer(), libraries: .standard, trust: .app)
-            }
-        } else {
-            session = LoomLayoutSession(document: document, measurer: StubMeasurer(), libraries: .standard, trust: .app)
-        }
-        session.runtime.profiler = profiler
-        update()
+    init(_ document: Document, scenario: LoomScenario, size: CGSize = CGSize(width: 240, height: 120), diagnostics: LoomDiagnostics? = nil, profiler: LoomProfiler? = nil) throws {
+        session = try LoomDeveloperSession(document, context: LoomDeveloperTools().context(for: scenario), registry: .standard, scenario: scenario,
+                                           diagnostics: diagnostics, recordCalls: false, frame: CGRect(origin: .zero, size: size), profiler: profiler)
     }
 
-    func update() {
-        updates += 1
-        _ = session.layout(in: CGSize(width: 240, height: 120))
-    }
-
+    func update() { updates += 1; session.update() }
+    func element(_ id: String) -> Element? { session.element(id) }
     func settle() { update() }
     func pinShift(_ element: Element) -> CGFloat { 0 }
     func isVisible(_ element: Element) -> Bool { true }
@@ -44,7 +28,5 @@ class StubTestScreen: LoomTestScreen {
     func select(_ index: Int, in element: Element) -> Bool { false }
     func move(_ element: Element, to index: Int) -> String? { nil }
 
-    func scroll(_ element: Element, by distance: Double) {
-        element.scrollPosition = element.clampedScrollOffset(element.scrollPosition + distance)
-    }
+    func scroll(_ element: Element, by distance: Double) { session.scroll(element, by: distance) }
 }

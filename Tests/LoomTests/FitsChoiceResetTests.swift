@@ -27,9 +27,9 @@ final class FitsChoiceResetTests: XCTestCase {
         }.frame(width: "50%")
         }
         """)
-        let engine = LayoutEngine(measurer: Measurer())
+        let engine = LoomHostLayout(measurer: Measurer())
         let size = CGSize(width: 90, height: 800)
-        engine.layout(runtime.root, in: size)
+        engine.placePage(runtime, in: size)
         func fits(_ e: Element) -> Element? {
             if e.kind == .fits { return e }
             for c in e.children { if let f = fits(c) { return f } }
@@ -39,7 +39,7 @@ final class FitsChoiceResetTests: XCTestCase {
         XCTAssertEqual(view.fitsChoice, 1)
         runtime.set("c0", .int(0))
         _ = runtime.flush()
-        engine.layout(runtime.root, in: size)
+        engine.placePage(runtime, in: size)
         XCTAssertEqual(view.layoutChildren.count, 0)
         XCTAssertEqual(view.fitsChoice, 0)
     }

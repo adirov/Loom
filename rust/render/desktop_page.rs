@@ -36,6 +36,7 @@ use loom_render::{Frame, clip::RoundedRect, geometry::Edges,
     edit_menu::EditOffer,
     page_paint::PagePaint,
     page_text::{TextRequest, field_speech::FieldSpeech},
+    planes::{self, Runs},
     runtime::{HostedPage, Op, Page, Point, Snapshot, packed},
     text::Value,
 };
@@ -49,6 +50,7 @@ mod desktop_steps;
 
 #[derive(Default)]
 pub struct NativePage {
+    revisions: HostedRevisions,
     scenes: desktop_scenes::DesktopScenes,
     reported: std::collections::HashSet<(u64, &'static str)>,
     report_revision: Option<(u64, u64, u64)>,
@@ -227,7 +229,7 @@ impl NativePage {
             use crate::desktop::media::named_pictures::PictureState;
             if image.state() != PictureState::Ready && image.placeholder().is_none() {
                 remember(None)?;
-                if !hidden {
+                if !hidden && !media.held {
                     missing(&slot.source)?;
                 }
                 continue;
@@ -393,6 +395,7 @@ impl NativePage {
                 grouped_media: self.exits.grouped(),
                 hosted_pictures: &self.slots,
                 hosted_samplings: &self.slot_samplings,
+                segment_label: Some(super::scene_batch::segment_label),
                 ..Default::default()
             },
         ).with_scene_generation(self.generation()))
@@ -460,7 +463,7 @@ impl NativePage {
         } else {
             crate::desktop::window::staged_at()
         };
-        self.tokens.time = time;
+        if strict { self.tokens.time = time; }
         let changed = self.resources.text.revision() != Some(snapshot.into());
         if changed {
             let prepared_before = self.prepared.take();
@@ -566,7 +569,6 @@ impl NativePage {
                             snapshot,
                             layer,
                             &mut request,
-                            output,
                             &mut self.blocks,
                             &mut self.paragraphs,
                             |batch| self.pictures.prepare(batch, snapshot),
@@ -750,14 +752,44 @@ pub(crate) struct DesktopPage {
     pub(super) presenter: Presenter,
     pending: Option<Scene>,
     last: Option<(Surface, Revision)>,
+    ready: Option<Revision>,
+    runs: (Option<Revision>, Runs),
+    others: Vec<(Presenter, Option<(Surface, Revision)>)>,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Split {
+    pub part: usize,
+    pub holds: u32,
+}
+
+impl Split {
+    fn holds(self, part: usize) -> bool {
+        self.holds >> part & 1 != 0
+    }
+
+    fn hides(self) -> planes::Hidden {
+        let content = usize::from(self.holds(1));
+        (0..planes::Hidden::BITS as usize).fold(0, |hides, plane| {
+            let part = match plane {
+                planes::BELOW => 0,
+                planes::CONTENT => content,
+                _ if self.holds(plane) => plane,
+                _ => content,
+            };
+            hides | planes::Hidden::from(part != self.part) << plane
+        })
+    }
 }
 
 #[derive(Default)]
 pub(crate) struct DesktopPages {
     failure: Option<(u64, u64, Error)>,
     asked: DesktopPage,
+    time: f64,
     attached: std::collections::HashSet<u64>,
     clips: Vec<RoundedRect>,
+    split: Split,
     pages: Vec<(u64, bool, DesktopPage)>,
     last: Option<usize>,
 }
@@ -786,9 +818,19 @@ impl DesktopPages {
     }
 
     pub(crate) fn begin(&mut self) {
+        self.begin_at(crate::desktop::window::staged_at());
+    }
+
+    pub(crate) fn begin_at(&mut self, time: f64) {
+        self.time = time;
         self.asked.begin();
         self.attached.clear();
         self.clips.clear();
+        self.split = Split::default();
+    }
+
+    pub(crate) fn split(&mut self, split: Split) {
+        self.split = split;
     }
 
     pub(crate) fn clip(&mut self, clip: RoundedRect) -> bool {
@@ -811,15 +853,21 @@ impl DesktopPages {
         self.last = None;
         let index = match self.pages.iter().position(|p| p.0 == handle) {
             Some(index) => index,
-            None if self.pages.len() < 64 => {
+            None => {
+                if self.pages.len() >= 64 {
+                    self.pages.retain(|page| loom_bridge::is_kept(page.0));
+                    if self.pages.len() >= 64 { return Err(Error::Limit); }
+                }
                 self.pages.push((handle, false, DesktopPage::default()));
                 self.pages.len() - 1
             }
-            None => return Err(Error::Limit),
         };
         self.last = Some(index);
         let (_, used, page) = &mut self.pages[index];
         *used = true;
+        if self.split.part > 0 {
+            return Ok(page);
+        }
         page.begin();
         if page.root.attached != self.attached {
             page.root.attached.clone_from(&self.attached);
@@ -834,6 +882,10 @@ impl DesktopPages {
                 return Err(Error::Resource);
             }
         }
+        page.root.tokens.time = self.time;
+        for (_, _, child) in &mut page.children {
+            child.tokens.time = self.time;
+        }
         Ok(page)
     }
 
@@ -847,8 +899,15 @@ impl DesktopPages {
     pub(crate) fn place(&mut self, handle: u64, surface: Surface, placing: Placing) -> Result<bool, Error> {
         surface.validate()?;
         let clips = std::mem::take(&mut self.clips);
+        let split = self.split;
         let shown = self.page(handle).and_then(|page| {
-            let seen = page.place(handle, surface, placing, &clips)?;
+            if split.part > 1 && !page.runs.1.has(split.part) {
+                return Ok(false);
+            }
+            page.turn(split.part);
+            let seen = page.place(handle, surface, placing, &clips, split);
+            page.turn(split.part);
+            let seen = seen?;
             if seen && page.pending.is_none() { page.presented(handle); }
             Ok(seen)
         });
@@ -867,6 +926,14 @@ impl DesktopPages {
 
     pub(crate) fn plays(&self) -> bool {
         self.last().is_some_and(DesktopPage::plays)
+    }
+
+    pub(crate) fn token(&self, handle: u64, index: usize) -> Option<(u32, loom_render::token_field::PresentedChip, f64)> {
+        let page = &self.pages.iter().find(|p| p.0 == handle)?.2;
+        let (instance, chip) = page.root.resources.token_fields.iter()
+            .flat_map(|(instance, layer)| layer.presented().map(|chip| (*instance, chip)))
+            .nth(index)?;
+        Some((instance, chip, page.token_wake().unwrap_or(f64::INFINITY)))
     }
 
     pub(crate) fn take_media_event(&mut self, handle: u64) -> Option<(u32, loom_render::motion::MediaEvent)> {
@@ -959,9 +1026,6 @@ impl DesktopPage {
             self.last = None;
             self.children.truncate(self.used);
         }
-        if self.root.asks_again() {
-            self.last = None;
-        }
         for (_, child, page) in &mut self.children {
             let _child = crate::desktop::media::named_pictures::ChildImages::enter(*child);
             if page.asks_again() {
@@ -974,6 +1038,9 @@ impl DesktopPage {
         }
         loom_bridge::with_painted_page(handle, |snapshot| {
             let stamp = (surface, Revision::from(&snapshot));
+            if self.root.resources.text.revision() == Some(stamp.1) && self.root.asks_again() {
+                self.last = None;
+            }
             let active = snapshot
                 .display
                 .drawing()
@@ -1005,19 +1072,29 @@ impl DesktopPage {
                 return Ok(());
             }
             self.last = None;
-            self.root.prepare(&snapshot, |name| {
-                self.empty.iter().any(|s| s == name)
-                    || self.children.iter().any(|(slot, _, _)| slot == name)
-            })?;
-            self.root.prepare_overlays(&snapshot)?;
+            let hides = self.presenter.hides;
+            let keys: Vec<_> = self.children.iter().map(|(name, _, _)| child_key(name, handle)).collect();
+            if hides >> planes::BELOW & 1 == 0 || self.ready != Some(stamp.1) {
+                self.root.prepare(&snapshot, |name| {
+                    self.empty.iter().any(|s| s == name)
+                        || keys.contains(&(handle, name))
+                })?;
+                self.root.prepare_overlays(&snapshot)?;
+                self.ready = Some(stamp.1);
+                self.others.iter_mut().for_each(|other| other.1 = None);
+            }
             let snapshot = protection::snapshot(&snapshot, self.root.public.as_ref());
+            if hides != 0 && self.runs.0 != Some(stamp.1) {
+                self.runs.1.read(snapshot.session, snapshot.display.drawing(), snapshot.layout.raised_in_scrolls());
+                self.runs.0 = Some(stamp.1);
+            }
             let paint = PagePaint::new(snapshot.session);
             let mut slots = Vec::new();
             let mut active = 0_u64;
             for entry in paint.presented_media(snapshot.layout, snapshot.display) {
                 let (layer, slot) = entry?;
                 if self.root.attached.contains(&snapshot.layout.identity(layer.element).0) { continue; }
-                if let Some(index) = self.children.iter().position(|c| c.0 == slot.source) {
+                if let Some(index) = keys.iter().position(|key| *key == (handle, slot.source.as_ref())) {
                     slots.push((layer.instance, index));
                     active |= 1 << index;
                 } else if layer.opacity > 0.
@@ -1035,12 +1112,22 @@ impl DesktopPage {
             }
             slots.sort_unstable();
             let generation = self.root.generation();
-            borrow_children(&mut self.children, &self.empty, active, &[], &mut |pages| {
+            let mut needed = active;
+            for (index, &(parent, _)) in keys.iter().enumerate().rev() {
+                if parent != handle && self.children.iter().enumerate().skip(index + 1)
+                    .any(|(i, child)| child.1 == parent && needed & (1 << i) != 0) {
+                    needed |= 1 << index;
+                }
+            }
+            drop(keys);
+            let mut shown = active;
+            borrow_children(&mut self.children, &self.empty, needed, 0, &[], &mut |pages| {
                 let mut hosts = Vec::with_capacity(slots.len());
                 let mut stamps = Vec::with_capacity(slots.len());
                 for &(instance, index) in &slots {
-                    let ordinal = (active & ((1_u64 << index) - 1)).count_ones() as usize;
-                    let (frame, stamp) = pages[ordinal];
+                    let ordinal = (needed & ((1_u64 << index) - 1)).count_ones() as usize;
+                    let ChildFrame { frame, stamp, mask, .. } = pages[ordinal];
+                    shown |= mask;
                     hosts.push(HostedPage {
                         instance,
                         page: frame,
@@ -1063,7 +1150,7 @@ impl DesktopPage {
                     .with_scene_generation(generation)
                     .track_children(&mut self.revisions, &stamps)?;
                 self.presenter
-                    .update_scene(surface, scene.revision(), scene.frame(), None)?;
+                    .update_scene(surface, scene.revision(), scene.frame(), None, self.runs.1.part(hides))?;
                 for item in &self.presenter.recovery.omitted {
                     let reason = match item.error {
                         Error::Effect | Error::SegmentsGlass => "unsupported effect",
@@ -1075,7 +1162,7 @@ impl DesktopPage {
                         NativePage::omit(&mut self.root.reported, &snapshot, item.element, reason);
                     }
                 }
-                self.active_children = active;
+                self.active_children = shown;
                 self.last = (!self.presenter.awaits && !self.root.scenes.awaits()).then_some(stamp);
                 self.pending = self.presenter.scene.clone();
                 Ok(())
@@ -1084,12 +1171,19 @@ impl DesktopPage {
         .ok_or(Error::Resource)?
     }
 
+    fn token_wake(&self) -> Option<f64> {
+        (self.root.tokens.moving || self.children.iter().enumerate().any(|(i, (_, _, page))| {
+            self.active_children & (1 << i) != 0 && page.tokens.moving
+        })).then_some(1. / 60.)
+    }
+
     pub(crate) fn place(
         &mut self,
         handle: u64,
         surface: Surface,
         placing: Placing,
         clips: &[RoundedRect],
+        split: Split,
     ) -> Result<bool, Error> {
         if !placing.is_valid() {
             return Err(Error::Geometry);
@@ -1109,20 +1203,19 @@ impl DesktopPage {
         let shift = [by.x, by.y].map(|v| (v * surface.scale).round().into());
         let page = Edges::frame(Frame { x: 0., y: 0., width: shown.width.into(), height: shown.height.into() }).device(scale, false);
         let clips = clips.iter().map(|clip| clip.moved_back(shift)).filter(|clip| clip.reaches(page));
-        if self.presenter.pose(pose, clips) {
-            self.last = None;
+        let scene = self.compose(handle, shown, split.hides(), pose, clips.clone())?;
+        for part in 1..=if split.part == 0 { split.holds.checked_ilog2().unwrap_or(0) as usize } else { 0 } {
+            if !split.holds(part) || part > 1 && !self.runs.1.has(part) {
+                self.others.iter_mut().skip(part - 1).take(1).for_each(|other| *other = Default::default());
+            } else {
+                self.turn(part);
+                let composed = self.compose(handle, shown, Split { part, ..split }.hides(), pose, clips.clone());
+                self.turn(part);
+                composed?;
+            }
         }
-        self.draw(handle, shown)?;
-        let scene = self.take().ok_or(Error::Resource)?;
-        if self.presenter.reads_below {
-            return Err(Error::Effect);
-        }
-        if self.root.tokens.moving
-            || self.children.iter().enumerate().any(|(i, (_, _, page))| {
-                self.active_children & (1 << i) != 0 && page.tokens.moving
-            })
-        {
-            crate::desktop::window::loom_host_wake(1. / 60.);
+        if let Some(delay) = self.token_wake() {
+            crate::desktop::window::loom_host_wake(delay);
         }
         let bounds = super::rect(placing.x, placing.y, surface.width * placing.zoom, surface.height * placing.zoom);
         if self.presenter.clips.is_empty() || by.background & 255 == 0 {
@@ -1138,6 +1231,29 @@ impl DesktopPage {
             });
         }
         shown
+    }
+
+    fn turn(&mut self, part: usize) {
+        if part > 0 {
+            let count = self.others.len().max(part);
+            self.others.resize_with(count, Default::default);
+            let other = &mut self.others[part - 1];
+            std::mem::swap(&mut self.presenter, &mut other.0);
+            std::mem::swap(&mut self.last, &mut other.1);
+        }
+    }
+
+    fn compose(&mut self, handle: u64, surface: Surface, hides: planes::Hidden, pose: super::Pose, clips: impl Iterator<Item = RoundedRect> + Clone) -> Result<Scene, Error> {
+        let turns = std::mem::replace(&mut self.presenter.hides, hides) != hides;
+        if turns {
+            self.presenter.last = None;
+        }
+        if self.presenter.pose(pose, clips) || turns {
+            self.last = None;
+        }
+        self.draw(handle, surface)?;
+        let scene = self.take().ok_or(Error::Resource)?;
+        if self.presenter.reads_below { Err(Error::Effect) } else { Ok(scene) }
     }
 
     pub(super) fn put(&self, scene: &Scene, bounds: gpui::Bounds<gpui::Pixels>, Placing { x, y, opacity, background, .. }: Placing) -> Result<bool, Error> {
@@ -1238,9 +1354,10 @@ impl DesktopPage {
     pub(crate) fn wait(&self, handle: u64, time: f64) -> f64 {
         let children = self.children.iter().enumerate();
         let shown = children.filter(|(slot, _)| self.active_children & (1 << slot) != 0);
+        let turns = self.presenter.turns && self.others.iter().all(|(other, _)| other.turns || other.hides == 0);
         std::iter::once(handle)
             .chain(shown.map(|(_, child)| child.1))
-            .map(|page| loom_bridge::page_wait(page, time, self.presenter.turns).unwrap_or(0.))
+            .map(|page| loom_bridge::page_wait(page, time, turns).unwrap_or(0.))
             .fold(f64::INFINITY, f64::min)
     }
 
@@ -1258,31 +1375,49 @@ impl DesktopPage {
     }
 }
 
-type ChildFrame<'a> = (loom_render::runtime::RuntimeFrame<'a>, Revision);
+fn child_key(key: &str, root: u64) -> (u64, &str) {
+    key.strip_prefix('\u{1f}').and_then(|s| s.split_once(':'))
+        .and_then(|(parent, name)| Some((parent.parse().ok()?, name))).unwrap_or((root, key))
+}
+
+#[derive(Clone, Copy)]
+struct ChildFrame<'a> {
+    key: (u64, &'a str),
+    frame: loom_render::runtime::RuntimeFrame<'a>,
+    stamp: Revision,
+    mask: u64,
+}
 
 fn borrow_children(
     children: &mut [(String, u64, NativePage)],
     empty: &[String],
     active: u64,
+    index: usize,
     previous: &[ChildFrame<'_>],
     draw: &mut dyn FnMut(&[ChildFrame<'_>]) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    let Some(((_, handle, page), rest)) = children.split_first_mut() else {
+    let Some(((name, handle, page), rest)) = children.split_first_mut() else {
         return draw(previous);
     };
     if active & 1 == 0 {
-        return borrow_children(rest, empty, active >> 1, previous, draw);
+        return borrow_children(rest, empty, active >> 1, index + 1, previous, draw);
     }
+    let find = |source: &str| previous.iter().find(|c| c.key == (*handle, source));
     loom_bridge::with_painted_page(*handle, |snapshot| {
         {
             let _child = crate::desktop::media::named_pictures::ChildImages::enter(*handle);
-            page.prepare(&snapshot, |name| empty.iter().any(|s| s == name))?;
+            page.prepare(&snapshot, |source| find(source).is_some() || empty.iter().any(|s| s == source))?;
         }
         let snapshot = protection::snapshot(&snapshot, page.public.as_ref());
         let paint = PagePaint::new(snapshot.session);
+        let mut slots = Vec::new();
+        let mut mask = 1_u64 << index;
         for entry in paint.presented_media(snapshot.layout, snapshot.display) {
             let (layer, slot) = entry?;
-            if !slot.source.is_empty()
+            if let Some(child) = find(&slot.source) {
+                mask |= child.mask;
+                slots.push((layer.instance, child));
+            } else if !slot.source.is_empty()
                 && snapshot.layout.host_layers(layer.element).is_none()
                 && page
                     .slots
@@ -1293,19 +1428,23 @@ fn borrow_children(
                 NativePage::omit(&mut page.reported, &snapshot, layer.element, "pending hosted slot");
             }
         }
+        slots.sort_unstable_by_key(|(instance, _)| *instance);
+        let hosts: Vec<_> = slots.iter().map(|&(instance, child)| HostedPage { instance, page: child.frame }).collect();
+        let stamps: Vec<_> = slots.iter().map(|&(instance, child)| (instance, child.stamp)).collect();
         let scene: PageScene<'_> = page.resources.scene(
             &snapshot,
             Prepared {
+                hosted: &hosts,
                 grouped_media: page.exits.grouped(),
                 hosted_pictures: &page.slots,
                 hosted_samplings: &page.slot_samplings,
                 ..Default::default()
             },
-        ).with_scene_generation(page.generation());
+        ).with_scene_generation(page.generation()).track_children(&mut page.revisions, &stamps)?;
         let mut frames = Vec::with_capacity(previous.len() + 1);
         frames.extend_from_slice(previous);
-        frames.push((scene.frame(), scene.revision()));
-        borrow_children(rest, empty, active >> 1, &frames, draw)
+        frames.push(ChildFrame { key: child_key(name, 0), frame: scene.frame(), stamp: scene.revision(), mask });
+        borrow_children(rest, empty, active >> 1, index + 1, &frames, draw)
     })
     .ok_or(Error::Resource)?
 }
@@ -1330,6 +1469,23 @@ mod tests {
     extern "C" fn answer(_: char_p::Raw, _: char_p::Raw, _: f64, _: f64, _: f64, _: u32) -> HostPicture {
         ASKED.set(ASKED.get() + 1);
         READY.get()
+    }
+
+    #[test]
+    fn closed_pages_release_capacity_between_window_frames() {
+        let mut cache = DesktopPages::default();
+        let handles = [(); 65].map(|_| loom_bridge::keep(|_| 0, || Some(())).id);
+        for id in &handles[..64] {
+            cache.page(*id).unwrap();
+        }
+        assert!(matches!(cache.page(handles[64]), Err(Error::Limit)));
+        assert!(loom_bridge::loom_bridge_free(handles[0]));
+        cache.page(handles[64]).unwrap();
+        assert_eq!(cache.pages.len(), 64);
+        for id in &handles[1..] {
+            cache.page(*id).unwrap();
+            assert!(loom_bridge::loom_bridge_free(*id));
+        }
     }
 
     #[test]

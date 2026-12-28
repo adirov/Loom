@@ -6,7 +6,7 @@ import XCTest
 final class PendingRevealHostTests: XCTestCase {
     private final class Screen: LoomPendingRevealHost {
         let runtime: LoomRuntime
-        private let engine = LayoutEngine(measurer: ZeroTextMeasurer())
+        private let engine = LoomHostLayout(measurer: ZeroTextMeasurer())
         var pendingReveal: LoomPendingReveal? { didSet { oldValue?.leave(for: pendingReveal) } }
         var pendingRevealScheduled = false
         var isPlacingMinimalReveal = false
@@ -31,7 +31,7 @@ final class PendingRevealHostTests: XCTestCase {
 
         private func layout() {
             _ = runtime.flush()
-            engine.layout(runtime.root, in: CGSize(width: 200, height: 100))
+            engine.placePage(runtime, in: CGSize(width: 200, height: 100))
         }
 
         func set(_ name: String, _ value: Value) {

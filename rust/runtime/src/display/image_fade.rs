@@ -133,7 +133,9 @@ impl PageLayout {
     pub(super) fn content_cleanup(&self) -> Option<f64> {
         if !self.native_loops { return None; }
         self.image_fades.changes.values().filter_map(|fade| Some(fade.start? + fade.duration))
-            .chain(self.counters.cleanup()).reduce(f64::min)
+            .chain(self.counters.cleanup())
+            .chain(self.text_rolls.cleanup(&self.movers.clocks, &self.layout.tree))
+            .reduce(f64::min)
     }
 
     pub(crate) fn content_moving(&self) -> bool {

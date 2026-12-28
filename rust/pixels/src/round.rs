@@ -35,7 +35,15 @@ impl Round {
         let past = |axis: usize| (point[axis] - self.middle[axis]).abs() - (self.size[axis] / 2.0 - radius);
         let (across, down) = (past(0), past(1));
         let farther = most(across, down);
-        let outside = if least(across, down) > 0.0 { across.hypot(down) } else { most(farther, 0.0) };
+        let outside = if least(across, down) > 0.0 {
+            if across < 1e100 && down < 1e100 {
+                (across * across + down * down).sqrt()
+            } else {
+                across.hypot(down)
+            }
+        } else {
+            most(farther, 0.0)
+        };
         let distance = outside + least(farther, 0.0) - radius;
         most(0.0, least(1.0, 0.5 - distance * self.unit)) as f32
     }
@@ -136,10 +144,12 @@ fn continuous_distance(from_corner: [f64; 2], half: [f64; 2], radius: f64) -> f6
 }
 
 pub fn round_coverage(area: &Area, inverse: &Place, outer: &Round, inner: Option<&Round>) -> Runs {
-    let shapes: Vec<&Round> = std::iter::once(outer).chain(inner).collect();
-    shaped(area, inverse, &shapes, |point| {
-        outer.coverage(point) * inner.map_or(1.0, |inner| 1.0 - inner.coverage(point))
-    })
+    match inner {
+        Some(inner) => shaped(area, inverse, &[outer, inner], |point| {
+            outer.coverage(point) * (1.0 - inner.coverage(point))
+        }),
+        None => shaped(area, inverse, &[outer], |point| outer.coverage(point)),
+    }
 }
 
 pub fn round_coverage_below(area: &Area, inverse: &Place, outer: &Round, inner: &Round, opacity: f32) -> Runs {
@@ -157,9 +167,54 @@ pub(crate) fn shaped(area: &Area, inverse: &Place, shapes: &[&Round], value: imp
         return result;
     }
     let columns = &area.columns;
+    if shapes.len() <= 2 {
+        let mut reaches = [[0i64..0, 0i64..0], [0i64..0, 0i64..0]];
+        let mut ends = [0i64; 10];
+        let count = shapes.len();
+        let end_count = count * 4 + 2;
+        for row in area.rows.clone() {
+            let mut cursor = 0;
+            for (slot, shape) in reaches[..count].iter_mut().zip(shapes) {
+                *slot = shape.reach(inverse, row, columns);
+                ends[cursor] = slot[0].start;
+                ends[cursor + 1] = slot[0].end;
+                ends[cursor + 2] = slot[1].start;
+                ends[cursor + 3] = slot[1].end;
+                cursor += 4;
+            }
+            ends[cursor] = columns.start;
+            ends[cursor + 1] = columns.end;
+            let row_ends = &mut ends[..end_count];
+            row_ends.sort_unstable();
+            let active = &reaches[..count];
+            for pair in row_ends.windows(2) {
+                let start = pair[0];
+                let end = pair[1];
+                if start >= end {
+                    continue;
+                }
+                let is_level = active.iter().all(|[outer, inner]| inner.contains(&start) || !outer.contains(&start));
+                if is_level {
+                    result.add(start, end, value(inverse.center(start, row)));
+                } else {
+                    for column in start..end {
+                        result.add(column, column + 1, value(inverse.center(column, row)));
+                    }
+                }
+            }
+            result.end_row();
+        }
+        return result;
+    }
+    let mut reaches: Vec<[Range<i64>; 2]> = Vec::with_capacity(shapes.len());
+    let mut ends: Vec<i64> = Vec::with_capacity(shapes.len() * 4 + 2);
     for row in area.rows.clone() {
-        let reaches: Vec<[Range<i64>; 2]> = shapes.iter().map(|shape| shape.reach(inverse, row, columns)).collect();
-        let mut ends: Vec<i64> = reaches.iter().flatten().flat_map(|range| [range.start, range.end]).collect();
+        reaches.clear();
+        reaches.extend(shapes.iter().map(|shape| shape.reach(inverse, row, columns)));
+        ends.clear();
+        for [outer, inner] in &reaches {
+            ends.extend([outer.start, outer.end, inner.start, inner.end]);
+        }
         ends.extend([columns.start, columns.end]);
         ends.sort_unstable();
         for pair in ends.windows(2) {

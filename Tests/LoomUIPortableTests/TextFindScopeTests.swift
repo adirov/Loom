@@ -7,7 +7,7 @@ final class TextFindScopeTests: XCTestCase {
     private struct Page {
         let runtime: LoomRuntime
         let list: Element
-        private let engine = LayoutEngine(measurer: FixedTextMeasurer())
+        private let engine = LoomHostLayout(measurer: FixedTextMeasurer())
 
         init(_ source: String) throws {
             runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app)
@@ -18,7 +18,7 @@ final class TextFindScopeTests: XCTestCase {
 
         func layout(width: CGFloat = 200) {
             _ = runtime.flush()
-            engine.layout(runtime.root, in: CGSize(width: width, height: 200))
+            _ = engine.placePage(runtime, in: CGSize(width: width, height: 200), realizedRowsOnly: true)
         }
 
         func set(_ name: String, _ value: Value) {

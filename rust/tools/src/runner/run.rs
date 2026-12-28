@@ -313,7 +313,8 @@ pub fn command(args: &[String], fonts: Fonts) -> Result<String, String> {
         .values
         .get("--journal")
         .ok_or("loomc run requires --journal <out.json>")?;
-    let output = crate::agent::task::standardized(Path::new(output));
+    let requested = Path::new(output);
+    let output = crate::agent::task::standardized(requested);
     let file = files::screen(configured.root.as_deref(), parsed.words[0])
         .ok_or_else(|| format!("screen or path not found: {}", parsed.words[0]))?;
     let destination = output.canonicalize().ok();
@@ -379,6 +380,11 @@ pub fn command(args: &[String], fonts: Fonts) -> Result<String, String> {
     played?;
     let count = log.entries.borrow().len();
     let errors = log.errors();
+    let output = if requested.is_absolute() && destination.is_none() {
+        files::absolute(requested).unwrap_or(output)
+    } else {
+        output
+    };
     let output = output.to_string_lossy();
     if parsed.json {
         return Ok(printed(&Value::Record(Record::from_pairs([

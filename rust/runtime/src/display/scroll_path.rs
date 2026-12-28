@@ -29,6 +29,7 @@ pub struct ScrollPath {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct PathShift {
     pub is_mirrored: bool,
+    pinned: bool,
     pub scale: f64,
     pub shift: [f64; 2],
     pub opacity: Option<f64>,
@@ -45,7 +46,7 @@ impl PathShift {
     }
 
     pub fn moved(&self, pose: Option<Affine>) -> Option<Affine> {
-        joined(pose, (self.shift != [0.; 2]).then(|| Affine::moved(self.shift[0], self.shift[1])))
+        joined(pose, (self.pinned || self.shift != [0.; 2]).then(|| Affine::moved(self.shift[0], self.shift[1])))
     }
 
     pub fn around(&self, pose: Option<Affine>, frame: Frame) -> Option<Affine> {
@@ -164,6 +165,7 @@ impl ScrollPath {
         let across = shown.x - base.x;
         PathShift {
             is_mirrored,
+            pinned: false,
             scale: if base.scale > 0. { shown.scale / base.scale } else { 1. },
             shift: [if is_mirrored { -across } else { across }, shown.y - base.y],
             opacity: (shown.opacity != base.opacity).then_some(shown.opacity),
@@ -221,9 +223,10 @@ impl PageLayout {
             return path;
         }
         let Some(&down) = self.pin_shifts.get(&self.identity(e)) else { return path };
-        let still = PathShift { is_mirrored: false, scale: 1., shift: [0.; 2], opacity: None };
-        let PathShift { shift: [x, y], .. } = path.unwrap_or(still);
-        Some(PathShift { shift: [x, y + down], ..path.unwrap_or(still) })
+        let mut pin = path.unwrap_or(PathShift { is_mirrored: false, pinned: false, scale: 1., shift: [0.; 2], opacity: None });
+        pin.pinned = true;
+        pin.shift[1] += down;
+        Some(pin)
     }
 
     pub(crate) fn scroll_shift(&self, e: u32) -> Option<PathShift> {

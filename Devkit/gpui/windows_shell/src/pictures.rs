@@ -12,6 +12,9 @@ use windows::Win32::{
 use windows::core::{Interface, Owned, Result};
 
 const SIDE_LIMIT: i32 = 2048;
+const LUMA: [i32; 3] = [11_966, 40_254, 4_064];
+const BLUE: [i32; 3] = [-6_596, -22_189, 28_785];
+const RED: [i32; 3] = [28_784, -26_145, -2_639];
 
 #[derive(Default)]
 pub struct Picture {
@@ -38,7 +41,10 @@ impl Picture {
         if rows != height {
             return Err(E_FAIL.into());
         }
-        pixels.chunks_exact_mut(4).for_each(|pixel| pixel.swap(0, 2));
+        for pixel in pixels.as_chunks_mut::<4>().0 {
+            let word = u32::from_le_bytes(*pixel);
+            *pixel = (word & 0xff00_ff00 | word >> 16 & 255 | (word & 255) << 16).to_le_bytes();
+        }
         Ok(Self { width: width as u32, height: height as u32, pixels })
     }
 
@@ -56,20 +62,32 @@ impl Picture {
     }
 }
 
-pub fn nv12(picture: &Picture) -> Vec<u8> {
-    let width = picture.width as usize;
-    let pixels = picture.pixels.as_chunks::<4>().0;
-    let part = |pixel: [i32; 3], weights: [i32; 3], base: i32| {
-        ((pixel.iter().zip(weights).map(|(value, weight)| value * weight).sum::<i32>() + 128 >> 8) + base) as u8
-    };
-    let channels = |pixel: &[u8; 4]| [pixel[0], pixel[1], pixel[2]].map(i32::from);
-    let mut planes: Vec<u8> = pixels.iter().map(|pixel| part(channels(pixel), [47, 157, 16], 16)).collect();
-    for rows in pixels.chunks_exact(width * 2) {
-        let (upper, lower) = rows.split_at(width);
-        for (upper, lower) in upper.chunks_exact(2).zip(lower.chunks_exact(2)) {
-            let square = [upper[0], upper[1], lower[0], lower[1]].map(|pixel| channels(&pixel));
-            let mean = [0, 1, 2].map(|channel| (square.iter().map(|pixel| pixel[channel]).sum::<i32>() + 2) / 4);
-            planes.extend([part(mean, [-26, -86, 112], 128), part(mean, [112, -102, -10], 128)]);
+fn channels(pixel: &[u8; 4]) -> [i32; 3] {
+    let word = u32::from_le_bytes(*pixel);
+    [word & 255, word >> 8 & 255, word >> 16 & 255].map(u32::cast_signed)
+}
+
+fn weighed(color: [i32; 3], weights: [i32; 3], base: i32, shift: u32) -> u8 {
+    let sum: i32 = color.iter().zip(weights).map(|(value, weight)| value * weight).sum();
+    (sum + (base << shift) + (1 << (shift - 1)) >> shift) as u8
+}
+
+pub fn nv12(rgba: &[u8], width: usize) -> Vec<u8> {
+    let pixels = rgba.as_chunks::<4>().0;
+    let pairs = pixels.chunks_exact(width * 2);
+    let stride = width / 2 * 2;
+    let mut planes = vec![0; pixels.len() + pairs.len() * stride];
+    let (luma, chroma) = planes.split_at_mut(pixels.len());
+    for (dest, pixel) in luma.iter_mut().zip(pixels) {
+        *dest = weighed(channels(pixel), LUMA, 16, 16);
+    }
+    for (rows, row) in pairs.zip(chroma.chunks_mut(stride.max(1))) {
+        let (top, bottom) = rows.split_at(width);
+        let blocks = top.as_chunks::<2>().0.iter().zip(bottom.as_chunks::<2>().0);
+        for (dest, (top, bottom)) in row.as_chunks_mut::<2>().0.iter_mut().zip(blocks) {
+            let [a, b, c, d] = [&top[0], &top[1], &bottom[0], &bottom[1]].map(channels);
+            let color = [0, 1, 2].map(|channel| a[channel] + b[channel] + c[channel] + d[channel]);
+            *dest = [weighed(color, BLUE, 128, 18), weighed(color, RED, 128, 18)];
         }
     }
     planes

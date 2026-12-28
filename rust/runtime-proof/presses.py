@@ -88,18 +88,25 @@ def answer(program, page, steps):
 
 
 def scripts(recording):
-    for block in recording.split("# ")[1:]:
-        name, *lines = block.splitlines()
-        yield name, [line.split(" | ")[0] for line in lines]
+    if not recording.startswith("# "):
+        raise ValueError("Recording must start with a case header")
+    for block in recording[2:].split("\n# "):
+        name, _, body = block.partition("\n")
+        if not name.strip():
+            raise ValueError("Missing recording case name")
+        events = [line.partition(" |")[0] for line in body.splitlines()]
+        if not events or any(not event.strip() for event in events):
+            raise ValueError(f"Missing event in case {name!r}")
+        yield name, events
 
 
 def record(program, recorder, page):
     path = FIXTURES / f"{page}-swift.txt"
+    played = list(scripts(path.read_text(encoding="utf-8")))
     with tempfile.TemporaryDirectory() as temp:
         bundle = Path(temp) / "page"
         subprocess.run([recorder, "prepare", FIXTURES / f"{page}.loom", bundle], check=True)
-        (FIXTURES / f"{page}.txt").write_text((bundle / "page.loomb").read_bytes().hex() + "\n", encoding="utf-8")
-    played = list(scripts(path.read_text(encoding="utf-8")))
+        compiled = (bundle / "page.loomb").read_bytes().hex() + "\n"
     with ThreadPoolExecutor(os.cpu_count()) as pool:
         steps = [[sum(map(options, events[:count + 1]), []) for count in range(len(events))] for _, events in played]
         answers = [list(pool.map(lambda one: answer(program, page, one), every)) for every in steps]
@@ -112,6 +119,7 @@ def record(program, recorder, page):
             lines.append(f"{event} |{log[len(known):]} | {pressed} | {pointed}")
             known = log
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (FIXTURES / f"{page}.txt").write_text(compiled, encoding="utf-8")
 
 
 if __name__ == "__main__":

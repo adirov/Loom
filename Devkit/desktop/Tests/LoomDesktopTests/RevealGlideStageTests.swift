@@ -7,11 +7,8 @@ import LoomNavigation
 import XCTest
 
 final class RevealGlideStageTests: DesktopStageTestCase {
-    private let size = CGSize(width: 60, height: 120)
-    private var stage: DesktopStage!
-    private var view: LoomView!
-    private var start = 0.0
-    private var hostStart = 0.0
+    private let size = CGSize(width: 60, height: 120), start = 1_048_576.0
+    private var stage: DesktopStage!, view: LoomView!
     private var screen: Screen? { view.surface as? Screen }
 
     private static let list = """
@@ -24,12 +21,16 @@ final class RevealGlideStageTests: DesktopStageTestCase {
     }.fillWidth().fillHeight()
     """
 
-    override func tearDown() {
+    private func leave() {
         Desktop.leaveStage()
-        LoomStandardLibrary.reduceMotionOverride = nil
-        LoomPortableInput.shared.reducesMotion = false
         Desktop.ahead += 2
         (view, stage) = (nil, nil)
+    }
+
+    override func tearDown() {
+        leave()
+        LoomStandardLibrary.reduceMotionOverride = nil
+        LoomPortableInput.shared.reducesMotion = false
         super.tearDown()
     }
 
@@ -45,16 +46,13 @@ final class RevealGlideStageTests: DesktopStageTestCase {
             Desktop.ahead += 0.5
             LoomDesktop.frame(Float(size.width), Float(size.height), 1, LoomHostClock.now)
         }
-        let screen = try XCTUnwrap(screen)
-        (start, hostStart) = (screen.clock.now + 1, LoomHostMotion.now())
-        for clock in [screen.clock, stage.screen.clock] { clock.uptime = { 0 } }
+        for clock in [try XCTUnwrap(screen).clock, stage.screen.clock] { clock.uptime = { 0 } }
         frame(at: 0)
         return try XCTUnwrap(view.firstScroll())
     }
 
     private func frame(at time: Double) {
-        let hostTime = hostStart + time
-        LoomHostMotion.now = { hostTime }
+        LoomHostMotion.now = { [hostTime = start + time] in hostTime }
         stage.draw(in: size, at: start + time)
     }
 
@@ -62,17 +60,15 @@ final class RevealGlideStageTests: DesktopStageTestCase {
         view.element(id: id).map { Double(view.rect(of: $0).midY - view.rect(of: scroll).midY) } ?? .infinity
     }
 
-    private func colors(_ points: (x: Int, y: Int)..., line: UInt = #line) throws -> [[Int]] {
-        let image = try XCTUnwrap(view.snapshotImage(scale: 1), line: line)
-        return try points.map { point in
-            let pixel = try XCTUnwrap((0..<image.width).contains(point.x) && (0..<image.height).contains(point.y) ? point.y * image.bytesPerRow + point.x * 4 : nil, "\(point)", line: line)
-            return image.pixels[pixel..<pixel + 3].reversed().map(Int.init)
-        }
-    }
-
-    private func check(_ found: [[Int]], _ wanted: [[Double]], _ name: String, line: UInt = #line) {
-        for (found, wanted) in zip(found, wanted) {
-            for (part, share) in zip(found, wanted) { XCTAssertEqual(Double(part), 255 * share, accuracy: 2, "\(name): \(found)", line: line) }
+    private func check(_ points: [(Int, Int)], _ wanted: [[Double]], _ name: String, line: UInt = #line) throws {
+        let now = try XCTUnwrap(screen).clock.now
+        let picture = try captureData(size, frame: { _ in self.stage.draw(in: self.size, at: now) })
+        let image = try XCTUnwrap(TestPNG.decode(picture), line: line)
+        XCTAssertEqual(points.count, wanted.count, line: line)
+        for ((x, y), rgb) in zip(points, wanted) {
+            let pixel = try XCTUnwrap((0..<image.width).contains(x) && (0..<image.height).contains(y) ? (y * image.width + x) * 4 : nil, "\(x) \(y)", line: line)
+            let found = image.rgba[pixel..<pixel + 3]
+            for (part, share) in zip(found, rgb) { XCTAssertEqual(Double(part), 255 * share, accuracy: 2, "\(name): \(found)", line: line) }
         }
     }
 
@@ -84,28 +80,28 @@ final class RevealGlideStageTests: DesktopStageTestCase {
             XCTAssertEqual(scroll.scrollOffset.y, 80 * way, accuracy: 0.01, "\(passed)")
             let row = Int((120 - scroll.scrollOffset.y).rounded())
             guard row + 30 < 120 else { continue }
-            check(try colors((40, row + 20), (10, row + 20), (40, row - 20), (10, row - 20)), [[1, 1 - light, 1 - light], [light, 0, 0], [1, 1, 1], [0, 0, 0]], "\(passed)")
+            try check([(40, row + 20), (10, row + 20), (40, row - 20), (10, row - 20)], [[1, 1 - light, 1 - light], [light, 0, 0], [1, 1, 1], [0, 0, 0]], "\(passed)")
         }
-        XCTAssertNil(try XCTUnwrap(screen).painter.wake)
+        XCTAssertNil(try XCTUnwrap(screen?.hostedPage).nextWake)
     }
 
     func testARowFarAwayGlidesInFromOneWindowAwayAndLightsUpWhenItIsThere() throws {
-        let scroll = try show(), painter = try XCTUnwrap(screen).painter
+        let scroll = try show(), page = try XCTUnwrap(screen?.hostedPage)
         XCTAssertTrue(view.reveal(id: "row-30"))
         XCTAssertEqual(scroll.scrollOffset.y, 1040)
         frame(at: 0.175)
         XCTAssertEqual(scroll.scrollOffset.y, 1040 + 120 * 0.78112, accuracy: 0.01)
         frame(at: 0.34)
-        check(try colors((40, 60), (10, 60)), [[1, 1, 1], [0, 0, 0]], "waits")
+        try check([(40, 60), (10, 60)], [[1, 1, 1], [0, 0, 0]], "waits")
         for (passed, light) in [(0.36, 0.00739), (0.45, 0.27239), (0.85, 0.49945), (1.3, 0.11612)] {
             frame(at: passed)
             XCTAssertEqual(scroll.scrollOffset.y, 1160)
-            check(try colors((40, 60), (10, 60), (40, 20)), [[1, 1 - light, 1 - light], [light, 0, 0], [1, 1, 1]], "\(passed)")
-            XCTAssertNotNil(painter.wake, "\(passed)")
+            try check([(40, 60), (10, 60), (40, 20)], [[1, 1 - light, 1 - light], [light, 0, 0], [1, 1, 1]], "\(passed)")
+            XCTAssertNotNil(page.nextWake, "\(passed)")
         }
         frame(at: 1.36)
-        check(try colors((40, 60), (10, 60)), [[1, 1, 1], [0, 0, 0]], "over")
-        XCTAssertNil(painter.wake)
+        try check([(40, 60), (10, 60)], [[1, 1, 1], [0, 0, 0]], "over")
+        XCTAssertNil(page.nextWake)
     }
 
     func testARowOfAListThatIsBuiltOnTheWayGlidesInAndLightsUp() throws {
@@ -133,7 +129,7 @@ final class RevealGlideStageTests: DesktopStageTestCase {
             XCTAssertNil(view.scrollFlight(of: scroll), id)
             frame(at: began + 0.85)
             let light = try XCTUnwrap(LoomRevealMotion.pulse(from: 0, at: near ? 0.85 : 0.5))
-            check(try colors((40, 60)), [[1, 1 - light, 1 - light]], id)
+            try check([(40, 60)], [[1, 1 - light, 1 - light]], id)
             began += 2
             frame(at: began)
         }
@@ -155,7 +151,7 @@ final class RevealGlideStageTests: DesktopStageTestCase {
         XCTAssertTrue(view.reveal(id: "first"))
         frame(at: 0.5)
         XCTAssertEqual(scroll.scrollOffset.y, 60)
-        check(try colors((50, 60), (58, 41), (50, 90), (50, 30)), [[1, 0.50055, 0.50055], [1, 1, 1], [1, 1, 1], [1, 1, 1]], "card")
+        try check([(50, 60), (58, 41), (50, 90), (50, 30)], [[1, 0.50055, 0.50055], [1, 1, 1], [1, 1, 1], [1, 1, 1]], "card")
     }
 
     func testReducedMotionSetsTheListAtOnceAndLightsTheRow() throws {
@@ -166,7 +162,7 @@ final class RevealGlideStageTests: DesktopStageTestCase {
         XCTAssertEqual(scroll.scrollOffset.y, 1160)
         frame(at: 0.6)
         XCTAssertEqual(scroll.scrollOffset.y, 1160)
-        check(try colors((40, 60), (40, 20)), [[1, 0.50055, 0.50055], [1, 1, 1]], "lit")
+        try check([(40, 60), (40, 20)], [[1, 0.50055, 0.50055], [1, 1, 1]], "lit")
     }
 
     func testAWheelEndsTheGlideAndItsLight() throws {
@@ -175,20 +171,20 @@ final class RevealGlideStageTests: DesktopStageTestCase {
         frame(at: 0.1)
         let shown = scroll.scrollOffset.y
         try XCTUnwrap(screen).scroll(CGPoint(x: 30, y: 60), dx: 0, dy: -30, precise: true)
-        XCTAssertEqual(scroll.scrollOffset.y, shown + 30, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(screen?.hostedPage?.scrollOffset).y, shown + 30, accuracy: 0.01)
         for passed in [0.2, 0.85] {
             frame(at: passed)
             XCTAssertEqual(scroll.scrollOffset.y, shown + 30, accuracy: 0.01)
         }
         let row = Int((1220 - scroll.scrollOffset.y).rounded())
-        check(try colors((40, row)), [[1, 1, 1]], "dark")
+        try check([(40, row)], [[1, 1, 1]], "dark")
         frame(at: 4)
-        XCTAssertNil(try XCTUnwrap(screen).painter.wake)
+        XCTAssertNil(try XCTUnwrap(screen?.hostedPage).nextWake)
     }
 
     func testAJumpOfTheHostAndARevealStartWhereRustLeftTheListAsInSwift() throws {
-        let kept = (RustHostedPage.isOn, Screen.rustWheel, Screen.rollsWheel)
-        defer { (RustHostedPage.isOn, Screen.rustWheel, Screen.rollsWheel) = kept }
+        let kept = (Screen.rustWheel, Screen.rollsWheel)
+        defer { (Screen.rustWheel, Screen.rollsWheel) = kept }
         (Screen.rustWheel, Screen.rollsWheel) = (true, false)
         typealias Act = (LoomView, Screen, Element) -> Void
         let p = CGPoint(x: 30, y: 60), rest: Act = { _, _, _ in }, lift: Act = { _, screen, _ in _ = screen.lift() }
@@ -211,37 +207,27 @@ final class RevealGlideStageTests: DesktopStageTestCase {
             ("far row, gliding", [glides, [reveal(30)], rests, [wheel(-10), rest]]),
             ("wheel in the flight", [[wheel(-200), reveal(8), rest, rest, wheel(-15), rest, rest, rest]]),
         ]
-        func film(_ acts: [Act], rust: Bool) throws -> [(offset: Double, picture: Data, held: Bool)] {
-            RustHostedPage.isOn = false
-            DesktopStage.install()
-            defer {
-                Desktop.leaveStage()
-                Desktop.ahead += 2
-                (view, stage) = (nil, nil)
-            }
-            let scroll = try show(), screen = try XCTUnwrap(screen)
-            RustHostedPage.isOn = rust
-            _ = try captureData(size, frame: { _ in self.frame(at: 0) })
-            return try acts.enumerated().map { at, act in
-                act(view, screen, scroll)
-                let picture = try captureData(size, frame: { _ in self.frame(at: Double(at + 1) / 60) })
-                let held = screen.drawsRustPage
-                XCTAssertTrue(held == rust || !screen.painter.lights.isEmpty || at > 40 && screen.fallbackReason == "scrolling", "\(at) \(screen.fallbackReason ?? "")")
-                return (Double(held ? screen.hostedPage?.scrollOffset?.y ?? -1 : scroll.scrollOffset.y), picture, held)
-            }
-        }
+        struct Sample: Decodable { let offset: Double, picture: Data }
+        let root = (0..<3).reduce(URL(fileURLWithPath: #filePath)) { path, _ in path.deletingLastPathComponent() }
+        let name = LoomSystem.current == .mac ? "swift-reveals-mac" : "swift-reveals"
+        let files = try PropertyListDecoder().decode([String: Sample].self, from: Data(contentsOf: root.appendingPathComponent("fixtures/\(name).plist")))
         func besideTheBar(_ picture: Data) throws -> [UInt8] {
             let shown = try XCTUnwrap(TestPNG.decode(picture))
             return (0 ..< shown.rgba.count).lazy.filter { $0 / 4 % shown.width < shown.width * 3 / 4 }.map { shown.rgba[$0] }
         }
         for (name, parts) in runs {
-            let acts = parts.flatMap { $0 }, rust = try film(acts, rust: true), swift = try film(acts, rust: false), isLit = name.hasSuffix("lit")
-            for (at, (rust, swift)) in zip(rust, swift).enumerated() {
-                XCTAssertEqual(rust.offset, swift.offset, accuracy: 0.01, "\(name) \(at)")
-                XCTAssertTrue(try rust.picture == swift.picture || isLit && besideTheBar(rust.picture) == besideTheBar(swift.picture), "\(name) \(at)")
+            DesktopStage.install()
+            defer { leave() }
+            let scroll = try show(), screen = try XCTUnwrap(screen)
+            _ = try captureData(size, frame: { _ in self.frame(at: 0) })
+            for (at, act) in parts.flatMap({ $0 }).enumerated() {
+                act(view, screen, scroll)
+                let picture = try captureData(size, frame: { _ in self.frame(at: Double(at + 1) / 60) })
+                XCTAssertTrue(screen.drawsRustPage, "\(name) \(at)")
+                let swift = try XCTUnwrap(files["\(name)-\(at)"])
+                XCTAssertEqual(screen.hostedPage?.scrollOffset?.y ?? -1, swift.offset, accuracy: 0.01, "\(name) \(at)")
+                XCTAssertTrue(try picture == swift.picture || name.hasSuffix("lit") && besideTheBar(picture) == besideTheBar(swift.picture), "\(name) \(at)")
             }
-            XCTAssertEqual(rust.contains { !$0.held }, isLit, name)
-            XCTAssertEqual(rust.last?.held, true, name)
         }
     }
 }

@@ -46,7 +46,7 @@ const MAX_ITEMS: usize = 200_000;
 const PATH_CACHE_SETS: usize = 128;
 const PIXEL_TOLERANCE: f32 = 1. / 1024.;
 /// The tolerance of gpui's `round_to_device_pixel`; `Canvas.tolerance` in LoomDesktop has to stay the same number.
-const GPUI_TOLERANCE: f32 = 1. / 256.;
+pub(super) const GPUI_TOLERANCE: f32 = 1. / 256.;
 const PATH_CACHE_STEPS: usize = 12;
 const MAX_STEPS: usize = 1 << 20;
 const MITER_LIMIT: f32 = 10.;
@@ -160,11 +160,12 @@ struct Contours {
     steps: Vec<Step>,
     dash: Vec<f32>,
     path: OnceCell<Option<Path>>,
+    soft_path: OnceCell<Option<tiny_skia::Path>>,
 }
 
 impl Contours {
     fn new(style: PathStyleKey, steps: &[Step], dash: &[f32]) -> Rc<Self> {
-        Rc::new(Self { style, steps: steps.to_vec(), dash: dash.to_vec(), path: OnceCell::new() })
+        Rc::new(Self { style, steps: steps.to_vec(), dash: dash.to_vec(), path: OnceCell::new(), soft_path: OnceCell::new() })
     }
 
     fn path(&self) -> Option<&Path> {

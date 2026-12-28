@@ -166,3 +166,26 @@ func shadow(_ dx: Float, _ dy: Float, _ blur: Float, _ color: UInt32, inner: Boo
     (shadow.dx, shadow.dy, shadow.blur, shadow.color, shadow.isInner, shadow.isSolid, shadow.isCutOut) = (dx, dy, blur, color, inner, solid, cutOut)
     return shadow
 }
+
+extension LoomHostLayout {
+    @discardableResult
+    func probe(_ runtime: LoomRuntime, _ element: Element, _ proposal: CGSize, at origin: CGPoint? = nil) -> CGSize {
+        var paths: [ObjectIdentifier: [Value]] = [:]
+        guard let session = page(runtime), let path = runtime.pagePath(to: element, &paths) else { XCTFail("Missing page element"); return .zero }
+        defer { session.measuring = nil }
+        var request: [Value] = [.string("hostElement"), .list(path), .double(proposal.width), .double(proposal.height), .bool(element.kind == .text && element.textMeasureWidth.isNaN)]
+        if let origin { request += [.double(origin.x), .double(origin.y)] }
+        guard var reply = session.handle?.observe(request), let size = reply.size(), let frame = reply.rect(), let measured = reply.size(), let count = reply.count(),
+              let range = reply.byte().flatMap(MeasureWidthRange.init(rawValue:)), reply.isAtEnd else { XCTFail("Missing element layout"); return .zero }
+        measureCount += count
+        if origin != nil {
+            _ = session.adoptFrames(runtime, placed: true)
+            element.frame = frame
+        } else { element.setMeasurement(measured, size, range) }
+        return size
+    }
+
+    func place(_ runtime: LoomRuntime, _ element: Element, _ frame: CGRect) {
+        probe(runtime, element, frame.size, at: frame.origin)
+    }
+}

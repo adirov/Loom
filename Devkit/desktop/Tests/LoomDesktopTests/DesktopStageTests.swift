@@ -2943,15 +2943,14 @@ final class DesktopStageTests: LayerWindowTestCase {
     #endif
 
     private func sampledColors(at points: [(Int, Int)], settled: Bool = false) throws -> [[UInt8]] {
-        if settled { settle() } else { draw() }
-        let image = try XCTUnwrap(stage.screen.picture(of: XCTUnwrap(stage.screen.runtime.root), scale: 1))
-        return points.map { x, y in Array(image.pixels[(y * image.bytesPerRow + x * 4)...].prefix(4)) }
+        let shot = try XCTUnwrap(TestPNG.decode(paintedData(size) { _ in settled ? self.settle() : self.draw() }))
+        return points.map { x, y in
+            let i = (y * shot.width + x) * 4
+            return [shot.rgba[i + 2], shot.rgba[i + 1], shot.rgba[i], shot.rgba[i + 3]]
+        }
     }
 
-    private func windowColors(at points: [(Int, Int)]) throws -> [[UInt8]] {
-        let shot = try XCTUnwrap(TestPNG.decode(paintedData(size) { _ in self.settle() }))
-        return points.map { let ink = shot.rgb($0, $1); return [ink.b, ink.g, ink.r, 255].map(UInt8.init) }
-    }
+    private func windowColors(at points: [(Int, Int)]) throws -> [[UInt8]] { try sampledColors(at: points, settled: true) }
 
     func testRaisedPartsAreDrawnOverAHostedViewThatHasTheCornersOfItsPlace() throws {
         hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
@@ -5489,6 +5488,120 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertFalse(LoomHostMotion.isRunning(in: window))
     }
 
+    private var caretClock = 0.0, caretAsks = 0
+
+    private func holdCaretClock() {
+        prepareDesktopText()
+        hold(Desktop.ahead, 0) { Desktop.ahead = $0 }
+        caretClock = LoomHostClock.now
+        hold(LoomHostMotion.now, LoomHostMotion.now) { LoomHostMotion.now = $0 }
+        hold(LoomHostMotion.onNeedsWindowFrame, LoomHostMotion.onNeedsWindowFrame) { LoomHostMotion.onNeedsWindowFrame = $0 }
+        hold(LoomPortableInput.shared.isActive, true) { LoomPortableInput.shared.isActive = $0 }
+        hold(Screen.isWindowActive, { true }) { Screen.isWindowActive = $0 }
+        hold(RenderWindows.parts, [:]) { RenderWindows.parts = $0 }
+    }
+
+    private func openCaretWindow(_ view: LoomHostView) throws {
+        let redraw = LoomHostMotion.onNeedsWindowFrame
+        RenderWindows.parts = [:]
+        try openWindow("Caret", with: view)
+        settle()
+        caretClock += 100
+        stage.screen.clock.uptime = { [unowned self] in caretClock }
+        LoomHostMotion.now = { [unowned self] in caretClock }
+        LoomHostMotion.onNeedsWindowFrame = { [unowned self] in
+            caretAsks += 1
+            redraw?($0)
+        }
+        window.isKeyWindow = true
+    }
+
+    private func caretPicture(_ scale: Double, _ steps: Double...) throws -> Data {
+        try captureData(size, scale, frame: { [self] scale in
+            for step in steps {
+                caretClock += step
+                LoomHostMotion.requestFrame(in: window)
+                frame(Float(size.width), Float(size.height), Float(scale), caretClock - stage.screen.clock.mediaOffset - Desktop.ahead)
+            }
+        })
+    }
+
+    private func checkTheNextBlink(_ painter: Painter, _ name: String) throws {
+        let steps = RenderWindows.parts.values.flatMap(\.values)
+        XCTAssertNil(painter.wake, name)
+        XCTAssertEqual(steps.count, 1, name)
+        caretAsks = 0
+        if let step = steps.first { XCTAssertEqual(try XCTUnwrap(step(0.5)), 0.31, accuracy: 0.05, name) }
+        XCTAssertEqual(caretAsks, 0, name)
+    }
+
+    func testTheCaretOfAnEditorBlinksWithoutThePage() throws {
+        holdCaretClock()
+        func place(_ view: LoomHostView, in box: LoomHostView, rust: Bool) throws {
+            let page = try hosted("ZStack { Media(\"slot\").frame(width: 180, height: 50) }.frame(width: 200, height: 60)", box.bounds)
+            hold(RustHostedPage.isOn, rust) { RustHostedPage.isOn = $0 }
+            view.removeFromSuperview()
+            page.media = { _, _ in LoomViewSlot(view) }
+            box.addSubview(page)
+        }
+        let looks: [(name: String, isAlone: Bool, set: (LoomHostView, LoomHostView) throws -> Void)] = [
+            ("plain", true, { _, _ in }), ("between pixels", true, { $1.frame.origin.x += 0.3 }), ("cut", true, { box, _ in box.frame.size.height = 16 }), ("faded", false, { box, _ in box.alphaValue = 0.5 }),
+            ("turned", false, { box, _ in box.frameCenterRotation = 20 }), ("at a round edge", false, { box, _ in (box.frame.size, box.cornerRadius) = (CGSize(width: 12, height: 24), 6) }),
+            ("under glass", false, { box, _ in box.addSubview(try self.hosted("Rect().fillWidth().fillHeight().glass(radius: 12)", CGRect(x: 0, y: 12, width: 60, height: 40))) }),
+            ("in a Swift page", true, { try place($1, in: $0, rust: false) }), ("in a Rust page", true, { try place($1, in: $0, rust: true) }),
+        ]
+        for scale in [1, 1.5, 2] {
+            for look in looks {
+                let name = "\(look.name) at \(scale)", box = LoomHostView(frame: CGRect(x: 20, y: 20, width: 200, height: 60)), (view, editor) = try hostedEditor(CGRect(x: 4, y: 4, width: 180, height: 50), text: "one two")
+                box.addSubview(view)
+                try look.set(box, view)
+                try openCaretWindow(box)
+                let bare = try caretPicture(scale, 0, 0)
+                window.makeFirstResponder(view)
+                editor.select(NSRange(location: 1, length: 0))
+                let moved = try caretPicture(scale, 0, 0)
+                editor.select(NSRange(location: 0, length: 0))
+                let solid = try caretPicture(scale, 0, 0)
+                XCTAssertTrue(bare != solid && solid != moved, name)
+                editor.caretBlinkInterval = 0.5
+                for (seconds, shown) in [(0, solid), (0.4, solid), (0.6, bare), (1.2, solid), (1.7, bare)] {
+                    XCTAssertTrue(try caretPicture(scale, 0, seconds) == shown, "\(name) after \(seconds)")
+                }
+                if look.isAlone { try checkTheNextBlink(stage.screen.painter, name) }
+                caretAsks = 0
+                editor.select(NSRange(location: 1, length: 0))
+                XCTAssertGreaterThan(caretAsks, 0, name)
+                XCTAssertTrue(try caretPicture(scale, 0, 0) == moved, "\(name) after a key")
+                window.makeFirstResponder(nil)
+                XCTAssertTrue(try caretPicture(scale, 0, 0.1) == bare, "\(name) without the focus")
+            }
+        }
+    }
+
+    func testTheCaretOfAFieldBlinksWithoutThePage() throws {
+        holdCaretClock()
+        for scale in [1, 1.5, 2] {
+            for field in ["TextField(\"\", text: $text)", "SearchField(\"\", text: $text, chrome: false)"] {
+                func row(_ id: String) -> String { "\(field).frame(width: 120, height: 30).id(\"\(id)\")" }
+                let name = "\(field) at \(scale)", view = try hosted("state text = \"HHHH\"\nVStack { \(row("first")) \(row("second")) }", CGRect(x: 20, y: 20, width: 200, height: 80))
+                try openCaretWindow(view)
+                let screen = try XCTUnwrap(view.surface as? Screen)
+                screen.painter.glass.keyWindow = { true }
+                screen.clock.uptime = { [unowned self] in caretClock }
+                _ = try caretPicture(scale, 0)
+                var pictures: [Data] = []
+                for id in ["first", "second"] {
+                    XCTAssertTrue(view.focusField(id: id))
+                    _ = try caretPicture(scale, 0)
+                    pictures += try [0.1, 0.5, 0.6, 0.5].map { try caretPicture(scale, $0) }
+                    try checkTheNextBlink(screen.painter, "\(id) \(name)")
+                }
+                XCTAssertTrue(pictures[0] == pictures[2] && pictures[1] == pictures[3] && pictures[4] == pictures[6] && pictures[5] == pictures[7], name)
+                XCTAssertEqual(Set(pictures).count, 3, name)
+            }
+        }
+    }
+
     func testMinimizedPresenceStopsScreenFramesAndEditorBlinkImmediately() throws {
         let (editor, _) = try typedEditor()
         editor.caretBlinkInterval = 0.5
@@ -5506,7 +5619,7 @@ final class DesktopStageTests: LayerWindowTestCase {
             XCTAssertEqual(LoomScreenFrames.shared.isRunning, running)
             XCTAssertEqual(Desktop.main.frames.isRunning, running)
             XCTAssertEqual(LoomPortableInput.shared.isActive, running)
-            XCTAssertEqual(editor.blinkTimer != nil, running)
+            XCTAssertEqual(editor.caretPaint().isEmpty, !running)
         }
         DesktopStage.followPresence(active: true, visible: true)
         assertRunning(true)

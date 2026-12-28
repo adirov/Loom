@@ -5,8 +5,8 @@ import XCTest
 final class StackFramesTests: XCTestCase {
     func testStackFramesStayTheSame() throws {
         let rt = try loomRuntime(StackFramesFixture.source)
-        let le = LayoutEngine(measurer: ShrinkOrderFixture.Measurer())
-        le.layout(rt.root, in: CGSize(width: 233, height: 517))
+        let le = LoomHostLayout(measurer: ShrinkOrderFixture.Measurer())
+        le.placePage(rt, in: CGSize(width: 233, height: 517))
         var out: [String] = []
         func walk(_ e: Element) {
             if !e.kind.isTransparent { out.append("\(e.frame.minX),\(e.frame.minY),\(e.frame.width),\(e.frame.height)") }

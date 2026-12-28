@@ -19,6 +19,10 @@ pub struct RowFacts {
     pub linked: bool,
 }
 
+fn height_hint(value: Option<f64>) -> f64 {
+    value.filter(|h| (0.0..=i32::MAX as f64).contains(h)).unwrap_or(-1.0)
+}
+
 impl RowFacts {
     fn follow(&mut self, edit: Edit, news: Self) -> bool {
         let old = edit.start..edit.old_end;
@@ -886,9 +890,7 @@ impl Turn<'_, '_> {
             .push(crate::layout::page::fingerprint(self.values(), key)?);
         if let Some(height) = height {
             let value = self.eval_fast(height, &mut row)?;
-            let height = self.values().double(value).unwrap_or(0.0);
-            let known = (0.0..=i32::MAX as f64).contains(&height);
-            facts.heights.push(if known { height } else { 0.0 });
+            facts.heights.push(height_hint(self.values().double(value)));
         }
         if !header_plan.has_headed {
             return Ok(());
@@ -1667,8 +1669,7 @@ impl Session<'_> {
                     }
                     if let Some(height) = height {
                         let value = turn.eval_fast(height, &mut row)?;
-                        let h = turn.values().double(value).unwrap_or(0.0);
-                        let h = if (0.0..=i32::MAX as f64).contains(&h) { h } else { 0.0 };
+                        let h = height_hint(turn.values().double(value));
                         if known.heights[idx] != h {
                             known.heights[idx] = h;
                             changed = true;

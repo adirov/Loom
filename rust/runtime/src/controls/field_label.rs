@@ -538,6 +538,7 @@ impl Display {
         for (i, layer) in self.layers.iter().enumerate() {
             if layer.opacity > 0.
                 && !self.ops(i).iter().any(|op| matches!(op, Op::Text { .. }))
+                && !layout.hosted_fields.contains(&layer.element)
                 && let Some(label) = FieldLabel::read(layout, session, layer)?
             {
                 additions.push((

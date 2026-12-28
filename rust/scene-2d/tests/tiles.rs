@@ -326,3 +326,28 @@ fn totalLayerCellsAreBoundedAcrossLayers() {
     });
     assert!(Tiles::new(map, Options::default(), false).is_none());
 }
+
+#[test]
+fn testTriggerIdsFollowFirstUseAcrossEditsAndScaleChanges() {
+    let mut m = board(10, 1, 8);
+    let set = &mut m.tilesets[0];
+    set.tile_count = 10;
+    set.columns = 10;
+    let names = ["Café", "door", "Cafe\u{301}", "a", "b", "c", "d", "e", "f", "gate"];
+    for (id, name) in names.into_iter().enumerate() {
+        set.tiles.insert(id as u32, TileInfo { trigger: Some(name.into()), ..Default::default() });
+    }
+    m.layers[0].gids = vec![2, 1, 2, 4, 5, 6, 7, 8, 9, 10];
+    let mut map = tiles(m);
+    let mut world = World::default();
+    map.rebuild(10., &mut world);
+    assert!(map.edit([4., 4.], None, 3));
+    map.rebuild(20., &mut world);
+    assert_eq!(map.triggers().len(), 9);
+    assert_eq!(map.trigger(1, 1), Some("door"));
+    assert_eq!(map.trigger(1, 2), Some("Café"));
+    assert_eq!(map.trigger(1, 9), Some("gate"));
+    assert!(world.shapes.iter().any(|(body, shape)| {
+        *body == 1 && matches!(shape, Shape::Box { trigger: Some(2), .. })
+    }));
+}

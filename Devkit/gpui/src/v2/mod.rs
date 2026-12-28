@@ -289,7 +289,6 @@ impl Surface {
             self.painted = false;
         } else {
             self.cache.skip_paint();
-            self.cache.skip_paint();
         }
     }
 

@@ -1,5 +1,10 @@
 use safer_ffi::prelude::*;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::{
+    collections::HashSet,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    thread,
+    time::{Duration, Instant},
+};
 use windows::{
     Data::Xml::Dom::XmlDocument,
     Foundation::{IPropertyValue, TypedEventHandler},
@@ -12,8 +17,24 @@ const UNAVAILABLE: u32 = 0;
 const ENABLED: u32 = 1;
 const DISABLED: u32 = 2;
 const NOTHING_SHOWN_YET: HRESULT = HRESULT::from_win32(1168);
+const SWEPT_EVERY: usize = 32;
+const GONE_AFTER: Duration = Duration::from_secs(5);
 
 type Activated = extern "C" fn(char_p::Raw, char_p::Raw);
+
+struct Shown {
+    tag: String,
+    group: String,
+    toast: ToastNotification,
+    token: i64,
+    missed: Option<Instant>,
+}
+
+impl Drop for Shown {
+    fn drop(&mut self) {
+        let _ = self.toast.RemoveActivated(self.token);
+    }
+}
 
 #[derive(Clone)]
 struct Toasts {
@@ -21,6 +42,7 @@ struct Toasts {
     input: HSTRING,
     notifier: ToastNotifier,
     activated: Activated,
+    shown: Arc<Mutex<Vec<Shown>>>,
 }
 
 static TOASTS: Mutex<Option<Toasts>> = Mutex::new(None);
@@ -70,6 +92,7 @@ impl Toasts {
             input: HSTRING::from(input),
             app,
             activated,
+            shown: Arc::default(),
         })
     }
 
@@ -89,26 +112,60 @@ impl Toasts {
         toast.SetTag(&HSTRING::from(tag))?;
         toast.SetGroup(&HSTRING::from(group))?;
         let (input, activated) = (self.input.clone(), self.activated);
-        toast.Activated(&TypedEventHandler::new(move |_, event: Ref<IInspectable>| activate(event.ok()?, &input, activated)))?;
+        let token = toast.Activated(&TypedEventHandler::new(move |_, event: Ref<IInspectable>| activate(event.ok()?, &input, activated)))?;
+        let entry = Shown { tag: tag.into(), group: group.into(), toast, token, missed: None };
         self.remove(tag, group)?;
-        self.notifier.Show(&toast)
+        self.notifier.Show(&entry.toast)?;
+        let kept = {
+            let mut shown = self.shown();
+            shown.push(entry);
+            shown.len()
+        };
+        if kept.is_multiple_of(SWEPT_EVERY) {
+            let toasts = self.clone();
+            thread::spawn(move || toasts.sweep());
+        }
+        Ok(())
+    }
+
+    fn shown(&self) -> MutexGuard<'_, Vec<Shown>> {
+        self.shown.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn forget(&self, gone: impl Fn(&mut Shown) -> bool) {
+        let gone: Vec<Shown> = self.shown().extract_if(.., |shown| gone(shown)).collect();
+        drop(gone);
+    }
+
+    fn sweep(&self) {
+        let taken = Instant::now();
+        let Ok(history) = self.history() else { return };
+        let history: HashSet<(String, String)> = history.into_iter().collect();
+        self.forget(|shown| {
+            if history.contains(&(shown.group.clone(), shown.tag.clone())) {
+                shown.missed = None;
+                return false;
+            }
+            taken.saturating_duration_since(*shown.missed.get_or_insert(taken)) >= GONE_AFTER
+        });
+    }
+
+    fn history(&self) -> Result<Vec<(String, String)>> {
+        let history = ToastNotificationManager::History()?.GetHistoryWithId(&self.app)?;
+        history.into_iter().map(|toast| Ok((toast.Group()?.to_string(), toast.Tag()?.to_string()))).collect()
     }
 
     fn tags(&self, group: &str) -> Result<Vec<String>> {
-        let mut tags = Vec::new();
-        for toast in ToastNotificationManager::History()?.GetHistoryWithId(&self.app)? {
-            if toast.Group()? == group {
-                tags.push(toast.Tag()?.to_string());
-            }
-        }
-        Ok(tags)
+        Ok(self.history()?.into_iter().filter(|(of, _)| of == group).map(|(_, tag)| tag).collect())
     }
 
     fn remove(&self, tag: &str, group: &str) -> Result<()> {
+        self.forget(|shown| shown.tag == tag && shown.group == group);
         ToastNotificationManager::History()?.RemoveGroupedTagWithId(&HSTRING::from(tag), &HSTRING::from(group), &self.app)
     }
 
     fn clear(&self) -> Result<()> {
+        self.forget(|_| true);
         ToastNotificationManager::History()?.ClearWithId(&self.app)
     }
 }
@@ -160,6 +217,7 @@ pub fn loom_toasts_clear() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use winsafe::HPROCESS;
 
     extern "C" fn ignore(_: char_p::Raw, _: char_p::Raw) {}
 
@@ -171,6 +229,91 @@ mod tests {
         assert!(toasts.show("<toast><visual>", "1", "tests").is_err());
         assert!(toasts.show("<toast/>", &"1".repeat(65), "tests").is_err());
         CURRENT_USER.remove_tree(key(app)).unwrap();
+    }
+
+    struct Listener(Toasts);
+
+    impl Listener {
+        fn new(name: &str) -> Self {
+            let app = format!("org.telegram.loom.{name}.{}", std::process::id());
+            Self(Toasts::connect(&app, "Loom tests", "", "text", ignore).unwrap())
+        }
+
+        fn show(&self, tag: usize) {
+            let xml = "<toast><visual><binding template='ToastGeneric'><text>Text</text></binding></visual><audio silent='true'/></toast>";
+            self.0.show(xml, &tag.to_string(), "tests").unwrap();
+        }
+
+        fn heard(&self) -> Vec<usize> {
+            let mut tags: Vec<usize> = self.0.shown().iter().map(|shown| shown.tag.parse().unwrap()).collect();
+            tags.sort_unstable();
+            tags
+        }
+
+        fn settle(&self) {
+            self.0.sweep();
+            thread::sleep(GONE_AFTER);
+            self.0.sweep();
+        }
+
+        fn dismiss(&self, tag: usize) {
+            let history = ToastNotificationManager::History().unwrap();
+            history.RemoveGroupedTagWithId(&HSTRING::from(tag.to_string()), &HSTRING::from("tests"), &self.0.app).unwrap();
+        }
+    }
+
+    impl Drop for Listener {
+        fn drop(&mut self) {
+            let _ = self.0.clear();
+            let _ = CURRENT_USER.remove_tree(key(&self.0.app.to_string()));
+        }
+    }
+
+    #[test]
+    fn a_notification_that_windows_still_has_is_answered_however_old() {
+        let toasts = Listener::new("kept");
+        (0..5 * SWEPT_EVERY).for_each(|tag| toasts.show(tag));
+        thread::sleep(Duration::from_secs(1));
+        toasts.settle();
+        let mut still: Vec<usize> = toasts.0.tags("tests").unwrap().iter().map(|tag| tag.parse().unwrap()).collect();
+        still.sort_unstable();
+        assert!(!still.is_empty());
+        assert_eq!(toasts.heard(), still);
+    }
+
+    #[test]
+    fn a_notification_that_is_gone_is_no_longer_listened_to() {
+        let toasts = Listener::new("gone");
+        (0..4).for_each(|tag| toasts.show(tag));
+        toasts.show(1);
+        assert_eq!(toasts.heard(), [0, 1, 2, 3]);
+        toasts.0.remove("2", "tests").unwrap();
+        assert_eq!(toasts.heard(), [0, 1, 3]);
+        toasts.dismiss(0);
+        toasts.0.sweep();
+        toasts.0.sweep();
+        assert_eq!(toasts.heard(), [0, 1, 3]);
+        toasts.settle();
+        assert_eq!(toasts.heard(), [1, 3]);
+        toasts.0.clear().unwrap();
+        assert!(toasts.heard().is_empty());
+    }
+
+    #[test]
+    fn notifications_that_are_gone_give_their_handles_back() {
+        let toasts = Listener::new("handles");
+        let handles = || HPROCESS::GetCurrentProcess().GetProcessHandleCount().unwrap();
+        let show_and_dismiss = |tags: std::ops::Range<usize>| {
+            for tag in tags {
+                toasts.show(tag);
+                toasts.dismiss(tag);
+            }
+            toasts.settle();
+            handles()
+        };
+        let before = show_and_dismiss(0..4 * SWEPT_EVERY);
+        let after = show_and_dismiss(4 * SWEPT_EVERY..16 * SWEPT_EVERY);
+        assert!(after < before + 300, "{before} {after}");
     }
 
     #[test]

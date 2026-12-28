@@ -10,9 +10,9 @@ final class StackShrinkOrderTests: XCTestCase {
 
     func testWideStackShrinksInLinearTime() throws {
         let rt = try loomRuntime(ShrinkOrderFixture.wide(count: 20_000))
-        let le = LayoutEngine(measurer: ShrinkOrderFixture.Measurer())
+        let le = LoomHostLayout(measurer: ShrinkOrderFixture.Measurer())
         let start = Date()
-        le.layout(rt.root, in: CGSize(width: 900, height: 100_000))
+        le.placePage(rt, in: CGSize(width: 900, height: 100_000))
         XCTAssertLessThan(Date().timeIntervalSince(start), 5)
         XCTAssertEqual(rt.root.children.count, 20_000)
     }
@@ -88,8 +88,8 @@ enum ShrinkOrderFixture {
 
     static func digest(_ source: String, width: CGFloat) throws -> UInt64 {
         let rt = try loomRuntime(source)
-        let le = LayoutEngine(measurer: Measurer())
-        le.layout(rt.root, in: CGSize(width: width, height: 100_000))
+        let le = LoomHostLayout(measurer: Measurer())
+        le.placePage(rt, in: CGSize(width: width, height: 100_000))
         var hash: UInt64 = 0xCBF2_9CE4_8422_2325
         func mix(_ v: CGFloat) {
             var bits = Double(v).bitPattern

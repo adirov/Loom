@@ -16,12 +16,14 @@ const SETTLING_ROUNDS: usize = 3;
 const SLACK: f64 = 0.5;
 
 struct Pending {
+    flash: bool,
     request: ScrollRequest,
     keyed: Option<InstanceId>,
     previous_row: Option<Box<str>>,
 }
 
 struct Motion {
+    flash: bool,
     scroll: InstanceId,
     target: InstanceId,
     request: ScrollRequest,
@@ -35,7 +37,7 @@ struct HeldRow {
     key: crate::model::Value,
     storage: crate::values::Arena,
     offset: f64,
-    index: Option<u32>,
+    place: Option<(InstanceId, u32)>,
     once: bool,
 }
 
@@ -80,24 +82,28 @@ struct Mover<'a, 's, H> {
 
 impl PageLayout {
     pub fn held_row_in_view(&self, scroll: u32, slide: f64) -> Option<(InstanceId, usize, f64)> {
-        let (list, origin, rows) = self.pin_rows(scroll)?;
-        let top = position(&self.layout.tree, scroll) + slide - origin;
-        let end = top + self.layout.tree.n(scroll).frame.height;
-        let first = rows.offsets.partition_point(|&y| y < top).saturating_sub(1);
-        let visible = (first..rows.count()).take_while(|&i| rows.offsets[i] < end);
-        let mut shown = visible.filter(|&i| {
-            let height = super::rows::known(rows.heights[i], rows.resolved_estimate());
-            Self::can_pin_row(rows.offsets[i], height, top, false, false)
+        let offset = position(&self.layout.tree, scroll) + slide;
+        let height = self.layout.tree.n(scroll).frame.height;
+        let mut shown = self.pin_groups(scroll).flat_map(|(list, origin, rows)| {
+            let top = offset - origin;
+            let first = rows.offsets.partition_point(|&y| y < top).saturating_sub(1);
+            (first..rows.count())
+                .take_while(move |&i| rows.offsets[i] < top + height)
+                .filter_map(move |i| {
+                    let h = super::rows::known(rows.heights[i], rows.resolved_estimate());
+                    Self::can_pin_row(rows.offsets[i], h, top, false, false)
+                        .then(|| (list, i, rows.offsets[i] - top))
+                })
         });
-        let mut index = shown.next()?;
-        if slide == 0. && rows.offsets[index] < top
+        let first = shown.next()?;
+        if slide == 0. && first.2 < 0.
             && let Some(held) = self.flights.anchors.iter().find(|a| a.scroll == self.identity(scroll))
             && let Some(next) = shown.next()
-            && held.index == u32::try_from(next).ok()
+            && held.place == Some((next.0, next.1 as u32))
         {
-            index = next;
+            return Some(next);
         }
-        Some((list, index, rows.offsets[index] - top))
+        Some(first)
     }
 
     pub(crate) fn hold_row(&mut self, session: &Session<'_>, instance: Option<u32>, key: Option<crate::session::Input<'_>>, offset: f64, once: bool) -> Result<bool> {
@@ -110,7 +116,7 @@ impl PageLayout {
         let next = if let Some(value) = key {
             let mut storage = crate::values::Arena::default();
             let key = value.value(&session.document().constants, &mut storage)?;
-            Some(HeldRow {scroll: id, key, storage, offset, index: None, once})
+            Some(HeldRow {scroll: id, key, storage, offset, place: None, once})
         } else { None };
         self.flights.anchors.retain(|a| a.scroll != id);
         if let Some(anchor) = next {
@@ -128,10 +134,13 @@ impl PageLayout {
             let mut moved = false;
             for hold in &mut anchors {
                 let Some(scroll) = self.live(hold.scroll) else { continue };
-                let Some((list, origin, rows)) = self.pin_rows(scroll) else { continue };
-                if session.lazy_rows(list).is_none() { continue; }
-                hold.index = session.held_row_index(list, hold.key, &hold.storage, hold.index).unwrap_or(None);
-                let Some(row) = hold.index else { continue };
+                let found = self.pin_groups(scroll).find_map(|(list, origin, rows)| {
+                    let hint = hold.place.filter(|p| p.0 == list).map(|p| p.1);
+                    let row = session.held_row_index(list, hold.key, &hold.storage, hint).ok()??;
+                    Some((list, origin, rows, row))
+                });
+                hold.place = found.map(|(list, _, _, row)| (list, row));
+                let Some((list, origin, rows, row)) = found else { continue };
                 let index = row as usize;
                 let Some(&top) = rows.offsets.get(index) else { continue };
                 let clipped = round == 0 && hold.offset < 0. && rows.elements.get(index) == Some(&NIL)
@@ -147,8 +156,9 @@ impl PageLayout {
         anchors.retain_mut(|hold| {
             if hold.once { return false; }
             let Some(scroll) = self.live(hold.scroll) else { return false };
-            if let Some((_, origin, rows)) = self.pin_rows(scroll)
-                && let Some(top) = hold.index.and_then(|i| rows.offsets.get(i as usize)) {
+            if let Some((list, index)) = hold.place
+                && let Some((_, origin, rows)) = self.pin_groups(scroll).find(|p| p.0 == list)
+                && let Some(top) = rows.offsets.get(index as usize) {
                 hold.offset = origin + top - position(&self.layout.tree, scroll);
             }
             true
@@ -157,18 +167,23 @@ impl PageLayout {
         Ok(())
     }
 
+    pub fn reveal_row(&mut self, id: &str, scale: f64, animated: bool, flash: bool) {
+        let request = ScrollRequest { id: id.to_owned(), aim: Aim::Centered(scale), animated };
+        self.flights.pending.push(Pending { request, keyed: None, previous_row: None, flash });
+    }
+
     pub fn scroll_to(&mut self, request: ScrollRequest) {
         self.scroll_after(request, None);
     }
 
     pub(crate) fn scroll_after(&mut self, request: ScrollRequest, previous: Option<&str>) {
-        self.flights.pending.push(Pending { request, keyed: None, previous_row: previous.map(Box::from) });
+        self.flights.pending.push(Pending { request, keyed: None, previous_row: previous.map(Box::from), flash: false });
     }
 
     pub fn glide(&mut self, scroll: u32, request: ScrollRequest) {
         let id = self.identity(scroll);
         self.cancel_scroll(scroll);
-        self.flights.pending.push(Pending { request, keyed: Some(id), previous_row: None });
+        self.flights.pending.push(Pending { request, keyed: Some(id), previous_row: None, flash: false });
     }
 
     pub(crate) fn first_shown_scroll(&mut self) -> Option<u32> {
@@ -207,6 +222,9 @@ impl PageLayout {
 
     pub fn cancel_scroll(&mut self, scroll: u32) {
         let id = self.identity(scroll);
+        for motion in self.flights.moving.iter().filter(|m| m.scroll == id && m.flash) {
+            self.signs.ask(&motion.request.id, crate::display::Sign::Dark);
+        }
         self.flights.moving.retain(|m| m.scroll != id);
         self.flights.pending.retain(|pending| pending.keyed != Some(id));
     }
@@ -502,7 +520,7 @@ impl<H: TextHost> Mover<'_, '_, H> {
         page.show_published(self.session, self.host, self.viewport)
     }
 
-    fn lay_out_around(&mut self, page: &mut PageLayout, target: InstanceId) -> Result<()> {
+    fn lay_out_around(&mut self, page: &mut PageLayout, target: InstanceId, publish: bool) -> Result<()> {
         let mut pagers = Vec::new();
         let mut node = page.live(target).unwrap_or(NIL);
         while node != NIL {
@@ -521,7 +539,11 @@ impl<H: TextHost> Mover<'_, '_, H> {
                 page.layout.tree.invalidate_from(e);
             }
         }
-        let result = self.lay_out(page);
+        let result = if publish {
+            self.lay_out(page)
+        } else {
+            page.show_rows(self.session, self.host, self.viewport)
+        };
         for pager in &pagers {
             if let Some(e) = page.live(*pager) {
                 page.layout.tree.own_scroll(e).measures_pages = false;
@@ -576,9 +598,10 @@ impl<H: TextHost> Mover<'_, '_, H> {
         request: &ScrollRequest,
         target: InstanceId,
         scroll: InstanceId,
+        publish: bool,
     ) -> Result<()> {
         page.flights.kept.push(target);
-        self.lay_out_around(page, target)?;
+        self.lay_out_around(page, target, publish)?;
         for _ in 0..SETTLING_ROUNDS {
             let (Some(e), Some(s)) = (page.live(target), page.live(scroll)) else { break };
             let Some(end) = page.revised(request, e, s) else { break };
@@ -586,7 +609,7 @@ impl<H: TextHost> Mover<'_, '_, H> {
                 break;
             }
             self.put(page, s, end);
-            self.lay_out_around(page, target)?;
+            self.lay_out_around(page, target, publish)?;
         }
         Ok(())
     }
@@ -614,7 +637,7 @@ impl<H: TextHost> Mover<'_, '_, H> {
             page.open_rows(f64::INFINITY);
             self.lay_out(page)?;
         }
-        for Pending { mut request, keyed, previous_row } in std::mem::take(&mut page.flights.pending) {
+        for Pending { mut request, keyed, previous_row, flash } in std::mem::take(&mut page.flights.pending) {
             if let (Aim::Minimal { previous, .. }, Some(name)) = (&mut request.aim, previous_row)
                 && let Some(row) = self.resolve(page, &name, None)?
             {
@@ -624,12 +647,21 @@ impl<H: TextHost> Mover<'_, '_, H> {
             let target = page.identity(e);
             if page.layout.tree.hidden_page(e).is_some() {
                 page.flights.kept.push(target);
-                self.lay_out_around(page, target)?;
+                self.lay_out_around(page, target, true)?;
             }
             let Some(e) = page.live(target) else { continue };
             let goal = self.goal(page, e)?;
             let found = page.destination(request.aim, e, goal);
-            let Some(to) = found.filter(|d| d.offset.is_finite()) else { continue };
+            let start = self.moment.now;
+            let light = |page: &mut PageLayout, delay: f64| {
+                if flash {
+                    page.signs.ask(&request.id, crate::display::Sign::Light { start: start + delay });
+                }
+            };
+            let Some(to) = found.filter(|d| d.offset.is_finite()) else {
+                light(page, 0.);
+                continue;
+            };
             let scroll = page.identity(to.scroll);
             let tree = &page.layout.tree;
             let (current, limit) = (position(tree, to.scroll), furthest(tree, to.scroll));
@@ -649,14 +681,20 @@ impl<H: TextHost> Mover<'_, '_, H> {
             page.flights.jumped = true;
             let (mut from, mut to_bottom) = (current, false);
             let mut timing = curve(up);
+            let mut delayed = false;
             if !animates || up {
                 self.put(page, to.scroll, end);
-                self.settle(page, &request, target, scroll)?;
+                self.settle(page, &request, target, scroll, !animates)?;
                 self.stick(page, scroll, to.sticks_to_bottom);
-                let Some(s) = page.live(scroll).filter(|_| animates) else { continue };
+                let Some(s) = page.live(scroll).filter(|_| animates) else {
+                    light(page, 0.);
+                    continue;
+                };
                 let tree = &page.layout.tree;
                 end = position(tree, s);
                 if NavigationPlan::is_settled(current, end) {
+                    light(page, 0.);
+                    self.lay_out(page)?;
                     continue;
                 }
                 let plan = NavigationPlan::new(Jump {
@@ -671,6 +709,8 @@ impl<H: TextHost> Mover<'_, '_, H> {
                     now: self.moment.now,
                 });
                 from = -plan.start(plan.far);
+                delayed = flash && plan.far;
+                light(page, if delayed { REVEAL_DURATION } else { 0. });
                 if matches!(request.aim, Aim::Centered(_) | Aim::Minimal { .. }) {
                     timing = if plan.far {
                         Curve::new(CurveKind::Bezier([0.5, 1.0 + 0.4 / 3.0, 1.0, 1.0]), REVEAL_DURATION, 0.)
@@ -686,6 +726,7 @@ impl<H: TextHost> Mover<'_, '_, H> {
             let Some(s) = page.live(scroll) else { continue };
             let shown = position(&page.layout.tree, s);
             page.flights.moving.push(Motion {
+                flash: delayed,
                 scroll,
                 target,
                 request,
@@ -723,7 +764,7 @@ impl<H: TextHost> Mover<'_, '_, H> {
             self.stick(page, motion.scroll, motion.sticks_to_bottom);
             motion.flight.shown = position(&page.layout.tree, scroll);
             if ends {
-                self.settle(page, &motion.request, motion.target, motion.scroll)?;
+                self.settle(page, &motion.request, motion.target, motion.scroll, true)?;
             } else {
                 page.flights.moving.push(motion);
                 moves_on = true;

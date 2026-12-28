@@ -94,8 +94,7 @@ final class LiveStubsTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        root = caches.appendingPathComponent("loom-live-stubs-tests/\(UUID().uuidString)")
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("loom-live-stubs-\(UUID().uuidString)")
         directory = root.appendingPathComponent("packages/Demo/Sources/Demo/Loom")
         bundled = root.appendingPathComponent("bundle/Loom")
         declarations = root.appendingPathComponent("packages/Demo/Sources/Demo/Resources/Libraries.json")

@@ -249,7 +249,7 @@ final class SearchTypingViewportTests: XCTestCase {
         let session = try make()
         _ = session.layout(in: Self.size)
         let rows = try XCTUnwrap(session.runtime.lazyForEaches.first)
-        let heights = rows.rowHeightList.filter { LayoutEngine.measured($0) }
+        let heights = rows.rowHeightList.filter { LoomRowGeometry.measured($0) }
         XCTAssertGreaterThan(Set(heights.map { Int($0.rounded()) }).count, 1)
         session.runtime.set("query", .string("plaza"))
         _ = session.layout(in: Self.size)

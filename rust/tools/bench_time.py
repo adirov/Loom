@@ -44,26 +44,26 @@ def measure_bytes(program, *args, stream=None, env=None, high_resolution=False):
     env = {**os.environ, **(env or {}), "LC_ALL": "C"}
     if sys.platform == "win32":
         return measure_windows(program, args, stream, env)
-    if sys.platform == "linux":
-        timer = shutil.which("time")
-        if not timer:
-            raise SystemExit("Install GNU time to measure elapsed time and peak RSS on Linux.")
-        with tempfile.TemporaryDirectory() as folder:
-            report = Path(folder) / "time"
+    with tempfile.TemporaryDirectory() as folder:
+        report = Path(folder) / "time"
+        if sys.platform == "linux":
+            timer = shutil.which("time")
+            if not timer:
+                raise SystemExit("Install GNU time to measure elapsed time and peak RSS on Linux.")
             result, wall = run([timer, "-f", "%e %M", "-o", str(report), "--"], program, args, stream, env)
             seconds, kib = report.read_text(encoding="ascii").split()
-        return result.stdout, result.stderr, str(wall) if high_resolution else seconds, int(kib) * 1024
+            return result.stdout, result.stderr, str(wall) if high_resolution else seconds, int(kib) * 1024
 
-    result, wall = run(["/usr/bin/time", "-l"], program, args, stream, env)
-    reports = list(re.finditer(rb"[ \t]*(\d+\.\d+) real\b", result.stderr))
-    if not reports:
+        result, wall = run(["/usr/bin/time", "-l", "-o", str(report)], program, args, stream, env)
+        timing = report.read_bytes()
+    elapsed = re.search(rb"(\d+\.\d+) real\b", timing)
+    if not elapsed:
         raise SystemExit(f"Missing elapsed time for {program}")
-    elapsed = reports[-1]
-    peak = re.search(rb"(\d+)\s+maximum resident set size", result.stderr[elapsed.end():])
+    peak = re.search(rb"(\d+)\s+maximum resident set size", timing)
     if not peak:
         raise SystemExit(f"Missing peak RSS for {program}")
     seconds = str(wall) if high_resolution else elapsed[1].decode()
-    return result.stdout, result.stderr[:elapsed.start()], seconds, int(peak[1])
+    return result.stdout, result.stderr, seconds, int(peak[1])
 
 
 def measure(program, *args):

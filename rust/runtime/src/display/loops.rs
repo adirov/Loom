@@ -9,7 +9,10 @@ pub enum LoopPart {
     Fade,
     Line,
     Shadow,
+    Border,
     Fill,
+    Mask,
+    Matrix,
 }
 
 impl LoopPart {
@@ -68,6 +71,7 @@ impl Loop {
     pub(super) fn cleanup(&self) -> Option<f64> {
         match &*self.movement {
             Movement::Finite(_, tracks) => Some(tracks.end + self.lag),
+            Movement::Keys { playing, .. } if playing.ends() && (playing.source.masks() || playing.source.turns()) => Some(playing.end() + self.lag),
             _ => None,
         }
     }
@@ -128,7 +132,9 @@ impl Loop {
     pub fn has(&self, part: LoopPart) -> bool {
         match &*self.movement {
             Movement::Finite(own, _) => part == *own,
-            Movement::Keys { playing, .. } => part == LoopPart::Line && playing.source.path.is_some()
+            Movement::Keys { playing, .. } => part == LoopPart::Mask && playing.source.masks()
+                || part == LoopPart::Matrix && playing.source.turns()
+                || part == LoopPart::Line && playing.source.path.is_some()
                 || playing.has(|channel| part.code(channel).is_some()),
         }
     }
@@ -150,6 +156,18 @@ impl Loop {
         Some((head, &path.frames, &path.segments))
     }
 
+    pub fn mask_frames(&self, size: [f64; 2]) -> Option<([f64; 4], &loom_motion::Segments, Vec<super::rect_mask::Window>)> {
+        let playing = self.keys()?;
+        let mut timing = playing.timing();
+        timing[0] += self.lag;
+        let segments = match &playing.source.round_mask {
+            Some(mask) => mask.segments()?,
+            None => playing.source.rect_mask.as_ref()?.segments(),
+        };
+        let windows = segments.keys().iter().map(|&key| playing.window(Some(key), size)).collect::<Option<_>>()?;
+        Some((timing, segments, windows))
+    }
+
     pub fn rows(&self, part: LoopPart) -> Vec<[f64; 7]> {
         let (playing, mirrored) = match &*self.movement {
             Movement::Finite(own, tracks) if *own == part => {
@@ -163,6 +181,31 @@ impl Loop {
             Movement::Keys { playing, is_mirrored } => (playing, *is_mirrored),
         };
         let mut rows = Vec::new();
+        if part == LoopPart::Matrix && let Some((frames, segments)) = playing.source.matrix_frames() {
+            let [start, duration, reverses, repeats] = playing.timing();
+            rows.push([7., 22., 0., start + self.lag, duration, reverses, repeats]);
+            let mut push = |time, frame: loom_motion::transforms::Matrix| {
+                rows.push([8., time, 3., 0., 0., 1., 1.]);
+                for chunk in frame.0.chunks(6) {
+                    let mut row = [0.; 7];
+                    row[1..=chunk.len()].copy_from_slice(chunk);
+                    rows.push(row);
+                }
+            };
+            let resolution = (duration * 480.).min(super::timing::MOST_FRAMES as f64);
+            for (pair, times) in frames.windows(2).zip(segments.keys().windows(2)) {
+                let span = times[1] - times[0];
+                let projected = [1, 3, 4, 7].iter().any(|&i| pair[0].0[i] != 0. || pair[1].0[i] != 0.);
+                let pieces = if projected { ((span * resolution).ceil() as usize).next_power_of_two() } else { 1 };
+                for step in 0..pieces {
+                    let fraction = step as f64 / pieces as f64;
+                    push(times[0] + span * fraction, pair[0].interpolated(pair[1], fraction));
+                }
+            }
+            push(1., frames[frames.len() - 1]);
+            rows[0][2] = ((rows.len() - 1) / 4) as f64;
+            return rows;
+        }
         for (channel, values, segments) in playing.source.tracks() {
             let Some(code) = part.code(channel) else { continue };
             let by = match channel {

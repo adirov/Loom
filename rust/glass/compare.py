@@ -8,6 +8,8 @@ import struct
 import subprocess
 import sys
 import tarfile
+
+from compare_runner import ProtocolError, ensure_comparisons, run_lines
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
@@ -733,23 +735,6 @@ def nan_signs_are_not_defined(line, swift, rust):
     return plain(swift) == plain(rust)
 
 
-def run_lines(program, lines):
-    results = []
-    position = 0
-    while position < len(lines):
-        rest = lines[position:]
-        done = subprocess.run([program], input="".join(line + "\n" for line in rest), text=True, capture_output=True,
-                              env=dict(os.environ, SWIFT_BACKTRACE="enable=no"))
-        text = done.stdout if done.stdout.endswith("\n") or not done.stdout else done.stdout[:done.stdout.rfind("\n") + 1]
-        produced = text.splitlines()
-        if done.returncode == 0 and len(produced) == len(rest):
-            return results + produced
-        results += produced
-        results.append(None)
-        position += len(produced) + 1
-    return results
-
-
 if args.only:
     keep = set(args.only.split(","))
     wave_cases, outline_cases, model_cases, builder_cases = ([c for c in group if c.split(" ")[0] in keep] for group in (wave_cases, outline_cases, model_cases, builder_cases))
@@ -794,6 +779,10 @@ for (program, mode), count in sorted(counts.items()):
 for line in out_of_range[:5]:
     print("outside the range that Swift takes:", line[:300])
 print(f"{total} inputs, {total - len(out_of_range)} comparisons, {len(out_of_range)} not comparable (outside the range that Swift takes, listed in out-of-range.txt), {differences} differences, {nan_equal} equal except the sign of a NaN made from two NaNs (scene packing with a NaN in the input only)")
+try:
+    ensure_comparisons(total, len(out_of_range))
+except ProtocolError as error:
+    raise SystemExit(f"ERROR: {error}") from error
 if nan_inputs:
     print(f"{nan_inputs} inputs with a rectangle with not-a-number, which drawing never makes, answer differently on this system (not counted as differences): " + ", ".join(f"{program} {mode} {count}" for (program, mode), count in sorted(nan_by_mode.items())))
 if differences:

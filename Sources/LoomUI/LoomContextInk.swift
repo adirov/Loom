@@ -305,23 +305,16 @@ public final class LoomContextInk {
         let labels: [String: LoomCoreTextBackend.Label]
     }
 
-    final class DisplayList {
+    struct DisplayList {
         private var operations: [Paint]?
+        private(set) var renders = 0
 
-        func prepare(root: Element, theme: LoomTheme, fonts: [String: LoomFont] = [:]) {
-            prepare(root: root, theme: theme, font: { spec in spec.style.flatMap { fonts[$0] } })
-        }
-
-        func prepare(root: Element, theme: LoomTheme, labels: [String: LoomCoreTextBackend.Label] = [:], font: @escaping (FontSpec) -> LoomFont?) {
+        mutating func prepare(root: Element, theme: LoomTheme, labels: [String: LoomCoreTextBackend.Label] = [:], font: @escaping (FontSpec) -> LoomFont?) {
+            renders += 1
             operations = LoomContextInk.paint(root, origin: .zero, theme: theme, fonts: TextSources(font: font, labels: labels))
         }
 
-        func snapshot() -> DisplayList? {
-            guard let operations else { return nil }
-            let result = DisplayList()
-            result.operations = operations
-            return result
-        }
+        var snapshot: DisplayList? { operations == nil ? nil : self }
 
         func image(in bounds: CGRect, scale: CGFloat, space: CGColorSpace, over previous: CGImage? = nil) -> CGImage? {
             guard space.model == .rgb, let pixels = LoomContextInk.renderPixels(in: bounds, scale: scale, over: previous),
@@ -357,35 +350,28 @@ public final class LoomContextInk {
         return LoomMarkdown.parse(style.text, bold: style.markdown != LoomMarkdown.linksOnly).string != style.text
     }
 
-    let runtime: LoomRuntime
+    let page: LoomInkPage
     private let textSystem = TextSystem(theme: .light)
     private var resources = 0
-    private let displayList = DisplayList()
+    private var displayList = DisplayList()
 
     public init(document: Document, trust: LoomTrust) {
         LoomAccessibilityDisplay.installMotionSource()
-        runtime = LoomRuntime(document: document.withoutBehaviour(), libraries: .standard, trust: trust, openSession: { [textSystem] in LoomRustSession($0, text: textSystem) })
-        runtime.restoreDeferredFlush()
+        page = LoomInkPage(document, trust, textSystem)
     }
 
     public func prepare(state: [String: Value], size: CGSize, theme: LoomTheme, fonts: [String: LoomFont], labels: [String: LoomCoreTextBackend.Label] = [:]) {
-        let resolved = resolve(state: state, theme: theme, fonts: fonts)
+        let resolved = resolve(theme: theme, fonts: fonts)
         let refonts = !textSystem.theme.sameFonts(resolved)
         if refonts || resolved.images != nil || textSystem.theme.images != nil || resolved.icons != nil || textSystem.theme.icons != nil || resolved.imageScale != textSystem.theme.imageScale { resources &+= 1 }
         textSystem.theme = resolved
-        if refonts {
-            textSystem.reset()
-            runtime.invalidateAllLayout()
-        }
-        let surface: [Value] = [.double(size.width), .double(size.height), .int(0), .int(1), .double(textSystem.scale), .int(0), .null, .int(resources)]
-        guard let page = runtime.pageSession, page.render(surface, []),
-              var reader = page.handle?.observe([.string("openingFrames")]), LoomRustPage.adoptFrame(runtime.root, &reader), reader.isAtEnd else { return }
-        let textSystem = textSystem
-        displayList.prepare(root: runtime.root, theme: resolved, labels: labels, font: { textSystem.cachedFont($0) })
+        if refonts { textSystem.reset() }
+        guard page.place(state, size, scale: textSystem.scale, resources: resources) else { return }
+        displayList.prepare(root: page.root, theme: resolved, labels: labels, font: textSystem.cachedFont)
     }
 
     public func attachmentImage() -> LoomImage? {
-        guard let operations = displayList.snapshot(), size.width > 0, size.height > 0,
+        guard let operations = displayList.snapshot, size.width > 0, size.height > 0,
               size.width.isFinite, size.height.isFinite else { return nil }
         return LoomHostInk.flippedImage(size: size) { context, rect in
             operations.draw(in: context, dirtyRect: rect)
@@ -675,7 +661,7 @@ extension LoomView {
     public func artworkImage(source: String, scale: CGFloat) -> CGImage? {
         guard scale > 0, let artwork = element(id: source) else { return nil }
         let bounds = artwork.frame.offsetBy(dx: artwork.style.offsetX, dy: artwork.style.offsetY)
-        let display = LoomContextInk.DisplayList()
+        var display = LoomContextInk.DisplayList()
         display.prepare(root: artwork, theme: theme, font: { [theme] in theme.font($0) })
         return display.image(in: bounds, scale: scale, space: LoomRasterSpace.sRGB)
     }

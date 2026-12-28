@@ -9,12 +9,9 @@ final class StepThumb {
 
     init(_ element: Element) { self.element = element }
 
-    deinit { waiting?.cancel() }
+    deinit { stopWaiting() }
 
-    func stopWaiting() {
-        waiting?.cancel()
-        waiting = nil
-    }
+    func stopWaiting() { waiting?.cancel(); waiting = nil }
 }
 
 extension Screen {
@@ -53,7 +50,7 @@ extension Screen {
         guard !e.style.disabled, !isBusy(e) else { return painter.stepThumbs[ObjectIdentifier(e)] = nil }
         guard let thumb = painter.stepThumbs[ObjectIdentifier(e)], let release = thumb.state.release(reduceMotion: reducesMotion, time: clock.now) else { return }
         moveLens(thumb, from: release.from)
-        guard release.changes else { return }
+        guard release.changes, !drawsRustPage else { return }
         thumb.waiting = (release.index, clock.schedule(LoomStepSliderMotion.applyDelay) { [weak self, weak thumb] in
             if let self, let thumb { self.report(thumb) }
         })
@@ -68,6 +65,7 @@ extension Screen {
     }
 
     public func reportSteps() {
+        if drawsRustPage && document.nodes.contains(where: { $0.kind == .stepSlider }) { hostedPointer([[.int(11)]], at: .zero, modifiers: 0) }
         for thumb in painter.stepThumbs.values { report(thumb) }
         for child in nestedScreens { child.reportSteps() }
     }

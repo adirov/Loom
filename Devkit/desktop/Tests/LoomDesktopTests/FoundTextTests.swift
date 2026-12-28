@@ -3,6 +3,7 @@
 import Foundation
 import LoomCompiler
 import LoomCore
+import LoomWireBytes
 import XCTest
 import LoomNavigation
 @testable import LoomUI
@@ -201,7 +202,7 @@ final class FoundTextTests: DesktopTextTestCase {
         XCTAssertEqual(search.status, .complete)
         XCTAssertEqual(search.matches.count, 60)
         XCTAssertEqual(screen.type.blocks.count, blocks)
-        let match = try XCTUnwrap(search.reveal(search.matches[59])), rects = view.rects(for: match)
+        let match = try XCTUnwrap(search.reveal(try XCTUnwrap(search.matches.dropFirst(59).first))), rects = view.rects(for: match)
         XCTAssertEqual(rects.count, 1)
         XCTAssertTrue(view.bounds.contains(try XCTUnwrap(rects.first)))
         let color = LoomColor(red: 1, green: 0, blue: 0, alpha: 0.2), snapshot = view.renderedTextSnapshot()
@@ -257,27 +258,35 @@ final class FoundTextTests: DesktopTextTestCase {
 
     func testMarksFollowTheRowsInRustAsInSwift() throws {
         hold(RustHostedPage.isOn, true) { RustHostedPage.isOn = $0 }
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("CheckScreens/FoundText.json.zst")
+        let bytes = try XCTUnwrap(LoomZstandard.frames(Array(Data(contentsOf: file))[...], expected: 115207))
+        let images = try JSONDecoder().decode([String: [String: Data]].self, from: Data(bytes))
+        #if os(macOS)
+        let swift = images["mac"]
+        #elseif os(Windows)
+        let swift = images["windows"]
+        #else
+        let swift = images["desktop"]
+        #endif
         let rows = "ScrollView { List(spacing: 0) { for i in range(0, 60) key i { VStack(alignment: .leading) { Text(\"row \\(i) needle\") }.frame(height: 30) } } }"
         for source in [rows, "ScrollView { VStack(alignment: .leading) { Rect().frame(width: 20, height: 60)  Text(\"needle\")  Rect().frame(width: 20, height: 400) } }"] {
             for steps in [3, 5, 9, 30] {
-                let shots = try [true, false].map { rust in
-                    RustHostedPage.isOn = rust
-                    let (view, screen, _) = try show(source), color = LoomColor(red: 1, green: 0, blue: 0, alpha: 0.4)
-                    let mark = {
-                        view.updateNow()
-                        let matches = view.renderedTextSnapshot().matches("needle")
-                        XCTAssertFalse(matches.isEmpty)
-                        XCTAssertTrue(view.setFindHighlights(matches, selected: matches.first, color: color, selectedColor: LoomColor(red: 0, green: 0, blue: 1, alpha: 0.4)))
-                    }
-                    view.onRenderedTextInvalidated = mark
-                    return try film(screen, view.frame.size, 2, steps: steps) { step in
-                        XCTAssertEqual(screen.drawsRustPage, rust)
-                        if step == 1 { mark() }
-                        if step == 4 || step == 6 { _ = screen.scroll(CGPoint(x: 20, y: 60), dx: 0, dy: -45, precise: true) }
-                        RunLoop.main.run(until: Date())
-                    }
+                let (view, screen, _) = try show(source), color = LoomColor(red: 1, green: 0, blue: 0, alpha: 0.4)
+                let mark = {
+                    view.updateNow()
+                    let matches = view.renderedTextSnapshot().matches("needle")
+                    XCTAssertFalse(matches.isEmpty)
+                    XCTAssertTrue(view.setFindHighlights(matches, selected: matches.first, color: color, selectedColor: LoomColor(red: 0, green: 0, blue: 1, alpha: 0.4)))
                 }
-                XCTAssertTrue(shots[0] == shots[1], "\(steps) \(source)")
+                view.onRenderedTextInvalidated = mark
+                let shot = try film(screen, view.frame.size, 2, steps: steps) { step in
+                    XCTAssertTrue(screen.drawsRustPage)
+                    if step == 1 { mark() }
+                    if step == 4 || step == 6 { _ = screen.scroll(CGPoint(x: 20, y: 60), dx: 0, dy: -45, precise: true) }
+                    RunLoop.main.run(until: Date())
+                }
+                let key = "marks-\(source == rows ? 1 : 0)-\(steps)"
+                XCTAssertEqual(shot, try XCTUnwrap(swift?[key]), key)
             }
         }
     }

@@ -178,6 +178,19 @@ impl Rows {
         in_place: bool,
         hint: impl Fn(usize) -> f64,
     ) {
+        if let Some(anchor) = &mut self.anchor
+            && known.len() == self.elements.len() && keys.len() == count
+        {
+            for (row, at, _) in &mut anchor.candidates {
+                if let Some(key) = known.get(*at)
+                    && let Some(next) = keys.get(*at).filter(|k| *k == key).map(|_| *at).or_else(|| keys.iter().position(|k| k == key))
+                {
+                    *row = NIL;
+                    *at = next;
+                    break;
+                }
+            }
+        }
         let laid = self.offsets.len() == self.heights.len() && self.valid;
         let steady = laid && self.heights.len() == known.len() && !known.is_empty() && count > 0;
         let middle = edit

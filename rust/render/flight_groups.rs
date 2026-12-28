@@ -113,7 +113,7 @@ impl Batch<'_> {
             super::Command::Quad(_) | super::Command::Shadow(_) => aligned,
             super::Command::Path(_) => true,
             super::Command::Group { layer, .. } => match self.list.layers.get(*layer as usize) {
-                Some(super::super::Layer::Transform(t)) => translation(*t),
+                Some(super::super::Layer::Transform(t) | super::super::Layer::Place(t)) => translation(*t),
                 Some(super::super::Layer::Clip(_)) => aligned,
                 _ => false,
             },

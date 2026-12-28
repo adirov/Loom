@@ -22,6 +22,7 @@ def compare(swift, rust):
         cases.append([topic, "999"])
     cases.extend(query.split() for query in [
         "view/VStack", "modifier/opacity", "library/audio", "library/audio.play", "ScrollView",
+        "modifier/glass", "modifier/glassGroup", "modifier/accessibility",
         "grep modifiers", "grep unlikelytermxyz", "grep view modifier",
         "search VoiceOver", "search text input", "search animation", "search clasification",
         "search slot", "search scrolling", "search list height", "search wrapping text",

@@ -107,7 +107,7 @@ fn capabilities() -> Value {
 use super::{
     completion::{self, Data},
     entries::Library,
-    index::Index,
+    index::{Index, Search},
     names::Names,
     symbols::Symbols,
     units::Units,
@@ -120,7 +120,7 @@ pub(super) struct Open {
     version: Option<i64>,
     names: OnceCell<Rc<Names>>,
     symbols: OnceCell<Rc<(Units, Symbols)>>,
-    local: Option<Rc<Local>>,
+    pub(super) local: OnceCell<Option<Rc<Local>>>,
 }
 
 pub(super) struct Local {
@@ -134,7 +134,7 @@ impl Open {
             version,
             names: OnceCell::new(),
             symbols: OnceCell::new(),
-            local: None,
+            local: OnceCell::new(),
         }
     }
     pub(super) fn names(&self) -> &Names {
@@ -199,6 +199,7 @@ pub struct Host {
     pub prelude: Option<String>,
     pub prelude_docs: String,
     pub prelude_path: Option<std::path::PathBuf>,
+    pub module_paths: BTreeMap<String, std::path::PathBuf>,
     pub manifests: Vec<Value>,
     pub strings: std::collections::HashMap<String, String>,
     pub hints: Hints,
@@ -211,6 +212,7 @@ impl Default for Host {
             prelude: None,
             prelude_docs: String::new(),
             prelude_path: None,
+            module_paths: BTreeMap::new(),
             manifests: Vec::new(),
             strings: Default::default(),
             hints: Hints::default(),
@@ -226,6 +228,7 @@ pub struct Server {
     initialized: bool,
     completions: Vec<super::index::Item>,
     indexes: Vec<(Option<Rc<Local>>, Rc<Index>)>,
+    localized_keys: OnceCell<Vec<Search>>,
     shutdown: bool,
     pub exit: Option<u8>,
     docs: BTreeMap<String, Rc<Open>>,
@@ -291,11 +294,8 @@ impl Server {
             return;
         }
         self.suspended.remove(uri);
-        let mut doc = Open::new(text.into(), version);
-        doc.local = super::navigation::file(uri)
-            .and_then(|file| super::diagnostics::local(&file, &self.environment).ok()?)
-            .map(Rc::new);
-        self.docs.insert(uri.into(), Rc::new(doc));
+        self.docs
+            .insert(uri.into(), Rc::new(Open::new(text.into(), version)));
         self.changed(uri);
     }
     fn changed(&mut self, uri: &str) {
@@ -333,7 +333,8 @@ impl Server {
             method,
             "textDocument/didSave" | "workspace/didChangeWatchedFiles"
         ) {
-            for uri in self.docs.keys() {
+            for (uri, doc) in &mut self.docs {
+                Rc::make_mut(doc).local.take();
                 if !self.dirty.contains(uri) {
                     self.dirty.push_back(uri.clone())
                 }
@@ -496,6 +497,8 @@ impl Server {
                             let nav = super::navigation::Navigation::new(
                                 &self.docs,
                                 self.prelude.clone(),
+                                &self.host.module_paths,
+                                &self.environment.modules,
                             );
                             if method == "textDocument/definition" {
                                 nav.definition(uri, offset)
@@ -553,6 +556,11 @@ impl Server {
         if let Some((_, index)) = self.indexes.iter().find(|(known, _)| is_same(known)) {
             return index.clone();
         }
+        self.indexes.retain(|(known, _)| {
+            known
+                .as_ref()
+                .is_none_or(|entry| Rc::strong_count(entry) > 1)
+        });
         let mut manifests = BTreeMap::new();
         catalog::with(|c| {
             let own = c.manifests.iter().chain(&self.host.manifests);
@@ -568,12 +576,32 @@ impl Server {
         index
     }
 
+    fn localized_keys(&self) -> &[Search] {
+        self.localized_keys.get_or_init(|| {
+            let mut keys: Vec<_> = self.host.strings.keys().collect();
+            keys.sort_by(|a, b| loom_strings::order(a, b));
+            keys.into_iter().map(|key| Search::new(key)).collect()
+        })
+    }
+
     fn with_data<T>(&mut self, uri: &str, offset: usize, answer: impl FnOnce(&Data<'_>) -> T) -> T {
         let doc = self.docs[uri].clone();
-        let index = self.index(doc.local.as_ref());
         let file = super::navigation::file(uri);
+        let local = doc.local.get_or_init(|| {
+            file.as_deref()
+                .and_then(|path| super::diagnostics::local(path, &self.environment).ok()?)
+                .map(Rc::new)
+        });
+        let index = self.index(local.as_ref());
         let resolve = |name: &str, from: Option<&str>| {
-            super::diagnostics::resolve(file.as_deref(), &self.docs, &self.environment, name, from)
+            super::diagnostics::resolve(
+                file.as_deref(),
+                &self.docs,
+                &self.environment,
+                &self.host,
+                name,
+                from,
+            )
         };
         let has_modules =
             super::diagnostics::has_modules(file.as_deref(), doc.text.as_str(), &self.environment);
@@ -584,14 +612,15 @@ impl Server {
             symbols,
             index: &index,
             hints: &self.host.hints,
+            localized_keys: &|| self.localized_keys(),
             trust: self.environment.trust,
             prelude: self.environment.prelude.as_ref(),
-            libraries: doc
-                .local
+            libraries: local
                 .as_ref()
                 .map_or(&self.environment.libraries, |l| &l.libraries),
             modules: &self.environment.modules,
-            resolver: if has_modules { Some(&resolve) } else { None },
+            resolver: &resolve,
+            has_modules,
             source_id: file.as_deref().and_then(std::path::Path::to_str),
             cursor: offset,
             byte: doc.text.byte_at(offset),
@@ -646,6 +675,7 @@ impl Server {
             self.reports.insert(source, next);
         }
         for uri in touched {
+            let current = self.revisions.get(&uri).copied();
             let mut seen = HashSet::new();
             let mut list = Vec::new();
             for report in self.reports.get(&uri).into_iter().chain(
@@ -654,7 +684,9 @@ impl Server {
                     .filter(|(key, _)| *key != &uri)
                     .map(|(_, r)| r),
             ) {
-                if let Some((_, issues)) = report.get(&uri) {
+                if let Some((revision, issues)) = report.get(&uri)
+                    && *revision == current
+                {
                     for issue in issues {
                         let start = issue.field("range").field("start");
                         let key = (
@@ -702,7 +734,7 @@ impl Server {
                 doc,
                 &self.docs,
                 &self.environment,
-                &self.host.strings,
+                &self.host,
                 self.prelude_error.as_ref(),
             );
             self.publish_report(uri, found, stops)

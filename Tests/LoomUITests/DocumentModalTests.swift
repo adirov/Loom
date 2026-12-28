@@ -102,6 +102,7 @@ final class DocumentModalTests: XCTestCase {
         window.key = true
         let root = try XCTUnwrap(window.contentView)
         let form = LoomView(document: try LoomCompiler.compile("""
+        on key(name) { emit("bad") }
         state name = ""
         TextField("Name", text: $name).frame(width: 160, height: 24).id("name")
         """), frame: root.bounds, trust: .app)
@@ -114,6 +115,7 @@ final class DocumentModalTests: XCTestCase {
         below.show()
         let top = LoomDocumentModal(content: second, window: window, animated: false)
         top.show()
+        XCTAssertFalse(form.handleTaking("key", [.string("escape")]))
         XCTAssertTrue(window.firstResponder === second.view)
         close(top)
         XCTAssertTrue(window.firstResponder === first.view)
@@ -124,8 +126,14 @@ final class DocumentModalTests: XCTestCase {
 
     func testContentResizeBeforeAndAfterShowingModalChrome() throws {
         let window = window(height: 1000), content = try content(width: 360, height: 200, header: 36)
+        let action = LoomView(document: try LoomCompiler.compile(#"Rect().fill(.accent).fillWidth().fillHeight().onTap { emit("chosen") }.id("primary")"#), theme: .light, frame: CGRect(x: 0, y: 0, width: 160, height: 44), trust: .app)
+        var calls: [String] = []
+        action.onEmit = { name, _ in calls.append(name) }
+        content.view.addSubview(action)
+        let below = LoomDocumentModal(content: try self.content(), window: window, animated: false)
+        below.show()
         let modal = LoomDocumentModal(content: content, window: window, animated: false)
-        defer { close(modal) }
+        defer { close(modal); close(below) }
         for height: CGFloat in [727, 871] {
             let page = CGRect(x: 0, y: 0, width: 360, height: height + 36)
             modal.resize(to: CGSize(width: 360, height: height), animated: height == 871)
@@ -136,6 +144,14 @@ final class DocumentModalTests: XCTestCase {
             XCTAssertEqual(modal.rootView.containerFrame, page)
             XCTAssertEqual(modal.rootView.containerHost.frame, page)
             XCTAssertEqual(content.view.frame, page)
+            action.updateNow()
+            action.rustPage?.flushPendingSync()
+            XCTAssertEqual(action.rustPage?.isLive, true)
+            let frame = try XCTUnwrap(action.visiblePopoverAnchor("primary")), point = CGPoint(x: frame.midX, y: frame.midY)
+            XCTAssertTrue(window.contentView?.hitTest(action.convert(point, to: nil)) === action)
+            send(height == 727 ? .leftMouseDown : .leftMouseUp, to: action, point, at: ProcessInfo.processInfo.systemUptime)
+            XCTAssertEqual(calls, height == 727 ? [] : ["chosen"])
+            XCTAssertTrue(content.actions.isEmpty)
             XCTAssertTrue(window.contentView?.hitTest(content.view.convert(CGPoint(x: page.midX, y: page.midY), to: nil)) === content.view)
         }
     }

@@ -54,7 +54,7 @@ fn a_late_title_is_rasterized_at_its_layout_width_throughout_the_animation() {
 fn playing(handle: u64) -> Vec<(u32, Vec<[f64; 7]>)> {
     let state = crate::find::<Mutex<Presenter>>(handle).unwrap();
     let state = state.lock().unwrap();
-    let rows = |node: &Node| node.looped.as_ref().map_or_else(Vec::new, |looped| looped.0.rows(looped.1));
+    let rows = |node: &Node| node.looped.as_ref().map_or_else(Vec::new, |looped| node.loop_rows(&looped.0, looped.1));
     let mut all: Vec<_> = state.previous.nodes.iter().map(|(_, node)| (node.style.kind, rows(node))).filter(|(_, rows)| !rows.is_empty()).collect();
     all.sort_by_key(|(kind, _)| *kind);
     all
@@ -879,6 +879,7 @@ fn changing_prepared_content_waits_only_for_the_deadline() {
         (r#"Text(on ? "1120" : "1119").counter()"#, loom_motion::COUNTER_ROLL.duration),
         (r#"Text(on ? "new" : "old").contentTransition("push")"#, 0.22),
         (r#"ZStack { if on { Text("new") } else { Text("old") } }.contentTransition("fade")"#, 0.18),
+        (r#"ZStack { if on { Text("new") } else { Text("old") } }.contentTransition("flip")"#, 0.4),
     ] {
         let page = hosted_page(&format!("state on = false\n{body}"));
         let display = open().id;
@@ -921,5 +922,166 @@ fn a_third_image_replaces_the_fade_deadline_without_extra_presents() {
     }
     later(page, 1.76);
     resting(page, f64::INFINITY);
+    assert!(crate::free(display) && crate::free(page));
+}
+
+#[test]
+fn a_sent_row_keeps_one_clock_across_the_overlay_and_a_second_flight() {
+    let doc = motion_tests::test_document(r#"
+        state second = false
+        VStack {
+            ZStack { Rect().fill(.white).frame(width: 100, height: 70) }
+              .keyframes(x: [30, 0], y: [50, 0], scaleX: [0.6, 1], scaleY: [0.7, 1],
+                maskRect: [[5, 8, 60, 40], [-10000, -10000, 20000, 20000]], duration: 0.67, since: 9.9)
+            if second {
+                Rect().fill(.white).frame(width: 110, height: 50)
+                  .keyframes(x: [10, 0], maskRect: [[10, 0, 30, 10], [0, 0, 80, 40]], duration: 0.67, since: 10.2)
+            }
+        }"#);
+    let page = motion_tests::hosted(crate::page::host::tests::hosted_document(&doc, 1));
+    let id = open().id;
+    let check = |starts: &[f64]| {
+        present(id, page, 2., 0, accept).unwrap();
+        assert!(!moves_on(page));
+        let tracks = playing(id);
+        assert_eq!(tracks.len(), starts.len() * 2, "{tracks:?}");
+        for &start in starts {
+            for kind in [4, 6] {
+                let rows = &tracks.iter().find(|(k, rows)| *k == kind && rows[0][3] == start).unwrap().1;
+                assert!(rows.iter().filter(|r| r[0] == 7.).all(|r| r[3] == start && r[4] == 0.67));
+                if kind == 4 {
+                    assert_eq!([rows[0][1], rows[5][1]], [20., 21.]);
+                    assert_eq!(rows[4], rows[9]);
+                    assert!(rows[4][3] > 0. && rows[4][4] > 0.);
+                }
+            }
+        }
+    };
+    later(page, 10.);
+    check(&[9.9]);
+    let row = crate::with_page_snapshot(page, |s| s.session.instances()[1].node.0).unwrap();
+    super::route(id, page, 0, Some((row, 0))).unwrap();
+    check(&[9.9]);
+    motion_tests::change(page, 10.2, true);
+    check(&[9.9, 10.2]);
+    motion_tests::change(page, 10.4, false);
+    check(&[9.9]);
+    super::route(id, page, 0, None).unwrap();
+    later(page, 10.58);
+    check(&[]);
+    let presenter = crate::find::<Mutex<Presenter>>(id).unwrap();
+    assert!(presenter.lock().unwrap().previous.nodes.iter().all(|(_, node)| node.style.kind != 4));
+    assert!(crate::free(id) && crate::free(page));
+}
+
+#[test]
+fn rounded_clips_and_even_odd_cutouts_keep_their_curve_and_final_shape() {
+    for (invert, kind, keys) in [(false, 4, vec![20, 21, 18]), (true, 21, vec![14])] {
+        let page = motion_tests::hosted(motion_tests::test_page(&format!(r#"
+            Rect().frame(width: 120, height: 80).fill(.white)
+                .keyframes(maskWidth: [20, 80], maskHeight: [20, 80], maskRadius: [10, 40],
+                    maskX: [-15, 0], maskInvert: {invert}, maskCurve: "circular", curve: [0.22, 1, 0.36, 1],
+                    duration: 0.6, since: 10)
+        "#)));
+        let id = open().id;
+        later(page, 10.1);
+        present(id, page, 2., 0, accept).unwrap();
+        assert!(!moves_on(page));
+        let playing_now = playing(id);
+        let rows = &playing_now.iter().find(|(k, _)| *k == kind).unwrap().1;
+        assert_eq!(rows.iter().filter(|r| r[0] == 7.).map(|r| r[1] as u8).collect::<Vec<_>>(), keys);
+        assert_eq!(rows[1][3..], [0.22_f32, 1., 0.36, 1.].map(f64::from));
+        assert_eq!(motion_tests::schedule(page), (false, 10.6));
+        later(page, 10.61);
+        present(id, page, 2., 0, accept).unwrap();
+        assert!(playing(id).is_empty());
+        assert!(crate::find::<Mutex<Presenter>>(id).unwrap().lock().unwrap().previous.nodes.iter().any(|(_, n)| n.style.kind == kind));
+        assert!(crate::free(id) && crate::free(page));
+    }
+}
+
+#[test]
+fn a_projected_card_hands_over_its_plane_clip_and_opacity() {
+    let page = motion_tests::hosted(motion_tests::test_page(r#"
+        Rect().frame(width: 128, height: 80).fill(.white)
+            .keyframes(matrix: [[0.8,0.1,0,0.0004,-0.1,0.7,0,0.0007,0,0,1,0,32,16,0,1],
+                                [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]],
+                       opacity: [0.5,1], maskRect: [[-10000,20,20000,10000],[-10000,-10000,20000,20000]],
+                       duration: 0.67, since: 10)
+    "#));
+    let id = open().id;
+    later(page, 10.15);
+    present(id, page, 2., 0, accept).unwrap();
+    assert!(!moves_on(page));
+    let tracks = playing(id);
+    assert_eq!(tracks.iter().map(|(k, _)| *k).collect::<Vec<_>>(), [4, 5, 24]);
+    assert!(tracks.iter().all(|(_, rows)| rows[0][3..5] == [10., 0.67]));
+    let matrix = &tracks[2].1;
+    assert_eq!(matrix[0][1], 22.);
+    assert_eq!(matrix[4][1..5], [32., 16., 0., 1.]);
+    later(page, 10.68);
+    present(id, page, 2., 0, accept).unwrap();
+    assert!(playing(id).is_empty());
+    assert!(crate::free(id) && crate::free(page));
+}
+
+#[test]
+fn border_and_shadow_retarget_from_the_live_value() {
+    for (style, paths) in [
+        (r##"border(on ? "#00ff00" : "#ff0000", on ? 10 : 2)"##, &[25, 26][..]),
+        (r##"shadow(color: "#ff0000", radius: on ? 12 : 4, x: on ? 24 : 0, y: on ? 12 : 4, opacity: on ? 0.75 : 0.25, path: true)"##, &[16, 23, 24][..]),
+    ] {
+        let page = hosted_page(&format!("state on = false\nRect().fill(.white).frame(width: 128, height: 80).{style}.animation(duration: 0.5, curve: \"linear\")"));
+        let id = open().id;
+        present(id, page, 2., 0, accept).unwrap();
+        for (at, enabled) in [(10., true), (10.25, false)] {
+            motion_tests::change(page, at, enabled);
+            present(id, page, 2., 0, accept).unwrap();
+            assert!(!moves_on(page));
+            assert_eq!(motion_tests::schedule(page), (false, at + 0.5));
+            let tracks = playing(id);
+            assert_eq!(tracks.len(), 1, "{style}");
+            let rows = &tracks[0].1;
+            assert_eq!(rows.iter().filter(|r| r[0] == 7.).map(|r| r[1] as u8).collect::<Vec<_>>(), paths);
+            if !enabled {
+                assert!((rows[1][2] - if paths[0] == 25 { 6. } else { 0.5 }).abs() < 1e-5);
+            }
+        }
+        later(page, 10.76);
+        resting(page, f64::INFINITY);
+        assert!(crate::free(id) && crate::free(page));
+    }
+}
+
+#[test]
+fn native_roll_keeps_the_media_start_and_retires_the_digits_together() {
+    let doc = motion_tests::test_document(r#"
+        state on = false
+        Text("€123").roll(at: on ? 10 : 0, delay: 0.1, duration: 0.6, turns: 2)
+    "#);
+    let page = motion_tests::hosted(crate::page::host::tests::hosted_document(&doc, 14));
+    let display = super::open_with_controls(true).id;
+    motion_tests::change(page, 10.2, true);
+    assert!(moves_on(page));
+    assert_eq!(present(display, page, 2., 0, accept), Some(1));
+    resting(page, 10.7);
+    let labels = || {
+        let state = crate::find::<Mutex<Presenter>>(display).unwrap();
+        let state = state.lock().unwrap();
+        let nodes = &state.previous.nodes;
+        for (_, n) in nodes.iter().filter(|(_, n)| n.style.kind == 6) {
+            assert_eq!(&n.style.radii[2..], &[1., 10.1]);
+            let (track, part) = n.looped.as_deref().unwrap();
+            assert_eq!(n.loop_rows(track, *part).iter().filter(|row| row[0] == 7.).count(), 4);
+        }
+        nodes.iter().filter(|(_, n)| n.style.kind == 9).map(|(_, n)| n.name.as_str()).collect::<String>()
+    };
+    assert_eq!(labels(), "€010123456789012012345678901234567890123");
+    later(page, 10.4);
+    assert_eq!(present(display, page, 2., 0, accept), Some(0));
+    later(page, 10.71);
+    resting(page, f64::INFINITY);
+    assert_eq!(present(display, page, 2., 0, accept), Some(1));
+    assert_eq!(labels(), "€123");
     assert!(crate::free(display) && crate::free(page));
 }

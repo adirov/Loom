@@ -5,7 +5,7 @@ use super::segments::segments;
 use super::time_fields::word;
 use super::{AccessNode, Role, items, key, trim_text};
 use crate::display::Scene;
-use crate::layout::page::PageLayout;
+use crate::layout::page::{PageLayout, TextHost};
 use crate::layout::tree::Kind;
 use crate::model::{Frame, Trust, Value};
 use crate::session::Session;
@@ -58,6 +58,7 @@ pub struct Told {
     pub link: Option<String>,
     pub media: Option<String>,
     pub is_enabled: bool,
+    pub is_focused: bool,
     pub on: Option<bool>,
     pub is_selected: Option<bool>,
     pub range: Option<[f64; 3]>,
@@ -80,10 +81,12 @@ pub(crate) struct Teller<'a, 'd, P> {
 }
 
 impl<P: ToldPlaces> Teller<'_, '_, P> {
-    pub fn tell(&self, nodes: &[AccessNode]) -> Result<Option<Vec<Told>>> {
+    pub fn tell(&self, nodes: &[AccessNode], text: &mut impl TextHost) -> Result<Option<Vec<Told>>> {
         let mut rows = Vec::with_capacity(nodes.len());
         for node in nodes {
-            if !self.tell_node(node, &mut rows)? {
+            if matches!(node.role, Role::TimePicker | Role::CodeField) {
+                self.tell_fields(node, &mut rows, text)?;
+            } else if !self.tell_node(node, &mut rows)? {
                 return Ok(None);
             }
         }
@@ -176,6 +179,7 @@ impl<P: ToldPlaces> Teller<'_, '_, P> {
             Role::TabGroup => ToldRole::TabGroup,
             Role::RadioGroup => ToldRole::RadioGroup,
             Role::ScrollBar => ToldRole::ScrollBar,
+            Role::TextField if kind == Kind::KeyEntry => ToldRole::Field,
             Role::TextField if super::is_secret(self.session, node.instance)? => ToldRole::Secret,
             Role::TextField if kind == Kind::SearchField => ToldRole::Search,
             Role::TextField if kind == Kind::TextField && self.number(node.instance, crate::controls::field_label::LINE_LIMIT)?.is_some_and(|n| n > 1.) => ToldRole::Area,
@@ -197,14 +201,69 @@ impl<P: ToldPlaces> Teller<'_, '_, P> {
     fn range(&self, node: &AccessNode, kind: Kind) -> Result<Option<[f64; 3]>> {
         if kind == Kind::StepSlider {
             let last_step = items(self.session.values(), self.value(node.instance, key::STEPS)?)?.len().saturating_sub(1) as f64;
-            let props = properties(self.session, node.instance)?;
-            let held = props.iter().rev().find(|p| matches!(p.key, key::VALUE | key::BINDING) && p.action.is_none());
-            let value = held.and_then(|p| self.session.values().double(p.value)).filter(|value| value.is_finite());
-            return Ok(Some([value.unwrap_or(0.).round().clamp(0., last_step), 0., last_step]));
+            return Ok(Some([node.number.unwrap_or(0.), 0., last_step]));
         }
         let Some(number) = node.number else { return Ok(None) };
         let ends = if kind == Kind::Slider { [self.number(node.instance, MIN_VALUE)?, self.number(node.instance, MAX_VALUE)?] } else { [None; 2] };
         Ok(Some([number, ends[0].unwrap_or(0.), ends[1].unwrap_or(1.)]))
+    }
+
+    fn tell_fields(&self, node: &AccessNode, rows: &mut Vec<Told>, text: &mut impl TextHost) -> Result<()> {
+        let instance = node.instance;
+        let protected = super::is_secret(self.session, instance)?;
+        let start = rows.len();
+        rows.push(Told {
+            instance,
+            role: ToldRole::Group,
+            frame: self.part_frame(instance, None)?,
+            label: node.label.clone(),
+            value: if protected { String::new() } else { node.value.clone().unwrap_or_default() },
+            help: node.help.clone(),
+            is_enabled: node.enabled,
+            allowed: Allowed::REVEAL,
+            ..Told::default()
+        });
+        if node.role == Role::TimePicker {
+            let fields = super::time_fields(self.session, self.layout, node)?;
+            let frames = super::time_frames(self.session, self.layout, node, text)?;
+            for (i, (field, frame)) in fields.items.into_iter().zip(frames).enumerate() {
+                rows.push(Told {
+                    instance,
+                    part: i as u32 + 1,
+                    role: ToldRole::Slider,
+                    frame: self.part_frame(instance, Some(frame))?,
+                    label: field.label,
+                    value: field.value.to_string(),
+                    range: Some([field.value as f64, 0., field.limit as f64]),
+                    is_enabled: node.enabled,
+                    is_focused: field.is_focused,
+                    allowed: fields.allowed,
+                    ..Told::default()
+                });
+            }
+        } else {
+            let cells = super::code_cells(self.session, self.layout, node)?;
+            for (i, cell) in cells.items.into_iter().enumerate() {
+                rows.push(Told {
+                    instance,
+                    part: i as u32 + 1,
+                    role: ToldRole::Field,
+                    frame: self.part_frame(instance, Some(cell.frame))?,
+                    label: cell.label,
+                    value: cell.value.filter(|_| !protected).map(|v| v.to_string()).unwrap_or_default(),
+                    is_enabled: node.enabled,
+                    is_focused: cell.is_focused,
+                    allowed: cells.allowed,
+                    ..Told::default()
+                });
+            }
+        }
+        if waits(self.session, instance)? {
+            for row in &mut rows[start..] {
+                self.wait(row, self.layout.layout.tree.n(node.element).kind);
+            }
+        }
+        Ok(())
     }
 
     fn tell_node(&self, node: &AccessNode, rows: &mut Vec<Told>) -> Result<bool> {
@@ -276,7 +335,7 @@ impl<P: ToldPlaces> Teller<'_, '_, P> {
             allowed: allowed(self.session, node)?,
             ..Told::default()
         };
-        if role == ToldRole::Secret { row.value.clear(); }
+        if role == ToldRole::Secret || kind == Kind::KeyEntry && super::is_secret(self.session, instance)? { row.value.clear(); }
         if kind == Kind::TokenField && node.role == Role::TextField {
             let Some(frames) = self.layout.token_frames(self.session, instance) else { return Ok(false) };
             row.frame = self.part_frame(instance, Some(frames.input))?;

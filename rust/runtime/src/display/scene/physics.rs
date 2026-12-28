@@ -55,6 +55,8 @@ pub(in crate::display) struct Config {
     gravity: V2,
     bounds: bool,
     paused: bool,
+    continuous: bool,
+    inertia: f32,
     hz: i64,
     substeps: i32,
     time_scale: f64,
@@ -63,6 +65,12 @@ pub(in crate::display) struct Config {
 }
 
 impl Config {
+    pub(super) fn focused(&self, focused: bool) -> Self {
+        let mut config = self.clone();
+        config.paused |= config.continuous && !focused;
+        config
+    }
+
     pub(in crate::display) fn read(f: &Fields<'_>) -> Result<Self> {
         Ok(Self {
             scale: f
@@ -74,6 +82,8 @@ impl Config {
                 .map_or(1, |v| v.abs().clamp(1., 9_007_199_254_740_991.) as u64),
             bounds: flag(f, "bounds", true)?,
             paused: flag(f, "paused", false)?,
+            continuous: flag(f, "continuous", false)?,
+            inertia: number(f, "inertia", 0., 0., 1.)?,
             pairs: events::Pairs::read(f)?,
             layers: Layers::read(f.find("layers")?, f.values)?,
             hz: number(f, "hz", 120., 30., 240.)?.round() as i64,
@@ -102,6 +112,7 @@ enum Shape {
 pub(in crate::display) struct Body {
     kind: BodyType,
     drag: bool,
+    break_impulse: f32,
     platformer: Option<platformer::Spec>,
     shape: Option<Shape>,
     radius: Option<f32>,
@@ -143,6 +154,7 @@ impl Body {
         Ok(Self {
             kind,
             drag: flag(f, "drag", false)?,
+            break_impulse: number(f, "breakImpulse", f32::from(name.text() == Some("breakable")), 0., 1e6)?,
             platformer: if name.text() == Some("platformer") { Some(platformer::Spec::read(f)?) } else { None },
             shape: shape.text().map(|name| match name {
                 "circle" => Shape::Circle,
@@ -221,6 +233,9 @@ pub(super) struct Item {
 pub(crate) struct Simulations {
     worlds: Map<InstanceId, Box<Simulation>>,
     order: Vec<InstanceId>,
+    pub(super) changed: bool,
+    updates: u64,
+    last_read: Map<u32, (u64, f64)>,
     first: Option<InstanceId>,
     primary: Option<InstanceId>,
     pub heard: events::Heard,
@@ -276,10 +291,41 @@ impl super::Scene {
         })
     }
 
+    pub(crate) fn physics_changed(&self) -> bool {
+        self.simulations.lock().is_ok_and(|s| s.changed)
+    }
+
     pub(crate) fn host_physics_moving(&self) -> bool {
         self.simulations.lock().is_ok_and(|sims| {
             sims.host_tick && sims.primary.and_then(|id| sims.worlds.get(&id))
                 .is_some_and(|sim| !sim.config.paused && sim.config.time_scale > 0.)
+        })
+    }
+
+    pub fn physics_stats(&self) -> Option<(usize, usize, i64, u64, bool, bool)> {
+        let sims = self.simulations.lock().ok()?;
+        let sim = sims.primary.and_then(|id| sims.worlds.get(&id));
+        Some((
+            sims.worlds.len(), sim.map_or(0, |s| s.world.body_count()),
+            sim.map_or(0, |s| s.clock.steps()), sims.updates,
+            sims.worlds.values().any(|s| s.grab.is_some()),
+            sims.worlds.values().any(|s| s.active()),
+        ))
+    }
+
+    pub fn broken_body(&self, id: InstanceId) -> bool {
+        self.simulations.lock().is_ok_and(|sims| sims.worlds.values().any(|s| s.shattered.contains_key(&id)))
+    }
+
+    pub fn body_pose(&self, id: InstanceId) -> Option<[f64; 4]> {
+        self.simulations.lock().ok()?.worlds.values().find_map(|sim| {
+            if let Some(member) = sim.members.get(&id) {
+                let pose = sim.world.interpolated_transform(member.id, sim.shown_alpha);
+                let dx = f64::from(pose.p.x) * f64::from(sim.config.scale) - member.layout[0];
+                let dy = f64::from(pose.p.y) * f64::from(sim.config.scale) - member.layout[1];
+                return Some([dx, dy, pose.q.x.into(), pose.q.y.into()]);
+            }
+            sim.softs.iter().find(|soft| soft.id == id).map(|soft| [soft.shift[0], soft.shift[1], 1., 0.])
         })
     }
 
@@ -301,6 +347,8 @@ struct Simulation {
     tick_every: i64,
     time: f64,
     members: Map<InstanceId, Member>,
+    fragile: Map<i32, (InstanceId, f32)>,
+    shattered: Map<InstanceId, (Body, bool)>,
     drawn: bool,
     reset_pending: bool,
     joints: usize,
@@ -322,6 +370,7 @@ struct Simulation {
     grab: Option<grab::Grab>,
     confetti: confetti::Confetti,
     shown_alpha: f32,
+    scroll: Option<[f64; 2]>,
     started: bool,
 }
 
@@ -357,6 +406,7 @@ impl Simulations {
             return;
         }
         let size = [frame.width, frame.height];
+        self.updates = self.updates.wrapping_add(1);
         self.first.get_or_insert(id);
         if !self.order.contains(&id) {
             self.order.push(id);
@@ -365,6 +415,10 @@ impl Simulations {
             .worlds
             .entry(id)
             .or_insert_with(|| Box::new(Simulation::new(config.clone(), size, trust, time)));
+        if sim.config.paused != config.paused {
+            sim.config.paused = config.paused;
+            sim.time = time;
+        }
         if sim.reset_pending || sim.config != config || sim.size != size || time < sim.time {
             **sim = Simulation::new(config, size, trust, time);
         }
@@ -379,6 +433,36 @@ impl Simulations {
         } else if sim.started && !sim.config.paused {
             sim.show();
         }
+    }
+
+    pub(super) fn follow_scroll(&mut self, id: InstanceId, tree: &crate::layout::tree::Tree, mut at: u32) {
+        let Some(sim) = self.worlds.get_mut(&id).filter(|s| s.config.inertia > 0.) else { return };
+        let mut offset = [0.; 2];
+        while at != crate::layout::tree::NIL {
+            let here = tree.offset(at);
+            offset[0] += here.x;
+            offset[1] += here.y;
+            at = tree.n(at).parent;
+        }
+        let Some(old) = sim.scroll.replace(offset) else { return };
+        if old == offset { return; }
+        let delta = |i: usize| ((offset[i] - old[i]) * f64::from(sim.config.inertia)).clamp(-40., 40.) as f32;
+        let shift = V2::new(delta(0), delta(1)) / sim.config.scale;
+        for m in sim.members.values().filter(|m| m.body.kind == BodyType::Dynamic && m.links.is_some()) {
+            sim.world.set_transform(m.id, sim.world.position(m.id) + shift, sim.world.angle(m.id));
+            sim.world.wake(m.id);
+        }
+    }
+
+    pub(super) fn skips(&mut self, world: InstanceId, id: InstanceId, body: &Body) -> bool {
+        let Some(sim) = self.worlds.get_mut(&world) else { return false };
+        let Some((old, drawn)) = sim.shattered.get_mut(&id) else { return false };
+        if old != body {
+            sim.shattered.remove(&id);
+            return false;
+        }
+        *drawn = true;
+        true
     }
 
     pub(super) fn place(
@@ -465,14 +549,14 @@ impl Simulations {
                 return false;
             }
             sim.release();
+            sim.shattered.retain(|_, (_, drawn)| std::mem::take(drawn));
             for m in sim.members.values_mut() {
                 m.drawn = false;
             }
             for soft in &mut sim.softs {
                 soft.drawn = false;
             }
-            let active = !sim.config.paused
-                && (sim.world.awake_body_count() > 0 || sim.softs_move() || sim.heard.keeps_time() || sim.held != Default::default() || !sim.drives.is_empty() || sim.confetti.active());
+            let active = sim.active();
             if active {
                 sim.started = true;
             }
@@ -485,6 +569,12 @@ impl Simulations {
 }
 
 impl Simulation {
+    fn active(&self) -> bool {
+        !self.config.paused && (self.world.awake_body_count() > 0 || self.softs_move()
+            || self.heard.keeps_time() || self.held != Default::default()
+            || !self.drives.is_empty() || self.confetti.active())
+    }
+
     fn wind(&mut self, time: f64) -> Option<(i64, f64)> {
         let past = time - std::mem::replace(&mut self.time, time);
         if self.config.paused || past <= 0. {
@@ -586,6 +676,8 @@ impl Simulation {
             clock,
             time,
             members: Map::default(),
+            fragile: Map::default(),
+            shattered: Map::default(),
             drawn: true,
             reset_pending: false,
             joints: 0,
@@ -602,6 +694,7 @@ impl Simulation {
             drives: Default::default(),
             arrivals: Vec::new(),
             grab: None,
+            scroll: None,
             confetti: confetti::Confetti::new(trust, config.seed),
             shown_alpha: 1.,
             started: false,
@@ -625,6 +718,7 @@ impl Simulation {
             self.release_grab();
         }
         if let Some(m) = self.members.remove(&id) {
+            self.fragile.remove(&m.id);
             self.drives.remove(&m.id);
             self.controllers.remove(m.id);
             self.untie(|owner, target| owner == m.id || target == Some(m.id));
@@ -675,6 +769,7 @@ impl Simulation {
         }
         self.order += 1;
         self.untied |= links.is_some();
+        if body.break_impulse > 0. { self.fragile.insert(id, (key, body.break_impulse)); }
         self.members.insert(key, Member {
             id,
             order: self.order,
@@ -723,6 +818,8 @@ mod tests {
             scale: 50.,
             bounds: false,
             paused: false,
+            continuous: false,
+            inertia: 0.,
             hz: 120,
             substeps: 4,
             tick_hz: 30.,
@@ -735,6 +832,7 @@ mod tests {
         Body {
             kind: BodyType::Dynamic,
             drag: false,
+            break_impulse: 0.,
             platformer: None,
             shape: Some(Shape::Rounded),
             radius: Some(2.),

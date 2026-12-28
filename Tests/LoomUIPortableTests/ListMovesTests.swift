@@ -6,7 +6,7 @@ import XCTest
 final class ListMovesTests: XCTestCase {
     private final class Page {
         let runtime: LoomRuntime
-        private let engine = LayoutEngine(measurer: ZeroTextMeasurer())
+        private let engine = LoomHostLayout(measurer: ZeroTextMeasurer())
         var scroll: Element { runtime.root }
         let top: CGFloat = 15
 
@@ -24,7 +24,7 @@ final class ListMovesTests: XCTestCase {
             let moves = runtime.flush().lazyRowMoves
             for list in runtime.lazyForEaches { for index in 0..<list.rowCount { runtime.realize(list, row: index) } }
             _ = runtime.flush()
-            engine.layout(runtime.root, in: CGSize(width: 200, height: 100))
+            engine.placePage(runtime, in: CGSize(width: 200, height: 100))
             return moves
         }
 

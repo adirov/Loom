@@ -679,8 +679,8 @@ final class ChartMathTests: XCTestCase {
         XCTAssertEqual(doc, decoded)
 
         let runtime = LoomRuntime(document: decoded)
-        let layout = LayoutEngine(measurer: FixedMeasurer())
-        layout.layout(runtime.root, in: CGSize(width: 360, height: 600))
+        let layout = LoomHostLayout(measurer: FixedMeasurer())
+        layout.placePage(runtime, in: CGSize(width: 360, height: 600))
         _ = runtime.flush()
 
         let stack = runtime.root!

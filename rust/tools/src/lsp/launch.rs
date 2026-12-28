@@ -8,6 +8,7 @@ use crate::{
     check::Environment,
     json,
     protocol::Fields,
+    runner::strings,
 };
 use loom_compiler::libraries::{Libraries, Library};
 use std::io;
@@ -83,6 +84,7 @@ impl Launch {
         let config = parsed.environment_from(base, |_, raw| host.manifests.push(raw.clone()))?;
         if let Some(profile) = config.profile {
             host.name = profile.name;
+            host.module_paths = profile.module_paths;
             host.prelude_docs = profile.prelude_docs.unwrap_or_default();
         }
         if let Some((path, source)) = config.prelude {
@@ -92,9 +94,12 @@ impl Launch {
         if let Some(root) = config
             .root
             .or_else(|| self.host.string("root").map(Into::into))
-            && let Some(path) = self.host.string("strings")
         {
-            host.strings = crate::runner::strings::load(&root.join(path)).unwrap_or_default();
+            if let Some(path) = self.host.string("strings") {
+                host.strings = strings::load(&root.join(path)).unwrap_or_default();
+            } else if host.name == "Telegram" {
+                host.strings = strings::telegram(&root);
+            }
         }
         Ok(Server::new(config.env, host))
     }

@@ -768,7 +768,7 @@ fn rasterize(system: &WindowTextSystem, label: Label, scratch: &mut LabelScratch
         underline: None,
         strikethrough: None,
     };
-    let shaped = system.layout_line(line, px(label.size), &[run], None);
+    let shaped = text::layout_line(system, &line, px(label.size), &[run]);
     let advance = f32::from(shaped.width);
     let variants = f32::from(SUBPIXEL_VARIANTS_X);
     scratch.glyphs.clear();

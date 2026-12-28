@@ -7,9 +7,9 @@ final class InputGestureSliderRulesTests: XCTestCase {
     private func compile(_ source: String, rightToLeft: Bool = false) throws -> LoomRuntime {
         let runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app)
         _ = runtime.flush()
-        let engine = LayoutEngine(measurer: ZeroMeasurer())
+        let engine = LoomHostLayout(measurer: ZeroMeasurer())
         engine.rightToLeft = rightToLeft
-        engine.layout(runtime.root, in: CGSize(width: 200, height: 100))
+        engine.placePage(runtime, in: CGSize(width: 200, height: 100))
         return runtime
     }
 

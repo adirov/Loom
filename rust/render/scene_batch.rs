@@ -2,6 +2,7 @@
 mod glass_wave;
 #[path = "glass_tabs.rs"]
 mod glass_tabs;
+pub(super) use glass_tabs::segment_label;
 #[path = "tab_marker.rs"]
 mod tab_marker;
 #[path = "group_glass.rs"]
@@ -154,12 +155,35 @@ pub(super) fn page(
     }
     let (mut painter, mut canvas) = Painter::new(frame, scene, t, alpha)?;
     canvas.flat = batch.pose.flat;
-    super::exit_groups::walk(batch, scene, 0..scene.body(), canvas.alpha, |batch, range| painter.walk(batch, range, canvas))?;
+    if !batch.draws_content() {
+        painter.departing.clear();
+    }
+    super::exit_groups::walk(batch, scene, 0..scene.body() - scene.airborne, canvas.alpha, |batch, range| painter.walk(batch, range, canvas))?;
     if batch.hosted_depth == 0 {
         for (drawn, &(_, picture)) in painter.departing.iter().zip(frame.resources.departing_before()) {
             if !*drawn {
                 batch.departing(picture)?;
             }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn airborne(batch: &mut Batch<'_>, frame: RuntimeFrame<'_>, t: Affine) -> Result<(), Error> {
+    if let Some(scene) = frame.display.drawing().filter(|s| s.airborne > 0) {
+        posed(batch, [0.; 2], t, batch.pose.alpha, |batch, place, alpha| {
+            let (mut painter, mut canvas) = Painter::new(frame, scene, place, alpha)?;
+            canvas.flat = batch.pose.flat;
+            painter.walk(batch, scene.body() - scene.airborne..scene.body(), canvas)
+        })?;
+    }
+    if batch.hosted_depth == 0 && !batch.airborne.is_empty() {
+        for (path, origin) in std::mem::take(&mut batch.airborne) {
+            let child = path.into_iter().try_fold(frame, |page, instance| page.hosted(instance).ok_or(Error::Index))?;
+            batch.hosted_depth += 1;
+            let result = airborne(batch, child, origin);
+            batch.hosted_depth -= 1;
+            result?;
         }
     }
     Ok(())
@@ -632,7 +656,11 @@ fn can_wait(step: Step) -> bool {
 fn captured<T>(batch: &mut Batch<'_>, turn: Affine, body: impl FnOnce(&mut Batch<'_>) -> T) -> T {
     let viewport = batch.viewport;
     batch.viewport = viewport.zip(turn.inverse()).map(|(t, back)| t.then(back));
+    let first = batch.airborne.len();
     let result = unclipped(batch, body);
+    for (_, origin) in &mut batch.airborne[first..] {
+        *origin = origin.then(turn);
+    }
     batch.viewport = viewport;
     result
 }
@@ -849,11 +877,15 @@ impl Painter<'_> {
             if batch.marks.depth > 0 {
                 batch.marks.note(at);
             }
+            let command = scene.commands.get(at).ok_or(Error::Index)?;
+            if batch.hosted_depth == 0 && let Some(next) = batch.part.and_then(|part| part.passes(at, command.step)) {
+                at = next.min(range_end);
+                continue;
+            }
             if at >= batch.next_row && let Some(end) = self.kept_row(batch, canvas, at, range_end)? {
                 at = end;
                 continue;
             }
-            let command = scene.commands.get(at).ok_or(Error::Index)?;
             if batch.hosted_depth == 0 && !self.departing.is_empty() {
                 for (drawn, &(before, picture)) in self
                     .departing
@@ -1094,7 +1126,7 @@ impl Painter<'_> {
             card.frame = place.bounds(card.frame);
             let scale = place.magnitude();
             card.radii = card.radii.map(|r| r * scale as f32);
-            super::swap_groups::Card { shape: card, scale, alpha }
+            super::swap_groups::Card { shape: card, scale, alpha, time: self.scene.frame_time() }
         };
         let card = swap
             .motion
@@ -1104,6 +1136,7 @@ impl Painter<'_> {
         let local = super::swap_groups::local_fade(swap) && (swap.motion.is_none()
             || batch.former.is_some_and(|groups| groups.fits(swap, batch.bending.is_some(), bounds)));
         let turned = std::mem::replace(&mut batch.turned_swap, !canvas.t.straight() || canvas.flat && !local);
+        let stretched = std::mem::replace(&mut batch.stretched_swap, super::swap_groups::stretched(canvas.t, canvas.mixing));
         let result = super::swap_groups::draw(
             batch,
             swap,
@@ -1133,6 +1166,7 @@ impl Painter<'_> {
                 drawn
             },
         );
+        batch.stretched_swap = stretched;
         batch.turned_swap = turned;
         self.swap = outer;
         result.map(|()| Some(end))
@@ -2589,7 +2623,8 @@ impl Painter<'_> {
             Step::Fill { shell, color } => {
                 let alpha = color[3] * canvas.alpha;
                 let record = batch.keeps_wholes && alpha != 1. && (alpha * 255.).fract() != 0.;
-                let start = record.then(|| stage(|s| s.frame.items.len()));
+                let turning = batch.keeps_wholes && !scene.exits.slides.is_empty() && !canvas.t.straight();
+                let start = (record || turning).then(|| stage(|s| s.frame.items.len()));
                 if self.between(command.element, shell.frame, canvas) {
                     let color = packed(color, canvas.alpha);
                     if color & 255 != 0 && shell.frame.width > 0. && shell.frame.height > 0. {
@@ -2600,7 +2635,10 @@ impl Painter<'_> {
                 } else {
                     fill(batch, canvas, shape(shell), color)?;
                 }
-                if let Some(start) = start {
+                if let Some(start) = start && turning {
+                    super::exit_groups::turned_fill(batch, start, shape(shell), canvas.t);
+                }
+                if let Some(start) = start && record {
                     let end = stage(|s| s.frame.items.len());
                     for at in start..end {
                         batch.exit_alphas.insert(at, super::exit_groups::Alpha::Fill(alpha));
@@ -2829,6 +2867,9 @@ impl Painter<'_> {
         }
         if self.frame.has_hosted_content(instance) {
             let layer = self.layer(element, instance, frame);
+            if kind == Kind::Media && let Some(shape) = self.frame.resources.hosted_clip(&layer)? {
+                return clipped(batch, canvas, shape, |batch| self.draw(batch, &layer, &[], canvas));
+            }
             return self.draw(batch, &layer, &[], canvas);
         }
         #[cfg(feature = "capture")]

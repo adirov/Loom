@@ -365,6 +365,7 @@ pub(crate) fn lookup_with_host(
     }
 }
 pub mod catalog;
+mod descriptions;
 pub mod index_sources;
 pub mod reference;
 pub mod search;

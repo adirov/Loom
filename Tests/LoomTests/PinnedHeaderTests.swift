@@ -232,8 +232,8 @@ final class PinnedHeaderTests: XCTestCase {
             for offset in [0, 100, 400, 1_000] {
                 scroll(session, to: CGFloat(offset))
                 let loop = try XCTUnwrap(session.runtime.lazyForEaches.first)
-                XCTAssertEqual(session.headers.mayStick(loop), sticky)
-                XCTAssertEqual(session.headers.headerIndex(of: loop) != nil, sticky)
+                XCTAssertEqual(loop.lazyState.pinsHeaders, sticky)
+                XCTAssertEqual(loop.headerPin?.index != nil, sticky)
             }
         }
     }

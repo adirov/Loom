@@ -45,7 +45,7 @@ final class UsedModifiersTests: XCTestCase {
             XCTAssertFalse(copy.hasFlightTargets)
             XCTAssertEqual(copy.contentTransitionNodes.filter { $0 }.count, 2)
             XCTAssertEqual(document.containerTransitionNodes.filter { $0 }.count, 1)
-            _ = LoomHeaderPins(copy)
+            XCTAssertTrue(copy.uses(.sticky))
         }
         XCTAssertEqual(document.usedPropScans, 1)
         XCTAssertEqual(copy.usedPropScans, 1)

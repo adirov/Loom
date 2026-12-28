@@ -266,6 +266,35 @@ impl ExtraEffects {
             || self.soft.is_some()
             || self.replicas.as_deref().is_some_and(|r| r.count > 1)
     }
+
+    fn is_impure(&self) -> bool {
+        self.roams()
+            || self.shimmer.is_some()
+            || self.wallpaper.is_some()
+            || self.spaced.is_some()
+            || self.shader.is_some()
+            || self.emitter.is_some()
+            || self.dust.is_some()
+            || self.glass.is_some()
+            || self.glass_group.is_some()
+            || self.physics.is_some()
+            || self.camera.is_some()
+            || self.sprite.is_some()
+            || self.game_art.is_some()
+            || self.slider.is_some()
+            || self.backdrop.is_some()
+            || self.morphology.is_some()
+            || self.pie.is_some()
+            || self.wave.is_some()
+            || self.voice.is_some()
+            || self.timer.is_some()
+            || self.radial.is_some()
+            || self.picker.is_some()
+            || self.segments.is_some()
+            || self.ring.is_some()
+            || self.toggle.is_some()
+            || matches!(self.mask.as_deref(), Some(MaskOperand::Sweep { .. } | MaskOperand::Shimmer))
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -594,7 +623,7 @@ impl Corners {
     }
 }
 
-fn mixing(name: &str) -> Option<Mixing> {
+pub(super) fn mixing(name: &str) -> Option<Mixing> {
     match name {
         "destinationOut" => return Some(Mixing::DestinationOut),
         "sourceOut" => return Some(Mixing::SourceOut),
@@ -923,6 +952,8 @@ impl Effects {
     }
 
     #[inline(always)]
+    pub(crate) fn has_body(&self) -> bool { self.body().is_some() || self.soft().is_some() }
+
     pub(super) fn body(&self) -> Option<&physics::Body> {
         self.extra.as_deref().and_then(|e| e.body.as_deref())
     }
@@ -1579,7 +1610,7 @@ impl Effects {
                             extra.emitter = None;
                         }
                         found.missing = prop.key;
-                        if let Some(dust) = super::media_dust::MediaDust::read(&fields, (*limits == MotionLimits::UNTRUSTED).then_some(300.))? {
+                        if let Some(dust) = super::media_dust::MediaDust::read(&fields, (limits.particles < MotionLimits::TRUSTED.particles).then_some(limits.particles as f64))? {
                             found.extra_mut().dust = Some(Box::new(dust));
                         } else if let Some(extra) = found.extra.as_deref_mut() {
                             extra.dust = None;
@@ -1692,6 +1723,62 @@ impl Effects {
 
     pub(super) fn strays(&self) -> bool {
         self.extra.as_deref().is_some_and(ExtraEffects::roams)
+    }
+
+    #[inline(always)]
+    pub(super) fn is_impure(&self) -> bool {
+        self.is_attached
+            || self.guarded
+            || self.bends_below
+            || self.mixing.is_some()
+            || self.loading_chart.is_some()
+            || self.checkmark.is_some()
+            || self.extra.as_deref().is_some_and(ExtraEffects::is_impure)
+    }
+
+    #[inline(always)]
+    pub(super) fn opens_group(&self) -> bool {
+        self.mixing.is_some()
+            || self.blur > 0.0
+            || self.shadow.is_some_and(|shadow| shadow.follows_content)
+            || self.extra.as_deref().is_some_and(|ex| {
+                ex.morphology.is_some() || ex.shader.is_some() || ex.mask.is_some()
+            })
+    }
+
+    #[inline(always)]
+    pub(super) fn has_surface(&self) -> bool {
+        self.shadow.is_some_and(|shadow| !shadow.follows_content)
+            || self.gradient.is_some()
+            || self.extra.as_deref().is_some_and(|ex| {
+                ex.tilt.is_some()
+                    || ex.path.is_some()
+                    || ex.glass.is_some()
+                    || ex.backdrop.is_some()
+                    || ex.shader.is_some()
+                    || ex.shimmer.is_some()
+                    || ex.wallpaper.is_some()
+                    || ex.spaced.is_some()
+            })
+    }
+
+    #[inline(always)]
+    pub(super) fn is_plain_static(&self) -> bool {
+        self.extra.is_none()
+            && self.shadow.is_none()
+            && self.gradient.is_none()
+            && self.mixing.is_none()
+            && self.blur == 0.0
+            && !self.is_attached
+            && !self.guarded
+            && !self.bends_below
+            && !self.bends_bottom
+            && !self.one_sided
+            && self.loading_chart.is_none()
+            && self.checkmark.is_none()
+            && self.missing == 0
+            && !self.loses_particles
+            && self.plain_shadow == 0.0
     }
 }
 

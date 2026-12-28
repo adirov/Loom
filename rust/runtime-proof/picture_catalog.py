@@ -144,13 +144,15 @@ def prepare_recording(root, shared, packets, pages, manifest, samples=(), corpus
                 named[entry["name"]].append((source, entry))
     rows = {}
     files = {}
+    seen = set()
     for record in manifest:
         if not record["recorded"]:
             continue
         key = page_name(record["page"])
         bundle = PurePosixPath(recording_path(record["bundle"])).name
-        if bundle in rows:
+        if bundle in seen:
             raise ValueError("duplicate recording bundle")
+        seen.add(bundle)
         entries = []
         for source, index in by_page:
             if key in index:

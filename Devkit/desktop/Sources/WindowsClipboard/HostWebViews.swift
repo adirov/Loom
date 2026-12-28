@@ -106,7 +106,6 @@ public final class HostWebPage {
         }
     }
     private var shown: Place?
-    private var hasEnded = false
     private(set) var hasFocus = false
     private var focusStep: Int32?
     private var isMovingFocus = false
@@ -174,9 +173,7 @@ public final class HostWebPage {
         case .window: client?.receive(.newWindow(first, isUserInitiated: value != 0))
         case .answer: calls.removeValue(forKey: number)?(value != 0 ? first : nil)
         case .closed: client?.receive(.closed)
-        case .crashed:
-            if value != 0 { hasEnded = true }
-            client?.receive(.crashed)
+        case .crashed: WindowsPlatform.onMain { [weak self] in self?.client?.receive(.crashed) }
         case .focused:
             hasFocus = value != 0
             if hasFocus { pane?.pageTookFocus() }
@@ -201,10 +198,7 @@ public final class HostWebPage {
 
     private static func line(_ text: String) -> String { String(String.UnicodeScalarView(text.unicodeScalars.filter { $0.value >= 32 })) }
 
-    fileprivate func navigate(to url: String) {
-        guard hasEnded else { return loom_web_navigate(id, url) }
-        WindowsPlatform.onMain { [weak self] in self?.client?.receive(.crashed) }
-    }
+    fileprivate func navigate(to url: String) { loom_web_navigate(id, url) }
 
     fileprivate func call(_ method: String, _ parameters: String, _ completion: @escaping (String?) -> Void) {
         lastCall += 1

@@ -8,7 +8,7 @@ package struct LoomUpdateChange: Equatable {
     package init(_ result: UpdateResult, isForced: Bool, rowsChanged: Bool, fieldsChanged: Bool, holdsStill: Bool, requested: Double?, structuralDuration: Double) {
         isStructural = !isForced && (!result.removed.isEmpty || rowsChanged || result.changed.contains { $0.dirty.contains(.children) })
         grows = fieldsChanged && !isForced
-        duration = holdsStill ? 0 : requested ?? (result.animation > 0 ? result.animation : isStructural || grows ? structuralDuration : 0)
+        duration = holdsStill ? 0 : (requested ?? (result.animation > 0 ? result.animation : nil)).map { $0 > 0.001 ? $0 : 0 } ?? (isStructural || grows ? structuralDuration : 0)
     }
 
     package static func curve(_ asked: LoomCurve?, duration: Double) -> LoomCurve {

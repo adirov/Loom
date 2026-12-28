@@ -653,6 +653,8 @@ impl Tree {
             self.forget_reach(e);
             self.m(e).only_moved = only_moved;
             self.reshape();
+        } else {
+            self.m(e).frame = frame;
         }
     }
 

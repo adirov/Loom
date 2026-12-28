@@ -14,8 +14,7 @@ extension Screen {
 
     public func openingPressDidFinish(at point: CGPoint?) {
         gestures.drag = nil
-        if let point { gestures.pressedPoint = point }
-        settlePress()
+        settlePress(at: point)
         for screen in sequence(first: self, next: \.parent) { screen.pressedChild = nil }
         loom_host_redraw()
     }

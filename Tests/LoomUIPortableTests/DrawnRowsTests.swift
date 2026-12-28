@@ -9,11 +9,11 @@ final class DrawnRowsTests: XCTestCase {
 
     private func rows(_ source: String, rightToLeft: Bool = false) throws -> Element {
         runtime = LoomRuntime(document: try LoomCompiler.compile(source))
-        let rows = try XCTUnwrap(runtime.lazyForEaches.first), engine = LayoutEngine(measurer: ZeroTextMeasurer())
+        let rows = try XCTUnwrap(runtime.lazyForEaches.first), engine = LoomHostLayout(measurer: ZeroTextMeasurer())
         for index in 0..<rows.rowCount { runtime.realize(rows, row: index) }
         _ = runtime.flush()
         engine.rightToLeft = rightToLeft
-        engine.layout(runtime.root, in: CGSize(width: 200, height: 200))
+        engine.placePage(runtime, in: CGSize(width: 200, height: 200))
         return rows
     }
 

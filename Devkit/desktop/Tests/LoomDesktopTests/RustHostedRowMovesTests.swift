@@ -6,6 +6,7 @@ import LoomCore
 import XCTest
 
 final class RustHostedRowMovesTests: XCTestCase {
+    private var reference = HostedFrames()
     private let size = CGSize(width: 200, height: 240)
     private let source = """
     state rows = [1, 2, 3, 4]
@@ -27,17 +28,12 @@ final class RustHostedRowMovesTests: XCTestCase {
     private let steps = ["slide", "wait 0.1", "wait 0.1", "again", "wait 0.1", "part", "wait 0.2", "wait 0.4", "cut", "wait 0.1", "wait 0.2", "wait 0.2", "leave", "wait 0.1", "wait 0.1", "back", "wait 0.1", "wait 0.5"]
 
     private func picture(after count: Int, rust: Bool, scale: Double, rightToLeft: Bool, round: Int = 0) throws -> Data {
-        let was = RustHostedPage.isOn
-        defer { RustHostedPage.isOn = was }
-        RustHostedPage.isOn = rust
+        if !rust && RustHostedPage.rustOnly { return try reference.next(name).picture }
+        hold(RustHostedPage.isOn, rust) { RustHostedPage.isOn = $0 }
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: ["round": .int(round)], rightToLeft: rightToLeft)
         screen.clock.uptime = { 0 }
         var time = 1.0, ghost: AnyObject?, frame = CGRect.zero
-        func element(_ id: String) throws -> Element {
-            var match: Element?
-            screen.runtime.root.forEachDescendant { if $0.style.id == id { match = $0 } }
-            return try XCTUnwrap(match, id)
-        }
+        func element(_ id: String) throws -> Element { try LoomDesktopTests.element(screen, id) }
         func move(_ id: String, by offset: CGPoint?, fades: Bool = false, from height: CGFloat? = nil, _ curve: String) throws {
             screen.moveRow(try element(id), by: offset, fades: fades, from: height, duration: 0.4, curve: curve)
         }
@@ -81,20 +77,17 @@ final class RustHostedRowMovesTests: XCTestCase {
         }.fillWidth().fillHeight().background("#ffffff")
         """
         func colors(rust: Bool) throws -> (pictures: [Data], row: [UInt8], part: [UInt8]) {
-            let was = RustHostedPage.isOn
-            defer { RustHostedPage.isOn = was }
-            RustHostedPage.isOn = rust
+            hold(RustHostedPage.isOn, rust) { RustHostedPage.isOn = $0 }
             let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
             screen.clock.uptime = { 0 }
             func draw(_ time: Double) throws -> Data {
+                if !rust && RustHostedPage.rustOnly { return try reference.next(name).picture }
                 let picture = try captureData(size, 1, frame: { screen.frame(self.size, scale: $0, time: time) })
                 XCTAssertEqual(screen.drawsRustPage, rust)
                 return picture
             }
             _ = try draw(1)
-            var row: Element?
-            screen.runtime.root.forEachDescendant { if $0.style.id == "row" { row = $0 } }
-            screen.moveRow(try XCTUnwrap(row), by: nil, fades: true, from: nil, duration: 0.4, curve: "linear")
+            screen.moveRow(try element(screen, "row"), by: nil, fades: true, from: nil, duration: 0.4, curve: "linear")
             let start = try draw(1), middle = try draw(1.12), end = try draw(1.5)
             return ([start, end], try pixel(of: middle, 80, 15), try pixel(of: middle, 30, 15))
         }
@@ -112,9 +105,7 @@ final class RustHostedRowMovesTests: XCTestCase {
     }
 
     private func pixels(of picture: Data) throws -> [UInt8] {
-        try capturedPixels(picture, byteCount: Int(size.width) * Int(size.height) * 4) { read in
-            _ = try paintedData(CGSize(width: 10, height: 10)) { _ in read() }
-        }
+        try capturedPixels(picture, byteCount: Int(size.width * size.height) * 4) { read in _ = try paintedData(CGSize(width: 10, height: 10)) { _ in read() } }
     }
 
     private func pixel(of picture: Data, _ x: Int, _ y: Int) throws -> [UInt8] {
@@ -165,9 +156,7 @@ final class RustHostedRowMovesTests: XCTestCase {
         var time = 1.0, rows = Array(0..<200)
         func element(_ row: Int) throws -> Element {
             screen.wakeHostedPage()
-            var match: Element?
-            screen.runtime.root.forEachDescendant { if $0.style.id == "row-\(row)" { match = $0 } }
-            return try XCTUnwrap(match, "\(row)")
+            return try LoomDesktopTests.element(screen, "row-\(row)")
         }
         func move(_ row: Int, by y: CGFloat) throws { screen.moveRow(try element(row), by: CGPoint(x: 0, y: y), fades: false, from: nil, duration: 0.4, curve: "linear") }
         func set(without row: Int) {

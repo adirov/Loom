@@ -17,7 +17,7 @@ final class RustHostedTransitionsTests: XCTestCase {
         return names.map { ($0, "if on { \(part).transition(\"\($0)\") }") } + exits.map { ("|" + $0, "if on { \(part).transition(\"|\($0)\") }") }
     }
 
-    private func shapes() -> [(String, String)] {
+    private func shapes(flipBackground: String = "") -> [(String, String)] {
         let fade = ".transition(\"fade/0.3/linear|fade/0.3/linear\")", grow = ".transition(\"grow/0.3/linear|shrink/0.3/linear\")"
         let a = "Rect().fill(\"#c02020\").frame(width: 30, height: 20)", b = "Rect().fill(\"#20a020\").frame(width: 30, height: 20)"
         return [
@@ -50,7 +50,7 @@ final class RustHostedTransitionsTests: XCTestCase {
             ("group", "if on { Group { \(a) \(b).offset(x: 14, y: 22) }\(fade) }"),
             ("swap fade", "ZStack { if on { \(a) } else { \(b) } }.contentTransition(\"fade\").animation(duration: 0.3)"),
             ("swap push", "ZStack { if on { \(a) } else { \(b) } }.contentTransition(\"pushFromRight\").animation(duration: 0.3)"),
-            ("swap flip", "ZStack { if on { \(a) } else { \(b) } }.contentTransition(\"flip\").animation(duration: 0.3)"),
+            ("swap flip", "ZStack { if on { \(a) } else { \(b) } }\(flipBackground).contentTransition(\"flip\").animation(duration: 0.3)"),
             ("swap move", "ZStack { if on { \(a) } else { \(b) } }.contentTransition(\"moveInFromTop\").animation(duration: 0.3)"),
             ("text swap", "Text(on ? \"Two\" : \"One\").contentTransition(\"push\").animation(duration: 0.3)"),
             ("text fade", "Text(on ? \"Two\" : \"One\").contentTransition(\"fade\").animation(duration: 0.3)"),
@@ -58,27 +58,32 @@ final class RustHostedTransitionsTests: XCTestCase {
         ]
     }
 
-    private func pixels(_ cells: [(String, String)], _ count: Int, timed: Bool, rust: Bool, scale: Double, rightToLeft: Bool) throws -> [UInt8] {
-        let was = RustHostedPage.isOn
-        defer { RustHostedPage.isOn = was }
-        RustHostedPage.isOn = rust
+    private func pixels(_ cells: [(String, String)], _ count: Int, timed: Bool, scale: Double, rightToLeft: Bool) throws -> [UInt8] {
         let views = cells.enumerated().map { "ZStack(alignment: .topLeading) { \($1.1) }.frame(width: 60, height: 60).offset(x: \($0 % 8 * 60 + 14), y: \($0 / 8 * 60 + 14))" }
         let source = "state on = false\non plain() { on = !on }\non timed() { withAnimation(0.4) { on = !on } }\nZStack(alignment: .topLeading) {\n\(views.joined(separator: "\n"))\n}.fillWidth().fillHeight().background(\"#ffffff\")"
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:], rightToLeft: rightToLeft)
         screen.clock.uptime = { 0 }
         var time = 1.0
         let picture = try captureData(size, scale, frame: { screen.frame(self.size, scale: $0, time: time) }, step: { at in
-            if screen.drawsRustPage != rust { XCTFail("held \(screen.drawsRustPage), step \(at)") }
+            XCTAssertTrue(screen.drawsRustPage, "step \(at)")
             guard at < count else { return false }
             if let wait = Double(self.steps[at]) { time += wait } else { time += 0.001; _ = screen.runtime.handle(timed ? "timed" : "plain") }
             return true
         })
-        return try capturedPixels(picture, byteCount: Int(size.width * scale) * Int(size.height * scale) * 4) { read in
+        return try pixels(picture, scale)
+    }
+
+    private func pixels(_ picture: Data, _ scale: Double) throws -> [UInt8] {
+        try capturedPixels(picture, byteCount: Int(size.width * scale) * Int(size.height * scale) * 4) { read in
             _ = try paintedData(CGSize(width: 10, height: 10)) { _ in read() }
         }
     }
 
-    private func compare(_ cells: [(String, String)], timed: Bool, scale: Double = 1, rightToLeft: Bool = false) throws {
+    private func compare(_ cells: [(String, String)], timed: Bool, scale: Double = 1, rightToLeft: Bool = false, test: String = #function) throws {
+        let root = (0..<3).reduce(URL(fileURLWithPath: #filePath)) { path, _ in path.deletingLastPathComponent() }
+        let data = try Data(contentsOf: root.appendingPathComponent("fixtures/swift-transitions.plist"))
+        let reference = try XCTUnwrap(PropertyListDecoder().decode([String: [Data]].self, from: data)[String(test.prefix { $0 != "(" })])
+        XCTAssertEqual(reference.count, steps.count + 1)
         let limits = ["both": 25, "lift": 25, "grow+blur6/0.2": 25, "inside": timed ? 55 : 1]
         let still: Set = timed ? ["none"] : ["none", "no name", "rows without"]
         var seen: [Int: Set<[UInt8]>] = [:]
@@ -87,8 +92,8 @@ final class RustHostedTransitionsTests: XCTestCase {
             return (y ..< y + side).flatMap { all[$0 * row + x * 4 ..< $0 * row + (x + side) * 4] }
         }
         for count in 0 ... steps.count {
-            let swift = try pixels(cells, count, timed: timed, rust: false, scale: scale, rightToLeft: rightToLeft)
-            let rust = try pixels(cells, count, timed: timed, rust: true, scale: scale, rightToLeft: rightToLeft)
+            let swift = try pixels(reference[count], scale)
+            let rust = try pixels(cells, count, timed: timed, scale: scale, rightToLeft: rightToLeft)
             for (at, view) in cells.enumerated() {
                 let a = cell(swift, at), b = cell(rust, at)
                 seen[at, default: []].insert(a)
@@ -107,12 +112,7 @@ final class RustHostedTransitionsTests: XCTestCase {
     }
 
     func testFlipWithDrawingOnTheContainer() throws {
-        let card = """
-        ZStack {
-            if on { Rect().fill("#c02020").frame(width: 30, height: 20) }
-            else { Rect().fill("#20a020").frame(width: 30, height: 20) }
-        }.background("#203040").contentTransition("flip").animation(duration: 0.3)
-        """
+        let card = try XCTUnwrap(shapes(flipBackground: ##".background("#203040")"##).first { $0.0 == "swap flip" }).1
         try compare([("painted flip", card)], timed: true)
     }
 

@@ -7,6 +7,7 @@ use std::{
     rc::Rc,
     sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, mpsc},
     thread::{self, JoinHandle},
+    time::{Duration, Instant},
 };
 use windows::{
     Win32::{
@@ -26,8 +27,9 @@ use windows::{
             GetFinalPathNameByHandleW, INVALID_FILE_ATTRIBUTES, OPEN_EXISTING, VOLUME_NAME_DOS,
         },
         System::Com::{
-            CLSCTX_LOCAL_SERVER, CLSIDFromString, COINIT_APARTMENTTHREADED, CoCreateInstance,
-            CoInitializeEx, CoUninitialize, STGM_READ, STGM_SHARE_DENY_NONE,
+            CLSCTX_LOCAL_SERVER, CLSIDFromString, COINIT, COINIT_APARTMENTTHREADED,
+            COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize, STGM_READ,
+            STGM_SHARE_DENY_NONE,
         },
         System::Ole::IObjectWithSite,
         UI::{
@@ -42,14 +44,15 @@ use windows::{
             WindowsAndMessaging::{
                 ACCEL, CreateAcceleratorTableW, CreateWindowExW, DefWindowProcW, DestroyWindow,
                 DispatchMessageW, FVIRTKEY, GetClientRect, GetMessageW, HWND_TOP, IsWindow, MSG,
-                PostMessageW, PostQuitMessage, RegisterClassW, SW_HIDE, SW_RESTORE, SW_SHOWNORMAL,
-                SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos, SetWindowTextW,
-                ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_DESTROY,
-                WM_KEYDOWN, WM_SETFOCUS, WM_SIZE, WNDCLASSW, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
+                PM_NOREMOVE, PM_QS_SENDMESSAGE, PeekMessageW, PostMessageW, PostQuitMessage,
+                RegisterClassW, SW_HIDE, SW_RESTORE, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOZORDER,
+                SetForegroundWindow, SetWindowPos, SetWindowTextW, ShowWindow, TranslateMessage,
+                WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_DESTROY, WM_KEYDOWN, WM_SETFOCUS, WM_SIZE,
+                WNDCLASSW, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
             },
         },
     },
-    core::{GUID, HSTRING, Interface, PCWSTR, PWSTR, Result, implement, w},
+    core::{AgileReference, GUID, HSTRING, Interface, PCWSTR, PWSTR, Result, implement, w},
 };
 
 const PREVIEW_HANDLER_IID: PCWSTR = w!("{8895b1c6-b41f-4c1c-a562-0d564250836f}");
@@ -64,6 +67,8 @@ const WORK_MARGIN: i32 = 80;
 const MAX_TITLE_UTF16: usize = 256;
 const MAX_EXTENSION_BYTES: usize = 32;
 const MAX_MARK_BYTES: u64 = 4096;
+const START_PATIENCE: Duration = Duration::from_secs(10);
+const START_STEP: Duration = Duration::from_millis(50);
 const DISALLOWED_ATTRIBUTES: u32 =
     FILE_ATTRIBUTE_DIRECTORY.0 | FILE_ATTRIBUTE_REPARSE_POINT.0 | FILE_ATTRIBUTE_DEVICE.0;
 
@@ -80,8 +85,8 @@ impl Drop for SafeHandle {
 struct ComApartment(bool);
 
 impl ComApartment {
-    fn enter_sta() -> Option<Self> {
-        let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+    fn enter(kind: COINIT) -> Option<Self> {
+        let hr = unsafe { CoInitializeEx(None, kind) };
         if hr.is_ok() {
             Some(Self(true))
         } else if hr == RPC_E_CHANGED_MODE {
@@ -116,6 +121,7 @@ struct HostState {
     queue: Arc<Mutex<VecDeque<Command>>>,
     on_visibility: Rc<dyn Fn(bool)>,
     handler: Option<IPreviewHandler>,
+    late: Vec<(GUID, JoinHandle<()>)>,
     visible: bool,
 }
 
@@ -370,14 +376,73 @@ impl IPreviewHandlerFrame_Impl for PreviewFrame_Impl {
     }
 }
 
+fn is_late(class: &GUID) -> bool {
+    HOST_STATE.with(|slot| {
+        slot.borrow_mut().as_mut().is_some_and(|state| {
+            state.late.retain(|(_, starter)| !starter.is_finished());
+            state.late.iter().any(|(late, _)| late == class)
+        })
+    })
+}
+
+fn is_closing() -> bool {
+    HOST_STATE.with(|slot| {
+        slot.borrow().as_ref().is_none_or(|state| {
+            lock_queue(&state.queue).iter().any(|command| matches!(command, Command::Shutdown))
+        })
+    })
+}
+
+fn start_previewer(class: GUID, patience: Duration) -> Option<IPreviewHandler> {
+    if is_late(&class) {
+        return None;
+    }
+    let (started, previewer) = mpsc::channel::<AgileReference<IPreviewHandler>>();
+    let (_wanted, unwanted) = mpsc::channel::<()>();
+    let starter = thread::Builder::new()
+        .name("loom-preview-start".into())
+        .spawn(move || {
+            let Some(_apartment) = ComApartment::enter(COINIT_MULTITHREADED) else {
+                return;
+            };
+            if let Ok(handler) = unsafe { CoCreateInstance(&class, None, CLSCTX_LOCAL_SERVER) }
+                && let Ok(shared) = AgileReference::new(&handler)
+                && started.send(shared).is_ok()
+            {
+                let _ = unwanted.recv();
+            }
+        })
+        .ok()?;
+    let deadline = Instant::now() + patience;
+    loop {
+        match previewer.recv_timeout(START_STEP) {
+            Ok(shared) => return shared.resolve().ok(),
+            Err(mpsc::RecvTimeoutError::Disconnected) => return None,
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        if is_closing() {
+            return None;
+        }
+        if Instant::now() >= deadline {
+            HOST_STATE.with(|slot| {
+                if let Some(state) = slot.borrow_mut().as_mut() {
+                    state.late.push((class, starter));
+                }
+            });
+            return None;
+        }
+        let _ = unsafe {
+            PeekMessageW(&mut MSG::default(), None, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE)
+        };
+    }
+}
+
 fn create_and_preview(path: &str, hwnd: HWND, rect: &RECT) -> Option<IPreviewHandler> {
     let extension = validate_path(path)?;
     if !is_safe_regular_file(path) {
         return None;
     }
-    let clsid = preview_handler_clsid(&extension)?;
-    let handler: IPreviewHandler =
-        unsafe { CoCreateInstance(&clsid, None, CLSCTX_LOCAL_SERVER) }.ok()?;
+    let handler = start_previewer(preview_handler_clsid(&extension)?, START_PATIENCE)?;
     if let Ok(site) = handler.cast::<IObjectWithSite>() {
         let frame: IPreviewHandlerFrame = PreviewFrame(hwnd).into();
         let _ = unsafe { site.SetSite(&frame) };
@@ -616,7 +681,7 @@ impl PreviewHost {
         let thread = thread::Builder::new()
             .name("loom-previewer".into())
             .spawn(move || {
-                let Some(_apartment) = ComApartment::enter_sta() else {
+                let Some(_apartment) = ComApartment::enter(COINIT_APARTMENTTHREADED) else {
                     let _ = ready.send(0);
                     return;
                 };
@@ -644,6 +709,7 @@ impl PreviewHost {
                         queue: thread_queue,
                         on_visibility: Rc::new(on_visibility),
                         handler: None,
+                        late: Vec::new(),
                         visible: false,
                     });
                 });
@@ -786,19 +852,30 @@ mod tests {
     use std::{
         fs,
         path::PathBuf,
-        time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+        time::{SystemTime, UNIX_EPOCH},
     };
-    use windows::Win32::{
-        System::Ole::IsAccelerator,
-        UI::{
-            Controls::EM_GETFIRSTVISIBLELINE,
-            Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_NEXT},
-            WindowsAndMessaging::{
-                DestroyAcceleratorTable, GUITHREADINFO, GW_CHILD, GetGUIThreadInfo, GetWindow,
-                GetWindowThreadProcessId, IsWindowVisible, SendMessageW, WM_LBUTTONDOWN,
-                WM_LBUTTONUP,
+    use windows::{
+        Win32::{
+            Foundation::E_NOTIMPL,
+            System::{
+                Com::{
+                    CoRegisterClassObject, CoRevokeClassObject, IClassFactory, IClassFactory_Impl,
+                    REGCLS_MULTIPLEUSE,
+                },
+                Ole::IsAccelerator,
+            },
+            UI::{
+                Controls::EM_GETFIRSTVISIBLELINE,
+                Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_NEXT},
+                Shell::IPreviewHandler_Impl,
+                WindowsAndMessaging::{
+                    DestroyAcceleratorTable, GUITHREADINFO, GW_CHILD, GetGUIThreadInfo, GetWindow,
+                    GetWindowThreadProcessId, IsWindowVisible, SendMessageW, WM_LBUTTONDOWN,
+                    WM_LBUTTONUP,
+                },
             },
         },
+        core::{BOOL, IUnknown, Ref},
     };
 
     fn temp_path(name: &str) -> PathBuf {
@@ -845,6 +922,131 @@ mod tests {
 
     fn post(hwnd: HWND, message: u32, wparam: usize, lparam: isize) {
         unsafe { PostMessageW(Some(hwnd), message, WPARAM(wparam), LPARAM(lparam)) }.unwrap();
+    }
+
+    #[implement(IPreviewHandler)]
+    struct TestPreviewer(mpsc::Sender<()>);
+
+    impl Drop for TestPreviewer {
+        fn drop(&mut self) {
+            let _ = self.0.send(());
+        }
+    }
+
+    impl IPreviewHandler_Impl for TestPreviewer_Impl {
+        fn SetWindow(&self, _: HWND, _: *const RECT) -> Result<()> {
+            Err(E_NOTIMPL.into())
+        }
+        fn SetRect(&self, _: *const RECT) -> Result<()> {
+            Err(E_NOTIMPL.into())
+        }
+        fn DoPreview(&self) -> Result<()> {
+            Err(E_NOTIMPL.into())
+        }
+        fn Unload(&self) -> Result<()> {
+            Err(E_NOTIMPL.into())
+        }
+        fn SetFocus(&self) -> Result<()> {
+            Err(E_NOTIMPL.into())
+        }
+        fn QueryFocus(&self) -> Result<HWND> {
+            Err(E_NOTIMPL.into())
+        }
+        fn TranslateAccelerator(&self, _: *const MSG) -> Result<()> {
+            Err(E_NOTIMPL.into())
+        }
+    }
+
+    #[implement(IClassFactory)]
+    struct SlowProgram {
+        asked: mpsc::Sender<()>,
+        starts: Mutex<mpsc::Receiver<()>>,
+        released: mpsc::Sender<()>,
+    }
+
+    impl IClassFactory_Impl for SlowProgram_Impl {
+        fn CreateInstance(&self, _: Ref<IUnknown>, iid: *const GUID, made: *mut *mut std::ffi::c_void) -> Result<()> {
+            let _ = self.asked.send(());
+            let _ = self.starts.lock().unwrap().recv_timeout(PATIENCE);
+            let previewer: IPreviewHandler = TestPreviewer(self.released.clone()).into();
+            unsafe { previewer.query(iid, made) }.ok()
+        }
+        fn LockServer(&self, _: BOOL) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    struct Slow {
+        class: GUID,
+        registration: u32,
+        asked: mpsc::Receiver<()>,
+        start: mpsc::Sender<()>,
+        released: mpsc::Receiver<()>,
+        queue: Arc<Mutex<VecDeque<Command>>>,
+        _state: ClearHostState,
+        _apartment: ComApartment,
+    }
+
+    impl Slow {
+        fn register() -> Self {
+            let apartment = ComApartment::enter(COINIT_MULTITHREADED).unwrap();
+            let (asked_tx, asked) = mpsc::channel();
+            let (start, starts) = mpsc::channel();
+            let (released_tx, released) = mpsc::channel();
+            let program: IClassFactory = SlowProgram { asked: asked_tx, starts: Mutex::new(starts), released: released_tx }.into();
+            let class = GUID::new().unwrap();
+            let registration = unsafe { CoRegisterClassObject(&class, &program, CLSCTX_LOCAL_SERVER, REGCLS_MULTIPLEUSE) }.unwrap();
+            let queue = Arc::new(Mutex::new(VecDeque::new()));
+            HOST_STATE.with(|slot| {
+                *slot.borrow_mut() = Some(HostState {
+                    queue: queue.clone(),
+                    on_visibility: Rc::new(|_| {}),
+                    handler: None,
+                    late: Vec::new(),
+                    visible: false,
+                });
+            });
+            Self { class, registration, asked, start, released, queue, _state: ClearHostState, _apartment: apartment }
+        }
+    }
+
+    impl Drop for Slow {
+        fn drop(&mut self) {
+            let _ = unsafe { CoRevokeClassObject(self.registration) };
+        }
+    }
+
+    #[test]
+    fn a_previewer_that_does_not_start_is_given_up_and_let_go_when_it_comes_late() {
+        let slow = Slow::register();
+        assert!(start_previewer(slow.class, Duration::from_millis(200)).is_none());
+        assert_eq!(slow.asked.recv_timeout(PATIENCE), Ok(()));
+
+        assert!(start_previewer(slow.class, PATIENCE).is_none());
+        assert!(slow.asked.try_recv().is_err());
+
+        slow.start.send(()).unwrap();
+        assert_eq!(slow.released.recv_timeout(PATIENCE), Ok(()));
+        let start = Instant::now();
+        while is_late(&slow.class) && start.elapsed() < PATIENCE {
+            thread::sleep(Duration::from_millis(10));
+        }
+
+        slow.start.send(()).unwrap();
+        let previewer = start_previewer(slow.class, PATIENCE);
+        assert!(previewer.is_some());
+        assert!(slow.released.try_recv().is_err());
+        drop(previewer);
+        assert_eq!(slow.released.recv_timeout(PATIENCE), Ok(()));
+    }
+
+    #[test]
+    fn closing_does_not_wait_for_a_previewer_that_does_not_start() {
+        let slow = Slow::register();
+        lock_queue(&slow.queue).push_back(Command::Shutdown);
+        let start = Instant::now();
+        assert!(start_previewer(slow.class, PATIENCE * 2).is_none());
+        assert!(start.elapsed() < PATIENCE);
     }
 
     #[test]

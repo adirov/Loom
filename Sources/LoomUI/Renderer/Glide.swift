@@ -109,6 +109,14 @@ extension Screen {
         return lifted || still || !pages.isEmpty
     }
 
+    var glideTarget: (element: Element, offset: CGFloat)? {
+        #if LOOM_PORTABLE && !os(Android)
+        if glideOwner?.kind == .page { return hostedPage?.glideTarget }
+        #endif
+        guard let element = glideOwner?.element else { return nil }
+        return (element, element.scrollOffset.y)
+    }
+
     public func glide(_ p: CGPoint, dx: Double, dy: Double) -> Bool {
         guard dx != 0 || dy != 0 else {
             endGlide()
@@ -120,7 +128,7 @@ extension Screen {
             let started = glideOwner?.time == nil
             glideOwner?.last = p
             glideOwner?.time = clock.now
-            if started, let e = glideOwner?.element { glideStarted(e) }
+            if started, let e = glideTarget?.element { glideStarted(e) }
         } else {
             glideOwner = nil
         }
@@ -286,6 +294,9 @@ extension Screen {
         swipe.state.record(delta: Double(offset - pager.pagerOffset), at: clock.now)
         swipe.cancel = clock.schedule(scrollRouter.gestureTimeout) { [weak self] in self?.settlePage(id) }
         pageSwipes[id] = swipe
+        #if LOOM_PORTABLE && !os(Android)
+        hostedPage?.holdPager(id)
+        #endif
         pager.pagerKeep = LoomPagingState.neighbor(of: pager.selectedPage, offset: Double(offset)) ?? -1
         pager.placePager(offset: offset, width: width)
         runtime.reportPage(of: pager, position: pager.pagerPosition(width: width), animated: false)
@@ -297,11 +308,12 @@ extension Screen {
         guard let pager = swipe.pager, pager.parent != nil || pager === runtime.root else { return }
         let selected = pager.selectedPage
         let target = swipe.state.finish(selected: selected, count: pager.pageCount, disabled: pager.style.disabled, offset: pager.pagerOffset, width: swipe.width, at: clock.now)
+        #if LOOM_PORTABLE && !os(Android)
+        if hostedPage?.settle() == true, target == selected { hostedPage?.holdPager(id) }
+        #endif
         (pager.revealAnimationFrom, pager.pagerOffset, pager.scrollOffset.x) = (pager.scrollOffset.x, 0, pager.pagerRest(page: selected, width: swipe.width))
-        if cancelled {
-            pager.pagerKeep = -1
-            loom_host_redraw()
-        } else if target != selected {
+        if cancelled { pager.pagerKeep = -1 }
+        else if target != selected {
             runtime.write(.int(target), to: pager, directInput: true)
             relayout()
         }

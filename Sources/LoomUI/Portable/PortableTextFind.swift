@@ -79,6 +79,7 @@ extension LoomView {
         } read: { element, _, budget, omissions in
             let style = element.style
             guard style.secretText.isEmpty else { return nil }
+            if element.textLayout == nil { _ = shown.measurer.measureText(element, maxWidth: max(0, element.frame.width - style.padding.horizontal)) }
             let placed = surface.placedText(element, revealed: shown.revealed(element), by: shown.measurer)
             let isPlain = style.counter.isEmpty && style.roll == .null && LoomHostText.id(style.spans) == nil
             let (omitted, clip) = FindTextFacts(isLaidOut: placed != nil || !isPlain, isPlain: isPlain).omission { shown.clip(of: element, viewport: false) }
@@ -96,26 +97,35 @@ extension LoomView {
             return (string, group, { LoomRenderedTextEntry(element: element, text: string, sourceRange: $0, glyphs: $1) })
         }
     }
-    func laidText(of element: Element) -> NSString? { surface.placedText(element, revealed: false, by: layoutEngine.measurer).map { NSString(string: $0.string) } }
-    func buildRow(_ index: Int, of list: Element) -> Element? {
-        guard let row = runtime.realize(list, row: index) else { return nil }
-        let session = surface.session, kept = session.keptElements
-        session.keptElements = kept + [row]
+    func showSearchRow(_ list: Element, _ index: Int) -> Bool {
+        guard let page = runtime.pageSession, let owner = sequence(first: list, next: { $0.parent }).first(where: { $0.kind == .scroll }) else { return false }
+        let settings: [Value] = [.double(bounds.width), .double(bounds.height), .double(LoomHostClock.now), .double(layoutEngine.interfaceScale), .double(layoutEngine.scale), .int(layoutEngine.rightToLeft ? 2 : 0), .null, .int(0)]
+        let standalone = !runtime.rustOnly && layoutEngine.hostedSession == nil
+        if standalone, !page.render(settings, []) { return false }
+        guard var reply = page.handle?.observe([.string("findRowTarget"), .int(Int(list.node)), .int(index)]), let at = reply.count(), let y = reply.double() else { return false }
+        if standalone, !page.render(settings, [.list([.int(at), .double(y - owner.scrollOffset.y)])]) { return false }
+        scroll(owner, toOffset: y, animated: false)
         updateNow()
-        session.keptElements = kept
-        return row
+        return true
+    }
+    func revealSearchMatch(_ match: LoomRenderedTextMatch) -> Bool {
+        var known: [ObjectIdentifier: [Value]] = [:]
+        guard let entry = findEntry(match), let element = entry.element, let path = runtime.pagePath(to: element, &known) else { return false }
+        let frames: [Value] = entry.rects(of: match).map { .list([.double($0.minX), .double($0.minY), .double($0.width), .double($0.height)]) }
+        guard var answer = presentedPage?.observe([.string("findReveal"), .list(path), .null, .double(findRevealScale), .list(frames), .bool(true)]) else { return false }
+        var scrolls = sequence(first: element, next: { $0.parent }).filter(\.kind.isScroll).makeIterator()
+        while !answer.isAtEnd {
+            guard answer.count() != nil, let across = answer.byte(), let target = answer.double(), let owner = scrolls.next(), owner.kind == (across == 0 ? .scroll : .hscroll) else { return false }
+            if across == 0 { scroll(owner, toOffset: target, animated: false) } else { scroll(owner, byX: target) }
+        }
+        updateIfPending()
+        return true
     }
     func revealsText(of element: Element) -> Bool { element.kind == .text && surface.revealsText(of: element) }
-    func readProjectedRow(_ projected: (runtime: LoomRuntime, row: Element), like live: Element?, width: CGFloat, image: ((String) -> LoomPixelImage?)?,
-                          budget: inout Int) -> (LoomRenderedTextSnapshot, LoomRenderedTextState)? {
-        let root = projected.runtime.root!
-        guard let measurer = surface.textMeasurer(projectionTheme(images: image)) else { return nil }
-        let layout = LoomHostLayout(measurer: measurer)
-        layout.scale = layoutEngine.scale
-        guard LoomLazyTextFindSupport.place(projected.runtime, width: width, with: layout) != nil else { return nil }
+    func readProjectedRow(_ root: Element, like live: Element?, measurer: TextMeasurer, budget: inout Int) -> (LoomRenderedTextSnapshot, LoomRenderedTextState) {
         var revealed: Set<ObjectIdentifier> = []
         live.map {
-            Self.walkMatchingElements(live: $0, projected: projected.row) { live, projected in
+            Self.walkMatchingElements(live: $0, projected: root) { live, projected in
                 if revealsText(of: live), live.textRuns == projected.textRuns { revealed.insert(ObjectIdentifier(projected)) }
             }
         }

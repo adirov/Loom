@@ -124,6 +124,13 @@ impl CountUp {
     }
 
     fn retarget<Look: PartialEq>(&mut self, items: &[PieItem<Look>], previous: &[PieItem<Look>]) {
+        if previous.is_empty() && !items.is_empty() {
+            let average = items.iter().fold(0.0, |sum, item| sum + item.count as f64) / items.len() as f64;
+            let value = min(COUNT_LIMIT, average) as i64;
+            self.counts.clear();
+            self.counts.extend(items.iter().map(|item| (item.id.clone(), PieCount { value, time: 0.0 })));
+            return;
+        }
         let old = first_by_id(previous, |item| item);
         for item in items {
             let value = match old.get(item.id.as_str()) {
@@ -133,21 +140,21 @@ impl CountUp {
             };
             self.counts.insert(item.id.clone(), PieCount { value, time: 0.0 });
         }
-        if previous.is_empty() && !items.is_empty() {
-            let average = items.iter().fold(0.0, |sum, item| sum + item.count as f64) / items.len() as f64;
-            let value = min(COUNT_LIMIT, average) as i64;
-            self.counts.extend(items.iter().map(|item| (item.id.clone(), PieCount { value, time: 0.0 })));
-        }
         let valid: HashSet<&str> = items.iter().map(|item| item.id.as_str()).collect();
         self.counts.retain(|id, _| valid.contains(id.as_str()));
     }
 
     fn step<Look>(&mut self, items: &[PieItem<Look>], steps: i64) -> Result<i64, Error> {
-        let targets = first_by_id(items, |item| item.count);
+        // Most pies have only a handful of sectors. Keep the first occurrence of each id.
+        let targets = (items.len() > 16).then(|| first_by_id(items, |item| item.count));
         let mut landed = Ok(0);
         self.counts.retain(|id, count| {
-            let Some(target) = targets.get(id.as_str()) else { return true };
-            let last = count.advance(*target, steps);
+            let target = match &targets {
+                Some(map) => map.get(id.as_str()).copied(),
+                None => items.iter().find(|item| item.id == *id).map(|item| item.count),
+            };
+            let Some(target) = target else { return true };
+            let last = count.advance(target, steps);
             landed = landed.and_then(|landed| Ok(landed.max(last?.unwrap_or(0))));
             last.is_ok_and(|last| last.is_none())
         });

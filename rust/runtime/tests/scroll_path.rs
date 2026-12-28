@@ -148,7 +148,7 @@ fn a_pinned_view_is_drawn_at_its_new_place_in_the_same_moment() {
     let (mut page, surface) = (pinned(true), surface(false));
     let pin = page.snapshot().unwrap().session.instances()[1].identity;
     let still = shown(&page).0;
-    for down in [40., 12.5, -30.] {
+    for down in [40., 12.5, 0., -30.] {
         page.position_pins([(pin, down)].into()).unwrap();
         page.step(&[], &[], surface, &mut Host).unwrap();
         assert_eq!(shown(&page).0, [vec![[1., 0., 0., 1., 0., down]], still.clone()].concat());

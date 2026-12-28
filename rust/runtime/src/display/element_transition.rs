@@ -207,6 +207,10 @@ impl Entrances {
         }
     }
 
+    pub(super) fn fade_in(&self, e: u32) -> Option<loom_motion::element_transition::EnteringOpacity> {
+        self.active.get(&e)?.fade_in(self.time)
+    }
+
     pub(super) fn interval(&self, e: u32) -> Option<[f64; 2]> {
         if !self.hosted { return None; }
         let slide = self.slides.get(&e);
@@ -225,9 +229,18 @@ impl Entrances {
     pub(super) fn playback(&self, e: u32, size: f64) -> Option<super::Loop> {
         let span = self.interval(e)?;
         let mut tracks = super::finite::Tracks { entrance: true, ..Default::default() };
-        tracks.pose(span, size, |time| self.at(e, time).map_or([1., 1., 0., 0.], |pose| {
-            [pose.opacity, pose.scale, pose.offset.x, pose.offset.y]
-        }));
+        if let Some(moving) = self.active.get(&e)
+            && moving.has_constant_offset() && !self.slides.contains_key(&e)
+        {
+            tracks.pose(span, size, |time| {
+                let pose = moving.pose(time);
+                [pose.opacity, pose.scale]
+            });
+        } else {
+            tracks.pose(span, size, |time| self.at(e, time).map_or([1., 1., 0., 0.], |pose| {
+                [pose.opacity, pose.scale, pose.offset.x, pose.offset.y]
+            }));
+        }
         Some(tracks.play(super::LoopPart::Turn))
     }
 
@@ -624,6 +637,38 @@ impl PageLayout {
             branch,
         })
     }
+}
+
+#[test]
+fn entrance_tracks_match_sampling_all_four_channels() {
+    use loom_motion::{Curve, Point};
+
+    let mut entrances = Entrances { hosted: true, ..Default::default() };
+    let context = Context { frame: Rect::ZERO, container_width: None, mirrored: false, own: None,
+        animation: 0.2, update_duration: 0.2, blur_limit: 0. };
+    let compare = |entrances: &Entrances| {
+        let span = entrances.interval(0).unwrap();
+        let mut full = super::finite::Tracks::default();
+        full.pose(span, 180., |time| {
+            let pose = entrances.at(0, time).unwrap();
+            [pose.opacity, pose.scale, pose.offset.x, pose.offset.y]
+        });
+        let playback = entrances.playback(0, 180.).unwrap();
+        assert!(playback.is_entrance());
+        assert_eq!(playback.cleanup().unwrap().to_bits(), full.end.to_bits());
+        let bits = |rows: Vec<[f64; 7]>| rows.into_iter().map(|row| row.map(f64::to_bits)).collect::<Vec<_>>();
+        assert_eq!(bits(playback.rows(super::LoopPart::Turn)), bits(full.rows));
+    };
+    for (name, x) in [("fade", 0.), ("scale", 7.), ("slide", 0.), ("grow@0.9", f64::NAN), ("grow@0.9", 0.)] {
+        let mut moving = Moving::entering(Side::read(name, crate::number::parse_double), context, 2.);
+        moving.carry(Point { x, y: 0. }, Point::default(), Point::default(), Point::default());
+        entrances.active.insert(0, moving);
+        compare(&entrances);
+    }
+    entrances.slides.entry(0).or_default().add(super::RowSlide {
+        offset: Some([0., 20.]), fades: true, height: None, start: 2.1, curve: Curve::named("linear", 0.3, 0.),
+    });
+    compare(&entrances);
 }
 
 #[test]

@@ -5,6 +5,7 @@ import LoomCore
 import XCTest
 
 final class RustHostedTimeTests: DesktopTextTestCase {
+    private var reference = HostedFrames()
     private let window = TestRenderWindow()
     private let dims = CGPoint(x: 20, y: 20), shrinks = CGPoint(x: 20, y: 60)
     private let page = """
@@ -16,9 +17,11 @@ final class RustHostedTimeTests: DesktopTextTestCase {
     """
 
     private func draw(inRust: Bool, _ steps: [(time: Double, act: (Screen) -> Void)]) throws -> Data {
-        let wasOn = RustHostedPage.isOn
-        RustHostedPage.isOn = inRust
-        defer { RustHostedPage.isOn = wasOn }
+        if !inRust && RustHostedPage.rustOnly {
+            time = steps.last?.time ?? time
+            return try reference.next(name).picture
+        }
+        hold(RustHostedPage.isOn, inRust) { RustHostedPage.isOn = $0 }
         let screen = try make(page)
         screen.clock.uptime = { [unowned self] in time }
         return try captureData(size, frame: { [unowned self] scale in
@@ -41,13 +44,9 @@ final class RustHostedTimeTests: DesktopTextTestCase {
         }
     }
 
-    private func press(_ p: CGPoint, at now: Double) -> (Screen) -> Void {
-        { [unowned self] in time = now; $0.down(p, button: 0, clicks: 1, modifiers: 0) }
-    }
+    private func press(_ p: CGPoint, at now: Double) -> (Screen) -> Void { { [unowned self] in time = now; $0.down(p, button: 0, clicks: 1, modifiers: 0) } }
 
-    private func lift(_ p: CGPoint, at now: Double) -> (Screen) -> Void {
-        { [unowned self] in time = now; $0.up(p, button: 0, clicks: 1, modifiers: 0) }
-    }
+    private func lift(_ p: CGPoint, at now: Double) -> (Screen) -> Void { { [unowned self] in time = now; $0.up(p, button: 0, clicks: 1, modifiers: 0) } }
 
     func testAPressAfterARestShrinksFromTheMomentItHappens() throws {
         try compare([(1, { _ in }), (10.02, press(shrinks, at: 10)), (10.06, { _ in }), (12, { _ in }), (20.02, lift(shrinks, at: 20)), (20.06, { _ in }), (22, { _ in })],

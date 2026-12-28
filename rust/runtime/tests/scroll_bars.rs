@@ -284,6 +284,37 @@ fn a_press_with_shift_jumps_to_the_pointer() {
 }
 
 #[test]
+fn a_press_for_a_host_that_turns_the_pages_itself_still_drags_the_knob() {
+    let data = bytes(PLAIN);
+    let mut window = Window::open(&data, false);
+    let press = |y| [Touch::KeepPage, Touch::ClickPress { point: at(195., y), clicks: 1 }];
+    window.send(&press(100.));
+    window.drag(20., 150.);
+    assert_eq!((window.offset(), window.bar().0[2]), (0., 7.));
+    window.release(20., 150.);
+    window.send(&press(10.));
+    window.drag(20., 90.);
+    assert_eq!(window.offset(), 400.);
+    window.release(20., 90.);
+    window.press(195., 190.);
+    assert_eq!(window.offset(), 576.);
+}
+
+#[test]
+fn a_pointer_that_moves_without_a_button_lets_the_knob_go() {
+    let data = bytes(PLAIN);
+    let mut window = Window::open(&data, false);
+    window.press(195., 10.);
+    window.drag(195., 90.);
+    window.send(&[Touch::Hover { point: at(100., 90.), leave_local: None, content_changed: true }]);
+    window.drag(195., 50.);
+    assert_eq!(window.offset(), 200.);
+    window.send(&[Touch::Hover { point: at(100., 90.), leave_local: None, content_changed: false }]);
+    window.drag(195., 160.);
+    assert_eq!(window.offset(), 200.);
+}
+
+#[test]
 fn a_drag_that_began_in_a_row_leaves_the_bar_alone() {
     let data = bytes(PLAIN);
     let mut window = Window::open(&data, false);

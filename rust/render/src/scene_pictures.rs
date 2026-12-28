@@ -400,6 +400,7 @@ impl ScenePictures {
                         pictures.is_moving = true;
                     }
                     self.sharpens |= shows_element && pictures.is_moving && !program.moving;
+                    let before = self.fills.draws;
                     if let Some(image) = self.fills.render_with_pictures(
                         snapshot.session,
                         element,
@@ -409,6 +410,9 @@ impl ScenePictures {
                         atlas.as_ref(),
                         &pictures,
                     ) {
+                        if before != self.fills.draws {
+                            scene.fill_draws.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        }
                         self.images.push(SceneImage {
                             instance: cmd.instance,
                             width: image.width,

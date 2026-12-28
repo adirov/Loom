@@ -22,7 +22,7 @@ use std::collections::{HashMap, HashSet};
 
 const STEPS: u16 = 65;
 pub(crate) const ON_REMOVE: u16 = 167;
-const ON_CHANGE: u16 = 36;
+pub(crate) const ON_CHANGE: u16 = 36;
 const BINDING: u16 = 37;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -272,8 +272,8 @@ impl PageLayout {
         (tree.scroll(e).map_or(0., |s| s.offset.y.clamp(0., overflow)), overflow)
     }
 
-    fn token_at(&self, session: &Session<'_>, instance: u32, p: Point) -> Result<Option<(TokenKey, bool)>> {
-        let field = session.instances()[instance as usize].identity;
+    pub fn token_at(&self, session: &Session<'_>, instance: u32, p: Point) -> Result<Option<(TokenKey, bool)>> {
+        let field = session.instances().get(instance as usize).ok_or(Error::InvalidReference)?.identity;
         let (Some(places), Some(e)) = (self.tokens.places.get(&field), self.element(instance as usize)) else {
             return Ok(None);
         };

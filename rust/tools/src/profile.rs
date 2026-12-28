@@ -12,6 +12,7 @@ pub struct Profile {
     pub prelude_docs: Option<String>,
     pub docs: BTreeMap<String, String>,
     pub modules: BTreeMap<String, String>,
+    pub module_paths: BTreeMap<String, std::path::PathBuf>,
     pub icons: Option<loom_vectors::table::Table>,
     pub contracts: crate::catalog::Catalog,
     pub libraries: Vec<Library>,
@@ -79,6 +80,7 @@ impl Profile {
             .map(|raw| icon_table(&resolve(raw)?))
             .transpose()?;
         let mut modules = BTreeMap::new();
+        let mut module_paths = BTreeMap::new();
         if let Some(paths) = value.field("modules").as_record() {
             for (name, path) in paths.iter() {
                 if !name.split_once(':').is_some_and(|(prefix, key)| {
@@ -93,6 +95,7 @@ impl Profile {
                 let text = String::from_utf8(files::bytes(&path, 1 << 20, true)?)
                     .map_err(|_| "module must be UTF-8 and at most 1 MiB")?;
                 modules.insert(name.to_string(), text.replace("\r\n", "\n"));
+                module_paths.insert(name.to_string(), path);
             }
         }
         let contracts = value
@@ -127,6 +130,7 @@ impl Profile {
             contracts,
             icons,
             modules,
+            module_paths,
             theme_directory,
         })
     }

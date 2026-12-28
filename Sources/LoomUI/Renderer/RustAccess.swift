@@ -24,10 +24,11 @@ extension Screen {
 
     func rustNodes(_: Element?, readsSensitive: Bool, in area: CGRect) -> [Access.Node]? {
         guard drawsRustPage, let owner = hostedPage, let page = owner.handle else { return nil }
+        if owner.holdsLists, !runtime.root.rendered { wakeForReading() }
         guard reorder == nil, let inside = placement.inverse?.bounds(area),
               let bytes = try? loom_page_told(page, readsSensitive, Double(inside.minX), Double(inside.minY), Double(inside.width), Double(inside.height)).bytes() else { return [] }
         var reader = LoomRustReader(bytes, start: 5), nodes: [Access.Node] = [], inputs: [Element] = []
-        if document.nodes.contains(where: { Field.kinds.contains($0.kind) }) { forEachVisibleField { inputs.append($0) } }
+        if document.nodes.contains(where: { Self.tabKinds.contains($0.kind) }) { forEachVisibleField(pickers: true) { inputs.append($0) } }
         let fields = Dictionary(owner.handles(inputs).map { ($0.id, $0.element) }, uniquingKeysWith: { first, _ in first })
         for case let .list(row) in reader.values() ?? [] {
             if row.count == 6 {
@@ -48,11 +49,18 @@ extension Screen {
         var node = Access.Node(element: input ?? runtime.root, screen: self, part: UInt32(whole[1]), role: role, frame: placement.bounds(CGRect(x: numbers[7], y: numbers[8], width: numbers[9], height: numbers[10])),
                                label: texts[12], value: texts[13], help: texts[14], enabled: flags[4] == true, on: flags[5], selected: flags[6], range: range.count == 3 ? (range[0], range[1], range[2]) : nil,
                                allowed: .init(rawValue: UInt32(whole[3])), actions: .init(hostedNames: names), link: row.count == 17 ? row[16].asString : nil, owner: owner, hostedID: 1 << 61 | (page & 0xffff) << 40 | whole[0])
-        if let e = input, role != .scrollBar {
+        node.focused = row.count == 17 && flags[16] == true
+        if let e = input, e.kind == .timePicker {
+            if node.part != 0 || e.style.accessibilityLabel.isEmpty { node.label = spokenWord(node.label) }
+            if let entry = painter.timeEntry, entry.element === e { node.focused = entry.index == Int(node.part) - 1 }
+        } else if let e = input, role != .scrollBar {
             node.owner = nil
-            node.focused = node.part == 0 && painter.field?.element === e
-            if node.focused { node.text = access(e, readsSensitive: true).fieldText(e) }
-            if node.part != 0, painter.field?.element === e { node.selected = painter.field?.token == node.part }
+            if e.kind == .codeField, painter.field?.element === e, !Field.secret(e) {
+                let entry = painter.digits(e).entry, index = Int(node.part) - 1
+                node.focused = entry.focused == index
+                node.value = node.part == 0 ? entry.code : entry.text(at: index)
+            } else if node.part == 0, painter.field?.element === e { node.focused = true; node.text = access(e, readsSensitive: true).fieldText(e) }
+            if e.kind == .tokenField, node.part != 0, painter.field?.element === e { node.selected = painter.field?.token == node.part }
             return node
         }
         if row.count == 18 { (node.jump, node.horizontal) = (numbers[16], flags[17] == true) }
@@ -86,7 +94,7 @@ extension Screen {
                 if left == 0 { return e }
                 left -= 1
             }
-            return e.children.lazy.compactMap { find($0, row) }.first
+            return e.children.lazy.map { find($0, row) }.first(where: { $0 != nil }) ?? nil
         }
         return find(runtime.root, 0)
     }

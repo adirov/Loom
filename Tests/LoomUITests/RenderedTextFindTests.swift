@@ -654,9 +654,11 @@ final class RenderedTextFindTests: XCTestCase {
         view.runtime.set("reserved", .list(Array(repeating: block, count: count)))
         view.updateNow()
         let list = try XCTUnwrap(view.runtime.lazyForEaches.first)
-        let batch = LoomRuntime.TextProjectionBatch(view.runtime)
         func project(_ index: Int) -> LoomRuntime? {
-            view.runtime.projectLazyRow(list, index: index, environment: DefaultEnvironment(), maximumElements: 2048, batch: batch)?.runtime
+            let runtime = view.runtime
+            guard var reply = runtime.pageSession?.searchRow(list, index, width: nil, limit: 2048, environment: DefaultEnvironment(), text: nil),
+                  reply.value() == .int(index), reply.readTree(runtime.document) != nil else { return nil }
+            return LoomRuntime(document: runtime.document, initialState: Dictionary(uniqueKeysWithValues: zip(runtime.document.state.map(\.name), runtime.slots)), trust: .user)
         }
         let first = try XCTUnwrap(project(0))
         let second = try XCTUnwrap(project(1))

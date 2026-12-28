@@ -21,6 +21,15 @@ impl Session<'_> {
         self.frame.orders.get(&list).map(|order| order.indices.as_slice())
     }
 
+    pub fn move_display_row(&mut self, instance: u32, from: u32, to: u32) -> Result<()> {
+        let id = self.instances().get(instance as usize).ok_or(Error::InvalidReference)?.identity;
+        self.step(&[Event::Reorder { instance, from, to }])?;
+        if let Some(order) = self.frame.orders.get_mut(&id) {
+            order.is_held = false;
+        }
+        Ok(())
+    }
+
     pub(crate) fn release_order(&mut self) {
         self.frame.orders.values_mut().for_each(|order| order.is_held = false);
     }

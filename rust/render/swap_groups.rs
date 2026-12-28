@@ -34,6 +34,7 @@ struct Part {
     guarded: bool,
     place: [f64; 2],
     shown: [f64; 2],
+    fade: Option<loom_render::motion::element_transition::EnteringOpacity>,
 }
 
 #[derive(Default)]
@@ -156,6 +157,7 @@ impl Marks {
                 guarded: part.guarded,
                 place: part.place,
                 shown: part.shown,
+                fade: part.fade,
             })
         }).collect()
     }
@@ -176,6 +178,7 @@ pub(super) struct Groups {
 
 pub(super) struct Card {
     pub shape: super::BoxShape,
+    pub time: Option<f64>,
     pub scale: f64,
     pub alpha: f64,
 }
@@ -232,6 +235,13 @@ pub(super) fn copied(items: Range<usize>) -> Option<Rc<Recorded>> {
 pub(super) fn local_fade(swap: &Swap) -> bool {
     matches!(swap.snapshot, Some((_, false)))
         && swap.motion.is_none_or(|m| m.movement == SwapMove::Fade)
+}
+
+// A straight stretch can draw locally and retry in window coordinates.
+// Keep the local snapshot for a fade, but still place paths as straight paths.
+// A blend records the picture in the coordinates of the mixing layer.
+pub(super) fn stretched(t: Affine, mixing: bool) -> bool {
+    !mixing && t.straight() && !loom_render::turns::even(t)
 }
 
 impl Groups {
@@ -358,7 +368,7 @@ fn card_frames(batch: &Batch<'_>, from: usize, start: usize, card: &Card) -> Has
 }
 
 impl Picture {
-    fn redrawn(&self, now: &Rc<Recorded>, frames: &HashMap<usize, Bounds<Pixels>>, parts: &[Part], origin: [f64; 2], alpha: f64, turn: impl Fn([f64; 2]) -> [f64; 2]) -> Result<Self, Error> {
+    fn redrawn(&self, now: &Rc<Recorded>, frames: &HashMap<usize, Bounds<Pixels>>, parts: &[Part], time: Option<f64>, origin: [f64; 2], alpha: f64, turn: impl Fn([f64; 2]) -> [f64; 2]) -> Result<Self, Error> {
         let old = self.parts.as_deref().ok_or(Error::Effect)?;
         let scale = stage(|s| s.scale);
         let strength = alpha.max(self.alpha);
@@ -399,7 +409,8 @@ impl Picture {
             let mut live = parts.iter().filter(|next| next.id == part.id && !next.guarded).peekable();
             if live.peek().is_none() {
                 let by = shift(part.shown);
-                add(&self.record, part.items.clone(), self.items.start, old, [moved[0] + by[0], moved[1] + by[1]], strength / self.alpha)?;
+                let fade = part.fade.zip(time).map_or(1., |(fade, time)| fade.factor(time));
+                add(&self.record, part.items.clone(), self.items.start, old, [moved[0] + by[0], moved[1] + by[1]], strength / self.alpha * fade)?;
             } else if !drawn.contains(&part.id) {
                 drawn.push(part.id);
                 for next in live {
@@ -739,7 +750,8 @@ pub(super) fn draw<'a>(
     card: Option<Card>,
     mut body: impl FnMut(&mut Batch<'_>, [f64; 2], f64, f64) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    if batch.turned_swap
+    let retry = batch.turned_swap || batch.stretched_swap;
+    if retry
         && local_fade(swap) && swap.motion.is_some_and(|m| m.progress <= 0.)
         && let Some(held) = batch.former.and_then(|groups| groups.kept.get(&(swap.id, batch.bending.is_some())))
         && (held.local.is_some() || held.in_layer)
@@ -765,7 +777,7 @@ pub(super) fn draw<'a>(
         batch.swapped.push(Drawn {
             id: swap.id,
             bent: batch.bending.is_some(),
-            direct: batch.turned_swap && swap.motion.is_none() && local_fade(swap),
+            direct: retry && swap.motion.is_none() && local_fade(swap),
             turn: swap.turn,
             origin,
             bounds,
@@ -855,7 +867,9 @@ pub(super) fn draw<'a>(
     let progress = motion.progress;
     let result = (|| {
         rewind(start);
-        if is_new && old.live && let Some(parts) = &parts && let Ok(live) = old.redrawn(&now, &frames, parts, origin, alpha, &turn) {
+        let time = card.as_ref().and_then(|card| card.time);
+        let fading = time.is_some() && old.parts.as_ref().is_some_and(|parts| parts.iter().any(|p| p.fade.is_some()));
+        if is_new && (old.live || fading) && let Some(parts) = &parts && let Ok(live) = old.redrawn(&now, &frames, parts, time, origin, alpha, &turn) {
             old = live;
         }
         if (card.is_none() || progress <= 0.) && swap.snapshot.is_some() {
@@ -949,7 +963,7 @@ fn has_glass(shape: &Shape) -> bool {
 
 fn flip(
     batch: &mut Batch<'_>,
-    Card { shape, scale: zoom, alpha }: Card,
+    Card { shape, scale: zoom, alpha, .. }: Card,
     progress: f64,
     face: impl FnOnce(&mut Batch<'_>, f64) -> Result<(), Error>,
 ) -> Result<(), Error> {
@@ -1041,7 +1055,7 @@ mod tests {
             }));
             Rc::new(frame)
         };
-        let part = |id, items, guarded, place: f64, shown: f64| Part { id, items, guarded, place: [place, 0.], shown: [shown, 0.] };
+        let part = |id, items, guarded, place: f64, shown: f64| Part { id, items, guarded, place: [place, 0.], shown: [shown, 0.], fade: None };
         let old = Picture {
             record: record(&[900., 10., 20., 30.]),
             items: 1..4,
@@ -1057,7 +1071,7 @@ mod tests {
         };
         let now = record(&[50., 60.]);
         let parts = [part(1, 0..1, false, 11., 9.), part(3, 1..2, false, 60., 60.)];
-        let live = old.redrawn(&now, &HashMap::new(), &parts, [105., 0.], 1., |by| by).unwrap();
+        let live = old.redrawn(&now, &HashMap::new(), &parts, None, [105., 0.], 1., |by| by).unwrap();
         let shown: Vec<f32> = live.record.items.iter().map(|item| {
             let Shape::Quad(bounds, ..) = item.shape else { panic!() };
             assert_eq!(bounds, item.clip);
@@ -1065,7 +1079,7 @@ mod tests {
         }).collect();
         assert_eq!(shown, [51., 117.]);
         assert_eq!((live.items, live.origin, live.live), (0..2, [105., 0.], false));
-        assert!(Picture { parts: None, ..old }.redrawn(&now, &HashMap::new(), &parts, [105., 0.], 1., |by| by).is_err());
+        assert!(Picture { parts: None, ..old }.redrawn(&now, &HashMap::new(), &parts, None, [105., 0.], 1., |by| by).is_err());
     }
 
     #[test]
@@ -1192,6 +1206,43 @@ mod tests {
         draw(&mut third, &running, std::iter::empty(), [0., 0.], bounds, 1., |v| v, None, |_, _, _, _| Ok(())).unwrap();
         assert!(third.swapped_media.is_empty());
         let _ = super::super::super::end();
+    }
+
+    #[test]
+    fn a_stretched_parent_keeps_the_local_picture_for_the_next_fade() {
+        use super::super::super as host;
+        let _guard = super::super::media::tests::exclusive();
+        let t = Affine { d: 2., ..Affine::IDENTITY };
+        let size = loom_render::turns::turned_scale(t);
+        let local = super::super::Frame { x: 0., y: 0., width: 40. * size, height: 30. * size };
+        let screen = super::super::Frame { width: 40., height: 60., ..local };
+        let mut swap = Swap {
+            id: 7, turn: 1, range: Default::default(), base: [0.; 2],
+            shell: Shell { frame: local, radii: [0.; 4], smooth: false },
+            size: [40., 30.], motion: None, snapshot: Some((local, false)), live: true,
+        };
+        swap.range.count = 1;
+        host::begin(host::rect(0., 0., 88., 68.), 1.);
+        let mut batch = Batch::new(Default::default(), true);
+        let paint = |batch: &mut Batch<'_>, bounds: super::super::Frame| {
+            draw(batch, &swap, std::iter::empty(), [0.; 2], bounds, 1., |v| v, None, |_, _, _, _| {
+                host::loom_quad(0., 0., bounds.width as f32, bounds.height as f32, 0., 0., 0., 0., 0xff0000ff, 0., 0);
+                Ok(())
+            }).unwrap();
+        };
+        assert!(soft::loom_turn_begin());
+        paint(&mut batch, local);
+        assert!(!soft::loom_turn_end((1. / size) as f32, 0., 0., (2. / size) as f32, 0., 0., 1.));
+        batch.stretched_swap = stretched(t, false);
+        paint(&mut batch, screen);
+        let mut groups = Groups::default();
+        groups.commit(host::end().frame.clone(), batch.swapped);
+        swap.turn += 1;
+        swap.motion = Some(loom_render::drawing::SwapMotion { movement: SwapMove::Fade, progress: 0.5 });
+        assert_eq!(groups.old(&swap, false, local).unwrap().bounds, local);
+        assert_eq!(groups.old(&swap, false, screen).unwrap().bounds, screen);
+        assert!(!stretched(t, true));
+        assert!(!stretched(Affine::IDENTITY, false));
     }
 
     #[test]

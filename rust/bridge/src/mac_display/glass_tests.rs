@@ -295,3 +295,15 @@ fn a_nesting_surface_holds_group_content_and_lensed_content() {
     assert!(tree.nodes.iter().all(|(_, n)| n.style.kind != 40 || n.children.is_empty() && n.style.flags == 0));
     assert!(tree.nodes.iter().all(|(_, n)| n.style.kind != GLASS_GROUP || n.style.flags == 0));
 }
+
+#[test]
+fn row_pin_layers_cover_their_own_boxes_in_page_coordinates() {
+    let tree = collect(r##"ZStack(alignment: .topLeading) {
+        Rect().fill("#aaddff").frame(width: 36, height: 36).margin(leading: 12)
+            .rowPin(id: "photo", from: 0, to: 4, edge: .bottom)
+        Rect().fill("#ffaa55").frame(width: 110, height: 24).margin(leading: 125)
+            .rowPin(id: "header", from: 0, to: 19, line: 8)
+    }.fillWidth().fillHeight()"##);
+    let pins = tree.nodes.iter().filter(|(_, n)| n.style.kind == PINNED).map(|(_, n)| n.style.frame).collect::<Vec<_>>();
+    assert_eq!(pins, [[12., 0., 36., 36.], [125., 0., 110., 24.]]);
+}

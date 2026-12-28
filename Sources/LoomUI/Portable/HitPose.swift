@@ -145,7 +145,10 @@ extension LoomHitPoseHost {
     }
 
     func unposedFrameInRoot(_ e: Element) -> CGRect {
-        e.frameInRoot(from: e.kind == .media ? e.frame.inset(by: e.style.padding) : e.frame)
+        var known = [ObjectIdentifier: [Value]]()
+        if e.kind != .media, let view = self as? LoomView, let page = view.presentedPage, let path = view.runtime.pagePath(to: e, &known),
+           let frame = page.readFrame([.string("frame"), .list(path)]) { return view.viewRect(fromProjection: frame) }
+        return e.frameInRoot(from: e.kind == .media ? e.frame.inset(by: e.style.padding) : e.frame)
     }
 
     func drawnPoint(_ p: CGPoint, in e: Element) -> CGPoint? {

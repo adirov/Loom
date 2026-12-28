@@ -449,6 +449,7 @@ struct CompiledInstance {
 
 #[derive(Default)]
 pub struct DocumentFills {
+    pub draws: u64,
     source: Option<SourceKey>,
     programs: Programs,
     compiled_fills: HashMap<String, CompiledFill>,
@@ -765,6 +766,7 @@ impl DocumentFills {
             return Some(kept.image.clone());
         }
         let image = self.draw(machine()?, cost, shader, size, scale, pictures)?;
+        self.draws = self.draws.wrapping_add(1);
         if let Some(element) = element {
             let kept = Kept {
                 shader: shader.clone(),
@@ -1506,11 +1508,13 @@ mod tests {
         };
         let instances = [
             ShaderInstance {
+                key: None,
                 values: [10.0, 12.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 2.0, 3.0, 4.0],
                 cell: 0,
                 glyph: Some(Arc::from("S")),
             },
             ShaderInstance {
+                key: None,
                 values: [10.0, 12.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
                 cell: 0,
                 glyph: Some(Arc::from("Z")),

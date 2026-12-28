@@ -54,10 +54,12 @@ struct ScrollPlaces {
 }
 
 struct LivePage {
+    art: queries::Art,
     presented: u64,
     audio: audio::Audio,
     selection: Option<selection::Selection>,
     drag_revision: Option<u64>,
+    editing: (Option<loom_runtime::identity::InstanceId>, u64),
     scene_keys: [scene_keys::Keys; 2],
     scrolls: ScrollPlaces,
     moves: list_moves::Moves,
@@ -87,6 +89,10 @@ enum Reason {
     FrameLimit = 9,
     TimeLimit = 10,
     ElementLimit = 11,
+    ActionLimit = 12,
+    ExpressionLimit = 13,
+    ArenaLimit = 14,
+    StateLimit = 15,
 }
 
 impl Reason {
@@ -234,6 +240,10 @@ fn host_rows(value: Input<'_>) -> Option<Vec<HostRows>> {
     let Some(&entry) = list(value)?.get(10) else {
         return Some(Vec::new());
     };
+    projected_rows(entry)
+}
+
+fn projected_rows(entry: Input<'_>) -> Option<Vec<HostRows>> {
     list(entry)?.iter().map(|&entry| match list(entry)? {
         &[node, start, end] => {
             let range = integer(start)?..integer(end)?;
@@ -350,7 +360,7 @@ impl TextCache {
 #[inline]
 fn floored_text_width(width: f64) -> f64 {
     if width.is_finite() {
-        width.floor().max(0.0)
+        (width + 1e-6).floor().max(0.0)
     } else if width.is_infinite() && width.is_sign_positive() {
         f64::INFINITY
     } else {
@@ -388,6 +398,27 @@ struct Hosted {
 }
 
 impl Hosted {
+    fn new(asker: host::Asker, raw_inputs: bool, resources: u64) -> Self {
+        Self {
+            asker,
+            raw_inputs,
+            resources,
+            bytes: 0,
+            texts: Map::default(),
+            pictures: Map::default(),
+            controls: Map::default(),
+            scratch: Vec::with_capacity(512),
+            last_broke: None,
+            learned_widths: Map::default(),
+            batch_supported: true,
+            deferring: false,
+            deferred: Vec::new(),
+            prep_req: Vec::new(),
+            prep_elem: Vec::new(),
+            prep_entries: Vec::new(),
+        }
+    }
+
     fn use_resources(&mut self, resources: u64) {
         if self.resources != resources {
             self.resources = resources;
@@ -448,9 +479,9 @@ impl Hosted {
         }
     }
 
-    fn text(&mut self, item: &TextItem<'_>, width: f64, session: &Session<'_>) -> Option<TextAnswer> {
-        let key_width = if width.is_finite() { width.floor().max(0.0) } else { f64::INFINITY };
-        let floored = floored_text_width(width);
+    fn text(&mut self, item: &TextItem<'_>, width: f64, session: &Session<'_>, line_breaks: Option<bool>) -> Option<TextAnswer> {
+        let floored = if line_breaks.is_some() { width } else { floored_text_width(width) };
+        let key_width = if width.is_finite() { floored } else { f64::INFINITY };
         self.reset_scratch();
         self.scratch.extend_from_slice(&key_width.to_le_bytes());
         self.scratch.extend_from_slice(&item.line_limit.to_le_bytes());
@@ -492,7 +523,7 @@ impl Hosted {
                 reusable: false,
             });
         }
-        let ([w, h], broke) = self.text_sizes()?;
+        let ([w, h], broke) = if line_breaks != Some(false) { self.text_sizes()? } else { self.asker.ask_with(host::TEXT_SIZE, &mut self.scratch, input::text_size)? };
         let answer = TextAnswer {
             size: Size { width: w, height: h },
             reusable: true,
@@ -904,6 +935,24 @@ impl Measurements {
 }
 
 impl TextHost for Measurements {
+    fn projected_leaf(&mut self, session: &Session<'_>, instance: u32, frame: loom_runtime::model::Frame, width: Option<f64>, placed: bool) -> Option<Size> {
+        let host = self.hosted.as_mut()?;
+        let item = session.instances().get(instance as usize)?;
+        host.reset_scratch();
+        host.scratch.extend_from_slice(&instance.to_le_bytes());
+        host.scratch.extend_from_slice(&item.node.0.to_le_bytes());
+        let row = std::iter::successors(Some(item), |item| session.instances().get(item.parent? as usize))
+            .find_map(|item| item.row_index);
+        host.scratch.extend_from_slice(&row.unwrap_or(u32::MAX).to_le_bytes());
+        host.scratch.push(if width.is_some() { 0 } else if placed { 2 } else { 1 });
+        for value in [frame.x, frame.y, frame.width, frame.height, width.unwrap_or_default()] {
+            host.scratch.extend_from_slice(&value.to_le_bytes());
+        }
+        let ([w, h], broke) = host.asker.ask_with(host::PROJECTED_LEAF, &mut host.scratch, input::text_size)?;
+        if width.is_some() { host.last_broke = Some((item.identity, broke)); }
+        Some(Size { width: w, height: h })
+    }
+
     fn pointer_action(&self) -> Option<&loom_runtime::controls::text_actions::TextActionHit> {
         self.pointer_hit.as_ref()?.action()
     }
@@ -1025,8 +1074,8 @@ impl TextHost for Measurements {
             .and_then(|(_, broke)| broke)
     }
 
-    fn page_text(&mut self, item: TextItem<'_>, width: f64, session: &Session<'_>, props: &[EvaluatedProperty], _: loom_runtime::model::Value) -> TextAnswer {
-        if let Some(answer) = self.hosted.as_mut().and_then(|h| h.text(&item, width, session)) {
+    fn page_text(&mut self, item: TextItem<'_>, width: f64, session: &Session<'_>, props: &[EvaluatedProperty], _: loom_runtime::model::Value, line_breaks: Option<bool>) -> TextAnswer {
+        if let Some(answer) = self.hosted.as_mut().and_then(|h| h.text(&item, width, session, line_breaks)) {
             return answer;
         }
         self.styled_text(item, width, session.values(), props)
@@ -1192,10 +1241,11 @@ fn configured(
                 let missing = host.missing;
                 (
                     Box::new(LivePage {
+                        art: queries::Art::default(),
                         presented: 0,
                         audio: audio::Audio::default(),
                         selection: None,
-                        drag_revision: None,
+                        drag_revision: None, editing: (None, 0),
                         scene_keys: Default::default(),
                         scrolls: ScrollPlaces::default(),
                         moves: Default::default(),
@@ -1269,21 +1319,24 @@ pub(crate) fn open_hosted(
         || {
             let (Some(document), Some(access), Some(config)) = (document, trust(access), config)
             else {
+                reason = Some(Reason::Invalid);
                 return refuse("the opening call is incomplete".into());
             };
             let opened = packet(config, |root| {
                 let &[settings, bindings, slots, colors, backdrop, ref mode @ ..] = list(root)? else {
                     return None;
                 };
-                let (mode, draws_pins, host_animates) = match mode {
-                    [Input::Text("drawsPins")] => (&[][..], true, false),
-                    [Input::Text("drawsPins"), Input::Bool(animates)] => (&[][..], true, *animates),
-                    _ => (mode, false, false),
+                let (mode, limit) = match mode {
+                    [mode @ .., Input::Text("elementLimit"), limit] => (mode, Some(integer::<usize>(*limit)?)),
+                    _ => (mode, None),
                 };
-                let (deferred, lookup) = match mode {
-                    [] => (false, draws_pins),
-                    [Input::Bool(true)] => (true, false),
-                    [Input::Bool(deferred), Input::Text("rawInputs" | "translations")] => (*deferred, true),
+                let (deferred, lookup, draws_pins, host_animates) = match mode {
+                    [] => (false, false, false, false),
+                    [Input::Bool(true)] => (true, false, false, false),
+                    [Input::Bool(deferred), Input::Text("rawInputs" | "translations")] => (*deferred, true, false, false),
+                    [Input::Bool(true), Input::Text("drawsPins")] => (true, true, true, true),
+                    [Input::Text("drawsPins")] => (false, true, true, false),
+                    [Input::Text("drawsPins"), Input::Bool(animates)] => (false, true, true, *animates),
                     _ => return None,
                 };
                 let edges = insets(settings)?;
@@ -1327,24 +1380,7 @@ pub(crate) fn open_hosted(
                 let (backdrop, phase) = wallpaper(backdrop)?;
                 let library = std::sync::Arc::new(library::Library::hosted(asker, lookup));
                 let mut metrics = Measurements {
-                    hosted: Some(Hosted {
-                        asker,
-                        raw_inputs: lookup,
-                        resources: surface.resources,
-                        bytes: 0,
-                        texts: Map::default(),
-                        pictures: Map::default(),
-                        controls: Map::default(),
-                        scratch: Vec::with_capacity(512),
-                        last_broke: None,
-                        learned_widths: Map::default(),
-                        batch_supported: true,
-                        deferring: false,
-                        deferred: Vec::new(),
-                        prep_req: Vec::new(),
-                        prep_elem: Vec::new(),
-                        prep_entries: Vec::new(),
-                    }),
+                    hosted: Some(Hosted::new(asker, lookup, surface.resources)),
                     ..Default::default()
                 };
                 let request = move |kind, slot: SlotId, start, count, req: &mut Vec<u8>, buf: &mut Vec<u8>| {
@@ -1358,6 +1394,7 @@ pub(crate) fn open_hosted(
                     asker.ask_into(kind, req, buf)
                 };
                 let mut env = library.environment().with_palette(colors).ok()?;
+                if let Some(limit) = limit { env = env.with_element_limit(limit)?; }
                 if !snapshots.is_empty() {
                     env = env.with_snapshot(std::sync::Arc::new(move |slot, start, count| {
                         if !snapshots.contains(&slot) {
@@ -1397,10 +1434,11 @@ pub(crate) fn open_hosted(
                 );
                 if let (Ok(page), Some(names)) = (&mut page, names) { page.set_host_texts(&names); }
                 Some(page.map(|page| Box::new(LivePage {
+                    art: queries::Art::default(),
                     presented: 0,
                     audio: audio::Audio::default(),
                     selection: None,
-                    drag_revision: None,
+                    drag_revision: None, editing: (None, 0),
                     scene_keys: Default::default(),
                     scrolls: ScrollPlaces::default(),
                     moves: Default::default(),
@@ -1417,7 +1455,10 @@ pub(crate) fn open_hosted(
                 })))
             });
             match opened {
-                None => refuse("the opening packet is malformed".into()),
+                None => {
+                    reason = Some(Reason::Invalid);
+                    refuse("the opening packet is malformed".into())
+                }
                 Some(Err(loom_runtime::session::OpenError::Runtime(loom_runtime::values::Error::Limit(limit)))) => {
                     reason = Some(match limit {
                         "frame work" | "instruction limit" => Reason::FrameLimit,
@@ -1441,6 +1482,7 @@ pub(crate) fn open_hosted(
 pub(crate) struct ControlResources<'a> {
     hosted: Option<&'a mut Hosted>,
     entries: &'a mut Vec<Vec<u8>>,
+    pub(crate) native_rolls: Option<Vec<u32>>,
     next: usize,
 }
 
@@ -1518,9 +1560,12 @@ pub(crate) fn with_display<T>(
     let mut guard = handle.try_lock().ok()?;
     let live = guard.as_mut()?;
     let entries = &mut live.control_resources;
-    let mut labels = ControlResources { hosted: live.metrics.hosted.as_mut(), next: entries.len(), entries };
+    let mut labels = ControlResources { hosted: live.metrics.hosted.as_mut(), next: entries.len(), entries, native_rolls: None };
     let result = work(live.page.snapshot().ok()?, &mut labels);
     labels.entries.truncate(labels.next);
+    if let Some(rolls) = labels.native_rolls {
+        live.page.presented_rolls(&rolls);
+    }
     Some(result)
 }
 
@@ -2161,6 +2206,22 @@ pub fn with_painted_page<T>(
     Some(work(page.snapshot().ok()?))
 }
 
+fn write_physics_event(out: &mut frame::Writer, name: &str, label: &str, fields: [f64; 4]) -> Option<()> {
+    out.string(name)?;
+    let named = matches!(name, "drag" | "drop");
+    let n = match name { "tap" | "drag" => 2, "drop" => 4, _ => 0 };
+    out.count(n + usize::from(named))?;
+    if named {
+        out.byte(5)?;
+        out.string(label)?;
+    }
+    for &field in &fields[..n] {
+        out.byte(4)?;
+        out.floats(&[field])?;
+    }
+    Some(())
+}
+
 pub(crate) fn scene_pointer(id: u64, phase: u32, x: f64, y: f64) -> LoomBridgeAnswer {
     bytes(|| {
         if phase >= 4 {
@@ -2171,18 +2232,7 @@ pub(crate) fn scene_pointer(id: u64, phase: u32, x: f64, y: f64) -> LoomBridgeAn
                 })
             })??;
             let mut out = frame::Writer(Vec::new());
-            out.string(name)?;
-            let named = matches!(name, "drag" | "drop");
-            let n = match name { "tap" | "drag" => 2, "drop" => 4, _ => 0 };
-            out.count(n + usize::from(named))?;
-            if named {
-                out.byte(5)?;
-                out.string(&label)?;
-            }
-            for &field in &fields[..n] {
-                out.byte(4)?;
-                out.floats(&[field])?;
-            }
+            write_physics_event(&mut out, name, &label, fields)?;
             return Some(out.0);
         }
         let (name, point) = with_page_snapshot(id, |s| s.session.scene_pointer([x, y], phase))??;
@@ -2647,8 +2697,8 @@ pub(crate) fn told(id: u64, reads_sensitive: bool, area: loom_runtime::model::Fr
         let live = guard.as_mut()?;
         let page = &mut live.page;
         page.ensure_display().ok()?;
-        let host = Spoken(reads_sensitive, live.metrics.hosted.as_ref().map(|host| &host.asker));
-        let rows = page.told(&host, area).ok()??;
+        let asker = live.metrics.hosted.as_ref().map(|host| host.asker);
+        let rows = page.told(&Spoken(reads_sensitive, asker.as_ref()), area, &mut live.metrics).ok()??;
         frame::told(&rows, page.snapshot().ok()?.session.instances())
     })
 }
@@ -2857,6 +2907,7 @@ fn perform(
     live.page.set_scene_only(!matches!(output, Output::Display));
     live.page.set_exits(match output {
         Output::Display => Exits::Drawn,
+        Output::Advance if surface.renders_frames => Exits::Drawn,
         Output::Advance => Exits::Hosted,
         Output::Host => Exits::Skipped,
     });
@@ -2986,6 +3037,16 @@ pub(crate) mod motion_tests {
         let event = if down { Input::Press { point } } else { Input::Release { point, window_local: None, cancelled: false } };
         live.page.step_inputs(&[], &[TimedInput { time, event }], live.surface, &mut live.metrics, |_, _, _| Tap::default()).unwrap();
         perform(live, live.surface, &[], &[], Output::Advance).unwrap();
+    }
+
+    pub(crate) fn hover(id: u64, x: f64, y: f64) {
+        use loom_runtime::controls::{Point, actions::Tap, batch::{Input, TimedInput}};
+        let handle = find::<PageHandle>(id).unwrap();
+        let mut guard = handle.lock().unwrap();
+        let live = guard.as_mut().unwrap();
+        let event = Input::Hover { point: Point { x, y }, leave_local: None, content_changed: false };
+        let input = TimedInput { time: live.surface.now, event };
+        live.page.step_inputs(&[], &[input], live.surface, &mut live.metrics, |_, _, _| Tap::default()).unwrap();
     }
 
     pub(crate) fn schedule(id: u64) -> (bool, f64) {
@@ -3554,6 +3615,20 @@ VStack {
         assert_eq!(e.state, crate::DONE);
         assert!(page_wait(id, 5.0, false).unwrap().is_finite());
         assert!(crate::free(id));
+    }
+
+    #[test]
+    fn a_text_keeps_its_line_when_a_margin_costs_its_width_a_rounding_error() {
+        let margin = 24.0 * 352.0 / 370.0;
+        for width in [42.0, 49.0] {
+            let answer = TextAnswer { size: Size { width, height: 17.0 }, reusable: true };
+            let cache = TextCache::new(TextSample { raw_width: f64::INFINITY, floored_width: f64::INFINITY, answer, broke: Some(false) });
+            let offered = (width + margin) - margin;
+            assert!(offered < width);
+            assert_eq!(floored_text_width(offered), width);
+            assert!(cache.find(offered, floored_text_width(offered)).is_some());
+        }
+        assert_eq!([41.0, 41.5, 41.999].map(floored_text_width), [41.0; 3]);
     }
 
     #[test]

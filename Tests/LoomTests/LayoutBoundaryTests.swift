@@ -27,9 +27,9 @@ final class LayoutBoundaryTests: XCTestCase {
             session.engine.scale = scale
             let root = session.layout(in: size)
 
-            XCTAssertEqual(LayoutEngine.descendant(of: root, id: "label")?.frame.origin, CGPoint(x: 110, y: labelY))
-            XCTAssertEqual(LayoutEngine.descendant(of: root, id: "overflow")?.frame.origin, CGPoint(x: 110, y: overflowY))
-            XCTAssertEqual(LayoutEngine.descendant(of: root, id: "leading")?.frame.origin, .zero)
+            XCTAssertEqual(root.layoutDescendant(id: "label")?.frame.origin, CGPoint(x: 110, y: labelY))
+            XCTAssertEqual(root.layoutDescendant(id: "overflow")?.frame.origin, CGPoint(x: 110, y: overflowY))
+            XCTAssertEqual(root.layoutDescendant(id: "leading")?.frame.origin, .zero)
         }
         let arranged = session.engine.arrangeCount
         _ = session.layout(in: size)
@@ -58,9 +58,9 @@ final class LayoutBoundaryTests: XCTestCase {
             let runtime = LoomRuntime(document: document)
             let bytes = document.encoded()
             XCTAssertEqual(try Document(data: bytes).encoded(), bytes)
-            LayoutEngine(measurer: M()).layout(runtime.root, in: CGSize(width: 200, height: 400))
+            LoomHostLayout(measurer: M()).placePage(runtime, in: CGSize(width: 200, height: 400), realizedRowsOnly: true)
             var result: [String: CGRect] = [:]
-            for id in ["text", "z", "bottom", "cross", "first"] { result[id] = try XCTUnwrap(LayoutEngine.descendant(of: runtime.root, id: id)).frame }
+            for id in ["text", "z", "bottom", "cross", "first"] { result[id] = try XCTUnwrap(runtime.root.layoutDescendant(id: id)).frame }
             return result
         }
         let pinned = try frames("")
@@ -100,9 +100,9 @@ final class LayoutBoundaryTests: XCTestCase {
         }
         """)
         let runtime = LoomRuntime(document: document)
-        LayoutEngine(measurer: M()).layout(runtime.root, in: CGSize(width: 400, height: 230))
+        LoomHostLayout(measurer: M()).placePage(runtime, in: CGSize(width: 400, height: 230), realizedRowsOnly: true)
         func frame(_ id: String) throws -> CGRect {
-            try XCTUnwrap(LayoutEngine.descendant(of: runtime.root, id: id)).frame
+            try XCTUnwrap(runtime.root.layoutDescendant(id: id)).frame
         }
         XCTAssertEqual(try frame("capped").width, 100)
         XCTAssertEqual(try frame("rest").minX, 108)
@@ -141,9 +141,9 @@ final class LayoutBoundaryTests: XCTestCase {
                 Rect().frame(\(height): "infinity").id("column")
             }
             """)
-            LayoutEngine(measurer: M()).layout(runtime.root, in: CGSize(width: 200, height: 300))
+            LoomHostLayout(measurer: M()).placePage(runtime, in: CGSize(width: 200, height: 300), realizedRowsOnly: true)
             func frame(_ id: String) throws -> CGRect {
-                try XCTUnwrap(LayoutEngine.descendant(of: runtime.root, id: id)).frame
+                try XCTUnwrap(runtime.root.layoutDescendant(id: id)).frame
             }
             XCTAssertEqual(try frame("row"), CGRect(x: 40, y: 0, width: 160, height: 10), width)
             XCTAssertEqual(try frame("wrapped"), CGRect(x: 40, y: 0, width: 160, height: 10), width)
@@ -167,8 +167,8 @@ final class LayoutBoundaryTests: XCTestCase {
             }.frame(height: 44)
         }.frame(width: 300)
         """)
-        LayoutEngine(measurer: M()).layout(runtime.root, in: CGSize(width: 300, height: 200))
-        func size(_ id: String) throws -> CGSize { try XCTUnwrap(LayoutEngine.descendant(of: runtime.root, id: id)).frame.size }
+        LoomHostLayout(measurer: M()).placePage(runtime, in: CGSize(width: 300, height: 200), realizedRowsOnly: true)
+        func size(_ id: String) throws -> CGSize { try XCTUnwrap(runtime.root.layoutDescendant(id: id)).frame.size }
         XCTAssertEqual(try size("full").width, 300)
         XCTAssertEqual(try size("fixed").width, 40)
         XCTAssertEqual(try size("capped").width, 60)
@@ -200,8 +200,8 @@ final class LayoutBoundaryTests: XCTestCase {
         }.frame(width: 300)
         """)
         runtime.realize(try XCTUnwrap(runtime.lazyForEaches.first), row: 0)
-        LayoutEngine(measurer: M()).layout(runtime.root, in: CGSize(width: 300, height: 200))
-        func size(_ id: String) throws -> CGSize { try XCTUnwrap(LayoutEngine.descendant(of: runtime.root, id: id)).frame.size }
+        LoomHostLayout(measurer: M()).placePage(runtime, in: CGSize(width: 300, height: 200), realizedRowsOnly: true)
+        func size(_ id: String) throws -> CGSize { try XCTUnwrap(runtime.root.layoutDescendant(id: id)).frame.size }
         XCTAssertEqual(try size("button"), CGSize(width: 1, height: 30))
         XCTAssertEqual(try size("strip"), CGSize(width: 1, height: 40))
         XCTAssertEqual(try size("list"), CGSize(width: 1, height: 50))
@@ -235,9 +235,9 @@ final class LayoutBoundaryTests: XCTestCase {
             }.frame(width: 400)
         }
         """)
-        LayoutEngine(measurer: M()).layout(runtime.root, in: CGSize(width: 400, height: 240))
+        LoomHostLayout(measurer: M()).placePage(runtime, in: CGSize(width: 400, height: 240), realizedRowsOnly: true)
         func frame(_ id: String) throws -> CGRect {
-            try XCTUnwrap(LayoutEngine.descendant(of: runtime.root, id: id)).frame
+            try XCTUnwrap(runtime.root.layoutDescendant(id: id)).frame
         }
         XCTAssertEqual(try frame("free").width, 100)
         XCTAssertEqual(try frame("floored").minX, 100)
@@ -262,11 +262,11 @@ final class LayoutBoundaryTests: XCTestCase {
             Rect().frame(width: 10, minHeight: least).grow().id("bottom")
         }
         """)
-        let engine = LayoutEngine(measurer: M())
+        let engine = LoomHostLayout(measurer: M())
         func heights() throws -> [CGFloat] {
             _ = runtime.flush()
-            engine.layout(runtime.root, in: CGSize(width: 400, height: 200))
-            return try ["top", "bottom"].map { try XCTUnwrap(LayoutEngine.descendant(of: runtime.root, id: $0)).frame.height }
+            engine.placePage(runtime, in: CGSize(width: 400, height: 200), realizedRowsOnly: true)
+            return try ["top", "bottom"].map { try XCTUnwrap(runtime.root.layoutDescendant(id: $0)).frame.height }
         }
         XCTAssertEqual(try heights(), [50, 150])
         runtime.set("least", .int(20))
@@ -298,14 +298,14 @@ final class LayoutBoundaryTests: XCTestCase {
         let cases: [(CGFloat, CGFloat, CGFloat)] = [(1, 169, 117), (2, 169.5, 117.5), (3, 169 + 1.0 / 3, 117 + 2.0 / 3)]
         for (scale, blobX, thirdWidth) in cases {
             let runtime = LoomRuntime(document: document)
-            let layout = LayoutEngine(measurer: M())
+            let layout = LoomHostLayout(measurer: M())
             layout.scale = scale
-            layout.layout(runtime.root, in: CGSize(width: 345, height: 30))
-            let blob = try XCTUnwrap(LayoutEngine.descendant(of: runtime.root, id: "blob")).frame
+            layout.placePage(runtime, in: CGSize(width: 345, height: 30), realizedRowsOnly: true)
+            let blob = try XCTUnwrap(runtime.root.layoutDescendant(id: "blob")).frame
             XCTAssertEqual(blob.minX, blobX, accuracy: 0.001, "scale \(scale)")
-            XCTAssertEqual(try XCTUnwrap(LayoutEngine.descendant(of: runtime.root, id: "lead")).frame.width, blobX, accuracy: 0.001)
-            XCTAssertEqual(try XCTUnwrap(LayoutEngine.descendant(of: runtime.root, id: "plainBlob")).frame.minX, 169, "without the mode shares stay whole points")
-            XCTAssertEqual(try XCTUnwrap(LayoutEngine.descendant(of: runtime.root, id: "thirdLead")).frame.width, thirdWidth, accuracy: 0.001)
+            XCTAssertEqual(try XCTUnwrap(runtime.root.layoutDescendant(id: "lead")).frame.width, blobX, accuracy: 0.001)
+            XCTAssertEqual(try XCTUnwrap(runtime.root.layoutDescendant(id: "plainBlob")).frame.minX, 169, "without the mode shares stay whole points")
+            XCTAssertEqual(try XCTUnwrap(runtime.root.layoutDescendant(id: "thirdLead")).frame.width, thirdWidth, accuracy: 0.001)
             XCTAssertEqual(blob.width, 6)
         }
     }
@@ -346,7 +346,7 @@ final class LayoutBoundaryTests: XCTestCase {
     @discardableResult
     private func matches(_ rt: LoomRuntime, _ state: [String: Value], _ size: CGSize, _ message: String = "", line: UInt = #line) -> Bool {
         let fresh = LoomRuntime(document: rt.document, initialState: state)
-        LayoutEngine(measurer: M()).layout(fresh.root, in: size)
+        LoomHostLayout(measurer: M()).placePage(fresh, in: size, realizedRowsOnly: true)
         var a: [CGRect] = [], b: [CGRect] = []
         frames(rt.root, &a)
         frames(fresh.root, &b)
@@ -368,20 +368,20 @@ final class LayoutBoundaryTests: XCTestCase {
         }
         """)
         let runtime = LoomRuntime(document: document)
-        let engine = LayoutEngine(measurer: M())
+        let engine = LoomHostLayout(measurer: M())
         let scroll = try XCTUnwrap(runtime.root)
         let child = try XCTUnwrap(scroll.layoutChildren.first)
         let size = CGSize(width: 200, height: 100)
         scroll.contentInsetTop = 4
         scroll.contentInsetBottom = 6
         _ = runtime.flush()
-        engine.layout(scroll, in: size)
+        engine.placePage(runtime, in: size, realizedRowsOnly: true)
         XCTAssertEqual(child.frame.minY, 4)
         for bottom in [true, false, true, false] {
             clear(scroll)
             runtime.set("bottom", .bool(bottom))
             XCTAssertTrue(runtime.flush().needsLayout)
-            engine.layout(scroll, in: size)
+            engine.placePage(runtime, in: size, realizedRowsOnly: true)
             XCTAssertEqual(scroll.anchorsBottom, bottom)
             XCTAssertEqual(child.frame.minY, bottom ? 64 : 4)
             XCTAssertEqual(scroll.contentLead, bottom ? 60 : 0)
@@ -396,7 +396,7 @@ final class LayoutBoundaryTests: XCTestCase {
         Rect().anchor(bottom ? .bottom : .top).scale(0.8)
         """)
         _ = runtime.flush()
-        LayoutEngine(measurer: M()).layout(runtime.root, in: CGSize(width: 200, height: 100))
+        LoomHostLayout(measurer: M()).placePage(runtime, in: CGSize(width: 200, height: 100), realizedRowsOnly: true)
         clear(runtime.root)
         runtime.set("bottom", .bool(true))
         XCTAssertFalse(runtime.flush().needsLayout)
@@ -423,15 +423,15 @@ final class LayoutBoundaryTests: XCTestCase {
             Rect().frame(width: 20, height: 10).alignSelf(edge)
         }
         """)
-        let engine = LayoutEngine(measurer: M())
+        let engine = LoomHostLayout(measurer: M())
         let size = CGSize(width: 200, height: 100)
-        engine.layout(runtime.root, in: size)
+        engine.placePage(runtime, in: size, realizedRowsOnly: true)
         let child = try XCTUnwrap(runtime.root.layoutChildren.first)
         XCTAssertEqual(child.frame.minX, 0)
         for (edge, x, width) in [("trailing", 180, 20), ("stretch", 0, 200), ("center", 90, 20), ("leading", 0, 20)] {
             runtime.set("edge", .string(edge))
             XCTAssertTrue(runtime.flush().needsLayout)
-            engine.layout(runtime.root, in: size)
+            engine.placePage(runtime, in: size, realizedRowsOnly: true)
             XCTAssertEqual(child.frame.minX, CGFloat(x), edge)
             XCTAssertEqual(child.frame.width, CGFloat(width), edge)
         }
@@ -445,14 +445,14 @@ final class LayoutBoundaryTests: XCTestCase {
             Rect().frame(width: 20, height: 10).grow(1)
         }
         """)
-        let engine = LayoutEngine(measurer: M())
+        let engine = LoomHostLayout(measurer: M())
         let size = CGSize(width: 200, height: 100)
-        engine.layout(runtime.root, in: size)
+        engine.placePage(runtime, in: size, realizedRowsOnly: true)
         XCTAssertEqual(runtime.root.layoutChildren.map(\.frame.height), [50, 50])
         for (weight, height) in [(3, 75), (0, 10), (1, 50)] {
             runtime.set("weight", .int(weight))
             XCTAssertTrue(runtime.flush().needsLayout)
-            engine.layout(runtime.root, in: size)
+            engine.placePage(runtime, in: size, realizedRowsOnly: true)
             XCTAssertEqual(runtime.root.layoutChildren.map(\.frame.height), [CGFloat(height), CGFloat(100 - height)])
             XCTAssertEqual(runtime.root.layoutChildren.last?.frame.minY, CGFloat(height))
         }
@@ -466,15 +466,15 @@ final class LayoutBoundaryTests: XCTestCase {
             Spacer()
         }
         """)
-        let engine = LayoutEngine(measurer: M())
+        let engine = LoomHostLayout(measurer: M())
         let size = CGSize(width: 200, height: 100)
-        engine.layout(runtime.root, in: size)
+        engine.placePage(runtime, in: size, realizedRowsOnly: true)
         let child = try XCTUnwrap(runtime.root.layoutChildren.first)
         XCTAssertEqual(child.frame.size, CGSize(width: 20, height: 10))
         for fill in [true, false] {
             runtime.set("fill", .bool(fill))
             XCTAssertTrue(runtime.flush().needsLayout)
-            engine.layout(runtime.root, in: size)
+            engine.placePage(runtime, in: size, realizedRowsOnly: true)
             XCTAssertEqual(child.frame.size, fill ? CGSize(width: 200, height: 50) : CGSize(width: 20, height: 10))
             XCTAssertEqual(runtime.root.layoutChildren.last?.frame.minY, fill ? 50 : 10)
         }
@@ -491,10 +491,10 @@ final class LayoutBoundaryTests: XCTestCase {
                 Rect().grow()
             }
             """)
-            let engine = LayoutEngine(measurer: M())
+            let engine = LoomHostLayout(measurer: M())
             let size = CGSize(width: 200, height: 100)
-            engine.layout(runtime.root, in: size)
-            let child = try XCTUnwrap(LayoutEngine.descendant(of: runtime.root, id: "child"))
+            engine.placePage(runtime, in: size, realizedRowsOnly: true)
+            let child = try XCTUnwrap(runtime.root.layoutDescendant(id: "child"))
             XCTAssertEqual(child.frame.size, CGSize(width: 20, height: 17), view)
             let steps: [(Bool, Value, CGSize)] = [
                 (true, .null, CGSize(width: 200, height: 50)),
@@ -506,7 +506,7 @@ final class LayoutBoundaryTests: XCTestCase {
                 runtime.set("fill", .bool(fill))
                 runtime.set("most", most)
                 XCTAssertTrue(runtime.flush().needsLayout)
-                engine.layout(runtime.root, in: size)
+                engine.placePage(runtime, in: size, realizedRowsOnly: true)
                 XCTAssertEqual(child.frame.size, expected, "\(view) \(fill) \(most)")
             }
         }
@@ -521,14 +521,14 @@ final class LayoutBoundaryTests: XCTestCase {
             }.frame(height: 50)
         }
         """)
-        let engine = LayoutEngine(measurer: M())
+        let engine = LoomHostLayout(measurer: M())
         let size = CGSize(width: 200, height: 100)
-        engine.layout(runtime.root, in: size)
+        engine.placePage(runtime, in: size, realizedRowsOnly: true)
         let text = try XCTUnwrap(runtime.root.layoutChildren.first?.layoutChildren.first)
         XCTAssertEqual(text.frame.minY, 0)
         runtime.set("edge", .string("bottom"))
         XCTAssertTrue(runtime.flush().needsLayout)
-        engine.layout(runtime.root, in: size)
+        engine.placePage(runtime, in: size, realizedRowsOnly: true)
         XCTAssertEqual(text.frame.minY, 33)
     }
 
@@ -540,13 +540,13 @@ final class LayoutBoundaryTests: XCTestCase {
             Spacer()
         }
         """)
-        let engine = LayoutEngine(measurer: M())
+        let engine = LoomHostLayout(measurer: M())
         let size = CGSize(width: 200, height: 100)
-        engine.layout(runtime.root, in: size)
+        engine.placePage(runtime, in: size, realizedRowsOnly: true)
         XCTAssertEqual(runtime.root.layoutChildren.map(\.frame.height), [0, 100])
         runtime.set("requested", .null)
         XCTAssertTrue(runtime.flush().needsLayout)
-        engine.layout(runtime.root, in: size)
+        engine.placePage(runtime, in: size, realizedRowsOnly: true)
         XCTAssertEqual(runtime.root.layoutChildren.map(\.frame.height), [50, 50])
     }
 
@@ -560,14 +560,14 @@ final class LayoutBoundaryTests: XCTestCase {
             }
         }
         """)
-        let engine = LayoutEngine(measurer: M())
+        let engine = LoomHostLayout(measurer: M())
         let size = CGSize(width: 50, height: 100)
-        engine.layout(runtime.root, in: size)
+        engine.placePage(runtime, in: size, realizedRowsOnly: true)
         let row = try XCTUnwrap(runtime.root.layoutChildren.first)
         XCTAssertEqual(row.layoutChildren.map(\.frame.width), [35, 15])
         runtime.set("rank", .int(-1))
         XCTAssertTrue(runtime.flush().needsLayout)
-        engine.layout(runtime.root, in: size)
+        engine.placePage(runtime, in: size, realizedRowsOnly: true)
         XCTAssertEqual(row.layoutChildren.map(\.frame.width), [15, 35])
     }
 
@@ -583,8 +583,8 @@ final class LayoutBoundaryTests: XCTestCase {
             }
         }
         """)
-        let engine = LayoutEngine(measurer: M())
-        engine.layout(runtime.root, in: CGSize(width: 330, height: 100))
+        let engine = LoomHostLayout(measurer: M())
+        engine.placePage(runtime, in: CGSize(width: 330, height: 100), realizedRowsOnly: true)
         let row = try XCTUnwrap(runtime.root.layoutChildren.first)
         XCTAssertEqual(row.layoutChildren.map(\.frame.width), [110, 110, 110])
         let cases: [(CGFloat, [CGFloat])] = [(420, [140, 140, 140]), (330, [140, 140, 50]), (200, [100, 100, 0])]
@@ -593,7 +593,7 @@ final class LayoutBoundaryTests: XCTestCase {
             runtime.set("detail", .int(detail))
             XCTAssertTrue(runtime.flush().needsLayout)
             for (width, expected) in cases {
-                engine.layout(runtime.root, in: CGSize(width: width, height: 100))
+                engine.placePage(runtime, in: CGSize(width: width, height: 100), realizedRowsOnly: true)
                 XCTAssertEqual(row.layoutChildren.map(\.frame.width), expected, "\(names) over \(detail) in \(width)")
             }
         }
@@ -601,9 +601,9 @@ final class LayoutBoundaryTests: XCTestCase {
 
     func testBoundariesLayOutLikeAFreshRuntime() throws {
         let rt = try loomRuntime(LayoutBoundaryTests.source)
-        let le = LayoutEngine(measurer: M())
+        let le = LoomHostLayout(measurer: M())
         let size = CGSize(width: 220, height: 900)
-        le.layout(rt.root, in: size)
+        le.placePage(rt, in: size, realizedRowsOnly: true)
         var rng = SystemRandomNumberGenerator()
         var recorded = 0
         for step in 0..<300 {
@@ -616,7 +616,7 @@ final class LayoutBoundaryTests: XCTestCase {
             if step % 5 == 0 { rt.set("tick", .int(step)) }
             let r = rt.flush()
             recorded += rt.root.boundaryCount
-            if r.needsLayout { le.layout(rt.root, in: size) }
+            if r.needsLayout { le.placePage(rt, in: size, realizedRowsOnly: true) }
             XCTAssertEqual(rt.root.boundaryCount, 0)
             clear(rt.root)
             var state: [String: Value] = [:]
@@ -641,9 +641,9 @@ final class LayoutBoundaryTests: XCTestCase {
             }
         }
         """)
-        let le = LayoutEngine(measurer: M())
+        let le = LoomHostLayout(measurer: M())
         let size = CGSize(width: 320, height: 600)
-        le.layout(rt.root, in: size)
+        le.placePage(rt, in: size, realizedRowsOnly: true)
         let vstack = rt.root.children[0]
         let before = vstack.frame
         rt.set("tick", .int(1))
@@ -654,7 +654,7 @@ final class LayoutBoundaryTests: XCTestCase {
         XCTAssertNotNil(rt.root.measuredFor)
         XCTAssertFalse(vstack.subtreeNeedsLayout)
         let m0 = le.measureCount
-        le.layout(rt.root, in: size)
+        le.placePage(rt, in: size, realizedRowsOnly: true)
         XCTAssertLessThanOrEqual(le.measureCount - m0, 3 * 7)
         XCTAssertEqual(vstack.frame, before)
         XCTAssertTrue(rt.root.touched)
@@ -672,13 +672,13 @@ final class LayoutBoundaryTests: XCTestCase {
             Text("label")
         }
         """)
-        let le = LayoutEngine(measurer: M())
+        let le = LoomHostLayout(measurer: M())
         let size = CGSize(width: 320, height: 200)
-        le.layout(rt.root, in: size)
+        le.placePage(rt, in: size, realizedRowsOnly: true)
         rt.set("t", .string("ab!"))
         _ = rt.flush()
         XCTAssertEqual(rt.root.boundaryCount, 0)
-        le.layout(rt.root, in: size)
+        le.placePage(rt, in: size, realizedRowsOnly: true)
         matches(rt, ["t": .string("ab!")], size)
     }
 
@@ -689,16 +689,16 @@ final class LayoutBoundaryTests: XCTestCase {
             Text("tall text").frame(maxHeight: .infinity)
         }
         """)
-        let le = LayoutEngine(measurer: M())
+        let le = LoomHostLayout(measurer: M())
         let free = rt.root.children[0], tall = rt.root.children[1]
-        let a = le.size(free, CGSize(width: 200, height: CGFloat.infinity))
+        let a = le.probe(rt, free, CGSize(width: 200, height: CGFloat.infinity))
         let m0 = le.measureCount
-        XCTAssertEqual(le.size(free, CGSize(width: 200, height: 17)), a)
-        XCTAssertEqual(le.size(free, CGSize(width: 200, height: 400)), a)
+        XCTAssertEqual(le.probe(rt, free, CGSize(width: 200, height: 17)), a)
+        XCTAssertEqual(le.probe(rt, free, CGSize(width: 200, height: 400)), a)
         XCTAssertEqual(le.measureCount, m0)
-        _ = le.size(tall, CGSize(width: 200, height: CGFloat.infinity))
+        _ = le.probe(rt, tall, CGSize(width: 200, height: CGFloat.infinity))
         let m1 = le.measureCount
-        XCTAssertEqual(le.size(tall, CGSize(width: 200, height: 400)).height, 400)
+        XCTAssertEqual(le.probe(rt, tall, CGSize(width: 200, height: 400)).height, 400)
         XCTAssertEqual(le.measureCount, m1 + 1)
     }
 
@@ -714,23 +714,23 @@ final class LayoutBoundaryTests: XCTestCase {
             Rectangle()
         }
         """)
-        let le = LayoutEngine(measurer: M())
+        let le = LoomHostLayout(measurer: M())
         let bar = rt.root.children[0], z = rt.root.children[1], boxed = rt.root.children[2], free = rt.root.children[3]
-        let a = le.size(bar, CGSize(width: 200, height: CGFloat.infinity))
-        let za = le.size(z, CGSize(width: 200, height: CGFloat.infinity))
+        let a = le.probe(rt, bar, CGSize(width: 200, height: CGFloat.infinity))
+        let za = le.probe(rt, z, CGSize(width: 200, height: CGFloat.infinity))
         let m0 = le.measureCount
-        XCTAssertEqual(le.size(bar, CGSize(width: 200, height: 3)), a)
-        XCTAssertEqual(le.size(z, CGSize(width: 200, height: 20)), za)
+        XCTAssertEqual(le.probe(rt, bar, CGSize(width: 200, height: 3)), a)
+        XCTAssertEqual(le.probe(rt, z, CGSize(width: 200, height: 20)), za)
         XCTAssertEqual(le.measureCount, m0)
-        XCTAssertEqual(le.size(bar, CGSize(width: 150, height: 3)).width, 150)
+        XCTAssertEqual(le.probe(rt, bar, CGSize(width: 150, height: 3)).width, 150)
         XCTAssertEqual(le.measureCount, m0 + 1)
-        _ = le.size(boxed, CGSize(width: 200, height: CGFloat.infinity))
-        _ = le.size(free, CGSize(width: 200, height: CGFloat.infinity))
+        _ = le.probe(rt, boxed, CGSize(width: 200, height: CGFloat.infinity))
+        _ = le.probe(rt, free, CGSize(width: 200, height: CGFloat.infinity))
         let m1 = le.measureCount
-        _ = le.size(boxed, CGSize(width: 200, height: 40))
-        XCTAssertEqual(le.size(free, CGSize(width: 200, height: 40)).height, 40)
+        _ = le.probe(rt, boxed, CGSize(width: 200, height: 40))
+        XCTAssertEqual(le.probe(rt, free, CGSize(width: 200, height: 40)).height, 40)
         XCTAssertEqual(le.measureCount, m1 + 2)
-        le.layout(rt.root, in: CGSize(width: 200, height: 300))
+        le.placePage(rt, in: CGSize(width: 200, height: 300), realizedRowsOnly: true)
         matches(rt, [:], CGSize(width: 200, height: 300))
     }
 
@@ -757,9 +757,9 @@ final class LayoutBoundaryTests: XCTestCase {
             }
         }
         """)
-        let le = LayoutEngine(measurer: M())
+        let le = LoomHostLayout(measurer: M())
         let size = CGSize(width: 260, height: 600)
-        le.layout(rt.root, in: size)
+        le.placePage(rt, in: size, realizedRowsOnly: true)
         let moves: [([Value], [Value])] = [([1, 3], [4, 2, 5]), ([2, 1, 3], [4, 5]), ([3], [1, 4, 2, 5]), ([1, 2, 3], [4, 5]), ([], [3, 2, 1, 4, 5]), ([1, 2, 3], [4, 5])].map { ($0.0.map { .int($0) }, $0.1.map { .int($0) }) }
         for (step, move) in moves.enumerated() {
             rt.set("tick", .int(step * 5 + 1))
@@ -775,12 +775,12 @@ final class LayoutBoundaryTests: XCTestCase {
                     p = x.parent
                 }
             }
-            if r.needsLayout { le.layout(rt.root, in: size) }
+            if r.needsLayout { le.placePage(rt, in: size, realizedRowsOnly: true) }
             clear(rt.root)
             touchLikeRendererDetach(r.removed)
             rt.set("tick", .int(step * 5 + 3))
             let r2 = rt.flush()
-            if r2.needsLayout { le.layout(rt.root, in: size) }
+            if r2.needsLayout { le.placePage(rt, in: size, realizedRowsOnly: true) }
             matches(rt, ["left": .list(move.0), "right": .list(move.1), "tick": .int(step * 5 + 3)], size, "step \(step)")
             clear(rt.root)
         }
@@ -803,20 +803,20 @@ final class LayoutBoundaryTests: XCTestCase {
         let fe = try XCTUnwrap(rt.lazyForEaches.first)
         for i in 0..<10 { rt.realize(fe, row: i) }
         _ = rt.flush()
-        let le = LayoutEngine(measurer: M())
+        let le = LoomHostLayout(measurer: M())
         let size = CGSize(width: 200, height: 400)
-        le.layout(rt.root, in: size)
+        le.placePage(rt, in: size, realizedRowsOnly: true)
         clear(rt.root)
         for step in 1...6 {
             rt.set("tick", .int(step))
             let r0 = rt.flush()
-            if r0.needsLayout { le.layout(rt.root, in: size) }
+            if r0.needsLayout { le.placePage(rt, in: size, realizedRowsOnly: true) }
             rt.unrealize(fe, row: step)
             rt.set("tick", .int(step * 3))
             rt.realize(fe, row: step)
             let r = rt.flush()
             touchLikeRendererDetach(r.removed + r0.removed)
-            if r.needsLayout { le.layout(rt.root, in: size) }
+            if r.needsLayout { le.placePage(rt, in: size, realizedRowsOnly: true) }
             let group = try XCTUnwrap(fe.lazyRows?[step] ?? nil)
             XCTAssertTrue(group.parent === fe)
             let row = group.kind.isTransparent ? try XCTUnwrap(group.layoutChildren.first) : group
@@ -864,9 +864,9 @@ final class LayoutBoundaryTests: XCTestCase {
 
     func testTextInAnHStackLaysOutLikeAFreshRuntime() throws {
         let rt = try loomRuntime(LayoutBoundaryTests.hstackTexts)
-        let le = LayoutEngine(measurer: M())
+        let le = LoomHostLayout(measurer: M())
         let size = CGSize(width: 180, height: 900)
-        le.layout(rt.root, in: size)
+        le.placePage(rt, in: size, realizedRowsOnly: true)
         var rng = SystemRandomNumberGenerator()
         var recorded = 0
         for step in 0..<400 {
@@ -877,7 +877,7 @@ final class LayoutBoundaryTests: XCTestCase {
             }
             let r = rt.flush()
             recorded += rt.root.boundaryCount
-            if r.needsLayout { le.layout(rt.root, in: size) }
+            if r.needsLayout { le.placePage(rt, in: size, realizedRowsOnly: true) }
             clear(rt.root)
             var state: [String: Value] = [:]
             for name in ["tick", "narrow"] { state[name] = rt.value(of: name) }
@@ -899,9 +899,9 @@ final class LayoutBoundaryTests: XCTestCase {
             }
         }
         """)
-        let le = LayoutEngine(measurer: M())
+        let le = LoomHostLayout(measurer: M())
         let size = CGSize(width: 320, height: 3000)
-        le.layout(rt.root, in: size)
+        le.placePage(rt, in: size, realizedRowsOnly: true)
         let row = rt.root.layoutChildren[0]
         let text = row.layoutChildren[2]
         let rowFrame = row.frame, textFrame = text.frame
@@ -911,7 +911,7 @@ final class LayoutBoundaryTests: XCTestCase {
         XCTAssertNotNil(row.measuredFor)
         XCTAssertTrue(row.touched)
         let m0 = le.measureCount
-        if r.needsLayout { le.layout(rt.root, in: size) }
+        if r.needsLayout { le.placePage(rt, in: size, realizedRowsOnly: true) }
         XCTAssertEqual(le.measureCount - m0, 100)
         XCTAssertEqual(row.frame, rowFrame)
         XCTAssertEqual(text.frame, textFrame)
@@ -931,9 +931,9 @@ final class LayoutBoundaryTests: XCTestCase {
             Text("below")
         }
         """)
-        let le = LayoutEngine(measurer: M())
+        let le = LoomHostLayout(measurer: M())
         let size = CGSize(width: 200, height: 400)
-        le.layout(rt.root, in: size)
+        le.placePage(rt, in: size, realizedRowsOnly: true)
         let row = rt.root.layoutChildren[0]
         let text = row.layoutChildren[2]
         let below = rt.root.layoutChildren[1]
@@ -942,7 +942,7 @@ final class LayoutBoundaryTests: XCTestCase {
         _ = rt.flush()
         XCTAssertEqual(rt.root.boundaryCount, 1)
         XCTAssertTrue(rt.root.pendingBoundaries[0] === text)
-        le.layout(rt.root, in: size)
+        le.placePage(rt, in: size, realizedRowsOnly: true)
         XCTAssertEqual(text.frame.width, 28)
         XCTAssertEqual(text.frame.maxX, 200)
         XCTAssertEqual(below.frame, belowFrame)
@@ -950,14 +950,14 @@ final class LayoutBoundaryTests: XCTestCase {
             rt.set("t", .string(k % 2 == 0 ? "12" : "1234"))
             _ = rt.flush()
             XCTAssertTrue(rt.root.pendingBoundaries.first === text)
-            le.layout(rt.root, in: size)
+            le.placePage(rt, in: size, realizedRowsOnly: true)
             XCTAssertEqual(text.frame.maxX, 200)
             XCTAssertEqual(below.frame, belowFrame)
         }
         rt.set("t", .string("4321"))
         _ = rt.flush()
         XCTAssertTrue(rt.root.pendingBoundaries.first === text)
-        le.layout(rt.root, in: size)
+        le.placePage(rt, in: size, realizedRowsOnly: true)
         XCTAssertEqual(text.frame.width, 28)
     }
 
@@ -998,9 +998,9 @@ final class LayoutBoundaryTests: XCTestCase {
 
     func testTextInAZStackInAnHStackLaysOutLikeAFreshRuntime() throws {
         let rt = try loomRuntime(LayoutBoundaryTests.zstackBadges)
-        let le = LayoutEngine(measurer: M())
+        let le = LoomHostLayout(measurer: M())
         let size = CGSize(width: 180, height: 900)
-        le.layout(rt.root, in: size)
+        le.placePage(rt, in: size, realizedRowsOnly: true)
         var rng = SystemRandomNumberGenerator()
         var recorded = 0
         for step in 0..<400 {
@@ -1011,7 +1011,7 @@ final class LayoutBoundaryTests: XCTestCase {
             }
             let r = rt.flush()
             recorded += rt.root.pendingBoundaries.filter { $0.kind == .text && $0.layoutParentKind == .zstack }.count
-            if r.needsLayout { le.layout(rt.root, in: size) }
+            if r.needsLayout { le.placePage(rt, in: size, realizedRowsOnly: true) }
             clear(rt.root)
             var state: [String: Value] = [:]
             for name in ["tick", "narrow", "wide"] { state[name] = rt.value(of: name) }
@@ -1036,9 +1036,9 @@ final class LayoutBoundaryTests: XCTestCase {
             }
         }
         """)
-        let le = LayoutEngine(measurer: M())
+        let le = LoomHostLayout(measurer: M())
         let size = CGSize(width: 320, height: 6000)
-        le.layout(rt.root, in: size)
+        le.placePage(rt, in: size, realizedRowsOnly: true)
         let row = rt.root.layoutChildren[0]
         let badge = row.layoutChildren[0]
         let text = badge.layoutChildren[1]
@@ -1052,7 +1052,7 @@ final class LayoutBoundaryTests: XCTestCase {
         XCTAssertNotNil(badge.measuredFor)
         XCTAssertTrue(row.touched && badge.touched)
         let m0 = le.measureCount
-        if r.needsLayout { le.layout(rt.root, in: size) }
+        if r.needsLayout { le.placePage(rt, in: size, realizedRowsOnly: true) }
         XCTAssertEqual(le.measureCount - m0, 100)
         XCTAssertEqual(row.frame, rowFrame)
         XCTAssertEqual(badge.frame, badgeFrame)
@@ -1077,23 +1077,23 @@ final class LayoutBoundaryTests: XCTestCase {
             }.frame(maxWidth: 200)
         }
         """)
-        let le = LayoutEngine(measurer: M())
+        let le = LoomHostLayout(measurer: M())
         let kids = rt.root.layoutChildren
-        let natural = le.size(kids[0], CGSize(width: CGFloat.infinity, height: .infinity))
+        let natural = le.probe(rt, kids[0], CGSize(width: CGFloat.infinity, height: .infinity))
         XCTAssertEqual(natural, CGSize(width: 46, height: 20))
         let m0 = le.measureCount
-        XCTAssertEqual(le.size(kids[0], CGSize(width: 46, height: 30)), natural)
-        XCTAssertEqual(le.size(kids[0], CGSize(width: 300, height: 5)), natural)
+        XCTAssertEqual(le.probe(rt, kids[0], CGSize(width: 46, height: 30)), natural)
+        XCTAssertEqual(le.probe(rt, kids[0], CGSize(width: 300, height: 5)), natural)
         XCTAssertEqual(le.measureCount, m0)
         XCTAssertEqual(kids[0].measuredFor?.width, CGFloat.infinity)
-        XCTAssertEqual(le.size(kids[0], CGSize(width: 30, height: CGFloat.infinity)).width, CGFloat(30))
+        XCTAssertEqual(le.probe(rt, kids[0], CGSize(width: 30, height: CGFloat.infinity)).width, CGFloat(30))
         XCTAssertEqual(kids[0].measuredFor?.width, CGFloat(30))
-        _ = le.size(kids[1], CGSize(width: CGFloat.infinity, height: .infinity))
+        _ = le.probe(rt, kids[1], CGSize(width: CGFloat.infinity, height: .infinity))
         let m1 = le.measureCount
-        XCTAssertEqual(le.size(kids[1], CGSize(width: 100, height: 40)), CGSize(width: 100, height: 40))
+        XCTAssertEqual(le.probe(rt, kids[1], CGSize(width: 100, height: 40)), CGSize(width: 100, height: 40))
         XCTAssertGreaterThan(le.measureCount, m1)
-        _ = le.size(kids[2], CGSize(width: CGFloat.infinity, height: .infinity))
-        XCTAssertFalse(LayoutEngine.intrinsic(kids[2], depth: 0))
+        _ = le.probe(rt, kids[2], CGSize(width: CGFloat.infinity, height: .infinity))
+        XCTAssertFalse(SavedMeasures.intrinsic(kids[2], depth: 0))
     }
 
     func testRemovedLazyListLeavesTheRegistryAndIsFreed() throws {
@@ -1140,10 +1140,10 @@ final class LayoutBoundaryTests: XCTestCase {
     private func imageFrames(_ body: String, asked: [String], file: StaticString = #filePath, line: UInt = #line) throws -> [String: CGRect] {
         let measurer = ImageMeasurer()
         let runtime = LoomRuntime(document: try LoomCompiler.compile("VStack(spacing: 0, alignment: .leading) { \(body) }"))
-        LayoutEngine(measurer: measurer).layout(runtime.root, in: CGSize(width: 900, height: 900))
+        LoomHostLayout(measurer: measurer).placePage(runtime, in: CGSize(width: 900, height: 900), realizedRowsOnly: true)
         XCTAssertEqual(Set(measurer.asked), Set(asked), file: file, line: line)
         var frames: [String: CGRect] = [:]
-        for id in ["box", "image", "label"] { frames[id] = LayoutEngine.descendant(of: runtime.root, id: id)?.frame }
+        for id in ["box", "image", "label"] { frames[id] = runtime.root.layoutDescendant(id: id)?.frame }
         return frames
     }
 
@@ -1211,14 +1211,14 @@ final class LayoutBoundaryTests: XCTestCase {
             ZStack { Image("a").frame(maxWidth: fixed ? "infinity" : 300, maxHeight: fixed ? "infinity" : 200).id("image") }.frame(width: 120, height: 80).id("box")
         }
         """))
-        let engine = LayoutEngine(measurer: measurer)
-        engine.layout(runtime.root, in: CGSize(width: 900, height: 900))
-        XCTAssertEqual(LayoutEngine.descendant(of: runtime.root, id: "image")?.frame, CGRect(x: 0, y: 0, width: 120, height: 80))
+        let engine = LoomHostLayout(measurer: measurer)
+        engine.placePage(runtime, in: CGSize(width: 900, height: 900), realizedRowsOnly: true)
+        XCTAssertEqual(runtime.root.layoutDescendant(id: "image")?.frame, CGRect(x: 0, y: 0, width: 120, height: 80))
         XCTAssertTrue(measurer.asked.isEmpty)
         runtime.set("fixed", .bool(false))
         _ = runtime.flush()
-        engine.layout(runtime.root, in: CGSize(width: 900, height: 900))
-        XCTAssertEqual(LayoutEngine.descendant(of: runtime.root, id: "image")?.frame.size, CGSize(width: 300, height: 200))
+        engine.placePage(runtime, in: CGSize(width: 900, height: 900), realizedRowsOnly: true)
+        XCTAssertEqual(runtime.root.layoutDescendant(id: "image")?.frame.size, CGSize(width: 300, height: 200))
         XCTAssertFalse(measurer.asked.isEmpty)
     }
 
@@ -1232,15 +1232,15 @@ final class LayoutBoundaryTests: XCTestCase {
                     ZStack { ZStack { Image("a").fillWidth().fillHeight().id("image") }.fillWidth().fillHeight() }\(box).id("box")
                 }
                 """))
-                let engine = LayoutEngine(measurer: measurer)
-                engine.layout(runtime.root, in: CGSize(width: 900, height: 900))
+                let engine = LoomHostLayout(measurer: measurer)
+                engine.placePage(runtime, in: CGSize(width: 900, height: 900), realizedRowsOnly: true)
                 XCTAssertEqual(measurer.asked.isEmpty, states[0], box)
                 for state in states.dropFirst() {
                     runtime.set("fixed", .bool(state))
                     _ = runtime.flush()
-                    engine.layout(runtime.root, in: CGSize(width: 900, height: 900))
+                    engine.placePage(runtime, in: CGSize(width: 900, height: 900), realizedRowsOnly: true)
                 }
-                return ["box", "image"].map { LayoutEngine.descendant(of: runtime.root, id: $0)?.frame }
+                return ["box", "image"].map { runtime.root.layoutDescendant(id: $0)?.frame }
             }
             XCTAssertEqual(try frames([true, false]), try frames([false]), box)
             XCTAssertEqual(try frames([true, false, true]), try frames([true]), box)

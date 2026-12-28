@@ -4,7 +4,7 @@ import XCTest
 
 final class DevInspectorServerTests: XCTestCase {
     func testRejectedPathLeavesExistingFilesAlone() throws {
-        let directory = URL(fileURLWithPath: "/tmp").appendingPathComponent(UUID().uuidString)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: directory) }
         let socket = directory.appendingPathComponent("test.sock")

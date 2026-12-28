@@ -83,9 +83,8 @@ final class LoomRowPins: LoomViewPlugin {
     func collect(_ entries: [LoomRowPinEntry]) { state.collect(entries) }
 
     func place(rowsChanged: Bool = false, scrolling: Bool = false) {
-        defer { view?.rustPage?.positionPins(self) }
         if rowsChanged { state.rowCache.reset() }
-        guard heldOrigin == nil, let view, let source = view.rowPinSource, let scroll = source.firstScroll(), let rows = rows(scroll, in: source) else { return }
+        guard heldOrigin == nil, let view, let source = view.rowPinSource, let scroll = source.firstScroll(), let rows = rows(scroll, in: source) else { view?.rustPage?.positionPins(self); return }
         if scrolling { rowSlide = nil }
         let offset = scroll.scrollPosition
         if !announcing, state.updateWindow(rows: rows, at: offset, viewport: scroll.frame.height, in: view.runtime) != nil {
@@ -101,6 +100,7 @@ final class LoomRowPins: LoomViewPlugin {
                     plan.glide(step.item, times: path.times, offsets: path.offsets, from: offset)
                 }
             }
+            view.rustPage?.positionPins(self)
         }
         if result.moved { view.pluginMovedLayers() }
         if LoomRowPinHeldState.report(result.changes, to: view.runtime) { view.updateIfPending() }

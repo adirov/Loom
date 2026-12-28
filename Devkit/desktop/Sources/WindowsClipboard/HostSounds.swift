@@ -13,7 +13,7 @@ final class HostSounds: WindowsSoundHost {
         self.media = media
     }
 
-    func isAudible(_ output: PlatformSoundOutput) -> Bool { loom_sound_audible() }
+    func isAudible(_ output: PlatformSoundOutput) -> Bool { output == .system || loom_sound_audible() }
 
     func beep() { loom_sound_beep() }
 
@@ -58,7 +58,7 @@ final class HostSound: WindowsSoundPlayback {
     }
 
     func play() -> Bool {
-        stop()
+        loom_sound_stop(id)
         id = loom_sound_open(volume)
         guard id != 0 else { return false }
         DecodedSounds.shared.load(data, repeating: repeats != 0, isWanted: { [id] in loom_sound_holds(id) }) { [data, repeats, id] sound in
@@ -73,7 +73,6 @@ final class HostSound: WindowsSoundPlayback {
         return true
     }
 
-    @discardableResult
     func stop() -> Bool {
         defer { id = 0 }
         loom_sound_stop(id)

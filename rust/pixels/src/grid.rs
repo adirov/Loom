@@ -54,8 +54,11 @@ impl<'a> Image<'a> {
             let part = |color| (color * alpha as u32 / 255 * strength / 255) as u8;
             [part(blue), part(green), part(red), part(255)]
         });
-        let rows = (0..self.height).flat_map(|y| self.row(y));
-        rows.map(|level| levels[usize::from(level[3])]).collect::<Vec<_>>().into_flattened()
+        let mut pixels = Vec::with_capacity(self.width * self.height);
+        for y in 0..self.height {
+            pixels.extend(self.row(y).iter().map(|level| levels[usize::from(level[3])]));
+        }
+        pixels.into_flattened()
     }
 
     pub(crate) fn row(&self, y: usize) -> &'a [Level] {
@@ -240,6 +243,16 @@ fn lanczos(distance: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::{Image, color, levels};
+
+    #[test]
+    fn tint_packs_a_crop_from_padded_rows() {
+        let mut bytes = [255; 26];
+        bytes[7] = 0;
+        bytes[11] = 128;
+        bytes[20] = 64;
+        let part = Image::new(&bytes, 3, 2, 13).unwrap().part(1..3, 0..2).unwrap();
+        assert_eq!(part.tinted(0xff804080), [0, 0, 0, 0, 16, 32, 64, 64, 8, 16, 32, 32, 32, 64, 128, 128]);
+    }
 
     #[test]
     fn reduction_uses_the_last_column_and_skips_row_padding() {

@@ -1,6 +1,9 @@
 #![forbid(unsafe_code)]
 #![cfg(unix)]
 
+mod support;
+
+use support::Folder;
 use loom_tools::{
     Record, Value, json,
     check::Environment,
@@ -21,13 +24,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn folder(name: &str) -> PathBuf {
-    let directory = std::env::temp_dir().join(format!("loom-inspector-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&directory);
-    fs::create_dir_all(&directory).unwrap();
-    directory
-}
-
 fn send(socket: &str, line: &str) -> String {
     let mut stream = UnixStream::connect(socket).unwrap();
     stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
@@ -41,7 +37,7 @@ fn send(socket: &str, line: &str) -> String {
 /// The same checks as `testRejectedPathLeavesExistingFilesAlone` in Swift.
 #[test]
 fn a_rejected_path_leaves_existing_files_alone() {
-    let directory = folder("rejected");
+    let directory = Folder::new();
     let socket = directory.join("test.sock");
     let info = directory.join("info.json");
     let bytes = [1u8, 2, 3];
@@ -55,12 +51,11 @@ fn a_rejected_path_leaves_existing_files_alone() {
         assert_eq!(fs::read(&socket).unwrap(), bytes);
         assert_eq!(fs::read(&info).unwrap(), bytes);
     }
-    let _ = fs::remove_dir_all(directory);
 }
 
 #[test]
 fn the_socket_and_the_info_file_are_private() {
-    let directory = folder("private");
+    let directory = Folder::new();
     let socket = directory.join("run").join("inspector.sock");
     let info = directory.join("state").join("inspector.json");
     let server = Server::start(socket.to_str().unwrap(), &info, Some("token".into()), false).unwrap();
@@ -81,7 +76,6 @@ fn the_socket_and_the_info_file_are_private() {
     assert_eq!(fs::read_dir(info.parent().unwrap()).unwrap().count(), 1);
     drop(server);
     assert!(!socket.exists() && !info.exists());
-    let _ = fs::remove_dir_all(directory);
 }
 
 #[test]
@@ -177,36 +171,30 @@ struct Session {
     token: String,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<Result<(), String>>>,
-    directory: PathBuf,
+    _directory: Folder,
     pub main: PathBuf,
     pub page: PathBuf,
 }
 
 impl Session {
-    fn start(name: &str, input: bool) -> Self {
-        Self::start_with_root(name, MAIN, input, None)
+    fn start(input: bool) -> Self {
+        Self::start_with_root(MAIN, input, None)
     }
 
-    fn start_with(name: &str, source: &str, input: bool) -> Self {
-        Self::start_with_root(name, source, input, None)
+    fn start_with(source: &str, input: bool) -> Self {
+        Self::start_with_root(source, input, None)
     }
 
-    fn start_with_root(name: &str, source: &str, input: bool, root: Option<PathBuf>) -> Self {
-        Self::start_full(name, source, input, false, root)
+    fn start_with_root(source: &str, input: bool, root: Option<PathBuf>) -> Self {
+        Self::start_full(source, input, false, root)
     }
 
-    fn start_with_recording(name: &str, source: &str, input: bool) -> Self {
-        Self::start_full(name, source, input, true, None)
+    fn start_with_recording(source: &str, input: bool) -> Self {
+        Self::start_full(source, input, true, None)
     }
 
-    fn start_full(
-        name: &str,
-        source: &str,
-        input: bool,
-        recording: bool,
-        root: Option<PathBuf>,
-    ) -> Self {
-        let directory = folder(name);
+    fn start_full(source: &str, input: bool, recording: bool, root: Option<PathBuf>) -> Self {
+        let directory = Folder::new();
         let main = directory.join("main.loom");
         let page = directory.join("page.loom");
         fs::write(&main, source).unwrap();
@@ -237,7 +225,7 @@ impl Session {
             token: info.string("token").unwrap().into(),
             stop,
             thread: Some(thread),
-            directory,
+            _directory: directory,
             main,
             page,
         }
@@ -275,13 +263,12 @@ impl Drop for Session {
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
-        let _ = fs::remove_dir_all(&self.directory);
     }
 }
 
 #[test]
 fn failures_are_the_same_text_as_in_swift() {
-    let s = Session::start("failures", false);
+    let s = Session::start(false);
     let reply = |line: &str| send(&s.socket, line);
     assert_eq!(
         reply("not json\n"),
@@ -309,14 +296,14 @@ fn failures_are_the_same_text_as_in_swift() {
 
 #[test]
 fn a_silent_client_holds_up_nobody() {
-    let s = Session::start("silent", false);
+    let s = Session::start(false);
     let _quiet = UnixStream::connect(&s.socket).unwrap();
     assert!(s.ok("ping", "").field("pid").as_double().is_some());
 }
 
 #[test]
 fn windows_and_screens_describe_the_open_screen() {
-    let s = Session::start("windows", true);
+    let s = Session::start(true);
     let windows = s.ok("windows", "");
     let window = &windows.field("windows").as_list().unwrap()[0];
     assert_eq!(window.integer("id"), Some(1));
@@ -336,7 +323,7 @@ fn windows_and_screens_describe_the_open_screen() {
 
 #[test]
 fn input_reaches_the_screen_as_a_person_would_give_it() {
-    let s = Session::start("input", true);
+    let s = Session::start(true);
     assert!(s.text_shown("Count 0"));
     s.ok("click", "\"id\":\"add\"");
     assert!(s.text_shown("Count 1"));
@@ -356,7 +343,7 @@ fn input_reaches_the_screen_as_a_person_would_give_it() {
 
 #[test]
 fn argument_mistakes_have_the_codes_of_swift() {
-    let s = Session::start("arguments", true);
+    let s = Session::start(true);
     let code = |c: &str, a: &str| s.error(c, a);
     assert_eq!(code("key", ""), ("bad_argument".into(), "Missing or invalid \"key\".".into()));
     assert_eq!(code("key", "\"key\":\"nonsense\""), ("bad_argument".into(), "Missing or invalid \"key\".".into()));
@@ -387,7 +374,7 @@ fn argument_mistakes_have_the_codes_of_swift() {
 
 #[test]
 fn wait_finds_what_is_there_and_what_comes_later() {
-    let s = Session::start("wait", true);
+    let s = Session::start(true);
     assert_eq!(s.ok("wait", "\"id\":\"label\"").field("found"), &Value::Bool(true));
     assert_eq!(s.ok("wait", "\"text\":\"Count 0\",\"id\":\"label\"").field("found"), &Value::Bool(true));
     // below the viewport of the list
@@ -401,7 +388,7 @@ fn wait_finds_what_is_there_and_what_comes_later() {
 
 #[test]
 fn a_fling_moves_a_list_with_a_finger_and_a_glide() {
-    let s = Session::start("fling", true);
+    let s = Session::start(true);
     let reply = s.ok("fling", "\"id\":\"list\",\"direction\":\"down\",\"velocity\":6000,\"sample\":true");
     assert!(reply.field("distance").as_double().unwrap() < -1000.);
     assert_eq!(reply.field("interrupted"), &Value::Bool(false));
@@ -421,7 +408,7 @@ fn a_fling_moves_a_list_with_a_finger_and_a_glide() {
 
 #[test]
 fn screens_open_and_close_as_a_stack() {
-    let s = Session::start("stack", true);
+    let s = Session::start(true);
     let page = s.page.to_str().unwrap().to_string();
     s.ok("open", &format!("\"route\":\"{page}\""));
     assert_eq!(s.ok("windows", "").field("windows").as_list().unwrap()[0].string("title"), Some(page.as_str()));
@@ -447,7 +434,7 @@ fn screens_open_and_close_as_a_stack() {
 
 #[test]
 fn tree_returns_window_and_loom_elements_with_filters_and_flags() {
-    let s = Session::start("tree", true);
+    let s = Session::start(true);
     let reply = s.ok("tree", "");
     assert!(!reply.contains("views"));
     let window = reply.field("window");
@@ -547,7 +534,7 @@ VStack(spacing: 4) {
     Text(phrase).id("echo")
 }
 "#;
-    let s = Session::start_with("tree-flags-secrets", source, true);
+    let s = Session::start_with(source, true);
     let reply = s.ok("tree", "");
     let encoded = loom_tools::protocol::encode(&reply);
     assert!(!encoded.contains("hunter2"), "secret leaked: {encoded}");
@@ -626,7 +613,7 @@ VStack(spacing: 0) {
     }.id("scroller").frame(width: 120, height: 50)
 }
 "##;
-    let s = Session::start_with("shot-paintable", source, true);
+    let s = Session::start_with(source, true);
 
     let full = s.ok("shot", "");
     assert_eq!(full.integer("width"), Some(120));
@@ -647,7 +634,7 @@ VStack(spacing: 0) {
 
 #[test]
 fn shot_reports_error_codes_and_refuses_blank_text_capture() {
-    let s = Session::start("shot-errors", true);
+    let s = Session::start(true);
     assert_eq!(
         s.error("shot", "\"id\":\"absent\""),
         ("not_found".into(), "Element absent not found.".into())
@@ -670,7 +657,7 @@ fn shot_reports_error_codes_and_refuses_blank_text_capture() {
 
 #[test]
 fn mock_lists_opens_modal_and_page_feeds_data_and_reloads() {
-    let without_root = Session::start("mock-no-root", true);
+    let without_root = Session::start(true);
     let empty = without_root.ok("mock", "");
     assert_eq!(empty.field("mockups").as_list().unwrap().len(), 0);
     assert_eq!(empty.string("folder"), Some(""));
@@ -681,7 +668,7 @@ fn mock_lists_opens_modal_and_page_feeds_data_and_reloads() {
     assert_eq!(without_root.error("mock", "\"action\":\"reload\",\"name\":\"alpha\"").0, "not_found");
     drop(without_root);
 
-    let root = folder("mock-root");
+    let root = Folder::new();
     let mockups = root.join("mockups");
     fs::create_dir_all(&mockups).unwrap();
     fs::write(
@@ -717,7 +704,7 @@ Text("Modal mockup").id("sheet_text")
     fs::write(mockups.join("arrdata.loom"), "Text(\"ok\").id(\"ok\")\n").unwrap();
     fs::write(mockups.join("arrdata.json"), "[1, 2]").unwrap();
 
-    let s = Session::start_with_root("mock-session", MAIN, true, Some(root.clone()));
+    let s = Session::start_with_root(MAIN, true, Some(root.to_path_buf()));
 
     let listed = s.ok("mock", "\"action\":\"list\"");
     assert_eq!(listed.string("folder"), Some(mockups.to_str().unwrap()));
@@ -814,12 +801,11 @@ VStack(spacing: 4) {
     assert!(s.text_shown("Count 0"));
 
     drop(s);
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn recording_captures_replays_steps_exports_and_discards() {
-    let s = Session::start_with_recording("recording-flow", MAIN, true);
+    let s = Session::start_with_recording(MAIN, true);
 
     assert_eq!(
         s.error("record_stop", ""),
@@ -950,7 +936,6 @@ fn recording_captures_replays_steps_exports_and_discards() {
 #[test]
 fn recording_refuses_sensitive_and_secure_screens() {
     let sensitive = Session::start_with_recording(
-        "recording-sensitive",
         "meta sensitive = true\nText(\"Secret\")\n",
         true,
     );
@@ -963,7 +948,6 @@ fn recording_refuses_sensitive_and_secure_screens() {
     drop(sensitive);
 
     let secret = Session::start_with_recording(
-        "recording-secret",
         "state word = \"x\"\nTextField(\"Word\", text: $word).secure()\n",
         true,
     );
@@ -976,7 +960,6 @@ fn recording_refuses_sensitive_and_secure_screens() {
     drop(secret);
 
     let live_secret = Session::start_with_recording(
-        "recording-live-secret",
         "state query = \"x\"\nSearchField(\"Query\", text: $query).secure(true)\n",
         true,
     );
@@ -986,7 +969,6 @@ fn recording_refuses_sensitive_and_secure_screens() {
     drop(live_secret);
 
     let toggled_secret = Session::start_with_recording(
-        "recording-toggled-secret",
         r#"meta width = 300
 meta height = 200
 state query = "x"

@@ -20,6 +20,30 @@ fn verify(path: &Path) {
     let tested = runner::run(path, &env, None, None).unwrap();
     assert_eq!(tested.summary(), "1 passed, 0 failed");
 }
+
+#[cfg(unix)]
+#[test]
+fn new_reports_the_requested_folder_on_creation_and_collision() {
+    let folder = root("linked");
+    fs::create_dir(&folder).unwrap();
+    fs::create_dir(folder.join("real")).unwrap();
+    std::os::unix::fs::symlink("real", folder.join("linked")).unwrap();
+    let run = || create(&folder, "screen", Some("linked/card"));
+    let paths = run().unwrap();
+    let first = folder.join("linked/card.loom");
+    assert_eq!(paths[0], first);
+    fs::write(&first, "edited").unwrap();
+    assert_eq!(
+        run().unwrap_err(),
+        format!("already exists: {}", first.display())
+    );
+    assert_eq!(
+        fs::read_to_string(folder.join("real/card.loom")).unwrap(),
+        "edited"
+    );
+    fs::remove_dir_all(folder).unwrap();
+}
+
 #[test]
 fn plugin_uses_the_host_contract() {
     let directory = root("plugin");

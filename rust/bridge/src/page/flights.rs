@@ -9,6 +9,7 @@ use loom_runtime::{
 };
 use std::collections::HashSet;
 
+const FLIGHT_SOURCE: u16 = 273;
 const FLIGHT_TARGET: u16 = 274;
 const ON_FLIGHT: u16 = 275;
 
@@ -20,7 +21,7 @@ struct Target {
     hold: f64,
 }
 
-fn matches(session: &Session<'_>, at: usize, name: Option<&str>) -> Option<(f64, ControlRect)> {
+fn matches(session: &Session<'_>, at: usize, name: Option<&str>) -> Option<(f64, ControlRect, bool)> {
     let props = session.instances()[at].properties.slice(session.properties())?;
     let Value::Record(record) = props.iter().rev().find(|p| p.key == FLIGHT_TARGET)?.value else {
         return None;
@@ -48,7 +49,7 @@ fn matches(session: &Session<'_>, at: usize, name: Option<&str>) -> Option<(f64,
     {
         inset = flight::target(&[x, y, w, h].map(|v| values.double(v).unwrap_or(f64::NAN)));
     }
-    Some((hold, inset))
+    Some((hold, inset, matches!(field("standIn"), Some(Value::Bool(true)))))
 }
 
 pub(crate) fn origin(s: &Snapshot<'_, '_>, at: usize) -> Option<f64> {
@@ -117,6 +118,20 @@ pub(super) fn known(s: &Snapshot<'_, '_>, name: &str, out: &mut Writer) -> Optio
     Some(())
 }
 
+pub(super) fn source(s: &Snapshot<'_, '_>, name: &str, out: &mut Writer) -> Option<()> {
+    for (at, item) in s.session.instances().iter().enumerate() {
+        let props = item.properties.slice(s.session.properties())?;
+        let Some(Value::String(id)) = props.iter().rev().find(|p| p.key == FLIGHT_SOURCE).map(|p| p.value) else {
+            continue;
+        };
+        if s.session.values().string(id).ok()? == name && place(s, at, None).is_some() {
+            route(s, item.identity.0, out)?;
+            return super::queries::write_target(s.session, at as u32, out);
+        }
+    }
+    None
+}
+
 pub(super) fn route(s: &Snapshot<'_, '_>, identity: u64, out: &mut Writer) -> Option<()> {
     let items = s.session.instances();
     let at = items.iter().position(|item| item.identity.0 == identity)?;
@@ -124,6 +139,76 @@ pub(super) fn route(s: &Snapshot<'_, '_>, identity: u64, out: &mut Writer) -> Op
     out.u32(items[at].node.0)?;
     out.u32(mac_display::name(items, at))?;
     out.floats(&[frame.x, frame.y, frame.width, frame.height])
+}
+
+fn union(a: ControlRect, b: ControlRect) -> ControlRect {
+    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+    ControlRect {
+        x,
+        y,
+        width: (a.x + a.width).max(b.x + b.width) - x,
+        height: (a.y + a.height).max(b.y + b.height) - y,
+    }
+}
+
+pub(super) fn covers(s: &Snapshot<'_, '_>, ids: &[Input<'_>], out: &mut Writer) -> Option<()> {
+    if ids.len() > mac_display::MOST_ROUTES {
+        return None;
+    }
+    let items = s.session.instances();
+    let mut targets = HashSet::new();
+    let bounds = ids
+        .iter()
+        .filter_map(|id| {
+            let Input::Int(identity) = *id else { return None };
+            let at = items.iter().position(|item| item.identity.0 == identity as u64)?;
+            let (_, inset, stand_in) = matches(s.session, at, None)?;
+            let (frame, _) = place(s, at, None)?;
+            if stand_in {
+                targets.insert(at as u32);
+            }
+            Some(flight::content(inset, frame))
+        })
+        .reduce(union)?;
+    if targets.is_empty() {
+        return Some(());
+    }
+    let paint = loom_render::page_paint::PagePaint::new(s.session);
+    let mut covers = Vec::new();
+    paint
+        .visit_controls(
+            s.layout,
+            s.display.drawing()?,
+            false,
+            |kind| kind == Kind::Image,
+            |_, _, layer, transform, _, hidden, _| {
+                let at = layer.instance as usize;
+                if hidden || loom_runtime::controls::field_capture::protected_ancestor(s.session, at) {
+                    return Ok(());
+                }
+                let mut parent = items[at].parent;
+                while let Some(index) = parent {
+                    if targets.contains(&index) {
+                        let crop = flight::crop(transform.bounds(layer.frame).into(), bounds);
+                        if flight::visible(crop) {
+                            covers.push((index, at, paint.shown_image_name(s.layout, &layer)?.into_owned(), crop));
+                        }
+                        break;
+                    }
+                    parent = items[index as usize].parent;
+                }
+                Ok(())
+            },
+        )
+        .ok()?;
+    for (index, at, name, crop) in covers {
+        out.u64(items[index as usize].identity.0)?;
+        out.string(&name)?;
+        out.u32(items[at].node.0)?;
+        out.u32(mac_display::name(items, at))?;
+        out.floats(&[crop.x, crop.y, crop.width, crop.height])?;
+    }
+    Some(())
 }
 
 fn rect(value: Input<'_>) -> Option<ControlRect> {
@@ -168,7 +253,7 @@ pub(super) fn deliver(live: &mut LivePage, args: &[Input<'_>], out: &mut Writer)
     let mut spots = Vec::new();
     if !live.surface.reduces_motion {
         for (at, item) in s.session.instances().iter().enumerate() {
-            let Some((hold, inset)) = matches(s.session, at, Some(name)) else {
+            let Some((hold, inset, _)) = matches(s.session, at, Some(name)) else {
                 continue;
             };
             if known.contains(&item.identity.0) {
@@ -191,15 +276,7 @@ pub(super) fn deliver(live: &mut LivePage, args: &[Input<'_>], out: &mut Writer)
         }
     }
     out.count(spots.len())?;
-    let Some(bounds) = spots.iter().map(|t| t.content).reduce(|a, b| {
-        let (x, y) = (a.x.min(b.x), a.y.min(b.y));
-        ControlRect {
-            x,
-            y,
-            width: (a.x + a.width).max(b.x + b.width) - x,
-            height: (a.y + a.height).max(b.y + b.height) - y,
-        }
-    }) else {
+    let Some(bounds) = spots.iter().map(|t| t.content).reduce(union) else {
         return Some(());
     };
     let anchors = anchors
@@ -213,6 +290,7 @@ pub(super) fn deliver(live: &mut LivePage, args: &[Input<'_>], out: &mut Writer)
         out.u64(spot.identity)?;
         out.floats(&[spot.hold])?;
         let Some(instance) = spot.handler else { continue };
+        live.page.align_media(number(since)?);
         let frame = spot.frame;
         let points: Vec<_> = anchors
             .iter()

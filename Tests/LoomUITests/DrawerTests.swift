@@ -28,7 +28,7 @@ final class DrawerTests: LoomUITestCase {
     private func page(_ text: String = "Menu") throws -> LoomView {
         let doc = try LoomCompiler.compile("""
         state count = 0
-        VStack { Text("\(text)"); Button("More") { count += 1 }.id("more") }.fillWidth().fillHeight().background(.card)
+        VStack { Text("\(text)"); Button("More") { count += 1; emit("more") }.id("more") }.fillWidth().fillHeight().background(.card)
         """)
         return LoomView(document: doc, frame: .zero, trust: .user, rendersInitially: false)
     }
@@ -159,6 +159,29 @@ final class DrawerTests: LoomUITestCase {
         XCTAssertNotNil(drawer.view.superview)
         drawer.view.mouseDown(with: click(600))
         XCTAssertNil(drawer.view.superview)
+    }
+
+    func testAButtonOfAUserPageIsPressedInTheDrawer() throws {
+        LoomDrawer.reducesMotion = { true }
+        let parent = makeParent(), content = try page()
+        let drawer = LoomDrawer(content: content)
+        drawer.rightToLeft = false
+        drawer.present(in: parent)
+        parent.layoutSubtreeIfNeeded()
+        content.updateNow()
+        var direct: [Bool] = []
+        content.onEmit = { [weak content] _, _ in direct.append(content?.runtime.isHandlingDirectInput == true) }
+        let actions = content.userActions
+        let button = try XCTUnwrap(content.pageRect(id: "more"))
+        let spot = content.convert(NSPoint(x: button.midX, y: button.midY), to: nil)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = NSEvent.mouseEvent(with: type, location: spot, modifierFlags: [], timestamp: 0, windowNumber: parent.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+            type == .leftMouseDown ? content.mouseDown(with: event) : content.mouseUp(with: event)
+        }
+        XCTAssertEqual(content.runtime.value(of: "count"), .int(1))
+        XCTAssertEqual(direct, [true])
+        XCTAssertFalse(content.runtime.isHandlingDirectInput)
+        XCTAssertEqual(content.userActions, actions + 1)
     }
 
     func testResizeKeepsTheChildAndItsStateAndRightToLeftUsesTheTrailingEdge() throws {

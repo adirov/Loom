@@ -16,7 +16,7 @@ use windows::{
         Playback::{MediaPlayer, MediaPlayerAudioCategory},
     },
     Storage::Streams::{DataWriter, InMemoryRandomAccessStream},
-    core::{HSTRING, Result},
+    core::{Error, HSTRING, Result},
 };
 use winsafe::{MessageBeep, co};
 
@@ -47,10 +47,18 @@ pub(super) fn stream(bytes: &[u8]) -> Result<InMemoryRandomAccessStream> {
     Ok(stream)
 }
 
+pub(super) fn player() -> Result<MediaPlayer> {
+    let made = thread::Builder::new().name("loom-player".into()).spawn(|| {
+        let player = MediaPlayer::new()?;
+        player.CommandManager()?.SetIsEnabled(false)?;
+        Ok(player)
+    })?;
+    made.join().unwrap_or_else(|_| Err(Error::empty()))
+}
+
 fn play(bytes: &[u8], volume: f32, ended: impl Fn(bool) + Clone + Send + 'static) -> Result<MediaPlayer> {
     let stream = stream(bytes)?;
-    let player = MediaPlayer::new()?;
-    player.CommandManager()?.SetIsEnabled(false)?;
+    let player = player()?;
     player.SetAudioCategory(MediaPlayerAudioCategory::SoundEffects)?;
     player.SetVolume(volume.into())?;
     let failed = ended.clone();
@@ -154,6 +162,7 @@ pub fn loom_sound_stop(id: u32) {
 mod tests {
     use super::*;
     use std::time::Duration;
+    use winsafe::{EnumThreadWindows, GetCurrentThreadId};
 
     fn silence(samples: u32) -> Vec<u8> {
         let size = samples * 2;
@@ -195,6 +204,17 @@ mod tests {
         assert!(!loom_sound_holds(id));
         assert!(LazyLock::get(&STEPS).is_some());
         loom_sound_stop(id);
+    }
+
+    #[test]
+    fn a_player_leaves_no_window_on_its_thread() {
+        let _player = play(&silence(2_400), 0., |_| {});
+        let mut windows = 0;
+        let _ = EnumThreadWindows(GetCurrentThreadId(), |_| {
+            windows += 1;
+            true
+        });
+        assert_eq!(windows, 0);
     }
 
     #[test]

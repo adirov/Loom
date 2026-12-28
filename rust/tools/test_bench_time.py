@@ -56,14 +56,18 @@ class BenchTimeTests(unittest.TestCase):
         timed.assert_called_with("rust", "mcp", stream=b"\x00\xff", env={"SWIFT_DETERMINISTIC_HASHING": "1"})
 
     @patch("sys.platform", "darwin")
-    @patch("subprocess.run")
-    def test_mac_already_reports_bytes(self, run):
-        report = b"  0.12 real  0.10 user  0.02 sys\n   3145728  maximum resident set size\n"
-        warning = b"\xff 0.35 real\n"
-        run.return_value = subprocess.CompletedProcess([], 0, b"1234\n", warning + report)
-        self.assertEqual(measure_bytes("swipe", "--bench"), (b"1234\n", warning, "0.12", 3145728))
-        self.assertEqual(measure("swipe", "--bench"), ("1234\n", "0.12", 3145728))
-        self.assertEqual(run.call_args.args[0], ["/usr/bin/time", "-l", "swipe", "--bench"])
+    def test_mac_reports_bytes_separately_from_program_stderr(self):
+        warning = b"\xff 0.35 real\n42 maximum resident set size\nanswer \t"
+
+        def run(command, **options):
+            self.assertEqual(command[:3], ["/usr/bin/time", "-l", "-o"])
+            self.assertEqual(command[4:], ["swipe", "--bench"])
+            Path(command[3]).write_bytes(b"  0.12 real  0.10 user  0.02 sys\n   3145728  maximum resident set size\n")
+            return subprocess.CompletedProcess(command, 0, b"1234\n", warning)
+
+        with patch("subprocess.run", run):
+            self.assertEqual(measure_bytes("swipe", "--bench"), (b"1234\n", warning, "0.12", 3145728))
+            self.assertEqual(measure("swipe", "--bench"), ("1234\n", "0.12", 3145728))
 
     @patch("sys.platform", "linux")
     @patch("subprocess.run")
@@ -75,11 +79,11 @@ class BenchTimeTests(unittest.TestCase):
 
 
     def test_measure_preserves_binary_streams_and_environment(self):
-        program = "import os,sys; sys.stdout.buffer.write(sys.stdin.buffer.read() + os.environ['LOOM_PROOF_TEST'].encode()); sys.stderr.buffer.write(b'err\\xff')"
+        program = "import os,sys; sys.stdout.buffer.write(sys.stdin.buffer.read() + os.environ['LOOM_PROOF_TEST'].encode()); sys.stderr.buffer.write(b'err\\xff \\t')"
         out, err, elapsed, peak = measure_bytes(sys.executable, "-c", program, stream=b"in\x00\xff",
                                                 env={"LOOM_PROOF_TEST": "yes"}, high_resolution=True)
         self.assertEqual(out, b"in\x00\xffyes")
-        self.assertEqual(err, b"err\xff")
+        self.assertEqual(err, b"err\xff \t")
         self.assertGreater(float(elapsed), 0)
         self.assertGreater(peak, 0)
 

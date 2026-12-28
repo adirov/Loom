@@ -2,6 +2,27 @@ use super::{Batch, Canvas, Frame, GlassStyle, Kind, Painter, Step, scaled, stage
 use crate::desktop::glass;
 use loom_render::scene_lens::{Coverage, has_segment_size, segment_program};
 
+pub(in super::super) fn segment_label(
+    text: &str,
+    font: f32,
+    scale: f32,
+    point: [f32; 2],
+    light: bool,
+    read: bool,
+) -> Option<(f32, Option<Coverage>)> {
+    let mask = glass::label_mask(text, ".SystemUIFont", font, 400., 0, scale, point, light);
+    if !read || mask.width == 0 || mask.height == 0 {
+        return Some((mask.advance, None));
+    }
+    let mut pixels = Vec::new();
+    let count = (mask.width as usize).checked_mul(mask.height as usize)?;
+    pixels.try_reserve_exact(count).ok()?;
+    pixels.resize(count, 0);
+    let bounds = [mask.x, mask.y, mask.width.try_into().ok()?, mask.height.try_into().ok()?];
+    glass::loom_label_mask_read(pixels.as_mut_slice().into())
+        .then_some((mask.advance, Some(Coverage { pixels, bounds })))
+}
+
 impl Painter<'_> {
     pub(super) fn is_glass_segment(&self, at: usize, element: u32, alpha: f64) -> Option<bool> {
         if alpha <= 0.999 {
@@ -66,39 +87,7 @@ impl Painter<'_> {
             zoom,
             style.dark,
             self.glass_is_active(),
-            |text, font, point, light, read| {
-                let mask = glass::label_mask(
-                    text,
-                    ".SystemUIFont",
-                    font,
-                    400.,
-                    0,
-                    scale as f32,
-                    point,
-                    light,
-                );
-                let coverage = if read && mask.width > 0 && mask.height > 0 {
-                    let count = (mask.width as usize).checked_mul(mask.height as usize)?;
-                    let mut pixels = Vec::new();
-                    pixels.try_reserve_exact(count).ok()?;
-                    pixels.resize(count, 0);
-                    if !glass::loom_label_mask_read(pixels.as_mut_slice().into()) {
-                        return None;
-                    }
-                    Some(Coverage {
-                        pixels,
-                        bounds: [
-                            mask.x,
-                            mask.y,
-                            mask.width.try_into().ok()?,
-                            mask.height.try_into().ok()?,
-                        ],
-                    })
-                } else {
-                    None
-                };
-                Some((mask.advance, coverage))
-            },
+            |text, font, point, light, read| segment_label(text, font, scale as f32, point, light, read),
         ) else {
             return false;
         };
