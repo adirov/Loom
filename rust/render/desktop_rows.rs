@@ -1021,15 +1021,11 @@ pub(super) fn lay<'a>(
             |h| LineGrid::fixed_height(ascent, descent, h),
         )
     };
-    let block = resources::ShapedText::prepare(
-        &request.text,
-        Face {
-            color: token_color,
-            ..font
-        },
-        &spans,
-        &rows,
-    )?;
+    let block = if request.text.is_empty() && field_lines.is_none() {
+        super::desktop_counter::single("\u{200b}", font, desktop_text::kerning(request))?
+    } else {
+        resources::ShapedText::prepare(&request.text, Face { color: token_color, ..font }, &spans, &rows)?
+    };
     let line_height = fixed.unwrap_or(height);
     let quotes = (!quotes.ranges.is_empty())
         .then(|| {

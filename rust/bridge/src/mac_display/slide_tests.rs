@@ -1,6 +1,7 @@
-use super::{Style, open, present, slide};
+use super::{HELD, Presenter, Style, hold, is_root, open, present, slide};
 use crate::page::{Output, motion_tests, step};
 use loom_runtime::layout::tree::Kind;
+use std::{collections::HashMap, sync::Mutex};
 
 const PAGE: &str = "4c4f4f4d040002000723666630303030000000000002110003110005010a0003c8010b0003f02e000c00020a0003c8010b0003900301000100000700";
 
@@ -97,4 +98,66 @@ fn a_grid_and_its_raised_heading_slide_without_repainting() {
     }
     assert_eq!(COUNTS.get(), [0, 120, 0]);
     assert!(crate::free(id) && crate::free(page));
+}
+
+#[test]
+fn a_held_row_keeps_its_content_in_place_while_the_list_scrolls() {
+    static SENT: Mutex<Option<HashMap<u64, Style>>> = Mutex::new(None);
+    extern "C" fn keep(_: usize, event: u32, id: u64, _: u64, _: u32, style: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
+        if matches!(event, 2 | 8 | 9) {
+            SENT.lock().unwrap().get_or_insert_default().insert(id, style.clone());
+        }
+        true
+    }
+    fn misplaced(handle: u64) -> Vec<[f64; 2]> {
+        let state = crate::find::<Mutex<Presenter>>(handle).unwrap();
+        let state = state.lock().unwrap();
+        let sent = SENT.lock().unwrap();
+        let sent = sent.as_ref().unwrap();
+        let mut found = Vec::new();
+        let mut open: Vec<_> = state.previous.nodes.iter().filter(|(id, _)| is_root(*id)).map(|(id, _)| (*id, [0.; 2])).collect();
+        while let Some((id, around)) = open.pop() {
+            let node = &state.previous.nodes.iter().find(|(other, _)| *other == id).unwrap().1;
+            let style = sent.get(&id).cloned().unwrap_or_default();
+            let place = [0, 1].map(|axis| around[axis] + style.frame[axis] + style.shift[axis]);
+            let start = if is_root(id) || matches!(style.kind, 4 | HELD) { [0, 1].map(|axis| style.frame[axis] + style.inner[axis]) } else { [0.; 2] };
+            if !is_root(id) && [0, 1].iter().any(|&axis| (place[axis] - node.style.frame[axis]).abs() > 1e-6) {
+                found.push([place[1], node.style.frame[1]]);
+            }
+            open.extend(node.children.iter().map(|&child| (child, [place[0] - start[0], place[1] - start[1]])));
+        }
+        found
+    }
+    let page = motion_tests::hosted(motion_tests::test_page(r##"
+        ScrollView { VStack(spacing: 0) {
+            for i in range(9) key i {
+                ZStack {
+                    Rect().fill("#dddddd").frame(width: 100, height: 600)
+                    Rect().fill("#cc0000").frame(width: 20, height: 20)
+                }
+            }
+        } }.fillHeight()
+    "##));
+    let (scroll, rows) = crate::with_page_snapshot(page, |s| {
+        let list = s.session.instances();
+        let rows: Vec<_> = list.iter().filter(|one| one.kind == Kind::ZStack as u8).map(|one| one.identity.0).collect();
+        (list.iter().position(|one| one.kind == Kind::Scroll as u8).unwrap() as u32, rows)
+    }).unwrap();
+    for held in [None, Some(rows[0]), Some(rows[1])] {
+        SENT.lock().unwrap().take();
+        let id = open().id;
+        for (offset, is_held) in [(0_i64, true), (23, true), (140, true), (90, true), (117, false), (60, false), (0, false)] {
+            if let Some(row) = held {
+                hold(id, row, is_held);
+            }
+            let mut packet = motion_tests::packet(None, Some(scroll));
+            let end = packet.len() - 8;
+            packet[end..].copy_from_slice(&offset.to_le_bytes());
+            assert_eq!(step(page, Some(&packet), Output::Host).state, crate::DONE);
+            assert!(present(id, page, 2., 0, keep).is_some());
+            assert_eq!(misplaced(id), Vec::<[f64; 2]>::new(), "held {held:?} at {offset}");
+        }
+        assert!(crate::free(id));
+    }
+    assert!(crate::free(page));
 }

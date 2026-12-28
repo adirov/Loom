@@ -10,6 +10,7 @@ mod keyboard;
 mod keys;
 mod pacing;
 mod platform;
+mod signal;
 mod text_input;
 mod window;
 

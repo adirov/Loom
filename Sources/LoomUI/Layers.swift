@@ -952,19 +952,20 @@ final class TextRasterizer {
         Key(box: box.serial, ink: box.inkVersion, color: color, size: size, scale: scale, inset: inset, align: align, space: space, mode: mode)
     }
 
-    static func plan(_ box: TextBox, color: CGColor, size: CGSize, scale: CGFloat, inset: Insets, align: Align, space: CGColorSpace, ink: (() -> CGRect?)? = nil) -> Plan {
+    static func plan(_ box: TextBox, color: CGColor, size: CGSize, scale: CGFloat, inset: Insets, align: Align, space: CGColorSpace, fitWrapped: Bool = false, ink: (() -> CGRect?)? = nil) -> Plan {
         let o = TextLayer.outset
         if box.key.host == nil, align == .start || align == .end {
             let sideInset = align == .start ? inset.leading : inset.trailing
-            if size.width >= ceil(sideInset + box.size.width + o.width) + 1, size.width - inset.horizontal >= box.size.width - 0.5 {
+            if fitWrapped || size.width >= ceil(sideInset + box.size.width + o.width) + 1, size.width - inset.horizontal >= box.size.width - 0.5 {
                 let resolved = ink.map { $0() } ?? box.planInk()
                 let edgePad = (box.smoothFonts(at: scale) ? 0.4 : 0) / max(1, scale)
                 if align == .start {
                     let leftSafe = resolved.map { inset.leading + $0.minX >= edgePad } ?? (inset.leading >= o.width)
                     if leftSafe {
                         let rightExtent = resolved.map { max(box.size.width, $0.maxX) } ?? box.size.width
-                        let cw = ceil(inset.leading + rightExtent + o.width)
-                        if cw + 1 <= size.width {
+                        let fits = fitWrapped && resolved.map { $0.maxX + edgePad <= box.size.width } == true
+                        let cw = ceil(inset.leading + rightExtent + (fits ? 0 : o.width))
+                        if cw + (fits ? 0 : 1) <= size.width {
                             let compactSize = CGSize(width: cw, height: size.height)
                             let compactInset = Insets(top: inset.top, leading: inset.leading, bottom: inset.bottom, trailing: 0)
                             let k = key(box, color, compactSize, scale, compactInset, .start, space, mode: 1)

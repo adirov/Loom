@@ -1,0 +1,241 @@
+use super::{Page, Surface};
+use crate::{
+    access::AccessHost,
+    controls::{
+        Point,
+        code_entry::{CodeCells, CodeEntry, CodeKey, code_key},
+        hit::HitWalk,
+        input_keys::navigation,
+        typing::{Outcome, Report, Typed},
+    },
+    display::DecimalCharacters,
+    layout::{page::TextHost, tree::Kind},
+    model::Frame,
+    session::{Event, Input},
+    values::{Error, Result},
+};
+
+const ON_TAP: u16 = 35;
+const ON_CHANGE: u16 = 36;
+const BINDING: u16 = 37;
+const TAB: u16 = 48;
+
+impl Page<'_> {
+    pub fn code_caret(&mut self, offset: Option<usize>) -> Option<(usize, Frame)> {
+        let instance = self.focus().filter(|&instance| self.is_code(instance))?;
+        let entry = self.layout.typed_code(&self.session, instance).ok()?;
+        let caret = offset.unwrap_or(entry.caret());
+        let frame = self.control_frame(instance).ok()?;
+        let cell = CodeCells::new(frame, entry.cells().len() as u8).frames().nth(entry.cell(caret))?;
+        Some((caret, cell))
+    }
+
+    pub(super) fn is_code(&self, instance: u32) -> bool {
+        self.session.instances().get(instance as usize).is_some_and(|node| node.kind == Kind::CodeField as u8)
+    }
+
+    pub(super) fn code_cell(&mut self, instance: u32, point: Point) -> Result<Option<usize>> {
+        let count = self.layout.element(instance as usize).map_or(1, |e| self.layout.layout.tree.style(e).columns.max(1));
+        let scene = self.interaction.as_mut().and_then(|state| state.view.scene()).ok_or(Error::PageFault)?;
+        let node = scene.tree.nodes.get(instance as usize).ok_or(Error::InvalidReference)?;
+        let frame = Frame { x: 0., y: 0., ..node.frame };
+        let point = HitWalk::default().point_inside(&scene.tree, scene.root, instance, point);
+        Ok(point.and_then(|point| CodeCells::new(frame, count).index(point)))
+    }
+
+    pub(super) fn acts_around(&self, instance: u32) -> bool {
+        let instances = self.session.instances();
+        let targets = self.interaction.as_ref().map_or(&[][..], |state| state.view.targets());
+        let parent = |id: &u32| instances.get(*id as usize).and_then(|node| node.parent);
+        std::iter::successors(parent(&instance), parent).any(|id| targets.get(id as usize).is_some_and(|target| target.control.interactive()))
+    }
+
+    pub(super) fn pick_cell(
+        &mut self,
+        instance: u32,
+        cell: usize,
+        surface: Surface,
+        host: &mut (impl TextHost + AccessHost),
+    ) -> Result<Outcome<'static>> {
+        let mut entry = self.layout.typed_code(&self.session, instance)?;
+        entry.focused = Some(cell);
+        self.show_code(instance, &entry, surface, host)?;
+        Ok(Outcome { handled: true, ..Outcome::default() })
+    }
+
+    pub(super) fn type_code(
+        &mut self,
+        instance: u32,
+        input: Typed<'_>,
+        surface: Surface,
+        host: &mut (impl TextHost + AccessHost),
+    ) -> Result<Outcome<'static>> {
+        let targets = self.interaction.as_ref().ok_or(Error::PageFault)?.view.targets();
+        let control = targets.get(instance as usize).ok_or(Error::InvalidReference)?.control;
+        let is_open = !control.disabled && !control.busy;
+        let mut entry = self.layout.typed_code(&self.session, instance)?;
+        let mut outcome = Outcome { handled: true, ..Outcome::default() };
+        let digits = |text| CodeEntry::sanitized(&DecimalCharacters, text, usize::MAX).map_err(|_| Error::InvalidReference);
+        match input {
+            Typed::Key { code, letter, flags } => {
+                let name = if code == TAB { Some("tab") } else { navigation(code).or(letter) };
+                match code_key(name, flags, control.disabled, control.busy) {
+                    CodeKey::Delete => {
+                        let cell = entry.focused.unwrap_or_default();
+                        let deletes = entry.set(None, cell);
+                        entry.focused = Some(cell.saturating_sub(1));
+                        if deletes {
+                            self.tell_code(instance, &entry, "delete", surface, host, &mut outcome)?;
+                        } else {
+                            self.show_code(instance, &entry, surface, host)?;
+                        }
+                    }
+                    CodeKey::Move(right) => {
+                        let Some((next, submits)) = entry.move_focus(right) else { return Ok(outcome) };
+                        entry.focused = Some(next);
+                        self.show_code(instance, &entry, surface, host)?;
+                        if submits {
+                            self.submit_code(instance, entry, surface, host, &mut outcome)?;
+                        }
+                    }
+                    CodeKey::Submit => self.submit_code(instance, entry, surface, host, &mut outcome)?,
+                    CodeKey::Refuse => self.refuse_code(instance, &entry, surface, host, &mut outcome)?,
+                    CodeKey::Close => {
+                        self.move_focus(None, surface, host)?;
+                        outcome.left = true;
+                    }
+                    CodeKey::Leave | CodeKey::Ignore => outcome.handled = false,
+                }
+            }
+            Typed::Text(text) | Typed::Replace { text, marked: None, .. } if is_open && !text.is_empty() => {
+                let digits = digits(text)?;
+                if digits.is_empty() {
+                    self.refuse_code(instance, &entry, surface, host, &mut outcome)?;
+                }
+                for digit in digits.bytes() {
+                    let Some(cell) = entry.focused else { break };
+                    entry.set(Some(digit - b'0'), cell);
+                    let (next, submits) = entry.advance(cell);
+                    entry.focused = Some(next.unwrap_or(cell));
+                    if !self.tell_code(instance, &entry, "type", surface, host, &mut outcome)? {
+                        break;
+                    }
+                    entry = self.layout.typed_code(&self.session, instance)?;
+                    if submits {
+                        self.submit_code(instance, entry, surface, host, &mut outcome)?;
+                        break;
+                    }
+                }
+            }
+            Typed::Paste(text) if is_open => {
+                let digits = digits(text)?;
+                if digits.len() == entry.cells().len() {
+                    for (cell, digit) in digits.bytes().enumerate() {
+                        entry.set(Some(digit - b'0'), cell);
+                    }
+                    entry.focused = Some(digits.len() - 1);
+                    if self.tell_code(instance, &entry, "paste", surface, host, &mut outcome)? {
+                        self.submit_code(instance, entry, surface, host, &mut outcome)?;
+                    }
+                }
+            }
+            Typed::Focus(..) => {}
+            _ => outcome.handled = false,
+        }
+        Ok(outcome)
+    }
+
+    fn show_code(
+        &mut self,
+        instance: u32,
+        entry: &CodeEntry,
+        surface: Surface,
+        host: &mut (impl TextHost + AccessHost),
+    ) -> Result<()> {
+        self.layout.keep_code(&self.session, instance, entry);
+        let captured = self.interaction.as_ref().map(|state| state.controls.capture_instances(self.session.instances()));
+        self.present_with_field(surface, host, false, None, captured)
+    }
+
+    fn refuse_code(
+        &mut self,
+        instance: u32,
+        entry: &CodeEntry,
+        surface: Surface,
+        host: &mut (impl TextHost + AccessHost),
+        outcome: &mut Outcome<'_>,
+    ) -> Result<()> {
+        outcome.refused = true;
+        if let Some((element, cell)) = self.layout.element(instance as usize).zip(entry.focused) {
+            self.layout.signs.shake_cell(element, cell);
+        }
+        self.show_code(instance, entry, surface, host)
+    }
+
+    fn submit_code(
+        &mut self,
+        instance: u32,
+        mut entry: CodeEntry,
+        surface: Surface,
+        host: &mut (impl TextHost + AccessHost),
+        outcome: &mut Outcome<'_>,
+    ) -> Result<()> {
+        if let Some(cell) = entry.first_empty() {
+            entry.focused = Some(cell);
+            if let Some(element) = self.layout.element(instance as usize) {
+                self.layout.signs.shake_cell(element, cell);
+            }
+            return self.show_code(instance, &entry, surface, host);
+        }
+        let code = entry.code();
+        outcome.reports.push((self.field_place(instance), Report::Submit(code.clone())));
+        self.run_code(instance, &[(ON_TAP, Input::Text(&code))], None, surface, host).map(|_| ())
+    }
+
+    fn tell_code(
+        &mut self,
+        instance: u32,
+        entry: &CodeEntry,
+        kind: &'static str,
+        surface: Surface,
+        host: &mut (impl TextHost + AccessHost),
+        outcome: &mut Outcome<'_>,
+    ) -> Result<bool> {
+        self.layout.keep_code(&self.session, instance, entry);
+        let code = entry.code();
+        if self.layout.names_draft(&self.session, instance)? {
+            self.layout.keep_draft(&self.session, instance, &code)?;
+            let identity = self.session.instances()[instance as usize].identity;
+            self.layout.codes.iter_mut().filter(|typed| typed.identity == identity).for_each(|typed| typed.is_draft = true);
+        }
+        outcome.reports.push((self.field_place(instance), Report::Code(code.clone(), kind)));
+        let change = Input::Record(&[("code", Input::Text(&code)), ("kind", Input::Text(kind))]);
+        self.run_code(instance, &[(ON_CHANGE, change)], Some(&code), surface, host)
+    }
+
+    fn run_code(
+        &mut self,
+        instance: u32,
+        actions: &[(u16, Input<'_>)],
+        code: Option<&str>,
+        surface: Surface,
+        host: &mut (impl TextHost + AccessHost),
+    ) -> Result<bool> {
+        let captured = self.interaction.as_mut().ok_or(Error::PageFault)?.controls.capture(&mut self.session);
+        let node = self.session.instances().get(instance as usize).ok_or(Error::InvalidReference)?;
+        let props = node.properties.slice(self.session.properties()).ok_or(Error::InvalidReference)?;
+        let identity = node.identity;
+        let binding = props.iter().find(|p| p.key == BINDING).and_then(|p| p.binding);
+        let set = binding.zip(code).map(|(slot, code)| Event::Set(slot, Input::Text(code)));
+        let acts = |property| props.iter().any(|p| p.key == property && p.action.is_some());
+        let actions = actions.iter().filter(|action| acts(action.0));
+        let actions = actions.map(|(property, value)| Event::ActivateWith { instance, property: *property, arguments: std::slice::from_ref(value) });
+        let events: Vec<_> = set.into_iter().chain(actions).collect();
+        if !events.is_empty() {
+            self.session.step_with_more(&mut self.layout, &events)?;
+        }
+        self.present_with_field(surface, host, false, None, Some(captured))?;
+        self.leave_unseen_focus(host)?;
+        Ok(self.session.instances().get(instance as usize).is_some_and(|node| node.identity == identity))
+    }
+}

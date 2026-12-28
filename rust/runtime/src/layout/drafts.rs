@@ -3,13 +3,14 @@ use crate::{controls::field_label::SECRET_FIELD, identity::InstanceId, session::
 
 const ON_CHANGE: u16 = 36;
 
-pub(super) struct Draft {
+#[derive(PartialEq)]
+pub struct Draft {
     pub field: DraftField,
     pub text: String,
 }
 
 #[derive(PartialEq)]
-pub(super) enum DraftField {
+pub enum DraftField {
     Named(String),
     Nameless(InstanceId),
 }

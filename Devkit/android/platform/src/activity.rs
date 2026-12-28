@@ -13,12 +13,10 @@ use std::{
         Mutex, OnceLock, PoisonError,
         atomic::{AtomicBool, AtomicU32, Ordering},
     },
-    time::Duration,
 };
 
 const DEFAULT_DENSITY: u32 = 420;
 const BASE_DENSITY: f32 = 160.;
-const DEFAULT_REFRESH: Duration = Duration::from_micros(16_667);
 
 struct Host {
     app: AndroidApp,
@@ -28,7 +26,7 @@ struct Host {
 
 static HOST: OnceLock<Host> = OnceLock::new();
 static MEMORY_ASKED: AtomicBool = AtomicBool::new(false);
-static SURROUNDINGS: Mutex<Surroundings> = Mutex::new(Surroundings { insets: [0; 4], system_dark: false, chrome_dark: false, refresh: 0 });
+static SURROUNDINGS: Mutex<Surroundings> = Mutex::new(Surroundings { insets: [0; 4], system_dark: false, chrome_dark: false });
 static SYSTEM_OBSERVER: Mutex<Option<extern "C" fn()>> = Mutex::new(None);
 static CHROME: AtomicU32 = AtomicU32::new(0);
 
@@ -37,7 +35,6 @@ pub struct Surroundings {
     insets: [i32; 4],
     system_dark: bool,
     pub chrome_dark: bool,
-    refresh: i32,
 }
 
 impl Surroundings {
@@ -47,10 +44,6 @@ impl Surroundings {
 
     pub fn origin(self) -> Point<f32> {
         point(self.insets[0] as f32, self.insets[1] as f32)
-    }
-
-    pub fn refresh_interval(self) -> Duration {
-        if self.refresh > 0 { Duration::from_secs_f64(1000. / f64::from(self.refresh)) } else { DEFAULT_REFRESH }
     }
 }
 
@@ -90,14 +83,14 @@ pub fn in_window(x: f32, y: f32) -> Point<Pixels> {
 }
 
 fn keep(env: &Env<'_>, state: &JIntArray<'_>) -> jni::errors::Result<()> {
-    let mut values = [0; 6];
+    let mut values = [0; 5];
     state.get_region(env, 0, &mut values)?;
-    let [left, top, right, bottom, dark, refresh] = values;
+    let [left, top, right, bottom, dark] = values;
     let system_dark = dark != 0;
     let mut guard = SURROUNDINGS.lock().unwrap_or_else(PoisonError::into_inner);
     let previous = *guard;
     let chrome_dark = if CHROME.load(Ordering::Acquire) == 0 { system_dark } else { guard.chrome_dark };
-    let next = Surroundings { insets: [left, top, right, bottom], system_dark, chrome_dark, refresh };
+    let next = Surroundings { insets: [left, top, right, bottom], system_dark, chrome_dark };
     *guard = next;
     drop(guard);
     if previous.system_dark != system_dark {

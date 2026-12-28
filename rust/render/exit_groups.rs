@@ -147,14 +147,18 @@ impl Wave {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Arrival {
+    pub rounds: Vec<super::layer::Round>,
     pub motion: loom_render::motion::element_transition::Moving,
     pub record: Rc<Recorded>,
     pub alpha: f64,
 }
 
 impl Arrival {
-    fn replay(&self, frame: &mut Recorded, time: f64, opacity: f64, scale: f64, by: [f64; 2]) -> Result<(), Error> {
+    fn replay(&self, s: &mut super::Stage, time: f64, opacity: f64, scale: f64, by: [f64; 2]) -> Result<(), Error> {
+        let frame = &mut s.frame;
+        let start = frame.items.len();
         use crate::desktop::group::Group;
         let alpha = self.motion.pose(time).opacity * self.alpha * opacity;
         if alpha <= 0.001 {
@@ -172,6 +176,11 @@ impl Arrival {
             }
             stretch(&mut shape, scale, place);
             frame.items.push(Item { shape, clip: stretched(&item.clip, scale, place), curve: item.curve });
+        }
+        for mut round in self.rounds.iter().copied() {
+            round.clip = stretched(&round.clip, scale, place);
+            round.radii *= scale as f32;
+            round.apply(s, start);
         }
         Ok(())
     }
@@ -258,23 +267,70 @@ impl Whole {
     }
 }
 
-#[derive(Clone, Copy)]
+struct Blurred {
+    sigma: f32,
+    clip: gpui::Bounds<gpui::Pixels>,
+    bounds: gpui::Bounds<gpui::Pixels>,
+    radii: gpui::Corners<gpui::Pixels>,
+    opacity: f32,
+    image: gpui::ImageId,
+    place: gpui::Bounds<gpui::Pixels>,
+}
+
+#[derive(Clone)]
 pub(super) struct Hosted {
     element: u64,
     place: gpui::Bounds<gpui::Pixels>,
     image: gpui::ImageId,
+    blur: Option<Rc<Blurred>>,
 }
 
 impl Hosted {
     pub(super) fn drawn(element: u64, at: usize) -> Option<Self> {
         stage(|s| match s.frame.items.get(at..)? {
-            [Item { shape: Shape::Image(draw), .. }] => Some(Self { element, place: draw.image, image: draw.data.id }),
+            [Item { shape: Shape::Image(draw), .. }] => Some(Self { element, place: draw.image, image: draw.data.id, blur: None }),
             _ => None,
         })
     }
 
     fn shows(&self, draw: &super::media::Draw) -> bool {
-        self.place == draw.image && self.image == draw.data.id
+        match &self.blur {
+            Some(blur) => blur.place == draw.image && blur.image == draw.data.id,
+            None => self.place == draw.image && self.image == draw.data.id,
+        }
+    }
+}
+
+pub(super) fn end_blur(batch: &mut Batch<'_>, sigma: f32) {
+    if batch.exit_media.is_empty() {
+        soft::loom_blur_end(sigma);
+        return;
+    }
+    let pending = stage(|s| {
+        let at = s.layers.start()?;
+        batch.exit_media.range(at..).next()?;
+        let single = match s.frame.items.get(at..)? {
+            [Item { clip, shape: Shape::Image(draw), .. }] if batch.exit_media.get(&at).is_some_and(|h| h.blur.is_none() && h.shows(draw)) => {
+                Some((*clip, draw.bounds, draw.radii, draw.opacity))
+            }
+            _ => None,
+        };
+        Some((at, single))
+    });
+    if soft::loom_blur_end(sigma) && let Some((at, single)) = pending {
+        stage(|s| {
+            match s.frame.items.get(at..) {
+                Some([Item { shape: Shape::Image(draw), .. }]) => {
+                    if let Some((clip, bounds, radii, opacity)) = single && let Some(hosted) = batch.exit_media.get_mut(&at) {
+                        hosted.blur = Some(Rc::new(Blurred { sigma, clip, bounds, radii, opacity, image: draw.data.id, place: draw.image }));
+                    } else {
+                        batch.exit_media.split_off(&at);
+                    }
+                }
+                Some([]) => { batch.exit_media.split_off(&at); }
+                _ => {}
+            }
+        });
     }
 }
 
@@ -301,6 +357,7 @@ pub(super) struct Source {
     slides: Vec<(Range<usize>, Slide)>,
     cuts: Vec<(Range<usize>, Cut, Option<Slide>)>,
     sweeps: Vec<(Range<usize>, Rc<Sweep>)>,
+    outer: Option<gpui::Bounds<gpui::Pixels>>,
     saved: Option<Rc<Recorded>>,
     entered: Option<Pose>,
 }
@@ -589,6 +646,7 @@ fn hold_unseen(
         cuts,
         sweeps,
         items,
+        outer: stage(|s| s.clips.last().copied()),
         saved: None,
         entered: None,
     });
@@ -717,7 +775,7 @@ fn captured(batch: &Batch<'_>, scene: &drawing::Scene, source: &drawing::ExitSou
         stops: batch.stops.iter().filter(|(at, ..)| (start..end).contains(at)).map(|&(_, area, reach)| (area, reach)).collect(),
         items: start..end,
         arrivals,
-        media: batch.exit_media.range(start..end).map(|(&at, &hosted)| (at - start, hosted)).collect(),
+        media: batch.exit_media.range(start..end).map(|(&at, hosted)| (at - start, hosted.clone())).collect(),
         drops: batch.exit_drops.range(start..end).map(|(&at, &drop)| (at - start, drop)).collect(),
         shadow_alphas: batch.exit_shadows.range(start..end).map(|(&at, &alpha)| (at - start, alpha)).collect(),
         scales,
@@ -727,6 +785,7 @@ fn captured(batch: &Batch<'_>, scene: &drawing::Scene, source: &drawing::ExitSou
         slides,
         cuts,
         sweeps,
+        outer: stage(|s| s.clips.last().copied()),
         saved: None,
         entered,
     }
@@ -740,7 +799,7 @@ pub(super) fn keep_settled(
     draw: impl FnOnce(&mut Batch<'_>) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let leaving: Vec<_> = scene.exits.sources.iter().filter(|source| {
-        source.start == commands.start && source.end == commands.end
+        source.start == commands.start && source.end == commands.end && source.entered.is_some()
             && source.scales.is_empty() && source.fades.is_empty() && source.colors.is_empty() && source.matched.is_empty()
     }).collect();
     if leaving.is_empty() {
@@ -1099,12 +1158,21 @@ impl Groups {
                     let mut fades = source.fades.iter().peekable();
                     let mut slides = source.slides.iter().peekable();
                     let mut arrivals = source.arrivals.iter().filter(|(at, _)| swept.is_none() && span.contains(at)).peekable();
+                    let mut next_media = 0;
+                    let mut picture_at = |image: &super::media::Draw, local: usize| {
+                        if local < next_media {
+                            return None;
+                        }
+                        let (&at, hosted) = source.media.range(next_media..=local).find(|(_, hosted)| hosted.shows(image))?;
+                        next_media = at + 1;
+                        Some(hosted)
+                    };
                     let mut remaining = if swept.is_some() { 0..items.len() } else { span.clone() };
                     while let Some((drop, factor, clip, curve)) = stage(|s| {
                         for at in remaining.by_ref() {
                             let local = if swept.is_some() { (span.start + at).min(span.end - 1) } else { at };
                             while let Some((_, child)) = arrivals.next_if(|(at, _)| *at == local) {
-                                child.replay(&mut s.frame, sample.time, opacity, scale, by)?;
+                                child.replay(s, sample.time, opacity, scale, by)?;
                             }
                             let Some(item) = items.get(at) else { break };
                             let index = source.items.start + local;
@@ -1133,7 +1201,7 @@ impl Groups {
                             let masks_only = masks.iter().any(|part| part.contains(&local));
                             let own = source.clip(index, &item.clip, slid.map_or([0.; 2], |slid| slid.by), sample.time, f64::from(s.scale))
                                 .filter(|_| geometry.is_none());
-                            let within = own.unwrap_or(item.clip);
+                            let within = own.unwrap_or_else(|| if repositions || transformed { source.freed(&item.clip) } else { item.clip });
                             if cuts_anew && !masks_only && let Some(whole) = whole(index) {
                                 if index == whole.items.start {
                                     if let Some(inner) = &whole.inner {
@@ -1165,14 +1233,26 @@ impl Groups {
                                 return Ok(Some((drop, factor, clip, item.curve)));
                             }
                             let mut shape = copy_shape(&item.shape, record, &mut s.frame, 0, Default::default(), 1.)?;
+                            let mut factor = if masks_only { 1. } else { fade * opacity };
                             if let Shape::Image(image) = &mut shape
-                                && let Some((_, hosted)) = source.media.range(..=local).rev().find(|(_, hosted)| hosted.shows(image))
+                                && let Some(hosted) = picture_at(image, local)
                                 && let Some(picture) = batch.runtime.and_then(|f| f.resources.grouped_media().iter()
                                     .find(|(owner, media)| *owner == sample.id && media.element == hosted.element)
                                     .and_then(|(_, media)| media.picture))
-                                && let Some(data) = super::media::image_data(picture.handle, picture.time, image.image.size.width.into(), image.image.size.height.into(), picture.tint.unwrap_or(0), picture.grows, s.scale)
+                                && let Some(data) = super::media::image_data(picture.handle, picture.time, hosted.place.size.width.into(), hosted.place.size.height.into(), picture.tint.unwrap_or(0), picture.grows, s.scale)
                             {
-                                image.data = data;
+                                if let Some(blur) = &hosted.blur {
+                                    if data.id != hosted.image || factor != 1. {
+                                        let opacity = blur.opacity * factor as f32;
+                                        let draw = super::media::Draw { bounds: blur.bounds, image: hosted.place, radii: blur.radii, opacity, data };
+                                        let item = Item { clip: blur.clip, shape: Shape::Image(draw), curve: item.curve };
+                                        if soft::blur_picture(s, item, blur.sigma, &mut image.data) {
+                                            factor = 1.;
+                                        }
+                                    }
+                                } else {
+                                    image.data = data;
+                                }
                             }
                             match moved.iter().find(|(at, _)| *at == index) {
                                 Some((_, Some(outline))) => redraw(&mut shape, outline),
@@ -1222,14 +1302,11 @@ impl Groups {
                                     *glass = crate::desktop::glass::Glass::with_content(&bytes)
                                         .ok_or(Error::Effect)?;
                                 }
-                            } else {
-                                let factor = fade * opacity;
-                                if factor != 1. && !masks_only {
-                                    if swept.is_some() {
-                                        adjust_opacity(&mut shape, &mut s.frame.stops, factor);
-                                    } else {
-                                        source.fade(local, &mut shape, &mut s.frame.stops, factor);
-                                    }
+                            } else if factor != 1. {
+                                if swept.is_some() {
+                                    adjust_opacity(&mut shape, &mut s.frame.stops, factor);
+                                } else {
+                                    source.fade(local, &mut shape, &mut s.frame.stops, factor);
                                 }
                             }
                             let mut clip = within;
@@ -1299,9 +1376,14 @@ impl Groups {
                     part(at..items.len() + 1, opacity, None)
                 };
                 let start = stage(|s| s.frame.items.len());
-                if !transformed && !frosted && opacity != 1. && super::layer::loom_fade_begin() {
-                    replay(1.)?;
-                    if !super::layer::loom_fade_end(opacity as f32) {
+                let single_blur = matches!(items, [Item { shape: Shape::Image(draw), .. }]
+                    if source.media.get(&0).is_some_and(|h| h.blur.is_some() && h.shows(draw)))
+                    && source.arrivals.is_empty() && source.joined.is_empty() && source.sweeps.is_empty();
+                if !transformed && !frosted && opacity != 1. && (single_blur || super::layer::loom_fade_begin()) {
+                    if !single_blur {
+                        replay(1.)?;
+                    }
+                    if single_blur || !super::layer::loom_fade_end(opacity as f32) {
                         replay(opacity)?;
                         #[cfg(feature = "capture")]
                         if let Some(frame) = batch.runtime {
@@ -1505,6 +1587,16 @@ fn mask_parts(items: &[Item]) -> Vec<Range<usize>> {
 }
 
 impl Source {
+    fn freed(&self, clip: &gpui::Bounds<gpui::Pixels>) -> gpui::Bounds<gpui::Pixels> {
+        let Some(outer) = &self.outer else { return *clip };
+        let (outer, mut kept) = (sides(outer), sides(clip));
+        for (at, side) in kept.iter_mut().enumerate().filter(|(at, side)| (outer[*at] - **side).abs() < 1e-3) {
+            *side = if at < 2 { -1e6 } else { 1e6 };
+        }
+        let [left, top, right, bottom] = kept.map(gpui::px);
+        gpui::Bounds::from_corners(gpui::point(left, top), gpui::point(right, bottom))
+    }
+
     fn clip(&self, index: usize, clip: &gpui::Bounds<gpui::Pixels>, by: [f64; 2], time: f64, scale: f64) -> Option<gpui::Bounds<gpui::Pixels>> {
         let mut kept = sides(clip);
         let cuts: Vec<_> = self.cuts.iter().filter(|(span, cut, _)| span.contains(&index) && cut.holds(kept, scale)).collect();
@@ -2073,6 +2165,7 @@ mod tests {
             slides: vec![(1..2, Default::default())],
             cuts: Vec::new(),
             sweeps: Vec::new(),
+            outer: None,
             saved: None,
             entered: None,
         }];
@@ -2111,6 +2204,7 @@ mod tests {
             slides: Vec::new(),
             cuts: Vec::new(),
             sweeps: Vec::new(),
+            outer: None,
             saved: None,
             entered: None,
         };
@@ -2349,6 +2443,7 @@ mod tests {
             slides: Vec::new(),
             cuts: Vec::new(),
             sweeps: Vec::new(),
+            outer: None,
             saved: None,
             entered: None,
         };
@@ -2568,6 +2663,7 @@ mod tests {
             slides: Vec::new(),
             cuts: Vec::new(),
             sweeps: Vec::new(),
+            outer: None,
             saved: None,
             entered: None,
         };

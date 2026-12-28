@@ -1326,7 +1326,6 @@ public final class LoomRuntime {
     }
     package func answer(function name: String, _ args: [Value]) -> Value? { document.functions.firstIndex(of: name).map { (hostEnvironment ?? environment)?.host(Int32($0), args) ?? .null } }
     package func answer(builtin code: UInt8, _ args: [Value]) -> Value? { Builtin(rawValue: code).map { VM.hostValue($0, ValueBuffer(args), hostEnvironment ?? environment) } }
-    package func functions(named name: String) -> [LoomFunction] { libraries?.functions(named: name) ?? [] }
     package func imageSizeValue(_ name: String) -> Value { VM.imageSizeValue(imageSizes?(name)) }
 
     public private(set) lazy var readsImageSizes: Bool = document.exprs.contains { expr in
@@ -1600,12 +1599,9 @@ public final class LoomRuntime {
             if hostEnvironment == nil { hostEnvironment = HostEnvironment(inner: environment, pure: []) }
             return
         }
-        let hasAsync = document.hasAsyncActions
-        let count = document.functions.count
-        let emptyPure = [(([Value]) -> Value)?](repeating: nil, count: count)
+        let hasAsync = document.hasAsyncActions, count = document.functions.count
         let emptyActions = [(([Value], LoomCall) -> Void)?](repeating: nil, count: count)
-        let emptySources = [(([Value], LoomCall, @escaping (Value) -> Void) -> () -> Void)?](repeating: nil, count: count)
-        var bindings = libraries?.resolve(document, trust: trust) ?? (pure: emptyPure, actions: emptyActions, asyncActions: emptyActions, asyncAllowed: [Bool](repeating: false, count: count), sources: emptySources)
+        var bindings = libraries?.resolve(document, trust: trust) ?? (pure: .init(repeating: nil, count: count), actions: emptyActions, asyncActions: emptyActions, asyncAllowed: .init(repeating: false, count: count), sources: .init(repeating: nil, count: count))
         #if DEBUG
         if let libraries { bindings = libraries.fillingStubs(bindings, document: document, trust: trust) }
         #endif
@@ -1651,6 +1647,7 @@ public final class LoomRuntime {
         }
         hostSources = resolved.sources
         hostEnvironment = HostEnvironment(inner: environment, pure: resolved.pure)
+        pageSession?.control("bindings", nil)
         if sourcesStarted { startSources() }
     }
     private var storedProfiler: LoomProfiler?, storedStats = Stats(), storedLiveElements = 0

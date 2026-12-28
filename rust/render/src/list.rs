@@ -164,17 +164,35 @@ pub enum Layer {
         bounds: Frame,
         shader: u32,
     },
+    FillBlur {
+        shape: BoxShape,
+        passes: TableRange,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShaderKind {
+    Builtin(crate::shade::Builtin),
+    Program { id: u32, words: TableRange },
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct ShaderEffect {
-    pub kind: crate::shade::Builtin,
+    pub kind: ShaderKind,
     pub time: f32,
     pub reach: f32,
     pub arguments: crate::shade::Arguments,
     pub starts: TableRange,
     pub columns: u32,
     pub passes: TableRange,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ShaderFill {
+    pub kind: crate::shader_fills::BuiltinFill,
+    pub shape: BoxShape,
+    pub time: f32,
+    pub arguments: crate::shader_fills::Arguments,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -185,6 +203,7 @@ pub enum Command {
     Shadow(u32),
     Text(u32),
     Picture(u32),
+    ShaderFill(u32),
     Glass(u32),
     Backdrop(u32),
     GradientPicture(u32),
@@ -202,6 +221,7 @@ pub struct DisplayList<'a> {
     pub shadows: &'a [Shadow],
     pub text: &'a [TextLine],
     pub pictures: &'a [Picture],
+    pub shader_fills: &'a [ShaderFill],
     pub sampling: crate::sampling::Sampling,
     pub attached: &'a [(usize, Frame)],
     pub glass: &'a [Glass],
@@ -212,6 +232,7 @@ pub struct DisplayList<'a> {
     pub programs: &'a [u8],
     pub shaders: &'a [ShaderEffect],
     pub shader_floats: &'a [f32],
+    pub shader_words: &'a [u32],
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
@@ -365,7 +386,14 @@ impl DisplayList<'_> {
                             let effect = self.shaders.get(shader as usize).ok_or(Error::Index)?;
                             effect.starts.slice(self.shader_floats).ok_or(Error::Index)?;
                             effect.passes.slice(self.shader_floats).ok_or(Error::Index)?;
+                            if let ShaderKind::Program { words, .. } = effect.kind {
+                                words.slice(self.shader_words).ok_or(Error::Index)?;
+                            }
                             frame_ok(bounds) && effect.reach.is_finite() && effect.reach >= 0.0
+                        }
+                        Layer::FillBlur { shape, passes } => {
+                            passes.slice(self.shader_floats).ok_or(Error::Index)?;
+                            shape_ok(shape)
                         }
                     }
                 }
@@ -393,6 +421,10 @@ impl DisplayList<'_> {
                 Command::Picture(i) => {
                     let p = self.pictures.get(i as usize).ok_or(Error::Index)?;
                     p.valid()
+                }
+                Command::ShaderFill(i) => {
+                    let fill = self.shader_fills.get(i as usize).ok_or(Error::Index)?;
+                    shape_ok(fill.shape)
                 }
                 Command::GradientPicture(i) => {
                     let p = self.gradients.get(i as usize).ok_or(Error::Index)?;

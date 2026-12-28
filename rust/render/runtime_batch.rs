@@ -647,6 +647,15 @@ pub(super) fn draw(
     if input.hosted(layer.instance).is_none()
         && let Some(mut picture) = input.hosted_picture(layer.instance)
     {
+        let sampling = resources.hosted_sampling(layer.instance);
+        if sampling != loom_render::sampling::Sampling::Linear {
+            let pixels = exact.map_or(1., Affine::magnitude) * stage(|s| f64::from(s.scale));
+            picture.handle = host::media::runtime_samples::drawn(
+                picture.handle,
+                sampling,
+                [picture.image.width * pixels, picture.image.height * pixels],
+            );
+        }
         if let Some(transform) = exact {
             if !transform.straight() {
                 return Err(Error::Effect);

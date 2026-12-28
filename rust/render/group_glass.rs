@@ -1,6 +1,6 @@
 use super::super::exit_groups::{Lens, Pane, Union};
 use super::{Affine, Batch, Canvas, Effect, Frame, GlassStyle, PageLayout, Painter, Step, placed, scaled, stage};
-use crate::desktop::{glass, window};
+use crate::desktop::glass;
 use loom_render::scene_lens::{Panel, group_program};
 use std::{collections::HashSet, rc::Rc};
 
@@ -175,7 +175,7 @@ impl Painter<'_> {
             let tint = if style.clear { style.tint } else { self.scene.glass_tint(style) };
             let viewport = Frame { width: size.width, height: size.height, ..Default::default() };
             let scale = stage(|s| f64::from(s.scale));
-            let active = window::is_key_window();
+            let active = self.glass_is_active();
             let head = glass::LensHead {
                 flags: glass::lens_flags(style.dark, style.clear, false, active),
                 tint: tint.map(|c| c.map(f64::to_bits)),

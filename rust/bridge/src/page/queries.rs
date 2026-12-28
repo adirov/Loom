@@ -1,5 +1,5 @@
 use super::{PageHandle, find, frame::Writer, host, input::integer, number, row_ways};
-use loom_runtime::{controls::Point, layout::tree::Kind, session::Input};
+use loom_runtime::{controls::Point, layout::{drafts::{Draft, DraftField}, tree::Kind}, session::Input};
 
 fn hosted_editor(kind: u8) -> bool {
     Kind::from_code(kind).is_some_and(Kind::is_input)
@@ -7,6 +7,11 @@ fn hosted_editor(kind: u8) -> bool {
 
 pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
     let handle = find::<PageHandle>(id)?;
+    let answered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| answer(&handle, request)));
+    answered.unwrap_or_else(|_| { handle.clear_poison(); None })
+}
+
+fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
     let mut guard = handle.try_lock().ok()?;
     let live = guard.as_mut()?;
     let page = &mut live.page;
@@ -274,6 +279,23 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
             page.slide_rows(rows.into_iter().zip(moves).filter_map(|(row, slide)| Some((row?, slide))));
             w.byte(1)?;
         }
+        [Input::Text("drafts"), Input::List(drafts)] => {
+            let pairs = drafts.iter().map(|&draft| match draft {
+                Input::List(&[place, Input::Text(text)]) => Some((place, text)),
+                _ => None,
+            }).collect::<Option<Vec<_>>>()?;
+            let ways = pairs.iter().map(|pair| pair.0).filter(|place| matches!(place, Input::List(_))).collect::<Vec<_>>();
+            let mut found = row_ways::rows(page, &ways)?.into_iter();
+            let drafts = pairs.into_iter().filter_map(|(place, text)| {
+                let field = match place {
+                    Input::Text(name) => DraftField::Named(name.to_owned()),
+                    _ => DraftField::Nameless(found.next()??),
+                };
+                Some(Draft { field, text: text.to_owned() })
+            }).collect();
+            page.take_drafts(drafts);
+            w.byte(1)?;
+        }
         [Input::Text("watchRow"), way] => {
             let id = row_ways::rows(page, &[way])?.pop()??;
             page.watch_leaving_row(id);
@@ -302,8 +324,9 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
             let point = Point { x: number(x)?, y: number(y)? };
             w.put(&page.field_at(u8::try_from(kind).ok()?, point).ok()??.to_le_bytes())?;
         }
-        [Input::Text(kind @ ("hitIDs" | "hitRows")), x, y] => {
-            let hits = page.hits_at(Point { x: number(x)?, y: number(y)? }).ok()?;
+        [Input::Text(kind @ ("hitIDs" | "hitRows")), x, y, ref rest @ ..] => {
+            let transforms = hit_poses(page, rest)?;
+            let hits = page.transformed_hits_at(Point { x: number(x)?, y: number(y)? }, &transforms).ok()?;
             let snapshot = page.snapshot().ok()?;
             for hit in hits {
                 let at = hit.instance as usize;
@@ -438,10 +461,26 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
                 None => page.cursor_at(point, buttons).ok()??,
             })?;
         }
-        [Input::Text("textTarget"), ref args @ ..] => {
+        [Input::Text(kind @ ("textTarget" | "selectableTarget" | "markupTarget")), ref args @ ..] => {
             let (at, point) = match args {
-                [x, y] => {
-                    let hit = page.text_hit(Point { x: number(*x)?, y: number(*y)? }).ok()??;
+                [x, y, rest @ ..] => {
+                    let poses = hit_poses(page, rest)?;
+                    let point = Point { x: number(*x)?, y: number(*y)? };
+                    let hit = page.transformed_text_hit(point, &poses, |session, at, target| match kind {
+                        "selectableTarget" => target.selectable,
+                        "markupTarget" => session.instances()[at as usize].properties.slice(session.properties()).is_some_and(|props| {
+                            use loom_runtime::model::Value;
+                            const MARKDOWN: u16 = 67;
+                            const SPANS: u16 = 125;
+                            let last = |key| props.iter().rev().find(|p| p.key == key && p.action.is_none()).map_or(Value::Null, |p| p.value);
+                            !matches!(last(SPANS), Value::Null) || match last(MARKDOWN) {
+                                Value::Null | Value::Bool(false) => false,
+                                Value::String(id) => session.values().string(id).is_ok_and(|mode| !mode.is_empty()),
+                                _ => true,
+                            }
+                        }),
+                        _ => true,
+                    }).ok()??;
                     (hit.instance, Some(hit.point))
                 }
                 [Input::Int(identity)] => (instance(page, *identity)?, None),
@@ -846,7 +885,7 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
                 open.push((index as u32, w.0.len()));
                 w.u32(0)?;
                 let node = snapshot.layout.element(index).filter(|element| tree.is_live(*element)).map(|element| tree.n(element));
-                write_page_frame(item, node, &mut w)?;
+                write_page_frame(item, node, false, &mut w)?;
             }
             while let Some((_, start)) = open.pop() {
                 close_record(&mut w.0, start)?;
@@ -999,10 +1038,15 @@ fn direction(node: &loom_runtime::layout::tree::Node) -> u8 {
     u8::from(node.has(bit::RTL)) | u8::from(node.has(bit::MIRRORED)) << 1
 }
 
-fn write_page_frame(item: &loom_runtime::session::Instance, node: Option<&loom_runtime::layout::tree::Node>, w: &mut Writer) -> Option<()> {
+fn write_page_frame(
+    item: &loom_runtime::session::Instance,
+    node: Option<&loom_runtime::layout::tree::Node>,
+    disabled: bool,
+    w: &mut Writer,
+) -> Option<()> {
     w.u32(item.node.0)?;
     w.byte(item.kind)?;
-    w.byte(node.map_or(0, direction))?;
+    w.byte(node.map_or(0, direction) | (u8::from(disabled) << 3))?;
     w.u32(node.map_or(0, |n| u32::from(n.choice)))?;
     let f = node.map(|n| n.frame).unwrap_or_default();
     w.floats(&[f.x, f.y, f.width, f.height])
@@ -1031,7 +1075,11 @@ fn write_lent_target(page: &loom_runtime::page::Page<'_>, at: u32, frame: loom_r
         while let Some(index) = current {
             let item = items.get(index as usize)?;
             let element = snapshot.layout.element(index as usize)?;
-            write_page_frame(item, Some(snapshot.layout.layout.tree.n(element)), w)?;
+            const DISABLED_KEY: u16 = 58;
+            let props = item.properties.slice(session.properties())?;
+            let disabled = props.iter().rev().find(|p| p.key == DISABLED_KEY)
+                .is_some_and(|p| session.values().truth(p.value).unwrap_or(true));
+            write_page_frame(item, Some(snapshot.layout.layout.tree.n(element)), disabled, w)?;
             current = item.parent;
         }
         close_record(&mut w.0, start)?;
@@ -1039,8 +1087,23 @@ fn write_lent_target(page: &loom_runtime::page::Page<'_>, at: u32, frame: loom_r
     write_target(session, at, w)
 }
 
-fn instance(page: &loom_runtime::page::Page<'_>, identity: i64) -> Option<u32> {
+pub(super) fn instance(page: &loom_runtime::page::Page<'_>, identity: i64) -> Option<u32> {
     page.snapshot().ok()?.session.instances().iter().position(|item| item.identity.0 == identity as u64).map(|at| at as u32)
+}
+
+fn hit_poses(page: &loom_runtime::page::Page<'_>, rest: &[Input<'_>]) -> Option<Vec<(u32, [f64; 9])>> {
+    let mut poses = Vec::new();
+    for pose in rest {
+        let Input::List([Input::Int(node), Input::Int(name), matrix @ ..]) = pose else { return None };
+        let mut values = [0.; 9];
+        if matrix.len() != values.len() { return None; }
+        for (dst, &src) in values.iter_mut().zip(matrix) {
+            *dst = number(src)?;
+            if !dst.is_finite() { return None; }
+        }
+        if let Some(instance) = resolve(page, *node, *name) { poses.push((instance, values)); }
+    }
+    Some(poses)
 }
 
 fn resolve(page: &loom_runtime::page::Page<'_>, node: i64, name: i64) -> Option<u32> {
@@ -1079,6 +1142,31 @@ VStack(spacing: 0) {
 mod tests {
     use super::*;
     use crate::page::motion_tests::test_page;
+
+    #[test]
+    fn rows_of_a_short_list_can_be_captured_and_moved() {
+        let id = test_page(r#"ScrollView {
+            VStack(spacing: 0) {
+                for row in ["a", "b", "c"] key row { Rect().frame(width: 40, height: 20).id(row) }
+            }
+        }.frame(width: 100, height: 200)"#);
+        let handle = find::<PageHandle>(id).unwrap();
+        {
+            let guard = handle.lock().unwrap();
+            let snapshot = guard.as_ref().unwrap().page.snapshot().unwrap();
+            let rows: Vec<_> = snapshot.session.instances().iter().enumerate().filter_map(|(at, row)| {
+                let list = snapshot.layout.element(row.parent? as usize)?;
+                Some((list, row.row_index?, snapshot.layout.element(at)?))
+            }).collect();
+            assert_eq!(rows.len(), 3);
+            for (list, index, row) in rows {
+                assert!(!snapshot.layout.layout.tree.is_lazy(list) && snapshot.layout.can_follow_row_moves(list));
+                let (top, offset, clip) = snapshot.layout.visible_row_place(list, index as usize, row).unwrap();
+                assert_eq!((top, offset, clip.height), (f64::from(index) * 20., 0., 1360.));
+            }
+        }
+        assert!(crate::free(id));
+    }
 
     #[test]
     fn popover_anchor_follows_the_visible_slice_during_scroll() {
@@ -1340,6 +1428,30 @@ ScrollView {
     }
 
     #[test]
+    fn named_frames_follow_control_and_parent_availability() {
+        use loom_runtime::{model::SlotId, session::Event};
+        let id = test_page(r#"state locked = true
+VStack { Rect().frame(width: 40, height: 30).id("row").disabled(locked) }.disabled(!locked)"#);
+        let handle = find::<PageHandle>(id).unwrap();
+        for dark in [false, true] {
+            for locked in [false, true] {
+                {
+                    let mut guard = handle.lock().unwrap();
+                    let live = guard.as_mut().unwrap();
+                    let surface = super::super::Surface { dark, ..live.surface };
+                    let change = Event::Set(SlotId(0), Input::Bool(locked));
+                    super::super::perform(live, surface, &[change], &[], super::super::Output::Advance).unwrap();
+                }
+                let row = query(id, &[Input::Text("lentRow"), Input::Text("row")]).unwrap();
+                let path = &row[53..];
+                assert_eq!(path[5] & 8 != 0, locked);
+                assert_eq!(path[42 + 5] & 8 != 0, !locked);
+            }
+        }
+        assert!(crate::free(id));
+    }
+
+    #[test]
     fn named_queries_follow_display_geometry_and_visibility() {
         let id = test_page(r#"ZStack {
             Rect().frame(width: 60, height: 20).id("child")
@@ -1371,6 +1483,83 @@ ScrollView {
             assert_eq!(query(id, &[Input::Text("namedLayer"), Input::Text("child")]).unwrap().len(), 16);
         }
         assert!(crate::free(id));
+    }
+
+    #[test]
+    fn tab_queries_follow_the_swift_focus_recording_until_activation() {
+        use crate::page::{Event, Output, Size, SlotId, Surface, perform};
+
+        let recording = include_str!("../../../runtime/tests/fixtures/focus-keys.txt");
+        let (document, cases) = recording.split_once("\ncase ").unwrap();
+        let mut checked = 0;
+        for case in cases.split("\ncase ") {
+            let (name, steps) = case.split_once('\n').unwrap();
+            let id = host::tests::hosted(document.trim_end(), 0);
+            let handle = find::<PageHandle>(id).unwrap();
+            let viewport = Size { width: 400., height: 400. };
+            let mut surface = Surface { viewport, reduces_motion: true, ..Surface::default() };
+            let advance = |surface, events: &[Event<'_>]| {
+                let mut guard = handle.lock().unwrap();
+                perform(guard.as_mut().unwrap(), surface, events, &[], Output::Advance).unwrap();
+            };
+            advance(surface, &[]);
+            let mut from = Input::Null;
+            for line in steps.lines() {
+                let (step, expected) = line.split_once(" | ").unwrap();
+                surface.now += 1.;
+                let mut stop = None;
+                match step.split(' ').collect::<Vec<_>>()[..] {
+                    ["key", "space" | "return" | "enter"] => break,
+                    ["key", key @ ("tab" | "shift+tab")] => {
+                        let reply = query(id, &[Input::Text("tabStop"), Input::Bool(key == "tab"), from]).unwrap();
+                        assert_eq!(reply.len(), 20, "{name}: {step}");
+                        let word = |bytes: &[u8]| u32::from_le_bytes(bytes.try_into().unwrap());
+                        let (node, key) = (word(&reply[4..8]), word(&reply[..4]));
+                        let guard = handle.lock().unwrap();
+                        let page = &guard.as_ref().unwrap().page;
+                        let at = word(&reply[8..12]);
+                        assert_eq!(resolve(page, node.into(), key.into()), Some(at), "{name}: {step}");
+                        stop = Some(at);
+                        from = Input::Int(i64::from_le_bytes(reply[12..20].try_into().unwrap()));
+                    }
+                    ["width", width] => {
+                        surface.viewport.width = width.parse().unwrap();
+                        advance(surface, &[]);
+                    }
+                    ["set", slot, value] => {
+                        let index = {
+                            let guard = handle.lock().unwrap();
+                            let session = guard.as_ref().unwrap().page.snapshot().unwrap().session;
+                            session.document().slots.iter().position(|s| session.values().string(s.name) == Ok(slot)).unwrap()
+                        };
+                        let value = value.parse().map_or_else(|_| Input::Bool(value.parse().unwrap()), Input::Int);
+                        advance(surface, &[Event::Set(SlotId(index as u32), value)]);
+                    }
+                    _ => panic!("{step}"),
+                }
+                let mut actual = "- | -".to_owned();
+                if let Input::Int(_) = from {
+                    let reply = query(id, &[Input::Text("tabRing"), from]).unwrap();
+                    let at = u32::from_le_bytes(reply[..4].try_into().unwrap());
+                    if let Some(stop) = stop { assert_eq!(stop, at, "{name}: {step}"); }
+                    if at == u32::MAX {
+                        from = Input::Null;
+                    } else {
+                        assert_eq!(reply.len(), 44, "{name}: {step}");
+                        let guard = handle.lock().unwrap();
+                        let shown = guard.as_ref().unwrap().page.snapshot().unwrap();
+                        let target = shown.layout.id(shown.session, shown.layout.element(at as usize).unwrap());
+                        let side = |bytes: &[u8]| format!("{:?}", f64::from_le_bytes(bytes.try_into().unwrap()));
+                        let frame = reply[4..36].chunks_exact(8).map(side).collect::<Vec<_>>().join(" ");
+                        actual = format!("{target} | {frame}");
+                    }
+                }
+                assert_eq!(actual, expected.strip_suffix(" | -").unwrap(), "{name}: {step}");
+                checked += 1;
+            }
+            assert!(crate::free(id));
+        }
+        assert_eq!(checked, 151);
     }
 
     #[test]
@@ -1914,4 +2103,35 @@ fn horizontal_swipe_and_pager_swipe_back_answer_from_rust() {
         assert!(hit(-1.).is_none());
         assert!(crate::free(id));
     }
+}
+
+#[test]
+fn text_target_stops_at_the_named_control_in_front_of_the_label() {
+    let document = super::motion_tests::test_document(r#"
+        meta textInteractionOccluder = "cover"
+        ZStack(alignment: .topLeading) {
+            Text("[Select outside](route)").markdown().selectable().frame(width: 120, height: 32).id("label")
+            Rect().frame(width: 40, height: 32).id("cover")
+        }
+    "#);
+    let id = host::tests::hosted_document(&document, 1);
+    let frame = query(id, &[Input::Text("rect"), Input::Text("label"), Input::Bool(true)]).unwrap();
+    let origin = |at| f64::from_le_bytes(frame[at..at + 8].try_into().unwrap()) as i64;
+    let hit = |x| query(id, &[Input::Text("textTarget"), Input::Int(origin(0) + x), Input::Int(origin(8) + 10)]);
+    assert!(hit(20).is_none());
+    assert!(hit(60).is_some());
+    for kind in ["selectableTarget", "markupTarget"] {
+        let target = |x| query(id, &[Input::Text(kind), Input::Int(origin(0) + x), Input::Int(origin(8) + 10)]);
+        assert!(target(20).is_none());
+        assert_eq!(target(60), hit(60));
+    }
+    let cover = query(id, &[Input::Text("lentRow"), Input::Text("cover")]).unwrap();
+    let node = u32::from_le_bytes(cover[8..12].try_into().unwrap());
+    let pose = [i64::from(node), 0, 1, 0, 0, 0, 1, 0, 40, 0, 1].map(Input::Int);
+    let moved = |x| query(id, &[Input::Text("textTarget"), Input::Int(origin(0) + x), Input::Int(origin(8) + 10), Input::List(&pose)]);
+    assert!(moved(20).is_some());
+    assert!(moved(60).is_none());
+    assert!(hit(20).is_none());
+    assert!(hit(60).is_some());
+    assert!(crate::free(id));
 }

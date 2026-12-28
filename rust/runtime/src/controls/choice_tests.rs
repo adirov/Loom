@@ -286,9 +286,9 @@ fn wide_titles_scroll_under_the_finger_and_choose_what_is_shown() {
 }
 
 #[test]
-fn a_page_tells_that_it_shows_choices() {
+fn a_page_with_choices_has_no_tab_bar() {
     let test = Test::new(false);
-    assert!(test.page.snapshot().unwrap().has_tabs_or_steps());
+    assert!(!test.page.snapshot().unwrap().has_tab_bar());
 }
 
 #[test]
@@ -602,6 +602,27 @@ fn a_step_that_waits_is_dropped_when_its_slider_is_disabled_or_goes_away() {
 }
 
 #[test]
+fn a_held_step_rises_into_a_lens_that_lands_after_the_release() {
+    for right_to_left in [false, true] {
+        for (calm, plain) in [(false, false), (true, false), (false, true)] {
+            let mut test = Test::new(right_to_left);
+            (test.surface.reduces_motion, test.surface.reduces_transparency) = (calm, plain);
+            test.wait(0.);
+            test.press(160., 124.);
+            test.wait(0.4);
+            let glass = test.thumb_look().and_then(|thumb| thumb.glass);
+            assert_eq!(glass.is_some(), !calm && !plain, "{right_to_left} {calm} {plain}");
+            if let Some(glass) = glass {
+                assert!(glass.lift > 0.9 && glass.opacity == 0., "{glass:?}");
+            }
+            test.release(160., 124., false);
+            test.wait(2.);
+            assert!(test.thumb_look().is_none_or(|thumb| thumb.glass.is_none()));
+        }
+    }
+}
+
+#[test]
 fn an_accessibility_step_goes_on_from_the_step_that_waits() {
     let mut test = Test::new(false);
     test.surface.accessibility = true;
@@ -649,6 +670,10 @@ impl Test {
     }
 
     fn thumb(&self) -> Option<f64> {
+        self.thumb_look().map(|thumb| thumb.position)
+    }
+
+    fn thumb_look(&self) -> Option<crate::display::ThumbLook> {
         let page = self.page.snapshot().unwrap();
         let items = page.session.instances();
         let step = items.iter().find(|i| i.kind == Kind::StepSlider as u8);
@@ -700,6 +725,9 @@ fn the_thumb_follows_the_finger_and_stays_on_the_step_that_waits() {
         assert_eq!((test.thumb(), &*test.state()[STEP]), (Some(2.), "0"));
         test.wait(0.05);
         assert_eq!(test.state()[STEP], "2");
+        assert!(test.wait(0.1));
+        assert_eq!(test.thumb(), Some(2.));
+        test.wait(1.);
         assert!(!test.wait(0.1));
         assert_eq!(test.thumb(), None);
     }

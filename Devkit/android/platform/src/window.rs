@@ -1,6 +1,6 @@
-use crate::{activity, display::AndroidDisplay, pacing::Pacing, platform::stroke};
+use crate::{activity, display::AndroidDisplay, pacing::Pacing, platform::stroke, signal};
 use gpui::{
-    BackdropEffect, Bounds, Capslock, DevicePixels, DrawOutcome, EffectBuild, EffectState, FrameRequestSource, GpuSpecs, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent, Pixels,
+    BackdropEffect, Bounds, Capslock, DevicePixels, DrawOutcome, EffectBuild, EffectState, GpuSpecs, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent, Pixels,
     PlatformAtlas, PlatformDisplay, PlatformInput, PlatformWindow, Point, RequestFrameOptions, Scene, Size, WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowCallbacks,
     WindowInsets, WindowVisibility, px, size,
 };
@@ -13,7 +13,7 @@ use raw_window_handle::{AndroidDisplayHandle, AndroidNdkWindowHandle, DisplayHan
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 #[derive(Clone, Debug)]
@@ -69,7 +69,7 @@ pub struct WindowInner {
     background: Cell<WindowBackgroundAppearance>,
     needs_frame: Cell<bool>,
     needs_redraw: Cell<bool>,
-    pacing: Pacing,
+    pacing: RefCell<Pacing>,
     is_active: Cell<bool>,
     is_visible: Cell<bool>,
     is_closed: Cell<bool>,
@@ -203,19 +203,47 @@ impl WindowInner {
     }
 
     pub fn next_frame(&self) -> Option<Instant> {
-        self.wants_frame().then(|| self.pacing.due(Instant::now(), activity::surroundings().refresh_interval()))
+        if !self.wants_frame() {
+            return None;
+        }
+        let now = Instant::now();
+        let mut pacing = self.pacing.borrow_mut();
+        if pacing.ask(now) {
+            signal::ask();
+        }
+        Some(pacing.next(now))
+    }
+
+    pub fn refreshed(&self) -> Option<Duration> {
+        let mut pacing = self.pacing.borrow_mut();
+        let is_measured = signal::take().is_some_and(|at| pacing.signal(at));
+        let is_told = signal::interval().is_some_and(|interval| pacing.told(interval));
+        (is_measured || is_told).then(|| pacing.interval())
+    }
+
+    pub fn finger_moved(&self) {
+        self.pacing.borrow_mut().moved(Instant::now());
+    }
+
+    pub fn finger_left(&self) {
+        self.pacing.borrow_mut().left();
+    }
+
+    pub fn worked(&self) {
+        self.pacing.borrow_mut().worked(Instant::now());
     }
 
     pub fn show_frame(&self) {
-        if !self.wants_frame() || !self.pacing.begin(activity::surroundings().refresh_interval()) {
+        if !self.wants_frame() {
             return;
         }
+        let Some(time) = self.pacing.borrow_mut().show(Instant::now()) else { return };
         let _frame = traced("Loom frame");
         self.recover();
         self.needs_frame.set(false);
         let force_render = self.needs_redraw.take();
-        let options = RequestFrameOptions { require_presentation: force_render, force_render, signal_source: FrameRequestSource::LocalSchedule, ..RequestFrameOptions::default() };
-        self.callbacks.request_frame.with(|callback| callback(options));
+        let options = RequestFrameOptions { require_presentation: force_render, force_render, ..RequestFrameOptions::default() };
+        signal::at(time, || self.callbacks.request_frame.with(|callback| callback(options)));
     }
 
     fn recover(&self) {
@@ -281,7 +309,7 @@ impl AndroidWindow {
             background: Cell::new(WindowBackgroundAppearance::Opaque),
             needs_frame: Cell::new(true),
             needs_redraw: Cell::new(true),
-            pacing: Pacing::default(),
+            pacing: RefCell::default(),
             is_active: Cell::new(true),
             is_visible: Cell::new(true),
             is_closed: Cell::new(false),

@@ -1,10 +1,24 @@
-use crate::activity;
+use crate::{activity, pacing::USUAL_INTERVAL};
 use gpui::{Bounds, DisplayId, Pixels, PlatformDisplay, Point, px, size};
-use std::time::Duration;
+use std::{cell::Cell, time::Duration};
 use uuid::Uuid;
 
 #[derive(Debug)]
-pub struct AndroidDisplay;
+pub struct AndroidDisplay {
+    refresh: Cell<Duration>,
+}
+
+impl Default for AndroidDisplay {
+    fn default() -> Self {
+        Self { refresh: Cell::new(USUAL_INTERVAL) }
+    }
+}
+
+impl AndroidDisplay {
+    pub fn follow(&self, interval: Duration) {
+        self.refresh.set(interval);
+    }
+}
 
 impl PlatformDisplay for AndroidDisplay {
     fn id(&self) -> DisplayId {
@@ -22,6 +36,6 @@ impl PlatformDisplay for AndroidDisplay {
     }
 
     fn refresh_interval(&self) -> Option<Duration> {
-        Some(activity::surroundings().refresh_interval())
+        Some(self.refresh.get())
     }
 }

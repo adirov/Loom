@@ -71,6 +71,7 @@ pub(crate) struct Teller<'a, 'd, P> {
     pub layout: &'a PageLayout,
     pub scene: Option<&'a Scene>,
     pub places: P,
+    pub host: &'a dyn super::AccessHost,
 }
 
 impl<P: ToldPlaces> Teller<'_, '_, P> {
@@ -117,14 +118,22 @@ impl<P: ToldPlaces> Teller<'_, '_, P> {
         if !self.insets_layer(node.instance, kind)? {
             return Ok(None);
         }
+        Ok(Some(self.inner(node)))
+    }
+
+    fn inner(&self, node: &AccessNode) -> Frame {
         let (frame, padding) = (self.layout.layout.tree.n(node.element).frame, self.layout.insets(node.element));
         let (width, height) = ((frame.width - padding.horizontal()).max(0.), (frame.height - padding.vertical()).max(0.));
-        Ok(Some(Frame { x: padding.leading, y: padding.top, width, height }))
+        Frame { x: padding.leading, y: padding.top, width, height }
     }
 
     fn frame(&self, node: &AccessNode, kind: Kind) -> Result<Frame> {
-        let is_whole = self.is_trusted() && self.truth(node.instance, UNCLIPPED_FRAME)?;
-        let Some((frame, Some(visible))) = self.places.frame(node.instance, self.layer(node, kind)?) else { return Ok(Frame::default()) };
+        self.part_frame(node.instance, self.layer(node, kind)?)
+    }
+
+    fn part_frame(&self, instance: u32, part: Option<Frame>) -> Result<Frame> {
+        let is_whole = self.is_trusted() && self.truth(instance, UNCLIPPED_FRAME)?;
+        let Some((frame, Some(visible))) = self.places.frame(instance, part) else { return Ok(Frame::default()) };
         Ok(if is_whole { frame } else { visible })
     }
 
@@ -252,8 +261,52 @@ impl<P: ToldPlaces> Teller<'_, '_, P> {
         if waits(self.session, instance)? {
             self.wait(&mut row, kind);
         }
-        rows.push(row);
+        if kind == Kind::Text && role == ToldRole::Text && self.is_trusted() && row.link.is_none() {
+            self.tell_hosted_links(node, row, rows)?;
+        } else {
+            rows.push(row);
+        }
         Ok(true)
+    }
+
+    fn tell_hosted_links(&self, node: &AccessNode, mut row: Told, rows: &mut Vec<Told>) -> Result<()> {
+        let instance = node.instance;
+        let values = self.session.values();
+        let spans = items(values, self.value(instance, key::SPANS)?)?;
+        if let [span] = spans && let Some(Value::String(host)) = super::named(values, *span, "host")? && !values.string(host)?.is_empty() {
+            let links = self.host.hosted_links(self.session, instance, self.inner(node));
+            if !links.is_empty() {
+                let allowed = Allowed::for_item(self.session, instance, node.focused, true)?;
+                if let [(label, target, _)] = links.as_slice()
+                    && !acts(self.session, instance, key::ON_TAP)?
+                    && let Some(Value::String(text)) = super::named(values, *span, "text")?
+                    && super::is_whole_link(values.string(text)?, label)
+                {
+                    row.role = ToldRole::Link;
+                    row.link = Some(target.clone());
+                    row.allowed = allowed;
+                } else {
+                    let is_enabled = row.is_enabled;
+                    rows.push(row);
+                    for (index, (label, target, frame)) in links.into_iter().enumerate() {
+                        rows.push(Told {
+                            instance,
+                            part: index as u32 + 1,
+                            role: ToldRole::Link,
+                            frame: self.part_frame(instance, Some(frame))?,
+                            label,
+                            link: Some(target),
+                            is_enabled,
+                            allowed: allowed.only(&[Allowed::PRESS, Allowed::REVEAL]),
+                            ..Told::default()
+                        });
+                    }
+                    return Ok(());
+                }
+            }
+        }
+        rows.push(row);
+        Ok(())
     }
 
     fn wait(&self, row: &mut Told, kind: Kind) {

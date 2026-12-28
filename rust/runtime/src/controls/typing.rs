@@ -213,15 +213,23 @@ pub enum Report<'a> {
     Time(TimeValue),
     Entry(Action<'a>),
     Submit(String),
+    Code(String, &'static str),
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Keeper {
+    Slot(u32),
+    Name(String),
 }
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Outcome<'a> {
     pub handled: bool,
     pub copied: Option<String>,
-    pub stored: Option<(u32, String)>,
+    pub stored: Option<(Keeper, String)>,
     pub returned: bool,
     pub left: bool,
+    pub refused: bool,
     pub reports: Vec<(usize, Report<'a>)>,
 }
 

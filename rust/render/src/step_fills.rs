@@ -18,7 +18,7 @@ use crate::{
     page_images::PageImages,
     runtime::{Snapshot, packed},
 };
-use loom_runtime::{display::Step, model::Value};
+use loom_runtime::{display::{Step, ThumbGlass, ThumbLook}, model::Value};
 
 #[derive(Default)]
 pub struct StepFills {
@@ -33,6 +33,7 @@ pub struct StepFills {
     verbs: Vec<u8>,
     coordinates: Vec<f32>,
     pictures: Vec<crate::list::Picture>,
+    pub glass: Option<ThumbGlass>,
 }
 
 pub struct Label {
@@ -43,9 +44,15 @@ pub struct Label {
 }
 
 impl StepFills {
+    pub fn raised_thumb(&self) -> Option<(ThumbGlass, DisplayList<'_>)> {
+        let commands = self.commands.last_chunk::<1>()?;
+        Some((self.glass?, DisplayList { commands, ..self.list() }))
+    }
+
     pub fn list(&self) -> DisplayList<'_> {
+        let below = self.commands.len() - usize::from(self.glass.is_some() && !self.commands.is_empty());
         DisplayList {
-            commands: &self.commands,
+            commands: &self.commands[..below],
             quads: &self.quads,
             text: &self.text,
             layers: &self.layers,
@@ -224,7 +231,7 @@ impl StepFills {
         markers: Value,
         off_tint: Value,
         value: f64,
-        thumb: Option<f64>,
+        thumb: Option<ThumbLook>,
         images: &PageImages,
         line: &mut impl FnMut(&str, f32, f32) -> Result<Label, Error>,
     ) -> Result<Self, Error> {
@@ -284,7 +291,8 @@ impl StepFills {
             y: frame.y + r.y,
             ..r
         };
-        let position = thumb.unwrap_or_else(|| StepSlider::index(value, count) as f64);
+        let position = thumb.map_or_else(|| StepSlider::index(value, count) as f64, |thumb| thumb.position);
+        drawing.glass = thumb.and_then(|thumb| thumb.glass).map(|glass| ThumbGlass { frame: place(glass.frame), ..glass });
         let knob = track.thumb(position);
         let bar = track.line();
         let split = knob.x + knob.width * 0.5;

@@ -63,19 +63,32 @@ fn search(options: u64) -> MarkdownSearch {
     }
 }
 
-fn inline_ascii_bold(input: &[u8]) -> Option<[&[u8]; 3]> {
+fn inline_bold(text: &str, search: MarkdownSearch) -> Option<([&[u8]; 3], Range<usize>)> {
     fn plain(bytes: &[u8]) -> (&[u8], &[u8]) {
         let n = bytes
             .iter()
-            .position(|&b| matches!(b, b'*' | b'[' | 128..))
+            .position(|&b| matches!(b, b'*' | b'['))
             .unwrap_or(bytes.len());
         bytes.split_at(n)
     }
 
-    let (prefix, rest) = plain(input);
+    let (prefix, rest) = plain(text.as_bytes());
     let (body, rest) = plain(rest.strip_prefix(b"**")?);
     let suffix = rest.strip_prefix(b"**")?;
-    (!body.is_empty() && plain(suffix).1.is_empty()).then_some([prefix, body, suffix])
+    if body.is_empty()
+        || suffix.first().is_some_and(|b| !b.is_ascii())
+        || !plain(suffix).1.is_empty()
+    {
+        return None;
+    }
+    let parts = [prefix, body, suffix];
+    if text.is_ascii() {
+        return Some((parts, prefix.len()..prefix.len() + body.len()));
+    }
+    let (before, marked) = text.split_at(prefix.len());
+    let (_, units) = single_bold(&marked[..marked.len() - suffix.len()], true, search)?;
+    let start = before.encode_utf16().count();
+    Some((parts, start..start + units))
 }
 
 pub(crate) fn parse(options: u64, input: &[u8], output: &mut [u8]) -> bool {
@@ -97,7 +110,7 @@ pub(crate) fn parse(options: u64, input: &[u8], output: &mut [u8]) -> bool {
     }
     if bold
         && (6..=15).contains(&input.len())
-        && let Some([prefix, body, suffix]) = inline_ascii_bold(input)
+        && let Some(([prefix, body, suffix], range)) = inline_bold(text, search)
     {
         let count = input.len() - 4;
         if output.len() < 20 + count {
@@ -109,7 +122,7 @@ pub(crate) fn parse(options: u64, input: &[u8], output: &mut [u8]) -> bool {
         out.put(body);
         out.put(suffix);
         out.number(1);
-        out.range(prefix.len()..prefix.len() + body.len());
+        out.range(range);
         out.number(0);
         return true;
     }
@@ -285,6 +298,13 @@ mod tests {
             "[a **b** c](d)",
             "a **[b](x)** c",
             "a **b** [c](d)",
+            "а **я** б",
+            "你 **好**",
+            "Hi **🍉**!",
+            "🌐 **аб**",
+            "x **\u{301}a**",
+            "x **a**\u{1acf}",
+            "x **\u{1171e}a**",
             "😀 **b** c",
             "a **😀** c",
             "a **b**\u{301}c",

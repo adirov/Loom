@@ -109,14 +109,14 @@ extension Element {
 
     package func place(_ size: CGSize) {
         frame = CGRect(origin: .zero, size: size)
-        needsLayout = false
-        subtreeNeedsLayout = false
+        (needsLayout, subtreeNeedsLayout) = (false, false)
     }
 
     package func adoptPageFrames(_ reader: inout LoomRustReader, ancestors: Bool = false, pose: ((Element) -> Void)? = nil) -> Bool {
         guard reader.count() == Int(node), reader.byte() == kind.rawValue,
-              let direction = reader.byte(), let choice = reader.count(), let frame = reader.rect() else { return false }
-        adoptRustFrame(frame, direction: direction, choice: choice)
+              let flags = reader.byte(), let choice = reader.count(), let frame = reader.rect() else { return false }
+        adoptRustFrame(frame, direction: flags, choice: choice)
+        if ancestors, style.disabled != (flags & 8 != 0) { updateStyle { $0.disabled = flags & 8 != 0 } }
         if hasExtendedStyle { pose?(self) }
         if ancestors { return reader.isAtEnd || parent?.adoptPageFrames(&reader, ancestors: true, pose: pose) == true }
         return children.allSatisfy { $0.adoptPageFrames(&reader, pose: pose) }
@@ -128,9 +128,7 @@ extension Element {
         if kind == .fits, let choice { fitsChoice = choice }
         guard let rendered else { return }
         self.rendered = rendered
-        needsLayout = proposal == nil
-        subtreeNeedsLayout = false
-        measuredFor = proposal
+        (needsLayout, subtreeNeedsLayout, measuredFor) = (proposal == nil, false, proposal)
     }
 
     package func lendSlot() -> () -> Void {

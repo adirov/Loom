@@ -243,6 +243,23 @@ impl ScenePictures {
         &self.effects
     }
 
+    pub fn scene_effects(&self) -> Vec<crate::bindings::SceneEffect> {
+        self.effects
+            .iter()
+            .filter_map(|effect| {
+                let program = crate::shader_code::Program::new(&effect.words)?;
+                (program.work_per_pixel() <= crate::shader_code::MOST_EFFECT_WORK).then(|| {
+                    crate::bindings::SceneEffect {
+                        name: effect.name.clone(),
+                        program: 0,
+                        words: effect.words.as_slice().into(),
+                        reaches: effect.reaches,
+                    }
+                })
+            })
+            .collect()
+    }
+
     fn keep_effect(&mut self, session: &Session<'_>, name: &Arc<str>) {
         if self.effects.iter().any(|effect| effect.name == *name) {
             return;

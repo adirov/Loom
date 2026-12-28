@@ -1053,6 +1053,24 @@ fn painted(layer: Layer, commands: &[Command], quads: &[Quad]) -> loom_render::p
 }
 
 #[test]
+fn an_identity_transform_keeps_fractional_edges_on_the_original_background() {
+    let quads = [
+        solid(0., 0., 8., 6., 0x1c2431ff),
+        solid(0.3, 0.7, 5.4, 3.8, 0xff0000ff),
+        solid(0.6, 1.2, 4.7, 2.4, 0x0044ff80),
+    ];
+    let commands = [
+        Command::Quad(0),
+        Command::Group { layer: 0, children: 2 },
+        Command::Quad(1),
+        Command::Quad(2),
+    ];
+    let direct = painted(Layer::Opacity(1.), &commands, &quads);
+    let grouped = painted(Layer::Transform(loom_render::geometry::Affine::IDENTITY), &commands, &quads);
+    assert_eq!(grouped.bgra(), direct.bgra());
+}
+
+#[test]
 fn a_mask_keeps_the_body_where_its_stencil_is_drawn() {
     // The body fills the picture; the stencil is a half-clear box in a corner.
     let quads = [solid(0., 0., 8., 6., 0xff0000ff), solid(0., 0., 4., 3., 0x000000ff), solid(4., 3., 4., 3., 0x00000080)];

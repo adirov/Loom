@@ -126,7 +126,7 @@ impl PageLayout {
     }
 
     pub(crate) fn content_moving(&self) -> bool {
-        self.text_morphing() || self.uncovered_texts.moves() || self.text_paths.moving || self.text_rolls.moving || self.counters_moving() || self.step_scales.moving || self.charts.shaking() || !self.image_fades.changes.is_empty()
+        !self.native_loops && self.text_morphing() || self.uncovered_texts.moves() || self.text_paths.moving || self.text_rolls.moving || self.counters_moving() || self.step_scales.moving || self.charts.shaking() || !self.image_fades.changes.is_empty()
     }
 }
 

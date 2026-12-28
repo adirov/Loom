@@ -342,7 +342,7 @@ fn release_pins(pins: &mut Vec<Pin>, pool: &mut Vec<Vec<PinnedRow>>) {
 impl PageLayout {
     pub(super) fn window(&self, rows: u32, viewport: Size) -> Option<Window> {
         let tree = &self.layout.tree;
-        let list = tree.host(rows)?;
+        let list = tree.host(rows).filter(|_| tree.is_lazy(rows))?;
         let state = tree.rows(rows);
         if state.count() == 0 || state.offsets.len() != state.count() {
             return None;

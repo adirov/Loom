@@ -92,6 +92,27 @@ fn endless_keyframes_are_sent_once_and_the_page_rests() {
 }
 
 #[test]
+fn a_repeating_stroke_and_the_arcs_of_a_pie_do_not_share_a_row_number() {
+    let ring = motion_tests::hosted(motion_tests::page(TWO));
+    let pie = motion_tests::test_page(r##"PieChart([["id": 1, "count": 3, "color": "#3478F6"]]).borderColor(.background).lineWidth(1).frame(width: 300, height: 200)"##);
+    let numbers = |page| {
+        let tree = crate::page::with_display(page, |s, labels| Presenter::default().collect_frame(s, 2., &mut None, Some(labels))).flatten().unwrap();
+        let mut numbers = [Vec::new(), Vec::new()];
+        for (_, node) in tree.nodes.iter() {
+            numbers[0].extend(node.path.as_slice().iter().map(|row| row[0]));
+            numbers[1].extend(node.looped.iter().flat_map(|looped| looped.0.rows(looped.1)).map(|row| row[0]));
+        }
+        numbers
+    };
+    let start = crate::with_page_snapshot(ring, |s| s.seconds).unwrap();
+    later(ring, start + 0.5);
+    let ([outline, moves], [arcs, _]) = (numbers(ring), numbers(pie));
+    assert!(!outline.is_empty() && !moves.is_empty() && arcs.contains(&super::ARC_ROW));
+    assert!(!outline.iter().chain(&arcs).any(|number| moves.contains(number)));
+    assert!(crate::free(ring) && crate::free(pie));
+}
+
+#[test]
 fn a_blur_whose_opacity_and_turn_never_end_keeps_its_movement() {
     let page = motion_tests::hosted(motion_tests::test_page(
         r#"Rect().backdrop(blur: 12).frame(width: 40, height: 20).keyframes(opacity: [0.3, 1, 0.3], rotation: [0, 360, 0], duration: 2, repeat: true)"#,

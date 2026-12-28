@@ -2471,17 +2471,26 @@ fn text_style(family: &str, size: f32, weight: f32, flags: u32, color: u32, gap:
 #[cfg(target_os = "linux")]
 fn installed(family: SharedString) -> SharedString {
     static MONOSPACED: OnceLock<SharedString> = OnceLock::new();
-    if family.as_ref() != "DejaVu Sans Mono" {
-        return family;
-    }
+    static SERIF: OnceLock<SharedString> = OnceLock::new();
+    let (chosen, generic, others) = match family.as_ref() {
+        "DejaVu Sans Mono" => (&MONOSPACED, gpui::GenericFontFamily::Monospace, [].as_slice()),
+        "DejaVu Serif" => (
+            &SERIF,
+            gpui::GenericFontFamily::Serif,
+            ["Noto Serif", "Liberation Serif", "Nimbus Roman", "FreeSerif", "Times New Roman"].as_slice(),
+        ),
+        _ => return family,
+    };
     let choose = || {
         let system = shared();
-        match system.font_id(&font(family.clone())) {
-            Ok(_) => family,
-            Err(_) => system.generic_font_family(gpui::GenericFontFamily::Monospace).unwrap_or(family),
+        let known = |family: &SharedString| system.font_id(&font(family.clone())).is_ok();
+        if known(&family) {
+            return family;
         }
+        let named = || others.iter().copied().map(SharedString::new_static).find(known);
+        system.generic_font_family(generic).or_else(named).unwrap_or(family)
     };
-    MONOSPACED.get_or_init(choose).clone()
+    chosen.get_or_init(choose).clone()
 }
 
 pub(super) fn text_font(family: SharedString, weight: f32, flags: u32, kern: f32) -> Font {
@@ -4370,6 +4379,23 @@ pub mod tests {
                 (0..count).map(|index| loom_text_cluster(index).advance).sum::<f32>()
             });
             assert!(narrow > 0. && (narrow - wide).abs() < 0.01, "{narrow} {wide}");
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn serif_is_a_font_of_the_system_with_a_bold_and_an_italic_face() {
+        std::thread::spawn(|| {
+            assert!(loom_ink_begin());
+            let system = super::shared();
+            if system.font_id(&gpui::font("Noto Serif")).is_err() {
+                return;
+            }
+            let faces = [(400., 0), (700., 0), (400., 1)]
+                .map(|(weight, flags)| system.font_id(&super::text_font("DejaVu Serif".into(), weight, flags, 0.)).unwrap());
+            assert!(faces[0] != faces[1] && faces[0] != faces[2] && faces[1] != faces[2]);
         })
         .join()
         .unwrap();

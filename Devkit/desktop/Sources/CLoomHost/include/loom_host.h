@@ -526,6 +526,9 @@ uint32_t loom_samples_get(LoomImageSamples *_Nonnull cache, uint32_t id, bool ne
 typedef struct { uint32_t id; double width, height; uint64_t ticket; bool is_template; bool has_tint; bool is_hosted; uint32_t fallback_tint; } LoomPageImage;
 LoomPageImage loom_proof_catalog_picture(const char *_Nonnull name, bool dark);
 typedef LoomPageImage (*LoomPageImageSource)(const char *_Nonnull name, const char *_Nonnull mode, double width, double height, double scale, uint32_t current);
+typedef struct { double size, weight; } LoomPageFont;
+typedef LoomPageFont (*LoomPageFontSource)(const char *_Nonnull style);
+void loom_host_page_font_source(LoomPageFontSource _Nullable source);
 uint64_t loom_host_page_image_child(void);
 void loom_host_page_image_source(LoomPageImageSource _Nullable source);
 void loom_host_page_media_source(LoomPageImageSource _Nullable source);

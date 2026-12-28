@@ -1,5 +1,6 @@
 use super::{page::PageLayout, style::flag, tree::Kind as Element};
 use crate::controls::{
+    code_entry::{CodeEntry, TypedCode},
     field::TextEdit,
     field_display::{ActiveField, Blink, FieldUpdate},
     field_label::mask,
@@ -8,7 +9,7 @@ use crate::controls::{
 };
 use crate::{
     controls::{focus::Ring, page::ControlPage, widgets::Kind},
-    display::{Command, FRAME, Scene, Shell, Step, Stroke},
+    display::{Command, DecimalCharacters, FRAME, Scene, Shell, Step, Stroke},
     identity::InstanceId,
     model::Value,
     session::Session,
@@ -129,6 +130,42 @@ impl PageLayout {
             FocusOutline::Code { instance, text, caret, .. } if *instance == index => Some((text, *caret)),
             _ => None,
         }
+    }
+
+    pub(crate) fn typed_code(&mut self, session: &Session<'_>, instance: u32) -> Result<CodeEntry> {
+        let identity = session.instances()[instance as usize].identity;
+        if !self.codes.iter().any(|code| code.identity == identity) {
+            self.codes.push(TypedCode { identity, entry: CodeEntry::default(), is_draft: false, is_focused: false });
+        }
+        self.follow_code(session, instance)?;
+        Ok(self.codes.iter().find(|code| code.identity == identity).map(|code| code.entry.clone()).unwrap_or_default())
+    }
+
+    pub(crate) fn keep_code(&mut self, session: &Session<'_>, instance: u32, entry: &CodeEntry) {
+        let identity = session.instances()[instance as usize].identity;
+        if let Some(code) = self.codes.iter_mut().find(|code| code.identity == identity) {
+            code.entry.clone_from(entry);
+        }
+        self.redraw();
+    }
+
+    fn follow_code(&mut self, session: &Session<'_>, instance: u32) -> Result<Option<(String, usize)>> {
+        let node = &session.instances()[instance as usize];
+        let Some(at) = self.codes.iter().position(|code| code.identity == node.identity) else { return Ok(None) };
+        let props = node.properties.slice(session.properties()).ok_or(crate::values::Error::InvalidReference)?;
+        let is_bound = props.iter().any(|p| p.key == 37 && p.binding.is_some());
+        let text = self.content(session, instance)?.0;
+        let count = self.element(instance as usize).map_or(1, |e| self.layout.tree.style(e).columns.max(1));
+        let TypedCode { entry, is_focused, .. } = &mut self.codes[at];
+        let is_active = std::mem::replace(is_focused, true);
+        let _ = entry.resize(i32::from(count));
+        if is_bound || !is_active {
+            let _ = entry.show(&DecimalCharacters, &text);
+        }
+        if !is_active || entry.focused.is_none() {
+            entry.focused = Some(entry.resting_focus());
+        }
+        Ok(Some((entry.code(), entry.caret())))
     }
 
     pub fn closes_field(&self, controls: &ControlPage, instance: u32) -> bool {
@@ -255,6 +292,8 @@ impl PageLayout {
         window: Option<bool>,
     ) -> Result<()> {
         self.follow_searches(session, focus)?;
+        let held = focus.and_then(|instance| session.instances().get(instance as usize)).map(|node| node.identity);
+        self.codes.iter_mut().for_each(|code| code.is_focused &= held == Some(code.identity));
         let mut next = None;
         if let Some(instance) = focus
             && let Some(element) = self.element(instance as usize)
@@ -314,12 +353,15 @@ impl PageLayout {
             let identity = node.identity;
             let secret = props.iter().any(|p| p.action.is_none() && p.key == 241 && values.truth(p.value).unwrap_or(true));
             let update = update.filter(|u| u.identity == identity);
+            let typed = if update.is_none() { self.follow_code(session, instance)? } else { None };
             let old = match self.outline.as_ref() {
                 Some(FocusOutline::Code { identity: old_id, text, caret, .. }) if *old_id == identity => Some((text.as_str(), *caret)),
                 _ => None,
             };
             let text = if let Some(u) = update {
                 u.edit.committed_text().to_owned()
+            } else if let Some((text, _)) = &typed {
+                text.clone()
             } else if secret && let Some((old_text, _)) = old {
                 old_text.to_owned()
             } else {
@@ -327,6 +369,8 @@ impl PageLayout {
             };
             let caret = if let Some(u) = update {
                 u.edit.selection().start
+            } else if let Some((_, caret)) = typed {
+                caret
             } else if let Some((old_text, old_caret)) = old && old_text == text {
                 old_caret
             } else {

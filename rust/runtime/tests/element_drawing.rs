@@ -583,3 +583,72 @@ fn a_view_and_a_picture_fade_in_the_time_of_the_structure_on_a_page_without_anim
     });
     assert_eq!(opacities, [[Some(100.); 2], [Some(50.); 2], [Some(1.); 2], [None; 2]]);
 }
+
+#[test]
+fn a_leaving_row_keeps_its_place_while_its_list_gets_shorter() {
+    let bytes = bytes("4c4f4f4d04000a00046f70656e04726f7773072363633333333307233333373763630723333363633737072366663838303004666f6c64056669727374067365636f6e6400020102020604030203040306030800070101000101010102000f020000030606050806000503070f020000030406040003000605080e000504070f000505010001040003020003040003080b03020003020b01030106e807020000040001050106e807010001050106e8070100010609110003110005060a0003280b0003140013000001000f000126010001011100031101030a0003280b000314001000022701012801020103000001010003000104000001010003000202050c00020a0003280b00032801060000010100030001070803070000080001090002000700");
+    let size = Size { width: 20., height: 20. };
+    let places = |handlers: &[&str]| -> Vec<f64> {
+        let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let (mut page, mut scene) = (PageLayout::default(), Scene::default());
+        page.show(&mut session, &mut Host, size).unwrap();
+        let list = (0..).find(|&e| page.layout.tree.n(e).kind == Kind::Scroll).unwrap();
+        page.layout.own_scroll(list).offset.y = 30.;
+        page.scene_at(Stage::at(0.), size, Grid::default(), &mut scene);
+        let mut row = None;
+        let place = |(handler, time): (&&str, f64)| {
+            session.step(&[Event::Handler(handler, &[])]).unwrap();
+            page.show(&mut session, &mut Host, size).unwrap();
+            page.scene_at(Stage::at(time), size, Grid::default(), &mut scene);
+            let samples = &scene.exits.samples;
+            let id = *row.get_or_insert(samples[0].id);
+            let sample = samples.iter().find(|sample| sample.id == id).unwrap();
+            sample.frame.y + sample.pose.offset.y
+        };
+        handlers.iter().zip([0., 0.5]).map(place).collect()
+    };
+    assert_eq!(places(&["first", "second"]), [0., 0.]);
+    assert_eq!(places(&["fold"]), [-10.]);
+}
+
+#[test]
+fn two_rows_keep_fading_through_two_scroll_clamps() {
+    let bytes = bytes("4c4f4f4d0400070004726f7773072366663030303007233030666630300723303030303030056669727374067365636f6e6400010106060302030403060308030a030c00050101000102000d020000030a06050806000502070d020000030c0605080c000503070d000504050003020003040003060003080b04030003060003080b02020106e807010000030106e80701000004051100031101020a0003280b0003140010000227010028010101000000010100030001010c00030a0003280b0003281100050401020000010100030001030402050000060001000700");
+    let size = Size { width: 20., height: 20. };
+    let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let (mut page, mut scene) = (PageLayout::default(), Scene::default());
+    page.show(&mut session, &mut Host, size).unwrap();
+    let scroll = (0..).find(|&e| page.layout.tree.n(e).kind == Kind::Scroll).unwrap();
+    page.layout.own_scroll(scroll).offset.y = 40.;
+    page.scene_at(Stage::at(0.), size, Grid::default(), &mut scene);
+
+    let mut rows = Vec::new();
+    for (time, handler, offset, opacity) in [
+        (0., Some("first"), 20., 1.),
+        (0.125, None, 20., 0.875),
+        (0.125, Some("second"), 0., 0.875),
+        (0.25, None, 0., 0.75),
+        (0.5, None, 0., 0.5),
+        (0.75, None, 0., 0.25),
+    ] {
+        if let Some(handler) = handler {
+            session.step(&[Event::Handler(handler, &[])]).unwrap();
+            page.show(&mut session, &mut Host, size).unwrap();
+        }
+        assert_eq!(page.layout.own_scroll(scroll).offset.y, offset);
+        page.scene_at(Stage::at(time), size, Grid::default(), &mut scene);
+        let samples = &scene.exits.samples;
+        if rows.is_empty() {
+            rows = samples.iter().map(|sample| (sample.frame.y, sample.id)).collect();
+            rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+            assert_eq!(rows.iter().map(|row| row.0).collect::<Vec<_>>(), [0., 10.]);
+        }
+        for &(y, id) in &rows {
+            let sample = samples.iter().find(|sample| sample.id == id).unwrap();
+            assert_eq!(sample.frame.y + sample.pose.offset.y, y, "position at {time}");
+            assert_eq!(sample.pose.opacity, opacity, "opacity at {time}");
+        }
+    }
+    page.scene_at(Stage::at(1.05), size, Grid::default(), &mut scene);
+    assert!(scene.exits.samples.is_empty());
+}

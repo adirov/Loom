@@ -111,7 +111,7 @@ fn an_element_is_tapped_where_its_path_shows_it() {
 fn pinned(draws_pins: bool) -> Page<'static> {
     let data = code(include_str!("fixtures/row-pin.txt").trim());
     let plain = (loom_runtime::display::HostWallpaper::Plain, 0);
-    Page::prepare_hosted(&data, Trust::App, &[], None, &[], Default::default(), surface(false), None, Vec::new(), plain, false, draws_pins, &mut Host).unwrap()
+    Page::prepare_hosted(&data, Trust::App, &[], None, &[], Default::default(), surface(false), None, Vec::new(), plain, false, draws_pins, false, &mut Host).unwrap()
 }
 
 #[test]

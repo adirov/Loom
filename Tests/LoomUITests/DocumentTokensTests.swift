@@ -57,10 +57,9 @@ final class DocumentTokensTests: XCTestCase {
         XCTAssertNil(host.theme.colors["listGray"])
     }
 
-    private final class ThemeProbe: LoomNativeControl {
-        let view = NSView()
+    private final class ThemeProbe: EmptyControl {
         var caret: CGColor?
-        func update(_ element: Element, theme: LoomTheme, animated: Bool) { caret = theme.colors["fieldCaret"] }
+        override func update(_ element: Element, theme: LoomTheme, animated: Bool) { caret = theme.colors["fieldCaret"] }
     }
 
     func testNativeControlsAndPressColoursReadTheDocumentTokens() throws {

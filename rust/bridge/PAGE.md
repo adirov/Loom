@@ -52,7 +52,7 @@ loom_page_translations accepts an LPI1 record of localization keys to their tran
 
 ## Window input and accessibility
 
-loom_page_input takes one LPI1 packet per native input event. Its fields are [surface, measurements, [windowX, windowY, modifiers], controls, namedReplies?, formatterReplies?]. Use the same page id across events. Up to 32 control operations may describe one event at surface.now. Points use page-local units with the origin at top left. Modifiers follow the controls keyboard bitmask. Wheel phases use native phase flags.
+loom_page_input takes one LPI1 packet per native input event. Its fields are [surface, measurements, [windowX, windowY, modifiers], controls, namedReplies?, formatterReplies?]. Use the same page id across events. Up to 32 control operations may describe one event at surface.now. Points use page-local units with the origin at top left. Modifiers follow the controls keyboard bitmask. Wheel phases use native phase flags. To reveal a keyboard target selected by the host, send [19, way] alone. The path has the same node, ordinal and key triples as watchRow. This scrolls the target into view without changing keyboard focus.
 
 | Control | Fields in order |
 |---|---|

@@ -920,12 +920,9 @@ final class LiveResizeTests: LoomUITestCase {
     }
 
     func testLiveResizeSkipsRedundantNativeControlUpdates() throws {
-        final class CountingControl: LoomNativeControl {
-            let view = NSView()
+        final class CountingControl: EmptyControl {
             var updates = 0
-            func update(_ element: Element, theme: LoomTheme, animated: Bool) {
-                updates += 1
-            }
+            override func update(_ element: Element, theme: LoomTheme, animated: Bool) { updates += 1 }
         }
         let source = """
         state title: string = "Hello"

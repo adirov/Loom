@@ -459,7 +459,7 @@ public final class TextBlock {
     }
 }
 
-public final class Typesetter: TextMeasurer, LoomSpanTextLayout {
+public final class Typesetter: LoomHostLinkMeasurer, LoomSpanTextLayout {
     enum Truncation: Int {
         case end, middle, start, balance, clip
 
@@ -1010,38 +1010,33 @@ public final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         return made
     }
 
-    func links(_ e: Element) -> [(text: String, target: String, frame: CGRect)] {
-        if let hosted = hosted(e) {
-            let origin = hosted.origin(in: e)
-            return hosted.links.compactMap { link in
-                let frame = link.frames.reduce(CGRect.null) { $0.union($1) }
-                return frame.isNull ? nil : (link.text, link.target, frame.offsetBy(dx: origin.x, dy: origin.y))
-            }
+    package func hostedLinks(_ e: Element, in area: CGRect?) -> [(text: String, target: String, frame: CGRect)]? {
+        guard let hosted = hosted(e) else { return nil }
+        let origin = area.map { HostedText.origin(of: hosted.size, e, in: $0) } ?? hosted.origin(in: e)
+        return hosted.links.compactMap { link in
+            let frame = link.frames.reduce(CGRect.null) { $0.union($1) }
+            return frame.isNull ? nil : (link.text, link.target, frame.offsetBy(dx: origin.x, dy: origin.y))
         }
+    }
+
+    func links(_ e: Element) -> [(text: String, target: String, frame: CGRect)] {
+        if let links = hostedLinks(e, in: nil) { return links }
         let text = text(e), content = text.content
         guard content.hasLinks else { return [] }
-        var links: [(target: String, range: Range<Int>)] = []
+        var links: [(range: NSRange, target: String)] = []
         for mark in content.marks {
-            guard let target = mark.link else { continue }
-            if let last = links.last, last.range.upperBound == mark.start, last.target.utf8.elementsEqual(target.utf8) {
-                links[links.count - 1].range = last.range.lowerBound..<mark.end
-            } else {
-                links.append((target, mark.start..<mark.end))
-            }
+            if let target = mark.link { LoomMarkdown.appendLink(target, range: NSRange(mark.start..<mark.end), to: &links) }
         }
-        let layout = placed(e, text)
-        let bytes = Array(layout.text.utf8)
-        return layout.headers + links.compactMap { target, range in
+        let layout = placed(e, text), bytes = Array(layout.text.utf8)
+        return layout.headers + links.compactMap { range, target in
             guard range.upperBound <= bytes.count else { return nil }
-            let frame = layout.rects(range).reduce(CGRect.null) { $0.union($1) }
-            guard !frame.isNull else { return nil }
-            return (String(decoding: bytes[range], as: UTF8.self), target, frame)
+            let span = range.location..<range.upperBound, frame = layout.rects(span).reduce(CGRect.null) { $0.union($1) }
+            return frame.isNull ? nil : (String(decoding: bytes[span], as: UTF8.self), target, frame)
         }
     }
 
     func hosted(_ e: Element) -> HostedText? {
-        guard let hostedText, e.kind == .text, !e.style.spans.isNull else { return nil }
-        return hostedText(e.style.spans)
+        e.kind == .text && !e.style.spans.isNull ? hostedText?(e.style.spans) : nil
     }
 
     public func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize {

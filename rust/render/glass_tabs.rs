@@ -1,5 +1,5 @@
 use super::{Batch, Canvas, Frame, GlassStyle, Kind, Painter, Step, scaled, stage};
-use crate::desktop::{glass, window};
+use crate::desktop::glass;
 use loom_render::scene_lens::{Coverage, has_segment_size, segment_program};
 
 impl Painter<'_> {
@@ -65,7 +65,7 @@ impl Painter<'_> {
             scale,
             zoom,
             style.dark,
-            window::is_key_window(),
+            self.glass_is_active(),
             |text, font, point, light, read| {
                 let mask = glass::label_mask(
                     text,

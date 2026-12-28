@@ -1,10 +1,11 @@
 use super::{
     Point,
     segments::{Segments, Style, Touch},
-    step_slider::{self, Geometry, StepSlider},
+    step_slider::{self, Geometry, Lens, StepSlider},
     widgets::SegmentSelection,
 };
 use crate::{
+    display::{ThumbLens, ThumbLook},
     identity::InstanceId,
     layout::{
         box_model::Size,
@@ -193,14 +194,34 @@ struct Thumb {
     id: InstanceId,
     state: StepSlider,
     waiting: Option<(usize, f64)>,
+    lens: ThumbLens,
 }
 
 impl Thumb {
+    fn move_lens(&mut self, geometry: &Geometry, from: Option<f64>, effects: Effects, time: f64) {
+        let is_installed = self.lens.is_installed();
+        match self.state.lens(is_installed, effects.calm, || effects.glass) {
+            Lens::Unchanged => {}
+            Lens::Remove => self.lens = ThumbLens::default(),
+            Lens::Update => {
+                let pose = self.state.lens_pose(geometry, from.map(|at| geometry.thumb(at)));
+                self.lens.aim(pose, from.is_some(), time);
+            }
+        }
+    }
+
     fn moving(&self, time: f64) -> bool {
         self.waiting.is_some()
             || self.state.held_until().is_some()
             || self.state.settle(time).is_some()
+            || self.lens.is_installed()
     }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Effects {
+    pub calm: bool,
+    pub glass: bool,
 }
 
 #[derive(Default)]
@@ -215,25 +236,36 @@ impl Steps {
         self.0.iter().any(|thumb| thumb.moving(time))
     }
 
-    pub fn places(&self, time: f64) -> Vec<(InstanceId, f64)> {
-        self.0.iter().map(|t| (t.id, t.state.position(time))).collect()
+    pub fn looks(&mut self, time: f64) -> Vec<(InstanceId, ThumbLook)> {
+        let look = |thumb: &mut Thumb| ThumbLook {
+            position: thumb.state.position(time),
+            glass: thumb.lens.look(time),
+        };
+        self.0.iter_mut().map(|thumb| (thumb.id, look(thumb))).collect()
     }
 
-    pub fn follow(
+    pub fn follow<'a>(
         &mut self,
         time: f64,
-        find: impl Fn(InstanceId, bool) -> Option<(f64, usize)>,
+        effects: Effects,
+        find: impl Fn(InstanceId, bool) -> Option<&'a ChoiceInput>,
     ) {
         self.0.retain_mut(|thumb| {
-            let Some((current, count)) = find(thumb.id, thumb.state.tracking()) else {
+            let Some(choice) = find(thumb.id, thumb.state.tracking()) else {
                 return false;
             };
-            thumb.state.show(current, count, false, time);
+            thumb.state.show(choice.current, choice.steps(), false, time);
+            if let Shape::Steps(geometry) = &choice.shape
+                && thumb.lens.is_installed()
+            {
+                thumb.move_lens(geometry, None, effects, time);
+                thumb.lens.look(time);
+            }
             thumb.state.tracking() || thumb.moving(time)
         });
     }
 
-    pub fn press(&mut self, id: InstanceId, choice: &ChoiceInput, point: Point, calm: bool, time: f64) -> bool {
+    pub fn press(&mut self, id: InstanceId, choice: &ChoiceInput, point: Point, effects: Effects, time: f64) -> bool {
         let Shape::Steps(geometry) = &choice.shape else {
             return false;
         };
@@ -247,30 +279,39 @@ impl Steps {
                 id,
                 state,
                 waiting: None,
+                lens: ThumbLens::default(),
             });
             self.0.len() - 1
         });
         let thumb = &mut self.0[index];
         thumb.waiting = None;
-        thumb.state.press(point, geometry, false, calm, time);
+        if let Some(from) = thumb.state.press(point, geometry, effects.glass, effects.calm, time) {
+            thumb.move_lens(geometry, Some(from), effects, time);
+        }
         true
     }
 
-    pub fn drag(&mut self, id: InstanceId, choice: &ChoiceInput, point: Point) {
+    pub fn drag(&mut self, id: InstanceId, choice: &ChoiceInput, point: Point, effects: Effects, time: f64) {
         if let Shape::Steps(geometry) = &choice.shape
             && let Some(thumb) = self.0.iter_mut().find(|t| t.id == id)
         {
             thumb.state.drag(point.x, geometry);
+            thumb.move_lens(geometry, None, effects, time);
         }
     }
 
-    pub fn release(&mut self, id: InstanceId, calm: bool, time: f64) {
+    pub fn release(&mut self, id: InstanceId, choice: Option<&ChoiceInput>, effects: Effects, time: f64) {
         self.0.retain_mut(|thumb| {
             if thumb.id != id {
                 return true;
             }
-            let release = thumb.state.release(calm, time).filter(|r| r.changes);
-            thumb.waiting = release.map(|r| (r.index, time + APPLY_DELAY));
+            let release = thumb.state.release(effects.calm, time);
+            if let Some(release) = release
+                && let Some(ChoiceInput { shape: Shape::Steps(geometry), .. }) = choice
+            {
+                thumb.move_lens(geometry, Some(release.from), effects, time);
+            }
+            thumb.waiting = release.filter(|r| r.changes).map(|r| (r.index, time + APPLY_DELAY));
             thumb.moving(time)
         });
     }

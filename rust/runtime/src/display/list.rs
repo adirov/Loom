@@ -165,7 +165,7 @@ pub struct Display {
     pub layers: Vec<DisplayLayer>,
     pub ops: Vec<Op>,
     drawing: Option<Box<super::Scene>>,
-    thumbs: Vec<(InstanceId, f64)>,
+    thumbs: Vec<(InstanceId, super::ThumbLook)>,
     pub(super) presenting: bool,
     pub(crate) scene_only: bool,
     pub(crate) exits: super::Exits,
@@ -226,13 +226,13 @@ impl Display {
         self.drawing.get_or_insert_default().set_timer_wall(wall);
     }
 
-    pub(crate) fn show_thumbs(&mut self, thumbs: Vec<(InstanceId, f64)>) -> bool {
+    pub(crate) fn show_thumbs(&mut self, thumbs: Vec<(InstanceId, super::ThumbLook)>) -> bool {
         let changed = self.thumbs != thumbs;
         self.thumbs = thumbs;
         changed
     }
 
-    pub fn thumb(&self, id: InstanceId) -> Option<f64> {
+    pub fn thumb(&self, id: InstanceId) -> Option<super::ThumbLook> {
         self.thumbs.iter().find(|t| t.0 == id).map(|t| t.1)
     }
 

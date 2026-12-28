@@ -328,6 +328,7 @@ pub(super) struct Strip {
     position: Option<f64>,
     icons: Vec<Icons>,
     widths: Vec<f64>,
+    released: Option<f64>,
 }
 
 impl Strip {
@@ -354,7 +355,10 @@ impl Strip {
     pub fn update(&mut self, titles: &SegmentTitles, time: Option<f64>) -> bool {
         let count = titles.labels.len();
         let overlaps = titles.overlapping;
-        let index = SegmentSelection::index(titles.value, count, overlaps);
+        let mut index = SegmentSelection::index(titles.value, count, overlaps);
+        if self.released.is_some() && self.released == time {
+            index = self.state.choice.index;
+        }
         if titles.disabled {
             let cancelled = self.state.cancel();
             self.perform(cancelled, time);
@@ -390,6 +394,7 @@ impl Strip {
     }
 
     fn touch(&mut self, touch: Touch, time: Option<f64>) {
+        self.released = time.filter(|_| matches!(touch, Touch::Release(_)));
         let change = self.state.touch(touch);
         self.perform(change, time);
     }

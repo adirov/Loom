@@ -123,10 +123,20 @@ def build():
     common = [swiftc, "-parse-as-library", "-package-name", "loom", "-suppress-warnings", "-module-cache-path", str(out / "cache")]
     subprocess.run([*common, "-emit-module", "-emit-module-path", modules / "LoomCompiler.swiftmodule", "-module-name", "LoomCompiler", "-c", here / "stub.swift", "-o", modules / "stub.o"], check=True)
     subprocess.run([*common, "-emit-module", "-emit-module-path", modules / "LoomGeometry.swiftmodule", "-module-name", "LoomGeometry", "-c", repo / "Sources/LoomGeometry/PrefixEnd.swift", "-o", modules / "geometry.o"], check=True)
+    # CodeBuffer uses the pure Swift character boundaries of LoomTextEdit, not its field editing or Rust bridge.
+    # Take the original declarations through after(), omitting only the unused undoDepth (which needs pendingUndo).
+    edit = (repo / "Sources/LoomCore/LoomTextEdit.swift").read_text(encoding="utf-8")
+    start = edit.index("public struct LoomTextEdit: ")
+    undo_depth = edit.index("    public var undoDepth:", start)
+    resume = edit.index("\n", undo_depth) + 1
+    end = edit.index("    public func pasted(", resume)
+    (out / "LoomTextEdit.swift").write_text(edit[start:undo_depth] + edit[resume:end] + "}\n", encoding="utf-8")
+    subprocess.run([*common, "-O", "-emit-module", "-emit-module-path", modules / "LoomCore.swiftmodule",
+                    "-module-name", "LoomCore", "-c", out / "LoomTextEdit.swift", "-o", modules / "core.o"], check=True)
     (out / "main.swift").write_text((here / "driver.swift").read_text())
     names = ["CodeBuffer", "CodeTyping", "CodeMarks", "CodeMatches", "LineOffsetIndex"]
     sources = [portable / f"{name}.swift" for name in names] + [repo / "Sources/LoomCore/ExactEdits.swift"]
-    subprocess.run([swiftc, "-O", "-package-name", "loom", "-suppress-warnings", "-module-cache-path", out / "cache", "-I", modules, out / "main.swift", *sources, modules / "stub.o", modules / "geometry.o", "-o", swift_program], check=True)
+    subprocess.run([swiftc, "-O", "-package-name", "loom", "-suppress-warnings", "-module-cache-path", out / "cache", "-I", modules, out / "main.swift", *sources, modules / "stub.o", modules / "geometry.o", modules / "core.o", "-o", swift_program], check=True)
     subprocess.run(["cargo", "build", "--release", "--locked", "-j", "4", "--manifest-path", repo / "rust/code-editor/Cargo.toml", "--example", "dump"],
                    env=dict(os.environ, CARGO_TARGET_DIR=str(out / "target")), check=True)
 

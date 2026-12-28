@@ -141,6 +141,9 @@ pub(super) fn text_at(scene: &Scene<'_>, walk: &mut HitWalk, point: Point, press
 }
 
 pub(super) fn occluder<'a>(session: &'a Session<'_>) -> Result<Option<&'a str>> {
+    if session.trust() != crate::model::Trust::App {
+        return Ok(None);
+    }
     let Some(meta @ Value::Record(_)) = session.document().meta else {
         return Ok(None);
     };

@@ -747,7 +747,7 @@ static CGPathRef displayPath(const LayerStyle *s, const uint8_t *bytes, size_t l
             case 2: CGPathAddQuadCurveToPoint(path,NULL,p[1],p[2],p[3],p[4]); break;
             case 3: CGPathAddCurveToPoint(path,NULL,p[1],p[2],p[3],p[4],p[5],p[6]); break;
             case 4: CGPathCloseSubpath(path); break;
-            case 7: CGPathAddArc(path,NULL,p[1],p[2],p[3],p[4],p[5],p[6] != 0); break;
+            case 9: CGPathAddArc(path,NULL,p[1],p[2],p[3],p[4],p[5],p[6] != 0); break;
             case 5: if (!dash) dash = [NSMutableArray new]; [dash addObject:@(p[1])]; break;
             case 6: {
                 if (!outline) outline = CGPathCreateMutable();

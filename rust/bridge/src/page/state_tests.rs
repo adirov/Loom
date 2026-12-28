@@ -873,3 +873,25 @@ fn page_pointer_opens_menus_and_popovers_on_the_visible_part() {
         }
     }
 }
+
+#[test]
+fn installed_action_bindings_apply_to_an_open_page() {
+    let page = motion_tests::test_page(
+        "import haptic\nstate count = 0\non press() { count += 1; haptic.tap() }\nRect().height(20)",
+    );
+    let tap = list(&[text("haptic.tap"), int(1), int(0), int(0), int(2)]);
+    let press = || ask(page, &[text("send"), int(1), list(&[int(1), text("press"), list(&[])])]);
+    let count = || ask(page, &[text("read"), int(0)]).unwrap();
+    assert!(press().is_none());
+    assert_eq!(count(), int(0));
+    assert!(ask(page, &[text("bindings"), list(std::slice::from_ref(&tap))]).is_some());
+    assert!(press().unwrap().windows(10).any(|s| s == b"haptic.tap"));
+    assert_eq!(count(), int(1));
+    assert!(ask(page, &[text("bindings"), list(&[tap.clone(), tap])]).is_none());
+    assert!(press().is_some());
+    assert_eq!(count(), int(2));
+    assert!(ask(page, &[text("bindings"), list(&[])]).is_some());
+    assert!(press().is_none());
+    assert_eq!(count(), int(2));
+    assert!(crate::free(page));
+}

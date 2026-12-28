@@ -46,8 +46,8 @@ extension LoomView {
         return CGPoint(x: point.x, y: point.y)
     }
 
-    func hitTextBox(at p: CGPoint, matching accepts: (Element) -> Bool) -> (Element, TextBox, CGPoint)? {
-        if activeTextInteractionOccluder() == nil, hitTestDepthContainerID == nil, let hit = rustPage?.text(at: projectedPoint(fromView: p)), accepts(hit.element), let box = textBox(hit.element) {
+    func hitTextBox(at p: CGPoint, query: String = "textTarget", matching accepts: (Element) -> Bool) -> (Element, TextBox, CGPoint)? {
+        if let hit = rustPage?.text(at: projectedPoint(fromView: p), query: query), accepts(hit.element), let box = textBox(hit.element) {
             return (hit.element, box, textPoint(hit.element, box, local: hit.local))
         }
         if rustDeferredLayout, rustOnly { return nil }
@@ -57,7 +57,7 @@ extension LoomView {
     }
 
     func selectableText(at p: CGPoint) -> (Element, TextBox, CGPoint)? {
-        guard let hit = hitTextBox(at: p, matching: { $0.style.selectable }), loom_selection_hit(hit.2.x, hit.2.y, hit.1.size.width, hit.1.size.height) else { return nil }
+        guard let hit = hitTextBox(at: p, query: "selectableTarget", matching: { $0.style.selectable }), loom_selection_hit(hit.2.x, hit.2.y, hit.1.size.width, hit.1.size.height) else { return nil }
         return hit
     }
 

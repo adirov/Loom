@@ -4,6 +4,7 @@ use crate::{
     display::AndroidDisplay,
     fonts,
     input::{self, Received},
+    signal,
     text_input::{Press, TextInput},
     window::{AndroidWindow, Surface, WindowInner, appearance},
 };
@@ -76,7 +77,7 @@ impl AndroidPlatform {
             foreground_executor: ForegroundExecutor::new(Arc::new(dispatcher)),
             tasks: RefCell::new(tasks),
             callbacks: Rc::default(),
-            display: Rc::new(AndroidDisplay),
+            display: Rc::default(),
             gpu: Rc::default(),
             surface: RefCell::default(),
             window: RefCell::default(),
@@ -126,22 +127,32 @@ impl AndroidPlatform {
         phases
     }
 
-    fn run_tasks(&self) -> bool {
-        let start = Instant::now();
+    fn run_tasks(&self) -> (bool, bool) {
+        let (start, mut has_run) = (Instant::now(), false);
         loop {
             let task = self.tasks.borrow_mut().try_pop_or_disarm(|| {});
-            let Ok(Some(task)) = task else { return false };
+            let Ok(Some(task)) = task else { return (has_run, false) };
             run_runnable(task);
+            has_run = true;
             if start.elapsed() >= TASK_SHARE {
-                return true;
+                return (has_run, true);
             }
         }
     }
 
-    fn receive(&self, window: &WindowInner) {
-        for received in input::read(activity::app()) {
+    fn receive(&self, window: &WindowInner) -> bool {
+        let all = input::read(activity::app());
+        let is_any = !all.is_empty();
+        for received in all {
             match received {
                 Received::Input(input) => {
+                    if let gpui::PlatformInput::Touch(touch) = &input {
+                        match touch.phase {
+                            TouchPhase::Moved => window.finger_moved(),
+                            TouchPhase::Ended | TouchPhase::Cancelled => window.finger_left(),
+                            _ => {}
+                        }
+                    }
                     let tap = match &input {
                         gpui::PlatformInput::Touch(touch) if touch.phase == TouchPhase::Ended => Some(touch.position),
                         _ => None,
@@ -157,10 +168,12 @@ impl AndroidPlatform {
                 Received::Back => window.press("escape", Modifiers::default()),
             }
         }
+        is_any
     }
 
-    fn type_text(&self, window: &WindowInner) {
+    fn type_text(&self, window: &WindowInner) -> bool {
         let commands = self.text_input.borrow_mut().commands();
+        let is_any = !commands.is_empty();
         for command in commands {
             let press = self.text_input.borrow_mut().needs_key(&command);
             match press {
@@ -175,13 +188,15 @@ impl AndroidPlatform {
         if followed.is_none() {
             self.text_input.borrow_mut().follow(None);
         }
+        is_any
     }
 
     fn timeout(&self, has_tasks: bool) -> Option<Duration> {
         if has_tasks {
             return Some(Duration::ZERO);
         }
-        Some(self.window()?.next_frame()?.saturating_duration_since(Instant::now()))
+        let wait = self.window()?.next_frame()?.saturating_duration_since(Instant::now());
+        Some(Duration::from_millis(wait.as_micros().div_ceil(1_000) as u64))
     }
 
     fn pass(&self, timeout: Option<Duration>) -> bool {
@@ -197,14 +212,19 @@ impl AndroidPlatform {
                 window.give_back();
             }
         }
-        let has_tasks = self.run_tasks();
+        if let Some(interval) = self.window().and_then(|window| window.refreshed()) {
+            self.display.follow(interval);
+            self.callbacks.displays_changed.with(|callback| callback());
+        }
+        let (has_run, has_tasks) = self.run_tasks();
         let Some(window) = self.window() else {
             input::read(activity::app());
             return has_tasks;
         };
         window.update(self.is_resumed.get());
-        self.receive(&window);
-        self.type_text(&window);
+        if has_run | self.receive(&window) | self.type_text(&window) {
+            window.worked();
+        }
         window.show_frame();
         has_tasks
     }
@@ -234,6 +254,7 @@ impl Platform for AndroidPlatform {
         if !self.is_quitting.get() {
             on_finish_launching();
         }
+        signal::follow_screen();
         let mut has_tasks = true;
         while !self.is_quitting.get() {
             has_tasks = self.pass(self.timeout(has_tasks));

@@ -33,7 +33,7 @@ final class RustHeldSwipesTests: XCTestCase {
 
     private func rests(_ count: Int) -> [Act] { Array(repeating: rest, count: count) }
 
-    private func rows(_ modifier: String = ".reveal(\(options)) { log = log + str(i) + action + \",\" }", rows: String = "LazyVStack(spacing: 0)", key: String = "i") -> String {
+    private func rows(_ modifier: String = ".reveal(\(options)) { log = log + str(i) + action + \",\" }", rows: String = "LazyVStack(spacing: 0)", key: String = "i", footer: String = "") -> String {
         """
         import scroll
         state rows = []
@@ -41,7 +41,7 @@ final class RustHeldSwipesTests: XCTestCase {
         state pinned = false
         ScrollView { \(rows) { for i in rows key \(key) {
             Text("Row \\(i)").frame(width: 300, height: 50).background(i % 2 == 0 ? "#ffffff" : "#eef2ff").id("row" + str(i)).onTap { log = log + "tap" + str(i) + "," }\(modifier)
-        } } }.frame(width: 300, height: 300)
+        } } \(footer) }.frame(width: 300, height: 300)
         """
     }
 
@@ -95,6 +95,9 @@ final class RustHeldSwipesTests: XCTestCase {
         let open = side(75, -14) + [lift] + rests(30)
         try compare(rows(), open + [press(270, 75), rest, move(100, 75), rest, move(270, 75), rest, release(270, 75)] + rests(30) + [press(270, 75), release(270, 75), rest], pictures: [40, 42, 44, 46, 50], directions: [false, true])
         try compare(rows(), open + [press(270, 75), move(100, 75), release(100, 75)] + rests(4) + [press(270, 75), release(270, 75)] + rests(20), pictures: [42, 46, 52])
+        hold(Screen.rustKeys, true) { Screen.rustKeys = $0 }
+        let withField = rows(footer: #"TextField("Note", text: $log).frame(width: 300, height: 36)"#)
+        try compare(withField, open + [press(270, 75), release(270, 75)] + rests(30), pictures: [40, 42])
     }
 
     func testAPressElsewhereClosesTheRowAndIsStillATap() throws {

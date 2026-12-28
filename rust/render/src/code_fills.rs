@@ -11,7 +11,8 @@ impl StepFills {
         mut line: impl FnMut(&str) -> Result<Label, Error>,
     ) -> Result<Self, Error> {
         let mut drawing = Self::default();
-        let cells: Vec<Frame> = CodeCells::new(frame, sample.count).frames().collect();
+        let cells = CodeCells::new(frame, sample.count).frames().enumerate();
+        let cells: Vec<Frame> = cells.map(|(at, cell)| Frame { x: cell.x + sample.shift(at), ..cell }).collect();
         if let Some(index) = sample.outlined
             && let Some(&cell) = cells.get(index)
         {

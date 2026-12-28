@@ -476,9 +476,7 @@ public final class LoomRowMotion {
         guard LoomRowMotionRuntimePlan.shouldRunEnd(hasMotion: !motion.isEmpty, hasFading: !fading.isEmpty, rescaling: view?.isRescaling == true), let view, let root = view.layer else { return }
         let targets = targets(view, root)
         if !fading.isEmpty {
-            for id in targets.keys {
-                fading.removeValue(forKey: id)?.removeFromSuperlayer()
-            }
+            for id in targets.keys { fading.removeValue(forKey: id)?.removeFromSuperlayer() }
             guard !motion.isEmpty else { return }
         }
         let down = LoomRowMotionRuntimePlan.verticalDirection(isFlipped: view.isFlipped)
@@ -515,9 +513,7 @@ public final class LoomRowMotion {
                 if fades { fadeIn(layer) }
             }
             if let height = step.clipsFrom {
-                for layer in target.layers {
-                    clip(layer, row: target.frame, from: height, down: down, root: root)
-                }
+                for layer in target.layers { clip(layer, row: target.frame, from: height, down: down, root: root) }
             }
             for layer in target.natives {
                 if let old = step.start {
@@ -704,16 +700,13 @@ public final class LoomRowMotion {
 
     public static func frame(of layer: CALayer, presented: Bool, in root: CALayer) -> CGRect? {
         guard let superlayer = layer.superlayer else { return nil }
-        if presented, LoomLayerPresentation.evaluatesAnimations {
-            return LoomLayerPresentation.frame(of: layer, in: root, through: gliding(above: layer, below: root))
-        }
-        if presented, let presentation = layer.presentation(), let ancestor = root.presentation() {
+        if presented, !LoomLayerPresentation.evaluatesAnimations, let presentation = layer.presentation(), let ancestor = root.presentation() {
             if let content = gliding(above: layer, below: root), let moving = content.presentation() {
                 return root.convert(presentation.convert(presentation.bounds, to: moving), from: content)
             }
             return presentation.convert(presentation.bounds, to: ancestor)
         }
-        return root.convert(layer.frame, from: superlayer)
+        return presented ? LoomLayerPresentation.frame(of: layer, in: root, through: gliding(above: layer, below: root)) : root.convert(layer.frame, from: superlayer)
     }
 
     private static func gliding(above layer: CALayer, below root: CALayer) -> CALayer? {

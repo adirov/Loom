@@ -151,8 +151,8 @@ impl Corner {
 
 #[derive(Clone, Copy)]
 pub(super) struct Round {
-    clip: Bounds<Pixels>,
-    radii: Corners<Pixels>,
+    pub(super) clip: Bounds<Pixels>,
+    pub(super) radii: Corners<Pixels>,
     curve: CornerCurve,
 }
 
@@ -399,19 +399,30 @@ pub fn loom_round_begin() {
 
 #[ffi_export]
 pub fn loom_round_end(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d: f32, smooth: bool) {
+    finish_round(rect(x, y, w, h), corners(a, b, c, d), smooth);
+}
+
+pub(super) fn finish_round(clip: Bounds<Pixels>, radii: Corners<Pixels>, smooth: bool) -> Option<Round> {
     stage(|s| {
-        let Some(start) = s.layering.rounds.pop() else { return };
-        let (clip, radii) = (rect(x, y, w, h), corners(a, b, c, d));
+        let start = s.layering.rounds.pop()?;
         let curve = if smooth { CornerCurve::Continuous } else { CornerCurve::Circular };
-        let round = Round { clip, radii, curve };
-        if s.depth() >= MAX_DEPTH || !round.cuts_any(&s.frame.items[start.min(s.frame.items.len())..], s.scale) {
-            return s.parts.round(start, round);
+        Round { clip, radii, curve }.apply(s, start)
+    })
+}
+
+impl Round {
+    pub(super) fn apply(self, s: &mut Stage, start: usize) -> Option<Self> {
+        if s.depth() >= MAX_DEPTH || !self.cuts_any(&s.frame.items[start.min(s.frame.items.len())..], s.scale) {
+            s.parts.round(start, self);
+            return Some(self);
         }
+        let Self { clip, radii, curve } = self;
         if !s.keeps_groups() {
-            return match soft::cut_corners(s, start, clip, soft::sides(&radii)) {
+            match soft::cut_corners(s, start, clip, soft::sides(&radii)) {
                 Some(middle) => s.parts.keep_within(start, &middle),
                 None => s.parts.lose(start),
-            };
+            }
+            return None;
         }
         s.parts.lose(start);
         let bands = if s.layers.start().is_some() { vec![clip] } else { bands(clip, &radii, curve, s.scale) };
@@ -422,7 +433,8 @@ pub fn loom_round_end(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d:
             let shape = Item { clip: region, shape: Shape::Quad(clip, radii, black, Edges::default(), Hsla::transparent_black()), curve };
             s.frame.items.extend([placed(Group::Keep { clears: true }, region), shape, placed(Group::Mask, region)]);
         }
-    });
+        None
+    }
 }
 
 #[cfg(test)]

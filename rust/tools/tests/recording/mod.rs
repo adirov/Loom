@@ -249,7 +249,7 @@ pub fn replay_only(name: &str, compared: impl Fn(&str) -> bool, mut perform: imp
         );
         recorded.happened.clear();
         while let Some(line) = answers.next_if(|line| line.starts_with("  ")) {
-            if !line.starts_with("  ? ") && !compared(line.trim_start_matches([' ', '!'])) {
+            if !line.starts_with("  ? ") && !compared(&line[2..]) {
                 continue;
             }
             if let Some(call) = line.strip_prefix("  ! ") {

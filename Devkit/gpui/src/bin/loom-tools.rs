@@ -71,7 +71,7 @@ fn paint(
     background: Option<[f32; 4]>,
 ) -> Result<PictureLayer, String> {
     let mut native = NativePage::default();
-    let prepared = native.proof_scene(&snapshot)?;
+    let prepared = native.shot_scene(&snapshot)?;
     let runtime = prepared.frame();
     let (width, height) = if background.is_some() {
         (snapshot.viewport.width, snapshot.viewport.height)

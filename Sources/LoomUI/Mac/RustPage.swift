@@ -44,19 +44,30 @@ extension LoomRustReader {
 
 private final class PaintedText {
     private let box: TextBox, key: TextRasterizer.Key
+    private let palette: Int
     let streamed: StreamedText?
     var bands: [CALayer]
 
-    func matches(_ next: TextBox, _ plan: TextRasterizer.Plan) -> Bool {
-        guard next.key.host != nil else { return key == plan.key }
-        var previous = key
-        previous.box = next.serial
-        return previous == plan.key && next.hasSameHostInk(as: box)
+    static func canFit(_ box: TextBox) -> Bool {
+        box.wrapped && box.lines.count > 1 && !box.truncated && box.key.align == .start &&
+            box.key.spans.isNull && box.key.markdown.isEmpty && !box.themed && box.emojis.isEmpty
     }
 
-    init(_ box: TextBox, _ key: TextRasterizer.Key, after old: PaintedText?) {
+    func matches(_ next: PaintedText) -> Bool {
+        if next.box.key.host == nil && next.box === box { return key == next.key && palette == next.palette }
+        var previous = key
+        previous.box = next.key.box
+        guard previous == next.key else { return false }
+        let text = next.box
+        if text.key.host != nil { return text.hasSameHostInk(as: box) }
+        return text.width != box.width && palette == next.palette && Self.canFit(text) &&
+            text.key == box.key && text.key.hasSameUnits(as: box.key) &&
+            box.shows(text.lines, at: text.origins, size: text.size, truncated: text.truncated)
+    }
+
+    init(_ box: TextBox, _ key: TextRasterizer.Key, palette: Int, after old: PaintedText?) {
         let old = old.flatMap { box.continues($0.box) ? $0 : nil }
-        (self.box, self.key) = (box, key)
+        (self.box, self.key, self.palette) = (box, key, palette)
         streamed = old.map { $0.streamed ?? StreamedText() }
         bands = old?.bands ?? []
         if let old { TextRasterizer.shared.discard(old.key) }
@@ -186,7 +197,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
     private var fills: [ObjectIdentifier: Fill] = [:], ripples: [Fill] = []
     private(set) var sprites: [ObjectIdentifier: Element] = [:]
     private var fieldLayers: [ObjectIdentifier: FieldLayer] = [:]
-    var inputsChanged = false, simpleText = false
+    var inputsChanged = false
     func firstInput() -> Element? {
         guard !fieldLayers.isEmpty, var fields = answer([.string("fieldOrder")]) else { return nil }
         while let identity = fields.integer(8) {
@@ -204,11 +215,14 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
     func ownsField(_ key: ObjectIdentifier) -> Bool { fieldLayers[key] != nil || mediaScrolls[key] != nil }
     func inputField(id: String) -> Element? { openingFrame(id) != nil ? openingAnchor : fieldLayers.values.lazy.compactMap(\.owner).first { $0.style.id == id && NodeKind.pageEditors.contains($0.kind) } }
     func isPinned(_ key: ObjectIdentifier, by pin: Element) -> Bool { mediaPins[key].map { pagePins[$0] === pin } == true }
-    func inputFrame(_ e: Element) -> CGRect? {
+    func mediaHost(_ id: ObjectIdentifier) -> LoomPresentationHost? { mediaHosts[id]?.host }
+    func inputFrame(_ e: Element, in space: CALayer? = nil) -> CGRect? {
         guard let scrolls = mediaScrolls[ObjectIdentifier(e)] else { return inputLayer(e).map { $0.convert($0.bounds, to: view.content) } }
-        return slid.map(scrolls.contains) == true ? e.frame.offsetBy(dx: 0, dy: -shown) : e.frame
+        let origin = space.flatMap { layer in hosted.first { $0.host?.layer === layer }?.origin } ?? .zero
+        return e.frame.offsetBy(dx: -origin.x, dy: -origin.y - (slid.map(scrolls.contains) == true ? shown : 0))
     }
 
+    private var mediaHosts: [ObjectIdentifier: Hosted] = [:]
     private var movedMedia = [ObjectIdentifier: LoomNativeControl]()
     private var mediaElements: [UInt64: Element] = [:], mediaScrolls: [ObjectIdentifier: ArraySlice<Int>] = [:], mediaPins: [ObjectIdentifier: UInt64] = [:], mediaBytes: [UInt8]?
     private var mediaRaised: Set<ObjectIdentifier> = [], mediaAncestors: [Element] = [], mediaShift: CGFloat = 0, mediaStale = true
@@ -232,17 +246,19 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         }
         return returned
     }
-    func mediaLayers(in element: Element, outside layers: [CALayer]) -> [CALayer] {
-        guard !mediaElements.isEmpty || !fieldLayers.isEmpty else { return [] }
+    private func visitMedia(in element: Element, _ visit: (Element) -> Void) {
+        guard !mediaElements.isEmpty || !fieldLayers.isEmpty else { return }
         let target = element.style.id.isEmpty ? address(element).map(Value.list) : .string(element.style.id)
-        guard let target, var reply = observe([.string("mediaInside"), target]) else { return [] }
-        var result: [CALayer] = []
+        guard let target, var reply = observe([.string("mediaInside"), target]) else { return }
         while let key = reply.integer(8) {
             let id = key << 8 | UInt64(LoomMacResource.media.rawValue)
-            guard let slot = mediaElements[key] ?? (drawn[id]?.layer as? FieldLayer)?.owner,
-                  let layer = view.nativeView(for: slot)?.layer, layer.superlayer != nil,
-                  !layers.contains(where: { layer.isDescendant(of: $0) }) else { continue }
-            result.append(layer)
+            if let slot = mediaElements[key] ?? (drawn[id]?.layer as? FieldLayer)?.owner { visit(slot) }
+        }
+    }
+    func mediaLayers(in element: Element, outside layers: [CALayer]) -> [CALayer] {
+        var result: [CALayer] = []
+        visitMedia(in: element) { slot in
+            if let layer = view.nativeView(for: slot)?.layer, layer.superlayer != nil, !layers.contains(where: { layer.isDescendant(of: $0) }) { result.append(layer) }
         }
         return result
     }
@@ -257,7 +273,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         borrowedSlots.removeAll()
         mediaStale = true
         view.retiredSlots += mediaElements.values
-        mediaElements.removeAll(); mediaRaised.removeAll(); mediaScrolls.removeAll(); mediaAncestors.removeAll(); mediaPins.removeAll(); mediaBytes = nil; mediaOrder = nil
+        mediaElements.removeAll(); mediaHosts.removeAll(); mediaRaised.removeAll(); mediaScrolls.removeAll(); mediaAncestors.removeAll(); mediaPins.removeAll(); mediaBytes = nil; mediaOrder = nil
     }
     private func placeMediaSlots() -> Bool {
         guard view.rustMediaSlots || !mediaElements.isEmpty else { return true }
@@ -310,6 +326,10 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         for e in mediaElements.values where scrolls[ObjectIdentifier(e)] == nil { view.controlElements[ObjectIdentifier(e)] = nil; e.adoptSlot(e.frame, under: nil) }
         for e in next.values { view.controlElements[ObjectIdentifier(e)] = e }
         mediaElements = next; mediaRaised = raised; mediaScrolls = scrolls; mediaAncestors = ancestors; mediaPins = pins; mediaBytes = bytes; mediaOrder = next.isEmpty ? nil : order
+        mediaHosts.removeAll(keepingCapacity: true)
+        for route in hosted.reversed() {
+            if let element = route.host?.element { visitMedia(in: element) { mediaHosts[ObjectIdentifier($0)] = route } }
+        }
         if !raised.isEmpty, view.raisedView == nil { raisePlane() }
         view.syncFields()
         var moving: [ObjectIdentifier: LoomNativeControl] = [:]
@@ -487,15 +507,15 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
                 let concealed = !revealed && box.spoilers.contains(NSRange(location: 0, length: box.string.length))
                 return attached(paint(concealed ? nil : TextRasterizer.draw(box, color: color, size: size, scale: scale, inset: Insets(), align: s.textAlign, space: LoomRasterSpace.sRGB, spoiler: revealed ? .shown : .hidden), .center))
             }
-            let plan = TextRasterizer.plan(box, color: color, size: size, scale: scale, inset: Insets(), align: s.textAlign, space: LoomRasterSpace.sRGB)
+            let plan = TextRasterizer.plan(box, color: color, size: size, scale: scale, inset: Insets(), align: s.textAlign, space: LoomRasterSpace.sRGB, fitWrapped: PaintedText.canFit(box))
             let gravity = TextRasterizer.Plan.gravity(plan.mode), cached = TextRasterizer.shared.hit(plan.key, box: box)
             let host = box.key.host != nil, small = entry != nil || plan.size.width * plan.size.height <= 2048
             let grows = box.emojis.isEmpty && StreamedText.fillsBands(box, plan), keeps = host || !grows && !small && plan.mode != 0
             if keeps || grows {
-                return attached(LoomMacPaintGrown(scale, gravity, false) { layer, kept in
+                return attached(LoomMacPaintGrown(scale, gravity, false) { [palette = theme.identity] layer, kept in
                     let old = kept as? PaintedText
-                    let grown = PaintedText(box, plan.key, after: keeps ? nil : old)
-                    if keeps, old?.matches(box, plan) == true, layer.contents != nil { return grown }
+                    let grown = PaintedText(box, plan.key, palette: palette, after: keeps ? nil : old)
+                    if keeps, old?.matches(grown) == true, layer.contents != nil { return grown }
                     if let cached { grown.bands = []; layer.contents = cached; return grown }
                     let origin = grown.streamed == nil ? nil : StreamedText.origin(box, plan, in: size)
                     TextRasterizer.shared.draw(plan, box: box, color: color, scale: scale, async: false, streamed: origin == nil ? nil : grown.streamed, banded: origin != nil, store: host && small || !TextLayer.storable(box), direct: keeps) { drawing in
@@ -814,7 +834,6 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         if !view.dropRegistered, runtime.pageSession != nil, runtime.document.nodes.contains(where: { $0.props.contains { $0.key == .onDrop || $0.key == .onDropHover } }) {
             view.registerDropTypesIfNeeded()
         }
-        defer { simpleText = loomRustControls ? page.map { loom_find_simple($0.id) } == true : runtime.document.nodes.allSatisfy(Self.supportsText) }
         spokenItems.removeAll(); spokenScroll = nil
         scrollBranches = LoomRustPage.scrollBranches(runtime.document.nodes)
         let colors = LoomRustSession.colors(theme)
@@ -1302,7 +1321,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         let known = lentRows[identity], row: Element
         if known == nil || known === view.runtime.root || known?.parent != nil, let own = namedElement(node << 32 | ordinal) {
             if !path.isAtEnd { _ = own.adoptPageFrames(&path, ancestors: true) }
-            row = own
+            row = name.first?.asString == nil ? own : readTarget(&reply, node: Int(node), keeping: own, inspecting: true) ?? own
         } else if let lent = readTarget(&reply, node: Int(node), keeping: known, inspecting: name.first?.asString != nil) {
             lent.adoptRustFrame(frame, direction: direction, choice: 0)
             lent.rendered = true; row = lent
@@ -1807,7 +1826,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
 
     func showRoutesAgain() {
         guard isLive else { return }
-        routesChanged = true
+        routesChanged = true; mediaStale = true; mediaBytes = nil
         let kept = Set(view.presentationRoutes.values.compactMap { $0.host.map(ObjectIdentifier.init) })
         let hasLanded = hosted.contains { route in route.host.map { !kept.contains(ObjectIdentifier($0)) } ?? true }
         if hasLanded, !isWorking, Thread.isMainThread, view.window != nil { show(.update, swift: 0) } else { sync(.update) }
@@ -1968,11 +1987,15 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         return isLive && (!geometry || shown == 0) ? observe(request) : nil
     }
 
-    func contextMenu(at point: CGPoint, event: NSEvent) -> Bool? {
+    func contextMenu(at point: CGPoint, event: NSEvent, tryText: Bool = true) -> Bool? {
         if view.runtime.hasPendingChanges { view.updateNow() }
-        let p = view.projectedPoint(fromView: point), text = view.textMenu != nil || !view.rustOnly && view.pointerCensus.contains(.textActions)
+        let p = view.projectedPoint(fromView: point), text = tryText && view.textMenu != nil || !view.rustOnly && view.pointerCensus.contains(.textActions)
         guard var r = answer([.string(view.rustOnly ? "pageMenu" : "contextMenu"), .double(p.x), .double(p.y), .bool(text)], geometry: true), let kind = r.byte() else { return nil }
         if kind == 0 { return false }
+        if kind == 1, view.rustOnly, text {
+            if let hit = self.text(at: p), !hit.element.opensMenu, view.openTextMenu(hit.element, event: event, at: point) { return true }
+            return contextMenu(at: point, event: event, tryText: false)
+        }
         if kind == 3 {
             view.menuEvent = event; defer { view.menuEvent = nil }
             return pointer(15, at: point, window: event.locationInWindow, flags: event.modifierFlags.rawValue, extra: []) != nil
@@ -1981,8 +2004,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
               let segment = r.integer(8), let target = readTarget(&r, node: node), target.style.onMenu != nil else { return nil }
         target.adoptSlot(frame, under: nil)
         let previous = openingAnchor
-        openingAnchor = target
-        defer { openingAnchor = previous }
+        openingAnchor = target; defer { openingAnchor = previous }
         return view.openMenu(target, event: event, local: CGPoint(x: x, y: y), segment: Int(truncatingIfNeeded: segment))
     }
 
@@ -2074,9 +2096,18 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         return (drawn[identity << 8 | UInt64(LoomMacResource.control.rawValue)]?.layer as? FieldLayer)?.owner
     }
 
-    func hits(_ kind: String, at point: CGPoint) -> LoomRustReader? {
-        let p = view.projectedPoint(fromView: point)
-        return answer([.string(kind), .double(p.x), .double(p.y)], geometry: true, allowsPending: true, awake: true)
+    func hits(_ kind: String, at point: CGPoint) -> LoomRustReader? { hitQuery(kind, view.projectedPoint(fromView: point), awake: true) }
+    private func hitQuery(_ kind: String, _ point: CGPoint, awake: Bool = false) -> LoomRustReader? {
+        var query: [Value] = [.string(kind), .double(point.x), .double(point.y)]
+        if view.hitTransforms, !awake || kind == "hitRows" {
+            _ = view.placesFromPage()
+            Self.forEachName(view.runtime.root, where: { _ in true }) { e, ordinal in
+                guard let t = view.pluginPose(e) else { return }
+                let pose = [t.m11, t.m12, t.m14, t.m21, t.m22, t.m24, t.m41, t.m42, t.m44]
+                query.append(.list([.int(Int(e.node)), .int(Int(ordinal))] + pose.map { .double($0) }))
+            }
+        }
+        return answer(query, geometry: true, allowsPending: true, awake: awake)
     }
 
     private var openingAnchor: Element?
@@ -2090,10 +2121,10 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
 
     func pressHit(_ point: CGPoint) -> (AnyHashable, Element)? {
         guard var r = hits("tap", at: point), let hit = readPressHit(&r), !hit.1.style.disabled else { return nil }
-        return hit
+        return (hit.0, lentRows[hit.0] ?? hit.1)
     }
 
-    fileprivate func readPressHit(_ r: inout LoomRustReader) -> (AnyHashable, Element)? {
+    fileprivate func readPressHit(_ r: inout LoomRustReader) -> (UInt64, Element)? {
         guard let identity = r.integer(8), let node = r.count(), r.double() != nil, r.double() != nil, let frame = r.rect(),
               let element = readTarget(&r, node: node) else { return nil }
         element.adoptSlot(frame, under: nil)
@@ -2126,11 +2157,6 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         return reader.byte().map { $0 != 0 }
     }
 
-    private static func supportsText(_ node: Node) -> Bool {
-        guard [.text, .vstack, .hstack, .zstack, .spacer, .rect].contains(node.kind) else { return false }
-        return !node.props.contains { [.secretField, .spans, .mask, .clip, .rotation, .scale, .scaleX, .scaleY, .shader, .transform, .keyframes, .roll, .contentTransition].contains($0.key) }
-    }
-
     func cursor(at p: CGPoint, buttons: Bool, hidden: Bool, action: String?, link: Bool, field: Bool, selectable: Bool) -> String? {
         var reader = answer([.string("cursor"), .double(p.x), .double(p.y), .bool(buttons), .bool(hidden), action.map(Value.string) ?? .null, .bool(link), .bool(field), .bool(selectable)], geometry: true, awake: true)
         return reader?.text()
@@ -2138,10 +2164,10 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
     private var textTargets: [UInt64: (element: Element, ordinal: UInt32)] = [:]
     func textTarget(_ reader: inout LoomRustReader) -> Element? {
         guard let id = reader.integer(8), let node = reader.count(), let ordinal = reader.integer(4),
-              let direction = reader.byte(), let frame = reader.rect(),
-              let text = readTarget(&reader, node: node, keeping: textTargets[id]?.element ?? lentRows[id].flatMap { $0.parent == nil ? $0 : nil }) else { return nil }
-        text.adoptRustFrame(frame, direction: direction, choice: 0)
-        text.rendered = true
+              let direction = reader.byte(), let frame = reader.rect() else { return nil }
+        if let own = lentRows[id], own.parent != nil, own.frame.width > 0 { return own }
+        guard let text = readTarget(&reader, node: node, keeping: textTargets[id]?.element ?? lentRows[id].flatMap { $0.parent == nil ? $0 : nil }) else { return nil }
+        text.adoptRustFrame(frame, direction: direction, choice: 0, rendered: true)
         textTargets = textTargets.filter { $0.value.element === view.textSelection.element || $0.value.element === view.textSelection.anchorElement }
         textTargets[id] = (text, UInt32(ordinal))
         return text
@@ -2152,17 +2178,10 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         guard var reader = observe([.string("textTarget"), .int(Int(truncatingIfNeeded: identity))]) else { return nil }
         return textTarget(&reader)
     }
-    func text(at point: CGPoint) -> (element: Element, local: CGPoint)? {
-        if view.rustOnly {
-            guard var reader = answer([.string("textTarget"), .double(point.x), .double(point.y)], geometry: true, allowsPending: true),
-                  let x = reader.double(), let y = reader.double(), let text = textTarget(&reader) else { return nil }
-            return (text, CGPoint(x: x, y: y))
-        }
-        guard simpleText, !view.runtime.hasDeferredRust, !view.runtime.hasPendingChanges,
-              var reader = answer([.string("text"), .double(point.x), .double(point.y)], geometry: true),
-              let node = reader.count(), let x = reader.double(), let y = reader.double() else { return nil }
-        func find(_ e: Element) -> Element? { e.node == node && e.kind == .text ? e : e.children.lazy.compactMap(find).first }
-        return find(view.runtime.root).map { ($0, CGPoint(x: x, y: y)) }
+    func text(at point: CGPoint, query kind: String = "textTarget") -> (element: Element, local: CGPoint)? {
+        guard var reader = hitQuery(kind, point),
+              let x = reader.double(), let y = reader.double(), let text = textTarget(&reader) else { return nil }
+        return (text, CGPoint(x: x + text.style.padding.leading, y: y + text.style.padding.top))
     }
     func searchScope(_ list: Element) -> LoomTextFindScope? {
         guard !isWorking, var r = observe([.string("findScope"), .int(Int(list.node))]), let count = r.count(), let width = r.double(), let version = r.integer(8), let id = r.integer(8) else { return nil }

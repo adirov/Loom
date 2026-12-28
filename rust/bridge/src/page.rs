@@ -128,10 +128,15 @@ fn fields(value: Input<'_>, hosts_text_fields: bool) -> Option<FieldHost> {
     let Some(&own) = list(value)?.get(11) else {
         return Some(host);
     };
-    let &[inset, Input::Bool(aligns_by_writing_direction)] = list(own)? else {
+    let &[inset, Input::Bool(aligns_by_writing_direction), ref rest @ ..] = list(own)? else {
         return None;
     };
-    Some(FieldHost { text_field_inset: number(inset)?, aligns_by_writing_direction, ..host })
+    let empty_secret_host = match rest {
+        [] => false,
+        [Input::Bool(empty)] => *empty,
+        _ => return None,
+    };
+    Some(FieldHost { text_field_inset: number(inset)?, aligns_by_writing_direction, empty_secret_host, ..host })
 }
 
 fn insets(value: Input<'_>) -> Option<Option<[f64; 2]>> {
@@ -1173,9 +1178,10 @@ pub(crate) fn open_hosted(
                 let &[settings, bindings, slots, colors, backdrop, ref mode @ ..] = list(root)? else {
                     return None;
                 };
-                let (mode, draws_pins) = match mode {
-                    [Input::Text("drawsPins")] => (&[][..], true),
-                    _ => (mode, false),
+                let (mode, draws_pins, host_animates) = match mode {
+                    [Input::Text("drawsPins")] => (&[][..], true, false),
+                    [Input::Text("drawsPins"), Input::Bool(animates)] => (&[][..], true, *animates),
+                    _ => (mode, false, false),
                 };
                 let (deferred, lookup) = match mode {
                     [] => (false, false),
@@ -1286,6 +1292,7 @@ pub(crate) fn open_hosted(
                     (backdrop, phase),
                     deferred,
                     draws_pins,
+                    host_animates,
                     &mut metrics,
                 );
                 Some(page.map(|page| Box::new(LivePage {
@@ -2347,7 +2354,7 @@ pub(crate) fn spoken_tree(id:u64,sensitive:bool,surface:SpokenSurface,x:f64,y:f6
         let mut guard=handle.try_lock().ok()?;
         let live=guard.as_mut()?;
         live.page.snapshot().ok()?;
-        let nodes=live.page.spoken_nodes(&Spoken(sensitive)).ok()?;
+        let nodes=live.page.spoken_nodes(&Spoken(sensitive, None)).ok()?;
         let mut hit = u32::MAX;
         let mut local = None;
         if x.is_finite() && y.is_finite() {
@@ -2448,9 +2455,28 @@ pub(crate) fn accessibility(id: u64) -> LoomBridgeAnswer {
     })
 }
 
-struct Spoken(bool);
+struct Spoken<'a>(bool, Option<&'a host::Asker>);
 
-impl AccessHost for Spoken {
+impl AccessHost for Spoken<'_> {
+    fn hosted_links(&self, session: &Session<'_>, instance: u32, inner: loom_runtime::model::Frame) -> Vec<(String, String, loom_runtime::model::Frame)> {
+        let Some(asker) = self.1 else { return Vec::new() };
+        let mut request = Vec::new();
+        for number in [inner.x, inner.y, inner.width, inner.height] {
+            request.extend_from_slice(&number.to_le_bytes());
+        }
+        if host::append_text_measure(session, instance, &mut request).is_none() {
+            return Vec::new();
+        }
+        asker.ask_with(host::HOSTED_LINKS, &mut request, |reply| packet(reply, |value| {
+            list(value)?.iter().map(|&item| {
+                let &[label, target, x, y, width, height] = list(item)? else { return None };
+                let (x, y, width, height) = (number(x)?, number(y)?, number(width)?, number(height)?);
+                if ![x, y, width, height].into_iter().all(f64::is_finite) || width < 0. || height < 0. { return None; }
+                Some((text(label)?.to_owned(), text(target)?.to_owned(), loom_runtime::model::Frame { x, y, width, height }))
+            }).collect()
+        })).unwrap_or_default()
+    }
+
     fn marks_media(&self) -> bool {
         true
     }
@@ -2464,9 +2490,11 @@ pub(crate) fn told(id: u64, reads_sensitive: bool, area: loom_runtime::model::Fr
     bytes(|| {
         let handle = find::<PageHandle>(id)?;
         let mut guard = handle.try_lock().ok()?;
-        let page = &mut guard.as_mut()?.page;
+        let live = guard.as_mut()?;
+        let page = &mut live.page;
         page.ensure_display().ok()?;
-        let rows = page.told(&Spoken(reads_sensitive), area).ok()??;
+        let host = Spoken(reads_sensitive, live.metrics.hosted.as_ref().map(|host| &host.asker));
+        let rows = page.told(&host, area).ok()??;
         frame::told(&rows, page.snapshot().ok()?.session.instances())
     })
 }
@@ -3156,9 +3184,15 @@ mod measurement_tests {
         let mut settings = [&settings[..], &[List(&own)]].concat();
         assert_eq!(insets(List(&settings)), Some(Some([40., 20.])));
         assert_eq!(host_rows(List(&settings)).unwrap().len(), 2);
-        let host = FieldHost { text_field_inset: 3., hosts_text_fields: false, aligns_by_writing_direction: true };
+        let host = FieldHost { text_field_inset: 3., aligns_by_writing_direction: true, ..FieldHost::PLAIN };
         assert_eq!(fields(List(&settings), false), Some(host));
         assert_eq!(fields(List(&settings[..11]), true), Some(FieldHost { hosts_text_fields: true, ..FieldHost::PLAIN }));
+        let empty = [own[0], own[1], Input::Bool(true)];
+        settings[11] = List(&empty);
+        assert_eq!(fields(List(&settings), false), Some(FieldHost { empty_secret_host: true, ..host }));
+        let invalid = [own[0], own[1], Int(1)];
+        settings[11] = List(&invalid);
+        assert_eq!(fields(List(&settings), false), None);
         settings[11] = List(&own[..1]);
         assert_eq!(fields(List(&settings), false), None);
         let invalid = [Int(1), Int(20), Int(10)];

@@ -587,23 +587,61 @@ impl<'a> Painter<'a> {
             (bounds.x * self.scale - whole.left) as f32,
             (bounds.y * self.scale - whole.top) as f32,
         ];
-        let shade = crate::shade::BuiltinShade {
-            kind: effect.kind,
-            time: effect.time,
-            size: [bounds.width as f32, bounds.height as f32],
-            arguments: effect.arguments,
-            starts,
-            columns: effect.columns as usize,
-            passes,
-        };
-        let Some(mut shaded) = shade.draw(&crate::shade::Content {
+        let content = crate::shade::Content {
             pixels: &rgba,
             columns: width,
             rows: height,
             origin,
             density: [self.scale as f32; 2],
-        }) else {
-            return Err(Error::Geometry.into());
+        };
+        let size = [bounds.width as f32, bounds.height as f32];
+        let mut shaded = match effect.kind {
+            crate::list::ShaderKind::Builtin(kind) => {
+                let shade = crate::shade::BuiltinShade {
+                    kind,
+                    time: effect.time,
+                    size,
+                    arguments: effect.arguments,
+                    starts,
+                    columns: effect.columns as usize,
+                    passes,
+                };
+                let Some(shaded) = shade.draw(&content) else {
+                    return Err(Error::Geometry.into());
+                };
+                shaded
+            }
+            crate::list::ShaderKind::Program { words, .. } => {
+                let words = words
+                    .slice(self.list.shader_words)
+                    .ok_or(Error::Index)?;
+                let Some(program) = crate::shader_code::Program::new(words) else {
+                    return self.draw(image, children, clip);
+                };
+                let Some(shaded) = crate::shader_code::draw_effect(
+                    &program,
+                    size,
+                    effect.time,
+                    effect.arguments,
+                    &content,
+                    [None, None],
+                ) else {
+                    return self.draw(image, children, clip);
+                };
+                let parsed = crate::passes::read(passes);
+                if parsed.is_empty() {
+                    shaded
+                } else {
+                    crate::passes::draw(
+                        shaded.as_chunks().0,
+                        width,
+                        origin,
+                        [self.scale as f32; 2],
+                        size,
+                        &parsed,
+                    )
+                }
+            }
         };
         for pixel in shaded.as_chunks_mut::<4>().0 {
             pixel.swap(0, 2);
@@ -618,6 +656,105 @@ impl<'a> Painter<'a> {
         };
         shown.draw_pixels(source, frame, Affine::IDENTITY, true, None, None)?;
         self.lay(image, shown, whole, clip.intersect(region))
+    }
+
+    pub(super) fn fill_blur(
+        &self,
+        image: &mut PictureLayer,
+        shape: crate::list::BoxShape,
+        passes: crate::TableRange,
+        children: &[Command],
+        clip: Edges,
+    ) -> Result<(), PaintError> {
+        if children.is_empty() || !clip.positive() {
+            return self.draw(image, children, Edges::default());
+        }
+        if self.transformed || shape.frame.width <= 0. || shape.frame.height <= 0. {
+            return self.draw(image, children, clip);
+        }
+        let values = passes
+            .slice(self.list.shader_floats)
+            .ok_or(Error::Index)?;
+        let bounds = Edges::frame(shape.frame).device(self.scale, true);
+        if !crate::list::frame_ok(bounds.points(1.)) || !bounds.positive() {
+            return Ok(());
+        }
+        let whole = Edges {
+            left: bounds.left.floor(),
+            top: bounds.top.floor(),
+            right: bounds.right.ceil(),
+            bottom: bounds.bottom.ceil(),
+        };
+        let mut content = PictureLayer::covering(whole.points(1.))?;
+        self.draw(&mut content, children, whole)?;
+        let area = content.area().clone();
+        let target = [
+            (area.columns.end - area.columns.start) as u32,
+            (area.rows.end - area.rows.start) as u32,
+        ];
+        let mut current: Vec<u8> = content
+            .bgra()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|&[b, g, r, a]| [r, g, b, a])
+            .collect();
+        let mut current_size = target;
+        let size = [shape.frame.width as f32, shape.frame.height as f32];
+        let resize = |bytes: &[u8], from: [u32; 2], to: [u32; 2]| -> Result<Vec<u8>, PaintError> {
+            let [sw, sh] = from.map(|v| v as usize);
+            let [dw, dh] = to.map(|v| v as usize);
+            let src = Image::new(bytes, sw, sh, sw * 4).ok_or(Error::Geometry)?;
+            let mut layer = PictureLayer::covering(Frame {
+                x: 0.,
+                y: 0.,
+                width: dw as f64,
+                height: dh as f64,
+            })?;
+            let area = crate::software::Area {
+                columns: 0..dw as i64,
+                rows: 0..dh as i64,
+            };
+            layer
+                .ink()
+                .canvas_mut()
+                .draw_bilinear(src, &area, [0., 0., dw as f32, dh as f32], 1.);
+            Ok(layer.bgra().to_vec())
+        };
+        let stride = crate::passes::VALUES + 2;
+        for chunk in values.chunks_exact(stride) {
+            let mut pass = crate::passes::read(&chunk[..crate::passes::VALUES]);
+            let [w, h] = pass[0].fill_size(size, current_size);
+            let input = if current_size == [w, h] {
+                current
+            } else {
+                resize(&current, current_size, [w, h])?
+            };
+            let density = [w as f32 / size[0], h as f32 / size[1]];
+            let blurred = crate::passes::draw(
+                input.as_chunks::<4>().0,
+                w as usize,
+                [0.; 2],
+                density,
+                size,
+                &pass,
+            );
+            let axis =
+                |i: usize| (target[i] as f32 * chunk[crate::passes::VALUES + i]).round().max(1.) as u32;
+            let output = [w.min(axis(0)), h.min(axis(1))];
+            current = if output == [w, h] {
+                blurred
+            } else {
+                resize(&blurred, [w, h], output)?
+            };
+            current_size = output;
+        }
+        for pixel in current.as_chunks_mut::<4>().0 {
+            pixel.swap(0, 2);
+        }
+        let [rw, rh] = current_size.map(|v| v as usize);
+        let bitmap = Image::new(&current, rw, rh, rw * 4).ok_or(Error::Geometry)?;
+        self.paint_bitmap(image, shape, shape.frame, 1., None, clip, bitmap)
     }
 
     pub(super) fn projected(

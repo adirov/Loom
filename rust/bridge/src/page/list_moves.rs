@@ -24,7 +24,8 @@ fn visible(page: &Page<'_>, slot: u32, field: Option<&str>) -> Option<Rows> {
         let Some(parent) = row.parent.filter(|p| lists.contains(p)) else { continue };
         let (Some(index), Some(key)) = (row.row_index, row.row_key) else { continue };
         let list = snapshot.layout.element(parent as usize)?;
-        let Some((top, offset, clip)) = snapshot.layout.visible_row_place(list, index as usize) else { continue };
+        let Some(placed) = snapshot.layout.element(at) else { continue };
+        let Some((top, offset, clip)) = snapshot.layout.visible_row_place(list, index as usize, placed) else { continue };
         let id = session.instances().get(parent as usize)?.identity.0;
         let mut encoded = Writer(Vec::new());
         encoded.value(session.values(), key, 0)?;

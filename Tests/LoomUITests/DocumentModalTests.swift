@@ -130,7 +130,9 @@ final class DocumentModalTests: XCTestCase {
         for height: CGFloat in [727, 871] {
             let page = CGRect(x: 0, y: 0, width: 360, height: height + 36)
             modal.resize(to: CGSize(width: 360, height: height), animated: height == 871)
-            if height == 727 { modal.show() }
+            if height == 727 { window.orderFront(nil); modal.show() }
+            awaitMain()
+            XCTAssertTrue(content.view.isDescendant(of: modal.rootView.containerHost))
             XCTAssertEqual(modal.rootView.pageFrame, page)
             XCTAssertEqual(modal.rootView.containerFrame, page)
             XCTAssertEqual(modal.rootView.containerHost.frame, page)

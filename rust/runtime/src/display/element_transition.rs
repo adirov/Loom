@@ -316,14 +316,18 @@ impl PageLayout {
                 continue;
             }
             let mut id = e;
+            let mut view = e;
             let mut shown = true;
             while id != NIL {
                 let n = tree.n(id);
                 let parent = n.parent;
+                if !n.kind.transparent() {
+                    view = id;
+                }
                 if tree.style(id).has(crate::layout::style::flag::HIDDEN)
                     || self.entrances.realized.contains(id)
                     || !self.shows_row(id, size, &mut rows)
-                    || parent != NIL && tree.n(parent).kind == Kind::Fits && tree.chosen(parent) != id
+                    || parent != NIL && tree.n(parent).kind == Kind::Fits && tree.chosen(parent) != view
                 {
                     shown = false;
                     break;

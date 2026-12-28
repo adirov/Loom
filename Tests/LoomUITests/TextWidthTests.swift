@@ -93,6 +93,95 @@ final class TextWidthTests: RustPageTestCase {
         print("compact \(compact), wide \(wide)")
     }
 
+    func testWrappedLinesKeepTheirPictureUntilTheyMove() throws {
+        let source = #"""
+        VStack(spacing: 6) {
+            for i in range(6) key i {
+                Text("Row \(i): many words that go over more than one line in this narrow box, and then some more of them").padding(8).fillWidth()
+            }
+        }.fillWidth().fillHeight()
+        """#
+        for isRust in pageDisplays {
+            _ = try playInEngine(isRust: isRust, source, size: CGSize(width: 331, height: 420)) { hand in
+                let layer = try XCTUnwrap(hand.view.rustPage?.shownContent ?? hand.view.layer)
+                let window = try XCTUnwrap(hand.view.window)
+                let narrow = pictures(layer)
+                window.setContentSize(CGSize(width: 340, height: 420))
+                RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+                let wrapped = pictures(layer)
+                XCTAssertEqual(wrapped.keys.filter { narrow[$0] == nil }.count, 6)
+                window.setContentSize(CGSize(width: 352, height: 420))
+                RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+                XCTAssertEqual(Set(pictures(layer).keys), Set(wrapped.keys), "Rust \(isRust)")
+            }
+        }
+    }
+
+    func testWrappedTextPixelsAfterResize() throws {
+        let source = #"""
+        VStack(spacing: 6, alignment: .leading) {
+            Text("Row 0: many words that go over more than one line in this narrow box, and then some more of them").padding(8).fillWidth()
+            Text("שלום עולם שלום עולם שלום עולם שלום עולם שלום עולם שלום עולם שלום עולם").fillWidth()
+            Text("These words are centred and run across several lines in this column").textAlign(.center).fillWidth()
+            Text("These words are aligned with the right edge of this narrow column").textAlign(.trailing).fillWidth()
+            Text("These words do not fit on a single line and end with an ellipsis").lineLimit(1).fillWidth()
+            Text { Span("Before "); Span("hidden").spoiler(); Span(" after and many more words on another line") }.fillWidth()
+        }.fillWidth().fillHeight()
+        """#
+        var reference: [Data] = []
+        for isRust in pageDisplays {
+            _ = try playInEngine(isRust: isRust, source, size: CGSize(width: 340, height: 420)) { hand in
+                let view = hand.view
+                func freezeDust(_ layer: CALayer) {
+                    if let dust = layer as? CAEmitterLayer {
+                        dust.seed = 7
+                        dust.speed = 0
+                        dust.timeOffset = 1
+                    }
+                    layer.sublayers?.forEach(freezeDust)
+                }
+                for (i, width) in [352, 331, 340, 352].enumerated() {
+                    if i == 2 { view.theme = .dark }
+                    try XCTUnwrap(view.window).setContentSize(CGSize(width: width, height: 420))
+                    set([:], in: view)
+                    freezeDust(try XCTUnwrap(view.layer))
+                    let data = try snapshot(view)
+                    if isRust && hasSwiftDisplay { XCTAssertEqual(data, reference[i], "step \(i)") } else { reference.append(data) }
+                }
+            }
+        }
+    }
+
+    private func snapshot(_ view: LoomView) throws -> Data {
+        let image = try coreAnimationImage(of: XCTUnwrap(view.layer))
+        return Data(bytes: image.bitmapData!, count: image.bytesPerRow * image.pixelsHigh)
+    }
+
+    func testWrappedSelectionAndColorMatchAFreshPage() throws {
+        let source = #"""
+        state ink = "#335588"
+        VStack {
+            Text("Row 0: many words that go over more than one line in this narrow box, and then some more of them").color(ink).padding(8).fillWidth()
+            Text("Select a word and keep it selected when the lines change").selectable().id("selection").fillWidth()
+        }.fillWidth().fillHeight()
+        """#
+        for isRust in pageDisplays {
+            func render(from width: CGFloat, ink: String) throws -> Data {
+                var data: Data?
+                _ = try playInEngine(isRust: isRust, source, size: CGSize(width: width, height: 160), state: ["ink": .string(ink)]) { hand in
+                    let view = hand.view
+                    view.setTextSelection(try XCTUnwrap(view.element(id: "selection")), NSRange(location: 0, length: 6))
+                    try XCTUnwrap(view.window).setContentSize(CGSize(width: 352, height: 160))
+                    set(["ink": .string("#009900")], in: view)
+                    XCTAssertEqual(view.selectedText, "Select")
+                    data = try snapshot(view)
+                }
+                return try XCTUnwrap(data)
+            }
+            XCTAssertEqual(try render(from: 340, ink: "#335588"), try render(from: 352, ink: "#009900"))
+        }
+    }
+
     func testATextKeepsItsPictureWhileItsWidthChanges() throws {
         for isRust in [false, true] {
             _ = try playInEngine(isRust: isRust, page, size: CGSize(width: 340, height: 300), state: ["texts": .list(titles.map(Value.string))]) { hand in

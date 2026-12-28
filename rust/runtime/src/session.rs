@@ -1401,6 +1401,12 @@ impl<'a> Session<'a> {
         &mut self.calls
     }
 
+    pub fn replace_bindings(&mut self, bindings: &[crate::host::NamedBinding<'_, 'a>]) -> Result<()> {
+        self.hosts.replace_bindings(Hosts::resolve(&self.document, bindings)?);
+        self.calls = Default::default();
+        Ok(())
+    }
+
     pub fn refresh_environment(&mut self, environment: Environment<'a>) -> Result<()> {
         self.calls = Default::default();
         let keep_rows = self.has_lazy_rows() && environment.forms.is_none();

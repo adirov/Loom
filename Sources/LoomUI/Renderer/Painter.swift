@@ -2439,10 +2439,8 @@ public final class Painter {
 
     private static let pairs: [(UInt32, UInt32)] = [(0xff885e, 0xff516a), (0xffcd6a, 0xffa85c), (0x82b1ff, 0x665fff), (0xa0de7e, 0x54cb68), (0x53edd6, 0x28c9b7), (0x72d5fd, 0x2a9ef1), (0xe0a2f3, 0xd669ed)]
 
-    private enum Stand {
-        case empty
-        case track
-        case person(Gradient, initials: String)
+    enum Stand {
+        case empty, track, person(Gradient, initials: String)
 
         init(_ name: String) {
             guard name.contains("avatar") || name.contains("photo") || name.contains("peer") else {
@@ -2460,7 +2458,10 @@ public final class Painter {
         }
     }
 
-    private func stand(_ name: String) -> Stand {
+    var placeholderTrack: Ink { palette.ink(.token("track"), "track").faded(0.6) }
+
+    func stand(_ name: String) -> Stand {
+        guard !isFixture, images.host == nil else { return .empty }
         if let known = stands[name] { return known }
         if name.hasPrefix(LoomFlightRecord.ghostPrefix) { return .empty }
         if stands.count >= 1024 { stands.removeAll() }
@@ -2478,10 +2479,9 @@ public final class Painter {
 
     private func placeholder(_ name: String, _ c: Canvas, _ rect: CGRect, _ radii: Radii, stays: Bool = false) {
         if !stays { spoil() }
-        guard !isFixture, images.host == nil else { return }
         switch stand(name) {
         case .empty: break
-        case .track: c.fill(rect, radii, palette.ink(.token("track"), "track").faded(0.6))
+        case .track: c.fill(rect, radii, placeholderTrack)
         case let .person(gradient, initials):
             let round = abs(rect.width - rect.height) < 1 && radii.isZero ? Radii(Double(rect.width) / 2) : radii
             c.fill(rect, round, nil, gradient: gradient)

@@ -54,6 +54,18 @@ final class RustPageChangeTests: XCTestCase {
         try body(url)
     }
 
+    func testAFieldOfTheAppKnowsTheLookOfItsPage() throws {
+        final class Field: EmptyControl { var style: ElementStyle?; override func update(_ element: Element, theme: LoomTheme, animated: Bool) { style = element.style } }
+        try forEachDisplay { rust in
+            let field = Field(), context = LoomUIContext(theme: .light, localize: { $0 }, nativeControls: [.textField], makeNativeControl: { _, _ in field })
+            let (view, _) = try makeHostedView("state ground = \"#00000000\"\nTextField(\"Code\").secure(true).secretField(\"code\").background(ground).frame(width: 90, minHeight: 20)", state: [:], size: CGSize(width: 120, height: 40), native: context)
+            XCTAssertEqual(field.style?.background, .rgba(0), "\(rust)")
+            XCTAssertEqual(field.style?.minHeight, 20, "\(rust)")
+            view.runtime.set("ground", .string("#FF000080")); view.updateNow(); flush(view)
+            XCTAssertEqual(field.style?.background, .rgba(0xFF00_0080), "\(rust)")
+        }
+    }
+
     func testUpdatingAPlainFieldPreservesTheActiveCompositionOnTheRustPage() throws {
         try withTrialLog { url in
             let (view, window) = try makeHostedView(Self.fixture("rust-composing-field"), state: [:], size: CGSize(width: 240, height: 64))
@@ -459,6 +471,13 @@ final class RustPageChangeTests: XCTestCase {
         let last = view.scrollContentLayers(of: scroll).max { $0.frame.maxY < $1.frame.maxY }
         let slide = last?.animation(forKey: LoomRowMotion.positionKey) as? CABasicAnimation
         XCTAssertEqual((slide?.fromValue as? NSValue)?.pointValue.y, 70); XCTAssertEqual(realizedCount(in: view), 0)
+        motion.begin(view: view, removing: [38], rows: { [:] })
+        XCTAssertTrue(view.runtime.applyListOps("rows", [.remove(key: .int(38), at: 38)]))
+        view.updateNow()
+        motion.end(.init(slides: true, fadeOut: [38]), view: view, rows: { [:] })
+        let remaining = try XCTUnwrap(view.attachmentLayers(id: "r39").first)
+        XCTAssertEqual(try XCTUnwrap(LoomLayerPresentation.frame(of: remaining, in: XCTUnwrap(view.layer))).minY, 300, accuracy: 0.25)
+        XCTAssertEqual(realizedCount(in: view), 0)
     }
 
     func testHeldRustRowSurvivesPrependsAndReleaseBeforeCommit() throws {
@@ -1431,6 +1450,7 @@ final class RustPageChangeTests: XCTestCase {
             let row = try XCTUnwrap(view.renderedRows().first { $0.key == .int(index) })
             XCTAssertEqual(row.rect, view.pageRect(id: "r\(index)"))
             XCTAssertEqual(row.rect.minY, 0)
+            XCTAssertEqual(view.deepestElement(at: CGPoint(x: row.rect.midX, y: row.rect.midY)) { $0.style.id.hasPrefix("r") }?.style.id, "r\(index)")
             XCTAssertEqual(layout.displayedKeys[index], .int(index))
             XCTAssertTrue(view.rustDeferredLayout)
         }
@@ -1456,10 +1476,12 @@ final class RustPageChangeTests: XCTestCase {
     }
 
     func testNamedLookupsStayOnTheDisplayedPage() throws {
-        let source = #"VStack { Rect().frame(width: 60, height: 20).fill(.accent).id("child") }.scale(0.5)"#
-        let (view, _) = try makeHostedView(source, state: [:], size: CGSize(width: 200, height: 80))
-        for theme in [LoomTheme.light, .dark] {
+        let (view, _) = try makeHostedView(Self.fixture("rust-page-named-control"), state: [:], size: CGSize(width: 200, height: 80))
+        for (theme, locked) in [(LoomTheme.light, false), (.light, true), (.dark, false), (.dark, true)] {
             apply(theme, to: view)
+            set("locked", .bool(locked), in: view)
+            let child = view.rustOnly ? view.element(id: "child") : view.rustPage?.lendRow([.string("child")])
+            XCTAssertEqual(child?.style.disabled, locked)
             XCTAssertEqual(view.pageRect(id: "child"), CGRect(x: 85, y: 35, width: 30, height: 10))
             XCTAssertNotNil(view.attachmentLayer(id: "child"))
             XCTAssertNil(view.visualStyle(ofElement: "absent"))

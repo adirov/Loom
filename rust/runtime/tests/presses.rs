@@ -265,3 +265,41 @@ fn the_scroll_bar_takes_the_pointer_from_the_row_under_it() {
     let different = differences(BARS, BARS_SWIFT);
     assert!(different.is_empty(), "{different:#?}");
 }
+
+#[test]
+fn dragging_a_slider_does_not_drag_its_row() {
+    let data = bytes(concat!(
+        "4c4f4f4d04000700036c6f67056c6576656c06206472616728012c01290a746f704c656164696e670002010500020400",
+        "0000000000e03f00020a01000005030200000504020100050402020005050a0706000101000101000000071100020a00",
+        "03c8010b000350000a00032502010a0003c8010b000350000a00042502013a00020a0003c8010b000350000100020100",
+        "03004a0300030001020300040001010a0003d8040b00033c300005010005000000000004010003000a0003d8040b0003",
+        "d80402000506030304050600000700",
+    ));
+    let drag = |from, to| {
+        let mut pointer = Pointer::open(&data);
+        let point = Point { x: from, y: 20. };
+        pointer.send(&[
+            Touch::PressHandlerBegin { point, replacing: true },
+            Touch::DragBegin { point },
+            Touch::ClickPress { point, clicks: 1 },
+        ]);
+        let point = Point { x: to, y: 20. };
+        pointer.send(&[
+            Touch::DragMove { point, threshold: SLOP, modifiers: 0 },
+            Touch::MovePress { point, threshold: SLOP },
+        ]);
+        pointer.send(&[
+            Touch::PressHandlerEnd { point: Some(point) },
+            Touch::DragEnd { point, threshold: SLOP, modifiers: 0 },
+            Touch::Release { point, window_local: None, cancelled: false },
+        ]);
+        let session = pointer.page.snapshot().unwrap().session;
+        (pointer.log(), session.values().double(session.state()[1]).unwrap())
+    };
+    let (log, level) = drag(150., 180.);
+    assert!(level > 0.5, "{level}");
+    assert_eq!(log, "");
+    assert_eq!(drag(50., 130.), (" drag(80,0,false) drag(80,0,true)".into(), 0.5));
+    assert_eq!(drag(250., 280.), (" drag(30,0,false) drag(30,0,true)".into(), 0.5));
+    assert_eq!(drag(150., 50.), (String::new(), 0.));
+}

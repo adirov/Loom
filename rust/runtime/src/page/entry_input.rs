@@ -2,12 +2,10 @@ use super::{Page, Surface};
 use crate::{
     access::AccessHost,
     controls::{
-        Point,
         characters::Characters,
         hit::HitWalk,
         input_keys::navigation,
         key_entry::{Action, Entry, Style, desktop_key, markers},
-        keyboard::SHIFT,
         typing::{Outcome, Press, Report, Typed},
     },
     layout::{page::TextHost, tree::Kind},
@@ -34,7 +32,7 @@ impl Page<'_> {
     }
 
     pub(super) fn field_place(&self, instance: u32) -> usize {
-        let is_picker = |node: &&Instance| [Kind::TimePicker as u8, Kind::KeyEntry as u8].contains(&node.kind);
+        let is_picker = |node: &&Instance| [Kind::TimePicker as u8, Kind::KeyEntry as u8, Kind::CodeField as u8].contains(&node.kind);
         self.session.instances()[..instance as usize].iter().filter(is_picker).count()
     }
 

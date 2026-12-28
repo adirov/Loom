@@ -4,13 +4,9 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-private final class FollowRow: LoomNativeControl {
-    let view = NSView()
+private final class FollowRow: EmptyControl {
     private(set) var updateCount = 0
-
-    func update(_ element: Element, theme: LoomTheme, animated: Bool) {
-        updateCount += 1
-    }
+    override func update(_ element: Element, theme: LoomTheme, animated: Bool) { updateCount += 1 }
 }
 
 private final class HostedFollowRow: LoomHostedLayer {

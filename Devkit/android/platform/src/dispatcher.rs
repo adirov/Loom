@@ -1,9 +1,9 @@
-use crate::activity;
+use crate::{activity, signal};
 use gpui::{PlatformDispatcher, Priority, PriorityQueueSender, RunnableVariant, ThreadPriority, TimerQueue, WakeQueueReceiver, WakeQueueSender, run_runnable, spawn_background_threads};
 use std::{
     sync::Arc,
     thread::{self, ThreadId},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub struct AndroidDispatcher {
@@ -52,5 +52,9 @@ impl PlatformDispatcher for AndroidDispatcher {
     fn spawn_dedicated_thread(&self, name: String, _: ThreadPriority, body: Box<dyn FnOnce() + Send>) -> anyhow::Result<()> {
         thread::Builder::new().name(name).spawn(body)?;
         Ok(())
+    }
+
+    fn now(&self) -> Instant {
+        signal::now()
     }
 }

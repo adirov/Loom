@@ -104,14 +104,9 @@ pub(super) fn draw(color: Hsv, bounds: Frame, pen: &mut Pen<'_>) {
         shade(pen, shell(plane, 0.), 180., [(0., clear), (1., gray)]);
     }
     if bar.width > 0. {
-        pen.put(Step::Fill { shell: shell(bar, bar.height / 2.), color: WHITE });
-        if bar.width > 2. && bar.height > 2. {
-            let area = Frame { x: bar.x + 1., y: bar.y + 1., width: bar.width - 2., height: bar.height - 2. };
-            let inner = shell(area, area.height / 2.);
-            pen.open(Effect::Clip(inner));
-            shade(pen, shell(bar, 0.), 90., [(0., ink(hue, saturation, 1.)), (1., BLACK)]);
-            pen.close(level);
-        }
+        let shell = shell(bar, bar.height / 2.);
+        shade(pen, shell, 90., [(0., ink(hue, saturation, 1.)), (1., BLACK)]);
+        pen.put(Step::Border { shell, stroke: line(1.) });
     }
     if plane.height > 0. {
         let place = |at: f64, side: f64| (side * at - KNOB / 2.).min(side - KNOB).max(0.);
@@ -121,8 +116,9 @@ pub(super) fn draw(color: Hsv, bounds: Frame, pen: &mut Pen<'_>) {
             shell(Frame { x: x + inset, y: y + inset, width: side, height: side }, side / 2.)
         };
         pen.put(Step::Shadow { shell: disc(4.), offset: [0., 0.75], radius: 1.125, color: [0., 0., 0., 0.25] });
-        pen.put(Step::Fill { shell: disc(3.), color: WHITE });
-        pen.put(Step::Fill { shell: disc(4.), color: ink(hue, saturation, brightness) });
+        let shell = disc(3.);
+        pen.put(Step::Fill { shell, color: ink(hue, saturation, brightness) });
+        pen.put(Step::Border { shell, stroke: line(1.) });
     }
     if bar.width > 0. {
         let pointer = shell(geometry.pointer(brightness), 0.);
@@ -163,6 +159,22 @@ mod tests {
         picker.state.color.brightness = 0.;
         assert_eq!(picker.show(read("#000000")).hue, hue);
         assert_eq!([read("#33\u{e9}0ec"), read("#+12345")], [None; 2]);
+    }
+
+    #[test]
+    fn the_brightness_bar_and_knob_keep_their_white_borders_on_the_fill() {
+        let mut scene = crate::display::Scene::default();
+        let bounds = Frame { width: 305., height: 130., ..Frame::default() };
+        draw(unpacked(0xc3e0e5), bounds, &mut scene.pen(1, 1));
+        let mut widths = Vec::new();
+        for pair in scene.commands.windows(2) {
+            let Step::Border { shell, stroke } = pair[1].step else { continue };
+            let (Step::Shade { shell: fill, .. } | Step::Fill { shell: fill, .. }) = pair[0].step else { panic!() };
+            assert_eq!(fill, shell);
+            assert_eq!((stroke.width, stroke.color), (1., WHITE));
+            widths.push(shell.frame.width);
+        }
+        assert_eq!(widths, [221., 39.]);
     }
 
     #[test]

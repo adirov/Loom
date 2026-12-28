@@ -392,6 +392,11 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     live.page.restore_swiped_rows(rows);
                     return Some(vec![1]);
                 }
+                [Input::Text("bindings"), Input::List(entries)] => {
+                    let bindings = entries.iter().copied().map(binding).collect::<Option<Vec<_>>>()?;
+                    live.page.with_session(|s| s.replace_bindings(&bindings)).ok()?;
+                    return Some(vec![1]);
+                }
                 [Input::Text("suspend")] => {
                     live.page.suspend_sources();
                     return Some(vec![1]);

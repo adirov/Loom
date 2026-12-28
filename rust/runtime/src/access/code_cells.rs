@@ -27,7 +27,9 @@ pub(super) fn entry(session: &Session<'_>, page: &PageLayout, instance: u32, e: 
         Some((text, caret)) => (text.to_owned(), Some(caret)),
         None => (page.content(session, instance)?.0, None),
     };
-    let mut entry = CodeEntry::default();
+    let identity = session.instances()[instance as usize].identity;
+    let typed = page.codes.iter().find(|code| code.identity == identity);
+    let mut entry = typed.map(|code| code.entry.clone()).unwrap_or_default();
     let _ = entry.resize(i32::from(page.layout.tree.style(e).columns.max(1)));
     let _ = entry.show(&DecimalCharacters, &text);
     entry.focused = caret.map(|offset| entry.cell(offset));

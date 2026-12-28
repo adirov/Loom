@@ -198,6 +198,7 @@ struct Active {
 
 struct OrderedExit {
     exit: HostedExit<Active>,
+    carried: [f64; 2],
     since: f64,
     is_front: bool,
     under: Host,
@@ -515,6 +516,9 @@ impl PageLayout {
                 return found && !swaps;
             }
             found |= matches!(kind, Kind::Conditional | Kind::ForEach);
+            if !found && self.entrances.has_style(at) {
+                return false;
+            }
             at = tree.n(at).parent;
         }
         found
@@ -660,7 +664,7 @@ impl PageLayout {
             && (self.holds_row_key(row.list.0, row.key) || !self.partings.showed(row.list.1, row.child.1))
     }
 
-    pub(super) fn present(&self, element: u32, id: u64) -> bool {
+    pub(in crate::display) fn present(&self, element: u32, id: u64) -> bool {
         self.instance(element)
             .and_then(|n| self.element(n as usize))
             == Some(element)
@@ -851,13 +855,6 @@ impl ExitGroups {
                 places_sorted = true;
             }
             let mut origin = source.carrier_origin;
-            if let Some((parent, key)) = source.carrier
-                && page.present(parent, key)
-            {
-                let carried = page.exit_carry(parent);
-                origin[0] -= carried[0];
-                origin[1] -= carried[1];
-            }
             let front = moved.filter(|moved| moved.under.is_none()).map(|moved| [moved.place[0] - source.frame.x, moved.place[1] - source.frame.y]);
             if front.is_some() {
                 (source.scale, source.motion) = (None, None);
@@ -916,7 +913,7 @@ impl ExitGroups {
                 };
                 let order = Order { painted: self.active.len(), parent: source.parent, depth, rank, is_sunk, under: None };
                 let under = moved.and_then(|moved| moved.under).map(|under| (under.element, under.id.0));
-                self.active.push(OrderedExit { exit, since: now, is_front: front.is_some(), under, trail, place: (start, true), order });
+                self.active.push(OrderedExit { exit, carried: [0.; 2], since: now, is_front: front.is_some(), under, trail, place: (start, true), order });
                 self.taken.extend(page.matching.taker(source.element).map(|new| (source.id, new)));
                 for &(_, matched) in &source.matched {
                     if let Some(new) = page.matching.taker(matched)
@@ -934,8 +931,7 @@ impl ExitGroups {
                 self.active[at].order.painted = painted;
             }
         }
-        self.active.retain_mut(|entry| {
-            let exit = &mut entry.exit;
+        self.active.retain_mut(|OrderedExit { exit, carried, .. }| {
             let id = exit.id();
             let mut gone = true;
             exit.sample(
@@ -946,12 +942,17 @@ impl ExitGroups {
                         && active.host.is_none_or(|(parent, key)| page.present(parent, key));
                     if gone {
                         self.waves.extend_from_slice(&active.waves);
+                        if !active.is_moved && let Some((parent, key)) = active.carrier {
+                            let by = page.exit_carry(parent, key);
+                            carried[0] += by[0];
+                            carried[1] += by[1];
+                        }
                     }
                     if gone && pose.opacity > 0. && pose.scale > 0. {
                         if let Some((parent, _)) = active.carrier {
                             let current = page.content_origin(parent, true);
-                            pose.offset.x += current[0] - active.origin[0];
-                            pose.offset.y += current[1] - active.origin[1];
+                            pose.offset.x += current[0] - active.origin[0] + carried[0];
+                            pose.offset.y += current[1] - active.origin[1] + carried[1];
                         }
                         if let Some([x, y]) = active.front {
                             pose.offset.x += x;

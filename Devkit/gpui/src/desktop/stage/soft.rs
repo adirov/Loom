@@ -1896,11 +1896,20 @@ fn stepped(resolution: f32) -> f32 {
     ((resolution.log2() * 2.).ceil() / 2.).exp2()
 }
 
-fn paint_layer(s: &mut super::Stage, start: usize, mut effect: Effect<'_>) -> bool {
+pub(super) fn blur_picture(s: &mut super::Stage, item: super::Item, sigma: f32, output: &mut Arc<RenderImage>) -> bool {
+    let Some(group) = Group::gather(&[item], 0, &[], &[]) else { return false };
+    paint_group(s, s.frame.items.len(), group, Effect::Blur(sigma, None), Some(output))
+}
+
+fn paint_layer(s: &mut super::Stage, start: usize, effect: Effect<'_>) -> bool {
     if start >= s.frame.items.len() {
         return false;
     }
-    let Some(mut group) = Group::gather(&s.frame.items[start..], start, &s.frame.stops, &s.layers.drawn) else { return false };
+    let Some(group) = Group::gather(&s.frame.items[start..], start, &s.frame.stops, &s.layers.drawn) else { return false };
+    paint_group(s, start, group, effect, None)
+}
+
+fn paint_group(s: &mut super::Stage, start: usize, mut group: Group, mut effect: Effect<'_>, output: Option<&mut Arc<RenderImage>>) -> bool {
     if group.parts.is_empty() {
         return false;
     }
@@ -1970,13 +1979,18 @@ fn paint_layer(s: &mut super::Stage, start: usize, mut effect: Effect<'_>) -> bo
         }
     };
     let (mut key, mut ends) = (std::mem::take(&mut s.layers.scratch_key), Vec::new());
-    group.write_parts(&mut key, resolution, sigma, &s.layers.drawn, |end| ends.push(end));
-    if matches!(effect, Effect::Blur(_, None)) && s.blurs_in_effects() && s.layers.changes(&key) && s.soften(start, place, sigma) {
+    group.write_parts(&mut key, resolution, sigma, &s.layers.drawn, |end| {
+        if output.is_none() {
+            ends.push(end);
+        }
+    });
+    if output.is_none() && matches!(effect, Effect::Blur(_, None)) && s.blurs_in_effects() && s.layers.changes(&key) && s.soften(start, place, sigma) {
         s.layers.put_scratch_key(key);
         return true;
     }
     let (mut content, mut marks, mut patch, mut is_draft) = (None, Vec::new(), None, false);
     match &effect {
+        Effect::Blur(..) if output.is_some() => {}
         Effect::Blur(_, still) => {
             content = Some(BLURRED..key.len());
             marks = still::Mark::all(&group, &ends);
@@ -2059,6 +2073,10 @@ fn paint_layer(s: &mut super::Stage, start: usize, mut effect: Effect<'_>) -> bo
         }
     };
     s.layers.put_scratch_key(key);
+    if let Some(output) = output {
+        *output = data;
+        return true;
+    }
     s.frame.items.truncate(start);
     s.layers.forget(start);
     let draw = match effect {

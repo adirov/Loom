@@ -84,6 +84,10 @@ pub(crate) mod key {
 }
 
 pub trait AccessHost {
+    fn hosted_links(&self, _session: &Session<'_>, _instance: u32, _inner: crate::model::Frame) -> Vec<(String, String, crate::model::Frame)> {
+        Vec::new()
+    }
+
     fn reads_sensitive(&self) -> bool {
         false
     }
@@ -175,8 +179,12 @@ pub fn trim_text(raw: String) -> String {
 
 pub fn is_single_link(text: &str, range: std::ops::Range<usize>) -> bool {
     let Some(part) = crate::controls::shown_text::copy(text,range,true) else {return false;};
-    let whole=trim(text);
-    !whole.is_empty() && trim(part)==whole
+    is_whole_link(text, part)
+}
+
+fn is_whole_link(text: &str, part: &str) -> bool {
+    let whole = trim(text);
+    !whole.is_empty() && trim(part) == whole
 }
 
 pub use content::{is_chevron, trimmed};

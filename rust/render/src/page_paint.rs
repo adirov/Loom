@@ -180,6 +180,20 @@ impl<'a> PagePaint<'a> {
         })
     }
 
+    pub fn sampling(&self, layer: &DisplayLayer) -> Result<crate::sampling::Sampling, Error> {
+        let instance = self
+            .instances
+            .get(layer.instance as usize)
+            .ok_or(Error::Index)?;
+        let props = instance
+            .properties
+            .slice(self.properties)
+            .ok_or(Error::Index)?;
+        Ok(crate::sampling::Sampling::from(
+            self.text(last(props, 251))?.as_ref(),
+        ))
+    }
+
     pub fn media_geometry(
         layout: &PageLayout,
         layer: &DisplayLayer,

@@ -81,7 +81,7 @@ fn pie_sections<'a>(
         n
     };
     let close = [4., 0., 0., 0., 0., 0., 0.];
-    let arc = |radius, from, to| [7., 100., 100., radius, from, to, f64::from(to < from)];
+    let arc = |radius, from, to| [super::ARC_ROW, 100., 100., radius, from, to, f64::from(to < from)];
     for ring in rings {
         let sector = ring.sector;
         let outer = arc(sector.radius, sector.start, sector.end);

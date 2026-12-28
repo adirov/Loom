@@ -670,6 +670,26 @@ fn row_label_icon_steps_fit_and_reject_text_labels() {
     );
 }
 
-
-
-
+#[test]
+fn a_spark_whose_picture_never_came_is_a_dot_of_its_own_side() {
+    let frame = Frame { width: 24., height: 24., ..Frame::default() };
+    let shown = |art| {
+        let spark = Step::Spark {
+            art,
+            spot: [12., 10.],
+            scale: 0.5,
+            side: 16.,
+            tint: None,
+            color: [1., 0., 0., 0.5],
+        };
+        let mut scene = Scene::default();
+        scene.commands = [spark].map(|step| Item { element: 0, instance: 0, step }).into();
+        let drawing = SceneDrawing::new(&scene, frame, &Resources, &Display::default()).unwrap();
+        let screen = Surface { width: 24., height: 24., scale: 1., effects: true };
+        paint(screen, drawing.list(), &drawing.content).unwrap().bgra().to_vec()
+    };
+    let dot = shown(Some(0));
+    assert_eq!(dot, shown(None));
+    assert_eq!(dot[(10 * 24 + 12) * 4..][..4], [0, 0, 128, 128]);
+    assert_eq!([(12, 5), (12, 14), (7, 10), (16, 10)].map(|(x, y)| alpha_at(&dot, 24, x, y)), [0; 4]);
+}

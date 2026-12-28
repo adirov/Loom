@@ -3,8 +3,8 @@ use super::{
     field::FieldError,
 };
 
-use super::Point;
-use crate::model::Frame;
+use super::{Point, keyboard::{COMMAND, CONTROL, SHIFT}};
+use crate::{identity::InstanceId, model::Frame};
 
 #[derive(Clone, Copy, Debug)]
 pub struct CodeCells {
@@ -46,7 +46,40 @@ impl CodeCells {
     }
 }
 
-#[derive(Default, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CodeKey {
+    Delete,
+    Move(bool),
+    Submit,
+    Leave,
+    Close,
+    Refuse,
+    Ignore,
+}
+
+pub fn code_key(name: Option<&str>, flags: u32, locked: bool, busy: bool) -> CodeKey {
+    let is_tab = name == Some("tab");
+    match name {
+        Some("escape") => CodeKey::Close,
+        _ if locked && is_tab => CodeKey::Leave,
+        _ if locked || busy && !is_tab || flags & (COMMAND | CONTROL) != 0 => CodeKey::Ignore,
+        Some("tab") => CodeKey::Move(flags & SHIFT == 0),
+        Some("delete") => CodeKey::Delete,
+        Some("right") => CodeKey::Move(true),
+        Some("left") => CodeKey::Move(false),
+        Some("return") => CodeKey::Submit,
+        _ => CodeKey::Refuse,
+    }
+}
+
+pub(crate) struct TypedCode {
+    pub identity: InstanceId,
+    pub entry: CodeEntry,
+    pub is_draft: bool,
+    pub is_focused: bool,
+}
+
+#[derive(Clone, Default, Debug)]
 pub struct CodeEntry {
     digits: Vec<Option<u8>>,
     pub focused: Option<usize>,

@@ -2459,6 +2459,28 @@ impl ControlPage {
         })
     }
 
+    pub(crate) fn with_hit_poses<T>(&mut self, transforms: &[(u32, [f64; 9])], query: impl FnOnce(&Scene<'_>) -> T) -> Option<T> {
+        let start = self.poses.len();
+        let mut saved = Vec::with_capacity(transforms.len());
+        for &(at, [xx, xy, xw, yx, yy, yw, tx, ty, tw]) in transforms {
+            let Some(node) = self.nodes.get_mut(at as usize) else { continue };
+            let f = node.frame;
+            let center = Point { x: f.x + f.width * 0.5, y: f.y + f.height * 0.5 };
+            saved.push((at, node.pose, node.plugin_pose));
+            node.pose = Some(self.poses.len() as u32);
+            node.plugin_pose = true;
+            self.poses.push(ProjectivePose { center, xx, xy, xw, yx, yy, yw, tx, ty, tw });
+        }
+        let result = self.scene().as_ref().map(query);
+        self.poses.truncate(start);
+        for (at, pose, plugin) in saved.into_iter().rev() {
+            let node = &mut self.nodes[at as usize];
+            node.pose = pose;
+            node.plugin_pose = plugin;
+        }
+        result
+    }
+
     pub fn selectable_text_at(&mut self, point: Point) -> Option<SelectableTextTarget> {
         if !self.ready || !self.has_selectable_text {
             return None;
