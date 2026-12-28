@@ -9,8 +9,8 @@ use loom_render::{
     software::{Bitmap, PaintError, PictureSource, paint, paint_with_pictures},
 };
 use loom_runtime::display::{
-    Cap, Command as Item, Effect, Join, MaskKind, MaskOperand, Pattern, Scene, Shell, Speck, Step,
-    TextReveal,
+    Cap, Command as Item, Effect, Join, MaskBand, MaskKind, MaskOperand, Pattern, RowLabel, Scene,
+    Shell, Speck, Step, TextReveal,
 };
 
 struct Resources;
@@ -441,5 +441,235 @@ fn pattern_steps_clip_plain_and_soft_light_tiles() {
     let missing_img = paint(surface, missing.list(), &missing.content).unwrap();
     assert_eq!(pixel_at(missing_img.bgra(), 24, 8, 8), [128, 128, 128, 255]);
 }
+
+struct MaskImageResources {
+    mask: Option<ImageAsset>,
+}
+
+impl Bindings for MaskImageResources {
+    fn mask_image(&self, operand: u32) -> Option<&ImageAsset> {
+        (operand == 0).then_some(self.mask.as_ref()).flatten()
+    }
+}
+
+impl PictureSource for MaskImageResources {
+    fn pixels(
+        &self,
+        handle: u32,
+        draw: &mut dyn FnMut(Bitmap<'_>) -> Result<(), PaintError>,
+    ) -> Result<(), PaintError> {
+        if handle != 3 {
+            return Ok(());
+        }
+        let mut pixels = [[0u8; 4]; 8 * 8];
+        for y in 0..8 {
+            for x in 0..4 {
+                pixels[y * 8 + x] = [255, 255, 255, 255];
+            }
+        }
+        draw(Bitmap::new(pixels.as_flattened(), 8, 8, 32).unwrap())
+    }
+}
+
+#[test]
+fn image_masks_stencil_from_asset_or_fall_back_to_shape() {
+    let frame = Frame { x: 0., y: 0., width: 16., height: 16. };
+    let surface = Surface { width: 16., height: 16., scale: 1., effects: true };
+    let mut scene = Scene::default();
+    scene.masks.push(MaskOperand::Image {
+        name: "mask".into(),
+        slice: Some("stretch".into()),
+        asset_scale: None,
+        fallback: Some(MaskKind::Circle),
+    });
+    scene.commands = [
+        Step::Group {
+            effect: Effect::Mask { kind: MaskKind::Image, bounds: frame, operand: 0, stencil: u32::MAX },
+            end: 2,
+        },
+        Step::Fill {
+            shell: Shell { frame, radii: [0.; 4], smooth: false },
+            color: [1., 0., 0., 1.],
+        },
+    ]
+    .map(|step| Item { element: 0, instance: 0, step })
+    .into();
+
+    let with_image = MaskImageResources {
+        mask: Some(ImageAsset {
+            handle: 3,
+            size: Size { width: 8., height: 8. },
+            tint: None,
+            time: 0.,
+            grows: 1.,
+            viewport: None,
+        }),
+    };
+    let masked = SceneDrawing::new(&scene, frame, &with_image, &Display::default()).unwrap();
+    let masked_img = paint_with_pictures(
+        surface,
+        masked.list(),
+        RuntimeFrame { display: &masked.content, resources: &with_image },
+        None,
+        &with_image,
+    )
+    .unwrap();
+    assert_eq!(alpha_at(masked_img.bgra(), 16, 3, 8), 255);
+    assert_eq!(alpha_at(masked_img.bgra(), 16, 12, 8), 0);
+
+    let fallback = SceneDrawing::new(&scene, frame, &Resources, &Display::default()).unwrap();
+    assert!(matches!(fallback.list().layers, [Layer::RoundedClip(_)]));
+    let fallback_img = paint(surface, fallback.list(), &fallback.content).unwrap();
+    assert_eq!(alpha_at(fallback_img.bgra(), 16, 8, 8), 255);
+    assert_eq!(alpha_at(fallback_img.bgra(), 16, 0, 0), 0);
+
+    scene.masks[0] = MaskOperand::Image {
+        name: "mask".into(),
+        slice: None,
+        asset_scale: None,
+        fallback: None,
+    };
+    let open = SceneDrawing::new(&scene, frame, &Resources, &Display::default()).unwrap();
+    let open_img = paint(surface, open.list(), &open.content).unwrap();
+    assert_eq!(alpha_at(open_img.bgra(), 16, 0, 0), 255);
+}
+
+#[test]
+fn sweep_and_shimmer_masks_apply_horizontal_alpha_band() {
+    let frame = Frame { x: 0., y: 0., width: 40., height: 10. };
+    let surface = Surface { width: 40., height: 10., scale: 1., effects: true };
+    let mut scene = Scene::default();
+    scene.masks.push(MaskOperand::Sweep {
+        thinking: false,
+        band: Some(20.),
+        alpha: 0.2,
+        period: 1.0,
+    });
+    scene.mask_bands.push((
+        0,
+        MaskBand {
+            center: 20.,
+            reach: 10.,
+            middle: 0.2,
+            rest: 1.0,
+        },
+    ));
+    scene.commands = [
+        Step::Group {
+            effect: Effect::Mask { kind: MaskKind::Sweep, bounds: frame, operand: 0, stencil: u32::MAX },
+            end: 2,
+        },
+        Step::Fill {
+            shell: Shell { frame, radii: [0.; 4], smooth: false },
+            color: [1., 1., 1., 1.],
+        },
+    ]
+    .map(|step| Item { element: 0, instance: 0, step })
+    .into();
+
+    let swept = SceneDrawing::new(&scene, frame, &Resources, &Display::default()).unwrap();
+    let swept_img = paint(surface, swept.list(), &swept.content).unwrap();
+    assert_eq!(alpha_at(swept_img.bgra(), 40, 2, 5), 255);
+    assert_eq!(alpha_at(swept_img.bgra(), 40, 38, 5), 255);
+    assert!((45..=65).contains(&alpha_at(swept_img.bgra(), 40, 20, 5)));
+
+    scene.masks[0] = MaskOperand::Shimmer;
+    scene.mask_bands[0] = (
+        0,
+        MaskBand {
+            center: 20.,
+            reach: 10.,
+            middle: 1.0,
+            rest: 0.25,
+        },
+    );
+    scene.commands[0].step = Step::Group {
+        effect: Effect::Mask { kind: MaskKind::Shimmer, bounds: frame, operand: 0, stencil: u32::MAX },
+        end: 2,
+    };
+    let shimmer = SceneDrawing::new(&scene, frame, &Resources, &Display::default()).unwrap();
+    let shimmer_img = paint(surface, shimmer.list(), &shimmer.content).unwrap();
+    assert!(alpha_at(shimmer_img.bgra(), 40, 20, 5) > 240);
+    assert!((55..=75).contains(&alpha_at(shimmer_img.bgra(), 40, 2, 5)));
+    assert!((55..=75).contains(&alpha_at(shimmer_img.bgra(), 40, 38, 5)));
+}
+
+struct RowIconResources {
+    icon: Option<ImageAsset>,
+}
+
+impl Bindings for RowIconResources {
+    fn row_icon(&self, label: u32) -> Option<&ImageAsset> {
+        (label == 0).then_some(self.icon.as_ref()).flatten()
+    }
+}
+
+impl PictureSource for RowIconResources {
+    fn pixels(
+        &self,
+        handle: u32,
+        draw: &mut dyn FnMut(Bitmap<'_>) -> Result<(), PaintError>,
+    ) -> Result<(), PaintError> {
+        if handle != 4 {
+            return Ok(());
+        }
+        draw(Bitmap::new([[40, 220, 80, 255]; 8 * 8].as_flattened(), 8, 8, 32).unwrap())
+    }
+}
+
+#[test]
+fn row_label_icon_steps_fit_and_reject_text_labels() {
+    let viewport = Frame { x: 0., y: 0., width: 24., height: 16. };
+    let label_frame = Frame { x: 4., y: 4., width: 16., height: 8. };
+    let surface = Surface { width: 24., height: 16., scale: 1., effects: true };
+    let mut scene = Scene::default();
+    scene.row_labels.push(RowLabel {
+        text: "icon".into(),
+        size: None,
+        color: [1.; 4],
+        opacity: 0.5,
+        flipped: false,
+    });
+    scene.commands = [Step::RowLabel {
+        label: 0,
+        frame: label_frame,
+    }]
+    .map(|step| Item { element: 0, instance: 0, step })
+    .into();
+
+    let with_icon = RowIconResources {
+        icon: Some(ImageAsset {
+            handle: 4,
+            size: Size { width: 8., height: 8. },
+            tint: None,
+            time: 0.,
+            grows: 1.,
+            viewport: None,
+        }),
+    };
+    let drawn = SceneDrawing::new(&scene, viewport, &with_icon, &Display::default()).unwrap();
+    let img = paint_with_pictures(
+        surface,
+        drawn.list(),
+        RuntimeFrame { display: &drawn.content, resources: &with_icon },
+        None,
+        &with_icon,
+    )
+    .unwrap();
+    assert!((120..=136).contains(&alpha_at(img.bgra(), 24, 12, 8)));
+    assert_eq!(alpha_at(img.bgra(), 24, 5, 8), 0);
+
+    let missing = SceneDrawing::new(&scene, viewport, &Resources, &Display::default()).unwrap();
+    let missing_img = paint(surface, missing.list(), &missing.content).unwrap();
+    assert!(missing_img.bgra().iter().all(|&b| b == 0));
+
+    scene.row_labels[0].size = Some(13.);
+    assert_eq!(
+        SceneDrawing::new(&scene, viewport, &with_icon, &Display::default()).err(),
+        Some(Error::Effect)
+    );
+}
+
+
 
 

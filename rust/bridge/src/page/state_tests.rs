@@ -334,6 +334,56 @@ fn host_row_duration_applies_to_one_render_after_the_change() {
 }
 
 #[test]
+fn a_press_carries_its_anchor_before_an_opening_action_removes_it() {
+    extern "C" fn measure(_: u64, kind: u32, request: u64, _: usize) {
+        if kind == host::TEXT {
+            host::answer(request, Some(&[b"LPI1".to_vec(), list(&[int(30), int(18)])].concat()));
+        }
+    }
+    let config = commands(&[list(&[]), vec![7, 0, 0, 0, 0], vec![0], vec![2], text("rawInputs")]);
+    for (target, opens) in [
+        ("Rect().onTap { open = true }", false),
+        ("Rect().tapOnPress().onTap { open = true }", true),
+        ("Rect().tapOnPress().disabled(true).onTap { open = true }", true),
+        (r#"Button("Show") { open = true }.tapOnPress().disabled(true)"#, false),
+        ("Rect().tapOnPress().busy(true).onTap { open = true }", false),
+    ] {
+        let document = motion_tests::test_document(&format!(r#"state open = false
+        ZStack {{
+            if !open {{
+                {target}.frame(width: 100, height: 30).id("opener")
+            }}
+        }}"#));
+        let answer = open_hosted(Some(&document), 2, Some(&config), host::Asker::new(0, measure));
+        assert_eq!(answer.state, crate::DONE, "{target}");
+        let id = answer.id;
+        let surface = list(&[100, 80, 1, 1, 1, 0, 0, 0].map(int));
+        ask(id, &[text("render"), surface, list(&[])]).expect(target);
+        let handle = crate::find::<super::PageHandle>(id).unwrap();
+        let (rect, identity) = {
+            let mut guard = handle.lock().unwrap();
+            let page = &mut guard.as_mut().unwrap().page;
+            let at = page.named_instance("opener").expect(target);
+            (page.control_frame(at).unwrap(), page.snapshot().unwrap().session.instances()[at as usize].identity.0)
+        };
+        let x = num(rect.x + rect.width / 2.);
+        let y = num(rect.y + rect.height / 2.);
+        let event = list(&[int(0), x.clone(), y.clone(), int(1)]);
+        let result = ask(id, &[text("pointerDown"), event, x, y, int(0), num(3.), vec![2], int(3), int(0)]).expect(target);
+        let size = u32::from_le_bytes(result[..4].try_into().unwrap()) as usize;
+        let anchor = &result[4..4 + size];
+        assert_eq!(!anchor.is_empty(), opens, "{target}");
+        if opens {
+            assert_eq!(&anchor[..8], &identity.to_le_bytes());
+            assert_eq!(&anchor[44..52], &rect.width.to_le_bytes());
+            assert_eq!(&anchor[52..60], &rect.height.to_le_bytes());
+        }
+        assert_eq!(handle.lock().unwrap().as_ref().unwrap().page.named_instance("opener").is_none(), opens, "{target}");
+        assert!(crate::free(id));
+    }
+}
+
+#[test]
 fn a_press_on_a_spacer_row_draws_and_releases_the_wave_without_a_native_layer() {
     extern "C" fn call(_: u64, _: u32, _: u64, _: usize) {}
     let document = motion_tests::test_document(r##"

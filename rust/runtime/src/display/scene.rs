@@ -271,6 +271,8 @@ pub struct Scene {
     #[cfg(test)]
     pub(crate) skip_keep: bool,
     #[cfg(test)]
+    visited: Vec<u32>,
+    #[cfg(test)]
     pub(crate) skip_fast_replica: bool,
 }
 
@@ -577,6 +579,8 @@ impl Scene {
         self.guarded_before = self.guarded;
         (self.guarded, self.focused_field_seen, self.overflow, self.depth) = (false, false, false, 0);
         (self.breaks, self.kept) = (0, 0);
+        #[cfg(test)]
+        self.visited.clear();
         self.kept_ranges.clear();
         (self.wake, self.due) = (None, f64::INFINITY);
     }
@@ -1349,8 +1353,8 @@ impl PageLayout {
         self.native_loops && kind == Kind::Particles && self.limits == super::MotionLimits::TRUSTED && emitter.loops_image()
     }
 
-    pub fn draws_static_meter(&self, element: u32) -> bool {
-        self.effects.get(&element).and_then(|fx| fx.radial()).is_some_and(|meter| meter.draws_static_paths())
+    pub fn meter_needs_host(&self, element: u32) -> bool {
+        self.effects.get(&element).and_then(|fx| fx.radial()).is_some_and(|meter| meter.uses_host_mask())
     }
 
     pub fn draws_particles(&self, element: u32) -> bool {
@@ -1827,7 +1831,24 @@ impl Traversal<'_> {
         }
     }
 
+    #[cold]
+    fn compose_cut(&mut self, e: u32, cut: Frame, scope: &Scope<'_>, grid: Grid, into: &mut Scene) {
+        let Self::Layout(page) = self else { return };
+        let outer = page.row_moves.cut.replace(e);
+        let frame = Frame { x: cut.x + scope.origin[0], y: cut.y + scope.origin[1], ..cut };
+        let (above, instance) = (into.open.len(), page.instance_of(e));
+        Pen { element: e, instance, unseen: false, into }.open(Effect::Clip(Shell { frame, radii: [0.; 4], smooth: false }));
+        self.compose(e, &Scope { clip: crossing(frame, scope.clip), ..*scope }, grid, into);
+        Pen { element: e, instance, unseen: false, into }.close(above);
+        if let Self::Layout(page) = self {
+            page.row_moves.cut = outer;
+        }
+    }
+
     fn compose(&mut self, e: u32, scope: &Scope<'_>, grid: Grid, into: &mut Scene) {
+        if scope.transforms && let Some(cut) = self.slid_cut(e) {
+            return self.compose_cut(e, cut, scope, grid, into);
+        }
         let node = self.layout.tree.n(e);
         let (kind, own, leaf, name) = (node.kind, node.frame, node.kids.count == 0, node.name);
         if self.layout.tree.style(e).has(flag::HIDDEN) {
@@ -1889,6 +1910,8 @@ impl Traversal<'_> {
 
     #[allow(clippy::too_many_arguments)]
     fn compose_body(&mut self, e: u32, kind: Kind, own: Frame, leaf: bool, name: u32, scope: &Scope<'_>, grid: Grid, into: &mut Scene) {
+        #[cfg(test)]
+        into.visited.push(e);
         if let Self::Layout(page) = self && page.tilts.aims() && name != NIL {
             let frame = Frame { x: own.x + scope.origin[0], y: own.y + scope.origin[1], ..own };
             page.tilts.aim(name, frame, scope.transform());
@@ -2291,7 +2314,6 @@ impl Traversal<'_> {
             || self.tabs.shows(e)
             || self.tabs.element() == Some(e)
             || !self.watched.is_empty() && self.swaps_children(e)
-            || !self.poses.is_empty() && self.poses.contains_key(&e)
             || self.matching.named(e)
             || effects.is_some_and(|fx| {
                 fx.strays() || fx.shimmer().is_some() || fx.wallpaper().is_some() || fx.spaced().is_some()

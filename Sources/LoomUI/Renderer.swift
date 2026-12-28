@@ -3084,7 +3084,7 @@ final class Renderer: LoomPageLayers, LoomRaisedWalk {
         }
         if bits.contains(.effects) { applyEffects(l, e, s) }
         if bits.contains(.vector) { applyVector(l, e) }
-        if bits.contains(.surface) { applySurface(l, e) }
+        if bits.contains(.surface) { applySurface(l, e, backdrop: (hostView as? LoomView)?.rustPage?.isLive != true) }
         if let member = l.surface?.hostedGlass, member.refreshPlacement, let tier = member.group {
             placeGlassMember(member, in: tier)
         }

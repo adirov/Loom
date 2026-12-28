@@ -83,6 +83,14 @@ final class RustHeldSwipesTests: XCTestCase {
         }
     }
 
+    func testRowsThatComeAndGoAreHeardBesideSwipesInRustAsInSwift() throws {
+        let heard = ".onAppear { log = log + \"a\" + str(i) }.onDisappear { log = log + \"d\" + str(i) }"
+        let acts = side(75, -14) + [lift] + rests(30) + [press(270, 75), release(270, 75)] + rests(30) + [wheel(125, 0, -200), wheel(125, 0, -170), rest] + side(125, 9, 5) + [lift] + rests(6) + [wheel(125, 0, 90)] + rests(4)
+        for modifier in [drag, view, ".reveal(\(Self.options)) { log = log + str(i) + action }"] {
+            try compare(rows(modifier + heard), acts, pictures: [4, 8, 12, 38, 42, 46, 74, 78, 84])
+        }
+    }
+
     func testAPressOnAButtonAnswersOnceForTheRightRow() throws {
         let open = side(75, -14) + [lift] + rests(30)
         try compare(rows(), open + [press(270, 75), rest, move(100, 75), rest, move(270, 75), rest, release(270, 75)] + rests(30) + [press(270, 75), release(270, 75), rest], pictures: [40, 42, 44, 46, 50], directions: [false, true])

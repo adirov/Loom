@@ -5,6 +5,7 @@ use super::style::flag;
 use super::tree::{EMPTY_REVEAL, Kind, NIL};
 use super::window::{built_row, furthest, position, split};
 use crate::identity::InstanceId;
+use crate::model::NodeId;
 use crate::session::{Event, Session};
 use crate::values::Result;
 use loom_motion::{Curve, Flight, Jump, NavigationPlan, REVEAL_DURATION, clamped, slide_curve};
@@ -38,6 +39,7 @@ pub(super) struct Flights {
     pending: Vec<(ScrollRequest, Option<InstanceId>)>,
     moving: Vec<Motion>,
     kept: Vec<InstanceId>,
+    focused: Option<InstanceId>,
     pub built: bool,
     jumped: bool,
 }
@@ -219,6 +221,10 @@ impl PageLayout {
         self.flights.moving.iter().find(|m| m.scroll == id).map(|m| m.flight.to)
     }
 
+    pub(crate) fn keep_focused(&mut self, id: Option<InstanceId>) {
+        self.flights.focused = id;
+    }
+
     pub(super) fn keep_targets(&mut self) {
         let Flights { moving, kept, .. } = &mut self.flights;
         kept.clear();
@@ -228,7 +234,7 @@ impl PageLayout {
     pub(super) fn kept_elements_into(&self, kept: &mut Vec<u32>) {
         kept.clear();
         let dragged = self.row_drag.as_deref().map(|drag| drag.id());
-        for &id in self.flights.kept.iter().chain(&dragged) {
+        for &id in self.flights.kept.iter().chain(&dragged).chain(&self.flights.focused) {
             let mut e = self.live(id).unwrap_or(NIL);
             while e != NIL && !kept.contains(&e) {
                 kept.push(e);
@@ -339,6 +345,28 @@ impl PageLayout {
         self.flights.built = true;
         let made = self.live(list).and_then(|e| built_row(&self.layout.tree, e, row));
         Ok(made.map(|e| self.identity(e)))
+    }
+
+    pub(crate) fn build_rows_with_fields(&mut self, session: &mut Session<'_>) -> Result<bool> {
+        let mut builds = false;
+        let mut index = 0;
+        while let Some(&list) = self.lists.get(index) {
+            index += 1;
+            let id = self.identity(list);
+            let Some((count, now)) = session.lazy_rows(id) else { continue };
+            let holds_fields = || session.list_node(id).is_some_and(|node| {
+                session.document().tree.finds(NodeId(node), |node| Kind::from_code(node.kind).is_some_and(Kind::is_input))
+            });
+            if now == (0..count) || self.host_rows(list).is_some() || !holds_fields() {
+                continue;
+            }
+            session.step(&[Event::RowsWith(id, 0..count, &[])])?;
+            self.note(session);
+            self.learn(session)?;
+            self.sync_rows(session)?;
+            builds = true;
+        }
+        Ok(builds)
     }
 
     fn pending_reveal(&mut self, list: u32) -> Option<u32> {

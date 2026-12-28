@@ -1439,7 +1439,7 @@ impl Presenter {
                 Step::Path { frame, .. }
                 | Step::Content(Op::Picture { frame, .. })
                 | Step::Fill { shell: Shell { frame, .. }, .. }
-                    if item.kind == Kind::RadialProgress as u8 && !s.layout.draws_static_meter(cmd.element) =>
+                    if item.kind == Kind::RadialProgress as u8 && s.layout.meter_needs_host(cmd.element) =>
                 {
                     if !native_controls.insert(cmd.element) {
                         continue;
@@ -2424,22 +2424,26 @@ impl Presenter {
                                 && !s.layout.indents_from_right(cmd.element) && !node.name.contains(['\n', '\r'])
                                 && let Some(resources) = labels.as_deref_mut()
                             {
-                                let count = match last(132) {
+                                let count = || match last(132) {
                                     Value::Int(n) => n.to_string(),
                                     Value::String(_) => text(132).to_owned(),
                                     _ => node.name.clone(),
                                 };
                                 let look = self.looks.of(&s, cmd.element, cmd.instance);
-                                if let Some(run) = self.counters.get(&s, resources, cmd.instance, &node.name, &count, look, scale)
+                                if let Some(run) = self.counters.get(&s, resources, cmd.instance, &node.name, count, look, scale)
                                     && run.fits(style)
                                 {
                                     node.children = tree.take_children();
-                                    for part in run.parts(style, resources, cmd.instance, node.identity) {
+                                    let mut names = std::mem::take(&mut tree.labels);
+                                    node.name.clear();
+                                    names.push(std::mem::take(&mut node.name));
+                                    for part in run.parts(style, resources, cmd.instance, node.identity, &mut names) {
                                         let part = part?;
                                         let (place, id) = reserve(part.identity, part.style.kind)?;
                                         tree.add(id, part, place);
                                         node.children.push(id);
                                     }
+                                    tree.labels = names;
                                     *style = Style { kind: 5, frame: style.frame, ..Style::default() };
                                     style.args[0] = 1.;
                                     node.resource = 0;
@@ -2778,7 +2782,13 @@ impl Presenter {
             }
             if matches!(style.kind, 9..=13 | 29 | 40 | 41 | DISPLACEMENT) {
                 style.args[5] = scale;
-                node.look = self.looks.of(&s, cmd.element, cmd.instance);
+                if style.kind == 40 && matches!(Kind::from_code(item.kind), Some(Kind::Text | Kind::Image))
+                    && let Some(resources) = labels.as_deref_mut()
+                {
+                    (node.resource_instance, node.look) = resources.panel(s.session, cmd.instance)?;
+                } else {
+                    node.look = self.looks.of(&s, cmd.element, cmd.instance);
+                }
             }
             let blend = match cmd.step {
                 Step::Group { effect: Effect::Transform(_) | Effect::Project { .. }, end: stop } => scene.commands[i + 1..]
@@ -3469,6 +3479,28 @@ fn an_outside_shimmer_has_one_square_band_and_a_separate_corner_path() {
     let corners = nodes().find(|n| n.style.kind == 20).unwrap();
     assert_eq!(corners.style.flags & 6, 6);
     assert_eq!(corners.style.color, [1., 0., 0., 1.]);
+    assert!(crate::free(page));
+}
+
+#[test]
+fn animated_media_meters_draw_their_own_progress_without_a_host_control() {
+    use crate::page::{Output, host::tests::hosted_document, motion_tests, step};
+
+    let page = motion_tests::hosted(hosted_document(&motion_tests::test_document(r#"
+        VStack {
+            RadialProgress("remote", progress: 0).frame(width: 40, height: 40)
+            RadialProgress("fetching", progress: 0.6, lineWidth: 4, force: true)
+                .color(.accent).frame(width: 40, height: 40)
+        }
+    "#), 1));
+    assert_eq!(step(page, Some(&motion_tests::packet(None, None)), Output::Advance).state, crate::DONE);
+    let mut presenter = Presenter::default();
+    let tree = crate::page::with_display(page, |s, labels| presenter.collect_frame(s, 2., &mut None, Some(labels)))
+        .flatten().unwrap();
+    let nodes = || tree.nodes.iter().map(|(_, n)| n);
+    assert!(!nodes().any(|n| n.style.kind == 13));
+    assert!(nodes().any(|n| n.instance == 1 && n.style.kind == VECTOR_BITMAP && n.path.len() > 0));
+    assert!(nodes().any(|n| n.instance == 2 && n.style.kind == VECTOR_BITMAP && n.style.args[0] == 4.));
     assert!(crate::free(page));
 }
 

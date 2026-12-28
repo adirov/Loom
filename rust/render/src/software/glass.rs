@@ -3,10 +3,10 @@ use crate::{
     Frame,
     geometry::{Affine, Edges},
     glass::{Frost, frost_step},
-    list::{Error, Glass, Quad},
+    list::{BoxShape, Error, Glass, Quad},
     picture_layer::{CornerClip, PictureLayer},
 };
-use loom_pixels::{Blur, Image, blur, bytes, polygon_coverage};
+use loom_pixels::{Area, Blur, Image, blur, bytes, polygon_coverage};
 
 impl Painter<'_> {
     pub(super) fn glass(
@@ -22,9 +22,8 @@ impl Painter<'_> {
             self.box_shadow(image, shadow, clip)?;
         }
         if self.effects
-            && !self.flat_frost
             && let Some(frost) = glass.frost
-            && self.frost(image, glass.panel, frost, clip)?
+            && self.frost(image, glass.panel.shape, frost, clip)?
         {
             if glass.panel.border > 0. && glass.panel.border_color & 255 != 0 {
                 self.quad(image, Quad { color: 0, ..glass.panel }, clip)?;
@@ -34,7 +33,24 @@ impl Painter<'_> {
         self.quad(image, glass.panel, clip)
     }
 
-    fn backdrop(&self, image: &PictureLayer, box_rect: Edges) -> Result<Option<PictureLayer>, PaintError> {
+    fn screen(&self) -> Option<Edges> {
+        let mut behind = self.behind?;
+        let mut place = behind.place;
+        while let Some(parent) = behind.parent {
+            place = place.then(parent.place);
+            behind = parent;
+        }
+        let whole = edges(behind.layer.area()).points(1.);
+        let seen = Edges::frame(place.inverse()?.bounds(whole));
+        Some(Edges {
+            left: seen.left.round(),
+            top: seen.top.round(),
+            right: seen.right.round(),
+            bottom: seen.bottom.round(),
+        })
+    }
+
+    fn below(&self, image: &PictureLayer, box_rect: Edges) -> Result<Option<PictureLayer>, PaintError> {
         let mut chain = Vec::new();
         let mut to_ancestor = Affine::IDENTITY;
         let mut cursor = self.behind;
@@ -75,29 +91,28 @@ impl Painter<'_> {
         Ok(Some(merged))
     }
 
-    fn frost(
+    pub(super) fn frost(
         &self,
         image: &mut PictureLayer,
-        panel: Quad,
+        shape: BoxShape,
         frost: Frost,
         clip: Edges,
     ) -> Result<bool, PaintError> {
-        let shape = self.shape(panel.shape)?;
-        let area = image.area().clone();
-        let whole = Edges {
-            left: area.columns.start as f64,
-            top: area.rows.start as f64,
-            right: area.columns.end as f64,
-            bottom: area.rows.end as f64,
-        };
-        let box_rect = shape.rect.intersect(whole);
+        if self.flat_frost {
+            return Ok(false);
+        }
+        let shape = self.shape(shape)?;
+        let mut box_rect = shape.rect.intersect(edges(image.area()));
+        if let Some(screen) = self.screen() {
+            box_rect = box_rect.intersect(screen);
+        }
         let part = clip.intersect(box_rect);
         if !part.positive() {
             return Ok(true);
         }
         let merged;
         let backdrop = if self.behind.is_some() {
-            let Some(layer) = self.backdrop(image, box_rect)? else {
+            let Some(layer) = self.below(image, box_rect)? else {
                 return Ok(false);
             };
             merged = layer;
@@ -141,8 +156,10 @@ impl Painter<'_> {
                 }
             }
         }
+        let first = (box_rect.top - shape.rect.top) as f32;
+        let whole = (shape.rect.bottom - shape.rect.top) as f32;
         let level_at = |sy: usize| {
-            crate::glass::fade_level(edge, (sy as f32 + 0.5) * step as f32, height as f32)
+            crate::glass::fade_level(edge, first + (sy as f32 + 0.5) * step as f32, whole)
         };
         if sigma > 0. {
             if edge == 0. {
@@ -169,21 +186,23 @@ impl Painter<'_> {
         let bright = frost.brightness as f32;
         for (sy, row) in pixels.chunks_exact_mut(sw * 4).enumerate() {
             let level = level_at(sy);
+            let shown = level.max((sigma / step as f32 * level).min(1.));
             for pixel in row.as_chunks_mut::<4>().0 {
                 let denom = pixel[3].max(1e-6);
                 let [b, g, r] = [pixel[0] / denom, pixel[1] / denom, pixel[2] / denom];
+                let alpha = pixel[3] * shown;
                 let gray = r * 0.2126 + g * 0.7152 + b * 0.0722;
                 let shade = |c: f32, o: f32, d: f32, t: f32| {
                     let v = (gray + (c - gray) * sat + bright).clamp(0., 1.);
                     let v = v + (o - v) * oa;
                     let v = v + (v.min(d) - v) * da;
-                    c + (v + (t - v) * ta - c) * level
+                    (c + (v + (t - v) * ta - c) * level) * alpha
                 };
                 *pixel = [
                     shade(b, ob, db, tb),
                     shade(g, og, dg, tg),
                     shade(r, or, dr, tr),
-                    1.,
+                    alpha,
                 ];
             }
         }
@@ -219,6 +238,15 @@ impl Painter<'_> {
         }
         image.composite(&layer, 1.)?;
         Ok(true)
+    }
+}
+
+fn edges(area: &Area) -> Edges {
+    Edges {
+        left: area.columns.start as f64,
+        top: area.rows.start as f64,
+        right: area.columns.end as f64,
+        bottom: area.rows.end as f64,
     }
 }
 

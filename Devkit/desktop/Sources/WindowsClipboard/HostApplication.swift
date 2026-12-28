@@ -37,6 +37,12 @@ struct HostWindowControl {
         loom_host_activate_main()
         return true
     }
+    #if os(Windows)
+    var isInFront: () -> Bool = loom_window_in_front
+    #else
+    var isInFront = { false }
+    #endif
+    var later: (@escaping () -> Void) -> Void = { DispatchQueue.main.async(execute: $0) }
     var hide: () -> Void = loom_host_hide
     var quit: () -> Void = {
         loom_host_quit()
@@ -121,9 +127,14 @@ final class WindowsHostApplication: WindowsWindowWatchHost {
             return
         }
         if event == .minimization, !state.isMinimized { isHiding = false }
-        application?.update(active: state.isKey, hidden: isHiding && state.isMinimized)
+        if !state.isMinimized, !state.isKey, application?.isActive == true { control.later { [weak self] in self?.settle() } } else { settle() }
         if event == .occlusion { application?.occlusionChanged() }
         loom_host_signal()
+    }
+
+    private func settle() {
+        let state = window?.watch.state
+        application?.update(active: state?.isKey == true || control.isInFront(), hidden: isHiding && state?.isMinimized == true)
     }
 
     func activate(force: Bool) -> Bool {

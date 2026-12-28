@@ -1881,6 +1881,83 @@ fn a_picture_without_pixels_is_prepared_again_in_every_frame() {
 }
 
 #[test]
+fn a_fixed_picture_is_kept_until_its_row_changes() {
+    use loom_render::runtime::{PageEvent, SlotId, StateInput};
+
+    let _guard = media::tests::exclusive();
+    crate::desktop::text::tests::install_bundled();
+    let bytes = kept_page(include_str!("../runtime/tests/fixtures/kept-pose.txt"));
+    let KeptRows { mut page, mut surface, mut native, mut host, .. } = KeptRows::open(&bytes, 0);
+    HOST_IMAGES.with_borrow_mut(|host| host.shared = shared_image(90));
+    let mut state = [false, false, false, false, true];
+    let mut offset = 0.;
+    let mut capture = Capture::open(100., 200., 1.).unwrap();
+    let mut removed = false;
+    for (tick, change) in [
+        "rtl", "still", "offset", "still", "turn", "still", "opacity", "still", "theme", "still",
+        "scale", "still", "font", "still", "direction", "still", "scroll", "still", "remove", "return", "still",
+    ].into_iter().enumerate() {
+        surface.now = (tick + 1) as f64 / 60.;
+        let mut distance = 0.;
+        let slot = match change {
+            "offset" => Some(0),
+            "turn" => Some(1),
+            "opacity" => Some(2),
+            "font" => Some(3),
+            "remove" | "return" => Some(4),
+            _ => None,
+        };
+        match change {
+            "rtl" | "direction" => surface.right_to_left = !surface.right_to_left,
+            "theme" => surface.dark = true,
+            "scale" => {
+                surface.grid.backing = 2.;
+                capture = Capture::open(100., 200., 2.).unwrap();
+            }
+            "scroll" => distance = 7.,
+            _ => {}
+        }
+        let event = slot.map(|i| {
+            state[i] = !state[i];
+            PageEvent::Set(SlotId(i as u32), StateInput::Bool(state[i]))
+        });
+        offset += distance;
+        let scroll = Scroll { instance: page.scroll_instance(None).unwrap(), distance };
+        let shown = page.step(event.as_slice(), &[scroll], surface, &mut host).unwrap();
+        let mut start = PageSurface { now: 0., ..surface };
+        start.grid.backing = 3. - surface.grid.backing;
+        let mut measure = DesktopMeasurer::new(surface.grid.backing);
+        let mut fresh = Page::open_bytes(&bytes, Trust::App, &[], &[], start, &mut measure).unwrap();
+        fresh.set_scene_only(true);
+        removed |= change == "remove";
+        if removed {
+            fresh.step(&[PageEvent::Set(SlotId(4), StateInput::Bool(false))], &[], start, &mut measure).unwrap();
+        }
+        let events: Vec<_> = state.iter().enumerate().map(|(i, &v)| PageEvent::Set(SlotId(i as u32), StateInput::Bool(v))).collect();
+        let scroll = Scroll { instance: fresh.scroll_instance(None).unwrap(), distance: offset };
+        let reference = fresh.step(&events, &[scroll], surface, &mut measure).unwrap();
+        let drawing = shown.display.drawing().unwrap();
+        let expected = reference.display.drawing().unwrap();
+        assert_eq!(expected.kept_commands(), 0);
+        assert_eq!(drawing.commands, expected.commands, "{tick} {change}");
+        let picture_kept = drawing.kept_since(drawing.turn() - 1).iter().any(|range| {
+            drawing.commands[range.first as usize..(range.first + range.count) as usize].iter()
+                .any(|c| shown.layout.layout.tree.n(c.element).kind == loom_render::Kind::Image)
+        });
+        assert_eq!(picture_kept, change == "still", "{tick} {change}");
+        let mut other = NativePage::default();
+        let mut clean = Capture::open(100., 200., surface.grid.backing as f32).unwrap();
+        let [actual, wanted] = [(&shown, &mut native, &mut capture), (&reference, &mut other, &mut clean)].map(|(snapshot, native, target)| {
+            let scene = native.proof_scene(snapshot).unwrap();
+            target.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+            target.expose().unwrap()
+        });
+        assert!(actual == wanted, "{tick} {change}");
+    }
+    media::named_pictures::loom_host_page_image_source(None);
+}
+
+#[test]
 fn a_page_with_rows_from_the_frame_before_looks_like_a_drawn_one() {
     use loom_render::runtime::{PageEvent, SlotId, StateInput};
     struct Shown<'a> {

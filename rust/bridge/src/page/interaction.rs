@@ -99,8 +99,8 @@ fn field(live: &mut super::LivePage, question: &[Input<'_>]) -> Option<Vec<u8>> 
     let host = TYPING.get()?;
     let mut w = frame::Writer(b"LPU1".to_vec());
     let rows = (host.rows)(live.page.snapshot().ok()?.layout);
-    let frame = |units| {
-        let Frame { x, y, width, height } = rows.frame(units);
+    let frame = |units, upstream| {
+        let Frame { x, y, width, height } = rows.frame(units, upstream);
         [x, y, width, height]
     };
     match question {
@@ -113,9 +113,9 @@ fn field(live: &mut super::LivePage, question: &[Input<'_>]) -> Option<Vec<u8>> 
             for number in [edit.anchor() as u32, edit.caret() as u32, marked[0], marked[1], edit.undo_depth() as u32] {
                 w.u32(number)?;
             }
-            w.floats(&frame(edit.selection()))?;
+            w.floats(&frame(edit.selection(), edit.upstream))?;
         }
-        &[start, end] => w.floats(&frame(integer(start)?..integer(end)?))?,
+        &[start, end] => w.floats(&frame(integer(start)?..integer(end)?, false))?,
         &[x, y, Input::Null] => w.count((host.spot)(live.page.snapshot().ok()?.layout, point(x, y)?, false)?)?,
         _ => return None,
     }
@@ -145,7 +145,7 @@ fn type_into(live: &mut super::LivePage, input: Typed<'_>, surface: Surface) -> 
     if live.metrics.missing {
         return None;
     }
-    if let Some(Press { point, word, extends }) = press {
+    if let Some(Press { point, word, extends }) = press.filter(|_| outcome.handled) {
         live.page.press_field(room, focused, !word, surface.now);
         if let Some(offset) = host.and_then(|host| (host.spot)(live.page.snapshot().ok()?.layout, point, word)) {
             let input = if extends && !word { Typed::Reach(offset) } else { Typed::Caret { offset, word } };
@@ -248,6 +248,7 @@ pub(super) fn control(v: Input<'_>) -> Option<Control<'_>> {
         },
         &[Input::Int(4), Input::Text(key)] | &[Input::Int(4), Input::Text(key), Input::Bool(_)] if key.len() <= 128 => Control::Key(key),
         &[Input::Int(5), Input::Bool(forward)] => Control::Traverse { forward },
+        &[Input::Int(19)] => Control::RevealFocus,
         &[Input::Int(6), x, y, threshold] => Control::MovePress {
             point: point(x, y)?,
             threshold: scalar(threshold)?.max(0.),
@@ -696,6 +697,60 @@ mod tests {
     }
 
     #[test]
+    fn tapping_a_switch_in_a_tappable_row_keeps_the_chosen_side() {
+        use Input::{Bool, Int, Null};
+        use loom_runtime::display::Step;
+        let id = open(
+            r#"
+            state taps = 0
+            ZStack { Toggle(false).frame(width: 44, height: 24) }.onTap { taps = taps + 1 }
+        "#,
+        );
+        let knob = || {
+            crate::with_page_snapshot(id, |s| {
+                let drawing = s.display.drawing().unwrap();
+                drawing
+                    .commands
+                    .iter()
+                    .find_map(|cmd| match cmd.step {
+                        Step::Shadow { shell, .. } => Some(shell.frame.x),
+                        _ => None,
+                    })
+                    .unwrap()
+            })
+            .unwrap()
+        };
+        let start = knob();
+        for n in 1..=2 {
+            for event in [
+                &[Int(0), Int(100), Int(50), Int(1)][..],
+                &[Int(1), Int(100), Int(50), Null, Bool(false)],
+            ] {
+                let surface = [200, 100, 0, 1, 1, 4, 1, 1].map(Int);
+                let mut packet = b"LPI1".to_vec();
+                packet.extend(written(&[
+                    Input::List(&surface),
+                    Input::List(&[]),
+                    Input::List(&[Int(100), Int(50), Int(0)]),
+                    Input::List(&[Input::List(event)]),
+                ]));
+                let answer = dispatch(id, Some(&packet));
+                assert_eq!(answer.state, crate::DONE);
+                assert!(crate::free(answer.id));
+            }
+            crate::with_page_snapshot(id, |s| {
+                assert_eq!(
+                    s.session.values().text(s.session.state()[0]).unwrap(),
+                    n.to_string()
+                );
+            })
+            .unwrap();
+            assert_eq!(knob() - start, if n == 1 { 14. } else { 0. });
+        }
+        assert!(crate::free(id));
+    }
+
+    #[test]
     fn a_press_with_shift_on_the_track_of_a_scroll_bar_jumps() {
         let press = |modifiers: u32| {
             let id = open("ScrollView { Rect().frame(width: 200, height: 1000) }.fillWidth().fillHeight()");
@@ -785,6 +840,43 @@ mod tests {
     }
 
     #[test]
+    fn keyboard_taps_report_the_center_of_the_focused_view() {
+        let id = open(
+            r#"
+            state point = []
+            ZStack { Rect().frame(width: 80, height: 30).offset(x: 12, y: -7).onTap { point = [x, y, rootX, rootY, modifiers] } }
+        "#,
+        );
+        for event in [
+            [Input::Int(5), Input::Bool(true)],
+            [Input::Int(4), Input::Text("space")],
+        ] {
+            let surface = [200, 100, 0, 1, 1, 4, 1, 1].map(Input::Int);
+            let mut packet = b"LPI1\x06\x04\0\0\0".to_vec();
+            packet.extend(written(&surface));
+            packet.extend(written(&[]));
+            packet.extend(written(&[
+                Input::Int(9),
+                Input::Int(6),
+                Input::Int(SHIFT.into()),
+            ]));
+            packet.extend(b"\x06\x01\0\0\0");
+            packet.extend(written(&event));
+            let answer = dispatch(id, Some(&packet));
+            assert_eq!(answer.state, crate::DONE);
+            assert!(crate::free(answer.id));
+        }
+        crate::with_page_snapshot(id, |s| {
+            assert_eq!(
+                s.session.values().text(s.session.state()[0]).unwrap(),
+                "[40, 15, 112, 43, []]"
+            );
+        })
+        .unwrap();
+        assert!(crate::free(id));
+    }
+
+    #[test]
     fn a_key_scrolls_the_page_with_its_shift_and_its_repeats() {
         let id = open("ScrollView { Rect().frame(width: 200, height: 1000) }.fillWidth().fillHeight()");
         let press = |key: &[Input<'_>], modifiers: u32, reduces: i64| {
@@ -810,6 +902,47 @@ mod tests {
         assert_eq!(press(&[space, Input::Bool(false)], 0, reduces), (true, 228.));
         assert_eq!(press(&[Input::Text("left")], 0, 0), (false, 228.));
         assert!(crate::free(id));
+    }
+
+    #[test]
+    fn a_pointer_press_releases_keyboard_focus_unless_the_view_declines_it() {
+        use Input::{Bool, Int, Null, Text};
+        for (modifier, expected) in [("", "B"), (".takesFocus(false)", "BA")] {
+            let id = open(&format!(
+                r#"
+                state taps = ""
+                HStack(spacing: 0) {{
+                    Rect().frame(width: 100, height: 100).onTap {{ taps = taps + "A" }}
+                    Rect().frame(width: 100, height: 100).onTap {{ taps = taps + "B" }}{modifier}
+                }}
+            "#
+            ));
+            let send = |event: &[Input<'_>]| {
+                let surface = [200, 100, 0, 1, 1, 4, 1, 1].map(Int);
+                let mut packet = b"LPI1".to_vec();
+                packet.extend(written(&[
+                    Input::List(&surface),
+                    Input::List(&[]),
+                    Input::List(&[Int(150), Int(50), Int(0)]),
+                    Input::List(&[Input::List(event)]),
+                ]));
+                let answer = dispatch(id, Some(&packet));
+                assert_eq!(answer.state, crate::DONE);
+                assert!(crate::free(answer.id));
+            };
+            send(&[Int(5), Bool(true)]);
+            send(&[Int(0), Int(150), Int(50), Int(1)]);
+            send(&[Int(1), Int(150), Int(50), Null, Bool(false)]);
+            send(&[Int(4), Text("space")]);
+            crate::with_page_snapshot(id, |s| {
+                assert_eq!(
+                    s.session.values().text(s.session.state()[0]).unwrap(),
+                    expected
+                );
+            })
+            .unwrap();
+            assert!(crate::free(id));
+        }
     }
 
     #[test]

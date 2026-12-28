@@ -1,4 +1,4 @@
-use super::{PageHandle, find, frame::Writer, host, number};
+use super::{PageHandle, find, frame::Writer, host, input::integer, number, row_ways};
 use loom_runtime::{controls::Point, layout::tree::Kind, session::Input};
 
 fn hosted_editor(kind: u8) -> bool {
@@ -38,6 +38,11 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
             w.byte(if field { 2 } else { state })?;
         }
         [Input::Text("mediaSlots")] => super::media_slots::write(page, &mut w)?,
+        [Input::Text("visiblePlayback"), Input::List(players), x, y, width, height, Input::Int(owner), distance] => {
+            let viewport = loom_motion::Rect::new(number(x)?, number(y)?, number(width)?, number(height)?);
+            let slide = super::Slide { instance: u32::try_from(owner).ok()?, distance: number(distance)? };
+            super::media_slots::visible_playback(page, players, viewport, slide.scroll(), &mut w)?;
+        }
         [Input::Text("mediaInside"), target] => {
             let at = match target {
                 Input::Text(name) => page.named_instance(name)?,
@@ -238,6 +243,48 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
             page.position_pins(pins).ok()?;
             w.byte(1)?;
         }
+        [Input::Text("slideRows"), Input::List(slides)] => {
+            let (mut ways, mut moves) = (Vec::with_capacity(slides.len()), Vec::with_capacity(slides.len()));
+            for &slide in slides {
+                let Input::List(&[way, offset, fades, height, start, seconds, Input::Text(curve)]) = slide else { return None };
+                ways.push(way);
+                moves.push(loom_runtime::display::RowSlide {
+                    offset: match offset {
+                        Input::Null => None,
+                        Input::List(&[x, y]) => Some([number(x)?, number(y)?]),
+                        _ => return None,
+                    },
+                    fades: integer::<u8>(fades)? != 0,
+                    height: match height {
+                        Input::Null => None,
+                        height => Some(number(height)?),
+                    },
+                    start: number(start)?,
+                    curve: loom_motion::Curve::named(curve, number(seconds)?, 0.),
+                });
+            }
+            let rows = row_ways::rows(page, &ways)?;
+            page.slide_rows(rows.into_iter().zip(moves).filter_map(|(row, slide)| Some((row?, slide))));
+            w.byte(1)?;
+        }
+        [Input::Text("watchRow"), way] => {
+            let id = row_ways::rows(page, &[way])?.pop()??;
+            page.watch_leaving_row(id);
+            w.put(&id.0.to_le_bytes())?;
+        }
+        [Input::Text("fadeRow"), Input::Int(id), x, y, start, seconds] => {
+            let id = loom_runtime::identity::InstanceId(id as u64);
+            page.fade_leaving_row(id, [number(x)?, number(y)?], number(start)?, number(seconds)?);
+            w.byte(1)?;
+        }
+        [Input::Text("dropRows"), Input::List(ids)] => {
+            let ids = ids.iter().map(|&id| match id {
+                Input::Int(id) => Some(loom_runtime::identity::InstanceId(id as u64)),
+                _ => None,
+            }).collect::<Option<Vec<_>>>()?;
+            page.drop_leaving_rows(ids);
+            w.byte(1)?;
+        }
         [Input::Text("captureMoves"), slot, field, Input::List(keys)] => {
             live.moves.capture(page, slot, field, keys, &mut w)?;
         }
@@ -399,6 +446,11 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
                 return None;
             }
             write_target(session, at, &mut w)?;
+        }
+        [Input::Text("popoverAnchor"), Input::Text(id), scroll, distance] => {
+            let slide = super::interaction::slide(scroll, distance)?.map(|(instance, distance)| loom_runtime::page::Scroll { instance, distance });
+            let f = page.slid_popover_anchor(id, slide).ok()??;
+            w.floats(&[f.x, f.y, f.width, f.height])?;
         }
         [Input::Text("hoverMoves"), x, y, scroll, distance] => {
             let point = Point { x: number(x)?, y: number(y)? };
@@ -809,7 +861,7 @@ fn close_record(out: &mut [u8], start: usize) -> Option<()> {
     Some(())
 }
 
-fn write_hit(page: &mut loom_runtime::page::Page<'_>, hit: loom_runtime::controls::hit::Hit, w: &mut Writer, with_segment: bool) -> Option<()> {
+pub(super) fn write_hit(page: &mut loom_runtime::page::Page<'_>, hit: loom_runtime::controls::hit::Hit, w: &mut Writer, with_segment: bool) -> Option<()> {
     let at = hit.instance;
     let frame = page.control_frame(at).ok()?;
     let session = page.snapshot().ok()?.session;
@@ -897,6 +949,24 @@ VStack(spacing: 0) {
 mod tests {
     use super::*;
     use crate::page::motion_tests::test_page;
+
+    #[test]
+    fn popover_anchor_follows_the_visible_slice_during_scroll() {
+        let id = test_page(r#"ScrollView {
+            VStack(spacing: 0) {
+                Rect().frame(width: 20, height: 20).id("target")
+                Rect().frame(width: 20, height: 240)
+            }
+        }.frame(width: 100, height: 80).id("list")"#);
+        let handle = find::<PageHandle>(id).unwrap();
+        let list = handle.lock().unwrap().as_ref().unwrap().page.named_instance("list").unwrap();
+        let anchor = |distance| query(id, &[Input::Text("popoverAnchor"), Input::Text("target"), Input::Int(list as i64), Input::Double(distance)])
+            .map(|rect| f64::from_le_bytes(rect[24..].try_into().unwrap()));
+        assert_eq!(anchor(0.), Some(20.));
+        assert_eq!(anchor(10.), Some(10.));
+        assert_eq!(anchor(25.), None);
+        assert!(crate::free(id));
+    }
 
     #[test]
     fn glass_press_stops_at_the_nearest_pane_or_the_first_transparent_branch() {
@@ -1070,6 +1140,27 @@ ScrollView {
         let layer = named("inside");
         let address = layer[8..].chunks_exact(4).map(|v| Input::Int(i64::from(u32::from_le_bytes(v.try_into().unwrap())))).collect::<Vec<_>>();
         assert_eq!(query(id, &[Input::Text("mediaInside"), Input::List(&address)]).unwrap(), slots("row"));
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn playback_follows_the_containing_row_not_the_media_or_another_row() {
+        let id = test_page(r#"VStack(spacing: 0) {
+            ZStack { Media("one").frame(width: 10, height: 10).id("a") }.frame(height: 40).id("row")
+            ZStack { Media("two").frame(width: 10, height: 10).id("b") }.frame(height: 40).id("row")
+        }"#);
+        let key = |name| {
+            let bytes = query(id, &[Input::Text("namedLayer"), Input::Text(name)]).unwrap();
+            i64::from_le_bytes(bytes[..8].try_into().unwrap())
+        };
+        let (a, b) = (key("a"), key("b"));
+        let keys = [Input::List(&[Input::Int(a), Input::Text("row")]), Input::List(&[Input::Int(b), Input::Text("row")])];
+        let frame = query(id, &[Input::Text("rect"), Input::Text("a"), Input::Bool(true)]).unwrap();
+        let top = f64::from_le_bytes(frame[8..16].try_into().unwrap()) - 15.;
+        let visible = |y| query(id, &[Input::Text("visiblePlayback"), Input::List(&keys), Input::Int(0), Input::Double(y), Input::Int(1000), Input::Int(1), Input::Int(0), Input::Int(0)]).unwrap();
+        assert_eq!(visible(top + 39.), a.to_le_bytes());
+        assert_eq!(visible(top + 40.), b.to_le_bytes());
+        assert!(visible(top + 80.).is_empty());
         assert!(crate::free(id));
     }
 

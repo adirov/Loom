@@ -5,6 +5,7 @@ import LoomCore
 extension Screen {
     static var rustKeys = ProcessInfo.processInfo.environment["TG_RUST_KEYS"] == "1"
     private static var rustField = (identity: [UInt8](), shown: RenderedField(session: .max - 1))
+    private(set) static var pressesRustField = false
     static var composesInRust: Bool { rustTypist != nil && rustField.shown.marked != nil }
 
     private static let rustKeyCodes: [String: Int] = [
@@ -47,34 +48,28 @@ extension Screen {
     }
 
     func pressRustField(_ p: CGPoint, clicks: Int, modifiers: UInt32) -> Bool {
-        guard Self.rustKeys else { return false }
-        let field = drawsRustPage && hostedPage != nil ? hit(p) { $0.kind == .textField && !$0.style.disabled }?.element : nil
-        if let typist = Self.rustTypist, typist !== self || field == nil {
+        Self.pressesRustField = false
+        guard Self.rustKeys, painter.bar.target(at: p, in: self) == nil, !hostKeepsFocus(at: p) else { return false }
+        if let typist = Self.rustTypist, typist !== self {
             typist.sendRust([[.int(16), .int(-1)]])
             Self.leaveRustField()
         }
-        guard let field else { return false }
-        var index = 0
-        func find(_ e: Element) -> Bool {
-            if e === field { return true }
-            if e.kind == .textField { index += 1 }
-            return e.children.contains(where: find)
-        }
-        guard find(runtime.root) else { return false }
+        guard drawsRustPage, hostedPage != nil else { return false }
         Self.rustTypingScreen = self
-        sendRust([[.int(16), .int(index), .double(Double(p.x)), .double(Double(p.y)), .int(clicks), .bool(modifiers & 1 != 0)]])
-        return true
+        Self.pressesRustField = sendRust([[.int(16), .null, .double(Double(p.x)), .double(Double(p.y)), .int(clicks), .bool(modifiers & 1 != 0)]])
+        return Self.pressesRustField
     }
 
     private static func leaveRustField() {
         rustTypingScreen = nil
+        guard !rustField.identity.isEmpty else { return }
         rustField = ([], RenderedField(session: rustField.shown.session))
         RenderWindows.current.publish(RenderedField(session: 0))
     }
 
     func rustKey(_ name: String, modifiers: UInt32, window: (() -> Bool)?) {
         if !Self.composesInRust, window?() == true { return }
-        if name == "tab" { return sendRust([[.int(5), .bool(modifiers & 1 == 0)]]) }
+        if name == "tab" { return _ = sendRust([[.int(5), .bool(modifiers & 1 == 0)], [.int(19)]]) }
         guard let code = Self.rustKeyCodes[name] else { return }
         var flags = 0
         if modifiers & 1 != 0 { flags |= 1 << 17 }
@@ -97,15 +92,17 @@ extension Screen {
         }
     }
 
-    private func sendRust(_ events: [[Value]]) {
+    @discardableResult
+    private func sendRust(_ events: [[Value]]) -> Bool {
         defer { redraw() }
-        guard let data = hostedPage?.send(events, at: .zero, modifiers: 0), data.count > 4, events.first?.first != .int(5) else { return }
+        guard let data = hostedPage?.send(events, at: .zero, modifiers: 0), data.count > 4, events.first?.first != .int(5) else { return false }
         let flags = data[4]
         var answer = RustAnswer(data: data, at: 5)
         if flags & 2 != 0 { _ = Self.copyVisible(answer.string()) }
         if flags & 4 != 0 { _ = runtime.set(slot: answer.number(), .string(answer.string())) }
         if flags & 8 != 0 { Self.leaveRustField() } else { publishRustField() }
         if flags & 16 != 0 { returned?() }
+        return flags & 1 != 0
     }
 }
 

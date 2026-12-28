@@ -6,9 +6,12 @@ use super::{
 };
 use loom_runtime::{
     controls::{
+        Point,
+        batch::Input as PageInput,
         caret_places::CaretPlaces,
         input_keys::{System, code},
-        typing::{Row, Rows, Typed},
+        typing::{Press, Row, Rows, Typed},
+        wheel::Phase,
     },
     layout::{box_model::Size, tree::Kind},
     model::Frame,
@@ -37,6 +40,18 @@ fn rows(lines: &Lines) -> Rows {
 }
 
 impl Held {
+    fn open(event: &Event, system: System) -> Self {
+        let [width, height] = ["width", "height"].map(|side| event.number(side).unwrap());
+        let surface = Surface { viewport: Size { width, height }, accessibility: true, now: event.at, ..Surface::default() };
+        Self { screen: Screen::open(&compile(event.list("loom")), surface), system, rows: Rows::default() }
+    }
+
+    fn built_rows(&self) -> (std::ops::Range<u32>, Vec<u32>) {
+        let session = self.screen.session();
+        let list = session.instances().iter().find(|node| session.lazy_rows(node.identity).is_some()).unwrap().identity;
+        (session.lazy_rows(list).unwrap().1, session.retained_rows(list).unwrap().to_vec())
+    }
+
     fn send(&mut self, input: Typed<'_>) {
         let Screen { page, surface, .. } = &mut self.screen;
         let outcome = page.type_into(input, &Text, &self.rows, self.system, *surface, &mut Host).unwrap();
@@ -58,6 +73,7 @@ impl Held {
 
     fn perform(&mut self, event: &Event) {
         let text = || event.text("text").unwrap();
+        let point = || Point { x: event.number("x").unwrap(), y: event.number("y").unwrap() };
         match event.kind.as_str() {
             "open" | "wait" => {}
             "set" => {
@@ -95,6 +111,30 @@ impl Held {
                     self.send(Typed::Key { code: arrow, letter: None, flags: flags(self.system, &["shift"]) });
                 }
             }
+            "down" => {
+                self.screen.input(PageInput::ClickPress { point: point(), clicks: 1 });
+                let press = Press { point: point(), word: false, extends: event.has("modifiers", "shift") };
+                self.send(Typed::Focus(None, Some(press)));
+            }
+            "up" => {
+                self.screen.input(PageInput::Release { point: point(), window_local: None, cancelled: false });
+            }
+            "wheel" => {
+                self.screen.input(PageInput::Wheel {
+                    point: point(),
+                    dx: 0.,
+                    dy: event.number("dy").unwrap(),
+                    phase: Phase::None,
+                    momentum: Phase::None,
+                    precise: true,
+                    modifiers: 0,
+                    inverted: false,
+                });
+            }
+            "key" if event.text("key") == Some("tab") => {
+                let forward = !event.has("modifiers", "shift");
+                self.screen.inputs(&[PageInput::Traverse { forward }, PageInput::RevealFocus]);
+            }
             "key" => {
                 let name = event.text("key").unwrap();
                 let held: Vec<_> = ["shift", "ctrl", "alt"].into_iter().filter(|key| event.has("modifiers", key)).collect();
@@ -107,6 +147,9 @@ impl Held {
 
     fn state(&self) -> Vec<(String, String)> {
         let mut values = Vec::new();
+        let focused = self.screen.page.snapshot().unwrap().layout.focused_field().map(|(_, field)| field.identity);
+        let focused = focused.and_then(|identity| self.screen.id(self.screen.find(identity)?));
+        values.extend(focused.map(|id| ("focus", id)));
         if let Some(edit) = self.screen.page.field_edit() {
             values.push(("text", quoted(edit.text())));
             values.push(("selection", format!("{} {}", edit.anchor(), edit.caret())));
@@ -123,21 +166,19 @@ fn play(name: &str, system: System) {
     let mut held: Option<Held> = None;
     let compared = |line: &str| {
         let key = line.split(' ').next().unwrap_or_default();
-        key.starts_with("reads.") || ["text", "selection", "marked", "undo", "redo"].contains(&key)
+        let is_list = name == "typing-list";
+        key.starts_with("reads.") && !(is_list && line.ends_with("\"\"")) || is_list && key == "focus" || ["text", "selection", "marked", "undo", "redo"].contains(&key)
     };
     let result = replay_only(name, compared, |event| {
         if event.kind == "open" {
-            let [width, height] = ["width", "height"].map(|side| event.number(side).unwrap());
-            let surface = Surface { viewport: Size { width, height }, accessibility: true, now: event.at, ..Surface::default() };
-            let screen = Screen::open(&compile(event.list("loom")), surface);
-            held = Some(Held { screen, system, rows: Rows::default() });
+            held = Some(Held::open(event, system));
         }
         let held = held.as_mut().unwrap();
         held.screen.surface.now = event.at;
         held.perform(event);
         let text = held.screen.page.field_edit().map_or("", |edit| edit.text()).to_owned();
         held.rows = rows(&Lines::new(&text, &event.measured));
-        State { happened: Vec::new(), values: held.state().into_iter().filter(|(key, _)| compared(key)).collect() }
+        State { happened: Vec::new(), values: held.state().into_iter().filter(|(key, value)| compared(&format!("{key} {value}"))).collect() }
     });
     println!("{name}, {system:?}: {} sequences, {} states", result.sequences, result.states);
     let unexpected = recording::unexpected(name, &result.differences, include_str!("known-held.txt"));
@@ -167,6 +208,24 @@ recorded! {
     focus "typing-focus" Windows Linux;
     page "typing-page" Windows Linux;
     rows_around_the_field "typing-rows" Windows Linux;
+    rows_of_a_list "typing-list" Windows Linux;
     keys_of_windows "typing-keys-windows" Windows;
     keys_of_linux "typing-keys-linux" Linux;
+}
+
+#[test]
+fn a_field_that_is_away_keeps_its_row_alone() {
+    let mut held = None;
+    replay_only("typing-list", |_| false, |event| {
+        if event.kind == "open" {
+            held = Some(Held::open(event, System::Linux));
+        }
+        let held = held.as_mut().unwrap();
+        held.screen.surface.now = event.at;
+        held.perform(event);
+        held.screen.step(&[]);
+        let (range, kept) = held.built_rows();
+        assert!(range.len() <= 24 && kept.len() <= 1, "{event:?}: {range:?} {kept:?}");
+        State::default()
+    });
 }

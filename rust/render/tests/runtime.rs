@@ -7066,7 +7066,7 @@ fn a_press_that_scales_dims_or_colours_stays_with_the_page() {
         let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
         let _ = page.snapshot().unwrap();
         let point = Point { x: 50., y: 50. };
-        assert_eq!(page.needs_platform_pointer(point, true).unwrap(), !press.is_empty());
+        assert!(!page.needs_platform_pointer(point, true).unwrap(), "{press}");
         assert!(!page.needs_platform_pointer(point, false).unwrap());
     }
     for (inside, style, belongs) in [
@@ -7075,9 +7075,9 @@ fn a_press_that_scales_dims_or_colours_stays_with_the_page() {
         (String::new(), ".pressScale(0.9)".into(), false),
         (String::new(), r##".pressColor("#ff0000").hoverColor("#00ff00")"##.into(), false),
         (r##".pressTint("#ff0000")"##.into(), String::new(), false),
-        (".onTap { }".into(), String::new(), true),
-        (String::new(), format!(".backdrop({glass})"), true),
-        (format!(".backdrop({touched})"), String::new(), true),
+        (".onTap { }".into(), String::new(), false),
+        (String::new(), format!(".backdrop({glass})"), false),
+        (format!(".backdrop({touched})"), String::new(), false),
     ] {
         let bytes = compiled(&format!(
             "ZStack {{ Rect().frame(width: 20, height: 20){inside} }}.frame(width: 100, height: 100).onTap {{ }}{style}"

@@ -353,7 +353,8 @@ impl ScenePaths {
                         MaskKind::Content => group.split = Some(stencil as usize),
                         _ => (),
                     }
-                } else if let Some((_, stencil)) = extra_stencils.next_if(|(index, _)| *index == at) {
+                }
+                if let Some((_, stencil)) = extra_stencils.next_if(|(index, _)| *index == at) {
                     group.stencil = stencil.clone();
                 }
                 stack.push(group);

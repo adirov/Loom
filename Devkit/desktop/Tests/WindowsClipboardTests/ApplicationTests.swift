@@ -10,17 +10,20 @@ import WinSDK
 #endif
 
 final class ApplicationTests: XCTestCase {
+    private let watch = WindowsWindowWatch(.init(foreground: true, shown: true))
     private var report: (UInt64) -> Void = { _ in }
     private var end: () -> Void = {}
     private var refresh: () -> Void = {}
     private var isAllowed = true
+    private var isInFront = false
+    private var pending: [() -> Void]?
     private var requests: [String] = []
     private var flashes: [WindowsTaskbarFlash] = []
     private var events: [PlatformApplicationEvent] = []
 
     private func run(watching watch: WindowsWindowWatch? = nil, _ body: @escaping (WindowsHostApplication, WindowsApplication) throws -> Void) {
         var control = HostWindowControl(observe: { (self.report, self.end) = ($0, $1) }, activate: { self.requests.append("activate \($0)"); return self.isAllowed },
-                                        hide: { self.requests.append("hide") }, quit: { self.requests.append("quit") })
+                                        isInFront: { self.isInFront }, later: { self.pending?.append($0) ?? $0() }, hide: { self.requests.append("hide") }, quit: { self.requests.append("quit") })
         if let watch { (control.watch, control.refresh) = ({ _ in watch }, { _ in self.refresh() }) }
         let taskbar = Taskbar(badge: WindowsTaskbarBadge { $1(true) }) { self.flashes.append($0) }
         let host = WindowsHostApplication(base: Platform.current.application, makeStatusItem: nil, appearance: nil, taskbar: taskbar, control: control)
@@ -42,7 +45,6 @@ final class ApplicationTests: XCTestCase {
     }
 
     func testTheApplicationFollowsItsWindow() {
-        let watch = WindowsWindowWatch(.init(foreground: true, shown: true))
         run(watching: watch) { [self] host, application in
             XCTAssertFalse(application.isActive || application.isVisible)
             report(7)
@@ -51,7 +53,7 @@ final class ApplicationTests: XCTestCase {
             watch.update(.init(foreground: false, shown: true))
             XCTAssertTrue(!application.isActive && application.isVisible)
             XCTAssertEqual(take(), [.didFinishLaunching, .didBecomeActive, .didChangeOcclusionState, .willResignActive, .didResignActive])
-            refresh = { watch.update(.init(foreground: false, shown: true, occluded: true)) }
+            refresh = { self.watch.update(.init(foreground: false, shown: true, occluded: true)) }
             report(7)
             XCTAssertTrue(host.windows.count == 1 && host.windows.first === window)
             XCTAssertFalse(application.isVisible || application.isHidden)
@@ -60,6 +62,22 @@ final class ApplicationTests: XCTestCase {
         XCTAssertEqual(take(), [.willTerminate])
         watch.update(.init(foreground: true, shown: true))
         XCTAssertTrue(events.isEmpty)
+    }
+
+    func testTheApplicationStaysActiveWhileTheFrontMovesBetweenItsWindows() {
+        run(watching: watch) { [self] _, application in
+            report(7)
+            for front in [true, false] {
+                _ = take()
+                pending = []
+                watch.update(.init(foreground: true, shown: true))
+                watch.update(.init(foreground: false, shown: true, dpi: front ? 144 : 96))
+                XCTAssertTrue(application.isActive)
+                isInFront = front
+                pending?.forEach { $0() }
+                XCTAssertEqual(take(), front ? [] : [.willResignActive, .didResignActive])
+            }
+        }
     }
 
     func testTheEndOfTheSessionIsReportedOnce() {
@@ -73,7 +91,6 @@ final class ApplicationTests: XCTestCase {
     }
 
     func testOnlyAWindowThatTheAppMinimizedIsHidden() {
-        let watch = WindowsWindowWatch(.init(foreground: true, shown: true))
         run(watching: watch) { [self] _, application in
             let shown = WindowsWindowWatch.Snapshot(foreground: true, shown: true)
             let minimized = WindowsWindowWatch.Snapshot(foreground: false, shown: true, minimized: true)
@@ -108,7 +125,6 @@ final class ApplicationTests: XCTestCase {
     }
 
     func testTheKeyWindowIsWatchedUntilItCloses() {
-        let watch = WindowsWindowWatch(.init(foreground: true, shown: true))
         run(watching: watch) { [self] host, application in
             report(7)
             let key = try XCTUnwrap(application.keyWindow)
@@ -132,7 +148,6 @@ final class ApplicationTests: XCTestCase {
     }
 
     func testAnObservationCancelledOnAnotherThreadEndsOnTheMainThread() {
-        let watch = WindowsWindowWatch(.init(foreground: true, shown: true))
         run(watching: watch) { [self] host, _ in
             report(7)
             let window = try XCTUnwrap(host.windows.first as? WindowsParentWindow)

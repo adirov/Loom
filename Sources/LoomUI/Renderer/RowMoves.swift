@@ -138,6 +138,7 @@ extension Painter {
 
 extension Screen {
     public func shownFrame(of row: Element) -> (frame: CGRect, isClipped: Bool) {
+        wakeHostedPage()
         let frame = window(row).bounds(CGRect(origin: .zero, size: row.frame.size)), height = painter.rowMoves.pose(of: row, at: clock.now)?.height, shift = rowShift(of: row)
         return (CGRect(x: frame.minX + shift.x, y: frame.minY + shift.y, width: frame.width, height: height ?? frame.height), height != nil)
     }
@@ -155,12 +156,34 @@ extension Screen {
     public func moveRow(_ row: Element, by offset: CGPoint?, fades: Bool, from height: CGFloat?, duration: Double, curve: String) {
         if offset != nil, let scroll = sequence(first: row, next: \.parent).first(where: { $0.kind.isScroll }) { painter.animations.shifts[ObjectIdentifier(scroll)]?.slid = .zero }
         painter.rowMoves.add(row, offset: offset, fades: fades, height: height, duration: duration, curve: curve, at: clock.now)
+        #if os(Linux) || os(Windows)
+        if drawsRustPage { hostedPage?.slide(row, by: offset, fades: fades, from: height, duration: duration, curve: curve, at: clock.now) }
+        #endif
         if !painter.rowMoves.isEmpty { loom_host_redraw() }
     }
 
-    public func ghost(of row: Element) -> AnyObject? { FlightPicture.taken(of: row, in: self) }
-    public func removeGhosts(_ ids: Set<AnyHashable>) { painter.rowMoves.removeGhosts(ids) }
+    public func ghost(of row: Element) -> AnyObject? {
+        #if os(Linux) || os(Windows)
+        if drawsRustPage, let ghost = hostedPage?.ghost(of: row) { return ghost }
+        #endif
+        return FlightPicture.taken(of: row, in: self)
+    }
+
+    public func removeGhosts(_ ids: Set<AnyHashable>) {
+        painter.rowMoves.removeGhosts(ids)
+        #if os(Linux) || os(Windows)
+        hostedPage?.removeGhosts(ids)
+        #endif
+    }
+
     public func fade(_ ghost: AnyObject, as id: AnyHashable, in frame: CGRect, duration: Double) {
+        #if os(Linux) || os(Windows)
+        if let ghost = ghost as? RustHostedPage.RowGhost {
+            hostedPage?.fade(ghost, as: id, at: frame.origin, duration: duration, start: clock.now)
+            loom_host_redraw()
+            return
+        }
+        #endif
         guard let picture = ghost as? FlightPicture else { return }
         painter.rowMoves.add(picture, as: id, in: frame, duration: duration, at: clock.now)
         loom_host_redraw()

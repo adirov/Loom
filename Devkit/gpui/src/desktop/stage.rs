@@ -927,7 +927,7 @@ impl Item {
         };
         match &self.shape {
             Shape::Quad(bounds, radii, Fill::Solid(color), edges, _) => {
-                color.a >= 1. && *radii == Corners::default() && *edges == Edges::default() && spans(settled(keep_thin(*bounds, scale), scale))
+                color.a >= 1. && bounds.size.height + px(2.) >= viewport.size.height && *radii == Corners::default() && *edges == Edges::default() && spans(settled(keep_thin(*bounds, scale), scale))
             }
             Shape::Image(draw) => {
                 draw.opacity >= 1. && draw.radii == Corners::default() && media::is_opaque(&draw.data)

@@ -1149,7 +1149,11 @@ public final class DesktopStage: LoomWindowSystem {
         if LoomFont.source == nil { LoomFont.source = DesktopFonts() }
         #endif
         if LoomPictureBackends.current == nil { LoomPictureBackends.current = PicturePixels() }
-        if let palette = try? Palette(file: nil, name: "Day") { LoomTextShapers.current = LabelShaper(palette) }
+        shapeAgain()
+        loom_host_on_fonts {
+            DesktopStage.shapeAgain()
+            RenderWindows.redraw()
+        }
         LoomHostMotion.now = { Shot.uptime + RenderWindows.ahead }
         LoomHostMotion.onNeedsFrame = { RenderWindows.redraw() }
         LoomHostMotion.onNeedsWindowFrame = { RenderWindows.redraw($0) }
@@ -1160,6 +1164,10 @@ public final class DesktopStage: LoomWindowSystem {
         LoomRedrawMarks.show = { loom_show_damage($0) }
         LoomModalMorph.beep = { Screen.beep() }
         LoomModalMorph.arrowCursor = { RenderWindows.current.show(cursor: UInt32(LOOM_CURSOR_ARROW)) }
+    }
+
+    static func shapeAgain() {
+        if let palette = try? Palette(file: nil, name: "Day") { LoomTextShapers.current = LabelShaper(palette) }
     }
 
     private static var stages = LoomWeakSet<DesktopStage>()

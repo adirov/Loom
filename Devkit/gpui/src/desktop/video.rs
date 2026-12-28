@@ -1,4 +1,5 @@
 mod cut;
+mod tag;
 
 use loom_win32_shell::hello::ensure_apartment;
 use safer_ffi::prelude::*;
@@ -65,6 +66,12 @@ struct Waiting {
     deferral: MediaStreamSourceSampleRequestDeferral,
 }
 
+const COLORS: [u32; 4] = [
+    MFVideoPrimaries_BT709.0.cast_unsigned(),
+    MFVideoTransFunc_709.0.cast_unsigned(),
+    MFVideoTransferMatrix_BT709.0.cast_unsigned(),
+    MFNominalRange_16_235.0.cast_unsigned(),
+];
 const LUMA: [i32; 3] = [11_966, 40_254, 4_064];
 const BLUE: [i32; 3] = [-6_596, -22_189, 28_785];
 const RED: [i32; 3] = [28_784, -26_145, -2_639];
@@ -143,22 +150,10 @@ fn profile(format: LoomVideoFormat) -> Result<MediaEncodingProfile> {
     for (key, value) in [
         (CODECAPI_AVEncMPVGOPSize, format.key_interval),
         (CODECAPI_AVEncMPVDefaultBPictureCount, 0),
-        (
-            MF_MT_VIDEO_PRIMARIES,
-            MFVideoPrimaries_BT709.0.cast_unsigned(),
-        ),
-        (
-            MF_MT_TRANSFER_FUNCTION,
-            MFVideoTransFunc_709.0.cast_unsigned(),
-        ),
-        (
-            MF_MT_YUV_MATRIX,
-            MFVideoTransferMatrix_BT709.0.cast_unsigned(),
-        ),
-        (
-            MF_MT_VIDEO_NOMINAL_RANGE,
-            MFNominalRange_16_235.0.cast_unsigned(),
-        ),
+        (MF_MT_VIDEO_PRIMARIES, COLORS[0]),
+        (MF_MT_TRANSFER_FUNCTION, COLORS[1]),
+        (MF_MT_YUV_MATRIX, COLORS[2]),
+        (MF_MT_VIDEO_NOMINAL_RANGE, COLORS[3]),
     ] {
         properties.Insert(key, &PropertyValue::CreateUInt32(value)?)?;
     }
@@ -206,7 +201,7 @@ fn encode(
     }
 }
 
-pub(super) fn to_new_file(path: &str, fill: impl FnOnce(&IRandomAccessStream) -> Result<()>) -> Result<()> {
+pub(super) fn to_new_file(path: &str, fill: impl FnOnce(&IRandomAccessStream) -> Result<[u32; 4]>) -> Result<()> {
     ensure_apartment();
     let stream = FileRandomAccessStream::OpenWithOptionsAsync(
         &HSTRING::from(path),
@@ -217,11 +212,16 @@ pub(super) fn to_new_file(path: &str, fill: impl FnOnce(&IRandomAccessStream) ->
     .join()?;
     let result = fill(&stream);
     let closed = stream.cast::<IClosable>().and_then(|stream| stream.Close());
-    let result = result.and(closed);
-    if result.is_err() {
-        let _ = fs::remove_file(path);
+    match result.and_then(|colors| closed.map(|()| colors)) {
+        Ok(colors) => {
+            let _ = tag::tell_colors(path, colors);
+            Ok(())
+        }
+        Err(error) => {
+            let _ = fs::remove_file(path);
+            Err(error)
+        }
     }
-    result
 }
 
 fn weighed(color: [i32; 3], weights: [i32; 3], base: i32, shift: u32) -> u8 {
@@ -290,7 +290,9 @@ pub fn loom_video_start(
     let started = thread::Builder::new()
         .name("loom-video".into())
         .spawn(move || {
-            let result = to_new_file(&path, |stream| encode(id, stream, format, wanted));
+            let result = to_new_file(&path, |stream| {
+                encode(id, stream, format, wanted).map(|()| COLORS)
+            });
             exports().remove(&id);
             finished(id, result.is_ok());
         })

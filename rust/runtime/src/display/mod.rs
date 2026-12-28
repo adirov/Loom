@@ -78,6 +78,8 @@ pub use element_transition::{Departure, ExitGroups, Exits, ExitPlacementSample, 
 pub use keyframes::{ExitOpacity, ExitScale, TextReveal};
 pub(crate) use element_transition::Partings;
 pub(crate) use row_moves::RowMoves;
+mod row_slides;
+pub use row_slides::RowSlide;
 pub use motion::{ExitColor, ExitSlides, Slid, SlidSides};
 pub use voice_blob::LeavingWave;
 mod keyframes;

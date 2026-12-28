@@ -1,9 +1,9 @@
 use super::{LoomBridgeAnswer, bytes, frame::Writer, host::Asker, library::Library, list, packet};
 use loom_runtime::{
     binary::DecodeProfile,
-    document::{Document, decode},
+    document::{Document, Instruction, decode},
     model::ExprId,
-    session::expression,
+    session::{Input, expression},
 };
 use std::sync::Arc;
 
@@ -35,12 +35,25 @@ pub(crate) fn evaluate(
             let &[slots, locals] = list(values)? else {
                 return None;
             };
+            let slots = list(slots)?;
+            let locals = list(locals)?;
+            let code = program.program.expressions.get(expr as usize)?.slice(&program.program.instructions)?;
+            if app && slots.len() == program.slots.len() && locals.len() <= 255
+                && let [Instruction::Slot(index)] = code
+                && let value @ Input::List(items) = *slots.get(index.0 as usize)?
+                && items.len() > loom_runtime::values::COLLECTION_LIMIT
+            {
+                let mut out = Writer(Vec::new());
+                out.count(1)?;
+                super::library::input(&mut out, value)?;
+                return Some(out.0);
+            }
             let environment = Arc::new(Library::hosted(asker, false)).environment();
             expression::evaluate(
                 &program,
                 ExprId(expr),
-                list(slots)?,
-                list(locals)?,
+                slots,
+                locals,
                 environment,
                 app,
                 |values, result, work| {
@@ -106,6 +119,18 @@ mod tests {
         }
         assert!(free(program.id));
         assert_eq!(prepare(0, &source[..8]).state, REFUSED_ANSWER.state);
+    }
+
+    #[test]
+    fn an_app_can_read_its_whole_row_source_across_the_expression_limit() {
+        let program = prepare(0, &test_document("state rows = []\nText(text: rows)"));
+        let asker = Asker::new(program.id, ask);
+        let rows = vec![Int(17); loom_runtime::values::COLLECTION_LIMIT + 1];
+        let args = input(&[List(&[List(&rows)]), List(&[])]);
+        assert_eq!(evaluate(program.id, 0, false, Some(&args), asker).state, REFUSED_ANSWER.state);
+        let bytes = take(evaluate(program.id, 0, true, Some(&args), asker));
+        assert_eq!(&bytes[4..], &input(&rows)[4..]);
+        assert!(free(program.id));
     }
 
     #[test]

@@ -96,6 +96,13 @@ pub struct Glass {
     pub panel: Quad,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct Backdrop {
+    pub shape: BoxShape,
+    pub frost: crate::glass::Frost,
+    pub plate: Glass,
+}
+
 pub use loom_runtime::model::Trust;
 
 pub fn blur_radius(points: f64, trust: Trust) -> f64 {
@@ -148,6 +155,10 @@ pub enum Layer {
         mode: u32,
         linear: bool,
     },
+    AlphaFilter {
+        bounds: Frame,
+        filter: crate::silhouette::Silhouette,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -159,6 +170,7 @@ pub enum Command {
     Text(u32),
     Picture(u32),
     Glass(u32),
+    Backdrop(u32),
     GradientPicture(u32),
     Group { layer: u32, children: u32 },
 }
@@ -176,6 +188,7 @@ pub struct DisplayList<'a> {
     pub pictures: &'a [Picture],
     pub sampling: crate::sampling::Sampling,
     pub glass: &'a [Glass],
+    pub backdrops: &'a [Backdrop],
     pub gradients: &'a [GradientPicture],
     pub layers: &'a [Layer],
     pub stops: &'a [ColorStop],
@@ -309,6 +322,15 @@ impl DisplayList<'_> {
                             offset.iter().all(|v| v.is_finite()) && sigma.is_finite() && sigma >= 0.
                         }
                         Layer::Blur(sigma) => sigma.is_finite() && sigma >= 0.0,
+                        Layer::AlphaFilter { bounds, filter } => {
+                            frame_ok(bounds)
+                                && filter.radius.is_finite()
+                                && filter.blur.is_finite()
+                                && filter.blur >= 0.0
+                                && filter.gain.is_finite()
+                                && filter.bias.is_finite()
+                                && filter.tint.iter().all(|v| v.is_finite())
+                        }
                     }
                 }
                 Command::Path(i) => {
@@ -357,6 +379,12 @@ impl DisplayList<'_> {
                     glass.program.slice(self.programs).ok_or(Error::Index)?;
                     glass.frost.is_none_or(crate::glass::Frost::valid)
                         && self.quad_ok(glass.panel, &mut stop_work)?
+                }
+                Command::Backdrop(i) => {
+                    let backdrop = self.backdrops.get(i as usize).ok_or(Error::Index)?;
+                    shape_ok(backdrop.shape)
+                        && backdrop.frost.valid()
+                        && self.quad_ok(backdrop.plate.panel, &mut stop_work)?
                 }
             };
             if !valid {

@@ -1,4 +1,4 @@
-use super::{LoomVideoFormat, profile, to_new_file};
+use super::{LoomVideoFormat, profile, tag, to_new_file};
 use loom_win32_shell::hello::ensure_apartment;
 use safer_ffi::prelude::*;
 use std::{
@@ -184,6 +184,7 @@ fn movie(path: &str) -> Result<Movie> {
     let video = clip.GetVideoEncodingProperties()?;
     let (rate, tags) = (video.FrameRate()?, video.Properties()?);
     let is_small = video.Height()? <= TALLEST_BT601;
+    let mut told = tag::told_colors(path).unwrap_or_default().into_iter();
     let orientation = file.Properties()?.GetVideoPropertiesAsync()?.join()?.Orientation()?;
     let movie = Movie {
         width: video.Width()? as f32,
@@ -192,7 +193,8 @@ fn movie(path: &str) -> Result<Movie> {
         duration: clip.OriginalDuration()?.Duration,
         colors: COLORS.map(|(key, large, small)| {
             let tag = tags.Lookup(key).and_then(|tag| tag.cast::<IPropertyValue>()?.GetUInt32());
-            tag.ok().filter(|tag| *tag > 0).unwrap_or(if is_small { small } else { large }.cast_unsigned())
+            let tags = [tag.unwrap_or_default(), told.next().unwrap_or_default()];
+            tags.into_iter().find(|tag| *tag > 0).unwrap_or(if is_small { small } else { large }.cast_unsigned())
         }),
         is_sideways: matches!(orientation, VideoOrientation::Rotate90 | VideoOrientation::Rotate270),
     };
@@ -356,7 +358,7 @@ fn run(id: u32, prepared: &PrepareTranscodeResult) -> Result<()> {
     if is_stopped(id) { Err(E_ABORT.into()) } else { Ok(()) }
 }
 
-fn cut(id: u32, source: &str, output: &IRandomAccessStream, view: LoomVideoView, range: LoomVideoRange) -> Result<()> {
+fn cut(id: u32, source: &str, output: &IRandomAccessStream, view: LoomVideoView, range: LoomVideoRange) -> Result<[u32; 4]> {
     let movie = movie(source)?;
     let length = range.end - range.start;
     if !view.is_valid(&movie) || range.start < 0 || length <= 0 || range.end > movie.duration || range.max_bytes <= 0 {
@@ -370,8 +372,8 @@ fn cut(id: u32, source: &str, output: &IRandomAccessStream, view: LoomVideoView,
         let format = LoomVideoFormat { width: view.out_width, height: view.out_height, rate, rate_base, bit_rate: bit_rate as u32, key_interval: (rate / rate_base).max(1), hevc: false };
         run(id, &prepare(&movie, source, output, format, view, range)?)?;
         let size = output.Size()?;
-        if size <= range.max_bytes.cast_unsigned() {
-            return Ok(());
+        if size + tag::SIZE <= range.max_bytes.cast_unsigned() {
+            return Ok(movie.colors);
         }
         bit_rate *= range.max_bytes as f64 / size as f64 * ROOM;
         rewind(output)?;

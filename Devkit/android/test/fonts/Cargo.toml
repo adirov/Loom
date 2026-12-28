@@ -1,0 +1,21 @@
+[package]
+name = "loom-android-fonts-tests"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dev-dependencies]
+anyhow = "1"
+futures = "0.3"
+gpui = { git = "https://github.com/TelegramMessenger/gpui", rev = "b8cb314f951d0af6695afbded1b4b763563e7b74", default-features = false, features = ["test-support"] }
+gpui_renderer_wgpu = { git = "https://github.com/TelegramMessenger/gpui", rev = "b8cb314f951d0af6695afbded1b4b763563e7b74" }
+icu_locale_core = "2.4"
+icu_locale_fallback = "2.4"
+log = "0.4"
+memmap2 = "0.9"
+skrifa = "0.40"
+sys-locale = "0.3"
+unicode-script = "0.5"
+unicode-segmentation = "1"
+
+[workspace]

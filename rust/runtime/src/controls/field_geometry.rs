@@ -202,8 +202,9 @@ impl<S: ShapedField> FieldGeometry for FieldLayout<'_, S> {
             })
             .map_or_else(
                 || {
+                    let ends_line = self.edit.upstream && unit == self.edit.caret();
                     self.lines
-                        .partition_point(|r| r.start <= byte)
+                        .partition_point(|r| r.start < byte || r.start == byte && !ends_line)
                         .saturating_sub(1)
                 },
                 |s| s.line,
@@ -484,6 +485,12 @@ mod tests {
                 },
             ]
         );
+        let mut ended = edit.clone();
+        ended.select(2, 2);
+        ended.upstream = true;
+        let l = FieldLayout { edit: &ended, ..l };
+        assert_eq!(l.caret(2, None), Frame { x: 6., y: 0., width: 1., height: 8. });
+        assert_eq!(l.caret(4, None).y, 8.);
     }
 
     #[test]

@@ -943,7 +943,7 @@ impl PageLayout {
             if !calm {
                 self.begin_openings(session, viewport);
             }
-            let mut releases = !calm;
+            let mut releases = !calm && !self.keeps_rows;
             let mut has_asked = calm;
             for round in 0..SETTLING_ROUNDS {
                 if !has_asked {

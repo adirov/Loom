@@ -1,10 +1,11 @@
-import CLoomBridge
 import CLoomMacDisplay
 import Foundation
 import LoomBridge
 import LoomCore
 
-extension TextSystem {
+protocol LoomRustMeasurer: AnyObject { func measurement(_ kind: UInt32, _ request: LoomRustReader, keeping kept: LoomRustSpans?) -> [UInt8]? }
+
+extension TextSystem: LoomRustMeasurer {
     private static let hostKey = "Loom.OffscreenHost"
     private static let ask: LoomRustAsk = { _, kind, request, length in
         guard let (text, environment) = Thread.current.threadDictionary[TextSystem.hostKey] as? (TextSystem, LoomEnvironment) else { return }
@@ -33,9 +34,7 @@ extension TextSystem {
         if size == nil { fields.append(.bool(true)) }
         let config = LoomRustPacket(.list(fields), compact: true).bytes
         let data = document.memoized("offscreenBytes") { [UInt8](document.withoutBehaviour().encoded()) }
-        guard let page = LoomRustHandle(LoomRustOpenPage(data, data.count, UInt32(trust.rawValue), config, config.count, 0, Self.ask)) else { return nil }
-        let query = LoomRustPacket(.list(request)).bytes
-        return withExtendedLifetime(page) { (try? loom_page_observe(page.id, query, query.count).bytes()).map { LoomRustReader($0) } }
+        return LoomRustHandle(LoomRustOpenPage(data, data.count, UInt32(trust.rawValue), config, config.count, 0, Self.ask))?.observe(request)
     }
 
     func measurement(_ kind: UInt32, _ request: LoomRustReader, keeping kept: LoomRustSpans? = nil) -> [UInt8]? {

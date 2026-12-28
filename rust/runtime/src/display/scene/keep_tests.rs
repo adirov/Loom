@@ -277,6 +277,29 @@ fn kept_scene_subtrees_match_fresh_across_non_dyadic_scrolls_and_updates() {
 }
 
 #[test]
+fn a_fixed_transform_is_skipped_while_another_row_animates() {
+    let bytes = hex_bytes(include_str!("../../../tests/fixtures/display-effects.txt"));
+    let (mut kept, mut fresh) = (Shown::open(&bytes, false), Shown::open(&bytes, true));
+    for shown in [&mut kept, &mut fresh] {
+        shown.draw(0.);
+    }
+    let turned = kept.scene.visited.iter().copied()
+        .find(|e| kept.page.poses.get(e).is_some_and(|pose| pose.rotation != 0.)).unwrap();
+    for tick in 1..=3 {
+        for shown in [&mut kept, &mut fresh] {
+            if tick == 3 {
+                shown.session.step(&[Event::Handler("change", &[])]).unwrap();
+            }
+            shown.draw(tick as f64 * FRAME);
+        }
+        assert_scenes_match(&kept.scene, &fresh.scene, "fixed transform");
+        assert!(fresh.scene.visited.contains(&turned));
+        let visits = kept.scene.visited.iter().filter(|&&e| e == turned).count();
+        assert_eq!(visits, usize::from(tick == 3), "tick {tick}");
+    }
+}
+
+#[test]
 fn rows_that_only_move_in_their_list_are_kept() {
     let bytes = hex_bytes(MOVES_PAGE);
     let (mut kept, mut fresh) = (Shown::open(&bytes, false), Shown::open(&bytes, true));

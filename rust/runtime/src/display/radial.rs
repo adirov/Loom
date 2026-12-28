@@ -87,9 +87,8 @@ impl super::Scene {
 }
 
 impl Meter {
-    pub(crate) fn draws_static_paths(&self) -> bool {
-        !self.animated && !self.twist && !self.holes.cutout && self.holes.badge.is_none()
-            && self.icon.is_none() && self.cancel.is_none()
+    pub(crate) fn uses_host_mask(&self) -> bool {
+        self.holes.cutout || self.holes.badge.is_some() || self.icon.is_some() || self.cancel.is_some()
     }
 
     pub fn read(values: Values<'_>, props: &[EvaluatedProperty]) -> Result<Self> {

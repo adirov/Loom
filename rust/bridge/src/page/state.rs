@@ -62,8 +62,7 @@ fn changed(out: &mut frame::Writer, session: &Session<'_>, slot: SlotId, known: 
     shared(out, values, value)
 }
 
-fn outcome(session: &Session<'_>, before: u64) -> Option<Vec<u8>> {
-    let mut out = frame::Writer(Vec::new());
+fn outcome(session: &Session<'_>, before: u64, mut out: frame::Writer) -> Option<Vec<u8>> {
     out.u32(session.animation_ms())?;
     out.floats(&[session.next_deadline().unwrap_or(f64::INFINITY)])?;
     let start = out.0.len();
@@ -81,9 +80,9 @@ fn outcome(session: &Session<'_>, before: u64) -> Option<Vec<u8>> {
     Some(out.0)
 }
 
-fn glass_press(page: &mut Page<'_>, point: loom_runtime::controls::Point, external: bool) -> Option<Vec<u8>> {
+fn glass_press(page: &mut Page<'_>, glass: loom_runtime::controls::page::GlassPress, external: bool) -> Option<Vec<u8>> {
     use loom_runtime::controls::page::GlassPress;
-    let (tag, at) = match page.glass_press(point).ok()? {
+    let (tag, at) = match glass {
         GlassPress::Nobody => return Some(vec![0]),
         GlassPress::Glass(at) => (1, at),
         GlassPress::Outside(at) if external => (2, at),
@@ -115,6 +114,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
             let before = session.revision();
             let mut drop_result = None;
             let mut pointer_result = None;
+            let mut prefix = frame::Writer(Vec::new());
             let mut revision_result = None;
             match *request {
                 [Input::Text(mode @ ("readShared" | "listCount")), index] => {
@@ -179,7 +179,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                         })
                         .ok()?;
                 }
-                [Input::Text(command @ ("pointer" | "pointerWithRipples")), event, wx, wy, mods, now, Input::Bool(buttons), threshold, age, ref external @ ..] if matches!(external, [] | [Input::Bool(_)]) => {
+                [Input::Text(command @ ("pointer" | "pointerWithRipples" | "pointerDown")), event, wx, wy, mods, now, Input::Bool(buttons), threshold, age, ref external @ ..] if matches!(external, [] | [Input::Bool(_)]) => {
                     use loom_runtime::controls::{Point, actions::Tap, batch::{Input as Control, TimedInput}, page::PointerRoute};
                     let event = super::interaction::control(event)?;
                     let point = match event {
@@ -196,9 +196,21 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                         None => PointerRoute::Page,
                     };
                     if route == PointerRoute::Platform { return None; }
-                    let glass = match event {
-                        Control::ClickPress { point, .. } => glass_press(&mut live.page, point, matches!(external, [Input::Bool(true)])),
-                        _ => None,
+                    let glass = if let Control::ClickPress { point, .. } = event {
+                        let (glass, opening) = live.page.press_targets(point).ok()?;
+                        if command == "pointerDown" {
+                            prefix.count(0)?;
+                            if let Some(hit) = opening {
+                                super::queries::write_hit(&mut live.page, hit, &mut prefix, false)?;
+                                let size = u32::try_from(prefix.0.len() - 4).ok()?;
+                                prefix.0[..4].copy_from_slice(&size.to_le_bytes());
+                            }
+                        }
+                        glass_press(&mut live.page, glass, matches!(external, [Input::Bool(true)]))
+                    } else if command == "pointerDown" {
+                        return None;
+                    } else {
+                        None
                     };
                     let mut surface = live.surface;
                     surface.now = number(now)?;
@@ -398,7 +410,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                 }
                 _ => return None,
             }
-            let mut reply = outcome(live.page.snapshot().ok()?.session, before)?;
+            let mut reply = outcome(live.page.snapshot().ok()?.session, before, prefix)?;
             reply.extend(drop_result.map(u8::from));
             reply.extend(revision_result.into_iter().flat_map(u64::to_le_bytes));
             if let Some((changed, allows_focus, cursor, hold, glass)) = pointer_result {

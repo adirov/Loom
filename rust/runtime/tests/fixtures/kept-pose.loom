@@ -1,0 +1,18 @@
+state shifted = false
+state turned = false
+state faded = false
+state large = false
+state visible = true
+
+ScrollView {
+    VStack(spacing: 0) {
+        Rect().frame(width: 20, height: 24).fill(.accent).keyframes(opacity: [1, 0.3, 1], duration: 1, repeat: true)
+        if visible {
+            HStack(spacing: 4) {
+                Image("photo").frame(width: 16, height: 16).flipsForRightToLeft().offset(x: shifted ? 6 : 2, y: 1)
+                Text("Row").font(size: large ? 16 : 12).color(.text)
+            }.frame(width: 84, height: 40).background(.card).rotation(turned ? 12 : 0).opacity(faded ? 0.5 : 1)
+        }
+        Rect().frame(width: 10, height: 380).fill(.accent)
+    }
+}.fillWidth().fillHeight()

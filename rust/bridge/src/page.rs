@@ -15,6 +15,7 @@ mod list_moves;
 mod measurements;
 mod media_slots;
 mod queries;
+mod row_ways;
 mod offscreen;
 mod scene_keys;
 mod swipes;
@@ -63,7 +64,7 @@ struct LivePage {
     shown: (f64, f64),
 }
 
-type PageHandle = Mutex<Option<LivePage>>;
+type PageHandle = Mutex<Option<Box<LivePage>>>;
 
 fn trust(code: u32) -> Option<Trust> {
     match code {
@@ -1023,7 +1024,7 @@ fn configured(
     config: Option<&[u8]>,
     discover: bool,
 ) -> Option<(
-    Result<(LivePage, bool, Option<measurements::Requests>), loom_runtime::session::OpenError>,
+    Result<(Box<LivePage>, bool, Option<measurements::Requests>), loom_runtime::session::OpenError>,
     std::sync::Arc<library::Library>,
 )> {
     let document = document?;
@@ -1067,7 +1068,7 @@ fn configured(
                 let requests = host.requests.take();
                 let missing = host.missing;
                 (
-                    LivePage {
+                    Box::new(LivePage {
                         audio: audio::Audio::default(),
                         selection: None,
                         scene_keys: Default::default(),
@@ -1081,7 +1082,7 @@ fn configured(
                         shown: (f64::NAN, 0.),
                         metrics: host,
                         library: library.clone(),
-                    },
+                    }),
                     missing,
                     requests,
                 )
@@ -1261,7 +1262,7 @@ pub(crate) fn open_hosted(
                     draws_pins,
                     &mut metrics,
                 );
-                Some(page.map(|page| LivePage {
+                Some(page.map(|page| Box::new(LivePage {
                     audio: audio::Audio::default(),
                     selection: None,
                     scene_keys: Default::default(),
@@ -1275,7 +1276,7 @@ pub(crate) fn open_hosted(
                     shown: (f64::NAN, 0.),
                     metrics,
                     library,
-                }))
+                })))
             });
             match opened {
                 None => refuse("the opening packet is malformed".into()),
@@ -1292,11 +1293,12 @@ pub(crate) fn open_hosted(
 pub(crate) struct ControlResources<'a> {
     hosted: Option<&'a mut Hosted>,
     entries: &'a mut Vec<Vec<u8>>,
+    next: usize,
 }
 
 impl ControlResources<'_> {
     pub(crate) fn clear(&mut self) {
-        self.entries.clear();
+        self.next = 0;
     }
 
     pub(crate) fn glass_waves(&self) -> bool {
@@ -1326,7 +1328,7 @@ impl ControlResources<'_> {
 
     pub(crate) fn panel(&mut self, session: &Session<'_>, instance: u32) -> Option<(u32, u64)> {
         use std::hash::{Hash, Hasher};
-        let bytes = host::segment_panel(session, instance)?;
+        let bytes = host::panel(session, instance)?;
         let mut key = loom_runtime::hashing::WordHasher::default();
         bytes.hash(&mut key);
         Some((self.keep(bytes)?, key.finish()))
@@ -1339,8 +1341,23 @@ impl ControlResources<'_> {
     }
 
     pub(crate) fn keep(&mut self, bytes: Vec<u8>) -> Option<u32> {
-        let index = u32::try_from(self.entries.len()).ok().filter(|&i| i < host::CONTROL_RESOURCE)?;
-        self.entries.push(bytes);
+        self.write_entry(|entry| *entry = bytes)
+    }
+
+    pub(crate) fn keep_copy(&mut self, bytes: &[u8]) -> Option<u32> {
+        self.write_entry(|entry| {
+            entry.clear();
+            entry.extend_from_slice(bytes);
+        })
+    }
+
+    fn write_entry(&mut self, write: impl FnOnce(&mut Vec<u8>)) -> Option<u32> {
+        let index = u32::try_from(self.next).ok().filter(|&i| i < host::CONTROL_RESOURCE)?;
+        if self.next == self.entries.len() {
+            self.entries.push(Vec::new());
+        }
+        write(&mut self.entries[self.next]);
+        self.next += 1;
         Some(host::CONTROL_RESOURCE | index)
     }
 }
@@ -1352,8 +1369,11 @@ pub(crate) fn with_display<T>(
     let handle = find::<PageHandle>(id)?;
     let mut guard = handle.try_lock().ok()?;
     let live = guard.as_mut()?;
-    let mut labels = ControlResources { hosted: live.metrics.hosted.as_mut(), entries: &mut live.control_resources };
-    Some(work(live.page.snapshot().ok()?, &mut labels))
+    let entries = &mut live.control_resources;
+    let mut labels = ControlResources { hosted: live.metrics.hosted.as_mut(), next: entries.len(), entries };
+    let result = work(live.page.snapshot().ok()?, &mut labels);
+    labels.entries.truncate(labels.next);
+    Some(result)
 }
 
 pub(crate) fn element(id: u64, instance: u32) -> LoomBridgeAnswer {

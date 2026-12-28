@@ -74,7 +74,7 @@ package.targets = [
         .target(name: "LoomBenchSupport", swiftSettings: benchSettings),
         .target(name: "LoomPortableSIMD"),
         .target(name: "LoomSIMD", dependencies: ["LoomPortableSIMD"]),
-        .target(name: "LoomGeometry", dependencies: ["CLoomBridge", "LoomBridge"]),
+        .target(name: "LoomGeometry", dependencies: ["CLoomBridge", "LoomBridge"], swiftSettings: omitSwiftEngine ? [.define("LOOM_NO_SWIFT_ENGINE")] : []),
         .target(name: "LoomCoreAnimation", dependencies: ["LoomGeometry", "CLoomBridge", "LoomBridge"]),
         .target(name: "LoomCoreAnimationCA", dependencies: ["LoomCoreAnimation", "LoomCore", "LoomGeometry"], swiftSettings: omitSwiftEngine ? [.define("LOOM_NO_SWIFT_ENGINE")] : []),
         .target(name: "LoomAtomic"),

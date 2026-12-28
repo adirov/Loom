@@ -1306,6 +1306,58 @@ fn a_picture_beside_a_blend_turns_with_its_group() {
 }
 
 #[test]
+fn a_turned_view_in_one_that_stands_between_pixels_lies_where_swift_draws_it() {
+    use loom_render::list::Trust;
+    use loom_render::runtime::{Grid, Page, PageLayout, PageSurface, Size, SlotId, StateInput};
+    struct Layout<'a>(&'a PageLayout);
+    impl loom_render::runtime::Bindings for Layout<'_> {
+        fn layout(&self) -> Option<&PageLayout> {
+            Some(self.0)
+        }
+    }
+    let hex = concat!(
+        "4c4f4f4d0600060005616e676c6503746f7007236666666666660a746f704c656164696e6709706978656c536e61700101050002",
+        "010400000000008066400204000000000000244000020101000101010003110007110005030a0003100b000310fc00012f01002c",
+        "0003082d00030800020006020005040a0003200b000320fc00012c0003082d01010100020003020005040a0003300b0003440101",
+        "02000008000200",
+    );
+    let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let _guard = media::tests::exclusive();
+    let mut display = 0;
+    let mut ends = |scale: f64, angle: f64, top: f64| {
+        display += 1;
+        let state = [(0, angle), (1, top)].map(|(slot, value)| (SlotId(slot), StateInput::Double(value)));
+        let surface = PageSurface {
+            viewport: Size { width: 24., height: 34. },
+            grid: Grid { factor: 1., backing: scale },
+            ..Default::default()
+        };
+        let page = Page::open_bytes(&bytes, Trust::App, &state, &[], surface, &mut DesktopMeasurer::new(scale)).unwrap();
+        let snapshot = page.snapshot().unwrap();
+        let resources = Layout(snapshot.layout);
+        let frame = RuntimeFrame { display: snapshot.display, resources: &resources };
+        let mut capture = Capture::open(24., 34., scale as f32).unwrap();
+        let shown = capture.render(Revision { session: 1, display, resources: 1 }, Input::Runtime(frame)).unwrap().unwrap();
+        let column = (0..shown.height()).map(|y| (y, shown.get_pixel((12. * scale) as u32, y).0[2]));
+        let inked: Vec<_> = column.filter(|&(_, ink)| ink > 0).collect();
+        [inked[0], inked[inked.len() - 1]]
+    };
+    for (scale, angle, top, swift) in [
+        (1.25, 180., 10., [(17, 128), (27, 128)]),
+        (1.25, 180., 9., [(16, 191), (26, 64)]),
+        (1.25, 20., 10., [(17, 178), (28, 1)]),
+        (1.25, 20., 9., [(16, 227), (26, 192)]),
+        (1.25, 180., 8., [(15, 255), (24, 255)]),
+        (1.25, 20., 8., [(14, 35), (25, 129)]),
+        (1.25, 0., 10., [(17, 128), (27, 128)]),
+        (1.5, 180., 10., [(21, 255), (32, 255)]),
+        (1.5, 20., 10., [(20, 52), (33, 157)]),
+    ] {
+        assert_eq!(ends(scale, angle, top), swift, "{scale}x, turned by {angle}, at {top}");
+    }
+}
+
+#[test]
 fn bitmap_blur_expands_the_image_before_compositing() {
     use loom_render::drawing::Effect;
     assert!(picture_has_shape(Effect::Blur(1.), false, 0.7, |shape| {

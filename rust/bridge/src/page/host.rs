@@ -763,7 +763,7 @@ fn append_rows(
                     count += 1;
                 }
                 for p in slice {
-                    if counter && (matches!(p.key, 27 | 131..=134 | 145 | 216) || p.key == 28 && moved.is_some() || p.key == 53 && p.value != Value::Bool(true)) { continue; }
+                    if counter && (matches!(p.key, 27 | 131..=134 | 145 | 216 | 271) || p.key == 28 && moved.is_some() || p.key == 53 && p.value != Value::Bool(true)) { continue; }
                     if p.action.is_none() && !replaced(p.key) && !(is_text && p.key == DIRECTION_KEY)
                         && !(is_drawn_still && drawn_on_parent(p.key))
                     {
@@ -830,9 +830,20 @@ pub(crate) fn segment_picture(name: &str) -> Option<Vec<u8>> {
     Some(w.0)
 }
 
-pub(super) fn segment_panel(session: &Session<'_>, instance: u32) -> Option<Vec<u8>> {
+pub(super) fn panel(session: &Session<'_>, instance: u32) -> Option<Vec<u8>> {
     let item = session.instances().get(instance as usize)?;
     let props = item.properties.slice(session.properties())?;
+    if item.kind != Kind::Segments as u8 {
+        let surface = props.iter().filter(|p| p.action.is_none() && matches!(p.key, 19 | 80 | 87 | 109 | 199));
+        let mut w = Writer(Vec::new());
+        w.byte(item.kind)?;
+        w.count(surface.clone().count())?;
+        for p in surface {
+            w.put(&p.key.to_le_bytes())?;
+            w.value(session.values(), p.value, 0)?;
+        }
+        return Some(w.0);
+    }
     let backdrop = props.iter().rev().find(|p| p.key == 87 && p.action.is_none()).map(|p| p.value);
     let values = session.values();
     let mut fields = Vec::new();
@@ -1424,6 +1435,23 @@ pub(crate) mod tests {
             return;
         }
         native(host, kind, request, length);
+    }
+
+    #[cfg(not(debug_assertions))]
+    #[test]
+    fn hosted_open_fits_a_tenth_of_a_worker_stack() {
+        let document = include_bytes!("../../../../Tests/Fixtures/format/format.v6.loomb");
+        let config = opening_with(None, &[]);
+        std::thread::Builder::new()
+            .stack_size(48 * 1024)
+            .spawn(move || {
+                let page = super::super::open_hosted(Some(document), 2, Some(&config), Asker::new(1, hosted_check));
+                assert_eq!(page.state, crate::DONE);
+                assert!(crate::free(page.id));
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 
     #[test]

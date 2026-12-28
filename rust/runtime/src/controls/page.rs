@@ -35,20 +35,34 @@ pub enum GlassPress {
 }
 
 impl Scene<'_> {
-    pub(crate) fn glass_press(&self, session: &Session<'_>, layout: &PageLayout, point: Point) -> Result<GlassPress> {
+    pub(super) fn declines_focus_at(&self, walk: &mut super::hit::HitWalk, point: Point) -> bool {
+        let hit = walk.first(&self.tree, self.root, point, |hit| {
+            !skips_hit(self.tree.nodes, hit.instance)
+                && self
+                    .targets
+                    .get(hit.instance as usize)
+                    .is_some_and(|t| t.declines_focus || t.is_pointer_control())
+        });
+        hit.and_then(|h| self.targets.get(h.instance as usize))
+            .is_some_and(|t| t.declines_focus)
+    }
+
+    pub(crate) fn press_targets(&self, session: &Session<'_>, layout: &PageLayout, point: Point) -> Result<(GlassPress, Option<super::hit::Hit>)> {
         let Some(hit) = super::batch::pressed(&mut super::hit::HitWalk::default(), self, point) else {
-            return Ok(GlassPress::Nobody);
+            return Ok((GlassPress::Nobody, None));
         };
         let target = &self.targets[hit.instance as usize];
+        let opening = (target.takes_press() && target.control.tap_on_press && target.control.can_activate()).then_some(hit);
         if !target.takes_press() || target.control.disabled || !matches!(target.control.kind, Kind::Other | Kind::Button | Kind::Toggle) {
-            return Ok(GlassPress::Nobody);
+            return Ok((GlassPress::Nobody, opening));
         }
         let e = layout.element(hit.instance as usize).ok_or(Error::InvalidReference)?;
-        Ok(match layout.pressed_glass(session, e)? {
+        let glass = match layout.pressed_glass(session, e)? {
             Some(at) if self.targets[at as usize].control.disabled => GlassPress::Nobody,
             Some(at) => GlassPress::Glass(at),
             None => GlassPress::Outside(hit.instance),
-        })
+        };
+        Ok((glass, opening))
     }
 
     pub(crate) fn pointer_route(&self, session: &Session<'_>, point: Point, press: bool, platform_reorder: bool, platform_ripples: bool, mut platform_text: impl FnMut(super::hit::Hit, bool) -> bool) -> PointerRoute {
@@ -1337,7 +1351,7 @@ impl ControlPage {
         session: &mut Session<'_>,
         page: &mut PageLayout,
         inputs: &[TimedInput<'_>],
-        tap: impl FnMut(u32, Option<Point>, bool) -> Tap,
+        mut tap: impl FnMut(u32, Option<Point>, bool) -> Tap,
         mut press: impl FnMut(TextSpot, &Session<'_>) -> Option<TextPress>,
     ) -> Result<&'a [Change]> {
         if self.revision != session.revision() {
@@ -1472,7 +1486,30 @@ impl ControlPage {
         }
         let captured = controls.capture(session);
         actions.links = controls.links.opened();
-        actions.dispatch(session, scene.targets, controls.changes(), tap)?;
+        actions.dispatch(
+            session,
+            &self.targets,
+            controls.changes(),
+            |id, local, press| {
+                if local.is_none()
+                    && let Some(window) = self.drawn_frame(id)
+                {
+                    let frame = self.nodes[id as usize].frame;
+                    return Tap {
+                        local: Point {
+                            x: frame.width / 2.,
+                            y: frame.height / 2.,
+                        },
+                        window: Point {
+                            x: window.x + window.width / 2.,
+                            y: window.y + window.height / 2.,
+                        },
+                        modifiers: 0,
+                    };
+                }
+                tap(id, local, press)
+            },
+        )?;
         for choice in actions.chose.drain(..) {
             controls.switch_choices.retain(|old| old.id != choice.id);
             controls.switch_choices.push(choice);
@@ -1885,7 +1922,7 @@ impl ControlPage {
             .is_some_and(|target| target.control.interactive())
     }
 
-    pub fn popover_anchor(&self, instance: u32, inside: Option<Frame>, viewport: Frame) -> Option<Frame> {
+    pub(crate) fn visible_popover_anchor(&self, instance: u32, viewport: Frame, slide: Option<crate::page::Scroll>) -> Option<Frame> {
         let mut child = instance;
         while let Some(parent) = self.nodes.get(child as usize)?.parent {
             if !self.focus.get(parent as usize)?.children.slice(&self.logical)?.contains(&child) {
@@ -1896,7 +1933,11 @@ impl ControlPage {
         if !self.is_visible_instance(instance) {
             return None;
         }
-        let anchor = super::popover::visible_anchor(&self.nodes, instance, viewport, |id| self.drawn_frame(id).unwrap_or_default())?;
+        super::popover::visible_anchor(&self.nodes, instance, viewport, |id| self.slid_frame(id, slide).unwrap_or_default())
+    }
+
+    pub fn popover_anchor(&self, instance: u32, inside: Option<Frame>, viewport: Frame) -> Option<Frame> {
+        let anchor = self.visible_popover_anchor(instance, viewport, None)?;
         match inside {
             Some(inside) => {
                 let frame = self.nodes[instance as usize].frame;
@@ -2446,29 +2487,9 @@ impl ControlPage {
         if !self.ready || !self.has_declines_focus {
             return false;
         }
-        let mut walk = super::hit::HitWalk::default();
-        let tree = HitTree {
-            nodes: &mut self.nodes,
-            edges: &self.edges,
-            poses: &self.poses,
-            lazy: &[],
-            offsets: &[],
-            grid_starts: &[],
-            row_edges: &[],
-            content_poses: &[],
-        };
-        let targets = &self.targets;
-        let hit = walk.first(&tree, 0, point, |hit| {
-            if skips_hit(tree.nodes, hit.instance) {
-                return false;
-            }
-            targets
-                .get(hit.instance as usize)
-                .is_some_and(|t| t.declines_focus || t.is_pointer_control())
-        });
-        drop(tree);
-        hit.and_then(|h| self.targets.get(h.instance as usize))
-            .is_some_and(|t| t.declines_focus)
+        self.scene().is_some_and(|scene| {
+            scene.declines_focus_at(&mut super::hit::HitWalk::default(), point)
+        })
     }
 
     fn is_movable_row_instance(&self, instance: u32, depth: usize) -> bool {

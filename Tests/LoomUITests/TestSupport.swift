@@ -260,10 +260,9 @@ class FlippedContainer: NSView {
 extension LoomView {
     func mountedLayer(_ id: String) -> LoomLayer? {
         guard let page = rustPage, page.isLive else { return element(id: id)?.renderObject as? LoomLayer }
-        for layer in page.layers(id: id) {
-            if let content = layer as? LoomLayer ?? layer.sublayers?.first as? LoomLayer { return content }
-        }
-        return nil
+        return page.layers(id: id).lazy.compactMap { layer in
+            sequence(first: layer) { $0.sublayers?.first }.first { $0 is LoomLayer } as? LoomLayer
+        }.first
     }
 }
 

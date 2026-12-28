@@ -1,5 +1,6 @@
 use super::{frame::Writer, host};
-use loom_runtime::{display::Affine, layout::tree::Kind, model::Value, page::{Page, Snapshot}, session::Session};
+use loom_motion::{Rect, modal::intersection};
+use loom_runtime::{display::Affine, layout::tree::Kind, model::Value, page::{Page, Scroll, Snapshot}, session::{Input, Session}};
 
 #[derive(Default)]
 struct Ancestry {
@@ -32,6 +33,43 @@ pub(super) fn is_layer(session: &Session<'_>, at: usize) -> bool {
 }
 
 pub(super) fn is_slot(page: &Snapshot<'_, '_>, at: usize) -> bool { ancestry(page, at).is_some() }
+
+pub(super) fn visible_playback(page: &mut Page<'_>, players: &[Input<'_>], viewport: Rect, slide: Option<Scroll>, w: &mut Writer) -> Option<()> {
+    let mut wanted = std::collections::HashMap::new();
+    for player in players {
+        let Input::List([Input::Int(key), Input::Text(name)]) = player else { return None };
+        wanted.insert(*key as u64, *name);
+    }
+    let snapshot = page.snapshot().ok()?;
+    let targets: Vec<_> = snapshot.session.instances().iter().enumerate().filter_map(|(at, item)| {
+        if item.kind != Kind::Media as u8 { return None }
+        Some((at as u32, item.identity.0, *wanted.get(&item.identity.0)?))
+    }).collect();
+    for (at, key, name) in targets {
+        if !page.is_on_hidden_page(at) && shows_ancestor(page, at, name, viewport, slide) == Some(true) { w.u64(key)?; }
+    }
+    Some(())
+}
+
+fn shows_ancestor(page: &mut Page<'_>, at: u32, name: &str, mut visible: Rect, slide: Option<Scroll>) -> Option<bool> {
+    let mut parent = page.snapshot().ok()?.session.instances().get(at as usize)?.parent;
+    let mut found = false;
+    while let Some(i) = parent {
+        let snapshot = page.snapshot().ok()?;
+        let layout = snapshot.layout;
+        let el = layout.element(i as usize)?;
+        let tree = &layout.layout.tree;
+        parent = snapshot.session.instances().get(i as usize)?.parent;
+        let matches = !found && layout.id(snapshot.session, el) == name;
+        found |= matches;
+        if !found { continue }
+        if tree.style(el).has(loom_runtime::layout::style::flag::HIDDEN) { return Some(false) }
+        if !matches && !matches!(tree.n(el).kind, Kind::Scroll | Kind::HScroll) { continue }
+        let f = page.scroll_frame(i, slide).ok()??;
+        visible = intersection(visible, Rect::new(f.x, f.y, f.width, f.height))?;
+    }
+    Some(found && visible.width() > 0. && visible.height() > 0.)
+}
 
 fn ancestry(page: &Snapshot<'_, '_>, at: usize) -> Option<Ancestry> {
     let session = page.session;
@@ -86,7 +124,6 @@ fn ancestry(page: &Snapshot<'_, '_>, at: usize) -> Option<Ancestry> {
                 84 => found.unsupported |= p.value != Value::Null,
                 81 | 116 if !stays && i != at => found.unsupported |= p.value != Value::Null && number() != Some(1.),
                 73 if !stays && i != at && p.value != Value::Null => return None,
-                51 if !stays && i != at && matches!(p.value, Value::String(id) if values.string(id).map_or(true, |t| t.contains('|'))) => return None,
                 _ => {}
             }
         }
@@ -172,6 +209,28 @@ pub(super) fn write(page: &mut Page<'_>, w: &mut Writer) -> Option<()> {
         w.put(&style)?;
     }
     Some(())
+}
+
+#[test]
+fn an_editor_in_a_transitioning_bar_mounts_and_leaves_with_the_bar() {
+    use super::{Output, motion_tests::{packet, test_page}, queries, step};
+    for transition in ["|slideBottom/0.15/easeOutCirc", "fade/0.2|fade/0.2"] {
+        let id = test_page(&format!(r#"state active = false
+            ZStack {{
+                if active {{
+                    ZStack {{ Media("editor").frame(width: 240, height: 30).id("field") }}
+                        .transition("{transition}").id("bar")
+                }}
+            }}"#));
+        for active in [true, false, true] {
+            assert_eq!(step(id, Some(&packet(Some(active), None)), Output::Advance).state, crate::DONE);
+            let native = queries::query(id, &[Input::Text("native"), Input::List(&[Input::Int(Kind::Media as i64)])]);
+            assert_eq!(native, Some(vec![if active { 3 } else { 0 }]), "{transition}");
+            let slots = queries::query(id, &[Input::Text("mediaSlots")]).unwrap();
+            assert_eq!(u32::from_le_bytes(slots[..4].try_into().unwrap()), u32::from(active));
+        }
+        assert!(crate::free(id));
+    }
 }
 
 #[test]

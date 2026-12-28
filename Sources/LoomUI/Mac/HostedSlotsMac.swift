@@ -267,7 +267,7 @@ extension LoomHostedMediaHost {
                 playable = Self.attachedScrollContent(l, to: target) != nil
             } else if let visible, let page, page.isLive {
                 let rect = page.isShown(l) ? l.convert(l.bounds, to: root) : CGRect.null
-                playable = FlatLevels.overlaps(rect, visible)
+                playable = FlatLevels.overlaps(rect, LoomHostedPlayback.area(visible, playing: l.hostedPlaying && dwell == 0))
                 if playable, dwell > 0, !l.hostedPlaying { leaves = leavesBeforeFirstFrame(rect, visible: visible) }
             } else if let visible {
                 if l.hostedGeneration != LoomLayer.geometryGeneration {
@@ -310,10 +310,12 @@ extension LoomHostedMediaHost {
 
     func updateViewportHostedPlayback(visible: CGRect?) {
         guard let view = hostView as? LoomView else { return }
+        let playing = visible.flatMap { view.rustPage?.visiblePlayback(in: $0) }
         for l in viewportPlaybackHosts.allObjects {
             guard let h = l.hosted else { viewportPlaybackHosts.remove(l); continue }
             let playable = visible.map { viewport in
                 if let target = playbackPresentation(for: l) { return Self.attachedScrollContent(l, to: target) != nil }
+                if let playing { return playing.contains(ObjectIdentifier(l)) }
                 guard let anchor = l.hostedPlaybackAncestor, Self.attachedScrollContent(l, to: root) != nil else { return false }
                 return LoomHostedPlayback.shows(anchor, in: viewport) { view.rect(of: $0) }
             } ?? false

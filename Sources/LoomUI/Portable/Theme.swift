@@ -187,6 +187,7 @@ public struct LoomTheme {
 
     private static let literals = LoomThemeColorTable<UInt32, LoomColor>()
     private static let fades = LoomThemeColorTable<LoomColor, LoomColor>()
+    private static let shades = LoomThemeColorTable<LoomColor, LoomColor?>()
 
     public static func rgb(_ hex: UInt32, _ alpha: CGFloat = 1) -> LoomColor {
         literals.color(hex, alpha: alpha) { LoomColor.loomRGB(hex, alpha) }
@@ -225,20 +226,8 @@ public struct LoomTheme {
     }
 
     static func shaded(_ c: LoomColor, _ amount: CGFloat) -> LoomColor? {
-        let key = LoomTheme.ShadeKey(color: c, amount: amount)
-        if let cached = LoomTheme.shades[key] { return cached }
-        let made = LoomTheme.brightness(c, amount)
-        if LoomTheme.shades.count > 64 { LoomTheme.shades.removeAll() }
-        LoomTheme.shades[key] = made
-        return made
+        shades.color(c, alpha: amount) { brightness(c, amount) }
     }
-
-    struct ShadeKey: Hashable {
-        let color: LoomColor
-        let amount: CGFloat
-    }
-
-    static var shades: [ShadeKey: LoomColor] = [:]
 
     static func weight(_ name: String) -> LoomFontWeight {
         LoomFontWeight(named: name)

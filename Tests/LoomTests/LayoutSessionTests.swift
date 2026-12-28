@@ -1340,6 +1340,46 @@ final class LayoutSessionTests: XCTestCase {
         XCTAssertEqual(scroll.scrollOffset.y, 11_670)
     }
 
+    func testOnlyRowsWithANewLetterAreMeasuredAgainAndAllStayInTheirPlaceWhenAFontArrives() throws {
+        final class Measurer: TextMeasurer, LoomSpanTextLayout {
+            var height: CGFloat = 20, asked: Set<String> = [], isAnswerOutdated = true
+            func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize {
+                asked.insert(element.style.text)
+                return CGSize(width: 10, height: height)
+            }
+            func loomSpanTextSize(_ spans: Value, style: Style, maxWidth: CGFloat, lineLimit: Int?) -> (size: CGSize, lines: Int)? {
+                asked.insert(LoomSpans.plainText(spans))
+                return (CGSize(width: height, height: height), 1)
+            }
+            func imageSize(_ element: Element) -> CGSize { .zero }
+            func isOutdated(_ element: Element) -> Bool { element.style.text.hasSuffix("0") }
+            func forgetShapes() -> Bool {
+                (height, asked) = (height + 10, [])
+                return isAnswerOutdated
+            }
+        }
+        let document = try LoomCompiler.compile("""
+        import text
+        func room(name) = text.measure(name, 13)[0]
+        ZStack {
+            ScrollView { List(spacing: 0) { for i in range(600) key i { Text(str(i)).id(str(i)) } } }
+            Rect().frame(width: room("title0"), height: 5).id("title")
+        }
+        """)
+        let measurer = Measurer(), session = LoomLayoutSession(document: document, measurer: measurer, visibleRowsOnly: true), scroll = try scrolled(session, to: 6_010)
+        let before = visibleRows(scroll)
+        LoomTextShapers.reset()
+        for _ in 0..<2 { _ = session.layout(in: Self.chatSize) }
+        XCTAssertEqual(visibleRows(scroll)["300"], before["300"].map { CGRect(x: 0, y: $0.minY, width: $0.width, height: 30) })
+        XCTAssertEqual(visibleRows(scroll)["301"], before["301"]?.offsetBy(dx: 0, dy: 10))
+        XCTAssertEqual(session.runtime.root.descendant(id: "title")?.frame.width, 30)
+        XCTAssertTrue(measurer.asked.contains("300") && measurer.asked.allSatisfy { $0.hasSuffix("0") })
+        measurer.isAnswerOutdated = false
+        LoomTextShapers.reset()
+        _ = session.layout(in: Self.chatSize)
+        XCTAssertFalse(measurer.asked.contains("title0"))
+    }
+
     private static func box(_ id: Int, _ height: Int) -> Value { .record(["id": .int(id), "height": .int(height)]) }
 
     @discardableResult

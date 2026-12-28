@@ -419,4 +419,51 @@ impl<'a> Painter<'a> {
         }
         Ok(())
     }
+
+    pub(super) fn alpha_filter(
+        &self,
+        image: &mut PictureLayer,
+        bounds: Frame,
+        filter: crate::silhouette::Silhouette,
+        children: &[Command],
+        clip: Edges,
+    ) -> Result<(), PaintError> {
+        if children.is_empty() || !clip.positive() {
+            return self.draw(image, children, Edges::default());
+        }
+        if self.transformed || bounds.width <= 0. || bounds.height <= 0. {
+            return self.draw(image, children, clip);
+        }
+        let reach = (f64::from(filter.radius.abs()) + 3. * f64::from(filter.blur)) * self.scale;
+        let region = Edges::frame(bounds).device(self.scale, false);
+        let region = Edges {
+            left: (region.left - reach).floor(),
+            top: (region.top - reach).floor(),
+            right: (region.right + reach).ceil(),
+            bottom: (region.bottom + reach).ceil(),
+        };
+        let (content, whole) = self.isolated(image, children)?;
+        let area = content.area().clone();
+        let (width, height) = (
+            (area.columns.end - area.columns.start) as usize,
+            (area.rows.end - area.rows.start) as usize,
+        );
+        let filtered = crate::silhouette::draw(
+            content.bgra().as_chunks::<4>().0,
+            width,
+            [self.scale as f32; 2],
+            filter,
+            true,
+        );
+        let source = Image::new(&filtered, width, height, width * 4).ok_or(Error::Geometry)?;
+        let mut shown = image.empty();
+        let frame = Frame {
+            x: whole.left,
+            y: whole.top,
+            width: whole.right - whole.left,
+            height: whole.bottom - whole.top,
+        };
+        shown.draw_pixels(source, frame, Affine::IDENTITY, true, None, None)?;
+        self.lay(image, shown, whole, clip.intersect(region))
+    }
 }

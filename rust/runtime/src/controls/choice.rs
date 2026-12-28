@@ -153,6 +153,20 @@ impl ChoiceInput {
         state.scroll_offset != offset
     }
 
+    pub(super) fn neighbour(&self, right: bool) -> Option<usize> {
+        let Shape::Titles { style, widths, .. } = &self.shape else {
+            return None;
+        };
+        let count = widths.len();
+        let forward = right != style.rtl;
+        match SegmentSelection::index(self.current, count, style.overlapping) {
+            Some(i) if forward => (i + 1 < count).then_some(i + 1),
+            Some(i) => i.checked_sub(1),
+            None if forward => (count > 0).then_some(0),
+            None => count.checked_sub(1),
+        }
+    }
+
     pub(super) fn overflow(&self) -> f64 {
         let mut state = Segments::default();
         self.follow(&mut state);

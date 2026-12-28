@@ -12,7 +12,7 @@ final class FakeOwner: ClipboardOwner {
     var busyUntil = 0.0
     var opens = 0
     var closes = 0
-    var reads = 0
+    var reads = 0, asked: [Format] = []
     var reportedSize: Int?
     var fail: Format?
     var onOpen: (() -> Void)?
@@ -36,7 +36,7 @@ final class FakeOwner: ClipboardOwner {
         return true
     }
 
-    func size(_ format: Format) -> Int { offers[format].map { reportedSize ?? $0.count } ?? 0 }
+    func size(_ format: Format) -> Int { asked.append(format); return offers[format].map { reportedSize ?? $0.count } ?? 0 }
 
     func read(_ format: Format, size: Int, count: Int) -> [UInt8]? {
         reads += 1
@@ -99,15 +99,15 @@ final class ClipboardTests: XCTestCase {
     }
 
     func testOversizedAndShortReadsAreRejected() {
-        let owner = FakeOwner()
-        let board = Clipboard(owner)
+        let owner = FakeOwner(), board = Clipboard(owner)
         owner.offers[.text] = [0x41, 0, 0, 0]
-        let reads = owner.reads
         owner.reportedSize = Int.max
         XCTAssertNil(board.read(.text))
-        XCTAssertEqual(owner.reads, reads)
+        XCTAssertEqual(owner.reads, 0)
         owner.reportedSize = 2
         XCTAssertNil(board.read(.text))
+        (owner.order, owner.asked) = ([.deviceBitmap, .bitmap, .bitmapV5], [])
+        XCTAssertTrue(board.read(.bitmapV5) == nil && owner.asked == [], "Merely asking for a CF_DIBV5 that Windows makes shifts the CF_DIB read afterwards: \(owner.asked)")
     }
 
     func testCancellationAndLostOwnership() {

@@ -7,13 +7,13 @@ use loom_runtime::{
         batch::{Input as Touch, TimedInput},
         wheel::Phase,
     },
-    display::{Affine, Command, Effect, Grid, Op, Step},
+    display::{Affine, Command, Effect, Grid, Op, RowSlide, Step},
     layout::{
         box_model::Size,
         engine::TextAnswer,
         page::{TextHost, TextItem},
     },
-    model::{Frame, SlotId, Trust},
+    model::{Frame, SlotId, Trust, Value},
     page::{Page, Surface},
     session::{Event, Input, ListOp},
 };
@@ -456,5 +456,60 @@ fn a_backdrop_that_is_no_color_lifts_nothing() {
         let plain = seen(&page("list"), (fades, None), &steps);
         assert_eq!(seen(&page("list"), (fades, Some("no such color")), &steps), plain);
         assert_ne!(seen(&page("list"), (fades, Some("accent")), &steps), plain);
+    }
+}
+
+fn leaving(page: &Page<'_>) -> Vec<(u64, f64)> {
+    let snapshot = page.snapshot().unwrap();
+    snapshot.display.drawing().unwrap().exits.samples.iter().map(|sample| (sample.id, sample.pose.opacity)).collect()
+}
+
+fn slide_a_row(page: &mut Page<'_>, start: f64) {
+    let id = {
+        let snapshot = page.snapshot().unwrap();
+        let commands = &snapshot.display.drawing().unwrap().commands;
+        let row = commands.iter().find(|command| matches!(command.step, Step::Fill { .. })).unwrap();
+        snapshot.session.instances()[row.instance as usize].identity
+    };
+    let curve = loom_motion::Curve::named("linear", 1., 0.);
+    page.slide_rows([(id, RowSlide { offset: Some([0., 20.]), fades: false, height: None, start, curve })]);
+}
+
+#[test]
+fn a_leaving_row_stays_when_the_page_is_drawn_twice_at_one_time() {
+    let bytes = page("list");
+    let mut surface = surface(false, 1.);
+    let mut page = open(&bytes, "fades", surface);
+    play(&mut page, "wait 1", &mut surface);
+    play(&mut page, "move 1 25", &mut surface);
+    let first = leaving(&page);
+    assert!(!first.is_empty());
+    for _ in 0..2 {
+        slide_a_row(&mut page, surface.now);
+        play(&mut page, "wait 0", &mut surface);
+        assert_eq!(leaving(&page), first);
+    }
+    play(&mut page, "wait 0.1", &mut surface);
+    assert_eq!(leaving(&page).len(), first.len());
+}
+
+#[test]
+fn a_removed_row_fades_also_with_reduced_motion() {
+    let bytes = page("list");
+    for calm in [false, true] {
+        let mut surface = Surface { reduces_motion: calm, ..surface(false, 1.) };
+        let mut page = open(&bytes, "plain", surface);
+        play(&mut page, "wait 1", &mut surface);
+        let id = page.snapshot().unwrap().session.instances().iter().find(|row| row.row_key == Some(Value::Int(3))).unwrap().identity;
+        let faded = |page: &Page<'_>| leaving(page).into_iter().find(|leaving| leaving.0 == id.0).map(|leaving| leaving.1);
+        page.watch_leaving_row(id);
+        play(&mut page, "wait 0", &mut surface);
+        assert_eq!(faded(&page), None);
+        page.fade_leaving_row(id, [0., 60.], surface.now, 0.4);
+        play(&mut page, "remove 3", &mut surface);
+        play(&mut page, "wait 0.1", &mut surface);
+        assert!(faded(&page).is_some_and(|opacity| opacity > 0. && opacity < 1.), "calm {calm}");
+        play(&mut page, "wait 0.4", &mut surface);
+        assert_eq!(faded(&page), None);
     }
 }

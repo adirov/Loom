@@ -412,17 +412,16 @@ impl Tree<'_> {
             above.push(level);
             level = *below;
         }
-        visit(above, &level, work)
+        let (mut work, mut done) = (Some(work), None);
+        let whole = visit(above, &level, &mut |root| done = work.take().map(|work| work(root)));
+        if whole { done } else { None }
     }
 }
 
-fn visit<T>(
-    mut above: Vec<Level<'_>>,
-    level: &Level<'_>,
-    work: impl FnOnce(Input<'_>) -> T,
-) -> Option<T> {
+fn visit(mut above: Vec<Level<'_>>, level: &Level<'_>, work: &mut dyn FnMut(Input<'_>)) -> bool {
     let Some(mut next) = above.pop() else {
-        return Some(work(level.input(&level.groups[0])));
+        work(level.input(&level.groups[0]));
+        return true;
     };
     let groups = level.groups.iter().map(|group| (group.parent, level.input(group)));
     let rows = level.rows.iter().map(|(parent, rows)| (*parent, Input::Rows(rows)));
@@ -434,8 +433,7 @@ fn visit<T>(
         };
         *target = input;
     }
-    let done = visit(above, &next, work)?;
-    (!level.rows.iter().any(|(_, rows)| rows.is_broken())).then_some(done)
+    visit(above, &next, work) && !level.rows.iter().any(|(_, rows)| rows.is_broken())
 }
 
 #[cfg(test)]

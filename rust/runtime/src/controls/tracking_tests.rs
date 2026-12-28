@@ -228,7 +228,7 @@ fn switches_drag_in_reading_order_and_commit_the_requested_side() {
                     Change::EndSwitchPreview { .. },
                     Change::Turn {
                         side: true,
-                        center: Point { x: 50., y: 12. },
+                        local: Point { x: 50., y: 12. },
                         ..
                     }
                 ]

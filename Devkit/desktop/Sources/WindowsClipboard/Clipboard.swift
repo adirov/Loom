@@ -69,9 +69,9 @@ final class Clipboard {
 
     func read(_ format: Format) -> [UInt8]? {
         access {
-            let sequence = owner.sequence, count = owner.size(format)
+            let sequence = owner.sequence, count = format != .bitmapV5 || formats.contains(format) ? owner.size(format) : 0
             guard count > 0, count <= format.limit, !cancelled(),
-                  format != .bitmapV5 || (formats.contains(format) && bitmapV5Fits(size: count) && sequence == owner.sequence && !cancelled()),
+                  format != .bitmapV5 || (bitmapV5Fits(size: count) && sequence == owner.sequence && !cancelled()),
                   let bytes = owner.read(format, size: count, count: count), bytes.count == count,
                   sequence == owner.sequence, !cancelled() else { return nil }
             return bytes

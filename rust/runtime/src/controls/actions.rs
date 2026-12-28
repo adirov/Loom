@@ -462,10 +462,10 @@ impl Actions {
                     instance,
                     toggle,
                     side,
-                    center,
+                    local,
                 } => {
                     let pressed = target(instance)?;
-                    self.activate(s, instance, pressed, Some(center), Some(side), &mut tap)?;
+                    self.activate(s, instance, pressed, Some(local), Some(side), &mut tap)?;
                     if toggle != instance {
                         self.choose(s, toggle, target(toggle)?, side, pressed.control)?;
                     }

@@ -193,10 +193,13 @@ struct Active {
     origin: [f64; 2],
     waves: Vec<u64>,
     is_moved: bool,
+    front: Option<[f64; 2]>,
 }
 
 struct OrderedExit {
     exit: HostedExit<Active>,
+    since: f64,
+    is_front: bool,
     under: Host,
     trail: Trail,
     place: (usize, bool),
@@ -282,7 +285,7 @@ impl Source {
 
 impl PageLayout {
     pub(crate) fn has_exit_styles(&self) -> bool {
-        !self.entrances.styles.is_empty() || self.structural_animation > 0. || self.animates
+        !self.entrances.styles.is_empty() || self.structural_animation > 0. || self.animates || !self.row_moves.watched.is_empty()
     }
 
     fn exit_scale(
@@ -492,10 +495,12 @@ impl PageLayout {
         None
     }
 
+    #[inline(always)]
     fn owns_exit(&self, e: u32) -> bool {
-        self.entrances.has_style(e) || self.leaves_alone(e)
+        self.entrances.has_style(e) || self.leaves_alone(e) || self.watches_leaving(e)
     }
 
+    #[inline]
     pub(super) fn leaves_alone(&self, e: u32) -> bool {
         let tree = &self.layout.tree;
         if tree.n(e).kind.transparent() || self.structural_animation <= 0. && !self.animates {
@@ -735,6 +740,11 @@ impl ExitGroups {
             || self.active.iter().any(|entry| hosted(entry.order.parent))
     }
 
+    #[cold]
+    fn keeps_ghosts(&self, page: &PageLayout) -> bool {
+        page.row_moves.has_ghosts() || self.active.iter().any(|entry| entry.is_front)
+    }
+
     pub(crate) fn update(
         &mut self,
         page: &PageLayout,
@@ -755,7 +765,7 @@ impl ExitGroups {
         self.turning.clear();
         self.origins.clear();
         let Some(stage) =
-            stage.filter(|s| s.time.is_finite() && !s.reduces_motion && page.root() != NIL)
+            stage.filter(|s| s.time.is_finite() && (!s.reduces_motion || self.keeps_ghosts(page)) && page.root() != NIL)
         else {
             self.clear();
             return;
@@ -769,6 +779,9 @@ impl ExitGroups {
             self.places_sorted = true;
             self.taken.clear();
             self.taken_parts.clear();
+        }
+        if stage.reduces_motion {
+            self.active.retain(|entry| entry.is_front);
         }
         self.time = now;
         self.screen = screen;
@@ -803,19 +816,24 @@ impl ExitGroups {
         if changed {
             self.sunk.clear();
             partings::sunk(page, &mut self.sunk);
+            self.sunk.retain(|sunk| page.row_moves.leaving(sunk.0).is_none());
         }
         for trail in self.active.iter_mut().map(|entry| &mut entry.trail).filter(|_| changed) {
             if let Some(parent) = trail.parent.filter(|_| !trail.is_sunk) {
                 trail.views = orders.relinked(page, &trail.views, parent, &self.sunk);
             }
         }
-        if changed && page.row_moves.has_leaving() {
-            self.active.retain(|entry| page.row_moves.leaving(entry.exit.id()).is_none());
+        if changed {
+            self.active.retain(|entry| {
+                let id = entry.exit.id();
+                !page.row_moves.drops(id) && (entry.since == now || page.row_moves.leaving(id).is_none())
+            });
         }
         let known = self.active.len();
         for source in self.memory.former.iter_mut().filter(|_| changed) {
             let moved = page.row_moves.leaving(source.id);
             if self.active.len() >= LIMIT
+                || stage.reduces_motion && moved.is_none()
                 || moved.is_none() && page.present(source.element, source.id)
                 || self.active.iter().any(|entry| entry.exit.id() == source.id)
             {
@@ -839,6 +857,11 @@ impl ExitGroups {
                 let carried = page.exit_carry(parent);
                 origin[0] -= carried[0];
                 origin[1] -= carried[1];
+            }
+            let front = moved.filter(|moved| moved.under.is_none()).map(|moved| [moved.place[0] - source.frame.x, moved.place[1] - source.frame.y]);
+            if front.is_some() {
+                (source.scale, source.motion) = (None, None);
+                (source.parent, source.host, source.carrier) = (None, None, None);
             }
             if let Some(moved) = moved
                 && let Some((parent, _)) = source.carrier
@@ -865,10 +888,11 @@ impl ExitGroups {
                 origin,
                 waves: std::mem::take(&mut source.waves),
                 is_moved: moved.is_some(),
+                front,
             };
             if let Some(exit) = HostedExit::start(departure, data, now) {
                 let parent = source.parent.filter(|_| !lifts);
-                let sunk = self.sunk.iter().find(|sunk| sunk.0 == source.id && moved.is_none()).map(|(_, views, depth)| (views.clone(), (*depth, 0)));
+                let sunk = self.sunk.iter().find(|sunk| sunk.0 == source.id).map(|(_, views, depth)| (views.clone(), (*depth, 0)));
                 let former = parent.and_then(|host| orders.after(page, source.id, host));
                 let is_sunk = sunk.is_some();
                 let rank = sunk.as_ref().map(|(_, rank)| *rank).or_else(|| former.as_ref().map(|(_, rank)| *rank));
@@ -891,8 +915,8 @@ impl ExitGroups {
                     _ => (source.start, (0., 0)),
                 };
                 let order = Order { painted: self.active.len(), parent: source.parent, depth, rank, is_sunk, under: None };
-                let under = moved.map(|moved| (moved.under.element, moved.under.id.0));
-                self.active.push(OrderedExit { exit, under, trail, place: (start, true), order });
+                let under = moved.and_then(|moved| moved.under).map(|under| (under.element, under.id.0));
+                self.active.push(OrderedExit { exit, since: now, is_front: front.is_some(), under, trail, place: (start, true), order });
                 self.taken.extend(page.matching.taker(source.element).map(|new| (source.id, new)));
                 for &(_, matched) in &source.matched {
                     if let Some(new) = page.matching.taker(matched)
@@ -928,6 +952,10 @@ impl ExitGroups {
                             let current = page.content_origin(parent, true);
                             pose.offset.x += current[0] - active.origin[0];
                             pose.offset.y += current[1] - active.origin[1];
+                        }
+                        if let Some([x, y]) = active.front {
+                            pose.offset.x += x;
+                            pose.offset.y += y;
                         }
                         let geometry = match &active.motion {
                             Some(ExitMotion::Geometry(placement)) => placement.sample(now),
@@ -1221,6 +1249,10 @@ impl ExitGroups {
         for sample in &mut self.samples {
             let Some(entry) = active.find(|entry| entry.exit.id() == sample.id) else { break };
             self.orders.push(entry.order);
+            if entry.is_front {
+                entry.place = (usize::MAX, false);
+                continue;
+            }
             sample.host = entry
                 .order
                 .parent

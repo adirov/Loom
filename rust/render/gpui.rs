@@ -361,6 +361,23 @@ fn placement(f: Frame) -> [f32; 4] {
     [f.x as f32, f.y as f32, f.width as f32, f.height as f32]
 }
 
+fn frosted(shape: BoxShape, frost: loom_render::glass::Frost, opacity: f64) -> bool {
+    use crate::desktop::backdrop::{LoomBackdrop, loom_backdrop};
+    let [x, y, w, h] = placement(shape.frame);
+    let [a, b, c, d] = shape.radii;
+    let look = LoomBackdrop {
+        blur: frost.blur as f32,
+        saturation: frost.saturation as f32,
+        brightness: frost.brightness as f32,
+        edge: frost.edge as f32,
+        opacity: opacity as f32,
+        tone: frost.tone,
+        darken: frost.darken,
+        tint: frost.tint,
+    };
+    loom_backdrop(x, y, w, h, a, b, c, d, look, loom_render::glass::FADE_LEVELS.as_slice().into())
+}
+
 fn faded(color: u32, opacity: f64) -> u32 {
     if opacity == 1. {
         return color;
@@ -647,35 +664,29 @@ impl<'a> Batch<'a> {
                             return Err(Error::Effect);
                         }
                     } else {
-                        if let Some(shadow) = g.shadow() {
-                            self.shadow(shadow, opacity);
-                        }
-                        let mut panel = g.panel;
-                        if self.effects
-                            && let Some(frost) = g.frost
-                        {
-                            use crate::desktop::backdrop::{LoomBackdrop, loom_backdrop};
-                            let [x, y, w, h] = placement(panel.shape.frame);
-                            let [a, b, c, d] = panel.shape.radii;
-                            let look = LoomBackdrop {
-                                blur: frost.blur as f32,
-                                saturation: frost.saturation as f32,
-                                brightness: frost.brightness as f32,
-                                opacity: opacity as f32,
-                                tone: frost.tone,
-                                tint: frost.tint,
-                                ..Default::default()
-                            };
-                            if loom_backdrop(x, y, w, h, a, b, c, d, look, (&[][..]).into()) {
-                                panel.color = 0;
-                            }
-                        }
-                        stage(|s| self.quad(s, panel, opacity))?;
+                        self.panel(g, opacity)?;
+                    }
+                }
+                Command::Backdrop(i) => {
+                    let b = self.list.backdrops[i as usize];
+                    if !self.effects || !frosted(b.shape, b.frost, opacity) {
+                        self.panel(b.plate, opacity)?;
                     }
                 }
             }
         }
         Ok(())
+    }
+
+    fn panel(&mut self, glass: Glass, opacity: f64) -> Result<(), Error> {
+        if let Some(shadow) = glass.shadow() {
+            self.shadow(shadow, opacity);
+        }
+        let mut panel = glass.panel;
+        if self.effects && glass.frost.is_some_and(|frost| frosted(panel.shape, frost, opacity)) {
+            panel.color = 0;
+        }
+        stage(|s| self.quad(s, panel, opacity))
     }
 
     pub(super) fn text_lines(
@@ -1139,6 +1150,44 @@ impl<'a> Batch<'a> {
                 draw(self, children, opacity)?;
                 soft::loom_blur_end(sigma);
                 Ok(())
+            }
+            Layer::AlphaFilter { bounds, filter } => {
+                let reach = filter.radius.abs() + 3. * filter.blur;
+                soft::loom_effect_begin(
+                    bounds.x as f32,
+                    bounds.y as f32,
+                    bounds.width as f32,
+                    bounds.height as f32,
+                    reach,
+                );
+                let result = draw(self, children, opacity);
+                let [r, g, b, a] = filter.tint;
+                let arguments = [
+                    [filter.radius, filter.blur, filter.gain, filter.bias],
+                    [r, g, b, a],
+                    [if filter.invert { 1. } else { 0. }, 0., 0., 0.],
+                    [0.; 4],
+                    [0.; 4],
+                    [0.; 4],
+                    [0.; 4],
+                    [0.; 4],
+                ];
+                for v in arguments {
+                    crate::desktop::shader::loom_shader_argument(v[0], v[1], v[2], v[3]);
+                }
+                let _ = soft::loom_effect_end(
+                    9,
+                    0.,
+                    bounds.x as f32,
+                    bounds.y as f32,
+                    bounds.width as f32,
+                    bounds.height as f32,
+                    bounds.width as f32,
+                    bounds.height as f32,
+                    [].as_slice().into(),
+                    0,
+                );
+                result
             }
         }
     }

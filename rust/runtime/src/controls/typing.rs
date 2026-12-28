@@ -58,7 +58,7 @@ pub struct Rows {
 }
 
 impl Rows {
-    pub fn frame(&self, units: Range<usize>) -> Frame {
+    pub fn frame(&self, units: Range<usize>, upstream: bool) -> Frame {
         let covered = self.rows.iter().find_map(|row| {
             let (start, end) = (units.start.max(row.units.start), units.end.min(row.units.end));
             let [from, to] = [start, end].map(|unit| row.places.place(unit).map(|place| place.x));
@@ -66,7 +66,7 @@ impl Rows {
             Some(Frame { x: from.min(to), y: row.y, width: (to - from).abs(), height: row.height })
         });
         let laid = self.rows.last().map_or(0, |row| row.units.end);
-        let found = covered.unwrap_or_else(|| self.caret(Caret { index: units.start.min(laid), upstream: false }));
+        let found = covered.unwrap_or_else(|| self.place(Caret { index: units.start.min(laid), upstream }));
         let area = self.area;
         let across = [found.x, found.x + found.width].map(|x| x.max(area.x).min(area.x + area.width));
         let down = [found.y, found.y + found.height].map(|y| y.max(area.y).min(area.y + area.height));
@@ -81,6 +81,18 @@ impl Rows {
         };
         let i = found.unwrap_or_else(|| self.rows.len().saturating_sub(1));
         self.rows.get(i).map(|r| (i, r))
+    }
+
+    fn top(&self) -> f64 {
+        self.rows.first().map_or(0., |row| row.y)
+    }
+
+    fn place(&self, at: Caret) -> Frame {
+        let Some((_, row)) = self.row(at) else {
+            return Frame { x: 0., y: 0., width: 1., height: 0. };
+        };
+        let x = row.places.place(at.index).map_or(0., |place| place.x);
+        Frame { x, y: row.y, width: 1., height: row.height }
     }
 
     fn upstream(&self, row: usize, unit: usize) -> bool {
@@ -123,28 +135,16 @@ impl TextGeometry for Rows {
     }
 
     fn caret(&self, at: Caret) -> Frame {
-        let Some((_, row)) = self.row(at) else {
-            return Frame {
-                x: 0.,
-                y: 0.,
-                width: 1.,
-                height: 0.,
-            };
-        };
-        let x = row.places.place(at.index).map_or(0., |p| p.x);
-        Frame {
-            x,
-            y: row.y,
-            width: 1.,
-            height: row.height,
-        }
+        let place = self.place(at);
+        Frame { y: place.y - self.top(), ..place }
     }
 
     fn closest(&self, point: Point) -> Caret {
-        if self.rows.first().is_none_or(|first| point.y < first.y) {
+        if self.rows.is_empty() || point.y < 0. {
             return Caret::default();
         }
-        let Some((i, row)) = self.rows.iter().enumerate().find(|(_, r)| point.y < r.y + r.height) else {
+        let y = point.y + self.top();
+        let Some((i, row)) = self.rows.iter().enumerate().find(|(_, r)| y < r.y + r.height) else {
             let index = self.rows.last().map_or(0, |r| r.units.end);
             return Caret { index, upstream: false };
         };
@@ -162,9 +162,12 @@ impl TextGeometry for Rows {
 
     fn metrics(&self) -> PageMetrics {
         PageMetrics {
-            used_height: self.rows.last().map_or(0., |r| r.y + r.height),
+            used_height: self.rows.last().map_or(0., |r| r.y + r.height - self.top()),
             visible_height: self.area.height,
-            line_height: self.rows.first().map_or(0., |r| r.height),
+            line_height: match self.rows.as_slice() {
+                [first, second, ..] => second.y - first.y,
+                rows => rows.first().map_or(0., |row| row.height),
+            },
         }
     }
 }
@@ -243,8 +246,13 @@ impl Typing {
     pub fn follow(&mut self, rules: &impl Characters, text: &str) -> Result<(), FieldError> {
         if self.editor.edit.marked().is_none() && self.synced.receive(rules, &mut self.editor, text)? {
             self.editing.reset_selection();
+            self.keep_side();
         }
         Ok(())
+    }
+
+    pub(crate) fn keep_side(&mut self) {
+        self.editor.edit.upstream = self.editing.caret(&self.editor.edit).upstream;
     }
 
     pub(crate) fn can_select_on_tab(&self, active: Option<&ActiveField>) -> bool {
@@ -266,6 +274,7 @@ impl Typing {
         let edit = &mut self.editor.edit;
         edit.select(0, edit.length());
         self.editing.reset_selection();
+        self.keep_side();
     }
 
     pub fn apply(
@@ -528,26 +537,60 @@ mod tests {
         }
     }
 
+    fn row(units: Range<usize>, y: f64) -> Row {
+        let letters: Vec<_> = units.clone().zip(0..).map(|(start, i)| {
+            let leading = f64::from(i) * 10.;
+            Letter { start, end: start + 1, leading, trailing: leading + 10., rtl: false }
+        }).collect();
+        Row { units, y, height: 16., right_to_left: false, places: CaretPlaces::new(&letters, false, false) }
+    }
+
+    #[test]
+    fn the_caret_stays_at_the_end_of_a_wrapped_line_and_pages_go_by_whole_lines() {
+        let key = |code| Typed::Key { code, letter: None, flags: 0 };
+        let (up, down, home, end, left) = (key(116), key(121), key(115), key(119), key(123));
+        let area = Frame { x: 0., y: 100., width: 60., height: 47. };
+        let rows = (0..8).map(|i| row(i * 5..i * 5 + 5, 100. + i as f64 * 15.)).collect();
+        let rows = Rows { rows, area };
+        for system in [System::Linux, System::Windows] {
+            let mut field = Typing::new(InstanceId(1), &"abcd ".repeat(8), true, 0, system);
+            field.apply(&AsciiCharacters, &rows, system, Typed::Caret { offset: 37, word: false }).unwrap();
+            for (input, caret, place) in [
+                (end, 40, [50., 205.]),
+                (home, 35, [0., 205.]),
+                (up, 25, [0., 175.]),
+                (end, 30, [50., 175.]),
+                (left, 29, [40., 175.]),
+                (up, 19, [40., 145.]),
+                (up, 9, [40., 115.]),
+                (up, 4, [40., 100.]),
+                (end, 5, [50., 100.]),
+                (down, 15, [50., 130.]),
+                (Typed::Text(""), 15, [0., 145.]),
+            ] {
+                field.apply(&AsciiCharacters, &rows, system, input).unwrap();
+                field.keep_side();
+                let edit = &field.editor.edit;
+                let Frame { x, y, .. } = rows.place(super::Caret { index: edit.caret(), upstream: edit.upstream });
+                assert_eq!((edit.caret(), [x, y]), (caret, place), "{system:?} {input:?}");
+            }
+        }
+    }
+
     #[test]
     fn the_place_of_text_is_its_line_inside_the_field() {
-        let row = |units: Range<usize>, y| {
-            let letters: Vec<_> = units.clone().zip(0..).map(|(start, i)| {
-                let leading = f64::from(i) * 10.;
-                Letter { start, end: start + 1, leading, trailing: leading + 10., rtl: false }
-            }).collect();
-            Row { units, y, height: 16., right_to_left: false, places: CaretPlaces::new(&letters, false, false) }
-        };
         let area = Frame { x: 5., y: 4., width: 30., height: 26. };
         let rows = Rows { rows: vec![row(0..5, 0.), row(6..8, 16.)], area };
-        for (units, [x, y, width, height]) in [
-            (1..3, [10., 4., 20., 12.]),
-            (0..1, [5., 4., 5., 12.]),
-            (3..8, [30., 4., 5., 12.]),
-            (6..8, [5., 16., 15., 14.]),
-            (7..7, [10., 16., 1., 14.]),
-            (9..9, [20., 16., 1., 14.]),
+        for (units, upstream, [x, y, width, height]) in [
+            (1..3, false, [10., 4., 20., 12.]),
+            (0..1, false, [5., 4., 5., 12.]),
+            (3..8, false, [30., 4., 5., 12.]),
+            (6..8, false, [5., 16., 15., 14.]),
+            (7..7, false, [10., 16., 1., 14.]),
+            (9..9, false, [20., 16., 1., 14.]),
+            (2..2, true, [20., 4., 1., 12.]),
         ] {
-            assert_eq!(rows.frame(units.clone()), Frame { x, y, width, height }, "{units:?}");
+            assert_eq!(rows.frame(units.clone(), upstream), Frame { x, y, width, height }, "{units:?}");
         }
     }
 

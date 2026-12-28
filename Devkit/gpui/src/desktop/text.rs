@@ -9,10 +9,11 @@ use icu_properties::{
 };
 use icu_segmenter::{GraphemeClusterSegmenter, LineSegmenter};
 use kept_lines::KeptLines;
+pub(super) use kept_lines::ShownLines;
 use safer_ffi::prelude::*;
 use std::{
     borrow::Cow,
-    cell::{OnceCell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     collections::{HashMap, VecDeque},
     hash::{BuildHasherDefault, Hash, Hasher},
     ops::Range,
@@ -275,6 +276,7 @@ struct Source {
     text: String,
     spans: Vec<Span>,
     base: Style,
+    is_outdated: Cell<bool>,
 }
 
 enum Storage {
@@ -462,6 +464,15 @@ impl State {
         self.feature_cache.insert(key, built.clone());
         built
     }
+
+    fn forget_measured(&mut self) {
+        self.face_metrics.clear();
+        self.cluster_cache.clear();
+        self.cluster_order.clear();
+        self.recent.clear();
+        self.recent_order.clear();
+        self.generation = self.generation.wrapping_add(1);
+    }
 }
 
 pub(in crate::desktop) fn generation() -> u64 {
@@ -483,12 +494,7 @@ pub(super) use zoomed::{sweep, waits};
 pub fn install(system: Rc<WindowTextSystem>) {
     STATE.with_borrow_mut(|s| {
         if s.system.as_ref().is_none_or(|old| !Rc::ptr_eq(old, &system)) {
-            s.face_metrics.clear();
-            s.cluster_cache.clear();
-            s.cluster_order.clear();
-            s.recent.clear();
-            s.recent_order.clear();
-            s.generation = s.generation.wrapping_add(1);
+            s.forget_measured();
         }
         s.system = Some(system);
     });
@@ -648,6 +654,30 @@ fn text_key(text: &str, spans: &[Span], base: &Style) -> u64 {
         (end, [style.size, style.font.weight.0, h, s, l, a].map(f32_key)).hash(&mut hasher);
     }
     hasher.finish()
+}
+
+#[cfg(any(test, target_os = "android"))]
+pub fn outdate(letters: &[String]) {
+    STATE.with_borrow_mut(|s| {
+        let mut outdated = Vec::new();
+        for (&id, block) in &s.blocks {
+            if let Some(source) = block.source.as_ref()
+                && letters.iter().any(|letter| source.text.contains(letter))
+            {
+                source.is_outdated.set(true);
+                outdated.push((id, block.clone()));
+            }
+        }
+        for (id, block) in outdated {
+            remove_source(s, id, &block);
+        }
+        s.forget_measured();
+    });
+}
+
+#[ffi_export]
+pub fn loom_text_is_outdated(id: u32) -> bool {
+    STATE.with_borrow(|s| s.blocks.get(&id).and_then(|block| block.source.as_ref()).is_some_and(|source| source.is_outdated.get()))
 }
 
 fn remove_source(s: &mut State, id: u32, block: &Block) {
@@ -2164,13 +2194,29 @@ pub(super) struct Letters {
 }
 
 impl Letters {
-    pub(super) fn that_repeat() -> Self {
-        Self { kept: Some(KeptLines::default()), ..Self::default() }
+    pub(super) fn after(last: Rc<ShownLines>) -> Self {
+        Self { kept: Some(KeptLines::after(last)), ..Self::default() }
+    }
+
+    pub(super) fn shown<'a>(all: impl Iterator<Item = &'a RefCell<Self>>) -> Option<Rc<ShownLines>> {
+        let mut lines: Option<ShownLines> = None;
+        for letters in all {
+            if let Some(kept) = &letters.borrow().kept {
+                lines.get_or_insert_default().add(kept);
+            }
+        }
+        lines.map(Rc::new)
     }
 
     pub(super) fn begin_frame(&mut self) {
         if let Some(kept) = &mut self.kept {
             kept.begin_frame();
+        }
+    }
+
+    pub(super) fn end_frame(&mut self) {
+        if let Some(kept) = &mut self.kept {
+            kept.end_frame();
         }
     }
 
@@ -2562,6 +2608,7 @@ fn finish_block(s: &mut State, system: Rc<WindowTextSystem>, base: Style, known_
         text: std::mem::take(&mut s.text),
         spans: std::mem::take(&mut s.spans),
         base,
+        is_outdated: Cell::default(),
     }));
     store(s, Rc::new(block))
 }
@@ -2763,12 +2810,7 @@ pub fn loom_text_features(set: u32, tags: char_p::Ref<'_>) {
     STATE.with_borrow_mut(|s| {
         s.features.insert(set, tags);
         s.feature_cache.clear();
-        s.face_metrics.clear();
-        s.cluster_cache.clear();
-        s.cluster_order.clear();
-        s.recent.clear();
-        s.recent_order.clear();
-        s.generation = s.generation.wrapping_add(1);
+        s.forget_measured();
     });
 }
 
@@ -3293,7 +3335,7 @@ pub mod tests {
             let spans = sized(&text, &[(text.len(), 13.)]);
             let shaper = Shaper::new(&system, &text, &spans);
             let mut block = shaper.block(&rows, &base, known);
-            block.source = Storage::Saved(Rc::new(Source { key: 0, order: shaper.order, text, spans, base: base.clone() }));
+            block.source = Storage::Saved(Rc::new(Source { key: 0, order: shaper.order, text, spans, base: base.clone(), is_outdated: Cell::default() }));
             block
         };
         let old = layout("call", None);
@@ -3755,7 +3797,7 @@ pub mod tests {
             let mut block = shaper.block(&rows, &base, known.as_ref());
             assert_eq!(shown(&block), shown(&shaper.block(&rows, &base, None)), "{text}");
             kept += known.as_ref().map_or(0, |b| b.lines.iter().zip(&block.lines).filter(|(a, b)| Rc::ptr_eq(a, b)).count());
-            block.source = Storage::Saved(Rc::new(Source { key: 0, order: shaper.order, text: text.clone(), spans: spans.into(), base: base.clone() }));
+            block.source = Storage::Saved(Rc::new(Source { key: 0, order: shaper.order, text: text.clone(), spans: spans.into(), base: base.clone(), is_outdated: Cell::default() }));
             known = Some(block);
         }
         assert!(kept > 1000, "{kept}");

@@ -17,7 +17,7 @@ use loom_motion::{
 };
 
 #[derive(Default)]
-struct Members {
+pub(super) struct Members {
     words: Vec<u64>,
     count: usize,
 }
@@ -48,6 +48,12 @@ impl Members {
         is_new
     }
 
+    pub(super) fn insert_way(&mut self, tree: &crate::layout::tree::Tree, mut e: u32) {
+        while e != NIL && self.insert(e) {
+            e = tree.n(e).parent;
+        }
+    }
+
     fn remove(&mut self, e: u32) {
         if self.contains(e) {
             self.words[e as usize / 64] &= !(1 << (e % 64));
@@ -65,19 +71,20 @@ impl Members {
 pub(crate) struct Entrances {
     realized: Members,
     gained: Members,
-    paths: Members,
+    pub(super) paths: Members,
     edits: Map<InstanceId, std::ops::Range<usize>>,
     moved: Vec<(InstanceId, u32)>,
     screen: Option<(InstanceId, Size, Grid)>,
     pending: Map<u32, Box<str>>,
     styles: Map<u32, std::sync::Arc<str>>,
     styled: Members,
-    time: f64,
+    pub(super) time: f64,
     pub(crate) update_duration: f64,
     pub(crate) timer_pending: bool,
     running: f64,
     active: Map<u32, Moving>,
     names: Option<Map<u32, Box<str>>>,
+    pub(super) slides: Map<u32, super::row_slides::Slide>,
 }
 
 impl Entrances {
@@ -167,6 +174,9 @@ impl Entrances {
         if let Some(names) = &mut self.names {
             names.remove(&e);
         }
+        if !self.slides.is_empty() {
+            self.slides.remove(&e);
+        }
     }
 
     pub(crate) fn arrived(&mut self, e: u32) {
@@ -175,15 +185,19 @@ impl Entrances {
 
     #[inline(always)]
     pub(crate) fn pose(&self, e: u32) -> Option<Pose> {
-        if self.active.is_empty() {
+        if self.active.is_empty() && self.slides.is_empty() {
             return None;
         }
-        self.active.get(&e).map(|moving| moving.pose(self.time))
+        let own = self.active.get(&e).map(|moving| moving.pose(self.time));
+        match self.slides.get(&e) {
+            Some(slide) => slide.pose(own, self.time),
+            None => own,
+        }
     }
 
     #[inline(always)]
     pub(crate) fn moves(&self) -> bool {
-        !self.active.is_empty() || !self.paths.is_empty()
+        !self.active.is_empty() || !self.paths.is_empty() || !self.slides.is_empty()
     }
 
     #[inline(always)]
@@ -249,6 +263,7 @@ impl PageLayout {
 
     fn fade_moved_rows(&mut self, time: f64) {
         let (coming, seconds) = self.start_row_moves(time);
+        self.row_moves.start_ghosts(time);
         for e in coming {
             let f = self.layout.tree.n(e).frame;
             let context = Context {
@@ -271,6 +286,11 @@ impl PageLayout {
         self.entrances.edits.clear();
         self.entrances.moved.clear();
         self.entrances.paths.clear();
+        if let Some(stage) = stage
+            && self.begin_slides(stage.time)
+        {
+            *wake = Some(FRAME);
+        }
         let root = self.root();
         let screen = stage.filter(|_| root != NIL).map(|_| (self.identity(root), size, grid));
         if screen != self.entrances.screen || stage.is_none_or(|s| s.reduces_motion) {
@@ -279,6 +299,9 @@ impl PageLayout {
             self.entrances.gained.clear();
             self.entrances.active.clear();
             self.clear_row_moves();
+            if let Some(stage) = stage {
+                self.row_moves.start_ghosts(stage.time);
+            }
             self.entrances.screen = screen;
             return;
         }
@@ -331,10 +354,7 @@ impl PageLayout {
         self.entrances.realized.clear();
         self.entrances.gained.clear();
         for (&e, _) in self.entrances.active.iter().filter(|(_, moving)| moving.travels()) {
-            let mut at = e;
-            while at != NIL && self.entrances.paths.insert(at) {
-                at = self.layout.tree.n(at).parent;
-            }
+            self.entrances.paths.insert_way(&self.layout.tree, e);
         }
         *wake = self.entrances.active.iter().map(|(&e, moving)| {
             if self.is_near_view(e, size) { FRAME } else { (moving.end() - stage.time).max(FRAME) }
@@ -438,7 +458,7 @@ impl PageLayout {
 
     fn is_dropped_row(&self, e: u32) -> bool {
         let tree = &self.layout.tree;
-        self.fades_moved_rows() && self.entrances.styles.get(&e).is_some_and(|style| sides(style).1 == Some("none"))
+        self.watches_leaving(e) || self.fades_moved_rows() && self.entrances.styles.get(&e).is_some_and(|style| sides(style).1 == Some("none"))
             && std::iter::successors(Some(tree.n(e).parent), |&at| Some(tree.n(at).parent))
                 .take_while(|&at| at != NIL)
                 .find(|&at| !tree.n(at).kind.transparent() || tree.is_lazy(at))

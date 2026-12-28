@@ -4,7 +4,8 @@ mod screen;
 
 use std::{fs, io::Write, path::Path};
 
-const USAGE: &str = include_str!("usage.txt");
+pub const USAGE: &str = include_str!("usage.txt");
+pub const HELP: &str = concat!(include_str!("usage.txt"), include_str!("help.txt"));
 
 fn would_overwrite(path: &Path, input: &Path) -> std::io::Result<bool> {
     if path.canonicalize().ok() == Some(input.canonicalize()?) {
@@ -41,7 +42,7 @@ fn compile(args: &[String], validate: Validate) -> Result<u8, Box<dyn std::error
         return Ok(2);
     };
     if matches!(input.as_str(), "--help" | "-h") {
-        print!("{USAGE}{}", include_str!("help.txt"));
+        print!("{HELP}");
         return Ok(0);
     }
     let option = |flag: &str| args.windows(2).find(|w| w[0] == flag).map(|w| Path::new(&w[1]));

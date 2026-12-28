@@ -143,8 +143,11 @@ fn corners(path: &Path, time: i64, width: u32, height: u32) -> [[u8; 3]; 4] {
 
 fn assert_corners(path: &Path, width: u32, height: u32, order: [usize; 4]) {
     let found = corners(path, SECOND / 5, width, height);
-    let read_as = |bt601: bool| {
-        let pixels = rgba(&planes(PLAIN, quarters(PLAIN)), LoomMovieFormat { bt601, ..PLAIN });
+    let file = fs::read(path).unwrap();
+    let tag = file.windows(8).position(|part| part == b"colrnclx").unwrap();
+    let written = LoomMovieFormat { full_range: file[tag + 14] == 0x80, ..PLAIN };
+    let read_as = |bt601: bool, full_range: bool| {
+        let pixels = rgba(&planes(written, quarters(written)), LoomMovieFormat { bt601, full_range, ..PLAIN });
         order.map(|index| {
             let (x, y) = (80 + index % 2 * 160, 60 + index / 2 * 120);
             [0, 1, 2].map(|channel| pixels[(y * 320 + x) * 4 + channel])
@@ -153,8 +156,10 @@ fn assert_corners(path: &Path, width: u32, height: u32, order: [usize; 4]) {
     let near = |colors: [[u8; 3]; 4]| {
         found.as_flattened().iter().zip(colors.as_flattened()).all(|(a, b)| a.abs_diff(*b) <= 8)
     };
-    let (right, without_tag) = (read_as(false), read_as(true));
-    assert!(near(right) || near(without_tag), "{found:?}, not {right:?}");
+    let right = read_as(false, written.full_range);
+    // The reader of Windows 10 leaves the tag out
+    let without_tag = [read_as(true, written.full_range), read_as(false, false), read_as(true, false)];
+    assert!(near(right) || without_tag.into_iter().any(near), "{found:?}, not {right:?}");
 }
 
 fn boxes<'a>(data: &'a [u8], name: &[u8; 4]) -> Vec<&'a [u8]> {

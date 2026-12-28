@@ -330,7 +330,7 @@ final class ExpressionLanguageTests: XCTestCase {
     }
 
     func testModifiersOnAComponentLandBelowItsLets() throws {
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         state n = 3
         component Badge(v) {
             let s = v * 2
@@ -338,7 +338,6 @@ final class ExpressionLanguageTests: XCTestCase {
         }
         VStack { Badge(v: n).id("badge") }
         """)
-        let rt = LoomRuntime(document: doc)
         var badge: Element?
         func visit(_ e: Element) { if e.style.id == "badge" { badge = e }; e.children.forEach(visit) }
         visit(rt.root)
@@ -481,7 +480,7 @@ final class ExpressionLanguageTests: XCTestCase {
     }
 
     func testMutuallyRecursiveFunctionsThatReadStateAreNotFolded() throws {
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         state base = 7
         func even(n) = n > 0 ? odd(n - 1) : base
         func odd(n) = n > 0 ? even(n - 1) : 100
@@ -490,7 +489,6 @@ final class ExpressionLanguageTests: XCTestCase {
             Text("\\(odd(1))")
         }
         """)
-        let rt = LoomRuntime(document: doc)
         XCTAssertEqual(texts(rt.root), ["100", "7"])
         rt.set("base", .int(9))
         _ = rt.flush()
@@ -695,7 +693,7 @@ final class ExpressionLanguageTests: XCTestCase {
     }
 
     func testLambdasCaptureRowLocalsAndReactToThem() throws {
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         state groups = [["id": 1, "min": 2], ["id": 2, "min": 5]]
         state values = [1, 3, 6, 9]
         VStack {
@@ -705,7 +703,6 @@ final class ExpressionLanguageTests: XCTestCase {
             }
         }
         """)
-        let rt = LoomRuntime(document: doc)
         XCTAssertEqual(texts(rt.root), ["1: 3,6,9", "2: 6,9"])
         rt.set("groups", .list([.record(["id": 1, "min": 7]), .record(["id": 2, "min": 5])]))
         _ = rt.flush()
@@ -760,7 +757,7 @@ final class ExpressionLanguageTests: XCTestCase {
     }
 
     func testStringAndMathBuiltins() throws {
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         state s = "héllo world"
         state seed = 7
         VStack {
@@ -770,7 +767,6 @@ final class ExpressionLanguageTests: XCTestCase {
             Text("\\(random(seed) == random(seed)) \\(random(seed) != random(seed + 1)) \\(random(seed) >= 0 && random(seed) < 1) \\(all(range(200), i => random(i, 6) >= 0 && random(i, 6) < 6))")
         }
         """)
-        let rt = LoomRuntime(document: doc)
         XCTAssertEqual(texts(rt.root), ["éllo|world|", "007 ab-.-|long", "0.0 1.0 1024 true 4 true 3.1416", "true true true true"])
         XCTAssertEqual(VM.eval(Expr(code: [.push("x"), .push(.int(VM.stringLimit * 4)), .call(.padStart, 2)]), slots: [], locals: [], env: nil).text.utf8.count, VM.stringLimit)
     }

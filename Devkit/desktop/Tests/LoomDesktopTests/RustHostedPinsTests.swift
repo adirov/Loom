@@ -30,7 +30,7 @@ final class RustHostedPinsTests: XCTestCase {
     }.fillWidth().fillHeight()
     """
 
-    private func pictures(rust: Bool, scale: Double, rightToLeft: Bool) throws -> [(String, Data)] {
+    private func pictures(_ list: String, _ pins: String, rust: Bool, scale: Double, rightToLeft: Bool) throws -> [(String, Data)] {
         let was = RustHostedPage.isOn
         defer { RustHostedPage.isOn = was }
         RustHostedPage.isOn = rust
@@ -65,12 +65,26 @@ final class RustHostedPinsTests: XCTestCase {
         return found
     }
 
-    func testPinnedViewsStandBesideTheirRowsAsInSwift() throws {
+    func testPinnedViewsStandBesideTheirRowsAsInSwift() throws { try compare(list, pins) }
+
+    func testPinnedGlassStandsBesideItsRowsAsInSwift() throws {
+        let rows = list.replacingOccurrences(of: "Rect().frame(height: 40 + row % 3 * 13.3).fillWidth()", with: "HStack(spacing: 0) { for part in range(8) key part { Rect().fill((row + part) % 3 == 0 ? \"#c03020\" : (row + part) % 3 == 1 ? \"#20a040\" : \"#3050d0\") } }.frame(height: 40 + row % 3 * 13.3).fillWidth()")
+        XCTAssertNotEqual(rows, list)
+        for look in [".glass(radius: 14)", ".glass(radius: 14, interactive: true)", ".backdrop(blur: 6).cornerRadius(8)"] {
+            try compare(rows, atLeast: 9, """
+            ZStack(alignment: .topLeading) {
+                for day in range(4) key day { Text("Day \\(day)").padding(6)\(look).rowPin(id: "d\\(day)", from: day * 10, until: day < 3 ? day * 10 + 10 : nil, line: 8) }
+            }.fillWidth().fillHeight()
+            """)
+        }
+    }
+
+    private func compare(_ list: String, atLeast different: Int = 13, _ pins: String) throws {
         for (rightToLeft, scale) in [(false, 1.0), (true, 2.0)] {
-            let swift = try pictures(rust: false, scale: scale, rightToLeft: rightToLeft)
-            let rust = try pictures(rust: true, scale: scale, rightToLeft: rightToLeft)
+            let swift = try pictures(list, pins, rust: false, scale: scale, rightToLeft: rightToLeft)
+            let rust = try pictures(list, pins, rust: true, scale: scale, rightToLeft: rightToLeft)
             for (a, b) in zip(swift, rust) where a.1 != b.1 { XCTFail("\(a.0), scale \(scale)") }
-            XCTAssertGreaterThan(Set(swift.map(\.1)).count, 12)
+            XCTAssertGreaterThanOrEqual(Set(swift.map(\.1)).count, different)
         }
     }
 

@@ -2,6 +2,7 @@ use gpui::{App, Window};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use safer_ffi::prelude::*;
 use std::{cell::{Cell, RefCell}, collections::HashMap};
+use winsafe::{HWND, prelude::*};
 
 thread_local! {
     static CHANGED: Cell<Option<extern "C" fn(u64)>> = const { Cell::new(None) };
@@ -56,6 +57,11 @@ pub fn loom_window_handle(id: u32) -> u64 {
 }
 
 #[ffi_export]
+pub fn loom_window_in_front() -> bool {
+    HWND::GetForegroundWindow().is_some_and(|window| is_open(window.ptr() as u64))
+}
+
+#[ffi_export]
 pub fn loom_window_observe(changed: extern "C" fn(u64), ending: extern "C" fn()) {
     CHANGED.set(Some(changed));
     ENDING.set(Some(ending));
@@ -65,7 +71,7 @@ pub fn loom_window_observe(changed: extern "C" fn(u64), ending: extern "C" fn())
 mod tests {
     use super::{super::window::screen, *};
     use gpui::WindowOptions;
-    use winsafe::{EnumThreadWindows, GetCurrentThreadId, prelude::*};
+    use winsafe::{EnumThreadWindows, GetCurrentThreadId};
 
     thread_local! {
         static SEEN: Cell<u64> = const { Cell::new(0) };

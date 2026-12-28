@@ -441,7 +441,7 @@ impl Tracking {
                     instance,
                     toggle: *toggle,
                     side,
-                    center: Point {
+                    local: Point {
                         x: size.x / 2.,
                         y: size.y / 2.,
                     },

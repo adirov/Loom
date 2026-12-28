@@ -89,6 +89,7 @@ void loom_text_base(const char *_Nonnull family, float size, float weight, uint3
 void loom_text_line(uint32_t start, uint32_t end, bool truncated, uint32_t head, uint32_t tail);
 uint32_t loom_text_end(void);
 void loom_text_free(uint32_t id);
+bool loom_text_is_outdated(uint32_t id);
 float loom_text_ascent(uint32_t id);
 float loom_text_descent(uint32_t id);
 float loom_text_line_width(uint32_t id, uint32_t line);
@@ -798,6 +799,7 @@ static inline size_t loom_spelling_guess_read(const char *_Nonnull language, con
 typedef struct { int32_t x, y, width, height; } LoomWebArea;
 typedef struct { const LoomWebArea *_Nonnull data; size_t length; } LoomWebAreas;
 uint64_t loom_window_handle(uint32_t id);
+bool loom_window_in_front(void);
 bool loom_web_available(void);
 void loom_web_observe(bool (*_Nonnull allows)(uint32_t id, uint64_t navigation, int32_t kind, uint32_t flags, const char *_Nonnull url),
                       bool (*_Nonnull takes)(uint32_t id, uint32_t key, uint32_t modifiers),
@@ -1083,6 +1085,7 @@ uint32_t loom_host_scroll_modifiers(void);
 void loom_host_on_scroll_start(void (*_Nonnull start)(void));
 void loom_host_on_scroll_cancel(void (*_Nonnull cancel)(void));
 void loom_host_on_paste(void (*_Nonnull paste)(bool plain));
+void loom_host_on_fonts(void (*_Nonnull changed)(void));
 void loom_host_paste(void);
 void loom_host_copy(const char *_Nonnull text);
 void loom_host_select(const char *_Nonnull text);

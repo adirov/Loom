@@ -776,6 +776,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         if previous.identity != theme.identity { mountedEmoji = [:] }
         surface.wear(theme)
         dropRenderedText()
+        if !theme.sameFonts(previous) { contextEnvironment.theme = theme; runtime.refreshEnvironment() }
         syncThemeSources(themeChanged: previous.identity != theme.identity || previous.isDark != theme.isDark)
         LoomHostMotion.requestFrame(in: window)
         if committed { updateNow() }

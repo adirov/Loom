@@ -70,6 +70,7 @@ impl Memory {
         self.known.get(e as usize).is_some_and(|known| known.stirred == self.stirs)
     }
 
+    #[inline(always)]
     pub(super) fn owner(&mut self, page: &PageLayout, e: u32, host: Host) -> Option<u32> {
         let stop = host.map_or(NIL, |(host, _)| host);
         let tree = &page.layout.tree;

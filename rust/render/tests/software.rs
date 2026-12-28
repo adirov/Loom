@@ -2145,3 +2145,150 @@ fn scene_drawing_renders_backdrop_blur_darken_progressive_fade_and_fallback() {
     let fallback = render_backdrop(unknown, true);
     assert!(px(&fallback, 20, 16)[1] > 150);
 }
+
+#[test]
+fn a_backdrop_shows_what_lies_below_and_a_plate_where_it_cannot_blur() {
+    use loom_render::bindings::Prepared;
+    let draw = |modifier: &str, effects: bool| {
+        let source = format!(
+            r##"ZStack {{
+    HStack(spacing: 0) {{
+        Rect().fill("#FF0000").frame(width: 40, height: 64)
+        Rect().fill("#0000FF").frame(width: 40, height: 64)
+    }}.frame(width: 80, height: 64)
+    ZStack {{}}.frame(width: 48, height: 32){modifier}
+}}.frame(width: 80, height: 64)"##
+        );
+        let mut layout = page(&source, 80, 64);
+        let mut scene = Scene::default();
+        layout.scene(Size { width: 80., height: 64. }, Grid::default(), &mut scene);
+        let frame = Frame { width: 80., height: 64., ..Default::default() };
+        let resources = Prepared { layout: Some(&layout), ..Default::default() };
+        let drawing = SceneDrawing::new(&scene, frame, &resources, &Display::default()).unwrap();
+        let surface = Surface { width: 80., height: 64., scale: 1., effects };
+        let image = paint(surface, drawing.list(), &drawing.content).unwrap();
+        move |x: usize, y: usize| image.bgra().as_chunks::<4>().0[y * 80 + x]
+    };
+    let (red, blue) = ([0, 0, 255, 255], [255, 0, 0, 255]);
+    let near = |a: [u8; 4], b: [u8; 4]| a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 2);
+
+    let plain = draw(".backdrop(blur: 3)", true);
+    assert!(near(plain(39, 32), [111, 0, 144, 255]), "{:?}", plain(39, 32));
+    assert!(near(plain(17, 32), red) && near(plain(62, 32), blue));
+    assert_eq!([plain(39, 10), plain(40, 10)], [red, blue]);
+    let half = draw(".backdrop(blur: 3).opacity(0.5)", true);
+    assert!(near(half(39, 32), [55, 0, 200, 255]), "{:?}", half(39, 32));
+
+    let falls = draw(r#".backdrop(material: "variableBlur", blur: 24, edgeSize: 20)"#, true);
+    assert!(falls(39, 47)[2] > 235 && falls(40, 47)[0] > 235, "{:?} {:?}", falls(39, 47), falls(40, 47));
+    let rises = draw(r#".backdrop(material: "variableBlur", blur: 24, edgeSize: 20, fade: "top")"#, true);
+    assert!((16..48).all(|y| near(rises(39, y), falls(39, 63 - y))));
+    let edge = r#".backdrop(material: "variableBlur", blur: 3, edgeSize: 20, fade: "top")"#;
+    let (whole, cut) = (draw(edge, true), draw(&format!("{edge}.offset(y: -24)"), true));
+    assert!(cut(39, 0)[0] >= whole(39, 24)[0], "{:?} {:?}", cut(39, 0), whole(39, 24));
+    assert!((5..24).all(|y| near(cut(39, y), whole(39, y + 24))));
+
+    let turned = draw(".backdrop(blur: 3).rotation(30)", true);
+    assert_eq!(turned(40, 32), draw(".backdrop(blur: 3)", false)(40, 32));
+    let menu = draw(r#".backdrop(material: "menu", radius: 12)"#, false);
+    assert_eq!([menu(17, 17), menu(40, 32)], [red, [0xf6, 0xf6, 0xf6, 255]]);
+    let tint = draw(r##".backdrop(blur: 3, tint: "#00FF00")"##, false);
+    let glass = draw(r##".glass(forceBlur: true, tint: "#00FF00")"##, false);
+    assert!((0..64).all(|y| (0..80).all(|x| tint(x, y) == glass(x, y))), "{:?} {:?}", tint(40, 32), glass(40, 32));
+}
+
+#[test]
+fn a_backdrop_over_an_empty_place_stays_empty() {
+    let mut layout = page("ZStack { ZStack {}.frame(width: 20, height: 20).backdrop(blur: 6) }.frame(width: 40, height: 40)", 40, 40);
+    let mut scene = Scene::default();
+    layout.scene(Size { width: 40., height: 40. }, Grid::default(), &mut scene);
+    let frame = Frame { width: 40., height: 40., ..Default::default() };
+    let drawing = SceneDrawing::new(&scene, frame, &(), &Display::default()).unwrap();
+    let surface = Surface { width: 40., height: 40., scale: 1., effects: true };
+    let image = paint(surface, drawing.list(), &drawing.content).unwrap();
+    assert!(image.bgra().iter().all(|&channel| channel == 0));
+}
+
+#[test]
+fn glass_wave_renders_crests_and_shadow_in_scene_drawing() {
+    let source = r##"GlassWave(level: 0.4, seed: 3, rest: 18, colors: ["#ff0000", "#0000ff"]).frame(width: 80, height: 60)"##;
+    let mut layout = page(source, 80, 60);
+    let image = snapshot(&mut layout, 80, 60, 1);
+    let px = |x: usize, y: usize| image.bgra().as_chunks::<4>().0[y * 80 + x];
+    assert_eq!(px(40, 58)[3], 0);
+    let top_left = px(4, 4);
+    let top_right = px(75, 4);
+    assert!(top_left[3] > 150, "{top_left:?}");
+    assert!(top_right[3] > 150, "{top_right:?}");
+    assert!(top_left[2] > top_left[0], "left is redder: {top_left:?}");
+    assert!(top_right[0] > top_left[0] + 60 && top_left[2] > top_right[2] + 60, "gradient shifts toward blue: {top_left:?} -> {top_right:?}");
+}
+
+#[test]
+fn alpha_filter_dilates_erodes_blurs_thresholds_tints_and_inverts() {
+    use loom_runtime::display::{Command as Item, Effect, Morphology, Shell, Step};
+    let viewport = Frame { x: 0., y: 0., width: 32., height: 32. };
+    let bounds = Frame { x: 4., y: 4., width: 24., height: 24. };
+    let inner = Frame { x: 12., y: 12., width: 8., height: 8. };
+    let surface = Surface { width: 32., height: 32., scale: 1., effects: true };
+    let render = |filter: Morphology| {
+        let mut scene = Scene::default();
+        scene.filters.push(filter);
+        scene.commands = [
+            Step::Group { effect: Effect::AlphaFilter(0), end: 2 },
+            Step::Fill { shell: Shell { frame: inner, radii: [0.; 4], smooth: false }, color: [1., 1., 1., 1.] },
+        ]
+        .map(|step| Item { element: 0, instance: 0, step })
+        .into();
+        let drawing = SceneDrawing::new(&scene, viewport, &(), &Display::default()).unwrap();
+        let img = paint(surface, drawing.list(), &drawing.content).unwrap();
+        move |x: usize, y: usize| img.bgra().as_chunks::<4>().0[y * 32 + x]
+    };
+
+    let dilated = render(Morphology {
+        radius: 3.,
+        blur: 0.,
+        threshold: None,
+        invert: false,
+        tint: [1., 0., 0., 1.],
+        frame: bounds,
+    });
+    assert_eq!(dilated(16, 16), [0, 0, 255, 255]);
+    assert_eq!(dilated(10, 16), [0, 0, 255, 255]);
+    assert_eq!(dilated(6, 16)[3], 0);
+
+    let eroded = render(Morphology {
+        radius: -2.,
+        blur: 0.,
+        threshold: None,
+        invert: false,
+        tint: [0., 1., 0., 1.],
+        frame: bounds,
+    });
+    assert_eq!(eroded(16, 16), [0, 255, 0, 255]);
+    assert_eq!(eroded(12, 16)[3], 0);
+
+    let blurred_threshold = render(Morphology {
+        radius: 0.,
+        blur: 2.,
+        threshold: Some([20., -10.]),
+        invert: false,
+        tint: [0., 0., 1., 1.],
+        frame: bounds,
+    });
+    assert_eq!(blurred_threshold(16, 16), [255, 0, 0, 255]);
+    assert_eq!(blurred_threshold(6, 16)[3], 0);
+
+    let inverted = render(Morphology {
+        radius: 0.,
+        blur: 0.,
+        threshold: None,
+        invert: true,
+        tint: [1., 1., 1., 1.],
+        frame: bounds,
+    });
+    assert_eq!(inverted(16, 16)[3], 0);
+    assert_eq!(inverted(6, 6), [255, 255, 255, 255]);
+    assert_eq!(inverted(1, 1)[3], 0);
+}
+

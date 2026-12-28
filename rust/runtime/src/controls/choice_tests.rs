@@ -559,9 +559,10 @@ fn an_arrow_key_goes_on_from_the_step_that_waits() {
             test.send(Input::Key("right"));
         }
     }
+    assert_eq!(test.state()[TAB], "1");
     assert_eq!(test.state()[STEP], "3");
     assert!(!test.wait(0.5));
-    assert_eq!(test.state()[LOG], "s");
+    assert_eq!(test.state()[LOG], "cts");
 }
 
 #[test]
@@ -717,4 +718,46 @@ fn nothing_slides_when_the_system_reduces_motion() {
     test.drag(105., 124.);
     test.release(105., 124., false);
     assert_eq!(test.thumb(), Some(2.));
+}
+
+#[test]
+fn tab_then_arrows_choose_the_neighbouring_segment() {
+    for rtl in [false, true] {
+        let mut test = Test::new(rtl);
+        test.send(Input::Traverse { forward: true });
+        let (next, back) = if rtl {
+            ("left", "right")
+        } else {
+            ("right", "left")
+        };
+        for (key, expected) in [
+            (back, "0"),
+            (next, "1"),
+            (next, "2"),
+            (next, "2"),
+            (back, "1"),
+        ] {
+            test.send(Input::Key(key));
+            assert_eq!(test.state()[TAB], expected);
+        }
+        assert_eq!(test.state()[LOG], "ctctct");
+
+        test.send(Input::Traverse { forward: true });
+        for _ in 0..3 {
+            test.send(Input::Key(next));
+        }
+        assert_eq!(test.state()[WIDE], "3");
+        let s = test.page.snapshot().unwrap();
+        let wide = (0..s.session.instances().len())
+            .filter_map(|i| s.layout.element(i))
+            .filter(|e| s.layout.layout.tree.n(*e).kind == Kind::Segments)
+            .nth(1)
+            .unwrap();
+        assert!(s.display.drawing().unwrap().segment_offset(s.layout, wide) > 0.);
+
+        test.send(Input::Traverse { forward: true });
+        test.busy(true);
+        test.send(Input::Key(next));
+        assert_eq!(test.state()[HELD], "0");
+    }
 }

@@ -1,5 +1,5 @@
 use super::super::{self as host, Step};
-use super::{Batch, Command, Error, Layer, PathStyle, Quad, faded, stage};
+use super::{Batch, Command, Error, Glass, Layer, PathStyle, Quad, faded, stage};
 use loom_render::geometry::Affine;
 
 pub(super) fn contour(q: Quad, inset: f64, transform: Affine) {
@@ -184,11 +184,10 @@ impl Batch<'_> {
                 Command::Glass(i)
                     if !self.effects || self.list.glass[i as usize].program.count == 0 =>
                 {
-                    let g = self.list.glass[i as usize];
-                    if let Some(shadow) = g.shadow() {
-                        self.exact_shadow(shadow, transform, opacity)?;
-                    }
-                    self.exact_quad(g.panel, transform, opacity)?;
+                    self.exact_glass(self.list.glass[i as usize], transform, opacity)?;
+                }
+                Command::Backdrop(i) => {
+                    self.exact_glass(self.list.backdrops[i as usize].plate, transform, opacity)?;
                 }
                 Command::Quad(i) => {
                     self.exact_quad(self.list.quads[i as usize], transform, opacity)?;
@@ -212,6 +211,13 @@ impl Batch<'_> {
             }
         }
         Ok(())
+    }
+
+    fn exact_glass(&mut self, glass: Glass, transform: Affine, opacity: f64) -> Result<(), Error> {
+        if let Some(shadow) = glass.shadow() {
+            self.exact_shadow(shadow, transform, opacity)?;
+        }
+        self.exact_quad(glass.panel, transform, opacity)
     }
 
     fn masked_contour(

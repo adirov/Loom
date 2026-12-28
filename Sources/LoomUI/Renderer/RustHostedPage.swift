@@ -1,5 +1,6 @@
 #if os(Linux) || os(Windows)
 import CLoomBridge
+import CLoomHost
 import Foundation
 import LoomBridge
 import LoomCore
@@ -22,6 +23,13 @@ final class RustHostedPage {
     private let host: UInt64, clock: Clock
     private var page: LoomBridgeObject?, opening: Opening?, surface: Surface?
     private var pins: [UInt64: Element] = [:], pinShifts: [UInt64: CGFloat] = [:], pinEntriesRead: [LoomRowPinEntry]?
+    final class RowGhost {
+        fileprivate let id: Int
+        fileprivate weak var page: RustHostedPage?
+        fileprivate init(_ id: Int, _ page: RustHostedPage) { (self.id, self.page) = (id, page) }
+        deinit { page?.drop([id]) }
+    }
+    private var slides: [(row: ElementLink, move: [Value])] = [], ghosts: [AnyHashable: (row: Int, until: Double)] = [:], fades: [(row: Int, command: [Value])] = [], recordsRows = false
     private weak var runtime: LoomRuntime?
     private var type: Typesetter?
     private(set) var reason: String?, isMoving = false, deadline = Double.infinity
@@ -56,10 +64,10 @@ final class RustHostedPage {
         if Screen.rustWheel, document.nodes.contains(where: { $0.kind == .slider && $0.props.contains { $0.key == .vertical } }) { return "vertical slider" }
         if document.nodes.contains(where: { $0.kind.isScroll }) {
             if !Screen.rustWheel { return "scrolling" }
-            if Screen.needsSwiftLayout(document, runtime) { return "scrolling with geometry, busy, change or appearance handlers" }
-            if document.nodes.contains(where: { $0.kind.isScroll && holdsField($0, document.nodes) }) { return "field in a list" }
-            let watched: [PropKey] = [.onScroll, .scrollBinding, .pager, .onMove]
-            if document.nodes.contains(where: { $0.props.contains { watched.contains($0.key) } }) { return "scroll handler, position, pages or movable rows" }
+            if runtime.hasBusy || runtime.hasGeometryBindings { return "scrolling with geometry or busy" }
+            if document.uses(.pager), document.uses(.reveal, .onSwipe) { return "swipe actions on pages that turn" }
+            let watched: [PropKey] = [.onScroll, .scrollBinding, .onMove]
+            if document.nodes.contains(where: { $0.props.contains { watched.contains($0.key) } }) { return "scroll handler, position or movable rows" }
         }
         for node in document.nodes {
             switch node.kind {
@@ -72,10 +80,6 @@ final class RustHostedPage {
             if node.props.contains(where: { $0.key == .physics }) { return "game or 3D scene" }
         }
         return nil
-    }
-
-    private static func holdsField(_ node: Node, _ nodes: [Node]) -> Bool {
-        node.children.contains { nodes.indices.contains(Int($0)) && (nodes[Int($0)].kind == .textField || holdsField(nodes[Int($0)], nodes)) }
     }
 
     static func typesInto(_ node: Node) -> Bool {
@@ -108,7 +112,9 @@ final class RustHostedPage {
         guard settle(nextSurface) else { return false }
         runtime.deferFlushForRust()
         let events = runtime.takeRustEvents()
-        if events.isEmpty, nextSurface == surface, !isMoving, deadline > time { return true }
+        if events.isEmpty, fades.isEmpty, nextSurface == surface, !isMoving, deadline > time { return true }
+        for fade in fades { _ = observe(fade.command) }
+        fades = []
         return step(nextSurface, events, [])
     }
 
@@ -230,11 +236,11 @@ final class RustHostedPage {
     }
 
     func wake(_ layout: () -> Void) {
-        wakeScrolls(layout)
+        wakeLists(layout)
         takeSwipes()
     }
 
-    private func wakeScrolls(_ layout: () -> Void) {
+    func wakeLists(_ layout: () -> Void) {
         runtime?.restoreDeferredFlush()
         guard !isAwake, let runtime, !scrolls.isEmpty else {
             isAwake = true
@@ -271,7 +277,9 @@ final class RustHostedPage {
             if pass > 0, !moved { break }
             layout()
         }
-        rowCounts = Dictionary(uniqueKeysWithValues: places(runtime).map { (ObjectIdentifier($0.element), $0.place.count) })
+        let known = places(runtime)
+        for (element, _) in known where element.kind == .hscroll { _ = element.takeRevealAnimation() }
+        rowCounts = Dictionary(uniqueKeysWithValues: known.map { (ObjectIdentifier($0.element), $0.place.count) })
     }
 
     func settle() -> Bool {
@@ -301,6 +309,7 @@ final class RustHostedPage {
     private func open(_ runtime: LoomRuntime, _ palette: Palette, _ trust: LoomTrust, _ surface: Surface) -> Bool {
         page = nil
         (pins, pinShifts, pinEntriesRead) = ([:], [:], nil)
+        (slides, ghosts, fades, recordsRows) = ([], [:], [], false)
         reason = nil
         self.surface = surface
         (usesSwipes, isSwiping, held, swiped) = (runtime.document.uses(.reveal, .onSwipe), false, nil, nil)
@@ -346,6 +355,70 @@ final class RustHostedPage {
         guard observe([.string("positionPins"), .list(values)]) != nil else { return false }
         pinShifts = shifts
         return tick()
+    }
+
+    private func way(to element: Element, _ known: inout [ObjectIdentifier: [Value]]) -> [Value]? {
+        if let way = known[ObjectIdentifier(element)] { return way }
+        guard let runtime else { return nil }
+        let node = Value.int(Int(element.node)), way: [Value]
+        if let parent = element.parent {
+            guard let before = self.way(to: parent, &known) else { return nil }
+            if let key = runtime.loopKey(of: element) {
+                way = before + [node, .int(-1), key]
+            } else {
+                way = before + [node, .int(parent.children.prefix { $0 !== element }.filter { $0.node == element.node }.count), .null]
+            }
+        } else {
+            guard element === runtime.root else { return nil }
+            way = [node, .int(0), .null]
+        }
+        known[ObjectIdentifier(element)] = way
+        return way
+    }
+
+    func slide(_ row: Element, by offset: CGPoint?, fades: Bool, from height: CGFloat?, duration: Double, curve: String, at start: Double) {
+        let offset = offset.map { Value.list([.double(Double($0.x)), .double(Double($0.y))]) } ?? .null
+        slides.append((row.link, [offset, .int(fades ? 1 : 0), height.map { .double(Double($0)) } ?? .null, .double(start), .double(duration), .string(curve)]))
+    }
+
+    func startSlides() -> Bool {
+        guard !slides.isEmpty else { return true }
+        var known: [ObjectIdentifier: [Value]] = [:]
+        let new = slides.compactMap { slide in slide.row.element.flatMap { way(to: $0, &known) }.map { Value.list([.list($0)] + slide.move) } }
+        slides = []
+        return new.isEmpty || observe([.string("slideRows"), .list(new)]) != nil && tick()
+    }
+
+    func ghost(of row: Element) -> RowGhost? {
+        var known: [ObjectIdentifier: [Value]] = [:]
+        guard let way = way(to: row, &known), var reader = observe([.string("watchRow"), .list(way)]), let id = reader.integer(8) else { return nil }
+        recordsRows = true
+        return RowGhost(Int(bitPattern: UInt(id)), self)
+    }
+
+    private func recordRows() {
+        guard recordsRows, let page, let surface else { return }
+        recordsRows = false
+        guard tick() else { return }
+        loom_host_page_begin()
+        _ = loom_host_page_draw(page.id, Float(surface.size.width), Float(surface.size.height), Float(surface.scale))
+    }
+
+    func fade(_ ghost: RowGhost, as id: AnyHashable, at place: CGPoint, duration: Double, start: Double) {
+        recordRows()
+        ghost.page = nil
+        ghosts = ghosts.filter { $0.value.until > start }
+        ghosts[id] = (ghost.id, start + duration)
+        fades.append((ghost.id, [.string("fadeRow"), .int(ghost.id), .double(Double(place.x)), .double(Double(place.y)), .double(start), .double(duration)]))
+    }
+
+    func removeGhosts(_ ids: Set<AnyHashable>) {
+        drop(ids.compactMap { ghosts.removeValue(forKey: $0)?.row })
+    }
+
+    private func drop(_ rows: [Int]) {
+        fades.removeAll { rows.contains($0.row) }
+        if !rows.isEmpty { _ = observe([.string("dropRows"), .list(rows.map { .int($0) })]) }
     }
 
     private func tick() -> Bool {
@@ -429,6 +502,7 @@ extension Screen {
         if painter.swipes.tracks, hostedPage?.shows(runtime, theme) != true { return "scrolling" }
         if frameRoot?.flights?.isIdle == false, frameRoot === self || document.hasFlightTargets || document.uses(.flightSource) { return "a view flies" }
         if !scrollActions.isIdle || wheelRoll != nil || hostedPage == nil && (elasticEdge != nil || painter.scrolled.map { indicator($0.element) > 0 } == true) { return "scrolling" }
+        if !pageSwipes.isEmpty || !slides.isEmpty || hostedPage == nil && painter.strips.contains(where: { $0.element?.revealAnimationFrom.isNaN == false }) { return "pages turn" }
         if !nested.isEmpty { return "child page" }
         if painter.menu != nil || painter.field != nil { return "open menu or field" }
         if focused != nil { return "keyboard focus" }
@@ -441,18 +515,29 @@ extension Screen {
         }
         session.engine.scale = CGFloat(scale)
         painter.scale = CGFloat(scale)
-        if needsSwiftLayout { runHandlers(in: size, at: time) }
         let held = hostedPage ?? RustHostedPage(clock, painter.swipes)
+        let hear = {
+            if held.holdsLists { held.wakeLists { self.relayout() } }
+            self.runHandlers(in: size, at: time)
+        }
+        if needsSwiftLayout { hear() }
         hostedPage = held
         held.rowRules = .init(fades: session.hostRules.fadesOffscreenMoves, backdrop: session.hostRules.moveBackdrop)
         let flags = (theme.isDark ? 1 : 0) | (rightToLeft ? 2 : 0) | (LoomStandardLibrary.reduceMotion ? 4 : 0) | 16 | (GlassSetting.reducesTransparency ? 32 : 0) | (!painter.glass.keyWindow() ? 64 : 0)
         let step = { held.update(runtime, palette: self.theme, type: self.type, trust: self.trust, size: size, scale: scale, time: time, flags: flags, layout: { self.relayout() }) }
+        let places = held.scrolls.map(\.offset)
         guard step() else { return refuse(held.reason ?? "page refused") }
+        if needsSwiftLayout, !places.isEmpty, places != held.scrolls.map(\.offset) {
+            hear()
+            guard step() else { return refuse(held.reason ?? "page refused") }
+        }
         if !painter.swipes.isEmpty || held.isSwiping {
             held.followSwipes { held.wake { relayout() } }
             if held.holdsSwipes { _ = held.settle() }
             painter.swipes.playIcons()
         }
+        painter.rowMoves.removeSettled(at: time)
+        guard held.startSlides() else { return refuse(held.reason ?? "moved rows") }
         if let pins = painter.rowPins, !pins.update(self, on: held, again: step) { return refuse(held.reason ?? "pinned views") }
         return nil
     }

@@ -1,7 +1,9 @@
 use crate::list::*;
-use crate::runtime::{Display, DisplayLayer, Op, RuntimeFrame, packed};
+use crate::runtime::{Display, DisplayLayer, Op, PageLayout, RuntimeFrame, packed};
 use crate::{Frame, TableRange};
-use loom_runtime::display::{Effect, GradientShape, MaskKind, Mixing, Scene, Shell, Step};
+use loom_runtime::display::{
+    BackdropFilter, Cover, Effect, GradientShape, MaskKind, Mixing, Scene, Shell, Step,
+};
 use loom_runtime::layout::tree::Kind;
 
 #[derive(Default)]
@@ -14,6 +16,7 @@ pub struct SceneDrawing {
     pictures: Vec<Picture>,
     shadows: Vec<Shadow>,
     glass: Vec<Glass>,
+    backdrops: Vec<Backdrop>,
     programs: Vec<u8>,
     gradients: Vec<GradientPicture>,
     stops: Vec<ColorStop>,
@@ -84,6 +87,34 @@ fn group(effect: Effect, start: usize, viewport: Frame) -> Result<Layer, Error> 
         Effect::Mask { kind, bounds, .. } => clip(kind.shell(bounds).ok_or(Error::Effect)?),
         _ => return Err(Error::Effect),
     })
+}
+
+fn plate(
+    layout: Option<&PageLayout>,
+    scene: &Scene,
+    element: u32,
+    shell: Shell,
+    filter: &BackdropFilter,
+) -> Glass {
+    let tinted = layout
+        .filter(|_| matches!(filter.cover, Cover::Plain(_)))
+        .and_then(|page| page.tinted_blur_panel(element, shell, scene));
+    let (shadow, panel, border) = match tinted {
+        Some((panel, shadow, color, border)) => (shadow.is_some(), Some((panel, color)), border),
+        None => (false, filter.covered(shell, false), None),
+    };
+    Glass {
+        shadow,
+        frost: None,
+        program: TableRange::default(),
+        panel: panel.map_or_else(Quad::default, |(shell, color)| Quad {
+            shape: shape(shell),
+            color: packed(color, 1.),
+            border: if border.is_some() { 0.5 } else { 0. },
+            border_color: border.map_or(0, |ink| packed(ink, 1.)),
+            ..Default::default()
+        }),
+    }
 }
 
 impl SceneDrawing {
@@ -279,6 +310,172 @@ impl SceneDrawing {
                         children: end.checked_sub(at as u32 + 1).ok_or(Error::Group)?,
                     }
                 }
+                Step::Group {
+                    effect:
+                        Effect::Mask {
+                            kind: MaskKind::Image,
+                            bounds,
+                            operand,
+                            ..
+                        },
+                    end,
+                } => {
+                    let loom_runtime::display::MaskOperand::Image {
+                        slice, fallback, ..
+                    } = scene.masks.get(operand as usize).ok_or(Error::Index)?
+                    else {
+                        return Err(Error::Effect);
+                    };
+                    let layer = if let Some(asset) = resources.mask_image(operand) {
+                        let mode = crate::placement::Placement::parse(
+                            slice.as_deref().unwrap_or("fit"),
+                        )
+                        .unwrap_or_default();
+                        let sliced = matches!(mode, crate::placement::Placement::Slice(_))
+                            && asset.size.width > 0.;
+                        let mut stencil = Vec::new();
+                        mode.parts(
+                            asset.size,
+                            bounds,
+                            crate::geometry::Affine::IDENTITY,
+                            1.,
+                            asset.viewport,
+                            |target, image| {
+                                let index = drawing.pictures.len() as u32;
+                                drawing.pictures.push(Picture {
+                                    handle: asset.handle,
+                                    time: asset.time,
+                                    shape: BoxShape {
+                                        frame: if sliced { target } else { bounds },
+                                        ..Default::default()
+                                    },
+                                    image,
+                                    tint: Some(u32::MAX),
+                                    opacity: 1.,
+                                    grows: asset.grows,
+                                });
+                                stencil.push(Command::Picture(index));
+                            },
+                        )?;
+                        extra_stencils.push((at, stencil));
+                        Layer::Mask { bounds, content: 0 }
+                    } else if let Some(shell) = fallback.and_then(|fb| fb.shell(bounds)) {
+                        clip(shell)
+                    } else {
+                        Layer::Opacity(1.)
+                    };
+                    let index = drawing.layers.len() as u32;
+                    drawing.layers.push(layer);
+                    Command::Group {
+                        layer: index,
+                        children: end.checked_sub(at as u32 + 1).ok_or(Error::Group)?,
+                    }
+                }
+                Step::Group {
+                    effect:
+                        Effect::Mask {
+                            kind: MaskKind::Sweep | MaskKind::Shimmer,
+                            bounds,
+                            operand,
+                            ..
+                        },
+                    end,
+                } => {
+                    let entry = scene.masks.get(operand as usize).ok_or(Error::Index)?;
+                    let band = scene
+                        .mask_bands
+                        .iter()
+                        .find(|(group, _)| *group as usize == at)
+                        .map(|(_, band)| *band)
+                        .or_else(|| entry.at(bounds.width, 0.));
+                    let layer = match band {
+                        None => Layer::Opacity(1.),
+                        Some(band) if !(bounds.width > 0. && band.reach > 0.) => {
+                            Layer::Opacity(band.rest.clamp(0., 1.) as f32)
+                        }
+                        Some(band) => {
+                            let mut positions = Vec::with_capacity(5);
+                            positions.push(0.0_f64);
+                            for x in [
+                                band.center - band.reach,
+                                band.center,
+                                band.center + band.reach,
+                            ] {
+                                let t = x / bounds.width;
+                                if t.is_finite() && t > 0. && t < 1. {
+                                    positions.push(t);
+                                }
+                            }
+                            positions.push(1.0_f64);
+                            positions.sort_by(f64::total_cmp);
+                            positions.dedup();
+                            if drawing.stops.len() + positions.len() > 1 << 20 {
+                                return Err(Error::Limit);
+                            }
+                            let range = TableRange {
+                                start: drawing.stops.len() as u32,
+                                count: positions.len() as u32,
+                            };
+                            drawing.stops.extend(positions.into_iter().map(|t| {
+                                let alpha = band.alpha(t * bounds.width).clamp(0., 1.);
+                                ColorStop {
+                                    at: t as f32,
+                                    color: packed([1., 1., 1., alpha], 1.),
+                                }
+                            }));
+                            let stencil = drawing.quad(Quad {
+                                shape: BoxShape {
+                                    frame: bounds,
+                                    ..Default::default()
+                                },
+                                gradient: Some(Gradient {
+                                    angle: 90.,
+                                    stops: range,
+                                }),
+                                ..Default::default()
+                            });
+                            extra_stencils.push((at, vec![stencil]));
+                            Layer::Mask { bounds, content: 0 }
+                        }
+                    };
+                    let index = drawing.layers.len() as u32;
+                    drawing.layers.push(layer);
+                    Command::Group {
+                        layer: index,
+                        children: end.checked_sub(at as u32 + 1).ok_or(Error::Group)?,
+                    }
+                }
+                Step::Group {
+                    effect: Effect::AlphaFilter(filter_index),
+                    end,
+                } => {
+                    let &filter = scene
+                        .filters
+                        .get(filter_index as usize)
+                        .ok_or(Error::Index)?;
+                    let layer = if filter.frame.width <= 0. || filter.frame.height <= 0. {
+                        Layer::Opacity(1.)
+                    } else {
+                        let [gain, bias] = filter.threshold.unwrap_or([1., 0.]);
+                        Layer::AlphaFilter {
+                            bounds: filter.frame,
+                            filter: crate::silhouette::Silhouette {
+                                radius: filter.radius as f32,
+                                blur: filter.blur as f32,
+                                gain: gain as f32,
+                                bias: bias as f32,
+                                tint: filter.tint.map(|v| v as f32),
+                                invert: filter.invert,
+                            },
+                        }
+                    };
+                    let index = drawing.layers.len() as u32;
+                    drawing.layers.push(layer);
+                    Command::Group {
+                        layer: index,
+                        children: end.checked_sub(at as u32 + 1).ok_or(Error::Group)?,
+                    }
+                }
                 Step::Group { effect, end } => {
                     let layer = group(effect, at, viewport)?;
                     let index = drawing.layers.len() as u32;
@@ -426,17 +623,7 @@ impl SceneDrawing {
                     drawing.content(item.instance, item.element, frame, viewport, Some(op))
                 }
                 Step::Backdrop { shell, filter } => {
-                    let panel = filter.covered(shell, false).map_or(
-                        Quad {
-                            shape: shape(shell),
-                            ..Default::default()
-                        },
-                        |(cover, color)| Quad {
-                            shape: shape(cover),
-                            color: packed(color, 1.),
-                            ..Default::default()
-                        },
-                    );
+                    let plate = plate(resources.layout(), scene, item.element, shell, &filter);
                     if filter.blurs() {
                         let edge = filter.fade().map_or(0., |fade| {
                             let edge = fade.edge.max(1.).min(shell.frame.height);
@@ -451,18 +638,13 @@ impl SceneDrawing {
                             tint: packed(filter.tint, 1.),
                             edge,
                         };
-                        let index = drawing.glass.len() as u32;
-                        drawing.glass.push(Glass {
-                            shadow: false,
-                            frost: Some(frost),
-                            program: TableRange::default(),
-                            panel,
-                        });
-                        Command::Glass(index)
-                    } else if panel.color & 255 != 0 {
-                        drawing.quad(panel)
+                        let index = drawing.backdrops.len() as u32;
+                        drawing.backdrops.push(Backdrop { shape: shape(shell), frost, plate });
+                        Command::Backdrop(index)
                     } else {
-                        drawing.quad(Quad::default())
+                        let index = drawing.glass.len() as u32;
+                        drawing.glass.push(plate);
+                        Command::Glass(index)
                     }
                 }
                 Step::Dust {
@@ -614,6 +796,193 @@ impl SceneDrawing {
                         drawing.quad(Quad::default())
                     }
                 }
+                Step::RowLabel { label, frame } => {
+                    let row = scene.row_labels.get(label as usize).ok_or(Error::Index)?;
+                    if row.size.is_some() {
+                        return Err(Error::Effect);
+                    }
+                    let opacity = row.opacity.clamp(0., 1.) as f32;
+                    if opacity <= 0. {
+                        drawing.quad(Quad::default())
+                    } else if let Some(asset) = resources.row_icon(label) {
+                        let mut first = None;
+                        crate::placement::Placement::Fit.parts(
+                            asset.size,
+                            frame,
+                            crate::geometry::Affine::IDENTITY,
+                            1.,
+                            asset.viewport,
+                            |_, image| {
+                                let index = drawing.pictures.len() as u32;
+                                drawing.pictures.push(Picture {
+                                    handle: asset.handle,
+                                    time: asset.time,
+                                    shape: BoxShape {
+                                        frame,
+                                        ..Default::default()
+                                    },
+                                    image,
+                                    tint: asset.tint,
+                                    opacity,
+                                    grows: asset.grows,
+                                });
+                                let command = Command::Picture(index);
+                                if first.is_none() {
+                                    first = Some(command);
+                                } else {
+                                    following.push((at, command));
+                                }
+                            },
+                        )?;
+                        first.unwrap_or_else(|| drawing.quad(Quad::default()))
+                    } else {
+                        drawing.quad(Quad::default())
+                    }
+                }
+                Step::Control {
+                    kind: Kind::GlassWave,
+                    frame,
+                } => {
+                    if frame.width <= 0. || frame.height <= 0. {
+                        drawing.quad(Quad::default())
+                    } else if let Some(wave) = scene.wave(item.instance) {
+                        use loom_runtime::display::glass_wave::WavePath;
+                        use loom_vectors::path::{CLOSE, CUBIC, LINE, MOVE};
+
+                        struct WaveBuilder<'a> {
+                            paths: &'a mut super::scene_masks::ScenePaths,
+                            transform: crate::geometry::Affine,
+                            verbs: Vec<u8>,
+                            points: Vec<f32>,
+                            emitted: Vec<Command>,
+                            error: Option<Error>,
+                        }
+
+                        impl WavePath for WaveBuilder<'_> {
+                            fn begin(&mut self, [x, y]: [f64; 2]) {
+                                self.verbs.clear();
+                                self.points.clear();
+                                self.verbs.push(MOVE);
+                                self.points.extend_from_slice(&[x as f32, y as f32]);
+                            }
+                            fn line(&mut self, x: f64, y: f64) {
+                                self.verbs.push(LINE);
+                                self.points.extend_from_slice(&[x as f32, y as f32]);
+                            }
+                            fn cubic(&mut self, a: [f64; 2], b: [f64; 2], end: [f64; 2]) {
+                                self.verbs.push(CUBIC);
+                                self.points.extend_from_slice(&[
+                                    a[0] as f32,
+                                    a[1] as f32,
+                                    b[0] as f32,
+                                    b[1] as f32,
+                                    end[0] as f32,
+                                    end[1] as f32,
+                                ]);
+                            }
+                            fn shadow_fill(&mut self, alpha: f64) {
+                                if self.error.is_some() {
+                                    return;
+                                }
+                                self.verbs.push(CLOSE);
+                                match self.paths.push_path(
+                                    &self.verbs,
+                                    &self.points,
+                                    &[],
+                                    self.transform,
+                                    PathStyle::Fill { even_odd: false },
+                                    packed([0., 0., 0., 1.], alpha),
+                                ) {
+                                    Ok(cmd) => self.emitted.push(cmd),
+                                    Err(err) => self.error = Some(err),
+                                }
+                            }
+                        }
+
+                        let transform = crate::geometry::Affine {
+                            tx: frame.x,
+                            ty: frame.y,
+                            ..crate::geometry::Affine::IDENTITY
+                        };
+                        let [mut first_color, mut last_color] = wave.colors;
+                        first_color[3] = 1.;
+                        last_color[3] = 1.;
+                        let mut builder = WaveBuilder {
+                            paths: &mut drawing.paths,
+                            transform,
+                            verbs: Vec::new(),
+                            points: Vec::new(),
+                            emitted: Vec::new(),
+                            error: None,
+                        };
+                        for (i, crest) in wave.crests.iter().enumerate() {
+                            if !builder.crest(wave, i, crest, frame.width, 1.) {
+                                continue;
+                            }
+                            if let Some(err) = builder.error {
+                                return Err(err);
+                            }
+                            builder.verbs.push(CLOSE);
+                            let [from, to] = crest.range;
+                            let span = (to - from).max(0.001);
+                            let alpha = crest.opacity;
+                            if drawing.stops.len() + 2 > 1 << 20 {
+                                return Err(Error::Limit);
+                            }
+                            let stops = TableRange {
+                                start: drawing.stops.len() as u32,
+                                count: 2,
+                            };
+                            drawing.stops.push(ColorStop {
+                                at: (-from / span) as f32,
+                                color: packed(first_color, alpha),
+                            });
+                            drawing.stops.push(ColorStop {
+                                at: ((frame.width * 2. - from) / span) as f32,
+                                color: packed(last_color, alpha),
+                            });
+                            let cmd = builder.paths.push_path(
+                                &builder.verbs,
+                                &builder.points,
+                                &[],
+                                transform,
+                                PathStyle::Fill { even_odd: false },
+                                0,
+                            )?;
+                            if let Command::Path(path_index) = cmd {
+                                builder.paths.paths[path_index as usize].gradient = Some(Gradient {
+                                    angle: 90.,
+                                    stops,
+                                });
+                            }
+                            builder.emitted.push(cmd);
+                        }
+                        if let Some(err) = builder.error {
+                            return Err(err);
+                        }
+                        if builder.emitted.is_empty() {
+                            drawing.quad(Quad::default())
+                        } else {
+                            if drawing.commands.len() + following.len() + 1 + builder.emitted.len()
+                                > MAX_COMMANDS
+                            {
+                                return Err(Error::Limit);
+                            }
+                            let clip_layer = drawing.layers.len() as u32;
+                            drawing.layers.push(Layer::Clip(frame));
+                            let children = builder.emitted.len() as u32;
+                            for cmd in builder.emitted {
+                                following.push((at, cmd));
+                            }
+                            Command::Group {
+                                layer: clip_layer,
+                                children,
+                            }
+                        }
+                    } else {
+                        drawing.quad(Quad::default())
+                    }
+                }
                 Step::Control {
                     kind: Kind::Media,
                     frame,
@@ -681,6 +1050,7 @@ impl SceneDrawing {
             quads: &self.quads,
             shadows: &self.shadows,
             glass: &self.glass,
+            backdrops: &self.backdrops,
             programs: &self.programs,
             pictures: &self.pictures,
             gradients: &self.gradients,

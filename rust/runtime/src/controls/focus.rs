@@ -1,7 +1,8 @@
-use super::{batch::Scene, keyboard::reveal_delta, swift_max, swift_min};
+use super::{Point, batch::{Scene, pressed}, hit::HitWalk, keyboard::reveal_delta, swift_max, swift_min};
 use crate::{
+    layout::tree::Kind,
     model::{Frame, SlotId, Value},
-    session::Session,
+    session::{Instance, Session},
     values::{Error, Result},
 };
 
@@ -149,6 +150,33 @@ fn intersection(a: Frame, b: Frame) -> Option<Frame> {
 }
 
 impl Scene<'_> {
+    pub(crate) fn control_under(&self, point: Point) -> Option<u32> {
+        pressed(&mut HitWalk::default(), self, point).map(|hit| hit.instance)
+    }
+
+    pub(crate) fn opens_field(&self, instances: &[Instance], id: u32) -> bool {
+        let control = self.targets[id as usize].control;
+        Kind::from_code(instances[id as usize].kind) == Some(Kind::TextField) && !control.disabled && !control.busy
+    }
+
+    pub(crate) fn field_near(&self, instances: &[Instance], point: Point) -> Option<u32> {
+        let hit = HitWalk::default().first(&self.tree, self.root, point, |_| true)?.instance;
+        let around = [Some(hit), self.tree.nodes[hit as usize].parent];
+        around.into_iter().flatten().filter(|_| hit != self.root).find_map(|id| {
+            self.input_within(instances, id, 2).filter(|&field| self.opens_field(instances, field))
+        })
+    }
+
+    fn input_within(&self, instances: &[Instance], id: u32, depth: usize) -> Option<u32> {
+        match Kind::from_code(instances[id as usize].kind) {
+            Some(kind) if kind.is_input() && !matches!(kind, Kind::TimePicker | Kind::CodeField) => return Some(id),
+            _ if depth == 0 => return None,
+            _ => (),
+        }
+        let children = self.tree.nodes[id as usize].children.slice(self.tree.edges)?;
+        children.iter().find_map(|edge| self.input_within(instances, edge.child, depth - 1))
+    }
+
     pub fn focus_frame(&self, id: u32) -> Option<Frame> {
         self.placed_focus_frame(id, false)
     }

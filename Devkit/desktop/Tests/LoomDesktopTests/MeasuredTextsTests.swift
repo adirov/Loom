@@ -32,6 +32,13 @@ final class MeasuredTextsTests: XCTestCase {
         XCTAssertEqual(answers(try makeType()), first)
     }
 
+    func testTextsWithoutANewLetterKeepTheirShapesWhenAFontArrives() throws {
+        let type = try makeType(), first = answers(type), blocks = Set(type.blocks.values.map(\.id))
+        XCTAssertFalse(type.forgetShapes())
+        XCTAssertEqual(Set(type.blocks.values.map(\.id)), blocks)
+        XCTAssertEqual(answers(type), first)
+    }
+
     func testTextIsMeasuredAgainWithTheFontsOfANewTheme() throws {
         let type = try makeType(), first = answers(type)
         var fonts = type.palette.fonts

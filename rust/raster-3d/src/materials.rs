@@ -12,7 +12,12 @@ pub struct MaterialFrame {
     scene: Scene,
     shaders: Vec<u32>,
     painted: bool,
-    batches: [Mutex<Batch>; MAX_LANES],
+    batches: Box<[Mutex<Batch>]>,
+}
+
+#[test]
+fn material_frame_fits_in_eight_kib_on_the_worker_stack() {
+    assert!(std::mem::size_of::<MaterialFrame>() <= 8 * 1024);
 }
 
 impl Renderer {
@@ -84,7 +89,8 @@ impl Renderer {
             }
             frame.flat = frame.triangles.iter().all(|t| t.even.is_some());
         }
-        Ok(MaterialFrame { frame: Arc::clone(&self.frame), scene, shaders, painted, batches: Default::default() })
+        let batches = std::iter::repeat_with(Mutex::default).take(MAX_LANES).collect();
+        Ok(MaterialFrame { frame: Arc::clone(&self.frame), scene, shaders, painted, batches })
     }
 }
 

@@ -134,7 +134,7 @@ extension Painter {
     }
 
     func replay(_ row: RowRecording, _ setting: RowRecording.Setting, at origin: CGPoint, on c: Canvas, _ visible: Area) -> Bool {
-        guard row.setting == setting, row.age < RowRecording.longest, row.number &+ 1 == loom_replay_number(), row.notes.allSatisfy(\.isHeld) else { return false }
+        guard row.setting == setting, row.age < RowRecording.longest, row.number &+ 1 == loom_replay_number(), row.notes.allSatisfy(\.isHeld), !row.blocks.contains(where: \.isOutdated) else { return false }
         let x = Double(origin.x - row.origin.x), y = Double(origin.y - row.origin.y), dx = x * c.scale, dy = y * c.scale
         guard row.visible.moved(x, y) == visible || !row.isCut && row.visible == visible else { return false }
         guard abs(dx - dx.rounded()) < 0.001, abs(dy - dy.rounded()) < 0.001 else { return false }

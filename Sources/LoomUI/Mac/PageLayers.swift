@@ -251,6 +251,7 @@ class LoomPageLayers: LoomHostedMediaHost, LoomSurfaceHost, LoomTextLayerHost, L
     }
 
     deinit {
+        for host in playingHosts + viewportPlaybackHosts.allObjects { unhost(host) }
         for emoji in emojiLayers.allObjects { emoji.removeAll() }
         ImageLayer.endRequests(under: root)
         LoomLayerTransaction.still { Self.dismantle(root) }
