@@ -118,5 +118,46 @@ final class RustHostedPinsTests: XCTestCase {
         XCTAssertGreaterThan(Set(swift.map { $0.split(separator: ",")[1] }).count, 5)
         XCTAssertEqual(try answers(rust: true), swift)
     }
+
+    func testPinnedViewsFollowAListThatRustScrolls() throws {
+        let was = (RustHostedPage.isOn, Screen.rustWheel, Screen.rollsWheel)
+        defer { (RustHostedPage.isOn, Screen.rustWheel, Screen.rollsWheel) = was }
+        (Screen.rustWheel, Screen.rollsWheel) = (true, false)
+        func film(rust: Bool, scale: Double, pinsInRust: Bool = false) throws -> [Data] {
+            RustHostedPage.isOn = rust
+            func open(_ source: String, _ state: [String: Value] = [:]) throws -> Screen {
+                let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: state, rightToLeft: scale == 2)
+                screen.clock.uptime = { 0 }
+                return screen
+            }
+            let page = try open("ZStack(alignment: .topLeading) { Media(\"list\").fillWidth().fillHeight(); Media(\"pins\").fillWidth().fillHeight() }.fillWidth().fillHeight()")
+            let rows = try open(list, ["rows": .list((0..<40).map { .int($0) })]), over = try open(pins)
+            page.embedded = { $0 == "list" ? rows : over }
+            over.pinRows(to: rows)
+            if !pinsInRust { over.hostedRefusal = (ObjectIdentifier(over.runtime), "Swift draws the pins") }
+            let p = CGPoint(x: 150, y: 150)
+            func wheel(_ dy: Double) -> () -> Void { { _ = rows.scroll(p, dx: 0, dy: dy, precise: true) } }
+            func glide(_ dy: Double) -> () -> Void { { _ = rows.glide(p, dx: 0, dy: dy) } }
+            let rest = {}, lift = { _ = rows.lift() }
+            let steps = [rest, rest, wheel(-37), wheel(-407), wheel(-37), wheel(-24), wheel(-13), rest, rest, wheel(-60), wheel(-70), lift, glide(-65), glide(-50), glide(-31.5), glide(-12), rest,
+                         wheel(-358.7), rest, wheel(200), rest, wheel(900), rest]
+            var time = 1.0
+            return try steps.enumerated().map { at, step in
+                time += 0.1
+                step()
+                let picture = try captureData(size, scale, frame: { page.frame(self.size, scale: $0, time: time) })
+                XCTAssertEqual(rows.drawsRustPage, rust, "\(at)")
+                XCTAssertEqual(over.drawsRustPage, pinsInRust, "\(at)")
+                return picture
+            }
+        }
+        for scale in [1.0, 2] {
+            let swift = try film(rust: false, scale: scale)
+            XCTAssertGreaterThan(Set(swift).count, 12)
+            for pinsInRust in [false, true] {
+                for (at, (a, b)) in zip(swift, try film(rust: true, scale: scale, pinsInRust: pinsInRust)).enumerated() where a != b { XCTFail("step \(at), scale \(scale), pins in Rust \(pinsInRust)") }
+            }
+        }
+    }
 }
 #endif

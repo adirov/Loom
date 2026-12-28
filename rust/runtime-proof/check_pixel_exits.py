@@ -301,6 +301,15 @@ ZStack(alignment: .topLeading) {
         for i in ("i", "1", "2"):
             body = body.replace(f"TIP({i})", tip.replace('"#cc6633"', f'{i} == 1 ? "#cc6633" : "#003399"') + f'.transition("fade/0.3|fade/0.3+below").id("tip_\\({i})")')
         replay_exit(swift, native, f"below: {name}", stack(body.replace("HINT", hint)))
+    card = 'VStack(spacing: 2) { Text("Card").font(size: 15).color("#ffffff") Rect().fill("#33cc66").frame(width: 30, height: 8) }.frame(width: 70, height: 50).background("#003399")'
+    shade = '.shadow(radius: 6, x: 2, y: 3, color: "#ffffff")'
+    for name, view, leaves in (
+        ("a box", old.split(".transition")[0] + shade, "shrink"),
+        ("a card", card + shade, "shrink@0.5"),
+        ("a card that grows", card + shade, "shrink@1.3"),
+        ("a part of a card", f"ZStack {{ {card}{shade} }}.frame(width: 90, height: 70).background(\"#cc6633\")", "shrink@0.5"),
+    ):
+        replay_exit(swift, native, f"shadow: {name}", stack(f'if visible {{ {view}.transition("|{leaves}").animation(0.3) }}\n{hint}.offset(y: 37)'))
 
 
 def stack(body):

@@ -23,10 +23,8 @@ final class RustPageChangeTests: XCTestCase {
     private var windows: [NSWindow] = []
     private func makeHostedView(_ source: String, state: [String: Value], size: CGSize, configure: (LoomView) -> Void = { _ in }, native: LoomUIContext? = nil, images: LoomImageSource? = nil, media: LoomNativeControlFactory? = nil, layers: LoomHostedLayerFactory? = nil) throws -> (LoomView, NSWindow) {
         let view = LoomView(document: try LoomCompiler.compile(source), theme: .light, initialState: state, frame: CGRect(origin: .zero, size: size), native: native, images: images, media: media, layers: layers, trust: .app, rendersInitially: false)
-        configure(view)
-        let window = makeWindow(view); window.orderFrontRegardless(); windows.append(window)
-        view.updateNow(); flush(view)
-        return (view, window)
+        configure(view); let window = makeWindow(view); window.orderFrontRegardless(); windows.append(window)
+        view.updateNow(); flush(view); return (view, window)
     }
 
     private func pieces(_ layer: CALayer) -> [CALayer] { [layer] + (layer.sublayers ?? []).flatMap(pieces) }
@@ -36,19 +34,16 @@ final class RustPageChangeTests: XCTestCase {
     private func realizedCount(in view: LoomView) -> Int { view.runtime.lazyForEaches.reduce(0) { $0 + ($1.lazyRows?.compactMap { $0 }.count ?? 0) } }
 
     private func withRustUI<T>(_ isOn: Bool = true, _ body: () throws -> T) rethrows -> T {
-        _ = loomRustControls
-        let wasOn = LoomRustPage.isOn, oldUI = getenv("TG_RUST_UI").map { String(cString: $0) }
+        let _ = loomRustControls, wasOn = LoomRustPage.isOn, oldUI = getenv("TG_RUST_UI").map { String(cString: $0) }
         setenv("TG_RUST_UI", isOn ? "1" : "0", 1); LoomRustPage.isOn = isOn
         defer { LoomRustPage.isOn = wasOn; if let oldUI { setenv("TG_RUST_UI", oldUI, 1) } else { unsetenv("TG_RUST_UI") } }
         defer { windows.reversed().forEach { $0.close() }; windows.removeAll() }
         return try body()
     }
-
     private func withTrialLog(_ body: (URL) throws -> Void) throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let old = ProcessInfo.processInfo.environment["TG_RUST_UI_LOG"], trial = LoomSwiftTrial.enabled
-        setenv("TG_RUST_UI_LOG", url.path, 1)
-        LoomSwiftTrial.enabled = true
+        setenv("TG_RUST_UI_LOG", url.path, 1); LoomSwiftTrial.enabled = true
         defer {
             LoomSwiftTrial.enabled = trial
             if let old { setenv("TG_RUST_UI_LOG", old, 1) } else { unsetenv("TG_RUST_UI_LOG") }
@@ -85,17 +80,22 @@ final class RustPageChangeTests: XCTestCase {
             XCTAssertFalse(log.contains("\tdraw.piece.textField")); XCTAssertFalse(log.contains("\tguard.native.textField"))
         }
     }
-
     func testProtectedEditorStaysOnTheRustPageAcrossEditsThemeAndResize() throws {
         try withTrialLog { url in
             let (view, window) = try makeHostedView(Self.fixture("rust-protected-search"), state: [:], size: CGSize(width: 280, height: 80))
             let field = try XCTUnwrap(view.fields.values.first as? NSSecureTextField), left = field.frame.minX
-            field.stringValue = "typed"
-            view.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+            field.stringValue = "typed"; view.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
             view.theme = .dark; window.setContentSize(CGSize(width: 360, height: 80)); view.updateNow(); flush(view)
             XCTAssertTrue(view.fields.values.first === field); XCTAssertEqual(field.frame.minX, left + 40)
             XCTAssertEqual(view.secretField("password").text, "typed"); XCTAssertTrue(view.rustDeferredLayout)
-            XCTAssertEqual(view.rustPage?.inputField(id: "search")?.style.borderWidth, 1); XCTAssertFalse(try String(contentsOf: url, encoding: .utf8).contains("guard.native"))
+            let dust = try XCTUnwrap(pieces(try XCTUnwrap(view.rustPage?.shownContent)).compactMap { $0 as? CAEmitterLayer }.first)
+            let frame = try XCTUnwrap(view.pageRect(id: "phrase")), text = try XCTUnwrap(dust.superlayer)
+            XCTAssertGreaterThan(dust.bounds.width, 0); XCTAssertNil(text.contents)
+            view.renderer.dustFrozen = true; XCTAssertEqual(dust.speed, 0)
+            try click(view, CGPoint(x: frame.midX, y: frame.midY)); view.updateNow(); flush(view)
+            XCTAssertNil(dust.superlayer); XCTAssertNotNil(text.contents); XCTAssertTrue(view.rustDeferredLayout)
+            XCTAssertEqual(view.rustPage?.inputField(id: "search")?.style.borderWidth, 1)
+            let log = try String(contentsOf: url, encoding: .utf8); XCTAssertFalse(log.contains("guard.native")); XCTAssertFalse(log.contains("draw.piece.text"))
         }
     }
 
@@ -3262,46 +3262,38 @@ final class RustPageChangeTests: XCTestCase {
         }
     }
 
-    private func apply(_ changes: [Value], to old: Value) throws -> (value: Value, rows: Int) {
-        var result = old, rows = 0
-        for change in changes {
-            let parts = try XCTUnwrap(change.asList)
-            if parts[0] == .int(0) { result = parts[2]; continue }
-            var list: [Value]
-            if case let .string(field) = parts[2], case let .record(record) = result { list = try XCTUnwrap(record[field]?.asList) } else { list = try XCTUnwrap(result.asList) }
-            for operation in try XCTUnwrap(parts[4].asList) {
-                guard let parts = operation.asList, case let .int(at) = parts[1], case let .int(count) = parts[2], let added = parts[3].asList else { return (.null, 0) }
-                list.replaceSubrange(Int(at) ..< Int(at + count), with: added)
-                rows += added.count
-            }
-            if case let .string(field) = parts[2], case let .record(record) = result {
-                result = .record(LoomRecord(pairs: zip(record.keys, record.values).map { ($0, $0 == field ? .list(list) : $1) }))
-            } else { result = .list(list) }
-        }
-        return (result, rows)
-    }
-
     private func rows(_ ids: [Int]) -> Value { .list(ids.map { .record(["id": .int($0), "title": .string("row \($0)")]) }) }
 
+    private func edited(_ old: [Int], _ new: [Int]) throws -> Int {
+        let was = try XCTUnwrap(rows(old).asList), now = try XCTUnwrap(rows(new).asList), (head, tail) = LoomRustSession.common(was, now)
+        XCTAssertEqual(Array(was[..<head]) + now[head ..< now.count - tail] + was[(was.count - tail)...], now)
+        return now.count - head - tail
+    }
+
     func testOnlyChangedRowsAreSent() throws {
-        let old = rows(Array(0 ..< 300))
         for (ids, most) in [([0, 1, 900] + Array(3 ..< 300), 1), (Array(-1 ..< 300), 1), (Array(0 ..< 299), 0), (Array(5 ..< 300), 0), ([], 0), (Array(0 ..< 100) + [7, 8] + Array(100 ..< 300), 2)] {
-            let made = try apply(LoomRustPage.change(3, from: old, to: rows(ids)), to: old)
-            XCTAssertEqual(made.value, rows(ids))
-            XCTAssertLessThanOrEqual(made.rows, most)
+            XCTAssertLessThanOrEqual(try edited(Array(0 ..< 300), ids), most)
         }
     }
 
-    func testRandomListsAndRecordsArriveWhole() throws {
+    func testRandomListsArriveWhole() throws {
         var random = SystemRandomNumberGenerator()
         func ids() -> [Int] { (0 ..< Int.random(in: 0 ... 9, using: &random)).map { _ in Int.random(in: 0 ... 3, using: &random) } }
-        for _ in 0 ..< 2000 {
-            let first = ids(), second = ids()
-            XCTAssertEqual(try apply(LoomRustPage.change(0, from: rows(first), to: rows(second)), to: rows(first)).value, rows(second))
-            let old = Value.record(["count": .int(first.count), "rows": rows(first), "side": rows(second)])
-            for new in [Value.record(["count": .int(first.count), "rows": rows(second), "side": rows(first)]), .record(["count": .int(-1), "rows": rows(second), "side": rows(second)]), .record(["rows": rows(second)]), .null] {
-                XCTAssertEqual(try apply(LoomRustPage.change(0, from: old, to: new), to: old).value, new)
-            }
+        for _ in 0 ..< 2000 { _ = try edited(ids(), ids()) }
+    }
+
+    func testAListSetAgainAndAgainArrivesWholeAlsoAfterThePageChangedItItself() throws {
+        let source = "state rows = []\nstate more = 0\nVStack { ScrollView { for row in rows key row.id { Text(row.title).font(size: 13) } } }\non add() { rows.append([\"id\": 7000, \"title\": \"own\"]) }\n"
+        let (view, _) = try makeHostedView(source, state: ["rows": rows(Array(0 ..< 40))], size: CGSize(width: 200, height: 300))
+        var random = SystemRandomNumberGenerator(), ids = Array(0 ..< 40)
+        for turn in 0 ..< 200 {
+            let from = Int.random(in: 0 ... ids.count, using: &random), count = min(ids.count - from, Int.random(in: 0 ... 3, using: &random))
+            ids.replaceSubrange(from ..< from + count, with: (0 ..< Int.random(in: 0 ... 3, using: &random)).map { 100 + turn * 4 + $0 })
+            view.runtime.set("rows", rows(ids))
+            XCTAssertEqual(view.runtime.value(of: "rows"), rows(ids))
+            guard turn % 7 == 3 else { continue }
+            _ = view.runtime.handle("add", []); view.updateNow()
+            XCTAssertEqual(view.runtime.value(of: "rows")?.asList?.count, ids.count + 1)
         }
     }
 

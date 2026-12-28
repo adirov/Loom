@@ -180,6 +180,18 @@ impl Turn<'_, '_> {
         }
     }
 
+    pub(super) fn edited(&mut self, slot: SlotId, head: usize, tail: usize, items: &[Input<'_>]) -> Result<Value> {
+        let Some(&Value::List(list)) = self.state.slots.get(slot.0 as usize) else { return Err(Error::InvalidReference) };
+        let mut rows = self.values().list(list)?.to_vec();
+        let end = rows.len().checked_sub(tail).filter(|&end| head <= end).ok_or(Error::InvalidReference)?;
+        if head + tail + items.len() > COLLECTION_LIMIT {
+            return Err(Error::Limit("input value"));
+        }
+        let items = items.iter().map(|item| item.value(&self.doc.constants, &mut self.state.arena)).collect::<Result<Vec<_>>>()?;
+        rows.splice(head..end, items);
+        self.state.arena.list(&rows)
+    }
+
     pub(super) fn assign(&mut self, slot: SlotId, value: Value) -> Result<()> {
         let before = self.state.written.len();
         self.put(slot, value)?;

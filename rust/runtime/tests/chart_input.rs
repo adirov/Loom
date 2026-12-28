@@ -239,6 +239,9 @@ fn a_held_chip_leaves_only_its_series_and_then_shows_all_again() {
         charts.wait(1.);
         charts.up(LEFT);
         assert!(charts.calls().is_empty());
+        for _ in 0..60 {
+            charts.wait(0.05);
+        }
         assert!(!charts.page.snapshot().unwrap().moves_on);
     }
     charts.down(LEFT);

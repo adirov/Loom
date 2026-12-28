@@ -155,5 +155,294 @@ final class RustHostedPageTests: XCTestCase {
             }
         }
     }
+
+    private typealias Act = (Screen) -> Void
+    private let rest: Act = { _ in }
+
+    private func wheel(_ dy: Double, _ precise: Bool = true) -> Act { { _ = $0.scroll(CGPoint(x: 150, y: 260), dx: 0, dy: dy, precise: precise) } }
+
+    private func glide(_ dy: Double) -> Act { { _ = $0.glide(CGPoint(x: 150, y: 260), dx: 0, dy: dy) } }
+
+    private func press(_ y: Double) -> Act { { $0.down(CGPoint(x: 150, y: y), button: 0, clicks: 1, modifiers: 0) } }
+
+    private func release(_ y: Double) -> Act { { $0.up(CGPoint(x: 150, y: y), button: 0, clicks: 1, modifiers: 0) } }
+
+    private func beside(_ picture: Data) throws -> [UInt8] {
+        let shown = try XCTUnwrap(TestPNG.decode(picture))
+        return (0 ..< shown.rgba.count).lazy.filter { $0 / 4 % shown.width < 290 }.map { shown.rgba[$0] }
+    }
+
+    private func compareScrolling(_ rows: String, _ acts: [Act], pictures: [Int], held least: Int, special: String = "", foot: String = "", width: String = "280", height: String = "24 + (i % 5) * 7", jumps: Bool = false, movesBar: Bool = false, alone: Bool = false, rolls: Bool = false, look: String = "", line: UInt = #line) throws {
+        hold(RustHostedPage.isOn, true) { RustHostedPage.isOn = $0 }
+        hold(Screen.rustWheel, true) { Screen.rustWheel = $0 }
+        hold(Screen.rollsWheel, rolls) { Screen.rollsWheel = $0 }
+        let size = CGSize(width: 300, height: 400)
+        let row = ##"Text("Row \(i) \(last == i ? "on" : "")").padding(6).frame(width: "## + width + ", height: " + height + ##").background(last == i ? "#ff8800" : "#dde4ff").onTap { last = i; log = log + "\(i)," }"## + look
+        let source = """
+        import scroll
+        state rows = []
+        state last = -1
+        state draft = "a"
+        state log = ""
+        state wide = false
+        on timed() { withAnimation(0.3) { wide = !wide } }
+        \(alone ? "" : #"VStack(spacing: 0) { Text("Last \(log)").frame(width: 300, height: 40)"#)
+            ScrollView\(foot.isEmpty ? "" : "(anchor: .bottom)") { \(rows) { for i in rows key i { \(special)\(row)\(special.isEmpty ? "" : " }") } } }.frame(width: 300\(foot.isEmpty ? ", height: \(alone ? 400 : 360)" : ""))
+            \(foot)
+        \(alone ? "" : "}")
+        """
+        func run(rust: Bool, steps: Int) throws -> (picture: Data, offsets: [Double], log: Value?) {
+            RustHostedPage.isOn = rust
+            let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: ["rows": .list((100..<300).map(Value.int))])
+            var offsets: [Double] = [], held = 0
+            let picture = try film(screen, size, 1, steps: steps) { step in
+                offsets.append(Double(screen.hostedPage?.scrollOffset?.y ?? screen.runtime.root.firstScrollDescendant?.scrollOffset.y ?? -1))
+                held += screen.drawsRustPage ? 1 : 0
+                acts[step](screen)
+                if rolls { screen.rollWheel() }
+            }
+            if rust { XCTAssertGreaterThanOrEqual(held, steps == acts.count ? least : 1, rows, line: line) } else { XCTAssertEqual(held, 0, line: line) }
+            return (picture, offsets, screen.runtime.value(of: "log"))
+        }
+        for steps in pictures + [acts.count] {
+            let rust = try run(rust: true, steps: steps), swift = try run(rust: false, steps: steps)
+            XCTAssertEqual(rust.log, swift.log, "\(rows) \(steps)", line: line)
+            if !jumps, !movesBar || !rows.hasPrefix("Lazy") { for (step, pair) in zip(rust.offsets, swift.offsets).enumerated() { XCTAssertEqual(pair.0, pair.1, accuracy: 0.01, "\(rows) \(steps) step \(step)", line: line) } }
+            if !jumps { XCTAssertTrue(try rust.picture == swift.picture || movesBar && beside(rust.picture) == beside(swift.picture), "\(rows) \(steps)", line: line) }
+        }
+    }
+
+    func testAPageWithAListScrollsInRustAsInSwiftAndTakesPressesOnTheRightRow() throws {
+        let rests = Array(repeating: rest, count: 120)
+        let acts = [wheel(-13), wheel(-400), wheel(-2000), wheel(-37.5), press(260), release(260), wheel(-90), wheel(150), press(300), release(300), press(120), release(120)]
+            + rests + [wheel(-700), { $0.key("home", modifiers: 0) }] + rests + [wheel(-333), press(200), release(200), wheel(-3, false)] + rests + [press(330), release(330), rest]
+        for rows in ["LazyVStack(spacing: 3)", "VStack(spacing: 3)"] { try compareScrolling(rows, acts, pictures: [4, 5, 6, 7, 11, 133], held: 200) }
+    }
+
+    func testKeysMoveAListThatRustScrolledAndGivesBackAsInSwift() throws {
+        func key(_ name: String, _ modifiers: UInt32 = 0) -> Act { { $0.key(name, modifiers: modifiers) } }
+        let lift: Act = { _ = $0.lift() }, rests = Array(repeating: rest, count: 120)
+        let ends = Array(repeating: wheel(-900), count: 12)
+        let runs: [[Act]] = [
+            [wheel(-333), key("pagedown")] + rests + [wheel(-41), press(200), release(200)] + rests + [key("down"), rest, wheel(-7), key("pageup")] + rests + [wheel(12), press(260), release(260), rest],
+            [wheel(-500), key("pagedown"), rest, rest, wheel(-30), wheel(-30)] + rests + [key("end")] + rests + [wheel(55), key("home")] + rests + [wheel(-20), press(200), release(200), rest],
+            [wheel(-60), wheel(-70), lift, glide(-65), glide(-50), key("pagedown"), rest, rest] + rests + [wheel(-20), key("up", 32), key("up", 32), rest, press(200), release(200), rest],
+            [wheel(9), wheel(20), key("pagedown")] + rests + [wheel(-15), press(200), release(200), rest],
+            ends + [wheel(-40), key("pageup")] + rests + [wheel(25), press(200), release(200), rest],
+        ]
+        for rows in ["LazyVStack(spacing: 3)", "VStack(spacing: 3)"] {
+            for acts in runs { try compareScrolling(rows, acts, pictures: [2, 3, 5, 8, 14, 16, 40, 130].filter { $0 < acts.count }, held: 20, movesBar: true) }
+        }
+    }
+
+    func testAChangeWithATimeRunsWhileAListScrollsGlidesOrIsPulledInRustAsInSwift() throws {
+        let lift: Act = { _ = $0.lift() }, timed: Act = { _ = $0.runtime.handle("timed") }, rests = Array(repeating: rest, count: 24)
+        let runs: [[Act]] = [
+            [wheel(-300), timed, rest, wheel(-40), rest, wheel(-30), press(200), release(200)] + rests + [wheel(-20), press(200), release(200), rest],
+            [wheel(-60), wheel(-70), lift, glide(-65), timed, glide(-50), glide(-40), glide(-30), glide(-20)] + rests + [wheel(-20), press(200), release(200), rest],
+            [wheel(9), wheel(20), timed, wheel(5), rest, lift] + rests + [wheel(-20), press(200), release(200), rest],
+            [wheel(9), wheel(20), lift, timed, rest, timed] + rests + [wheel(-20), press(200), release(200), rest],
+        ]
+        for rows in ["LazyVStack(spacing: 3)", "VStack(spacing: 3)"] {
+            for (width, height) in [("wide ? 200 : 280", "24 + (i % 5) * 7"), ("280", "(wide ? 34 : 24) + (i % 5) * 7")] {
+                for acts in runs { try compareScrolling(rows, acts, pictures: Array(3...11), held: 20, width: width, height: height) }
+            }
+        }
+    }
+
+    func testAViewThatFollowsAListOfAnotherPageMovesWithItWhileRustScrolls() throws {
+        hold(RustHostedPage.isOn, true) { RustHostedPage.isOn = $0 }
+        hold(Screen.rustWheel, true) { Screen.rustWheel = $0 }
+        let size = CGSize(width: 120, height: 200), lift: Act = { _ = $0.lift() }
+        func wheel(_ dy: Double) -> Act { { _ = $0.scroll(CGPoint(x: 60, y: 100), dx: 0, dy: dy, precise: true) } }
+        func glide(_ dy: Double) -> Act { { _ = $0.glide(CGPoint(x: 60, y: 100), dx: 0, dy: dy) } }
+        let acts: [Act] = [rest, wheel(-30), wheel(-25), rest, wheel(-40), lift, glide(-30), glide(-20), glide(-10), rest, wheel(50), rest]
+        func film(rust: Bool, steps: Int) throws -> (picture: Data, held: Int) {
+            RustHostedPage.isOn = rust
+            func open(_ source: String) throws -> Screen {
+                let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
+                screen.clock.uptime = { 0 }
+                return screen
+            }
+            let page = try open("ZStack(alignment: .topLeading) { Media(\"list\").fillWidth().fillHeight(); Media(\"over\").frame(width: 120, height: 200) }.fillWidth().fillHeight()")
+            let list = try open("ScrollView { VStack(spacing: 2) { for i in range(90) key i { Rect().fill(i % 2 == 0 ? \"#dde4ff\" : \"#ffeedd\").frame(width: 120, height: 20) } } }.fillWidth().fillHeight()")
+            let over = try open("Rect().fill(\"#ff0000\").frame(width: 20, height: 20).scrollPath(offset: 0, at: [0, 200], x: [0, 90], y: [150, 10])")
+            page.embedded = { $0 == "list" ? list : over }
+            over.scrollPathPage = { [weak list] in list }
+            var step = 0, held = 0
+            let picture = try captureData(size, frame: { scale in
+                if step > 0 { acts[step - 1](list) }
+                page.frame(size, scale: scale, time: 1 + Double(step) / 60)
+                held += list.drawsRustPage ? 1 : 0
+                XCTAssertFalse(over.drawsRustPage)
+            }, step: { _ in step += 1; return step <= steps })
+            return (picture, held)
+        }
+        var pictures: Set<Data> = []
+        for steps in 1 ... acts.count {
+            let rust = try film(rust: true, steps: steps), swift = try film(rust: false, steps: steps)
+            XCTAssertEqual(rust.held, steps + 1)
+            XCTAssertEqual(swift.held, 0)
+            XCTAssertTrue(rust.picture == swift.picture, "\(steps)")
+            pictures.insert(swift.picture)
+        }
+        XCTAssertGreaterThan(pictures.count, 7)
+    }
+
+    func testStripsAndListsInAListScrollInRustAsInSwift() throws {
+        let special = """
+        if i % 7 == 3 {
+            ScrollView(.horizontal, wheel: "horizontal") { HStack(spacing: 4) { for j in range(14) key j { Text("\\(i) \\(j)").frame(width: 60, height: 50).background(last == j ? "#ff8800" : "#cce8cc").onTap { last = j; log = log + "s\\(j)," } } } }.frame(width: 280, height: 50)
+        } else if i == 109 {
+            ScrollView { VStack(spacing: 2) { for j in range(9) key j { Text("in \\(j)").frame(width: 260, height: 30).background(last == j ? "#ff8800" : "#eeccee").onTap { last = j; log = log + "n\\(j)," } } } }.frame(width: 280, height: 90)
+        } else {
+        """
+        func turn(_ y: Double, _ dx: Double, _ dy: Double) -> Act { { _ = $0.scroll(CGPoint(x: 150, y: y), dx: dx, dy: dy, precise: true) } }
+        let lift: Act = { _ = $0.lift() }, rests = Array(repeating: rest, count: 20)
+        let acts = [turn(90, -130, 0), turn(90, -40, 0), lift, press(90), release(90), turn(90, 0, -120), lift, turn(340, 0, -60), lift, press(340), release(340), turn(340, 0, -300), lift, rest, turn(260, 0, -700), lift, turn(200, -90, 0), press(200), release(200), rest, { $0.runtime.set("last", .int(2)) }, rest, turn(200, 0, 900), lift, press(340), release(340)] + rests
+        for rows in ["LazyVStack(spacing: 3)", "VStack(spacing: 3)"] { try compareScrolling(rows, acts, pictures: Array(1...26), held: 1, special: special) }
+    }
+
+    func testAPressOnAStripPulledSidewaysLeavesItWhereItIs() throws {
+        let special = """
+        if i == 104 {
+            ScrollView(.horizontal, wheel: "horizontal") { HStack(spacing: 4) { for j in range(14) key j { Text("\\(j)").frame(width: 60, height: 50).background(last == j ? "#ff8800" : "#cce8cc").onTap { last = j; log = log + "s\\(j)," } } } }.frame(width: 280, height: 50)
+        } else {
+        """
+        func turn(_ dx: Double) -> Act { { _ = $0.scroll(CGPoint(x: 150, y: 230), dx: dx, dy: 0, precise: true) } }
+        let lift: Act = { _ = $0.lift() }, tap = [press(230), release(230)]
+        for (first, back) in [(20.0, 30.0), (-5000, -30)] {
+            let acts = [turn(first), turn(back)] + tap + [turn(back / 3), lift] + Array(repeating: rest, count: 30) + tap + [rest]
+            for rows in ["LazyVStack(spacing: 3)", "VStack(spacing: 3)"] { try compareScrolling(rows, acts, pictures: [2, 3, 4, 5, 6, 38], held: acts.count, special: special) }
+        }
+    }
+
+    func testAJumpToARowIsDrawnBySwiftAndTheListGoesOnInRust() throws {
+        let special = #"""
+        if i % 50 == 3 {
+            Text("Jump").frame(width: 280, height: 30).id("row\(i)").onTap { scroll.to("row\((i + 50) % 200 + 100)", "top", i > 200) }
+        } else {
+        """#
+        let rests = Array(repeating: rest, count: 160)
+        let acts = [wheel(-30), press(125), release(125), rest, rest, wheel(-5), press(50), release(50), rest, rest] + rests + [wheel(-60), press(260), release(260), rest]
+        try compareScrolling("VStack(spacing: 3)", acts, pictures: [2, 3, 4, 5, 6, 8, 12], held: 60, special: special)
+    }
+
+    func testAPressWhileAListIsPulledLeavesItWhereItIs() throws {
+        let lift: Act = { _ = $0.lift() }, rests = Array(repeating: rest, count: 6)
+        let tap = [press(200), release(200)]
+        let top = [wheel(9), wheel(20)] + tap + [lift, rest] + tap + rests + [wheel(-300)] + tap + [wheel(-20), rest]
+        let end = Array(repeating: wheel(-350), count: 22) + [wheel(-137), wheel(-20)] + tap + [lift, rest] + tap + rests + [wheel(300)] + tap + [wheel(20), rest]
+        for rows in ["LazyVStack(spacing: 3)", "VStack(spacing: 3)"] {
+            for (acts, start) in [(top, 0), (end, 21)] { try compareScrolling(rows, acts, pictures: [4, 6, 8, 10, 16].map { $0 + start }, held: acts.count) }
+        }
+    }
+
+    func testAPressAfterAJumpMeetsTheRowUnderItInRustAsInSwift() throws {
+        let tap = [press(200), release(200)]
+        for height in ["24 + (i % 5) * 7", "20 + (i * 37 % 11) * 26"] {
+            for rows in ["LazyVStack(spacing: 3)", "VStack(spacing: 3)"] {
+                let middle = [wheel(-4000)] + tap + [wheel(-35)] + tap + [rest, wheel(1500)] + tap + [wheel(-70), rest]
+                try compareScrolling(rows, middle, pictures: [], held: middle.count, height: height, jumps: true)
+                let end = [wheel(-90000), rest] + tap + [wheel(300)] + tap + [wheel(-90)] + tap + [rest]
+                try compareScrolling(rows, end, pictures: [], held: end.count, height: height, jumps: true)
+            }
+        }
+    }
+
+    func testAPageWithSwipeActionsOrAVerticalSliderStaysInSwiftWhenRustTakesTheWheel() throws {
+        hold(RustHostedPage.isOn, true) { RustHostedPage.isOn = $0 }
+        hold(Screen.rustWheel, true) { Screen.rustWheel = $0 }
+        let row = "Text(\"Swipe\").frame(width: 200, height: 52)"
+        for (source, reason) in [
+            (row + ".reveal(trailing: [[\"id\": \"read\", \"title\": \"Read\"]]) { }", "swipe actions"), (row + ".onSwipe { }", "swipe actions"),
+            ("state level = 0.5\nSlider(value: $level, vertical: true).frame(width: 40, height: 100)", "vertical slider"),
+        ] {
+            let screen = try open(source, CGSize(width: 200, height: 100))
+            for on in [true, false] {
+                Screen.rustWheel = on
+                XCTAssertEqual(RustHostedPage.refusal(screen.document, screen.runtime), on ? reason : nil, source)
+            }
+        }
+    }
+
+    func testAPressRightAfterTheHostMovedAListLightsTheRowUnderItInRustAsInSwift() throws {
+        let move: Act = { screen in
+            screen.wakeForReading()
+            screen.runtime.root.forEachDescendant { if $0.kind == .scroll { $0.settleScroll(at: $0.scrollPosition + 70) } }
+            self.press(200)(screen)
+        }
+        for rows in ["LazyVStack(spacing: 3)", "VStack(spacing: 3)"] {
+            try compareScrolling(rows, [wheel(-100), rest, move, rest, rest, release(200), rest, wheel(-20), rest], pictures: [3, 4, 5], held: 9)
+        }
+    }
+
+    func testANotchOfTheWheelRollsAListInRustAsInSwift() throws {
+        func notch(_ count: Double) -> Act { wheel(-120 * count, false) }
+        func stopped(_ act: @escaping Act) -> Act { { $0.stopWheel(); act($0) } }
+        let rests = Array(repeating: rest, count: 24), few = Array(repeating: rest, count: 5)
+        let runs: [[Act]] = [
+            [notch(1)] + rests + [press(200), release(200), rest],
+            [notch(2), rest, notch(1), rest, notch(1)] + rests + [notch(3), rest, rest, notch(-1)] + rests + [press(260), release(260), rest],
+            [notch(-1), rest, notch(100)] + rests + [notch(2)] + rests + [notch(-1)] + rests,
+            [notch(3)] + few + [stopped(press(200)), release(200)] + few + [notch(1)] + few + [stopped(wheel(-30)), wheel(-20)] + few,
+            [notch(3)] + few + [stopped { $0.key("pagedown", modifiers: 0) }] + rests + rests + rests + rests + rests + [notch(1)] + few + [stopped { $0.cancelScroll() }] + few,
+        ]
+        for acts in runs { try compareScrolling("VStack(spacing: 3)", acts, pictures: [2, 4, 7, 9].filter { $0 < acts.count }, held: 20, movesBar: true, rolls: true) }
+    }
+
+    func testTheRowUnderARestingPointerLightsWhileAListScrollsInRustAsInSwift() throws {
+        let over: Act = { $0.move(CGPoint(x: 150, y: 260), held: false) }, lift: Act = { _ = $0.lift() }, rests = Array(repeating: rest, count: 24)
+        for look in [##".hoverColor("#00ff00")"##, ##".hoverColor("#00ff00").onHover { if hovering { log = log + "h\(i)," } }"##] {
+            for rows in ["LazyVStack(spacing: 3)", "VStack(spacing: 3)"] {
+                try compareScrolling(rows, [over, rest, wheel(-120), rest, wheel(-47), wheel(31), lift, glide(-65), glide(-40), rest, press(260), release(260), rest], pictures: Array(3...11), held: 9, look: look)
+            }
+            try compareScrolling("VStack(spacing: 3)", [over, rest, wheel(-240, false)] + rests + [rest], pictures: [4, 6, 9, 14, 20], held: 20, movesBar: true, rolls: true, look: look)
+        }
+    }
+
+    func testAPressOnAPageThatIsOnlyAListKeepsItsPlaceInRustAsInSwift() throws {
+        for rows in ["LazyVStack(spacing: 3)", "VStack(spacing: 3)"] {
+            try compareScrolling(rows, [wheel(-333), press(200), release(200), rest, wheel(-41), press(120), release(120), rest], pictures: [2, 3, 5, 6], held: 8, alone: true)
+        }
+    }
+
+    func testAListKeepsItsEndWhenAFieldBelowItGrows() throws {
+        hold(Screen.rustKeys, true) { Screen.rustKeys = $0 }
+        let field = """
+        for line in range(length(draft)) key line { Rect().fill("#cce8cc").frame(width: 300, height: 20) }
+        TextField("Message", text: $draft).frame(width: 300, height: 36)
+        """
+        let type: Act = { $0.edit(0, session: 0, range: nil, text: "b", selected: nil) }, send: Act = { $0.runtime.set("rows", .list((100..<301).map(Value.int))) }
+        let together: Act = { screen in [self.press(385), self.release(385), type].forEach { $0(screen) } }
+        for rows in ["LazyVStack(spacing: 3)", "VStack(spacing: 3)"] {
+            try compareScrolling(rows, [press(385), release(385), type, rest, type, rest, send, rest, press(200), release(200), press(385), release(385), rest, together, rest, rest], pictures: [], held: 16, foot: field)
+        }
+    }
+
+    func testAPageThatGoesBackToSwiftKeepsThePulledListAndTheScrollBar() throws {
+        let back: Act = { $0.scrollActions.glide($0.runtime.root, to: .offset(0)) }
+        for rows in ["LazyVStack(spacing: 3)", "VStack(spacing: 3)"] {
+            try compareScrolling(rows, [wheel(-90), rest, back, rest, rest, wheel(-60), rest], pictures: [3, 4, 5], held: 2)
+            try compareScrolling(rows, [wheel(-90), wheel(90), wheel(120), back, rest, rest, rest], pictures: [4, 5], held: 2)
+        }
+    }
+
+    func testAListGlidesInRustAsInSwiftAndStopsAtAPressAndAtItsEnd() throws {
+        let lift: Act = { _ = $0.lift() }, settles = Array(repeating: rest, count: 50)
+        let acts = [wheel(-60), wheel(-70), lift, glide(-65), glide(-50), press(200), release(200), rest, wheel(-900), lift, glide(300), glide(400), glide(400), glide(100)] + settles + [press(200), release(200), wheel(-20), lift, glide(-20), rest]
+        for rows in ["LazyVStack(spacing: 3)", "VStack(spacing: 3)"] { try compareScrolling(rows, acts, pictures: [5, 6, 7, 14, 17], held: 60) }
+    }
+
+    func testRowsInsertedAboveKeepThePlaceOfAListInRustAsInSwift() throws {
+        for rows in ["LazyVStack(spacing: 3)", "VStack(spacing: 3)"] {
+            for count in [1, 20] {
+                let insert: Act = { $0.runtime.set("rows", .list((100 - count..<300).map(Value.int))) }
+                try compareScrolling(rows, [wheel(-900), rest, insert, rest, press(200), release(200), wheel(-40), press(260), release(260), rest], pictures: [3, 4], held: 8)
+                try compareScrolling(rows, [wheel(-200), wheel(200), wheel(60), insert, rest, wheel(-90), press(200), release(200), rest], pictures: [3, 4], held: 8)
+                try compareScrolling(rows, [wheel(-900), { _ = $0.lift() }, glide(-60), insert, glide(-50), glide(-40), press(200), release(200), rest], pictures: [4, 5], held: 8)
+            }
+        }
+    }
 }
 #endif

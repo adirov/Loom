@@ -45,6 +45,12 @@ extension Screen {
         hold(edge, at: offset)
     }
 
+    func takeEdge(_ e: Element, at p: CGPoint?) {
+        dropEdge()
+        hold(ElasticEdge(e, at: p ?? .zero), at: nil)
+        if p == nil { releaseEdge() }
+    }
+
     func bounceEdge(_ e: Element, at p: CGPoint, by delta: Double, since last: Double?) {
         guard !reducesMotion, track(e).stretches(e, by: CGFloat(delta)) else { return }
         dropEdge()
@@ -82,12 +88,12 @@ extension Screen {
         if edge.isHeld { dropEdge() }
     }
 
-    private func hold(_ held: ElasticEdge, at offset: CGFloat) {
+    private func hold(_ held: ElasticEdge, at offset: CGFloat?) {
         guard let e = held.element else { return }
         var edge = held
         edge.cancel()
         e.elasticOffsets = true
-        scrollLive(ScrollStep(to: offset, of: e), on: e, precise: true)
+        if let offset { scrollLive(ScrollStep(to: offset, of: e), on: e, precise: true) }
         edge.stretch.place(in: e)
         edge.cancel = clock.schedule(Self.endsScrollAtRest ? scrollRouter.gestureTimeout : ElasticEdge.longestHold) { [weak self] in _ = self?.releaseEdge() }
         elasticEdge = edge

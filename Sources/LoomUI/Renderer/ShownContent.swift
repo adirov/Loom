@@ -183,7 +183,7 @@ final class ShownContent {
 }
 
 extension HostedText.Placed {
-    func isLaid(like other: Self) -> Bool { hosted.generation == other.hosted.generation && view == other.view }
+    func isLaid(like other: Self) -> Bool { hosted.generation == other.hosted.generation && hosted.spoilers.count == other.hosted.spoilers.count && view == other.view }
 }
 
 extension Typesetter.Placed {

@@ -231,6 +231,7 @@ impl<'a> Painter<'a> {
         &self,
         image: &mut PictureLayer,
         content: u32,
+        bounds: Frame,
         children: &[Command],
         clip: Edges,
     ) -> Result<(), PaintError> {
@@ -238,8 +239,24 @@ impl<'a> Painter<'a> {
         if children.is_empty() || !clip.positive() {
             return self.draw(image, children, Edges::default());
         }
-        let (mut shown, whole) = self.isolated(image, body)?;
-        let (mask, _) = self.isolated(image, stencil)?;
+        let (mut shown, whole) = if self.shades.is_some() {
+            let covered = clip.intersect(Edges::frame(bounds).device(self.scale, true));
+            if !covered.positive() {
+                return Ok(());
+            }
+            let whole = Edges {
+                left: covered.left.floor(),
+                top: covered.top.floor(),
+                right: covered.right.ceil(),
+                bottom: covered.bottom.ceil(),
+            };
+            let mut shown = PictureLayer::covering(whole.points(1.))?;
+            self.draw(&mut shown, body, whole)?;
+            (shown, whole)
+        } else {
+            self.isolated(image, body)?
+        };
+        let (mask, _) = self.isolated(if self.shades.is_some() { &shown } else { image }, stencil)?;
         shown.keep_alpha(&mask)?;
         self.lay(image, shown, whole, clip)
     }

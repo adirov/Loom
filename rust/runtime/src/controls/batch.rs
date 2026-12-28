@@ -571,6 +571,7 @@ pub struct Controls {
     wheel_lifted: bool,
     pub(super) wheel_pulled: bool,
     wheel_phased: bool,
+    pub(super) glide: Option<super::edge::Glide>,
     view_swipe: Option<(u32, f64)>,
     row_swipe: Option<super::reveal::Gesture>,
     pub(super) open_rows: Vec<(crate::identity::InstanceId, [super::swipe::Resume; 2])>,
@@ -594,7 +595,7 @@ pub struct Controls {
     repeats_key: bool,
     pointer: Option<Point>,
     pub(crate) keys_scroll: KeysScroll,
-    changes: Vec<Change>,
+    pub(super) changes: Vec<Change>,
 }
 
 impl Target {
@@ -778,6 +779,9 @@ impl Controls {
             }
             let rolls = matches!(input.event, Input::Wheel { .. });
             self.links.follow(&input.event);
+            if matches!(input.event, Input::Press { .. } | Input::ClickPress { .. } | Input::CancelScroll) {
+                self.stop_glide();
+            }
             self.bar_time = input.time;
             self.aim_bar(scene, input.event, is_held);
             if let Some(tips) = &mut self.tips {
@@ -1428,11 +1432,21 @@ impl Controls {
                     inverted,
                 } => {
                     self.scroll_point = point;
-                    let phased = phase != Phase::None || momentum != Phase::None;
+                    let phased = phase != Phase::None || momentum != Phase::None && self.glide.is_none();
                     let lifts = !std::mem::replace(&mut self.wheel_phased, phased)
                         && precise
                         && phase == Phase::Ended
                         && (dx, dy) == (0., 0.);
+                    if momentum == Phase::None {
+                        if phase == Phase::Cancelled && self.glide.is_some() {
+                            self.stop_glide();
+                        } else if !lifts {
+                            self.glide = (!phased).then(Default::default);
+                        }
+                    } else if self.glide.is_some() {
+                        self.glide(scene, point, Point { x: dx, y: dy }, input.time);
+                        continue;
+                    }
                     if precise {
                         self.wheel_roll = None;
                     }
@@ -1470,6 +1484,9 @@ impl Controls {
                                 self.wheel_field = None;
                             } else if lifts {
                                 self.lift_wheel(scene, point, input.time);
+                                if self.reduces_motion {
+                                    self.stop_glide();
+                                }
                                 self.release_edge(scene, input.time);
                             } else {
                                 if let Some(field) = field {
@@ -1527,6 +1544,7 @@ impl Controls {
                                 && !t.control.disabled
                                 && let Some(action) = t.on_scroll
                             {
+                                self.glide = None;
                                 let Some(mut local) =
                                     self.walk
                                         .local_point(&scene.tree, scene.root, instance, point)
@@ -1840,12 +1858,15 @@ impl Controls {
         left
     }
 
-    fn scroll_titles(&mut self, scene: &Scene<'_>, id: crate::identity::InstanceId, distance: f64) {
+    pub(super) fn scroll_titles(&mut self, scene: &Scene<'_>, id: crate::identity::InstanceId, distance: f64) {
         if let Some(at) = scene.targets.iter().position(|t| t.identity == id) {
             self.changes.push(Change::TouchTitles {
                 instance: at as u32,
                 touch: Touch::Scroll(distance),
             });
+            if let Some(glide) = &mut self.glide {
+                glide.owner = Some(id);
+            }
         }
     }
 
@@ -2431,11 +2452,19 @@ impl Controls {
         if self.wheel_owner.is_some() && left == 0. && self.changes.len() == before {
             self.changes.push(Change::Consumed);
         }
-        if precise && pulls && (axis == Axis::Vertical || delta.x.abs() > delta.y.abs()) {
-            let owner = moved.or_else(|| {
+        if pulls {
+            let owner = turned.map(|(instance, _)| instance).or(moved).or_else(|| {
                 let id = router.owner?;
                 chain.iter().find(|t| t.id == id).map(|t| t.instance)
             });
+            if let Some(glide) = &mut self.glide {
+                glide.owner = owner.map(|id| scene.targets[id as usize].identity);
+            }
+            if !precise || axis != Axis::Vertical && delta.x.abs() <= delta.y.abs() {
+                self.wheel_router = router;
+                self.wheel_chain = chain;
+                return;
+            }
             self.stretch_edge(scene, point, -left, axis, owner, time);
         }
         self.wheel_router = router;

@@ -3,7 +3,7 @@ use crate::{
     controls::{
         Point,
         actions::Tap,
-        batch::{Input, TimedInput},
+        batch::{Change, Input, TimedInput},
         wheel::Phase,
     },
     layout::{
@@ -100,7 +100,7 @@ impl Test {
             .unwrap();
     }
 
-    fn send(&mut self, event: Input<'_>) {
+    fn send(&mut self, event: Input<'_>) -> bool {
         let input = TimedInput {
             time: self.surface.now,
             event,
@@ -111,9 +111,8 @@ impl Test {
             window: zero,
             modifiers: 0,
         };
-        self.page
-            .step_inputs(&[], &[input], self.surface, &mut Host, tap)
-            .unwrap();
+        let (_, changes) = self.page.step_inputs(&[], &[input], self.surface, &mut Host, tap).unwrap();
+        changes.contains(&Change::Consumed)
     }
 
     fn point(&self, x: f64, y: f64) -> Point {
@@ -182,17 +181,21 @@ impl Test {
     }
 
     fn wheel_at(&mut self, y: f64, dx: f64, dy: f64, phase: Phase) {
+        self.wheel_with(y, dx, dy, phase, Phase::None, true);
+    }
+
+    fn wheel_with(&mut self, y: f64, dx: f64, dy: f64, phase: Phase, momentum: Phase, precise: bool) -> bool {
         let dx = if self.surface.right_to_left { -dx } else { dx };
         self.send(Input::Wheel {
             point: Point { x: 90., y },
             dx,
             dy,
             phase,
-            momentum: Phase::None,
-            precise: true,
+            momentum,
+            precise,
             modifiers: 0,
             inverted: true,
-        });
+        })
     }
 
     fn lift(&mut self) -> f64 {
@@ -419,6 +422,54 @@ fn a_lift_ends_swipes_of_rows_and_views_as_in_swift() {
             assert_eq!(shown, expected, "rtl {right_to_left}, {steps}, {step}");
         }
     }
+}
+
+#[test]
+fn a_glide_moves_what_the_wheel_moved_as_in_swift() {
+    let mut lines = include_str!("../../tests/fixtures/wheel-glide.txt").lines();
+    let text = lines.next().unwrap();
+    let mut wrong = Vec::new();
+    for line in lines {
+        let [right_to_left, steps, expected] = line.split('|').collect::<Vec<_>>()[..] else {
+            panic!("{line}");
+        };
+        let mut test = Test::open(text, right_to_left == "true");
+        for (at, (step, expected)) in steps.split(';').zip(expected.split(';')).enumerate() {
+            let words: Vec<_> = step.split(' ').collect();
+            let n = |i: usize| words[i].parse::<f64>().unwrap();
+            test.wait(0.016);
+            let mut goes_on = expected.ends_with('+');
+            match words[0] {
+                "wait" => _ = test.wait(n(1)),
+                "calm" => test.surface.reduces_motion = true,
+                "lift" => test.wheel_at(0., 0., 0., Phase::Ended),
+                "cancel" => test.wheel_at(0., 0., 0., Phase::Cancelled),
+                "notch" => _ = test.wheel_with(n(1), 0., n(2), Phase::None, Phase::None, false),
+                "turn" => test.wheel_at(n(1), n(2), n(3), Phase::None),
+                "glide" => goes_on = test.wheel_with(n(1), n(2), n(3), Phase::None, Phase::Changed, true),
+                name => _ = test.page.step(&[Event::Handler(name, &[])], &[], test.surface, &mut Host).unwrap(),
+            }
+            test.wait(0.);
+            let page = test.page.snapshot().unwrap();
+            let tree = &page.layout.layout.tree;
+            let offset = |e: u32| match tree.n(e).kind {
+                Kind::Scroll => Some(tree.offset(e).y),
+                Kind::HScroll => Some(tree.offset(e).x),
+                _ => None,
+            };
+            let mut shown: Vec<_> = (0..page.session.instances().len())
+                .filter_map(|i| page.layout.element(i))
+                .filter_map(offset)
+                .collect();
+            shown.push(test.titles_offset());
+            let wanted: Vec<f64> = expected.split(' ').filter_map(|n| n.parse().ok()).collect();
+            if shown.len() != wanted.len() || shown.iter().zip(&wanted).any(|(a, b)| (a - b).abs() > 1e-6) || goes_on != expected.ends_with('+') {
+                wrong.push(format!("rtl {right_to_left} {steps}\n  {at} {step}: {shown:?}, Swift {wanted:?}"));
+                break;
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
 }
 
 #[test]

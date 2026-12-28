@@ -3,4 +3,5 @@ state length = 0
 VStack {
     SearchField("Find", text: $query).background(.card).border(.red, 1).frame(height: 30).id("search")
     TextField("Password").secure(true).secretField("password").frame(width: 200, height: 20).onChange { length = newValue.length }
+    Text(spans: [["text": "Concealed", "spoiler": true]]).lineLimit(1).selectable().accessibility(role: "sensitive").id("phrase")
 }

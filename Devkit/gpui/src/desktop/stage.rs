@@ -1283,10 +1283,14 @@ pub fn loom_group_end(kind: u32, opacity: f32) -> bool {
             s.clips.pop();
         }
         s.frame.items.push(Item { clip: bounds, shape: Shape::Group(group, bounds), curve: CornerCurve::Circular });
+        let is_split = is_done && !s.keeps_groups() && matches!(group, Group::Mask) && soft::split_fade(s, start);
+        if is_done && !is_split {
+            s.parts.lose(start);
+        }
         let is_flat = match group {
-            _ if !is_done || s.keeps_groups() => true,
+            _ if is_split || !is_done || s.keeps_groups() => true,
             Group::Erase | Group::Outside => !s.groups.is_empty(),
-            _ => soft::split_fade(s, start) || soft::flatten(s, start, None, &[], 1.),
+            _ => soft::flatten(s, start, None, &[], 1.),
         };
         if !is_flat {
             s.frame.items.truncate(start);

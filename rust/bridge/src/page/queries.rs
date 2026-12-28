@@ -120,7 +120,7 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
             let at = u32::try_from(instance).ok()?;
             let session = page.snapshot().ok()?.session;
             let item = session.instances().get(at as usize)?;
-            if !hosted_editor(item.kind) {
+            if !hosted_editor(item.kind) && !matches!(Kind::from_code(item.kind), Some(Kind::Scroll | Kind::HScroll)) {
                 return None;
             }
             let locals = session.instance_locals(at)?;
@@ -146,6 +146,38 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
             let reader = if consumer.is_empty() { u32::MAX } else { element(consumer)? };
             let source = layout.texture_source(reader, name)?;
             w.byte(u8::from(source != element(name)? || !layout.layout.tree.is_live(source)))?;
+        }
+        [Input::Text("surface"), Input::Text(name)] => {
+            let at = page.named_instance(name)?;
+            let snapshot = page.snapshot().ok()?;
+            let layout = snapshot.layout;
+            let session = snapshot.session;
+            let items = session.instances();
+            let item = items.get(at as usize)?;
+            if layout.texture_source(u32::MAX, name)? != layout.element(at as usize)? { return None; }
+            let row = std::iter::successors(Some(item), |i| i.parent.and_then(|p| items.get(p as usize))).find(|i| {
+                Kind::from_code(i.kind) == Some(Kind::Group) && i.parent.and_then(|p| items.get(p as usize)).is_some_and(|parent| {
+                    Kind::from_code(parent.kind) == Some(Kind::ForEach) &&
+                        parent.properties.slice(session.properties()).is_some_and(|props| props.iter().any(|p| p.key == 114 && p.action.is_some()))
+                })
+            }).map(|i| i.identity);
+            w.put(&item.identity.0.to_le_bytes())?;
+            let f = page.inspected_frame(at).ok()?;
+            let clip = page.anchor(at, None).ok()??;
+            w.floats(&[f.x, f.y, f.width, f.height, clip.x, clip.y, clip.width, clip.height])?;
+            w.byte(row.is_some_and(|id| page.is_movable_row_for_identity(id).unwrap_or(false)).into())?;
+        }
+        [Input::Text("namedParts"), Input::Text(name)] => {
+            let snapshot = page.snapshot().ok()?;
+            let layout = snapshot.layout;
+            let tree = &layout.layout.tree;
+            let mut pending = vec![layout.element(page.named_instance(name)? as usize)?];
+            while let Some(element) = pending.pop() {
+                if !tree.is_live(element) || tree.style(element).has(loom_runtime::layout::style::flag::HIDDEN) { continue; }
+                let id = layout.id(snapshot.session, element);
+                if !id.is_empty() { w.string(&id)?; }
+                pending.extend_from_slice(tree.children(element));
+            }
         }
         [Input::Text("namedLayer"), Input::Text(name)] => {
             let at = page.named_instance(name)? as usize;
@@ -898,6 +930,29 @@ ScrollView {
         }
         assert!(!allowed("reader", "around"));
         assert!(!allowed("art", "unknown"));
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn named_surfaces_follow_clips_and_exclude_hidden_or_protected_layers() {
+        let id = test_page(r#"ZStack(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) {
+                Rect().frame(width: 30, height: 30).background(.accent).offset(x: 20).id("photo")
+                Rect().frame(width: 8, height: 8).id("badge")
+            }.frame(width: 40, height: 40).clip().id("row")
+            ZStack { Rect().id("hidden") }.opacity(0)
+            ZStack { Rect().preventsCapture() }.id("private")
+        }"#);
+        let surface = |name| query(id, &[Input::Text("surface"), Input::Text(name)]);
+        let photo = surface("photo").unwrap();
+        let layer = query(id, &[Input::Text("namedLayer"), Input::Text("photo")]).unwrap();
+        assert_eq!(photo[..8], layer[..8]);
+        assert_eq!(f64::from_le_bytes(photo[24..32].try_into().unwrap()), 30.);
+        assert_eq!(f64::from_le_bytes(photo[56..64].try_into().unwrap()), 20.);
+        for key in ["absent", "hidden", "private"] { assert!(surface(key).is_none(), "{key}"); }
+        let names = query(id, &[Input::Text("namedParts"), Input::Text("row")]).unwrap();
+        assert!(names.windows(5).any(|part| part == b"badge"));
+        assert!(!names.windows(7).any(|part| part == b"private"));
         assert!(crate::free(id));
     }
 

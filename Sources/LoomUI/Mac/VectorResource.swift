@@ -9,6 +9,13 @@ package final class LoomVectorSource {
     init(_ content: VectorContent) { data = LoomVector.encodedBytes(content) }
 }
 package typealias VectorPrepared = LoomVectorSource
+#else
+extension LoomVectorLayer {
+    var drawn: VectorDrawnState<VectorRasterKey> {
+        get { VectorDrawnState(key: drawnKey, strokeStyle: drawnStrokeStyle) }
+        set { (drawnKey, drawnStrokeStyle) = (newValue.key, newValue.strokeStyle) }
+    }
+}
 #endif
 
 typealias VectorRasterKey = LoomVectorLayerKey
@@ -66,11 +73,4 @@ enum LoomVectorRender {
         ctx.placeRaster(in: rect) { render(v, p, width: $0, height: $1, size: rect.size, current: current, tint: tint) }
     }
     #endif
-}
-
-extension LoomVectorLayer {
-    var drawn: VectorDrawnState<VectorRasterKey> {
-        get { VectorDrawnState(key: drawnKey, strokeStyle: drawnStrokeStyle) }
-        set { (drawnKey, drawnStrokeStyle) = (newValue.key, newValue.strokeStyle) }
-    }
 }

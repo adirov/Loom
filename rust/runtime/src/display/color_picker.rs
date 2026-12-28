@@ -71,7 +71,7 @@ fn line(width: f64) -> Stroke {
         dash: TableRange::default(),
         phase: 0.,
         trim: None,
-        cap: Cap::Butt,
+        cap: Cap::Round,
         join: Join::Miter,
     }
 }
@@ -96,9 +96,14 @@ pub(super) fn draw(color: Hsv, bounds: Frame, pen: &mut Pen<'_>) {
         shade(pen, shell(plane, 0.), 180., [(0., clear), (1., gray)]);
     }
     if bar.width > 0. {
-        let whole = shell(bar, 14.5);
-        shade(pen, whole, 90., [(0., ink(hue, saturation, 1.)), (1., BLACK)]);
-        pen.put(Step::Border { shell: whole, stroke: line(1.) });
+        pen.put(Step::Fill { shell: shell(bar, bar.height / 2.), color: WHITE });
+        if bar.width > 2. && bar.height > 2. {
+            let area = Frame { x: bar.x + 1., y: bar.y + 1., width: bar.width - 2., height: bar.height - 2. };
+            let inner = shell(area, area.height / 2.);
+            pen.open(Effect::Clip(inner));
+            shade(pen, shell(bar, 0.), 90., [(0., ink(hue, saturation, 1.)), (1., BLACK)]);
+            pen.close(level);
+        }
     }
     if plane.height > 0. {
         let place = |at: f64, side: f64| (side * at - KNOB / 2.).min(side - KNOB).max(0.);
@@ -108,8 +113,8 @@ pub(super) fn draw(color: Hsv, bounds: Frame, pen: &mut Pen<'_>) {
             shell(Frame { x: x + inset, y: y + inset, width: side, height: side }, side / 2.)
         };
         pen.put(Step::Shadow { shell: disc(4.), offset: [0., 0.75], radius: 1.125, color: [0., 0., 0., 0.25] });
-        pen.put(Step::Fill { shell: disc(3.), color: ink(hue, saturation, brightness) });
-        pen.put(Step::Border { shell: disc(3.), stroke: line(1.) });
+        pen.put(Step::Fill { shell: disc(3.), color: WHITE });
+        pen.put(Step::Fill { shell: disc(4.), color: ink(hue, saturation, brightness) });
     }
     if bar.width > 0. {
         let pointer = shell(geometry.pointer(brightness), 0.);

@@ -6,6 +6,7 @@ use super::{
     editing::{Answer, Caret, Context, Editing, PageMetrics, TextGeometry},
     field::{EditKind, FieldEditor, FieldError, Grapheme},
     field_display::ActiveField,
+    field_drag::FieldDrag,
     input_keys::{System, editor_command},
     keyboard::COMMAND,
 };
@@ -76,11 +77,9 @@ impl Rows {
             let b = (b.y + b.height / 2. - point.y).abs();
             a.total_cmp(&b)
         })?;
-        row.places
-            .places()
-            .iter()
-            .min_by(|a, b| (a.x - point.x).abs().total_cmp(&(b.x - point.x).abs()))
-            .map(|place| place.unit)
+        let places = row.places.places().iter();
+        let nearest = places.min_by(|a, b| (a.x - point.x).abs().total_cmp(&(b.x - point.x).abs()));
+        Some(nearest.map_or(row.units.start, |place| place.unit))
     }
 }
 
@@ -155,6 +154,13 @@ impl TextGeometry for Rows {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Press {
+    pub point: Point,
+    pub word: bool,
+    pub extends: bool,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum Typed<'a> {
     Key {
@@ -170,8 +176,9 @@ pub enum Typed<'a> {
         end: usize,
     },
     Unmark,
-    Focus(Option<usize>, Option<(Point, bool)>),
+    Focus(Option<usize>, Option<Press>),
     Caret { offset: usize, word: bool },
+    Reach(usize),
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -184,6 +191,7 @@ pub struct Outcome {
 pub struct Typing {
     pub identity: InstanceId,
     pub editor: FieldEditor,
+    pub drag: FieldDrag,
     editing: Editing,
 }
 
@@ -201,6 +209,7 @@ impl Typing {
         Self {
             identity,
             editor: FieldEditor::new(text, multiline, limit, 1),
+            drag: FieldDrag::default(),
             editing,
         }
     }
@@ -226,6 +235,7 @@ impl Typing {
             self.identity = identity;
             self.editor = FieldEditor::new(text, multiline, 0, 1);
         }
+        self.drag = FieldDrag::default();
         let edit = &mut self.editor.edit;
         edit.select(0, edit.length());
         self.editing.reset_selection();
@@ -243,6 +253,14 @@ impl Typing {
             copied: None,
             stored: None,
         };
+        let keeps_view = match input {
+            Typed::Focus(..) | Typed::Caret { .. } | Typed::Reach(_) => true,
+            Typed::Key { code, letter, flags } => matches!(editor_command(system, code, letter, flags), None | Some("copy:")),
+            Typed::Text(_) | Typed::Paste(_) | Typed::Marked { .. } | Typed::Unmark => false,
+        };
+        if !keeps_view {
+            self.drag.show_caret();
+        }
         match input {
             Typed::Text(text) | Typed::Paste(text) => {
                 let pasted = matches!(input, Typed::Paste(_));
@@ -262,9 +280,14 @@ impl Typing {
                 self.editing.reset_selection();
             }
             Typed::Unmark => self.editor.edit.unmark(rules)?,
-            Typed::Focus(..) => {}
+            Typed::Focus(..) => self.drag.release(),
             Typed::Caret { offset, word } => {
                 self.editing.click(&mut self.editor.edit, rules, offset, word)?;
+            }
+            Typed::Reach(offset) => {
+                let edit = &mut self.editor.edit;
+                edit.select(edit.anchor(), offset);
+                self.editing.reset_selection();
             }
             Typed::Key {
                 code,
@@ -401,17 +424,44 @@ mod tests {
     #[test]
     fn caret_at_uses_the_nearest_prepared_place() {
         let letters = [Letter { start: 0, end: 1, leading: 0., trailing: 10., rtl: false }];
-        let rows = Rows {
-            rows: vec![Row {
-                units: Range { start: 0, end: 1 },
-                y: 0.,
-                height: 20.,
-                right_to_left: false,
-                places: CaretPlaces::new(&letters, false, false),
-            }],
-            visible_height: 20.,
+        let row = |units, y, letters: &[Letter]| Row {
+            units,
+            y,
+            height: 20.,
+            right_to_left: false,
+            places: CaretPlaces::new(letters, false, false),
         };
+        let rows = Rows { rows: vec![row(0..1, 0., &letters), row(2..2, 20., &[])], visible_height: 40. };
         assert_eq!(rows.caret_at(Point { x: 1., y: 10. }), Some(0));
         assert_eq!(rows.caret_at(Point { x: 9., y: 10. }), Some(1));
+        assert_eq!([12., 25., 90.].map(|y| rows.caret_at(Point { x: 9., y })), [Some(1), Some(2), Some(2)]);
+    }
+
+    #[test]
+    fn reaching_moves_the_end_of_the_selection_and_only_typing_brings_the_caret_back_into_sight() {
+        use crate::controls::field_drag::FieldHold;
+        for system in [System::Linux, System::Windows] {
+            let mut field = Typing::new(InstanceId(1), "one two, three", false, 0, system);
+            let held = FieldHold { view: Some([24., 0.]), pressed: Some(3.) };
+            let key = |code, letter, flags| Typed::Key { code, letter, flags };
+            let mut apply = |input| {
+                field.drag.press(held.view, true, 3.);
+                let copied = field.apply(&AsciiCharacters, &Rows::default(), system, input).unwrap().copied;
+                let edit = &field.editor.edit;
+                ((edit.anchor(), edit.caret()), copied, field.drag.hold(), field.drag.is_held())
+            };
+            assert_eq!(apply(Typed::Caret { offset: 4, word: false }), ((4, 4), None, held, true));
+            for offset in [9, 14, 1, 4, 7] {
+                assert_eq!(apply(Typed::Reach(offset)), ((4, offset), None, held, true));
+            }
+            assert_eq!(apply(key(8, Some("c"), COMMAND)), ((4, 7), Some("two".into()), held, true));
+            assert_eq!(apply(Typed::Focus(None, None)), ((4, 7), None, held, false));
+            let shown = FieldHold::default();
+            assert_eq!(apply(Typed::Marked { text: "x", start: 1, end: 1 }).2, shown);
+            assert_eq!(apply(Typed::Unmark).2, shown);
+            assert_eq!(apply(Typed::Text("2")).2, shown);
+            assert_eq!(apply(Typed::Paste("3")).2, shown);
+            assert_eq!(apply(key(123, None, 0)).2, shown);
+        }
     }
 }

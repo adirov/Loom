@@ -370,7 +370,7 @@ extension Screen: LoomViewSurface {
 
     public func stopGlide(of element: Element) {
         slides[ObjectIdentifier(element)] = nil
-        guard glideOwner?.element === element else { return }
+        guard glideOwner?.element === element || glidesInRust(element) else { return }
         endGlide()
         endLiveScroll()
     }

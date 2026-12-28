@@ -16,6 +16,7 @@ enum Content {
     Pill,
     Faded,
     Grouped,
+    Masked,
     Blurred,
     Mixed,
     Behind,
@@ -273,6 +274,17 @@ extern "C" fn draw(_: f32, _: f32, _: f32, time: f64) {
                 loom_group_end(1, 0.5);
             }
         }
+        Content::Masked => {
+            glass::set_window_effects(false);
+            assert!(loom_group_begin(0., 0., 80., 60., false));
+            block(0., -10., 80., 90., 0x204080ff);
+            ring(16., 30.);
+            loom_group_next();
+            loom_gradient(180.);
+            [(0., 0), (0.25, 0xff), (1., 0xff)].map(|(at, color)| loom_gradient_stop(at, color));
+            loom_quad(0., 0., 80., 60., 0., 0., 0., 0., 0, 0., 0);
+            loom_group_end(0, 1.);
+        }
         Content::Blurred => {
             loom_blur_begin();
             block(2., 2., 6., 6., 0x208020ff);
@@ -441,7 +453,7 @@ fn each_mark(mut check: impl FnMut(f32)) {
     WAIT.set(None);
 }
 
-const PLAYING: [Content; 12] = [Content::Bare, Content::Above, Content::Between, Content::Two, Content::Cut, Content::Round, Content::Covered, Content::Apart, Content::Cast, Content::Veiled, Content::Other, Content::Behind];
+const PLAYING: [Content; 13] = [Content::Bare, Content::Masked, Content::Above, Content::Between, Content::Two, Content::Cut, Content::Round, Content::Covered, Content::Apart, Content::Cast, Content::Veiled, Content::Other, Content::Behind];
 const STAGING_AGAIN: [Content; 7] = [Content::RoundCut, Content::Pill, Content::Faded, Content::Grouped, Content::Blurred, Content::Mixed, Content::Offbeat];
 
 fn moment(step: u32) -> f64 {

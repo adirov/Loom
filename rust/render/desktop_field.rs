@@ -9,6 +9,7 @@ use loom_render::{
         caret_places::{CaretPlaces, FieldText},
         field::TextEdit,
         field_display::{FieldInks, FieldPaint},
+        field_drag::FieldRoom,
         field_geometry::{FieldBytes, FieldLayout, Line, Placement, ShapedField},
         field_speech::FieldSpeech,
     },
@@ -18,71 +19,110 @@ use loom_render::{
 use icu_segmenter::GraphemeClusterSegmenter;
 use loom_bridge::{GlyphEdges, InstanceId, Letter, Row as TypedRow, Rows, TypingHost};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     ops::{Range, RangeInclusive},
 };
 
 struct Laid {
-    units: Range<usize>,
-    y: f64,
-    height: f64,
-    letters: Vec<Letter>,
-    continued: bool,
+    page: u64,
+    field: InstanceId,
+    area: Frame,
+    rows: Vec<TextLine>,
+    typed: Option<(String, usize)>,
+    room: Option<FieldRoom>,
 }
+
+const LAID_FIELDS: usize = 64;
 
 thread_local! {
-    static LAID: RefCell<Option<(InstanceId, f64, Vec<Laid>)>> = const { RefCell::new(None) };
+    static LAID: RefCell<Vec<Laid>> = const { RefCell::new(Vec::new()) };
+    static ROOM: Cell<Option<(InstanceId, FieldRoom)>> = const { Cell::new(None) };
 }
 
-fn clusters(text: &str) -> Vec<usize> {
+pub(in crate::desktop) fn clusters(text: &str) -> Vec<usize> {
     GraphemeClusterSegmenter::new().segment_str(text).skip(1).collect()
 }
 
-fn laid_rows(identity: InstanceId) -> Rows {
-    LAID.with_borrow(|laid| {
-        let Some((_, visible, lines)) = laid.as_ref().filter(|laid| laid.0 == identity) else {
-            return Rows::default();
-        };
-        let rows = lines
-            .iter()
-            .map(|line| {
-                let right_to_left = line.letters.first().is_some_and(|letter| letter.rtl);
-                TypedRow {
-                    units: line.units.clone(),
-                    y: line.y,
-                    height: line.height,
-                    right_to_left,
-                    places: CaretPlaces::new(&line.letters, right_to_left, line.continued),
-                }
-            })
-            .collect();
-        Rows { rows, visible_height: *visible }
+impl Laid {
+    fn keep(self) {
+        LAID.with_borrow_mut(|fields| {
+            fields.retain(|laid| (laid.page, laid.field) != (self.page, self.field));
+            if fields.len() == LAID_FIELDS {
+                fields.remove(0);
+            }
+            fields.push(self);
+        });
+    }
+
+    fn focused<T>(layout: &PageLayout, read: impl FnOnce(&Self, &str, usize) -> Option<T>) -> Option<T> {
+        let (_, active) = layout.focused_field()?;
+        LAID.with_borrow(|fields| {
+            let laid = fields.iter().find(|laid| (laid.page, laid.field) == (layout.serial(), active.identity))?;
+            match &laid.typed {
+                Some((shown, prefix)) => read(laid, shown, *prefix),
+                None => read(laid, &(active.prefix.clone() + active.edit.text()), active.prefix.len()),
+            }
+        })
+    }
+
+    fn top(&self, row: usize) -> f64 {
+        f64::from(self.rows[row].baseline - text::loom_text_ascent(self.rows[row].block))
+    }
+
+    fn height(&self) -> f64 {
+        self.rows.first().map_or(0., |row| f64::from(text::loom_text_ascent(row.block)) + f64::from(text::loom_text_descent(row.block)))
+    }
+
+    fn row(&self, row: usize, shown: &str, prefix: usize) -> (TypedRow, Vec<Letter>) {
+        let lines = typed_lines(&self.rows[row..self.rows.len().min(row + 2)], self.area);
+        let (units, letters) = lay(shown, prefix, self.rows[row], lines[0].start..lines[0].end);
+        let continued = lines.get(1).is_some_and(|next| next.start == lines[0].end)
+            && !shown.get(..lines[0].end).is_some_and(|before| before.ends_with('\n'));
+        let right_to_left = letters.first().is_some_and(|letter| letter.rtl);
+        let places = CaretPlaces::new(&letters, right_to_left, continued);
+        (TypedRow { units, y: self.top(row), height: self.height(), right_to_left, places }, letters)
+    }
+}
+
+pub(in crate::desktop) fn laid_rows(layout: &PageLayout) -> Rows {
+    Laid::focused(layout, |laid, shown, prefix| {
+        let rows = (0..laid.rows.len()).map(|row| laid.row(row, shown, prefix).0).collect();
+        Some(Rows { rows, visible_height: laid.area.height })
+    })
+    .unwrap_or_default()
+}
+
+pub(in crate::desktop) fn laid_spot(layout: &PageLayout, point: Point, word: bool) -> Option<usize> {
+    Laid::focused(layout, |laid, shown, prefix| {
+        let distance = |row: &usize| (laid.top(*row) + laid.height() / 2. - point.y).abs();
+        let nearest = (0..laid.rows.len()).min_by(|a, b| distance(a).total_cmp(&distance(b)))?;
+        let (row, letters) = laid.row(nearest, shown, prefix);
+        let is_over = |letter: &&Letter| (letter.leading.min(letter.trailing)..letter.leading.max(letter.trailing)).contains(&point.x);
+        if word && (row.y..row.y + row.height).contains(&point.y) && let Some(letter) = letters.iter().find(is_over) {
+            return Some(letter.start);
+        }
+        Rows { rows: vec![row], visible_height: laid.area.height }.caret_at(point)
     })
 }
 
-fn laid_spot(identity: InstanceId, point: Point, word: bool) -> Option<usize> {
-    if word && let Some(offset) = LAID.with_borrow(|laid| {
-        let (_, _, lines) = laid.as_ref().filter(|laid| laid.0 == identity)?;
-        let line = lines.iter().find(|line| (line.y..line.y + line.height).contains(&point.y))?;
-        let letter = line.letters.iter().find(|l| {
-            (l.leading.min(l.trailing)..l.leading.max(l.trailing)).contains(&point.x)
-        })?;
-        Some(letter.start)
-    }) {
-        return Some(offset);
-    }
-    laid_rows(identity).caret_at(point)
+pub(in crate::desktop) fn laid_room(layout: &PageLayout) -> Option<FieldRoom> {
+    Laid::focused(layout, |laid, _, _| {
+        let FieldRoom { placement, .. } = laid.room?;
+        let Placement { area, clip, .. } = placement;
+        let area = Frame { x: laid.area.x + area.x - clip.x, y: laid.area.y + area.y - clip.y, ..area };
+        Some(FieldRoom { placement: Placement { area, ..placement }, ..laid.room? })
+    })
 }
 
-fn lay(shown: &str, prefix: usize, typed: &str, row: TextLine, bytes: Range<usize>) -> (Range<usize>, Vec<Letter>) {
-    let end = prefix + typed.len();
+fn lay(shown: &str, prefix: usize, row: TextLine, bytes: Range<usize>) -> (Range<usize>, Vec<Letter>) {
+    let end = shown.len();
     let start = bytes.start.clamp(prefix, end);
-    let mut last = bytes.end.clamp(start, end);
-    let line = &shown[start..last];
-    last -= line.len() - line.trim_end_matches(['\n', '\r', '\u{2028}', '\u{2029}']).len();
-    let unit = |byte: usize| shown[prefix..byte].encode_utf16().count();
+    let line = shown.get(start..bytes.end.clamp(start, end)).unwrap_or_default();
+    let line = line.trim_end_matches(['\n', '\r', '\u{2028}', '\u{2029}']);
+    let last = start + line.len();
+    let units = shown.get(prefix..start).map_or(0, |before| before.encode_utf16().count());
+    let unit = |byte: usize| units + line[..byte - start].encode_utf16().count();
     let x = |byte: usize| f64::from(row.x + text::loom_text_x(row.block, row.line, byte as u32));
-    let line = &shown[start..last];
     let mut at = start;
     let letters = clusters(line)
         .into_iter()
@@ -165,6 +205,11 @@ impl ShapedField for Shape<'_> {
         text::loom_text_byte(row.block, row.line, x as f32) as usize
     }
 
+    fn width(&self, line: usize, _: usize) -> f64 {
+        let row = self.rows[line];
+        text::loom_text_line_width(row.block, row.line).into()
+    }
+
     fn caret_places(&self, line: usize) -> Option<CaretPlaces> {
         if !self.rows.iter().any(|row| text::loom_text_right_to_left(row.block, row.line)) {
             return None;
@@ -215,7 +260,10 @@ pub(in crate::desktop) fn shift(
         drawn.push(TextLine { block, line: index as u32, x: 0., baseline: baseline as f32, scale: 1., opacity: 1., tint: None });
     }
     let height = [text::loom_text_ascent(block), text::loom_text_descent(block)].map(f64::from);
-    output.field_shift(area, size, &Shape::new(&drawn, &lines, &active.prefix, &active.edit), &lines, height, has_suffix)
+    let shape = Shape::new(&drawn, &lines, &active.prefix, &active.edit);
+    let room = output.field_shift(area, size, &shape, &lines, height, has_suffix);
+    ROOM.set(room.map(|room| (active.identity, room)));
+    room.map_or([0.; 2], |room| room.view)
 }
 
 pub(super) fn typed_area(
@@ -260,6 +308,12 @@ pub(super) fn paint(
     rows: &[TextLine],
 ) -> Option<Vec<Op>> {
     let active = layout.active_field(layer.instance);
+    let rows = typed_rows(layout, layer, rows);
+    loom_bridge::set_typing_host(TypingHost { clusters, rows: laid_rows, spot: laid_spot, room: laid_room });
+    let typed = active.map(|active| (active.prefix.clone() + active.edit.text(), active.prefix.len()));
+    let field = layout.identity(layer.element);
+    let room = ROOM.get().filter(|(shown, _)| active.is_some() && *shown == field).map(|(_, room)| room);
+    Laid { page: layout.serial(), field, area, rows: rows.to_vec(), typed, room }.keep();
     let misspelled = layout.misspelled(layer.element);
     let (edit, prefix) = match (active, misspelled) {
         (Some(active), _) => (&active.edit, &active.prefix),
@@ -269,28 +323,7 @@ pub(super) fn paint(
     let Op::Text { color, align, .. } = glyphs else {
         return None;
     };
-    let rows = typed_rows(layout, layer, rows);
     let lines = typed_lines(rows, area);
-    if let (Some(active), Some(first)) = (active, rows.first()) {
-        loom_bridge::set_typing_host(TypingHost { clusters, rows: laid_rows, spot: laid_spot });
-        let typed = active.edit.text();
-        let mut shown = active.prefix.clone();
-        shown.push_str(typed);
-        let ascent = f64::from(text::loom_text_ascent(first.block));
-        let height = ascent + f64::from(text::loom_text_descent(first.block));
-        let laid = rows
-            .iter()
-            .zip(&lines)
-            .enumerate()
-            .map(|(i, (row, line))| {
-                let (units, letters) = lay(&shown, active.prefix.len(), typed, *row, line.start..line.end);
-                let continued = lines.get(i + 1).is_some_and(|next| next.start == line.end)
-                    && !shown.get(..line.end).is_some_and(|before| before.ends_with('\n'));
-                Laid { units, y: f64::from(row.baseline) - ascent, height, letters, continued }
-            })
-            .collect();
-        LAID.set(Some((active.identity, area.height, laid)));
-    }
     let shape = Shape::new(rows, &lines, prefix, edit);
     let field = shape.layout(area, align)?;
     let mut inks = FieldInks::from_theme(&layout.theme, Ink::NONE, Ink::NONE);

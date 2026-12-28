@@ -1,6 +1,8 @@
-use crate::list::{Command, Error, Path, PathStyle};
+use crate::border::{Border, BorderDrawing};
+use crate::list::{BoxShape, Command, Error, Path, PathStyle, Quad};
 use crate::runtime::packed;
 use crate::scene_masks::ScenePaths;
+use crate::stroke::{Stroke as TracedStroke, StrokeOutlines, Trim};
 use crate::{Frame, TableRange};
 use loom_runtime::display::{Outline, Rgba, Stroke};
 
@@ -13,9 +15,32 @@ impl ScenePaths {
         fill: Option<Rgba>,
         even_odd: bool,
         stroke: Stroke,
-    ) -> Result<(Command, Option<Command>), Error> {
-        if stroke.dash.count != 0 || stroke.trim.is_some_and(|trim| trim != [0., 1.]) {
-            return Err(Error::Effect);
+        dashes: &[f64],
+    ) -> Result<(Option<Command>, Option<Command>), Error> {
+        let dash = stroke.dash.slice(dashes).ok_or(Error::Index)?;
+        let [start, end] = stroke.trim.unwrap_or([0., 1.]);
+        let parsed = path_prefix(data).ok_or(Error::Limit)?;
+        let points: Vec<f32> = parsed
+            .points
+            .into_iter()
+            .flatten()
+            .map(|v| v as f32)
+            .collect();
+        let transform = Self::fit_transform(&parsed.verbs, &points, frame, fits)?;
+        let body = if let Some(fill) = fill {
+            Some(self.push_path(
+                &parsed.verbs,
+                &points,
+                &[],
+                transform,
+                PathStyle::Fill { even_odd },
+                packed(fill, 1.),
+            )?)
+        } else {
+            None
+        };
+        if !(stroke.width > 0.) {
+            return Ok((body, None));
         }
         let edge = PathStyle::Stroke {
             width: stroke.width as f32,
@@ -25,27 +50,106 @@ impl ScenePaths {
             dash: TableRange::default(),
         };
         let color = packed(stroke.color, 1.);
-        let Some(fill) = fill else {
-            return Ok((self.path(data, frame, fits, edge, color)?, None));
+        let inner = transform.magnitude();
+        let stroke_cmd = if dash.is_empty()
+            && start <= 0.
+            && end >= 1.
+            && stroke.phase.is_finite()
+            && inner.is_finite()
+            && parsed.verbs.len() <= 1 << 16
+        {
+            if let Some(Command::Path(index)) = body {
+                let path = *self.paths.get(index as usize).ok_or(Error::Index)?;
+                let next = self.paths.len() as u32;
+                self.paths.push(Path {
+                    style: edge,
+                    color,
+                    ..path
+                });
+                Some(Command::Path(next))
+            } else {
+                Some(self.push_path(&parsed.verbs, &points, &[], transform, edge, color)?)
+            }
+        } else {
+            let mut traced = TracedStroke::default();
+            StrokeOutlines::with_cached(|outlines| {
+                outlines.trace(
+                    &parsed.verbs,
+                    &points,
+                    Trim {
+                        start,
+                        end,
+                        dash: &dash[..dash.len().min(32)],
+                        phase: stroke.phase,
+                        scale: if inner > 0. { 1. / inner } else { 1. },
+                    },
+                    &mut traced,
+                )
+            })?;
+            if traced.verbs.is_empty() {
+                None
+            } else {
+                for length in &mut traced.dashes {
+                    *length = (f64::from(*length) * inner) as f32;
+                }
+                Some(self.push_path(
+                    &traced.verbs,
+                    &traced.points,
+                    &traced.dashes,
+                    transform,
+                    edge,
+                    color,
+                )?)
+            }
         };
-        let body = self.path(
-            data,
-            frame,
-            fits,
-            PathStyle::Fill { even_odd },
-            packed(fill, 1.),
+        Ok(match (body, stroke_cmd) {
+            (Some(body), stroke_cmd) => (Some(body), stroke_cmd),
+            (None, stroke_cmd) => (stroke_cmd, None),
+        })
+    }
+
+    pub(super) fn border(
+        &mut self,
+        shape: BoxShape,
+        stroke: Stroke,
+        dashes: &[f64],
+    ) -> Result<Option<Result<Command, Quad>>, Error> {
+        if shape.frame.width <= 0. || shape.frame.height <= 0. {
+            return Ok(None);
+        }
+        let dash = stroke.dash.slice(dashes).ok_or(Error::Index)?;
+        let mut border = BorderDrawing::default();
+        StrokeOutlines::with_cached(|outlines| {
+            border.prepare(
+                shape,
+                packed(stroke.color, 1.),
+                Border::Line {
+                    border: stroke.width,
+                    width: None,
+                    dash,
+                    phase: stroke.phase,
+                    trim: stroke.trim,
+                },
+                false,
+                outlines,
+            )
+        })?;
+        let list = border.list();
+        if let Some(&quad) = list.quads.first() {
+            return Ok(Some(Err(quad)));
+        }
+        let Some(&path) = list.paths.first() else {
+            return Ok(None);
+        };
+        let cmd = self.push_path(
+            list.verbs,
+            list.coordinates,
+            list.dashes,
+            path.transform,
+            path.style,
+            path.color,
         )?;
-        let Command::Path(index) = body else {
-            return Err(Error::Index);
-        };
-        let path = *self.paths.get(index as usize).ok_or(Error::Index)?;
-        let index = self.paths.len() as u32;
-        self.paths.push(Path {
-            style: edge,
-            color,
-            ..path
-        });
-        Ok((body, Some(Command::Path(index))))
+        Ok(Some(Ok(cmd)))
     }
 }
 
@@ -211,6 +315,152 @@ mod tests {
         assert_eq!(list.paths[1].color, 0x0000ffff);
         assert_eq!(list.paths[0].verbs, list.paths[1].verbs);
         assert_eq!(list.paths[0].coordinates, list.paths[1].coordinates);
+    }
+
+    #[test]
+    fn dashed_and_trimmed_path_and_border_strokes_render_through_scene_drawing() {
+        use crate::list::Surface as PaintSurface;
+        use crate::software::paint;
+        use loom_runtime::display::Shell;
+
+        let frame = Frame {
+            x: 0.,
+            y: 0.,
+            width: 40.,
+            height: 20.,
+        };
+        let mut scene = Scene::default();
+        scene.paths.push("M0 5 L10 5".into());
+        scene.dashes.extend([6., 4.]);
+        let dash = TableRange { start: 0, count: 2 };
+        let fitted_stroke = Stroke {
+            width: 2.,
+            color: [1., 0., 0., 1.],
+            cap: Cap::Butt,
+            join: Join::Miter,
+            phase: 0.,
+            trim: None,
+            dash,
+        };
+        scene.commands.push(SceneCommand {
+            element: 0,
+            instance: 0,
+            step: Step::Path {
+                path: 0,
+                frame,
+                fits: true,
+                fill: None,
+                even_odd: false,
+                stroke: Some(fitted_stroke),
+            },
+        });
+        let drawing =
+            SceneDrawing::new(&scene, frame, &(), &crate::runtime::Display::default()).unwrap();
+        let list = drawing.list();
+        assert_eq!(list.dashes, &[6., 4.]);
+        assert!(matches!(
+            list.paths[0].style,
+            PathStyle::Stroke { dash: TableRange { start: 0, count: 2 }, .. }
+        ));
+
+        let mut trimmed_scene = Scene::default();
+        trimmed_scene.paths.push("M4 10 L36 10".into());
+        trimmed_scene.dashes.extend([6., 6.]);
+        trimmed_scene.commands.push(SceneCommand {
+            element: 0,
+            instance: 0,
+            step: Step::Path {
+                path: 0,
+                frame,
+                fits: false,
+                fill: Some([0., 0., 1., 1.]),
+                even_odd: false,
+                stroke: Some(Stroke {
+                    width: 4.,
+                    color: [1., 0., 0., 1.],
+                    cap: Cap::Butt,
+                    join: Join::Miter,
+                    phase: 3.,
+                    trim: Some([0.25, 0.75]),
+                    dash: TableRange { start: 0, count: 2 },
+                }),
+            },
+        });
+        trimmed_scene.commands.push(SceneCommand {
+            element: 1,
+            instance: 1,
+            step: Step::Path {
+                path: 0,
+                frame,
+                fits: false,
+                fill: None,
+                even_odd: false,
+                stroke: Some(Stroke {
+                    width: 2.,
+                    color: [0., 1., 0., 1.],
+                    cap: Cap::Butt,
+                    join: Join::Miter,
+                    phase: 0.,
+                    trim: Some([0.5, 0.5]),
+                    dash: TableRange::default(),
+                }),
+            },
+        });
+        let trimmed =
+            SceneDrawing::new(&trimmed_scene, frame, &(), &crate::runtime::Display::default())
+                .unwrap();
+        let surface = PaintSurface {
+            width: 40.,
+            height: 20.,
+            scale: 1.,
+            effects: true,
+        };
+        let empty = crate::runtime::Display::default();
+        let trimmed_layer = paint(surface, trimmed.list(), &empty).unwrap();
+        let pixels = trimmed_layer.bgra();
+        let at = |x: usize, y: usize| -> [u8; 4] {
+            let i = (y * 40 + x) * 4;
+            [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]]
+        };
+        assert_eq!(at(5, 10)[3], 0);
+        assert_eq!(at(34, 10)[3], 0);
+        assert!((12..28).any(|x| at(x, 10)[2] > 200));
+        assert!((12..28).any(|x| at(x, 10)[3] == 0));
+
+        let mut border_scene = Scene::default();
+        border_scene.dashes.extend([6., 6.]);
+        border_scene.commands.push(SceneCommand {
+            element: 0,
+            instance: 0,
+            step: Step::Border {
+                shell: Shell {
+                    frame: Frame {
+                        x: 2.,
+                        y: 2.,
+                        width: 36.,
+                        height: 16.,
+                    },
+                    radii: [0.; 4],
+                    smooth: false,
+                },
+                stroke: Stroke {
+                    width: 2.,
+                    color: [0., 1., 0., 1.],
+                    cap: Cap::Butt,
+                    join: Join::Miter,
+                    phase: 0.,
+                    trim: None,
+                    dash: TableRange { start: 0, count: 2 },
+                },
+            },
+        });
+        let border_drawing =
+            SceneDrawing::new(&border_scene, frame, &(), &empty).unwrap();
+        let border_layer = paint(surface, border_drawing.list(), &empty).unwrap();
+        let border_pixels = border_layer.bgra();
+        let top_lit = (4..36).filter(|&x| border_pixels[(3 * 40 + x) * 4 + 1] > 200).count();
+        let top_gap = (4..36).filter(|&x| border_pixels[(3 * 40 + x) * 4 + 3] == 0).count();
+        assert!(top_lit > 6 && top_gap > 6, "lit={top_lit} gap={top_gap}");
     }
 }
 

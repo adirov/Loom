@@ -257,6 +257,12 @@ pub enum Event<'a> {
     Rows(InstanceId, Range<u32>),
     RowsWith(InstanceId, Range<u32>, &'a [u32]),
     Set(SlotId, Input<'a>),
+    Edit {
+        slot: SlotId,
+        head: usize,
+        tail: usize,
+        items: &'a [Input<'a>],
+    },
     ListOps {
         slot: SlotId,
         field: Option<&'a str>,
@@ -1845,7 +1851,7 @@ impl<'a> Session<'a> {
                 if std::mem::discriminant(&old) == std::mem::discriminant(&value)
                     && turn.values().equivalent(old, value)?
                 {
-                    unchanged = matches!(input, Write::Direct(_));
+                    unchanged = !matches!(input, Write::Handler { .. });
                     return Ok(None);
                 }
                 turn.state.list_nodes.remove(&slot);
@@ -2024,6 +2030,7 @@ impl<'a> Session<'a> {
         let write = match events {
             _ if crate::journal::active() => None,
             [Event::Set(slot, value)] => Some((*slot, Write::Direct(*value))),
+            &[Event::Edit { slot, head, tail, items }] => Some((slot, Write::Edit { slot, head, tail, items })),
             [Event::Source { slot, value, .. }]
                 if !self
                     .document
@@ -2391,6 +2398,10 @@ impl<'a> Session<'a> {
                     if generation.is_some() {
                         turn.notify_change(slot, before)?;
                     }
+                }
+                Event::Edit { slot, head, tail, items } => {
+                    let value = turn.edited(slot, head, tail, items)?;
+                    turn.assign(slot, value)?;
                 }
                 Event::Set(slot, input) => {
                     let value = input.value(&self.document.constants, &mut turn.state.arena)?;

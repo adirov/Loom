@@ -29,9 +29,9 @@ use loom_runtime::{
     layout::{
         box_model::Size,
         engine::TextAnswer,
-        page::{TextHost, TextItem, TextPrep, TextSpot},
+        page::{TextHost, TextItem, TextPrep, TextPress, TextSpot},
     },
-    model::{SlotId, Trust},
+    model::{SlotId, Trust, Value},
     page::{Page, Scroll, Surface},
     session::{EvaluatedProperty, Event, HostRows, Input, ListOp},
     values::Values,
@@ -773,7 +773,30 @@ impl Measurements {
 
 }
 
+impl Measurements {
+    fn covered(&mut self, spot: &TextSpot, session: &Session<'_>) -> bool {
+        if spot.uncovered > 0. || spot.spans == Value::Null && !spot.text.contains("||") {
+            return false;
+        }
+        let Some(host) = self.hosted.as_mut() else { return false };
+        host.reset_scratch();
+        let area = spot.inner;
+        for v in [spot.point.x - area.x, spot.point.y - area.y, area.width, area.height] {
+            host.scratch.extend_from_slice(&v.to_le_bytes());
+        }
+        host::append_text_measure(session, spot.instance, &mut host.scratch).is_some()
+            && host.asker.ask_with(host::SPOILER_HIT, &mut host.scratch, |reply| Some(reply == [1])).unwrap_or(false)
+    }
+}
+
 impl TextHost for Measurements {
+    fn text_press(&mut self, spot: TextSpot, session: &Session<'_>) -> Option<TextPress> {
+        if self.covered(&spot, session) {
+            return Some(TextPress::Hidden);
+        }
+        self.text_link(spot, session).map(TextPress::Link)
+    }
+
     fn text_link(&mut self, spot: TextSpot, _: &Session<'_>) -> Option<String> {
         if self.hosted.is_some() && let Some(index) = spot.press_index {
             self.presses.resize_with(index + 1, || None);
@@ -2488,6 +2511,9 @@ fn perform(
         Output::Advance => Exits::Hosted,
         Output::Host => Exits::Skipped,
     });
+    if let Some(point) = live.page.typing().and_then(|typing| typing.drag.take_scroll(surface.now)) {
+        interaction::select_to(live, point, surface);
+    }
     let snap = live
         .page
         .step(events, scrolls, surface, &mut live.metrics)

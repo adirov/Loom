@@ -407,10 +407,13 @@ pub fn loom_round_end(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d:
         if s.depth() >= MAX_DEPTH || !round.cuts_any(&s.frame.items[start.min(s.frame.items.len())..], s.scale) {
             return s.parts.round(start, round);
         }
-        s.parts.lose(start);
         if !s.keeps_groups() {
-            return soft::cut_corners(s, start, clip, soft::sides(&radii));
+            return match soft::cut_corners(s, start, clip, soft::sides(&radii)) {
+                Some(middle) => s.parts.keep_within(start, &middle),
+                None => s.parts.lose(start),
+            };
         }
+        s.parts.lose(start);
         let bands = if s.layers.start().is_some() { vec![clip] } else { bands(clip, &radii, curve, s.scale) };
         let black = Fill::Solid(Hsla { h: 0., s: 0., l: 0., a: 1. });
         for band in bands {

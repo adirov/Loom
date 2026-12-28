@@ -1468,6 +1468,56 @@ fn keys_and_text_reach_the_focused_field() {
 }
 
 #[test]
+fn a_press_starts_the_blinking_again_and_a_window_behind_shows_no_caret() {
+    use loom_runtime::{
+        controls::{
+            characters::AsciiCharacters,
+            field_display::Blink,
+            field_drag::{FieldHold, FieldRoom},
+            field_geometry::Placement,
+            input_keys::System,
+            keyboard::COMMAND,
+            typing::{Rows, Typed},
+        },
+        model::Frame,
+    };
+    let hex = include_str!("fixtures/field-suffix.txt").trim_end();
+    let data: Vec<u8> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
+    let mut host = Host::default();
+    let at = |now, inactive| Surface { now, inactive, ..surface() };
+    let mut page = Page::open_bytes(&data, Trust::App, &[], &[], at(1., false), &mut host).unwrap();
+    let area = Frame { x: 0., y: 0., width: 100., height: 28. };
+    let placement = Placement { area, clip: area, left: 0., top: 6., hang: 0., text_width: 300., overflow: 0. };
+    let room = Some(FieldRoom { view: [24., 0.], asked: None, placement });
+    let mut look = |page: &mut Page<'_>, input, surface| {
+        assert!(page.type_into(input, &AsciiCharacters, &Rows::default(), System::Linux, surface, &mut host).unwrap().handled);
+        page.step(&[], &[], surface, &mut host).unwrap();
+        let view = page.snapshot().unwrap();
+        let field = view.layout.focused_field().unwrap().1;
+        (field.blink == Blink::new(surface.now), field.key_window, field.hold, field.edit.selection())
+    };
+    let end = look(&mut page, Typed::Focus(Some(0), None), at(1., false)).3.end;
+    let identity = page.focused_identity();
+    let click = Typed::Caret { offset: 0, word: false };
+    let held = |now| FieldHold { view: Some([24., 0.]), pressed: Some(now) };
+    page.press_field(room, None, true, 2.);
+    assert_eq!(look(&mut page, click, at(2., false)), (true, true, FieldHold { view: None, ..held(2.) }, 0..0));
+    assert_eq!(look(&mut page, click, at(2.2, false)), (false, true, FieldHold { view: None, ..held(2.) }, 0..0));
+    page.press_field(room, identity, true, 3.);
+    assert_eq!(look(&mut page, click, at(3., false)), (true, true, held(3.), 0..0));
+    assert_eq!(look(&mut page, Typed::Reach(end), at(3.2, false)), (false, true, held(3.), 0..end));
+    let copy = Typed::Key { code: 8, letter: Some("c"), flags: COMMAND };
+    assert_eq!(look(&mut page, copy, at(3.3, false)), (false, true, held(3.), 0..end));
+    assert_eq!(look(&mut page, Typed::Reach(end), at(4., true)), (true, false, held(3.), 0..end));
+    assert_eq!(look(&mut page, Typed::Reach(end), at(5., true)), (false, false, held(3.), 0..end));
+    assert_eq!(look(&mut page, Typed::Reach(end), at(6., false)), (true, true, held(3.), 0..end));
+    assert_eq!(look(&mut page, Typed::Text("a"), at(7., false)), (true, true, FieldHold::default(), 1..1));
+}
+
+#[test]
 fn tab_and_backtab_select_the_text_to_replace_even_in_a_single_field() {
     use loom_runtime::controls::{
         batch::{Input, TimedInput},

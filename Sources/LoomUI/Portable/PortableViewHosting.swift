@@ -64,6 +64,7 @@ public extension LoomView {
     @discardableResult
     func reveal(id: String, animated: Bool = true, flash: Bool = true) -> Bool {
         cancelPendingMinimalReveal()
+        surface.wakeForReading()
         updateNow()
         return keepingRows { row in
             guard let shown = row(id), !shown.style.hidden else { return false }
@@ -109,7 +110,10 @@ public extension LoomView {
 }
 
 extension LoomView: LoomPendingRevealHost {
-    func updateForMinimalReveal() { updateIfPending() }
+    func updateForMinimalReveal() {
+        surface.wakeForReading()
+        updateIfPending()
+    }
     func revealMinimally(id: String, edge: LoomRevealEdge, previous: String?) {
         keepingRows { row in
             guard let shown = row(id), let scroll = LoomRevealFlashGeometry.scrollAncestor(shown),

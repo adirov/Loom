@@ -487,6 +487,7 @@ public final class LoomVectorLayer: LoomActionlessCALayer {
     }
 }
 
+#if !LOOM_NO_SWIFT_ENGINE
 public final class VectorShapeLayer: LoomActionlessShape {}
 
 public final class VectorPlainLayer: LoomActionlessCALayer {}
@@ -515,18 +516,9 @@ public enum LoomVectorLayerTools {
         return layer
     }
 
-    public static func makeStroke(
-        bounds: CGRect,
-        path: CGPath,
-        width: CGFloat,
-        cap: Int,
-        join: Int,
-        overrideCap: String,
-        overrideJoin: String,
-        miterLimit: CGFloat,
-        dash: [NSNumber]?,
-        dashPhase: CGFloat
-    ) -> (layer: VectorShapeLayer, isMiterJoin: Bool) {
+    public static func makeStroke(bounds: CGRect, path: CGPath, width: CGFloat, cap: Int, join: Int,
+                                  overrideCap: String, overrideJoin: String, miterLimit: CGFloat,
+                                  dash: [NSNumber]?, dashPhase: CGFloat) -> (layer: VectorShapeLayer, isMiterJoin: Bool) {
         let layer = VectorShapeLayer()
         layer.frame = bounds
         layer.path = path
@@ -548,15 +540,8 @@ public enum LoomVectorLayerTools {
         return path.copy(strokingWithWidth: layer.lineWidth, lineCap: cap, lineJoin: join, miterLimit: layer.miterLimit).boundingBoxOfPath
     }
 
-    public static func makeGradient(
-        bounds: CGRect,
-        transform: CGAffineTransform,
-        colors: [CGColor],
-        offsets: [Float],
-        radial: Bool,
-        start: CGPoint,
-        end: CGPoint
-    ) -> VectorGradientLayer {
+    public static func makeGradient(bounds: CGRect, transform: CGAffineTransform, colors: [CGColor], offsets: [Float],
+                                    radial: Bool, start: CGPoint, end: CGPoint) -> VectorGradientLayer {
         let layer = VectorGradientLayer()
         layer.anchorPoint = .zero
         layer.bounds = bounds
@@ -598,6 +583,7 @@ public enum LoomVectorLayerTools {
         }
     }
 }
+#endif
 
 public struct LoomSnapshotLayer {
     public let frame: CGRect

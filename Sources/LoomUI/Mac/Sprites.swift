@@ -82,7 +82,7 @@ final class LoomSpriteView: SKView, SpriteHost {
     fileprivate static func drawn(_ particles: SpriteParticles, theme: LoomTheme, scale: CGFloat) -> SKEmitterNode {
         let node = SKEmitterNode(), emission = particles.emission, spread = particles.spread, side = particles.textureSize, name = particles.texture
         let size = CGSize(width: side, height: side)
-        let image = name.isEmpty ? dot(size: side, scale: scale) : (theme.images?(name) ?? ImageLayer.render(name, size: size, color: LoomTheme.rgb(0xFFFFFF), scale: scale, weight: nil))
+        let image = name.isEmpty ? LoomParticleCell.dot(size: side, scale: scale) : (theme.images?(name) ?? ImageLayer.render(name, size: size, color: LoomTheme.rgb(0xFFFFFF), scale: scale, weight: nil))
         if let image {
             node.particleTexture = SKTexture(cgImage: image)
             node.particleSize = size
@@ -108,13 +108,6 @@ final class LoomSpriteView: SKView, SpriteHost {
         node.particleScaleSequence = particles.scales.map { sequence($0.values.map { NSNumber(value: $0) }, $0.times) }
         node.particleAlphaSequence = particles.alphas.map { sequence($0.values.map { NSNumber(value: $0) }, $0.times) }
         return node
-    }
-
-    private static func dot(size: CGFloat, scale: CGFloat) -> CGImage? {
-        let pixels = max(1, (size * scale).rounded(.down))
-        var drawing = LoomPictureDrawing(size: CGSize(width: pixels, height: pixels), space: LoomRasterSpace.sRGB)
-        drawing.fillEllipse(drawing.bounds, LoomTheme.rgb(0xFFFFFF))
-        return drawing.image()
     }
 
     private static func sequence(_ values: [Any], _ times: [Double]) -> SKKeyframeSequence {

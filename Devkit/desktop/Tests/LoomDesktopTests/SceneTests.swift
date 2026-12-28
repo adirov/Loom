@@ -83,6 +83,41 @@ final class SceneTests: SceneTestCase {
         XCTAssertNotNil(screen.clock.next)
     }
 
+    func testTheHostMovesScenesWithoutTheScreen() throws {
+        hold(RenderWindows.parts, [:]) { RenderWindows.parts = $0 }
+        func half(_ motion: String) -> String { scene("Mesh(.box).material(.unlit(\"#ff0000\"))\(motion)", ", background: \"#000000\"") + ".frame(width: 100, height: 200)" }
+        let scenes = "HStack(spacing: 0) { \(half(".move([1, 0, 0]).spin([0, 90, 45])")); \(half(".spin([0, 0, 90])")) }"
+        for (look, count) in [("", 2), (".offset(y: 90)", 2), (".blur(3)", 0), (".mask { Rect().fill(\"#ffffff\").cornerRadius(40) }", 0)] {
+            let pictures = try [false, true].map { isWhole in
+                RenderWindows.parts = [:]
+                let screen = try make("ZStack { \(scenes)\(look) }.frame(width: 198, height: 198).clip()")
+                return try paintedData(size) { scale in
+                    GlassHost.capturing = isWhole
+                    for time in [0, 0.02] { screen.frame(self.size, scale: scale, time: time) }
+                    let steps = RenderWindows.parts.values.flatMap(\.values), turn = screen.painter.turn
+                    XCTAssertEqual(steps.count, isWhole ? 0 : count, look)
+                    for time in [0.05, 0.1, 0.15] {
+                        if steps.isEmpty { screen.frame(self.size, scale: scale, time: time) } else { steps.forEach { XCTAssertEqual($0(time - 0.02), 1.0 / 60) } }
+                    }
+                    XCTAssertEqual(screen.painter.turn == turn, !steps.isEmpty, look)
+                }
+            }
+            XCTAssertEqual(pictures[0], pictures[1], look)
+        }
+    }
+
+    func testTheHostStopsWithTheScene() throws {
+        hold(RenderWindows.parts, [:]) { RenderWindows.parts = $0 }
+        let screen = try open("state x = 0.0\nZStack { \(scene("Mesh(.box).position([x, 0, 0]).animation(0.2)") + whole) }.frame(width: 198, height: 198).clip()")
+        screen.runtime.set("x", .double(1))
+        _ = try paintedData(size) { scale in
+            for time in [1, 1.02] { screen.frame(self.size, scale: scale, time: time) }
+            let step = RenderWindows.parts.values.first?.values.first
+            XCTAssertEqual(step?(0.05), 1.0 / 60)
+            XCTAssertNil((2...9).map { step?(Double($0) * 0.05) }.last!)
+        }
+    }
+
     func testASceneAtRestAsksForNoFrame() throws {
         let screen = try open("state x = 0.0\n" + scene("Mesh(.box).position([x, 0, 0]).animation(0.2)") + ".frame(width: 200, height: 200)")
         let scenes = try XCTUnwrap(screen.scenes)

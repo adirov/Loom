@@ -1466,7 +1466,7 @@ extern "C" fn loom_text_masks_touch(
 
 #[unsafe(no_mangle)]
 extern "C" fn loom_text_position(glyph: u16, x: f64, y: f64, height: f64, steps: u32, color_offset: f64) -> loom_render::text::glyph_mask::Position {
-    loom_render::text::glyph_mask::position(glyph, x, y, height, steps, color_offset)
+    guard(Default::default(), || loom_render::text::glyph_mask::position(glyph, x, y, height, steps, color_offset))
 }
 
 use loom_render::text::paint;
@@ -1497,24 +1497,24 @@ extern "C" fn loom_text_line_paint(line: paint::Line, colors: *const paint::Rang
 extern "C" fn loom_text_image_place(
     frame: paint::Bounds, width: usize, height: usize, image_scale: f64, scale: f64, shown: bool, only: bool, spoiler: bool,
 ) -> paint::Bounds {
-    frame.image([width, height], image_scale, scale, shown, only, spoiler)
+    guard(Default::default(), || frame.image([width, height], image_scale, scale, shown, only, spoiler))
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn loom_text_figure(
     frame: paint::Bounds, width: f64, height: f64, scale: f64, radius: f64, columns: f64, header: bool, color: u32,
 ) -> loom_render::text::figure::Figure {
-    frame.figure([width, height], scale, radius, columns, header, color)
+    guard(Default::default(), || frame.figure([width, height], scale, radius, columns, header, color))
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn loom_text_playback(visible: bool, foreground: bool, covered: bool, background: bool, hosts: usize) -> paint::Playback {
-    paint::playback(visible, foreground, covered, background, hosts)
+    guard(Default::default(), || paint::playback(visible, foreground, covered, background, hosts))
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn loom_text_start(playing: bool, playable: bool, leaves: bool, since: f64, now: f64, dwell: f64, budget: isize) -> paint::Start {
-    paint::start(playing, playable, leaves, since, now, dwell, budget)
+    guard(Default::default(), || paint::start(playing, playable, leaves, since, now, dwell, budget))
 }
 
 impl Number for text_tools::LoomPieceGlyph {}
@@ -3536,7 +3536,7 @@ extern "C" fn loom_particle_fade(
 }
 
 use crate::pose::{
-    self, LoomJointKey, LoomJointTrack, LoomPoseInterval, LoomPoseJoint, LoomPoseSample,
+    self, LoomJointKey, LoomJointTrack, LoomPoseJoint, LoomPoseSample,
 };
 
 numbers!(LoomJointTrack LoomJointKey LoomPoseJoint LoomPoseSample [u8; 4]);
@@ -3606,26 +3606,6 @@ extern "C" fn loom_pose_evaluate(
         (output, length),
         |samples, snapshot, _, out| pose::evaluate(id, samples, snapshot, out),
     )
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_pose_interval(times: *const f32, count: usize, time: f32) -> LoomPoseInterval {
-    guard(LoomPoseInterval::default(), || {
-        lend(times, count, |times| {
-            times.map_or_else(LoomPoseInterval::default, |times| {
-                pose::interval(times, time)
-            })
-        })
-    })
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_pose_slerp(
-    a: LoomRigQuaternion,
-    b: LoomRigQuaternion,
-    weight: f32,
-) -> LoomRigQuaternion {
-    guard(LoomRigQuaternion::default(), || pose::slerp(a, b, weight))
 }
 
 use scene::rig::{
@@ -5979,6 +5959,27 @@ extern "C" fn loom_picture_quote(
 ) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || crate::bytes(|| {
         crate::picture::quote(width, height, [w, h], radius, line, title, fill, header, tint, secondary, tertiary)
+    }))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_picture_quote_slice(
+    width: usize,
+    height: usize,
+    w: f64,
+    h: f64,
+    radius: f64,
+    line: f64,
+    title: f64,
+    fill: u32,
+    header: u32,
+    tint: u32,
+    secondary: u64,
+    tertiary: u64,
+    x: f64, y: f64, wide: f64, tall: f64,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || crate::bytes(|| {
+        crate::picture::quote_slice(width, height, [w, h], radius, line, title, fill, header, tint, secondary, tertiary, [x, y, wide, tall])
     }))
 }
 

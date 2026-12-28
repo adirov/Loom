@@ -254,6 +254,13 @@ impl SceneDrawing {
                         ..Default::default()
                     })
                 }
+                Step::Border { shell, stroke } => {
+                    match drawing.paths.border(shape(shell), stroke, &scene.dashes)? {
+                        Some(Ok(command)) => command,
+                        Some(Err(quad)) => drawing.quad(quad),
+                        None => drawing.quad(Quad::default()),
+                    }
+                }
                 Step::Shade { shell, gradient } => {
                     let entry = scene.gradients.get(gradient as usize).ok_or(Error::Index)?;
                     let stops = entry.stops.slice(&scene.stops).ok_or(Error::Index)?;
@@ -327,9 +334,9 @@ impl SceneDrawing {
                 }
                 Step::Path { path, frame, fits, fill, even_odd, stroke: Some(stroke) } => {
                     let data = scene.outline(path).ok_or(Error::Index)?;
-                    let (command, edge) = drawing.paths.stroked(data, frame, fits, fill, even_odd, stroke)?;
+                    let (command, edge) = drawing.paths.stroked(data, frame, fits, fill, even_odd, stroke, &scene.dashes)?;
                     if let Some(edge) = edge { following.push((at, edge)); }
-                    command
+                    command.unwrap_or_else(|| drawing.quad(Quad::default()))
                 }
                 Step::Path { path, frame, fits, fill, even_odd, stroke: None } => {
                     match fill {
@@ -402,6 +409,7 @@ impl SceneDrawing {
             paths: &self.paths.paths,
             verbs: &self.paths.verbs,
             coordinates: &self.paths.coordinates,
+            dashes: &self.paths.dashes,
             layers: &self.layers,
             quads: &self.quads,
             shadows: &self.shadows,

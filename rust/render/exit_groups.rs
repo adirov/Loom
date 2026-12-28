@@ -892,7 +892,7 @@ impl Groups {
                     && is_even
                     && !reaches_corner
                     && source.items.clone().zip(items).all(|(index, i)| match i.shape {
-                    Shape::Quad(..) | Shape::Text(..) | Shape::Image(_) | Shape::Path(..) => true,
+                    Shape::Quad(..) | Shape::Shadow(..) | Shape::Text(..) | Shape::Image(_) | Shape::Path(..) => true,
                     Shape::Group(group, _) => !matches!(group, crate::desktop::group::Group::Blur(_)),
                     Shape::Glass(_) => lens(index).is_some(),
                     ref shape => direct && shifts(shape),
@@ -1531,7 +1531,15 @@ fn stretch_by(shape: &mut Shape, factor: f64, place: &dyn Fn(f32, usize) -> f32)
             scaled(&mut image.image);
             image.radii *= factor as f32;
         }
-        Shape::Shadow(bounds, ..) | Shape::Group(_, bounds) => scaled(bounds),
+        Shape::Shadow(bounds, radii, shadow) => {
+            scaled(bounds);
+            *radii *= factor as f32;
+            shadow.offset.x *= factor as f32;
+            shadow.offset.y *= factor as f32;
+            shadow.blur_radius *= factor as f32;
+            shadow.spread_radius *= factor as f32;
+        }
+        Shape::Group(_, bounds) => scaled(bounds),
         Shape::Blend(_, bounds, radii, _) => {
             scaled(bounds);
             *radii *= factor as f32;
@@ -2281,6 +2289,23 @@ mod tests {
         });
         let [Item { shape: Shape::Image(image), .. }] = &shown.items[..] else { panic!("expected only the picture") };
         assert_eq!(image.bounds.origin.x, gpui::px(5.));
+    }
+
+    #[test]
+    fn the_shadow_of_a_view_that_shrinks_away_shrinks_with_it() {
+        let shadow = |bounds| Shape::Shadow(bounds, gpui::Corners::all(gpui::px(8.)), gpui::BoxShadow {
+            color: gpui::black(),
+            offset: gpui::point(gpui::px(2.), gpui::px(4.)),
+            blur_radius: gpui::px(6.),
+            spread_radius: gpui::px(3.),
+            inset: false,
+        });
+        let shown = replay(shadow, [[0.; 2]; 2], |_, sample| sample.pose.scale = 0.5);
+        let [Item { shape: Shape::Shadow(bounds, radii, shadow), .. }] = &shown.items[..] else { panic!("expected only the shadow") };
+        assert_eq!(*bounds, super::super::rect(6., 6., 12., 12.));
+        assert_eq!(*radii, gpui::Corners::all(gpui::px(4.)));
+        assert_eq!(shadow.offset, gpui::point(gpui::px(1.), gpui::px(2.)));
+        assert_eq!([shadow.blur_radius, shadow.spread_radius], [gpui::px(3.), gpui::px(1.5)]);
     }
 
     fn replay_quad(old: f64, new: f64, scale: f64) -> gpui::Pixels {

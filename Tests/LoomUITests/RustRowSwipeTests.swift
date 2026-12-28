@@ -60,6 +60,55 @@ final class RustRowSwipeTests: RustPageTestCase {
         }
     }
 
+    private func pages(_ text: String) -> [String] {
+        let row = "ZStack(alignment: .topLeading) { \(text) }.frame(height: 60).fillWidth().onTap { picked += \"row\" + str(i) + \" \" }"
+        return ["VStack(spacing: 0) { for i in range(5) key i { \(row) } }", "ScrollView { List(spacing: 0) { for i in range(60) key i { \(row) }.rowHeight(60) } }"].map { "state picked = \"\"\n\($0)" }
+    }
+
+    private func click(_ hand: RustPageTestCase.Hand, _ x: CGFloat, _ y: CGFloat) throws -> String {
+        hand.view.runtime.set("picked", .string(""))
+        try hand.send(.leftMouseDown, x, y)
+        try hand.send(.leftMouseUp, x, y)
+        return hand.view.runtime.value(of: "picked")?.asString ?? ""
+    }
+
+    private func cursor(_ hand: RustPageTestCase.Hand, _ x: CGFloat, _ y: CGFloat) throws -> NSCursor {
+        NSCursor.arrow.set()
+        try hand.send(.mouseMoved, x, y)
+        return NSCursor.current
+    }
+
+    func testALinkInATextTakesTheClickAndTheCursor() throws {
+        let link = ".onLink { picked += url + str(i) + \" \" }"
+        for (text, x) in [("Text(\"[Terms and conditions](terms)\").markdown()", 40), ("Text(\"[Terms and conditions](terms)\").font(.caption).markdown(\"links\")", 40),
+                          ("Text(\"[Terms and conditions](terms)\").markdown().selectable()", 40), ("Text(\"[الشروط والأحكام الخاصة](terms)\").markdown()", 40), ("Text(\"[الشروط والأحكام الخاصة](terms)\").markdown().fillWidth().textAlign(.trailing)", 270),
+                          ("Text(spans: [[\"text\": \"Terms and conditions\", \"link\": \"terms\"]])", 40)] as [(String, CGFloat)] {
+            for page in pages(text + link) {
+                for isRust in [false, true] {
+                    let name = "\(isRust ? "Rust" : "Swift") \(text) \(page.contains("List") ? "list" : "page")"
+                    _ = try playInEngine(isRust: isRust, page, size: CGSize(width: 300, height: 300)) { hand in
+                        XCTAssertEqual(try cursor(hand, x, 68), .pointingHand, name)
+                        XCTAssertEqual(try click(hand, x, 68), "terms1 ", name)
+                        XCTAssertEqual(try click(hand, x, 128), "terms2 ", name)
+                        XCTAssertEqual(try click(hand, 150, 110), "row1 ", name)
+                        XCTAssertNotEqual(try cursor(hand, 150, 110), .pointingHand, name)
+                    }
+                }
+            }
+        }
+    }
+
+    func testASelectableTextShowsTheTextCursor() throws {
+        for page in pages("Text(\"Terms and conditions\").selectable()") {
+            for isRust in [false, true] {
+                _ = try playInEngine(isRust: isRust, page, size: CGSize(width: 300, height: 300)) { hand in
+                    XCTAssertEqual(try cursor(hand, 40, 68), .iBeam, "\(isRust ? "Rust" : "Swift") \(page.contains("List") ? "list" : "page")")
+                    XCTAssertNotEqual(try cursor(hand, 150, 110), .iBeam, "\(isRust ? "Rust" : "Swift")")
+                }
+            }
+        }
+    }
+
     func testARowWithAFillOpens() throws { try check("Rect().fill(\"#dddddd\").frame(height: 60).fillWidth()") }
 
     func testARowWithoutAFillOpens() throws {

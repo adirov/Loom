@@ -155,6 +155,10 @@ final class ZZRustParity: XCTestCase {
 def compare_package(rust, repo, scratch, count, only=None):
     targets = ["decoder", *TARGETS, *FILES]
     jobs = [(t, seed, start, count if start == 0 else 20) for t in targets for seed in SEEDS for start in (0, 47790) if not only or t in only]
+    if not jobs:
+        print("no package comparison jobs")
+        return False
+    expected = sum(n for _, _, _, n in jobs)
     test = repo / "Tests/LoomFuzzTests/ZZRustParity.swift"
     with tempfile.TemporaryDirectory() as tmp:
         dump = Path(tmp) / "dump.tsv"
@@ -167,11 +171,16 @@ def compare_package(rust, repo, scratch, count, only=None):
         if done.returncode != 0 or not dump.exists():
             sys.exit("swift test failed: " + done.stdout.decode(errors="replace")[-3000:] + done.stderr.decode(errors="replace")[-3000:])
         swift = dump.read_text().splitlines()
+    counts_match = len(swift) == expected
     rusty = []
     for t, seed, start, n in jobs:
-        rusty += [f"{t}\t{seed}\t" + line for line in lines([rust, "fuzz-input", t, str(seed), str(start), str(n)], "rust")]
-    if len(swift) != len(rusty):
-        print(f"{len(swift)} lines from Swift, {len(rusty)} from Rust")
+        reply = lines([rust, "fuzz-input", t, str(seed), str(start), str(n)], "rust")
+        if len(reply) != n:
+            counts_match = False
+            print(f"{t} seed {seed} start {start}: expected {n} Rust lines, got {len(reply)}")
+        rusty += [f"{t}\t{seed}\t" + line for line in reply]
+    if len(swift) != expected or len(rusty) != expected:
+        print(f"expected {expected} lines; {len(swift)} from Swift, {len(rusty)} from Rust")
     differing = sorted({a.split("\t")[0] for a, b in zip(swift, rusty) if a != b})
     if differing:
         print("different inputs for", ", ".join(differing))
@@ -180,8 +189,8 @@ def compare_package(rust, repo, scratch, count, only=None):
             first = next((i for i in range(min(len(x[3]), len(y[3]))) if x[3][i] != y[3][i]), min(len(x[3]), len(y[3])))
             print(f"  {x[0]} seed {x[1]} iteration {x[2]}: {len(x[3]) // 2} bytes in Swift, {len(y[3]) // 2} in Rust, first difference at byte {first // 2}")
     equal = sum(a == b for a, b in zip(swift, rusty)) if len(swift) == len(rusty) else 0
-    print(f"{equal}/{len(rusty)} identical inputs from the real LoomFuzz module")
-    return equal == len(rusty)
+    print(f"{equal}/{len(rusty)} identical inputs from the real LoomFuzz module ({expected} requested)")
+    return counts_match and equal == expected
 
 
 def compare(swiftc, rust, repo, count):

@@ -3556,11 +3556,24 @@ impl PageLayout {
         }
     }
 
+    /// A divider never rounds its fill or its clip, but its border follows the corner radius.
+    fn divider_edge(&self, e: u32, paint: &Paint, effects: Option<&Effects>, frame: Frame, shown: Option<&Shown>) -> Shell {
+        let half = frame.width.min(frame.height).max(0.0) / 2.0;
+        let corners = effects.and_then(|effects| self.corners(e, effects));
+        let (values, smooth) = match (shown.copied().map(Shown::corners), corners) {
+            (Some(moved), _) => (moved.values.map(|radius| radius.min(half)), moved.smooth),
+            (_, Some(corners)) => (corners.fitted(frame.width, frame.height), corners.smooth),
+            _ => ([paint.radius.clamp(0.0, half); 4], false),
+        };
+        Shell { frame, radii: values, smooth }
+    }
+
     fn shell_radii(&self, e: u32, kind: Kind, paint: &Paint, effects: Option<&Effects>, moved: Option<Radii>, frame: Frame) -> Radii {
         let half = frame.width.min(frame.height).max(0.0) / 2.0;
         let corners = effects.and_then(|effects| self.corners(e, effects));
         let smooth = corners.is_some_and(|corners| corners.smooth);
         let (values, smooth) = match (kind, moved, corners) {
+            (Kind::Divider, ..) => ([0.0; 4], false),
             (Kind::Circle, _, _) => ([half; 4], smooth),
             (_, Some(moved), _) => (moved.values.map(|radius| radius.min(half)), moved.smooth),
             (_, _, Some(corners)) => (corners.fitted(frame.width, frame.height), smooth),
@@ -3909,7 +3922,10 @@ impl PageLayout {
         SceneGradient { shape, stops: TableRange { start: first as u32, count } }
     }
 
-    fn edge(&self, e: u32, kind: Kind, paint: &Paint, effects: Option<&Effects>, shell: Shell, shown: Option<&Shown>, pen: &mut Pen<'_>) {
+    fn edge(&self, e: u32, kind: Kind, paint: &Paint, effects: Option<&Effects>, mut shell: Shell, shown: Option<&Shown>, pen: &mut Pen<'_>) {
+        if kind == Kind::Divider {
+            shell = self.divider_edge(e, paint, effects, shell.frame, shown);
+        }
         let moved = shown.map(|shown| shown.edge.color);
         if let Some(sides) = effects.and_then(Effects::sides) {
             let [top, trailing, bottom, leading] = self.placed_sides(e, sides);

@@ -93,6 +93,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
             let before = session.revision();
             let mut drop_result = None;
             let mut pointer_result = None;
+            let mut revision_result = None;
             match *request {
                 [Input::Text(mode @ ("readShared" | "listCount")), index] => {
                     let value = *session.state().get(integer::<usize>(index)?)?;
@@ -156,7 +157,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                         })
                         .ok()?;
                 }
-                [Input::Text("pointer"), event, wx, wy, mods, now, Input::Bool(buttons), threshold, age] => {
+                [Input::Text(command @ ("pointer" | "pointerWithRipples")), event, wx, wy, mods, now, Input::Bool(buttons), threshold, age] => {
                     use loom_runtime::controls::{Point, actions::Tap, batch::{Input as Control, TimedInput}, page::PointerRoute};
                     let event = super::interaction::control(event)?;
                     let point = match event {
@@ -167,7 +168,8 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     let route = match point {
                         Some(p) => {
                             let platform_reorder = !live.metrics.hosted.as_ref().is_some_and(|host| host.raw_inputs);
-                            live.page.pointer_route_with_reorder(p, matches!(event, Control::ClickPress { .. }), platform_reorder).ok()?
+                            live.page.pointer_route_with_platform(p, matches!(event, Control::ClickPress { .. }), platform_reorder, command == "pointer",
+                                |spot, session| live.metrics.covered(spot, session)).ok()?
                         }
                         None => PointerRoute::Page,
                     };
@@ -234,7 +236,15 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     for row in gone { w.put(&row.to_le_bytes())?; }
                     return Some(w.0);
                 }
-                [Input::Text("render"), settings, moved] => {
+                [Input::Text("render"), settings, moved, ref motion @ ..] => {
+                    let events = match motion {
+                        [] => None,
+                        [duration] => {
+                            let duration = number(*duration).filter(|&t| t.is_finite() && t > 0.)?;
+                            Some([Event::Animate(Curve::named("easeOut", duration, 0.)), Event::Refresh])
+                        }
+                        _ => return None,
+                    };
                     let scrolls = list(moved)?
                         .iter()
                         .map(|&entry| {
@@ -250,7 +260,8 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     live.page.set_host_insets(insets(settings)?).ok()?;
                     live.page.set_looks_ahead(looks_ahead(settings));
                     live.page.set_host_rows(host_rows(settings)?);
-                    perform(live, surface(settings)?, &[], &scrolls, Output::Advance)?;
+                    let events = events.as_ref().map_or(&[][..], |events| &events[..]);
+                    perform(live, surface(settings)?, events, &scrolls, Output::Advance)?;
                 }
                 [Input::Text("theme"), Input::Record(colors), backdrop] => {
                     let (backdrop, phase) = wallpaper(backdrop)?;
@@ -320,7 +331,18 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                         [Input::Int(9), action, args] => {
                             Event::Action(ActionId(integer(action)?), list(args)?)
                         }
+                        [Input::Int(12), slot, Input::Null, _, _, rows] => Event::Set(SlotId(integer(slot)?), rows),
+                        [Input::Int(12), slot, _, head, tail, items] => Event::Edit {
+                            slot: SlotId(integer(slot)?),
+                            head: integer(head)?,
+                            tail: integer(tail)?,
+                            items: list(items)?,
+                        },
                         _ => event(input, &mut std::iter::once(ops.as_slice()))?,
+                    };
+                    let written = match *list(input)? {
+                        [Input::Int(12), slot, known, ..] => Some((SlotId(integer(slot)?), optional_integer(known)?)),
+                        _ => None,
                     };
                     live.page
                         .with_session(|s| {
@@ -328,11 +350,18 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                             if matches!(command, Event::Clock(_)) {
                                 return Ok(());
                             }
-                            if s.effects().is_empty() {
-                                s.step(&[command])
-                            } else {
-                                s.project(|s| s.step(&[command]))
+                            let was = written.and_then(|(slot, _)| s.slot_revision(slot));
+                            if written.is_some_and(|(_, known)| known.is_some() && known != was) {
+                                revision_result = Some(0);
+                                return Ok(());
                             }
+                            if s.effects().is_empty() {
+                                s.step(&[command])?;
+                            } else {
+                                s.project(|s| s.step(&[command]))?;
+                            }
+                            revision_result = written.map(|(slot, known)| s.slot_revision(slot).filter(|_| known.is_some() || s.slot_revision(slot) != was).unwrap_or(0));
+                            Ok(())
                         })
                         .ok()?;
                 }
@@ -340,6 +369,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
             }
             let mut reply = outcome(live.page.snapshot().ok()?.session, before)?;
             reply.extend(drop_result.map(u8::from));
+            reply.extend(revision_result.into_iter().flat_map(u64::to_le_bytes));
             if let Some((changed, allows_focus, cursor, hold)) = pointer_result {
                 let mut writer = frame::Writer(reply);
                 writer.byte(changed.into())?;

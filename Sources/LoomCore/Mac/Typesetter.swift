@@ -430,13 +430,14 @@ extension CTLine: LoomLineGeometry, LoomFlowLine {
         return NSRange(location: range.location + textStart, length: range.length)
     }
 
-    package var metrics: LoomLineMetrics {
+    package var metrics: LoomLineMetrics { measured(trailing: CTLineGetTrailingWhitespaceWidth(self)) }
+    package var heights: LoomLineMetrics { measured(trailing: 0) }
+    private func measured(trailing: Double) -> LoomLineMetrics {
         var ascent: CGFloat = 0
         var descent: CGFloat = 0
         var leading: CGFloat = 0
         let width = CTLineGetTypographicBounds(self, &ascent, &descent, &leading)
-        return LoomLineMetrics(width: CGFloat(width), trailingWhitespace: CGFloat(CTLineGetTrailingWhitespaceWidth(self)),
-                               ascent: ascent, descent: descent, leading: leading)
+        return LoomLineMetrics(width: CGFloat(width), trailingWhitespace: CGFloat(trailing), ascent: ascent, descent: descent, leading: leading)
     }
 
     package var startsRightToLeft: Bool {

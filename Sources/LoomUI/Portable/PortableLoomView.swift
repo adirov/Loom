@@ -77,6 +77,7 @@ public protocol LoomViewSurface: AnyObject {
     func finishMotion(of element: Element)
     func isGliding(_ element: Element) -> Bool
     func isScrollTouched(_ element: Element) -> Bool
+    func wakeForReading()
     func stopGlide(of element: Element)
     func skipNextAppearances()
     func shownOpacity(of element: Element) -> Double
@@ -288,6 +289,7 @@ public extension LoomViewSurface {
     func finishMotion(of element: Element) {}
     func isGliding(_ element: Element) -> Bool { false }
     func isScrollTouched(_ element: Element) -> Bool { false }
+    func wakeForReading() {}
     func stopGlide(of element: Element) {}
     func skipNextAppearances() {}
     func shownOpacity(of element: Element) -> Double { element.style.opacity }
@@ -847,6 +849,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
             runtime.invalidateAllLayout()
             if runtime.readsImageSizes { runtime.refreshEnvironment() }
         }
+        if heldRows.first != nil || !heldRows.lists.isEmpty { surface.wakeForReading() }
         applyScrollInsets()
         let paused = scrolling.pause()
         rebaseHeldRows()

@@ -15,7 +15,7 @@ use crate::display::{
     Defaults, EffectTable, Effects, GradientSpace, GradientSpaces, HostWallpaper, Ink,
     MotionLimits, Movers, Paint, Pose, Reach, Rgba, Theme,
 };
-use crate::controls::Point;
+use crate::controls::{Point, field_drag::FieldHold};
 use crate::identity::InstanceId;
 use crate::access::TextLink;
 use crate::model::{Frame, Value};
@@ -338,6 +338,7 @@ pub struct PageLayout {
     pub(super) inset_scroll: u32,
     pub(crate) spaces: GradientSpaces,
     pub(crate) outline: Option<super::focus_outline::FocusOutline>,
+    pub(crate) field_hold: Option<(InstanceId, FieldHold)>,
     pub(super) open_searches: Vec<InstanceId>,
     pub(crate) search_turns: Vec<(InstanceId, f64)>,
     pub(super) misspelled: Vec<super::Misspelled>,
@@ -514,6 +515,7 @@ impl Default for PageLayout {
             inset_scroll: NIL,
             spaces: Default::default(),
             outline: None,
+            field_hold: None,
             open_searches: Vec::new(),
             search_turns: Vec::new(),
             misspelled: Vec::new(),
@@ -1150,7 +1152,7 @@ impl PageLayout {
         Ok(())
     }
 
-    pub(crate) fn serial(&self) -> u64 {
+    pub fn serial(&self) -> u64 {
         self.serial
     }
 

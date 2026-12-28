@@ -62,7 +62,9 @@ extension Screen {
     var isReadSecretly: Bool { sequence(first: self, next: \.parent).contains(where: \.isSecret) }
 
     func performHosted(_ node: Access.Node, _ action: Access.Action, value: Double, text: String) {
+        #if os(Linux) || os(Windows)
         if node.owner is RustHostedPage { return node.act?(action, value) ?? () }
+        #endif
         guard let root = sequence(first: self, next: \.parent).reversed().first,
               let now = root.accessNodes().first(where: { $0.owner === node.owner && $0.id == node.id && $0.screen === self }), now.enabled || action == .reveal, action != .named || now.names == node.names else { return }
         if !performEditor(node, now, action, text: text) { now.act?(action, value) }

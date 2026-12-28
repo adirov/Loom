@@ -36,6 +36,7 @@ pub(crate) const TRANSLATION: u32 = 12;
 const IMAGE_DIMENSIONS: u32 = 13;
 const SYMBOL_LOOKUP: u32 = 15;
 pub(super) const LOCALE_FIELDS: u32 = 16;
+pub(super) const SPOILER_HIT: u32 = 17;
 pub(super) const LINE_CARETS: u32 = 14;
 
 const SHOWN_LETTERS: u32 = 1 << 31;

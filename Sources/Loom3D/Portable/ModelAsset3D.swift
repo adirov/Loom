@@ -1225,25 +1225,6 @@ public final class AnimationPlayer3D {
         }
     }
 
-    public static func slerp(_ a: F4, _ b: F4, _ u: Float) -> F4 {
-        loom_pose_slerp(.init(a), .init(b), u).vector
-    }
-
-    public static func sampleTrack(_ track: AnimationTrack3D, at time: Float, bindT: F3, bindR: F4, bindS: F3) -> (F3, F4, F3) {
-        guard !track.times.isEmpty else { return (bindT, bindR, bindS) }
-        let at = loom_pose_interval(track.times, track.times.count, time)
-        let i = at.from, j = at.to
-        if i == j {
-            return (track.translations.isEmpty ? bindT : track.translations[i],
-                    track.rotations.isEmpty ? bindR : track.rotations[i],
-                    track.scales.isEmpty ? bindS : track.scales[i])
-        }
-        let u = F3(repeating: at.share)
-        return (track.translations.isEmpty ? bindT : simd_mix(track.translations[i], track.translations[j], u),
-                track.rotations.isEmpty ? bindR : slerp(track.rotations[i], track.rotations[j], at.share),
-                track.scales.isEmpty ? bindS : simd_mix(track.scales[i], track.scales[j], u))
-    }
-
     public static func skinPoint(
         _ position: F3,
         normal: F3,

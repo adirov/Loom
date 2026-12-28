@@ -1237,7 +1237,9 @@ impl<'a> Shaper<'a> {
         } else {
             hidden.end - 1
         });
-        let mut dots = self.segment(ELLIPSIS, cut.start, beside.is_rtl(), vec![(ELLIPSIS.len(), base.clone())]);
+        // Core Text draws the truncation token without the line's underline or strikethrough.
+        let bare = Style { underline: false, strike: false, ..base.clone() };
+        let mut dots = self.segment(ELLIPSIS, cut.start, beside.is_rtl(), vec![(ELLIPSIS.len(), bare)]);
         dots.len = 0;
         let mut levels: Vec<Level> = segments.iter().map(|s| level(s.start)).collect();
         segments.push(dots);
@@ -3857,6 +3859,20 @@ pub mod tests {
         assert_eq!(edges(&line, 0..6), [
             (5., 17., 0, false), (5., 17., 0, false), (5., 17., 0, false), (17., 25., 3, false), (17., 25., 3, false), (17., 25., 3, false),
         ]);
+    }
+
+    #[test]
+    fn the_ellipsis_of_a_cut_line_gets_no_underline_or_strike() {
+        let system = system();
+        let text = "one two three";
+        let look = Style { underline: true, strike: true, ..style(400., 0.) };
+        let spans = [Span { range: 0..text.len(), style: look.clone() }];
+        let shaper = Shaper::new(&system, text, &spans);
+        let line = shaper.line(&Row { range: 0..text.len(), cut: Some(3..8) }, &look);
+        let dots = line.segments.iter().find(|s| s.len == 0).unwrap();
+        assert!(dots.bars(&line, 0..0, &dots.styles[0].1, &system).next().is_none());
+        let head = &line.segments[0];
+        assert_eq!(head.bars(&line, 0..3, &head.styles[0].1, &system).count(), 2);
     }
 
     #[test]

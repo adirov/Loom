@@ -13,7 +13,9 @@ final class ScrollPaths {
     private(set) var moved = false
 
     func follow(_ screen: Screen) {
-        scroll = screen.scrollPathPage()?.runtime.root.firstScrollDescendant
+        let page = screen.scrollPathPage()
+        page?.wakeForReading()
+        scroll = page?.runtime.root.firstScrollDescendant
         moved = scroll?.scrollOffset.y != seen
         seen = scroll?.scrollOffset.y
     }

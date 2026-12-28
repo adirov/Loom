@@ -1,7 +1,7 @@
 use super::{Canvas, FLAT_AREA_PER_FRAME, Group, Held, Layer, MAX_TURNED_SIDE, STILL_AREA, TURNING_AREA, bitmap, blended, edges, projected, rounded, seen};
 use crate::desktop::{
     media,
-    stage::{Fill, Item, Shape, Stage, Stop, layer::{drawn, is_on_grid, touches, whole_pixels}, rect},
+    stage::{Fill, Item, Shape, Stage, Stop, layer::{drawn, is_on_grid, touches, whole_pixels}, part::Part, rect},
     turn::Placement,
 };
 use gpui::{Bounds, CornerCurve, Corners, Edges, Hsla, Pixels, RenderImage, px};
@@ -216,14 +216,23 @@ pub(in crate::desktop::stage) fn split_fade(s: &mut Stage, start: usize) -> bool
     s.replay.cut(&whole_pixels(*whole, scale), &clip);
     let view = whole_pixels(whole.intersect(&clip), scale);
     let (mut pieces, mut tops): (Vec<(Bounds<Pixels>, Range<usize>)>, Vec<usize>) = Default::default();
-    for (index, item) in content.iter().enumerate().rev() {
+    let (mut parts, mut played) = (s.parts.after(start).iter().rev().peekable(), Vec::new());
+    for (at, item) in (start + 1..start + 1 + content.len()).zip(content).rev() {
+        while let Some(part) = parts.next_if(|part| part.items.end > at) {
+            let part = part.limited(&full, pieces.iter().map(|(piece, _)| *piece));
+            if s.holds(&part, &s.frame.items[part.items.clone()]) {
+                played.push(part);
+            }
+        }
         let Some(seen) = drawn(item).map(|area| whole_pixels(area, scale).intersect(&view)) else { return false };
         if seen.is_empty() {
             continue;
         }
-        let (mut area, mut items) = (extent(item).map_or(seen, |area| whole_pixels(area, scale).intersect(&view)), start + 1 + index..start + 2 + index);
-        if is_exact(item, scale) && seen.is_contained_within(&full) && !pieces.iter().any(|(piece, _)| piece.intersects(&seen)) {
-            tops.push(items.start);
+        let (mut area, mut items) = (extent(item).map_or(seen, |area| whole_pixels(area, scale).intersect(&view)), at..at + 1);
+        let is_turning = s.frame.cycles.binary_search_by_key(&at, |cycling| cycling.item).is_ok();
+        let is_free = || (is_turning || is_exact(item, scale)) && seen.is_contained_within(&full) && !pieces.iter().any(|(piece, _)| piece.intersects(&seen));
+        if played.last().is_some_and(|part: &Part| part.items.contains(&at)) || is_free() {
+            tops.push(at);
             continue;
         }
         while let Some(at) = pieces.iter().position(|(piece, _)| piece.intersects(&area)) {
@@ -253,12 +262,22 @@ pub(in crate::desktop::stage) fn split_fade(s: &mut Stage, start: usize) -> bool
     for (place, data) in pictures {
         s.push(Some(place), Shape::Image(media::Draw::whole(place, data)));
     }
+    let first = s.frame.items.len();
+    for part in &mut played {
+        let place = |at: usize| first + tops.partition_point(|(top, _)| *top < at);
+        part.items = place(part.items.start)..place(part.items.end);
+    }
+    for cycling in s.frame.cycles.iter_mut().filter(|cycling| cycling.item >= start) {
+        cycling.item = tops.binary_search_by_key(&cycling.item, |(top, _)| *top).map_or(usize::MAX, |at| first + at);
+    }
+    played.reverse();
+    s.parts.keep(start, played);
     s.frame.items.extend(tops.into_iter().map(|(_, item)| item));
     true
 }
 
-pub(in crate::desktop::stage) fn cut_corners(s: &mut Stage, start: usize, clip: Bounds<Pixels>, radii: [f32; 4]) {
-    let (scale, Some(&outer)) = (s.scale, s.clips.last()) else { return };
+pub(in crate::desktop::stage) fn cut_corners(s: &mut Stage, start: usize, clip: Bounds<Pixels>, radii: [f32; 4]) -> Option<Bounds<Pixels>> {
+    let (scale, &outer) = (s.scale, s.clips.last()?);
     let [left, top, right, bottom] = edges(&clip);
     let up = ((top + radii[0].max(radii[1])) * scale).ceil() / scale;
     let down = ((bottom - radii[2].max(radii[3])) * scale).floor() / scale;
@@ -273,16 +292,15 @@ pub(in crate::desktop::stage) fn cut_corners(s: &mut Stage, start: usize, clip: 
             continue;
         }
         if !is_drawable(&place, scale) {
-            return;
+            return None;
         }
-        let Some(mut group) = Group::gather_within(&place, &s.frame.items[start..], start, &s.frame.stops, &s.layers.drawn) else { return };
+        let mut group = Group::gather_within(&place, &s.frame.items[start..], start, &s.frame.stops, &s.layers.drawn)?;
         if group.parts.is_empty() {
             continue;
         }
         group.bounds = place;
         group.is_sharp = true;
-        let Some(data) = picture(s, &mut group, place, None, &[(clip, radii)]) else { return };
-        drawn.push((place, data));
+        drawn.push((place, picture(s, &mut group, place, None, &[(clip, radii)])?));
     }
     if is_nested {
         s.frame.items.truncate(start);
@@ -297,6 +315,7 @@ pub(in crate::desktop::stage) fn cut_corners(s: &mut Stage, start: usize, clip: 
     for (place, data) in drawn {
         s.push(Some(place), Shape::Image(media::Draw::whole(place, data)));
     }
+    (!is_nested).then_some(middle)
 }
 
 #[cfg(test)]
@@ -307,7 +326,7 @@ mod tests {
         media::tests::exclusive,
         stage::{
             STAGE, begin, layer::{loom_fade_begin, loom_fade_end, loom_round_begin, loom_round_end}, loom_clip_pop, loom_clip_push, loom_group_begin, loom_group_end, loom_group_next,
-            loom_gradient, loom_gradient_stop, loom_path_again, loom_path_begin, loom_path_close, loom_path_cycle, loom_path_fill, loom_path_kept, loom_path_line, loom_path_move, loom_path_stroke, loom_quad, loom_shadow, reset, soft::{loom_turn_begin, loom_turn_clip, loom_turn_depth, loom_turn_end},
+            loom_gradient, loom_gradient_stop, loom_path_again, loom_path_begin, loom_path_close, loom_path_cycle, loom_path_fill, loom_path_kept, loom_path_line, loom_path_move, loom_path_stroke, loom_quad, loom_shadow, part::{loom_part_begin, loom_part_end}, reset, soft::{loom_turn_begin, loom_turn_clip, loom_turn_depth, loom_turn_end},
         },
         window::staged_at,
     };
@@ -465,6 +484,59 @@ mod tests {
         fading(180., &EDGES, || quad(60., 90., 1., 20., BLUE));
         assert_eq!(pictures().len(), 1);
         loom_fade_end(0.5);
+    }
+
+    #[test]
+    fn a_part_plays_by_itself_in_the_full_rows_of_a_fading_box() {
+        let _guard = exclusive();
+        thread_local! { static AT: std::cell::Cell<f32> = const { std::cell::Cell::new(0.) }; }
+        extern "C" fn mark(_: u32, _: f64) -> f64 {
+            loom_quad(80., AT.get(), 20., 20., 10., 10., 10., 10., RED, 0., 0);
+            0.
+        }
+        let shows = [(90., 90., 0, true), (90., 100., 0, true), (90., 145., 0, false), (90., 30., 0, false), (145., 90., 0, false), (90., 90., 0x0000ff80, false), (90., 130., 0x0000ff80, false)];
+        for (first, then, over, plays) in shows {
+            for scale in [1., 1.5] {
+                start(scale);
+                set_window_effects(false);
+                begin(rect(0., 0., 200., 200.), scale);
+                AT.set(first);
+                loom_round_begin();
+                quad(0., 0., 200., 200., BLUE);
+                fading(180., &EDGES, || {
+                    loom_quad(20., 10., 160., 180., 8., 8., 8., 8., RED, 0., 0);
+                    loom_part_begin();
+                    mark(0, 0.);
+                    assert!(loom_part_end(0., mark) > 0);
+                    if over > 0 {
+                        quad(70., if then > first { 125. } else { 90. }, 40., 20., over);
+                    }
+                });
+                loom_round_end(0., 0., 200., 200., 12., 12., 12., 12., false);
+                AT.set(then);
+                let scene = crate::desktop::stage::end();
+                assert_eq!(scene.has_parts() && scene.step(crate::desktop::window::staged_at() + 1.).is_some(), plays, "{first} {then} {over:x} {scale}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_wheel_turns_by_itself_in_the_full_rows_of_a_fading_box() {
+        let _guard = exclusive();
+        for (y, over, turns) in [(90., 0, true), (30., 0, false), (90., 0x0000ff80, false)] {
+            start(1.);
+            set_window_effects(false);
+            fading(180., &EDGES, || {
+                quad(20., 10., 160., 180., BLUE);
+                loom_path_begin();
+                loom_path_move(80., y);
+                loom_path_line(90., y + 10.);
+                assert!(loom_path_cycle([RED; 2].as_slice().into(), staged_at(), 0.04));
+                loom_path_stroke(RED, 3., 1, 1);
+                quad(70., y, 40., 10., over);
+            });
+            assert_eq!(STAGE.with_borrow_mut(|s| s.end_cycles()).is_none(), turns, "{y} {over:x}");
+        }
     }
 
     #[test]

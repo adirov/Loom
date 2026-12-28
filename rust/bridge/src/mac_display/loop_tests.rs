@@ -238,3 +238,68 @@ fn direct_svg_strokes_keep_their_geometry_as_the_page_samples_width_trim_and_das
     }
     assert!(crate::free(page));
 }
+
+#[test]
+fn direct_vector_pixels_keep_gradients_stable_and_reuse_them_only_at_the_same_scale() {
+    let page = motion_tests::test_page(
+        r##"VStack {
+            Svg("""<svg viewBox="0 0 60 20"><defs><linearGradient id="g"><stop stop-color="#ff0000"/><stop offset="1" stop-color="#0000ff"/></linearGradient><clipPath id="m"><circle cx="15" cy="10" r="8"/><circle cx="45" cy="10" r="8"/></clipPath></defs><rect width="60" height="20" fill="url(#g)" clip-path="url(#m)"/></svg>""").frame(width: 60, height: 20)
+        }"##,
+    );
+    let collect = |presenter: &mut Presenter, scale| {
+        crate::with_page_snapshot(page, |s| presenter.collect(s, scale, &mut None)).flatten().unwrap()
+    };
+    let ordinary = collect(&mut Presenter::default(), 2.);
+    assert!(ordinary.nodes.iter().any(|(_, n)| n.style.kind == 12));
+    let mut presenter = Presenter::default();
+    presenter.direct_controls = true;
+    let mut sample = |scale| {
+        let tree = collect(&mut presenter, scale);
+        assert!(tree.nodes.iter().all(|(_, n)| n.style.kind != 12));
+        let node = &tree.nodes.iter().find(|(_, n)| n.style.kind == 22).unwrap().1;
+        assert_eq!(node.style.args, [60. * scale, 20. * scale, 0., 0., 60., 20.]);
+        node.pixels.clone().unwrap()
+    };
+    let image = sample(2.);
+    let at = |x: usize| &image.bgra[(20 * 120 + x) * 4..(20 * 120 + x + 1) * 4];
+    assert!(at(30)[2] > at(30)[0]);
+    assert_eq!(at(60), [0; 4]);
+    assert!(at(90)[0] > at(90)[2]);
+    assert!(std::sync::Arc::ptr_eq(&image, &sample(2.)));
+    assert!(!std::sync::Arc::ptr_eq(&image, &sample(1.)));
+    assert!(crate::free(page));
+}
+
+#[test]
+fn direct_vector_pixels_sample_each_stroke_of_a_raster_group() {
+    let page = motion_tests::test_page(
+        r##"VStack {
+            Svg("""<svg viewBox="0 0 60 20"><path d="M0 5H60" fill="none" stroke="#ff0000"/><path d="M0 15H60" fill="none" stroke="#0000ff"/></svg>""")
+                .frame(width: 60, height: 20).rasterize(true)
+                .keyframes(lineWidth: [2, 6], strokeEnd: [0.25, 0.75], curve: "linear", duration: 2)
+        }"##,
+    );
+    let start = crate::with_page_snapshot(page, |s| s.seconds).unwrap();
+    let mut presenter = Presenter::default();
+    presenter.direct_controls = true;
+    let mut sample = || {
+        let tree = crate::with_page_snapshot(page, |s| presenter.collect(s, 2., &mut None)).flatten().unwrap();
+        assert!(tree.nodes.iter().all(|(_, n)| n.style.kind != 12));
+        let image = tree.nodes.iter().find_map(|(_, n)| n.pixels.clone()).unwrap();
+        assert_eq!((image.width, image.height), (120, 40));
+        image
+    };
+    let first = sample();
+    later(page, start + 1.);
+    let middle = sample();
+    let alpha = |pixels: &[u8], x: usize, y: usize| pixels[(y * 120 + x) * 4 + 3];
+    for y in [10, 30] {
+        assert_eq!(alpha(&first.bgra, 10, y), 255);
+        assert_eq!(alpha(&first.bgra, 10, y - 3), 0);
+        assert_eq!(alpha(&first.bgra, 42, y), 0);
+        assert_eq!(alpha(&middle.bgra, 10, y - 3), 255);
+        assert_eq!(alpha(&middle.bgra, 42, y), 255);
+        assert_eq!(alpha(&middle.bgra, 74, y), 0);
+    }
+    assert!(crate::free(page));
+}

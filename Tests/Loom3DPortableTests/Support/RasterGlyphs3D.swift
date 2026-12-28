@@ -105,8 +105,6 @@ final class RasterGlyphs3D {
 
     func cutout(_ index: Int) -> Bool { usesLocalSpace(index) && table[index].extra.x > 0 }
 
-    func drivenByLight(_ index: Int) -> Bool { usesLocalSpace(index) && table[index].extra.z > 0 }
-
     func triangle(_ a: RasterVertex3D, _ b: RasterVertex3D, _ c: RasterVertex3D, _ surface: RasterSurface3D) -> RasterGlyphTriangle3D? {
         guard let sheet, table.indices.contains(surface.glyph) else { return nil }
         let g = table[surface.glyph]

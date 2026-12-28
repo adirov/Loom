@@ -510,6 +510,12 @@ fn advance(window: &mut Window, cx: &mut App) {
     restage(window, cx);
 }
 
+pub(super) fn refresh_cursor(window: &mut Window, cx: &mut App) {
+    if let Some(Some(root)) = window.root::<Screen>() {
+        cx.notify(root.entity_id());
+    }
+}
+
 fn restage(window: &mut Window, cx: &mut App) {
     let Some(shown) = SHOWN.with_borrow(Option::clone)
         .filter(|s| s.window == window.window_handle() && s.scale == window.scale_factor() && s.is_marked == stage::SHOWS_DAMAGE.get())
@@ -518,8 +524,8 @@ fn restage(window: &mut Window, cx: &mut App) {
     };
     let Some(scene) = stage_frame(shown.bounds, window, cx) else { return };
     if scene.looks_like(&shown.scene) && !shown.waits && !field::moved() && !access::changed() {
-        if scene != shown.scene && let Some(Some(root)) = window.root::<Screen>() {
-            cx.notify(root.entity_id());
+        if scene != shown.scene {
+            refresh_cursor(window, cx);
         }
         SHOWN.set(Some(Shown { scene, ..shown }));
         surface::unchanged();
@@ -1200,7 +1206,7 @@ fn listen(window: &mut Window) {
     window.on_mouse_event(|e: &MouseExitEvent, phase, window, cx| {
         if phase.bubble() {
             panes::enter(window);
-            frame::exited(window);
+            frame::exited(window, cx);
             if drag_out::carries_text() {
                 return;
             }

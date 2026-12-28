@@ -142,6 +142,17 @@ impl ChoiceInput {
         state.touch(Touch::Drag(point));
     }
 
+    pub(super) fn turns(&self, distance: f64) -> bool {
+        let Shape::Titles { offset, .. } = self.shape else {
+            return false;
+        };
+        let mut state = Segments::default();
+        self.follow(&mut state);
+        state.scroll_offset = offset;
+        state.touch(Touch::Scroll(distance));
+        state.scroll_offset != offset
+    }
+
     pub(super) fn overflow(&self) -> f64 {
         let mut state = Segments::default();
         self.follow(&mut state);

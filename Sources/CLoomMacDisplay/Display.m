@@ -792,18 +792,18 @@ static CGImageRef rasterShape(const LayerStyle *s, const uint8_t *bytes, size_t 
     CGPathRef path = displayPath(s, bytes, length, NULL);
     CGContextAddPath(ctx, path);
     CGPathRelease(path);
-    if (s->flags & 4) {
-        CGContextSetFillColorWithColor(ctx, srgb(s->color));
-        if (s->flags & 2) CGContextEOFillPath(ctx);
-        else CGContextFillPath(ctx);
-    } else {
+    BOOL fill = s->flags & 4, stroke = s->flags & 8, evenOdd = s->flags & 2;
+    if (fill) CGContextSetFillColorWithColor(ctx, srgb(s->color));
+    if (stroke) {
         CGContextSetStrokeColorWithColor(ctx, srgb(s->radii));
         CGContextSetLineWidth(ctx, s->args[0]);
         CGContextSetLineCap(ctx, (CGLineCap)((s->flags >> 4) & 3));
         CGContextSetLineJoin(ctx, (CGLineJoin)((s->flags >> 6) & 3));
         CGContextSetMiterLimit(ctx, s->args[4]);
-        CGContextStrokePath(ctx);
     }
+    if (fill && stroke) CGContextDrawPath(ctx, evenOdd ? kCGPathEOFillStroke : kCGPathFillStroke);
+    else if (fill) CGContextDrawPath(ctx, evenOdd ? kCGPathEOFill : kCGPathFill);
+    else if (stroke) CGContextStrokePath(ctx);
     CGImageRef image = CGBitmapContextCreateImage(ctx);
     CGContextRelease(ctx);
     if (key && image) [cache setObject:(__bridge id)image forKey:key cost:(NSUInteger)(pw * ph * 4) + key.length];
@@ -1640,7 +1640,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 prepared = display.blurLayer(CGSizeMake(s->args[0], s->args[1]), CGSizeMake(s->args[2], s->args[3]),
                     CGRectMake(s->color[0], s->color[1], s->color[2], s->color[3]), (uint32_t)s->args[4], s->args[5]);
             } else {
-                prepared = !mask && display.resourceContent ? display.resourceContent(resource,identity,instance,frame) : nil;
+                prepared = !mask && display.resourceContent ? display.resourceContent(resource,identity,instance,frame,resource == LoomMacResourceText && (s->flags & 256)) : nil;
             }
             CALayer *content = [prepared isKindOfClass:CALayer.class] ? prepared : nil;
             NSString *name = nil;
@@ -1960,7 +1960,20 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             }
             double radius = 0;
             CACornerMask mask = kAllCorners;
-            if (uniformCorners(s->radii, &radius, &mask) && !((s->flags & 8) && radius > 0)) {
+            if (s->flags & 256) {
+                CALayer *stencil = [layer.mask isMemberOfClass:CALayer.class] ? layer.mask : CALayer.layer;
+                stencil.frame = bounds;
+                paintDrawnBox(stencil, nil, bounds, s->radii, (double[]){1, 1, 1, 1}, s->args[5]);
+                if (dl) {
+                    dlSetCorners(dl, 0, kAllCorners, NO);
+                    dlSetClips(dl, NO);
+                    dl->_dirty |= LoomDirtyMask;
+                } else {
+                    applyCorners(layer, 0, kAllCorners, NO);
+                    layer.masksToBounds = NO;
+                }
+                if (layer.mask != stencil) { if (layer.mask) retireObject(layer.mask); layer.mask = stencil; }
+            } else if (uniformCorners(s->radii, &radius, &mask) && !((s->flags & 8) && radius > 0)) {
                 if (dl) {
                     dlClearMask(dl);
                     dlSetCorners(dl, radius, mask, (s->flags & 1) != 0);
@@ -2503,7 +2516,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                         dl->_kept = dl.sublayers.firstObject;
                     } else {
                         dl->_kept = p->_paint ? p->_paint(dl, dl->_kept) : nil;
-                        if (p->_mount) dl->_inlineMedia = p->_mount(dl, dl->_inlineMedia, s->flags);
+                        if (p->_mount) dl->_inlineMedia = p->_mount(dl, dl->_inlineMedia, s->flags & 3);
                     }
                     if (dl->_kept || dl->_inlineMedia) dl->_dirty |= LoomDirtySublayers;
                     if (!dl->_kept) {

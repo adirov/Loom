@@ -1,30 +1,21 @@
 use super::{
-    Affine, Error, Frame, VectorPaint, VectorPicture, affine, coordinate_count, path_bounds,
+    Affine, Error, Frame, VectorPaint, VectorPicture, affine, coordinate_count, path_bounds, union_frame,
 };
 
 pub(super) enum Plan {
     Empty,
     Rect(Frame),
+    Mask {
+        placement: Affine,
+        outlines: std::ops::Range<usize>,
+        bounds: Frame,
+    },
     Cut {
         outline: usize,
         placement: Affine,
         fill: usize,
         opacity: f64,
     },
-}
-
-fn union(a: Option<Frame>, b: Option<Frame>) -> Option<Frame> {
-    let (Some(a), Some(b)) = (a, b) else {
-        return a.or(b);
-    };
-    let x = a.x.min(b.x);
-    let y = a.y.min(b.y);
-    Some(Frame {
-        x,
-        y,
-        width: (a.x + a.width).max(b.x + b.width) - x,
-        height: (a.y + a.height).max(b.y + b.height) - y,
-    })
 }
 
 pub(super) struct Clips<'a> {
@@ -77,7 +68,7 @@ impl<'a> Clips<'a> {
         while child < node.end as usize {
             let next = self.source.nodes[child];
             let local = affine(self.source, next.transform).then(t);
-            bounds = union(bounds, self.object(child, local, depth + 1)?);
+            bounds = union_frame(bounds, self.object(child, local, depth + 1)?);
             child = (child + 1).max(next.end as usize);
         }
         Ok(bounds)
@@ -194,7 +185,7 @@ impl<'a> Clips<'a> {
             } else {
                 path_bounds(verbs, points, at, false)?
             };
-            area = union(area, frame);
+            area = union_frame(area, frame);
         }
         let Some(area) = area else {
             return Ok(Plan::Empty);
@@ -202,6 +193,7 @@ impl<'a> Clips<'a> {
         if area.width <= 0. || area.height <= 0. {
             return Ok(Plan::Empty);
         }
+        let mask = Plan::Mask { placement, outlines: indices.clone(), bounds: area };
         let outline = indices.start;
         if indices.len() == 1
             && self.source.clip_nodes[outline].verb_count > 5
@@ -214,7 +206,7 @@ impl<'a> Clips<'a> {
                         .iter()
                         .any(|&(_, color)| color & 255 < 255))
             {
-                return Err(Error::Effect);
+                return Ok(mask);
             }
             let placement =
                 affine(self.source, self.source.clip_nodes[outline].transform).then(placement);
@@ -228,6 +220,6 @@ impl<'a> Clips<'a> {
         if self.contains(index, placement, area)? {
             return Ok(Plan::Rect(area));
         }
-        Err(Error::Effect)
+        Ok(mask)
     }
 }

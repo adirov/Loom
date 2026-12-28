@@ -8,7 +8,7 @@ use super::{
 };
 use crate::model::Frame;
 
-fn contains(frame: Frame, point: Point) -> bool {
+pub(super) fn contains(frame: Frame, point: Point) -> bool {
     point.x >= frame.x && point.x < frame.x + frame.width && point.y >= frame.y && point.y < frame.y + frame.height
 }
 

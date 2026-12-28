@@ -76,7 +76,7 @@ impl PageLayout {
         }
     }
 
-    pub(crate) fn focused_field(&self) -> Option<(u32, &ActiveField)> {
+    pub fn focused_field(&self) -> Option<(u32, &ActiveField)> {
         match self.outline.as_ref()? {
             FocusOutline::Field { instance, active } => Some((*instance, active)),
             _ => None,
@@ -374,10 +374,13 @@ impl PageLayout {
         if waiting.is_some() {
             edit.select(0, 0);
         }
-        let mut blink = Blink::new(time);
-        if let Some(old) = old.filter(|old| old.edit == edit && old.key_window == key_window) {
-            blink = old.blink;
-        }
+        self.field_hold.take_if(|(field, _)| *field != identity);
+        let hold = self.field_hold.map(|(_, hold)| hold).unwrap_or_default();
+        let blink = match old {
+            Some(old) if old.key_window != key_window => Blink::new(time),
+            Some(old) if old.edit == edit && old.hold.pressed == hold.pressed => old.blink,
+            _ => Blink::new(hold.pressed.unwrap_or(time)),
+        };
         let string = |key| {
             props.iter().rev().find_map(|p| match p.value {
                 Value::String(id) if p.key == key && p.action.is_none() => {
@@ -398,6 +401,7 @@ impl PageLayout {
                 && f.prefix == prefix
                 && f.caret == caret
                 && f.token == token
+                && f.hold == hold
         }) {
             return Ok(());
         }
@@ -417,6 +421,7 @@ impl PageLayout {
                 prefix: prefix.into_owned(),
                 caret,
                 token,
+                hold,
             }),
         }));
         Ok(())

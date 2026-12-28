@@ -10,6 +10,7 @@ extension LoomView {
 
     var pageOffset: CGFloat? {
         guard runtime.document.hasScrollPaths, let page = scrollPathPage else { return nil }
+        page.surface.wakeForReading()
         return page.scrollIndex.first(in: page.runtime)?.scrollOffset.y
     }
 

@@ -312,12 +312,16 @@ public final class Painter {
     }
 
     func play(_ draw: @escaping (Double) -> Double?) {
+        if let wait = refused(draw) { wait > 0 ? pace(wait) : again(1.0 / 60) }
+    }
+
+    func refused(_ draw: @escaping (Double) -> Double?) -> Double? {
         loom_part_begin()
         let wait = draw(0), part = loom_part_end(wait ?? -1) { RenderWindows.parts[RenderWindows.current.id]?[$0]?($1) ?? -1 }
-        guard let wait else { return }
-        guard part > 0 else { return wait > 0 ? pace(wait) : again(1.0 / 60) }
+        guard let wait, part > 0 else { return wait }
         RenderWindows.parts[RenderWindows.current.id, default: [:]][part] = draw
         spoil()
+        return nil
     }
 
     private func scatter(_ draw: @escaping (Double) -> Void) {
@@ -860,7 +864,7 @@ public final class Painter {
         cross(swap.move, swap.progress, by: size, on: canvas, from: paint(old), to: paint(nil))
     }
 
-    private func cross(_ move: LoomSwapMove, _ progress: Double, by size: CGSize, on canvas: Canvas, from old: (Canvas) -> Void, to new: (Canvas) -> Void) {
+    func cross(_ move: LoomSwapMove, _ progress: Double, by size: CGSize, on canvas: Canvas, from old: (Canvas) -> Void, to new: (Canvas) -> Void) {
         guard progress > 0 else { return old(canvas) }
         let poses = move.poses(at: progress, across: size), start = stage
         func paint(_ picture: (Canvas) -> Void, _ pose: LoomSwapMove.Pose) {
@@ -2427,6 +2431,7 @@ public final class Painter {
         for (target, picture) in (LoomImagePlacement(mode) ?? .fit).parts(of: size, in: rect, snapped: { c.snapped($0) }) {
             _ = c.image(id, target, picture: picture, Radii(), time: time, tint: ink)
         }
+        recordPicture(id, tint: ink)
     }
 
     private static let pairs: [(UInt32, UInt32)] = [(0xff885e, 0xff516a), (0xffcd6a, 0xffa85c), (0x82b1ff, 0x665fff), (0xa0de7e, 0x54cb68), (0x53edd6, 0x28c9b7), (0x72d5fd, 0x2a9ef1), (0xe0a2f3, 0xd669ed)]
@@ -2648,8 +2653,6 @@ public final class Painter {
             again(0.5 - phase.truncatingRemainder(dividingBy: 0.5) + 0.01)
         }
     }
-
-    static func scrollIndicator(_ e: Element) -> CGRect? { ScrollBar.Track(e)?.knob }
 
     func indicator(_ e: Element) -> Double {
         if bar.shown === e { return 1 }

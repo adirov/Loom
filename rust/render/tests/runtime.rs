@@ -6862,6 +6862,38 @@ fn page_pointer_owns_row_feedback() {
 }
 
 #[test]
+fn a_text_with_a_link_leaves_the_pointer_to_the_platform() {
+    use loom_runtime::{controls::Point, model::SlotId, page::{Page, Surface}, session::{Event, Input}};
+    let surface = Surface { viewport: Size { width: 200., height: 60. }, ..Surface::default() };
+    for (text, belongs) in [
+        (r#"Text("Read [the terms](terms)").markdown()"#, true),
+        (r#"Text("Read [the terms](terms)").markdown("links")"#, true),
+        (r#"Text("اقرأ [الشروط](terms)").markdown()"#, true),
+        (r#"Text(words).markdown()"#, true),
+        (r#"Text(spans: [["text": "terms", "link": "terms"]])"#, true),
+        (r#"Text(spans: ["words", ["text": "terms", "link": "terms"]])"#, true),
+        (r#"Text("Read [the terms](terms)")"#, false),
+        (r#"Text("Read **the terms**").markdown()"#, false),
+        (r#"Text("Read the terms").markdown()"#, false),
+        (r#"Text(spans: [["text": "terms", "color": "accent"]])"#, false),
+    ] {
+        for row in ["VStack", "List"] {
+            let bytes = compiled(&format!(
+                "state words = \"Read [the terms](terms)\"\nstate n = 0\nScrollView {{ {row}(spacing: 0) {{ for i in range(30) key i {{ ZStack {{ {text}.frame(width: 200, height: 60).onLink {{ n += 1 }} }}.onTap {{ n += 2 }} }} }} }}"
+            ));
+            let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+            let _ = page.snapshot().unwrap();
+            for press in [false, true] {
+                assert_eq!(page.needs_platform_pointer(Point { x: 100., y: 30. }, press).unwrap(), belongs, "{row} {text} press={press}");
+            }
+            page.step(&[Event::Set(SlotId(0), Input::Text("Read the terms"))], &[], surface, &mut Room).unwrap();
+            let still_belongs = page.needs_platform_pointer(Point { x: 100., y: 30. }, false).unwrap();
+            assert_eq!(still_belongs, belongs && !text.contains("(words)"), "{row} {text} after a change");
+        }
+    }
+}
+
+#[test]
 fn page_pointer_owns_value_controls() {
     use loom_runtime::{controls::Point, page::{Page, Surface}};
     let surface = Surface { viewport: Size { width: 200., height: 40. }, ..Surface::default() };
@@ -7497,6 +7529,44 @@ Chart(type: .step, series: [["id": "visits", "values": high ? [10, 11] : [2, 3]]
     page.step(&[Event::Handler("flip", &[])], &[], surface, &mut Room).unwrap();
     assert_eq!(unit(&page), high);
     assert!(!page.motion_schedule().0);
+}
+
+#[test]
+fn the_scale_of_a_line_and_an_area_chart_moves_when_the_values_change() {
+    use loom_runtime::{page::{Page, Surface}, session::Event};
+    for kind in ["line", "area"] {
+        let bytes = compiled(&format!(r#"
+state high = false
+on flip() {{ high = !high }}
+Chart(type: .{kind}, series: [["id": "visits", "values": high ? [10, 11, 13] : [2, 3, 2]]], x: [1, 2, 3]).fillWidth()
+"#));
+        let mut surface = Surface { viewport: Size { width: 200., height: 260. }, ..Surface::default() };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        let unit = |page: &Page<'_>| {
+            let snap = page.snapshot().unwrap();
+            let drawing = snap.display.drawing().unwrap();
+            let chart = drawing.commands.iter().find_map(|c| c.chart(snap.session, snap.layout).unwrap()).unwrap();
+            let plot = chart.stroke_chart(Frame { x: 0., y: 0., width: 200., height: 250. }, 1., false).unwrap().unwrap();
+            let [first, .., last] = &plot.vertical[..] else { panic!() };
+            ((first.0 - last.0) / (last.1.parse::<f64>().unwrap() - first.1.parse::<f64>().unwrap()) * 1e6).round()
+        };
+        let low = unit(&page);
+        surface.now = 5.;
+        page.step(&[Event::Handler("flip", &[])], &[], surface, &mut Room).unwrap();
+        assert_eq!(unit(&page), low, "{kind}");
+        assert!(page.motion_schedule().0, "{kind}");
+        surface.now = 5.05;
+        page.step(&[], &[], surface, &mut Room).unwrap();
+        let moving = unit(&page);
+        assert_ne!(moving, low, "{kind}");
+        for _ in 0..40 {
+            surface.now += 0.05;
+            page.step(&[], &[], surface, &mut Room).unwrap();
+        }
+        let high = unit(&page);
+        assert_ne!(high, moving, "{kind}");
+        assert!(!page.motion_schedule().0, "{kind}");
+    }
 }
 
 #[test]

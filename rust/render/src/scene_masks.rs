@@ -10,9 +10,87 @@ pub(super) struct ScenePaths {
     pub paths: Vec<Path>,
     pub verbs: Vec<u8>,
     pub coordinates: Vec<f32>,
+    pub dashes: Vec<f32>,
 }
 
 impl ScenePaths {
+    pub(super) fn push_path(
+        &mut self,
+        verbs: &[u8],
+        points: &[f32],
+        dashes: &[f32],
+        transform: Affine,
+        mut style: PathStyle,
+        color: u32,
+    ) -> Result<Command, Error> {
+        if self.verbs.len() + verbs.len() > 1 << 20
+            || self.coordinates.len() + points.len() > 6 << 20
+            || self.dashes.len() + dashes.len() > 1 << 20
+        {
+            return Err(Error::Limit);
+        }
+        let verb_range = TableRange {
+            start: self.verbs.len() as u32,
+            count: verbs.len() as u32,
+        };
+        let coordinates = TableRange {
+            start: self.coordinates.len() as u32,
+            count: points.len() as u32,
+        };
+        if let PathStyle::Stroke { dash, .. } = &mut style {
+            *dash = TableRange {
+                start: self.dashes.len() as u32,
+                count: dashes.len() as u32,
+            };
+            self.dashes.extend_from_slice(dashes);
+        }
+        self.verbs.extend_from_slice(verbs);
+        self.coordinates.extend_from_slice(points);
+        let index = self.paths.len() as u32;
+        self.paths.push(Path {
+            verbs: verb_range,
+            coordinates,
+            transform,
+            style,
+            color,
+            gradient: None,
+        });
+        Ok(Command::Path(index))
+    }
+
+    pub(super) fn fit_transform(
+        verbs: &[u8],
+        points: &[f32],
+        frame: Frame,
+        fits: bool,
+    ) -> Result<Affine, Error> {
+        let mut transform = Affine {
+            tx: frame.x,
+            ty: frame.y,
+            ..Affine::IDENTITY
+        };
+        if fits
+            && let Some(b) = crate::extent::path_bounds(verbs, points, Affine::IDENTITY, true)?
+        {
+            use loom_vectors::geometry::{Rect, Transform};
+            let fit = Transform::fit(
+                Rect {
+                    x: b.x,
+                    y: b.y,
+                    width: b.width,
+                    height: b.height,
+                },
+                frame.width,
+                frame.height,
+            );
+            transform.a = fit.a;
+            transform.d = fit.d;
+            transform.tx += fit.tx;
+            transform.ty += fit.ty;
+        }
+        Ok(transform)
+    }
+
     fn stencil(&mut self, mask: &MaskOperand, bounds: Frame) -> Result<Command, Error> {
         let MaskOperand::Path {
             data,
@@ -116,6 +194,7 @@ impl ScenePaths {
             .flatten()
             .map(|v| v as f32)
             .collect();
+        let transform = Self::fit_transform(&parsed.verbs, &points, frame, fits)?;
         let (verbs, points) = if let Some([start, end]) = trim {
             use crate::stroke::{Stroke, StrokeOutlines, Trim};
             let mut part = Stroke::default();
@@ -135,56 +214,7 @@ impl ScenePaths {
         } else {
             (parsed.verbs, points)
         };
-        if self.verbs.len() + verbs.len() > 1 << 20
-            || self.coordinates.len() + points.len() > 6 << 20
-        {
-            return Err(Error::Limit);
-        }
-        let mut transform = Affine {
-            tx: frame.x,
-            ty: frame.y,
-            ..Affine::IDENTITY
-        };
-        if fits
-            && let Some(b) =
-                crate::extent::path_bounds(&verbs, &points, Affine::IDENTITY, true)?
-        {
-            use loom_vectors::geometry::{Rect, Transform};
-            let fit = Transform::fit(
-                Rect {
-                    x: b.x,
-                    y: b.y,
-                    width: b.width,
-                    height: b.height,
-                },
-                frame.width,
-                frame.height,
-            );
-            transform.a = fit.a;
-            transform.d = fit.d;
-            transform.tx += fit.tx;
-            transform.ty += fit.ty;
-        }
-        let verb_range = TableRange {
-            start: self.verbs.len() as u32,
-            count: verbs.len() as u32,
-        };
-        let coordinates = TableRange {
-            start: self.coordinates.len() as u32,
-            count: points.len() as u32,
-        };
-        self.verbs.extend(verbs);
-        self.coordinates.extend(points);
-        let index = self.paths.len() as u32;
-        self.paths.push(Path {
-            verbs: verb_range,
-            coordinates,
-            transform,
-            style,
-            color,
-            gradient: None,
-        });
-        Ok(Command::Path(index))
+        self.push_path(&verbs, &points, &[], transform, style, color)
     }
 
     pub fn apply(

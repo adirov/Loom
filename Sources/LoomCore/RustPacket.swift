@@ -312,7 +312,7 @@ package struct LoomRustPacket {
 }
 
 package final class LoomRustSpans {
-    fileprivate var bytes: [UInt8] = [], ends: [Int] = [], items: [Value] = []
+    fileprivate var bytes = Data(), ends: [Int] = [], items: [Value] = []
     package init() {}
 }
 
@@ -407,15 +407,19 @@ package struct LoomRustReader {
     package mutating func spans(_ kept: LoomRustSpans) -> Value? {
         let start = at
         guard end - start > 1024, byte() == 6, let total = count(), total <= VM.collectionLimit else { at = start; return value() }
-        var same = 0, known = 0
-        while same < kept.bytes.count, at + same < end, kept.bytes[same] == bytes[at + same] { same += 1 }
+        let body = at, rest = Data(bytes[at ..< end])
+        var same = 0, differs = min(kept.bytes.count, rest.count), known = 0
+        if kept.bytes[..<differs] == rest[..<differs] { same = differs }
+        while differs - same > 32 {
+            let middle = (same + differs) / 2
+            if kept.bytes[same ..< middle] == rest[same ..< middle] { same = middle } else { differs = middle }
+        }
         while known < min(kept.ends.count, total), kept.ends[known] <= same { known += 1 }
-        let body = at
         if known < total || known < kept.items.count {
             kept.items.removeSubrange(known...); kept.ends.removeSubrange(known...)
             at += kept.ends.last ?? 0
-            while kept.items.count < total { guard let item = value() else { (kept.bytes, kept.ends, kept.items) = ([], [], []); return nil }; kept.items.append(item); kept.ends.append(at - body) }
-            same = min(same, at - body); kept.bytes.replaceSubrange(same..., with: bytes[(body + same) ..< at])
+            while kept.items.count < total { guard let item = value() else { (kept.bytes, kept.ends, kept.items) = (Data(), [], []); return nil }; kept.items.append(item); kept.ends.append(at - body) }
+            kept.bytes = rest[..<(at - body)]
         }
         at = body + (kept.ends.last ?? 0)
         return .list(kept.items)

@@ -11,9 +11,9 @@ struct HostWheel {
 }
 
 struct GlideOwner {
-    enum Kind { case scroll, action, field, screen, titles, host }
+    enum Kind { case scroll, action, field, screen, titles, host, page }
 
-    static let host = GlideOwner(.host)
+    static let host = GlideOwner(.host), page = GlideOwner(.page)
 
     let kind: Kind
     private(set) weak var element: Element?
@@ -237,6 +237,9 @@ extension Screen {
             return child.glide(child.local(p), dx: dx, dy: dy)
         }
         if owner.kind == .host { return hostWheel?(p, HostWheel(dx: dx, dy: dy, momentum: owner.last == nil ? .began : .changed)) == true }
+        #if DEBUG && (os(Linux) || os(Windows))
+        if owner.kind == .page { return turnRustPage(p, dx: dx, dy: dy, precise: true, momentum: 4) == true }
+        #endif
         if owner.kind == .field {
             guard let field = owner.field, field === painter.field, let e = field.element else { return false }
             let limit = FieldLayout(e, type, field: field, texts: painter.texts).overflow, step = GlideOwner.step(min(field.scroll, limit), limit, by: dy)
@@ -336,6 +339,7 @@ extension Screen {
 
     public func stopWheel() {
         wheelRoll = nil
+        stopRustWheel()
         for child in nested.values { child.stopWheel() }
     }
 }

@@ -525,8 +525,7 @@ final class RowReplayTests: ScreenTestCase {
             ZStack(alignment: .topLeading) { \(part) Text("Row \\(n)").font(size: 12) }.fillWidth().frame(height: 36).hoverColor("highlight")
         } }.fillWidth().fillHeight()
         """)
-        let folder = try temporaryFolder(), media = folder.appendingPathComponent("media.json")
-        let devkit = (0..<4).reduce(URL(fileURLWithPath: #filePath)) { path, _ in path.deletingLastPathComponent() }
+        let folder = try temporaryFolder(), media = folder.appendingPathComponent("media.json"), devkit = (0..<4).reduce(URL(fileURLWithPath: #filePath)) { path, _ in path.deletingLastPathComponent() }
         for name in ["sample.png", "sample.gif"] { try FileManager.default.copyItem(at: devkit.appendingPathComponent("media/fixtures/" + name), to: folder.appendingPathComponent(name)) }
         try #"{"still": "sample.png", "moving": "sample.gif"}"#.write(to: media, atomically: true, encoding: .utf8)
         let screen = try Screen(document: document, title: "", size: size, state: [:], images: Images(icons: nil, media: media))
@@ -545,6 +544,7 @@ final class RowReplayTests: ScreenTestCase {
             return true
         })
         let rows = screen.painter.rows.values
+        if reuses, part.contains("still") { XCTAssertEqual(Set(rows.flatMap(\.pictures).map(\.tint)).subtracting([0]).count, 2, "each color of the mask is kept") }
         return (picture, screen.painter.replayed, rows.filter { $0.setting != nil && $0.record.end > $0.record.start }.count, rows.filter { $0.rests > 0 }.count)
     }
 
@@ -554,7 +554,7 @@ final class RowReplayTests: ScreenTestCase {
         let whole = [raised, #"Rect().fill("red").frame(width: 40, height: 20).mask("")"#]
         let cut = [#"Rect().fill("red").border("accent", width: 3).frame(width: 40, height: 20).mask("circle")"#,
                    #"Rect().fill("red").border("accent", width: 3).frame(width: 40, height: 20).offset(x: 6).mask("capsule")"#,
-                   #"Rect().fill("red").frame(width: 40, height: 20).mask(image: "still")"#,
+                   #"HStack { Rect().fill("red").frame(width: 20, height: 20).mask(image: "still") Rect().fill("red").border("accent", width: 3).frame(width: 20, height: 20).mask(image: "still") }"#,
                    #"HStack { Text("12").font(size: 10) }.frame(width: 40, height: 20).glass(radius: 10, tint: "accent", border: false, shadow: false, look: "baked")"#]
         for scale in [1.0, 2] {
             for steps in [2, 8, 13, 24] {

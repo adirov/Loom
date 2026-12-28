@@ -22,6 +22,7 @@ final class LoomInlineEmoji {
 
     private(set) weak var parent: LoomPlatformLayer?
     private var slots: [Slot] = []
+    var covers: [LoomDustLayer] = []
     private var bounds = CGRect.null
 
     var isEmpty: Bool { slots.isEmpty }
@@ -188,6 +189,8 @@ final class LoomInlineEmoji {
 
     func removeAll() {
         for slot in slots { remove(slot) }
+        for cover in covers { cover.removeFromSuperlayer() }
         slots = []
+        covers = []
     }
 }

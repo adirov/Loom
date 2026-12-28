@@ -865,8 +865,7 @@ final class HostTests: ScreenTestCase {
     }
 
     func testOpeningAnEditMenuOverUndoDoesNotUndoTheEdit() throws {
-        let screen = try make("TextField(\"Name\").id(\"input\").frame(width: 240, height: 240)")
-        screen.frame(CGSize(width: 240, height: 240), scale: 1, time: 0)
+        let screen = try open("TextField(\"Name\").id(\"input\").frame(width: 240, height: 240)", size: CGSize(width: 240, height: 240))
         XCTAssertTrue(screen.focus(on: "input"))
         screen.type("a")
         let point = CGPoint(x: 120, y: 48)
@@ -881,8 +880,7 @@ final class HostTests: ScreenTestCase {
     }
 
     func testArrowsStepThroughTheEnabledEditCommandsAndReturnRunsOne() throws {
-        let screen = try make("TextField(\"Name\").id(\"input\").frame(width: 240, height: 240)")
-        screen.frame(CGSize(width: 240, height: 240), scale: 1, time: 0)
+        let screen = try open("TextField(\"Name\").id(\"input\").frame(width: 240, height: 240)", size: CGSize(width: 240, height: 240))
         XCTAssertTrue(screen.focus(on: "input"))
         screen.type("a")
         screen.down(CGPoint(x: 120, y: 48), button: 1, clicks: 1, modifiers: 0)
@@ -1050,24 +1048,22 @@ final class HostTests: ScreenTestCase {
     }
 
     func testScrollIndicatorStaysInsideItsTrackAndCanBeHidden() throws {
-        let screen = try make("""
+        let screen = try open("""
         state showKnob = true
         ScrollView {
             Rect().frame(height: 400).fillWidth()
         }.fillWidth().fillHeight().elastic("none").scrollerInsets(top: 20, bottom: 10).scrollIndicators(showKnob)
         """)
-        screen.frame(size, scale: 1, time: 0)
         let scroll = try XCTUnwrap(screen.hit(point, { $0.kind == .scroll })?.element)
-        let top = try XCTUnwrap(Painter.scrollIndicator(scroll))
+        let top = try XCTUnwrap(ScrollBar.Track(scroll)?.knob)
         XCTAssertEqual(top.minY, 20)
         XCTAssertEqual(top.height, 24)
         screen.scroll(point, dx: 0, dy: -400, precise: true)
-        let bottom = try XCTUnwrap(Painter.scrollIndicator(scroll))
-        XCTAssertEqual(bottom.maxY, 90)
+        XCTAssertEqual(ScrollBar.Track(scroll)?.knob.maxY, 90)
         screen.show(["showKnob": .bool(false)])
         screen.frame(size, scale: 1, time: 1)
         let hidden = try XCTUnwrap(screen.hit(point, { $0.kind == .scroll })?.element)
-        XCTAssertNil(Painter.scrollIndicator(hidden))
+        XCTAssertNil(ScrollBar.Track(hidden))
         screen.scroll(point, dx: 0, dy: 400, precise: true)
         XCTAssertEqual(hidden.scrollOffset.y, 0)
     }
@@ -1102,10 +1098,9 @@ final class HostTests: ScreenTestCase {
     }
 
     func testRootFieldKeepsClickFocusAcrossFrames() throws {
-        let screen = try make("""
+        let screen = try open("""
         TextField("Name").id("name").frame(width: 200, height: 100)
         """)
-        screen.frame(size, scale: 1, time: 0)
         screen.click(point)
         XCTAssertTrue(screen.editing)
         screen.frame(size, scale: 1, time: 1)
@@ -1116,11 +1111,10 @@ final class HostTests: ScreenTestCase {
     }
 
     func testRootFieldAcceptsTabAndNamedFocusUntilDisabled() throws {
-        let screen = try make("""
+        let screen = try open("""
         state locked = false
         TextField("Name").id("name").disabled(locked)
         """)
-        screen.frame(size, scale: 1, time: 0)
         XCTAssertTrue(screen.holds("name"))
         screen.key("tab", modifiers: 0)
         XCTAssertTrue(screen.editing)

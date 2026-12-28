@@ -44,6 +44,7 @@ extension Element {
                 case let (.onRemove, .action(action)): s.onRemove = action
                 case let (.onFocus, .action(action)): s.onFocus = action
                 case let (.onTap, .action(action)): s.onTap = action
+                case let (.onLongPress, .action(action)): s.onLongPress = action
                 case let (.onMenu, .action(action)): s.onMenu = action
                 case let (.onLink, .action(action)): s.onLink = action
                 case let (.onReveal, .action(action)): s.onReveal = action

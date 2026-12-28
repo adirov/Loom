@@ -1,11 +1,13 @@
 use super::{
     Point,
-    batch::{Controls, Input, Scene, TimedInput},
+    batch::{Change, Controls, Input, Scene, TimedInput},
+    choice::ChoiceInput,
     chain::{Router, finite},
     scroll::ScrollPosition,
-    stretch::{Stretch, edges, held, overscroll, reaches},
+    stretch::{Stretch, bounce_speed, edges, held, overscroll, reaches},
     wheel::{Axis, Phase},
 };
+use crate::identity::InstanceId;
 use loom_motion::Edges;
 
 // The recorded answers of the unit tests come from Swift on Linux.
@@ -24,6 +26,12 @@ pub(super) struct Edge {
     until: f64,
     placed: (f64, f64),
     stretch: Stretch,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct Glide {
+    pub owner: Option<InstanceId>,
+    since: Option<f64>,
 }
 
 impl Edge {
@@ -170,32 +178,92 @@ impl Controls {
         if self.wheel_pulled {
             return true;
         }
-        let Some((instance, (mut s, track))) = self
+        let Some(instance) = self
             .edge
             .as_ref()
-            .filter(|edge| edge.glides)
-            .and_then(|e| Some((e.instance, scene.elastic(e.instance)?)))
+            .filter(|edge| edge.glides && scene.elastic(edge.instance).is_some())
+            .map(|edge| edge.instance)
         else {
             return false;
         };
-        if d.x == 0. && d.y == 0. {
-            return true;
+        if d.x != 0. || d.y != 0. {
+            self.glide_scroll(scene, instance, point, d, now);
         }
+        true
+    }
+
+    pub(super) fn glide(&mut self, scene: &mut Scene<'_>, point: Point, d: Point, now: f64) {
+        let owner = self.glide.and_then(|glide| glide.owner);
+        let Some((id, at)) = owner
+            .filter(|_| d.x != 0. || d.y != 0.)
+            .and_then(|id| Some((id, scene.targets.iter().position(|t| t.identity == id)?)))
+        else {
+            return self.stop_glide();
+        };
+        let instance = at as u32;
+        if let Some(titles) = ChoiceInput::find(scene.choices, instance) {
+            if !titles.turns(d.x) {
+                return self.stop_glide();
+            }
+            self.scroll_titles(scene, id, d.x);
+            self.changes.push(Change::Consumed);
+        } else if self
+            .walk
+            .local_point(&scene.tree, scene.root, instance, point)
+            .is_some()
+        {
+            self.glide_scroll(scene, instance, point, d, now);
+        } else {
+            self.stop_glide();
+        }
+    }
+
+    pub(crate) fn stop_glide(&mut self) {
+        if let Some(glide) = &mut self.glide {
+            *glide = Glide::default();
+            if let Some(edge) = &mut self.edge {
+                edge.glides = false;
+            }
+        }
+    }
+
+    fn glide_scroll(
+        &mut self,
+        scene: &mut Scene<'_>,
+        instance: u32,
+        point: Point,
+        d: Point,
+        now: f64,
+    ) {
+        let Some((mut s, track)) = scene.elastic(instance) else {
+            return self.stop_glide();
+        };
         let policy = scene.targets[instance as usize].scroll_policy;
         let turned = s.horizontal && !policy.horizontal_only && d.y != 0.;
         let delta = if s.horizontal && !turned { d.x } else { d.y };
         let wanted = s.value - delta;
         s.settle(s.clamp(wanted));
-        self.edge = None;
+        if self.edge.as_ref().is_some_and(|edge| edge.instance == instance) {
+            self.edge = None;
+        }
         self.wheel_pulled = (wanted - s.value).abs() > 1e-6;
         self.move_scroll(scene, instance, s);
-        if self.wheel_pulled && !turned && !self.reduces_motion && stretches(s, track, delta) {
+        let last = self.glide.and_then(|glide| glide.since);
+        if !self.wheel_pulled {
+            if let Some(glide) = &mut self.glide {
+                glide.since = Some(now);
+            }
+            self.changes.push(Change::Consumed);
+            return;
+        }
+        self.stop_glide();
+        if !turned && !self.reduces_motion && stretches(s, track, delta) {
+            self.drop_edge(scene);
             let mut edge = Edge::new(instance, point, s, now);
-            edge.stretch
-                .settle(s.value, -delta * 60., track, scene.scale, now);
+            let speed = bounce_speed(delta, now, last.unwrap_or(f64::NAN));
+            edge.stretch.settle(s.value, speed, track, scene.scale, now);
             self.edge = Some(edge);
         }
-        true
     }
 
     fn pull_edge(&mut self, scene: &mut Scene<'_>, point: Point, d: Point, now: f64) -> bool {

@@ -3,6 +3,7 @@ use crate::{
     binary::DecodeProfile,
     controls::{
         Point,
+        field_drag::FieldRoom,
         actions::{Actions, Tap},
         batch::{CapturedInstances, Change, Controls, TimedInput},
         drops::{DropContents, DropShield, DropTargets, accepts, lands},
@@ -13,6 +14,7 @@ use crate::{
     },
     display::{Display, Exits, FoundMark, Grid, Sign},
     document::decode,
+    identity::InstanceId,
     layout::{
         box_model::Size,
         flights::{Moment, Turn},
@@ -154,6 +156,7 @@ struct Interaction {
     edit_menus: EditMenus,
     text_action_hover: crate::controls::text_actions::TextActionHover,
     revision: u64,
+    rich_text: Option<(u64, u32, bool)>,
     resting: crate::controls::tooltip::RestingPointer,
     typing: Option<crate::controls::typing::Typing>,
 }
@@ -701,6 +704,7 @@ impl<'doc> Page<'doc> {
             self.display.drawing().and_then(|s| s.next(self.surface.now)),
             self.tips().and_then(|tips| tips.next_due()),
             self.layout.row_drag.as_ref().and_then(|drag| drag.due()),
+            self.interaction.as_ref().and_then(|i| i.typing.as_ref()?.drag.scrolls_at()),
         ]
         .into_iter()
         .flatten()
@@ -1252,10 +1256,37 @@ impl<'doc> Page<'doc> {
     }
 
     pub fn pointer_route_with_reorder(&mut self, point: Point, press: bool, platform_reorder: bool) -> Result<crate::controls::page::PointerRoute> {
+        self.pointer_route_with_covers(point, press, platform_reorder, |_, _| false)
+    }
+
+    pub fn pointer_route_with_covers(
+        &mut self, point: Point, press: bool, platform_reorder: bool,
+        covered: impl FnMut(&crate::layout::page::TextSpot, &Session<'_>) -> bool,
+    ) -> Result<crate::controls::page::PointerRoute> {
+        self.pointer_route_with_platform(point, press, platform_reorder, true, covered)
+    }
+
+    pub fn pointer_route_with_platform(
+        &mut self, point: Point, press: bool, platform_reorder: bool, platform_ripples: bool,
+        mut covered: impl FnMut(&crate::layout::page::TextSpot, &Session<'_>) -> bool,
+    ) -> Result<crate::controls::page::PointerRoute> {
         self.sync_controls()?;
         let interaction = self.interaction.as_mut().ok_or(Error::PageFault)?;
         let scene = interaction.view.scene().ok_or(Error::PageFault)?;
-        Ok(scene.pointer_route(&self.session, point, press, platform_reorder))
+        let (session, layout, revision, known) = (&self.session, &self.layout, self.revision, &mut interaction.rich_text);
+        Ok(scene.pointer_route(session, point, press, platform_reorder, platform_ripples, |hit, selectable| {
+            let instance = hit.instance;
+            let interactive = selectable || match *known {
+                Some((at, text, is_rich)) if (at, text) == (revision, instance) => is_rich,
+                _ => {
+                    let is_rich = access::answers_pointer(session, layout, instance).unwrap_or(true);
+                    *known = Some((revision, instance, is_rich));
+                    is_rich
+                }
+            };
+            interactive && !(press && layout.text_spot(session, instance, hit.point).ok().flatten()
+                .is_some_and(|spot| covered(&spot, session)))
+        }))
     }
 
     pub fn control_hit(&mut self, point: Point) -> Result<Option<crate::controls::hit::Hit>> {
@@ -2185,7 +2216,7 @@ impl<'doc> Page<'doc> {
         self.anchor(host, Some(inside))
     }
 
-    fn anchor(&mut self, instance: u32, inside: Option<crate::model::Frame>) -> Result<Option<crate::model::Frame>> {
+    pub fn anchor(&mut self, instance: u32, inside: Option<crate::model::Frame>) -> Result<Option<crate::model::Frame>> {
         self.sync_controls()?;
         let size = self.surface.viewport;
         let viewport = crate::model::Frame { width: size.width, height: size.height, ..Default::default() };
@@ -2388,6 +2419,30 @@ impl<'doc> Page<'doc> {
         self.session.instances().get(focus as usize).map(|node| node.identity)
     }
 
+    pub fn typing(&mut self) -> Option<&mut crate::controls::typing::Typing> {
+        self.interaction.as_mut()?.typing.as_mut()
+    }
+
+    pub fn press_field(&mut self, room: Option<FieldRoom>, before: Option<InstanceId>, is_held: bool, now: f64) {
+        let focused = self.focused_identity();
+        if let Some(typing) = self.typing().filter(|typing| Some(typing.identity) == focused) {
+            typing.drag.press(room.filter(|_| before == focused).map(|room| room.view), is_held, now);
+        }
+    }
+
+    pub fn drag_field(
+        &mut self,
+        point: Point,
+        now: f64,
+        room: fn(&PageLayout) -> Option<FieldRoom>,
+        spot: fn(&PageLayout, Point, bool) -> Option<usize>,
+    ) -> Option<usize> {
+        let identity = self.layout.focused_field()?.1.identity;
+        let typing = self.interaction.as_mut()?.typing.as_mut().filter(|typing| typing.identity == identity && typing.drag.is_held())?;
+        let point = typing.drag.pull(room(&self.layout), typing.editor.edit.multiline, point, now);
+        spot(&self.layout, point, false)
+    }
+
     pub fn type_into(
         &mut self,
         input: crate::controls::typing::Typed<'_>,
@@ -2441,6 +2496,7 @@ impl<'doc> Page<'doc> {
         if !outcome.handled {
             return Ok(outcome);
         }
+        self.layout.field_hold = Some((identity, typing.drag.hold()));
         let edit = typing.editor.edit.clone();
         let typed = edit.committed_text();
         if typed != text {
@@ -2467,7 +2523,7 @@ impl<'doc> Page<'doc> {
             .interaction
             .as_ref()
             .map(|state| state.controls.capture_instances(self.session.instances()));
-        let update = FieldUpdate { identity, edit: &edit, key_window: true };
+        let update = FieldUpdate { identity, edit: &edit, key_window: !surface.inactive };
         self.present_with_field(surface, host, false, Some(update), captured)?;
         Ok(outcome)
     }
@@ -2483,6 +2539,9 @@ impl<'doc> Page<'doc> {
         let result = catch_unwind(AssertUnwindSafe(|| -> Result<()> {
             self.sync_controls()?;
             let interaction = self.interaction.as_mut().ok_or(Error::PageFault)?;
+            if self.layout.take_jump() {
+                interaction.controls.stop_glide();
+            }
             for choice in &mut interaction.view.choices {
                 choice.scroll(|instance| {
                     let element = self.layout.element(instance as usize).unwrap_or_default();
@@ -2892,7 +2951,8 @@ impl<'doc> Page<'doc> {
                 None => state.controls.pointed(self.session.instances()),
             };
             self.layout.point(&self.session, pointed)?;
-            self.layout.focus_outline_at(&self.session, state.controls.focus, &mut state.view, surface.now, field, None)?;
+            let in_front = state.typing.as_ref().map(|_| !surface.inactive);
+            self.layout.focus_outline_at(&self.session, state.controls.focus, &mut state.view, surface.now, field, in_front)?;
             self.layout.follow_held_token(&self.session)?;
         }
         self.layout.follow_misspelled(&self.session)?;

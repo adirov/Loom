@@ -15,7 +15,7 @@ pub(super) struct Axes {
 
 impl ChartSource<'_> {
     fn target(&self) -> Result<Option<Axes>> {
-        if self.kind != ChartKind::Step {
+        if !matches!(self.kind, ChartKind::Step | ChartKind::Line | ChartKind::Area) {
             return Ok(None);
         }
         let data = self.data(1 << 20)?;

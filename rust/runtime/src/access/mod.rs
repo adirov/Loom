@@ -19,6 +19,7 @@ pub use code_cells::{CodeCell, CodeCells, code_cells};
 pub(crate) use fields::is_secret;
 pub use fields::{SpokenField, spoken_field};
 pub use links::{TextLink, text_links};
+pub(crate) use links::answers_pointer;
 pub use role::{Reading, Role};
 pub use segments::{Segment, Segments, segments};
 pub(crate) use speech::PageSpeech;

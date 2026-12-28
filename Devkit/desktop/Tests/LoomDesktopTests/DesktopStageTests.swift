@@ -4578,8 +4578,10 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(screen.type.links(element).map(\.target), ["loom:open"])
         XCTAssertEqual(screen.type.marks(element, at: CGPoint(x: 3, y: 6), slop: 2).compactMap(\.link), ["loom:open"])
         XCTAssertEqual(screen.type.marks(element, at: CGPoint(x: 60, y: 6)).map(\.spoiler), [true])
-        text.reveal?()
+        screen.click(view.rect(of: element).offsetBy(dx: 60, dy: 6).origin)
         XCTAssertEqual(revealed, 1)
+        XCTAssertEqual(screen.type.marks(element, at: CGPoint(x: 60, y: 6)).map(\.spoiler), [])
+        XCTAssertEqual(screen.type.hosted(element)?.steps.count, 2)
         registry.removeAll()
         XCTAssertNil(screen.type.hosted(element))
         let stranger = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), initialState: ["text": spans()],

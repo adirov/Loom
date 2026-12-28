@@ -103,6 +103,19 @@ pub(super) fn styled<T>(
     values.with_markdown_runs(markdown.map_or(Value::Null, |p| p.value), text, spans, read)?
 }
 
+pub(crate) fn answers_pointer(session: &Session<'_>, page: &PageLayout, instance: u32) -> Result<bool> {
+    styled(session, page, instance, |_, spans, values| {
+        for run in runs(values, spans)? {
+            for name in ["action", "spoiler"] {
+                if let Some(value) = named(values, run.attributes, name)? && values.truth(value)? {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(!read(values, spans)?.is_empty() || !headers(values, spans)?.is_empty())
+    })
+}
+
 pub fn text_links(session: &Session<'_>, page: &PageLayout, node: &AccessNode) -> Result<Vec<TextLink>> {
     let kind = Kind::from_code(session.instances()[node.instance as usize].kind);
     if kind != Some(Kind::Text) {

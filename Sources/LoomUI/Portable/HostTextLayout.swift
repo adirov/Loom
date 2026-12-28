@@ -276,7 +276,7 @@ public struct LoomHostTextLayout {
     }
 
     public func withSpoilers(_ spoilers: [(range: NSRange, rect: CGRect)], color: LoomColor?) -> Self {
-        guard supported, !spoilers.isEmpty else { return self }
+        guard supported, !(spoilers.isEmpty && self.spoilers.isEmpty) else { return self }
         var result = self
         result.spoilers = spoilers
         result.spoilerColor = color

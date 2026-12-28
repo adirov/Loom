@@ -4046,6 +4046,72 @@ fn a_field_with_several_lines_scrolls_to_its_caret() {
     }
 }
 
+#[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "Swift's answers are in IBM Plex Sans, which only Linux takes from Loom")]
+fn the_mouse_selects_in_a_field_as_in_swift() {
+    use super::super::desktop_field::{clusters, laid_room, laid_rows, laid_spot};
+    use loom_render::{
+        page_text::{input_keys::System, keyboard, typing::{Press, Rows, Segmented, Typed}},
+        runtime::Point,
+    };
+    let _guard = media::tests::exclusive();
+    crate::desktop::text::tests::install_bundled();
+    for play in include_str!("../runtime/tests/fixtures/field-drag.txt").split("== ").skip(1) {
+        let (head, steps) = play.split_once('\n').unwrap();
+        let [name, width, height, hex] = head.split(' ').collect::<Vec<_>>()[..] else { panic!("{head}") };
+        let [width, height] = [width, height].map(|side| side.parse::<f64>().unwrap());
+        let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+        let mut capture = Capture::open(width as f32, height as f32, 1.).unwrap();
+        let mut measure = DesktopMeasurer::new(1.);
+        let mut surface = PageSurface { viewport: Size { width, height }, now: 1., ..Default::default() };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+        page.set_scene_only(true);
+        let mut native = NativePage::default();
+        for (at, line) in steps.lines().enumerate() {
+            let (step, expected) = line.split_once(" | ").unwrap();
+            let (action, numbers) = step.split_once(' ').unwrap();
+            let numbers: Vec<f64> = numbers.split(' ').filter_map(|n| n.parse().ok()).collect();
+            let point = |x: usize| Point { x: numbers[x], y: numbers[x + 1] };
+            let mut told = Vec::new();
+            match action {
+                "wait" => {
+                    surface.now += numbers[0];
+                    let scroll = page.typing().and_then(|typing| typing.drag.take_scroll(surface.now));
+                    told.extend(scroll.and_then(|point| page.drag_field(point, surface.now, laid_room, laid_spot)).map(Typed::Reach));
+                }
+                "move" => told.extend(page.drag_field(point(0), surface.now, laid_room, laid_spot).map(Typed::Reach)),
+                "up" => page.typing().unwrap().drag.release(),
+                "key" => told.push(Typed::Key { code: 124, letter: None, flags: keyboard::SHIFT }),
+                "down" => {
+                    let (focused, room) = (page.focused_identity(), laid_room(page.snapshot().unwrap().layout));
+                    let place = usize::from(name == "two" && numbers[1] > 60.);
+                    let press = Press { point: point(0), word: false, extends: numbers[3] == 1. };
+                    let focus = Typed::Focus(Some(place), Some(press));
+                    page.type_into(focus, &Segmented(clusters), &Rows::default(), System::Linux, surface, &mut measure).unwrap();
+                    page.press_field(room, focused, true, surface.now);
+                    let offset = laid_spot(page.snapshot().unwrap().layout, press.point, false).unwrap();
+                    told.push(if press.extends { Typed::Reach(offset) } else { Typed::Caret { offset, word: false } });
+                }
+                _ => panic!("{line}"),
+            }
+            for input in told {
+                let rows = laid_rows(page.snapshot().unwrap().layout);
+                page.type_into(input, &Segmented(clusters), &rows, System::Linux, surface, &mut measure).unwrap();
+            }
+            page.step(&[], &[], surface, &mut measure).unwrap();
+            page.ensure_field_labels().unwrap();
+            let scene = native.proof_scene(&page.snapshot().unwrap()).unwrap();
+            capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+            let view = laid_room(page.snapshot().unwrap().layout).map(|room| room.view);
+            let shown = page.typing().zip(view).map_or("-".to_owned(), |(typing, [shift, scroll])| {
+                let edit = &typing.editor.edit;
+                format!("{} {} | {shift:?} {scroll:?}", edit.anchor(), edit.caret())
+            });
+            assert_eq!(shown, expected, "{name} {at}: {step}");
+        }
+    }
+}
+
 fn fractional_box(
     [factor, backing]: [f64; 2],
     [width, height]: [f64; 2],

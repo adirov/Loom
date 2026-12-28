@@ -26,8 +26,8 @@ final class WindowWheelTests: XCTestCase {
         let source = try String(contentsOf: folder.appendingPathComponent("page.loom"), encoding: .utf8)
         let events = try String(contentsOf: folder.appendingPathComponent("events.txt"), encoding: .utf8)
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-        let rolls = Screen.rustWheelRolls
-        defer { Screen.rustWheelRolls = rolls }
+        let rolls = Screen.rollsWheel
+        defer { Screen.rollsWheel = rolls }
         var time = 0.0
         screen.clock.uptime = { time }
         screen.frame(size, scale: 1, time: time)

@@ -29,9 +29,7 @@ enum LoomKeyframeMirrorRegistry {
         completesWhenCut: Bool,
         completion: (() -> Void)?,
         resolve: (String) -> LoomKeyframes?,
-        maxDuration: Double,
-        maxRepeats: Float,
-        maxBlur: Double
+        maxDuration: Double, maxRepeats: Float, maxBlur: Double
     ) -> Bool {
         stop(in: &mirrors, onto: target)
         let mirror = LoomKeyframeMirror(id: id, target: target, flipped: flipped, holdsLastFrame: holdsLastFrame, completesWhenCut: completesWhenCut, completion: completion)
@@ -55,9 +53,7 @@ enum LoomKeyframeMirrorRegistry {
     static func sync(
         in mirrors: inout [LoomKeyframeMirror],
         resolve: (String) -> LoomKeyframes?,
-        maxDuration: Double,
-        maxRepeats: Float,
-        maxBlur: Double
+        maxDuration: Double, maxRepeats: Float, maxBlur: Double
     ) {
         mirrors.removeAll { $0.target == nil }
         for mirror in mirrors {
@@ -68,9 +64,7 @@ enum LoomKeyframeMirrorRegistry {
     static func sync(
         _ mirror: LoomKeyframeMirror,
         resolve: (String) -> LoomKeyframes?,
-        maxDuration: Double,
-        maxRepeats: Float,
-        maxBlur: Double
+        maxDuration: Double, maxRepeats: Float, maxBlur: Double
     ) {
         guard let target = mirror.target else { return }
         let frames = resolve(mirror.id)
@@ -97,7 +91,7 @@ enum LoomKeyframeMirrorRegistry {
 extension LoomView {
     func keyframes(of id: String) -> LoomKeyframes? {
         #if os(macOS) && !LOOM_PORTABLE
-        if let frames = rustPage?.keyframes(of: id) { return frames }
+        if let page = rustPage, page.isLive, rustDeferredLayout { return page.keyframes(of: id) }
         #endif
         return element(id: id)?.style.keyframes
     }
@@ -113,9 +107,10 @@ extension LoomView {
 
     public func forgetKeyframeMirrors() { LoomKeyframeMirrorRegistry.forgetAll(in: &keyframeMirrors) }
 
-    func syncKeyframeMirrors() {
+    func syncKeyframeMirrors(resolve: ((String) -> LoomKeyframes?)? = nil) {
         guard !keyframeMirrors.isEmpty else { return }
         let limits = LoomLimits.of(trust)
-        LoomKeyframeMirrorRegistry.sync(in: &keyframeMirrors, resolve: { element(id: $0, within: runtime.root)?.style.keyframes }, maxDuration: limits.duration, maxRepeats: limits.repeats, maxBlur: Double(limits.blur))
+        LoomKeyframeMirrorRegistry.sync(in: &keyframeMirrors, resolve: resolve ?? { self.element(id: $0, within: self.runtime.root)?.style.keyframes },
+                                        maxDuration: limits.duration, maxRepeats: limits.repeats, maxBlur: Double(limits.blur))
     }
 }

@@ -293,7 +293,7 @@ impl<'a> Painter<'a> {
                 }
                 .turned(image, t, children, clip);
             }
-            Layer::Mask { content, .. } => return self.masked(image, content, children, clip),
+            Layer::Mask { content, bounds } => return self.masked(image, content, bounds, children, clip),
             Layer::Cut { bounds, mode } => return self.cut(image, bounds, mode, children, clip),
             Layer::CrossFade { before, progress } => {
                 return self.crossed(image, before, progress, children, clip);

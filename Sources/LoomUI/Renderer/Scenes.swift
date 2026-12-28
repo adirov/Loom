@@ -23,6 +23,7 @@ final class Scenes {
         var turn = -1
         var image: UInt32?
         var rate = 0.0
+        var steppedAt: Double?
         var cancelFrames: (() -> Void)?
 
         init(_ element: Element, _ driver: SceneDriver3D) {
@@ -79,7 +80,7 @@ final class Scenes {
         func release() {
             rest()
             if let image { loom_image_close(image) }
-            image = nil
+            (image, steppedAt) = (nil, nil)
             sprites.removeAll()
             scratch = []
             driver.release()
@@ -172,13 +173,27 @@ final class Scenes {
         let fit = min(1, Self.longestSide / max(width, height))
         panels?.paint(in: scene.driver, backing: canvas.scale)
         if capturing { scene.driver.finishTerrain(within: Self.terrainPatience) }
-        if scene.draw(width: max(1, Int((width * fit).rounded())), height: max(1, Int((height * fit).rounded())), screen: screen, size: bounds.size, scale: canvas.scale) {
-            let image = scene.image ?? loom_image_create()
-            scene.image = image
-            let pixels = scene.driver.pixels
-            _ = loom_image_show(image, UInt32(scene.driver.width), UInt32(scene.driver.height), pixels, pixels.count)
+        let screen = screen, time = screen.painter.time
+        func show() {
+            if scene.draw(width: max(1, Int((width * fit).rounded())), height: max(1, Int((height * fit).rounded())), screen: screen, size: bounds.size, scale: canvas.scale) {
+                let image = scene.image ?? loom_image_create()
+                scene.image = image
+                let pixels = scene.driver.pixels
+                _ = loom_image_show(image, UInt32(scene.driver.width), UInt32(scene.driver.height), pixels, pixels.count)
+            }
+            if let image = scene.image { _ = canvas.image(image, bounds, picture: bounds, radii, time: 0, tint: nil) }
         }
-        if let image = scene.image { _ = canvas.image(image, bounds, picture: bounds, radii, time: 0, tint: nil) }
+        guard !capturing, scene.driver.wantsClock, scene.driver.movesAlone else {
+            scene.steppedAt = nil
+            return show()
+        }
+        let refused = screen.painter.refused { elapsed in
+            if let last = scene.steppedAt { scene.driver.advance(time + elapsed - last) }
+            show()
+            scene.steppedAt = scene.driver.wantsClock && !RenderWindows.current.isOccluded ? time + elapsed : nil
+            return scene.steppedAt.map { _ in 1 / Self.frameRate(drawMs: Self.drawTime(scene.driver)) }
+        }
+        if refused != nil { scene.steppedAt = nil }
     }
 
     func finish(turn: Int) {
@@ -188,7 +203,7 @@ final class Scenes {
                 panels?.release(from: scene.driver)
                 continue
             }
-            guard scene.driver.wantsClock else {
+            guard scene.driver.wantsClock, scene.steppedAt == nil else {
                 scene.rest()
                 continue
             }
@@ -273,13 +288,8 @@ final class Scenes {
         guard handlers.contains("hover3d"), !isHeld else { return false }
         let over = pointer.flatMap(target)
         var changed = false
-        for scene in shown where scene !== over?.scene {
-            if let arguments = scene.driver.updateHover(blocked: false, local: { nil }) {
-                _ = screen.runtime.handle("hover3d", arguments)
-                changed = true
-            }
-        }
-        if let over, let arguments = over.scene.driver.updateHover(blocked: false, local: { over.local }) {
+        for scene in shown.filter({ $0 !== over?.scene }) + shown.filter({ $0 === over?.scene }) {
+            guard let arguments = scene.driver.updateHover(blocked: false, local: { scene === over?.scene ? over?.local : nil }) else { continue }
             _ = screen.runtime.handle("hover3d", arguments)
             changed = true
         }

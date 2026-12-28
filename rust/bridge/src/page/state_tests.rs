@@ -253,3 +253,104 @@ fn a_page_keeps_the_answers_of_the_app_until_the_app_refreshes_it() {
     assert_eq!(heights(page), [30.; 3]);
     assert!(crate::free(page));
 }
+
+#[test]
+fn host_row_duration_applies_to_one_render_after_the_change() {
+    let source = r#"state tall = false
+        on grow() { tall = true }
+        on animated() { withAnimation(0.4) { tall = true } }
+        on reset() { tall = false }
+        ScrollView { List(spacing: 0) { for i in range(8) key i {
+            Rect().fill(.red).frame(height: tall && i == 0 ? 80 : 40).fillWidth()
+        } } }"#;
+    let frames = |via_host: bool| {
+        let page = motion_tests::test_page(source);
+        let draw = |now: f64, action: &str, duration: Option<f64>| {
+            let surface = list(&[int(180), int(160), num(now), int(1), int(2), int(16), vec![0], int(1)]);
+            if !action.is_empty() {
+                ask(page, &[text("send"), num(now), list(&[int(1), text(action), list(&[])])]).unwrap();
+            }
+            let mut request = vec![text("render"), surface, list(&[])];
+            request.extend(duration.map(num));
+            ask(page, &request).unwrap();
+            crate::with_page_snapshot(page, |page| format!("{:?}", page.display.drawing().unwrap().commands)).unwrap()
+        };
+        let shown = [
+            draw(1., "", None),
+            draw(2., if via_host { "grow" } else { "animated" }, via_host.then_some(0.4)),
+            draw(2.2, "", None),
+            draw(2.5, "", None),
+            draw(3., "reset", None),
+        ];
+        assert!(crate::free(page));
+        shown
+    };
+    let rows = frames(true);
+    assert!(rows == frames(false));
+    assert!(rows[0] == rows[1] && rows[1] != rows[2] && rows[2] != rows[3]);
+    assert!(rows[0] == rows[4]);
+}
+
+#[test]
+fn a_press_on_a_spacer_row_draws_and_releases_the_wave_without_a_native_layer() {
+    extern "C" fn call(_: u64, _: u32, _: u64, _: usize) {}
+    let document = motion_tests::test_document(r##"
+        VStack { HStack { Spacer() }.frame(height: 40).fillWidth().ripple("#3366ff").onTap { }.id("row") }
+    "##);
+    let config = commands(&[list(&[]), vec![7, 0, 0, 0, 0], vec![0], vec![2], text("rawInputs")]);
+    let page = open_hosted(Some(&document), 2, Some(&config), host::Asker::new(0, call));
+    assert_eq!(page.state, crate::DONE);
+    let pointer = |route, now, event| {
+        ask(page.id, &[text(route), event, int(50), int(40), int(0), num(now), vec![2], int(3), int(0)])
+    };
+    let draw = |now| {
+        let surface = list(&[int(100), int(80), num(now), int(1), int(1), int(0), int(0), int(0)]);
+        ask(page.id, &[text("render"), surface, list(&[])]).unwrap();
+        crate::with_page_snapshot(page.id, |s| s.display.drawing().unwrap().commands.len()).unwrap()
+    };
+    let resting = draw(1.);
+    let down = list(&[0, 50, 40, 1].map(int));
+    assert!(pointer("pointer", 2., down.clone()).is_none());
+    pointer("pointerWithRipples", 2., down).unwrap();
+    assert!(draw(2.2) > resting);
+    pointer("pointer", 2.3, list(&[int(1), int(50), int(40), vec![0], vec![1]])).unwrap();
+    assert_eq!(draw(3.), resting);
+    assert!(crate::free(page.id));
+}
+
+#[test]
+fn a_list_is_edited_only_when_the_page_still_holds_the_sent_one() {
+    let row = |n: usize| [vec![7, 2, 0, 0, 0], text("id")[1..].to_vec(), int(n), text("text")[1..].to_vec(), text("first")].concat();
+    let page = motion_tests::test_page(PAGE);
+    let turn = |event: &[Vec<u8>]| {
+        let reply = ask(page, &[text("send"), int(1), list(event)]).unwrap();
+        u64::from_le_bytes(reply[reply.len() - 8..].try_into().unwrap()) as usize
+    };
+    let edit = |known: usize, head: usize, tail: usize, items: &[Vec<u8>]| turn(&[int(12), int(0), int(known), int(head), int(tail), list(items)]);
+    let held = || ask(page, &[text("read"), int(0)]).unwrap();
+    let whole = || turn(&[int(12), int(0), vec![0], int(0), int(0), rows(20)]);
+    let first = whole();
+    assert!(first > 0);
+    assert_eq!(whole(), 0);
+    let second = edit(first, 18, 0, &[row(30), row(31), row(32)]);
+    assert!(second > first);
+    let expected = |ids: &[usize]| {
+        let other = motion_tests::test_page(PAGE);
+        ask(other, &[text("send"), int(1), list(&[int(0), int(0), list(&ids.iter().map(|&n| row(n)).collect::<Vec<_>>())])]).unwrap();
+        let bytes = ask(other, &[text("read"), int(0)]).unwrap();
+        assert!(crate::free(other));
+        bytes
+    };
+    let ids: Vec<_> = (0..18).chain([30, 31, 32]).collect();
+    assert_eq!(held(), expected(&ids));
+    assert_eq!(edit(second, 21, 0, &[]), second);
+    assert_eq!(edit(first, 0, 0, &[]), 0);
+    assert_eq!(held(), expected(&ids));
+    let third = edit(second, 1, 2, &[row(40)]);
+    assert_eq!(held(), expected(&[0, 40, 31, 32]));
+    ask(page, &[text("send"), int(1), list(&[int(1), text("more"), list(&[])])]).unwrap();
+    let grown = held();
+    assert_eq!(edit(third, 0, 0, &[]), 0);
+    assert_eq!(held(), grown);
+    assert!(crate::free(page));
+}

@@ -17,6 +17,7 @@ struct RevealLights {
     private var lights: [Light] = []
     private var placed: [(light: Light, host: Element, frame: CGRect)] = []
 
+    var isEmpty: Bool { lights.isEmpty }
     var hosts: some Sequence<Element> { placed.lazy.map(\.host) }
 
     mutating func add(_ light: Light) { lights.append(light) }
