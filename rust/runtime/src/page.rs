@@ -3652,6 +3652,13 @@ impl<'doc> Page<'doc> {
         self.layout.raised_in_scrolls = parts;
     }
 
+    pub fn take_host_layers(&mut self, layers: impl IntoIterator<Item = (crate::identity::InstanceId, Vec<crate::display::HostLayer>)>) {
+        if self.layout.take_host_layers(layers.into_iter().collect()) {
+            self.layout.redraw();
+            self.host_changed = true;
+        }
+    }
+
     pub fn mark_found(&mut self, marks: &[FoundMark]) {
         self.host_changed |= self.layout.mark_found(marks);
     }
