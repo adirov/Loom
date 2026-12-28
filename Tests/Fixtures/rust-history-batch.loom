@@ -1,0 +1,16 @@
+meta table = ["margin": 0.125, "keep": 1, "padViewport": true, "suppressRowMotion": true, "followScroll": true, "aboveNatives": true, "updateOnScroll": false]
+state rows = []
+state seen = 0
+on liveScroll(phase, offset, id, time) { seen = offset }
+func height(row) = row.h ?? floor(row / 4294967296)
+ScrollView(anchor: .bottom) {
+    List(spacing: 0) {
+        for row in rows key (row.k ?? row % 4294967296) {
+            ZStack {
+                Rect().fill("#808080").frame(width: 50 + row.k, height: height(row))
+                if height(row) > 300 { Media("post").frame(width: 200, height: height(row)) }
+                else { Circle().fill(.accent).frame(width: 32, height: 32) }
+            }.frame(height: height(row)).fillWidth().id("r\(row.k)")
+        }.rowHeight(height(row))
+    }
+}.fillWidth().fillHeight()

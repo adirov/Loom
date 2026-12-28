@@ -170,15 +170,7 @@ class DocumentCard: OpenedDocument, LoomDocumentModalContent {
     }
 
     func modalAttach(_ modal: LoomDocumentModal?, window: LoomHostWindow) { if modal == nil { self.modal = nil } }
-    func modalLoad() {}
-    func modalWhenReady(_ ready: @escaping () -> Void) -> () -> Void { ready(); return {} }
-    func modalWillAppear() {}
-    func modalDidAppear(_ animated: Bool) {}
-    func modalWillDisappear() {}
-    func modalDidDisappear() {}
-    func modalMeasure(_ size: CGSize) {}
     func modalLayout(_ frame: CGRect, duration: Double?, curve: String) {}
-    func modalDidResize(_ size: CGSize, animated: Bool) {}
     func modalFirstResponder() -> LoomFocusTarget? {
         guard let input = document.window?.focusTarget as? LoomViewInput, input.view?.isDescendant(of: document) == true else { return document }
         return input

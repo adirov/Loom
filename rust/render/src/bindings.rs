@@ -37,6 +37,7 @@ pub struct Prepared<'a> {
     pub token_fields: &'a [(u32, crate::token_field::Layer)],
     pub steps: &'a [(u32, crate::step_fills::StepFills)],
     pub tooltip: Option<&'a crate::tooltip::TooltipDrawing>,
+    pub edit_menus: &'a [crate::edit_menu::EditMenuDrawing],
     pub scene_pictures: &'a [(u32,u32)],
     pub effects: &'a [SceneEffect],
     pub vector_trust: Option<crate::list::Trust>,
@@ -88,6 +89,10 @@ impl Bindings for Prepared<'_> {
 
     fn step_fills(&self, instance: u32) -> Option<DisplayList<'_>> {
         self.steps.iter().find(|p| p.0 == instance).map(|p| p.1.list())
+    }
+
+    fn edit_menus(&self) -> &[crate::edit_menu::EditMenuDrawing] {
+        self.edit_menus
     }
 
     fn tooltip(&self) -> Option<DisplayList<'_>> {
@@ -320,6 +325,7 @@ pub struct PageResources {
     pub token_fields: Vec<(u32, crate::token_field::Layer)>,
     pub steps: Vec<(u32, crate::step_fills::StepFills)>,
     pub tooltip: Option<crate::tooltip::TooltipDrawing>,
+    pub edit_menus: Vec<crate::edit_menu::EditMenuDrawing>,
     pub departing_pictures: Vec<(bool, Picture)>,
     pub departing_before: Vec<(u32, Picture)>,
     pub scene_pictures: Vec<(u32,u32)>,
@@ -338,6 +344,7 @@ impl PageResources {
         prepared.steps = &self.steps;
         prepared.token_fields = &self.token_fields;
         prepared.tooltip = self.tooltip.as_ref();
+        prepared.edit_menus = &self.edit_menus;
         prepared.departing_pictures = &self.departing_pictures;
         prepared.departing_before = &self.departing_before;
         prepared.scene_pictures = &self.scene_pictures;

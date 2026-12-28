@@ -17,6 +17,14 @@ impl Counters {
         }
     }
 
+    pub(crate) fn holds(&self, element: u32) -> bool {
+        !self.shown.is_empty() && self.shown.contains_key(&element)
+    }
+
+    pub(crate) fn rolls(&self, element: u32) -> bool {
+        !self.starts.is_empty() && self.starts.contains_key(&element)
+    }
+
     pub(crate) fn update(&mut self, element: u32, text: &str) {
         match self.shown.get_mut(&element) {
             Some(old) if old == text => {}
@@ -74,10 +82,11 @@ mod tests {
         assert!(!counters.tick(Stage::at(1.)));
         counters.update(1, "10");
         assert!(counters.tick(Stage::at(2.)));
+        assert!(counters.holds(1) && counters.rolls(1));
         assert!(!counters.tick(Stage::at(2.)));
         assert!(counters.tick(Stage::at(2.4)));
         assert!(counters.tick(Stage::at(2.42)));
-        assert!(counters.starts.is_empty());
+        assert!(counters.holds(1) && !counters.rolls(1));
         assert!(!counters.tick(Stage::at(3.)));
         counters.update(1, "11");
         let calm = Stage {

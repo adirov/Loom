@@ -168,9 +168,9 @@ package extension LoomGestureHost {
     }
 
     func pressEnd(at p: CGPoint?) {
-        guard let e = currentPressElement() else { return }
+        let pressed = gestures.press?.follow(in: runtime)
         gestures.press = nil
-        guard let action = e.style.onPress else { return }
+        guard let e = pressed, let action = e.style.onPress else { return }
         let local = pointInElement(p ?? gestures.pressedPoint, of: e) ?? .zero
         runtime.perform(action: action, on: e, arguments: LoomGestureArguments.press(pressed: false, local: local), directInput: usesDirectInput)
     }

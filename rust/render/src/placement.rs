@@ -208,6 +208,7 @@ pub struct ImageDrawing {
     pictures: Vec<Picture>,
     commands: Vec<Command>,
     layers: Vec<Layer>,
+    sampling: crate::sampling::Sampling,
 }
 
 impl ImageDrawing {
@@ -220,9 +221,7 @@ impl ImageDrawing {
         scale: f64,
         viewport: Option<Affine>,
     ) -> Result<(), Error> {
-        self.pictures.clear();
-        self.commands.clear();
-        self.layers.clear();
+        self.clear();
         self.append(bitmap, mode, source, place, scale, viewport)
     }
 
@@ -241,6 +240,7 @@ impl ImageDrawing {
         self.pictures.clear();
         self.commands.clear();
         self.layers.clear();
+        self.sampling = Default::default();
     }
 
     pub(crate) fn crossfade(
@@ -321,10 +321,18 @@ impl ImageDrawing {
         }
         self.list().validate()
     }
+
+    pub(crate) fn sample(&mut self, sampling: crate::sampling::Sampling, mode: Placement) {
+        if !matches!(mode, Placement::Slice(_)) {
+            self.sampling = sampling;
+        }
+    }
+
     pub fn list(&self) -> DisplayList<'_> {
         DisplayList {
             commands: &self.commands,
             pictures: &self.pictures,
+            sampling: self.sampling,
             layers: &self.layers,
             ..Default::default()
         }

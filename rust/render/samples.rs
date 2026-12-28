@@ -7,7 +7,7 @@ use super::{
 pub(in crate::desktop) use super::soft::loom_image_blur;
 pub use loom_render::sampling::Sampling;
 use loom_render::sampling::{Step, bytes, gray_bgra, sample};
-use std::{collections::HashMap, marker::PhantomData, rc::Rc};
+use std::{cell::RefCell, collections::HashMap, marker::PhantomData, rc::Rc};
 
 const KEEP: usize = 2;
 
@@ -95,6 +95,18 @@ fn make(pixels: &[u8], width: usize, registered: Option<LottieImage>) -> Option<
     }
 }
 
+thread_local! {
+    static DRAWN: RefCell<Samples> = RefCell::default();
+}
+
+pub fn swap(samples: &mut Samples) {
+    DRAWN.with_borrow_mut(|drawn| std::mem::swap(drawn, samples));
+}
+
+pub fn drawn(id: u32, sampling: Sampling, shown: [f64; 2]) -> u32 {
+    DRAWN.with_borrow_mut(|samples| samples.picture(id, sampling, shown))
+}
+
 impl Samples {
     fn refresh(&mut self) {
         let session = loom_image_session();
@@ -115,6 +127,11 @@ impl Samples {
                 entries.drain(..entries.len() - KEEP);
             }
         }
+    }
+
+    pub fn begin_drawing(&mut self) {
+        self.begin_frame();
+        self.entries.retain(|&id, entry| loom_image_stamp(id) == entry.stamp);
     }
 
     pub fn discard(&mut self, id: u32) {

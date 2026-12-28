@@ -205,12 +205,12 @@ impl Library {
         Some(host)
     }
 
-    pub(super) fn replace(&self, rows: Replies<'_>) -> Option<()> {
+    pub(super) fn replace(&self, rows: Replies<'_>) -> Option<bool> {
         if rows.formats.is_some() && !self.formatter {
             return None;
         }
         if rows.named.is_empty() && rows.formats.unwrap_or_default().is_empty() {
-            return Some(());
+            return Some(false);
         }
         let updates = Self::new(rows, false)?.answers.into_inner().ok()?;
         let mut answers = self.answers.write().ok()?;
@@ -224,8 +224,11 @@ impl Library {
         if bytes > 16 << 20 {
             return None;
         }
+        let corrects = updates
+            .iter()
+            .any(|(k, v)| k.first() == Some(&0) && answers.get(k).is_some_and(|old| old != v));
         answers.extend(updates);
-        Some(())
+        Some(corrects)
     }
 
     fn record(pending: &Mutex<Pending>, key: Vec<u8>) -> Result<()> {

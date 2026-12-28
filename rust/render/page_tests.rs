@@ -2873,15 +2873,13 @@ fn a_hidden_word_stays_as_it_was_until_the_next_one_fades_in() {
     assert!(farthest.is_some_and(|farthest| farthest <= 1), "{farthest:?}");
 }
 
-#[test]
-#[cfg_attr(not(target_os = "linux"), ignore = "Swift's answers are in IBM Plex Sans, which only Linux takes from Loom")]
-fn a_streamed_text_comes_and_goes_as_in_swift() {
+fn unlike_swift(films: &str) -> (usize, Vec<String>) {
     use loom_render::runtime::{PageEvent, SlotId, StateInput};
 
     let _guard = media::tests::exclusive();
     crate::desktop::text::tests::install_bundled();
     let (mut frames, mut wrong) = (0, Vec::new());
-    for part in include_str!("tests/streamed_texts.txt").split("page ").skip(1) {
+    for part in films.split("page ").skip(1) {
         let mut lines = part.lines();
         let [name, height, direction, motion, hex] = lines.next().unwrap().split(' ').collect::<Vec<_>>()[..] else { panic!("{part}") };
         let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
@@ -2915,7 +2913,19 @@ fn a_streamed_text_comes_and_goes_as_in_swift() {
             }
         }
     }
-    assert_eq!((frames, wrong), (293, Vec::new()));
+    (frames, wrong)
+}
+
+#[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "Swift's answers are in IBM Plex Sans, which only Linux takes from Loom")]
+fn a_streamed_text_comes_and_goes_as_in_swift() {
+    assert_eq!(unlike_swift(include_str!("tests/streamed_texts.txt")), (293, Vec::new()));
+}
+
+#[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "Swift's answers are in IBM Plex Sans, which only Linux takes from Loom")]
+fn a_counter_rolls_and_letters_slide_from_their_old_place_as_in_swift() {
+    assert_eq!(unlike_swift(include_str!("tests/rolled_texts.txt")), (232, Vec::new()));
 }
 
 #[test]
@@ -3353,6 +3363,93 @@ fn a_search_field_tells_its_letters_at_rest_while_it_still_slides() {
     assert_eq!(sliding.characters.len(), 4);
     assert_eq!(sliding.characters, rest.characters);
     assert!((sliding.frame.x - rest.frame.x).abs() < 0.001, "{:?} {:?}", sliding.frame, rest.frame);
+}
+
+#[test]
+fn the_menu_of_a_field_is_drawn_where_its_rows_are() {
+    use loom_render::{Frame, edit_menu::EditCommand, page_text::field::TextEdit, runtime::Point};
+    let hex = concat!(
+        "4c4f4f4d0400060001740568656c6c6f044e616d650a746f704c656164696e670723653865386538000101050200000002090004210005032502000a0003b8030b000340000200040a0003e0030b0003",
+        "8804020005041100050501000100000700",
+    );
+    let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let _guard = media::tests::exclusive();
+    let mut capture = Capture::open(240., 260., 2.).unwrap();
+    let mut measure = DesktopMeasurer::new(2.);
+    let mut surface = PageSurface { viewport: Size { width: 240., height: 260. }, ..Default::default() };
+    surface.grid.backing = 2.;
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+    let mut native = NativePage::default();
+    let pose = std::cell::Cell::new(Pose::default());
+    let mut draw = |page: &mut Page<'_>, native: &mut NativePage, now: f64| {
+        surface.now = now;
+        let snapshot = page.step(&[], &[], surface, &mut measure).unwrap();
+        let scene = native.proof_scene(&snapshot).unwrap();
+        capture.pose(pose.get());
+        capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+        capture.expose().unwrap()
+    };
+    let plain = draw(&mut page, &mut native, 0.);
+    let field = page.snapshot().unwrap().session.instances()[1].identity;
+    let offer = page.edit_offer(field, &TextEdit::new("hello", 0, false), None).unwrap();
+    native.open_edit_menu(&mut page, Point { x: 60., y: 20. }, offer).unwrap();
+    let menu = page.edit_menus().open().unwrap().clone();
+
+    let is_white = |image: &image::RgbaImage, x: f64, y: f64| image[((x * 2.) as u32, (y * 2.) as u32)].0 == [255; 4];
+    let is_panel = |image: &image::RgbaImage, Frame { x, y, width, height }: Frame| {
+        let [middle, beside] = [x + width / 2., y + height / 2.];
+        let inside = [[x + 1., beside], [x + width - 1.5, beside], [middle, y + 1.], [middle, y + height - 1.5]];
+        let outside = [[x - 1., beside], [x + width + 1., beside], [middle, y - 1.], [middle, y + height + 1.]];
+        inside.iter().all(|&[x, y]| is_white(image, x, y)) && !outside.iter().any(|&[x, y]| is_white(image, x, y))
+    };
+    let mut now = 1.;
+    let (image, scale) = loop {
+        let image = draw(&mut page, &mut native, now);
+        let [_, Some(shown)] = page.edit_menus().shown() else { panic!("{now}") };
+        if shown.pose.scale > 0.85 {
+            assert_eq!(shown.pose.opacity, 1.);
+            break (image, shown.pose.scale);
+        }
+        now += 1. / 120.;
+    };
+    assert!(scale < 0.97, "{scale}");
+    let about = |anchor: f64, edge: f64| anchor + (edge - anchor) * scale;
+    let Frame { x, y, width, height } = menu.frame;
+    let smaller = Frame { x: about(menu.anchor.x, x), y: about(menu.anchor.y, y), width: width * scale, height: height * scale };
+    assert!(is_panel(&image, smaller) && !is_panel(&image, menu.frame));
+
+    let open = draw(&mut page, &mut native, 9.);
+    assert!(is_panel(&open, menu.frame));
+    pose.set(Pose { t: Affine { a: 0.5, d: 0.5, tx: 10., ty: 8., ..Affine::IDENTITY }, ..Default::default() });
+    let half = Frame { x: 10. + x / 2., y: 8. + y / 2., width: width / 2., height: height / 2. };
+    assert!(is_panel(&draw(&mut page, &mut native, 9.), half));
+    pose.set(Pose::default());
+    assert!(draw(&mut page, &mut native, 9.) == open);
+    let darkest = |image: &image::RgbaImage, row: Frame| {
+        let columns = (row.x * 2.) as u32..((row.x + row.width) * 2.) as u32;
+        let rows = (row.y * 2.) as u32 + 2..((row.y + row.height) * 2.) as u32 - 2;
+        rows.flat_map(|y| columns.clone().map(move |x| (x, y))).map(|at| image[at].0[1]).min().unwrap()
+    };
+    for row in &menu.rows {
+        let ink = darkest(&open, row.frame);
+        assert_eq!(row.enabled, [EditCommand::Paste, EditCommand::SelectAll].contains(&row.command));
+        assert!(if row.enabled { ink < 60 } else { (120..200).contains(&ink) }, "{} {ink}", row.title);
+    }
+    let line = menu.separators().next().unwrap();
+    assert!(!is_white(&open, line.x + 2., line.y + 0.25) && is_white(&open, line.x - 2., line.y + 0.25));
+
+    let paste = menu.rows[4].frame;
+    page.edit_menus().point_at(Point { x: paste.x + 80., y: paste.y + 13. });
+    let chosen = draw(&mut page, &mut native, 9.);
+    let [red, _, blue, _] = chosen[((paste.x * 2.) as u32 + 4, (paste.y * 2.) as u32 + 26)].0;
+    assert!(blue > 180 && red < 90, "{red} {blue}");
+    let is_same = |row: Frame| darkest(&chosen, row) == darkest(&open, row);
+    assert!(menu.rows.iter().filter(|row| row.command != EditCommand::Paste).all(|row| is_same(row.frame)));
+
+    page.edit_menus().close();
+    draw(&mut page, &mut native, 10.);
+    assert!(draw(&mut page, &mut native, 10.1) != plain);
+    assert!(draw(&mut page, &mut native, 10.3) == plain);
 }
 
 #[test]
@@ -3812,4 +3909,46 @@ fn a_border_follows_a_box_offset_between_pixels() {
 #[test]
 fn an_invisible_fractional_border_stays_flat() {
     assert_eq!(fractional_box([1., 1.], [82.5, 48.], 1.5, 0., 0., 0.), None);
+}
+
+#[test]
+fn a_view_leaves_inside_a_container_that_blends() {
+    use loom_render::runtime::{PageEvent, SlotId, StateInput};
+
+    let hex = concat!(
+        "4c4f4f4d040008000573686f776e072330303030666607233030666630300e7c666164652f312f6c696e65617207236666303030",
+        "300a746f704c656164696e6705706c75734c0001010200010101000015110003110005020a0003c8010b00032800110004110005",
+        "030a0003280b000328330005040013000001010f00012601000102110003110005050a0003080b00030800020004020005060a00",
+        "03280b00032856000507020304110004110005030a0003280b000328330005040013000001060f00012601000107020005020005",
+        "060a0003280b00032856000507690003280108110004110005030a0003280b0003283300050400130000010a0f0001260100010b",
+        "110003110005050a0003080b00030800020006020005060a0003280b0003282e00049a9999999999e93f5600050769000350020c",
+        "0d110004110005030a0003280b0003283300050400130000010f0f00012601000110110003110005050a0003080b000308000200",
+        "07020005060a0003280b0003289200049a9999999999e93f930004333333333333e33f5600050769000378021112020003020005",
+        "060a0003c8010b000328050005090e131400000700",
+    );
+    let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let _guard = media::tests::exclusive();
+    let mut capture = Capture::open(100., 20., 1.).unwrap();
+    let mut surface = PageSurface { viewport: Size { width: 100., height: 20. }, ..Default::default() };
+    let mut host = NativeHost::default();
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
+    let mut native = NativePage::default();
+    let mut shown = |is_shown, now| {
+        surface.now = now;
+        let snapshot = page.step(&[PageEvent::Set(SlotId(0), StateInput::Bool(is_shown))], &[], surface, &mut host).unwrap();
+        let scene = native.proof_scene(&snapshot).unwrap();
+        capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+        let picture = capture.expose().unwrap();
+        [10, 30, 50, 70, 90].map(|x| picture.get_pixel(x, 10).0).map(|[r, g, b, _]| [r, g, b])
+    };
+    let near = |shown: [[u8; 3]; 5], expected: [[u8; 3]; 5]| {
+        let mut colors = shown.as_flattened().iter().zip(expected.as_flattened());
+        assert!(colors.all(|(a, b)| a.abs_diff(*b) <= 1), "{shown:?} {expected:?}");
+    };
+    let (cyan, blue) = ([0, 255, 255], [0, 0, 255]);
+    let half = [0, 128, 255];
+    shown(true, 1.);
+    near(shown(true, 2.), [cyan, cyan, cyan, cyan, blue]);
+    shown(false, 3.);
+    near(shown(false, 3.5), [half, half, half, half, blue]);
 }

@@ -9,6 +9,32 @@ from replay import compare, host_environment, prepare
 STEPS = 24
 
 
+def fixture(generator, source, seed):
+    subprocess.run([generator, "--fixture", source, "--seed", str(seed), "--steps", str(STEPS)], check=True)
+    page = source / "page.loom"
+    scenario = json.loads(page.with_suffix(".mock.json").read_text(encoding="utf-8"))
+    if len(scenario["actions"]) != STEPS:
+        raise ValueError(f"seed {seed}: incomplete scenario")
+    return page, scenario
+
+
+def prepare_steps(recorder, page, bundle, actions):
+    try:
+        subprocess.run([recorder, "prepare", page, bundle], check=True, stderr=subprocess.PIPE)
+    except subprocess.CalledProcessError as error:
+        raise ValueError(error.stderr.decode(errors="replace") or str(error)) from error
+    plan = bundle / "script.json"
+    data = json.loads(plan.read_text())
+    script, = data["scripts"]
+    script["steps"] = [s for s in script["steps"] if s["op"] == "mock"]
+    if [s["index"] for s in script["steps"]] != list(range(len(actions))):
+        raise ValueError(f"{page}: incomplete script")
+    steps = len(script["steps"]) + 1
+    plan.write_text(json.dumps(data))
+    (bundle / "steps").write_text(str(steps))
+    return steps
+
+
 def check_missing_call(recorder, session, folder, page, env):
     source = page.read_text(encoding="utf-8")
     page.write_text(source.replace('; api.note("next", count)', ''), encoding="utf-8")
@@ -24,21 +50,9 @@ def check_missing_call(recorder, session, folder, page, env):
 def check(generator, recorder, session, seed):
     with tempfile.TemporaryDirectory() as temp:
         folder = Path(temp)
-        source = folder / "source"
-        page = source / "page.loom"
+        page, scenario = fixture(generator, folder / "source", seed)
         bundle = folder / "bundle"
-        subprocess.run([generator, "--fixture", source, "--seed", str(seed), "--steps", str(STEPS)], check=True)
-        subprocess.run([recorder, "prepare", page, bundle], check=True)
-        scenario = json.loads(page.with_suffix(".mock.json").read_text(encoding="utf-8"))
-        plan = bundle / "script.json"
-        data = json.loads(plan.read_text())
-        script, = data["scripts"]
-        script["steps"] = [s for s in script["steps"] if s["op"] == "mock"]
-        if len(scenario["actions"]) != STEPS or [s["index"] for s in script["steps"]] != list(range(STEPS)):
-            raise ValueError(f"seed {seed}: incomplete script")
-        steps = len(script["steps"]) + 1
-        plan.write_text(json.dumps(data))
-        (bundle / "steps").write_text(str(steps))
+        steps = prepare_steps(recorder, page, bundle, scenario["actions"])
         result = dict(page=str(page), bundle=str(bundle))
         prepare(recorder, result, folder, folder / "telegram/profile")
         env = host_environment(recorder, bundle, folder)

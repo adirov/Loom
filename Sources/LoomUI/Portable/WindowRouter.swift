@@ -56,10 +56,6 @@ extension LoomViewWindow: LoomRoutedWindow {
 
     private static let longestChain = 8
 
-    private var heldMagnifyView: LoomMagnifyView? {
-        (dragTarget as? LoomMagnifyView).flatMap { $0.window === self ? $0 : nil }
-    }
-
     private func route(_ event: LoomInputEvent) -> Bool {
         if event.eventKind == .keyDown {
             if LoomKeyNames.navigation(event.keyCode) == "escape" {
@@ -77,14 +73,16 @@ extension LoomViewWindow: LoomRoutedWindow {
         LoomPointerTracking.track(event, in: self, reportsMoves: !taken)
         if taken { return true }
         if event.eventKind == .primaryDown { router.dropsPress = !(isKeyWindow && LoomPortableInput.shared.isActive) && viewUnder(event)?.takesFirstPress(event) == false }
-        if router.dropsPress, [.primaryDown, .primaryDragged, .primaryUp].contains(event.eventKind) { return true }
+        let isPress = [.primaryDown, .primaryDragged, .primaryUp].contains(event.eventKind)
+        if router.dropsPress, isPress { return true }
         if let taken = takesTextPress(event) { return taken }
         let receiver = LoomPointerTracking.receiver(of: event, in: self)
-        if event.eventKind == .primaryDragged || event.eventKind == .primaryUp, let held = heldMagnifyView {
+        if event.eventKind == .primaryDragged || event.eventKind == .primaryUp, let held = dragTarget as? LoomMagnifyView, held.window === self {
             if event.eventKind == .primaryUp { dragTarget = nil }
             return held.takesPointer(event)
         }
-        if let modal = modalBlocking(receiver) {
+        let path = sequence(first: receiver, next: { $0?.superview })
+        if let modal = path.first(where: { $0 is LoomModalView || $0 is LoomView || $0 is LoomMagnifyView }) as? LoomModalView {
             modal.deliver(event)
             return event.eventKind != .exited && (event.eventKind != .scroll || modal.traits.blocksScroll)
         }
@@ -92,17 +90,12 @@ extension LoomViewWindow: LoomRoutedWindow {
         let hit = chain(from: receiver).first { ($0 as? LoomView)?.takesOffered(event) == true }
         if event.eventKind == .primaryDown { LoomPortableInput.shared.pressedText = (hit as? LoomView).flatMap { $0.documentTextInput == nil ? nil : $0 } }
         if hit != nil { return true }
-        let taker = sequence(first: receiver, next: { $0?.superview.map(Optional.some) }).first { ($0 as? LoomMagnifyView)?.takesPointer(event) == true } ?? nil
+        let taker = path.first { view in
+            guard isPress, let page = view as? LoomView else { return (view as? LoomMagnifyView)?.takesPointer(event) == true }
+            return event.eventKind != .primaryDown || page.takesClick(at: page.convert(event.locationInWindow, from: nil))
+        } ?? nil
         if event.eventKind == .primaryDown { dragTarget = taker }
-        return taker != nil
-    }
-
-    private func modalBlocking(_ receiver: LoomHostView?) -> LoomModalView? {
-        for view in sequence(first: receiver, next: { $0?.superview }) {
-            if view is LoomView || view is LoomMagnifyView { return nil }
-            if let modal = view as? LoomModalView { return modal }
-        }
-        return nil
+        return taker is LoomMagnifyView
     }
 
     private func viewUnder(_ event: LoomInputEvent) -> LoomView? {

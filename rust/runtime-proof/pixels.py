@@ -127,9 +127,10 @@ def save_frames(stream, output, steps, scale, signature):
         raise ValueError("extra pixel frames")
 
 
-def compare(left, right, steps, scale, sizes, signature=b"LPX1"):
+def compare(left, right, steps, scale, sizes, signature=b"LPX1", *, count_pixels=False):
     varied = 0
     unbound = set()
+    differences = []
     for step in range(steps):
         frames = []
         for side, stream in (("Swift", left), ("Rust", right)):
@@ -150,6 +151,8 @@ def compare(left, right, steps, scale, sizes, signature=b"LPX1"):
             raise ValueError(f"inconsistent {scale}x dimensions at step {step}")
         first_pixel = None
         solid = True
+        difference = None
+        colors = Counter() if count_pixels and not differences else None
         for y in range(0, height, 32):
             length = min(32, height - y) * width * 4
             a, b = read(left, length, "Swift", step), read(right, length, "Rust", step)
@@ -157,15 +160,32 @@ def compare(left, right, steps, scale, sizes, signature=b"LPX1"):
                 first_pixel = a[:4]
             if solid and a.count(first_pixel) != length // 4:
                 solid = False
-            if a != b:
+            if a == b:
+                continue
+            if difference is None:
                 pos = next(i for i in range(length) if a[i] != b[i]) // 4
                 offset = pos * 4
-                return dict(status="different", step=step, x=pos % width, y=y + pos // width,
-                            swiftRGBA=list(a[offset:offset+4]), rustRGBA=list(b[offset:offset+4]))
+                difference = dict(step=step, x=pos % width, y=y + pos // width,
+                                  swiftRGBA=list(a[offset:offset+4]), rustRGBA=list(b[offset:offset+4]))
+                if not count_pixels:
+                    return dict(status="different", **difference)
+                difference["pixels"] = 0
+                differences.append(difference)
+            pairs = zip(memoryview(a).cast("I"), memoryview(b).cast("I"))
+            if colors is None:
+                difference["pixels"] += sum(x != y for x, y in pairs)
+            else:
+                colors.update((x, y) for x, y in pairs if x != y)
+        if colors:
+            difference["pixels"] = sum(colors.values())
+            pair, _ = colors.most_common(1)[0]
+            difference["commonRGBA"] = [list(struct.pack("=I", color)) for color in pair]
         varied += not solid
     if left.read(1) or right.read(1):
         raise ValueError("extra pixel frames")
     result = dict(status="equal", steps=steps, nonuniformFrames=varied)
+    if differences:
+        result.update(status="different", differences=differences, **differences[0])
     if unbound:
         result["unboundMedia"] = sorted(unbound)
     return result
@@ -198,7 +218,7 @@ def projected_ink(source):
     return False
 
 
-def page(row, swift, rust, timeout, corpus, store=None, libraries=None, scales=(1, 2)):
+def page(row, swift, rust, timeout, corpus, store=None, libraries=None, scales=(1, 2), *, count_pixels=False):
     bundle = Path(row["bundle"])
     result = dict(page=row["page"], bundle=str(bundle), status="unavailable")
     if not row["recorded"]:
@@ -357,8 +377,8 @@ def page(row, swift, rust, timeout, corpus, store=None, libraries=None, scales=(
                 if not right.peek(1):
                     raise ValueError("Rust emitted no frame")
                 left = stack.enter_context(gzip.open(cached, "rb") if store else capture(command, timeout, environment))
-                outcome = compare(left, right, steps, scale, sizes, signature)
-                if outcome["status"] == "different":
+                outcome = compare(left, right, steps, scale, sizes, signature, count_pixels=count_pixels)
+                if outcome["status"] == "different" and "differences" not in outcome:
                     raise Difference(outcome)
             return outcome
         except Difference as exc:

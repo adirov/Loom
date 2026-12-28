@@ -1774,7 +1774,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if !LoomFlights.pending.isEmpty || !LoomFlights.landings.isEmpty { return keepSwiftLayout("flight") }
         if !scrollRaisedViews.isEmpty || runtime.pageSession == nil && (raisedView != nil || belowView != nil || !renderer.raised.isEmpty || !renderer.lowered.isEmpty) { return keepSwiftLayout("overlay") }
         if textSelection.element != nil || holdsFocusRing || activeTextSearches != 0 { return keepSwiftLayout("textOrFocus") }
-        if !accessibilityElements.isEmpty || anchoredPopover != nil { return keepSwiftLayout("accessibilityOrPopover") }
+        if accessibilityElements.values.contains(where: { $0.rustInfo == nil }) || anchoredPopover != nil { return keepSwiftLayout("accessibilityOrPopover") }
         if animatesEnteringListMoves || tracksListMoveRows && (runtime.pageSession == nil || rustPage?.needsSwiftMoves == true) { return keepSwiftLayout("listMoves") }
         if runtime.dropTargets, runtime.pageSession == nil { return keepSwiftLayout("drop") }
         if !keyframeMirrors.isEmpty || !heldRows.isEmpty { return keepSwiftLayout("mirrorsOrPins") }
@@ -1803,6 +1803,22 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             if rustDeferredLayout { rustPage?.flushPendingSync(); if rustPage?.adoptOpeningFrames() == true { invalidateLayout(runtime.root); placedForInput = runtime; return } }
         }
         wakeSwiftLayout(caller)
+    }
+
+    public var showsRustRows: Bool { rustDeferredLayout && rustPage?.isLive == true }
+
+    public func rowElement(id: String, index: Int) -> Element? {
+        guard let list = runtime.lazyForEaches.first, let row = runtime.borrowRow(list, row: index)?.leadingChild(id: id) else { return nil }
+        return placeRow(row) ? row : nil
+    }
+
+    public func placeRow(_ row: Element) -> Bool {
+        guard rustDeferredLayout || swiftSleeps else { return true }
+        rustPage?.flushPendingSync()
+        guard let page = rustPage, page.adoptRowFrames(row), let place = page.rowFrame(of: row.style.id) else { return false }
+        let known = renderer.contentFrameInRoot(row) ?? renderer.layerFrameInRoot(row) ?? drawnFrameInRoot(row)
+        row.adoptSlot(row.frame.offsetBy(dx: place.minX - known.minX, dy: place.minY - known.minY), under: row.parent)
+        return true
     }
 
     func traceSwift(_ reason: @autoclosure () -> String, _ caller: StaticString = #function) {
@@ -3269,20 +3285,21 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     func frameInRoot(_ e: Element) -> CGRect { e.layoutFrameInRoot }
 
-    func openMenuForAccessibility(_ e: Element) -> Bool {
+    func openMenuForAccessibility(_ e: Element, frame: CGRect? = nil) -> Bool {
         guard let initialTarget = e.menuOwner, window != nil else { return false }
         let target: Element
         if wantsAccessibilityRowProxy(e) {
             guard prepareAccessibilityRowAction(e), let liveTarget = e.menuOwner else { return false }
             target = liveTarget
         } else { target = initialTarget }
-        let rect = rect(of: target); return openMenu(target, at: CGPoint(x: rect.midX, y: rect.midY))
+        let rect = frame ?? rect(of: target)
+        return openMenu(target, at: CGPoint(x: rect.midX, y: rect.midY), local: frame.flatMap { target === e ? CGPoint(x: $0.width / 2, y: $0.height / 2) : nil })
     }
 
-    func openMenu(_ e: Element, at point: CGPoint) -> Bool {
+    func openMenu(_ e: Element, at point: CGPoint, local: CGPoint? = nil, segment: Int = -1) -> Bool {
         guard let event = NSEvent.mouseEvent(with: .rightMouseDown, location: convert(point, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                              windowNumber: window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { return false }
-        return openMenu(e, event: event)
+        return openMenu(e, event: event, local: local, segment: segment)
     }
 
     public override func rightMouseDown(with event: NSEvent) {
@@ -3367,7 +3384,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private var rustPress = false, rustHover = false
 
     private func pagePointer(_ kind: Int, event: NSEvent, extra: [Value]) -> (focus: Bool, cursor: String)? {
-        guard rustDeferredLayout, plugins.allSatisfy({ $0 is LoomRowPins }), focused == nil, pointerLockState == nil, !runtime.lookHandlers, !usesNativeParagraphTextInteraction,
+        guard rustDeferredLayout, plugins.allSatisfy({ $0 is LoomRowPins || kind == 2 && listens($0) }), focused == nil, pointerLockState == nil, !runtime.lookHandlers, !usesNativeParagraphTextInteraction,
               hitTestDepthContainerID == nil, hostedSubviewPressRegions.isEmpty, onHostPrimaryPointer == nil,
               textSelection.element == nil, reorder == nil, pressed == nil, !event.modifierFlags.contains(.control) else { return nil }
         let loc = event.locationInWindow
@@ -3810,7 +3827,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     func pickSegment(_ e: Element, _ index: Int, changed: Bool) {
         activeElement = e
-        if !(loomRustControls && rustPage?.isLive == true), e.style.overlapping, let layer = e.renderObject as? SegmentsLayer {
+        if rustPage?.isLive != true, e.style.overlapping, let layer = e.renderObject as? SegmentsLayer {
             let options = LoomSegmentOption.read(e.style.steps)
             if options.indices.contains(index) { layer.markAccessibilitySelection(options[index].id) }
         }
@@ -4618,14 +4635,19 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
     }
 
+    private var anchoringPage: LoomRustPage? {
+        !rustDeferredLayout && !wakingSwiftLayout && runtime.pageSession != nil && rustPage?.isLive == true ? rustPage : nil
+    }
+
     func setAnchoredOffset(_ s: Element, _ y: CGFloat) {
         traceGlideShift(s, y - s.scrollPosition, source: heldRows.first != nil ? "held" : "anchor")
         if s.kind == .hscroll { s.scrollOffset.x = y } else { s.settleScroll(at: y) }
         s.touchToRoot()
+        if updating || isApplyingScroll, natives.isEmpty, let page = anchoringPage, page.isScrolling(s), page.deferRowReport(s) { return }
         reportScroll(s, now: false)
     }
 
-    private func reportScroll(_ s: Element, now: Bool = true) {
+    func reportScroll(_ s: Element, now: Bool = true) {
         guard s.kind == .scroll else { return }
         onScroll?(s)
         if documentLiveScroll === s { reportLiveScrollStep(s, now: now) }
@@ -4643,6 +4665,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             var trailMoved = false
             for (s, y) in start where s.scrollOffset.y != y {
                 let d = s.scrollOffset.y - y
+                anchoringPage?.noteRowShift(s, by: d)
                 traceGlideShift(s, d, source: "settle")
                 renderer.addRowShift(ObjectIdentifier(s), d)
                 s.touchRows(of: runtime.lazyForEaches)
@@ -4702,6 +4725,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             let s = p.scroll
             let d = p.shift
             guard d != 0 else { continue }
+            anchoringPage?.noteRowShift(s, by: d)
             traceGlideShift(s, d, source: heldRows.first == nil && p.staysAtBottom ? "pin.contentResidual" : "pin.rowShift")
             let id = ObjectIdentifier(s)
             if heldRows.first == nil, p.staysAtBottom {
@@ -5443,7 +5467,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
     }
 
-    func refreshFireTimers() { renderer.fireTimersVisible = window != nil && !isHiddenOrHasHiddenAncestor }
+    func refreshFireTimers() { renderer.fireTimersVisible = window != nil && !isHiddenOrHasHiddenAncestor; rustPage?.showPieces() }
 
     public override func responds(to aSelector: Selector!) -> Bool {
         if let aSelector, LoomView.documentTextInputActions.contains(aSelector) { return documentTextInput != nil }
@@ -5514,31 +5538,26 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             setPressed(stale, false)
         }
         guard !isRepeatedPointerMove(event) else { return }
-        let windowPoint = event.locationInWindow
-        guard trackPointerHover(at: windowPoint) else { return }
-        let p = convert(windowPoint, from: nil)
-        if followPageHover(event, at: p) {
-            for plugin in plugins { plugin.mouseMoved(self, at: p) }
-            onHostPointerMove?(p)
-            return
-        }
-        leaveRustHover()
-        prepareInput()
-        withPointerHits(at: p) {
-            updateLinkCursor(p)
-            updateTextActionHover(p)
-            updateHover(p)
-            updateChartHover(p)
-            if !renderer.scrolls.isEmpty { layerScrollMotion.hover(at: p) }
+        guard trackPointerHover(at: event.locationInWindow) else { return }
+        let p = convert(event.locationInWindow, from: nil)
+        if !followPageHover(event, at: p) {
+            leaveRustHover()
+            prepareInput()
+            withPointerHits(at: p) {
+                updateLinkCursor(p)
+                updateTextActionHover(p)
+                updateHover(p)
+                updateChartHover(p)
+                if !renderer.scrolls.isEmpty { layerScrollMotion.hover(at: p) }
+            }
         }
         for plugin in plugins { plugin.mouseMoved(self, at: p) }
         onHostPointerMove?(p)
     }
 
     public override func mouseEntered(with event: NSEvent) {
-        let windowPoint = event.locationInWindow
-        guard trackPointerHover(at: windowPoint) else { return }
-        let p = convert(windowPoint, from: nil)
+        guard trackPointerHover(at: event.locationInWindow) else { return }
+        let p = convert(event.locationInWindow, from: nil)
         if !(tracksPointerDuringDrag && LoomView.primaryButtonDown()), !followPageHover(event, at: p) {
             leaveRustHover()
             prepareInput()

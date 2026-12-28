@@ -287,6 +287,7 @@ pub struct Effects {
     pub(super) one_sided: bool,
     pub time_offset: f64,
     pub missing: u16,
+    pub(super) loses_particles: bool,
     pub plain_shadow: f64,
     pub motions: Option<Motions>,
     pub(crate) extra: Option<Box<ExtraEffects>>,
@@ -320,6 +321,7 @@ static EMPTY_EFFECTS: Effects = Effects {
     one_sided: false,
     time_offset: 0.0,
     missing: 0,
+    loses_particles: false,
     plain_shadow: 0.0,
     motions: None,
     extra: None,
@@ -1564,6 +1566,7 @@ impl Effects {
                             extra.dust = None;
                         }
                     }
+                    found.loses_particles = found.emitter().is_none() && found.dust().is_none();
                 }
                 key::TIME_OFFSET => found.time_offset = or(value.finite(), 0.0),
                 key::SPEED => found.extra_mut().timing.get_or_insert_default().speed = or(value.finite(), 1.0),

@@ -194,7 +194,7 @@ final class TestSheet: LoomHostView, PaintedPane {
     var picture: UInt32?
     let cursor: UInt32 = 2
     var text: PaneText?
-    var edits: [PaneEdit] = []
+    var edits: [PaneEdit] = [], scrolls = true
     var log: [String] = [], heard: [UInt32] = []
     func edit(_ change: PaneEdit) { edits.append(change) }
     func place(_: CGRect, clip _: CGRect, in _: UInt32) {}
@@ -205,7 +205,7 @@ final class TestSheet: LoomHostView, PaintedPane {
         heard.append(kind)
         log.append("mouse \(kind) \(Int(p.x)),\(Int(p.y))")
     }
-    func scroll(at p: CGPoint, dx: Double, dy: Double, modifiers: UInt32) { log.append("scroll \(Int(p.x)),\(Int(p.y)) \(Int(dy))") }
+    func scroll(at p: CGPoint, dx: Double, dy: Double, modifiers: UInt32) -> Bool { log.append("scroll \(Int(p.x)),\(Int(p.y)) \(Int(dy))"); return scrolls }
 }
 
 class HostedEditorTestCase: OpenStageTestCase {

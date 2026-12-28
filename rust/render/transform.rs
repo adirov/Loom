@@ -210,7 +210,7 @@ impl Batch<'_> {
                 Command::GradientPicture(i) => self.gradient_picture(i, transform, opacity)?,
                 Command::Picture(i) => {
                     self.picture(
-                        self.list.pictures[i as usize].transformed(transform),
+                        self.sampled(i, transform.magnitude()).transformed(transform),
                         opacity,
                     )?;
                 }

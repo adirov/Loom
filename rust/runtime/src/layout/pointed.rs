@@ -91,18 +91,7 @@ impl PageLayout {
                 (paint.background, paint.has_state) = (ink, true);
             }
         }
-        if !matches!(kind, Kind::Text | Kind::Image) || !props.iter().any(|p| (HOVER_IMAGE..=PRESS_TINT).contains(&p.key)) {
-            return Ok(());
-        }
-        let Some(target) = state_target(session, instance)? else { return Ok(()) };
-        let (image, tint) = match Some(target.identity) {
-            id if id == pointed.pressed => (PRESS_IMAGE, PRESS_TINT),
-            id if id == pointed.content => (HOVER_IMAGE, HOVER_TINT),
-            _ => return Ok(()),
-        };
-        if values.truth(value(properties(session, target)?, DISABLED))? {
-            return Ok(());
-        }
+        let Some((image, tint)) = self.pointed_content(session, instance, kind, props)? else { return Ok(()) };
         if !values.text(value(props, image))?.is_empty() {
             if kind == Kind::Image {
                 self.state_images.insert(e, image);
@@ -119,6 +108,38 @@ impl PageLayout {
             }
         }
         Ok(())
+    }
+
+    fn pointed_content(&self, session: &Session<'_>, instance: &Instance, kind: Kind, props: &[EvaluatedProperty]) -> Result<Option<(u16, u16)>> {
+        let pointed = self.pointed;
+        let values = session.values();
+        if !matches!(kind, Kind::Text | Kind::Image) || !props.iter().any(|p| (HOVER_IMAGE..=PRESS_TINT).contains(&p.key)) {
+            return Ok(None);
+        }
+        let Some(target) = state_target(session, instance)? else { return Ok(None) };
+        let (image, tint) = match Some(target.identity) {
+            id if id == pointed.pressed => (PRESS_IMAGE, PRESS_TINT),
+            id if id == pointed.content => (HOVER_IMAGE, HOVER_TINT),
+            _ => return Ok(None),
+        };
+        if values.truth(value(properties(session, target)?, DISABLED))? {
+            return Ok(None);
+        }
+        Ok(Some((image, tint)))
+    }
+
+    pub fn content_override(&self, session: &Session<'_>, instance: &Instance) -> Option<(u16, Value)> {
+        if self.pointed.pressed.is_none() && self.pointed.content.is_none() {
+            return None;
+        }
+        let props = properties(session, instance).ok()?;
+        let kind = Kind::from_code(instance.kind)?;
+        let (image, tint) = self.pointed_content(session, instance, kind, props).ok()??;
+        if !session.values().text(value(props, image)).ok()?.is_empty() {
+            return (kind == Kind::Image).then(|| (29, value(props, image)));
+        }
+        let color = value(props, tint);
+        matches!(color, Value::String(_)).then_some((if kind == Kind::Image { 50 } else { 18 }, color))
     }
 
     pub(crate) fn point(&mut self, session: &Session<'_>, pointed: Pointed) -> Result<()> {

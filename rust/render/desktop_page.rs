@@ -21,6 +21,8 @@ mod desktop_rows;
 mod desktop_text;
 #[path = "desktop_text_cache.rs"]
 mod desktop_text_cache;
+#[path = "desktop_edit_menu.rs"]
+mod desktop_edit_menu;
 #[path = "desktop_tooltip.rs"]
 mod desktop_tooltip;
 #[path = "desktop_protection.rs"]
@@ -29,9 +31,10 @@ use crate::desktop::window::loom_host_active;
 use super::{Error, Presenter, Revision, Scene, Surface, TableRange, desktop_field, faded, resources};
 use loom_render::{
     bindings::{HostedRevisions, PageResources, PageScene, Prepared},
+    edit_menu::EditOffer,
     page_paint::PagePaint,
     page_text::{TextRequest, field_speech::FieldSpeech},
-    runtime::{HostedPage, Op, Snapshot, packed},
+    runtime::{HostedPage, Op, Page, Point, Snapshot, packed},
     text::Value,
 };
 
@@ -61,6 +64,7 @@ pub struct NativePage {
     tokens: desktop_tokens::Fields,
     counters: desktop_counter::Counters,
     tooltip: desktop_tooltip::Tooltip,
+    edit_menus: desktop_edit_menu::EditMenus,
     pictures: resources::NamedPictures,
     players: resources::MediaPlayers,
     slots: Vec<(u32, super::Picture)>,
@@ -298,6 +302,10 @@ impl NativePage {
         snapshot: &Snapshot<'_, '_>,
         bound: impl Fn(&str) -> bool,
     ) -> Result<(), Error> {
+        const PARTICLES: u16 = 82;
+        if snapshot.display.drawing().is_some_and(|scene| scene.missing.iter().any(|&(e, key)| key == PARTICLES && !snapshot.layout.draws_particles(e))) {
+            return Err(Error::Effect);
+        }
         self.prepare_resources(snapshot, false)
             .map_err(|(_, error)| error)?;
         if self.public.is_some() {
@@ -306,6 +314,10 @@ impl NativePage {
         let visible = protection::snapshot(snapshot, self.public.as_ref());
         Self::prepare_slots(&mut self.slots, &mut self.exits, &mut self.resources.departing_pictures, &mut self.resources.departing_before, &mut self.pictures, &mut self.players, &visible, |_| Ok(()), bound)
             .map_err(|_| Error::Resource)
+    }
+
+    pub fn open_edit_menu(&mut self, page: &mut Page<'_>, click: Point, offer: EditOffer) -> Result<(), Error> {
+        desktop_edit_menu::EditMenus::open(&mut self.paragraphs, page, click, offer)
     }
 
     pub fn field_speech(&self, snapshot: &Snapshot<'_, '_>, row: u32) -> Result<Option<FieldSpeech>, Error> {
@@ -337,7 +349,7 @@ impl NativePage {
             return Err("protected capture".into());
         }
         Self::prepare_slots(&mut self.slots, &mut self.exits, &mut self.resources.departing_pictures, &mut self.resources.departing_before, &mut self.pictures, &mut self.players, snapshot, missing, |_| false)?;
-        self.prepare_tooltip(snapshot).map_err(|error| format!("tooltip: {error:?}"))?;
+        self.prepare_overlays(snapshot).map_err(|error| format!("menus and tooltip: {error:?}"))?;
         Ok(self.resources.scene(
             snapshot,
             Prepared {
@@ -348,7 +360,8 @@ impl NativePage {
         ).with_scene_generation(self.generation()))
     }
 
-    fn prepare_tooltip(&mut self, snapshot: &Snapshot<'_, '_>) -> Result<(), Error> {
+    fn prepare_overlays(&mut self, snapshot: &Snapshot<'_, '_>) -> Result<(), Error> {
+        self.edit_menus.prepare(&mut self.resources.edit_menus, &mut self.paragraphs, snapshot)?;
         self.tooltip.prepare(&mut self.resources.tooltip, &mut self.paragraphs, snapshot)
     }
 
@@ -361,6 +374,7 @@ impl NativePage {
             .wrapping_add(self.tokens.generation)
             .wrapping_add(self.pictures.arrivals())
             .wrapping_add(self.tooltip.generation())
+            .wrapping_add(self.edit_menus.generation())
             .wrapping_add(self.players.generation())
     }
 
@@ -558,7 +572,7 @@ impl NativePage {
                             let lasts = labels.prepare(
                                 &request,
                                 layer.frame,
-                                snapshot.layout.layout.tree.nodes.get(layer.element as usize).ok_or(Error::Index)?.frame,
+                                snapshot.layout.shifted_frame(layer.element),
                                 snapshot.layout.text_morph(layer.element),
                                 snapshot.layout.is_view_moving(layer.element),
                                 (block, self.blocks.split_off(blocks_before)),
@@ -570,14 +584,16 @@ impl NativePage {
                                 snapshot.layout.text_morph_lasts(layer.element, seconds);
                             }
                         }
-                        Ok((block, _)) if field_lines.is_none() && !ranged && desktop_counter::Counters::tracked(layer, &request)? => {
+                        Ok((block, spans)) if field_lines.is_none() && !ranged && desktop_counter::Counters::tracked(layer, &request, &spans)? => {
                             self.counters.prepare(
                                 &mut self.paragraphs,
                                 &request,
                                 layer.frame,
-                                snapshot.layout.layout.tree.nodes.get(layer.element as usize).ok_or(Error::Index)?.frame,
+                                snapshot.layout.shifted_frame(layer.element).x,
                                 snapshot.layout.counter_time(),
+                                snapshot.layout.is_view_moving(layer.element),
                                 block,
+                                &spans,
                                 output,
                             )?;
                         }
@@ -819,6 +835,7 @@ impl DesktopPage {
             let stamp = (surface, Revision::from(&snapshot));
             if self.last == Some(stamp)
                 && self.root.tooltip.is_current(&snapshot)
+                && self.root.edit_menus.is_current(&snapshot)
                 && !self.root.scenes.refining()
                 && !self.root.tokens.moving
                 && self.root.players.waits(loom_host_active())
@@ -841,7 +858,7 @@ impl DesktopPage {
                 self.empty.iter().any(|s| s == name)
                     || self.children.iter().any(|(slot, _, _)| slot == name)
             })?;
-            self.root.prepare_tooltip(&snapshot)?;
+            self.root.prepare_overlays(&snapshot)?;
             let snapshot = protection::snapshot(&snapshot, self.root.public.as_ref());
             let paint = PagePaint::new(snapshot.session);
             let mut slots = Vec::new();
@@ -1116,6 +1133,20 @@ mod tests {
     extern "C" fn answer(_: char_p::Raw, _: char_p::Raw, _: f64, _: f64, _: f64, _: u32) -> HostPicture {
         ASKED.set(ASKED.get() + 1);
         READY.get()
+    }
+
+    #[test]
+    fn a_page_with_particles_that_rust_cannot_draw_is_refused() {
+        for (hex, is_drawn) in [
+            ("4c4f4f4d060002000962697274685261746501010100000000000119000152000800030a00000000070000", true),
+            ("4c4f4f4d060003000a72656e6465724d6f646508616464697469766501010100000000000119000152000800050200000000070000", false),
+        ] {
+            let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+            let surface = PageSurface { viewport: Size { width: 40., height: 40. }, ..Default::default() };
+            let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut DesktopMeasurer::new(1.)).unwrap();
+            let prepared = NativePage::default().prepare(&page.snapshot().unwrap(), |_| false);
+            assert!(if is_drawn { prepared.is_ok() } else { matches!(prepared, Err(Error::Effect)) }, "{hex}");
+        }
     }
 
     #[test]

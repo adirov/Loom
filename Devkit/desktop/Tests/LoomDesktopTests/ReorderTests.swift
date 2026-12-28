@@ -280,8 +280,11 @@ final class ReorderTests: ScreenTestCase {
         XCTAssertEqual(events, ["move 0 2"])
     }
 
-    func testAHeldChipLiftsAfterTheDelay() throws {
-        let screen = try open(Self.chips.replacingOccurrences(of: ".onMove {", with: ".onMove(hold: true) {"))
+    func testAHeldChipLiftsAfterTheDelayUnderViewsThatStopNoClick() throws {
+        let covered = try open("ZStack(alignment: .topLeading) { \(Self.chips) Rect().fillWidth().fillHeight() }")
+        press(covered, 25, 20)
+        XCTAssertNil(covered.reorder)
+        let screen = try open("ZStack(alignment: .topLeading) { \(Self.chips.replacingOccurrences(of: ".onMove {", with: ".onMove(hold: true) {")) ZStack { }.fillWidth().fillHeight() ZStack { Rect().fillWidth().fillHeight() }.fillWidth().fillHeight().hitThrough() }")
         press(screen, 25, 20)
         drag(screen, 125, 20)
         settle(screen)

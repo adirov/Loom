@@ -160,25 +160,9 @@ fn plain_layers(
                 return draw(batch, frame, layer, ops, opacity, None);
             }
             let t = transform(layer.frame, pose)?;
-            if direct_transform(t, ops) {
-                return draw(batch, frame, layer, ops, opacity, Some(t));
-            }
-            if !host::soft::loom_turn_begin() {
-                return Err(Error::Effect);
-            }
-            draw(batch, frame, layer, ops, 1., None)?;
-            if !host::soft::loom_turn_end(
-                t.a as f32,
-                t.b as f32,
-                t.c as f32,
-                t.d as f32,
-                t.tx as f32,
-                t.ty as f32,
-                opacity as f32,
-            ) {
-                draw(batch, frame, layer, ops, opacity, Some(t))?;
-            }
-            Ok(())
+            super::scene_batch::posed(batch, [layer.frame.x, layer.frame.y], t, opacity, |batch, t, opacity| {
+                draw(batch, frame, layer, ops, opacity, Some(t))
+            })
         };
         let group = alpha < 1.
             && (ops.len() > 1 || frame.has_hosted_content(layer.instance))
@@ -193,37 +177,6 @@ fn plain_layers(
         cursor += 1;
     }
     Ok(())
-}
-
-fn direct_transform(t: Affine, ops: &[Op]) -> bool {
-    t.straight() && t.a == t.d && (t.a == 1. || matches!(ops, [Op::Text { .. }]))
-}
-
-#[test]
-fn scaled_labels_use_the_font_rasterizer_only_for_uniform_zoom() {
-    let frame = super::Frame {
-        x: 8.,
-        y: 4.,
-        width: 54.,
-        height: 18.,
-    };
-    let label = Op::Text {
-        frame,
-        color: [1.; 4],
-        align: loom_render::runtime::Align::Start,
-    };
-    let image = Op::Picture { frame, radius: 0. };
-    let zoom = Affine {
-        a: 0.7,
-        d: 0.7,
-        ..Affine::IDENTITY
-    };
-    assert!(direct_transform(zoom, &[label]));
-    assert!(!direct_transform(Affine { d: 1., ..zoom }, &[label]));
-    assert!(!direct_transform(Affine { b: 0.2, ..zoom }, &[label]));
-    assert!(!direct_transform(zoom, &[image]));
-    assert!(!direct_transform(zoom, &[label, image]));
-    assert!(direct_transform(Affine::IDENTITY, &[label, image]));
 }
 
 pub(super) fn draw(

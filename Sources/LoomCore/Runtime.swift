@@ -1568,6 +1568,7 @@ public final class LoomRuntime {
     }
 
     public func refreshEnvironment() {
+        rustRefreshes = true
         guard !isPreparingLazyRowResource, !usesPlatformNodes else { return }
         refreshing = true
         let saved = beginMarks()
@@ -1657,7 +1658,7 @@ public final class LoomRuntime {
     }
 
     private var changedSlots = SlotSet(), deferredRustSlots = SlotSet(), activeSlotChanges = SlotSet(), rustDirtySlots = SlotSet(), rustFullSlots = SlotSet()
-    private var rustSyncing = false, rustListOps: [(slot: Int, field: String?, ops: [Value])] = []
+    private var rustSyncing = false, rustRefreshes = false, rustListOps: [(slot: Int, field: String?, ops: [Value])] = []
     package var deferLazyForRust = false
     private var deferredLazyLists: [Element] = [], pendingHydrateLazy: [Element] = []
     private var slotNodes: [Int: Int] = [:]
@@ -2003,6 +2004,22 @@ public final class LoomRuntime {
         mark(e, .children, sameRowOrder: true)
         addDepsUp(e, from: row)
         noteLazyRowWindow(e)
+        return row
+    }
+
+    package func borrowRow(_ e: Element, row i: Int) -> Element? {
+        guard e.lazyRows?.isEmpty == true else { return realize(e, row: i) }
+        let node = nodes[Int(e.node)], kept = pending
+        guard !isPreparingLazyRowResource, let item = forEachItem(e, node: node, at: i) else { return nil }
+        meterEnter()
+        defer { pending = kept; meterLeave() }
+        let row = Element(node: e.node, kind: .group, scope: rowScope(e, node: node, item: item, index: i))
+        row.parent = e
+        row.key = rowKey(node, scope: row.scope, item: item)
+        liveElements += 1
+        row.children = buildElements(node.children) { instantiate($0, scope: row.scope, parent: row) }
+        dropGeometryTargets(in: row)
+        liveElements -= unregisterSubtree(row)
         return row
     }
 
@@ -4918,14 +4935,13 @@ public final class LoomRuntime {
     package var hasPendingTreeChanges: Bool { pending.needsLayout || !pending.changed.isEmpty || !valueChanges.isEmpty || !retiringLazyRows.isEmpty || !pendingHydrateLazy.isEmpty }
     package var hasDeferredRust: Bool { usesPlatformNodes || !deferredRustSlots.isEmpty || !deferredLazyLists.isEmpty }
 
-    package func setRustSync(_ on: Bool) { rustSyncing = on && pageSession == nil; rustDirtySlots = SlotSet(); rustFullSlots = SlotSet(); rustListOps.removeAll(keepingCapacity: true) }
+    package func setRustSync(_ on: Bool) { rustSyncing = on && pageSession == nil; rustRefreshes = false; rustDirtySlots = SlotSet(); rustFullSlots = SlotSet(); rustListOps.removeAll(keepingCapacity: true) }
 
     package func takeRustEvents() -> [Value] {
-        guard !rustDirtySlots.isEmpty else { return [] }
-        var events = rustListOps.compactMap { rustFullSlots.contains($0.slot) ? nil : Value.list([.int(7), .int($0.slot), $0.field.map(Value.string) ?? .null, .null, .list($0.ops)]) }
-        for slot in rustFullSlots.slots where slot < slots.count { events.append(.list([.int(0), .int(slot), slots[slot]])) }
-        rustDirtySlots = SlotSet(); rustFullSlots = SlotSet(); rustListOps.removeAll(keepingCapacity: true)
-        return events
+        guard rustRefreshes || !rustDirtySlots.isEmpty else { return [] }
+        defer { setRustSync(rustSyncing) }
+        let edits = rustListOps.compactMap { rustFullSlots.contains($0.slot) ? nil : Value.list([.int(7), .int($0.slot), $0.field.map(Value.string) ?? .null, .null, .list($0.ops)]) }
+        return edits + rustFullSlots.slots.filter(slots.indices.contains).map { .list([.int(0), .int($0), slots[$0]]) } + (rustRefreshes ? [.list([.int(10)])] : [])
     }
 
     package func deferFlushForRust() {

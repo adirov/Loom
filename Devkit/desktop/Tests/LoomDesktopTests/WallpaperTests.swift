@@ -265,7 +265,7 @@ final class WallpaperTests: XCTestCase {
             let hosted = try patterned(", pattern: \"app:stars\"" + options) { screen in
                 let images = screen.images
                 guard case let .bitmap(id, scale)? = images.art("stars") else { return XCTFail("The picture isn't a bitmap") }
-                images.hostHandles = { $0 == "app:stars" }
+                images.asksHost = { $0 == "app:stars" }
                 images.host = { name, size in
                     asked.append(size)
                     return name == "app:stars" ? HostPicture(id: id, scale: scale) : nil
@@ -274,7 +274,7 @@ final class WallpaperTests: XCTestCase {
             XCTAssertFalse(asked.isEmpty)
             XCTAssertEqual(hosted, try patterned(", pattern: \"stars\"" + options), options)
         }
-        let pending = try patterned(", pattern: \"app:stars\"") { $0.images.hostHandles = { $0 == "app:stars" } }
+        let pending = try patterned(", pattern: \"app:stars\"") { $0.images.asksHost = { $0 == "app:stars" } }
         XCTAssertEqual(pending, try patterned(""))
     }
 

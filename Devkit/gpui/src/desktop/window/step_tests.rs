@@ -1314,3 +1314,118 @@ fn scrolled_texts_show_what_a_whole_frame_shows() {
         }
     }
 }
+
+const BESIDE: usize = 60;
+
+fn beside_a_list(rows: std::ops::Range<i32>, by: f32) -> Vec<Part> {
+    let beside = (0..BESIDE).map(|at| Part::Block([(at % 4) as f32 * 9., (at / 4) as f32 * 5., 8., 4.], 1., 0x3390ec80));
+    let rows = rows.flat_map(|row| (0..6).map(move |at| Part::Block([40. + at as f32 * 13., row as f32 * 7. + by, 12., 6.], 1., 0x34c75960 + row.rem_euclid(10) as u32 * 16)));
+    let above = [Part::Shadow([40., 2., 78., 12.], 0x00000060), Part::Block([40., 2., 78., 12.], 4., 0xffffffc0), Part::Line([44., 6., 30., 2.], 0xff3b30ff)];
+    beside.chain(rows).chain(above).collect()
+}
+
+#[test]
+fn a_list_that_scrolls_paints_only_itself() {
+    let _guard = exclusive();
+    for scale in [1., 1.5, 2.] {
+        let lists: Vec<_> = (0..24).map(|step| beside_a_list(-step / 7..13 - step / 7, step as f32 * 1.25)).collect();
+        let shots: Vec<_> = lists.iter().map(|list| whole(list, scale)).collect();
+        PARTS.set(lists[0].clone());
+        let mut stand = Stand::new(Content::Parts, scale);
+        let counts: Vec<_> = (1..lists.len()).map(|step| {
+            let count = stand.change(&lists[step]);
+            assert!(stand.pixels() == shots[step], "step {step} at {scale}");
+            count
+        }).collect();
+        assert!(counts[0] > 78 + BESIDE && counts[1..].iter().all(|count| *count <= 80), "{counts:?}");
+    }
+}
+
+#[test]
+fn a_blinking_block_in_a_list_paints_only_itself_soon_after_the_list_stands_still() {
+    let _guard = exclusive();
+    let list = |by: f32, shown: bool| {
+        let mut parts = beside_a_list(0..13, by);
+        parts.insert(BESIDE + 39, Part::Block([60., 50. + by, 2., 6.], 0., if shown { 0xff0000ff } else { 0x00ff00ff }));
+        parts
+    };
+    let shots = [false, true].map(|shown| whole(&list(4., shown), 1.));
+    PARTS.set(list(0., false));
+    let mut stand = Stand::new(Content::Parts, 1.);
+    for by in 1..5 {
+        stand.change(&list(by as f32, false));
+    }
+    let counts: Vec<_> = (0..20).map(|blink| {
+        let count = stand.change(&list(4., blink % 2 == 0));
+        assert!(stand.pixels() == shots[usize::from(blink % 2 == 0)], "blink {blink}");
+        count
+    }).collect();
+    assert!(counts[12..].iter().all(|count| *count <= 2), "{counts:?}");
+}
+
+#[test]
+fn a_list_that_scrolls_and_changes_shows_what_a_whole_frame_shows() {
+    let _guard = exclusive();
+    let mut seed = 0x2545_f491_u32;
+    let mut next = move |most: u32| {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed % most
+    };
+    let mut kept = 0;
+    for scale in [1., 1.25, 2.] {
+        let (mut first, mut count, mut by, mut blink) = (0, 12, 0., 0);
+        let mut lists = vec![beside_a_list(0..12, 0.)];
+        for _ in 0..120 {
+            match next(12) {
+                0 => first -= next(3) as i32,
+                1 => count = 4 + next(14) as i32,
+                2 => blink = next(4),
+                3 | 4 => {}
+                _ => by = (by + next(9) as f32 * 0.75 - 2.) % 40.,
+            }
+            let mut parts = beside_a_list(first..first + count, by);
+            for at in 0..blink as usize {
+                parts[7 + at * 11] = [Part::Faded, Part::Mixed([2., 20., 20., 20.], 0x80ff80ff), Part::Gradient([2., 40., 30., 9.], 90., 0xff0000ff, 0x00ff00ff, None)][at];
+            }
+            lists.push(parts);
+        }
+        PARTS.set(lists[0].clone());
+        let mut stand = Stand::new(Content::Parts, scale);
+        let shown: Vec<_> = lists.iter().map(|parts| {
+            kept += usize::from(stand.change(parts) + BESIDE / 2 < parts.len());
+            stand.pixels()
+        }).collect();
+        drop(stand);
+        for (step, (parts, pixels)) in lists.iter().zip(shown).enumerate() {
+            assert!(pixels == whole(parts, scale), "step {step} at {scale}");
+        }
+    }
+    assert!(kept > 200, "{kept}");
+}
+
+#[test]
+fn a_scrolled_list_beside_kept_parts_keeps_its_ready_lines() {
+    let _guard = exclusive();
+    let beside: Vec<Part> = (0..56).map(|at| Part::Block([at as f32 * 2., 2., 1., 5.], 0., 0x3390ec80)).collect();
+    let rows: Vec<_> = (0..12).map(|row| (row % WORDS.len(), 10.3, 1., 0)).collect();
+    let parts = |down: f32| [&beside[..], &list(&rows, down)].concat();
+    for scale in [1., 1.5, 2.] {
+        let steps = [12., 13., 14.5, 11.25, 10., 9.5];
+        let shots = steps.map(|down| whole(&parts(down), scale));
+        PARTS.set(parts(steps[0]));
+        let mut stand = Stand::new(Content::Parts, scale);
+        let mut ready = 0;
+        for (step, down) in steps.into_iter().enumerate().skip(1) {
+            let before = text::prepared_lines();
+            let count = stand.change(&parts(down));
+            assert!(stand.pixels() == shots[step], "step {step} at {scale}");
+            if step > 2 {
+                assert!(count <= 26, "{count} in step {step} at {scale}");
+                ready += usize::from(text::prepared_lines() == before);
+            }
+        }
+        assert!(ready >= 2, "{ready} at {scale}");
+    }
+}

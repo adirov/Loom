@@ -68,6 +68,7 @@ pub mod effects;
 pub mod follow;
 pub mod letter_morph;
 pub mod menu;
+pub mod menu_bubble;
 pub mod modal;
 pub mod pages;
 pub mod placement;

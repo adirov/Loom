@@ -33,6 +33,18 @@ public protocol LoomDocumentModalContent: AnyObject {
     func modalFirstResponder() -> LoomFocusTarget?
 }
 
+public extension LoomDocumentModalContent {
+    func modalAttach(_ modal: LoomDocumentModal?, window: LoomHostWindow) {}
+    func modalLoad() {}
+    func modalWhenReady(_ ready: @escaping () -> Void) -> () -> Void { ready(); return {} }
+    func modalWillAppear() {}
+    func modalDidAppear(_ animated: Bool) {}
+    func modalWillDisappear() {}
+    func modalDidDisappear() {}
+    func modalMeasure(_ size: CGSize) {}
+    func modalDidResize(_ size: CGSize, animated: Bool) {}
+}
+
 extension LoomDocumentModal {
     public struct Chrome {
         public var document: Document
@@ -181,12 +193,6 @@ extension LoomDocumentModal {
     }
 }
 
-extension LoomDocumentModal.Bindings {
-    mutating func respond(with content: LoomDocumentModalContent) {
-        responder = { [weak content] in content?.modalFirstResponder() as? LoomPlatformResponder }
-    }
-}
-
 public final class LoomDocumentModal: NSObject {
     public static var host = Host()
     public static let stackDidChange = Notification.Name("ModalStackDidChange")
@@ -262,7 +268,7 @@ public final class LoomDocumentModal: NSObject {
         }
         var keys = Bindings(any: handler("any"), escape: handler("escape"), enter: handler("enter"), pointer: handler("pointer"))
         if bindingConfig.responder {
-            keys.respond(with: content)
+            keys.responder = { [weak content] in content?.modalFirstResponder() as? LoomPlatformResponder }
         }
         Self.host.bind(stage.window, self, keys, content)
         Self.stack.push(self)
@@ -277,6 +283,8 @@ public final class LoomDocumentModal: NSObject {
 
     public func route(_ event: String, _ args: [Value] = []) -> KeyResult {
         guard let content else { return .invokeNext }
+        let mayCancel = !isClosing && ["escape", "background", "cancel"].contains(event)
+        defer { if mayCancel, isClosing, previousFocus != nil { cancel() } }
         return Self.route(event, traits: content.modalTraits, isClosing: isClosing, footer: rootView.value("footer")) {
             content.modalPerform($0, args, in: self)
         }
@@ -314,6 +322,17 @@ public final class LoomDocumentModal: NSObject {
         guard stage.window.isKeyWindow, canReturnFocus, let previousOwner, Self.focusOwner(focus.host) === previousOwner,
               let target = focus.target(in: stage.window, allowing: { activeModal?.contains($0) ?? true }) else { return }
         stage.focus(target)
+    }
+
+    private func cancel() {
+        Self.host.unbind(stage.window, self)
+        bindClosing { .invoked }
+        returnFocus()
+    }
+
+    private func bindClosing(enter: (() -> KeyResult)? = nil) {
+        guard let content else { return }
+        Self.host.bind(stage.window, self, Bindings(enter: enter, closingPress: { [weak self] in self?.finishClosing() }), content)
     }
 
     private func detach() {
@@ -401,10 +420,8 @@ public final class LoomDocumentModal: NSObject {
         guard let closing = Closing(dismissKind, isClosing: &isClosing) else { return }
         if activeModal !== self || !canReturnFocus { previousFocus = nil }
         closing.begin(readiness: readiness, unbind: { Self.host.unbind(stage.window, self) },
-                      passive: rootView.isPassivePreview, bindClosingPress: {
-            guard let content else { return }
-            Self.host.bind(stage.window, self, Bindings(closingPress: { [weak self] in self?.finishClosing() }), content)
-        }, willDisappear: { content?.modalWillDisappear() }, unregister: unregister, before: before)
+                      passive: rootView.isPassivePreview, bindClosingPress: { bindClosing() },
+                      willDisappear: { content?.modalWillDisappear() }, unregister: unregister, before: before)
         let background = rootView
         let plan = closing.landing(traits: content?.modalTraits, animated: animated, reduced: Self.host.reduceMotion(),
                                    layerMotion: layerMotion, hasSource: stage.hasSource, hasRegion: stage.hasRegion)
@@ -444,30 +461,23 @@ public final class LoomDocumentModal: NSObject {
             return
         }
         let action = LoomDocumentModalDismissAction.decide(isLiveLandingSource: stage.held is LoomMorphLiveLandingSource, heldRegionLands: heldRegionLands, dismissal: closing.kind, layerMotion: layerMotion)
-        let backgroundAction: LoomDocumentModalDismissAction.Background
-        let flight: LoomDocumentModalDismissAction.Flight
-        switch action {
-        case let .cancelLiveMorph(background, selectedFlight):
+        let (backgroundAction, flight) = switch action {
+        case let .cancelLiveMorph(background, flight), let .animate(background, flight): (background, flight)
+        }
+        if case .cancelLiveMorph = action {
             morph?.cancel()
             morph = nil
-            backgroundAction = background
-            flight = selectedFlight
-        case let .animate(background, selectedFlight):
-            backgroundAction = background
-            flight = selectedFlight
         }
         releaseSource()
+        let leave = { [weak self, weak background] in
+            background?.view.removeFromSuperview()
+            self?.detach()
+        }
         switch backgroundAction {
         case let .delayed(duration):
-            DispatchQueue.main.asyncAfter(deadline: .now() + Double(duration)) { [weak self, weak background] in
-                background?.view.removeFromSuperview()
-                self?.detach()
-            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(duration), execute: leave)
         case let .common(motion):
-            background.play("dismiss", [.string("common"), motion.map(Value.double) ?? .null], moving: [.chrome, .box], holdsLastFrame: true) { [weak self, weak background] in
-                background?.view.removeFromSuperview()
-                self?.detach()
-            }
+            background.play("dismiss", [.string("common"), motion.map(Value.double) ?? .null], moving: [.chrome, .box], holdsLastFrame: true, completion: leave)
         }
         switch flight {
         case .none: break

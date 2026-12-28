@@ -13,6 +13,7 @@ typedef NS_ENUM(uint32_t, LoomMacResource) {
 };
 
 id LoomMacPaintImage(CGImageRef _Nullable image, CGFloat scale, CALayerContentsGravity gravity, BOOL clips, CGRect center, BOOL antialiased);
+id LoomMacPaintPair(CGImageRef _Nullable image, CGFloat scale, CGImageRef _Nullable overlay, CGFloat overlayScale);
 id LoomMacPaintDeferred(NSInteger job, CGFloat scale, CALayerContentsGravity gravity);
 typedef id _Nullable (^LoomMacLayerPaint)(CALayer *layer, id _Nullable kept);
 id LoomMacPaintGrown(CGFloat scale, CALayerContentsGravity gravity, LoomMacLayerPaint paint);
@@ -25,6 +26,7 @@ id LoomMacPaintGrown(CGFloat scale, CALayerContentsGravity gravity, LoomMacLayer
 @property (nonatomic, copy, nullable) void (^sceneModel)(NSString *name, void (^complete)(NSData *_Nullable payload));
 @property (nonatomic, copy, nullable) void (^sceneChanged)(void);
 @property (nonatomic, copy, nullable) void (^maskImage)(NSString *name, void (NS_NOESCAPE ^use)(CGImageRef image));
+@property (nonatomic, copy, nullable) void (^gradientSpace)(CAGradientLayer *layer, NSString *_Nullable name, NSInteger samples, NSNumber *_Nullable sampleAt);
 @property (nonatomic, copy, nullable) void (^wallpaperImage)(NSString *name, void (NS_NOESCAPE ^use)(CGImageRef image));
 @property (nonatomic, copy, nullable) CALayer *_Nullable (^shaderSource)(CALayer *resource);
 @property (nonatomic, readonly, nullable) NSString *fallbackReason;

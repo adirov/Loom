@@ -25,13 +25,12 @@ public final class HostWebViews: LinuxWebHost {
         return HostWebViews(helper: helper, folder: folder.path)
     }
 
-    private lazy var hasStarted = HostWebEngine.shared.start(helper)
-    var isAvailable: Bool { hasStarted }
+    private(set) lazy var isAvailable = HostWebEngine.shared.start(helper)
 
     var views: PlatformWebViews { LinuxWebViews(host: self, deliver: HostMainQueue.async) }
 
     public func open(_ setup: PlatformWebViewSetup, client: LinuxWebPageClient) -> LinuxWebPage? {
-        HostWebEngine.shared.start(helper) ? HostWebPage(options(setup), pane: Self.makePane(), client: client) : nil
+        HostWebEngine.shared.start(helper) ? HostWebPage(options(setup), scrolls: setup.scrollsVertically, pane: Self.makePane(), client: client) : nil
     }
 
     private func options(_ setup: PlatformWebViewSetup) -> [String: Any] {

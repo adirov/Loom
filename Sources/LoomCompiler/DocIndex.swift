@@ -1,4 +1,5 @@
 import Foundation
+import LoomGeometry
 
 public struct LoomDocSection: Equatable {
     public var id: String
@@ -526,15 +527,8 @@ public final class LoomDocIndex {
     }
 
     private static func containsPosting(_ list: [Posting], section: Int32) -> Bool {
-        var low = 0
-        var high = list.count
-        while low < high {
-            let mid = low + (high - low) / 2
-            let candidate = list[mid].section
-            if candidate == section { return true }
-            if candidate < section { low = mid + 1 } else { high = mid }
-        }
-        return false
+        let index = list.prefixEnd { $0.section < section }
+        return index < list.count && list[index].section == section
     }
 
     func phraseBonus(_ index: Int, _ terms: [LoomDocText.QueryTerm], _ row: [Double]) -> Double {

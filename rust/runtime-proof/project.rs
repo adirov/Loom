@@ -1156,6 +1156,7 @@ impl Report {
                             access: &[],
                             viewport: size,
                             tooltip,
+                            edit_menus: Default::default(),
                         });
                     }
                     let want = Reference::parse(&text, self.index)?;

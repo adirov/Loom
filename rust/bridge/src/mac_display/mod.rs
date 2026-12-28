@@ -22,6 +22,7 @@ mod leaving;
 mod places;
 mod slide;
 mod tree;
+mod vectors;
 pub(crate) use slide::{inside, slide};
 use places::Change;
 use tree::{Place, Tree};
@@ -194,6 +195,7 @@ struct Presenter {
     panels: panels::Panels,
     in_panel: bool,
     scene: Scene,
+    vectors: vectors::Cache,
     reason: String,
     spare: Tree,
     counts: Map<(u64, u32), u32>,
@@ -1551,7 +1553,10 @@ impl Presenter {
                     use loom_runtime::display::{GradientShape, Shape};
                     let source = scene.gradients.get(gradient as usize)?;
                     let mut stops = tree.take_stops();
-                    let shape = if let Some((paint, theme)) = s.layout.gradient_paint(cmd.element) {
+                    let binding = if source.stops.count == 0 { s.layout.gradient_space(cmd.element) } else { None };
+                    let shape = if binding.is_some() {
+                        Shape::Axial { start: [0.5, 0.], end: [0.5, 1.] }
+                    } else if let Some((paint, theme)) = s.layout.gradient_paint(cmd.element) {
                         stops.extend(paint.stops.iter().map(|&(position, ink)| {
                             let [r, g, b, a] = theme.color(ink, "clear");
                             [position, r, g, b, a]
@@ -1621,6 +1626,12 @@ impl Presenter {
                     style.shell(shell);
                     if path_corners {
                         style.flags |= 8;
+                    }
+                    if let Some((name, samples, at)) = binding {
+                        node.name = name.to_owned();
+                        style.flags |= 2 | (u32::from(at.is_some()) << 2);
+                        style.args[4] = samples as f64;
+                        style.args[5] = at.unwrap_or_default();
                     }
                     style.args[..4].copy_from_slice(&[start[0], start[1], end[0], end[1]]);
                 }
@@ -2369,6 +2380,15 @@ impl Presenter {
                                 node.name = slot.source.into_owned();
                             } else {
                                 style.kind = 10;
+                                let values = s.session.values();
+                                if loom_render::page_paint::checkmark_name(values, props).is_some() {
+                                    style.flags |= 128;
+                                    if values.double(last(30)).unwrap_or_default() != 0. {
+                                        style.flags |= 256;
+                                    }
+                                    node.operands = tree.take_operands();
+                                    node.operands.extend([0.2, 0.2, 5., 900., 88., loom_motion::PRESS_DURATION]);
+                                }
                                 if let Some((_, opacity)) = fill_opacity.take().filter(|(index, _)| *index == i) {
                                     style.flags |= 64;
                                     style.args[0] = opacity;
@@ -2387,10 +2407,26 @@ impl Presenter {
                                 self.reason = format!("Unsupported moving stroke of a vector at element {}", cmd.element);
                                 return None;
                             }
-                            style.kind = 12;
-                            style.rect(snap_frame(frame));
-                            style.args[0] = picture as f64;
-                            style.color = tint.unwrap_or(color);
+                            let frame = snap_frame(frame);
+                            style.rect(frame);
+                            if !s.session.values().truth(last(113)).unwrap_or(false)
+                                && let Some(layers) = self.vectors.layers(&s, cmd.element, op, frame)
+                            {
+                                style.kind = 4;
+                                node.children = tree.take_children();
+                                for mut path in layers.iter().cloned() {
+                                    path.identity = node.identity;
+                                    path.instance = node.instance;
+                                    path.style.rect(frame);
+                                    let (place, id) = reserve(node.identity, path.style.kind)?;
+                                    node.children.push(id);
+                                    tree.add(id, path, place);
+                                }
+                            } else {
+                                style.kind = 12;
+                                style.args[0] = picture as f64;
+                                style.color = tint.unwrap_or(color);
+                            }
                         }
                         Op::Corners { .. } | Op::Stroke { .. } => {
                             self.reason = format!(

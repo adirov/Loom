@@ -62,6 +62,10 @@ impl CounterLine {
         })
     }
 
+    pub fn moved(self, by: f64) -> Self {
+        Self { origin: self.origin + by, ..self }
+    }
+
     fn pieces(&self) -> Vec<Piece> {
         self.segments
             .iter()

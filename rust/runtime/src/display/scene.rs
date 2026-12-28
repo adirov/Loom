@@ -128,7 +128,7 @@ pub enum Effect {
 
 impl Effect {
     pub fn is_look(&self) -> bool {
-        matches!(self, Self::Project { .. } | Self::AlphaFilter(_) | Self::Opacity(_) | Self::Blur(_) | Self::Shader { .. } | Self::Shadow { .. } | Self::Mask { .. })
+        matches!(self, Self::Project { .. } | Self::Mix(_) | Self::AlphaFilter(_) | Self::Opacity(_) | Self::Blur(_) | Self::Shader { .. } | Self::Shadow { .. } | Self::Mask { .. })
     }
 }
 
@@ -1065,7 +1065,7 @@ impl PageLayout {
         } else if into.exits.holds_items() {
             into.exits.clear();
         }
-        self.partings.drawn(track_exits, into.exits.is_leaving());
+        self.finish_partings(track_exits, into.exits.is_leaving(), viewport);
         self.movers.updates.end();
         self.movers.naps.close();
         if into.last.commands.capacity() / 4 > into.commands.len().max(256) {
@@ -1310,8 +1310,8 @@ impl PageLayout {
     }
 
     fn shows_blank(&self, e: u32, kind: Kind, frame: Frame, clip: Frame) -> bool {
-        kind == Kind::Text && empty(frame) && !self.native_loops && self.text_morphing()
-            && self.text_morph(e).is_some() && touches_margin(frame, clip, 0.)
+        kind == Kind::Text && empty(frame) && !self.native_loops
+            && (self.text_morphing() && self.text_morph(e).is_some() || self.counters.rolls(e)) && touches_margin(frame, clip, 0.)
     }
 
     pub fn mask_operand(&self, element: u32) -> Option<&MaskOperand> {
@@ -1350,7 +1350,7 @@ impl PageLayout {
             && self.effects.get(&element).is_none_or(|fx| {
                 fx.shadow.is_none() && fx.plain_shadow <= 0. && fx.path().is_none() && fx.sides().is_none()
                     && !fx.has_gradient && fx.backdrop().is_none() && fx.glass().is_none() && fx.shader().is_none() && fx.mixing.is_none()
-                    && fx.emitter().is_none() && !matches!(fx.missing, key::BACKDROP | key::PARTICLES)
+                    && fx.emitter().is_none() && !fx.loses_particles && !matches!(fx.missing, key::BACKDROP | key::PARTICLES)
             })
     }
 
@@ -1499,6 +1499,10 @@ impl PageLayout {
             e = parent.parent;
         }
         Some(base)
+    }
+
+    pub fn gradient_space(&self, element: u32) -> Option<(&str, usize, Option<f64>)> {
+        Some(self.effects.get(&element)?.spaced()?.binding())
     }
 
     pub fn gradient_paint(&self, element: u32) -> Option<(&Shades, &super::Theme)> {
@@ -2542,6 +2546,9 @@ impl Traversal<'_> {
                 if effects.missing != 0 && !(displacement && pen.into.native_loops && effects.missing == key::BACKDROP) {
                     pen.into.missing.push((e, effects.missing));
                 }
+                if effects.loses_particles && effects.missing != key::PARTICLES {
+                    pen.into.missing.push((e, key::PARTICLES));
+                }
             }
         }
         let clips = self.clips_children_with(e, kind, effects);
@@ -2570,7 +2577,7 @@ impl Traversal<'_> {
                 pen.close(body);
             }
         }
-        let emits_particles = seen && is_plain(kind) && effects.is_some_and(|fx| fx.missing == key::PARTICLES || fx.emitter().as_ref().is_some_and(|emitter| !emitter.is_plain()));
+        let emits_particles = seen && is_plain(kind) && effects.is_some_and(|fx| fx.loses_particles || fx.missing == key::PARTICLES || fx.emitter().as_ref().is_some_and(|emitter| !emitter.is_plain()));
         let mut next = if clips { self.seen_through(e, clip, frame) } else { clip };
         if effects.is_some_and(|fx| fx.bends_bottom) {
             next = seen_in_bend(next, frame);
@@ -3980,7 +3987,7 @@ impl PageLayout {
                 let color = pen.into.pickers.of(self.view(e)).show(text);
                 return super::color_picker::draw(color, frame, pen);
             }
-            if kind == Kind::Image && let Some(on) = effects.checkmark {
+            if kind == Kind::Image && !pen.into.native_loops && let Some(on) = effects.checkmark {
                 let mark = pen.into.checkmarks.entry(self.identity(e)).or_default();
                 if mark.update(on, self.movers.loops()) { pen.again(FRAME); }
             }

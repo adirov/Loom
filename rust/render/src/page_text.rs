@@ -906,7 +906,7 @@ impl PageText {
                     session_revision,
                     reused_row,
                     frame,
-                    local: node.frame,
+                    local: s.layout.shifted_frame(layer.element),
                     inner,
                     color,
                     alignment: align,

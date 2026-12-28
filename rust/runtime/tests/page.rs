@@ -1413,3 +1413,56 @@ fn only_a_readable_field_with_several_lines_keeps_marks_and_only_for_its_own_tex
         assert_eq!(shown(&[], Some(&[])), (None, false));
     }
 }
+
+#[test]
+fn keys_and_text_reach_the_focused_field() {
+    use loom_runtime::controls::{
+        batch::{Input, TimedInput},
+        input_keys::System,
+        typing::{Rows, Segmented, Typed},
+    };
+    let hex = include_str!("fixtures/field-suffix.txt").trim_end();
+    let data: Vec<u8> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
+    let mut host = Host::default();
+    let mut surface = surface();
+    surface.now = 1.;
+    let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface, &mut host).unwrap();
+    let view = page.snapshot().unwrap();
+    let instance = view.session.instances().iter().position(|i| i.kind == 9).unwrap() as u32;
+    let started = view.layout.content(view.session, instance).unwrap().0;
+    page.step_inputs(
+        &[],
+        &[TimedInput { time: surface.now, event: Input::Focus(Some(instance)) }],
+        surface,
+        &mut host,
+        |_, _, _| unreachable!(),
+    )
+    .unwrap();
+    let rules = Segmented(|text| {
+        let mut ends: Vec<usize> = text.char_indices().skip(1).map(|c| c.0).collect();
+        ends.push(text.len());
+        ends
+    });
+    let rows = Rows::default();
+    let key = |code| Typed::Key { code, letter: None, flags: 0 };
+    for (input, text, caret) in [
+        (Typed::Text("é"), format!("{started}é"), 1),
+        (Typed::Text("Я"), format!("{started}éЯ"), 2),
+        (key(123), format!("{started}éЯ"), 1),
+        (key(51), format!("{started}Я"), 0),
+        (Typed::Marked { text: "ni", start: 2, end: 2 }, format!("{started}Я"), 2),
+        (Typed::Text("你"), format!("{started}你Я"), 1),
+    ] {
+        let outcome = page.type_into(input, &rules, &rows, System::Linux, surface, &mut host).unwrap();
+        assert!(outcome.handled, "{input:?}");
+        let view = page.snapshot().unwrap();
+        assert_eq!(view.layout.content(view.session, instance).unwrap().0, text, "{input:?}");
+        let edit = &view.layout.active_field(instance).unwrap().edit;
+        assert_eq!(edit.caret(), started.encode_utf16().count() + caret, "{input:?}");
+    }
+    let enter = page.type_into(key(36), &rules, &rows, System::Linux, surface, &mut host).unwrap();
+    assert!(!enter.handled);
+}

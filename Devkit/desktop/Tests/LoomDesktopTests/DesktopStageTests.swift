@@ -576,11 +576,12 @@ final class DesktopStageTests: LayerWindowTestCase {
         mouse(0, 80, 30, 1, 0, 0)
         mouse(2, 80, 30, 0, 1, 0)
         XCTAssertEqual(sheet.log, ["mouse 1 5,10", "mouse 0 70,10", "mouse 2 70,10"])
-        sheet.log = []
+        (sheet.log, sheet.scrolls) = ([], false)
         mouse(1, 80, 30, 0, 1, 0)
         scroll(80, 30, 0, -40, false)
         XCTAssertEqual(sheet.log, ["mouse 3 70,10", "blur"])
         XCTAssertNil(window.focusTarget)
+        XCTAssertFalse(stage.scrollsPane(at: CGPoint(x: 15, y: 30), dx: 0, dy: -40, modifiers: 0))
     }
 
     func testTheWindowHearsAPressOnAPaneFirstAndCanKeepIt() throws {
@@ -797,16 +798,8 @@ final class DesktopStageTests: LayerWindowTestCase {
         func modalChrome(bounds: CGSize) -> LoomDocumentModal.Chrome {
             .init(document: chrome, state: ["requested": LoomDocumentModal.requested(modalSize), "bw": .double(bounds.width), "bh": .double(bounds.height)], context: document.context)
         }
-        func modalAttach(_ modal: LoomDocumentModal?, window: LoomHostWindow) {}
-        func modalLoad() {}
-        func modalWhenReady(_ ready: @escaping () -> Void) -> () -> Void { ready(); return {} }
-        func modalWillAppear() {}
-        func modalDidAppear(_ animated: Bool) {}
-        func modalWillDisappear() {}
-        func modalDidDisappear() {}
         func modalMeasure(_ size: CGSize) { filling?.resize(to: size, animated: false) }
         func modalLayout(_ frame: CGRect, duration: Double?, curve: String) { document.frame = frame }
-        func modalDidResize(_ size: CGSize, animated: Bool) {}
         func modalPerform(_ action: String, _ arguments: [Value], in modal: LoomDocumentModal) -> LoomDocumentModal.KeyResult? {
             guard action == "askEscape" else { return nil }
             modal.dismiss()

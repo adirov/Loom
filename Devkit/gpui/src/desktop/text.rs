@@ -136,11 +136,11 @@ struct Line {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LoomTextGlyph {
-    left: f32,
-    right: f32,
-    start: u32,
-    glyphs: u32,
-    backwards: bool,
+    pub(crate) left: f32,
+    pub(crate) right: f32,
+    pub(crate) start: u32,
+    pub(crate) glyphs: u32,
+    pub(crate) backwards: bool,
     emoji: bool,
 }
 

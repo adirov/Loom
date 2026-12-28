@@ -255,6 +255,7 @@ final class PointerGestureTests: XCTestCase {
         XCTAssertFalse(host.gestureMouseDragged(CGPoint(x: 80, y: 50)))
         XCTAssertFalse(host.gestureMouseUp(CGPoint(x: 80, y: 50)))
         host.pressEnd(at: b)
+        XCTAssertNil(host.gestures.press)
         XCTAssertEqual(host.list("log"), ["p", "d", "s", "other", "other"])
     }
 }

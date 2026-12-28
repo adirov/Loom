@@ -105,11 +105,7 @@ struct LoomSpanStorage: Equatable {
     }
 
     private mutating func split(at offset: Int) -> Int {
-        var low = 0, high = spans.count
-        while low < high {
-            let mid = (low + high) / 2
-            if spans[mid].start < offset { low = mid + 1 } else { high = mid }
-        }
+        let low = spans.prefixEnd { $0.start < offset }
         if offset < length && (low == spans.count || spans[low].start != offset) {
             spans.insert((offset, spans[low - 1].fields), at: low)
         }
@@ -127,10 +123,18 @@ struct LoomSpanStorage: Equatable {
         for i in spans.indices { spans[i].fields.removeValue(forKey: .strikethroughStyle) }
     }
 
+    private static func matches(_ a: Fields, _ b: Fields) -> Bool {
+        a.count == b.count && a.allSatisfy { key, value in
+            guard let other = b[key] else { return false }
+            if let value = value as? LoomAttributeValue, let other = other as? LoomAttributeValue { return other.isEqual(value) }
+            return ([key: value] as NSDictionary).isEqual([key: other] as NSDictionary)
+        }
+    }
+
     private func endOfRun(_ i: inout Int) -> Int {
         let fields = spans[i].fields
         i += 1
-        while i < spans.count && (fields as NSDictionary).isEqual(spans[i].fields as NSDictionary) { i += 1 }
+        while i < spans.count && Self.matches(fields, spans[i].fields) { i += 1 }
         return i < spans.count ? spans[i].start : length
     }
 
@@ -138,8 +142,7 @@ struct LoomSpanStorage: Equatable {
         guard a.string.utf16.elementsEqual(b.string.utf16) else { return false }
         var i = 0, j = 0
         while i < a.spans.count && j < b.spans.count {
-            guard (a.spans[i].fields as NSDictionary).isEqual(b.spans[j].fields as NSDictionary),
-                  a.endOfRun(&i) == b.endOfRun(&j) else { return false }
+            guard matches(a.spans[i].fields, b.spans[j].fields), a.endOfRun(&i) == b.endOfRun(&j) else { return false }
         }
         return i == a.spans.count && j == b.spans.count
     }

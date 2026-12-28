@@ -1,4 +1,4 @@
-use super::{Followers, NIL, PageLayout, TRAIL};
+use super::{Followers, NIL, PageLayout, Size, TRAIL};
 use crate::{hashing::Map, layout::style::flag};
 use std::{ops::Range, sync::Arc};
 
@@ -29,6 +29,7 @@ pub(crate) struct Partings {
     ways: Map<u64, WayOut>,
     former: Map<u64, Range<usize>>,
     children: Vec<Child>,
+    shown_rows: Vec<(u64, Range<u32>)>,
 }
 
 struct Order {
@@ -59,18 +60,25 @@ impl PageLayout {
         } else if !self.partings.former.contains_key(&id) {
             let mut children = std::mem::take(&mut self.partings.children);
             let start = children.len();
-            let mut rows = Map::default();
-            let screen = self.entrances.screen.filter(|_| self.layout.tree.is_lazy(e));
+            let shown = self.partings.shown_rows.iter().find(|(list, _)| *list == id).map(|(_, rows)| rows);
             children.extend(self.layout.tree.children(e).iter().map(|&element| {
                 let mut child = Child::of(self, element);
-                if let Some((_, size, _)) = screen {
-                    child.shown &= self.shows_row(element, size, &mut rows);
-                }
+                child.shown &= shown.is_none_or(|rows| rows.contains(&self.layout.tree.n(element).row));
                 child
             }));
             self.partings.former.insert(id, start..children.len());
             self.partings.children = children;
         }
+    }
+
+    pub(crate) fn finish_partings(&mut self, is_watched: bool, links: bool, viewport: Size) {
+        let mut shown = std::mem::take(&mut self.partings.shown_rows);
+        shown.clear();
+        if is_watched && self.has_exit_styles() {
+            self.note_shown_rows(viewport, &mut shown);
+        }
+        self.partings.drawn(is_watched, links);
+        self.partings.shown_rows = shown;
     }
 
     pub(crate) fn note_way_out(&mut self, e: u32) {
@@ -99,7 +107,12 @@ impl Partings {
         self.is_watched
     }
 
-    pub fn drawn(&mut self, is_watched: bool, links: bool) {
+    pub fn showed(&self, parent: u64, child: u64) -> bool {
+        let former = self.former.get(&parent).map(|range| &self.children[range.clone()]);
+        former.is_none_or(|children| children.iter().all(|former| former.id != child || former.shown))
+    }
+
+    fn drawn(&mut self, is_watched: bool, links: bool) {
         (self.is_watched, self.links) = (is_watched, links);
         self.overflows = false;
         self.ways.clear();

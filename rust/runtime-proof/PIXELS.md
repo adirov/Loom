@@ -39,6 +39,16 @@ Each native frame is LPX1 followed by four little-endian u32 fields giving the z
 
 Run first_causes.py RESULTS.jsonl FIRST-CAUSES.tsv after a complete comparison. Each recorded page that failed to match contributes once, at the earliest observed failing checkpoint across the two backing scales. Named picture and hosted-slot errors retain their names in RESULTS.jsonl. Pixel differences include the topmost recorded Swift drawing operation whose bounding rectangle contains the sample, when available. This locates the difference in the reference projection. Overlapping operations, transforms and masks can affect which operation produced the final color.
 
+## Random pages
+
+Run `python3 -B rust/runtime-proof/check_random_pixels.py loom-runtime-random SWIFT_RECORDER NATIVE_RECORDER 1 300` with paths to the three executables. With no range it checks seeds 1 through 300. Give a single seed to repeat it. The generator is the `loom-runtime-random` binary in the `loom-runtime-proof` package. Each page keeps its 24 generated actions. Eight additional actions interrupt a fade on a card with text and a sample picture. Each four consecutive seeds cover both directions in both themes. Every checkpoint runs at 1× and 2×.
+
+The control changes a rectangle's color on the Swift side after recording the Rust inputs. Exactly 48 pixels at 1× and 192 at 2× must change at steps 1 and 2 only. The runner prints one JSON line per differing frame with seed, scale, step, pixel count and the first differing pixel. The first differing frame at each scale also records the most frequent pair of differing colors in commonRGBA. This keeps an isolated edge from obscuring a larger difference.
+
+For each page the runner replays the prefix up to the first difference, then removes actions, views, modifiers and rows while the same pair remains most frequent at that scale. For a difference at open, it also tests the static labels. If clearing a label makes the opening match and that label alone differs at a width of 16 to 32 points, it reduces the isolated label with its own color pair and host. If the result is a single Segments control, it also compares the page without that control and its selection commands to find other differences. Only the original page contributes to the per-frame counts. A seed can appear in more than one group.
+
+The final JSON groups contain the seeds and a reduced example for each combination of remaining view structure and actions. Check these examples against the renderers to confirm the cause. When the white host reveals a difference in an otherwise uniform capture, the report includes the host and reduction keeps it. Unavailable captures and failures to repeat are reported separately. Any difference or error gives a nonzero exit.
+
 ## Pointer tilt
 
 Run `python3 -B rust/runtime-proof/check_pixel_tilt.py SWIFT_RECORDER NATIVE_RECORDER` to compare a card that follows the pointer. Its test block uses `hover(x, y)`, which the recorder delivers to the desktop surface as a pointer move and the Rust runtime takes as `PageLayout::point_at`. Each page is hovered at six points and then far outside, with frame steps between, so the lean, the settling and the return to rest are compared at both scales. The pages cover pitch, yaw, perspective, origin, scale, depth, fit, thickness, shift, rotate, the return spring, raw, the colors of a tint along both axes, clips, shadows and two layers of one card.
@@ -46,6 +56,10 @@ Run `python3 -B rust/runtime-proof/check_pixel_tilt.py SWIFT_RECORDER NATIVE_REC
 ## Tooltips
 
 Run `python3 -B rust/runtime-proof/check_pixel_tooltips.py SWIFT_RECORDER NATIVE_RECORDER` to compare the tooltip of a view at the backing scales 1, 1.25, 1.5 and 2. The pointer rests at the middle and near the edges of the window until the tooltip is open, then until it has closed. The pages cover one word, wrapped text, lines of their own, more than twenty lines, Hebrew, Arabic, emoji, light and dark, a window smaller than the tooltip, a right-to-left page and a tooltip that moves on to its neighbour. An LPX1 header carries a scale of 1 or 2 as it is and any other scale in hundredths.
+
+## Zoomed pictures
+
+Run `python3 -B rust/runtime-proof/check_pixel_zoomed_pictures.py SWIFT_RECORDER NATIVE_RECORDER` to compare pictures that a transform makes larger, smaller, turned, mirrored or uneven, at the backing scales 1, 1.25, 1.5 and 2. Every picture is drawn with the samplings `linear`, `nearest` and `trilinear`, with its own transform and inside a group that has it. A box and a word go through the same transforms.
 
 ## Hosted media
 

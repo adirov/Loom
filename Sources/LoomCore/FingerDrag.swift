@@ -12,7 +12,7 @@ public enum LoomFingerReach {
             self = slides ? .dragsAtOnce : .scrolls
             return
         }
-        if let (loop, row) = hit({ _ in true })?.reorderableRow, let index = loop.reorderIndex(of: row), loop.movableRange(around: index) != nil {
+        if let (loop, row) = RowDrag.row(isInteractive: isInteractive, hit: hit), let index = loop.reorderIndex(of: row), loop.movableRange(around: index) != nil {
             self = .dragsAfterHold
             return
         }

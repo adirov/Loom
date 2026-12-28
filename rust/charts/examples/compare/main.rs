@@ -540,6 +540,18 @@ fn run(state: &mut State, input: &mut Reader, out: &mut Writer) -> Result<(), Er
                 out.index(hit_pie(point, Point { x: 100.0, y: 90.0 }, 80.0, &slices));
             }
         }
+        "place" => {
+            let (width, height) = (input.number(), input.number());
+            let radius = if height < width { height } else { width } / 2.0;
+            let center = Point { x: width / 2.0, y: height / 2.0 };
+            let circle = PieCircle { center, radius, reach: radius - radius / 15.0 };
+            let (start, end, fraction) = (input.number(), input.number(), input.number());
+            let place = circle.place([start, end], fraction, input.index(), input.number());
+            out.numbers(&[circle.reach, place.center.x, place.center.y]);
+            if place.font_size > 0.0 {
+                out.numbers(&[place.label.x, place.label.y, place.font_size]);
+            }
+        }
         "tip" => tip(data, input, out),
         "origin" => out.number(TooltipLayout::origin_x(input.number(), input.number(), input.number())),
         "range" => out.span(Some(clamped_range(input.number(), input.number(), input.number()))),

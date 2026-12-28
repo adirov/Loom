@@ -260,7 +260,7 @@ public final class Painter {
     private var isGuarded = false
     let clock: Clock
     let document: Document
-    private let raisingPaths: [Bool]
+    private let raisers: [Bool]
     private let loweredPaths: [Bool]
     private let pinsHeaders: Bool
     private let blendPaths: [Bool]
@@ -287,7 +287,7 @@ public final class Painter {
         scrollPaths = document.uses(.scrollPath) ? ScrollPaths() : nil
         tilts = PointerTilts(document, scrollPaths)
         loweredPaths = document.uses(.belowNatives) ? document.memoized("loweredPaths") { document.paths(to: document.nodes.map { $0.prop(.belowNatives) != nil }) } : []
-        raisingPaths = document.uses(.zIndex) ? document.memoized("raisingPaths") { document.paths(to: document.nodes.map { $0.prop(.zIndex) != nil }) } : []
+        raisers = document.uses(.zIndex) ? document.memoized("raisers") { document.holders(of: document.nodes.map { $0.prop(.zIndex) != nil }) } : []
         pinsHeaders = document.uses(.sticky)
         blendPaths = document.uses(.blend) ? document.memoized("blendPaths") { document.paths(to: document.nodes.map { $0.prop(.blend) != nil }) } : []
         cutHolders = blendPaths.isEmpty ? [] : document.memoized("cutHolders") { document.cutHolders }
@@ -376,7 +376,7 @@ public final class Painter {
         hold(on: canvas)
         front = holdsContent ? (root, canvas) : nil
         if !look.hidden { draw(root, look, canvas, canvas.t.area(bounds.lowered(by: below)).shared(visible)) }
-        if let reorder, let liftedCanvas { lift(reorder, liftedCanvas) }
+        liftRow()
         if !effectClocks.isEmpty { effectClocks = effectClocks.filter { $0.value.isNeeded } }
         let oldest = oldestTurn
         if particleOverlays.values.contains(where: { $0.turn < oldest }) {
@@ -507,6 +507,7 @@ public final class Painter {
             heldClips = part.clips
             draw(part, through: part.clips[...])
         }
+        liftRow()
     }
 
     func hold(on canvas: Canvas) {
@@ -592,7 +593,7 @@ public final class Painter {
 
     private func leadsBelow(_ e: Element) -> Bool { !loweredPaths.isEmpty && loweredPaths[Int(e.node)] && !e.kind.isScroll && !e.isLazy }
 
-    private func raises(_ e: Element) -> Bool { !raisingPaths.isEmpty && raisingPaths[Int(e.node)] && e.raisesChildren }
+    private func raises(_ e: Element) -> Bool { !raisers.isEmpty && raisers[Int(e.node)] && e.raisesChildren }
 
     func showsAll(_ e: Element) -> Bool {
         switch e.kind {
@@ -1595,9 +1596,10 @@ public final class Painter {
         canvas.clipping(card.rect, card.radii) { $0.fill(slot, ink) }
     }
 
-    private func lift(_ reorder: Reorder, _ canvas: Canvas) {
+    private func liftRow() {
+        guard let reorder, var canvas = liftedCanvas else { return }
+        liftedCanvas = nil
         let slot = reorder.slot, at = reorder.position(at: time), plate = plate(reorder), corners = reorder.cornersSlide(at: time)
-        var canvas = canvas
         canvas.clips = []
         canvas.t = Affine.translation(Double(at.x - slot.minX), Double(at.y - slot.minY)).then(canvas.t)
         func body(_ canvas: Canvas) {

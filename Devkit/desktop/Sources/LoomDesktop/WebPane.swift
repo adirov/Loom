@@ -126,7 +126,7 @@ extension WebPane: PaintedPane {
     var picture: UInt32? { page?.picture }
     var cursor: UInt32 { page?.cursor ?? 0 }
     func mouse(_ kind: UInt32, at point: CGPoint, button: UInt32, clicks: UInt32, modifiers: UInt32) { page?.mouse(kind, at: point, button: button, clicks: clicks, modifiers: modifiers) }
-    func scroll(at point: CGPoint, dx: Double, dy: Double, modifiers: UInt32) { page?.scroll(at: point, dx: dx, dy: dy, modifiers: modifiers) }
+    func scroll(at point: CGPoint, dx: Double, dy: Double, modifiers: UInt32) -> Bool { page?.scroll(at: point, dx: dx, dy: dy, modifiers: modifiers) == true }
 }
 #endif
 #endif

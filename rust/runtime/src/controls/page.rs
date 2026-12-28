@@ -560,6 +560,7 @@ impl ControlPage {
         point: Option<Point>,
         horizontal: bool,
         bounce: bool,
+        slide: Option<crate::page::Scroll>,
     ) -> Result<Option<Option<u32>>> {
         if !page.tilts.is_empty() {
             return Ok(None);
@@ -737,6 +738,7 @@ impl ControlPage {
             point: Point,
             careful: bool,
             elastic: bool,
+            slide: Option<crate::page::Scroll>,
         ) -> Option<u32> {
             let info = ancestors.iter().find(|a| a.element == element)?;
             if info.hidden {
@@ -757,7 +759,8 @@ impl ControlPage {
                 }
                 let next = if matches!(n.kind, Element::Scroll | Element::HScroll) {
                     let off = tree.offset(element);
-                    Point { x: local.x + off.x, y: local.y + off.y }
+                    let slid = slide.filter(|slide| slide.instance == info.instance).map_or(0., |slide| slide.distance);
+                    Point { x: local.x + off.x, y: local.y + off.y + slid }
                 } else {
                     local
                 };
@@ -765,7 +768,7 @@ impl ControlPage {
             };
             for &child in tree.children(element).iter().rev() {
                 if ancestors.iter().any(|a| a.element == child)
-                    && let Some(hit) = walk(tree, ancestors, child, child_point, next_careful, elastic)
+                    && let Some(hit) = walk(tree, ancestors, child, child_point, next_careful, elastic, slide)
                 {
                     return Some(hit);
                 }
@@ -779,7 +782,7 @@ impl ControlPage {
             if elastic && !bounce {
                 break;
             }
-            if let Some(hit) = walk(tree, &ancestors, root, point, true, elastic) {
+            if let Some(hit) = walk(tree, &ancestors, root, point, true, elastic, slide) {
                 return Ok(Some(Some(hit)));
             }
         }

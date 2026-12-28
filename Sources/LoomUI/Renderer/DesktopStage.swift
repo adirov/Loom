@@ -112,8 +112,8 @@ extension Screen: LoomViewSurface {
             request.gradientSpaces.colors(of: element, gradient: gradient, top: top, height: height)?.compactMap(Ink.init) ?? []
         }
         images.wear(request.context.theme)
-        images.hostHandles = { [weak self] name in self?.hostingView?.images?.handles(name) == true }
-        images.hostIdentity = { [weak self] name in self?.hostingView?.images.flatMap { $0.handles(name) ? $0.contentIdentity(name) : nil } }
+        images.asksHost = { [weak self] name in self?.hostingView?.images?.handles(name) == true }
+        images.sameContent = { [weak self] one, other in self?.hostingView?.images.flatMap { $0.handles(one) && $0.handles(other) ? $0.contentIdentity(one) == $0.contentIdentity(other) : nil } }
         painter.presentedElements = { [weak self] in self?.hostingView?.presentedElements ?? [] }
         painter.hostsContent = { [weak self] element in self?.hostingView?.hostsContent(of: element) == true }
         painter.animations.pausedLoops = { [weak self] in self?.hostingView?.pausedLoops() }
@@ -634,8 +634,8 @@ extension Screen: LoomViewSurface {
             return sequence(first: view as LoomHostView, next: \.superview).dropFirst().lazy.compactMap { ($0 as? LoomView)?.surface as? Screen }.first { $0.parent === self.parent }
         }
         scrollPathPage = { [weak self] in self?.hostingView?.scrollPathPage?.surface as? Screen }
-        images.host = { [weak self] name, size in self.flatMap { screen in screen.hostingView.flatMap { DesktopStage.holding($0)?.picture(name, size, mode: screen.images.hostMode, of: $0) } } }
-        images.hostLoads = { [weak self] name, size, mode in self?.hostingView.flatMap { DesktopStage.holding($0)?.loads(name, size, mode: mode, of: $0) } ?? false }
+        images.host = { [weak self] name, size in self.flatMap { screen in !screen.images.hostHandles(name) ? nil : screen.hostingView.flatMap { DesktopStage.holding($0)?.picture(name, size, mode: screen.images.hostMode, of: $0) } } }
+        images.hostLoads = { [weak self] name, size, mode in self?.images.hostHandles(name) != true ? false : self?.hostingView.flatMap { DesktopStage.holding($0)?.loads(name, size, mode: mode, of: $0) } ?? false }
         painter.mountEmoji = { [weak self] items, element, origin, ink in
             guard let view = self?.hostingView else { return nil }
             let emoji = view.mountEmoji(items, of: element, at: origin, tint: ink.map { LoomColor.loomSRGB(red: $0.r, green: $0.g, blue: $0.b, alpha: $0.a) })
@@ -1198,7 +1198,7 @@ public final class DesktopStage: LoomWindowSystem {
     public var isWriting: Bool { editing?.input.string.isEmpty == false || screen.isWriting }
     public var takesTyping: Bool { isTyping && RenderWindows.current.screen?.showsMenu != true }
 
-    public func takesPaste() -> Bool { takesTyping && editing?.input.performCommand("paste:") == true }
+    public func takesPaste(plain: Bool = false) -> Bool { takesTyping && editing?.input.performCommand(plain ? "pasteAsPlainText:" : "paste:") == true }
 
     public func openFocusedMenu() -> Bool {
         guard takesTyping, let (view, input) = editing, let opens = view.onHostSecondaryPointer else { return false }
@@ -1801,7 +1801,7 @@ public final class DesktopStage: LoomWindowSystem {
     func loads(_ name: String, _ size: CGSize, mode: String, of view: LoomView) -> Bool { load(name, size, mode: mode, of: view).map { $0.answered == nil } == true }
 
     private func load(_ name: String, _ size: CGSize, mode: String, of view: LoomView) -> Loaded? {
-        guard let source = view.images, source.handles(name) else { return nil }
+        guard let source = view.images else { return nil }
         let scale = window.backingScaleFactor
         let options = source.appliesTransforms(name) ? LoomImageOptions(contentMode: mode) : LoomImageOptions()
         let asked = Asked(source: ObjectIdentifier(source), name: name, width: Int(size.width.rounded()), height: Int(size.height.rounded()), scale: Int((scale * 100).rounded()), mode: options.contentMode)
@@ -2160,8 +2160,7 @@ public final class DesktopStage: LoomWindowSystem {
 
     public func scrollsPane(at p: CGPoint, dx: Double, dy: Double, modifiers: UInt32) -> Bool {
         guard !scrolling, let pane = pane(at: p) else { return false }
-        pane.scroll(at: pane.convert(p, from: nil), dx: dx, dy: dy, modifiers: modifiers)
-        return true
+        return pane.scroll(at: pane.convert(p, from: nil), dx: dx, dy: dy, modifiers: modifiers)
     }
 
     @discardableResult

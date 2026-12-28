@@ -159,6 +159,12 @@ struct LoomEffectSublayers {
     var fill: LoomBoxFillLayer?
     var border: LoomBorderLayer?
 
+    mutating func retireGradient() {
+        gradient?.retireFromSuperlayer()
+        if boxGradient === gradient { boxGradient = nil }
+        gradient = nil
+    }
+
     init(_ l: LoomLayer) {
         guard l.hasEffectSublayers else { return }
         let host = l.paintHost
@@ -496,11 +502,7 @@ extension Renderer {
             fx.wallpaper = nil
             return false
         }
-        if let old = fx.gradient {
-            old.retireFromSuperlayer()
-            if fx.boxGradient === old { fx.boxGradient = nil }
-            fx.gradient = nil
-        }
+        fx.retireGradient()
         let layer = existing ?? LoomWallpaperLayer()
         fx.wallpaper = layer
         if existing == nil {
@@ -591,11 +593,7 @@ extension Renderer {
             }
             return false
         }
-        if let old = fx.gradient {
-            old.retireFromSuperlayer()
-            if fx.boxGradient === old { fx.boxGradient = nil }
-            fx.gradient = nil
-        }
+        fx.retireGradient()
         let leaf = e.kind == .rect && e.children.isEmpty && l.paintHost === l
         let host: CALayer
         let band: LoomShimmerBandLayer
@@ -690,39 +688,46 @@ extension Renderer {
         if gradient.isNull, !l.hasEffectSublayers { return }
         if applyWallpaper(l, e, s, &fx) { return }
         if applyShimmer(l, e, s, &fx) { return }
-        if case let .record(g) = gradient, let name = g["space"]?.asString, !name.isEmpty {
-            applySpaceGradient(l, gradient, &fx, name: name, samples: LoomGradientSampling.samples(g), sampleAt: LoomGradientSampling.sampleAt(g))
-            return
-        }
         let existing = fx.gradient
-        if let old = existing, gradientSpaces.unbind(old) {
+        let g: LoomRecord
+        if case let .record(fields) = gradient { g = fields } else { g = [:] }
+        let name = g["space"]?.asString ?? ""
+        let items = g["colors"]?.asList ?? []
+        if name.isEmpty, let old = existing, gradientSpaces.unbind(old) {
             old.applied = .null
             old.colors = nil
         }
-        guard case let .record(g) = gradient, case let .list(items)? = g["colors"], items.count >= 1 else {
-            if let old = existing {
-                old.retireFromSuperlayer()
-                if fx.boxGradient === old { fx.boxGradient = nil }
-                fx.gradient = nil
-            }
-            return
-        }
+        guard !name.isEmpty || !items.isEmpty else { fx.retireGradient(); return }
+        let curve = name.isEmpty ? shapeCurve : nil
         let layer = existing ?? LoomGradientLayer()
         if existing == nil {
             l.paintHost.insertSublayer(layer, at: 0)
             l.hasEffectSublayers = true
             fx.gradient = layer
             if l.paintHost === l { fx.boxGradient = layer }
-            if shapeCurve != nil { (layer.frame, layer.cornerRadius) = (l.displayed.bounds, l.displayed.cornerRadius) }
-            if let k = l.keyframes, k.lists["gradientColors"] != nil || k.lists["gradientStops"] != nil || k.values["startAngle"] != nil { l.keyframes = nil }
+            if curve != nil { (layer.frame, layer.cornerRadius) = (l.displayed.bounds, l.displayed.cornerRadius) }
+            if name.isEmpty, let k = l.keyframes, k.lists["gradientColors"] != nil || k.lists["gradientStops"] != nil || k.values["startAngle"] != nil { l.keyframes = nil }
         }
-        LoomWallpaperFrame.set(layer, l.bounds, curve: shapeCurve)
+        LoomWallpaperFrame.set(layer, l.bounds, curve: curve)
         if layer.cornerRadius != l.cornerRadius {
-            if layer.mask == nil, !l.geometryOnly, let shapeCurve { layer.add(shapeCurve.animation(keyPath: "cornerRadius", from: (layer.presentation() ?? layer).cornerRadius), forKey: "cornerRadius") }
+            if layer.mask == nil, !l.geometryOnly, let curve { layer.add(curve.animation(keyPath: "cornerRadius", from: (layer.presentation() ?? layer).cornerRadius), forKey: "cornerRadius") }
             layer.cornerRadius = l.cornerRadius
         }
         if layer.masksToBounds != (l.cornerRadius > 0) { layer.masksToBounds = l.cornerRadius > 0 }
         l.backgroundColor = nil
+        if !name.isEmpty {
+            if layer.applied != gradient {
+                layer.applied = gradient
+                layer.appliedTheme = -1
+                layer.type = .axial
+                layer.locations = nil
+                layer.startPoint = CGPoint(x: 0.5, y: 0)
+                layer.endPoint = CGPoint(x: 0.5, y: 1)
+            }
+            gradientSpaces.bind(layer, space: name, samples: LoomGradientSampling.samples(g), sampleAt: LoomGradientSampling.sampleAt(g))
+            gradientSpaces.resample(layer, in: root)
+            return
+        }
         guard layer.applied != gradient || layer.appliedTheme != themeGeneration else { return }
         layer.applied = gradient
         layer.appliedTheme = themeGeneration
@@ -989,7 +994,7 @@ extension CALayer {
     }
 }
 
-extension LoomGradientLayer: LoomGradientSpaceLayer {
+extension CAGradientLayer: LoomGradientSpaceLayer {
     func gradientExtent(in root: CALayer) -> (top: CGFloat, height: CGFloat)? {
         guard superlayer != nil else { return nil }
         return (convert(bounds, to: root).minY, bounds.height)
@@ -997,32 +1002,6 @@ extension LoomGradientLayer: LoomGradientSpaceLayer {
 
     func showGradientColors(_ colors: [CGColor]?) {
         if colors != nil || self.colors != nil { self.colors = colors }
-    }
-}
-
-extension Renderer {
-    func applySpaceGradient(_ l: LoomLayer, _ gradient: Value, _ fx: inout LoomEffectSublayers, name: String, samples: Int, sampleAt: CGFloat?) {
-        let layer = fx.gradient ?? LoomGradientLayer()
-        if fx.gradient == nil {
-            l.paintHost.insertSublayer(layer, at: 0)
-            l.hasEffectSublayers = true
-            fx.gradient = layer
-            if l.paintHost === l { fx.boxGradient = layer }
-        }
-        if layer.frame != l.bounds { layer.frame = l.bounds }
-        if layer.cornerRadius != l.cornerRadius { layer.cornerRadius = l.cornerRadius }
-        if layer.masksToBounds != (l.cornerRadius > 0) { layer.masksToBounds = l.cornerRadius > 0 }
-        l.backgroundColor = nil
-        if layer.applied != gradient {
-            layer.applied = gradient
-            layer.appliedTheme = -1
-            layer.type = .axial
-            layer.locations = nil
-            layer.startPoint = CGPoint(x: 0.5, y: 0)
-            layer.endPoint = CGPoint(x: 0.5, y: 1)
-        }
-        gradientSpaces.bind(layer, space: name, samples: samples, sampleAt: sampleAt)
-        gradientSpaces.resample(layer, in: root)
     }
 }
 

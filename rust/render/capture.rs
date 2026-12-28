@@ -122,6 +122,11 @@ impl Capture {
         Ok(handle)
     }
 
+    #[cfg(test)]
+    pub(super) fn pose(&mut self, pose: super::Pose) {
+        self.presenter.borrow_mut().pose(pose);
+    }
+
     pub fn render_checkpoint<'a>(
         &mut self,
         history: &mut CaptureHistory,

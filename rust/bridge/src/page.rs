@@ -8,6 +8,7 @@ mod state_tests;
 pub(crate) mod host;
 mod input;
 pub(crate) mod interaction;
+pub use interaction::{TypingHost, set_typing_host};
 mod library;
 mod list_moves;
 mod measurements;
@@ -1275,10 +1276,24 @@ pub struct SegmentTarget {
     limit: f64,
 }
 
-pub(crate) fn segment_target(id: u64, x: f64, y: f64) -> Option<SegmentTarget> {
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+pub struct Slide {
+    distance: f64,
+    instance: u32,
+}
+
+impl Slide {
+    fn scroll(self) -> Option<loom_runtime::page::Scroll> {
+        (self.distance != 0. && self.distance.is_finite())
+            .then_some(loom_runtime::page::Scroll { instance: self.instance, distance: self.distance })
+    }
+}
+
+pub(crate) fn segment_target(id: u64, x: f64, y: f64, slide: Slide) -> Option<SegmentTarget> {
     let handle = find::<PageHandle>(id)?;
     let mut guard = handle.try_lock().ok()?;
-    let (identity, limit) = guard.as_mut()?.page.segment_wheel_at(loom_runtime::controls::Point { x, y }).ok()??;
+    let (identity, limit) = guard.as_mut()?.page.segment_wheel_at(loom_runtime::controls::Point { x, y }, slide.scroll()).ok()??;
     Some(SegmentTarget { page: id, identity, limit })
 }
 
@@ -1288,18 +1303,18 @@ pub(crate) fn turn_segments(target: SegmentTarget, x: f64, y: f64, shift: bool) 
     guard.as_mut()?.page.turn_segment_wheel(target.identity, x, y, shift).map(|changed| if changed { 2 } else { 1 })
 }
 
-pub(crate) fn swipe_target(id: u64, x: f64, y: f64, row: bool) -> Option<u64> {
-    wheel_target(id, x, y, Some(row))
+pub(crate) fn swipe_target(id: u64, x: f64, y: f64, row: bool, slide: Slide) -> Option<u64> {
+    wheel_target(id, x, y, Some(row), slide)
 }
 
-pub(crate) fn wheel_target(id: u64, x: f64, y: f64, swipe: Option<bool>) -> Option<u64> {
+pub(crate) fn wheel_target(id: u64, x: f64, y: f64, swipe: Option<bool>, slide: Slide) -> Option<u64> {
     let handle = find::<PageHandle>(id)?;
     let mut guard = handle.try_lock().ok()?;
     let page = &mut guard.as_mut()?.page;
     let point = loom_runtime::controls::Point { x, y };
     let index = match swipe {
-        Some(row) => page.swipe_target(point, row),
-        None => page.wheel_handler(point),
+        Some(row) => page.swipe_target(point, row, slide.scroll()),
+        None => page.wheel_handler(point, slide.scroll()),
     }.ok()?? as usize;
     let instances = page.snapshot().ok()?.session.instances();
     let node = instances.get(index)?.node.0;
@@ -1314,25 +1329,61 @@ VStack(spacing: 0) {
     Rect().frame(width: 80, height: 40).onSwipe { n += direction }
     Rect().frame(width: 80, height: 40).onSwipe { n += direction }.disabled(true)
 }"##);
-    assert!(swipe_target(id, 210., 640., true).is_some());
-    assert!(swipe_target(id, 210., 640., false).is_none());
-    assert!(swipe_target(id, 210., 680., false).is_some());
-    assert!(swipe_target(id, 210., 680., true).is_none());
-    assert!(swipe_target(id, 210., 720., false).is_none());
+    assert!(swipe_target(id, 210., 640., true, Slide::default()).is_some());
+    assert!(swipe_target(id, 210., 640., false, Slide::default()).is_none());
+    assert!(swipe_target(id, 210., 680., false, Slide::default()).is_some());
+    assert!(swipe_target(id, 210., 680., true, Slide::default()).is_none());
+    assert!(swipe_target(id, 210., 720., false, Slide::default()).is_none());
     assert!(crate::free(id));
 }
 
-pub(crate) fn wheel_blocked(id: u64, x: f64, y: f64, paging: bool) -> Option<bool> {
-    let handle = find::<PageHandle>(id)?;
-    let mut guard = handle.try_lock().ok()?;
-    guard.as_mut()?.page.wheel_blocked(loom_runtime::controls::Point { x, y }, paging).ok()
+#[test]
+fn a_slid_page_finds_the_wheel_target_that_is_drawn_under_the_pointer() {
+    let id = motion_tests::test_page(r##"state n = 0
+ScrollView {
+    VStack(spacing: 0) {
+        Rect().frame(height: 190)
+        ScrollView { Rect().frame(height: 600) }.frame(height: 120)
+        Rect().frame(height: 40).fillWidth().onSwipe { n += direction }
+        Segments(titles: ["One", "Two"], selected: 0).onChange { n += 1 }.fillWidth().frame(height: 40)
+        Rect().frame(height: 40).fillWidth().onScroll { n += 1 }
+        ZStack { Rect().fillWidth().fillHeight() }.fillWidth().frame(height: 40).swallowsScroll()
+        Rect().frame(height: 3000)
+    }.fillWidth()
+}.fillWidth().fillHeight()"##);
+    let hit = |y, slide| wheel_hit(id, 80., y, false, false, slide).unwrap();
+    let still = Slide::default();
+    let (outer, inner) = (hit(20., still), hit(250., still));
+    assert!(outer >= 0 && inner > outer);
+    let slide = Slide { distance: 90., instance: outer as u32 };
+    let places = |slide| {
+        let shown = |found: &dyn Fn(f64) -> bool| (0..12).map(|row| f64::from(row) * 40. + 10.).filter(|&y| found(y)).collect::<Vec<_>>();
+        [
+            shown(&|y| hit(y, slide) == inner),
+            shown(&|y| swipe_target(id, 80., y, false, slide).is_some()),
+            shown(&|y| segment_target(id, 80., y, slide).is_some()),
+            shown(&|y| wheel_target(id, 80., y, None, slide).is_some()),
+            shown(&|y| wheel_blocked(id, 80., y, false, slide).unwrap()),
+        ]
+    };
+    for _ in 0..2 {
+        assert_eq!(places(slide), [vec![130., 170., 210.], vec![250.], vec![290.], vec![330.], vec![370.]]);
+        assert_eq!(places(still), [vec![210., 250., 290.], vec![330.], vec![370.], vec![410.], vec![450.]]);
+    }
+    assert!(crate::free(id));
 }
 
-pub(crate) fn wheel_hit(id: u64, x: f64, y: f64, horizontal: bool, bounce: bool) -> Option<isize> {
+pub(crate) fn wheel_blocked(id: u64, x: f64, y: f64, paging: bool, slide: Slide) -> Option<bool> {
+    let handle = find::<PageHandle>(id)?;
+    let mut guard = handle.try_lock().ok()?;
+    guard.as_mut()?.page.wheel_blocked(loom_runtime::controls::Point { x, y }, paging, slide.scroll()).ok()
+}
+
+pub(crate) fn wheel_hit(id: u64, x: f64, y: f64, horizontal: bool, bounce: bool, slide: Slide) -> Option<isize> {
     let handle = find::<PageHandle>(id)?;
     let mut guard = handle.try_lock().ok()?;
     let point = (x.is_finite() && y.is_finite()).then_some(loom_runtime::controls::Point { x, y });
-    let found = guard.as_mut()?.page.wheel_hit(point, horizontal, bounce).ok()?;
+    let found = guard.as_mut()?.page.wheel_hit(point, horizontal, bounce, slide.scroll()).ok()?;
     Some(found.map_or(-1, |index| index as isize))
 }
 
@@ -1618,6 +1669,7 @@ fn event<'a>(
             name: text(name)?,
             arguments: list(args)?,
         },
+        &[Input::Int(10)] => Event::Refresh,
         _ => return None,
     })
 }
@@ -2168,7 +2220,7 @@ pub(crate) fn step(id: u64, commands: Option<&[u8]>, output: Output) -> LoomBrid
                     }
                 }
                 let mut batches = batches.iter().map(Vec::as_slice);
-                let events = inputs
+                let mut events = inputs
                     .iter()
                     .copied()
                     .map(|value| event(value, &mut batches))
@@ -2187,7 +2239,9 @@ pub(crate) fn step(id: u64, commands: Option<&[u8]>, output: Output) -> LoomBrid
                     .collect::<Option<Vec<_>>>()?;
                 let reset = surface.resources != live.surface.resources;
                 let total = live.metrics.size_with(&metrics, reset)?;
-                live.library.replace(replies)?;
+                if live.library.replace(replies)? {
+                    events.push(Event::Refresh);
+                }
                 live.page.set_host_insets(edges).ok()?;
                 live.page.set_host_rows(rows);
                 live.page.set_looks_ahead(looks_ahead(*settings));
@@ -2441,18 +2495,18 @@ pub(crate) mod motion_tests {
     fn motion_finds_the_first_scroll_after_an_empty_frame() {
         let id = page("4c4f4f4d040002000573686f776e00010101000101010000051100020a0003500b0003904e000c00010b0003e802010013000001010f0001260100010200000001030400000700");
         let empty = check(id, 0);
-        assert_eq!(wheel_hit(id, 1., 1., false, false), Some(-1));
+        assert_eq!(wheel_hit(id, 1., 1., false, false, Slide::default()), Some(-1));
         for shown in [true, false, true] {
             let result = step(id, Some(&packet(Some(shown), None)), Output::Advance);
             assert_eq!(result.state, crate::DONE);
             let bytes = check(id, usize::from(shown));
             assert_eq!(scroll_instance(id, None).is_some(), shown);
             assert_eq!(scroll_instance(id, Some("missing")), None);
-            assert_eq!(wheel_hit(id, 210., 680., false, true).unwrap() >= 0, shown);
-            assert_eq!(wheel_hit(id, 210., 680., true, false), Some(-1));
-            assert_eq!(wheel_blocked(id, 210., 680., false), Some(false));
-            assert_eq!(wheel_hit(id, 1., 1., false, true), Some(-1));
-            assert_eq!(wheel_hit(id, f64::NAN, f64::NAN, false, false).unwrap() >= 0, shown);
+            assert_eq!(wheel_hit(id, 210., 680., false, true, Slide::default()).unwrap() >= 0, shown);
+            assert_eq!(wheel_hit(id, 210., 680., true, false, Slide::default()), Some(-1));
+            assert_eq!(wheel_blocked(id, 210., 680., false, Slide::default()), Some(false));
+            assert_eq!(wheel_hit(id, 1., 1., false, true, Slide::default()), Some(-1));
+            assert_eq!(wheel_hit(id, f64::NAN, f64::NAN, false, false, Slide::default()).unwrap() >= 0, shown);
             if !shown {
                 assert_eq!(bytes, empty);
             }
@@ -2635,8 +2689,8 @@ VStack(spacing: 0) {
     Rect().frame(width: 80, height: 40).onScroll { n += 1 }
     Rect().frame(width: 80, height: 40).onScroll { n += 1 }.disabled(true)
 }"#);
-    assert!(wheel_target(id, 210., 660., None).is_some());
-    assert!(wheel_target(id, 210., 700., None).is_none());
-    assert!(wheel_target(id, 210., 660., Some(false)).is_none());
+    assert!(wheel_target(id, 210., 660., None, Slide::default()).is_some());
+    assert!(wheel_target(id, 210., 700., None, Slide::default()).is_none());
+    assert!(wheel_target(id, 210., 660., Some(false), Slide::default()).is_none());
     assert!(crate::free(id));
 }

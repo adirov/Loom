@@ -666,47 +666,8 @@ pub fn path(parents: &mut [i64], row: isize) -> usize {
     path.len()
 }
 
-use loom_motion::{Preset, SpringCurve, TimingCurve};
-
-fn bubble_spring() -> SpringCurve {
-    SpringCurve::new(24.5, 0.84)
-}
-
-pub fn bubble_duration() -> f64 {
-    static DURATION: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
-    *DURATION.get_or_init(|| {
-        let spring = bubble_spring();
-        let mut time = 0.7;
-        while time > 0. && spring.remaining(time).abs() <= 0.002 {
-            time -= 1. / 120.;
-        }
-        (time + 1. / 120.).clamp(0.2, 0.7)
-    })
-}
-
-pub fn frame_count(seconds: f64, count: usize) -> usize {
-    if count > 0 {
-        return count;
-    }
-    (seconds * 120.).ceil().clamp(1., 432_000.) as usize + 1
-}
-
-pub fn open(index: usize, count: usize) -> f64 {
-    if index >= count.saturating_sub(1) {
-        1.
-    } else {
-        1. - bubble_spring().remaining(index as f64 / (count - 1) as f64 * bubble_duration())
-    }
-}
-
-pub fn opacity(openness: f64) -> f64 {
-    let t = (openness / 0.35).clamp(0., 1.);
-    t * t * (3. - 2. * t)
-}
-
-pub fn pill(radius: f64, width: f64, height: f64) -> f64 {
-    radius.max((width.min(height) / 2.).floor())
-}
+use loom_motion::menu_bubble as motion;
+pub use loom_motion::menu_bubble::{duration as bubble_duration, frame_count, open, opacity, pill};
 
 #[repr(C)]
 #[derive(Default)]
@@ -717,43 +678,27 @@ pub struct Bubble {
     radius: f64,
 }
 
-pub fn bubble(open: f64, fraction: f64, scale: f64, pill: f64, radius: f64) -> Bubble {
-    Bubble {
-        fraction,
-        scale: scale + (1. - scale) * open,
-        opacity: opacity(open),
-        radius: pill + (radius - pill) * open,
+impl From<Option<motion::Bubble>> for Bubble {
+    fn from(bubble: Option<motion::Bubble>) -> Self {
+        bubble.map_or(Self { fraction: -1., ..Self::default() }, |motion::Bubble { fraction, scale, opacity, radius }| Self {
+            fraction,
+            scale,
+            opacity,
+            radius,
+        })
     }
+}
+
+pub fn bubble(open: f64, fraction: f64, scale: f64, pill: f64, radius: f64) -> Bubble {
+    Some(motion::bubble(open, fraction, scale, pill, radius)).into()
 }
 
 pub fn frame(time: f64, scale: f64, radius: f64, width: f64, height: f64) -> Bubble {
-    let duration = bubble_duration();
-    if !(time < duration) {
-        return Bubble {
-            fraction: -1.,
-            ..Bubble::default()
-        };
-    }
-    let count = frame_count(duration, 0);
-    let fraction = (time / duration).max(0.);
-    let place = fraction * (count - 1) as f64;
-    let i = (place as usize).min(count - 2);
-    let a = open(i, count);
-    bubble(
-        a + (open(i + 1, count) - a) * (place - i as f64),
-        fraction,
-        scale,
-        pill(radius, width, height),
-        radius,
-    )
+    motion::frame(time, scale, radius, MenuSize { width, height }).into()
 }
 
 pub fn fade(time: f64) -> f64 {
-    if time < 0.2 {
-        1. - TimingCurve::new(Preset::Default.control_points()).value(time / 0.2)
-    } else {
-        -1.
-    }
+    motion::fade(time).unwrap_or(-1.)
 }
 
 pub fn unfold(fraction: f64, share: f64) -> f64 {
@@ -1014,37 +959,10 @@ pub fn pose(
     width: f64,
     height: f64,
 ) -> Bubble {
-    let dismissed = !closed.is_nan();
-    let absent = Bubble {
-        fraction: -1.,
-        ..Bubble::default()
-    };
-    if opened.is_nan() || dismissed && still {
-        return absent;
-    }
-    let alpha = if dismissed { fade(time - closed) } else { 1. };
-    if alpha < 0. {
-        return absent;
-    }
-    let bubble = if still {
-        Bubble {
-            fraction: -1.,
-            ..Default::default()
-        }
-    } else {
-        frame(time - opened, 0.42, radius, width, height)
-    };
-    let active = bubble.fraction >= 0.;
-    Bubble {
-        fraction: if active || dismissed { 1. } else { 0. },
-        scale: if active { bubble.scale } else { 1. },
-        opacity: if active {
-            bubble.opacity * alpha
-        } else {
-            alpha
-        },
-        radius: if active { bubble.radius } else { radius },
-    }
+    let [opened, closed] = [opened, closed].map(|at| (!at.is_nan()).then_some(at));
+    let pose = motion::pose(opened, closed, time, still, radius, MenuSize { width, height });
+    pose.map(|motion::Pose { scale, opacity, radius, moves }| motion::Bubble { fraction: f64::from(moves), scale, opacity, radius })
+        .into()
 }
 #[repr(C)]
 #[derive(Default)]

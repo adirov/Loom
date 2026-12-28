@@ -53,6 +53,7 @@ struct PlainPicture {
     offset: [f64; 2],
     picture: Picture,
     placement: crate::placement::Placement,
+    sampling: crate::sampling::Sampling,
     size: Size,
 }
 
@@ -323,6 +324,7 @@ impl PageImages {
                 }
                 let drawing = &mut self.drawings[used];
                 drawing.prepare(plain.picture, plain.placement, plain.size, parent, snapshot.layout.layout.scale, None)?;
+                drawing.sample(plain.sampling, plain.placement);
                 total += drawing.list().commands.len();
                 if total > MAX_COMMANDS {
                     return Err(Error::Limit);
@@ -406,6 +408,7 @@ impl PageImages {
                             snapshot.layout.layout.scale,
                             asset.viewport,
                         )?;
+                        drawing.sample(face.sampling, face.placement);
                     }
                     Ok(())
                 })?;
@@ -451,7 +454,7 @@ impl PageImages {
                     && !is_scrubber && scrubbed.is_none() && mark.is_none() && asset.viewport.is_none() && place == parent && command != u32::MAX
                 {
                     let offset = [picture.shape.frame.x - layer.frame.x, picture.shape.frame.y - layer.frame.y];
-                    self.plain.push(PlainPicture { command, hold, offset, picture, placement: request.placement, size: asset.size });
+                    self.plain.push(PlainPicture { command, hold, offset, picture, placement: request.placement, sampling: request.sampling, size: asset.size });
                 }
                 drawing.prepare(
                     picture,
@@ -461,6 +464,7 @@ impl PageImages {
                     snapshot.layout.layout.scale,
                     asset.viewport,
                 )?;
+                drawing.sample(request.sampling, request.placement);
                 if let Some((name, selected, _)) = mark
                     && let [opacity, scale] = snapshot.display.drawing()
                         .and_then(|scene| scene.checkmark_pose(request.identity))

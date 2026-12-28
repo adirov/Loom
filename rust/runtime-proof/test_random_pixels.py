@@ -1,0 +1,207 @@
+from collections import Counter
+import json
+import unittest
+from unittest.mock import patch
+
+from check_random_pixels import decorate, examples, group_key, minimize, replay
+
+
+class RandomPixels(unittest.TestCase):
+    def test_six_character_label_can_drop_a_two_character_prefix(self):
+        diff = dict(step=0, scale=1, pixels=2, swiftRGBA=[1, 2, 3, 255], rustRGBA=[0, 0, 0, 255])
+
+        def replay(body, case):
+            return [diff] if body in ('Text("Привет")', 'Text("ивет")') else []
+
+        body, _, _ = minimize('Text("Привет")', dict(actions=[]), diff, replay)
+        self.assertEqual(body, 'Text("ивет")')
+
+    def test_isolate_a_label_that_agrees_at_the_minimum_width(self):
+        source = 'VStack {\n    Text("Привет").font(size: 22)\n}\n'
+        case = dict(width=320, height=96, actions=[])
+        diff = dict(step=0, scale=1, pixels=2, swiftRGBA=[1, 2, 3, 255], rustRGBA=[0, 0, 0, 255])
+
+        def replay(body, scenario, scales):
+            if "Привет" in body and ("font" in body or scenario["width"] == 22):
+                return [diff]
+            return []
+
+        (body, reduced, _), = examples(source, case, diff, replay)
+        self.assertEqual(body.strip(), 'Text("Привет")')
+        self.assertEqual(reduced["width"], 22)
+
+    def test_isolate_a_label_only_if_its_removal_clears_the_opening_difference(self):
+        source = '''VStack {
+    Text("Loom")
+    Text("مرحبا").font(size: 22)
+}
+'''
+        target = dict(step=0, scale=1, pixels=3, swiftRGBA=[1, 2, 3, 255], rustRGBA=[0, 0, 0, 255])
+        case = dict(width=320, height=96, actions=[{"advance": 5}])
+        white = dict(target, host="white", pixels=2, rustRGBA=[255, 255, 255, 255])
+
+        def replay(body, scenario, scales):
+            if scenario["width"] == 16:
+                return [white] if "حبا" in body or "Loom" in body else []
+            return [target] if "مرحبا" in body and "font" in body else []
+
+        (body, reduced, diff), = examples(source, case, target, replay)
+        self.assertEqual(body.strip(), 'Text("حبا")')
+        self.assertEqual(reduced, dict(width=16, height=96, actions=[]))
+        self.assertEqual(diff, white)
+        self.assertEqual(case["width"], 320)
+
+    def test_white_host_can_reveal_black_text(self):
+        blank = dict(status="equal", steps=1, nonuniformFrames=0)
+        white = dict(blank, nonuniformFrames=1)
+        with patch("check_random_pixels.prepare_steps", return_value=1), patch("check_random_pixels.prepare"), \
+                patch("check_random_pixels.page") as page:
+            def compare(frame):
+                page.return_value = {"1": frame}
+                return replay(None, None, 'Text("مرحبا")', dict(actions=[]), scales=(1,))
+
+            self.assertEqual(compare(dict(blank, whiteHost=white)), [])
+            with self.assertRaises(ValueError):
+                compare(dict(blank, whiteHost=blank))
+            found = compare(dict(white, status="different", original=blank, host="white",
+                                 differences=[dict(step=0, pixels=3)]))
+            self.assertEqual(found, [dict(step=0, scale=1, pixels=3, host="white")])
+
+    def test_first_control_does_not_hide_an_independent_picture_difference(self):
+        source = '''state tab = 0
+VStack {
+    Image("landscape")
+    Segments(titles: ["A", "B"], binding: $tab).id("tabs")
+}
+'''
+        case = dict(actions=[{"select": ["tabs", 1]}, {"advance": 5}])
+        target = dict(step=0, scale=1, pixels=3, swiftRGBA=[1, 2, 3, 255], rustRGBA=[0, 0, 0, 255])
+
+        def replay(body, scenario, scales):
+            if "Segments(" in body:
+                return [target]
+            self.assertFalse(any("select" in a for a in scenario["actions"]))
+            if "Image(" in body and {"advance": 5} in scenario["actions"]:
+                return [dict(target, step=1, swiftRGBA=[9, 8, 7, 255])]
+            return []
+
+        first, second = examples(source, case, target, replay)
+        self.assertEqual(first[0].strip(), "Segments()")
+        self.assertEqual(second[0].strip(), 'Image("landscape")')
+        self.assertEqual(second[1]["actions"], [{"advance": 5}])
+        self.assertEqual(len(case["actions"]), 2)
+
+    def test_reduction_keeps_the_same_colors_and_scale(self):
+        source = '''state rows = [0, 1, 2, 3, 4]
+state shown = true
+VStack {
+    HStack {
+        Image("landscape")
+        Text("東京").font(size: 12)
+    }.frame(width: 50, height: 24)
+        .clip()
+    ScrollView {
+        for i in rows key i {
+            Text("Row")
+        }
+    }
+}
+'''
+        actions = [{"advance": 5}, {"set": {"rows": [4, 3, 2, 1]}}, {"scroll": 5}, {"advance": 15}]
+        target = dict(step=3, scale=2, pixels=2, swiftRGBA=[1, 2, 3, 255], rustRGBA=[0, 0, 0, 0])
+
+        def replay(body, scenario):
+            events = scenario["actions"]
+            if "ScrollView" not in body or "Text" not in body or "for i in rows" not in body:
+                return [dict(target, step=len(events), scale=1)]
+            rows = json.loads(body.split("state rows = ")[1].splitlines()[0])
+            if {"scroll": 5} in events and 2 in rows and any(
+                    4 in e.get("set", {}).get("rows", []) for e in events):
+                return [dict(target, step=len(events))]
+            return [dict(target, step=len(events), swiftRGBA=[1, 2, 3, 254])]
+
+        body, scenario, result = minimize(source, dict(actions=actions), target, replay)
+        self.assertNotIn("Image", body)
+        self.assertNotIn("shown", body)
+        self.assertIn("state rows = [2]", body)
+        self.assertEqual(scenario["actions"], [{"set": {"rows": [4]}}, {"scroll": 5}])
+        self.assertEqual(result, dict(target, step=2))
+
+    def test_reduction_can_drop_an_unrelated_earlier_edge_and_a_tap_handler(self):
+        source = '''import api
+state tab = 0
+state receipts = 0
+on received() { receipts += 1 }
+VStack {
+    Text("edge")
+    Segments(titles: ["A", "B", "C"], binding: $tab).onTap { api.note("tab", tab) }.id("tabs")
+}
+'''
+        colors = [[244, 244, 245, 255], [0, 0, 0, 255]]
+        target = dict(step=0, scale=1, swiftRGBA=[36, 129, 204, 255], rustRGBA=[36, 129, 203, 255],
+                      commonRGBA=colors)
+
+        def replay(body, case):
+            if "Segments(" not in body:
+                return [dict(target, commonRGBA=colors[::-1])]
+            if "edge" in body:
+                return [target]
+            return [dict(target, swiftRGBA=colors[0], rustRGBA=colors[1])]
+
+        body, case, result = minimize(source, dict(actions=[], libraries={}), target, replay)
+        self.assertNotIn("api", body)
+        self.assertNotIn("libraries", case)
+        self.assertNotIn("Text", body)
+        self.assertNotIn("onTap", body)
+        self.assertNotIn('"A"', body)
+        self.assertIn("Segments(", body)
+        self.assertEqual(result["commonRGBA"], colors)
+
+    def test_reduction_rejects_a_failure_that_does_not_repeat(self):
+        target = dict(step=0, scale=1, swiftRGBA=[1, 2, 3, 255], rustRGBA=[0, 0, 0, 0])
+        with self.assertRaisesRegex(ValueError, "did not repeat"):
+            minimize("Rect()", dict(actions=[]), target, lambda page, scenario: [])
+
+    def test_opening_difference_drops_the_library_and_unused_handlers(self):
+        source = '''import api
+state receipts = 0
+on received() { receipts += 1 }
+VStack {
+    Button("Next") {
+        api.note("timer", 1)
+    }
+    HStack { Text("Next") }
+    Image("landscape")
+}
+'''
+        target = dict(step=0, scale=1, swiftRGBA=[1, 2, 3, 255], rustRGBA=[0, 0, 0, 0])
+
+        def replay(body, scenario):
+            return [target] if "Image" in body else []
+
+        body, scenario, result = minimize(source, dict(actions=[{"advance": 5}], libraries={}), target, replay)
+        self.assertEqual(body.strip(), 'Image("landscape")')
+        self.assertEqual(scenario, dict(actions=[]))
+        self.assertEqual(result, target)
+
+    def test_group_by_reduced_views_and_events(self):
+        page = 'Text("東京").font(size: 15).clip()'
+        actions = [{"scroll": 10}]
+        self.assertEqual(group_key(page, actions), group_key('Text("Loom").font(size: 21).clip()', [{"scroll": -9}]))
+        self.assertNotEqual(group_key(page, actions), group_key('Image("landscape").clip()', actions))
+        self.assertNotEqual(group_key(page, actions), group_key(page, [{"advance": 10}]))
+
+    def test_seed_repeats_the_page_and_keeps_the_generated_actions(self):
+        source = 'state rows = []\nVStack(spacing: 0) {\n    HStack { Text("Next") }\n}\n'
+        actions = [{"scroll": i} for i in range(24)]
+        combinations = Counter()
+        for seed in range(1, 301):
+            body, scenario = decorate(seed, source, dict(actions=actions))
+            self.assertEqual((body, scenario), decorate(seed, source, dict(actions=actions)))
+            self.assertIn('HStack { Text("Next") }', body)
+            self.assertIn('Image("landscape")', body)
+            self.assertEqual([a for a in scenario["actions"] if "scroll" in a], actions)
+            self.assertEqual(len(scenario["actions"]), 32)
+            combinations[scenario["theme"], scenario["direction"]] += 1
+        self.assertEqual(combinations, {(theme, direction): 75 for theme in ("light", "dark")
+                                        for direction in ("ltr", "rtl")})

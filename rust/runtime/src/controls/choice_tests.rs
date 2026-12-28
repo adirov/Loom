@@ -427,7 +427,7 @@ fn wide_titles_keep_a_sideways_wheel_from_a_row_that_follows_it() {
     for right_to_left in [false, true] {
         let mut test = Test::open(text, right_to_left);
         for (y, row) in [(135., 0), (165., 1)] {
-            assert!(test.page.swipe_target(Point { x: 90., y }, true).unwrap().is_some());
+            assert!(test.page.swipe_target(Point { x: 90., y }, true, None).unwrap().is_some());
             for (dx, phase) in [(-1., Phase::Began), (-149., Phase::Changed), (0., Phase::Ended)] {
                 test.wheel_at(y, dx, 0., phase);
             }

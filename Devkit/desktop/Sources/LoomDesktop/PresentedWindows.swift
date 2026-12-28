@@ -12,6 +12,7 @@ final class PresentedWindows: LoomWindowPresenter {
     private var runs = false
     private var waiting: [LoomPresentedWindow] = []
     private var shown: [ObjectIdentifier: HostWindow] = [:]
+    private var framePictures: [UInt32: [(LoomPixelImage?) -> Void]] = [:]
     private var owners: [LoomViewWindow] { [main].compactMap { $0 } + shown.values.filter { !$0.floats }.compactMap(\.presented) }
     private var opener: LoomViewWindow? { owners.first(where: \.isKeyWindow) ?? shown.values.first { $0.presented?.isKeyWindow == true }?.owner ?? owners.first }
     private var windows: [LoomViewWindow] { ([main] + shown.values.map(\.presented)).compactMap { $0 } }
@@ -24,6 +25,7 @@ final class PresentedWindows: LoomWindowPresenter {
         LoomWindowScale.shared.show = { Desktop.percent = $0 }
         if let window = main as? LoomPresentedWindow { prepare(Desktop.main, for: window) }
         loom_host_on_close { PresentedWindows.shared.allowsClosing(Desktop.windows[$0]) }
+        loom_host_on_frame_picture { PresentedWindows.shared.handed($0, width: Int($1), height: Int($2), pixels: $3) }
         let early = waiting
         waiting = []
         for window in early where window !== main { present(window) }
@@ -83,6 +85,16 @@ final class PresentedWindows: LoomWindowPresenter {
         guard host !== Desktop.main else { return }
         host.wasClosed = nil
         host.ended()
+    }
+
+    func lastFrame(of window: LoomPresentedWindow, _ done: @escaping (LoomPixelImage?) -> Void) {
+        guard let host = host(of: window), host.perform({ loom_host_ask_frame_picture() }) else { return done(nil) }
+        framePictures[host.id, default: []].append(done)
+    }
+
+    private func handed(_ id: UInt32, width: Int, height: Int, pixels: UnsafePointer<UInt8>?) {
+        let image = pixels.flatMap { LoomPixelImage(width: width, height: height, bytesPerRow: width * 4, pixels: Array(UnsafeBufferPointer(start: $0, count: width * height * 4))) }
+        framePictures.removeValue(forKey: id)?.forEach { $0(image) }
     }
 
     func hidesInTray(_ window: LoomPresentedWindow) -> Bool { window === main && loom_host_hide_in_tray() }

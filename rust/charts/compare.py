@@ -48,7 +48,7 @@ def build():
         copies.append(out / Path(f"{name}.swift").name)
         copies[-1].write_text(text.split(end)[0] if end else text, encoding="utf-8", newline="\n")
     names = """ChartMath ChartPlotGeometry ChartTypes ChartData ChartTooltip PieChartModel PieChartSimulation ChartXLabels
-               ChartPreviewInteraction ChartPlotOverlay FixedText SystemLocale ChartAxisLayout ChartScales""".split()
+               ChartPieLayout ChartPreviewInteraction ChartPlotOverlay FixedText SystemLocale ChartAxisLayout ChartScales""".split()
     subprocess.run([swiftc, *flags, "-module-name", "reference", *(sources / f"LoomCore/{name}.swift" for name in names), *copies,
                     *sorted((crate / "reference").glob("*.swift")), *objects, "-o", swift_program], check=True)
 
@@ -101,6 +101,9 @@ class Batch:
     def pie(self, visible, weights=None, span=(0, 1), selected="-", points=()):
         self.add("pie", flag(*visible), optional(weights), *map(num, span), selected, *(num(value) for point in points for value in point))
 
+    def place(self, width, height, start, end, fraction, count=2, raised=0):
+        self.add("place", *map(num, (width, height, start, end, fraction)), count, num(raised))
+
     def tip(self, kind, visible, index, zoomed=False, total_value=0, dual=False, xformat=AUTO, currency="", rate=0, zoomable=False, to_pie=False,
             total="", glass=False):
         self.add("tip", kind, flag(*visible), zoomed, index, num(total_value), dual, xformat, text(currency), num(rate), zoomable, to_pie, text(total), glass)
@@ -135,6 +138,12 @@ def tested():
         case.add("page", index, count, num((index + .5) / count))
     case.data([1, 2, 3], [[1, 2, 3], [10, 20, 30]])
     case.pie([1, 1], None, (0, 1), 1)
+    for size in ((400, 300), (0, 0), (-50, 80), (NAN, 80), (80, NAN), (INF, 80), (INF, INF), (1e308, 1e308)):
+        for fraction in (.5, .0149, .015, 1, 0, -1, NAN, INF):
+            case.place(*size, 1, 2.5, fraction, 2, .5)
+    for start, end, count, raised in ((0, 0, 1, 1), (NAN, 1, 2, 1), (0, INF, 2, 1), (1e308, 1e308, 2, 0), (1, 2, 2, NAN), (1, 2, 1, INF), (1, 2, 0, 3), (1, 2, 2, -4)):
+        for size in ((400, 300), (INF, INF)):
+            case.place(*size, start, end, .25, count, raised)
     for x, rows, weights in (([0], [[1e308], [1e308]], None), ([0, 1], [[1e308, 1e308]], None), ([0], [[1e100], [3e100]], [1e308, 1e308]),
                              ([0, 1], [[INF, 10]], None), ([0, 1, 2], [[10]], None), ([0, 1], [[1e308, 1e308]] * 2, [.5, .5])):
         case.data(x, rows)
@@ -493,6 +502,8 @@ def randomized(seed, charts):
             case.hit(rng.choice((0, 1, -.1, 1.1, rng.random(), rng.random(), NAN)), interval(rng), pick(rng, step, 1, 0), bool(rng.randrange(2)), pick(rng, 0, step))
         case.pie(visible, pick(rng, None, weights), interval(rng), rng.choice(("-", "-", -1, rng.randrange(count + 2))),
                  [(rng.uniform(10, 190), rng.uniform(0, 180)) for _ in range(4)])
+        start = rng.uniform(1, 7)
+        case.place(rng.uniform(0, 500), rng.uniform(0, 500), start, start + rng.uniform(0, 7), rng.random() ** 2, rng.randrange(4), pick(rng, 0, 1, rng.random()))
         case.axis(rng.choice((360, 720, 100, 0, 1e4)), rng.choice((0, 16)), rng.randrange(5), pick(rng, step, 1), interval(rng), rng.randrange(8),
                   bool(rng.randrange(2)))
         for _ in range(2):

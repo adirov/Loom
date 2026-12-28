@@ -272,17 +272,14 @@ final class CheckboxLayer: LoomLayer {
         addSublayer(mark)
     }
 
-    private func image(_ name: String, _ e: Element, theme: LoomTheme) -> (CGImage?, CGFloat) {
-        guard !name.isEmpty else { return (nil, contentsScale) }
-        if let image = theme.images?(name) { return (image, theme.resolvedImageScale(fallback: contentsScale)) }
-        return (ImageLayer.checkboxImage(name, e, size: LoomCheckboxControl.imageSize(bounds.size), theme: theme, scale: contentsScale), contentsScale)
-    }
-
     override func configure(_ e: Element, theme: LoomTheme) {
-        let (base, baseScale) = image(e.style.image, e, theme: theme)
+        func image(_ name: String) -> (CGImage?, CGFloat) {
+            e.withStyle { ImageLayer.checkboxImage(name, $0, e.effectiveFont, e.effectiveForeground, size: bounds.size, theme: theme, scale: contentsScale) }
+        }
+        let (base, baseScale) = image(e.style.image)
         if contentsScale != baseScale { contentsScale = baseScale }
         contents = base
-        let (check, checkScale) = image(e.style.checkmark, e, theme: theme)
+        let (check, checkScale) = image(e.style.checkmark)
         if mark.contentsScale != checkScale { mark.contentsScale = checkScale }
         mark.contents = check
         layoutContent()

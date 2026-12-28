@@ -1,6 +1,10 @@
 use super::{Measurements, PageHandle, bytes, find, frame, input::*, library, surface};
 use loom_runtime::{
+    identity::InstanceId,
+    page::Surface,
     controls::{
+        input_keys::System,
+        typing::{Rows, Segmented, Typed},
         Point,
         actions::Tap,
         batch::{Change, Input as Control, TimedInput},
@@ -10,6 +14,7 @@ use loom_runtime::{
     display::Sign,
     session::Input,
 };
+use std::sync::OnceLock;
 
 pub(super) fn scalar(value: Input<'_>) -> Option<f64> {
     let n = number(value)?;
@@ -33,6 +38,99 @@ fn optional_point(v: Input<'_>) -> Option<Option<Point>> {
             Some(Some(point(x, y)?))
         }
     }
+}
+
+#[derive(Clone, Copy)]
+pub struct TypingHost {
+    pub clusters: fn(&str) -> Vec<usize>,
+    pub rows: fn(InstanceId) -> Rows,
+    pub spot: fn(InstanceId, Point) -> Option<usize>,
+}
+
+static TYPING: OnceLock<TypingHost> = OnceLock::new();
+
+pub fn set_typing_host(host: TypingHost) {
+    let _ = TYPING.set(host);
+}
+
+fn scalar_ends(text: &str) -> Vec<usize> {
+    text.char_indices().map(|(at, c)| at + c.len_utf8()).collect()
+}
+
+fn typed(v: Input<'_>) -> Option<Typed<'_>> {
+    Some(match list(v)? {
+        &[Input::Int(11), code, letter, flags] => Typed::Key {
+            code: integer(code)?,
+            letter: match letter {
+                Input::Text(letter) => Some(letter),
+                _ => None,
+            },
+            flags: integer(flags)?,
+        },
+        &[Input::Int(12), Input::Text(text)] => Typed::Text(text),
+        &[Input::Int(13), Input::Text(text)] => Typed::Paste(text),
+        &[Input::Int(14), Input::Text(text), start, end] => Typed::Marked {
+            text,
+            start: integer(start)?,
+            end: integer(end)?,
+        },
+        &[Input::Int(15)] => Typed::Unmark,
+        &[Input::Int(16), place] => Typed::Focus(integer(place), None),
+        &[Input::Int(16), place, x, y] => Typed::Focus(integer(place), Some(point(x, y)?)),
+        _ => return None,
+    })
+}
+
+fn type_into(live: &mut super::LivePage, input: Typed<'_>, surface: Surface) -> Option<Vec<u8>> {
+    let system = if cfg!(windows) { System::Windows } else { System::Linux };
+    let focus_point = match input {
+        Typed::Focus(_, point) => point,
+        _ => None,
+    };
+    let host = TYPING.get();
+    let rules = Segmented(host.map_or(scalar_ends, |host| host.clusters));
+    let rows = host
+        .zip(live.page.focused_identity())
+        .map(|(host, identity)| (host.rows)(identity))
+        .unwrap_or_default();
+    let prior = live.page.snapshot().ok()?.revision;
+    let outcome = live
+        .page
+        .type_into(input, &rules, &rows, system, surface, &mut live.metrics)
+        .ok()?;
+    if live.metrics.missing {
+        return None;
+    }
+    if let Some(point) = focus_point
+        && let Some(identity) = live.page.focused_identity()
+        && let Some(offset) = host.and_then(|host| (host.spot)(identity, point))
+    {
+        let empty = Rows::default();
+        live.page
+            .type_into(Typed::Caret(offset), &rules, &empty, system, surface, &mut live.metrics)
+            .ok()?;
+    }
+    live.surface = surface;
+    let mut w = frame::Writer(b"LPU1".to_vec());
+    let mut flags = outcome.handled as u8;
+    flags |= if outcome.copied.is_some() { 2 } else { 0 };
+    flags |= if outcome.stored.is_some() { 4 } else { 0 };
+    w.byte(flags)?;
+    if let Some(copied) = &outcome.copied {
+        w.count(copied.len())?;
+        w.put(copied.as_bytes())?;
+    }
+    if let Some((slot, typed)) = &outcome.stored {
+        w.count(*slot as usize)?;
+        w.count(typed.len())?;
+        w.put(typed.as_bytes())?;
+    }
+    w.count(0)?;
+    if prior != live.page.snapshot().ok()?.revision {
+        live.page.ensure_display().ok()?;
+        w.put(&frame::encode(live.page.snapshot().ok()?)?)?;
+    }
+    Some(w.0)
 }
 
 pub(super) fn control(v: Input<'_>) -> Option<Control<'_>> {
@@ -134,6 +232,22 @@ pub(crate) fn dispatch(id: u64, data: Option<&[u8]>) -> super::LoomBridgeAnswer 
             let rows = list(*inputs)?;
             if rows.is_empty() || rows.len() > 32 {
                 return None;
+            }
+            if let Some(input) = typed(rows[0]) {
+                if rows.len() != 1 {
+                    return None;
+                }
+                let updates = Measurements::new(*measurements)?;
+                let live = guard.as_mut()?;
+                let reset = surface.resources != live.surface.resources;
+                let total = live.metrics.size_with(&updates, reset)?;
+                live.library.replace(library::Replies::read(replies)?)?;
+                live.metrics.install(updates, reset, total);
+                let answer = type_into(live, input, surface);
+                if answer.is_none() {
+                    *guard = None;
+                }
+                return answer;
             }
             let mut pointed = None;
             let mut events = Vec::with_capacity(rows.len() + 1);
@@ -290,6 +404,13 @@ mod tests {
     use loom_runtime::model::Frame;
     use crate::page::{Output, accessibility, motion_tests::test_page, perform};
     use loom_runtime::access::Role;
+
+    #[test]
+    fn focus_input_can_carry_a_click_point() {
+        let input = [Input::Int(16), Input::Int(2), Input::Double(12.), Input::Double(8.)];
+        let value = Input::List(&input);
+        assert!(matches!(typed(value), Some(Typed::Focus(Some(2), Some(Point { x, y }))) if x == 12. && y == 8.));
+    }
 
     fn open(source: &str) -> u64 {
         let id = test_page(source);

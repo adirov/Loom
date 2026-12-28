@@ -241,6 +241,7 @@ pub struct ExitGroups {
     pub sources: Vec<Source>,
     pub samples: Vec<Sample>,
     pub skipped: Vec<(u64, u32)>,
+    pub out_of_sight: Vec<u64>,
     pub(in crate::display) waves: Vec<u64>,
     active: Vec<OrderedExit>,
     places: Vec<Place>,
@@ -626,9 +627,10 @@ impl PageLayout {
         }
     }
 
-    fn only_out_of_sight(&self, row: &Row) -> bool {
+    fn left_out_of_sight(&self, row: &Row) -> bool {
         let there = |(element, id)| self.present(element, id);
-        there(row.list) && !there(row.child) && self.holds_row_key(row.list.0, row.key)
+        there(row.list) && !there(row.child)
+            && (self.holds_row_key(row.list.0, row.key) || !self.partings.showed(row.list.1, row.child.1))
     }
 
     pub(super) fn present(&self, element: u32, id: u64) -> bool {
@@ -648,6 +650,7 @@ impl ExitGroups {
         self.samples.clear();
         self.waves.clear();
         self.skipped.clear();
+        self.out_of_sight.clear();
         self.orders.clear();
         self.dressed.clear();
         self.dresses.clear();
@@ -760,6 +763,9 @@ impl ExitGroups {
             return;
         }
         let changed = self.memory.begin(page, &mut self.sources);
+        if changed {
+            self.out_of_sight.clear();
+        }
         let mut places = std::mem::take(&mut self.places);
         let mut places_sorted = self.places_sorted;
         self.places_sorted = true;
@@ -779,10 +785,14 @@ impl ExitGroups {
         for source in self.memory.former.iter_mut().filter(|_| changed) {
             if self.active.len() >= LIMIT
                 || page.present(source.element, source.id)
-                || source.row.is_some_and(|row| page.only_out_of_sight(&row))
                 || self.active.iter().any(|entry| entry.exit.id() == source.id)
+            {
+                continue;
+            }
+            if source.row.is_some_and(|row| page.left_out_of_sight(&row))
                 || source.parent.is_some_and(|(parent, id)| page.present(parent, id) && !page.is_in_shown_rows(parent, size))
             {
+                self.out_of_sight.push(source.id);
                 continue;
             }
             if !places_sorted {
@@ -1340,10 +1350,9 @@ fn dressed(steps: &[Command]) -> Option<Look> {
                 is_turned = (by.a, by.b, by.c, by.d) != (1., 0., 0., 1.);
                 (is_dressed, is_clear) = (is_turned, !is_turned);
             }
-            Effect::Mix(_) if is_turned => return None,
             Effect::Project { .. } => (is_dressed, is_turned, is_clear) = (true, true, false),
             Effect::Opacity(by) => (is_dressed, is_clear) = (true, is_clear && *by == 1.),
-            Effect::Blur(_) | Effect::Shadow { .. } | Effect::AlphaFilter(_) | Effect::Shader { .. } => (is_dressed, is_clear) = (true, false),
+            Effect::Mix(_) | Effect::Blur(_) | Effect::Shadow { .. } | Effect::AlphaFilter(_) | Effect::Shader { .. } => (is_dressed, is_clear) = (true, false),
             Effect::Mask { kind, stencil, .. } => {
                 (is_dressed, is_clear) = (true, false);
                 if *kind == MaskKind::Content {
@@ -1386,7 +1395,7 @@ fn own_clip(steps: &[Command], own: u32, start: usize, mut at: usize) -> Option<
 
 fn only_shifts(steps: &[Command]) -> bool {
     let [Command { step: Step::Group { effect: Effect::Transform(by), .. }, element, .. }, next, ..] = steps else { return false };
-    let dresses = matches!(next.step, Step::Group { effect, .. } if effect.is_look() || matches!(effect, Effect::Mix(_)));
+    let dresses = matches!(next.step, Step::Group { effect, .. } if effect.is_look());
     (by.a, by.b, by.c, by.d) == (1., 0., 0., 1.) && (next.element != *element || !dresses)
 }
 

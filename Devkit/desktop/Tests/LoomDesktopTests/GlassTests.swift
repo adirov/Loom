@@ -549,10 +549,11 @@ final class GlassTests: DesktopTextTestCase {
         XCTAssertEqual(bounds(programs.last!), rest)
     }
 
-    private func paint(_ screen: Screen, at next: Double, _ size: CGSize = CGSize(width: 400, height: 300)) -> [CGRect] {
+    private func paint(_ screen: Screen, at next: Double, _ size: CGSize = CGSize(width: 400, height: 300), apart: Bool = false) -> [CGRect] {
         time = next
         programs = []
         draw(screen, size)
+        if apart { screen.painter.paintLifted(on: Canvas()) }
         return programs.map(bounds)
     }
 
@@ -671,13 +672,14 @@ final class GlassTests: DesktopTextTestCase {
     }
 
     func testGlassInALiftedRowIsDrawnLastWhereTheRowIs() throws {
-        for grouped in [false, true] {
+        for (grouped, apart) in [(false, false), (true, false), (false, true)] {
             let screen = try reorderList(grouped)
             let rest = paint(screen, at: 1)
             screen.down(CGPoint(x: 30, y: 75), button: 0, clicks: 1, modifiers: 0)
             screen.move(CGPoint(x: 30, y: 180), held: true)
             XCTAssertEqual(screen.reorder?.drag.phase, .dragging)
-            let lifted = paint(screen, at: 2)
+            screen.painter.holdsContent = apart
+            let lifted = paint(screen, at: 2, apart: apart)
             if !grouped { XCTAssertEqual(try XCTUnwrap(lifted.last).minY, rest[1].minY + 105, accuracy: 1) }
             XCTAssertEqual(try XCTUnwrap(lifted.last).midY, 180, accuracy: 3, "grouped \(grouped)")
             XCTAssertEqual(lifted.count, grouped ? 2 : 3)

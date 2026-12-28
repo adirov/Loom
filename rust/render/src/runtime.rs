@@ -35,6 +35,7 @@ pub trait Bindings {
     fn segment_icon(&self, _element: u32, _index: usize) -> Option<&crate::page_images::ImageAsset> { None }
     fn step_fills(&self, _instance: u32) -> Option<DisplayList<'_>> { None }
     fn tooltip(&self) -> Option<DisplayList<'_>> { None }
+    fn edit_menus(&self) -> &[crate::edit_menu::EditMenuDrawing] { &[] }
 
     fn scene_picture(&self, _instance: u32) -> Option<u32> { None }
     fn effect(&self, _name: &str) -> Option<&crate::bindings::SceneEffect> { None }

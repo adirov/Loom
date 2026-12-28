@@ -252,6 +252,7 @@ enum {
 
 @interface LoomDisplayGradientLayer : CAGradientLayer {
 @public
+    BOOL _mBoundSpace;
     BOOL _mTwoStop;
     double _mStopRgba[8];
     BOOL _mUnitLocs;
@@ -788,6 +789,8 @@ static BOOL beganFrame;
 @interface LoomMacImagePaint : NSObject {
 @public
     CGImageRef _image;
+    id _overlay;
+    CGFloat _overlayScale;
     NSInteger _job;
     LoomMacLayerPaint _paint;
     CGFloat _scale;
@@ -817,6 +820,8 @@ static void recyclePaint(const void *key, const void *value, void *context) {
     if ([obj isKindOfClass:LoomMacImagePaint.class]) {
         LoomMacImagePaint *p = obj;
         if (p->_image) { CGImageRelease(p->_image); p->_image = NULL; }
+        p->_overlay = nil;
+        p->_overlayScale = 0;
         p->_gravity = nil;
         p->_paint = nil;
         p->_job = -1;
@@ -835,6 +840,58 @@ id LoomMacPaintImage(CGImageRef image, CGFloat scale, CALayerContentsGravity gra
     p->_center = center;
     p->_antialiased = antialiased;
     return p;
+}
+
+id LoomMacPaintPair(CGImageRef image, CGFloat scale, CGImageRef overlay, CGFloat overlayScale) {
+    LoomMacImagePaint *p = LoomMacPaintImage(image, scale, kCAGravityCenter, NO, CGRectMake(0, 0, 1, 1), NO);
+    p->_overlay = (__bridge id)overlay;
+    p->_overlayScale = overlayScale;
+    return p;
+}
+
+static void updateCheckmark(CALayer *layer, LoomMacImagePaint *paint, BOOL selected, const double *motion) {
+    CALayer *mark = layer.sublayers.firstObject;
+    BOOL added = !mark;
+    if (added) {
+        mark = CALayer.layer;
+        mark.contentsGravity = kCAGravityCenter;
+        [layer addSublayer:mark];
+    }
+    mark.contents = paint->_overlay;
+    mark.contentsScale = paint->_overlayScale;
+    mark.bounds = layer.bounds;
+    mark.position = CGPointMake(CGRectGetMidX(layer.bounds), CGRectGetMidY(layer.bounds));
+    CGFloat scale = mark.contentsScale;
+    CGImageRef image = (__bridge CGImageRef)mark.contents;
+    CGFloat x = (image ? CGImageGetWidth(image) : mark.bounds.size.width * scale) / 2.;
+    CGFloat y = (image ? CGImageGetHeight(image) : mark.bounds.size.height * scale) / 2.;
+    CATransform3D target = CATransform3DIdentity;
+    if (!selected) {
+        target = CATransform3DMakeScale(motion[0], motion[0], 1);
+        target.m41 = (floor(x) - x) * (1 - motion[0]) / scale;
+        target.m42 = (floor(y) - y) * (1 - motion[0]) / scale;
+    }
+    if (!added && mark.opacity != (float)selected) {
+        CALayer *from = mark.animationKeys.count ? mark.presentationLayer ?: mark : mark;
+        CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+        fade.fromValue = @(from.opacity);
+        fade.toValue = @(selected);
+        fade.duration = motion[1];
+        fade.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+        CASpringAnimation *spring = [CASpringAnimation animationWithKeyPath:@"transform"];
+        spring.fromValue = [NSValue valueWithCATransform3D:from.transform];
+        spring.toValue = [NSValue valueWithCATransform3D:target];
+        spring.mass = motion[2];
+        spring.stiffness = motion[3];
+        spring.damping = motion[4];
+        spring.duration = spring.settlingDuration;
+        spring.speed = spring.duration / motion[5];
+        spring.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
+        [mark addAnimation:fade forKey:@"opacity"];
+        [mark addAnimation:spring forKey:@"transform"];
+    }
+    mark.opacity = selected;
+    mark.transform = target;
 }
 
 id LoomMacPaintDeferred(NSInteger job, CGFloat scale, CALayerContentsGravity gravity) {
@@ -1054,6 +1111,10 @@ static void recycleRemovedLayer(LoomMacDisplay *display, CALayer *layer) {
     if ([layer isKindOfClass:LoomDisplayGradientLayer.class] && display->_gradientPool.count < 64) {
         LoomDisplayGradientLayer *gl = (LoomDisplayGradientLayer *)layer;
         if (gl->_mHasMask) { retireObject(gl.mask); gl.mask = nil; gl->_mHasMask = NO; }
+        if (gl->_mBoundSpace) {
+            if (display.gradientSpace) display.gradientSpace(gl, nil, 0, nil);
+            gl->_mBoundSpace = NO;
+        }
         if (!gl->_mTwoStop) {
             gl.colors = nil;
             gl.locations = nil;
@@ -1683,7 +1744,16 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             CAGradientLayer *gradient = (CAGradientLayer *)layer;
             const double (*stops)[5] = (const double (*)[5])bytes;
             size_t total = length / sizeof(*stops);
-            if (total == 2 && !(s->args[4] > 1) && stops[0][0] == 0.0 && stops[1][0] == 1.0) {
+            BOOL bound = (s->flags & 2) != 0;
+            if (gl && gl->_mBoundSpace && !bound && display.gradientSpace) display.gradientSpace(gl, nil, 0, nil);
+            if (gl) gl->_mBoundSpace = bound;
+            if (bound) {
+                NSString *name = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
+                if (gl) { gl->_mTwoStop = NO; gl->_mUnitLocs = NO; }
+                gradient.locations = nil;
+                if (display.gradientSpace && name) display.gradientSpace(gradient, name, (NSInteger)s->args[4], (s->flags & 4) ? @(s->args[5]) : nil);
+                else gradient.colors = nil;
+            } else if (total == 2 && !(s->args[4] > 1) && stops[0][0] == 0.0 && stops[1][0] == 1.0) {
                 if (!gl || !gl->_mTwoStop || memcmp(gl->_mStopRgba, stops[0] + 1, 4 * sizeof(double)) != 0 || memcmp(gl->_mStopRgba + 4, stops[1] + 1, 4 * sizeof(double)) != 0) {
                     gradient.colors = gradientTwoColors(stops[0] + 1, stops[1] + 1);
                     if (gl) {
@@ -1970,6 +2040,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             shape.strokeStart = s->args[1];
             shape.strokeEnd = s->args[2];
             shape.lineDashPhase = s->args[3];
+            shape.miterLimit = s->args[4] > 0 ? s->args[4] : 10;
             shape.lineDashPattern = dash;
             shape.lineCap = @[kCALineCapButt,kCALineCapRound,kCALineCapSquare][(s->flags >> 4) & 3];
             shape.lineJoin = @[kCALineJoinMiter,kCALineJoinRound,kCALineJoinBevel][(s->flags >> 6) & 3];
@@ -2166,7 +2237,8 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 LoomMacImagePaint *p = prepared;
                 CAEdgeAntialiasingMask edges = (p->_antialiased || s->radii[0] > 0) ? kAllEdges : 0;
                 if (dl) {
-                    if (dl->_dirty & LoomDirtySublayers) {
+                    BOOL pair = p->_overlayScale > 0 && (s->flags & 128) && length == 6 * sizeof(double);
+                    if ((dl->_dirty & LoomDirtySublayers) && (!pair || !dl->_kept)) {
                         dl.sublayers = nil;
                         dl->_dirty &= ~LoomDirtySublayers;
                     }
@@ -2183,7 +2255,13 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                     }
                     dlSetClips(dl, p->_clips || s->radii[0] > 0);
                     if (!CGRectEqualToRect(dl->_mCenter, p->_center)) { dl->_mCenter = p->_center; dl.contentsCenter = p->_center; }
-                    dl->_kept = p->_paint ? p->_paint(dl, dl->_kept) : nil;
+                    if (pair) {
+                        updateCheckmark(dl, p, (s->flags & 256) != 0, (const double *)bytes);
+                        dl.contents = (__bridge id)p->_image;
+                        dl->_kept = dl.sublayers.firstObject;
+                    } else {
+                        dl->_kept = p->_paint ? p->_paint(dl, dl->_kept) : nil;
+                    }
                     if (dl->_kept) {
                         dl->_dirty |= LoomDirtySublayers;
                     } else if (p->_job >= 0) {
@@ -2299,11 +2377,6 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                         item.sublayers = keep;
                     }
                 }
-            }
-            if (s->kind == LoomMacResourceControl && s->flags == 9) {
-                CALayer *field = content.sublayers.firstObject;
-                field.backgroundColor = NULL;
-                field.cornerRadius = 0;
             }
             content.frame = bounds;
             if (layer.sublayers.count != 1 || layer.sublayers.firstObject != content) {

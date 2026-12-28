@@ -270,6 +270,9 @@ public extension LoomListHost {
     }
     func realizedRowElement(key: Int) -> Element? {
         guard let list = root.pageLists.first, let rows = list.lazyRows, let location = rowLocation(key: key) else { return nil }
+        #if os(macOS) && !LOOM_PORTABLE
+        if root.showsRustRows { return root.rowElement(id: location.id, index: location.index) }
+        #endif
         let row = rows.count == location.count && rows.indices.contains(location.index) ? rows[location.index] : list.children.first { root.rowKey(of: $0) == .int(key) }
         guard let target = row?.leadingChild(id: location.id), root.isRendered(target) else { return nil }
         return target

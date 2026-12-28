@@ -184,13 +184,13 @@ pub fn moved(position: Point<Pixels>, held: bool, window: &mut Window, cx: &mut 
     part.is_some() || HELD.get().is_some()
 }
 
-pub fn release(position: Point<Pixels>, window: &mut Window, cx: &App) -> bool {
+pub fn release(position: Point<Pixels>, window: &mut Window, cx: &mut App) -> bool {
     let Some((part, _)) = HELD.take() else { return false };
     if let Part::Button(button) = part
         && found(position, window, cx) == Some(part)
     {
         match button {
-            WindowButton::Close => window::close(window),
+            WindowButton::Close => window::close(window, cx),
             WindowButton::Minimize => window.minimize_window(),
             WindowButton::Maximize => window.zoom_window(),
         }
@@ -452,6 +452,31 @@ mod tests {
                 assert_eq!(cursor_at(Some(EXTENT.center()), cx), "PointingHand", "{edge:?}");
             }
         });
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn the_close_button_asks_first_and_leaves_a_window_that_refuses() {
+        thread_local! {
+            static ASKS: RefCell<Vec<u32>> = RefCell::default();
+        }
+        extern "C" fn refuses(id: u32) -> bool {
+            ASKS.with_borrow_mut(|asks| asks.push(id));
+            false
+        }
+        extern "C" fn agrees(_: u32) -> bool {
+            true
+        }
+        panes::loom_host_on_close(refuses);
+        window_with_its_frame(page_under_the_bar, gpui::WindowBounds::Windowed(Bounds::new(Point::default(), EXTENT)), |cx, cursor_at| {
+            let close = cx.update(|_, cx| buttons(EXTENT.width, layout(cx)).find(|(button, _)| *button == WindowButton::Close).map(|(_, bounds)| bounds.center()));
+            let close = close.unwrap();
+            cursor_at(Some(close), cx);
+            cx.simulate_click(close, gpui::Modifiers::default());
+            assert_eq!(ASKS.take(), [0]);
+            assert_eq!(cx.cx.update(|cx| cx.windows().len()), 1);
+        });
+        panes::loom_host_on_close(agrees);
     }
 
     #[cfg(feature = "capture")]

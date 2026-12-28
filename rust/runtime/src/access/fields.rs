@@ -18,7 +18,7 @@ pub struct SpokenField<'a> {
     pub is_edited: bool,
 }
 
-pub(super) fn is_secret(session: &Session<'_>, instance: u32) -> Result<bool> {
+pub(crate) fn is_secret(session: &Session<'_>, instance: u32) -> Result<bool> {
     let field = last(properties(session, instance)?, key::SECRET_FIELD);
     let name = field.map_or(Ok(String::new()), |p| session.values().text(p.value))?;
     Ok(!name.is_empty() || holds(session, instance, key::SECURE)?)

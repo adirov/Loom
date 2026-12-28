@@ -1,0 +1,326 @@
+use super::{
+    Point,
+    caret_places::CaretPlaces,
+    characters::Characters,
+    clipboard::Permissions,
+    editing::{Answer, Caret, Context, Editing, PageMetrics, TextGeometry},
+    field::{EditKind, FieldEditor, FieldError, Grapheme},
+    input_keys::{System, editor_command},
+    keyboard::COMMAND,
+};
+use crate::{identity::InstanceId, model::Frame};
+use std::{borrow::Cow, ops::Range};
+
+pub struct Segmented(pub fn(&str) -> Vec<usize>);
+
+impl Characters for Segmented {
+    fn non_ascii(&self, text: &str) -> Option<Cow<'_, [Grapheme]>> {
+        let mut at = 0;
+        let mut found = Vec::new();
+        for end in (self.0)(text) {
+            if end == at {
+                continue;
+            }
+            let cluster = text.get(at..end)?;
+            let first = cluster.chars().next()?;
+            found.push(Grapheme {
+                bytes: cluster.len(),
+                letter: first.is_alphabetic(),
+                number: first.is_numeric(),
+                decimal: first.to_digit(10).map(|d| d as u8),
+                newline: matches!(
+                    first,
+                    '\n' | '\r' | '\u{b}' | '\u{c}' | '\u{85}' | '\u{2028}' | '\u{2029}'
+                ),
+                whitespace: first.is_whitespace(),
+            });
+            at = end;
+        }
+        (at == text.len()).then_some(Cow::Owned(found))
+    }
+}
+
+pub struct Row {
+    pub units: Range<usize>,
+    pub y: f64,
+    pub height: f64,
+    pub right_to_left: bool,
+    pub places: CaretPlaces,
+}
+
+#[derive(Default)]
+pub struct Rows {
+    pub rows: Vec<Row>,
+    pub visible_height: f64,
+}
+
+impl Rows {
+    fn row(&self, at: Caret) -> Option<(usize, &Row)> {
+        let found = if at.upstream {
+            self.rows.iter().position(|r| r.units.end >= at.index)
+        } else {
+            self.rows.iter().rposition(|r| r.units.start <= at.index)
+        };
+        let i = found.unwrap_or_else(|| self.rows.len().saturating_sub(1));
+        self.rows.get(i).map(|r| (i, r))
+    }
+
+    fn upstream(&self, row: usize, unit: usize) -> bool {
+        row + 1 < self.rows.len() && self.rows[row].units.end == unit
+    }
+
+    pub fn caret_at(&self, point: Point) -> Option<usize> {
+        let row = self.rows.iter().min_by(|a, b| {
+            let a = (a.y + a.height / 2. - point.y).abs();
+            let b = (b.y + b.height / 2. - point.y).abs();
+            a.total_cmp(&b)
+        })?;
+        row.places
+            .places()
+            .iter()
+            .min_by(|a, b| (a.x - point.x).abs().total_cmp(&(b.x - point.x).abs()))
+            .map(|place| place.unit)
+    }
+}
+
+impl TextGeometry for Rows {
+    fn right_to_left(&self, at: usize) -> bool {
+        self.row(Caret {
+            index: at,
+            upstream: false,
+        })
+        .is_some_and(|(_, r)| r.right_to_left)
+    }
+
+    fn visual_step(&self, from: Caret, right: bool) -> Option<Caret> {
+        let (i, row) = self.row(from)?;
+        let x = row.places.place(from.index)?.x;
+        let next = row.places.stop(Some(from.index), x, right)?;
+        Some(Caret {
+            index: next.unit,
+            upstream: self.upstream(i, next.unit),
+        })
+    }
+
+    fn line(&self, at: Caret) -> Range<usize> {
+        self.row(at).map_or(0..0, |(_, r)| r.units.clone())
+    }
+
+    fn caret(&self, at: Caret) -> Frame {
+        let Some((_, row)) = self.row(at) else {
+            return Frame {
+                x: 0.,
+                y: 0.,
+                width: 1.,
+                height: 0.,
+            };
+        };
+        let x = row.places.place(at.index).map_or(0., |p| p.x);
+        Frame {
+            x,
+            y: row.y,
+            width: 1.,
+            height: row.height,
+        }
+    }
+
+    fn closest(&self, point: Point) -> Caret {
+        let i = self
+            .rows
+            .iter()
+            .position(|r| point.y < r.y + r.height)
+            .unwrap_or_else(|| self.rows.len().saturating_sub(1));
+        let Some(row) = self.rows.get(i) else {
+            return Caret::default();
+        };
+        let nearest = row
+            .places
+            .places()
+            .iter()
+            .min_by(|a, b| (a.x - point.x).abs().total_cmp(&(b.x - point.x).abs()));
+        let index = nearest.map_or(row.units.start, |p| p.unit);
+        Caret {
+            index,
+            upstream: self.upstream(i, index),
+        }
+    }
+
+    fn metrics(&self) -> PageMetrics {
+        PageMetrics {
+            used_height: self.rows.last().map_or(0., |r| r.y + r.height),
+            visible_height: self.visible_height,
+            line_height: self.rows.first().map_or(0., |r| r.height),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Typed<'a> {
+    Key {
+        code: u16,
+        letter: Option<&'a str>,
+        flags: u32,
+    },
+    Text(&'a str),
+    Paste(&'a str),
+    Marked {
+        text: &'a str,
+        start: usize,
+        end: usize,
+    },
+    Unmark,
+    Focus(Option<usize>, Option<Point>),
+    Caret(usize),
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Outcome {
+    pub handled: bool,
+    pub copied: Option<String>,
+    pub stored: Option<(u32, String)>,
+}
+
+pub struct Typing {
+    pub identity: InstanceId,
+    pub editor: FieldEditor,
+    editing: Editing,
+}
+
+impl Typing {
+    pub fn new(
+        identity: InstanceId,
+        text: &str,
+        multiline: bool,
+        limit: usize,
+        system: System,
+    ) -> Self {
+        let mut editing = Editing::default();
+        editing.windows = system == System::Windows;
+        editing.mac = system == System::Mac;
+        Self {
+            identity,
+            editor: FieldEditor::new(text, multiline, limit, 1),
+            editing,
+        }
+    }
+
+    pub fn follow(&mut self, text: &str) {
+        if self.editor.edit.committed_text() != text {
+            self.editor.edit.reset(text);
+            self.editing.reset_selection();
+        }
+    }
+
+    pub fn place_caret(&mut self, offset: usize) {
+        self.editor.edit.select(offset, offset);
+        self.editing.reset_selection();
+    }
+
+    pub fn apply(
+        &mut self,
+        rules: &impl Characters,
+        rows: &Rows,
+        system: System,
+        input: Typed<'_>,
+    ) -> Result<Outcome, FieldError> {
+        let mut out = Outcome {
+            handled: true,
+            copied: None,
+            stored: None,
+        };
+        match input {
+            Typed::Text(text) | Typed::Paste(text) => {
+                let pasted = matches!(input, Typed::Paste(_));
+                let edit = &mut self.editor.edit;
+                if text.is_empty() {
+                    edit.cancel();
+                } else if pasted {
+                    let text = edit.paste_text(rules, text)?;
+                    edit.replace(rules, &text, EditKind::Other)?;
+                } else {
+                    edit.replace(rules, text, EditKind::Typing)?;
+                }
+                self.editing.reset_selection();
+            }
+            Typed::Marked { text, start, end } => {
+                self.editor.edit.mark(text, Some(start..end));
+                self.editing.reset_selection();
+            }
+            Typed::Unmark => self.editor.edit.unmark(rules)?,
+            Typed::Focus(_, _) | Typed::Caret(_) => {}
+            Typed::Key {
+                code,
+                letter,
+                flags,
+            } => {
+                let edit = &mut self.editor.edit;
+                let Some(command) = editor_command(system, code, letter, flags) else {
+                    out.handled = false;
+                    return Ok(out);
+                };
+                let single = !edit.multiline;
+                if single && matches!(command, "insertNewline:" | "insertTab:")
+                    || command == "insertTab:"
+                {
+                    out.handled = false;
+                    return Ok(out);
+                }
+                if single && matches!(command, "moveUp:" | "moveDown:") {
+                    let to = if command == "moveUp:" {
+                        0
+                    } else {
+                        edit.length()
+                    };
+                    edit.select(to, to);
+                    return Ok(out);
+                }
+                if matches!(command, "copy:" | "cut:") {
+                    if flags & COMMAND != 0 && !edit.selection().is_empty() {
+                        out.copied = Some(edit.selected().to_owned());
+                        if command == "cut:" {
+                            edit.replace(rules, "", EditKind::Other)?;
+                        }
+                    }
+                    return Ok(out);
+                }
+                let context = Context {
+                    rules,
+                    geometry: rows,
+                    permissions: Permissions {
+                        editable: true,
+                        exports: true,
+                        imports: true,
+                    },
+                    session: self.editor.session,
+                    revision: 0,
+                };
+                out.handled = self.editing.perform(edit, &context, command)? != Answer::Pass;
+            }
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Point, Row, Rows};
+    use crate::controls::caret_places::{CaretPlaces, Letter};
+    use std::ops::Range;
+
+    #[test]
+    fn caret_at_uses_the_nearest_prepared_place() {
+        let letters = [Letter { start: 0, end: 1, leading: 0., trailing: 10., rtl: false }];
+        let rows = Rows {
+            rows: vec![Row {
+                units: Range { start: 0, end: 1 },
+                y: 0.,
+                height: 20.,
+                right_to_left: false,
+                places: CaretPlaces::new(&letters, false, false),
+            }],
+            visible_height: 20.,
+        };
+        assert_eq!(rows.caret_at(Point { x: 1., y: 10. }), Some(0));
+        assert_eq!(rows.caret_at(Point { x: 9., y: 10. }), Some(1));
+    }
+}

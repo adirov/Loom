@@ -32,6 +32,11 @@ final class PortableMagnifyViewTests: HeldMotionTestCase {
         return window.send(event)
     }
 
+    private func press(_ points: CGPoint..., taken: Bool = true, line: UInt = #line) {
+        let steps = [(LoomEventKind.primaryDown, points[0])] + points.dropFirst().map { (.primaryDragged, $0) } + [(.primaryUp, points[points.count - 1])]
+        for (kind, point) in steps { XCTAssertEqual(send(kind, at: point), taken, line: line) }
+    }
+
     func testTheContentSitsInTheMiddleAndZoomsAroundIt() {
         var reports: [CGFloat] = [], laid = 0
         zoom.onMagnify = { reports.append($0) }
@@ -89,6 +94,14 @@ final class PortableMagnifyViewTests: HeldMotionTestCase {
         XCTAssertEqual(editor.selection, NSRange(location: 4, length: 3))
     }
 
+    func testAPageOverThePictureKeepsAPressWhereItTakesAClickUntilTheRelease() throws {
+        let page = LoomView(document: try LoomCompiler.compile("HStack(spacing: 0) { Spacer().fillWidth().fillHeight().onDrag {}; Spacer().fillWidth().fillHeight() }"), frame: content.frame, trust: .app)
+        page.backgroundToken = "clear"
+        zoom.addSubview(page)
+        press(CGPoint(x: 60, y: 100), CGPoint(x: 190, y: 100), taken: false)
+        press(CGPoint(x: 140, y: 100), CGPoint(x: 60, y: 100))
+    }
+
     func testAPinchGrowsTheContentAndADragMovesIt() {
         var released = 0
         zoom.onRelease = { _ in released += 1 }
@@ -96,9 +109,7 @@ final class PortableMagnifyViewTests: HeldMotionTestCase {
         XCTAssertTrue(send(.magnify, at: CGPoint(x: 100, y: 100)) { $0.magnification = 3 })
         XCTAssertGreaterThan(content.frame.width, 200)
         let before = content.frame.origin
-        XCTAssertTrue(send(.primaryDown, at: CGPoint(x: 100, y: 100)))
-        XCTAssertTrue(send(.primaryDragged, at: CGPoint(x: 120, y: 90)))
-        XCTAssertTrue(send(.primaryUp, at: CGPoint(x: 120, y: 90)))
+        press(CGPoint(x: 100, y: 100), CGPoint(x: 120, y: 90))
         XCTAssertEqual(content.frame.minX, before.x + 20, accuracy: 1)
         XCTAssertEqual(content.frame.minY, before.y - 10, accuracy: 1)
         XCTAssertEqual(released, 1)
@@ -109,9 +120,7 @@ final class PortableMagnifyViewTests: HeldMotionTestCase {
         zoom.onRelease = { _ in released += 1 }
         zoom.frame = CGRect(x: 0, y: 0, width: 100, height: 100)
         let inside = window.root.convert(CGPoint(x: 50, y: 50), to: nil), outside = window.root.convert(CGPoint(x: 150, y: 150), to: nil)
-        XCTAssertTrue(send(.primaryDown, at: inside))
-        XCTAssertTrue(send(.primaryDragged, at: outside))
-        XCTAssertTrue(send(.primaryUp, at: outside))
+        press(inside, outside)
         XCTAssertEqual(released, 1)
         XCTAssertFalse(send(.primaryDragged, at: outside))
     }
@@ -177,12 +186,10 @@ final class PortableMagnifyViewTests: HeldMotionTestCase {
         parent.addSubview(zoom)
         zoom.frame = CGRect(x: 0, y: 0, width: 200, height: 200)
         zoom.onRelease = nil
-        XCTAssertTrue(send(.primaryDown, at: CGPoint(x: 100, y: 100)))
-        XCTAssertTrue(send(.primaryUp, at: CGPoint(x: 100, y: 100)))
+        press(CGPoint(x: 100, y: 100))
         XCTAssertEqual(parent.releases, 1)
         zoom.onRelease = { _ in }
-        XCTAssertTrue(send(.primaryDown, at: CGPoint(x: 100, y: 100)))
-        XCTAssertTrue(send(.primaryUp, at: CGPoint(x: 100, y: 100)))
+        press(CGPoint(x: 100, y: 100))
         XCTAssertEqual(parent.releases, 1)
     }
 

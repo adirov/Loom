@@ -2104,3 +2104,105 @@ fn a_view_that_leaves_before_its_keyframes_showed_it_goes_on_growing_too() {
     assert!((63..=65).contains(&inside[2][0]), "{inside:?}");
     assert_eq!((inside[1][0], outside[2][0], inside[3][0]), (0, 0, 0), "{inside:?} {outside:?}");
 }
+
+#[test]
+fn scaled_labels_use_the_font_rasterizer_only_for_uniform_zoom() {
+    use super::super::super as host;
+    let frame = Frame { x: 8., y: 4., width: 54., height: 18. };
+    let direct = |t: Affine| {
+        let mut local = Stage::default();
+        host::swap(&mut local);
+        host::begin(rect(0., 0., 96., 72.), 1.);
+        let mut batch = Batch::new(DisplayList::default(), false);
+        let mut shown = Vec::new();
+        scene_batch::posed(&mut batch, [frame.x, frame.y], t, 0.5, |_, t, opacity| {
+            shown.push((t, opacity));
+            Ok(())
+        })
+        .unwrap();
+        host::end();
+        host::swap(&mut local);
+        shown == [(t, 0.5)]
+    };
+    let zoom = Affine { a: 0.7, d: 0.7, ..Affine::IDENTITY };
+    assert!(direct(zoom));
+    assert!(!direct(Affine { d: 1., ..zoom }));
+    assert!(!direct(Affine { b: 0.2, ..zoom }));
+    assert!(direct(Affine::IDENTITY));
+}
+
+#[cfg(feature = "capture")]
+#[test]
+fn a_nearest_picture_stays_sharp_when_it_or_its_group_is_scaled() {
+    use loom_render::bindings::{PageScene, Prepared};
+    use loom_render::list::Trust;
+    use loom_render::page_images::{ImageAsset, PageImages};
+    use loom_render::runtime::{Page, PageSurface, Size};
+    let _guard = media::tests::exclusive();
+    let colors = [[255u8, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [255; 4]];
+    let decoded = resources::DecodedPicture::rgba(2, 2, &colors.concat()).unwrap();
+    let handle = decoded.handle().unwrap();
+    let image = "4c4f4f4d0400040004646f7473076e65617265737407737472657463680000000000";
+    let pages = [
+        ("own", "020400061d000501fb0005027e0005030a0003140b0003142e000306000000020a0003500b00035001000100000700"),
+        ("group", "030400051d000501fb0005027e0005030a0003140b000314000000012e00030601000000020a0003500b00035001010200000700"),
+    ];
+    for (name, tail) in pages {
+        let hex = format!("{image}{tail}");
+        let data: Vec<u8> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+        for scale in [1_f32, 2.] {
+            let mut measure = DesktopMeasurer::new(f64::from(scale));
+            let mut surface = PageSurface { viewport: Size { width: 40., height: 40. }, ..PageSurface::default() };
+            surface.grid.backing = f64::from(scale);
+            let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface, &mut measure).unwrap();
+            let snapshot = page.snapshot().unwrap();
+            let mut images = PageImages::default();
+            images
+                .prepare(&snapshot, Affine::IDENTITY, |_| {
+                    Ok(Some(ImageAsset { handle, size: Size { width: 2., height: 2. }, tint: None, time: 0., grows: 1., viewport: None }))
+                })
+                .unwrap();
+            let revision = Revision::from(&snapshot);
+            let scene = PageScene::new(&snapshot, Prepared { image_rows: Some((&images, revision)), ..Default::default() });
+            let shot = Capture::open(40., 40., scale).unwrap().render(revision, scene.frame()).unwrap().unwrap();
+            let quarter = (15. * scale).powi(2) as usize;
+            let counts = colors.map(|color| shot.pixels().filter(|p| p.0 == color).count());
+            assert_eq!(counts, [quarter; 4], "{name} {scale}");
+        }
+    }
+}
+
+#[test]
+fn a_window_keeps_its_sampled_pictures_while_another_one_draws() {
+    use loom_render::sampling::Sampling;
+    let _guard = media::tests::exclusive();
+    let decoded = resources::DecodedPicture::rgba(2, 2, &[255; 16]).unwrap();
+    let handle = decoded.handle().unwrap();
+    let mut display = 0;
+    let mut show = |presenter: &mut Presenter, side: f64| {
+        display += 1;
+        let frame = Frame { x: 0., y: 0., width: side, height: side };
+        let picture = Picture {
+            handle,
+            time: 0.,
+            shape: BoxShape { frame, ..Default::default() },
+            image: frame,
+            tint: None,
+            opacity: 1.,
+            grows: 1.,
+        };
+        let list = DisplayList { pictures: &[picture], commands: &[Command::Picture(0)], sampling: Sampling::Nearest, ..Default::default() };
+        let surface = Surface { width: 64., height: 64., scale: 1., effects: false };
+        presenter.update(surface, Revision { session: 1, display, resources: 1 }, list).unwrap();
+        let scene = presenter.scene.as_ref().unwrap();
+        let [Item { shape: Shape::Image(draw), .. }] = scene.items() else { panic!("one picture") };
+        draw.data()
+    };
+    let (mut first, mut second) = (Presenter::default(), Presenter::default());
+    let kept = show(&mut first, 20.);
+    assert_eq!(i32::from(kept.size(0).width), 20);
+    for side in [21., 22., 23., 24.] {
+        assert_eq!(i32::from(show(&mut second, side).size(0).width), side as i32);
+    }
+    assert!(std::sync::Arc::ptr_eq(&kept, &show(&mut first, 20.)));
+}

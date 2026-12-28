@@ -1,0 +1,13 @@
+state selected = 0
+state picked = -2
+state mx = -1.0
+state hide = false
+ScrollView {
+    VStack(spacing: 8, alignment: .leading) {
+        Button("Open") {}.frame(width: 120, height: 32).onMenu { picked = -1; mx = x }
+        HStack(spacing: 0) {
+            Segments(titles: [["id": "a", "title": "One"], ["id": "b", "title": "Two"]], selected: selected, overlapping: true)
+                .onChange { selected = newValue }.onMenu { picked = segment }.hidden(hide)
+        }.accessibility("Filter", role: "tabGroup")
+    }
+}

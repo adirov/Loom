@@ -1556,6 +1556,52 @@ fn drawing_document(source: &str) -> Vec<u8> {
 }
 
 #[test]
+fn a_page_names_the_particles_that_rust_cannot_draw() {
+    use loom_runtime::page::{Page, Surface};
+    for (particles, lost) in [
+        ("birthRate: 30", false),
+        ("style: \"spoiler\"", false),
+        ("style: \"spoiler\", revealed: true", false),
+        ("birthRate: 30, renderMode: \"additive\"", true),
+        ("birthRate: 30, engine: \"spritekit\"", true),
+        ("birthRate: 30, image: \"fire.sks\"", true),
+        ("birthRate: 30, image: \"star\", spin: 90", true),
+        ("birthRate: 30).mask(\"shimmer\"", false),
+        ("birthRate: 30, renderMode: \"additive\").mask(\"shimmer\"", true),
+    ] {
+        let bytes = drawing_document(&format!("ZStack {{ Rect().frame(width: 40, height: 40).particles({particles}) }}.fillWidth().fillHeight()"));
+        let surface = Surface { viewport: Size { width: 100., height: 100. }, ..Surface::default() };
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+        let snapshot = page.snapshot().unwrap();
+        let scene = snapshot.display.drawing().unwrap();
+        assert_eq!(scene.missing.iter().any(|&(e, key)| key == 82 && !snapshot.layout.draws_particles(e)), lost, "{particles}");
+        assert_eq!(scene.missing.iter().any(|&(_, key)| key == 79), particles.contains("shimmer"), "{particles}");
+    }
+}
+
+#[test]
+fn particles_pause_in_an_inactive_window_and_go_on_without_a_jump() {
+    use loom_runtime::page::{Page, Surface};
+    for particles in ["birthRate: 6, lifetime: 20, velocity: 10", "style: \"spoiler\""] {
+        let bytes = drawing_document(&format!("ZStack {{ Rect().frame(width: 40, height: 40).particles({particles}) }}.fillWidth().fillHeight()"));
+        let shown = |times: &[(f64, bool)]| {
+            let surface = |(now, inactive)| Surface { viewport: Size { width: 100., height: 100. }, now, inactive, ..Surface::default() };
+            let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface(times[0]), &mut Lines).unwrap();
+            for &time in &times[1..] {
+                page.step(&[], &[], surface(time), &mut Lines).unwrap();
+            }
+            let snapshot = page.snapshot().unwrap();
+            let scene = snapshot.display.drawing().unwrap();
+            format!("{:?} {:?}", scene.commands.iter().map(|command| command.step).collect::<Vec<_>>(), scene.specks)
+        };
+        let half = shown(&[(0., false), (0.5, false)]);
+        assert_ne!(half, shown(&[(0., false), (0.75, false)]), "{particles}");
+        assert_eq!(half, shown(&[(0., false), (0.5, false), (0.75, true), (4., true)]), "{particles}");
+        assert_eq!(half, shown(&[(0., false), (0.25, false), (0.5, true), (4., true), (4.25, false), (4.5, false)]), "{particles}");
+    }
+}
+
+#[test]
 fn curved_clip_on_a_group_uses_the_covering_fill() {
     use loom_render::{
         bindings::{PageScene, Prepared},
@@ -4093,10 +4139,54 @@ ScrollView { List(spacing: 0) {
     }
 }
 
-#[test]
-fn a_view_that_leaves_a_header_whose_row_is_scrolled_away_is_gone_at_once() {
+fn check_leaving_from_a_scrolled_list(bytes: &[u8], [before, meanwhile]: [f64; 2], leaving: usize) {
     use loom_render::hosted_exit::{Exits, MediaFrame};
     use loom_runtime::{page::{Page, Scroll, Surface}, session::{Event, Input}};
+    let mut surface = Surface { viewport: Size { width: 100., height: 100. }, ..Surface::default() };
+    let mut page = Page::open_bytes(bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    surface.now = 0.5;
+    page.step(&[], &[], surface, &mut Room).unwrap();
+    let instance = page.scroll_instance(None).unwrap();
+    surface.now = 1.;
+    page.step(&[], &[Scroll { instance, distance: before }], surface, &mut Room).unwrap();
+    surface.now = 2.;
+    let shown = page.step(&[], &[], surface, &mut Room).unwrap();
+    let picture = (0..shown.session.instances().len())
+        .find(|&at| shown.layout.element(at).is_some_and(|e| shown.layout.layout.tree.n(e).kind == loom_render::Kind::Media))
+        .unwrap();
+    let (departure, owner_parent) = shown.layout.media_departure(picture).unwrap();
+    assert!(owner_parent.is_some());
+    let mut exits = Exits::default();
+    exits.begin(&shown).unwrap();
+    exits.remember(departure, MediaFrame {
+        element: shown.session.instances()[picture].identity.0,
+        source: "cat".into(),
+        mode: "fill".into(),
+        current: 0xffffffff,
+        width: 20.,
+        height: 10.,
+        picture: None,
+        sinks: false,
+        followers: Vec::new(),
+        owner_parent,
+    }).unwrap();
+    for (now, distance) in [(3., meanwhile), (3.1, 0.)] {
+        surface.now = now;
+        let next = page.step(&[Event::Set(SlotId(0), Input::Bool(false))], &[Scroll { instance, distance }], surface, &mut Room).unwrap();
+        let views = next.display.drawing().map_or(0, |scene| scene.exits.samples.len());
+        assert_eq!(views, leaving, "views, {before} and {meanwhile} at {now}");
+        exits.begin(&next).unwrap();
+        let mut pictures = 0;
+        exits.sample(|_, _| {
+            pictures += 1;
+            Ok::<_, ()>(())
+        }).unwrap();
+        assert_eq!(pictures, leaving, "pictures, {before} and {meanwhile} at {now}");
+    }
+}
+
+#[test]
+fn a_view_that_leaves_a_header_whose_row_is_scrolled_away_is_gone_at_once() {
     let bytes = compiled(r##"
 state shown = true
 ScrollView { List(spacing: 0) {
@@ -4115,46 +4205,28 @@ ScrollView { List(spacing: 0) {
 } }.frame(width: 100, height: 100)
 "##);
     for (before, meanwhile, leaving) in [(0., 0., 1), (19., 0., 1), (20., 0., 0), (50., 0., 0), (0., 20., 0), (50., -50., 1)] {
-        let mut surface = Surface { viewport: Size { width: 100., height: 100. }, ..Surface::default() };
-        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
-        surface.now = 0.5;
-        page.step(&[], &[], surface, &mut Room).unwrap();
-        let instance = page.scroll_instance(None).unwrap();
-        surface.now = 1.;
-        page.step(&[], &[Scroll { instance, distance: before }], surface, &mut Room).unwrap();
-        surface.now = 2.;
-        let shown = page.step(&[], &[], surface, &mut Room).unwrap();
-        let picture = (0..shown.session.instances().len())
-            .find(|&at| shown.layout.element(at).is_some_and(|e| shown.layout.layout.tree.n(e).kind == loom_render::Kind::Media))
-            .unwrap();
-        let (departure, owner_parent) = shown.layout.media_departure(picture).unwrap();
-        assert!(owner_parent.is_some());
-        let mut exits = Exits::default();
-        exits.begin(&shown).unwrap();
-        exits.remember(departure, MediaFrame {
-            element: shown.session.instances()[picture].identity.0,
-            source: "cat".into(),
-            mode: "fill".into(),
-            current: 0xffffffff,
-            width: 20.,
-            height: 10.,
-            picture: None,
-            sinks: false,
-            followers: Vec::new(),
-            owner_parent,
-        }).unwrap();
-        for (now, distance) in [(3., meanwhile), (3.1, 0.)] {
-            surface.now = now;
-            let next = page.step(&[Event::Set(SlotId(0), Input::Bool(false))], &[Scroll { instance, distance }], surface, &mut Room).unwrap();
-            assert_eq!(next.display.drawing().unwrap().exits.samples.len(), leaving, "views, {before} and {meanwhile} at {now}");
-            exits.begin(&next).unwrap();
-            let mut pictures = 0;
-            exits.sample(|_, _| {
-                pictures += 1;
-                Ok::<_, ()>(())
-            }).unwrap();
-            assert_eq!(pictures, leaving, "pictures, {before} and {meanwhile} at {now}");
+        check_leaving_from_a_scrolled_list(&bytes, [before, meanwhile], leaving);
+    }
+}
+
+#[test]
+fn a_header_that_is_removed_while_its_row_is_scrolled_away_is_gone_at_once() {
+    let bytes = compiled(r##"
+state shown = true
+ScrollView { List(spacing: 0) {
+    for i in range(shown ? 50 : 49) key (shown ? i : i + 1) {
+        if shown && i == 0 {
+            HStack(spacing: 0) {
+                Media("cat").frame(width: 20, height: 10)
+            }.frame(width: 100, height: 20).background("#003399").sticky().transition("|fade/0.4")
+        } else {
+            Rect().fill("#33cc66").frame(width: 100, height: 20)
         }
+    }
+} }.frame(width: 100, height: 100)
+"##);
+    for (before, meanwhile, leaving) in [(10., 0., 1), (19., 0., 1), (20., 0., 0), (50., 0., 0), (10., 15., 1), (50., -50., 0)] {
+        check_leaving_from_a_scrolled_list(&bytes, [before, meanwhile], leaving);
     }
 }
 

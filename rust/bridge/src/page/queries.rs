@@ -469,6 +469,33 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
                 w.floats(&[f.x, f.y, f.width, f.height])?;
             }
         }
+        [Input::Text("rowFrames"), Input::Text(name)] => {
+            use loom_runtime::layout::tree::bit;
+            let at = page.named_instance(name)?;
+            let snapshot = page.snapshot().ok()?;
+            let tree = &snapshot.layout.layout.tree;
+            let mut open: Vec<(u32, usize)> = Vec::new();
+            for (index, item) in snapshot.session.instances().iter().enumerate().skip(at as usize) {
+                if index as u32 != at && item.parent.is_none_or(|parent| parent < at) {
+                    break;
+                }
+                while open.last().is_some_and(|(above, _)| item.parent != Some(*above)) {
+                    close_record(&mut w.0, open.pop()?.1)?;
+                }
+                open.push((index as u32, w.0.len()));
+                w.u32(0)?;
+                let node = snapshot.layout.element(index).filter(|element| tree.is_live(*element)).map(|element| tree.n(element));
+                w.u32(item.node.0)?;
+                w.byte(item.kind)?;
+                w.byte(node.map_or(0, |n| u8::from(n.has(bit::RTL)) | u8::from(n.has(bit::MIRRORED)) << 1))?;
+                w.u32(node.map_or(0, |n| u32::from(n.choice)))?;
+                let f = node.map(|n| n.frame).unwrap_or_default();
+                w.floats(&[f.x, f.y, f.width, f.height])?;
+            }
+            while let Some((_, start)) = open.pop() {
+                close_record(&mut w.0, start)?;
+            }
+        }
         [Input::Text("frame"), Input::Text(name)] => {
             let at = page.named_instance(name)?;
             let f = page.control_frame(at).ok()?;
@@ -498,6 +525,12 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
         _ => return None,
     }
     Some(w.0)
+}
+
+fn close_record(out: &mut [u8], start: usize) -> Option<()> {
+    let size = u32::try_from(out.len().checked_sub(start + 4)?).ok()?;
+    out.get_mut(start..start + 4)?.copy_from_slice(&size.to_le_bytes());
+    Some(())
 }
 
 fn write_hit(page: &mut loom_runtime::page::Page<'_>, hit: loom_runtime::controls::hit::Hit, w: &mut Writer, with_segment: bool) -> Option<()> {

@@ -204,29 +204,16 @@ pub(crate) fn element_look(
         h.write_u8(item.kind);
         let mut count = 0u32;
         for p in item.properties.slice(page.session.properties())? {
-            if p.action.is_none() && !(is_drawn_still && p.key == KEYFRAMES_KEY) {
+            if p.action.is_none() && !(is_drawn_still && drawn_on_parent(p.key)) {
                 count += 1;
                 h.write_u16(p.key);
                 hash_value(page.session.values(), p.value, 0, &mut h)?;
             }
         }
-        match Kind::from_code(item.kind) {
-            Some(Kind::Segments) => {
-                let element = page.layout.element(instance as usize)?;
-                if let Some(p) = page.display.drawing().and_then(|s| s.moved_selection(page.layout, element)) {
-                    count += 1;
-                    h.write_u16(POSITION_KEY);
-                    hash_value(page.session.values(), Value::Double(p), 0, &mut h)?;
-                }
-            }
-            Some(Kind::StepSlider) => {
-                if let Some(p) = page.display.thumb(item.identity) {
-                    count += 1;
-                    h.write_u16(VALUE_KEY);
-                    hash_value(page.session.values(), Value::Int(StepSlider::index(p, usize::MAX) as i64), 0, &mut h)?;
-                }
-            }
-            _ => {}
+        if let Some((key, value)) = content_override(page, instance) {
+            count += 1;
+            h.write_u16(key);
+            hash_value(page.session.values(), value, 0, &mut h)?;
         }
         h.write_u32(count);
         let ancestors = inherited_hash(page.session, item.parent, inherited, trail)?;
@@ -573,13 +560,13 @@ pub(crate) fn shown_element_into(
 }
 
 fn turned(page: &Snapshot<'_, '_>, instance: u32) -> bool {
-    let says = page.session.instances().get(instance as usize).is_some_and(|i| [Kind::Text as u8, Kind::StepSlider as u8].contains(&i.kind));
+    let says = page.session.instances().get(instance as usize).is_some_and(|i| [Kind::Text as u8, Kind::StepSlider as u8, Kind::Segments as u8].contains(&i.kind));
     says && page.layout.element(instance as usize).is_some_and(|e| page.layout.indents_from_right(e))
 }
 
-pub(crate) fn element_into(page: &Snapshot<'_, '_>, instance: u32, bytes: &mut Vec<u8>) -> Option<()> {
+fn content_override(page: &Snapshot<'_, '_>, instance: u32) -> Option<(u16, Value)> {
     let item = page.session.instances().get(instance as usize)?;
-    let moved = match Kind::from_code(item.kind) {
+    match Kind::from_code(item.kind) {
         Some(Kind::Segments) => {
             let element = page.layout.element(instance as usize)?;
             let position = page.display.drawing().and_then(|s| s.moved_selection(page.layout, element));
@@ -589,8 +576,17 @@ pub(crate) fn element_into(page: &Snapshot<'_, '_>, instance: u32, bytes: &mut V
             let place = page.display.thumb(item.identity);
             place.map(|p| (VALUE_KEY, Value::Int(StepSlider::index(p, usize::MAX) as i64)))
         }
+        Some(Kind::Text | Kind::Image) => page.layout.content_override(page.session, item),
         _ => None,
-    };
+    }
+}
+
+fn drawn_on_parent(key: u16) -> bool {
+    matches!(key, KEYFRAMES_KEY | 59 | 75 | 86 | 87 | 115 | 177..=180 | 288)
+}
+
+pub(crate) fn element_into(page: &Snapshot<'_, '_>, instance: u32, bytes: &mut Vec<u8>) -> Option<()> {
+    let moved = content_override(page, instance);
     bytes.clear();
     append_rows(page.session, instance, None, moved, turned(page, instance), bytes)
 }
@@ -630,7 +626,7 @@ fn append_rows(
                 w.u32(0)?;
                 for p in slice {
                     if p.action.is_none() && !replaced(p.key) && !(is_text && p.key == DIRECTION_KEY)
-                        && !(is_drawn_still && p.key == KEYFRAMES_KEY)
+                        && !(is_drawn_still && drawn_on_parent(p.key))
                     {
                         count = count.checked_add(1)?;
                         w.put(&p.key.to_le_bytes())?;
@@ -841,13 +837,13 @@ pub(crate) mod tests {
             let r = s.layout.layout.tree.n(s.layout.element(index).unwrap()).frame;
             (r.x + r.width / 2., r.y + r.height / 2.)
         }).unwrap();
-        let target = || segment_target(id, center.0, center.1).unwrap();
+        let target = || segment_target(id, center.0, center.1, Default::default()).unwrap();
         let offset = || crate::with_page_snapshot(id, |s| {
             let index = s.session.instances().iter().position(|n| n.kind == 0x1a).unwrap();
             s.display.drawing().unwrap().segment_offset(s.layout, s.layout.element(index).unwrap())
         }).unwrap();
         assert!(target().limit > 0.);
-        assert!(segment_target(id, -100., -100.).is_none());
+        assert!(segment_target(id, -100., -100., Default::default()).is_none());
         assert_eq!(turn_segments(target(), 0., -15., false), None);
         assert_eq!(turn_segments(target(), -15., 0., false), Some(2));
         assert_eq!(offset(), 15.);
@@ -1027,6 +1023,23 @@ pub(crate) mod tests {
         assert!(has(&rows(Kind::StepSlider), &whole(VALUE_KEY, 3)));
         assert_eq!(state(5), Value::Int(0));
         assert!(crate::free(page.id));
+    }
+
+    #[test]
+    fn the_host_receives_only_the_visible_image_and_no_parent_hover_paint() {
+        let doc = crate::page::motion_tests::test_document(
+            r#"Image("rest").hoverImage("over").pressImage("down").hoverColor(.accent).frame(width: 24, height: 24)"#,
+        );
+        let hex = doc.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let page = hosted(&hex, 1);
+        crate::with_page_snapshot(page, |s| {
+            let mut bytes = Vec::new();
+            element_into(&s, 0, &mut bytes).unwrap();
+            assert!(bytes.windows(4).any(|w| w == b"rest"));
+            assert!(!bytes.windows(4).any(|w| w == b"over" || w == b"down"));
+            assert!(!bytes.windows(6).any(|w| w == b"accent"));
+        }).unwrap();
+        assert!(crate::free(page));
     }
 
     #[test]

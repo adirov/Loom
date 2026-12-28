@@ -21,14 +21,14 @@ pub use inspector::command as inspect;
 pub use command::{Request, command, run};
 use loom_compiler::{Compiled, NodeKind, PropKey, libraries::Libraries, parse_double};
 use loom_runtime::model::Frame;
-pub use query::command as query;
+pub use query::{command as query, tool as query_tool};
 pub use report::Finding;
 use std::{
     io::{BufRead, Read, Write},
     path::Path,
 };
-pub(super) use tree::Query;
-pub use tree::command as tree;
+pub(crate) use tree::{Query, TOKENS};
+pub use tree::{command as tree, tool as tree_tool};
 pub use validation::command as validate;
 
 fn open<T>(
@@ -119,7 +119,16 @@ fn chosen<T>(
     let width = value("--width")
         .map(|width| parse_double(width).ok_or("--width takes a number"))
         .transpose()?;
-    let case = value("--scenario").unwrap_or("default");
+    chosen_at(file, env, width, value("--scenario").unwrap_or("default"), run)
+}
+
+fn chosen_at<T>(
+    file: &Path,
+    env: &Environment,
+    width: Option<f64>,
+    case: &str,
+    run: impl FnOnce(&mut Screen<'_>) -> Result<T, String>,
+) -> Result<T, String> {
     let mut scenario = Scenarios::load(file)?.resolve(case)?.clone();
     if !(1.0..=4096.).contains(&width.unwrap_or(1.)) {
         return Err("width must be 1...4096".into());

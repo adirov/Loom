@@ -315,6 +315,7 @@ pub struct ImageItem<'a> {
 
 pub struct PageLayout {
     pub layout: Layout,
+    drafts: Vec<(crate::identity::InstanceId, String)>,
     pub row_keep: Option<f64>,
     pub reduces_transparency: bool,
     pub nearest_rows_only: bool,
@@ -487,6 +488,7 @@ impl Default for PageLayout {
     fn default() -> Self {
         Self {
             layout: Layout::default(),
+            drafts: Vec::new(),
             row_keep: None,
             reduces_transparency: false,
             overscan: None,
@@ -1034,7 +1036,20 @@ impl PageLayout {
         let instance = session.instances().get(instance as usize).ok_or(Error::InvalidReference)?;
         let props = instance.properties.slice(session.properties());
         let kind = Kind::from_code(instance.kind).unwrap_or(Kind::Group);
-        content_into(session.values(), kind, props.ok_or(Error::InvalidReference)?, text)
+        let spans = content_into(session.values(), kind, props.ok_or(Error::InvalidReference)?, text)?;
+        if (is_field(kind) || kind == Kind::TextField)
+            && let Some((_, draft)) = self.drafts.iter().find(|d| d.0 == instance.identity)
+        {
+            text.clone_from(draft);
+        }
+        Ok(spans)
+    }
+
+    pub(crate) fn keep_draft(&mut self, identity: crate::identity::InstanceId, text: &str) {
+        match self.drafts.iter_mut().find(|d| d.0 == identity) {
+            Some(draft) => text.clone_into(&mut draft.1),
+            None => self.drafts.push((identity, text.to_owned())),
+        }
     }
 
     pub(crate) fn dusts_words(&self, e: u32) -> bool {
@@ -1294,6 +1309,11 @@ impl PageLayout {
             pose.offset[0] = -pose.offset[0];
         }
         pose
+    }
+
+    pub fn shifted_frame(&self, e: u32) -> Frame {
+        let (frame, [x, y]) = (self.layout.tree.n(e).frame, self.pose(e).offset);
+        Frame { x: frame.x + x, y: frame.y + y, ..frame }
     }
 
     pub fn root(&self) -> u32 {
@@ -2012,13 +2032,14 @@ impl PageLayout {
                 _ => "",
             };
             let streams = change == "stream" && !counts && !self.native_loops;
-            if streams || change == "textMorph" {
+            if streams || change == "textMorph" && !counts {
                 let (text, _) = content(session.values(), kind, props)?;
+                let color = self.theme.color(next.paint.foreground, "text");
                 if streams {
-                    self.text_morphs.stream(e, text);
+                    self.text_morphs.stream(e, text, color);
                 } else {
                     let curve = next.effects.as_ref().and_then(|fx| fx.motions.as_ref()).and_then(|m| m.moves());
-                    self.text_morphs.update(e, text, curve);
+                    self.text_morphs.update(e, text, curve, color);
                 }
                 side |= side::TEXT_MORPH;
             } else if side & side::TEXT_MORPH != 0 {

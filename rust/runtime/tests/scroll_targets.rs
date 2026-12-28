@@ -369,18 +369,18 @@ fn direct_wheel_hit_agrees_with_synced_controls_across_nested_scrolls() {
             for horizontal in [false, true] {
                 for bounce in [false, true] {
                     assert_eq!(
-                        direct.wheel_hit(p, horizontal, bounce).unwrap(),
-                        synced.wheel_hit(p, horizontal, bounce).unwrap(),
+                        direct.wheel_hit(p, horizontal, bounce, None).unwrap(),
+                        synced.wheel_hit(p, horizontal, bounce, None).unwrap(),
                         "y={scroll_y} p={p:?} h={horizontal} b={bounce}"
                     );
                 }
             }
         }
         let probe = ControlPoint { x: 100.0, y: 100.0 };
-        assert_eq!(direct.swipe_target(probe, true).unwrap(), synced.swipe_target(probe, true).unwrap());
-        assert_eq!(direct.swipe_target(probe, false).unwrap(), synced.swipe_target(probe, false).unwrap());
-        assert_eq!(direct.wheel_handler(probe).unwrap(), synced.wheel_handler(probe).unwrap());
-        assert_eq!(direct.wheel_blocked(probe, false).unwrap(), synced.wheel_blocked(probe, false).unwrap());
-        assert_eq!(direct.segment_wheel_at(probe).unwrap(), synced.segment_wheel_at(probe).unwrap());
+        assert_eq!(direct.swipe_target(probe, true, None).unwrap(), synced.swipe_target(probe, true, None).unwrap());
+        assert_eq!(direct.swipe_target(probe, false, None).unwrap(), synced.swipe_target(probe, false, None).unwrap());
+        assert_eq!(direct.wheel_handler(probe, None).unwrap(), synced.wheel_handler(probe, None).unwrap());
+        assert_eq!(direct.wheel_blocked(probe, false, None).unwrap(), synced.wheel_blocked(probe, false, None).unwrap());
+        assert_eq!(direct.segment_wheel_at(probe, None).unwrap(), synced.segment_wheel_at(probe, None).unwrap());
     }
 }

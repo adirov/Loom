@@ -5,6 +5,18 @@ import LoomCore
 import XCTest
 
 final class RustPageRippleTests: RustPageTestCase {
+    func testSegmentsAreMirroredAndClickedRightToLeftOnARustPage() throws {
+        LoomView.setInterfaceRightToLeft(true); defer { LoomView.setInterfaceRightToLeft(false) }
+        let points = stride(from: 30, to: 270, by: 4).flatMap { x in stride(from: 104, to: 136, by: 3).map { CGPoint(x: x, y: $0) } }
+        try playInBothEngines(#"state t = 0\#nVStack { Segments(titles: ["Media", "Old files"], binding: $t).frame(width: 240, height: 34) }"#, size: CGSize(width: 300, height: 240), at: points) { hand in
+            for (x, index) in [(90, 1), (210, 0)] {
+                try hand.send(.leftMouseDown, CGFloat(x), 120); try hand.send(.leftMouseUp, CGFloat(x), 120)
+                XCTAssertEqual(hand.view.runtime.value(of: "t"), .int(index))
+                try hand.look("chose \(index)", after: 2)
+            }
+        }
+    }
+
     func testARippleGrowsAndFadesTheSameInBothEngines() throws {
         let rows = [
             ("menu row", ".frame(height: 40).fillWidth().hoverColor(\"#f1f1f1\").ripple(\"#c8c8c8\")", CGPoint(x: 60, y: 20)),

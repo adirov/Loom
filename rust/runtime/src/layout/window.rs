@@ -687,6 +687,13 @@ impl PageLayout {
         range.contains(&tree.n(row).row)
     }
 
+    pub(crate) fn note_shown_rows(&self, viewport: Size, shown: &mut Vec<(u64, Range<u32>)>) {
+        shown.extend(self.lists.iter().map(|&rows| {
+            let seen = self.window(rows, viewport);
+            (self.identity(rows).0, seen.map_or(0..0, |seen| self.shown_rows(rows, &seen)))
+        }));
+    }
+
     pub(super) fn rows_within(&self, rows: u32, seen: &Window, ahead: f64) -> Range<u32> {
         wanted(&self.layout.tree, rows, Some(seen), false, ahead, ahead)
     }

@@ -174,7 +174,7 @@ fn a_view_that_leaves_stays_under_the_mask_of_its_parent() {
 
 #[test]
 fn a_view_that_leaves_keeps_the_look_of_its_parent() {
-    for look in [r##"shadow(color: "#0000ff", radius: 3, x: 0, y: 0, opacity: 1, path: false)"##, "alphaMorphology(radius: 3)", r#"rotation3D(60, axis: "Y", perspective: 400)"#] {
+    for look in [r##"shadow(color: "#0000ff", radius: 3, x: 0, y: 0, opacity: 1, path: false)"##, "alphaMorphology(radius: 3)", r#"rotation3D(60, axis: "Y", perspective: 400)"#, r#"blend("plusL")"#] {
         for other in ["", &red("33")] {
             let shown = page(&format!(r#"ZStack {{ {other} if shown {{ {}.transition("|fade/1/linear") }} }}.frame(width: 60, height: 60).{look}"#, red("ff")));
             let path = shown.path(shown.colored(1.)[0]);

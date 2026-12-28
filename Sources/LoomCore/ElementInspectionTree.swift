@@ -63,7 +63,7 @@ private struct ElementInspectionWalk {
         let frame = inspector.drawnFrameInRoot(e)
         var item = summary(e, depth: depth, frame: frame)
         if query.details {
-            inspector.inspect(e, frame: frame, path: path, question: query.question, item: &item)
+            inspector.inspect(e, frame: frame, path: path, question: query.question, redactor: redactor, item: &item)
             if let text = item["text"] as? String { item["text"] = String(text.prefix(256)) }
             guard let data = try? JSONSerialization.data(withJSONObject: item) else { return false }
             remaining -= data.count + 1

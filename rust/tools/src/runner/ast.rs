@@ -12,6 +12,9 @@ use loom_compiler::{
 };
 use std::{fs, io::Write, ops::Range, path::Path};
 
+mod restore;
+pub use restore::restore;
+
 type Result<T> = std::result::Result<T, String>;
 
 pub fn command(args: &[String]) -> Result<String> {

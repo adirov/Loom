@@ -1,0 +1,16 @@
+state colored = false
+VStack(spacing: 0) {
+    ZStack(alignment: .topLeading) {
+        if colored {
+            VStack(spacing: 0) {
+                Rect().gradient(space: "card").cornerRadius(0.01, curve: "path").frame(height: 48).fillWidth()
+                Rect().gradient(space: "card", samples: 2, sampleAt: 12).frame(height: 48).fillWidth()
+            }.fillWidth()
+        }
+        VStack(spacing: 0) {
+            for id in ["first", "second"] key id {
+                Spacer().frame(height: 48).fillWidth().id(id)
+            }
+        }.fillWidth().background(colored ? "clear" : "card")
+    }.fillWidth().cornerRadius(20, curve: "path").clip().margin(20)
+}.fillWidth().fillHeight().background(.background)

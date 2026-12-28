@@ -361,7 +361,7 @@ pub(super) fn walk(
         }
     }
     batch.keeps_wholes = keeps_wholes;
-    if !even(batch.exit_space) {
+    if !batch.exit_space.straight() {
         return Ok(());
     }
     let boundary = |cut: usize| cuts.binary_search(&cut).ok().and_then(|at| boundaries.get(at)).ok_or(Error::Group);
@@ -872,8 +872,8 @@ impl Groups {
                     }))
                 };
                 let placement = |delta: drawing::Affine| {
-                    let shift = |by: f64, factor: f64, start: f64| by * from.a + (1. - factor) * start;
-                    drawing::Affine { tx: shift(delta.tx, delta.a, from.tx), ty: shift(delta.ty, delta.d, from.ty), ..delta }
+                    let shift = |by: f64, factor: f64, start: f64| by + (1. - factor) * start;
+                    drawing::Affine { tx: shift(delta.tx * from.a, delta.a, from.tx), ty: shift(delta.ty * from.d, delta.d, from.ty), ..delta }
                 };
                 let reaches_corner = geometry.map_or(reaches_corner, |geometry| {
                     if batch.depth == 0 || !is_even { return false; }
@@ -1142,7 +1142,7 @@ impl Groups {
 }
 
 fn placed(from: Affine, pose: Pose, [x, y]: [f64; 2], to: Affine) -> Affine {
-    let inner = Affine { a: 1. / from.a, d: 1. / from.a, tx: -from.tx / from.a, ty: -from.ty / from.a, ..Affine::IDENTITY };
+    let inner = Affine { a: 1. / from.a, d: 1. / from.d, tx: -from.tx / from.a, ty: -from.ty / from.d, ..Affine::IDENTITY };
     let pose = Affine {
         a: pose.scale,
         d: pose.scale,

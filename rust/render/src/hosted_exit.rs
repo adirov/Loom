@@ -87,6 +87,7 @@ impl Exits {
             !current.contains_key(&exit.id())
                 && owner_parent.is_none_or(|parent| current.contains_key(&parent))
         });
+        let out_of_sight = snapshot.display.drawing().map_or(&[][..], |scene| &scene.exits.out_of_sight);
         let mut painted = std::mem::take(&mut self.painted);
         let mut place = 0;
         for (departure, mut frame) in self.previous.drain(..) {
@@ -94,6 +95,7 @@ impl Exits {
             if current.contains_key(&departure.element.0)
                 || current.contains_key(&departure.owner.0)
                 || owner_parent.is_some_and(|parent| !is_shown(parent))
+                || out_of_sight.contains(&departure.owner.0)
             {
                 continue;
             }

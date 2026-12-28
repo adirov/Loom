@@ -11,6 +11,7 @@ use crate::types::{ChartKind, Error, Span};
 const FAINT: f64 = 0.005;
 const OUTLINED_SAMPLES: usize = 128;
 
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Point {
     pub x: f64,

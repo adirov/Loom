@@ -1,4 +1,5 @@
 import Foundation
+import LoomGeometry
 
 struct LineOffsetIndex {
     private(set) var starts: [Int] = [0]
@@ -56,19 +57,8 @@ struct LineOffsetIndex {
     }
 
     func line(forOffset offset: Int) -> Int {
-        guard !starts.isEmpty else { return 1 }
         let clamped = max(0, min(offset, totalLength))
-        var low = 0
-        var high = starts.count - 1
-        while low < high {
-            let mid = (low + high + 1) >> 1
-            if starts[mid] <= clamped {
-                low = mid
-            } else {
-                high = mid - 1
-            }
-        }
-        return low + 1
+        return max(1, starts.prefixEnd { $0 <= clamped })
     }
 
     func lineAndColumn(forOffset offset: Int) -> (line: Int, column: Int) {

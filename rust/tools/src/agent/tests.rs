@@ -16,7 +16,8 @@ impl Repo {
             "Text(\"Changed\")\n",
         )
         .unwrap();
-        fs::write(root.join("profile.json"),r#"{"name":"Shop","docs":{"checkout":"checkout.md"},"prelude":"prelude.loom","libraries":["shop.json"]}"#).unwrap();
+        fs::write(root.join("profile.json"),r#"{"name":"Shop","docs":{"checkout":"checkout.md"},"prelude":"prelude.loom","libraries":["shop.json"],"contracts":"contracts.json"}"#).unwrap();
+        fs::write(root.join("contracts.json"),r#"{"version":1,"contracts":{"PriceTag":{"component":"PriceTag","family":"shop","parameters":["label"],"summary":"Price","sample":"label: \"Tea\"","version":1}}}"#).unwrap();
         fs::write(
             root.join("prelude.loom"),
             "let pageInset = 16\ncomponent PriceTag(label) { Text(label) }\n",
@@ -306,4 +307,417 @@ fn screen_ids_and_modules_cannot_leave_source_folders() {
         .unwrap();
         assert!(check("Secret", "./escape.loom").contains("errors"));
     }
+}
+
+fn failure(repo: &Repo, name: &str, args: &str) -> String {
+    let value = repo.tool(name, args);
+    assert_eq!(value.field("ok"), &Value::Bool(false), "{name} {args}");
+    value.string("error").unwrap().to_owned()
+}
+
+fn written(repo: &Repo, id: &str) -> Option<String> {
+    fs::read_to_string(repo.0.join(format!("overrides/{id}.loom"))).ok()
+}
+
+#[test]
+fn write_edit_and_revert_screen() {
+    let repo = Repo::new("write");
+    let coffee = HOME.replace("\"Tea\"", "\"Coffee\"");
+    let args = crate::protocol::encode(&object([
+        ("id", Value::string("shop.home")),
+        ("source", Value::string(&coffee)),
+        ("request", Value::string("switch to coffee")),
+    ]));
+    let done = repo.tool("write_screen", &args);
+    assert_eq!(done.integer("version"), Some(1));
+    assert_eq!(done.integer("versions"), Some(2));
+    assert_eq!(done.field("canUndo"), &Value::Bool(true));
+    assert_eq!(done.field("canRedo"), &Value::Bool(false));
+    assert_eq!(done.string("renderCheck"), Some("skipped"));
+    assert_eq!(
+        done.string("note"),
+        Some("Render check did not run on this platform.")
+    );
+    assert!(done.string("diff").unwrap().contains("\"Coffee\""));
+    assert_eq!(written(&repo, "shop.home").as_deref(), Some(coffee.as_str()));
+    assert_eq!(
+        repo.tool("read_screen", r#"{"id":"shop.home"}"#).string("source"),
+        Some(coffee.as_str())
+    );
+
+    let broken = repo.tool(
+        "write_screen",
+        r#"{"id":"shop.home","source":"state count = 1\nText(missing)\n"}"#,
+    );
+    assert_eq!(broken.field("installed"), &Value::Bool(false));
+    assert!(broken.contains("errors"));
+    let contract = repo.tool(
+        "write_screen",
+        r#"{"id":"shop.home","source":"Text(\"No state\")\n"}"#,
+    );
+    assert_eq!(contract.field("installed"), &Value::Bool(false));
+    assert_eq!(contract.string("contract"), Some("missing state: count"));
+    let refused = repo.tool(
+        "write_screen",
+        r#"{"id":"shop.home","source":"import shop\nstate count = 1\nButton(\"No\") { shop.refund(\"tea\") }\n"}"#,
+    );
+    assert_eq!(refused.field("installed"), &Value::Bool(false));
+    assert!(refused.contains("errors"));
+    assert_eq!(written(&repo, "shop.home").as_deref(), Some(coffee.as_str()));
+
+    let dry = repo.tool(
+        "edit_screen",
+        r#"{"id":"shop.home","edits":[{"old":"\"Coffee\"","new":"\"Matcha\""}],"dry_run":true}"#,
+    );
+    assert_eq!(dry.field("installed"), &Value::Bool(false));
+    assert_eq!(dry.string("renderCheck"), Some("skipped"));
+    assert!(dry.string("diff").unwrap().contains("\"Matcha\""));
+    assert_eq!(written(&repo, "shop.home").as_deref(), Some(coffee.as_str()));
+
+    let edited = repo.tool(
+        "edit_screen",
+        r#"{"id":"shop.home","edits":[{"old":"\"Coffee\"","new":"\"Matcha\""}],"request":"try matcha"}"#,
+    );
+    assert_eq!(edited.integer("version"), Some(2));
+    assert_eq!(edited.integer("versions"), Some(3));
+    assert!(written(&repo, "shop.home").unwrap().contains("\"Matcha\""));
+
+    let reverted = repo.tool("revert_screen", r#"{"id":"shop.home"}"#);
+    assert_eq!(reverted.integer("version"), Some(0));
+    assert_eq!(reverted.field("canUndo"), &Value::Bool(false));
+    assert_eq!(reverted.field("canRedo"), &Value::Bool(true));
+    assert!(reverted.string("diff").unwrap().contains("\"Tea\""));
+    assert_eq!(written(&repo, "shop.home"), None);
+    assert_eq!(
+        repo.tool("read_screen", r#"{"id":"shop.home"}"#).string("source"),
+        Some(HOME)
+    );
+    let restored = repo.tool("redo", r#"{"id":"shop.home","steps":2}"#);
+    assert_eq!(restored.integer("version"), Some(2));
+    assert!(written(&repo, "shop.home").unwrap().contains("\"Matcha\""));
+}
+
+#[test]
+fn history_undo_redo_and_goto() {
+    let repo = Repo::new("history");
+    for (old, new, request) in [
+        ("padding(8)", "padding(16)", "more padding"),
+        ("\"Tea\"", "\"Cocoa\"", "rename drink"),
+    ] {
+        let args = format!(
+            r#"{{"id":"shop.home","edits":[{{"old":"{}","new":"{}"}}],"request":"{request}"}}"#,
+            old.replace('"', "\\\""),
+            new.replace('"', "\\\"")
+        );
+        repo.tool("edit_screen", &args);
+    }
+    let history = repo.tool("history", r#"{"id":"shop.home"}"#);
+    assert_eq!(history.integer("current"), Some(2));
+    let versions = history.field("versions").as_list().unwrap();
+    let requests = versions
+        .iter()
+        .map(|v| v.string("request").unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(requests, ["", "more padding", "rename drink"]);
+    assert_eq!(
+        versions.iter().map(|v| v.integer("version")).collect::<Vec<_>>(),
+        [Some(0), Some(1), Some(2)]
+    );
+
+    let undone = repo.tool("undo", r#"{"id":"shop.home"}"#);
+    assert_eq!(undone.integer("version"), Some(1));
+    assert_eq!(undone.field("canUndo"), &Value::Bool(true));
+    assert_eq!(undone.field("canRedo"), &Value::Bool(true));
+    assert!(written(&repo, "shop.home").unwrap().contains("\"Tea\""));
+    let redone = repo.tool("redo", r#"{"id":"shop.home"}"#);
+    assert_eq!(redone.integer("version"), Some(2));
+    assert_eq!(redone.field("canRedo"), &Value::Bool(false));
+
+    let jumped = repo.tool("goto", r#"{"id":"shop.home","version":1}"#);
+    assert_eq!(jumped.integer("version"), Some(1));
+    let branched = repo.tool(
+        "edit_screen",
+        r#"{"id":"shop.home","edits":[{"old":"\"Tea\"","new":"\"Chai\""}],"request":"chai"}"#,
+    );
+    assert_eq!(branched.integer("version"), Some(2));
+    assert_eq!(branched.integer("versions"), Some(3));
+    assert_eq!(branched.field("canRedo"), &Value::Bool(false));
+
+    let id = r#""id":"shop.home""#;
+    assert_eq!(
+        failure(&repo, "goto", &format!("{{{id}}}")),
+        "missing version; see loom_history"
+    );
+    assert_eq!(
+        failure(&repo, "goto", &format!("{{{id},\"version\":9}}")),
+        "shop.home has no version 9; versions: 0, 1, 2"
+    );
+    assert_eq!(
+        failure(&repo, "goto", &format!("{{{id},\"version\":0,\"property\":\"padding\"}}")),
+        "Specify an element to restore"
+    );
+    assert_eq!(
+        failure(&repo, "undo", &format!("{{{id},\"steps\":true}}")),
+        "steps must be a whole number"
+    );
+    assert_eq!(
+        failure(&repo, "redo", &format!("{{{id},\"steps\":-1}}")),
+        "steps must be a whole number"
+    );
+}
+
+#[test]
+fn components_have_a_history_by_id() {
+    let repo = Repo::new("components");
+    fs::write(
+        repo.0.join("overrides/components.loom"),
+        "let pageInset = 24\ncomponent Badge(label) { Text(label) }\n",
+    )
+    .unwrap();
+    let history = repo.tool("history", r#"{"id":"components"}"#);
+    assert_eq!(history.integer("current"), Some(1));
+    let back = repo.tool("goto", r#"{"id":"components","version":0}"#);
+    assert_eq!(back.integer("version"), Some(0));
+    assert_eq!(back.field("canRedo"), &Value::Bool(true));
+    assert!(!repo.0.join("overrides/components.loom").exists());
+    assert_eq!(repo.tool("read_components", "{}").string("source"), Some(""));
+    let again = repo.tool("redo", r#"{"id":"components"}"#);
+    assert_eq!(again.integer("version"), Some(1));
+    assert!(
+        fs::read_to_string(repo.0.join("overrides/components.loom"))
+            .unwrap()
+            .contains("Badge")
+    );
+}
+
+#[test]
+fn editing_tools_reject_invalid_ids_and_create_the_overrides_folder() {
+    let repo = Repo::new("ids");
+    for id in ["../secret", "..\\\\secret", "shop.gone", "components"] {
+        let unknown = format!("unknown screen {}; see loom_list_screens", id.replace("\\\\", "\\"));
+        let args = |extra: &str| format!("{{\"id\":\"{id}\"{extra}}}");
+        assert_eq!(failure(&repo, "write_screen", &args(",\"source\":\"Text(\\\"a\\\")\"")), unknown);
+        assert_eq!(failure(&repo, "edit_screen", &args(",\"edits\":[{\"old\":\"a\",\"new\":\"b\"}]")), unknown);
+        assert_eq!(failure(&repo, "revert_screen", &args("")), unknown);
+        if id != "components" {
+            for tool in ["history", "undo", "redo"] {
+                assert_eq!(failure(&repo, tool, &args("")), unknown);
+            }
+            assert_eq!(failure(&repo, "goto", &args(",\"version\":0")), unknown);
+        }
+    }
+    let fresh = repo.0.join("fresh");
+    let (text, ok) = command(
+        "tool",
+        &[
+            "loom_write_screen".into(),
+            r#"{"id":"shop.empty","source":"Text(\"Own\")\n"}"#.into(),
+            "--repo".into(),
+            repo.0.display().to_string(),
+            "--overrides".into(),
+            fresh.display().to_string(),
+        ],
+    )
+    .unwrap();
+    assert!(ok, "{text}");
+    assert_eq!(fs::read_to_string(fresh.join("shop.empty.loom")).unwrap(), "Text(\"Own\")\n");
+}
+
+#[test]
+fn version_and_pending_changes_without_a_running_build() {
+    let repo = Repo::new("pending");
+    assert_eq!(repo.tool("version", "{}").field("tracked"), &Value::Bool(false));
+    assert_eq!(repo.tool("pending_changes", "{}").field("changes"), &Value::list(vec![]));
+    assert_eq!(
+        failure(&repo, "pending_changes", r#"{"failed":"shop.home","reason":"x"}"#),
+        "shop.home has no change waiting to be redone"
+    );
+    assert_eq!(
+        failure(&repo, "pending_changes", r#"{"retry":"shop.home"}"#),
+        "shop.home has no failed change to retry"
+    );
+}
+
+#[test]
+fn pending_changes_list_records_that_wait_and_move_on() {
+    use crate::overrides::{Folder, State, Versioning};
+    let repo = Repo::new("records");
+    let mut folder = Folder::new(repo.0.join("overrides"), None, false);
+    folder.versioning = Some(Versioning::new("flavour", "1", "abi"));
+    folder.now = Some(std::rc::Rc::new(|| 1_700_000_000.0));
+    folder
+        .write_override(
+            "shop.empty",
+            "Text(\"Waiting\")\n",
+            "make it wait",
+            Some("Text(\"Nothing here\")\n"),
+            State::Pending,
+        )
+        .unwrap();
+    let list = repo.tool("pending_changes", "{}");
+    let changes = list.field("changes").as_list().unwrap();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].string("id"), Some("shop.empty"));
+    assert_eq!(changes[0].string("state"), Some("pending"));
+    assert_eq!(changes[0].string("request"), Some("make it wait"));
+    assert_eq!(changes[0].string("changed"), Some("2023-11-14T22:13:20Z"));
+    assert!(changes[0].string("diff").unwrap().contains("+Text(\"Waiting\")"));
+    let failed = repo.tool(
+        "pending_changes",
+        r#"{"failed":"shop.empty","reason":"no title"}"#,
+    );
+    let entry = &failed.field("changes").as_list().unwrap()[0];
+    assert_eq!(entry.string("state"), Some("failed"));
+    assert_eq!(entry.string("reason"), Some("no title"));
+    let retried = repo.tool("pending_changes", r#"{"retry":"shop.empty"}"#);
+    assert_eq!(
+        retried.field("changes").as_list().unwrap()[0].string("state"),
+        Some("pending")
+    );
+    assert_eq!(
+        failure(&repo, "pending_changes", r#"{"retry":"shop.empty"}"#),
+        "shop.empty has no failed change to retry"
+    );
+}
+
+#[test]
+fn inspection_tools_answer_like_the_commands() {
+    let repo = Repo::new("inspect");
+    let tree = repo.tool("tree", r#"{"screen":"shop.empty"}"#);
+    let rows = tree.field("elements").as_list().unwrap();
+    assert!(!rows.is_empty());
+    assert_eq!(rows[0].string("kind"), Some("text"));
+    assert_eq!(rows[0].string("text"), Some("Changed"));
+    let missing = repo.tool("tree", r#"{"screen":"shop.empty","element":"nope"}"#);
+    assert_eq!(missing.field("ok"), &Value::Bool(false));
+    assert!(missing.string("error").unwrap().starts_with("No element nope"));
+    let query = repo.tool("query", r#"{"screen":"shop.empty","selector":"kind=text"}"#);
+    assert_eq!(query.field("ok"), &Value::Bool(true));
+    assert!(query.contains("matches") || query.contains("count") || query.contains("elements"));
+    let why = repo.tool(
+        "why",
+        r#"{"screen":"shop.empty","element":"@0","question":"why this position"}"#,
+    );
+    assert!(why.field("elements").as_list().unwrap()[0].contains("why"));
+    let budget = repo.tool("budget", r#"{"screen":"shop.empty"}"#);
+    assert_eq!(budget.string("kind"), Some("screen"));
+    assert!(budget.contains("limits") && budget.contains("measured"));
+}
+
+#[test]
+fn inspection_tools_check_their_arguments() {
+    let repo = Repo::new("inspect-args");
+    for (name, args, error) in [
+        ("tree", "{}", "missing screen"),
+        ("tree", r#"{"screen":"nope"}"#, "unknown screen nope"),
+        ("query", r#"{"screen":"shop.empty"}"#, "missing selector"),
+        ("why", r#"{"screen":"shop.empty","element":"@0"}"#, "missing question"),
+        ("why", r#"{"screen":"shop.empty","question":"why"}"#, "missing element"),
+    ] {
+        let answer = repo.tool(name, args);
+        assert_eq!(answer.field("ok"), &Value::Bool(false), "{name} {args}");
+        assert!(answer.string("error").unwrap().starts_with(error), "{name} {args}");
+    }
+}
+
+#[test]
+fn contract_test_diff_task_and_ast_tools() {
+    let repo = Repo::new("part-two");
+    let contract = repo.tool("contract_test", r#"{"component":"PriceTag"}"#);
+    assert_eq!(contract.field("passed"), &Value::Bool(true), "{contract:?}");
+    assert!(contract.contains("frames") && contract.contains("fired"));
+    for (args, error) in [
+        (r#"{"component":"Nope"}"#, "Unknown component"),
+        (r#"{"component":"PriceTag","skin":"x"}"#, "Unknown skin"),
+        ("{}", "missing component"),
+    ] {
+        let answer = repo.tool("contract_test", args);
+        assert_eq!(answer.string("error"), Some(error));
+    }
+    let diff = repo.tool("diff", r#"{"id":"shop.empty","version":0}"#);
+    assert!(!diff.field("changes").as_list().unwrap().is_empty());
+    let same = repo.tool("diff", r#"{"id":"shop.home","version":0}"#);
+    assert!(same.field("changes").as_list().unwrap().is_empty());
+    let missing = repo.tool("diff", r#"{"id":"shop.empty","version":3}"#);
+    assert_eq!(missing.string("error"), Some("No such version"));
+    let task = repo.tool(
+        "task",
+        r#"{"screen":"shop.empty","goal":"truncation","budget":1}"#,
+    );
+    assert_eq!(task.string("stop"), Some("satisfied"));
+    let task = repo.tool(
+        "task",
+        r#"{"screen":"shop.empty","goal":"truncation","budget":0}"#,
+    );
+    assert!(task.string("error").unwrap().starts_with("Use 1"));
+    let bad = repo.tool(
+        "ast",
+        r#"{"id":"shop.home","edits":[{"old":"a","new":"b"}]}"#,
+    );
+    assert_eq!(bad.string("error"), Some("Expected structural operations"));
+    let edit = r#"{"id":"shop.home","edits":[{"op":"addModifier","element":"title","value":"padding(3)"}]}"#;
+    let good = repo.tool("ast", edit);
+    assert_eq!(good.integer("version"), Some(1));
+    assert!(good.string("diff").unwrap().contains("padding(3)"));
+    assert!(fs::read_to_string(repo.0.join("overrides/shop.home.loom")).unwrap().contains("padding(3)"));
+}
+
+#[test]
+fn diff_and_ast_go_through_the_history() {
+    let repo = Repo::new("diffs");
+    let ast = r#"{"id":"shop.home","edits":[{"op":"addModifier","element":"title","value":"padding(3)"}],"request":"pad"}"#;
+    assert_eq!(repo.tool("ast", ast).integer("version"), Some(1));
+    repo.tool(
+        "edit_screen",
+        r#"{"id":"shop.home","edits":[{"old":"\"Tea\"","new":"\"Cocoa\""}]}"#,
+    );
+    let rows = |args: &str| repo.tool("diff", args).field("changes").as_list().unwrap().len();
+    assert!(rows(r#"{"id":"shop.home","version":0,"to":1}"#) > 0);
+    assert!(rows(r#"{"id":"shop.home","version":0}"#) > 0);
+    assert_eq!(rows(r#"{"id":"shop.home","version":2}"#), 0);
+    assert_eq!(rows(r#"{"id":"shop.home","version":2,"to":2}"#), 0);
+    assert_eq!(
+        rows(r#"{"id":"shop.home","version":1}"#),
+        rows(r#"{"id":"shop.home","version":1,"to":2}"#)
+    );
+    assert_eq!(
+        failure(&repo, "diff", r#"{"id":"shop.home","version":7}"#),
+        "No such version"
+    );
+    assert_eq!(
+        failure(&repo, "diff", r#"{"id":"shop.home","version":0,"to":7}"#),
+        "No such version"
+    );
+    assert_eq!(
+        failure(&repo, "diff", r#"{"id":"shop.home"}"#),
+        "Missing version"
+    );
+    assert!(!std::env::temp_dir().join(format!("loom-diff-{}-shop.home-version", std::process::id())).exists());
+}
+
+#[test]
+fn goto_restores_an_element_or_a_property_of_a_version() {
+    let repo = Repo::new("restore");
+    repo.tool("edit_screen", r#"{"id":"shop.home","edits":[{"old":"padding(8)","new":"padding(16)"}],"request":"more padding"}"#);
+    repo.tool("edit_screen", r#"{"id":"shop.home","edits":[{"old":"\"Tea\"","new":"\"Cocoa\""}],"request":"rename drink"}"#);
+    let restored = repo.tool(
+        "goto",
+        r#"{"id":"shop.home","version":0,"element":"title","property":"padding"}"#,
+    );
+    assert_eq!(restored.integer("version"), Some(3));
+    let after = written(&repo, "shop.home").unwrap();
+    assert!(after.contains("padding(8)"), "{after}");
+    assert!(after.contains("\"Cocoa\""), "{after}");
+    assert_eq!(
+        failure(&repo, "goto", r#"{"id":"shop.home","version":0,"element":"nothing"}"#),
+        "1:1: Expected one literal id nothing, found 0"
+    );
+    assert_eq!(
+        failure(&repo, "goto", r#"{"id":"shop.home","version":9,"element":"title"}"#),
+        "No such version"
+    );
+    assert_eq!(
+        failure(&repo, "goto", r#"{"id":"shop.home","element":"title"}"#),
+        "Missing version"
+    );
 }

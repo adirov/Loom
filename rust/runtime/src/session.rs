@@ -1877,6 +1877,9 @@ impl<'a> Session<'a> {
     pub fn effects(&self) -> &[Effect] {
         &self.frame.effects
     }
+    pub(crate) fn keep_animation(&mut self, ms: u32) {
+        self.frame.animation_ms = self.frame.animation_ms.max(ms);
+    }
     pub fn step(&mut self, events: &[Event<'_>]) -> Result<()> {
         self.dispatch(events, &[])
     }

@@ -375,6 +375,7 @@ impl<'a> HostedShot<'a> {
                 access: &[],
                 viewport: size,
                 tooltip: None,
+                edit_menus: Default::default(),
             };
             finish(screen, paint(surface, frame)?)
         })

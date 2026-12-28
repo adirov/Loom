@@ -1256,6 +1256,74 @@ extern "C" fn loom_charts_hit(
     })
 }
 
+use loom_charts::{PieCircle, PieSlice, SlicePlace};
+
+numbers!(PieSlice LoomChartPoint);
+
+const _: () = {
+    assert!(size_of::<PieSlice>() == 48);
+    assert!(size_of::<PieCircle>() == 32);
+    assert!(size_of::<SlicePlace>() == 40);
+};
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_slices(
+    data: u64,
+    lower: f64,
+    upper: f64,
+    selected: usize,
+    weights: *const f64,
+    count: usize,
+    slices: *mut PieSlice,
+    capacity: usize,
+) -> usize {
+    guard(0, || {
+        let mut made = 0;
+        fill(weights, count, slices, capacity, |weights, slices| {
+            made = charts::slices(data, Span::new(lower, upper), selected, weights, slices);
+            true
+        });
+        made
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_slice_window(index: i64, count: usize) -> LoomChartRun {
+    guard((1..0).into(), || {
+        loom_charts::zoom_window(index, count).unwrap_or(1..0).into()
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_slice_hit(
+    point: LoomChartPoint,
+    center: LoomChartPoint,
+    radius: f64,
+    angles: *const LoomChartPoint,
+    count: usize,
+) -> usize {
+    guard(usize::MAX, || {
+        lend(angles, count, |angles| {
+            charts::slice_hit(point, center, radius, angles?)
+        })
+        .unwrap_or(usize::MAX)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_slice_place(
+    circle: PieCircle,
+    start: f64,
+    end: f64,
+    fraction: f64,
+    count: usize,
+    raised: f64,
+) -> SlicePlace {
+    guard(SlicePlace::default(), || {
+        circle.place([start, end], fraction, count, raised)
+    })
+}
+
 use charts::{LoomChartPoint, LoomPieCount, LoomPieFrame, LoomPieLabel, LoomPieTotal};
 use loom_charts::{Life, Sector};
 
@@ -7516,8 +7584,8 @@ extern "C" fn loom_path_run(stops:*const f64,length:usize,base:f64,times:*const 
 }
 
 control_calls! {
-    fn loom_wheel_blocked(page:u64,x:f64,y:f64,paging:bool) -> bool = false, crate::page::wheel_blocked(page,x,y,paging).unwrap_or(false);
-    fn loom_wheel_hit(page:u64,x:f64,y:f64,horizontal:bool,bounce:bool) -> isize = -1, crate::page::wheel_hit(page,x,y,horizontal,bounce).unwrap_or(-1);
+    fn loom_wheel_blocked(page:u64,x:f64,y:f64,paging:bool,slide:crate::page::Slide) -> bool = false, crate::page::wheel_blocked(page,x,y,paging,slide).unwrap_or(false);
+    fn loom_wheel_hit(page:u64,x:f64,y:f64,horizontal:bool,bounce:bool,slide:crate::page::Slide) -> isize = -1, crate::page::wheel_hit(page,x,y,horizontal,bounce,slide).unwrap_or(-1);
     fn loom_wheel_defer(holds:bool,frames:bool) -> bool = false, holds && frames;
     fn loom_wheel_catch(gesture:bool,owned:bool) -> bool = false, !gesture && owned;
 }
@@ -7587,7 +7655,7 @@ extern "C" fn loom_access_segment(item:crate::page::SpokenItem,index:usize,text:
 }
 
 control_calls! {
-    fn loom_segment_target(page:u64,x:f64,y:f64) -> crate::page::SegmentTarget = Default::default(), crate::page::segment_target(page,x,y).unwrap_or_default();
+    fn loom_segment_target(page:u64,x:f64,y:f64,slide:crate::page::Slide) -> crate::page::SegmentTarget = Default::default(), crate::page::segment_target(page,x,y,slide).unwrap_or_default();
     fn loom_segment_turn(target:crate::page::SegmentTarget,x:f64,y:f64,shift:bool) -> u8 = 0, crate::page::turn_segments(target,x,y,shift).unwrap_or(0);
 }
 
@@ -7621,8 +7689,8 @@ control_calls! {
 }
 
 control_calls! {
-    fn loom_wheel_handler(page:u64,x:f64,y:f64) -> u64 = u64::MAX, crate::page::wheel_target(page,x,y,None).unwrap_or(u64::MAX);
-    fn loom_swipe_target(page:u64,x:f64,y:f64,row:bool) -> u64 = u64::MAX, crate::page::swipe_target(page,x,y,row).unwrap_or(u64::MAX);
+    fn loom_wheel_handler(page:u64,x:f64,y:f64,slide:crate::page::Slide) -> u64 = u64::MAX, crate::page::wheel_target(page,x,y,None,slide).unwrap_or(u64::MAX);
+    fn loom_swipe_target(page:u64,x:f64,y:f64,row:bool,slide:crate::page::Slide) -> u64 = u64::MAX, crate::page::swipe_target(page,x,y,row,slide).unwrap_or(u64::MAX);
 }
 
 control_calls! {

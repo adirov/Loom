@@ -418,13 +418,19 @@ public final class Images {
     @_spi(PixelProof) public var supplementalMedia: ((String, CGSize) -> HostPicture?)?
     public var host: ((String, CGSize) -> HostPicture?)?
     private(set) var hostMode = "fill"
-    var hostHandles: (String) -> Bool = { _ in false }
-    var hostIdentity: (String) -> String? = { _ in nil }
+    var asksHost: (String) -> Bool = { _ in false }
+    private var asked: (name: String, handles: Bool, frame: Int)?
+    var sameContent: (_ one: String, _ other: String) -> Bool? = { _, _ in nil }
     var hostLoads: (_ name: String, _ size: CGSize, _ mode: String) -> Bool = { _, _, _ in false }
     var isWatched: (String) -> Bool = { _ in false }
     var isDrawn: () -> Bool = { true }
     var asking: (_ name: String, _ isAsking: Bool) -> Void = { _, _ in }
     var hostSize: ((String) -> CGSize?)?
+
+    func hostHandles(_ name: String) -> Bool {
+        if !isPainting || asked?.frame != frame || asked?.name != name { asked = (name, asksHost(name), frame) }
+        return asked?.handles == true
+    }
 
     static func hostMode(_ mode: String) -> String { mode.isEmpty ? "fill" : mode }
 
@@ -497,13 +503,7 @@ public final class Images {
 
     func loading(_ name: String) -> Bool {
         if held?(name) == true { return true }
-        guard case let .bitmap(id, _)? = art(name) else { return false }
-        return probe(id).state == 0
-    }
-
-    func sameContent(_ one: String, _ other: String) -> Bool? {
-        guard let one = hostIdentity(one), let other = hostIdentity(other) else { return nil }
-        return one == other
+        return bitmap(name).map { probe($0).state == 0 } == true
     }
 
     static func compilePath(_ data: String) -> LoomVector? {

@@ -106,6 +106,15 @@ class DocumentsCase: XCTestCase {
         draw()
     }
 
+    func pan(_ dx: Float, _ dy: Float = 0, at p: CGPoint = CGPoint(x: 240, y: 400)) {
+        if let clock = Desktop.screen?.clock, clock.uptime() != 0 {
+            clock.uptime = { 0 }
+            draw()
+        }
+        scroll(Float(p.x), Float(p.y), dx, dy, true)
+        draw(after: 0.01)
+    }
+
     func click(_ p: CGPoint, button: UInt32 = 0, clicks: UInt32 = 1) {
         for kind: UInt32 in 0...2 { mouse(kind, Float(p.x), Float(p.y), kind == 0 ? 0 : button, clicks, 0) }
         draw()
