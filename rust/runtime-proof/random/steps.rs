@@ -631,7 +631,7 @@ fn open_live<'a>(
         reduces_motion: false,
         reduces_transparency: false,
         inactive: false,
-        bare_text_fields: false,
+        fields: Default::default(),
         grid: Grid {
             factor: 1.0,
             backing: 1.0,

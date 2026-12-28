@@ -1333,7 +1333,7 @@ impl PageLayout {
                     });
                 }
             }
-            Kind::TextField if self.bare_text_fields && !paint.has_state => {}
+            Kind::TextField if self.fields.hosts_text_fields && !paint.has_state => {}
             Kind::Divider if !paint.has_state => ops.extend(self.content_op(e, kind, paint, frame, foreground, grid)),
             _ => {
                 let color = crate::controls::field_display::surface(kind, paint.background, theme)

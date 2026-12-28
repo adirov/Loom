@@ -4,6 +4,7 @@ use crate::{
     controls::{
         Point,
         field_drag::FieldRoom,
+        field_style::FieldHost,
         actions::{Actions, Tap},
         batch::{CapturedInstances, Change, Controls, Pinch, TimedInput},
         drops::{DropContents, DropShield, DropTargets, accepts, lands},
@@ -45,7 +46,7 @@ pub struct Surface {
     pub reduces_motion: bool,
     pub reduces_transparency: bool,
     pub inactive: bool,
-    pub bare_text_fields: bool,
+    pub fields: FieldHost,
     pub grid: Grid,
     pub dark: bool,
     pub right_to_left: bool,
@@ -59,6 +60,7 @@ impl Surface {
         let density = self.grid.factor * self.grid.backing;
         if !self.now.is_finite()
             || self.row_keep.is_some_and(|n| !n.is_finite() || n < 0.)
+            || !self.fields.text_field_inset.is_finite()
             || ![self.viewport.width, self.viewport.height]
                 .into_iter()
                 .all(|n| (0.0..=1e7).contains(&n))
@@ -3067,7 +3069,7 @@ impl<'doc> Page<'doc> {
         self.layout.layout.right_to_left = surface.right_to_left;
         self.layout.row_keep = surface.row_keep;
         self.layout.reduces_transparency = surface.reduces_transparency;
-        self.layout.bare_text_fields = surface.bare_text_fields;
+        self.layout.fields = surface.fields;
         self.layout.builds_rows_later = true;
         let theme_changed = surface.dark != self.surface.dark;
         if self.revision == 0 {
@@ -3081,7 +3083,7 @@ impl<'doc> Page<'doc> {
             || environment_changed
             || theme_changed
             || surface.right_to_left != self.surface.right_to_left
-            || surface.bare_text_fields != self.surface.bare_text_fields
+            || surface.fields != self.surface.fields
             || surface.resources != self.surface.resources
             || surface.grid != self.surface.grid
         {

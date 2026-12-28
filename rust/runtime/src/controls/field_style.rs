@@ -18,11 +18,25 @@ pub struct FieldStyle {
     pub leading_padding: f64,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FieldHost {
     pub text_field_inset: f64,
     pub hosts_text_fields: bool,
     pub aligns_by_writing_direction: bool,
+}
+
+impl FieldHost {
+    pub const PLAIN: Self = Self {
+        text_field_inset: 8.0,
+        hosts_text_fields: false,
+        aligns_by_writing_direction: false,
+    };
+}
+
+impl Default for FieldHost {
+    fn default() -> Self {
+        Self::PLAIN
+    }
 }
 
 #[derive(Clone, Copy)]

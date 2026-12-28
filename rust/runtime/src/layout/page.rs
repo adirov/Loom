@@ -16,7 +16,7 @@ use crate::display::{
     Defaults, EffectTable, Effects, GradientSpace, GradientSpaces, HostWallpaper, Ink,
     MotionLimits, Movers, Paint, Pose, Reach, Rgba, Theme,
 };
-use crate::controls::{Point, field_drag::FieldHold};
+use crate::controls::{Point, field_drag::FieldHold, field_style::FieldHost};
 use crate::identity::InstanceId;
 use crate::access::TextLink;
 use crate::model::{Frame, Value};
@@ -330,7 +330,7 @@ pub struct PageLayout {
     pub row_keep: Option<f64>,
     pub(crate) keeps_rows: bool,
     pub reduces_transparency: bool,
-    pub bare_text_fields: bool,
+    pub fields: FieldHost,
     pub nearest_rows_only: bool,
     pub(super) overscan: Option<super::overscan::Overscan>,
     pub builds_rows_later: bool,
@@ -510,7 +510,7 @@ impl Default for PageLayout {
             row_keep: None,
             keeps_rows: false,
             reduces_transparency: false,
-            bare_text_fields: false,
+            fields: FieldHost::PLAIN,
             overscan: None,
             nearest_rows_only: false,
             builds_rows_later: false,
