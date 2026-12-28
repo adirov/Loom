@@ -128,13 +128,14 @@ final class PaintedHitTests: XCTestCase {
         VStack { Spacer().id("spacer") }.id("plain")
         VStack { }.background("#000000").id("filled")
         VStack { }.border("#000000", width: 1).id("bordered")
+        VStack { }.preventsCapture().id("guarded")
+        VStack { }.backface(false).id("oneSided")
+        VStack { }.preventsCapture().blur(2).id("guardedBlur")
         Rect().id("rect")
         """)
-        XCTAssertFalse(try element("spacer").paintsItself)
-        XCTAssertFalse(try element("plain").paintsItself)
-        XCTAssertTrue(try element("filled").paintsItself)
-        XCTAssertTrue(try element("bordered").paintsItself)
-        XCTAssertTrue(try element("rect").paintsItself)
+        for id in ["spacer", "plain", "guarded", "oneSided"] { XCTAssertFalse(try element(id).paintsItself, id) }
+        for id in ["guardedBlur", "filled", "bordered", "rect"] { XCTAssertTrue(try element(id).paintsItself, id) }
+        XCTAssertTrue(try element("guarded").style.hasNonShapeEffects)
     }
 
     func testClicksStopAtPaintScrollsAndInteractiveElements() throws {

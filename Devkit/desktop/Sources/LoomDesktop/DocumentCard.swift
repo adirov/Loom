@@ -100,8 +100,8 @@ class DocumentCard: OpenedDocument, LoomDocumentModalContent {
             rise -= 1
             if rise == 0 { modal?.rootView.play("rise", [], onto: [:]) }
         }
+        if let chrome = chrome?.screen, chrome.themeIdentity != screen.themeIdentity { chrome.takeTheme(of: screen) }
         guard follow(in: size, scale: scale, time: time) else { return }
-        chrome?.screen?.takeTheme(of: screen)
         modal?.rootView.set(["card": .record(look)])
     }
 

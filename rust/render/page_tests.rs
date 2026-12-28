@@ -1284,12 +1284,7 @@ fn a_rounded_design_wins_over_monospaced() {
 
 const HALVES: [[u8; 4]; 2] = [[255; 4], [0, 0, 0, 255]];
 
-fn host_pictures<T>(
-    hex: &str,
-    picture: [f64; 2],
-    width: f64,
-    look: impl Fn(&media::Draw) -> T,
-) -> [Vec<T>; 2] {
+fn with_host_picture<T>(id: u32, picture: [f64; 2], show: impl FnOnce() -> T) -> T {
     use media::named_pictures::{HostPicture, loom_host_page_image_source};
     use safer_ffi::prelude::char_p;
     use std::cell::Cell;
@@ -1312,15 +1307,26 @@ fn host_pictures<T>(
         }
     }
 
+    PICTURE.set((id, picture));
+    loom_host_page_image_source(Some(supply));
+    let shown = show();
+    loom_host_page_image_source(None);
+    shown
+}
+
+fn host_pictures<T>(
+    hex: &str,
+    picture: [f64; 2],
+    width: f64,
+    look: impl Fn(&media::Draw) -> T,
+) -> [Vec<T>; 2] {
     let bytes: Vec<_> = (0..hex.len())
         .step_by(2)
         .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
         .collect();
     let _guard = media::tests::exclusive();
     let decoded = resources::DecodedPicture::rgba(2, 1, HALVES.as_flattened()).unwrap();
-    PICTURE.set((decoded.handle().unwrap(), picture));
-    loom_host_page_image_source(Some(supply));
-    let pictures = [1., 2.].map(|scale| {
+    let render = |scale| {
         let mut measure = DesktopMeasurer::new(scale);
         let viewport = Size { width, height: 24. };
         let mut surface = PageSurface {
@@ -1349,9 +1355,178 @@ fn host_pictures<T>(
                 _ => None,
             })
             .collect()
+    };
+    with_host_picture(decoded.handle().unwrap(), picture, || [1., 2.].map(render))
+}
+
+fn timed_picture(
+    native: &mut NativePage,
+    kind: loom_render::Kind,
+    file: &str,
+    start: f64,
+) -> [(Revision, f64, bool); 4] {
+    use loom_render::runtime::Snapshot;
+
+    let _guard = media::tests::exclusive();
+    media::reset();
+    let path = safer_ffi::char_p::new(media::tests::fixture(file));
+    let id = media::loom_image_open(path.as_ref());
+    media::tests::wait_until(|| media::loom_image_state(id) == 1);
+    let mut bytes = b"LOOM\x04\0\x02\0\x0aart:a:once\0\0\0\0\0\x01".to_vec();
+    bytes.extend([kind as u8, 0, 1, 29, 0, 5, 1, 0, 0, 0, 0, 7, 0]);
+    let surface = PageSurface {
+        viewport: Size {
+            width: 64.,
+            height: 48.,
+        },
+        ..Default::default()
+    };
+    let page = Page::open_bytes(
+        &bytes,
+        Trust::App,
+        &[],
+        &[],
+        surface,
+        &mut NativeHost::default(),
+    )
+    .unwrap();
+    let samples = with_host_picture(id, [64., 48.], || {
+        [0., 0.4, 1., 2.].map(|elapsed| {
+            let snapshot = Snapshot {
+                seconds: start + elapsed,
+                ..page.snapshot().unwrap()
+            };
+            let scene = native.proof_scene(&snapshot).unwrap();
+            let frame = scene.frame();
+            let picture = if kind == loom_render::Kind::Media {
+                frame.resources.hosted_pictures()[0].1
+            } else {
+                frame
+                    .resources
+                    .placed_picture(&frame.display.layers[0])
+                    .unwrap()
+                    .unwrap()
+                    .pictures[0]
+            };
+            assert_eq!(picture.handle, id);
+            (scene.revision(), picture.time, native.plays())
+        })
     });
-    loom_host_page_image_source(None);
-    pictures
+    media::loom_image_close(id);
+    samples
+}
+
+#[test]
+fn a_media_frame_changes_the_scene_even_when_the_layout_stays_the_same() {
+    let mut native = NativePage::default();
+    let [first, third, last, rested] = timed_picture(&mut native, loom_render::Kind::Media, "sample.gif", 0.);
+    assert!(first.1 < 0.1 && (0.3..0.6).contains(&third.1) && (0.6..1.).contains(&last.1));
+    assert!(first.2 && third.2 && !last.2);
+    assert_ne!(first.0, third.0);
+    assert_ne!(third.0, last.0);
+    assert_eq!(last, rested);
+}
+
+#[test]
+fn a_plain_animated_image_follows_the_paint_time_on_a_cached_page() {
+    let mut native = NativePage::default();
+    let samples = timed_picture(&mut native, loom_render::Kind::Image, "sample-animated.webp", 0.);
+    assert_eq!(samples.map(|(_, time, _)| time), [0., 0.4, 1., 2.]);
+    assert_ne!(samples[0].0, samples[1].0);
+    assert!(samples.iter().all(|sample| sample.2));
+    let still = timed_picture(&mut native, loom_render::Kind::Image, "sample.webp", 0.);
+    assert!(still.iter().all(|sample| !sample.2 && sample.0 == still[0].0));
+}
+
+#[test]
+fn an_inline_icon_keeps_the_animated_picture_beside_it_playing() {
+    use loom_render::runtime::Snapshot;
+
+    let _guard = media::tests::exclusive();
+    media::reset();
+    crate::desktop::text::tests::install_bundled();
+    let path = safer_ffi::char_p::new(media::tests::fixture("sample-animated.webp"));
+    let id = media::loom_image_open(path.as_ref());
+    media::tests::wait_until(|| media::loom_image_state(id) == 1);
+    let hex = concat!(
+        "4c4f4f4d04000400017109776562703a7761766506536561726368000101",
+        "0500000000030400031d0005020a000380010b0003600024000421000503",
+        "2502000a000390030b00033c00010001010003000200010200000700",
+    );
+    let bytes: Vec<_> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
+    let surface = PageSurface {
+        viewport: Size {
+            width: 264.,
+            height: 48.,
+        },
+        ..Default::default()
+    };
+    let page = Page::open_bytes(
+        &bytes,
+        Trust::App,
+        &[],
+        &[],
+        surface,
+        &mut DesktopMeasurer::new(1.),
+    )
+    .unwrap();
+    let mut native = NativePage::default();
+    let shown = with_host_picture(id, [64., 48.], || {
+        let snapshot = Snapshot {
+            seconds: 0.4,
+            ..page.snapshot().unwrap()
+        };
+        let scene = native.proof_scene(&snapshot).unwrap();
+        let frame = scene.frame();
+        let image = frame
+            .display
+            .layers
+            .iter()
+            .find_map(|layer| frame.resources.placed_picture(layer).ok().flatten())
+            .unwrap()
+            .pictures[0];
+        (image.handle, image.time, native.plays())
+    });
+    media::loom_image_close(id);
+    assert_eq!(shown, (id, 0.4, true));
+}
+
+#[test]
+fn another_page_with_the_same_element_starts_its_own_playback() {
+    let mut native = NativePage::default();
+    let first = timed_picture(&mut native, loom_render::Kind::Media, "sample.gif", 0.);
+    let second = timed_picture(&mut native, loom_render::Kind::Media, "sample.gif", 3.);
+    assert_eq!(first[0].1, second[0].1);
+    assert!(second[0].2);
+}
+
+#[test]
+fn the_last_decode_replaces_the_old_frame_without_restarting_playback() {
+    let _guard = media::tests::exclusive();
+    media::reset();
+    let path = safer_ffi::char_p::new(media::tests::fixture("sample.gif"));
+    let id = media::loom_image_open(path.as_ref());
+    media::tests::wait_until(|| media::loom_image_state(id) == 1);
+    let mut players = resources::MediaPlayers::default();
+    let draw = |time| media::image_data(id, time, 64., 48., 0, 1., 1.);
+    players.begin(0., true, [7].into_iter());
+    let first = players.time(7, "gif:a:once", id);
+    media::tests::wait_until(|| draw(first).is_some());
+    let stamp = media::loom_image_stamp(id);
+    players.begin(2., true, [7].into_iter());
+    let last = players.time(7, "gif:a:once", id);
+    let old = draw(last).unwrap();
+    assert!(!players.moves() && players.waits(true));
+    media::tests::wait_until(|| media::loom_image_stamp(id) != stamp);
+    assert!(!players.moves() && !players.waits(true));
+    players.begin(3., true, [7].into_iter());
+    assert_eq!(players.time(7, "gif:a:once", id), last);
+    assert!(!players.moves() && players.waits(true));
+    assert!(old.as_bytes(0).unwrap() != draw(last).unwrap().as_bytes(0).unwrap());
+    media::loom_image_close(id);
 }
 
 fn picture_place(draw: &media::Draw) -> [f32; 4] {
@@ -1889,6 +2064,51 @@ fn a_change_in_a_see_through_group_is_as_strong_as_the_group() {
                 assert!(near, "{before} to {after} at {x} {y}: {pixel:?} {other:?}");
             }
         }
+    }
+}
+
+#[test]
+fn letters_that_stay_fade_only_between_spans_and_a_plain_text() {
+    use loom_render::runtime::{PageEvent, SlotId, StateInput};
+
+    let hex = concat!(
+        "4c4f4f4d06000f00016905776f7264730474657874044275792006776569676874046d696c6b04626f6c64036a616d046d6f6e6f",
+        "0742757920746561084275792073616c74072366666666666609746578744d6f7270680a746f704c656164696e67030103020305",
+        "02090300020103000206050602080005040801050605070602080005040801050805070601080201050a06010800050b06000001",
+        "03010101000400010300077d0100190003281200050c9500050d0a0003f0010b00033c0200050e00000000070000",
+    );
+    let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let _guard = media::tests::exclusive();
+    let change = |from: i64, to: i64| {
+        let mut capture = Capture::open(120., 30., 1.).unwrap();
+        let mut surface = PageSurface { viewport: Size { width: 120., height: 30. }, ..Default::default() };
+        let mut measure = DesktopMeasurer::new(1.);
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+        let mut native = NativePage::default();
+        let mut show = |words, now| {
+            surface.now = now;
+            let snapshot = page.step(&[PageEvent::Set(SlotId(0), StateInput::Int(words))], &[], surface, &mut measure).unwrap();
+            let scene = native.proof_scene(&snapshot).unwrap();
+            capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+            capture.expose().unwrap()
+        };
+        show(from, 1.);
+        let before = show(from, 2.);
+        show(to, 3.);
+        [before, show(to, 3.1)]
+    };
+    let light = |image: &image::RgbaImage| image.enumerate_pixels().filter(|(x, ..)| *x < 20).map(|(.., pixel)| u32::from(pixel[0])).sum::<u32>();
+    let [milk, jam, tea, salt, nothing] = [0, 1, 2, 3, 4];
+    for (from, to, stays) in [(milk, jam, true), (tea, salt, true), (milk, tea, false), (tea, milk, false)] {
+        let [before, during] = change(from, to).map(|image| light(&image));
+        assert!(before > 1000);
+        assert_eq!(during == before, stays, "{from} to {to}: {before} {during}");
+    }
+    for (from, stands) in [(milk, true), (tea, false)] {
+        let [before, during] = change(from, nothing);
+        assert!(light(&during) > 0 && light(&during) < light(&before));
+        let is_inside = during.enumerate_pixels().all(|(x, y, pixel)| pixel[0] <= before.get_pixel(x, y)[0]);
+        assert_eq!(is_inside, stands, "{from}");
     }
 }
 

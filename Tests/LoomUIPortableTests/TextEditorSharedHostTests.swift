@@ -21,6 +21,15 @@ final class TextEditorSharedHostTests: XCTestCase {
         }
     }
 
+    func testEndStopsBeforeTheWholeLineBreak() {
+        let editor = ProbeEditor(TextEditorTypesetterLayout(TextEditorSample.plain("a\r\nb\rc\nd\u{2028}e\u{2029}f\r"), width: 200))
+        for (start, end) in [(0, 1), (3, 4), (5, 6), (7, 8), (9, 10), (11, 12), (13, 13)] {
+            editor.select(NSRange(start))
+            XCTAssertTrue(editor.performAction("moveToEndOfLine:", sender: nil))
+            XCTAssertEqual(editor.selection, NSRange(end))
+        }
+    }
+
     func testWritingDirectionResolutionAndParagraphAlignmentRules() {
         XCTAssertFalse(LoomWritingDirection.resolvesRightToLeft(""))
         XCTAssertFalse(LoomWritingDirection.resolvesRightToLeft("hello 123"))

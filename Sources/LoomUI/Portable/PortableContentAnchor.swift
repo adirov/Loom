@@ -10,12 +10,10 @@ public protocol InteractionContentViewProtocol: AnyObject {
     func contentInteractionView(for stableId: AnyHashable, animateIn: Bool) -> LoomPlatformView?
     func contentInteractionAnchor(for stableId: AnyHashable, animateIn: Bool) -> InteractionContentAnchor?
     func interactionControllerDidFinishAnimation(interactive: Bool, for stableId: AnyHashable)
-    func addAccesoryOnCopiedView(for stableId: AnyHashable, view: LoomPlatformView)
 }
 
 public extension InteractionContentViewProtocol {
     func contentInteractionView(for stableId: AnyHashable, animateIn: Bool) -> LoomPlatformView? { nil }
-    func addAccesoryOnCopiedView(for stableId: AnyHashable, view: LoomPlatformView) {}
 
     func contentInteractionAnchor(for stableId: AnyHashable, animateIn: Bool) -> InteractionContentAnchor? {
         contentInteractionView(for: stableId, animateIn: animateIn).map(InteractionContentAnchor.init(view:))

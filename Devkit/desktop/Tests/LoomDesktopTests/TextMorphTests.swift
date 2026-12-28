@@ -36,6 +36,9 @@ final class TextMorphTests: DesktopTextTestCase {
         XCTAssertNotNil(try shown(screen).morph)
         screen.frame(size, scale: 1, time: 1.4)
         XCTAssertNil(try shown(screen).morph)
+        let moving = try open(label(".animation(0.8)"))
+        change(moving, "Following", at: 1)
+        XCTAssertEqual(try XCTUnwrap(shown(moving).morph?.letters).steps(at: 1).map(\.pose.x), Array(repeating: 0, count: 6))
     }
 
     func testEveryLetterStandsWhereTheTextDrawsIt() throws {

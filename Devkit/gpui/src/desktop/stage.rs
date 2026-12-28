@@ -995,25 +995,24 @@ impl Scene {
         group::begin_frame();
         let all = self.items();
         let shown = self.frame.as_deref().map_or(all, |frame| visible_tail(all, frame.viewport, window.scale_factor()));
-        self.paint_items(all.len() - shown.len()..all.len(), window, cx);
+        self.paint_items(all.len() - shown.len()..all.len(), &mut text::Letters::default(), window, cx);
         self.mark_whole(window);
     }
 
-    fn paint_items(&self, range: Range<usize>, window: &mut Window, cx: &mut gpui::App) {
+    fn paint_items(&self, range: Range<usize>, letters: &mut text::Letters, window: &mut Window, cx: &mut gpui::App) {
         let mut start = range.start;
         for (items, shown) in self.parts_in(&range) {
-            self.paint_run(start..items.start, window, cx);
-            shown.paint_run(0..shown.items().len(), window, cx);
+            self.paint_run(start..items.start, letters, window, cx);
+            shown.paint_run(0..shown.items().len(), letters, window, cx);
             start = items.end;
         }
-        self.paint_run(start..range.end, window, cx);
+        self.paint_run(start..range.end, letters, window, cx);
     }
 
-    fn paint_run(&self, range: Range<usize>, window: &mut Window, cx: &mut gpui::App) {
+    fn paint_run(&self, range: Range<usize>, letters: &mut text::Letters, window: &mut Window, cx: &mut gpui::App) {
         let (items, stops) = (&self.items()[..range.end], self.stops());
         let mut turning = self.cycles_in(&range).iter().peekable();
         let mut last_text: Option<(u32, Rc<text::Block>)> = None;
-        let mut letters = text::Letters::default();
         let mut i = match items {
             [background, next, ..] if range.start == 0 && next.covers(background) => 1,
             _ => range.start,
@@ -1029,8 +1028,8 @@ impl Scene {
                     let turned = turning.next_if(|cycling| cycling.item == at).map(|cycling| cycling.color(self.colors(), self.time));
                     let mut paint = |window: &mut Window| match item.curve {
                         _ if let (Shape::Path(outline, _), Some(color)) = (&item.shape, turned) => outline.paint(&Fill::Solid(color), stops, window),
-                        CornerCurve::Circular => item.shape.paint(stops, window, cx, &mut last_text, &mut letters),
-                        curve => window.with_corner_curve(curve, |window| item.shape.paint(stops, window, cx, &mut last_text, &mut letters)),
+                        CornerCurve::Circular => item.shape.paint(stops, window, cx, &mut last_text, letters),
+                        curve => window.with_corner_curve(curve, |window| item.shape.paint(stops, window, cx, &mut last_text, letters)),
                     };
                     match items.get(at + 1).and_then(|next| item.hidden_by(next, window.scale_factor())) {
                         Some(hidden) => hidden::around(clip, hidden).for_each(|bounds| window.with_content_mask(Some(ContentMask { bounds }), &mut paint)),
@@ -1094,7 +1093,7 @@ impl Shape {
                     *last_text = text::block(*id).map(|block| (*id, block));
                 }
                 if let Some((_, block)) = last_text.as_ref() {
-                    block.paint_with(*line as usize, *x, *baseline, *scale, *zooms, *opacity, *ink, letters, window, cx);
+                    block.paint_with(*id, *line as usize, *x, *baseline, *scale, *zooms, *opacity, *ink, letters, window, cx);
                 }
             }
             Shape::Image(draw) => draw.paint(window),

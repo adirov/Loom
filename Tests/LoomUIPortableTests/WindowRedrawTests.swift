@@ -8,20 +8,15 @@ import LoomNavigation
 import XCTest
 
 final class WindowRedrawTests: HeldMotionTestCase {
-    private var time: Double { get { now } set { now = newValue } }
     private let first = LoomViewWindow(size: CGSize(width: 100, height: 100)), second = LoomViewWindow(size: CGSize(width: 100, height: 100))
-    private let asks = LoomHostMotion.onNeedsFrame, asksWindow = LoomHostMotion.onNeedsWindowFrame
     private var everywhere = 0, asked: [ObjectIdentifier] = []
 
     override func setUp() {
         super.setUp()
+        let previous = (LoomHostMotion.onNeedsFrame, LoomHostMotion.onNeedsWindowFrame)
+        addTeardownBlock { (LoomHostMotion.onNeedsFrame, LoomHostMotion.onNeedsWindowFrame) = previous }
         LoomHostMotion.onNeedsFrame = { [unowned self] in everywhere += 1 }
         LoomHostMotion.onNeedsWindowFrame = { [unowned self] in asked.append(ObjectIdentifier($0)) }
-    }
-
-    override func tearDown() {
-        (LoomHostMotion.onNeedsFrame, LoomHostMotion.onNeedsWindowFrame) = (asks, asksWindow)
-        super.tearDown()
     }
 
     private func windows(_ change: () -> Void) -> Set<ObjectIdentifier> {
@@ -37,15 +32,16 @@ final class WindowRedrawTests: HeldMotionTestCase {
         return layer
     }
 
-    private func advance(by seconds: Double) { pass(seconds) }
-
     private func moves(_ window: LoomViewWindow) -> Bool { LoomHostMotion.isRunning(in: window) }
 
     func testAChangedViewAsksOnlyItsWindow() {
         let view = LoomHostView(frame: CGRect(x: 0, y: 0, width: 10, height: 10)), only: Set = [ObjectIdentifier(first)]
         first.root.addSubview(view)
-        XCTAssertEqual(windows { view.backgroundColor = .black }, only)
-        XCTAssertEqual(windows { view.frame.origin.x = 5 }, only)
+        for change in [{ view.frame.origin.x = 5 }, { view.masksToBounds = false }, { view.cornerRadius = 12 }, { view.maskedCorners = [] }, { view.backgroundColor = .black }] {
+            XCTAssertEqual(windows(change), only)
+            XCTAssertEqual(asked.count, 1)
+            XCTAssertTrue(windows(change).isEmpty)
+        }
         XCTAssertEqual(windows { view.removeFromSuperview() }, only)
         everywhere = 0
         view.backgroundColor = .clear
@@ -61,19 +57,19 @@ final class WindowRedrawTests: HeldMotionTestCase {
 
     func testASlowPictureSharesTheFrameThatALinkBringsSoon() throws {
         let layer = hostedLayer(in: first), driving = LoomWindowFrames.driving, only: Set = [ObjectIdentifier(first)]
-        let frames = LoomWindowFrames(now: { [unowned self] in time }) { _ in }
+        let frames = LoomWindowFrames(now: { [unowned self] in now }) { _ in }
         LoomWindowFrames.driving = { [unowned self] in $0 === first ? frames : nil }
         defer { LoomWindowFrames.driving = driving }
         func change(after seconds: Double) -> Set<ObjectIdentifier> {
-            time += seconds
+            now += seconds
             return windows { layer.contents = nil }
         }
         XCTAssertEqual(change(after: 0.033), only)
         let link = try XCTUnwrap(frames.makeDisplayLink { _ in })
         link.setRate(LoomFrameRatePreference(minimum: 60, maximum: 60, preferred: 60))
         func step() {
-            time += 1.0 / 120
-            frames.step(at: time, refresh: 1.0 / 120)
+            now += 1.0 / 120
+            frames.step(at: now, refresh: 1.0 / 120)
         }
         step()
         XCTAssertEqual(change(after: 0.008), [])
@@ -91,24 +87,24 @@ final class WindowRedrawTests: HeldMotionTestCase {
 
     func testAPictureThatWaitsForALinkIsDrawnWhenTheLinkEnds() throws {
         let layer = hostedLayer(in: first), other = hostedLayer(in: second), driving = LoomWindowFrames.driving, only: Set = [ObjectIdentifier(first)]
-        let frames = LoomWindowFrames(now: { [unowned self] in time }) { _ in }
+        let frames = LoomWindowFrames(now: { [unowned self] in now }) { _ in }
         LoomWindowFrames.driving = { [unowned self] in $0 === first ? frames : nil }
         defer { LoomWindowFrames.driving = driving }
         for isDrawn in [false, true] {
             var link = try XCTUnwrap(frames.makeDisplayLink { _ in }) as LoomDisplayLink?
-            time += 0.033
-            frames.step(at: time, refresh: 1.0 / 120)
+            now += 0.033
+            frames.step(at: now, refresh: 1.0 / 120)
             XCTAssertEqual(windows { layer.contents = nil }, [])
             XCTAssertEqual(windows { other.contents = nil }, [ObjectIdentifier(second)])
-            if isDrawn { frames.step(at: time + 0.008, refresh: 1.0 / 120) }
+            if isDrawn { frames.step(at: now + 0.008, refresh: 1.0 / 120) }
             XCTAssertEqual(windows { if isDrawn { link?.invalidate() } else { link = nil } }, isDrawn ? [] : only)
         }
         let link = try XCTUnwrap(frames.makeDisplayLink { _ in })
-        time += 0.033
+        now += 0.033
         layer.contents = nil
         let own = (0..<120).filter { _ in
-            time += 1.0 / 120
-            frames.step(at: time, refresh: 1.0 / 120)
+            now += 1.0 / 120
+            frames.step(at: now, refresh: 1.0 / 120)
             return windows { layer.contents = nil } == only
         }
         XCTAssertEqual(own.count, 120)
@@ -120,10 +116,10 @@ final class WindowRedrawTests: HeldMotionTestCase {
         first.root.addSubview(view)
         for start in [{ view.slide(from: CGPoint(x: 20, y: 0), timing, completion: nil) }, { view.fade(from: 0, to: 1, timing, completion: nil) }] {
             start()
-            advance(by: 0.005)
+            pass(0.005)
             XCTAssertTrue(moves(first))
             XCTAssertFalse(moves(second))
-            advance(by: 0.01)
+            pass(0.01)
             XCTAssertFalse(moves(first))
         }
     }
@@ -131,11 +127,11 @@ final class WindowRedrawTests: HeldMotionTestCase {
     func testOnlyTheWindowOfAMovingLayerKeepsDrawing() {
         let layer = hostedLayer(in: first), other = hostedLayer(in: second)
         layer.animateAlpha(from: 0, to: 1, duration: 0.01)
-        advance(by: 0.005)
+        pass(0.005)
         XCTAssertTrue(moves(first))
         XCTAssertFalse(moves(second))
         other.play(for: 0.03, holds: false) { _ in LoomLayerKeyframes.Pose() }
-        advance(by: 0.01)
+        pass(0.01)
         XCTAssertFalse(moves(first))
         XCTAssertTrue(moves(second))
         other.removeKeyframes()
@@ -149,7 +145,7 @@ final class WindowRedrawTests: HeldMotionTestCase {
         XCTAssertEqual(windows { view.press(press) }, [ObjectIdentifier(first)])
         XCTAssertTrue(moves(first))
         XCTAssertFalse(moves(second))
-        XCTAssertEqual(windows { advance(by: 0.05) }, [ObjectIdentifier(first)])
+        XCTAssertEqual(windows { pass(0.05) }, [ObjectIdentifier(first)])
     }
 
     func testALayerAnimationThatWaitsLetsItsWindowRestAndWakesOnlyThatWindow() {
@@ -161,10 +157,10 @@ final class WindowRedrawTests: HeldMotionTestCase {
         let waiting = alarms
         XCTAssertFalse(waiting.isEmpty)
         other.animateAlpha(from: 0, to: 1, duration: 5)
-        advance(by: 0.5)
+        pass(0.5)
         XCTAssertFalse(moves(first))
         XCTAssertTrue(moves(second))
-        time += 0.6
+        now += 0.6
         XCTAssertEqual(windows { waiting.forEach { $0() } }, [ObjectIdentifier(first)])
         XCTAssertTrue(moves(first))
         for layer in [layer, other] { layer.removeAllAnimations() }

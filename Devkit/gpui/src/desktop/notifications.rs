@@ -2,12 +2,11 @@ use super::{activation::{self, Alerts}, bus};
 use safer_ffi::prelude::*;
 use std::{
     collections::HashMap,
-    num::NonZeroU32,
     sync::{Mutex, MutexGuard, PoisonError},
     thread,
 };
 use zbus::{
-    blocking::{Connection, MessageIterator, fdo::DBusProxy},
+    blocking::{Connection, fdo::DBusProxy},
     message::{Flags, Message, Type},
     zvariant::Value,
 };
@@ -20,10 +19,16 @@ const COUNT_LIMIT: usize = 256;
 
 type Event = extern "C" fn(u32, u32, u32, char_p::Raw);
 
+#[derive(Clone, Copy)]
 enum Call {
     Capabilities(u32),
     Inhibited(u32),
     Notify(u32),
+}
+
+enum Capabilities {
+    Asked(u32),
+    Recovered(Vec<String>),
 }
 
 struct Notifications {
@@ -31,7 +36,8 @@ struct Notifications {
     event: Event,
     owner: String,
     alerts: Alerts,
-    pending: HashMap<NonZeroU32, Call>,
+    pending: bus::Calls<Call>,
+    capabilities: Option<Capabilities>,
     actions: Vec<String>,
     hints: HashMap<String, Value<'static>>,
 }
@@ -92,32 +98,54 @@ fn signal(member: &str, message: &Message) -> Option<Signal> {
     }
 }
 
+fn report(event: Event, id: u32, names: Option<Vec<String>>) {
+    for name in names.iter().flatten() {
+        emit(event, 1, id, 0, name);
+    }
+    emit(event, 2, id, names.is_some() as u32, "");
+}
+
+impl Call {
+    fn finish(self, event: Event, reply: Option<&Message>) {
+        match self {
+            Self::Capabilities(id) => report(event, id, reply.and_then(capabilities)),
+            Self::Inhibited(id) => {
+                let inhibited = reply.and_then(inhibited);
+                emit(event, 9, id, inhibited.map_or(0, |on| 1 + on as u32), "");
+            }
+            Self::Notify(id) => {
+                let shown = reply.and_then(|m| m.body().deserialize::<u32>().ok()).unwrap_or(0);
+                if shown != 0 {
+                    notifications(|n| n.alerts.show(shown));
+                }
+                emit(event, 3, id, shown, "");
+            }
+        }
+    }
+}
+
 fn receive(event: Event, message: &Message) {
     let header = message.header();
     let sender = header.sender().map(|name| name.as_str()).unwrap_or_default();
     match message.message_type() {
         kind @ (Type::MethodReturn | Type::Error) => {
-            let replied = kind == Type::MethodReturn;
-            match header.reply_serial().and_then(|serial| notifications(|n| n.pending.remove(&serial)).flatten()) {
-                Some(Call::Capabilities(id)) => {
-                    let names = replied.then(|| capabilities(message)).flatten();
-                    for name in names.iter().flatten() {
-                        emit(event, 1, id, 0, name);
+            let reply = (kind == Type::MethodReturn).then_some(message);
+            match header.reply_serial().and_then(|serial| notifications(|n| n.pending.take(serial)).flatten()) {
+                Some(bus::Answer::OnTime(call)) => call.finish(event, reply),
+                Some(bus::Answer::Late(Call::Capabilities(id))) => {
+                    let Some(names) = reply.and_then(capabilities) else { return };
+                    let recovered = notifications(|n| {
+                        if n.owner != sender || !matches!(n.capabilities, Some(Capabilities::Asked(last)) if last == id) {
+                            return false;
+                        }
+                        n.capabilities = Some(Capabilities::Recovered(names));
+                        true
+                    });
+                    if recovered == Some(true) {
+                        emit(event, 7, 0, 0, "");
                     }
-                    emit(event, 2, id, names.is_some() as u32, "");
                 }
-                Some(Call::Inhibited(id)) => {
-                    let inhibited = replied.then(|| inhibited(message)).flatten();
-                    emit(event, 9, id, inhibited.map_or(0, |on| 1 + on as u32), "");
-                }
-                Some(Call::Notify(id)) => {
-                    let shown = replied.then(|| message.body().deserialize::<u32>().ok()).flatten().unwrap_or(0);
-                    if shown != 0 {
-                        notifications(|n| n.alerts.show(shown));
-                    }
-                    emit(event, 3, id, shown, "");
-                }
-                None => {}
+                _ => {}
             }
         }
         Type::Signal => match (header.interface().map(|name| name.as_str()), header.member().map(|name| name.as_str())) {
@@ -139,11 +167,21 @@ fn receive(event: Event, message: &Message) {
                 None => {}
             },
             (Some("org.freedesktop.DBus"), Some("NameOwnerChanged")) if sender == "org.freedesktop.DBus" => {
-                if let Ok((name, _, new)) = message.body().deserialize::<(String, String, String)>()
+                if let Ok((name, old, new)) = message.body().deserialize::<(String, String, String)>()
                     && name == SERVICE
                 {
-                    notifications(|n| (n.owner, n.alerts) = (new, Alerts::default()));
+                    let lost = notifications(|n| {
+                        (n.owner, n.alerts) = (new, Alerts::default());
+                        if old.is_empty() {
+                            return Vec::new();
+                        }
+                        n.capabilities = None;
+                        n.pending.reset()
+                    });
                     emit(event, 7, 0, 0, "");
+                    for call in lost.unwrap_or_default() {
+                        call.finish(event, None);
+                    }
                 }
             }
             _ => {}
@@ -153,7 +191,7 @@ fn receive(event: Event, message: &Message) {
 }
 
 fn connect(connection: Connection, event: Event) -> zbus::Result<()> {
-    let messages = MessageIterator::from(&connection);
+    let (pending, messages) = bus::messages(&connection);
     let bus = DBusProxy::new(&connection)?;
     let rules = [
         format!("type='signal',sender='{SERVICE}',path='{PATH}',interface='{SERVICE}'"),
@@ -163,34 +201,29 @@ fn connect(connection: Connection, event: Event) -> zbus::Result<()> {
         bus.add_match_rule(rule.as_str().try_into()?)?;
     }
     let owner = bus.get_name_owner(SERVICE.try_into()?).map(|name| name.to_string()).unwrap_or_default();
-    *lock() = Some(Notifications { connection, event, owner, alerts: Alerts::default(), pending: HashMap::new(), actions: Vec::new(), hints: HashMap::new() });
+    *lock() = Some(Notifications { connection, event, owner, alerts: Alerts::default(), pending, capabilities: None, actions: Vec::new(), hints: HashMap::new() });
     thread::Builder::new().name("loom-notifications".into()).spawn(move || {
-        for message in messages {
-            match message {
-                Ok(message) => receive(event, &message),
-                Err(_) => break,
-            }
-        }
+        messages.listen(
+            || notifications(|n| n.pending.next()),
+            |message| receive(event, message),
+            |call| call.finish(event, None),
+        );
         lock().take();
         emit(event, 8, 0, 0, "");
     })?;
     Ok(())
 }
 
-fn call<B: serde::Serialize + zbus::zvariant::DynamicType>(n: &mut Notifications, interface: &str, member: &str, reply: Option<Call>, body: &B) -> Option<Call> {
+fn call<B: serde::Serialize + zbus::zvariant::DynamicType>(n: &mut Notifications, interface: &str, member: &str, reply: Option<Call>, body: &B) -> bool {
     let message = Message::method_call(PATH, member)
         .and_then(|call| call.destination(SERVICE))
         .and_then(|call| call.interface(interface))
         .and_then(|call| if reply.is_some() { Ok(call) } else { call.with_flags(Flags::NoReplyExpected) })
         .and_then(|call| call.build(body));
-    let Ok(message) = message else { return reply };
-    let serial = message.primary_header().serial_num();
-    if let Some(reply) = reply {
-        n.pending.insert(serial, reply);
-    }
-    match n.connection.send(&message) {
-        Ok(()) => None,
-        Err(_) => n.pending.remove(&serial),
+    let Ok(message) = message else { return false };
+    match reply {
+        Some(call) => n.pending.send(&n.connection, &message, call, bus::STARTUP).is_ok(),
+        None => n.connection.send(&message).is_ok(),
     }
 }
 
@@ -201,13 +234,22 @@ pub fn loom_notifications_connect(event: extern "C" fn(u32, u32, u32, char_p::Ra
 
 #[ffi_export]
 pub fn loom_notifications_capabilities(id: u32) -> bool {
-    notifications(|n| call(n, SERVICE, "GetCapabilities", Some(Call::Capabilities(id)), &()).is_none()) == Some(true)
+    let mut state = lock();
+    let Some(n) = state.as_mut() else { return false };
+    if let Some(Capabilities::Recovered(names)) = n.capabilities.take() {
+        let event = n.event;
+        drop(state);
+        report(event, id, Some(names));
+        return true;
+    }
+    n.capabilities = Some(Capabilities::Asked(id));
+    call(n, SERVICE, "GetCapabilities", Some(Call::Capabilities(id)), &())
 }
 
 #[ffi_export]
 pub fn loom_notifications_inhibited(id: u32) -> bool {
     let arguments = (SERVICE, "Inhibited");
-    notifications(|n| call(n, "org.freedesktop.DBus.Properties", "Get", Some(Call::Inhibited(id)), &arguments).is_none()) == Some(true)
+    notifications(|n| call(n, "org.freedesktop.DBus.Properties", "Get", Some(Call::Inhibited(id)), &arguments)) == Some(true)
 }
 
 #[ffi_export]
@@ -230,7 +272,7 @@ pub fn loom_notifications_send(id: u32, replaces: u32, summary: char_p::Ref<'_>,
     notifications(|n| {
         let (actions, hints) = (std::mem::take(&mut n.actions), std::mem::take(&mut n.hints));
         let arguments = ("Telegram", replaces, "telegram", summary.to_str(), body.to_str(), actions, hints, -1i32);
-        call(n, SERVICE, "Notify", Some(Call::Notify(id)), &arguments).is_none()
+        call(n, SERVICE, "Notify", Some(Call::Notify(id)), &arguments)
     }) == Some(true)
 }
 

@@ -1,6 +1,7 @@
 use super::*;
-use crate::desktop::{media::tests::exclusive, stage::*};
+use crate::desktop::{media::tests::exclusive, stage::*, text};
 use gpui::{AnyWindowHandle, RequestFrameOptions, TestAppContext, TestBackgroundExecutorExt as _};
+use std::{collections::HashMap, ffi::CStr};
 
 const EVERY: f64 = 0.04;
 const COLORS: [u32; 5] = [0xff3b30ff, 0x34c759cc, 0x007affff, 0xffcc0066, 0xffffff33];
@@ -48,9 +49,25 @@ enum Part {
     GroupClose(f32),
     Wheel(f32, f32),
     Emoji(f32),
+    ClipOpen([f32; 4]),
+    ClipClose,
+    Text(usize, [f32; 3], f32, u32),
 }
 
+const WORDS: [&[(&CStr, f32, u32, u32)]; 9] = [
+    &[(c"Hello, how are you today?", 9., 0, 0xffffffff)],
+    &[(c"\u{41f}\u{440}\u{438}\u{432}\u{435}\u{442}, \u{43a}\u{430}\u{43a} \u{434}\u{435}\u{43b}\u{430}?", 10., 0, 0xffe080ff)],
+    &[(c"ok", 11., 0, 0xffffffff)],
+    &[(c"12:45", 8., 0, 0xa0c0ffc0)],
+    &[(c"fine \u{1f44d} thanks", 10., 0, 0xffffffff)],
+    &[(c"e\u{301}a\u{30a} q\u{323}\u{308} marks", 10., 0, 0xffffffff)],
+    &[(c"many ", 9., 0, 0xff8080ff), (c"colors ", 9., 0, 0x80ff80ff), (c"here", 9., 0, 0x8080ffff)],
+    &[(c"small and ", 8., 0, 0xffffffff), (c"large", 12., 0, 0xffffffff)],
+    &[(c"\u{5e9}\u{5dc}\u{5d5}\u{5dd} \u{5e2}\u{5d5}\u{5dc}\u{5dd} abc", 10., 0, 0xffffffff)],
+];
+
 thread_local! {
+    static TEXTS: RefCell<HashMap<usize, u32>> = RefCell::default();
     static PARTS: RefCell<Vec<Part>> = const { RefCell::new(Vec::new()) };
     static CONTENT: Cell<Content> = const { Cell::new(Content::Bare) };
     static STAGED: Cell<u32> = const { Cell::new(0) };
@@ -174,7 +191,23 @@ fn show(part: &Part, time: f64) {
             }
             loom_text_paint(EMOJI.get(), 0, 4., 40., scale, 1., false, 0);
         }
+        Part::ClipOpen([x, y, w, h]) => loom_clip_push(x, y, w, h),
+        Part::ClipClose => loom_clip_pop(),
+        Part::Text(words, [x, y, scale], opacity, ink) => loom_text_paint(text_of(words), 0, x, y, scale, opacity, ink > 0, ink),
     }
+}
+
+fn text_of(words: usize) -> u32 {
+    TEXTS.with_borrow_mut(|texts| {
+        *texts.entry(words).or_insert_with(|| {
+            text::loom_text_begin();
+            for &(words, size, flags, color) in WORDS[words] {
+                text::loom_text_span(words.into(), c".SystemUIFont".into(), size, 400., flags, color, 0., 0.);
+            }
+            text::loom_text_line(0, u32::MAX, false, 0, 0);
+            text::loom_text_end()
+        })
+    })
 }
 
 extern "C" fn draw(_: f32, _: f32, _: f32, time: f64) {
@@ -324,6 +357,7 @@ impl Stand {
     fn new(content: Content, scale: f32) -> Self {
         forget();
         surface::recycle();
+        TEXTS.take().into_values().for_each(|id| text::loom_text_free(id));
         TEST_TIME.set(Some(10.));
         CONTENT.set(content);
         install_hooks(draw, mouse, scroll, key);
@@ -1205,4 +1239,78 @@ fn a_switch_marks_both_windows_at_once_then_what_changes_and_takes_every_mark_aw
     let painted = painted_items();
     assert!(shots(&|| {}) == gone && shots(&turn(true)) == gone && painted_items() == painted, "at rest");
     assert!(shots(&turn(false)) == [&plain[0], &plain[0]].map(Vec::clone), "switched off again");
+}
+
+const ROW: f32 = 7.;
+
+fn list(rows: &[(usize, f32, f32, u32)], down: f32) -> Vec<Part> {
+    let mut parts = vec![Part::ClipOpen([6., 10., 100., 70.])];
+    for (row, &(words, x, opacity, ink)) in rows.iter().enumerate() {
+        let y = down + ROW * row as f32;
+        parts.push(Part::Block([x - 2., y, 90., 7.], 3., 0x30507080));
+        parts.push(Part::Text(words, [x, y + 7., 1.], opacity, ink));
+    }
+    parts.push(Part::ClipClose);
+    parts
+}
+
+#[test]
+fn a_line_that_only_moves_up_or_down_is_prepared_once() {
+    let _guard = exclusive();
+    let rows: Vec<_> = (0..9).map(|row| (row, 10.3, 1., 0)).collect();
+    PARTS.set(list(&rows, 14.));
+    let mut stand = Stand::new(Content::Parts, 2.);
+    stand.change(&list(&rows, 15.));
+    let prepared = text::prepared_lines();
+    for down in [16., 16.5, 13.25, 14.] {
+        stand.change(&list(&rows, down));
+    }
+    assert_eq!(text::prepared_lines(), prepared);
+    let blue = [&[(0, 10.3, 1., 0x0000ffff)], &rows[1..]].concat();
+    stand.change(&list(&blue, 15.));
+    assert_eq!(text::prepared_lines(), prepared + 1);
+}
+
+#[test]
+fn scrolled_texts_show_what_a_whole_frame_shows() {
+    let _guard = exclusive();
+    let mut seed = 0x2545_f491_u32;
+    let mut next = move |most: u32| {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed % most
+    };
+    for scale in [1., 1.25, 1.5, 2.] {
+        let row = |next: &mut dyn FnMut(u32) -> u32| (next(WORDS.len() as u32) as usize, 8. + next(40) as f32 / 8., [1., 1., 1., 0.6][next(4) as usize], [0, 0, 0xff4040ff][next(3) as usize]);
+        let mut rows: Vec<_> = (0..16).map(|_| row(&mut next)).collect();
+        let mut down = -8.;
+        PARTS.set(list(&rows, down));
+        let mut stand = Stand::new(Content::Parts, scale);
+        let (mut shown, prepared) = (Vec::new(), text::prepared_lines());
+        for step in 0..60 {
+            down += [0.25, 0.5, 1., 3.5, 7.1, -0.25, -1., -4., -6.7][next(9) as usize];
+            if down < -20. {
+                rows.remove(0);
+                rows.push(row(&mut next));
+                down += ROW;
+            } else if down > 0. {
+                rows.pop();
+                rows.insert(0, row(&mut next));
+                down -= ROW;
+            }
+            if step % 9 == 0 {
+                let at = next(16) as usize;
+                rows[at] = row(&mut next);
+            }
+            let parts = list(&rows, down);
+            stand.change(&parts);
+            shown.push((parts, stand.pixels()));
+        }
+        drop(stand);
+        assert!((8..200).contains(&(text::prepared_lines() - prepared)), "at {scale}");
+        for (step, (parts, pixels)) in shown.into_iter().enumerate() {
+            assert!(pixels == whole(&parts, scale), "step {step} at {scale}");
+        }
+    }
 }

@@ -55,6 +55,14 @@ impl Frost {
     }
 }
 
+pub fn frost_step(sigma: f32) -> f32 {
+    let mut step = 1.;
+    while sigma / step >= 4. && step < 32. {
+        step *= 2.;
+    }
+    step
+}
+
 pub fn baked_rim_stops(panel: BoxShape, radius: f64, dark: bool) -> Option<[(f32, Rgba); 4]> {
     let height = panel.frame.height;
     if panel.frame.width <= 1. || height <= 1. {

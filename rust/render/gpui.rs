@@ -63,7 +63,7 @@ use loom_render::clip::RoundedRect;
 
 #[path = "desktop_page.rs"]
 mod desktop_page;
-pub(crate) use desktop_page::DesktopPages;
+pub(crate) use desktop_page::{DesktopPages, Placing};
 #[cfg(all(test, feature = "capture"))]
 use desktop_page::DesktopPage;
 #[cfg(any(feature = "capture", feature = "desktop-tools"))]
@@ -110,8 +110,23 @@ pub fn with_page_scene<'a, T>(
     .ok_or(Error::Resource)?
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Pose {
+    t: loom_render::geometry::Affine,
+    alpha: f64,
+    flat: bool,
+}
+
+impl Default for Pose {
+    fn default() -> Self {
+        Self { t: loom_render::geometry::Affine::IDENTITY, alpha: 1., flat: false }
+    }
+}
+
 #[derive(Default)]
 pub struct Presenter {
+    pose: Pose,
+    reads_below: bool,
     awaits: bool,
     exits: exit_groups::Groups,
     swaps: swap_groups::Groups,
@@ -167,6 +182,15 @@ impl Presenter {
         self.last = None;
     }
 
+    fn pose(&mut self, pose: Pose) -> bool {
+        let changes = self.pose != pose;
+        if changes {
+            self.pose = pose;
+            self.last = None;
+        }
+        changes
+    }
+
     pub fn update<'a>(
         &mut self,
         surface: Surface,
@@ -188,6 +212,7 @@ impl Presenter {
         batch.vector_revision = Some((revision.session, revision.resources));
         batch.previous = Some(&self.exits);
         batch.former = Some(&self.swaps);
+        (batch.pose, batch.exit_space) = (self.pose, self.pose.t);
         AWAITS_PICTURE.set(false);
         let compiled = match list {
             Input::Commands(commands) | Input::Composed(_, commands) => {
@@ -199,13 +224,17 @@ impl Presenter {
             }
             Input::Runtime(frame) => {
                 batch.runtime = Some(frame);
-                self.exits.submit(frame, &mut batch, solid_clip)
+                self.exits.submit(frame, &mut batch, solid_clip.filter(|_| self.pose == Pose::default()))
             }
         };
         let compiled = compiled.and_then(|()| match list {
             Input::Runtime(frame) if let Some(tip) = frame.resources.tooltip() => {
                 batch.list = tip;
-                batch.submit()
+                if self.pose == Pose::default() {
+                    batch.submit()
+                } else {
+                    batch.exact(self.pose.t, tip.commands, self.pose.alpha)
+                }
             }
             _ => Ok(()),
         });
@@ -215,6 +244,7 @@ impl Presenter {
             self.swapped_media = batch.swapped_media;
         }
         let (sources, swapped) = (batch.sources, batch.swapped);
+        self.reads_below = stage(|s| s.layers.reads_below());
         let committed = compiled.map(|()| {
             let next = super::end();
             self.exits.commit(list, &next, sources);
@@ -378,6 +408,7 @@ struct Batch<'a> {
     hosted_depth: usize,
     scroll_snap: [f64; 2],
     exit_space: loom_render::geometry::Affine,
+    pose: Pose,
     labels: Vec<resources::ShapedText>,
     clips: [RoundedRect; MAX_GROUP_DEPTH],
     depth: usize,
@@ -422,6 +453,7 @@ impl<'a> Batch<'a> {
             hosted_depth: 0,
             scroll_snap: [0.; 2],
             exit_space: loom_render::geometry::Affine::IDENTITY,
+            pose: Pose::default(),
             labels: Vec::new(),
             clips: [RoundedRect::default(); MAX_GROUP_DEPTH],
             depth: 0,
@@ -674,6 +706,10 @@ impl<'a> Batch<'a> {
             super::loom_clip_pop();
         }
         Ok(())
+    }
+
+    fn departing(&self, picture: Picture) -> Result<(), Error> {
+        self.picture(if self.pose.t == loom_render::geometry::Affine::IDENTITY { picture } else { picture.transformed(self.pose.t) }, self.pose.alpha)
     }
 
     fn picture(&self, mut p: Picture, opacity: f64) -> Result<(), Error> {

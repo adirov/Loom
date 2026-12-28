@@ -149,6 +149,7 @@ impl Hosted {
 
 pub(super) struct Source {
     space: Affine,
+    page_alpha: f64,
     wholes: Vec<Whole>,
     waves: Vec<(usize, Wave)>,
     arrivals: Vec<(usize, Rc<Arrival>)>,
@@ -433,6 +434,7 @@ fn hold_unseen(
         lenses: batch.lenses.split_off(lenses),
         joined: batch.joined.split_off(joined).into_iter().map(|(_, lens)| lens).collect(),
         space: batch.exit_space,
+        page_alpha: batch.pose.alpha,
         alpha,
         id: source.id,
         stops: batch.stops.split_off(stops).into_iter().map(|(_, area, reach)| (area, reach)).collect(),
@@ -545,6 +547,7 @@ fn captured(batch: &Batch<'_>, id: u64, items: Range<usize>, [base, first_whole]
             .collect(),
         waves: batch.waves.iter().filter(is_drawn).copied().collect(),
         space: batch.exit_space,
+        page_alpha: batch.pose.alpha,
         scroll_snap: batch.scroll_snap,
         lenses: batch.lenses[base..].iter().filter(|(at, _)| (start..end).contains(at)).cloned().collect(),
         joined,
@@ -805,7 +808,7 @@ impl Groups {
                 let Some(items) = record.items.get(source.items.clone()) else {
                     continue;
                 };
-                let share = alpha.map_or(1., |alpha| alpha / source.alpha);
+                let share = alpha.map_or(batch.pose.alpha / source.page_alpha, |alpha| alpha / source.alpha);
                 let (boost, opacity) = ((pose.opacity * share).max(1.), (pose.opacity * share).min(1.));
                 let geometry = sample.geometry.filter(|_| items.iter().all(|item| {
                     matches!(&item.shape, Shape::Image(image) if image.radii == Default::default() && covers(&item.clip, &item.shape))
@@ -1839,6 +1842,7 @@ mod tests {
             wholes: Vec::new(),
             waves: vec![(1, Wave { id: 5, layer: 0, offset: [0.; 2], t, key: 9 })],
             space: Affine::IDENTITY,
+            page_alpha: 1.,
             scroll_snap: [0.; 2],
             lenses: Vec::new(),
             joined: Vec::new(),
@@ -1876,6 +1880,7 @@ mod tests {
             waves: Vec::new(),
             colors: Vec::new(),
             space: Affine::IDENTITY,
+            page_alpha: 1.,
             scroll_snap: [0.; 2],
             lenses: Vec::new(),
             arrivals: Vec::new(),
@@ -2117,6 +2122,7 @@ mod tests {
             wholes: Vec::new(),
             waves: Vec::new(),
             space: Affine::IDENTITY,
+            page_alpha: 1.,
             scroll_snap: [0.; 2],
             lenses: Vec::new(),
             joined: Vec::new(),
@@ -2315,6 +2321,7 @@ mod tests {
             wholes: Vec::new(),
             waves: Vec::new(),
             space: Affine::IDENTITY,
+            page_alpha: 1.,
             scroll_snap: snaps[0],
             lenses: Vec::new(),
             joined: Vec::new(),

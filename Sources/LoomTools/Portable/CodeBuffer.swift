@@ -1,4 +1,5 @@
 import Foundation
+import LoomCore
 
 struct CodeChange: Equatable {
     private(set) var location: Int
@@ -42,6 +43,7 @@ struct CodeBuffer {
     private var characters = [0]
 
     private var source: NSString { text as NSString }
+    private var positions: LoomTextEdit { LoomTextEdit(text) }
     private var typing: CodeTyping { CodeTyping(text, syntax: syntax) }
     var length: Int { lines.totalLength }
     var head: Int { selection.location == anchor ? NSMaxRange(selection) : selection.location }
@@ -97,8 +99,8 @@ struct CodeBuffer {
 
     func destination(_ move: Move) -> Int {
         switch move {
-        case .left: return step(from: head, forward: false)
-        case .right: return step(from: head, forward: true)
+        case .left: return positions.before(head)
+        case .right: return positions.after(head)
         case .wordLeft: return word(from: head, forward: false)
         case .wordRight: return word(from: head, forward: true)
         case .lineStart: return lineStart(at: head)
@@ -195,7 +197,7 @@ struct CodeBuffer {
         guard range.length > 0 || !inserted.isEmpty else { return next.map { select($0) } ?? () }
         let removed = source.substring(with: range), before = selection
         write(inserted, over: range)
-        let after = next ?? NSRange(location: start + inserted.utf16.count, length: 0)
+        let after = next ?? NSRange(location: boundary(start + inserted.utf16.count, forward: true), length: 0)
         if typed, removed.isEmpty, let last = done.last, last.isTyped, NSMaxRange(last.written) == start {
             done[done.count - 1].inserted += inserted
             done[done.count - 1].after = after
@@ -252,27 +254,13 @@ struct CodeBuffer {
     }
 
     private func boundary(_ offset: Int, forward: Bool) -> Int {
-        guard offset > 0 else { return 0 }
-        guard offset < length else { return length }
-        let character = self.character(at: offset)
-        return character.location == offset ? offset : forward ? NSMaxRange(character) : character.location
+        let positions = positions, start = positions.character(at: offset)
+        return forward && start < offset ? positions.after(start) : start
     }
 
     private func splitsPair(_ offset: Int) -> Bool {
         guard offset > 0, offset < length else { return false }
         return UTF16.isTrailSurrogate(source.character(at: offset)) && UTF16.isLeadSurrogate(source.character(at: offset - 1))
-    }
-
-    private func character(at offset: Int) -> NSRange {
-        let text = source, unit = text.character(at: offset)
-        if unit == 13, offset + 1 < length, text.character(at: offset + 1) == 10 { return NSRange(location: offset, length: 2) }
-        if unit == 10, offset > 0, text.character(at: offset - 1) == 13 { return NSRange(location: offset - 1, length: 2) }
-        return text.rangeOfComposedCharacterSequence(at: offset)
-    }
-
-    private func step(from offset: Int, forward: Bool) -> Int {
-        if forward { return offset < length ? NSMaxRange(character(at: offset)) : length }
-        return offset > 0 ? character(at: offset - 1).location : 0
     }
 
     private func word(from offset: Int, forward: Bool) -> Int {

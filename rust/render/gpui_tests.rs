@@ -1060,7 +1060,7 @@ fn a_page_in_a_window_zooms_its_text_until_the_size_stays() {
         page.presenter.update(surface, revision, fixture.list()).unwrap();
         let scene = page.presenter.scene.clone().unwrap();
         super::super::begin(super::rect(0., 0., 96., 72.), 1.);
-        page.put(&scene, surface, 4., 6., 0).unwrap();
+        page.put(&scene, super::rect(4., 6., 96., 72.), Placing { x: 4., y: 6., zoom: 1., opacity: 1., is_flat: false, background: 0 }).unwrap();
         let zooms = super::super::end().items().iter().any(|item| matches!(item.shape, Shape::Text(_, _, _, _, s, true, ..) if s == scale));
         let asks = crate::desktop::window::asks();
         crate::desktop::window::forget();

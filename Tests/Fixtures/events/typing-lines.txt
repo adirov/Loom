@@ -386,15 +386,14 @@
   selection 9 9
   caret 1 1
 > {"at": 9.9, "kind": "key", "key": "backspace", "modifiers": ["ctrl"]}
-  ! change "note" "one three"
-  text "one three"
-  selection 4 4
+  ! change "note" "one two\nthree"
+  text "one two\nthree"
+  selection 8 8
   undo 1
-  reads.note "one three"
-  reads.last "Last: one three"
-  ? line.0 -
-  ? line.1 -
-  caret -
+  caret 1 0
+  reads.note "one two\nthree"
+  reads.last "Last: one two\nthree"
+  ? line.1 8>13
 
 == a deleted space stops at the line
 > {"at": 10.0, "kind": "open", "about": "a deleted space stops at the line"}
@@ -417,12 +416,12 @@
   selection 8 8
   caret 1 0
 > {"at": 10.4, "kind": "key", "key": "backspace", "modifiers": ["ctrl"]}
-  ! change "note" "one three"
-  text "one three"
-  selection 4 4
+  ! change "note" "one twothree"
+  text "one twothree"
+  selection 7 7
   undo 1
-  reads.note "one three"
-  reads.last "Last: one three"
+  reads.note "one twothree"
+  reads.last "Last: one twothree"
   ? line.0 -
   ? line.1 -
   caret -

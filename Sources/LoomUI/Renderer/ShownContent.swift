@@ -50,10 +50,8 @@ final class ShownContent {
     }
 
     private func follows(_ e: Element, _ turn: Int) -> Bool {
-        let follows = turn == self.turn + 1 && link === e.link
-        if link !== e.link { link = e.link }
-        self.turn = turn
-        return follows
+        defer { (link, self.turn) = (e.link, turn) }
+        return turn == self.turn + 1 && link === e.link
     }
 
     private static func start(from old: CGRect, to new: CGRect, _ s: ElementStyle) -> (shift: CGPoint, curve: LoomCurve?) {
@@ -61,7 +59,7 @@ final class ShownContent {
         return (CGPoint(x: origin.x - new.minX, y: origin.y - new.minY), s.animation > 0 ? s.animationCurve ?? LoomCurve(kind: .timing("default"), duration: s.animation, delay: 0) : nil)
     }
 
-    func show(_ next: HostedText.Placed, ink: Ink, _ e: Element, _ type: Typesetter, turn: Int, reducesMotion: Bool, moves: Bool, splits: Bool, at time: Double) -> Bool {
+    func show(_ next: HostedText.Placed, ink: Ink, _ e: Element, _ type: Typesetter, turn: Int, reducesMotion: Bool, moves: @autoclosure () -> Bool, splits: Bool, at time: Double) -> Bool {
         guard turn != self.turn || link !== e.link || hosted?.placed.isLaid(like: next) != true else { return false }
         let s = e.style, old = follows(e, turn) ? hosted : nil, running = old == nil ? nil : hostedMorph, frame = e.frame.offsetBy(dx: s.offsetX, dy: s.offsetY)
         (text, swap, morph, stream, roll, carried) = (nil, nil, nil, nil, nil, .zero)
@@ -72,13 +70,13 @@ final class ShownContent {
             return false
         }
         guard s.contentTransition == "textMorph", !reducesMotion, splits, next.text != old.placed.text else { return false }
-        let start = Self.start(from: moves ? frame : old.frame, to: frame, s), from = HostedLetters(old.placed, ink: old.ink, type), to = HostedLetters(next, ink: ink, type)
+        let start = Self.start(from: moves() ? frame : old.frame, to: frame, s), from = HostedLetters(old.placed, ink: old.ink, type), to = HostedLetters(next, ink: ink, type)
         guard let letters = type.morph(from: from, to: to, shift: start.shift, curve: start.curve, interrupting: running?.letters, at: time) else { return false }
         hostedMorph = HostedMorph(letters: letters, old: from, new: to, shift: start.shift)
         return true
     }
 
-    func show(_ next: Typesetter.Placed, _ look: LaidLook, _ e: Element, _ type: Typesetter, turn: Int, reducesMotion: Bool, moves: Bool, splits: Bool, at time: Double) -> Bool {
+    func show(_ next: Typesetter.Placed, _ look: LaidLook, _ e: Element, _ type: Typesetter, turn: Int, reducesMotion: Bool, moves: @autoclosure () -> Bool, splits: Bool, at time: Double) -> Bool {
         guard turn != self.turn || link !== e.link || text?.placed.isLaid(like: next) != true else { return false }
         let s = e.style, follows = follows(e, turn), before = text, frame = e.frame.offsetBy(dx: s.offsetX, dy: s.offsetY)
         (hosted, hostedMorph) = (nil, nil)
@@ -87,8 +85,8 @@ final class ShownContent {
             return false
         }
         let count = before?.placed.isLaid(like: next) == true ? before?.count : s.counterCount
-        let shown = Text(next, count, frame, look)
-        let old = moves ? before.map { Text($0.placed, $0.count, shown.frame, $0.look) } : before
+        let shown = Text(next, count, frame, look), moves = moves()
+        let old = moves ? before.map { Text($0.placed, $0.count, CGRect(origin: shown.frame.origin, size: $0.frame.size), $0.look) } : before
         text = shown
         if !follows || swap?.isRunning(at: time) == false { swap = nil }
         if !follows || morph?.letters.isRunning(at: time) == false { morph = nil }

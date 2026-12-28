@@ -2177,6 +2177,7 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows {
             }
             if sceneTick > 0 { let dt = sceneTick; sceneTick = 0; view.handleTick(dt) }
             if !slipped.isEmpty { let moved = slipped; slipped = []; for scroll in moved { view.applyScroll(scroll) } }
+            if isLive, view.pendingReveal != nil { view.schedulePendingReveal() }
             if contentResized { contentResized = false; if isLive, view.rustDeferredLayout, reason == .update { view.onUpdate?(view.metrics) } }
         }
         let opened = page != nil, start = CACurrentMediaTime()

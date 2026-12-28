@@ -222,14 +222,18 @@
   ? line.0 0>4
   ? line.1 5>11
 > {"at": 6.0, "kind": "key", "key": "delete", "modifiers": ["ctrl"]}
-  ! change "note" "one "
-  text "one "
-  reads.note "one "
-  reads.last "Last: one"
+  ! change "note" "one  three"
+  text "one  three"
+  reads.note "one  three"
+  reads.last "Last: one  three"
   ? line.0 -
   ? line.1 -
   caret -
 > {"at": 6.1, "kind": "key", "key": "delete", "modifiers": ["ctrl"]}
+  ! change "note" "one "
+  text "one "
+  reads.note "one "
+  reads.last "Last: one"
 
 == up and down by paragraphs
 > {"at": 6.2, "kind": "open", "about": "up and down by paragraphs"}

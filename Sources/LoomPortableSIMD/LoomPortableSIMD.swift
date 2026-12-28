@@ -56,10 +56,6 @@ import Foundation
     x + t * (y - x)
 }
 
-@inlinable public func simd_reduce_max<V: SIMD>(_ v: V) -> V.Scalar where V.Scalar: Comparable {
-    v.max()
-}
-
 @inlinable public func simd_equal<V: SIMD>(_ a: V, _ b: V) -> Bool {
     a == b
 }

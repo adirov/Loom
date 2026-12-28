@@ -99,7 +99,8 @@ struct Run {
     decorations: Decorations,
     uncovered: f64,
     looks: Vec<Look>,
-    base: (u64, u32),
+    face: u64,
+    tint: Option<u32>,
     frame: Frame,
     local: Frame,
     splits: bool,
@@ -149,7 +150,8 @@ impl Run {
             decorations: Decorations::default(),
             uncovered: 0.,
             looks: Vec::new(),
-            base: next.base,
+            face: next.face,
+            tint: Some(face.color),
             frame: next.frame,
             local: next.local,
             splits: true,
@@ -367,7 +369,11 @@ impl Moving {
         let shift = [source.local.x - target.local.x, source.local.y - target.local.y];
         let is_near = shift[0].abs() <= source.local.width.max(target.local.width)
             && shift[1].abs() <= source.local.height.max(target.local.height);
-        let change = Change { shift: if is_near && !moves { shift } else { [0.; 2] }, curve: sample.curve };
+        let change = Change {
+            shift: if is_near && !moves { shift } else { [0.; 2] },
+            curve: sample.curve,
+            recolors: source.tint != target.tint,
+        };
         let done = |source, morph, drawn| Ok(Self { source, morph, drawn, start: sample.start });
         let splits = !sample.only_fades && source.draws_letters() && target.draws_letters();
         if splits && let Some((a, b)) = letters(&source.value).zip(letters(&target.value)) {
@@ -391,7 +397,7 @@ impl Moving {
             }
         }
         let edit = Edit::new(&source.value, &target.value);
-        let keeps = source.base == target.base && !source.block.truncated && !target.block.truncated;
+        let keeps = !change.recolors && source.face == target.face && !source.block.truncated && !target.block.truncated;
         if keeps && splits
             && let Some(parts) = kept_parts(&source, target, &edit, change.shift)
             && let Some([a, b]) = edit.letters()
@@ -588,7 +594,8 @@ impl Labels {
             decorations: output.take_decorations(),
             uncovered: request.uncovered,
             looks: spans.iter().map(look).collect(),
-            base: (font(face, 0., 0.), face.color),
+            face: font(face, 0., 0.),
+            tint: request.span_values.is_plain(request.spans).map_err(|_| Error::Resource)?.then_some(face.color),
             splits: is_plain && spans.iter().all(|span| span.attachment.is_none()),
             block,
             frame,

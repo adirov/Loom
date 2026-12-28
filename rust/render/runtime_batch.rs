@@ -30,17 +30,17 @@ pub(super) fn submit(
 ) -> Result<(), Error> {
     let leaving = frame.resources.departing_pictures();
     for &(_, picture) in leaving.iter().filter(|p| p.0) {
-        batch.picture(picture, 1.)?;
+        batch.departing(picture)?;
     }
     submit_page(frame, batch, solid_clip)?;
     for &(_, picture) in leaving.iter().filter(|p| !p.0) {
-        batch.picture(picture, 1.)?;
+        batch.departing(picture)?;
     }
     Ok(())
 }
 
 pub(super) fn front(frame: RuntimeFrame<'_>, scene: &loom_render::drawing::Scene, batch: &mut Batch<'_>) -> Result<(), Error> {
-    super::scene_batch::front(batch, frame, scene, Affine::IDENTITY, 1.)
+    super::scene_batch::front(batch, frame, scene, batch.pose.t, batch.pose.alpha)
 }
 
 fn submit_page(
@@ -49,7 +49,7 @@ fn submit_page(
     solid_clip: Option<super::Frame>,
 ) -> Result<(), Error> {
     if let Some(scene) = frame.display.drawing() {
-        return super::scene_batch::page(batch, frame, scene, Affine::IDENTITY, 1.);
+        return super::scene_batch::page(batch, frame, scene, batch.pose.t, batch.pose.alpha);
     }
     let display = frame.display;
     if let Some(clip) = solid_clip {
@@ -71,8 +71,8 @@ fn submit_page(
             start: 0,
             count: display.layers.len() as u32,
         },
-        1.,
-        None,
+        batch.pose.alpha,
+        Some(batch.pose.t).filter(|t| *t != Affine::IDENTITY),
     )
 }
 

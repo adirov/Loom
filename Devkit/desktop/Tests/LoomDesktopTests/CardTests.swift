@@ -722,7 +722,7 @@ final class CardTests: DocumentsCase {
         XCTAssertEqual(StringsFiles.readings, readings)
         XCTAssertNoThrow(try place("badge"))
         XCTAssertEqual([look("title"), look("button")], [.string("Titel"), .string("Sichern")])
-        XCTAssertEqual(top?.type.palette.isDark, true)
+        XCTAssertEqual([top, Desktop.card?.chrome?.screen].map { $0?.type.palette.isDark }, [true, true])
     }
 
     func testADocumentStartedByItselfIsShownAsACard() throws {

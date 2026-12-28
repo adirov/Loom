@@ -78,11 +78,9 @@ extension simd_quatf {
 }
 
 let p3LinearSlop: Float = 0.005
-let p3SpeculativeDistance: Float = 4 * p3LinearSlop
 let p3Identity = Quat(ix: 0, iy: 0, iz: 0, r: 1)
 let p3MaxMagnitude: Float = 1e12
 let p3MaxWorkers = 64
-let p3MaxPolyVertices = 64
 
 @inline(__always) func p3Valid(_ x: Float) -> Bool { abs(x) <= p3MaxMagnitude }
 @inline(__always) func p3Valid(_ v: V3) -> Bool { all(simd_abs(v) .<= V3(repeating: p3MaxMagnitude)) }

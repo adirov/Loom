@@ -457,6 +457,25 @@ pub(crate) fn flags(v: Values<'_>, value: Value) -> Result<[bool; 3]> {
     }
     Ok(flags)
 }
+pub(crate) fn is_plain(v: Values<'_>, value: Value) -> Result<bool> {
+    let items = match value {
+        Value::Spans(id) => return Ok(v.spans(id)?.plain),
+        Value::List(range) => v.list(range)?,
+        _ => return Ok(true),
+    };
+    let mut only = None;
+    for &item in items.iter().take(MAX_RUNS) {
+        if crate::builtins::text::text(v, content(v, item)?)?.is_empty() {
+            continue;
+        }
+        if only.replace(item).is_some() {
+            return Ok(false);
+        }
+    }
+    only.map_or(Ok(true), |item| {
+        Ok(style_from(v, v.constants, &mut Arena::default(), item)? == Value::Null)
+    })
+}
 fn content(v: Values<'_>, item: Value) -> Result<Value> {
     if matches!(item, Value::Record(_)) {
         v.lookup(item, "text")
@@ -728,6 +747,48 @@ mod tests {
             panic!("expected string header");
         };
         v.string(id).unwrap()
+    }
+
+    #[test]
+    fn a_single_run_without_a_look_of_its_own_is_plain() {
+        let c = Constants::default();
+        let mut a = Arena::default();
+        let [word, empty, blue] = ["word", "", "#0000ff"].map(|text| a.push_text(text).unwrap());
+        let mut span = |text, fields: &[(&str, Value)]| {
+            let fields: Vec<_> = [("text", text)].into_iter().chain(fields.iter().copied()).collect();
+            locale::record(&c, &mut a, &fields).unwrap()
+        };
+        let bare = span(word, &[]);
+        let blank = span(empty, &[("color", blue)]);
+        let looks = [
+            ("mono", Value::Bool(false), true),
+            ("mono", Value::Bool(true), false),
+            ("kern", Value::Double(0.), true),
+            ("kern", Value::Double(1.), false),
+            ("size", Value::Double(13.), false),
+            ("weight", word, false),
+            ("link", empty, true),
+            ("link", word, false),
+            ("color", Value::Null, true),
+            ("color", blue, false),
+            ("background", blue, false),
+            ("host", word, true),
+        ]
+        .map(|(key, value, is_plain)| (key, span(word, &[(key, value)]), is_plain));
+        let mut check = |items: &[Value], expected, name| {
+            let list = a.list(items).unwrap();
+            let parsed = parse(&c, &mut a, list).unwrap();
+            for spans in [list, parsed] {
+                assert_eq!(is_plain(Values { constants: &c, arena: &a }, spans).unwrap(), expected, "{name}");
+            }
+        };
+        for (name, item, is_plain) in looks {
+            check(&[item], is_plain, name);
+            check(&[item, blank], is_plain, name);
+        }
+        check(&[], true, "nothing");
+        check(&[word], true, "text");
+        check(&[bare, bare], false, "two runs");
     }
 
     #[test]

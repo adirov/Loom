@@ -5,15 +5,13 @@ import XCTest
 
 final class TooltipTests: ScreenTestCase {
     private func buttons() throws -> Screen {
-        let screen = try make("""
+        try open("""
         VStack(spacing: 0) {
             Rect().frame(width: 200, height: 50).tooltip("First").onTap { emit("tap") }
             Rect().frame(width: 200, height: 50).help("Second")
             Rect().frame(width: 200, height: 100)
         }
         """)
-        screen.frame(size, scale: 1, time: 0)
-        return screen
     }
 
     func testATooltipShowsAfterThePointerRests() throws {
@@ -49,12 +47,11 @@ final class TooltipTests: ScreenTestCase {
     }
 
     func testAViewThatMovesAwayFromThePointerTakesItsTooltip() throws {
-        let screen = try make("""
+        let screen = try open("""
         state down = 0
         on move() { down = 100 }
         VStack(spacing: 0) { Rect().frame(width: 200, height: down); Rect().frame(width: 200, height: 50).tooltip("First"); Spacer() }
         """)
-        screen.frame(size, scale: 1, time: 0)
         screen.move(CGPoint(x: 20, y: 20), held: false)
         screen.frame(size, scale: 1, time: 1.1)
         XCTAssertEqual(screen.tooltip?.text, "First")
@@ -82,12 +79,11 @@ final class TooltipTests: ScreenTestCase {
     }
 
     func testATooltipLeavesWithItsHiddenContainer() throws {
-        let screen = try make("""
+        let screen = try open("""
         state gone = false
         on hide() { gone = true }
         VStack { Rect().frame(width: 200, height: 200).tooltip("First") }.hidden(gone)
         """)
-        screen.frame(size, scale: 1, time: 0)
         screen.move(CGPoint(x: 20, y: 100), held: false)
         screen.frame(size, scale: 1, time: 1.1)
         XCTAssertEqual(screen.tooltip?.text, "First")
@@ -105,6 +101,10 @@ final class TooltipTests: ScreenTestCase {
         window.frame(size, scale: 1, time: 1.1)
         XCTAssertEqual(window.tooltip?.text, "Inside")
         XCTAssertEqual(window.tooltip?.at, CGPoint(x: 30, y: 60))
+        child.keepsTheme = true
+        child.repaint(dark: true)
+        let pixels = try capturedPixels(paintedData(size) { _ in window.frame(self.size, scale: 1, time: 1.2) }, byteCount: 160_000) { read in _ = try paintedData(self.size) { _ in read() } }
+        XCTAssertLessThan(pixels[(84 * 200 + 33) * 4], 64)
         window.exit()
         XCTAssertNil(window.tooltip)
     }

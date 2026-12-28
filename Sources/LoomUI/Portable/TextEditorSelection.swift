@@ -83,7 +83,12 @@ extension LoomTextEditor {
     }
 
     private func lineTarget(end: Bool) -> Int {
-        end ? lineEnd(at: head) : lineRange(at: head, upstream: isUpstream(at: head)).location
+        guard let range = line(at: head, upstream: caretIsUpstream)?.range else { return length }
+        guard end else { return range.location }
+        let limit = NSMaxRange(range)
+        let trailing = min(range.length, breakLength(before: limit))
+        pendingUpstream = trailing == 0 && limit < length
+        return limit - trailing
     }
 
     func verticalTarget(down: Bool, page: Bool, extending: Bool) -> Int {
@@ -151,34 +156,20 @@ extension LoomTextEditor {
         head = reversed ? filtered.location : NSMaxRange(filtered)
     }
 
-    func endsWithNewline() -> Bool {
-        length > 0 && characters.character(at: length - 1) == 10
+    private func breakLength(before end: Int) -> Int {
+        let text = characters
+        guard end > 0, end <= text.length, let last = Unicode.Scalar(text.character(at: end - 1)), TextEditorTypesetParagraph.lineBreaks.contains(last) else { return 0 }
+        return last == "\n" && end > 1 && text.character(at: end - 2) == 13 ? 2 : 1
     }
 
     func isSoftLineStart(_ index: Int) -> Bool {
-        guard index > 0, index < length, characters.character(at: index - 1) != 10 else { return false }
-        return lineRange(at: index).location == index
-    }
-
-    func lineRange(at index: Int, upstream: Bool = false) -> NSRange {
-        line(at: index, upstream: upstream)?.range ?? NSRange(location: length, length: 0)
+        guard index > 0, index < length, breakLength(before: index) == 0 else { return false }
+        return lines.line(at: index).range.location == index
     }
 
     private func line(at index: Int, upstream: Bool) -> TextEditorLine? {
-        if length == 0 || (index >= length && endsWithNewline()) { return nil }
+        if length == 0 || (index >= length && breakLength(before: length) > 0) { return nil }
         return lines.line(at: upstream && isSoftLineStart(index) ? index - 1 : min(index, length - 1))
-    }
-
-    func lineEnd(at index: Int) -> Int {
-        let line = lineRange(at: index, upstream: isUpstream(at: index))
-        let text = characters
-        var end = NSMaxRange(line)
-        if end > line.location, end <= text.length, text.character(at: end - 1) == 10 {
-            end -= 1
-        } else if end < text.length {
-            pendingUpstream = true
-        }
-        return end
     }
 
     func paragraphRange(at index: Int) -> NSRange {
@@ -210,7 +201,7 @@ extension LoomTextEditor {
 
     private func bidiLine(in line: TextEditorLine) -> LoomBidiLine? {
         var range = line.range
-        if range.length > 0, characters.character(at: NSMaxRange(range) - 1) == 10 { range.length -= 1 }
+        range.length -= min(range.length, breakLength(before: NSMaxRange(range)))
         return lines.bidiLine(range, in: line)
     }
 
@@ -225,7 +216,7 @@ extension LoomTextEditor {
             let line = lines.line(at: index - 1).rect
             return CGRect(x: min(lines.trailingX(at: index - 1), line.maxX - caretWidth), y: line.minY, width: caretWidth, height: line.height)
         }
-        if index == length, length == 0 || endsWithNewline() {
+        if index == length, length == 0 || breakLength(before: length) > 0 {
             let line = lines.lastEmptyLine
             var empty = lines.emptyLine(typingAttributes)
             if line.width > 0 { empty.width = line.width }
@@ -303,7 +294,7 @@ extension LoomTextEditor {
             ranges.append(line)
             next = NSMaxRange(line)
         }
-        if ranges.isEmpty || characters.character(at: length - 1) == 10 {
+        if ranges.isEmpty || breakLength(before: length) > 0 {
             ranges.append(NSRange(location: length, length: 0))
         }
         return ranges
@@ -342,7 +333,7 @@ extension LoomTextEditor {
             let maxX = segment.continues && !rightToLeft ? line.maxX : bounds.maxX
             return CGRect(x: minX + textInset.width, y: line.minY + textOriginY, width: max(0, maxX - minX), height: line.height)
         }
-        if endsWithNewline(), NSMaxRange(range) == length {
+        if breakLength(before: length) > 0, NSMaxRange(range) == length {
             let empty = lines.lastEmptyLine
             if !empty.isEmpty { rects.append(CGRect(x: empty.minX + textInset.width, y: empty.minY + textOriginY, width: caretWidth, height: empty.height)) }
         }

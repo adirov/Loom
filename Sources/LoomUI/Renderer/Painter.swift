@@ -788,7 +788,7 @@ public final class Painter {
         guard e.kind == .text, e.style.counter.isEmpty, let shown = look.changes, look.path == nil, e.style.roll == .null else { return nil }
         let view = e.layerFrame.size, inner = Self.inner(CGRect(origin: .zero, size: view), look.padding)
         if let hosted = type.hosted(e) {
-            follow(placed(hosted, e, inner, view), e, shown)
+            if shown.show(placed(hosted, e, inner, view), ink: palette.ink(e.effectiveForeground, "text"), e, type, turn: turn, reducesMotion: reducesMotion, moves: animated(e, deferringWake: true).look != nil && animations.moves(e), splits: selection?.element !== e, at: time) { contentSteps += 1 }
             return nil
         }
         follow(placed(e, look, inner, view), e, shown)
@@ -804,11 +804,7 @@ public final class Painter {
     }
 
     private func follow(_ placed: Typesetter.Placed, _ e: Element, _ shown: ShownContent) {
-        if shown.show(placed, laid(e, shown.look), e, type, turn: turn, reducesMotion: reducesMotion, moves: animations.moves(e), splits: e.style.glyphRange.isNull && selection?.element !== e, at: time) { contentSteps += 1 }
-    }
-
-    private func follow(_ placed: HostedText.Placed, _ e: Element, _ shown: ShownContent) {
-        if shown.show(placed, ink: palette.ink(e.effectiveForeground, "text"), e, type, turn: turn, reducesMotion: reducesMotion, moves: animations.moves(e), splits: selection?.element !== e, at: time) { contentSteps += 1 }
+        if shown.show(placed, laid(e, shown.look), e, type, turn: turn, reducesMotion: reducesMotion, moves: animated(e, deferringWake: true).look != nil && animations.moves(e), splits: e.style.glyphRange.isNull && selection?.element !== e, at: time) { contentSteps += 1 }
     }
 
     private func drawSides(_ e: Element, _ look: Look, _ swap: (move: LoomSwapMove, progress: Double, old: LaidLook), _ canvas: Canvas, _ visible: Area, raised: Bool) {

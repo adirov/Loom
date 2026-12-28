@@ -1,8 +1,8 @@
 use super::{Fill, Frame, Group, Item, Outline, Scene, Shape, Stage, Stop, damage, stage, visible_tail};
-use crate::desktop::{group, panes, window::staged_at};
+use crate::desktop::{group, panes, text::Letters, window::staged_at};
 use gpui::{AnyElement, App, AppContext, Bounds, Context, Entity, Hsla, IntoElement, Pixels, Render, StyleRefinement, Styled, Window, canvas, rgba};
 use safer_ffi::prelude::*;
-use std::{cell::Cell, ops::Range};
+use std::{cell::{Cell, RefCell}, ops::Range, rc::Rc};
 
 const NEAR: usize = 16;
 const LONGEST: usize = 64;
@@ -10,6 +10,7 @@ const MAX_TURNING: usize = 8;
 const MAX_SHIFT: usize = 8;
 const MAX_GAP: usize = 16;
 const MIN_STILL: usize = 4;
+const MIN_TEXTS: usize = 8;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Cycle {
@@ -496,34 +497,61 @@ fn diff_turning(diff: Diff<'_>, scene: &Scene, kept: Option<&Steps>) -> Option<V
 struct Still {
     scene: Scene,
     items: Range<usize>,
+    letters: Rc<RefCell<Letters>>,
+    is_part: bool,
+}
+
+impl Still {
+    fn new(scene: &Scene, items: Range<usize>, letters: Letters) -> Self {
+        Self { scene: scene.clone(), items, letters: Rc::new(RefCell::new(letters)), is_part: false }
+    }
 }
 
 impl Render for Still {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let (scene, items) = (self.scene.clone(), self.items.clone());
+        let (scene, items, letters, is_part) = (self.scene.clone(), self.items.clone(), self.letters.clone(), self.is_part);
         canvas(
             |_, _, _| {},
             move |_, _, window, cx| {
                 panes::enter(window);
                 let mut range = items;
-                if range.start == 0 {
+                if range.start == 0 && !is_part {
                     group::begin_frame();
                     let skip = scene.visible_start(window.scale_factor());
                     if skip < range.end {
                         range.start = skip;
                     }
                 }
-                scene.paint_items(range, window, cx);
-                damage::STILL.set(true);
+                let mut letters = letters.borrow_mut();
+                letters.begin_frame();
+                scene.paint_items(range, &mut letters, window, cx);
+                if !is_part {
+                    damage::STILL.set(true);
+                }
             },
         )
         .size_full()
     }
 }
 
+fn moving(turning: &[Range<usize>], scene: &Scene, kept: Option<&Steps>, cx: &mut App) -> Vec<Option<Entity<Still>>> {
+    let has_texts = |items: &Range<usize>| scene.items()[items.clone()].iter().filter(|item| matches!(item.shape, Shape::Text(..))).nth(MIN_TEXTS - 1).is_some();
+    let mut view = |(at, items): (usize, &Range<usize>)| {
+        let known = kept.and_then(|kept| kept.moving.get(at)?.clone());
+        has_texts(items).then(|| known.unwrap_or_else(|| cx.new(|_| Still::new(scene, items.clone(), Letters::that_repeat()))))
+    };
+    turning.iter().enumerate().map(&mut view).collect()
+}
+
+pub struct Views {
+    stills: Vec<AnyElement>,
+    moving: Vec<Option<AnyElement>>,
+}
+
 pub struct Steps {
     stills: Vec<Entity<Still>>,
     turning: Vec<Range<usize>>,
+    moving: Vec<Option<Entity<Still>>>,
     painted: Cell<Vec<Bounds<Pixels>>>,
 }
 
@@ -540,36 +568,65 @@ impl Steps {
         }
         let diff = Diff::new(shown, scene);
         if let Some(kept) = kept && let Some(turning) = reuse(diff, scene, kept) {
-            return Some(Self { stills: kept.stills.clone(), turning, painted: kept.painted.take().into() });
+            return Some(Self { stills: kept.stills.clone(), moving: moving(&turning, scene, Some(kept), cx), turning, painted: kept.painted.take().into() });
         }
         let turning = diff_turning(diff, scene, kept)?;
-        Some(Self::around(turning, scene, cx))
+        Some(Self { moving: moving(&turning, scene, kept, cx), ..Self::around(turning, scene, cx) })
     }
 
     fn around(turning: Vec<Range<usize>>, scene: &Scene, cx: &mut App) -> Self {
         let starts = std::iter::once(0).chain(turning.iter().map(|items| items.end));
         let ends = turning.iter().map(|items| items.start).chain([scene.items().len()]);
-        let stills = starts.zip(ends).map(|(start, end)| cx.new(|_| Still { scene: scene.clone(), items: start..end })).collect();
-        Self { stills, turning, painted: Cell::default() }
+        let stills = starts.zip(ends).map(|(start, end)| cx.new(|_| Still::new(scene, start..end, Letters::default()))).collect();
+        Self { stills, turning, moving: Vec::new(), painted: Cell::default() }
     }
 
-    pub fn prepaint(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
-        let prepaint = |still: &Entity<Still>| {
-            let mut element = still.clone().cached(StyleRefinement::default().size_full()).into_any_element();
+    pub fn whole(scene: &Scene, kept: Option<&Self>, cx: &mut App) -> Option<Self> {
+        let turning = vec![0..scene.items().len()];
+        let moving = moving(&turning, scene, kept, cx);
+        moving[0].is_some().then(|| Self { stills: Vec::new(), turning, moving, painted: Cell::default() })
+    }
+
+    pub fn is_whole(&self) -> bool {
+        self.stills.is_empty()
+    }
+
+    pub fn show(&self, scene: &Scene, cx: &mut App) {
+        for (view, items) in self.moving.iter().zip(&self.turning) {
+            let Some(view) = view else { continue };
+            view.update(cx, |view, cx| {
+                (view.scene, view.items, view.is_part) = (scene.clone(), items.clone(), !self.is_whole());
+                cx.notify();
+            });
+        }
+    }
+
+    pub fn prepaint(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Views {
+        let mut prepaint = |view: &Entity<Still>| {
+            let mut element = view.clone().cached(StyleRefinement::default().size_full()).into_any_element();
             element.prepaint_as_root(bounds.origin, bounds.size.into(), window, cx);
             element
         };
-        self.stills.iter().map(prepaint).collect()
+        Views {
+            stills: self.stills.iter().map(&mut prepaint).collect(),
+            moving: self.moving.iter().map(|view| view.as_ref().map(&mut prepaint)).collect(),
+        }
     }
 
-    pub fn paint(&self, scene: &Scene, stills: Vec<AnyElement>, window: &mut Window, cx: &mut App) {
+    pub fn paint(&self, scene: &Scene, views: Views, window: &mut Window, cx: &mut App) {
         scene.show_cursor(window);
-        let mut turning = self.turning.iter();
+        let (mut stills, mut moving, mut letters) = (views.stills.into_iter(), views.moving.into_iter(), Letters::default());
+        for items in &self.turning {
+            if let Some(mut still) = stills.next() {
+                still.paint(window, cx);
+            }
+            match moving.next().flatten() {
+                Some(mut view) => view.paint(window, cx),
+                None => scene.paint_items(items.clone(), &mut letters, window, cx),
+            }
+        }
         for mut still in stills {
             still.paint(window, cx);
-            if let Some(items) = turning.next() {
-                scene.paint_items(items.clone(), window, cx);
-            }
         }
         scene.mark_parts(&self.turning, &self.painted, window);
     }

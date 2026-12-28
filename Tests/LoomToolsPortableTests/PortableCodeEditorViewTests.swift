@@ -53,6 +53,18 @@ final class PortableCodeEditorViewTests: XCTestCase {
         XCTAssertEqual(texts("numbers"), ["1", "2"])
     }
 
+    func testTypingAfterJoiningCharactersKeepsThem() {
+        for (text, offset, expected) in [("🇺 🇸", 2, "🇺🇸x"), ("a\r \nb", 3, "a\r\nxb"), ("👍\n🏽", 2, "👍🏽x")] {
+            put(text, at: offset, .plain)
+            press("delete")
+            type("x")
+            XCTAssertEqual(editor.text, expected)
+        }
+        put("🇸", at: 0, .plain)
+        type("x🇺y")
+        XCTAssertEqual(editor.text, "x🇺🇸y")
+    }
+
     func testAReadOnlyEditorSelectsButKeepsItsText() {
         put("one two", at: 0)
         editor.isEditable = false

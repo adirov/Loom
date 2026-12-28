@@ -115,11 +115,13 @@ final class ContentTransitionTests: DesktopTextTestCase {
     }
 
     func testATextWithABackgroundStreamsToo() throws {
-        let stage = try Stage("state text = \"Reading a very long file\"\nVStack(align: .start) { Text(spans: [[\"text\": text, \"background\": \"#2060c0\"]]).contentTransition(\"stream\") }.fillWidth()")
+        let stage = try Stage("state text = \"Reading a very long file\"\nVStack { Text(spans: [[\"text\": text, \"background\": \"#2060c0\"]]).contentTransition(\"stream\").animation(0.8) }.fillWidth()")
         stage.set("text", "Reading the web")
         XCTAssertNotNil(stage.paint(at: 1))
         let stream = try XCTUnwrap(stage.shown().stream), left = try XCTUnwrap(stream.old).placed.origin.x
         XCTAssertGreaterThan(stream.visiblePrefix(at: 1.1), left)
+        XCTAssertEqual(stream.old?.origin, try stage.shown().frame.origin)
+        XCTAssertGreaterThan(try XCTUnwrap(stream.old).suffix.maxX, try stage.shown().frame.width)
         XCTAssertGreaterThan(stream.visiblePrefix(at: 1.3), stream.visiblePrefix(at: 1.1))
         XCTAssertNil(stage.paint(at: 2))
         XCTAssertNil(try stage.shown().stream)

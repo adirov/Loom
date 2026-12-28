@@ -132,6 +132,12 @@ enum Part {
     Layer(Layer, Bounds<Pixels>),
 }
 
+impl Part {
+    fn is_clear(&self) -> bool {
+        matches!(self, Self::Quad(_, _, Ink::Solid(fill), border, color) if fill.a == 0. && (*border == 0. || color.a == 0.))
+    }
+}
+
 struct Held<T> {
     image: T,
     painted: bool,
@@ -261,6 +267,10 @@ impl Layers {
 
     pub(super) fn mixes(&self, start: usize) -> bool {
         self.mixed.is_some_and(|item| item >= start)
+    }
+
+    pub(super) fn reads_below(&self) -> bool {
+        !self.read_areas[0].is_empty()
     }
 
     pub(super) fn asks_again(&mut self) -> bool {
@@ -555,6 +565,37 @@ impl Group {
         self.bounds = if self.bounds.is_empty() { seen } else { self.bounds.union(&seen) };
         self.parts.push((clip, part));
         self.areas.push(seen);
+    }
+
+    fn leave_out_unseen(&mut self, resolution: f32) {
+        let (mut depth, mut first) = (0usize, 0);
+        for (index, (clip, part)) in self.parts.iter().enumerate() {
+            match part {
+                Part::Layer(Layer::Keep { .. }, _) => depth += 1,
+                Part::Layer(layer, _) => {
+                    let Some(left) = depth.checked_sub(layer.reads()) else { return };
+                    depth = left;
+                }
+                _ if depth == 0 && self.is_covered_by(clip, part, resolution) => first = index,
+                _ => {}
+            }
+        }
+        let parts = std::mem::take(&mut self.parts).into_iter().zip(std::mem::take(&mut self.areas));
+        (self.parts, self.areas) = parts.skip(first).filter(|((_, part), _)| !part.is_clear()).unzip();
+    }
+
+    fn is_covered_by(&self, clip: &Bounds<Pixels>, part: &Part, resolution: f32) -> bool {
+        let holds = |bounds: Bounds<Pixels>| bounds.intersect(clip).intersect(&self.bounds) == self.bounds;
+        match part {
+            Part::Quad(bounds, radii, Ink::Solid(fill), border, _) => {
+                let bounds = if self.is_sharp { as_painted(*bounds, resolution) } else { *bounds };
+                fill.a >= 1. && *border == 0. && *radii == Corners::default() && holds(bounds)
+            }
+            Part::Picture(bounds, image, radii, opacity, data) => {
+                *opacity >= 1. && *radii == Corners::default() && holds(bounds.intersect(image)) && media::is_opaque(data)
+            }
+            _ => false,
+        }
     }
 
     fn mixes(&self) -> bool {

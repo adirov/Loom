@@ -17,15 +17,27 @@ pub struct Series {
 }
 
 #[derive(Debug)]
-struct Samples {
+pub struct Samples {
     values: Vec<f64>,
     groups: Vec<OnceLock<Vec<Block>>>,
 }
 
+impl Samples {
+    pub fn new(values: Vec<f64>) -> Self {
+        let groups = vec![OnceLock::new(); values.len().div_ceil(GROUP * BLOCK)];
+        Self { values, groups }
+    }
+}
+
+impl From<Arc<Samples>> for Series {
+    fn from(samples: Arc<Samples>) -> Self {
+        Self { name: String::new(), samples }
+    }
+}
+
 impl Series {
     pub fn new(name: impl Into<String>, values: Vec<f64>) -> Self {
-        let groups = vec![OnceLock::new(); values.len().div_ceil(GROUP * BLOCK)];
-        Self { name: name.into(), samples: Arc::new(Samples { values, groups }) }
+        Self { name: name.into(), samples: Arc::new(Samples::new(values)) }
     }
 
     pub fn name(&self) -> &str {

@@ -140,12 +140,13 @@ pub(super) fn page(
     if !scene.is_complete() || scene.commands.len() > super::MAX_COMMANDS {
         return Err(Error::Limit);
     }
-    let (mut painter, canvas) = Painter::new(frame, scene, t, alpha)?;
+    let (mut painter, mut canvas) = Painter::new(frame, scene, t, alpha)?;
+    canvas.flat = batch.pose.flat;
     super::exit_groups::walk(batch, scene, 0..scene.body(), canvas.alpha, |batch, range| painter.walk(batch, range, canvas))?;
     if batch.hosted_depth == 0 {
         for (drawn, &(_, picture)) in painter.departing.iter().zip(frame.resources.departing_before()) {
             if !*drawn {
-                batch.picture(picture, 1.)?;
+                batch.departing(picture)?;
             }
         }
     }
@@ -162,7 +163,8 @@ pub(super) fn front(
     if scene.front == 0 {
         return Ok(());
     }
-    let (mut painter, canvas) = Painter::new(frame, scene, t, alpha)?;
+    let (mut painter, mut canvas) = Painter::new(frame, scene, t, alpha)?;
+    canvas.flat = batch.pose.flat;
     painter.walk(batch, scene.body()..scene.commands.len(), canvas)
 }
 
@@ -665,7 +667,7 @@ impl Painter<'_> {
                 {
                     if !*drawn && before == command.instance {
                         *drawn = true;
-                        batch.picture(picture, 1.)?;
+                        batch.departing(picture)?;
                     }
                 }
             }

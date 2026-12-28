@@ -11,7 +11,6 @@ use std::rc::Rc;
 const SHADER: EffectShader = EffectShader { label: "backdrop", source: include_str!("backdrop.wgsl"), half_source: None };
 const LEVELS: usize = 32;
 pub const MAX_SIGMA: f32 = 400.;
-const MAX_STEP: f32 = 32.;
 const MIN_SIGMA: f32 = 0.1;
 
 #[derive_ReprC]
@@ -37,11 +36,7 @@ pub struct Backdrop {
 }
 
 pub fn step(sigma: f32) -> f32 {
-    let mut step = 1.;
-    while sigma / step >= 4. && step < MAX_STEP {
-        step *= 2.;
-    }
-    step
+    loom_render::glass::frost_step(sigma)
 }
 
 impl Backdrop {

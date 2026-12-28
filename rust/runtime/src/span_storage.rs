@@ -1,4 +1,5 @@
 use crate::binary::Constants;
+use crate::builtins::spans::rich;
 mod markdown;
 use crate::model::{StringId, TableRange, Value};
 use crate::values::{Arena, COLLECTION_LIMIT, DYNAMIC, Error, Result, STRING_BYTES, Values};
@@ -95,6 +96,10 @@ impl<'a> Values<'a> {
                 .slice(&self.arena.spans.runs)
                 .ok_or(Error::InvalidReference)?,
         })
+    }
+
+    pub fn is_plain(self, spans: Value) -> Result<bool> {
+        rich::is_plain(self, spans)
     }
 
     pub(crate) fn transfer_spans(self, id: u32, into: &mut Arena, depth: usize) -> Result<Value> {
