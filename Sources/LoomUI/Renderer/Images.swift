@@ -469,11 +469,6 @@ public final class Images {
             }
             return image
         }
-        if let id = painter.artworks[name] {
-            var image = LoomPageImage()
-            (image.id, image.width, image.height, image.has_tint) = (id, size.width, size.height, true)
-            return image
-        }
         if name == "\u{1f}wallpaper" { return painter.themeWallpaperPicture().map { borrowed(HostPicture(id: $0), template: false) } ?? LoomPageImage() }
         if let picture = painter.swipes.picture(named: name).map({ HostPicture(id: $0) }) ?? hosted(name, size, mode: mode) { return borrowed(picture, template: false, isHosted: true) }
         if let source = painter.mediaPlayers.source(name) {
