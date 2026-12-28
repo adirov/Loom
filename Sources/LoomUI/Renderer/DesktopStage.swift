@@ -1141,7 +1141,7 @@ public final class DesktopStage: LoomWindowSystem {
     private weak var pointed: LoomHostView?
     private var order: [LoomView] = []
     private var picturePass = NSObject()
-    private var inPlace: [ObjectIdentifier: [(element: Element, parts: [Placed])]] = [:]
+    private var inPlace: [ObjectIdentifier: [(element: Element, parts: [Placed], isSeen: Bool)]] = [:]
     private var shown: Value?
     private var scrolling = false
     private var gesture: LoomEventPhase = []
@@ -1470,7 +1470,7 @@ public final class DesktopStage: LoomWindowSystem {
             }
             surface.painter.holdsContent = lifting.contains(ObjectIdentifier(view))
             surface.inLayers = [:]
-            surface.painter.layers = Dictionary((inPlace[ObjectIdentifier(view)] ?? []).map { (ObjectIdentifier($0.element), ($0.element, $0.parts.map { part($0, of: surface) })) }, uniquingKeysWith: { $1 })
+            surface.painter.layers = Dictionary((inPlace[ObjectIdentifier(view)] ?? []).map { (ObjectIdentifier($0.element), ($0.element, $0.parts.map { part($0, of: surface) }, $0.isSeen)) }, uniquingKeysWith: { $1 })
             order.append(view)
             (view.surface as? Screen)?.handsOverFocus = { [weak self] screen, back in self?.handOverFocus(from: screen, back: back) == true }
             return surface
@@ -1765,7 +1765,7 @@ public final class DesktopStage: LoomWindowSystem {
             var parts: [Placed] = []
             guard placed.allSatisfy({ $0.appendInPlace(to: &parts) }) else { continue }
             standing.insert(ObjectIdentifier(view))
-            inPlace[ObjectIdentifier(document), default: []].append((element, parts))
+            inPlace[ObjectIdentifier(document), default: []].append((element, parts, !visible.isEmpty))
         }
         return standing
     }
