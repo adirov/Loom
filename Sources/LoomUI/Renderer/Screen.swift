@@ -3097,7 +3097,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         runtime.perform(action: action, on: e, arguments: [.bool(focused), .bool(responder), .bool(true)])
     }
 
-    private func focus(_ e: Element?, notify: Bool = true) {
+    func focus(_ e: Element?, notify: Bool = true) {
         if let e, painter.isHosted(e) {
             focus(nil)
             return hostFocuses(e)
