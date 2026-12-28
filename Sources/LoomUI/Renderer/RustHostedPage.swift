@@ -52,11 +52,12 @@ final class RustHostedPage: ElementBodies, HostTextCache {
         fileprivate init(_ id: Int, _ page: RustHostedPage) { (self.id, self.page) = (id, page) }
         deinit { page?.drop([id]) }
     }
-    private var slides: [(row: ElementLink, move: [Value])] = [], ghosts: [AnyHashable: (row: Int, until: Double)] = [:], hasTurned = false, slotsMoved = false, drafts: [Value] = [], raised: [Set<Value>] = [], found: [Value] = [], followed: Double??
+    private var slides: [(row: ElementLink, move: [Value])] = [], ghosts: [AnyHashable: (row: Int, until: Double)] = [:], hasTurned = false, slotsMoved = false, raised: [Set<Value>] = [], followed: Double??
     private var uncovered: [ObjectIdentifier: Double] = [:], hasStepped = false
+    private(set) var given: [String: [Value]] = [:]
     private(set) var isMoving = false, clearsTokens = false, deadline = Double.infinity
     private(set) var listsMoved = false, scrollGeneration = 0, scrolls: [LoomRustScroll] = [], surface: Surface?
-    private var marked: [Value]?, rowCounts: [ObjectIdentifier: Int] = [:]
+    private var rowCounts: [ObjectIdentifier: Int] = [:]
     private(set) var raisedScrolls: [ObjectIdentifier] = []
     private(set) var scrolling = false
     private(set) var turnedList: LoomRustPlace?
@@ -468,10 +469,10 @@ final class RustHostedPage: ElementBodies, HostTextCache {
     private func open(_ runtime: LoomRustSession, _ next: Opening, _ surface: Surface, _ names: Value?) -> Bool {
         session?.stopPageRows()
         (self.runtime, self.surface, pins, pinEntriesRead, pinTable) = (nil, surface, [:], nil, nil)
-        (slides, ghosts, hasTurned, drafts, raised, found, uncovered) = ([], [:], false, [], [], [], [:])
+        (slides, ghosts, hasTurned, raised, given, uncovered) = ([], [:], false, [], [:], [:])
         (usesSwipes, isSwiping, held, followed) = (runtime.document.uses(.reveal, .onSwipe), false, nil, nil)
         (concealed, hasAirborne, holds, landing, skipsEntrances, pulsed) = ([], false, [], [], false, [])
-        (heldPagers, pagerStepped, marked, keyTarget) = ([:], true, nil, nil)
+        (heldPagers, pagerStepped, keyTarget) = ([:], true, nil)
         if let painter = (runtime.delegate as? Screen)?.painter, !painter.reusesChildren || !painter.reusesRows { _ = runtime.handle?.observe([.string("listChildren"), .bool(painter.reusesChildren), .bool(painter.reusesRows)]) }
         guard runtime.render(surface.values(now, names), [], theme: (colors, .null)), runtime.handle?.id == next.page else { return false }
         (self.runtime, opening) = (runtime, next)
@@ -514,17 +515,20 @@ final class RustHostedPage: ElementBodies, HostTextCache {
 
     private func path(_ element: Element) -> [Value]? { var known: [ObjectIdentifier: [Value]] = [:]; return runtime?.pagePath(to: element, &known) }
 
+    private func give(_ name: String, asList: Bool = true, again: Bool = false, slots: [ObjectIdentifier: [Value]] = [:], _ values: ((Element) -> [Value]?) -> [Value]) -> Bool {
+        var known = slots
+        let new = values { runtime?.pagePath(to: $0, &known) }
+        guard new != given[name, default: []] || again && !new.isEmpty else { return true }
+        given[name] = new
+        return observe([.string(name)] + (asList ? [.list(new)] : new)) != nil && tick()
+    }
+
     func mark(_ selection: TextSelection?, _ ink: (Element) -> Ink, _ rects: (Element, Range<Int>) -> [CGRect] = { _, _ in [] }) -> Bool {
-        let next: [Value]? = selection.flatMap { selection in
-            guard !selection.range.isEmpty, let e = selection.element, let way = path(e) else { return nil }
+        give("markText", asList: false) { way in
+            guard let selection, !selection.range.isEmpty, let e = selection.element, let way = way(e) else { return [] }
             let boxes = rects(e, selection.range)
-            let base: [Value] = [.list(way), .int(selection.range.lowerBound), .int(selection.range.upperBound), .int(Int(ink(e).packed))]
-            return boxes.isEmpty ? base : base + [.list(boxes.map { .list([.double(Double($0.minX)), .double(Double($0.minY)), .double(Double($0.width)), .double(Double($0.height))]) })]
+            return [.list(way), .int(selection.range.lowerBound), .int(selection.range.upperBound), .int(Int(ink(e).packed))] + (boxes.isEmpty ? [] : [.list(boxes.map { .list($0.told) })])
         }
-        guard next != marked else { return true }
-        guard observe([.string("markText")] + (next ?? [])) != nil else { return false }
-        marked = next
-        return tick()
     }
 
     func focus(_ element: Element?) {
@@ -567,14 +571,25 @@ final class RustHostedPage: ElementBodies, HostTextCache {
     }
 
     func giveDrafts(of screen: Screen) -> Bool {
-        var known: [ObjectIdentifier: [Value]] = [:]
-        var new = screen.painter.texts.drafts(in: screen) { runtime?.pagePath(to: $0, &known) }
-        if let e = screen.painter.field?.element, e.kind == .codeField, !Field.secret(e), !sequence(first: e, next: \.parent).contains(where: { $0.style.preventsCapture }), let path = runtime?.pagePath(to: e, &known) {
-            new.append(.list([.list(path), .list(screen.painter.digits(e).entry.digits.map { $0.map(Value.int) ?? .null })]))
+        give("drafts") { way in
+            var new = screen.painter.texts.drafts(in: screen, way)
+            if let e = screen.painter.field?.element, e.kind == .codeField, !Field.secret(e), !sequence(first: e, next: \.parent).contains(where: { $0.style.preventsCapture }), let path = way(e) {
+                new.append(.list([.list(path), .list(screen.painter.digits(e).entry.digits.map { $0.map(Value.int) ?? .null })]))
+            }
+            return new
         }
-        guard new != drafts else { return true }
-        drafts = new
-        return observe([.string("drafts"), .list(new)]) != nil && tick()
+    }
+
+    func giveLayers(of screen: Screen) -> Bool {
+        var slots: [ObjectIdentifier: [Value]] = [:]
+        if !screen.painter.layers.isEmpty, let handle { screen.hostingView?.media(on: handle) { slots[ObjectIdentifier($1)] = [.int(Int(truncatingIfNeeded: $0))] } }
+        return give("hostLayers", slots: slots) { way in
+            screen.painter.layers.sorted { $0.key < $1.key }.compactMap { _, layer in
+                let (e, parts, isSeen) = layer
+                guard let e, !parts.isEmpty || !isSeen, !parts.contains(where: { $0.document != nil }), screen.painter.artworks[Painter.source(e)] == nil, let way = way(e) else { return nil }
+                return .list([.list(way), .list(parts.contains { $0.dust != nil } ? [] : parts.map(\.told))])
+            }
+        }
     }
 
     func uncover(_ spoilers: Spoilers) -> Bool {
@@ -624,15 +639,12 @@ final class RustHostedPage: ElementBodies, HostTextCache {
         let turned = hasTurned
         if turned { hasTurned = false; screen.rowsChanged?() }
         if !screen.painter.found.isEmpty, screen.runtime.hasPendingChanges { _ = screen.runtime.flush() }
-        var known: [ObjectIdentifier: [Value]] = [:]
-        let new = screen.painter.found.values.joined().compactMap { mark -> Value? in
-            guard let e = mark.element, mark.text == e.textRuns, let way = runtime?.pagePath(to: e, &known) else { return nil }
-            let sides = mark.rects.flatMap { [$0.minX, $0.minY, $0.width, $0.height] }, ink = [mark.ink.r, mark.ink.g, mark.ink.b, mark.ink.a]
-            return .list([.list(way), .list(ink.map { .double($0) }), .list(sides.map { .double($0) })])
+        return give("found", again: turned) { way in
+            screen.painter.found.values.joined().compactMap { mark in
+                guard let e = mark.element, mark.text == e.textRuns, let way = way(e) else { return nil }
+                return .list([.list(way), mark.ink.told, .list(mark.rects.flatMap(\.told))])
+            }
         }
-        guard new != found || turned && !new.isEmpty else { return true }
-        found = new
-        return observe([.string("found"), .list(new)]) != nil && tick()
     }
 
     func land(_ e: Element) { landing.append(e.link) }
@@ -923,15 +935,13 @@ extension Screen {
         if !nested.isEmpty { return "child page" }
         if runtime.pageResourceLists == nil { return "prepared rows" }
         if embedded != nil || !inLayers.isEmpty || painter.art != nil, document.nodes.contains(where: { $0.kind == .media }) { return "embedded media" }
-        painter.artworks = [:]
-        for case let (element?, parts) in painter.layers.values {
-            guard let id = LayerPart.picture(of: parts, filling: element.frame.size), painter.artworks.updateValue(id, forKey: Painter.source(element)) ?? id == id else { return "layers of the app" }
-        }
         if painter.menu != nil || painter.field != nil || painter.timeEntry != nil { return "open menu or field" }
         if focused != nil, document.uses(.aboveNatives) { return "keyboard focus over raised views" }
         if !painter.lights.isEmpty { return "lit row" }
         if !overlayEffects.isIdle { return "an effect plays" }
         #endif
+        let pictures = painter.layers.values.compactMap { e, parts, _ in e.map { (source: Painter.source($0), id: LayerPart.picture(of: parts, filling: $0.frame.size)) } }
+        painter.artworks = Dictionary(grouping: pictures, by: \.source).compactMapValues { same in Set(same.map(\.id)).count == 1 ? same[0].id : nil }
         takeUpdates(in: size)
         let scrolling = !scrollActions.isIdle
         if scrolling {
@@ -987,7 +997,7 @@ extension Screen {
         }
         guard held.followPage(self) else { return failure("scroll path of another page") }
         painter.rowMoves.removeSettled(at: time)
-        guard held.startSlides(), held.giveDrafts(of: self), held.giveFound(of: self), held.giveRaised(of: self),
+        guard held.giveLayers(of: self), held.startSlides(), held.giveDrafts(of: self), held.giveFound(of: self), held.giveRaised(of: self),
               held.uncover(type.spoilers) else { return failure("rows") }
         held.session?.retirePageRows()
         if let pins = painter.rowPins, !pins.update(self, on: held, again: step) { return failure("pinned views") }

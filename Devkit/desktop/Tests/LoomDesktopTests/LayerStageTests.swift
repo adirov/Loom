@@ -1,5 +1,6 @@
 @testable import LoomDesktop
-@testable import LoomRenderer
+@testable @_spi(PixelProof) import LoomRenderer
+import CLoomHost
 import LoomCompiler
 import LoomCore
 import LoomCoreAnimation
@@ -813,7 +814,7 @@ final class LayerStageTests: LayerWindowTestCase {
     func testARustPageDrawsAPictureLayerOfTheAppAsSwift() throws {
         let was = RustHostedPage.isOn
         defer { RustHostedPage.isOn = was }
-        for (second, isRound, inRust) in [("film:b", false, true), ("film:b", true, false), ("film:a:tint", false, false)] {
+        for (second, isRound, isWhole) in [("film:b", false, true), ("film:b", true, false), ("film:a:tint", false, false)] {
             let source = "component Tinted(name) { Media(name).color(\"text\") }\nZStack(alignment: .topLeading) { Tinted(\"film:a:tint\").frame(width: 48, height: 48).margin(leading: 30, top: 20); Tinted(\"\(second)\").frame(width: 60, height: 40).margin(leading: 120, top: 70); Rect().fill(\"#00ff00\").frame(width: 20, height: 20).margin(leading: 40, top: 30) }.fillWidth().fillHeight()"
             let shown = try [true, false].map { rust in
                 RustHostedPage.isOn = rust
@@ -824,14 +825,14 @@ final class LayerStageTests: LayerWindowTestCase {
                 }
                 try show(page)
                 let initialArtwork: Set<UInt32>
-                if inRust, let screen = page.surface as? Screen { initialArtwork = Set(screen.painter.artworks.values) } else { initialArtwork = [] }
+                if isWhole, let screen = page.surface as? Screen { initialArtwork = Set(screen.painter.artworks.values) } else { initialArtwork = [] }
                 let red = try redPicture()
                 let data = try captureData(size, 1) { step in
-                    XCTAssertEqual((page.surface as? Screen)?.drawsRustPage, rust && inRust, "\(second) \(isRound) \(step)")
+                    XCTAssertEqual((page.surface as? Screen)?.drawsRustPage, rust, "\(second) \(isRound) \(step)")
                     if step == 1 { films.forEach { $0.layer.contents = red } }
                     return step < 3
                 }
-                if rust, inRust {
+                if rust, isWhole {
                     XCTAssertFalse(initialArtwork.isEmpty, "\(second) \(isRound)")
                     if let screen = page.surface as? Screen { XCTAssertEqual(initialArtwork, Set(screen.painter.artworks.values), "\(second) \(isRound)") }
                 }
@@ -872,6 +873,58 @@ final class LayerStageTests: LayerWindowTestCase {
         draw()
         XCTAssertTrue(screen.drawsRustPage)
         XCTAssertFalse(screen.awaitsFrame)
+    }
+
+    func testARustPageDrawsEveryLayerOfTheApp() throws {
+        hold(RustHostedPage.isOn, true) { RustHostedPage.isOn = $0 }
+        let red = LoomPixelImage(width: 1, height: 1, bytesPerRow: 4, pixels: [0, 0, 255, 255]), beside = "Rect().fill(\"#00ff00\").frame(width: 40, height: 40)"
+        func icon(_ width: Int, _ height: Int) -> LoomPixelImage? { LoomPixelImage(width: width, height: height, bytesPerRow: 4 * width, pixels: (0 ..< width * height).flatMap { _ in [0, 0, 255, 255] as [UInt8] }) }
+        func film(_ change: @escaping (LoomHostedArtwork, SimpleLayer) -> Void) -> LoomHostedLayerFactory {
+            { _ in
+                let film = LoomHostedArtwork(), badge = SimpleLayer(frame: CGRect(x: 24, y: 24, width: 12, height: 12))
+                (film.layer.contents, badge.backgroundColor) = (red, .loomSRGB(red: 0, green: 0, blue: 1, alpha: 1))
+                change(film, badge)
+                return film
+            }
+        }
+        let one = "ZStack(alignment: .topLeading) { \(beside).margin(leading: 80); Media(\"film\").frame(width: 40, height: 40) }.fillWidth().fillHeight()"
+        let list = "ScrollView { LazyVStack(alignment: .leading, spacing: 0) { for i in range(200) key i { HStack(spacing: 40) { Media(\"film\").frame(width: 40, height: 40); \(beside); Spacer() } } } }.scrollIndicators(false).fillWidth().fillHeight()"
+        let cases: [(name: String, source: String, layers: LoomHostedLayerFactory, wheel: [Float], expected: [[UInt8]])] = [
+            ("one picture", one, film { _, _ in }, [], [[255, 0, 0], [255, 0, 0], [255, 0, 0]]),
+            ("round", one, film { film, _ in (film.layer.cornerRadius, film.layer.masksToBounds) = (20, true) }, [], [[255, 255, 255], [255, 0, 0], [255, 0, 0]]),
+            ("badge", one, film { $0.layer.addSublayer($1) }, [], [[255, 0, 0], [255, 0, 0], [0, 0, 255]]),
+            ("plate", one, film { film, badge in film.layer.contents = nil; film.layer.addSublayer(badge) }, [], [[255, 255, 255], [255, 255, 255], [0, 0, 255]]),
+            ("faded", one, film { film, _ in film.layer.opacity = 0.2 }, [], [[255, 204, 204], [255, 204, 204], [255, 204, 204]]),
+            ("turned", one, film { film, _ in film.layer.setAffineTransform(LoomTransform(rotationAngle: .pi / 4)) }, [], [[255, 255, 255], [255, 0, 0], [255, 0, 0]]),
+            ("empty", one, film { film, _ in film.layer.contents = nil }, [], [[0, 255, 255], [0, 255, 255], [0, 255, 255]]),
+            ("archive", one, film { film, art in
+                (film.layer.contents, film.layer.backgroundColor, film.layer.cornerRadius, film.layer.masksToBounds) = (nil, art.backgroundColor, 20, true)
+                (art.frame, art.backgroundColor, art.contents) = (CGRect(x: 10, y: 10, width: 20, height: 20), nil, red)
+                film.layer.addSublayer(art)
+            }, [], [[255, 255, 255], [255, 0, 0], [0, 0, 255]]),
+            ("tab icon", one, film { film, _ in (film.layer.contents, film.layer.contentsGravity) = (icon(40, 20), .resizeAspect) }, [], [[255, 255, 255], [255, 0, 0], [255, 255, 255]]),
+            ("still tab icon", one, film { film, _ in (film.layer.contents, film.layer.contentsGravity) = (icon(20, 20), .center) }, [], [[255, 255, 255], [255, 0, 0], [255, 255, 255]]),
+            ("half out", list, film { _, _ in }, [-20], [[255, 0, 0], [255, 0, 0], [255, 0, 0]]),
+            ("badge half out", list, film { $0.layer.addSublayer($1) }, [-410], [[255, 0, 0], [0, 0, 255], [255, 0, 0]]),
+            ("badge over the edge", list, film { film, badge in (badge.frame.origin.x, badge.frame.origin.y) = (32, 14); film.layer.addSublayer(badge) }, [-410], [[255, 0, 0], [255, 0, 0], [255, 0, 0]]),
+            ("away and back", list, film { _, _ in }, Array(repeating: -400, count: 12) + Array(repeating: 400, count: 12), [[255, 0, 0], [255, 0, 0], [255, 0, 0]]),
+        ]
+        for (name, source, layers, wheel, expected) in cases {
+            let page = try page(source, layers: layers), picture = loom_image_create()
+            defer { page.removeFromSuperview(); loom_image_close(picture) }
+            try show(page)
+            XCTAssertTrue(loom_image_show(picture, 2, 2, (0 ..< 4).flatMap { _ in [0, 255, 255, 255] as [UInt8] }, 16))
+            (page.surface as? Screen)?.images.supplementalMedia = { _, _ in HostPicture(id: picture) }
+            for _ in 0 ..< 4 { draw() }
+            for way in wheel { scroll(60, 60, 0, way, true); draw() }
+            let shot = try XCTUnwrap(TestPNG.decode(try captureData(size, 1) { $0 < 2 }))
+            let points: [(Int, Int)] = [(2, 2), (18, 18), (30, 30), (100, 10)], pixels = points.map { shot.rgb($0.0, $0.1) }
+            let shown = pixels.map { [UInt8($0.r), UInt8($0.g), UInt8($0.b)] }
+            XCTAssertEqual(shown, expected + [[0, 255, 0]], name)
+            XCTAssertEqual((page.surface as? Screen)?.drawsRustPage, true, name)
+            let held = try XCTUnwrap((page.surface as? Screen)?.hostedPage), layers = held.given["hostLayers"]
+            for _ in 0 ..< (wheel.count == 1 ? 6 : 0) { scroll(60, 60, 0, -1, true); draw(); XCTAssertEqual(held.given["hostLayers"], layers, name) }
+        }
     }
 
     func testAMirroredRevealClipsAViewAndItsDocument() throws {
