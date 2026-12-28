@@ -871,10 +871,8 @@ impl TextHost for Measurements {
             500. => Some("medium"),
             _ => return None,
         };
-        if room.is_some() {
-            return None;
-        }
-        self.hosted.as_mut()?.title(text, size, weight, None)
+        let line = self.hosted.as_mut()?.title(text, size, weight, None)?;
+        Some(Size { width: line.width.min(room.unwrap_or(f64::INFINITY)), ..line })
     }
 
     fn icon_size(&mut self, name: &str) -> Option<Size> {
@@ -1838,7 +1836,7 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
         let mut range = 0..0;
         for at in scan {
             let instance = &instances[at as usize];
-            if !matches!(Element::from_code(instance.kind), Some(Element::Scroll | Element::HScroll)) {
+            if !matches!(Element::from_code(instance.kind), Some(Element::Scroll | Element::HScroll | Element::TokenField)) {
                 continue;
             }
             if range.is_empty() {
@@ -1855,6 +1853,9 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
             let offset = layout.tree.offset(e);
             let content = layout.tree.content(e);
             let frame = layout.tree.n(e).frame;
+            if instance.kind == Element::TokenField as u8 && content.height <= frame.height {
+                continue;
+            }
             w.u32(at)?;
             w.u32(instance.node.0)?;
             let x = slides.iter().find(|(strip, _)| *strip == e).map_or(offset.x, |slide| slide.1);
@@ -1867,6 +1868,7 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
             }
         }
         w.0[0] |= u8::from(is_busy) << 1 | u8::from(snapshot.layout.is_moving()) << 2 | u8::from(snapshot.layout.has_swiped_rows()) << 3;
+        w.0[0] |= u8::from(!snapshot.layout.cleared_tokens().is_empty()) << 6;
         w.0[0] |= u8::from(live.scrolls.row_generation != snapshot.layout.row_generation) << 4;
         live.scrolls.row_generation = snapshot.layout.row_generation;
         live.scrolls.revision = revision;

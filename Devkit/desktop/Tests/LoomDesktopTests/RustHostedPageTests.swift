@@ -623,6 +623,33 @@ final class RustHostedPageTests: XCTestCase {
         }
     }
 
+    func testChosenPeopleScrollLeaveAndClearTheTextInRustAsInSwift() throws {
+        let people = (1...40).map { "[\"id\": \($0), \"title\": \"\"]" }.joined(separator: ", ")
+        let source = """
+        state people = [\(people)]
+        state note = ""
+        on add() { people = people + [["id": 99, "title": "Added"]] }
+        VStack(spacing: 0) {
+            TokenField("Find", text: $note, tokens: people, chrome: false).onRemove { people = filter(people, p => p.id != id) }.onChange { emit("typed", newValue) }
+            Spacer()
+        }
+        """
+        let acts: [(String, Act)] = [("wheel", wheel(-20, at: 60)), ("cross", { $0.click(CGPoint(x: 28, y: 30)); $0.key("escape", modifiers: 0) }), ("text", { $0.show(["note": .string("bob")]) }), ("add", { $0.send("add") }), ("rest", rest)]
+        XCTAssertEqual(try compareSteps(source, CGSize(width: 300, height: 200), acts, until: [1, 2, 5]).last, "rest:  false false typed[]")
+    }
+
+    func testADraggedRowIsNotTakenForAClearedField() throws {
+        let screen = try open("state people = []\nstate text = \"bob\"\non add() { people = [[\"id\": 1, \"title\": \"Ann\"]] }\nVStack(spacing: 0) { for n in [0, 1, 2] key n { Rect().frame(height: 30) }.onMove {}; TokenField(\"\", text: $text, tokens: people).frame(height: 70) }", CGSize(width: 200, height: 160))
+        _ = try film(screen, CGSize(width: 200, height: 160), 1, steps: 40) { step in
+            if step == 1 { screen.down(CGPoint(x: 50, y: 15), button: 0, clicks: 1, modifiers: 0) }
+            if (2...16).contains(step) { screen.move(CGPoint(x: 50, y: 15 + Double(step) * 2), held: true) }
+            if step == 18 { screen.up(CGPoint(x: 50, y: 47), button: 0, clicks: 1, modifiers: 0) }
+            if step == 36 { screen.send("add") }
+            if [16, 35, 38].contains(step) { XCTAssertEqual([screen.hostedPage?.hasRow, screen.hostedPage?.clearsTokens], [step == 16, false], "\(step)") }
+        }
+        XCTAssertEqual(screen.runtime.value(of: "text"), .string(""))
+    }
+
     func testATimePickerTakesClicksDigitsTabAndEscapeAsInSwift() throws {
         let source = """
         state time = ["hours": 9, "minutes": 5, "seconds": 7]

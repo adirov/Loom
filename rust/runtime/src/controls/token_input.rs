@@ -54,6 +54,7 @@ pub(crate) struct TokenInput {
     pub pressed: Option<InstanceId>,
     lists: HashMap<InstanceId, List>,
     typed: HashMap<InstanceId, String>,
+    cleared: Vec<(InstanceId, u32)>,
     revision: Option<u64>,
     measured: Option<[u64; 5]>,
 }
@@ -196,18 +197,21 @@ impl PageLayout {
         if grown.is_empty() {
             return Ok(false);
         }
+        let heights: Vec<_> = grown.iter().map(|&(at, _)| self.tokens.places.get(&session.instances()[at as usize].identity).map(|p| p.height)).collect();
         self.measure_tokens(session, host)?;
+        self.tokens.cleared.retain(|(field, _)| self.tokens.lists.contains_key(field));
         let mut cleared = Vec::new();
-        for (instance, clears) in grown {
+        for ((instance, clears), before) in grown.into_iter().zip(heights) {
             let node = &session.instances()[instance as usize];
             if let (Some(places), Some(e)) = (self.tokens.places.get(&node.identity), self.element(instance as usize)) {
-                let end = self.token_scroll(e, places.height).1;
+                let end = self.token_scroll(e, before.unwrap_or(places.height).min(places.height)).1;
                 self.layout.tree.own_scroll(e).offset.y = end;
             }
             self.drop_token(instance);
             if !clears {
                 continue;
             }
+            self.tokens.cleared.push((node.identity, node.node.0));
             let props = node.properties.slice(session.properties()).ok_or(Error::InvalidReference)?;
             let slot = property(props, BINDING).and_then(|p| p.binding);
             cleared.extend(slot.map(|slot| Event::Set(slot, StateInput::Text(""))));
@@ -221,6 +225,14 @@ impl PageLayout {
         }
         session.step(&cleared)?;
         Ok(true)
+    }
+
+    pub fn cleared_tokens(&self) -> &[(InstanceId, u32)] {
+        &self.tokens.cleared
+    }
+
+    pub(crate) fn take_cleared_tokens(&mut self) -> Vec<(InstanceId, u32)> {
+        std::mem::take(&mut self.tokens.cleared)
     }
 
     pub(crate) fn follow_held_token(&mut self, session: &Session<'_>) -> Result<()> {

@@ -36,7 +36,7 @@ final class RustHostedPage {
     private var slides: [(row: ElementLink, move: [Value])] = [], ghosts: [AnyHashable: (row: Int, until: Double)] = [:], fades: [(row: Int, command: [Value])] = [], recordsRows = false, hasTurned = false, drafts: [Value] = [], found: [Value] = [], followed: Double??
     private var uncovered: [ObjectIdentifier: Double] = [:], hasStepped = false
     private weak var runtime: LoomRuntime?
-    private(set) var takesKeys = false, reason: String?, isMoving = false, deadline = Double.infinity
+    private(set) var takesKeys = false, reason: String?, isMoving = false, clearsTokens = false, deadline = Double.infinity
     private(set) var scrolls: [LoomRustScroll] = [], surface: Surface?
     private var rowsChanged = false
     private var isAwake = true, rowCounts: [ObjectIdentifier: Int] = [:], turned: (instance: Int, at: Double)?
@@ -170,7 +170,7 @@ final class RustHostedPage {
 
     private func places(_ runtime: LoomRuntime) -> [(element: Element, place: LoomRustPlace)] {
         var known: [Int32: [Element]] = [:]
-        runtime.root.forEachInSubtree { if $0.kind.isScroll { known[$0.node, default: []].append($0) } }
+        runtime.root.forEachInSubtree { if $0.kind.isScroll || $0.kind == .tokenField { known[$0.node, default: []].append($0) } }
         return scrolls.compactMap { scroll in
             var same = known[scroll.node] ?? []
             if same.count > 1 || scrolls.contains(where: { $0.node == scroll.node && $0.instance != scroll.instance }) {
@@ -214,8 +214,9 @@ final class RustHostedPage {
         return found
     }
 
-    func takeKeys() -> [(Element, Value)] {
-        (ask([.string("keys")]) ?? []).compactMap(LoomRustSwipe.Call.init).compactMap { call in element(call.id, call.node).map { ($0, call.argument) } }
+    func takeCalls(_ name: String) -> [(Element, Value)] {
+        clearsTokens = clearsTokens && name != "cleared"
+        return (ask([.string(name)]) ?? []).compactMap(LoomRustSwipe.Call.init).compactMap { call in element(call.id, call.node).map { ($0, call.argument) } }
     }
 
     func takeSwipes() {
@@ -554,6 +555,7 @@ final class RustHostedPage {
         if let time, let list = zip(scrolls, motion.scrolls).first(where: { $0.instance == $1.instance && $0.node == $1.node && $0.offset.y != $1.offset.y }) { turned = (list.0.instance, time) }
         hasRow = motion.flags & 32 != 0
         rowsChanged = rowsChanged || motion.flags & 16 != 0
+        clearsTokens = motion.flags & 64 != 0
         if scrolls.map(\.offset) != motion.scrolls.map(\.offset) { (hasTurned, listsMoved) = (true, true) }
         (isMoving, isSwiping, deadline, scrolls) = (motion.flags & 1 != 0, motion.flags & 8 != 0, motion.deadline, motion.scrolls)
         return true
@@ -612,6 +614,11 @@ extension Screen {
         if needsSwiftLayout, !places.isEmpty, places != held.scrolls.map(\.offset) {
             hear()
             guard step() else { return refuse(held.reason ?? "page refused") }
+        }
+        if held.clearsTokens {
+            held.wake { relayout() }
+            type.grown += held.takeCalls("cleared").map { ($0.0, true, $0.0.scrollOffset.y) }
+            _ = clearQueries()
         }
         if runtime.hasLoadMore, var more = held.observe([.string("loadMore")]) {
             while let id = more.text() { _ = runtime.handle("loadMore", [.string(id)]) }

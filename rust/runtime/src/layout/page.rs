@@ -2552,7 +2552,7 @@ impl PageLayout {
         let tree = &mut self.layout.tree;
         let node = tree.n(e);
         let (kind, width) = (node.kind, node.frame.width);
-        if !distance.is_finite() || !matches!(kind, Kind::Scroll | Kind::HScroll) {
+        if !distance.is_finite() || !matches!(kind, Kind::Scroll | Kind::HScroll | Kind::TokenField) {
             return false;
         }
         let offset = tree.offset(e);

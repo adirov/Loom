@@ -1595,6 +1595,44 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
     }
 
     #[test]
+    fn a_dragged_row_and_a_cleared_token_field_are_reported_apart() {
+        use Input::{Int, Text};
+        let id = open(r#"state added = false
+        state query = "bob"
+        VStack(spacing: 0) {
+            for n in [0, 1] key n { Rect().frame(width: 200, height: 30) }.onMove {}
+            TokenField("", text: $query, tokens: added ? [["id": 1, "title": "Ann"]] : []).frame(width: 150, height: 40)
+        }"#);
+        let flags = || {
+            let answer = crate::page::motion(id);
+            let byte = find::<Vec<u8>>(answer.id).unwrap()[0];
+            assert!(crate::free(answer.id));
+            byte & 0b110_0000
+        };
+        asked(id, &[Int(0), Int(100), Int(15), Int(1)]);
+        asked(id, &[Int(6), Int(100), Int(45), Int(3)]);
+        assert_eq!(flags(), 32);
+        asked(id, &[Int(7)]);
+        assert_eq!(flags(), 0);
+        let cleared = || crate::page::queries::query(id, &[Text("cleared")]).unwrap();
+        assert_eq!(cleared(), 0u32.to_le_bytes());
+        {
+            let handle = find::<PageHandle>(id).unwrap();
+            let mut guard = handle.lock().unwrap();
+            let live = guard.as_mut().unwrap();
+            let size = loom_runtime::layout::box_model::Size { width: 10., height: 16. };
+            let answers = (0..8).map(|instance| ((instance, 1, 150f64.to_bits()), loom_runtime::layout::engine::TextAnswer { size, reusable: true }));
+            live.metrics.texts.insert("Ann".into(), answers.collect());
+            let added = loom_runtime::session::Event::Set(loom_runtime::model::SlotId(0), Input::Bool(true));
+            perform(live, live.surface, &[added], &[], Output::Advance).unwrap();
+        }
+        assert_eq!(flags(), 64);
+        assert_eq!(cleared()[..4], 1u32.to_le_bytes());
+        assert_eq!(flags(), 0);
+        assert!(crate::free(id));
+    }
+
+    #[test]
     fn a_held_move_over_a_row_keeps_its_drop_position() {
         use Input::{Int, Text};
         let id = open(r#"VStack(spacing: 0) {

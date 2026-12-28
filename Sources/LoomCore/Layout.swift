@@ -10,34 +10,12 @@ public final class LayoutEngine: LoomLayoutState {
     private var parkedPagers: [ElementLink] = []
     private var parkedPagerIDs: Set<ObjectIdentifier> = []
 
-    static let movedLimit = 32
-    private var movesRecorded = false
-    private var movesOverflowed = false
-    private var movesShifted = false
-    private var movedElements: [Element] = []
     package var leftPlaces: [(element: Element, frame: CGRect)]?
     package var leftOffsets: [(element: Element, offset: CGPoint)] = []
 
-    public func recordMoves() {
-        movesRecorded = true
-        movesOverflowed = false
-        movesShifted = false
-        movedElements.removeAll(keepingCapacity: true)
-    }
-
-    public func takeMoves(keepingOrigins: Bool = false) -> [Element]? {
-        movesRecorded = false
-        var moved: [Element] = []
-        swap(&moved, &movedElements)
-        return movesOverflowed || (keepingOrigins && movesShifted) ? nil : moved
-    }
-
     @inline(__always)
-    private func noteMove(_ e: Element, to origin: CGPoint) {
+    private func noteMove(_ e: Element) {
         if leftPlaces != nil, e.frame != .zero { leftPlaces?.append((e, e.frame)) }
-        guard movesRecorded else { return }
-        if e.frame.origin != origin { movesShifted = true }
-        if movedElements.count < LayoutEngine.movedLimit { movedElements.append(e) } else { movesOverflowed = true }
     }
 
     func markDeferred(_ target: Element) {
@@ -592,7 +570,7 @@ public final class LayoutEngine: LoomLayoutState {
     @inline(__always)
     private func markMoved(_ e: Element, to origin: CGPoint) {
         moveCount &+= 1
-        noteMove(e, to: origin)
+        noteMove(e)
         e.dirty.insert(.moved)
         touch(e)
     }
@@ -1284,7 +1262,7 @@ public final class LayoutEngine: LoomLayoutState {
             if c.frame.size != .zero { c.resizeDeferred = true }
         }
         if c.frame != target {
-            if c.frame.origin != target.origin { noteMove(c, to: target.origin) }
+            if c.frame.origin != target.origin { noteMove(c) }
             c.frame = target
             c.dirty.insert(.moved)
             touch(c)
@@ -1296,7 +1274,7 @@ public final class LayoutEngine: LoomLayoutState {
         guard c.frame.size != .zero, c.frame.size != target.size else { return false }
         markDeferred(c)
         if c.frame.origin != target.origin {
-            noteMove(c, to: target.origin)
+            noteMove(c)
             c.frame.origin = target.origin
             c.dirty.insert(.moved)
             touch(c)
@@ -2071,16 +2049,6 @@ public final class LayoutEngine: LoomLayoutState {
         guard visibleReflowOnly else { return true }
         let top = c.layoutParent?.storedStyle.padding.top ?? 0
         return row.layoutChildren.allSatisfy { $0.frame != .zero && ($0.frame.maxY - top < band.lo || $0.frame.minY - top > band.hi) }
-    }
-
-    public func revisitRows(of c: Element, from lo: CGFloat, to hi: CGFloat) -> Bool {
-        guard c.resizeDeferred, c.rowOffsets.count == c.rowCount, c.rowHeights.count == c.rowCount else { return false }
-        let shown = c.children.contains { row in
-            guard row.needsLayout, let i = row.locals.last?.asInt, i >= 0, i < c.rowCount else { return false }
-            return !isOutside(row, at: i, of: c, (lo, hi))
-        }
-        if shown { c.invalidateLayout() }
-        return shown
     }
 
     private func fastLazy(_ c: Element, spacing: CGFloat, proposal: CGSize, width: CGFloat, place: Bool, origin: CGPoint, horizontal: Bool, band: (lo: CGFloat, hi: CGFloat)? = nil) -> Bool {

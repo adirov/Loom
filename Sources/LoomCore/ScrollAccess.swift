@@ -3,8 +3,6 @@ import LoomGeometry
 
 public enum LoomScrollPage: UInt8, Sendable {
     case left, right, up, down
-
-    public var isHorizontal: Bool { self == .left || self == .right }
 }
 
 extension Element {

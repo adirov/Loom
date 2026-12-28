@@ -55,6 +55,10 @@ pub(super) fn key_call(session: &Session<'_>, change: &Change) -> Option<KeyCall
     Some(KeyCall { control: place(session, instance)?, does })
 }
 
+pub(super) fn cleared(control: (InstanceId, u32)) -> KeyCall {
+    KeyCall { control, does: KeyAct::Press }
+}
+
 pub(super) fn write_keys(w: &mut Writer, calls: Vec<KeyCall>) -> Option<()> {
     w.count(calls.len())?;
     for KeyCall { control, does } in calls {

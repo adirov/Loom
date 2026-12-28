@@ -3176,9 +3176,9 @@ impl Traversal<'_> {
                 None
             };
             self.edge(e, kind, &paint, effects, shell, shown.as_ref(), grid, &mut pen);
-            if matches!(kind, Kind::Scroll | Kind::TokenField) {
-                self.put_scroller(e, frame, &mut pen);
-            }
+        }
+        if seen && matches!(kind, Kind::Scroll | Kind::TokenField) {
+            self.put_scroller(e, frame, &mut pen);
         }
         if let Some((group, MaskKind::Content)) = stencil {
             self.show_stencil(group, e, mask_scope.as_ref().unwrap_or(scope), grid, pen.into);

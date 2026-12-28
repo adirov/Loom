@@ -716,6 +716,10 @@ impl<'doc> Page<'doc> {
         Ok(self.layout.take_more_requests())
     }
 
+    pub fn take_cleared_tokens(&mut self) -> Vec<(crate::identity::InstanceId, u32)> {
+        self.layout.take_cleared_tokens()
+    }
+
     pub fn request_scroll(&mut self, request: crate::layout::request::ScrollRequest) {
         self.layout.scroll_to(request);
     }
