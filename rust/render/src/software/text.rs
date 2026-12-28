@@ -1,7 +1,11 @@
-use super::{BoxShape, Edges, Error, Frame, PaintError, Painter, PictureLayer, Quad, bgra, packed};
+use super::{
+    Affine, BoxShape, Edges, Error, Frame, PaintError, Painter, PictureLayer, Quad, bgra, packed,
+};
 use crate::{
     list::{MAX_COMMANDS, TextLine, frame_ok},
-    page_text::{BlockPart, QuoteBox, TextBackground, TextLayer, between_pixels, field_clip},
+    page_text::{
+        BlockPart, QuoteBox, TextBackground, TextLayer, between_pixels, field_clip, icon_clip,
+    },
     quote_bar,
     runtime::{Align, DisplayLayer, Rgba},
 };
@@ -130,10 +134,7 @@ impl Painter<'_> {
         if !entry.spoilers.is_empty() {
             return Err(Unsupported("text spoiler"));
         }
-        if !entry.icons.is_empty() {
-            return Err(Unsupported("text icon"));
-        }
-        if !entry.attachments.is_empty() {
+        if !entry.attachments.is_empty() && self.pictures.is_none() {
             return Err(Unsupported("text attachment"));
         }
         if !entry.turns.is_empty() {
@@ -145,35 +146,114 @@ impl Painter<'_> {
         if !resources.text_parts(layer)?.parts.is_empty() {
             return Err(Unsupported("changing text"));
         }
+        let outer = clip;
         if let Some(bounds) = entry.clip {
             if !frame_ok(bounds) {
                 return Err(Error::Geometry.into());
             }
+            if bounds.width == 0. || bounds.height == 0. {
+                return Ok(());
+            }
             clip = clip.intersect(Edges::frame(bounds).device(self.scale, false));
         }
-        let cost = entry.lines.len() + entry.backgrounds.len() + 3 * entry.quotes.len();
+        let cost = entry.lines.len()
+            + entry.backgrounds.len()
+            + 3 * entry.quotes.len()
+            + entry.attachments.len()
+            + entry.icons.len();
         let remaining = MAX_COMMANDS.checked_sub(cost).ok_or(Error::Limit)?;
         if !entry.quotes.is_empty() {
             self.quotes(image, entry.quotes, layer.opacity, clip, remaining)?;
         }
-        if !entry.backgrounds.is_empty()
+        let media = !entry.icons.is_empty() || !entry.attachments.is_empty() || entry.emoji != 0;
+        let mut words = clip;
+        if (media || !entry.backgrounds.is_empty())
             && let Some(bounds) = resources
                 .layout()
                 .and_then(|layout| field_clip(layout, layer, frame, entry.attachments, entry.icons))
         {
-            clip = clip.intersect(Edges::frame(bounds).device(self.scale, false));
+            words = words.intersect(Edges::frame(bounds).device(self.scale, false));
         }
         if !entry.backgrounds.is_empty() {
-            self.backgrounds(image, entry.backgrounds, false, layer.opacity, clip)?;
+            self.backgrounds(image, entry.backgrounds, false, layer.opacity, words)?;
         }
         for mut line in entry.lines.iter().copied() {
             line.opacity *= layer.opacity as f32;
-            self.line(image, line, clip)?;
+            self.line(image, line, words)?;
         }
         if !entry.backgrounds.is_empty() {
-            self.backgrounds(image, entry.backgrounds, true, layer.opacity, clip)?;
+            self.backgrounds(image, entry.backgrounds, true, layer.opacity, words)?;
+        }
+        if media {
+            self.inline_content(image, layer, entry, clip, outer)?;
         }
         Ok(())
+    }
+
+    fn inline_content(
+        &self,
+        image: &mut PictureLayer,
+        layer: &DisplayLayer,
+        entry: TextLayer<'_>,
+        clip: Edges,
+        outer: Edges,
+    ) -> Result<(), PaintError> {
+        let images = entry.attachments;
+        let first = images.len().checked_sub(entry.emoji).ok_or(Error::Index)?;
+        let bounds = self
+            .runtime
+            .resources
+            .layout()
+            .and_then(|layout| icon_clip(layout, layer, images, entry.icons));
+        let clipped = |at, clip: Edges| match &bounds {
+            Some((range, rect)) if range.contains(&at) => {
+                clip.intersect(Edges::frame(*rect).device(self.scale, false))
+            }
+            _ => clip,
+        };
+        let pictures = |image: &mut PictureLayer, range: std::ops::Range<usize>, clip| {
+            for at in range {
+                let mut picture = images[at];
+                if !picture.valid() {
+                    return Err(Error::Geometry.into());
+                }
+                picture.opacity *= layer.opacity as f32;
+                let clip = clipped(at, clip);
+                if picture.tint.is_some() && picture.shape.radii == [0.; 4] {
+                    let rect = Edges::frame(picture.image).device(self.scale, true);
+                    let shape = Edges::frame(picture.shape.frame).device(self.scale, true);
+                    let part = clip.intersect(shape).intersect(rect);
+                    if part.positive() && part != rect {
+                        let mut cut = PictureLayer::covering(part.points(1.))?;
+                        self.picture(&mut cut, picture, clip)?;
+                        image.composite(&cut, 1.)?;
+                        continue;
+                    }
+                }
+                self.picture(image, picture, clip)?;
+            }
+            Ok::<_, PaintError>(())
+        };
+        pictures(image, 0..first, clip)?;
+        for (index, mut mark) in entry.icons.iter().copied().enumerate() {
+            if !mark.valid() {
+                return Err(Error::Geometry.into());
+            }
+            mark.color = faded(mark.color, layer.opacity);
+            let area = clipped(images.len() + index, clip);
+            if mark.color & 255 != 0 && area.positive() {
+                mark.draw(Affine::IDENTITY, |list| {
+                    list.validate()?;
+                    Painter {
+                        list,
+                        shades: None,
+                        ..*self
+                    }
+                    .draw(image, list.commands, area)
+                })?;
+            }
+        }
+        pictures(image, first..images.len(), outer)
     }
 
     fn fill_text_path(

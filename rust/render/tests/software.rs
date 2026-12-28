@@ -345,13 +345,40 @@ fn malformed_glyph_masks_are_refused_even_beyond_the_clip() {
     assert!(image.bgra().iter().all(|&b| b == 0));
 }
 
+fn text_display() -> (Display, DisplayList<'static>) {
+    use loom_render::{
+        TableRange,
+        runtime::{Align, DisplayLayer, Op},
+    };
+
+    let mut display = Display::default();
+    display.layers.push(DisplayLayer {
+        element: 0,
+        instance: 0,
+        frame: frame(),
+        clip: frame(),
+        opacity: 0.5,
+        ops: 0,
+    });
+    display.ops.push(Op::Text {
+        frame: frame(),
+        color: [1.; 4],
+        align: Align::Start,
+    });
+    let list = DisplayList {
+        commands: &[Command::Layers(TableRange { start: 0, count: 1 })],
+        ..Default::default()
+    };
+    (display, list)
+}
+
 #[test]
 fn runtime_letters_keep_layer_opacity_and_refuse_missing_text_effects() {
     use loom_render::{
-        TableRange,
+        geometry::Affine,
         page_text::{BlockPart, QuoteBox, TextBackground, TextLayer},
         quote_bar::QuoteBar,
-        runtime::{Align, Bindings, DisplayLayer, Op, Rgba},
+        runtime::{Align, Bindings, DisplayLayer, Rgba},
         search_icon::{IconMark, SearchIcon},
     };
 
@@ -375,24 +402,7 @@ fn runtime_letters_keep_layer_opacity_and_refuse_missing_text_effects() {
         }
     }
 
-    let mut display = Display::default();
-    display.layers.push(DisplayLayer {
-        element: 0,
-        instance: 0,
-        frame: frame(),
-        clip: frame(),
-        opacity: 0.5,
-        ops: 0,
-    });
-    display.ops.push(Op::Text {
-        frame: frame(),
-        color: [1.; 4],
-        align: Align::Start,
-    });
-    let list = DisplayList {
-        commands: &[Command::Layers(TableRange { start: 0, count: 1 })],
-        ..Default::default()
-    };
+    let (display, list) = text_display();
     let draw = |resources: &dyn Bindings| {
         paint_with_text(
             surface(2.),
@@ -447,6 +457,10 @@ fn runtime_letters_keep_layer_opacity_and_refuse_missing_text_effects() {
             ..entry
         },
         TextLayer { quotes, ..entry },
+        TextLayer {
+            icons: &icons,
+            ..entry
+        },
     ] {
         assert_eq!(draw(&Cached(layer)).unwrap().bgra(), image.bgra());
     }
@@ -498,27 +512,190 @@ fn runtime_letters_keep_layer_opacity_and_refuse_missing_text_effects() {
     assert_eq!(pixels[98], [64, 0, 128, 192]);
     assert_eq!(pixels[102], [128, 0, 0, 128]);
     assert_eq!(pixels[108], [0; 4]);
-    for (layer, reason) in [
-        (
-            TextLayer {
-                spoilers: &spoilers,
-                ..entry
-            },
-            "text spoiler",
-        ),
-        (
-            TextLayer {
-                icons: &icons,
-                ..entry
-            },
-            "text icon",
-        ),
-    ] {
-        assert_eq!(
-            draw(&Cached(layer)).err(),
-            Some(PaintError::Unsupported(reason))
-        );
+    assert_eq!(
+        draw(&Cached(TextLayer {
+            spoilers: &spoilers,
+            ..entry
+        }))
+        .err(),
+        Some(PaintError::Unsupported("text spoiler"))
+    );
+    for icon in [SearchIcon::Clear, SearchIcon::Magnifier] {
+        let mark = IconMark {
+            icon,
+            color: 0x00ff00ff,
+            ..icons[0]
+        };
+        let expected = IconMark {
+            color: 0x00ff0080,
+            ..mark
+        }
+        .draw(Affine::IDENTITY, |list| {
+            paint(surface(2.), list, &Display::default()).unwrap()
+        });
+        let shown = draw(&Cached(TextLayer {
+            lines: &[],
+            icons: &[mark],
+            ..entry
+        }))
+        .unwrap();
+        assert!(expected.bgra().iter().any(|&a| a > 0));
+        assert_eq!(shown.bgra(), expected.bgra());
     }
+    for width in [-1., f64::NAN, f64::MAX] {
+        let frame = Frame { width, ..frame() };
+        let marks = [TextBackground { frame, ..green }];
+        let boxes = [QuoteBox { frame, ..quote }];
+        let invalid = [IconMark { frame, ..icons[0] }];
+        for layer in [
+            TextLayer {
+                backgrounds: &marks,
+                ..entry
+            },
+            TextLayer {
+                quotes: &boxes,
+                ..entry
+            },
+            TextLayer {
+                icons: &invalid,
+                ..entry
+            },
+        ] {
+            assert_eq!(
+                draw(&Cached(layer)).err(),
+                Some(PaintError::Invalid(Error::Geometry))
+            );
+        }
+    }
+}
+
+#[test]
+fn inline_images_keep_the_text_clip_and_emoji_keep_the_outer_clip() {
+    use loom_render::{
+        list::Picture,
+        runtime::{Align, Bindings, DisplayLayer, Rgba},
+        software::{Bitmap, PictureSource, paint_with_pictures},
+    };
+
+    struct Pictures {
+        items: [Picture; 2],
+        emoji: usize,
+        width: f64,
+    }
+    impl Bindings for Pictures {
+        fn text(
+            &self,
+            _: &DisplayLayer,
+            _: Frame,
+            _: Rgba,
+            _: Align,
+        ) -> Result<&[TextLine], Error> {
+            Ok(&[])
+        }
+        fn attachments(&self, _: &DisplayLayer) -> Result<&[Picture], Error> {
+            Ok(&self.items)
+        }
+        fn text_emoji(&self, _: &DisplayLayer) -> Result<usize, Error> {
+            Ok(self.emoji)
+        }
+        fn text_clip(&self, _: &DisplayLayer) -> Result<Option<Frame>, Error> {
+            Ok(Some(Frame {
+                width: self.width,
+                ..frame()
+            }))
+        }
+    }
+    impl PictureSource for Pictures {
+        fn pixels(
+            &self,
+            handle: u32,
+            draw: &mut dyn FnMut(Bitmap<'_>) -> Result<(), PaintError>,
+        ) -> Result<(), PaintError> {
+            let pixel = match handle {
+                1 => [255, 0, 0, 255],
+                2 => [0, 255, 0, 255],
+                _ => return Ok(()),
+            };
+            draw(Bitmap::new([pixel; 16 * 12].as_flattened(), 16, 12, 64).unwrap())
+        }
+    }
+
+    let (mut display, list) = text_display();
+    display.layers[0].clip.width = 7.;
+    let square = Picture {
+        handle: 1,
+        shape: BoxShape {
+            frame: frame(),
+            ..Default::default()
+        },
+        image: frame(),
+        time: 0.,
+        opacity: 0.5,
+        tint: None,
+        grows: 1.,
+    };
+    let mut pictures = Pictures {
+        items: [
+            square,
+            Picture {
+                handle: 2,
+                opacity: 1.,
+                ..square
+            },
+        ],
+        emoji: 1,
+        width: 4.,
+    };
+    let draw = |pictures: &Pictures| {
+        paint_with_pictures(
+            surface(2.),
+            list,
+            RuntimeFrame {
+                display: &display,
+                resources: pictures,
+            },
+            Some(&Letters),
+            pictures,
+        )
+    };
+    for tint in [None, Some(0x0000ffff)] {
+        pictures.items[0].tint = tint;
+        let painted = draw(&pictures).unwrap();
+        for row in painted.bgra().chunks_exact(64) {
+            for (x, pixel) in row.chunks_exact(4).enumerate() {
+                let expected = match x {
+                    0..8 => [32, 128, 0, 160],
+                    8..14 => [0, 128, 0, 128],
+                    _ => [0; 4],
+                };
+                assert_eq!(pixel, expected, "at {x}, tint {tint:?}");
+            }
+        }
+    }
+    pictures.width = 0.;
+    assert!(
+        draw(&pictures)
+            .unwrap()
+            .bgra()
+            .iter()
+            .all(|&channel| channel == 0)
+    );
+    pictures.width = 4.;
+    pictures.items[1].handle = 3;
+    assert_eq!(
+        draw(&pictures).err(),
+        Some(PaintError::Unsupported("missing picture"))
+    );
+    pictures.items[0].opacity = f32::NAN;
+    assert_eq!(
+        draw(&pictures).err(),
+        Some(PaintError::Invalid(Error::Geometry))
+    );
+    pictures.emoji = 3;
+    assert_eq!(
+        draw(&pictures).err(),
+        Some(PaintError::Invalid(Error::Index))
+    );
 }
 
 #[test]
