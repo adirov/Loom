@@ -220,6 +220,10 @@ fn block_shift(free: f64, alignment: Align, smooth: bool) -> f64 {
 }
 
 impl TextRequest<'_> {
+    pub fn changes_content(&self) -> bool {
+        self.properties.iter().any(|p| p.key == 149 && p.action.is_none())
+    }
+
     pub fn content_transition(&self) -> &str {
         match self.properties.iter().rev().find(|p| p.key == 149 && p.action.is_none()).map(|p| p.value) {
             Some(Value::String(id)) => self.values.string(id).unwrap_or_default(),
@@ -320,6 +324,11 @@ impl TextBands {
         }
     }
 
+    pub fn shift(&mut self, [x, y]: [f64; 2]) {
+        self.sides = self.sides.map(|side| side + x);
+        self.cuts.iter_mut().for_each(|cut| *cut += y);
+    }
+
     pub fn frame(&self, lines: &std::ops::Range<usize>) -> Option<Frame> {
         let [left, right] = self.sides;
         let (top, bottom) = self.cuts.get(lines.start).zip(self.cuts.get(lines.end))?;
@@ -332,6 +341,17 @@ pub struct Decorations {
     quotes: Vec<QuoteBox>,
     backgrounds: Vec<TextBackground>,
     spoilers: Vec<Frame>,
+}
+
+impl Decorations {
+    pub fn shift(&mut self, [x, y]: [f64; 2]) {
+        let quotes = self.quotes.iter_mut().map(|quote| &mut quote.frame);
+        let backgrounds = self.backgrounds.iter_mut().map(|background| &mut background.frame);
+        for frame in quotes.chain(backgrounds).chain(&mut self.spoilers) {
+            frame.x += x;
+            frame.y += y;
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

@@ -321,7 +321,7 @@ final class LoomRippleLayer: CALayer {
         ripple.wave.fillColor = color
         ripple.addSublayer(ripple.wave)
         let layers = host.sublayers ?? []
-        let index = layers.firstIndex { !Renderer.isUnderlay($0) } ?? layers.count
+        let index = layers.firstIndex { !LoomLayerOrder.isUnderlay($0) } ?? layers.count
         host.insertSublayer(ripple, at: UInt32(index))
         (host as? LoomLayer)?.hasRipples = true
         let grow = CABasicAnimation("transform.scale", from: 0.0, to: 1.0, seconds: growDuration, curve: growCurve)

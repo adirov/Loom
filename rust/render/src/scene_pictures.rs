@@ -1,5 +1,6 @@
 use crate::{
     Frame,
+    geometry::Edges,
     list::{Error, Revision},
     runtime::Snapshot,
     turns::OpenTurns,
@@ -326,6 +327,7 @@ impl ScenePictures {
                 }
             } else {
                 let mut turns = OpenTurns::default();
+                let window = Edges { left: 0., top: 0., right: snapshot.viewport.width, bottom: snapshot.viewport.height };
                 let mut containers = None;
                 if !scene.shaders.is_empty() || self.fills_active {
                     self.fills.begin(snapshot.session);
@@ -337,7 +339,7 @@ impl ScenePictures {
                 }
                 turns.enter(scene, index);
                 if let Step::Shader { shell, shader } = cmd.step {
-                    let magnitude = turns.scale(scene, snapshot.layout, scale);
+                    let magnitude = turns.scale(scene, snapshot.layout, window, scale);
                     let program = scene.shaders.get(shader as usize).ok_or(Error::Index)?;
                     let size = [shell.frame.width, shell.frame.height];
                     let atlas = program
@@ -388,7 +390,7 @@ impl ScenePictures {
                 if self.leaves_files && DocumentScene::needs_files(snapshot.session, cmd.instance as usize) {
                     continue;
                 }
-                let magnitude = turns.scale(scene, snapshot.layout, scale);
+                let magnitude = turns.scale(scene, snapshot.layout, window, scale);
                 let Some([width, height]) = dimensions(frame, magnitude) else {
                     continue;
                 };

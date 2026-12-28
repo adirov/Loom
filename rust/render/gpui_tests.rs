@@ -955,6 +955,15 @@ fn glass_programs_and_software_fallbacks_follow_the_surface() {
 
 #[test]
 fn unchanged_revisions_preserve_the_same_frame_and_buffers() {
+    struct Counted<'a>(&'a std::cell::Cell<u32>);
+
+    impl From<Counted<'_>> for Input<'static> {
+        fn from(input: Counted<'_>) -> Self {
+            input.0.set(input.0.get() + 1);
+            DisplayList::default().into()
+        }
+    }
+
     let mut p = Presenter::default();
     let fixture = Fixture::read(PAINT);
     let surface = Surface {
@@ -969,6 +978,10 @@ fn unchanged_revisions_preserve_the_same_frame_and_buffers() {
         resources: 1,
     };
     assert_eq!(p.update(surface, rev, fixture.list()), Ok(Damage::Full));
+    let conversions = std::cell::Cell::new(0);
+    assert_eq!(p.update(surface, rev, Counted(&conversions)), Ok(Damage::None));
+    assert_eq!(p.update(Surface { scale: 0., ..surface }, rev, Counted(&conversions)), Err(Error::Surface));
+    assert_eq!(conversions.get(), 0);
     let scene = p.scene.as_ref().unwrap().clone();
     let retained = scene.frame.as_ref().unwrap();
     for _ in 0..10_000 {
@@ -1192,7 +1205,9 @@ fn damage_contains_every_changed_pixel_of_text_outlines_and_gradient_stops() {
             else {
                 panic!("change {i}: {damage:?}")
             };
+            DAMAGE_CHECKS.set(0);
             let image = capture.render(revision, fixture.list()).unwrap().unwrap();
+            assert_eq!(DAMAGE_CHECKS.get(), 0);
             let mut count = 0;
             for (x, y, pixel) in image.enumerate_pixels() {
                 if previous.get_pixel(x, y) != pixel {

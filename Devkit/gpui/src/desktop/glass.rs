@@ -20,16 +20,57 @@ const MAX_GLYPH_SCRATCH: usize = 64;
 const MAX_CACHED_GLYPHS: usize = 256;
 const MAX_CACHED_GLYPH_BYTES: usize = 256 * 1024;
 
+type PlacedLens = Option<([u32; 3], Option<Rc<BackdropEffect>>)>;
+
 #[derive(Clone)]
 pub struct Glass {
     program: Rc<[u8]>,
     pub effect: Rc<BackdropEffect>,
+    opacity_bits: u32,
+    placed: Rc<RefCell<PlacedLens>>,
 }
 
 impl Glass {
+    fn new(program: Rc<[u8]>, effect: Rc<BackdropEffect>) -> Self {
+        Self {
+            program,
+            effect,
+            opacity_bits: 1_f32.to_bits(),
+            placed: Rc::new(RefCell::new(None)),
+        }
+    }
+
     pub(super) fn with_content(program: &[u8]) -> Option<Self> {
         let effect = Rc::new(crate::glass::decode_transient(program)?);
-        Some(Self { program: Rc::from(program), effect })
+        Some(Self::new(Rc::from(program), effect))
+    }
+
+    pub(super) fn place(
+        &self,
+        key: [u32; 3],
+        build: impl FnOnce(&BackdropEffect) -> Option<BackdropEffect>,
+    ) -> Option<Self> {
+        let mut slot = self.placed.borrow_mut();
+        let effect = match slot.as_ref() {
+            Some((saved, cached)) if *saved == key => cached.clone(),
+            _ => {
+                let built = build(&self.effect).map(Rc::new);
+                *slot = Some((key, built.clone()));
+                built
+            }
+        }?;
+        Some(Self {
+            program: self.program.clone(),
+            effect,
+            opacity_bits: self.opacity_bits,
+            placed: Rc::new(RefCell::new(None)),
+        })
+    }
+
+    pub(super) fn replace_effect(&mut self, effect: Rc<BackdropEffect>, factor: f32) {
+        self.effect = effect;
+        self.opacity_bits = (f32::from_bits(self.opacity_bits) * factor).to_bits();
+        self.placed = Rc::new(RefCell::new(None));
     }
 
     pub fn painted(&self, scale: f32) -> Option<Bounds<Pixels>> {
@@ -49,7 +90,9 @@ impl Glass {
 
 impl PartialEq for Glass {
     fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.effect, &other.effect) || self.program == other.program
+        (Rc::ptr_eq(&self.effect, &other.effect) || self.program == other.program)
+            && self.effect.bounds == other.effect.bounds
+            && self.opacity_bits == other.opacity_bits
     }
 }
 
@@ -64,10 +107,7 @@ struct CachedProgram {
 
 impl CachedProgram {
     fn glass(&self) -> Glass {
-        Glass {
-            program: self.program.clone(),
-            effect: self.effect.clone(),
-        }
+        Glass::new(self.program.clone(), self.effect.clone())
     }
 }
 
@@ -202,7 +242,7 @@ impl ProgramCache {
                 bytes: cost,
             });
         }
-        Some(Glass { program, effect })
+        Some(Glass::new(program, effect))
     }
 }
 

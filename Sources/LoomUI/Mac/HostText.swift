@@ -138,6 +138,27 @@ extension LoomHostTextContentFilter {
 }
 
 extension TextBox {
+    func hasSameHostInk(as other: TextBox) -> Bool {
+        guard key.host != nil, other.key.host != nil, key.smooth == other.key.smooth,
+              paletteIdentity == other.paletteIdentity, hostContentFilter?.id == other.hostContentFilter?.id,
+              hostDecoration == nil, other.hostDecoration == nil, quotes.isEmpty, other.quotes.isEmpty,
+              spoilers.isEmpty, other.spoilers.isEmpty, piece == nil, other.piece == nil,
+              size == other.size, origins == other.origins, string == other.string, hostGlyphInk == other.hostGlyphInk,
+              backgroundFills.elementsEqual(other.backgroundFills, by: ==), fills.elementsEqual(other.fills, by: ==),
+              hostLineFills.elementsEqual(other.hostLineFills, by: { $0.elementsEqual($1, by: ==) }) else { return false }
+        return lines.elementsEqual(other.lines) { a, b in
+            a === b || a.glyphRuns.elementsEqual(b.glyphRuns) { lhs, rhs in
+                guard lhs.glyphCount == rhs.glyphCount, lhs.attributes == rhs.attributes,
+                      CTRunGetTextMatrix(lhs) == CTRunGetTextMatrix(rhs), CTRunGetStatus(lhs) == CTRunGetStatus(rhs) else { return false }
+                var glyphs = [CGGlyph](repeating: 0, count: lhs.glyphCount), positions = [CGPoint](repeating: .zero, count: lhs.glyphCount)
+                var nextGlyphs = glyphs, nextPositions = positions
+                lhs.read(&glyphs, &positions)
+                rhs.read(&nextGlyphs, &nextPositions)
+                return glyphs == nextGlyphs && positions == nextPositions
+            }
+        }
+    }
+
     func drawHostRun(_ run: CTRun, at origin: CGPoint, range: CFRange? = nil, in ctx: CGContext) {
         let range = range ?? CFRange(location: 0, length: CTRunGetGlyphCount(run))
         ctx.textPosition = origin

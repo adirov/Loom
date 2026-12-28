@@ -444,7 +444,7 @@ final class GPUIMirrorShapesTests: XCTestCase {
         for dark in [false, true] {
             view.appearance = NSAppearance.loom(dark: dark)
             XCTAssertEqual(layer.isHostDark, dark)
-            XCTAssertEqual(Renderer.lightness(layer.hostWindowBackground) < 0.5, dark)
+            XCTAssertEqual(LoomGlassSpecPolicy.lightness(layer.hostWindowBackground) < 0.5, dark)
         }
         for mode in [NSVisualEffectView.BlendingMode.withinWindow, .behindWindow] {
             view.blendingMode = mode

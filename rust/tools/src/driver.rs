@@ -232,12 +232,12 @@ pub fn run_with_captures(
                 runner,
             };
             let json = args.iter().any(|s| s == "--json");
-            let result = (|| {
+            let test = |fonts| {
                 let mut options = OPTIONS.to_vec();
                 options.extend(["--filter", "--scenario"]);
                 let parsed = Arguments::parse("test", args, &options, &[])?;
                 parsed.require("test", 1..=1)?;
-                let configured = parsed.runtime_environment()?;
+                let configured = parsed.runtime_environment()?.measured_with(fonts);
                 let path = crate::files::screen(configured.root.as_deref(), parsed.words[0])
                     .ok_or_else(|| format!("screen or path not found: {}", parsed.words[0]))?;
                 runner::run(
@@ -246,8 +246,8 @@ pub fn run_with_captures(
                     parsed.values.get("--filter").copied(),
                     parsed.values.get("--scenario").copied(),
                 )
-            })();
-            match result {
+            };
+            measured(&|fonts| match test(fonts) {
                 Ok(report) => {
                     println!(
                         "{}",
@@ -271,7 +271,7 @@ pub fn run_with_captures(
                     }
                     ExitCode::FAILURE
                 }
-            }
+            })
         }
         [cmd, args @ ..] if cmd == "skin-check" => {
             let Some(opts) = crate::skin::Options::parse(args) else {

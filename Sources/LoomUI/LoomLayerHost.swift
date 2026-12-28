@@ -11,7 +11,7 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
     public let layer: LoomLayerHostRootLayer
     public private(set) var runtime: LoomRuntime
     public var textSystem: TextSystem { pipeline.textSystem }
-    public var layoutEngine: LayoutEngine { pipeline.layoutEngine }
+    public var layoutEngine: LoomHostLayout { pipeline.layoutEngine }
     public var onEmit: ((String, [Value]) -> Void)?
     public var onUpdate: (() -> Void)?
     public var onIntrinsicSizeChange: ((CGSize) -> Void)?
@@ -277,7 +277,7 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
         let pass = cycle.pass(force: force, needsLayout: result.needsLayout, removes: !result.removed.isEmpty, size: size, contentFrame: content.frame,
                               animation: result.animation, structuralAnimation: structuralAnimation)
         if pass.laysOut {
-            layoutEngine.layout(runtime.root, in: size)
+            guard layoutEngine.placePage(runtime, in: size) else { return }
             runtime.endInsertions()
         }
         if pass.renders || !renderer.renderMotion(result.changed, root: runtime.root, moved: nil) {

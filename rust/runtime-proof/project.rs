@@ -859,7 +859,7 @@ impl Report {
                 return Err("invalid script length".into());
             }
             let pixel_grid = capture.is_some();
-            let window = |points: f64| if pixel_grid { (points * scale).round() / scale } else { points };
+            let window = |points: f64| if pixel_grid { f64::from((points as f32 * scale as f32).round() / scale as f32) } else { points };
             let mut size = Size {
                 width: window(*w),
                 height: window(*h),

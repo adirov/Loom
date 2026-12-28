@@ -1,6 +1,8 @@
 use super::*;
 use crate::{Binary as B, Intrinsic as I, Scalar as S, Unary as U};
 
+const MOST_INLINED: usize = 4096;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 enum FastOp {
@@ -33,12 +35,20 @@ enum FastOp {
     PowF,
     FmodF,
     ModF,
+    AddI,
+    MulI,
+    DivU,
+    RemU,
     Dot2,
     Length2,
     Distance2,
     Branch,
     Jump,
+    Gate,
+    Loop,
+    Clear,
     Fallback,
+    Eval,
     Sample,
     Return,
 }
@@ -126,6 +136,10 @@ fn lower_simple(op: &Op, pc: usize) -> Fast {
                 Kernel::Intrinsic(I::Pow, S::Float) => FastOp::PowF,
                 Kernel::Intrinsic(I::Fmod, S::Float) => FastOp::FmodF,
                 Kernel::Intrinsic(I::Mod, S::Float) => FastOp::ModF,
+                Kernel::Binary(B::Add, S::Int | S::Uint) => FastOp::AddI,
+                Kernel::Binary(B::Multiply, S::Int | S::Uint) => FastOp::MulI,
+                Kernel::Binary(B::Divide, S::Uint) => FastOp::DivU,
+                Kernel::Binary(B::Remainder, S::Uint) => FastOp::RemU,
                 _ => return fallback,
             };
             Fast { op: fop, dst: dst as u16, a: a as u16, b: b as u16, c: c as u16, d: 0 }
@@ -167,6 +181,10 @@ fn input_count(op: FastOp) -> usize {
         | FastOp::PowF
         | FastOp::FmodF
         | FastOp::ModF
+        | FastOp::AddI
+        | FastOp::MulI
+        | FastOp::DivU
+        | FastOp::RemU
         | FastOp::Length2 => 2,
         FastOp::ClampF | FastOp::MixF | FastOp::SmoothstepF | FastOp::FmaF => 3,
         FastOp::Dot2 | FastOp::Distance2 => 4,
@@ -384,8 +402,27 @@ fn returns_from_inside(body: &[Op], start: usize) -> bool {
     })
 }
 
+fn leaves(op: &Op) -> bool {
+    matches!(op, Op::Result | Op::Exit | Op::Skip)
+}
+
+fn flush(block: &mut Vec<Fast>, num_regs: usize, out: &mut Vec<Fast>) {
+    if !block.is_empty() {
+        optimize_block(block, num_regs, None);
+        out.append(block);
+    }
+}
+
+fn is_plain(code: &[Op], f: &Frame) -> bool {
+    match &code[f.body.clone()] {
+        [body @ .., Op::Result] => !body.iter().any(leaves),
+        _ => false,
+    }
+}
+
 fn compile_range(
     code: &[Op],
+    frames: &[Frame],
     range: Range<usize>,
     num_regs: usize,
     result: Range<usize>,
@@ -395,34 +432,53 @@ fn compile_range(
     let mut block = Vec::new();
     while pc < range.end {
         match code[pc] {
-            Op::Gate { .. } | Op::Exit | Op::Skip => return false,
-            Op::Loop { end, .. } => {
-                if !block.is_empty() {
-                    optimize_block(&mut block, num_regs, None);
-                    out.extend_from_slice(&block);
-                    block.clear();
+            Op::Exit | Op::Skip => return false,
+            Op::Gate { cond, yes, skip } => {
+                flush(&mut block, num_regs, out);
+                let gate = out.len();
+                out.push(Fast { op: FastOp::Gate, dst: 0, a: cond as u16, b: yes as u16, c: 0, d: 0 });
+                if !compile_range(code, frames, pc + 1..pc + 1 + skip, num_regs, result.clone(), out) {
+                    return false;
                 }
+                out[gate].dst = out.len() as u16;
+                pc += 1 + skip;
+            }
+            Op::Loop { end, .. } if !code[pc + 1..end].iter().any(leaves) => {
+                flush(&mut block, num_regs, out);
+                let start = out.len();
+                out.push(Fast { op: FastOp::Loop, dst: 0, a: pc as u16, b: 0, c: 0, d: 0 });
+                if !compile_range(code, frames, pc + 1..end, num_regs, result.clone(), out) {
+                    return false;
+                }
+                out[start].dst = out.len() as u16;
+                pc = end;
+            }
+            Op::Call { function, dst } if is_plain(code, &frames[function]) && out.len() < MOST_INLINED => {
+                let f = &frames[function];
+                flush(&mut block, num_regs, out);
+                let end = (f.result + f.width) as u16;
+                out.push(Fast { op: FastOp::Clear, dst: f.clear as u16, a: end, b: 0, c: 0, d: 0 });
+                if !compile_range(code, frames, f.body.start..f.body.end - 1, num_regs, result.clone(), out) {
+                    return false;
+                }
+                block.extend((0..f.width).map(|k| lower_simple(&Op::Store(dst + k, f.result + k, 1), pc)));
+                pc += 1;
+            }
+            Op::Loop { end, .. } => {
+                flush(&mut block, num_regs, out);
                 out.push(Fast { op: FastOp::Fallback, dst: 0, a: pc as u16, b: end as u16, c: 0, d: 0 });
                 pc = end;
             }
             Op::Branch { end, .. } if returns_from_inside(&code[pc + 1..end], pc + 1) => {
-                if !block.is_empty() {
-                    optimize_block(&mut block, num_regs, None);
-                    out.extend_from_slice(&block);
-                    block.clear();
-                }
+                flush(&mut block, num_regs, out);
                 out.push(Fast { op: FastOp::Fallback, dst: 0, a: pc as u16, b: end as u16, c: 0, d: 0 });
                 pc = end;
             }
             Op::Branch { cond, no, end } => {
-                if !block.is_empty() {
-                    optimize_block(&mut block, num_regs, None);
-                    out.extend_from_slice(&block);
-                    block.clear();
-                }
+                flush(&mut block, num_regs, out);
                 let branch_pos = out.len();
                 out.push(Fast { op: FastOp::Branch, dst: end as u16, a: cond as u16, b: 0, c: 0, d: pc as u16 });
-                if !compile_range(code, (pc + 1)..no, num_regs, result.clone(), out) {
+                if !compile_range(code, frames, (pc + 1)..no, num_regs, result.clone(), out) {
                     return false;
                 }
                 let jump_pos = if no < end {
@@ -433,7 +489,7 @@ fn compile_range(
                     None
                 };
                 let no_fast = out.len();
-                if !compile_range(code, no..end, num_regs, result.clone(), out) {
+                if !compile_range(code, frames, no..end, num_regs, result.clone(), out) {
                     return false;
                 }
                 let end_fast = out.len();
@@ -460,24 +516,26 @@ fn compile_range(
             }
         }
     }
-    if !block.is_empty() {
-        optimize_block(&mut block, num_regs, None);
-        out.extend_from_slice(&block);
-    }
+    flush(&mut block, num_regs, out);
     out.len() <= u16::MAX as usize
 }
 
-pub(super) fn compile(code: &[Op], entry: &Frame, num_regs: usize) -> Option<Arc<[Fast]>> {
+pub(super) fn compile(code: &[Op], frames: &[Frame], num_regs: usize) -> Option<Arc<[Fast]>> {
+    let entry = frames.last()?;
     if num_regs > u16::MAX as usize || code.len() > u16::MAX as usize || entry.body.is_empty() {
         return None;
     }
     let mut out = Vec::with_capacity(entry.body.len());
-    if !compile_range(code, entry.body.clone(), num_regs, entry.result..entry.result + entry.width, &mut out) {
+    if !compile_range(code, frames, entry.body.clone(), num_regs, entry.result..entry.result + entry.width, &mut out) {
         return None;
     }
     for step in &mut out {
-        if step.op == FastOp::Fallback && matches!(code[step.a as usize], Op::Sample(..)) {
-            step.op = FastOp::Sample
+        if step.op == FastOp::Fallback {
+            match code[step.a as usize] {
+                Op::Sample(..) => step.op = FastOp::Sample,
+                Op::Eval(..) => step.op = FastOp::Eval,
+                _ => {}
+            }
         }
     }
     Some(out.into())
@@ -509,17 +567,17 @@ fn run_fallback<const N: usize>(
 #[inline(never)]
 pub(super) fn run_fast<const N: usize>(
     fast: &[Fast],
+    range: Range<usize>,
     code: &[Op],
-    entry_end: usize,
     frames: &[Frame],
     r: &mut [Lanes<N>],
     flow: &mut Flow,
     sample: &mut Sampler<'_>,
 ) {
     let active = flow.active;
-    let mut pc = 0usize;
-    let len = fast.len();
-    while pc < len {
+    let entry_end = frames[frames.len() - 1].body.end;
+    let mut pc = range.start;
+    while pc < range.end {
         let s = fast[pc];
         pc += 1;
         let dst = s.dst as usize;
@@ -631,11 +689,11 @@ pub(super) fn run_fast<const N: usize>(
             }
             FastOp::FloorF => {
                 let x = r[a];
-                r[dst] = std::array::from_fn(|i| x[i].floor());
+                r[dst] = std::array::from_fn(|i| math::floor(x[i]));
             }
             FastOp::FractF => {
                 let x = r[a];
-                r[dst] = std::array::from_fn(|i| x[i] - x[i].floor());
+                r[dst] = std::array::from_fn(|i| x[i] - math::floor(x[i]));
             }
             FastOp::ExpF => {
                 let x = r[a];
@@ -655,7 +713,23 @@ pub(super) fn run_fast<const N: usize>(
             }
             FastOp::ModF => {
                 let (x, y) = (r[a], r[b]);
-                r[dst] = std::array::from_fn(|i| x[i] - y[i] * (x[i] / y[i]).floor());
+                r[dst] = std::array::from_fn(|i| x[i] - y[i] * math::floor(x[i] / y[i]));
+            }
+            FastOp::AddI => {
+                let (x, y) = (r[a].map(f32::to_bits), r[b].map(f32::to_bits));
+                r[dst] = std::array::from_fn(|i| f32::from_bits(x[i].wrapping_add(y[i])));
+            }
+            FastOp::MulI => {
+                let (x, y) = (r[a].map(f32::to_bits), r[b].map(f32::to_bits));
+                r[dst] = std::array::from_fn(|i| f32::from_bits(x[i].wrapping_mul(y[i])));
+            }
+            FastOp::DivU => {
+                let (x, y) = (r[a].map(f32::to_bits), r[b].map(f32::to_bits));
+                r[dst] = std::array::from_fn(|i| f32::from_bits(x[i].checked_div(y[i]).unwrap_or(x[i])));
+            }
+            FastOp::RemU => {
+                let (x, y) = (r[a].map(f32::to_bits), r[b].map(f32::to_bits));
+                r[dst] = std::array::from_fn(|i| f32::from_bits(x[i].checked_rem(y[i]).unwrap_or(0)));
             }
             FastOp::Dot2 => {
                 let (ax, ay, bx, by) = (r[a], r[b], r[c], r[s.d as usize]);
@@ -685,6 +759,31 @@ pub(super) fn run_fast<const N: usize>(
                 }
             }
             FastOp::Jump => pc = dst,
+            FastOp::Gate => {
+                let taken = active & flags(r[a]);
+                if if b != 0 { taken == 0 } else { taken == active } {
+                    pc = dst
+                }
+            }
+            FastOp::Loop => {
+                if let Op::Loop { at, start, count, step, .. } = code[a] {
+                    for k in 0..count {
+                        let value = start.wrapping_add((k as i32).wrapping_mul(step));
+                        r[at] = [f32::from_bits(value as u32); N];
+                        run_fast(fast, pc..dst, code, frames, r, flow, sample);
+                    }
+                }
+                pc = dst
+            }
+            FastOp::Clear => r[dst..a].fill([0.; N]),
+            FastOp::Eval => {
+                if let Op::Eval(k, dst, args) = code[a] {
+                    k.run(r, dst, args);
+                    if active != u32::MAX >> (32 - N) {
+                        k.masked(r, dst, args, active)
+                    }
+                }
+            }
             FastOp::Fallback => {
                 if !run_fallback(code, a..b, entry_end, frames, r, flow, sample) {
                     return;

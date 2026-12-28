@@ -1145,10 +1145,14 @@ impl<'doc> Page<'doc> {
     }
 
     pub fn needs_platform_pointer(&mut self, point: Point, press: bool) -> Result<bool> {
+        Ok(self.pointer_route(point, press)? == crate::controls::page::PointerRoute::Platform)
+    }
+
+    pub fn pointer_route(&mut self, point: Point, press: bool) -> Result<crate::controls::page::PointerRoute> {
         self.sync_controls()?;
         let interaction = self.interaction.as_mut().ok_or(Error::PageFault)?;
         let scene = interaction.view.scene().ok_or(Error::PageFault)?;
-        Ok(scene.needs_platform_pointer(&self.session, point, press))
+        Ok(scene.pointer_route(&self.session, point, press))
     }
 
     pub fn control_hit(&mut self, point: Point) -> Result<Option<crate::controls::hit::Hit>> {
@@ -1309,6 +1313,18 @@ impl<'doc> Page<'doc> {
             }
             None
         })
+    }
+
+    pub fn scroll_frame(&mut self, instance: u32, slide: Option<Scroll>) -> Result<Option<crate::model::Frame>> {
+        self.layout.follow_page();
+        let Some(scroll) = self.layout.element(instance as usize) else { return Ok(None) };
+        let tree = &self.layout.layout.tree;
+        let mut path = std::iter::successors(Some(scroll), |&e| Some(tree.n(e).parent).filter(|&e| e != crate::layout::tree::NIL));
+        if self.layout.tilts.is_empty() && !path.any(|e| crate::controls::page::moves_content(&self.layout, e)) {
+            return Ok(Some(self.layout.frame_after(scroll, slide)));
+        }
+        self.sync_controls()?;
+        Ok(self.interaction.as_ref().and_then(|state| state.view.slid_frame(instance, slide)))
     }
 
     pub fn text_hit(&mut self, point: Point) -> Result<Option<crate::controls::hit::Hit>> {
@@ -2245,6 +2261,22 @@ impl<'doc> Page<'doc> {
         Ok(crate::controls::keyboard::FocusOrder::step(
             scene.focus_order, scene.focus_left_out, current, forward,
         ))
+    }
+
+    pub fn tab_reveal(&mut self, at: u32) -> Result<Vec<(u32, f64)>> {
+        self.sync_controls()?;
+        let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
+        let mut scene = state.view.scene().ok_or(Error::PageFault)?;
+        let mut steps = Vec::new();
+        scene.reveal_focus(at, |_, scroll, delta| steps.push((scroll, delta)));
+        Ok(steps)
+    }
+
+    pub fn tab_ring(&mut self, at: u32) -> Option<crate::controls::focus::Ring> {
+        self.sync_controls().ok()?;
+        let scene = self.interaction.as_mut()?.view.scene()?;
+        let corner = scene.targets.get(at as usize)?.corner_radius;
+        scene.ring(at, corner, |index| scene.focus_frame(index))
     }
 
     pub fn focused_identity(&mut self) -> Option<crate::identity::InstanceId> {

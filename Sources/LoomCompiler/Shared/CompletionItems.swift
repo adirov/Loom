@@ -21,24 +21,17 @@ public struct LoomCompletionItem: Equatable {
     }
 
     public let label, insert: String
-    public let detail: String
-    public let kind: Kind
+    public let detail: String, kind: Kind
     public let signature, summary: String
-    public let access: LoomAccess?
-    public let permission: String?
-    public let doc: LoomDocEntry?
+    public let access: LoomAccess?, permission: String?, doc: LoomDocEntry?
     public let retriggerCompletion: Bool
 
     public init(label: String, insert: String, detail: String, kind: Kind, signature: String? = nil, summary: String? = nil, access: LoomAccess? = nil, permission: String? = nil, doc: LoomDocEntry? = nil, retriggerCompletion: Bool = false) {
-        self.label = label
-        self.insert = insert
-        self.detail = detail
+        (self.label, self.insert, self.detail) = (label, insert, detail)
         self.kind = kind
         self.signature = signature ?? label
         self.summary = summary ?? detail
-        self.access = access
-        self.permission = permission
-        self.doc = doc
+        (self.access, self.permission, self.doc) = (access, permission, doc)
         self.retriggerCompletion = retriggerCompletion
     }
 }
@@ -48,15 +41,11 @@ public enum LoomBrowserFilter: String, Equatable, CaseIterable {
 }
 
 public struct LoomBrowserSection: Equatable {
-    public let title: String
-    public let libraryName: String?
-    public let imported: Bool
+    public let title: String, libraryName: String?, imported: Bool
     public let items: [LoomDocEntry]
 
     public init(title: String, libraryName: String? = nil, imported: Bool = false, items: [LoomDocEntry]) {
-        self.title = title
-        self.libraryName = libraryName
-        self.imported = imported
+        (self.title, self.libraryName, self.imported) = (title, libraryName, imported)
         self.items = items
     }
 }

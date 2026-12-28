@@ -7,6 +7,11 @@ extension Operand {
 
     @inline(__always)
     func value(_ slots: [Value], _ locals: ValueBuffer, _ steps: inout Int) -> Value {
+        value(slots, &steps) { locals.at($0) }
+    }
+
+    @inline(__always)
+    func value(_ slots: [Value], _ steps: inout Int, local: (Int) -> Value?) -> Value {
         switch self {
         case let .constant(v): return v
         case let .slot(s): return s >= 0 && s < slots.count ? slots[s] : .null
@@ -15,9 +20,9 @@ extension Operand {
             let base = slots[s]
             if let v = f.read(value: base) { return v }
             return VM.chargedField(base, f, &steps)
-        case let .local(l): return locals.at(l) ?? .null
+        case let .local(l): return local(l) ?? .null
         case let .localField(l, f):
-            guard let base = locals.at(l) else { return .null }
+            guard let base = local(l) else { return .null }
             if let v = f.read(value: base) { return v }
             return VM.chargedField(base, f, &steps)
         }

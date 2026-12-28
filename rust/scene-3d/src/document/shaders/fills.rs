@@ -8,7 +8,7 @@ use loom_runtime::{
 use loom_shader_program::{
     Binary, Detail, Expr, Image, Input, Intrinsic, PathStep, Placement, Program, Quad, Scalar, Stmt, Type,
 };
-use std::{collections::HashMap, sync::{Arc, atomic::{AtomicU64, Ordering}}};
+use std::{collections::HashMap, sync::{Arc, atomic::{AtomicU64, Ordering}}, time::{Duration, Instant}};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct AtlasCell {
@@ -415,6 +415,8 @@ impl SourceKey {
         }
     }
 }
+
+const ALONE: Duration = Duration::from_micros(250);
 
 const STEPS: [Kind; 4] = [Kind::Fill, Kind::Color, Kind::Distortion, Kind::Layer];
 
@@ -1091,10 +1093,8 @@ impl DocumentFills {
         let mut pixels = vec![0; width * height * 4];
         let lines = height.div_ceil(down);
         let whole = cost.saturating_mul((width.div_ceil(across) * lines) as u64);
-        let workers = workers(busy.map_or(0, |busy| (whole as f64 * busy) as usize), lines);
-        let rows = lines.div_ceil(workers) * down;
         let spared = AtomicU64::new(0);
-        share(pixels.chunks_mut(rows * width * 4).enumerate(), workers, |(index, part)| {
+        let draw = |first: usize, part: &mut [u8], until: Option<Instant>| {
             let mut machine = machine.clone();
             let mut sampler = |image: Image, uv: [f32; 2], detail: Detail| match image {
                 Image::Layer => content(uv),
@@ -1102,7 +1102,11 @@ impl DocumentFills {
                 _ => sampled(shader, pictures, before, image, uv, detail),
             };
             for (line, pixels) in part.chunks_mut(down * width * 4).enumerate() {
-                let top = index * rows + line * down;
+                if until.is_some_and(|until| Instant::now() >= until) {
+                    spared.fetch_add(machine.spared(), Ordering::Relaxed);
+                    return line;
+                }
+                let top = (first + line) * down;
                 for start in (0..width).step_by(across) {
                     let column = |i: usize| start + i % across;
                     let row = |i: usize| top + i / across;
@@ -1129,7 +1133,24 @@ impl DocumentFills {
                 }
             }
             spared.fetch_add(machine.spared(), Ordering::Relaxed);
-        });
+            part.len().div_ceil(down * width * 4)
+        };
+        let (done, workers) = match busy {
+            Some(busy) => (0, workers((whole as f64 * busy) as usize, lines)),
+            None => {
+                let start = Instant::now();
+                let done = draw(0, &mut pixels, Some(start + ALONE));
+                let left = start.elapsed().as_nanos() as usize / done.max(1) * (lines - done);
+                (done, workers(left, lines - done))
+            }
+        };
+        let part = (lines - done).div_ceil(workers);
+        if part > 0 {
+            let parts = pixels[done * down * width * 4..].chunks_mut(part * down * width * 4);
+            share(parts.enumerate(), workers, |(index, pixels)| {
+                draw(done + index * part, pixels, None);
+            });
+        }
         let work = whole.saturating_sub(spared.into_inner()) as f64 / 16.;
         Some((FillImage { width, height, pixels: pixels.into() }, work))
     }
@@ -1265,18 +1286,24 @@ mod tests {
             instances: None,
             glyph_atlas: None,
         };
-        let draw = |busy| {
-            let mut fills = DocumentFills { remaining: 1024, ..Default::default() };
-            let machine = Machine::with_slopes(&program).unwrap();
-            fills.run_step(machine, 1 << 20, busy, &shader.arguments, &shader, [19, 25], [19., 25.], &FillPictures::default(), None, true).unwrap()
-        };
-        let ((one, one_work), (several, several_work)) = (draw(None), draw(Some(1.)));
-        assert_eq!(one.pixels, several.pixels);
-        assert_eq!(one_work, several_work);
-        for (at, pixel) in several.pixels.as_chunks::<4>().0.iter().enumerate() {
-            let (x, y) = (at % 19, at / 19);
-            assert_eq!(pixel[..2], [x, y].map(|k| ((k as f32 + 0.5) * 5.).round() as u8), "{x} {y}");
-            assert_eq!(pixel[2] as usize, (y / 2 * 2 + 1) * 10, "{x} {y}");
+        for [width, height] in [[19, 25], [512, 1025]] {
+            let draw = |busy| {
+                let mut fills = DocumentFills { remaining: 1 << 20, ..Default::default() };
+                let machine = Machine::with_slopes(&program).unwrap();
+                let size = [width as f64, height as f64];
+                fills.run_step(machine, 1 << 20, busy, &shader.arguments, &shader, [width, height], size, &FillPictures::default(), None, true).unwrap()
+            };
+            let (one, one_work) = draw(Some(0.));
+            for busy in [None, Some(1.)] {
+                let (several, several_work) = draw(busy);
+                assert!(one.pixels == several.pixels, "{width} {busy:?}");
+                assert_eq!(one_work, several_work);
+            }
+            for (at, pixel) in one.pixels.as_chunks::<4>().0.iter().enumerate() {
+                let (x, y) = (at % width, at / width);
+                assert_eq!(pixel[..2], [x, y].map(|k| ((k as f32 + 0.5) * 5.).round() as u8), "{x} {y}");
+                assert_eq!(pixel[2] as usize, ((y / 2 * 2 + 1) * 10).min(255), "{x} {y}");
+            }
         }
     }
     #[test]

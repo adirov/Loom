@@ -35,17 +35,14 @@ public final class LoomIconRaster {
 
     public static let shared = LoomIconRaster(byteLimit: 16 << 20, countLimit: 4096)
 
-    private static let black = CGColor.loomSRGB(red: 0, green: 0, blue: 0, alpha: 1)
-
+    fileprivate static let black = LoomVectorRender.color(0x000000ff)
     private let cache: LoomIconRasterCache<VectorPrepared>
 
     public init(byteLimit: Int, countLimit: Int) {
         self.cache = LoomIconRasterCache(byteLimit: byteLimit, countLimit: countLimit)
     }
 
-    public static func solidColor(_ content: VectorContent) -> UInt32? {
-        LoomIconRasterPolicy.solidColor(content)
-    }
+    public static func solidColor(_ content: VectorContent) -> UInt32? { LoomIconRasterPolicy.solidColor(content) }
 
     public func bitmap(_ vector: LoomVector, size: CGSize? = nil, scale: CGFloat) -> LoomIconBitmap? {
         let size = size ?? vector.size
@@ -81,7 +78,6 @@ public final class LoomIconRaster {
 public final class LoomIconDrawing {
     public let vector: LoomVector
     private let prepared: VectorPrepared
-    private static let black = CGColor.loomSRGB(red: 0, green: 0, blue: 0, alpha: 1)
 
     public init(_ vector: LoomVector) {
         self.vector = vector
@@ -95,7 +91,7 @@ public final class LoomIconDrawing {
             ctx.translateBy(x: 0, y: rect.minY + rect.maxY)
             ctx.scaleBy(x: 1, y: -1)
         }
-        LoomVectorRender.draw(vector, prepared, in: ctx, rect: rect, current: LoomIconDrawing.black, tint: nil)
+        LoomVectorRender.draw(vector, prepared, in: ctx, rect: rect, current: LoomIconRaster.black, tint: nil)
         ctx.restoreGState()
     }
 }

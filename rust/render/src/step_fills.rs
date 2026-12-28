@@ -214,7 +214,7 @@ impl StepFills {
     }
 }
 impl StepFills {
-    pub(super) fn steps(
+    pub fn steps(
         page: &Snapshot<'_, '_>,
         element: u32,
         frame: Frame,

@@ -356,17 +356,16 @@ final class LoomRustScrollBars {
 
     private func attach(_ index: Int, _ element: Element) {
         let holder = bars[index].holder
-        var frame = CGRect.zero
-        guard let last = page.lastLayer(of: element, frame: &frame), let parent = last.superlayer else { return holder.removeFromSuperlayer() }
+        guard let frame = page.shownFrame(of: element), let last = page.lastLayer(of: element), let parent = last.superlayer else { return holder.removeFromSuperlayer() }
         if holder.superlayer !== parent || bars[index].last != ObjectIdentifier(last) {
             LoomLayerTransaction.begin(animated: false)
             parent.insertSublayer(holder, above: last)
             LoomLayerTransaction.commit()
             bars[index].last = ObjectIdentifier(last)
         }
-        if holder.bounds.size != frame.size { holder.bounds.size = frame.size }
-        let place = parent.convert(frame.origin, from: root), origin = parent.bounds.origin
-        bars[index].place = CGPoint(x: place.x - origin.x, y: place.y - origin.y)
+        let place = parent.convert(frame, from: root), origin = parent.bounds.origin
+        if holder.bounds.size != place.size { holder.bounds.size = place.size }
+        bars[index].place = CGPoint(x: place.minX - origin.x, y: place.minY - origin.y)
         move(index)
     }
 

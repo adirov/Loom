@@ -6,9 +6,6 @@ import LoomAsepriteImport
 
 extension Codegen {
     static let camera2DKinds: Set<String> = ["follow", "fixed"]
-    static let camera2DLabels: Set<String> = ["smoothing", "deadZone", "lookAhead", "lookAheadSmoothing", "bounds", "zoom", "shake", "shakeDecay", "at"]
-    static let tilemapViewLabels: Set<String> = ["draw", "collide", "layer", "collidesWith", "friction", "scale"]
-    static let spriteViewLabels: Set<String> = ["clip", "flip", "speed", "playing", "scale"]
     static let pixelsLabels: Set<String> = ["palette", "size", "data"]
     static let spritesheetLabels: Set<String> = ["aseprite", "image", "frame", "columns", "margin", "spacing", "clips"]
     static let spriteClipLabels: Set<String> = ["frames", "fps", "holds", "loop", "next", "events"]
@@ -23,8 +20,8 @@ extension Codegen {
         case let .record(values):
             guard let c = values.first(where: { $0.0 == "case" }), case let .literal(.string(kind)) = c.1 else { return }
             guard Codegen.camera2DKinds.contains(kind) else { throw error(usage, loc) }
-            for (label, _) in values where label != "case" && label != "_0" && !Codegen.camera2DLabels.contains(label) {
-                throw unknownArgumentError("camera", label, allowed: Codegen.camera2DLabels, loc)
+            for (label, _) in values where label != "case" && label != "_0" && !LoomSyntax.camera2DLabels.contains(label) {
+                throw unknownArgumentError("camera", label, allowed: LoomSyntax.camera2DLabels, loc)
             }
         default:
             return
@@ -34,7 +31,7 @@ extension Codegen {
     mutating func gameView(_ name: String, _ args: [Arg], scope: Scope, loc: Location) throws -> [Prop] {
         let tilemap = name == "Tilemap"
         let keyword = tilemap ? "tilemap" : "spritesheet"
-        let allowed = tilemap ? Codegen.tilemapViewLabels : Codegen.spriteViewLabels
+        let allowed = tilemap ? LoomSyntax.tilemapViewLabels : LoomSyntax.spriteViewLabels
         var asset: Value?
         var fields: [(String, ExprAST)] = [("kind", .literal(.string(tilemap ? "tilemap" : "sprite")))]
         var scale = 1.0

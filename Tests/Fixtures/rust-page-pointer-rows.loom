@@ -2,13 +2,16 @@ state over = -1
 state picked = -1
 state activations = 0
 state phases = ""
-ScrollView {
-    List(spacing: 0) {
-        for i in range(200) key i {
-            Rect().frame(height: 40).id("row" + str(i)).tapOnPress(true)
-                .hoverColor("#ff0000").pressColor("#00ff00").pressScale(0.95).tooltip("Row")
-                .onPress { phases += pressed ? "down" : "up" }
-                .onHover { over = hovering ? i : -1 }.onTap { picked = i; activations += 1 }
-        }.rowHeight(40)
-    }
-}
+ZStack(alignment: .topLeading) {
+    ScrollView {
+        List(spacing: 0) {
+            for i in range(200) key i {
+                Rect().frame(height: 40).id("row" + str(i)).tapOnPress(true)
+                    .hoverColor("#ff0000").pressColor("#00ff00").pressScale(0.95).tooltip("Row")
+                    .onPress { phases += pressed ? "down" : "up" }
+                    .onHover { over = hovering ? i : -1 }.onTap { picked = i; activations += 1 }
+            }.rowHeight(40)
+        }
+    }.fillWidth().fillHeight()
+    Rect().fill("#4080ff").frame(width: 20, height: 10).scrollPath(offset: 0, at: [0, 200], y: [100, 0])
+}.fillWidth().fillHeight()

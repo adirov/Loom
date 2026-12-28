@@ -9,6 +9,7 @@ use loom_runtime::{
     session::Session,
 };
 use loom_tools::{
+    driver::run_with_captures,
     json,
     protocol::Fields,
     runner::{
@@ -17,7 +18,7 @@ use loom_tools::{
         run,
     },
 };
-use std::{cell::Cell, fs, path::PathBuf};
+use std::{cell::Cell, fs, path::PathBuf, process::ExitCode};
 
 const PAGE: &str = r#"
 VStack(align: .leading) {
@@ -234,4 +235,19 @@ fn a_page_measures_text_itself_with_the_fonts_of_the_host() {
         let outline = tree(&page.words(&[]), fonts).unwrap();
         assert!(outline.contains(&format!("\"{answer}\"")), "{call}: {outline}");
     }
+}
+
+#[test]
+fn the_tests_of_a_page_measure_with_the_fonts_of_the_host() {
+    let page = Page::new("tests");
+    let test = r#"test "letters" { expect(element("short").frame.width == 50) }"#;
+    fs::write(page.0.join("page.test.loom"), test).unwrap();
+    let words = [vec!["test".to_owned()], page.words(&[])].concat();
+    let passes = |fonts: Fonts| {
+        let measured = |run: &dyn Fn(Fonts) -> ExitCode| run(fonts);
+        let none = |_: &[String]| Err(String::new());
+        run_with_captures(&words, measured, none, none) == ExitCode::SUCCESS
+    };
+    assert!(!passes(Fonts::Fixed));
+    assert!(passes(WIDE));
 }

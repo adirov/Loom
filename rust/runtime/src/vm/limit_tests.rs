@@ -81,6 +81,29 @@ fn open(doc: Document<'static>) -> Result<Value> {
 }
 
 #[test]
+fn extrema_skip_missing_keys_with_or_without_a_call_frame() {
+    for (op, expected) in [(9, Value::Int(2)), (10, Value::Int(5))] {
+        for framed in [false, true] {
+            for (key, answer) in [(Local(0), expected), (Push(Value::Null), Value::Null)] {
+                let mut body = if framed { vec![Frame(2)] } else { vec![] };
+                body.push(key);
+                let first = if matches!(answer, Value::Null) { Value::Int(1) } else { Value::Null };
+                let input = vec![
+                    Push(first),
+                    Push(Value::Int(5)),
+                    Push(Value::Int(2)),
+                    List(3),
+                    Each(op, ExprId(1), 0),
+                ];
+                let doc = page(vec![input, body]);
+                let (result, _) = eval(&doc, Trust::Untrusted, &mut Budget::frame());
+                assert_eq!(result, Ok(answer));
+            }
+        }
+    }
+}
+
+#[test]
 fn an_expression_may_run_its_last_instruction_and_not_one_more() {
     for (trust, limit, calls) in [(Trust::Untrusted, 100_000, 1), (Trust::App, 4_000_000, 39)] {
         let doc = |more: usize| {

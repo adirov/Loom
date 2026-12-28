@@ -13,15 +13,21 @@ public extension LoomDocumentHost {
 }
 
 public extension LoomView {
+    var pageRightToLeft: Bool { layoutEngine.rightToLeft }
     func redactor() -> LoomRedactor { runtime.redactor() }
     func measurePage(in size: CGSize) -> CGSize {
         #if os(macOS) && !LOOM_PORTABLE
-        if size.height == .infinity, let measured = rustPage?.naturalSize(maxWidth: size.width) { return measured }
+        if let measured = rustPage?.naturalSize(maxWidth: size.width, maxHeight: size.height) { return measured }
         #endif
-        return layoutEngine.size(runtime.root, size)
+        return layoutEngine.measurePage(runtime, size)
     }
     func layoutPage(in size: CGSize) -> CGSize {
+        #if !LOOM_NO_SWIFT_ENGINE
         layoutEngine.layout(runtime.root, in: size)
+        #else
+        syncRustPage(.update)
+        _ = rustPage?.adoptOpeningFrames()
+        #endif
         return runtime.root.frame.size
     }
     @discardableResult func dispatchTap(on element: Element, arguments: [Value] = [], directInput: Bool = false) -> Bool {
@@ -203,7 +209,7 @@ public struct LoomPlacement {
     }
     #if os(macOS) && !LOOM_PORTABLE
     public var motionLayers: [(LoomPlatformLayer, CGFloat)] {
-        let drawn = view.rustPage?.isLive == true ? view.rustPage?.layers(of: [item])[identity] ?? [] : Renderer.topLayers(item)
+        let drawn = view.rustPage?.isLive == true ? view.rustPage?.layers(of: [item])[identity] ?? [] : LoomLayerOrder.topLayers(item)
         var layers: [(LoomPlatformLayer, CGFloat)] = drawn.compactMap { $0.superlayer == nil ? nil : ($0, 1) }
         for (id, control) in view.natives {
             guard let node = view.renderer.controls[id], node === item || node.isDescendant(of: item), let layer = control.view.layer else { continue }
@@ -350,6 +356,20 @@ public extension LoomListHost {
         let row = rows.count == location.count && rows.indices.contains(location.index) ? rows[location.index] : list.children.first { root.rowKey(of: $0) == .int(key) }
         guard let target = row?.leadingChild(id: location.id), root.isRendered(target) else { return nil }
         return target
+    }
+    func realizedRowPart(key: Int, last: Bool = false, matching matches: (Element) -> Bool) -> Element? {
+        guard let row = realizedRowElement(key: key) else { return nil }
+        return withExtendedLifetime(row) {
+            var part: Element?
+            row.forEachDescendant { if (last || part == nil) && matches($0) { part = $0 } }
+            #if os(macOS) && !LOOM_PORTABLE
+            if let part, root.showsRustRows {
+                part.renderObject = LoomRustPage.BorrowedLayer(row, part: part)
+                part.adoptSlot(part.frameInRoot(from: part.frame, pose: root.drawnPose), under: nil)
+            }
+            #endif
+            return part
+        }
     }
     func realizedRows<T>(_ items: ArraySlice<T>, id: KeyPath<T, AnyHashable>, key: (T) -> Int?) -> [AnyHashable: Element] {
         items.reduce(into: [:]) { rows, item in rows[item[keyPath: id]] = key(item).flatMap(realizedRowElement(key:)) }

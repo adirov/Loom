@@ -28,12 +28,8 @@ pub(super) fn submit(
     batch: &mut Batch<'_>,
     solid_clip: Option<super::Frame>,
 ) -> Result<(), Error> {
-    let leaving = frame.resources.departing_pictures();
-    for &(_, picture) in leaving.iter().filter(|p| p.0) {
-        batch.departing(picture)?;
-    }
     submit_page(frame, batch, solid_clip)?;
-    for &(_, picture) in leaving.iter().filter(|p| !p.0) {
+    for &picture in frame.resources.departing_pictures() {
         batch.departing(picture)?;
     }
     Ok(())

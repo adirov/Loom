@@ -1,4 +1,4 @@
-use super::{Shape, Stop, corners, keep_thin, media, rect, snapped, stage};
+use super::{Shape, Stop, corners, keep_thin, media, rect, replay::Pictures, snapped, stage};
 use crate::{
     desktop::image_cache::{FrameBuckets, mix_word, straight},
     gradient::{self, Eval, Sampler, SamplerBuilder},
@@ -456,6 +456,10 @@ impl Cache {
 
     pub(super) fn holds(&self, data: &Arc<RenderImage>) -> bool {
         self.entries.any_painted(|entry| Arc::ptr_eq(&entry.image, data))
+    }
+
+    pub(super) fn keep(&mut self, pictures: &Pictures) {
+        self.entries.keep(|entry| pictures.contains(&entry.image.id));
     }
 
     pub(super) fn sweep(&mut self, mut retire: impl FnMut(Arc<RenderImage>)) {

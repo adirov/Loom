@@ -64,7 +64,7 @@ extension LoomView {
         if refuseSwift("draw.projectedRow", id: projected.row.style.id) { return nil }
         let root = projected.runtime.root!, projection = projectionTheme(images: image), textSystem = TextSystem(theme: projection)
         (textSystem.sharedBoxes, textSystem.scale) = (nil, self.renderer.scale)
-        guard let size = LoomLazyTextFindSupport.place(root, width: width, with: LayoutEngine(measurer: textSystem)) else { return nil }
+        guard let size = LoomLazyTextFindSupport.place(projected.runtime, width: width, with: LoomHostLayout(measurer: textSystem)) else { return nil }
         let renderer = Renderer(theme: projection, offscreen: size)
         (renderer.scale, renderer.textSystem, renderer.flattenRows, renderer.flattenDrawnBoxes, renderer.createMargin, renderer.keepMargin) = (self.renderer.scale, textSystem, false, false, 32_768, 32_768)
         renderer.render(root, removed: [], animation: 0)

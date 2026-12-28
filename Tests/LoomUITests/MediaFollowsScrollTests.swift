@@ -165,15 +165,15 @@ final class MediaFollowsScrollTests: LoomUITestCase {
         let anchor = try XCTUnwrap(view.renderer.raised[ObjectIdentifier(scroll)])
         let content = try XCTUnwrap((scroll.renderObject as? ScrollLayer)?.content)
         XCTAssertNotEqual(anchor.origin, .zero)
-        XCTAssertTrue(Renderer.reaches(content, anchor.layer))
+        XCTAssertTrue(LoomLayerOrder.reaches(content, anchor.layer))
     }
 
     func testRectOfLayerlessMediaWithoutAContainerUsesItsShaderSource() throws {
         let view = try checkUncontainedMediaFrame(shaded: true)
         let source = try XCTUnwrap((view.element(id: "ancestor")?.renderObject as? LoomLayer)?.shader?.source)
         let content = try XCTUnwrap((view.firstScroll()?.renderObject as? ScrollLayer)?.content)
-        XCTAssertTrue(Renderer.reaches(content, source))
-        XCTAssertFalse(Renderer.reaches(content, view.renderer.root))
+        XCTAssertTrue(LoomLayerOrder.reaches(content, source))
+        XCTAssertFalse(LoomLayerOrder.reaches(content, view.renderer.root))
     }
 
     func testFollowedMediaLiveInTheScrollContainerAtContentCoordinates() throws {

@@ -84,6 +84,7 @@ pub(crate) fn is_module(file: &FileAst) -> bool {
         && file.handlers.is_empty()
         && file.sources.is_empty()
         && file.meta.is_empty()
+        && file.requirements.is_empty()
         && file.shaders.is_empty()
         && file.voxels.is_empty()
         && file.game_assets.is_empty()

@@ -13,6 +13,16 @@ struct ExternalGlassPress {
     let target: LoomTransform3D
     let start: Double
     let timing: LoomCurve?
+    let length: Double
+
+    init(_ element: Element, from: LoomTransform3D, to target: LoomTransform3D, start: Double, timing: LoomCurve?) {
+        (self.element, id, self.from, self.target, self.start, self.timing) = (element, element.style.id, from, target, start, timing)
+        let size = element.layerFrame.size, frame = Painter.glassFrame
+        let way = max(abs(from.m11 - target.m11) * size.width + abs(from.m41 - target.m41), abs(from.m22 - target.m22) * size.height + abs(from.m42 - target.m42))
+        length = timing.flatMap { timing in
+            stride(from: timing.duration, to: 0, by: -frame).first { Double(way) * abs(1 - timing.progress(at: $0 - frame)) > 0.05 }
+        } ?? 0
+    }
 
     static func supports(_ transform: LoomTransform3D) -> Bool {
         var planar = LoomTransform3D.identity
@@ -21,9 +31,7 @@ struct ExternalGlassPress {
             && [planar.m11, planar.m22, planar.m41, planar.m42].allSatisfy { Float($0).isFinite }
     }
 
-    func isMoving(at time: Double) -> Bool {
-        timing.map { time - start < $0.duration } == true
-    }
+    func isMoving(at time: Double) -> Bool { time - start < length }
 
     func transform(at time: Double) -> LoomTransform3D {
         guard let timing, isMoving(at: time) else { return target }
@@ -45,7 +53,7 @@ extension Painter {
         if target.isIdentity, curve == nil {
             externalGlassPresses[key] = nil
         } else {
-            externalGlassPresses[key] = ExternalGlassPress(element: element, id: element.style.id, from: from, target: target, start: now, timing: curve)
+            externalGlassPresses[key] = ExternalGlassPress(element, from: from, to: target, start: now, timing: curve)
         }
         loom_host_redraw()
     }
@@ -55,11 +63,9 @@ extension Painter {
         externalGlassPressTime = GlassClock.now()
         externalGlassPresses = externalGlassPresses.filter { _, press in
             guard let element = press.element, element.style.id == press.id, element === tabs?.group || canPressGlass(element, in: root) else { return false }
-            if !reducesMotion, press.isMoving(at: externalGlassPressTime) {
-                again(Self.glassFrame)
-                return true
-            }
-            return !press.target.isIdentity
+            let moves = !reducesMotion && press.isMoving(at: externalGlassPressTime)
+            if moves { again(Self.glassFrame) }
+            return moves || !press.target.isIdentity
         }
     }
 

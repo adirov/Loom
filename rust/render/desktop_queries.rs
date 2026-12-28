@@ -183,7 +183,7 @@ fn facts(query: &TextQuery<'_>) -> Result<TextFacts, Error> {
             0 => usize::MAX,
             limit => limit,
         };
-        let base = runs[0].face;
+        let base = runs.first().ok_or(Error::Index)?.face;
         let laid = desktop_rows::faces(&mut paragraphs, &text, runs, base, query.max_width, limit, cut)?;
         return Reader { laid: &laid, text: &text, request: None, is_one_line }.facts(query);
     }

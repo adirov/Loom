@@ -117,9 +117,7 @@ public enum LoomDocText {
     }
 
     public struct QueryTerm: Equatable {
-        public let text: String
-        public let weight: Double
-        public let phrase: Bool
+        public let text: String, weight: Double, phrase: Bool
     }
 
     public static func queryTerms(_ query: String) -> [QueryTerm] {
@@ -320,24 +318,17 @@ private struct Words {
 
 public final class LoomDocIndex {
     public struct Hit {
-        public let section: LoomDocSection
-        public let score: Double
-        public let parts: [Double]
+        public let section: LoomDocSection, score: Double, parts: [Double]
         public let matched: Set<String>
     }
 
     struct Posting {
-        let section: Int32
-        let weight: Float
+        let section: Int32, weight: Float
     }
 
     public let sections: [LoomDocSection]
-    let positions: [String: Int]
-    let postings: [String: [Posting]]
-    let inverse: [String: Double]
-    let vocabulary: [String: [[UInt8]]]
-    let surface: [String: [([UInt8], String)]]
-    let heads: [[String]]
+    let positions: [String: Int], postings: [String: [Posting]], inverse: [String: Double]
+    let vocabulary: [String: [[UInt8]]], surface: [String: [([UInt8], String)]], heads: [[String]]
     let symbols: [Set<String>]
 
     public init(_ input: [LoomDocSection]) {
@@ -386,16 +377,12 @@ public final class LoomDocIndex {
             if let first = term.first { vocabulary[String(first), default: []].append(Array(term.utf8)) }
         }
         self.sections = unique
-        self.positions = positions
-        self.postings = postings
-        self.inverse = inverse
+        (self.positions, self.postings, self.inverse) = (positions, postings, inverse)
         var surface: [String: [([UInt8], String)]] = [:]
         for (raw, stem) in words.forms {
             if let first = String(decoding: raw, as: UTF8.self).first { surface[String(first), default: []].append((raw, stem)) }
         }
-        self.vocabulary = vocabulary
-        self.surface = surface
-        self.heads = heads
+        (self.vocabulary, self.surface, self.heads) = (vocabulary, surface, heads)
         self.symbols = symbols
     }
 
@@ -583,9 +570,7 @@ public final class LoomDocIndex {
         }
         guard !prefix.isEmpty else { return line.prefix(1) }
         let piece = prefix.lastIndex(where: \.isWhitespace).map { prefix[...$0] } ?? prefix
-        if line[piece.endIndex...].hasPrefix("```"), !piece.dropLast().isEmpty {
-            return piece.dropLast()
-        }
+        if line[piece.endIndex...].hasPrefix("```"), !piece.dropLast().isEmpty { return piece.dropLast() }
         return piece
     }
 

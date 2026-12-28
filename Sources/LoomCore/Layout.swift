@@ -1,28 +1,14 @@
 import LoomGeometry
 
-public final class LayoutEngine {
-    public let measurer: TextMeasurer
-    public private(set) var measureCount = 0
-    package private(set) var alternativeSwitchCount = 0
+public final class LayoutEngine: LoomLayoutState {
     public private(set) var placeCount = 0
     public private(set) var arrangeCount = 0
     public private(set) var moveCount = 0
-    public var scale: CGFloat = 2
-    public var interfaceScale: CGFloat = 1
-    public var fractionalFrames = false
-    public var visibleResizeOnly = false
-    public var visibleReflowOnly = false
-    public var resizeMargin: CGFloat = 250
-    public var rightToLeft = false
     private var activeScrollV: (scroll: Element, viewport: CGFloat)? = nil
     private var activeScrollH: (scroll: Element, viewport: CGFloat)? = nil
-    private var deferredResize: [Element] = []
-    public var holdsHiddenPages = false
     var hiddenPagesWithScrollWork: [Element] = []
     private var parkedPagers: [ElementLink] = []
     private var parkedPagerIDs: Set<ObjectIdentifier> = []
-
-    public var hasDeferredResize: Bool { !deferredResize.isEmpty }
 
     static let movedLimit = 32
     private var movesRecorded = false
@@ -91,15 +77,9 @@ public final class LayoutEngine {
         return false
     }
 
-    private func revisitDeferredStacks() {
-        for e in deferredResize where e.kind == .vstack && !e.needsLayout {
-            e.needsLayout = true
-            var p = e.parent
-            while let a = p, !a.subtreeNeedsLayout {
-                a.subtreeNeedsLayout = true
-                p = a.parent
-            }
-        }
+    func deferRow(_ row: Element, in list: Element, place: Bool = true) {
+        if place { (row.needsLayout, row.subtreeNeedsLayout) = (true, true) }
+        markDeferred(list)
     }
 
     struct ResizeAnchor {
@@ -177,13 +157,19 @@ public final class LayoutEngine {
         return LoomRuntime.baselineReachable(e)
     }
 
-    public init(measurer: TextMeasurer) { self.measurer = measurer }
-
     package var pageSize: ((Element, CGSize, StaticString) -> CGSize?)?
+    package func measurePage(_ runtime: LoomRuntime, _ limit: CGSize) -> CGSize { size(runtime.root, limit) }
+    package func placePage(_ runtime: LoomRuntime, in size: CGSize) -> Bool {
+        layout(runtime.root, in: size)
+        return true
+    }
+
     public func layout(_ root: Element, in size: CGSize) {
         if pageSize?(root, size, #function) != nil { return }
         startPass()
-        if visibleResizeOnly, !deferredResize.isEmpty { revisitDeferredStacks() }
+        if visibleResizeOnly, !deferredResize.isEmpty {
+            for e in deferredResize where e.kind == .vstack && !e.needsLayout { requirePlacement(e) }
+        }
         holdHiddenPages(root)
         if holdsHiddenPages { revealPendingPagerPages(in: root) }
         if root.boundaryCount > 0 { relayoutBoundaries(root) }
@@ -795,8 +781,7 @@ public final class LayoutEngine {
         let margin = e.storedStyle.margin
         let top = e.storedStyle.padding.top + (margin?.top ?? 0)
         switch e.kind {
-        case .text:
-            return measurer.firstBaseline(e).map { $0 + top }
+        case .text: return measurer.firstBaseline(e).map { $0 + top }
         case .textField:
             let frameHeight = max(0, size.height - (margin?.vertical ?? 0))
             return measurer.fieldBaseline(e, height: frameHeight).map { $0 + (margin?.top ?? 0) }
@@ -936,10 +921,8 @@ public final class LayoutEngine {
                 }
             }
             return stack(e, inner, vertical: true, spacing: spacing, place: place, origin: origin, range: &range)
-        case .list:
-            return list(e, inner, place: place, origin: origin)
-        case .hlist:
-            return list(e, inner, place: place, origin: origin, horizontal: true)
+        case .list: return list(e, inner, place: place, origin: origin)
+        case .hlist: return list(e, inner, place: place, origin: origin, horizontal: true)
         case .hstack, .button:
             return stack(e, inner, vertical: false, spacing: e.storedStyle.spacing ?? (e.kind == .button ? 6 : 8), place: place, origin: origin, range: &range)
         case .scene3D where e.storedStyle.scene3d != .null:
@@ -1040,8 +1023,7 @@ public final class LayoutEngine {
                 }
             }
             return CGSize(width: inner.width.isFinite ? inner.width : w, height: inner.height.isFinite ? inner.height : contentHeight)
-        case .hscroll where e.storedStyle.pager:
-            return pager(e, inner, place: place, origin: origin)
+        case .hscroll where e.storedStyle.pager: return pager(e, inner, place: place, origin: origin)
         case .hscroll:
             let prevScrollH = activeScrollH
             if visibleResizeOnly, inner.width.isFinite { activeScrollH = (e, inner.width) }
@@ -1079,10 +1061,8 @@ public final class LayoutEngine {
                 e.scrollOffset.y = 0
             }
             return CGSize(width: inner.width.isFinite ? inner.width : x, height: inner.height.isFinite ? inner.height : h)
-        case .grid:
-            return grid(e, inner, place: place, origin: origin)
-        case .wrap:
-            return wrap(e, inner, place: place, origin: origin)
+        case .grid: return grid(e, inner, place: place, origin: origin)
+        case .wrap: return wrap(e, inner, place: place, origin: origin)
         case .text:
             let r = measureText(e, inner.width, checkFloor: false)
             if let memo = e.measureMemo { memo.textFloor = .nan }
@@ -1105,23 +1085,17 @@ public final class LayoutEngine {
         case .media:
             if e.storedStyle.height == nil, let m = measurer.mediaSize(e, offered: inner) { return m }
             return .zero
-        case .spacer, .svg:
-            return .zero
+        case .spacer, .svg: return .zero
         case .divider:
             return e.isInRow ? CGSize(width: 1, height: inner.height.isFinite ? inner.height : 16) : CGSize(width: inner.width.isFinite ? inner.width : 0, height: 1)
-        case .toggle:
-            return CGSize(width: 44, height: 24)
-        case .spinner:
-            return CGSize(width: 20, height: 20)
-        case .radialProgress, .infiniteProgress, .voiceBlob:
-            return CGSize(width: 40, height: 40)
+        case .toggle: return CGSize(width: 44, height: 24)
+        case .spinner: return CGSize(width: 20, height: 20)
+        case .radialProgress, .infiniteProgress, .voiceBlob: return CGSize(width: 40, height: 40)
         case .glassWave:
             let wave = LoomGlassWaveSpec(e.storedStyle.glassWave)
             return CGSize(width: wave.disc != nil ? wave.height : inner.width.isFinite ? inner.width : 200, height: wave.height)
-        case .fireTimer:
-            return CGSize(width: 50, height: 50)
-        case .pieChart:
-            return CGSize(width: inner.width.isFinite ? inner.width : 200, height: 200)
+        case .fireTimer: return CGSize(width: 50, height: 50)
+        case .pieChart: return CGSize(width: inner.width.isFinite ? inner.width : 200, height: 200)
         case .chart:
             let w = inner.width.isFinite ? inner.width : 320
             return measurer.measureControl(e, maxWidth: w)
@@ -1134,26 +1108,20 @@ public final class LayoutEngine {
             if let m = measurer.measureControl(e, maxWidth: w) { return m }
             let titles = ChartLegendLayout.titles(from: e.storedStyle.series)
             return CGSize(width: w, height: ChartLegendLayout.frames(width: w, titles: titles).height)
-        case .searchField:
-            return CGSize(width: inner.width.isFinite ? inner.width : 200, height: 30)
-        case .timePicker:
-            return CGSize(width: 120, height: 30)
-        case .colorPicker:
-            return CGSize(width: inner.width.isFinite ? inner.width : 350, height: 122)
-        case .codeField:
-            return CGSize(width: CGFloat(e.storedStyle.columns) * 48 + 12, height: 40)
+        case .searchField: return CGSize(width: inner.width.isFinite ? inner.width : 200, height: 30)
+        case .timePicker: return CGSize(width: 120, height: 30)
+        case .colorPicker: return CGSize(width: inner.width.isFinite ? inner.width : 350, height: 122)
+        case .codeField: return CGSize(width: CGFloat(e.storedStyle.columns) * 48 + 12, height: 40)
         case .keyEntry:
             return CGSize(width: inner.width.isFinite ? inner.width : 100, height: inner.height.isFinite ? inner.height : 30)
         case .tokenField:
             let w = inner.width.isFinite ? inner.width : 200
             return measurer.measureControl(e, maxWidth: w) ?? CGSize(width: w, height: 30)
-        case .slider:
-            return CGSize(width: inner.width.isFinite ? inner.width : 160, height: 22)
+        case .slider: return CGSize(width: inner.width.isFinite ? inner.width : 160, height: 22)
         case .stepSlider:
             if let m = measurer.measureControl(e, maxWidth: inner.width) { return m }
             return CGSize(width: inner.width.isFinite ? inner.width : 160, height: max(0, (e.storedStyle.stepsTitled ? 70 : 40) - e.storedStyle.padding.vertical))
-        case .progress:
-            return CGSize(width: inner.width.isFinite ? inner.width : 160, height: 6)
+        case .progress: return CGSize(width: inner.width.isFinite ? inner.width : 160, height: 6)
         case .textField:
             if let m = measurer.measureControl(e, maxWidth: inner.width) { return m }
             return CGSize(width: inner.width.isFinite ? inner.width : 200, height: 28)
@@ -2027,11 +1995,7 @@ public final class LayoutEngine {
                 if let b = band, c.frame != .zero {
                     let len = horizontal ? c.frame.width : c.frame.height
                     if y + len < b.lo || y > b.hi {
-                        if place {
-                            c.needsLayout = true
-                            c.subtreeNeedsLayout = true
-                        }
-                        markDeferred(e)
+                        deferRow(c, in: e, place: place)
                         y += len
                         maxW = max(maxW, horizontal ? c.frame.height : c.frame.width)
                         return
@@ -2071,7 +2035,10 @@ public final class LayoutEngine {
     }
 
     private func deferPlacement(_ e: Element, _ c: Element) {
-        guard c.lazyState.placeFrom != Int.max, !e.needsLayout else { return }
+        if c.lazyState.placeFrom != Int.max, !e.needsLayout { requirePlacement(e) }
+    }
+
+    func requirePlacement(_ e: Element) {
         e.needsLayout = true
         var p = e.parent
         while let a = p, !a.subtreeNeedsLayout {
@@ -2106,7 +2073,6 @@ public final class LayoutEngine {
         didSet { if !settlesRows { revealedStrips.removeAll() } }
     }
     private var revealedStrips = Set<ObjectIdentifier>()
-    public var rowsResized = false
 
     @inline(__always)
     public static func measured(_ h: CGFloat) -> Bool { LoomRowGeometry.measured(h) }
@@ -2170,11 +2136,7 @@ public final class LayoutEngine {
             let row = rows[n]
             guard let i = row.locals.last?.asInt, i >= 0, i < count else { return false }
             if let b = activeBand, isOutside(row, at: i, of: c, b) {
-                if place {
-                    row.needsLayout = true
-                    row.subtreeNeedsLayout = true
-                }
-                markDeferred(c)
+                deferRow(row, in: c, place: place)
                 continue
             }
             if place { processed.append(row) }
@@ -2252,9 +2214,7 @@ public final class LayoutEngine {
                 for row in c.children where !row.subtreeNeedsLayout {
                     guard let i = row.locals.last?.asInt, i >= start, i <= stop, i < count else { continue }
                     if let b = activeBand, isOutside(row, at: i, of: c, b) {
-                        row.needsLayout = true
-                        row.subtreeNeedsLayout = true
-                        markDeferred(c)
+                        deferRow(row, in: c)
                         continue
                     }
                     var y: CGFloat = 0

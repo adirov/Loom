@@ -84,7 +84,7 @@ extension LoomHitWalkHost {
 
 public extension LoomView {
     func deepestElement(at point: CGPoint, where match: (Element) -> Bool) -> Element? {
-        if runtime.lazyForEaches.isEmpty { prepareInput() }
+        _ = placesFromPage()
         return hit(runtime.root, point, match)?.0
     }
     func interactiveElement(at point: CGPoint) -> Element? { deepestElement(at: point, where: isInteractive) }

@@ -822,7 +822,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
     private var documentColor: LoomColor { theme.color(ColorRef(string: backgroundToken), default: "clear") }
     var paintsBackground: Bool { documentColor.alpha > 0 }
-    func prepareInput() {}
+    func placesFromPage() -> Bool { false }
     func pageTakesClick(at _: CGPoint) -> Bool? { nil }
     func hitsControl(at point: CGPoint) -> Bool { interactiveElement(at: point) != nil }
     public var paintsDocument: Bool { runtime.root.hasChildren || !runtime.root.kind.isTransparent }

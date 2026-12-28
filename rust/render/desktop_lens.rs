@@ -92,7 +92,7 @@ impl Painter<'_> {
             .iter()
             .enumerate()
             .find_map(|(index, command)| match command.step {
-                Step::Fill { shell, .. } => Some((shell.frame, shell.radii[0], None)),
+                Step::Fill { shell, .. } => Some((shell.frame, style.radius.unwrap_or(shell.radii[0]), None)),
                 Step::Path { frame, path, .. } => Some((
                     self.anchors.frame(range.start + index, frame),
                     0.,
@@ -126,7 +126,7 @@ impl Painter<'_> {
             viewport,
             scale,
             zoom,
-            active: window::loom_host_active(),
+            active: window::is_key_window(),
             alpha,
             path: path.cloned(),
         };
@@ -135,7 +135,7 @@ impl Painter<'_> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::super::{Presenter, Shape, Surface, desktop_page::DesktopMeasurer};
     use crate::desktop::{glass, media::tests::exclusive};
     use loom_render::{
@@ -292,6 +292,104 @@ mod tests {
         }
         super::super::host::swap(&mut local);
         assert_eq!(glass::cached_lens_totals(), (1, 1));
+        glass::reset();
+    }
+
+    use super::super::{Affine, Batch, DisplayList, Frame, GlassStyle, RuntimeFrame, Scene, Step, TableRange, host, page};
+    use gpui::{EffectBinding, EffectStep};
+    use loom_render::{drawing::{Command as SceneCommand, Shell}, runtime::{Bindings, PageLayout}};
+
+    struct Empty;
+    impl Bindings for Empty {}
+
+    pub(in super::super) struct LayoutRef<'a>(pub(in super::super) &'a PageLayout);
+    impl Bindings for LayoutRef<'_> {
+        fn layout(&self) -> Option<&PageLayout> { Some(self.0) }
+    }
+
+    pub(in super::super) fn with_page<R>(hex: &str, width: f64, height: f64, f: impl FnOnce(&mut Page) -> Option<R>) -> Option<R> {
+        let trimmed = hex.trim();
+        let data: Option<Vec<u8>> = (0..trimmed.len()).step_by(2).map(|i| u8::from_str_radix(trimmed.get(i..i + 2)?, 16).ok()).collect();
+        let mut measure = super::super::super::DesktopMeasurer::new(1.);
+        let surface = PageSurface { viewport: Size { width, height }, now: 0., ..PageSurface::default() };
+        f(&mut Page::open_bytes(&data?, Trust::App, &[], &[], surface, &mut measure).ok()?)
+    }
+
+    pub(in super::super) fn plain_glass(radius: Option<f64>) -> GlassStyle {
+        GlassStyle {
+            lens: true, baked: false, dark: false, follows_system: true, radius, tint: None,
+            strength: 0.3, border: true, shadow: true, force_blur: false, custom_tint: false, clip: false, clear: false,
+        }
+    }
+
+    pub(in super::super) fn glass_uniforms(shape: &host::Shape) -> Option<Vec<f32>> {
+        let host::Shape::Glass(glass) = shape else { return None };
+        glass.effect.steps.iter().find_map(|step| match step {
+            EffectStep::Draw { fragment: "glass_frag", bindings, .. } => match bindings.get(2) {
+                Some(EffectBinding::Uniform(values)) => Some(values.to_vec()),
+                _ => None,
+            },
+            _ => None,
+        })
+    }
+
+    #[cfg(feature = "capture")]
+    pub(in super::super) fn capture_once(tag: &str, draw: extern "C" fn(f32, f32, f32, f64)) {
+        extern "C" fn no_mouse(_: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {}
+        extern "C" fn no_scroll(_: f32, _: f32, _: f32, _: f32, _: bool) {}
+        extern "C" fn no_key(_: u32, _: u32, _: u32) {}
+        extern "C" fn stop_now(_: u32) -> bool { false }
+        let _guard = exclusive();
+        let file = std::env::temp_dir().join(format!("loom-{tag}-{}.png", std::process::id()));
+        let path = std::ffi::CString::new(file.to_str().unwrap()).unwrap();
+        assert!(crate::desktop::window::loom_host_capture(path.as_c_str().into(), 256., 128., 1., draw, no_mouse, no_scroll, no_key, stop_now));
+        std::fs::remove_file(file).unwrap();
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn capture_draws_single_lens_with_key_window_refraction_and_rim() {
+        use std::cell::RefCell;
+        thread_local! { static CHECKED: RefCell<Vec<Option<(f32, bool, Rc<gpui::BackdropEffect>, (usize, usize))>>> = RefCell::default(); }
+        fn draw_panel() -> Option<(f32, bool, Rc<gpui::BackdropEffect>, (usize, usize))> {
+            with_page(include_str!("../runtime/tests/fixtures/tab-group.txt"), 256., 128., |doc| {
+                let snapshot = doc.snapshot().ok()?;
+                let mut scene = Scene::default();
+                scene.commands.push(SceneCommand {
+                    element: 0, instance: 0,
+                    step: Step::Fill { shell: Shell { frame: Frame { x: 40., y: 31., width: 176., height: 66. }, radii: [16.; 4], smooth: false }, color: [1.; 4] },
+                });
+                scene.glass.push((TableRange { start: 0, count: 1 }, plain_glass(Some(16.))));
+                let mut batch = Batch::new(DisplayList::default(), true);
+                page(&mut batch, RuntimeFrame { display: snapshot.display, resources: &Empty }, &scene, Affine::IDENTITY, 1.).ok()?;
+                super::stage(|s| {
+                    let shape = &s.frame.items.last()?.shape;
+                    let host::Shape::Glass(glass) = shape else { return None };
+                    let refraction = *glass_uniforms(shape)?.get(6)?;
+                    let has_rim = glass.effect.steps.iter().any(|step| matches!(step, EffectStep::Draw { fragment: "rim_frag", .. }));
+                    Some((refraction, has_rim, Rc::clone(&glass.effect), glass::cached_lens_totals()))
+                })
+            })
+        }
+        extern "C" fn draw(_: f32, _: f32, _: f32, _: f64) {
+            CHECKED.with_borrow_mut(|c| c.push(draw_panel()));
+        }
+        let background = {
+            let _guard = exclusive();
+            glass::reset();
+            let mut local = host::Stage::default();
+            host::swap(&mut local);
+            host::begin(host::rect(0., 0., 256., 128.), 1.);
+            let out = draw_panel().unwrap();
+            let _ = host::end();
+            host::swap(&mut local);
+            out
+        };
+        assert!(background.0 < 1. && !background.1 && background.3 == (1, 1), "{:?}", (background.0, background.1, background.3));
+        capture_once("lens-key", draw);
+        let seen = CHECKED.take();
+        assert!(!seen.is_empty());
+        assert!(seen.iter().all(|entry| matches!(entry, Some((r, true, eff, totals)) if *r > 10. && !Rc::ptr_eq(eff, &background.2) && *totals == (2, 2))));
         glass::reset();
     }
 }

@@ -134,8 +134,8 @@ final class RustHostedPage {
 
     private func readMotion() -> Bool {
         guard let page, let bytes = try? page.use({ loom_page_motion($0) }).bytes() else { return false }
-        var reader = Reader(bytes: bytes)
-        guard let moving = reader.number(1), let due = reader.number(8).map({ Double(bitPattern: $0) }) else { return false }
+        var reader = LoomRustReader(bytes)
+        guard let moving = reader.byte(), let due = reader.double() else { return false }
         isMoving = moving & 1 != 0
         deadline = due
         return true
@@ -146,16 +146,16 @@ final class RustHostedPage {
         guard loom_bridge_read(request, &bytes, length), let page = pages[host]?.page else { return }
         if kind == 4 {
             page.reason = String(decoding: bytes, as: UTF8.self)
-        } else if let answer = page.answer(kind, Reader(bytes: bytes)) {
+        } else if let answer = page.answer(kind, LoomRustReader(bytes)) {
             _ = loom_page_answer(request, answer, answer.count)
         }
     }
 
-    private func answer(_ kind: UInt32, _ request: Reader) -> [UInt8]? {
+    private func answer(_ kind: UInt32, _ request: LoomRustReader) -> [UInt8]? {
         var request = request
         switch kind {
         case 0:
-            guard let width = request.number(8).map({ Double(bitPattern: $0) }), request.number(8) != nil, let type,
+            guard let width = request.double(), request.integer(8) != nil, let type,
                   let rows = request.rows(), let made = Element.detached(rows, vectors: [], contentOnly: true) else { return nil }
             let maxWidth: CGFloat = width.isFinite ? CGFloat(width) : .greatestFiniteMagnitude
             return withExtendedLifetime(made.ancestors) {
@@ -172,7 +172,7 @@ final class RustHostedPage {
             guard let name = request.text(), let args = request.values(), let value = runtime?.answer(function: name, args) else { return nil }
             return Self.packet(value)
         case 3:
-            guard let code = request.number(1).map({ UInt8($0) }), let args = request.values(), let value = runtime?.answer(builtin: code, args) else { return nil }
+            guard let code = request.byte(), let args = request.values(), let value = runtime?.answer(builtin: code, args) else { return nil }
             return Self.packet(value)
         default: return nil
         }
@@ -186,103 +186,8 @@ final class RustHostedPage {
         }
     }
 
-    private static func packet(_ size: CGSize) -> [UInt8] { packet(.list([.double(Double(size.width)), .double(Double(size.height))])) }
-
-    private static func packet(_ value: Value) -> [UInt8] {
-        var out: [UInt8] = [76, 80, 73, 49]
-        append(value, to: &out)
-        return out
-    }
-
-    private static func append(_ number: UInt64, _ width: Int, to out: inout [UInt8]) {
-        for shift in stride(from: 0, to: width * 8, by: 8) { out.append(UInt8(truncatingIfNeeded: number >> shift)) }
-    }
-
-    private static func append(_ text: String, to out: inout [UInt8]) {
-        append(UInt64(text.utf8.count), 4, to: &out)
-        out.append(contentsOf: text.utf8)
-    }
-
-    private static func append(_ value: Value, to out: inout [UInt8]) {
-        switch value {
-        case .null: out.append(0)
-        case let .bool(flag): out.append(flag ? 2 : 1)
-        case let .int(number): out.append(3); append(UInt64(bitPattern: Int64(number)), 8, to: &out)
-        case let .double(number): out.append(4); append(number.bitPattern, 8, to: &out)
-        case let .string(text): out.append(5); append(text, to: &out)
-        case let .list(items):
-            out.append(6); append(UInt64(items.count), 4, to: &out)
-            for item in items { append(item, to: &out) }
-        case let .record(record):
-            out.append(7); append(UInt64(record.count), 4, to: &out)
-            for i in record.values.indices { append(record.keys[i], to: &out); append(record.values[i], to: &out) }
-        case let .spans(parsed): append(parsed.asValueList(), to: &out)
-        }
-    }
-
-    private struct Reader {
-        let bytes: [UInt8]
-        var at = 0
-
-        mutating func number(_ width: Int) -> UInt64? {
-            guard width <= bytes.count - at else { return nil }
-            var result: UInt64 = 0
-            for i in 0..<width { result |= UInt64(bytes[at + i]) << (8 * UInt64(i)) }
-            at += width
-            return result
-        }
-
-        mutating func text() -> String? {
-            guard let n = number(4).map(Int.init), n <= bytes.count - at else { return nil }
-            defer { at += n }
-            return String(decoding: bytes[at..<at + n], as: UTF8.self)
-        }
-
-        mutating func values() -> [Value]? {
-            guard let n = number(4) else { return nil }
-            var items: [Value] = []
-            for _ in 0..<n {
-                guard let item = value() else { return nil }
-                items.append(item)
-            }
-            return items
-        }
-
-        mutating func value() -> Value? {
-            switch number(1) {
-            case 0: return .null
-            case 1: return .bool(false)
-            case 2: return .bool(true)
-            case 3: return number(8).map { .int(Int(Int64(bitPattern: $0))) }
-            case 4: return number(8).map { .double(Double(bitPattern: $0)) }
-            case 5: return text().map { .string($0) }
-            case 6: return values().map { .list($0) }
-            case 7:
-                guard let n = number(4) else { return nil }
-                var fields: [String: Value] = [:]
-                for _ in 0..<n {
-                    guard let key = text(), let item = value() else { return nil }
-                    fields[key] = item
-                }
-                return .record(fields)
-            default: return nil
-            }
-        }
-
-        mutating func rows() -> [LoomElementRow]? {
-            var rows: [LoomElementRow] = []
-            while at < bytes.count {
-                guard let kind = number(1).flatMap({ NodeKind(rawValue: UInt8($0)) }), let n = number(4) else { return nil }
-                var properties: [(PropKey, Value)] = []
-                for _ in 0..<n {
-                    guard let code = number(2), let item = value() else { return nil }
-                    if let key = PropKey(rawValue: UInt16(code)) { properties.append((key, item)) }
-                }
-                rows.append(LoomElementRow(kind: kind, properties: properties))
-            }
-            return rows
-        }
-    }
+    private static func packet(_ size: CGSize) -> [UInt8] { LoomRustPacket.size(size) }
+    private static func packet(_ value: Value) -> [UInt8] { LoomRustPacket(value).bytes }
 }
 
 extension Screen {

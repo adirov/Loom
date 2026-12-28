@@ -7,16 +7,12 @@ private struct ModuleFailure: Error, CustomStringConvertible {
 }
 
 struct ModuleImport {
-    let path: String
-    let alias: String?
-    let loc: Location
+    let path: String, alias: String?, loc: Location
 }
 
 package final class ModuleParseCache {
     private struct Entry {
-        let input: LoomModuleSource
-        let file: FileAST
-        let size: Int
+        let input: LoomModuleSource, file: FileAST, size: Int
 
         func matches(_ input: LoomModuleSource) -> Bool {
             LoomCompiler.identicalSource(self.input.id, input.id)
@@ -132,24 +128,19 @@ struct ModuleGraph {
             case let .named(name):
                 if !generics.isEmpty, generics.contains(name) { return type }
                 return .named(table[name] ?? name)
-            case let .list(element):
-                return .list(remap(element, table: table, generics: generics))
+            case let .list(element): return .list(remap(element, table: table, generics: generics))
             case let .dictionary(key, value):
                 return .dictionary(remap(key, table: table, generics: generics), remap(value, table: table, generics: generics))
-            case let .optional(wrapped):
-                return .optional(remap(wrapped, table: table, generics: generics))
-            case .null, .unknown:
-                return type
+            case let .optional(wrapped): return .optional(remap(wrapped, table: table, generics: generics))
+            case .null, .unknown: return type
             }
         }
 
         private func remap(_ decl: TypeDeclaration, table: [String: String]) -> TypeDeclaration {
             let shape: TypeDeclaration.Shape
             switch decl.shape {
-            case let .record(fields):
-                shape = .record(fields.mapValues { remap($0, table: table) })
-            case let .enumeration(cases):
-                shape = .enumeration(cases)
+            case let .record(fields): shape = .record(fields.mapValues { remap($0, table: table) })
+            case let .enumeration(cases): shape = .enumeration(cases)
             }
             let payloads = decl.payloads.mapValues { remap($0, table: table) }
             return TypeDeclaration(shape: shape, loc: decl.loc, payloads: payloads, orderedCases: decl.orderedCases)
@@ -157,8 +148,7 @@ struct ModuleGraph {
 
         private func remap(_ view: ViewAST, table: [String: String]) -> ViewAST {
             switch view {
-            case let .local(name, expr, loc, type):
-                return .local(name, expr, loc, type.map { remap($0, table: table) })
+            case let .local(name, expr, loc, type): return .local(name, expr, loc, type.map { remap($0, table: table) })
             case let .conditional(cond, then, otherwise):
                 return .conditional(cond, then.map { remap($0, table: table) }, otherwise?.map { remap($0, table: table) })
             case let .forEach(item, index, items, key, body, modifiers, loc):
@@ -172,10 +162,8 @@ struct ModuleGraph {
                     return copy
                 }
                 return .call(name: name, args: args, children: children?.map { remap($0, table: table) }, trailingAction: trailing, modifiers: remappedModifiers, loc: loc)
-            case let .slot(name, args, fallback, loc):
-                return .slot(name, args, fallback?.map { remap($0, table: table) }, loc)
-            case .content:
-                return .content
+            case let .slot(name, args, fallback, loc): return .slot(name, args, fallback?.map { remap($0, table: table) }, loc)
+            case .content: return .content
             }
         }
 

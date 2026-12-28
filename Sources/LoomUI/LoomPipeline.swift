@@ -3,7 +3,7 @@ import LoomCore
 
 final class LoomPipeline {
     let textSystem: TextSystem
-    let layoutEngine: LayoutEngine
+    let layoutEngine: LoomHostLayout
     let renderer: Renderer
 
     static let shapingQueue = DispatchQueue(label: "loom.text.shape", qos: .userInitiated)
@@ -15,7 +15,7 @@ final class LoomPipeline {
         textSystem = TextSystem(theme: theme, hostTextRegistry: hostTextRegistry)
         textSystem.hostTextTrust = trust
         textSystem.images = images
-        layoutEngine = LayoutEngine(measurer: textSystem)
+        layoutEngine = LoomHostLayout(measurer: textSystem)
         self.renderer = renderer
         if LoomPipelinePolicy.usesFractionalFrames(requested: fractionalFrames, document: document) {
             layoutEngine.fractionalFrames = true

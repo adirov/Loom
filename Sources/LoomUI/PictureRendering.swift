@@ -2,33 +2,9 @@ import Foundation
 import LoomCore
 import LoomGeometry
 
-public final class LoomPicture {
-    let context: CGContext
-    public let isHighQuality: Bool
-
-    public init(_ context: CGContext, isHighQuality: Bool = true) { (self.context, self.isHighQuality) = (context, isHighQuality) }
-
-    public func makeImage() -> LoomPixelImage? { context.makeImage() }
-    public func displayImage(target: DisplayColorTarget = .window, content: Bool = false) -> LoomPixelImage? { context.displayImage(target: target, content: content) }
-    public func colorAt(_ point: CGPoint) -> LoomColor { context.colorAt(point) }
-
-    func rasterBytes() -> (bytes: [UInt8], width: Int, height: Int, bytesPerRow: Int)? {
-        guard let image = makeImage(), let data = image.dataProvider?.data else { return nil }
-        return ([UInt8](data as Data), image.width, image.height, image.bytesPerRow)
-    }
-}
-
-public extension LoomPictureDrawing {
-    func render() -> LoomPicture? {
-        let format = isOpaque ? CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue : LoomBitmap.bgra
-        guard let context = CGContext(data: nil, width: pixelWidth, height: pixelHeight, bitsPerComponent: 8, bytesPerRow: LoomBitmap.rowBytes(pixelWidth),
-                                      space: space ?? deviceColorSpace, bitmapInfo: format) else { return nil }
-        context.scaleBy(x: scale, y: scale)
-        draw(in: context)
-        return LoomPicture(context, isHighQuality: isHighQuality)
-    }
-
-    internal func draw(in context: CGContext) {
+extension LoomPictureDrawing {
+    @discardableResult
+    func draw(in context: CGContext) -> Bool {
         var masks: [Mask] = []
         for step in steps {
             if step.masks != masks {
@@ -43,25 +19,7 @@ public extension LoomPictureDrawing {
             step.draw(in: context)
         }
         for _ in masks { context.restoreGState() }
-    }
-
-    func image(adjusting pixels: (_ pixels: inout [UInt8], _ width: Int, _ height: Int, _ bytesPerRow: Int) -> Void) -> LoomPixelImage? {
-        guard let image = image(), let space = image.colorSpace, let data = image.dataProvider?.data else { return nil }
-        var bytes = [UInt8](data as Data)
-        pixels(&bytes, image.width, image.height, image.bytesPerRow)
-        return LoomBitmap.image(bytes, width: image.width, height: image.height, bytesPerRow: image.bytesPerRow, space: space)
-    }
-}
-
-extension LoomPictureDrawing.Quality {
-    var native: CGInterpolationQuality {
-        switch self {
-        case .automatic: return .default
-        case .none: return .none
-        case .low: return .low
-        case .medium: return .medium
-        case .high: return .high
-        }
+        return true
     }
 }
 

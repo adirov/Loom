@@ -46,10 +46,8 @@ extension Codegen {
             steps += prelude
             if index < lastAwait {
                 switch value {
-                case .literal, .enumCase:
-                    values.append(value)
-                case let .ident(name, _) where name.hasPrefix("$"):
-                    values.append(value)
+                case .literal, .enumCase: values.append(value)
+                case let .ident(name, _) where name.hasPrefix("$"): values.append(value)
                 default:
                     let loc = Location(line: 0, column: 0)
                     let temporary = nextTemp("operand")
@@ -106,8 +104,7 @@ extension Codegen {
             pre.append(.local(tmp, .literal(.null), mutable: true, loc))
             pre.append(.ifElse(cPure, [.assign(tmp, a, loc)], [.assign(tmp, b, loc)]))
             return (pre, .ident(tmp, loc))
-        case let .lambda(_, _, loc):
-            throw error("await is not allowed inside a lambda", loc)
+        case let .lambda(_, _, loc): throw error("await is not allowed inside a lambda", loc)
         case let .unary(op, x):
             let (p, lx) = try lowerExpr(x)
             return (p, .unary(op, lx))
@@ -135,25 +132,20 @@ extension Codegen {
         case let .call(name, args, loc):
             let (steps, values) = try lowerOperands(args)
             return (steps, .call(name, values, loc))
-        case .literal, .ident, .binding, .enumCase:
-            return ([], e)
+        case .literal, .ident, .binding, .enumCase: return ([], e)
         }
     }
 
     mutating func makeAction(_ rawOps: [ActionOp], animDuration: Int32, exclusive: Bool = false) -> Action {
         if animDuration > 0 && !rawOps.isEmpty {
-            if rawOps.count == 1, case .jump = rawOps[0] {
-                return Action(ops: rawOps, exclusive: exclusive)
-            }
+            if rawOps.count == 1, case .jump = rawOps[0] { return Action(ops: rawOps, exclusive: exclusive) }
             return Action(ops: [.animate(duration: animDuration, ops: rawOps)], exclusive: exclusive)
         }
         return Action(ops: rawOps, exclusive: exclusive)
     }
 
     struct CPSWorkItem {
-        let action: Int32
-        let statements: ArraySlice<StmtAST>
-        let scope: Scope
+        let action: Int32, statements: ArraySlice<StmtAST>, scope: Scope
         let context: CPSContext
     }
 
@@ -511,9 +503,7 @@ extension Codegen {
             }
             throw error("unknown function \(name)", loc)
         }
-        if af.isAsync && !awaited {
-            throw error("\(name) is async; call it with `await`", loc)
-        }
+        if af.isAsync && !awaited { throw error("\(name) is async; call it with `await`", loc) }
         guard args.count == af.params.count else {
             throw error("\(name) takes \(af.params.count) argument\(af.params.count == 1 ? "" : "s")", loc)
         }

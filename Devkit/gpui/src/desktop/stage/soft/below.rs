@@ -429,7 +429,7 @@ mod tests {
             (seed >> 16) % count
         };
         let mut left_out = 0;
-        for round in 0..600 {
+        for round in 0..640 {
             start();
             let scale = [1., 1.25, 1.5, 2.][pick(4) as usize];
             begin(rect(0., 0., 200., 200.), scale);

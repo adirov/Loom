@@ -78,10 +78,10 @@ final class PresentationHostTests: LoomUITestCase {
         XCTAssertTrue(box.view.superview === host)
         XCTAssertEqual(box.view.frame, CGRect(x: 0, y: 0, width: 200, height: 120))
         let background = try XCTUnwrap(container.renderObject as? CALayer)
-        XCTAssertTrue(Renderer.reaches(background, try XCTUnwrap(host.layer)))
-        XCTAssertFalse(Renderer.reaches(background, host.foreground))
+        XCTAssertTrue(LoomLayerOrder.reaches(background, try XCTUnwrap(host.layer)))
+        XCTAssertFalse(LoomLayerOrder.reaches(background, host.foreground))
         let button = try XCTUnwrap(view.element(id: "button")?.renderObject as? CALayer)
-        XCTAssertTrue(Renderer.reaches(button, host.foreground))
+        XCTAssertTrue(LoomLayerOrder.reaches(button, host.foreground))
         XCTAssertGreaterThan(host.foreground.zPosition, box.view.layer?.zPosition ?? 0)
     }
 

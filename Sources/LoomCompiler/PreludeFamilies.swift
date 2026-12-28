@@ -1,33 +1,6 @@
 import Foundation
 import LoomCore
 
-public struct LoomPreludeComposition {
-    private var plain: String
-    private var bundle: LoomPreludeBundle?
-    private let owners: [String: Int]
-
-    public init(_ text: String) {
-        bundle = LoomPreludeBundle(text)
-        plain = bundle == nil ? text : ""
-        owners = bundle?.owners() ?? [:]
-    }
-
-    public var text: String { bundle?.text ?? plain }
-
-    public var isBundle: Bool { bundle != nil }
-
-    public func appending(_ definition: String, declaring name: String) -> LoomPreludeComposition {
-        var next = self
-        if var bundle = next.bundle {
-            bundle.append(definition, toFamily: owners[name])
-            next.bundle = bundle
-        } else {
-            next.plain += "\n" + definition + "\n"
-        }
-        return next
-    }
-}
-
 extension LoomCompiler {
     struct PreludeParts {
         var components: [String: ComponentAST]
@@ -154,8 +127,7 @@ final class Lazy<Value> {
 }
 
 struct PreludeDefinitions {
-    private(set) var words: [String: Lazy<[LoomWord]>]
-    private(set) var filter: LoomWordFilter
+    private(set) var words: [String: Lazy<[LoomWord]>], filter: LoomWordFilter
 
     init(_ source: String, functions: some Sequence<String>) {
         words = LoomPreludeChanges.definitions(in: source).mapValues { text in Lazy { LoomWordScan(text).words() } }
@@ -169,17 +141,12 @@ struct PreludeDefinitions {
 }
 
 final class PreludeSection {
-    let name: String
-    let ordinal: Int
-    let text: String
-    let declared: [String]
-    let words: Lazy<[String]>
+    let name: String, ordinal: Int, text: String
+    let declared: [String], words: Lazy<[String]>
     private let parsed: Lazy<Result<LoomCompiler.PreludeParts, Error>>
 
     init(name: String, ordinal: Int, text: String) {
-        self.name = name
-        self.ordinal = ordinal
-        self.text = text
+        (self.name, self.ordinal, self.text) = (name, ordinal, text)
         declared = LoomPreludeNames.declared(in: text)
         words = Lazy { LoomPreludeNames.words(in: text) }
         parsed = Lazy { Result { try LoomCompiler.PreludeParts.parse(text, ordinal: ordinal) } }
@@ -220,8 +187,7 @@ final class PreludeSectionCache {
 }
 
 final class PreludeFamilyIndex {
-    let families: [PreludeSection]
-    let owner: [String: Int]
+    let families: [PreludeSection], owner: [String: Int]
     private let filter: LoomWordFilter
     let required: [Int]
     static let maximumCombinations = 8
@@ -232,8 +198,7 @@ final class PreludeFamilyIndex {
     private var combinations: [(families: [Int], parts: LoomCompiler.PreludeParts)] = []
 
     init(core: PreludeSection, families: [PreludeSection]) {
-        self.core = core
-        self.families = families
+        (self.core, self.families) = (core, families)
         var owner: [String: Int] = [:]
         for (index, family) in families.enumerated() {
             for name in family.declared { owner[name] = index }

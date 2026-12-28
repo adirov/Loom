@@ -75,7 +75,8 @@ public final class Look {
     var changes: ShownContent?
     var children: SwappedChildren?
     var first: FirstPicture?
-    var digits: CodeDigits?
+    var fieldContent: AnyObject?
+    var digits: CodeDigits? { fieldContent as? CodeDigits }
     var roll: TextRoll?
     var asked: CGSize?
     let hasParticleOverlay: Bool

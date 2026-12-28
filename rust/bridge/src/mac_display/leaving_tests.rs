@@ -1,4 +1,4 @@
-use super::{Node, Presenter, Style, UPPER_ROOT, Viewport, open, present, viewport};
+use super::{Node, Presenter, Style, UPPER_ROOT, last_layer, open, present};
 use crate::page::{Output, motion_tests, step};
 use std::{cell::RefCell, sync::Mutex};
 
@@ -296,29 +296,30 @@ fn a_row_that_leaves_stays_below_the_scroll_bar_and_a_view_over_the_list_above_i
         let scroll = crate::with_page_snapshot(shown.page, |s| {
             s.session.instances().iter().position(|i| i.kind == loom_runtime::layout::tree::Kind::Scroll as u8).unwrap() as u32
         });
-        viewport(shown.handle, shown.page, scroll.unwrap()).unwrap()
+        let frame = crate::page::scroll_frame(shown.page, scroll.unwrap(), Default::default()).unwrap();
+        (last_layer(shown.handle, shown.page, scroll.unwrap()).unwrap(), [frame.x, frame.y, frame.width, frame.height])
     };
     for (row, over) in [(leaving.as_str(), ""), ("", leaving.as_str())] {
         let shown = list(row, over);
-        let first: Viewport = seen(&shown);
-        assert_eq!(first.frame[2..], [80., 100.]);
+        let (first, frame) = seen(&shown);
+        assert_eq!(frame[2..], [80., 100.]);
         shown.set(1., false);
         for seconds in [1.25, 1.75] {
             shown.at(seconds);
             let [(holder, _)] = shown.holders().try_into().ok().unwrap();
-            let now = seen(&shown);
-            assert_eq!(now.frame, first.frame);
+            let (now, place) = seen(&shown);
+            assert_eq!(place, frame);
             let is_row = !row.is_empty();
-            assert_eq!((now.last == holder, now.last == first.last), (is_row, !is_row), "{seconds}");
-            let list = shown.path(now.last)[1];
-            assert_eq!(shown.tree(|node, _| node(list).children.last().copied()), Some(now.last));
+            assert_eq!((now == holder, now == first), (is_row, !is_row), "{seconds}");
+            let list = shown.path(now)[1];
+            assert_eq!(shown.tree(|node, _| node(list).children.last().copied()), Some(now));
             assert_eq!(shown.path(holder).contains(&list), is_row);
         }
         shown.at(2.1);
         shown.at(2.2);
-        let after = seen(&shown);
-        assert_eq!((shown.holders().len(), after.frame), (0, first.frame));
-        assert!(!shown.path(after.last).is_empty());
+        let (after, place) = seen(&shown);
+        assert_eq!((shown.holders().len(), place), (0, frame));
+        assert!(!shown.path(after).is_empty());
     }
 }
 

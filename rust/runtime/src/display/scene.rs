@@ -2544,7 +2544,7 @@ impl Traversal<'_> {
                 pen.into.focused_field_seen = true;
             }
             if !bare {
-                self.surface(kind, &paint, effects, shell, shown.map(|shown| shown.fill.color), shown.map(|shown| shown.edge.color), &mut pen);
+                self.surface(kind, &paint, effects, shell, moved.map(|r| r.values[0]), shown.map(|shown| shown.fill.color), shown.map(|shown| shown.edge.color), &mut pen);
                 if answer.is_some() {
                     self.draw_ripples(e, kind, shell, &mut pen);
                 }
@@ -3674,6 +3674,7 @@ impl PageLayout {
         paint: &Paint,
         effects: Option<&Effects>,
         shell: Shell,
+        corner: Option<f64>,
         moved: Option<Option<Rgba>>,
         edge: Option<Option<Rgba>>,
         pen: &mut Pen<'_>,
@@ -3783,7 +3784,17 @@ impl PageLayout {
                 pen.put(Step::Border { shell: panel, stroke });
             }
             let count = pen.into.commands.len() as u32 - start;
-            pen.into.glass.push((TableRange { start, count }, glass));
+            let mut stored = glass;
+            if !baked {
+                stored.radius = Some(
+                    glass
+                        .radius
+                        .or(corner)
+                        .or((paint.radius > 0.).then_some(paint.radius))
+                        .unwrap_or(16.),
+                );
+            }
+            pen.into.glass.push((TableRange { start, count }, stored));
         } else if let Some(filter) = effects.backdrop() {
             if pen.into.reduced_transparency {
                 if let Some((shell, color)) = filter.covered(shell, true) {
@@ -4235,7 +4246,7 @@ fn baked_glass_limits_the_radius_before_rounding_and_clamps_the_outline() {
         let shell = Shell { frame, radii: corners.fitted(width, frame.height), smooth: false };
         let mut scene = Scene::default();
         let mut pen = Pen { element: 0, instance: 0, unseen: false, into: &mut scene };
-        PageLayout::default().surface(Kind::Rect, &Paint::default(), Some(&effects), shell, Some(None), None, &mut pen);
+        PageLayout::default().surface(Kind::Rect, &Paint::default(), Some(&effects), shell, None, Some(None), None, &mut pen);
         let Step::Fill { shell, .. } = scene.commands[0].step else { panic!("missing glass fill") };
         assert_eq!(shell.radii, [outline; 4]);
         assert_eq!(scene.glass[0].1.radius, Some(rim));

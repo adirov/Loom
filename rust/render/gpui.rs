@@ -47,6 +47,8 @@ pub use capture::{Capture, CaptureHistory};
 
 thread_local! {
     static AWAITS_PICTURE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    #[cfg(test)]
+    pub(crate) static DAMAGE_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[path = "desktop_dust.rs"]
@@ -209,6 +211,16 @@ impl Presenter {
         revision: Revision,
         list: impl Into<Input<'a>>,
     ) -> Result<Damage, Error> {
+        self.update_scene(surface, revision, list, Some(damage::changed))
+    }
+
+    fn update_scene<'a>(
+        &mut self,
+        surface: Surface,
+        revision: Revision,
+        list: impl Into<Input<'a>>,
+        compare: Option<fn(&Scene, &Scene, Surface) -> Damage>,
+    ) -> Result<Damage, Error> {
         if self.last == Some((surface, revision)) {
             return Ok(Damage::None);
         }
@@ -270,7 +282,7 @@ impl Presenter {
             let next = super::end();
             self.exits.commit(list, &next, sources);
             self.swaps.commit(next.frame.clone(), swapped);
-            let same_environment = self.last.is_some_and(|(previous, stamp)| {
+            let same_environment = compare.is_some() && self.last.is_some_and(|(previous, stamp)| {
                 previous == surface
                     && stamp.session == revision.session
                     && stamp.resources == revision.resources
@@ -278,8 +290,9 @@ impl Presenter {
             let changed = self
                 .scene
                 .as_ref()
+                .zip(compare)
                 .filter(|_| same_environment)
-                .map_or(Damage::Full, |old| damage::changed(old, &next, surface));
+                .map_or(Damage::Full, |(old, compare)| compare(old, &next, surface));
             if std::rc::Rc::strong_count(&self.blocks) != 1 {
                 self.blocks = Default::default();
             }

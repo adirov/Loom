@@ -3,13 +3,13 @@ import Foundation
 import LoomCore
 
 extension LoomView {
-    public func scroll(_ e: Element, toOffset y: CGFloat, animated: Bool, duration: Double = 0.35, timing explicitTiming: LoomTiming? = nil, completion: ((Bool) -> Void)? = nil) {
+    public func scroll(_ e: Element, toOffset y: CGFloat, position: LoomScrollPosition? = nil, animated: Bool, duration: Double = 0.35, timing explicitTiming: LoomTiming? = nil, completion: ((Bool) -> Void)? = nil) {
         let isEnd = y > 0 && y == e.maxScrollOffset
         restSwiftScrolls()
-        let target = LoomScrollNavigationPlan.clampedTarget(isEnd ? e.maxScrollOffset : y, maxOffset: e.maxScrollOffset)
-        if LoomScrollNavigationPlan.shouldIgnoreUnanimatedOverscroll(for: e, animated: animated, target: target) { completion?(true); return }
+        let old = e.scrollPosition, offset = LoomScrollNavigationPlan.clampedTarget(isEnd ? e.maxScrollOffset : y, maxOffset: e.maxScrollOffset)
+        if position == nil, LoomScrollNavigationPlan.shouldIgnoreUnanimatedOverscroll(for: e, animated: animated, target: offset) { completion?(true); return }
         releaseHeldPositionForNavigation(e); layerScroll?.reset(e)
-        let old = e.scrollPosition
+        let target = position.map { land($0, in: e) } ?? offset
         func finish(after interval: Double) {
             guard let completion else { return }
             scheduleScrollCompletion(interval) { [weak e] in completion(e.map { LoomScrollNavigationPlan.isSettled($0.scrollPosition, target: target) } ?? false) }
@@ -19,8 +19,8 @@ extension LoomView {
         if decision?.wait ?? (animated && duration > 0 && target == old), let flight = scrollFlight(of: e) { return finish(after: flight.remaining) }
         if let page = rustPage, page.isLive {
             let flight = page.jump(e, stop: true), height = e.frame.height, limit = e.maxScrollOffset
-            guard fly else { moveScroll(e, by: by); completion?(true); return }
-            navigateScroll(e, by: by)
+            guard fly else { if position == nil { moveScroll(e, by: by) }; completion?(true); return }
+            if position == nil { navigateScroll(e, by: by) }
             let shift = loom_scroll_jump_displacement(old, flight?.value ?? old, target, height, limit, flight != nil, e.scrollPosition, renderer.scale)
             if loom_scroll_install(shift, duration) { page.installJump(e, shift, duration, explicitTiming) }
             return finish(after: duration)
@@ -29,14 +29,14 @@ extension LoomView {
             if let layer = e.renderObject as? ScrollLayer, LoomScrollMotionPlan.shouldCancelActiveNavigation(animated: animated, duration: duration, hasActiveNavigation: layer.activeNavigation != nil) {
                 layer.cancelReveal(); layer.dropResiduals()
             }
-            moveScroll(e, by: by); completion?(true); return
+            if position == nil { moveScroll(e, by: by) }; completion?(true); return
         }
         let viewport = e.frame.height, presented = old + layer.residualOffsetY()
         let plan = LoomScrollNavigationPlan.plan(for: e, from: old, presented: presented, to: target, replacing: layer.activeNavigation != nil,
-                                                 contentPositionY: layer.content.position.y, duration: duration, now: layer.localTime)
+                                                 contentPositionY: position == nil ? layer.content.position.y : -old, duration: duration, now: layer.localTime)
         if plan.resetsResiduals { layer.cancelReveal(); layer.dropResiduals() }
         layer.extendTrail(plan.trailFrom, target, until: plan.trailUntil)
-        navigateScroll(e, by: by)
+        if position == nil { navigateScroll(e, by: by) }
         let far = plan.resolvedAfterSettle(presentedOffset: presented, settledOffset: e.scrollPosition, viewportHeight: viewport)
         if plan.settleMayNear && far {
             layer.cancelReveal(); layer.dropResiduals()
@@ -57,7 +57,7 @@ extension LoomView {
         guard let layer = e.renderObject as? ScrollLayer, let flight = layer.activeNavigation else { return nil }
         return (LoomScrollMotionPlan.resolvedVisibleOffsetY(scrollOffsetY: e.scrollPosition, hasActiveNavigation: true, residualOffsetY: layer.residualOffsetY()), LoomScrollNavigationPlan.flightRemaining(end: flight.end, now: layer.localTime))
     }
-    public func restingScrollOffset(of e: Element) -> CGFloat { e.scrollPosition }
+    public func restingScrollOffset(of e: Element) -> CGFloat { e.scrollPosition - (rustPage?.scrollShift(e) ?? 0) }
     func catchNavigation(_ e: Element) {
         if rustScrollSurface {
             if let flight = rustPage?.jump(e, stop: true) { moveScroll(e, by: CGFloat(flight.value) - e.scrollPosition) }
@@ -68,7 +68,7 @@ extension LoomView {
     }
     func visibleOffsetY(_ e: Element) -> CGFloat {
         if e.kind == .hscroll { return 0 }
-        if rustScrollSurface { return rustPage?.jump(e).map { CGFloat($0.value) } ?? e.scrollPosition }
+        if rustScrollSurface { return rustPage?.jump(e).map { CGFloat($0.value) } ?? restingScrollOffset(of: e) }
         guard let layer = e.renderObject as? ScrollLayer else { return e.scrollPosition }
         return LoomScrollMotionPlan.resolvedVisibleOffsetY(scrollOffsetY: e.scrollPosition, hasActiveNavigation: layer.activeNavigation != nil, residualOffsetY: layer.residualOffsetY())
     }

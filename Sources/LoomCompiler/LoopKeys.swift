@@ -30,10 +30,8 @@ extension Codegen {
         case let .list(elements) where !elements.isEmpty:
             let identity = literalIdentity(elements)
             guard identity == .dynamic else { return identity }
-        case let .call(name, _, _) where name == "range":
-            return .position
-        default:
-            break
+        case let .call(name, _, _) where name == "range": return .position
+        default: break
         }
         let type = typeOf(items, scope)
         switch type.unwrapped {
@@ -62,10 +60,8 @@ extension Codegen {
                 records += 1
                 let names = Set(pairs.map(\.0))
                 common = common.map { $0.intersection(names) } ?? names
-            case .literal, .interpolation:
-                continue
-            default:
-                return .dynamic
+            case .literal, .interpolation: continue
+            default: return .dynamic
             }
         }
         guard records > 0 else { return .position }
@@ -77,27 +73,19 @@ extension Codegen {
         let element = ExprAST.ident(item, loc)
         let position = ExprAST.ident(index, loc)
         switch identity {
-        case let .field(name):
-            return .field(element, name, loc)
-        case .idOrKey:
-            return .binary(.coalesce, .field(element, "id", loc), .field(element, "key", loc))
-        case .position, .records:
-            return position
-        case .dynamic:
-            return .binary(.coalesce, .field(element, "id", loc), .binary(.coalesce, .field(element, "key", loc), position))
-        case .reorderable:
-            return .binary(.coalesce, .field(element, "id", loc), .binary(.coalesce, .field(element, "key", loc), element))
-        case .value:
-            return element
+        case let .field(name): return .field(element, name, loc)
+        case .idOrKey: return .binary(.coalesce, .field(element, "id", loc), .field(element, "key", loc))
+        case .position, .records: return position
+        case .dynamic: return .binary(.coalesce, .field(element, "id", loc), .binary(.coalesce, .field(element, "key", loc), position))
+        case .reorderable: return .binary(.coalesce, .field(element, "id", loc), .binary(.coalesce, .field(element, "key", loc), element))
+        case .value: return element
         }
     }
 
     func positionalRecordWarning(_ identity: LoopIdentity, item: String, local: Int32, children: [Int32], loc: Location) -> CompileError? {
         switch identity {
-        case .field, .idOrKey, .position, .reorderable, .value:
-            return nil
-        case .records:
-            break
+        case .field, .idOrKey, .position, .reorderable, .value: return nil
+        case .records: break
         case .dynamic:
             let reads = fieldsRead(of: local, in: children)
             guard !reads.isEmpty, Self.identityFields.allSatisfy({ !reads.contains($0) }) else { return nil }
@@ -134,12 +122,10 @@ extension Codegen {
                 let code = exprs[Int(x)].code
                 for (i, instruction) in code.enumerated() {
                     switch instruction {
-                    case let .localField(l, site) where l == local:
-                        fields.insert(site.name)
+                    case let .localField(l, site) where l == local: fields.insert(site.name)
                     case let .local(l) where l == local:
                         if i + 1 < code.count, case let .field(site) = code[i + 1] { fields.insert(site.name) }
-                    default:
-                        break
+                    default: break
                     }
                 }
             }

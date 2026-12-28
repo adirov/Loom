@@ -83,7 +83,7 @@ final class AboveNativesInScrollTests: LoomUITestCase {
         XCTAssertTrue(view.scrollRaisedViews.isEmpty, Self.behaviors[0])
         XCTAssertTrue(view.renderer.raised.isEmpty, Self.behaviors[0])
         XCTAssertNil(view.raisedView, Self.behaviors[0])
-        XCTAssertTrue(Renderer.reaches(try layer(view, "edit"), view.content), Self.behaviors[0])
+        XCTAssertTrue(LoomLayerOrder.reaches(try layer(view, "edit"), view.content), Self.behaviors[0])
     }
 
     func testTheSubtreeDrawsAboveTheScrollsNatives() throws {
@@ -93,8 +93,8 @@ final class AboveNativesInScrollTests: LoomUITestCase {
         let raised = try XCTUnwrap(view.scrollRaisedViews.values.first)
         let document = try XCTUnwrap(raised.superview as? LoomMediaScrollContainer.Document, Self.behaviors[1])
         XCTAssertTrue(document.subviews.last === raised, Self.behaviors[1])
-        XCTAssertTrue(Renderer.reaches(try layer(view, "edit"), raised.content), Self.behaviors[1])
-        XCTAssertFalse(Renderer.reaches(try layer(view, "edit"), view.content), Self.behaviors[1])
+        XCTAssertTrue(LoomLayerOrder.reaches(try layer(view, "edit"), raised.content), Self.behaviors[1])
+        XCTAssertFalse(LoomLayerOrder.reaches(try layer(view, "edit"), view.content), Self.behaviors[1])
         let avatar = try XCTUnwrap(boxes["avatar"])
         if let container = document.superview, avatar.superview === view {
             let views = view.subviews
@@ -207,16 +207,16 @@ final class AboveNativesInScrollTests: LoomUITestCase {
         view.updateNow()
         XCTAssertTrue(view.renderer.raised.isEmpty, Self.behaviors[5])
         XCTAssertTrue(view.scrollRaisedViews.isEmpty, Self.behaviors[5])
-        XCTAssertTrue(Renderer.reaches(try layer(view, "edit"), view.content), Self.behaviors[5])
+        XCTAssertTrue(LoomLayerOrder.reaches(try layer(view, "edit"), view.content), Self.behaviors[5])
     }
 
     func testListsHorizontalAndNestedScrollsStillIgnoreIt() throws {
         let (view, _) = try makeView(Self.fixture("overlay-nested-scroll"))
         XCTAssertTrue(view.renderer.raised.isEmpty, Self.behaviors[6])
         XCTAssertTrue(view.scrollRaisedViews.isEmpty, Self.behaviors[6])
-        XCTAssertTrue(Renderer.reaches(try layer(view, "h"), view.content), Self.behaviors[6])
-        XCTAssertTrue(Renderer.reaches(try layer(view, "hl"), view.content), Self.behaviors[6])
-        XCTAssertTrue(Renderer.reaches(try layer(view, "nested"), view.content), Self.behaviors[6])
+        XCTAssertTrue(LoomLayerOrder.reaches(try layer(view, "h"), view.content), Self.behaviors[6])
+        XCTAssertTrue(LoomLayerOrder.reaches(try layer(view, "hl"), view.content), Self.behaviors[6])
+        XCTAssertTrue(LoomLayerOrder.reaches(try layer(view, "nested"), view.content), Self.behaviors[6])
     }
 
     func testInScrollOptsATopLevelHorizontalScrollIntoTheViewPlane() throws {
@@ -225,8 +225,8 @@ final class AboveNativesInScrollTests: LoomUITestCase {
         XCTAssertEqual(view.renderer.raised.count, 1, Self.behaviors[6])
         XCTAssertNotNil(view.renderer.raised[ObjectIdentifier(h)], "inScroll: true raises inside a top-level horizontal scroll")
         XCTAssertTrue(view.scrollRaisedViews.isEmpty, Self.behaviors[6])
-        XCTAssertTrue(Renderer.reaches(try layer(view, "off"), view.content), "a false condition stays off with inScroll")
-        XCTAssertTrue(Renderer.reaches(try layer(view, "nested"), view.content), "a horizontal scroll inside a vertical one still ignores it")
+        XCTAssertTrue(LoomLayerOrder.reaches(try layer(view, "off"), view.content), "a false condition stays off with inScroll")
+        XCTAssertTrue(LoomLayerOrder.reaches(try layer(view, "nested"), view.content), "a horizontal scroll inside a vertical one still ignores it")
     }
 
     func testTheProfileHeadShapeInsideAPage() throws {

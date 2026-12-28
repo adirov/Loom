@@ -336,11 +336,7 @@
   at -
   tip -
 > {"at": 103.3, "kind": "set", "state": "name", "to": "Back"}
-  tip "Back"
-  at 20 70
 > {"at": 103.4, "kind": "move", "x": 20, "y": 170}
-  at -
-  tip -
 > {"at": 103.5, "kind": "move", "x": 20, "y": 70}
 > {"at": 104.0, "kind": "set", "state": "name", "to": "Later"}
 > {"at": 104.6, "kind": "wait"}
@@ -354,10 +350,10 @@
 > {"at": 106.0, "kind": "wait"}
 > {"at": 106.1, "kind": "set", "state": "name", "to": "New"}
 > {"at": 107.2, "kind": "wait"}
+  tip "New"
+  at 20 70
 > {"at": 107.3, "kind": "move", "x": 21, "y": 70}
 > {"at": 108.4, "kind": "wait"}
-  tip "New"
-  at 21 70
 
 == a view that moves away takes its tip and brings it back
 > {"at": 108.5, "kind": "open", "about": "a view that moves away takes its tip and brings it back"}
@@ -369,15 +365,11 @@
   at -
   tip -
 > {"at": 109.9, "kind": "set", "state": "gap", "to": 0}
-  tip "First"
-  at 20 20
 > {"at": 110.0, "kind": "set", "state": "gap", "to": 60}
-  at -
-  tip -
 > {"at": 110.1, "kind": "move", "x": 20, "y": 80}
+> {"at": 111.2, "kind": "wait"}
   tip "First"
   at 20 80
-> {"at": 111.2, "kind": "wait"}
 
 == a view that moves during the wait
 > {"at": 111.3, "kind": "open", "about": "a view that moves during the wait"}
@@ -388,11 +380,7 @@
   at 20 70
 > {"at": 112.6, "kind": "move", "x": 21, "y": 70}
 > {"at": 112.7, "kind": "set", "state": "gap", "to": 0}
-  at -
-  tip -
 > {"at": 112.8, "kind": "move", "x": 22, "y": 70}
-  tip "Second"
-  at 22 70
 
 == a view that moves and stays under the pointer
 > {"at": 112.9, "kind": "open", "about": "a view that moves and stays under the pointer"}
@@ -401,12 +389,8 @@
   tip "First"
   at 20 40
 > {"at": 114.2, "kind": "set", "state": "gap", "to": 10}
-  at -
-  tip -
 > {"at": 114.7, "kind": "wait"}
 > {"at": 114.8, "kind": "move", "x": 21, "y": 40}
-  tip "First"
-  at 21 40
 > {"at": 114.9, "kind": "move", "x": 22, "y": 40}
 > {"at": 116.0, "kind": "wait"}
 
@@ -420,11 +404,7 @@
   at -
   tip -
 > {"at": 117.5, "kind": "set", "state": "hidden", "to": false}
-  tip "Third"
-  at 20 120
 > {"at": 117.6, "kind": "set", "state": "hidden", "to": true}
-  at -
-  tip -
 > {"at": 117.7, "kind": "move", "x": 21, "y": 120}
 > {"at": 118.8, "kind": "wait"}
 > {"at": 118.9, "kind": "set", "state": "hidden", "to": false}
@@ -444,16 +424,16 @@
   tip -
 > {"at": 121.6, "kind": "set", "state": "gone", "to": false}
 > {"at": 121.7, "kind": "move", "x": 21, "y": 120}
+> {"at": 122.8, "kind": "wait"}
   tip "Third"
   at 21 120
-> {"at": 122.8, "kind": "wait"}
 > {"at": 122.9, "kind": "set", "state": "gone", "to": true}
   at -
   tip -
 > {"at": 123.0, "kind": "move", "x": 20, "y": 70}
+> {"at": 124.1, "kind": "wait"}
   tip "Second"
   at 20 70
-> {"at": 124.1, "kind": "wait"}
 
 == a view that goes away during the wait
 > {"at": 124.2, "kind": "open", "about": "a view that goes away during the wait"}
@@ -461,10 +441,10 @@
 > {"at": 124.8, "kind": "set", "state": "gone", "to": true}
 > {"at": 125.9, "kind": "wait"}
 > {"at": 126.0, "kind": "move", "x": 20, "y": 70}
-  tip "Second"
-  at 20 70
 > {"at": 126.5, "kind": "wait"}
 > {"at": 127.1, "kind": "wait"}
+  tip "Second"
+  at 20 70
 
 == a view turns busy while its tip is open and while it waits
 > {"at": 127.2, "kind": "open", "about": "a view turns busy while its tip is open and while it waits"}
@@ -473,17 +453,15 @@
   tip "Second"
   at 20 70
 > {"at": 128.5, "kind": "set", "state": "wait", "to": true}
-> {"at": 129.0, "kind": "wait"}
-> {"at": 129.1, "kind": "move", "x": 21, "y": 70}
   at -
   tip -
+> {"at": 129.0, "kind": "wait"}
+> {"at": 129.1, "kind": "move", "x": 21, "y": 70}
 > {"at": 130.2, "kind": "wait"}
 > {"at": 130.3, "kind": "set", "state": "wait", "to": false}
 > {"at": 130.4, "kind": "move", "x": 22, "y": 70}
 > {"at": 130.9, "kind": "set", "state": "wait", "to": true}
 > {"at": 131.5, "kind": "wait"}
-  tip "Second"
-  at 22 70
 > {"at": 131.6, "kind": "set", "state": "wait", "to": false}
 
 == the page scrolls by itself under a resting pointer
@@ -493,13 +471,10 @@
   tip "Row 0"
   at 20 310
 > {"at": 133.0, "kind": "call", "name": "jump"}
-  at -
-  tip -
+  tip "Row 1"
 > {"at": 133.5, "kind": "wait"}
 > {"at": 134.1, "kind": "wait"}
 > {"at": 134.2, "kind": "move", "x": 21, "y": 310}
-  tip "Row 1"
-  at 21 310
 > {"at": 135.3, "kind": "wait"}
 
 == the page scrolls by itself during the wait
@@ -507,12 +482,10 @@
 > {"at": 135.5, "kind": "move", "x": 20, "y": 310}
 > {"at": 136.0, "kind": "call", "name": "jump"}
 > {"at": 136.6, "kind": "wait"}
-  tip "Row 0"
-  at 20 310
 > {"at": 136.7, "kind": "move", "x": 21, "y": 310}
+> {"at": 137.8, "kind": "wait"}
   tip "Row 1"
   at 21 310
-> {"at": 137.8, "kind": "wait"}
 
 == the page glides by itself
 > {"at": 137.9, "kind": "open", "about": "the page glides by itself"}
@@ -522,14 +495,13 @@
   at 20 310
 > {"at": 139.2, "kind": "call", "name": "glide"}
 > {"at": 139.25, "kind": "wait"}
-  at -
-  tip -
+  tip "Row 1"
 > {"at": 139.3, "kind": "wait"}
+  tip "Row 2"
 > {"at": 139.8, "kind": "wait"}
+  tip "Row 3"
 > {"at": 140.4, "kind": "wait"}
 > {"at": 140.5, "kind": "move", "x": 21, "y": 310}
-  tip "Row 3"
-  at 21 310
 > {"at": 141.6, "kind": "wait"}
 
 == a text that is selected with the mouse

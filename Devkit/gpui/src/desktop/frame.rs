@@ -227,11 +227,14 @@ pub fn fill_below(content: Bounds<Pixels>, window: &mut Window) {
     }
 }
 
-pub fn paint(window: &mut Window, cx: &mut App) {
-    let Some(shape) = shown() else { return };
-    if let Some(part) = HOVER.get() {
+pub fn show_cursor(window: &mut Window) {
+    if shown().is_some() && let Some(part) = HOVER.get() {
         window.set_window_cursor_style(if let Part::Edge(edge) = part { cursor(edge) } else { CursorStyle::Arrow });
     }
+}
+
+pub fn paint(window: &mut Window, cx: &mut App) {
+    let Some(shape) = shown() else { return };
     if shape.bare {
         return;
     }

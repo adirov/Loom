@@ -18,7 +18,7 @@ id LoomMacPaintDeferred(NSInteger job, CGFloat scale, CALayerContentsGravity gra
 typedef id _Nullable (^LoomMacLayerPaint)(CALayer *layer, id _Nullable kept);
 typedef id _Nonnull (^LoomMacInlineBinding)(CALayer *layer, id _Nullable kept, CGPoint origin);
 id LoomMacTextMedia(id ink, CGSize measured, BOOL smooth, LoomMacInlineBinding mount);
-id LoomMacPaintGrown(CGFloat scale, CALayerContentsGravity gravity, LoomMacLayerPaint paint);
+id LoomMacPaintGrown(CGFloat scale, CALayerContentsGravity gravity, BOOL clips, LoomMacLayerPaint paint);
 
 @interface LoomMacDisplay : NSObject
 + (void)performFrame:(void (NS_NOESCAPE ^)(void))updates;
@@ -31,6 +31,7 @@ id LoomMacPaintGrown(CGFloat scale, CALayerContentsGravity gravity, LoomMacLayer
 @property (nonatomic, copy, nullable) void (^maskImage)(NSString *name, void (NS_NOESCAPE ^use)(CGImageRef image));
 @property (nonatomic, copy, nullable) void (^gradientSpace)(CAGradientLayer *layer, NSString *_Nullable name, NSInteger samples, NSNumber *_Nullable sampleAt);
 @property (nonatomic, copy, nullable) void (^wallpaperImage)(NSString *name, void (NS_NOESCAPE ^use)(CGImageRef image));
+@property (nonatomic, copy, nullable) CALayer *_Nonnull (^blurLayer)(CGSize radius, CGSize scale, CGRect within, uint32_t flags, CGFloat contentsScale);
 @property (nonatomic, copy, nullable) CALayer *_Nullable (^shaderSource)(CALayer *resource);
 @property (nonatomic, readonly, nullable) NSString *fallbackReason;
 @property (nonatomic, nullable) CGColorRef backgroundColor;
@@ -38,8 +39,9 @@ id LoomMacPaintGrown(CGFloat scale, CALayerContentsGravity gravity, LoomMacLayer
 @property (nonatomic, readonly) CALayer *upperRoot;
 - (CALayer *)rootOfRoute:(NSUInteger)index isForeground:(BOOL)isForeground NS_SWIFT_NAME(root(route:isForeground:));
 - (nullable CALayer *)pinnedLayerOfNode:(uint32_t)node ordinal:(uint32_t)ordinal NS_SWIFT_NAME(pinnedLayer(node:ordinal:));
+- (nullable CALayer *)holdRow:(uint64_t)identity isHeld:(BOOL)isHeld NS_SWIFT_NAME(hold(row:isHeld:));
 - (nullable CALayer *)lettersOnPage:(uint64_t)page node:(uint32_t)node ordinal:(uint32_t)ordinal NS_SWIFT_NAME(letters(page:node:ordinal:));
-- (nullable CALayer *)lastLayerOnPage:(uint64_t)page scroll:(uint32_t)scroll viewport:(CGRect *)viewport NS_SWIFT_NAME(lastLayer(page:scroll:viewport:));
+- (nullable CALayer *)lastLayerOnPage:(uint64_t)page scroll:(uint32_t)scroll NS_SWIFT_NAME(lastLayer(page:scroll:));
 - (void)routePage:(uint64_t)page index:(NSUInteger)index node:(uint32_t)node ordinal:(uint32_t)ordinal NS_SWIFT_NAME(route(page:index:node:ordinal:));
 @property (nonatomic) BOOL requiresResolvedPictures;
 @property (nonatomic) BOOL providesSearchFields;

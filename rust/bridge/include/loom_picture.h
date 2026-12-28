@@ -2,6 +2,7 @@
 #define LOOM_PICTURE_H
 #include "loom_bridge.h"
 
+LoomBridgeAnswer loom_picture_vector(size_t width, size_t height, uint32_t current, uint64_t tint, const uint8_t *_Nonnull vector, size_t length);
 LoomBridgeAnswer loom_picture_bgra(size_t width, size_t height, size_t stride, const uint8_t *_Nonnull pixels, size_t length);
 LoomBridgeAnswer loom_picture_draw(size_t width, size_t height, bool opaque, const double *_Nullable program, size_t count, const uint64_t *_Nullable images, size_t image_count);
 typedef struct { size_t width, height, stride; } LoomPictureRows;

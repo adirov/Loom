@@ -131,22 +131,7 @@ final class HostedMediaDeclaredMoveTests: LoomUITestCase {
     }
 
     func testAPooledViewLeavesItsMirrorsBehind() throws {
-        let source = """
-        state tall = false
-        state rows = [1, 2, 3]
-        ScrollView {
-            List(spacing: 0) {
-                for r in rows key r {
-                    HStack(spacing: 8, alignment: .center) {
-                        Text("Row \\(r)").font(size: 13)
-                        Media("emoji:\\(r)").frame(width: 20, height: 20).id("emoji_\\(r)")
-                    }.padding(h: 12, v: 8).frame(height: r == 1 && tall ? 140 : 44).fillWidth()
-                        .animation(duration: 0.4, curve: "easeOut").id("row_\\(r)")
-                }
-            }
-        }.fillWidth().fillHeight()
-        """
-        let (view, clock) = try host(source, media: { EmptyControl(layerBacked: true) })
+        let (view, clock) = try host(Self.fixture("hosted-media-pooled-mirrors"), media: { EmptyControl(layerBacked: true) })
         view.mediaFollowsScroll = true
         view.retainsFollowedMedia = true
         view.updateNow()

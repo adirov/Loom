@@ -2,6 +2,7 @@ mod appearance;
 mod view_size;
 mod changes;
 mod edits;
+pub mod expression;
 mod kept_elements;
 mod kept_rows;
 pub(crate) use kept_rows::Kept;

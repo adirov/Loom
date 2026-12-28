@@ -47,6 +47,7 @@ extension Element {
                 case let (.onMenu, .action(action)): s.onMenu = action
                 case let (.onLink, .action(action)): s.onLink = action
                 case let (.onReveal, .action(action)): s.onReveal = action
+                case let (.onSwipe, .action(action)): s.onSwipe = action
                 case let (.onAccessibilityAction, .action(action)): s.onAccessibilityAction = action
                 case let (.onAccessibilityAdjust, .action(action)): s.onAccessibilityAdjust = action
                 case let (.onAccessibilityPress, .action(action)): s.onAccessibilityPress = action
@@ -64,16 +65,6 @@ extension Element {
         if pin.style.rowPin != spec { pin.updateStyle { $0.rowPin = spec } }
         pin.frame = frame
         return pin
-    }
-
-    package static func tapTarget(_ row: LoomElementRow, node: Int32, locals: [Value], action: Int32, frame: CGRect, menu: Bool = false) -> Element {
-        let element = Element(node: node, kind: row.kind, scope: LocalScope.make(locals))
-        element.updateStyle { style in
-            for (key, value) in row.properties { style.apply(key, value) }
-            if menu { style.onMenu = action } else { style.onTap = action }
-        }
-        element.frame = frame
-        return element
     }
 
     package static func detached(_ rows: [LoomElementRow], vectors: [LoomVector], contentOnly: Bool) -> (element: Element, ancestors: [Element])? {
@@ -131,6 +122,7 @@ extension Element {
     package func adoptRustScroll(content: CGSize, size: CGSize, offset: CGPoint) -> (moved: Bool, resized: Bool) {
         let bounce = kind == .scroll ? overscroll : 0, old = (scrollOffset, contentSize)
         rendered = true; frame.size = size; contentSize = content
+        if content.height > size.height { contentLead = 0 }
         if loomRustControls { scrollOffset = CGPoint(x: offset.x, y: loom_slide_adopt(offset.y, bounce, kind == .scroll)) }
         else { scrollOffset = kind == .scroll ? CGPoint(x: offset.x, y: offset.y + bounce) : offset }
         if kind == .scroll { sticksToBottom = isAtBottom }; return (scrollOffset != old.0, contentSize != old.1)

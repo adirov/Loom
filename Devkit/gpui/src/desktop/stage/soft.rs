@@ -12,7 +12,7 @@ pub(in crate::desktop) use below::{Look, Place, Texels};
 pub(super) use flat::{cut_corners, flatten};
 pub use glyphs::with_glyphs;
 use still::EDGE_CELLS;
-use super::{Contours, Group as Layer, Fill, PathStyleKey, Shape, Step, Stop, as_painted, corners, hidden, layer, loom_glass_supported, media, rect, stage};
+use super::{Contours, Group as Layer, Fill, PathStyleKey, Shape, Step, Stop, as_painted, corners, hidden, layer, loom_glass_supported, media, rect, replay::Pictures, stage};
 use crate::desktop::{
     blend::{self, Blend, Tint},
     blur::{self, blur, blur_last},
@@ -325,6 +325,10 @@ impl Layers {
         self.glyphs.clear();
     }
 
+    pub(super) fn keep(&mut self, pictures: &Pictures) {
+        self.held.values_mut().for_each(|held| held.painted |= pictures.contains(&held.image.id));
+    }
+
     pub(super) fn sweep(&mut self, mut retire: impl FnMut(Arc<RenderImage>)) {
         for (_, held) in self.held.extract_if(|_, held| !std::mem::take(&mut held.painted)) {
             retire(held.image);
@@ -382,7 +386,7 @@ fn edges(b: &Bounds<Pixels>) -> [f32; 4] {
     [b.left(), b.top(), b.right(), b.bottom()].map(f32::from)
 }
 
-fn rounded(path: &mut PathBuilder, [l, t, r, b]: [f32; 4], radii: [f32; 4]) {
+pub(super) fn rounded(path: &mut PathBuilder, [l, t, r, b]: [f32; 4], radii: [f32; 4]) {
     let most = (r - l).min(b - t) / 2.;
     let [tl, tr, br, bl] = radii.map(|v| v.clamp(0., most.max(0.)));
     let k = 1. - KAPPA;

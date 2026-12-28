@@ -44,9 +44,19 @@ use crate::syntax::{
 
 pub use modules::{ModuleSource, builtin_module};
 pub(crate) use modules::{ModuleGraph, is_module};
+pub(crate) use modifiers::event_names;
 use modules::PRELUDE_MODULE;
 
 pub(crate) type Result<T> = std::result::Result<T, CompileError>;
+
+pub(crate) fn loads_only_modules(source: &str, resolver: Resolver, id: Option<&str>) -> Result<bool> {
+    let (file, _) = crate::parser::document(source, false, false)?;
+    if !file.game_assets.is_empty() {
+        return Ok(false);
+    }
+    modules::link(file, Some(resolver), id, None)?;
+    Ok(true)
+}
 
 pub(crate) const PRELUDE_BASE: u64 = 1 << 40;
 const MAX_LOCALS: i32 = crate::limits::ACTION_LOCALS as i32;
@@ -636,6 +646,7 @@ pub(crate) enum Capture<'a> {
     SourceMap(&'a mut crate::SourceMap),
     Check(&'a mut dyn FnMut()),
     Families(&'a mut Vec<String>),
+    Service(&'a mut crate::SourceMap, &'a mut Vec<String>, &'a mut usize),
 }
 
 pub(crate) fn compile<'a>(
@@ -647,7 +658,12 @@ pub(crate) fn compile<'a>(
     binary_assets: Option<crate::BinaryAssets<'a>>,
     capture: Capture<'_>,
 ) -> Result<Compiled> {
+    let mut spent = None;
     let (source_map, families, check) = match capture {
+        Capture::Service(map, names, steps) => {
+            spent = Some(steps);
+            (Some(map), Some(names), None)
+        }
         Capture::Document => (None, None, None),
         Capture::SourceMap(map) => (Some(map), None, None),
         Capture::Families(families) => (None, Some(families), None),
@@ -668,6 +684,9 @@ pub(crate) fn compile<'a>(
     codegen.theme = theme;
     codegen.performance_checks = performance_checks && options.lints;
     let result = codegen.run(source);
+    if let Some(steps) = spent {
+        *steps = codegen.work.get().saturating_add(codegen.expansions);
+    }
     codegen.spend(0, None)?;
     let document = result.map_err(|mut e| {
         if codegen.source_is_module && e.line == 0 && e.message == "no views" && e.file.is_none() {

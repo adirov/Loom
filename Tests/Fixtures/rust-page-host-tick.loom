@@ -1,0 +1,8 @@
+state row = []
+VStack(alignment: .leading) {
+    Image("peer:poster").frame(width: 120, height: 40)
+    for part in row key part.id {
+        Text(spans: part.spans).id(part.id == 1 ? "caption" : "").contentTransition(part.morph ? "textMorph" : "")
+    }
+    Text("16 reactions").color(.accent)
+}.background(.card)

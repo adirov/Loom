@@ -13,14 +13,13 @@ final class ThemeReaderTests: ScreenTestCase {
     private func numbers(_ ink: Ink) -> [Double] { [ink.r, ink.g, ink.b, ink.a] }
 
     func testComponentsAndKeyFollowTheTheme() throws {
-        let screen = try make("""
+        let screen = try open("""
         import theme
         state ink = nil from theme.components(.text)
         state pair = nil from theme.components([.accent, "#ff000080", "nosuchtoken"])
         state key = 0 from theme.key()
         Text(str(key))
         """)
-        screen.frame(size, scale: 1, time: 0)
         XCTAssertEqual(numbers(screen.runtime.value(of: "ink")), [0, 0, 0, 1])
         let pair = try XCTUnwrap(screen.runtime.value(of: "pair")?.asList)
         XCTAssertEqual(pair.count, 3)
@@ -39,7 +38,7 @@ final class ThemeReaderTests: ScreenTestCase {
     }
 
     func testComponentsIncludeTheTokensOfTheDocument() throws {
-        let screen = try make("""
+        let screen = try open("""
         import theme
         meta tokens = ["card": "accent"]
         meta tokensState = "t"
@@ -47,7 +46,6 @@ final class ThemeReaderTests: ScreenTestCase {
         state card = nil from theme.components(.card)
         Rect().fillWidth().fillHeight().onTap { t = ["card": "#0000ff"] }
         """)
-        screen.frame(size, scale: 1, time: 0)
         XCTAssertEqual(numbers(screen.runtime.value(of: "card")), [1, 0, 0, 1])
         screen.click(point)
         screen.frame(size, scale: 1, time: 1)

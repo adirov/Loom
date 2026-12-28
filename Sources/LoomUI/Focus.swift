@@ -29,6 +29,7 @@ extension LoomView {
     func applyFocus(_ e: Element?, placed: Bool) {
         if FocusPlan.request(e, isPassive: isPassivePreview) == .ignore { return }
         let announces = focused !== e && window?.firstResponder === self
+        if !placed { rustPage?.tabTarget = nil }
         focused = e
         defer { publishFocusedField() }
         guard let e else { focusRing.isHidden = true; return }
@@ -60,11 +61,11 @@ extension LoomView {
         placeFocusRing(show: true)
     }
 
-    var holdsFocusRing: Bool { focused != nil && focusRing.superlayer != nil }
+    var holdsFocusRing: Bool { focused != nil && focusRing.superlayer != nil && !(rustDeferredLayout && rustPage?.tabTarget === focused) }
 
     func placeFocusRing(show: Bool = false) {
         guard let e = focused, show || focusRing.superlayer != nil else { return }
-        let ring = LoomFocusTraversal.ring(around: e, in: runtime)
+        let ring = rustPage?.tabTarget === e ? rustPage?.tabRing() : LoomFocusTraversal.ring(around: e, in: runtime)
         let plane = rustPage?.shownContent ?? content
         LoomLayerTransaction.begin(animated: false)
         if show {

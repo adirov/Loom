@@ -53,8 +53,7 @@ final class ExprFieldDeps: Hashable {
 public struct Expr: Hashable {
     var fast: FastPath = .none
     public var usesLocals: Bool
-    public private(set) var calls = false
-    public private(set) var compiles = false
+    public private(set) var calls = false, compiles = false
     var iterates = false
     private(set) var refinable = false
     private(set) var extendsLocal = false
@@ -142,9 +141,7 @@ public struct Expr: Hashable {
             }
         }
         let end = code.last == .unary(.not) ? code.count - 1 : code.count
-        if end == 3 || end == 4, let direct = Self.selectorFromPrefix(code, end: end) {
-            return direct
-        }
+        if let direct = Self.selectorFromPrefix(code, end: end) { return direct }
         guard !calls, !iterates, code.count >= 6 else { return nil }
         let condEnd: Int
         if case .jumpIfFalse = code[3] {
@@ -162,12 +159,8 @@ public struct Expr: Hashable {
     }
 
     struct Facts {
-        fileprivate private(set) var usesLocals = false
-        fileprivate private(set) var builds = false
-        fileprivate private(set) var iterates = false
-        fileprivate private(set) var applies = false
-        fileprivate private(set) var deps = SlotSet()
-        fileprivate private(set) var whole = SlotSet()
+        fileprivate private(set) var usesLocals = false, builds = false, iterates = false, applies = false
+        fileprivate private(set) var deps = SlotSet(), whole = SlotSet()
         fileprivate private(set) var fields: [SlotField] = []
         fileprivate private(set) var callers: [(index: Int, end: Int, lowest: Int)] = []
         fileprivate private(set) var edges: [(index: Int32, base: UInt8?)] = []
@@ -255,6 +248,7 @@ public struct Expr: Hashable {
         }
     }
 
+    #if !LOOM_NO_SWIFT_ENGINE
     func fusing() -> Expr {
         var e = self
         e.exec = Expr.fused(code)
@@ -330,6 +324,7 @@ public struct Expr: Hashable {
         }
         return out
     }
+    #endif
 
     @inline(__always)
     private static func scanCalls(_ code: [Instr], _ visit: (Int32, UInt8?) -> Void) -> Int {
@@ -366,6 +361,7 @@ public struct Expr: Hashable {
         link(&exprs, facts)
     }
 
+    #if !LOOM_NO_SWIFT_ENGINE
     private static func markReduceBodies(_ exprs: inout [Expr]) {
         var bodies = Set<Int32>()
         for i in exprs.indices where exprs[i].iterates {
@@ -412,6 +408,7 @@ public struct Expr: Hashable {
         }
         return heights[end] == 1
     }
+    #endif
 
     func start(before local: Int) -> Expr? {
         guard let join = code.last else { return nil }
@@ -438,10 +435,12 @@ public struct Expr: Hashable {
     static func link(_ exprs: inout [Expr], _ facts: Facts) {
         let callers = facts.callers, edges = facts.edges
         guard !callers.isEmpty else { return }
+        #if !LOOM_NO_SWIFT_ENGINE
         defer {
             markReduceBodies(&exprs)
             markCostlyCalls(&exprs, facts)
         }
+        #endif
         var captured: [Int: Int] = [:]
         var visits: [Int] = [], changes: [Int] = []
         if facts.callsLater {

@@ -6,13 +6,12 @@ import XCTest
 
 final class PinchTests: ScreenTestCase {
     func testAPinchStaysWithTheViewItStartedOver() throws {
-        let screen = try make("""
+        let screen = try open("""
         VStack(spacing: 0) {
             Rect().frame(width: 200, height: 100).onMagnify { emit("top", magnification, ended, x, y, cancelled) }
             Rect().frame(width: 200, height: 100).onMagnify { emit("bottom", magnification, ended) }
         }
         """)
-        screen.frame(size, scale: 1, time: 0)
         screen.pinch(CGPoint(x: 20, y: 90), by: 0, .began)
         screen.pinch(CGPoint(x: 20, y: 120), by: 0.5, .changed)
         screen.pinch(CGPoint(x: 20, y: 120), by: 0, .cancelled)
@@ -86,23 +85,20 @@ final class PinchTests: ScreenTestCase {
         let view = "Rect().frame(width: 200, height: 200).onMagnify { emit(\"pinch\", x, y) }", flips = ".flipsForRightToLeft()"
         let logical = ["pinch 180 90", "pinch 170 90"], physical = ["pinch 20 90", "pinch 30 90"]
         for (source, expected) in [(view, logical), (view + flips, logical), ("ZStack { \(view) }" + flips, logical), (view + ".layoutDirection(.leftToRight)", physical)] {
-            let screen = try make(source, rightToLeft: true)
-            screen.frame(size, scale: 1, time: 0)
+            let screen = try open(source, rightToLeft: true)
             screen.pinch(CGPoint(x: 20, y: 90), by: 0, .began)
             screen.pinch(CGPoint(x: 30, y: 90), by: 0.5, .changed)
-            XCTAssertEqual(events, expected, source)
-            events = []
+            XCTAssertEqual(take(), expected, source)
         }
     }
 
     func testAPinchFollowsTheDraggedViewUntilThePinchEnds() throws {
-        let screen = try make("""
+        let screen = try open("""
         VStack(spacing: 0) {
             Rect().frame(width: 200, height: 100).onDrag { emit("drag", ended) }.onMagnify { emit("top", y, ended, cancelled) }
             Rect().frame(width: 200, height: 100).onMagnify { emit("bottom", ended) }
         }
         """)
-        screen.frame(size, scale: 1, time: 0)
         let away = CGPoint(x: 20, y: 150)
         screen.down(CGPoint(x: 20, y: 50), button: 0, clicks: 1, modifiers: 0)
         screen.move(away, held: true)
@@ -160,14 +156,13 @@ final class PinchTests: ScreenTestCase {
 
     func testADragCannotTakeANewPinchWhenItBecomesBusyOrDisabled() throws {
         for modifier in ["busy", "disabled"] {
-            let screen = try make("""
+            let screen = try open("""
             state locked = false
             VStack(spacing: 0) {
                 Rect().frame(width: 200, height: 100).onDrag { locked = true }.onMagnify { emit("top") }.\(modifier)(locked)
                 Rect().frame(width: 200, height: 100).onMagnify { emit("bottom") }
             }
             """)
-            screen.frame(size, scale: 1, time: 0)
             let away = CGPoint(x: 20, y: 150)
             screen.down(CGPoint(x: 20, y: 50), button: 0, clicks: 1, modifiers: 0)
             screen.move(away, held: true)
@@ -175,16 +170,14 @@ final class PinchTests: ScreenTestCase {
             screen.pinch(away, by: 0, .began)
             screen.pinch(away, by: 0, .ended)
             screen.up(away, button: 0, clicks: 1, modifiers: 0)
-            XCTAssertEqual(events, ["bottom", "bottom"], modifier)
-            events = []
+            XCTAssertEqual(take(), ["bottom", "bottom"], modifier)
         }
     }
 
     func testAControlAboveTakesThePinchFromAViewThatYields() throws {
-        let screen = try make("""
+        let screen = try open("""
         ZStack { Rect().frame(width: 200, height: 200).onMagnify { emit("pinch") }.yieldsToControls(); Rect().frame(width: 60, height: 60).onTap { emit("tap") } }
         """)
-        screen.frame(size, scale: 1, time: 0)
         screen.pinch(CGPoint(x: 100, y: 100), by: 0, .began)
         XCTAssertEqual(events, [])
         screen.pinch(CGPoint(x: 10, y: 10), by: 0, .began)
@@ -220,13 +213,12 @@ final class PinchTests: ScreenTestCase {
     }
 
     func testATurnReachesTheDeepestViewThatTurnsAndKeepsIt() throws {
-        let screen = try make("""
+        let screen = try open("""
         ZStack {
             Rect().frame(width: 200, height: 200).onRotate { emit("outer", degrees) }
             Rect().frame(width: 100, height: 100).onRotate { emit("inner", degrees, ended, x, y, cancelled) }
         }
         """)
-        screen.frame(size, scale: 1, time: 0)
         screen.twist(CGPoint(x: 100, y: 100), by: 0, .began)
         screen.twist(CGPoint(x: 10, y: 10), by: -7.5, .changed)
         screen.twist(CGPoint(x: 100, y: 110), by: 2, .ended)
@@ -235,13 +227,12 @@ final class PinchTests: ScreenTestCase {
     }
 
     func testAZoomAndATurnTogetherEachReachTheirOwnView() throws {
-        let screen = try make("""
+        let screen = try open("""
         ZStack {
             Rect().frame(width: 200, height: 200).onRotate { emit("turn", degrees, ended, cancelled) }
             Rect().frame(width: 100, height: 100).onMagnify { emit("zoom", magnification, ended, cancelled) }
         }
         """)
-        screen.frame(size, scale: 1, time: 0)
         let p = CGPoint(x: 100, y: 100)
         for (zoom, turn, phase) in [(0, 0, Screen.Pinch.began), (0.5, 4, .changed), (0, 0, .cancelled)] {
             screen.pinch(p, by: zoom, phase)
@@ -252,13 +243,12 @@ final class PinchTests: ScreenTestCase {
     }
 
     func testADisabledViewGetsNoTurnAndAControlAboveTakesIt() throws {
-        let screen = try make("""
+        let screen = try open("""
         VStack(spacing: 0) {
             Rect().frame(width: 200, height: 100).onRotate { emit("off") }.disabled(true)
             ZStack { Rect().frame(width: 200, height: 100).onRotate { emit("turn") }.yieldsToControls(); Rect().frame(width: 40, height: 40).onTap { } }
         }
         """)
-        screen.frame(size, scale: 1, time: 0)
         for y in [50.0, 150] {
             screen.twist(CGPoint(x: 100, y: y), by: 1, .began)
             screen.twist(CGPoint(x: 100, y: y), by: 0, .ended)
@@ -269,8 +259,7 @@ final class PinchTests: ScreenTestCase {
     }
 
     func testARightToLeftViewReportsTheLogicalPositionOfATurn() throws {
-        let screen = try make("Rect().frame(width: 200, height: 200).onRotate { emit(\"turn\", degrees, x, y) }", rightToLeft: true)
-        screen.frame(size, scale: 1, time: 0)
+        let screen = try open("Rect().frame(width: 200, height: 200).onRotate { emit(\"turn\", degrees, x, y) }", rightToLeft: true)
         screen.twist(CGPoint(x: 20, y: 90), by: 3, .began)
         XCTAssertEqual(events, ["turn 3 180 90"])
     }

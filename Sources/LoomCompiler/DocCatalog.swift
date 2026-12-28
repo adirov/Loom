@@ -3,8 +3,7 @@ import LoomCore
 
 enum LoomTokenScan {
     struct ScannedParameter {
-        let doc: LoomParameterDoc
-        let range: NSRange
+        let doc: LoomParameterDoc, range: NSRange
     }
 
     static func tokenRange(_ token: Token) -> NSRange {
@@ -57,8 +56,7 @@ enum LoomTokenScan {
                     }
                     return (trimmedSlice(in: ns, start: startOff, end: endOff), idx)
                 }
-            default:
-                return (trimmedSlice(in: ns, start: startOff, end: endOff), idx)
+            default: return (trimmedSlice(in: ns, start: startOff, end: endOff), idx)
             }
         }
         return (trimmedSlice(in: ns, start: startOff, end: endOff), idx)
@@ -123,23 +121,14 @@ enum LoomTokenScan {
 
 public enum LoomDocCatalog {
     struct Spec {
-        let name: String
-        let signature: String
-        let params: [LoomParameterDoc]
-        let returnType: String?
-        let summary: String
-        let example: String?
-        let insert: String?
-        let section: String
+        let name: String, signature: String, params: [LoomParameterDoc]
+        let returnType: String?, summary: String, example: String?
+        let insert: String?, section: String
 
         init(_ name: String, _ signature: String, _ params: [LoomParameterDoc] = [], returns: String? = nil, summary: String, example: String? = nil, insert: String? = nil, section: String = "") {
-            self.name = name
-            self.signature = signature
-            self.params = params
+            (self.name, self.signature, self.params) = (name, signature, params)
             self.returnType = returns
-            self.summary = summary
-            self.example = example
-            self.insert = insert
+            (self.summary, self.example, self.insert) = (summary, example, insert)
             self.section = section
         }
     }
@@ -299,9 +288,7 @@ public enum LoomDocCatalog {
     }
 
     struct Prelude: Equatable {
-        let source: String
-        let host: String
-        let docs: String
+        let source, host, docs: String
 
         init(_ source: String) {
             let profile = LoomHostProfile.current

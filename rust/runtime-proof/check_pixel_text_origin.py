@@ -31,6 +31,7 @@ ZStack {
 
 def check(swift, native):
     fractional_text(swift, native)
+    right_to_left_text(swift, native)
     render(swift, native, INK)
     render(swift, native, '''ZStack {
     Rect().fill("#ffffff").frame(width: 160, height: 120)
@@ -57,15 +58,33 @@ def fractional_text(swift, native):
 ''', encoding="utf-8")
         source.with_suffix(".mock.json").write_text(json.dumps(dict(
             width=160, height=80, theme="light", scenarios={"night": {"theme": "dark"}})))
-        bundle, hosts, events = prepare(swift, source)
-        steps = int((bundle / "steps").read_text())
-        env = dict(os.environ, LOOM_CAPTURE_RETAIN_RESOURCES="1")
-        for scale in (1.25, 1.5, 2.5):
-            left = subprocess.check_output([swift, "pixels", bundle, str(scale)], env=env, timeout=60)
-            right = subprocess.check_output([native, bundle, hosts, str(scale)], input=events, env=env, timeout=60)
-            result = compare(io.BytesIO(left), io.BytesIO(right), steps, scale, [])
-            if result["status"] != "equal" or result["nonuniformFrames"] != steps:
-                raise ValueError(f"{scale}x fractional text: {result}")
+        equal(swift, native, source, "fractional text")
+
+
+def right_to_left_text(swift, native):
+    with tempfile.TemporaryDirectory() as directory:
+        source = Path(directory) / "right-to-left.loom"
+        source.write_text('''ZStack(alignment: .topLeading) {
+    HStack {
+        VStack(alignment: .leading) { Text("Design Team").font(size: 14, weight: "medium").lineLimit(1) }.frame(width: 162)
+    }.padding(leading: 44, trailing: 14).frame(width: 220, height: 40)
+        .glass(radius: 20, shadow: false, border: true).margin(leading: 62, top: 5)
+}.frame(width: 650, height: 50)
+''')
+        source.with_suffix(".mock.json").write_text(json.dumps(dict(width=650, height=50, direction="rtl")))
+        equal(swift, native, source, "right-to-left text")
+
+
+def equal(swift, native, source, name):
+    bundle, hosts, events = prepare(swift, source)
+    steps = int((bundle / "steps").read_text())
+    env = dict(os.environ, LOOM_CAPTURE_RETAIN_RESOURCES="1")
+    for scale in (1.25, 1.5, 2.5):
+        left = subprocess.check_output([swift, "pixels", bundle, str(scale)], env=env, timeout=60)
+        right = subprocess.check_output([native, bundle, hosts, str(scale)], input=events, env=env, timeout=60)
+        result = compare(io.BytesIO(left), io.BytesIO(right), steps, scale, [])
+        if result["status"] != "equal" or result["nonuniformFrames"] != steps:
+            raise ValueError(f"{scale}x {name}: {result}")
 
 
 def render(swift, native, body):

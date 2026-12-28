@@ -6,8 +6,17 @@ use crate::{
     runtime::{Rgba, packed},
 };
 
-pub(super) struct Brush<'a> {
-    pub source: &'a VectorPicture<'a>,
+pub(crate) type Shades<'a> = std::collections::BTreeMap<usize, Shade<'a>>;
+
+pub(crate) struct Shade<'a> {
+    pub gradient: &'a super::VectorGradient,
+    pub place: Affine,
+    pub alpha: f64,
+    pub tint: Option<Rgba>,
+}
+
+pub(super) struct Brush<'a, 's> {
+    pub source: &'s VectorPicture<'s>,
     pub transform: Affine,
     pub verbs: &'a [u8],
     pub points: &'a [f32],
@@ -20,11 +29,13 @@ fn rgba(value: u32) -> Rgba {
     value.to_be_bytes().map(|value| f64::from(value) / 255.)
 }
 
-impl Brush<'_> {
+impl<'s> Brush<'_, 's> {
     pub fn resolve(
         &mut self,
         paint: VectorPaint,
         alpha: f64,
+        path: usize,
+        shades: Option<&mut Shades<'s>>,
     ) -> Result<Option<(u32, Option<Gradient>)>, Error> {
         let solid = |ink| Ok(Some((packed(ink, alpha), None)));
         let index = match paint {
@@ -59,6 +70,18 @@ impl Brush<'_> {
                 ty: bounds.y,
                 ..Affine::IDENTITY
             });
+        }
+        if let Some(shades) = shades {
+            shades.insert(
+                path,
+                Shade {
+                    gradient: g,
+                    place: place.then(self.transform),
+                    alpha,
+                    tint: self.tint,
+                },
+            );
+            return Ok(Some((u32::MAX, None)));
         }
         if let Some(tint) = self.tint {
             if g.stops.iter().any(|&(_, v)| v & 255 != 255) {

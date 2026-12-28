@@ -1,22 +1,14 @@
 import LoomCore
 
 struct ComponentUse: Hashable {
-    let component: SourcePlace
-    let values: [Int32]
-    let localCount: Int32
+    let component: SourcePlace, values: [Int32], localCount: Int32
     let isUnrolled: Bool
 }
 
 struct BuiltComponent {
-    let nodes: Range<Int>
-    let roots: [Int32]
-    let calls: Range<Int>
-    let sites: Range<Int>
-    let timelines: Range<Int>
-    let expansions: Int
-    let depth: Int
-    let replacements: Int
-    let callSite: Int?
+    let nodes: Range<Int>, roots: [Int32], calls: Range<Int>
+    let sites: Range<Int>, timelines: Range<Int>, expansions: Int
+    let depth: Int, replacements: Int, callSite: Int?
     let hasViewNames: Bool
 }
 
@@ -248,8 +240,7 @@ extension Codegen {
         case let .local(index)?:
             let value = repeats.number(.local(index, isInPrelude: isInPrelude))
             return scope.lookupType(name).map { repeats.number(.typed(value, $0)) } ?? value
-        case nil:
-            return repeats.number(.name(name, module: scope.module, isInPrelude: isInPrelude))
+        case nil: return repeats.number(.name(name, module: scope.module, isInPrelude: isInPrelude))
         }
     }
 }

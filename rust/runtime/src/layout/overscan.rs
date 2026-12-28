@@ -13,7 +13,16 @@ const PART_OF_VIEW: f64 = 0.5;
 #[derive(Clone, Copy)]
 pub(crate) struct Overscan {
     scroll: u32,
-    sides: [f64; 2],
+    offset: f64,
+    top: f64,
+    budget: f64,
+}
+
+impl Overscan {
+    fn sides(self) -> [f64; 2] {
+        let above = self.offset - self.top;
+        [above, self.budget - above]
+    }
 }
 
 impl PageLayout {
@@ -29,18 +38,32 @@ impl PageLayout {
         };
         let ahead = limit.min(node.frame.height * PART_OF_VIEW);
         let behind = BEHIND.min(ahead);
-        let sides = if distance > 0. { [behind, ahead] } else { [ahead, behind] };
-        self.overscan = Some(Overscan { scroll, sides });
+        let offset = self.layout.tree.offset(scroll).y;
+        let budget = ahead + behind;
+        if let Some(old) = &mut self.overscan
+            && old.scroll == scroll
+            && old.budget == budget
+            && (offset - old.offset).abs() < behind * 0.5
+        {
+            let above = offset - old.top;
+            if above.min(budget - above) >= behind * 0.5 {
+                old.offset = offset;
+                return;
+            }
+        }
+        let top = offset - if distance > 0. { behind } else { ahead };
+        self.overscan = Some(Overscan { scroll, offset, top, budget });
     }
 
     pub(super) fn scrolled_sides(&self) -> Option<(u32, [f64; 2])> {
-        self.overscan.map(|over| (over.scroll, over.sides))
+        self.overscan.map(|over| (over.scroll, over.sides()))
     }
 
     pub(crate) fn seen_through(&self, e: u32, clip: Frame, frame: Frame) -> Frame {
         match self.overscan {
-            Some(Overscan { scroll, sides: [above, below] }) if scroll == e => {
-                let widen = |frame: Frame| Frame { y: frame.y - above, height: frame.height + above + below, ..frame };
+            Some(over) if over.scroll == e => {
+                let above = over.offset - over.top;
+                let widen = |frame: Frame| Frame { y: frame.y - above, height: frame.height + over.budget, ..frame };
                 crossing(widen(clip), widen(frame))
             }
             _ => crossing(clip, frame),
@@ -48,7 +71,7 @@ impl PageLayout {
     }
 
     pub fn slides_freely(&self, session: &Session<'_>, scroll: u32, viewport: Size) -> Option<(Vec<u32>, [f64; 2])> {
-        let sides = self.overscan.filter(|over| over.scroll == scroll).map_or([0.; 2], |over| over.sides);
+        let sides = self.overscan.filter(|over| over.scroll == scroll).map_or([0.; 2], Overscan::sides);
         let tree = &self.layout.tree;
         let offset = tree.offset(scroll).y;
         let left = tree.max_offset(scroll) - offset;

@@ -37,6 +37,16 @@ extension LoomContentsGravity {
 }
 
 extension CALayer {
+    func retireFromSuperlayer() {
+        LoomFrameCommit.retire(self)
+        removeFromSuperlayer()
+    }
+
+    func retireMask() {
+        if let mask { LoomFrameCommit.retire(mask) }
+        mask = nil
+    }
+
     func shake(_ offsets: [Double], duration: CFTimeInterval, key: String) {
         let motion = CAKeyframeAnimation("transform.translation.x", values: offsets, seconds: duration)
         add(motion, forKey: key)
@@ -51,6 +61,8 @@ extension CALayer {
 }
 
 class LoomMotionLayer: CALayer {
+    static let residualFoldLimit = 2
+    static var glassMotionRecording: (layer: ObjectIdentifier, clock: () -> CFTimeInterval)?
     final private(set) var appliedGravity: CALayerContentsGravity?
     private var knownGravity: LoomGravity?
     final private(set) var modelHasBackgroundFilters = false
@@ -185,7 +197,7 @@ extension CALayer: LoomPausableLayer {
 
 extension LoomLayer: LoomPauseMarkedLayer {}
 
-class LoomLayer: LoomMotionLayer {
+class LoomLayer: LoomMotionLayer, LoomThemeBoundLayer {
     private final var ownerLink: ElementLink?
     final var owner: Element? {
         get { ownerLink?.element }
@@ -676,7 +688,7 @@ final class TextRasterizer {
     private lazy var afterFrame = LoomAfterFrameWork(queue: queue)
     private let tileQueue = DispatchQueue(label: "loom.text.tiles", qos: .userInitiated)
     struct Key: Hashable {
-        let box: UInt64
+        var box: UInt64
         let ink: Int
         let color: CGColor
         let size: CGSize
@@ -905,9 +917,9 @@ final class TextRasterizer {
         return work
     }
 
-    static func crop(_ box: TextBox, size: CGSize, scale: CGFloat, inset: Insets, align: Align, pw: Int, ph: Int) -> (x: Int, y: Int)? {
+    static func crop(_ box: TextBox, size: CGSize, scale: CGFloat, inset: Insets, align: Align, pw: Int, ph: Int, direct: Bool = false) -> (x: Int, y: Int)? {
         guard LoomBitmap.rowBytes(pw) * ph < LoomBitmap.ownedLimit else { return nil }
-        if box.outset == TextLayer.outset, size.width - box.size.width <= 12, size.height - box.size.height <= 12 { return (0, 0) }
+        if direct, box.outset == TextLayer.outset, size.width - box.size.width <= 12, size.height - box.size.height <= 12 { return (0, 0) }
         guard let ink = box.ink(), !ink.isEmpty else { return nil }
         let o = box.outset, at = TextLayer.origin(box, bounds: CGRect(origin: .zero, size: size), inset: inset, align: align)
         let pad = box.smoothFonts(at: scale) ? TextBox.inkPad + 1 : TextBox.inkPad
@@ -916,7 +928,7 @@ final class TextRasterizer {
             .margins(width: pw, height: ph)
     }
 
-    static func raster(_ box: TextBox, color: CGColor, size: CGSize, scale: CGFloat, inset: Insets, align: Align, space: CGColorSpace) -> CGImage? {
+    static func raster(_ box: TextBox, color: CGColor, size: CGSize, scale: CGFloat, inset: Insets, align: Align, space: CGColorSpace, direct: Bool = false) -> CGImage? {
         let o = box.outset
         guard size.width > 0, size.height > 0, let (bw, bh) = LoomRuntimeLimits.bitmap(width: size.width, height: size.height, scale: scale) else { return nil }
         let pw = bw + Int(o.width * 2 * scale), ph = bh + Int(o.height * 2 * scale)
@@ -924,7 +936,7 @@ final class TextRasterizer {
         if size == PickerEmojiRaster.size, let image = PickerEmojiRaster.raster(box, color: color, scale: scale, inset: inset, width: pw, height: ph, space: space) {
             return image
         }
-        guard let c = crop(box, size: size, scale: scale, inset: inset, align: align, pw: pw, ph: ph) else {
+        guard let c = crop(box, size: size, scale: scale, inset: inset, align: align, pw: pw, ph: ph, direct: direct) else {
             return draw(box, color: color, size: size, scale: scale, inset: inset, align: align, space: space)
         }
         return LoomBitmap.draw(width: pw - 2 * c.x, height: ph - 2 * c.y, space: space, shareStride: true) { ctx in
@@ -935,10 +947,10 @@ final class TextRasterizer {
         }
     }
 
-    static func raster(_ plan: Plan, box: TextBox, color: CGColor, scale: CGFloat, streamed: StreamedText? = nil) -> CGImage? {
+    static func raster(_ plan: Plan, box: TextBox, color: CGColor, scale: CGFloat, streamed: StreamedText? = nil, direct: Bool = false) -> CGImage? {
         if let streamed, let image = streamed.draw(box, plan) { return image }
         if plan.mode == 0 {
-            return raster(box, color: color, size: plan.size, scale: scale, inset: plan.inset, align: plan.align, space: plan.key.space)
+            return raster(box, color: color, size: plan.size, scale: scale, inset: plan.inset, align: plan.align, space: plan.key.space, direct: direct)
         }
         let o = box.outset
         guard plan.size.width > 0, plan.size.height > 0, let (pw, bh) = LoomRuntimeLimits.bitmap(width: plan.size.width, height: plan.size.height, scale: scale) else { return nil }
@@ -963,12 +975,12 @@ final class TextRasterizer {
     }
 
     private struct Job {
-        let plan: Plan, box: TextBox, color: CGColor, scale: CGFloat, streamed: StreamedText?, banded: Bool, store: Bool
+        let plan: Plan, box: TextBox, color: CGColor, scale: CGFloat, streamed: StreamedText?, banded: Bool, store: Bool, direct: Bool
         var completion: ((Drawing?) -> Void)?, layer: CALayer?
         var isActive: Bool { completion != nil || layer != nil }
         func draw() -> Drawing? {
             if banded, let bands = streamed?.drawBands(box, plan) { return .bands(bands) }
-            return TextRasterizer.raster(plan, box: box, color: color, scale: scale, streamed: streamed).map(Drawing.image)
+            return TextRasterizer.raster(plan, box: box, color: color, scale: scale, streamed: streamed, direct: direct).map(Drawing.image)
         }
         func deliver(_ drawing: Drawing?) {
             if let completion { completion(drawing) }
@@ -1141,14 +1153,14 @@ final class TextRasterizer {
     func deferDirect(_ plan: Plan, box: TextBox, color: CGColor, scale: CGFloat, store: Bool) -> Int? {
         rendered += 1; _ = takeAhead(plan.key)
         guard syncDepth > 0, !box.rastersOnMain else { return nil }
-        return appendSync(Job(plan: plan, box: box, color: color, scale: scale, streamed: nil, banded: false, store: store, completion: nil, layer: nil))
+        return appendSync(Job(plan: plan, box: box, color: color, scale: scale, streamed: nil, banded: false, store: store, direct: true, completion: nil, layer: nil))
     }
 
     func bindDeferred(_ index: Int, to layer: CALayer) { if syncJobs.indices.contains(index) { syncJobs[index].layer = layer } }
 
-    func draw(_ plan: Plan, box: TextBox, color: CGColor, scale: CGFloat, async: Bool, streamed: StreamedText? = nil, banded: Bool = false, store: Bool = true, completion: @escaping (Drawing?) -> Void) {
+    func draw(_ plan: Plan, box: TextBox, color: CGColor, scale: CGFloat, async: Bool, streamed: StreamedText? = nil, banded: Bool = false, store: Bool = true, direct: Bool = false, completion: @escaping (Drawing?) -> Void) {
         rendered += 1; _ = takeAhead(plan.key)
-        let job = Job(plan: plan, box: box, color: color, scale: scale, streamed: streamed, banded: banded, store: store, completion: completion, layer: nil)
+        let job = Job(plan: plan, box: box, color: color, scale: scale, streamed: streamed, banded: banded, store: store, direct: direct, completion: completion, layer: nil)
         let background = async && !box.rastersOnMain
         if !background && syncDepth > 0 && !box.rastersOnMain { _ = appendSync(job); return }
         if !background { let drawing = job.draw(); if store { keep(drawing, plan.key, box: box) }; completion(drawing); return }
@@ -1262,6 +1274,12 @@ final class TextLayer: LoomLayer {
     private(set) weak var displayedBox: TextBox?
     private var streamed: StreamedText?
 
+    private func setDisplayedBox(_ next: TextBox?, force: Bool = false) {
+        guard force || displayedBox !== next else { return }
+        displayedBox = next
+        (renderer?.hostView as? LoomView)?.invalidateRenderedText()
+    }
+
     var image: Any? {
         get { (glyphs ?? self).contents }
         set {
@@ -1269,11 +1287,7 @@ final class TextLayer: LoomLayer {
             dropBands()
             if newValue != nil, rectangularSelectionLayer != nil, glyphs == nil { liftGlyphs(true) }
             if glyphs != nil || !sampledContents { (glyphs ?? self).contents = newValue }
-            let next = newValue == nil ? nil : box
-            if displayedBox !== next {
-                displayedBox = next
-                (renderer?.hostView as? LoomView)?.invalidateRenderedText()
-            }
+            setDisplayedBox(newValue == nil ? nil : box)
         }
     }
 
@@ -1523,10 +1537,7 @@ final class TextLayer: LoomLayer {
         l.version &+= 1
         renderer?.counters.liveTextDrawn &+= 1
         l.prepareContents(space: rasterSpace)
-        if displayedBox !== box {
-            displayedBox = box
-            (renderer?.hostView as? LoomView)?.invalidateRenderedText()
-        }
+        setDisplayedBox(box)
     }
 
     func speculation() -> (size: CGSize, scale: CGFloat, space: CGColorSpace)? {
@@ -1594,10 +1605,7 @@ final class TextLayer: LoomLayer {
         renderedKey = plan.key
         if contents != nil { contents = nil }
         gpuiText = text
-        if displayedBox !== box {
-            displayedBox = box
-            (renderer?.hostView as? LoomView)?.invalidateRenderedText()
-        }
+        setDisplayedBox(box)
         return true
     }
     #else
@@ -1643,8 +1651,7 @@ final class TextLayer: LoomLayer {
         revealed = false
         clearSpoilerLayers()
         emoji = nil
-        displayedBox = nil
-        (renderer?.hostView as? LoomView)?.invalidateRenderedText()
+        setDisplayedBox(nil, force: true)
         box = nil
         cachedInkBox = nil
         cachedInk = nil
@@ -1698,6 +1705,11 @@ final class TextLayer: LoomLayer {
                 add(CATransition(swap), forKey: kCATransition)
             }
             syncOnce = true
+        }
+        if let box, let newBox, box !== newBox, displayedBox === box, selection == nil, newBox.hasSameHostInk(as: box) {
+            if renderedKey?.box == box.serial { renderedKey?.box = newBox.serial }
+            if let live, live.box === box { live.box = newBox; live.key?.box = newBox.serial }
+            setDisplayedBox(newBox)
         }
         box = newBox
         configured = true
@@ -2028,10 +2040,7 @@ final class TextLayer: LoomLayer {
         guard tileWork != nil || hasTiles else { return }
         tileWork?.cancel()
         tileWork = nil
-        if hasTiles {
-            displayedBox = nil
-            (renderer?.hostView as? LoomView)?.invalidateRenderedText()
-        }
+        if hasTiles { setDisplayedBox(nil, force: true) }
         for tile in tiles { tile.removeFromSuperlayer() }
         tiles.removeAll(keepingCapacity: true)
         if rectangularSelectionLayer != nil, box?.usesRectangularSelection != true { updateRectangularSelection() }
@@ -2042,8 +2051,7 @@ final class TextLayer: LoomLayer {
         streamed?.forget()
         for band in bands { band.removeFromSuperlayer() }
         bands.removeAll()
-        displayedBox = nil
-        (renderer?.hostView as? LoomView)?.invalidateRenderedText()
+        setDisplayedBox(nil, force: true)
     }
 
     private func showsWhole() {
@@ -2064,10 +2072,7 @@ final class TextLayer: LoomLayer {
         var shown = bands
         StreamedText.show(drawn, on: self, layers: &shown, at: origin, scale: scale)
         bands = shown
-        if displayedBox !== box {
-            displayedBox = box
-            (renderer?.hostView as? LoomView)?.invalidateRenderedText()
-        }
+        setDisplayedBox(box)
     }
 
     private func canTileParagraph(_ box: TextBox, height: Int) -> Bool {
@@ -2363,7 +2368,7 @@ final class TextLayer: LoomLayer {
 
 final class LiveTextLayer: LoomMotionLayer {
     struct Key: Hashable {
-        let box: UInt64
+        var box: UInt64
         let ink: Int
         let color: CGColor
         let size: CGSize
@@ -2520,7 +2525,9 @@ final class LiveTextLayer: LoomMotionLayer {
     }
 }
 
-final class ImageLayer: LoomLayer {
+final class ImageLayer: LoomLayer, LoomPostponableImage {
+    var showsPicture: Bool { contents != nil }
+    var shrinks: Bool { picture.shrinks }
     static let placeholderName = "loom.imagePlaceholder"
     static let fullCenter = CGRect(x: 0, y: 0, width: 1, height: 1)
     private static let iconFadeKey = "loomIconFadeIn"
@@ -2532,9 +2539,7 @@ final class ImageLayer: LoomLayer {
         set { picture.postponed = newValue }
     }
 
-    func updateViewportPriority(_ visible: Bool) -> Bool {
-        request?.setViewportPriority(visible) == true
-    }
+    func updateViewportPriority(_ visible: Bool) -> Bool { request?.setViewportPriority(visible) == true }
 
     var isReady: Bool {
         guard let key = postponed?.key, let source else { return false }
@@ -2547,8 +2552,7 @@ final class ImageLayer: LoomLayer {
 
     struct RenderKey: Hashable {
         let name: String
-        let width: CGFloat
-        let height: CGFloat
+        let width, height: CGFloat
         let color: UInt64
         let scale: CGFloat
         let weight: String?
@@ -2558,12 +2562,8 @@ final class ImageLayer: LoomLayer {
         var mode: String?
         var tint: UInt64?
         var symbolSize: CGFloat = 0
-        var symbolRaster = false
-        var symbolFallback = false
-        var hidesMissingSymbol = false
-        var gray = false
-        var original = false
-        var greyTint = false
+        var symbolRaster = false, symbolFallback = false, hidesMissingSymbol = false
+        var gray = false, original = false, greyTint = false
         var icons = 0
     }
 
@@ -2749,10 +2749,7 @@ final class ImageLayer: LoomLayer {
         reset(keepContents: change.keepsPicture)
         picture.start(change)
         sourceTint = tint
-        guard size.width > 0, size.height > 0 else {
-            contents = nil
-            return
-        }
+        guard size.width > 0, size.height > 0 else { contents = nil; return }
         let handedOff = imageRenderer?.handedOffImage(for: k, source: source)
         if let previous = handedOff {
             if let fade = picture.takeOver() { crossfade(fade) }
@@ -2821,13 +2818,8 @@ final class ImageLayer: LoomLayer {
             if let renderer = imageRenderer, renderer.imagesReleased { (renderer.hostView as? LoomView)?.rearmImageRelease() }
             if let fade { crossfade(fade) }
         }
-        if animating {
-            LoomLayerTransaction.begin(animated: false)
-            contents = image
-            LoomLayerTransaction.commit()
-        } else {
-            contents = image
-        }
+        if animating { LoomLayerTransaction.still { contents = image } }
+        else { contents = image }
         if LoomShaders.live > 0 { LoomShaders.contentsChanged() }
         LoomNativeSnapshotState.contentsChanged()
         LoomPanelContents.contentsChanged()
@@ -3909,7 +3901,7 @@ final class ScrollLayer: LoomLayer {
     func foldResiduals(committed: CGFloat) -> CGFloat {
         pruneRecords()
         let own = records.filter { $0.key.hasPrefix(ScrollLayer.residualPrefix) && !counterKeys.contains($0.key) }
-        guard own.count >= Renderer.residualFoldLimit, own.count == records.count else { return 0 }
+        guard own.count >= LoomMotionLayer.residualFoldLimit, own.count == records.count else { return 0 }
         let now = localTime
         let remaining = own.reduce(CGFloat(0)) { $0 + residual($1, at: now) }
         for r in own {

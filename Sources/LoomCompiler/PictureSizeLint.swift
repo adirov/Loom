@@ -117,8 +117,7 @@ extension Codegen {
                     if parentKind == .hstack { width = true }
                     else if parentKind == .vstack { height = true }
                 }
-            default:
-                break
+            default: break
             }
         }
         return (width, height, aspect)
@@ -131,10 +130,8 @@ extension Codegen {
             if let number = v.asFiniteDouble { return number > 0 }
             if case let .string(text) = v { return !text.isEmpty }
             return false
-        case .expr:
-            return true
-        default:
-            return false
+        case .expr: return true
+        default: return false
         }
     }
 
@@ -149,9 +146,7 @@ extension Codegen {
             }
             if PictureSizeCheck.placeholderKinds.contains(child.kind) || child.kind == .image {
                 let dims = pictureDimensions(of: child, parentKind: .zstack)
-                if (dims.width && dims.height) || (dims.aspect && (dims.width || dims.height)) {
-                    return true
-                }
+                if (dims.width && dims.height) || (dims.aspect && (dims.width || dims.height)) { return true }
             }
         }
         return false
@@ -165,8 +160,7 @@ extension Codegen {
             if prop.key == .holdsFirst { return false }
             if PictureSizeCheck.iconModifierKeys.contains(prop.key) { return false }
             switch prop.key {
-            case .image:
-                sourceProp = prop
+            case .image: sourceProp = prop
             case .contentMode:
                 if case let .constant(.string(mode)) = prop.value {
                     if mode.hasPrefix("slice") { return false }
@@ -176,8 +170,7 @@ extension Codegen {
                 }
             case .crossfade:
                 if isHostedCrossfade(prop.value) { hasHostedCrossfade = true }
-            default:
-                break
+            default: break
             }
         }
         guard let sourceProp else { return false }

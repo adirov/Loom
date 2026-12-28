@@ -61,7 +61,7 @@ pub trait Bindings {
         &[]
     }
 
-    fn departing_pictures(&self) -> &[(bool, Picture)] {
+    fn departing_pictures(&self) -> &[Picture] {
         &[]
     }
 
@@ -323,7 +323,7 @@ impl Input<'_> {
             return Err(Error::Index);
         }
         let departing = frame.resources.departing_pictures();
-        if departing.len() > MAX_COMMANDS || departing.iter().any(|(_, p)| !p.valid()) {
+        if departing.len() > MAX_COMMANDS || departing.iter().any(|p| !p.valid()) {
             return Err(Error::Resource);
         }
         let departing_before = frame.resources.departing_before();

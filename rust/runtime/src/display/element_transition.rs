@@ -77,6 +77,7 @@ pub(crate) struct Entrances {
     pub(crate) timer_pending: bool,
     running: f64,
     active: Map<u32, Moving>,
+    names: Option<Map<u32, Box<str>>>,
 }
 
 impl Entrances {
@@ -102,6 +103,28 @@ impl Entrances {
             self.styled.insert(e);
             self.styles.insert(e, text.into());
         }
+    }
+
+    pub(crate) fn set_names_views(&mut self, names_views: bool) {
+        self.names = names_views.then(Map::default);
+    }
+
+    #[inline(always)]
+    pub(crate) fn names_views(&self) -> bool {
+        self.names.is_some()
+    }
+
+    pub(crate) fn name(&mut self, e: u32, id: &str) {
+        let Some(names) = &mut self.names else { return };
+        if id.is_empty() {
+            names.remove(&e);
+        } else if names.get(&e).is_none_or(|old| old.as_ref() != id) {
+            names.insert(e, id.into());
+        }
+    }
+
+    fn name_of(&self, e: u32) -> &str {
+        self.names.as_ref().and_then(|names| names.get(&e)).map_or("", |name| name)
     }
 
     pub(crate) fn edited(&mut self, list: InstanceId, rows: std::ops::Range<usize>) {
@@ -140,6 +163,9 @@ impl Entrances {
         }
         if !self.pending.is_empty() {
             self.pending.remove(&e);
+        }
+        if let Some(names) = &mut self.names {
+            names.remove(&e);
         }
     }
 
@@ -326,7 +352,6 @@ enum ExitStyle {
 pub struct Departure {
     pub element: InstanceId,
     pub owner: InstanceId,
-    pub sinks: bool,
     pub lifts: bool,
     motion: Moving,
     settled: bool,
@@ -427,7 +452,7 @@ impl PageLayout {
             at = self.layout.tree.n(at).parent;
         }
         let mut branch = None;
-        let (owner, style, sinks, lifts) = if let Some((owner, text)) = explicit {
+        let (owner, style, lifts) = if let Some((owner, text)) = explicit {
             let side = Side::read(text, crate::number::parse_double);
             if side.immediate {
                 return None;
@@ -444,7 +469,7 @@ impl PageLayout {
                 update_duration: animation,
                 blur_limit: self.limits.blur,
             };
-            (owner, ExitStyle::Side(text.into(), c), side.sinks, side.lifts)
+            (owner, ExitStyle::Side(text.into(), c), side.lifts)
         } else {
             let explicit_fade = self
                 .entrances
@@ -464,7 +489,7 @@ impl PageLayout {
             if own.is_none() && self.structural_animation <= 0. && !self.animates {
                 return None;
             }
-            (root, ExitStyle::Fade(own), false, false)
+            (root, ExitStyle::Fade(own), false)
         };
         Some(Departure {
             element: self.identity(e),
@@ -472,7 +497,6 @@ impl PageLayout {
             motion: self.entrances.active.get(&e).cloned().unwrap_or_default(),
             settled: !self.entrances.active.contains_key(&e),
             style,
-            sinks,
             lifts,
             branch,
         })

@@ -69,7 +69,7 @@ enum LoomBakedGlass {
 
 extension Renderer {
     func applyBakedGlass(_ l: LoomLayer, _ s: LoomBackdropStyle, _ v: Value) {
-        let spec = Renderer.glassPolicy(v, radius: s.cornerRadius, theme: theme), size = l.bounds.size
+        let spec = LoomGlassSpecPolicy(v, radius: s.cornerRadius, theme: theme), size = l.bounds.size
         let fill = LoomBakedGlass.fill(spec, tint: Renderer.glassTint(spec, theme: theme), card: theme.color(ColorRef(.string("card")), default: "card"))
         let key = LoomBakedGlassKey(spec, fill: fill, size: size, scale: scale)
         let surface = l.surfaceIfNeeded()

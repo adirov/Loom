@@ -64,6 +64,8 @@ final class TextFillsTests: XCTestCase {
             XCTAssertGreaterThan(pixel[0], 100)
             XCTAssertGreaterThan(pixel[2], 40, "the red below still shows")
             XCTAssertGreaterThan(pixel[3], 180)
+            XCTAssertEqual(data[16 * 256 + 16 * 4], 0, "the rounded corner leaves the earlier fill alone")
+            XCTAssertGreaterThan(data[32 * 256 + 16 * 4], 100)
         }
     }
 

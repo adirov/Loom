@@ -4,7 +4,7 @@ mod desktop_stream;
 use super::{
     Error, TableRange,
     desktop_counter::{is_on, property},
-    desktop_text_cache::Environment,
+    desktop_text_cache::{Environment, FastSignature, IdHash},
     resources::{Face, ShapedText, Span, TextPiece},
 };
 use crate::desktop::text;
@@ -15,7 +15,7 @@ use loom_render::{
     motion::letter_morph::{
         Change, Letter, MAX_LETTERS, Morph, Part, Pose, Shown, band_groups, changed_lines, is_same_offset,
     },
-    page_text::{Decorations, TextBands, TextFastKey, TextOutput, TextPart, TextRequest},
+    page_text::{Decorations, KeptText, TextBands, TextFastKey, TextOutput, TextPart, TextRequest},
     runtime::{Align, Rgba, packed},
     text::Value,
     text_pairs::{Edit, letters, pairs, trimmed},
@@ -23,70 +23,31 @@ use loom_render::{
 use desktop_stream::Stream;
 use std::{
     collections::{HashMap, hash_map::DefaultHasher},
-    hash::{Hash, Hasher},
+    hash::{BuildHasherDefault, Hash, Hasher},
     ops::Range,
 };
 
 #[derive(Default)]
 pub(super) struct Labels {
     env: Option<Environment>,
-    previous: HashMap<u64, Label>,
-    current: HashMap<u64, Label>,
+    entries: HashMap<u64, Label, BuildHasherDefault<IdHash>>,
+    turn: u64,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct MorphFast {
+struct Kept {
     env: Environment,
-    session_revision: u64,
-    instance: u32,
-    kind: u8,
-    alignment: u8,
-    natural: bool,
-    indents_from_right: bool,
-    dims: [u64; 20],
-}
-
-impl MorphFast {
-    fn of(env: Environment, layer_frame: Frame, key: &TextFastKey) -> Self {
-        Self {
-            env,
-            session_revision: key.session_revision,
-            instance: key.instance,
-            kind: key.kind,
-            alignment: key.alignment as u8,
-            natural: key.natural,
-            indents_from_right: key.indents_from_right,
-            dims: [
-                layer_frame.x.to_bits(),
-                layer_frame.y.to_bits(),
-                layer_frame.width.to_bits(),
-                layer_frame.height.to_bits(),
-                key.frame.x.to_bits(),
-                key.frame.y.to_bits(),
-                key.frame.width.to_bits(),
-                key.frame.height.to_bits(),
-                key.local.x.to_bits(),
-                key.local.y.to_bits(),
-                key.local.width.to_bits(),
-                key.local.height.to_bits(),
-                key.inner.x.to_bits(),
-                key.inner.y.to_bits(),
-                key.inner.width.to_bits(),
-                key.inner.height.to_bits(),
-                key.color[0].to_bits(),
-                key.color[1].to_bits(),
-                key.color[2].to_bits(),
-                key.color[3].to_bits(),
-            ],
-        }
-    }
+    command: u32,
+    fast: FastSignature,
+    key: Box<[u8]>,
 }
 
 struct Label {
+    turn: u64,
     target: Run,
-    moving: Option<Moving>,
-    stream: Option<Stream>,
-    fast: Option<MorphFast>,
+    by: [f64; 2],
+    moving: Option<Box<Moving>>,
+    stream: Option<Box<Stream>>,
+    kept: Option<Kept>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -175,6 +136,20 @@ impl Run {
             outset: next.outset,
             clip: Some(Frame::default()),
         })
+    }
+
+    fn shift(&mut self, by @ [x, y]: [f64; 2]) {
+        if by == [0.; 2] {
+            return;
+        }
+        for line in self.headers.iter_mut().chain(&mut self.lines) {
+            line.x = (f64::from(line.x) + x) as f32;
+            line.baseline = (f64::from(line.baseline) + y) as f32;
+        }
+        self.bands.shift(by);
+        self.decorations.shift(by);
+        self.frame = moved(self.frame, by);
+        self.clip = self.clip.map(|clip| moved(clip, by));
     }
 
     fn draws_letters(&self) -> bool {
@@ -400,7 +375,7 @@ impl Moving {
         if splits && let Some((a, b)) = letters(&source.value).zip(letters(&target.value)) {
             let (old, new) = (source.side(a)?, target.side(b)?);
             let mut poses = Vec::new();
-            if let Some(Moving { morph, drawn: Drawn::Letters { new: known, is_whole: true, .. }, start, .. }) = &moving
+            if let Some(Moving { morph, drawn: Drawn::Letters { new: known, is_whole: true, .. }, start, .. }) = moving.as_deref()
                 && sample.start - start < morph.duration()
                 && known.bytes() == old.bytes()
             {
@@ -526,6 +501,23 @@ impl Moving {
 }
 
 impl Label {
+    fn settled(mut self) -> Self {
+        self.target.shift(std::mem::take(&mut self.by));
+        self
+    }
+
+    fn show(&mut self, frame: Frame, local: Frame, sample: Option<TextMorph>, output: &mut TextOutput<'_>) -> Result<bool, Error> {
+        let by = [frame.x - self.target.frame.x, frame.y - self.target.frame.y];
+        if by != self.by || local != self.target.local {
+            if self.moving.is_some() || self.stream.is_some() || sample.is_some() {
+                return Ok(false);
+            }
+            (self.by, self.target.local) = (by, local);
+        }
+        self.draw(sample, output)?;
+        Ok(true)
+    }
+
     fn draw(&mut self, sample: Option<TextMorph>, output: &mut TextOutput<'_>) -> Result<(), Error> {
         self.moving = self.moving.take().filter(|moving| sample.is_some_and(|sample| sample.elapsed < moving.morph.duration()));
         if let Some((moving, sample)) = self.moving.as_ref().zip(sample) {
@@ -536,51 +528,68 @@ impl Label {
         if let Some((stream, sample)) = self.stream.as_ref().zip(sample) {
             return stream.draw(&self.target, sample.elapsed, output);
         }
-        output.set_clip(self.target.clip);
-        self.target.write(0..self.target.lines.len(), [0.; 2], output)
+        output.set_clip(self.target.clip.map(|clip| moved(clip, self.by)));
+        self.target.write(0..self.target.lines.len(), self.by, output)
     }
 }
 
 impl Labels {
     pub(super) fn begin(&mut self, env: Environment) {
-        self.previous.clear();
-        if self.env.is_some_and(|old| old.session == env.session) {
-            std::mem::swap(&mut self.current, &mut self.previous);
+        if self.env.is_some_and(|old| old.session != env.session) {
+            self.entries.clear();
         }
-        self.current.clear();
         self.env = Some(env);
+        self.turn += 1;
     }
 
     pub(super) fn finish(&mut self) {
-        self.previous.clear();
+        let turn = self.turn;
+        self.entries.retain(|_, label| label.turn == turn);
     }
 
     pub(super) fn tracked(request: &TextRequest<'_>) -> bool {
-        matches!(request.content_transition(), "textMorph" | "stream") && matches!(is_on(request), Ok(false))
+        request.changes_content() && matches!(is_on(request), Ok(false))
     }
 
-    pub(super) fn reuse_tick(
+    fn reuse(
         &mut self,
-        layer_frame: Frame,
-        key: &TextFastKey,
+        id: u64,
+        [frame, local]: [Frame; 2],
         sample: Option<TextMorph>,
         output: &mut TextOutput<'_>,
+        keep: impl FnOnce(&mut Kept) -> bool,
     ) -> Result<bool, Error> {
-        let Some(env) = self.env else {
-            return Ok(false);
-        };
-        let expected = MorphFast::of(env, layer_frame, key);
-        let id = key.identity.0;
-        let Some(last) = self.previous.get(&id) else {
-            return Ok(false);
-        };
-        if last.fast != Some(expected) {
+        let Some(label) = self.entries.get_mut(&id).filter(|label| label.turn + 1 == self.turn) else { return Ok(false) };
+        if !label.kept.as_mut().is_some_and(|kept| Some(kept.env) == self.env && keep(kept)) || !label.show(frame, local, sample, output)? {
             return Ok(false);
         }
-        let mut label = self.previous.remove(&id).unwrap();
-        label.draw(sample, output)?;
-        self.current.insert(id, label);
+        label.turn = self.turn;
         Ok(true)
+    }
+
+    pub(super) fn reuse_kept(&mut self, text: KeptText, places: [Frame; 2], sample: Option<TextMorph>, output: &mut TextOutput<'_>) -> Result<bool, Error> {
+        self.reuse(text.identity.0, places, sample, output, |kept| {
+            let is_same = kept.command == text.before;
+            kept.command = text.command;
+            is_same
+        })
+    }
+
+    pub(super) fn reuse_fast(&mut self, key: &TextFastKey, sample: Option<TextMorph>, output: &mut TextOutput<'_>) -> Result<bool, Error> {
+        let next = FastSignature::of(key);
+        self.reuse(key.identity.0, [key.frame, key.local], sample, output, |kept| {
+            let is_same = kept.fast.matches(&next, key.reused_row);
+            (kept.fast, kept.command) = (next, key.command);
+            is_same
+        })
+    }
+
+    pub(super) fn reuse_laid(&mut self, key: &TextFastKey, laid: Option<&[u8]>, sample: Option<TextMorph>, output: &mut TextOutput<'_>) -> Result<bool, Error> {
+        let Some(laid) = laid.filter(|_| sample.is_none()) else { return Ok(false) };
+        self.reuse(key.identity.0, [key.frame, key.local], sample, output, |kept| {
+            (kept.fast, kept.command) = (FastSignature::of(key), key.command);
+            *kept.key == *laid
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -593,15 +602,19 @@ impl Labels {
         moves: bool,
         (block, titles): (ShapedText, Vec<ShapedText>),
         spans: &[Span<'_>],
-        fast_key: Option<&TextFastKey>,
+        laid: Option<(&TextFastKey, &[u8])>,
         output: &mut TextOutput<'_>,
     ) -> Result<Option<f64>, Error> {
         let key = request.identity.0;
         let has_marks = !output.written_spoilers().is_empty() || !output.written_pictures().is_empty();
         let is_plain = !has_marks && output.written_backgrounds().is_empty() && output.written_quotes().is_empty();
-        let fast = is_plain
-            .then(|| self.env.zip(fast_key).map(|(env, fk)| MorphFast::of(env, frame, fk)))
-            .flatten();
+        let laid = laid.filter(|_| output.written_pictures().is_empty() && output.current_reveal_bands().is_none());
+        let kept = self.env.zip(laid).map(|(env, (fast, key))| Kept {
+            env,
+            command: fast.command,
+            fast: FastSignature::of(fast),
+            key: key.into(),
+        });
         let look = |span: &Span<'_>| Look {
             end: (span.bytes.start + span.bytes.count) as usize,
             font: font(span.face, span.gap, span.kern),
@@ -609,9 +622,9 @@ impl Labels {
         };
         let face = super::face(request)?;
         let (lines, headers) = output.take_lines().into_iter().partition(|line| line.block == block.handle());
-        let streams = request.content_transition() == "stream";
+        let streams = sample.map_or_else(|| request.content_transition() == "stream", |sample| sample.streams);
         let only_letters = spans.iter().all(|span| span.attachment.is_none());
-        let is_streamed = streams && only_letters && !has_marks && output.written_quotes().is_empty() && property(request, 79) == Value::Null;
+        let is_streamed = only_letters && !has_marks && output.written_quotes().is_empty() && property(request, 79) == Value::Null;
         let target = Run {
             value: request.text.clone(),
             _titles: titles,
@@ -633,22 +646,23 @@ impl Labels {
             outset: output.outset(),
             clip: output.current_clip(),
         };
-        let mut last = self.previous.remove(&key);
+        let turn = self.turn;
+        let mut last = self.entries.remove(&key).filter(|label| label.turn + 1 == turn).map(Label::settled);
         if let Some(sample) = sample.filter(|sample| last.is_none() && sample.was_blank && sample.elapsed == 0.) {
             let target = Run::blank(face, &target, sample.blank_color)?;
-            last = Some(Label { target, moving: None, stream: None, fast: None });
+            last = Some(Label { turn, target, by: [0.; 2], moving: None, stream: None, kept: None });
         }
         if streams {
-            let stream = last.zip(sample).and_then(|(last, sample)| Stream::next(last, &target, sample, moves));
-            let lasts = stream.as_ref().map_or(0., Stream::lasts);
-            let mut label = Label { target, moving: None, stream, fast };
+            let stream = last.zip(sample).and_then(|(last, sample)| Stream::next(last, &target, sample, moves)).map(Box::new);
+            let lasts = stream.as_ref().map_or(0., |stream| stream.lasts());
+            let mut label = Label { turn, target, by: [0.; 2], moving: None, stream, kept };
             label.draw(sample, output)?;
-            self.current.insert(key, label);
+            self.entries.insert(key, label);
             return Ok(Some(lasts));
         }
         let moving = match (last, sample) {
             (Some(last), Some(sample)) if last.target.value != target.value => {
-                Some(Moving::begin(last, &target, sample, moves)?)
+                Some(Box::new(Moving::begin(last, &target, sample, moves)?))
             }
             (Some(mut last), Some(_)) if last.moving.as_ref().is_some_and(|moving| moving.lasts_through(&last.target, &target)) => {
                 if let Some(moving) = &mut last.moving {
@@ -659,9 +673,9 @@ impl Labels {
             _ => None,
         };
         let lasts = moving.as_ref().map(|moving| moving.morph.duration());
-        let mut label = Label { target, moving, stream: None, fast };
+        let mut label = Label { turn, target, by: [0.; 2], moving, stream: None, kept };
         label.draw(sample, output)?;
-        self.current.insert(key, label);
+        self.entries.insert(key, label);
         Ok(lasts)
     }
 }

@@ -91,8 +91,8 @@ final class RasterSpaceAndColorHelpersTests: XCTestCase {
         XCTAssertEqual(rgba(LoomSwitchMotion.onColor(LoomTheme.rgb(0xFFFFFF))), rgba(LoomTheme.rgb(0x8a8a8a)))
         XCTAssertEqual(rgba(LoomSwitchMotion.onColor(LoomTheme.rgb(0x3390EC))), rgba(LoomTheme.rgb(0x3390EC)))
 
-        XCTAssertEqual(Renderer.lightness(LoomTheme.rgb(0x000000)), 0, accuracy: 0.001)
-        XCTAssertEqual(Renderer.lightness(LoomTheme.rgb(0xFFFFFF)), 1, accuracy: 0.001)
+        XCTAssertEqual(LoomGlassSpecPolicy.lightness(LoomTheme.rgb(0x000000)), 0, accuracy: 0.001)
+        XCTAssertEqual(LoomGlassSpecPolicy.lightness(LoomTheme.rgb(0xFFFFFF)), 1, accuracy: 0.001)
 
         let glassKey = LoomBakedGlassKey(dark: false, fill: [1, 1, 1, 0.97], radius: 10, scale: 2, shadow: false, border: true)
         let glassImg = try XCTUnwrap(LoomBakedGlass.image(glassKey))

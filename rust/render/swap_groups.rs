@@ -9,6 +9,8 @@ use loom_render::drawing::{Command, Step, Swap, SwapMove, SwapPart, SwapPose};
 use loom_render::{geometry::Affine, runtime::PageLayout};
 use std::{collections::HashMap, ops::Range, rc::Rc};
 
+const TEXT_TURNS: u32 = 1 << 31;
+
 #[derive(Clone)]
 struct Picture {
     record: Rc<Recorded>,
@@ -20,7 +22,7 @@ struct Picture {
     parts: Option<Rc<[Part]>>,
     live: bool,
     alpha: f64,
-    own: f64,
+    own: Option<f64>,
     #[cfg(feature = "capture")]
     unbound: Rc<[String]>,
 }
@@ -118,7 +120,7 @@ pub(super) struct Drawn {
     parts: Option<Rc<[Part]>>,
     live: bool,
     alpha: f64,
-    own: f64,
+    own: Option<f64>,
     #[cfg(feature = "capture")]
     unbound: Rc<[String]>,
 }
@@ -143,7 +145,7 @@ pub(super) fn copied(items: Range<usize>) -> Option<Rc<Recorded>> {
     stage(|s| {
         let mut record = Recorded::default();
         for item in s.frame.items.get(items)? {
-            let shape = copy_shape(&item.shape, &s.frame, &mut record, 0, Point::default()).ok()?;
+            let shape = copy_shape(&item.shape, &s.frame, &mut record, 0, Point::default(), s.scale).ok()?;
             record.items.push(Item {
                 clip: item.clip,
                 shape,
@@ -237,6 +239,7 @@ impl Groups {
 impl Picture {
     fn redrawn(&self, now: &Rc<Recorded>, parts: &[Part], origin: [f64; 2], alpha: f64, turn: impl Fn([f64; 2]) -> [f64; 2]) -> Result<Self, Error> {
         let old = self.parts.as_deref().ok_or(Error::Effect)?;
+        let scale = stage(|s| s.scale);
         let strength = alpha.max(self.alpha);
         let share = if alpha > 0. { strength / alpha } else { 1. };
         let mut record = Recorded::default();
@@ -247,7 +250,7 @@ impl Picture {
                     continue;
                 }
                 let item = from.items.get(base + at).ok_or(Error::Index)?;
-                let mut shape = copy_shape(&item.shape, from, &mut record, 0, by)?;
+                let mut shape = copy_shape(&item.shape, from, &mut record, 0, by, scale)?;
                 if share != 1. {
                     adjust_opacity(&mut shape, &mut record.stops, share);
                 }
@@ -284,7 +287,7 @@ impl Picture {
             parts: None,
             live: false,
             alpha: strength,
-            own: 1.,
+            own: None,
             #[cfg(feature = "capture")]
             unbound: Rc::new([]),
         })
@@ -315,6 +318,14 @@ impl Picture {
                 return Ok(());
             }
             children.items.start += 1;
+        }
+        if children
+            .record
+            .items
+            .get(children.items.clone())
+            .is_some_and(|items| items.iter().any(|item| has_glass(&item.shape)))
+        {
+            return Ok(());
         }
         let image = super::resources::DecodedPicture::create();
         let id = image.handle()?;
@@ -359,6 +370,12 @@ impl Picture {
         Ok(())
     }
 
+    fn show(&self, batch: &mut Batch<'_>, origin: [f64; 2], shift: [f64; 2], alpha: f64) -> Result<(), Error> {
+        let Some(own) = self.own else { return self.paint(batch, origin, shift, alpha) };
+        let pose = SwapPose { offset: shift, opacity: alpha * own };
+        faded(batch, pose, |batch, shift, alpha| self.paint(batch, origin, shift, alpha))
+    }
+
     fn replay(
         &self,
         batch: &mut Batch<'_>,
@@ -380,7 +397,7 @@ impl Picture {
                 return true;
             };
             for item in items {
-                let Ok(mut shape) = copy_shape(&item.shape, &self.record, &mut s.frame, 0, by)
+                let Ok(mut shape) = copy_shape(&item.shape, &self.record, &mut s.frame, 0, by, s.scale)
                 else {
                     return false;
                 };
@@ -466,7 +483,7 @@ pub(super) struct FormerText(Picture);
 
 impl ShownText<'_> {
     fn turn(&self) -> u32 {
-        self.layout.text_morph(self.element).map_or(0, |morph| morph.turn)
+        TEXT_TURNS | self.layout.text_morph(self.element).map_or(0, |morph| morph.turn)
     }
 
     fn origin(&self) -> [f64; 2] {
@@ -527,7 +544,7 @@ impl ShownText<'_> {
             parts: None,
             live: false,
             alpha: if alpha > 0. { alpha } else { 1. },
-            own: self.own,
+            own: Some(self.own),
             #[cfg(feature = "capture")]
             unbound: Rc::new([]),
         });
@@ -546,8 +563,7 @@ impl ShownText<'_> {
             if !leaving {
                 return draw(batch, strength);
             }
-            let pose = SwapPose { offset: [0.; 2], opacity: self.alpha * old.own * strength };
-            faded(batch, pose, |batch, shift, alpha| old.replay(batch, origin, shift, alpha))
+            old.show(batch, origin, [0.; 2], self.alpha * strength)
         });
         if shown.is_err() {
             rewind(start);
@@ -612,7 +628,7 @@ pub(super) fn draw<'a>(
             parts,
             live: swap.live,
             alpha: if alpha > 0. { alpha } else { 1. },
-            own: 1.,
+            own: None,
             #[cfg(feature = "capture")]
             unbound,
         })
@@ -689,7 +705,7 @@ pub(super) fn draw<'a>(
             old.freeze(batch)?;
         }
         if progress <= 0. {
-            return old.paint(batch, origin, [0.; 2], alpha);
+            return old.show(batch, origin, [0.; 2], alpha);
         }
         if let Some(card) = card {
             let frame = card.shape.frame;
@@ -729,7 +745,7 @@ pub(super) fn draw<'a>(
         if motion.movement == SwapMove::Fade
             && crossed(batch, progress as f32, |batch, leaving| {
                 if leaving {
-                    old.paint(batch, origin, [0.; 2], alpha)
+                    old.show(batch, origin, [0.; 2], alpha)
                 } else {
                     body(batch, [0.; 2], 1., 1.)
                 }
@@ -743,7 +759,7 @@ pub(super) fn draw<'a>(
                 if side == 1 {
                     body(batch, offset, by, 1.)
                 } else {
-                    old.paint(batch, origin, turn(offset), alpha * by)
+                    old.show(batch, origin, turn(offset), alpha * by)
                 }
             })?;
         }
@@ -764,6 +780,14 @@ pub(super) fn draw<'a>(
         batch,
     );
     Ok(())
+}
+
+fn has_glass(shape: &Shape) -> bool {
+    match shape {
+        Shape::Glass(_) => true,
+        Shape::Masked(inner, _) => has_glass(inner),
+        _ => false,
+    }
 }
 
 fn flip(
@@ -860,7 +884,7 @@ mod tests {
             parts: Some(Rc::new([part(1, 0..1, false, 10., 10.), part(2, 1..3, false, 20., 23.), part(2, 2..3, true, 20., 23.)])),
             live: true,
             alpha: 1.,
-            own: 1.,
+            own: None,
             unbound: Rc::new([]),
         };
         let now = record(&[50., 60.]);
@@ -1059,5 +1083,58 @@ mod tests {
         let Shape::Quad(drawn, ..) = frame.items[0].shape else { panic!("expected frozen quad") };
         assert_eq!(f32::from(drawn.size.width), 40.);
         assert_eq!(f32::from(drawn.size.height), 20.);
+    }
+
+    #[test]
+    fn an_outgoing_glass_swap_moves_at_device_scale_without_blank_snapshot() {
+        let _guard = super::super::media::tests::exclusive();
+        let style = loom_render::drawing::GlassStyle {
+            lens: true, baked: false, dark: false, follows_system: true, radius: Some(16.), tint: None,
+            strength: 0.3, border: true, shadow: true, force_blur: false, custom_tint: false, clip: false, clear: false,
+        };
+        let bounds = super::super::Frame { x: 40., y: 20., width: 80., height: 60. };
+        let viewport = super::super::Frame { x: 0., y: 0., width: 256., height: 128. };
+        let bytes = loom_render::scene_lens::program(style, None, bounds, 16., viewport, 2., true, 1.).unwrap();
+        let glass = crate::desktop::glass::Glass::with_content(&bytes).unwrap();
+        let start_x = glass.effect.bounds.origin.x.as_f32();
+        let mut groups = Groups::default();
+        let base_swap = Swap {
+            range: Default::default(), id: 19, turn: 1, base: [0., 0.],
+            shell: Shell { frame: bounds, radii: [0.; 4], smooth: false },
+            size: [80., 60.], motion: None, snapshot: Some((bounds, false)), live: false,
+        };
+        super::super::super::begin(Bounds { origin: point(px(0.), px(0.)), size: size(px(256.), px(128.)) }, 2.);
+        let mut first = Batch::new(Default::default(), true);
+        first.former = Some(&groups);
+        draw(&mut first, &base_swap, std::iter::empty(), [0., 0.], bounds, 1., |v| v, None, |_, _, _, _| {
+            super::super::super::stage(|s| s.frame.items.push(Item {
+                clip: Bounds { origin: point(px(40.), px(20.)), size: size(px(80.), px(60.)) },
+                shape: Shape::Glass(glass.clone()), curve: Default::default(),
+            }));
+            Ok(())
+        }).unwrap();
+        let settled = super::super::super::end();
+        groups.commit(settled.frame.clone(), first.swapped);
+
+        let moving = Swap {
+            turn: 2,
+            motion: Some(loom_render::drawing::SwapMotion {
+                movement: SwapMove::Push(loom_render::drawing::Edge::Right),
+                progress: 0.25,
+            }),
+            ..base_swap
+        };
+        super::super::super::begin(Bounds { origin: point(px(0.), px(0.)), size: size(px(256.), px(128.)) }, 2.);
+        let mut second = Batch::new(Default::default(), true);
+        second.former = Some(&groups);
+        draw(&mut second, &moving, std::iter::empty(), [0., 0.], bounds, 1., |v| v, None, |_, _, _, _| Ok(())).unwrap();
+        let mid = super::super::super::end();
+        let frame = mid.frame.as_ref().unwrap();
+        let moved_x = frame.items.iter().find_map(|item| match &item.shape {
+            Shape::Glass(g) => Some(g.effect.bounds.origin.x.as_f32()),
+            _ => None,
+        }).expect("expected outgoing glass lens");
+        assert!(!frame.items.iter().any(|item| matches!(item.shape, Shape::Image(_))));
+        assert!((moved_x - start_x).abs() > 20., "{moved_x} vs {start_x}");
     }
 }

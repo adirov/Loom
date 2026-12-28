@@ -72,8 +72,7 @@ extension LoomView {
             pendingChildViews.hold(control, for: e)
         }
         control.write(e.style.embedState)
-        let child = control.child
         let width = LoomChildDocumentPolicy.measurementWidth(maxWidth)
-        return child.layoutEngine.size(child.runtime.root, CGSize(width: width, height: .infinity))
+        return control.child.measurePage(in: CGSize(width: width, height: .infinity))
     }
 }

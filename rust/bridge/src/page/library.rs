@@ -62,6 +62,7 @@ pub(super) struct Library {
     answers: std::sync::RwLock<HashMap<Vec<u8>, Vec<u8>>>,
     pending: Option<Mutex<Pending>>,
     asker: Option<Asker>,
+    lookup: bool,
 }
 
 pub(super) fn input(w: &mut Writer, v: Input<'_>) -> Option<()> {
@@ -112,8 +113,17 @@ impl Library {
         let environment = loom_runtime::environment::Environment::default()
             .with_table()
             .with_library_host(self.clone());
-        if self.asker.is_some() {
-            environment.with_owned_fact_host(HOSTED_OPS, self.clone())
+        if let Some(asker) = self.asker {
+            let environment = environment.with_owned_fact_host(HOSTED_OPS, self.clone());
+            if self.lookup {
+                environment.with_translation_lookup(move |key| {
+                    asker.ask_with(super::host::TRANSLATION, &mut key.as_bytes().to_vec(), |reply| {
+                        String::from_utf8(reply.to_vec()).ok()
+                    })
+                })
+            } else {
+                environment
+            }
         } else if self.formatter {
             environment.with_owned_fact_host(FORMAT_OPS, self.clone())
         } else {
@@ -121,9 +131,10 @@ impl Library {
         }
     }
 
-    pub(super) fn hosted(asker: Asker) -> Self {
+    pub(super) fn hosted(asker: Asker, lookup: bool) -> Self {
         Self {
             asker: Some(asker),
+            lookup,
             ..Default::default()
         }
     }
@@ -316,6 +327,17 @@ impl LibraryHost for Library {
     }
 
     fn builtin(&self, opcode: u8, args: &[Value], call: &mut LibraryCall<'_, '_>) -> Result<()> {
+        if self.lookup && opcode == super::host::IMAGE_SIZE {
+            if let (Some(asker), [Value::String(name)]) = (self.asker, args)
+                && let Some(size) = asker.image_dimensions(call.values().string(*name)?)
+            {
+                let sides = size.map(|n| {
+                    if n.fract() == 0.0 { Input::Int(n as i64) } else { Input::Double(n) }
+                });
+                return call.answer(Input::List(&sides));
+            }
+            return call.answer(Input::Null);
+        }
         self.ask(BUILTIN, |w| w.byte(opcode), args, call)
     }
 }

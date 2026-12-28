@@ -51,9 +51,7 @@ public struct LoomCompletionData {
     public var prelude: String? {
         didSet { resetDocumentCache() }
     }
-    public var colorTokens: [String]
-    public var fontStyles: [String]
-    public var images: [String]
+    public var colorTokens, fontStyles, images: [String]
     public var localizationKeys: [String]
     public var moduleResolver: LoomModuleResolver?
     public var sourceID: String? {
@@ -70,14 +68,10 @@ public struct LoomCompletionData {
     public var hints: LoomCompletionHints = LoomHostProfile.current.tooling.completion
 
     public init(prelude: String? = nil, colorTokens: [String] = [], fontStyles: [String] = [], images: [String] = [], localizationKeys: [String] = [], libraries: [LoomLibrary]? = nil, trust: LoomTrust = .app, grantedPermissions: Set<String>? = nil) {
-        self.prelude = prelude
-        self.colorTokens = colorTokens
-        self.fontStyles = fontStyles
-        self.images = images
-        self.localizationKeys = localizationKeys
+        (self.prelude, self.colorTokens, self.fontStyles) = (prelude, colorTokens, fontStyles)
+        (self.images, self.localizationKeys) = (images, localizationKeys)
         if let libraries { self.libraries = libraries }
-        self.trust = trust
-        self.grantedPermissions = grantedPermissions
+        (self.trust, self.grantedPermissions) = (trust, grantedPermissions)
     }
 
     package var cachesDocumentSymbols: Bool { documentSymbolCache != nil }
@@ -265,16 +259,12 @@ public enum LoomCompletion {
             }
         }
         switch call.callee {
-        case "l10n", "tr", "l10nPlural":
-            return LoomCompletionIndex.shared(for: data).stringCompletions(partial: partial, localization: true)
-        case let c where imageCalls.contains(c):
-            return LoomCompletionIndex.shared(for: data).stringCompletions(partial: partial, localization: false)
+        case "l10n", "tr", "l10nPlural": return LoomCompletionIndex.shared(for: data).stringCompletions(partial: partial, localization: true)
+        case let c where imageCalls.contains(c): return LoomCompletionIndex.shared(for: data).stringCompletions(partial: partial, localization: false)
         case "formatDate":
             return rankValues(["short", "medium", "long", "full", "time", "dateTime", "shortDateTime", "longDateTime", "mediumDateTime", "dateTimeSeconds", "d MMM yyyy", "MMMM d"], detail: "date style or template", partial: partial)
-        case "cursor":
-            return rankValues(cursorNames, detail: "cursor", partial: partial)
-        case "accessibility":
-            return rankValues(accessibilityRoles, detail: "accessibility role", partial: partial)
+        case "cursor": return rankValues(cursorNames, detail: "cursor", partial: partial)
+        case "accessibility": return rankValues(accessibilityRoles, detail: "accessibility role", partial: partial)
         case "contentTransition":
             return rankValues(["push", "pushUp", "pushNumeric", "fade", "textMorph", "stream", "pushFromLeft", "pushFromRight", "moveInFromTop", "flip"], detail: "content transition", partial: partial)
         default:
@@ -342,9 +332,7 @@ public enum LoomCompletion {
                     let onMove = index.modifiers.filter { $0.item.label == "onMove" }
                     return LoomCompletionIndex.rank(onMove, partial: partial)
                 }
-                if callName == "Span" {
-                    return LoomCompletionIndex.rank(index.spanModifiers, partial: partial)
-                }
+                if callName == "Span" { return LoomCompletionIndex.rank(index.spanModifiers, partial: partial) }
                 if ["Mesh", "Light", "Voxels", "Terrain", "Model", "GlyphGrass", "NavGrid", "Particles3D", "Emitter3D", "Sprites3D", "Panel3D"].contains(callName) || scope == .scene3D {
                     return LoomCompletionIndex.rank(index.modifiers3D, partial: partial)
                 }
@@ -360,18 +348,12 @@ public enum LoomCompletion {
 
     private static func libraryDotCompletions(lib: LoomCompletionIndex.IndexedLibrary, chain: [String], partial: String, scope: DocumentSymbols.CursorScope, afterAwait: Bool, data: LoomCompletionData) -> [LoomCompletionItem] {
         func kindAllowed(_ kind: LoomFunction.Kind) -> Bool {
-            if afterAwait {
-                return scope == .action && kind == .async
-            }
+            if afterAwait { return scope == .action && kind == .async }
             switch scope {
-            case .source:
-                return kind == .source
-            case .action:
-                return kind == .action || kind == .pure || kind == .async
-            case .topLevel:
-                return kind == .pure || kind == .source
-            case .view, .scene3D, .textSpans, .typeAnnotation, .typeBody:
-                return kind == .pure
+            case .source: return kind == .source
+            case .action: return kind == .action || kind == .pure || kind == .async
+            case .topLevel: return kind == .pure || kind == .source
+            case .view, .scene3D, .textSpans, .typeAnnotation, .typeBody: return kind == .pure
             }
         }
 
@@ -453,16 +435,16 @@ public enum LoomCompletion {
         if let call, ["body", "body3d", "joint", "joint3d"].contains(call) {
             let labels: Set<String>
             switch call {
-            case "body": labels = Codegen.bodyTypes.union(["box", "circle", "capsule", "rounded"])
-            case "body3d": labels = Codegen.body3DTypes.union(Codegen.body3DShapes)
-            case "joint": labels = Codegen.jointKinds
-            default: labels = Codegen.joint3DKinds
+            case "body": labels = LoomSyntax.bodyTypes.union(["box", "circle", "capsule", "rounded"])
+            case "body3d": labels = LoomSyntax.body3DTypes.union(LoomSyntax.body3DShapes)
+            case "joint": labels = LoomSyntax.jointKinds
+            default: labels = LoomSyntax.joint3DKinds
             }
-            let pool = context?.activeLabel == "material" ? Codegen.physicsMaterials : labels
+            let pool = context?.activeLabel == "material" ? LoomSyntax.physicsMaterials : labels
             return physicsKinds(pool, call: call, label: context?.activeLabel, partial: partial)
         }
         if fieldCall == "Physics" || fieldCall == "Scene3D" {
-            return physicsKinds(Codegen.fieldKinds, call: "fields", label: nil, partial: partial)
+            return physicsKinds(LoomSyntax.fieldKinds, call: "fields", label: nil, partial: partial)
         }
         if let call, colorModifiers.contains(call) {
             return LoomCompletionIndex.rank(index.colorTokens, partial: partial)
@@ -700,9 +682,7 @@ public enum LoomCompletion {
                 i -= 1
             }
             while i >= 0, ns.character(at: i) == 32 || ns.character(at: i) == 9 || ns.character(at: i) == 10 { i -= 1 }
-            if i >= 0 && ns.character(at: i) == 41 {
-                return receiverCallName(ns, closingAt: i)
-            }
+            if i >= 0 && ns.character(at: i) == 41 { return receiverCallName(ns, closingAt: i) }
             let line = lineBefore(ns, i + 1).trimmingCharacters(in: .whitespaces)
             if line.hasPrefix("for ") || line.hasPrefix("ForEach ") { return "for" }
             let word = wordBefore(ns, i + 1)
@@ -827,8 +807,7 @@ public enum LoomCompletion {
                     i += 3
                     continue
                 }
-            case .lineComment:
-                break
+            case .lineComment: break
             case .blockComment:
                 if c == 42 && next == 47 {
                     stack.removeLast()
@@ -860,11 +839,8 @@ public enum LoomCompletion {
     }
 
     struct CallContext {
-        let callee: String
-        let calleeStart: Int
-        let isModifier: Bool
-        let argIndex: Int
-        let activeLabel: String?
+        let callee: String, calleeStart: Int, isModifier: Bool
+        let argIndex: Int, activeLabel: String?
     }
 
     private static func physicsKinds(_ values: Set<String>, call: String, label: String?, partial: String) -> [LoomCompletionItem] {
@@ -966,7 +942,7 @@ extension LoomCompletion {
             entry = locals.componentDoc(docComp)
         } else if let locals, let docFn = locals.functions.first(where: { $0.name == ctx.callee }) {
             entry = locals.functionDoc(docFn)
-        } else if Codegen.fieldKinds.contains(ctx.callee), ctx.isModifier,
+        } else if LoomSyntax.fieldKinds.contains(ctx.callee), ctx.isModifier,
                   let container = enclosingCallInfo(ns, ctx.calleeStart - 1, throughList: true),
                   ["Physics", "Scene3D"].contains(container.callee) {
             let params = LoomDocCatalog.physicsParameters(ctx.callee)
@@ -1107,15 +1083,9 @@ extension LoomCompletion {
                     return (wordRange, tok)
                 }
             }
-            if word == "cancel" {
-                return (wordRange, LoomDocCatalog.cancelTimerEntry)
-            }
-            if let modDoc = index.modifierDocs[word] {
-                return (wordRange, modDoc)
-            }
-            if let stdDoc = index.doc(named: word), stdDoc.kind == .stdlib {
-                return (wordRange, stdDoc)
-            }
+            if word == "cancel" { return (wordRange, LoomDocCatalog.cancelTimerEntry) }
+            if let modDoc = index.modifierDocs[word] { return (wordRange, modDoc) }
+            if let stdDoc = index.doc(named: word), stdDoc.kind == .stdlib { return (wordRange, stdDoc) }
             return typedMember().map { (wordRange, $0) }
         }
 
@@ -1131,35 +1101,23 @@ extension LoomCompletion {
         if let docComp = symbols.components.first(where: { $0.name == word }) {
             return (wordRange, symbols.componentDoc(docComp))
         }
-        if let docFn = symbols.functions.first(where: { $0.name == word }) {
-            return (wordRange, symbols.functionDoc(docFn))
-        }
+        if let docFn = symbols.functions.first(where: { $0.name == word }) { return (wordRange, symbols.functionDoc(docFn)) }
         let namedType = symbols.typeDoc(word) ?? symbols.enumDoc(word)
-        if let namedType, symbols.scope(at: wordStart) == .typeAnnotation {
-            return (wordRange, namedType)
-        }
+        if let namedType, symbols.scope(at: wordStart) == .typeAnnotation { return (wordRange, namedType) }
         if let local = symbols.localForDocumentation(named: word, at: wordStart) {
             return (wordRange, symbols.localDoc(local))
         }
-        if let docState = symbols.states.first(where: { $0.name == word }) {
-            return (wordRange, symbols.stateDoc(docState))
-        }
-        if let namedType {
-            return (wordRange, namedType)
-        }
+        if let docState = symbols.states.first(where: { $0.name == word }) { return (wordRange, symbols.stateDoc(docState)) }
+        if let namedType { return (wordRange, namedType) }
         if let handler = symbols.handlers.first(where: { $0.name == word }) {
             return (wordRange, symbols.handlerDoc(handler))
         }
-        if let lib = index.librariesByName[word], data.trust.allows(lib.minAccess) {
-            return (wordRange, lib.entry)
-        }
+        if let lib = index.librariesByName[word], data.trust.allows(lib.minAccess) { return (wordRange, lib.entry) }
         if let doc = unaliasedModuleItems(symbols, data: data).first(where: { $0.label == word })?.doc {
             return (wordRange, doc)
         }
         if let doc = index.doc(named: word) {
-            if let access = doc.access, !data.allows(access: access, permission: doc.permission) {
-                return nil
-            }
+            if let access = doc.access, !data.allows(access: access, permission: doc.permission) { return nil }
             return (wordRange, doc)
         }
         return nil

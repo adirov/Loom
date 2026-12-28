@@ -264,6 +264,7 @@ impl Typing {
                     return Ok(out);
                 }
                 if single && matches!(command, "moveUp:" | "moveDown:") {
+                    edit.unmark(rules)?;
                     let to = if command == "moveUp:" {
                         0
                     } else {
@@ -273,6 +274,7 @@ impl Typing {
                     return Ok(out);
                 }
                 if matches!(command, "copy:" | "cut:") {
+                    edit.unmark(rules)?;
                     if flags & COMMAND != 0 && !edit.selection().is_empty() {
                         out.copied = Some(edit.selected().to_owned());
                         if command == "cut:" {
@@ -318,6 +320,60 @@ mod tests {
                 assert_eq!(apply(copy).copied.as_deref(), Some(expected));
                 apply(Typed::Caret { offset, word: false });
                 assert_eq!(apply(copy).copied, None);
+            }
+        }
+    }
+
+    #[test]
+    fn copy_and_cut_during_composition_follow_the_swift_recording() {
+        let swift = include_str!("../../tests/fixtures/composition-clipboard.txt");
+        assert_eq!(swift.lines().filter(|line| !line.is_empty()).count(), 25);
+        replay_composition(swift);
+    }
+
+    #[test]
+    fn single_line_vertical_arrows_during_composition_follow_the_swift_recording() {
+        let swift = include_str!("../../tests/fixtures/composition-arrows.txt");
+        assert_eq!(swift.lines().filter(|line| !line.is_empty()).count(), 18);
+        replay_composition(swift);
+    }
+
+    fn replay_composition(swift: &str) {
+        use crate::controls::{field::tests::FixtureCharacters, keyboard::{CONTROL, SHIFT}};
+
+        let rows = Rows::default();
+        for system in [System::Linux, System::Windows, System::Mac] {
+            let flags = if system == System::Mac { COMMAND } else { COMMAND | CONTROL };
+            for sequence in swift.trim_end().split("\n\n") {
+                let mut field = Typing::new(InstanceId(1), "", false, 0, system);
+                for line in sequence.lines() {
+                    let (step, expected) = line.split_once(" | ").unwrap();
+                    let input = match step.split_whitespace().collect::<Vec<_>>().as_slice() {
+                        ["mark", text, start, end] => Typed::Marked {
+                            text,
+                            start: start.parse().unwrap(),
+                            end: end.parse().unwrap(),
+                        },
+                        ["unmark"] => Typed::Unmark,
+                        ["up"] => Typed::Key { code: 126, letter: None, flags: 0 },
+                        ["down"] => Typed::Key { code: 125, letter: None, flags: 0 },
+                        ["copy"] => Typed::Key { code: 8, letter: Some("c"), flags },
+                        ["cut"] => Typed::Key { code: 7, letter: Some("x"), flags },
+                        ["type", text] => Typed::Text(text),
+                        ["undo"] => Typed::Key { code: 6, letter: Some("z"), flags },
+                        ["redo"] => Typed::Key { code: 6, letter: Some("z"), flags: flags | SHIFT },
+                        _ => panic!("{step}"),
+                    };
+                    let result = field.apply(&FixtureCharacters, &rows, system, input).unwrap();
+                    assert!(result.handled, "{system:?} {line}");
+                    let edit = &field.editor.edit;
+                    let copied = result.copied.as_deref().unwrap_or("-");
+                    let text = if edit.text().is_empty() { "-" } else { edit.text() };
+                    let mark = edit.marked().map_or_else(|| "-".into(), |r| format!("{r:?}"));
+                    let actual = format!("{copied} | {text} | {}..{} | {mark} | {} | {}",
+                        edit.anchor(), edit.caret(), edit.undo_depth(), edit.can_redo());
+                    assert_eq!(actual, expected, "{system:?} {step}");
+                }
             }
         }
     }

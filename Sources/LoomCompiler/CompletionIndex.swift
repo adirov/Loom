@@ -20,9 +20,7 @@ package final class LoomCompletionScope {
 
 final class LoomCompletionIndex {
     struct SearchLabel {
-        let name: String
-        let lowercase: String
-        let initials: String
+        let name, lowercase, initials: String
 
         init(_ name: String) {
             self.name = name
@@ -72,8 +70,7 @@ final class LoomCompletionIndex {
     }
 
     struct IndexedItem {
-        let item: LoomCompletionItem
-        let search: SearchLabel
+        let item: LoomCompletionItem, search: SearchLabel
 
         init(_ item: LoomCompletionItem) {
             self.item = item
@@ -82,18 +79,12 @@ final class LoomCompletionIndex {
     }
 
     final class IndexedFunction {
-        let function: LoomFunction
-        let library: LoomLibrary
-        let group: String?
-        let short: SearchLabel
-        let leaf: SearchLabel
-        let permission: String?
+        let function: LoomFunction, library: LoomLibrary, group: String?
+        let short: SearchLabel, leaf: SearchLabel, permission: String?
         let recordShapes: [LoomCompletionHints.RecordShape]
 
         init(_ function: LoomFunction, library: LoomLibrary, shortName: String, leafName: String, group: String?, recordShapes: [LoomCompletionHints.RecordShape]) {
-            self.function = function
-            self.library = library
-            self.group = group
+            (self.function, self.library, self.group) = (function, library, group)
             self.recordShapes = recordShapes
             let short = SearchLabel(shortName)
             self.short = short
@@ -113,44 +104,27 @@ final class LoomCompletionIndex {
     }
 
     final class IndexedGroup {
-        let functions: [IndexedFunction]
-        let minAccess: LoomAccess
-        let entry: LoomDocEntry
+        let functions: [IndexedFunction], minAccess: LoomAccess, entry: LoomDocEntry
         let item: IndexedItem
 
         init(functions: [IndexedFunction], minAccess: LoomAccess, entry: LoomDocEntry, item: IndexedItem) {
-            self.functions = functions
-            self.minAccess = minAccess
-            self.entry = entry
+            (self.functions, self.minAccess, self.entry) = (functions, minAccess, entry)
             self.item = item
         }
     }
 
     struct IndexedLibrary {
-        let library: LoomLibrary
-        let minAccess: LoomAccess
-        let entry: LoomDocEntry
-        let importItem: IndexedItem
-        let bareItem: IndexedItem
-        let functions: [IndexedFunction]
-        let directFunctions: [IndexedFunction]
-        let groups: [String: IndexedGroup]
-        let sortedGroupNames: [String]
-        let hasAsync: Bool
-        let hasSource: Bool
-        let hasPure: Bool
+        let library: LoomLibrary, minAccess: LoomAccess, entry: LoomDocEntry
+        let importItem: IndexedItem, bareItem: IndexedItem, functions: [IndexedFunction]
+        let directFunctions: [IndexedFunction], groups: [String: IndexedGroup], sortedGroupNames: [String]
+        let hasAsync, hasSource, hasPure: Bool
         let hasAction: Bool
     }
 
     private struct CacheKey: Equatable {
-        let owner: ObjectIdentifier?
-        let libraries: [LoomLibrary]
-        let prelude: LoomDocCatalog.Prelude?
-        let colors: [String]
-        let fonts: [String]
-        let images: [String]
-        let localizationKeys: [String]
-        let hints: LoomCompletionHints
+        let owner: ObjectIdentifier?, libraries: [LoomLibrary], prelude: LoomDocCatalog.Prelude?
+        let colors, fonts, images: [String]
+        let localizationKeys: [String], hints: LoomCompletionHints
 
         init(_ data: LoomCompletionData) {
             owner = data.indexScope.map(ObjectIdentifier.init)
@@ -176,29 +150,14 @@ final class LoomCompletionIndex {
     }()
     #endif
 
-    let views: [IndexedItem]
-    let views3D: [IndexedItem]
-    let modifiers: [IndexedItem]
-    let modifiers3D: [IndexedItem]
-    let spanModifiers: [IndexedItem]
-    let stdlib: [IndexedItem]
-    let stdlibMethods: [IndexedItem]
-    let timers: [IndexedItem]
-    let keywords: [IndexedItem]
-    let actionKeywords: [IndexedItem]
-    let topLevelKeywords: [IndexedItem]
-    let builtinTypes: [IndexedItem]
-    let preludeComponents: [IndexedItem]
-    let preludeEntries: [LoomDocEntry]
-    let colorTokens: [IndexedItem]
-    let fontStyles: [IndexedItem]
-    let images: [SearchLabel]
-    let localizationKeys: [SearchLabel]
-    let librariesByName: [String: IndexedLibrary]
-    let sortedLibraries: [IndexedLibrary]
-    let hints: LoomCompletionHints
-    private let docByName: [String: LoomDocEntry]
-    private let functionDocs: [String: IndexedFunction]
+    let views, views3D, modifiers: [IndexedItem]
+    let modifiers3D, spanModifiers, stdlib: [IndexedItem]
+    let stdlibMethods, timers, keywords: [IndexedItem]
+    let actionKeywords, topLevelKeywords, builtinTypes: [IndexedItem]
+    let preludeComponents: [IndexedItem], preludeEntries: [LoomDocEntry], colorTokens: [IndexedItem]
+    let fontStyles: [IndexedItem], images: [SearchLabel], localizationKeys: [SearchLabel]
+    let librariesByName: [String: IndexedLibrary], sortedLibraries: [IndexedLibrary], hints: LoomCompletionHints
+    private let docByName: [String: LoomDocEntry], functionDocs: [String: IndexedFunction]
     private let browserEntriesLock = NSLock()
     private var browserEntriesByFunction: [ObjectIdentifier: LoomDocEntry] = [:]
     let modifierDocs: [String: LoomDocEntry]

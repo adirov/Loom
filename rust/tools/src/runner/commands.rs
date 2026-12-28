@@ -76,7 +76,7 @@ impl<'a> Args<'a> {
 
 impl Screen<'_> {
     fn expect(&mut self, e: &Expr) -> Result<(), String> {
-        let resolver = std::cell::RefCell::new(&mut *self);
+        let resolver = super::screen::ScreenResolver(std::cell::RefCell::new(&mut *self));
         let value = evaluate(e, &resolver)?;
         if value.is_truthy() {
             return self.settle();
@@ -91,7 +91,7 @@ impl Screen<'_> {
         {
             return self.expect(e);
         }
-        let args = Args::read(step, &std::cell::RefCell::new(&mut *self))?;
+        let args = Args::read(step, &super::screen::ScreenResolver(std::cell::RefCell::new(&mut *self)))?;
         self.execute(args)
     }
     pub fn action(&mut self, v: &Value) -> Result<(), String> {

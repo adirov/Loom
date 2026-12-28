@@ -113,7 +113,7 @@ mod tests {
         loom_smooth_corners(card.smooth);
         loom_shadow(x, y, w, h, r, r, r, r, 1., 3., card.blur, 0., card.inset, 0x000000a0);
         if apart {
-            loom_quad(0., 0., 1., 1., 0., 0., 0., 0., 0, 0., 0);
+            loom_quad(0., 0., 1., 1., 0., 0., 0., 0., 0xe8e2d001, 0., 0);
             STAGE.with_borrow(|s| assert_eq!(s.frame.items.len(), 3));
         }
         if let Some([x, y, w, h]) = card.clip {

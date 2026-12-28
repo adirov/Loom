@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub(crate) mod audio;
+pub(crate) mod expression;
 mod frame;
 mod state;
 #[cfg(test)]
@@ -14,6 +15,7 @@ mod list_moves;
 mod measurements;
 mod media_slots;
 mod queries;
+mod offscreen;
 mod scene_keys;
 pub(crate) mod selection;
 use super::{LoomBridgeAnswer, bytes, find, keep};
@@ -51,6 +53,7 @@ struct LivePage {
     scrolls: ScrollPlaces,
     moves: list_moves::Moves,
     element_scratch: Vec<u8>,
+    control_resources: Vec<Vec<u8>>,
     metrics: Measurements,
     library: std::sync::Arc<library::Library>,
     page: Page<'static>,
@@ -263,6 +266,7 @@ fn bytes_hash(line_limit: i64, bytes: &[u8]) -> u64 {
 
 struct Hosted {
     asker: host::Asker,
+    raw_inputs: bool,
     resources: u64,
     bytes: usize,
     texts: Map<Box<[u8]>, TextCache>,
@@ -563,7 +567,7 @@ impl Hosted {
         self.reset_scratch();
         self.scratch.extend_from_slice(&f64::INFINITY.to_le_bytes());
         self.scratch.extend_from_slice(&1i64.to_le_bytes());
-        host::append_title(title, size, weight, &mut self.scratch)?;
+        host::append_title(title, size, weight, None, &mut self.scratch)?;
         let body = &self.scratch[8..];
         if let Some(cache) = self.texts.get(body)
             && let Some((known, _)) = cache.find(f64::INFINITY, f64::INFINITY)
@@ -592,11 +596,15 @@ impl Hosted {
     }
 
     fn icon(&mut self, name: &str) -> Option<Size> {
-        let mut request = frame::Writer(vec![host::IMAGE_SIZE]);
-        request.count(1)?;
-        request.byte(5)?;
-        request.string(name)?;
-        let [width, height] = self.asker.ask_with(host::BUILTIN, &mut request.0, input::size)?;
+        let [width, height] = if self.raw_inputs {
+            self.asker.image_dimensions(name)?
+        } else {
+            let mut request = frame::Writer(vec![host::IMAGE_SIZE]);
+            request.count(1)?;
+            request.byte(5)?;
+            request.string(name)?;
+            self.asker.ask_with(host::BUILTIN, &mut request.0, input::size)?
+        };
         Some(Size { width, height }).filter(|s| s.width > 0. && s.height > 0.)
     }
 
@@ -1040,7 +1048,8 @@ fn configured(
                         scene_keys: Default::default(),
                         scrolls: ScrollPlaces::default(),
                         moves: Default::default(),
-                    element_scratch: Vec::new(),
+                        element_scratch: Vec::new(),
+                        control_resources: Vec::new(),
                         page,
                         surface,
                         shown: (f64::NAN, 0.),
@@ -1111,9 +1120,10 @@ pub(crate) fn open_hosted(
                 let &[settings, bindings, slots, colors, backdrop, ref mode @ ..] = list(root)? else {
                     return None;
                 };
-                let deferred = match mode {
-                    [] => false,
-                    [Input::Bool(true)] => true,
+                let (deferred, lookup) = match mode {
+                    [] => (false, false),
+                    [Input::Bool(true)] => (true, false),
+                    [Input::Bool(true), Input::Text("rawInputs" | "translations")] => (true, true),
                     _ => return None,
                 };
                 let edges = insets(settings)?;
@@ -1154,10 +1164,11 @@ pub(crate) fn open_hosted(
                     })
                     .collect::<Option<Vec<(&str, [f64; 4])>>>()?;
                 let (backdrop, phase) = wallpaper(backdrop)?;
-                let library = std::sync::Arc::new(library::Library::hosted(asker));
+                let library = std::sync::Arc::new(library::Library::hosted(asker, lookup));
                 let mut metrics = Measurements {
                     hosted: Some(Hosted {
                         asker,
+                        raw_inputs: lookup,
                         resources: surface.resources,
                         bytes: 0,
                         texts: Map::default(),
@@ -1226,6 +1237,7 @@ pub(crate) fn open_hosted(
                     scrolls: ScrollPlaces::default(),
                     moves: Default::default(),
                     element_scratch: Vec::new(),
+                    control_resources: Vec::new(),
                     page,
                     surface,
                     shown: (f64::NAN, 0.),
@@ -1245,9 +1257,69 @@ pub(crate) fn open_hosted(
     )
 }
 
+pub(crate) struct ControlResources<'a> {
+    hosted: Option<&'a mut Hosted>,
+    entries: &'a mut Vec<Vec<u8>>,
+}
+
+impl ControlResources<'_> {
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    pub(crate) fn measure(&mut self, text: &str, size: f32, weight: Option<&str>) -> Option<Size> {
+        self.hosted.as_mut()?.title(text, size, weight)
+    }
+
+    pub(crate) fn line_carets(&mut self, mut bytes: Vec<u8>) -> Option<Vec<f64>> {
+        let host = self.hosted.as_mut()?;
+        host.asker.ask_with(host::LINE_CARETS, &mut bytes, |reply| {
+            packet(reply, |raw| {
+                let values = list(raw)?;
+                if values.len() > 130 { return None; }
+                values.iter().map(|&v| number(v).filter(|x| x.is_finite())).collect()
+            })
+        })
+    }
+
+    pub(crate) fn panel(&mut self, session: &Session<'_>, instance: u32) -> Option<(u32, u64)> {
+        use std::hash::{Hash, Hasher};
+        let bytes = host::segment_panel(session, instance)?;
+        let mut key = loom_runtime::hashing::WordHasher::default();
+        bytes.hash(&mut key);
+        Some((self.keep(bytes)?, key.finish()))
+    }
+
+    pub(crate) fn store(&mut self, text: &str, size: f32, weight: Option<&str>, color: u32) -> Option<u32> {
+        let mut bytes = Vec::new();
+        host::append_title(text, size, weight, Some(color), &mut bytes)?;
+        self.keep(bytes)
+    }
+
+    pub(crate) fn keep(&mut self, bytes: Vec<u8>) -> Option<u32> {
+        let index = u32::try_from(self.entries.len()).ok().filter(|&i| i < host::CONTROL_RESOURCE)?;
+        self.entries.push(bytes);
+        Some(host::CONTROL_RESOURCE | index)
+    }
+}
+
+pub(crate) fn with_display<T>(
+    id: u64,
+    work: impl FnOnce(loom_runtime::page::Snapshot<'_, 'static>, &mut ControlResources<'_>) -> T,
+) -> Option<T> {
+    let handle = find::<PageHandle>(id)?;
+    let mut guard = handle.try_lock().ok()?;
+    let live = guard.as_mut()?;
+    let mut labels = ControlResources { hosted: live.metrics.hosted.as_mut(), entries: &mut live.control_resources };
+    Some(work(live.page.snapshot().ok()?, &mut labels))
+}
+
 pub(crate) fn element(id: u64, instance: u32) -> LoomBridgeAnswer {
     bytes(|| {
-        with_page_snapshot(id, |snapshot| host::shown_element(&snapshot, instance)).flatten()
+        let handle = find::<PageHandle>(id)?;
+        let guard = handle.try_lock().ok()?;
+        let live = guard.as_ref()?;
+        host::shown_element(&live.page.snapshot().ok()?, instance, &live.control_resources)
     })
 }
 
@@ -1266,7 +1338,7 @@ pub(crate) fn element_into(id: u64, instance: u32, dst: &mut [u8]) -> LoomBridge
         .page
         .snapshot()
         .ok()
-        .and_then(|snapshot| host::shown_element_into(&snapshot, instance, &mut scratch))
+        .and_then(|snapshot| host::shown_element_into(&snapshot, instance, &live.control_resources, &mut scratch))
         .is_some();
     if !ok {
         live.element_scratch = scratch;
@@ -1312,7 +1384,7 @@ pub struct Slide {
 }
 
 impl Slide {
-    fn scroll(self) -> Option<loom_runtime::page::Scroll> {
+    pub(crate) fn scroll(self) -> Option<loom_runtime::page::Scroll> {
         (self.distance != 0. && self.distance.is_finite())
             .then_some(loom_runtime::page::Scroll { instance: self.instance, distance: self.distance })
     }
@@ -1401,6 +1473,28 @@ ScrollView {
     assert!(crate::free(id));
 }
 
+#[test]
+fn a_scroll_view_is_where_a_slid_page_shows_it() {
+    let id = motion_tests::test_page(r##"ScrollView {
+    VStack(spacing: 0) {
+        Rect().frame(height: 190)
+        ScrollView { Rect().frame(height: 600) }.frame(height: 120).fillWidth()
+        Rect().frame(height: 3000)
+    }.fillWidth()
+}.fillWidth().fillHeight()"##);
+    let hit = |y| wheel_hit(id, 80., y, false, false, Slide::default()).unwrap() as u32;
+    let (outer, inner) = (hit(20.), hit(250.));
+    let top = |scroll, distance, instance| scroll_frame(id, scroll, Slide { distance, instance }).unwrap().y;
+    let rows = |scroll, distance, instance| crate::navigation::row_content(id, scroll, Slide { distance, instance }).unwrap().y;
+    let (page, list) = (top(outer, 0., 0), top(inner, 0., 0));
+    assert_eq!(list - page, 190.);
+    assert_eq!([top(inner, 90., outer), top(outer, 90., outer), top(inner, 90., inner)], [list - 90., page, list]);
+    assert_eq!([rows(inner, 0., 0), rows(inner, 90., outer), rows(inner, 90., inner)], [list, list - 90., list - 90.]);
+    assert_eq!(rows(outer, 90., outer), page - 90.);
+    assert!(scroll_frame(id, u32::MAX, Slide::default()).is_none());
+    assert!(crate::free(id));
+}
+
 pub(crate) fn wheel_blocked(id: u64, x: f64, y: f64, paging: bool, slide: Slide) -> Option<bool> {
     let handle = find::<PageHandle>(id)?;
     let mut guard = handle.try_lock().ok()?;
@@ -1413,6 +1507,13 @@ pub(crate) fn wheel_hit(id: u64, x: f64, y: f64, horizontal: bool, bounce: bool,
     let point = (x.is_finite() && y.is_finite()).then_some(loom_runtime::controls::Point { x, y });
     let found = guard.as_mut()?.page.wheel_hit(point, horizontal, bounce, slide.scroll()).ok()?;
     Some(found.map_or(-1, |index| index as isize))
+}
+
+pub(crate) fn scroll_frame(id: u64, scroll: u32, slide: Slide) -> Option<crate::scroll::ControlRect> {
+    let handle = find::<PageHandle>(id)?;
+    let mut guard = handle.try_lock().ok()?;
+    let f = guard.as_mut()?.page.scroll_frame(scroll, slide.scroll()).ok()??;
+    Some(crate::scroll::ControlRect { x: f.x, y: f.y, width: f.width, height: f.height })
 }
 
 pub(crate) fn scroll_instance(id: u64, name: Option<&str>) -> Option<isize> {

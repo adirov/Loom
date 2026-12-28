@@ -1746,7 +1746,7 @@ final class LoomMetalGlassPipelines {
 
 extension Renderer {
     static func metalGlassLook(_ v: Value, radius: CGFloat, theme: LoomTheme, keyWindow: Bool, pressed: Bool) -> MetalGlassLook {
-        let spec = glassPolicy(v, radius: radius, theme: theme)
+        let spec = LoomGlassSpecPolicy(v, radius: radius, theme: theme)
         let tint = spec.tint(glassTint(spec, theme: theme).flatMap(LoomTheme.srgbComponents)) { LoomGlassSetup.baseTint?(theme, $0).flatMap(LoomTheme.srgbComponents) }
         return MetalGlassLook(spec, keyWindow: keyWindow, interacting: pressed, tint: tint)
     }

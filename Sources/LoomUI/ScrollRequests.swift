@@ -30,9 +30,11 @@ extension LoomView {
 
     private func performScroll(_ request: LoomScrollRequest) {
         guard let target = request.resolveTarget(in: runtime, find: { element(id: $0) }, onRealized: { _ in updateNow() }) else { return }
+        #if !LOOM_NO_SWIFT_ENGINE
         if runtime.hasPagers, let page = target.hiddenPage, page.awaitsLayout || layoutEngine.holdsLayout(in: page) {
             layoutEngine.layOutHiddenPages(around: target) { layOutHeldChanges() }
         }
+        #endif
         guard let destination = request.destination(from: target, frame: { absoluteFrame($0) }) else { return }
         scrollAxis(destination.scroll, to: destination.offset, animated: request.animated)
         if destination.sticksToBottom { destination.scroll.sticksToBottom = true }

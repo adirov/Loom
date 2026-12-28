@@ -1,11 +1,3 @@
-public struct ShaderLanguageError: Error, Equatable, CustomStringConvertible {
-    public let message: String
-    public let line: Int
-    public let column: Int
-
-    public var description: String { "\(line):\(column): \(message)" }
-}
-
 struct ShaderToken: Equatable {
     enum Kind: Equatable {
         case ident(String)

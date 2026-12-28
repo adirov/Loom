@@ -293,7 +293,7 @@ extension Screen {
         guard let pager = swipe.pager, pager.parent != nil || pager === runtime.root else { return }
         let selected = pager.selectedPage
         let target = swipe.state.finish(selected: selected, count: pager.pageCount, disabled: pager.style.disabled, offset: pager.pagerOffset, width: swipe.width, at: clock.now)
-        (pager.revealAnimationFrom, pager.pagerOffset, pager.scrollOffset.x) = (pager.scrollOffset.x, 0, LayoutEngine.pagerRest(pager, page: selected, width: swipe.width))
+        (pager.revealAnimationFrom, pager.pagerOffset, pager.scrollOffset.x) = (pager.scrollOffset.x, 0, pager.pagerRest(page: selected, width: swipe.width))
         if cancelled {
             pager.pagerKeep = -1
             loom_host_redraw()

@@ -3,7 +3,7 @@
 //! earlier version of the screen, put back into the current source.
 
 use super::{Kind, Node, Result, Tree};
-use loom_compiler::SyntaxScan;
+use crate::SyntaxScan;
 use std::ops::Range;
 
 fn problem(message: &str) -> String {
@@ -30,7 +30,7 @@ fn newline(c: char) -> bool {
 }
 
 /// The code with a line comment at its end gets a line break before `next` when `next` has code on its line.
-fn separating(code: &str, next: &str, indent: &str, ending: &str) -> String {
+pub(super) fn separating(code: &str, next: &str, indent: &str, ending: &str) -> String {
     let scan = SyntaxScan::new(code, false);
     let Some(&(start, end)) = scan.comments.last() else {
         return code.to_owned();
@@ -45,7 +45,7 @@ fn separating(code: &str, next: &str, indent: &str, ending: &str) -> String {
 }
 
 impl Tree<'_> {
-    fn line_range(&self, position: usize) -> Range<usize> {
+    pub(super) fn line_range(&self, position: usize) -> Range<usize> {
         let start = self.src[..position]
             .rfind(['\n', '\r'])
             .map_or(0, |i| i + 1);
@@ -60,7 +60,7 @@ impl Tree<'_> {
         start..end
     }
 
-    fn line_ending(&self) -> &'static str {
+    pub(super) fn line_ending(&self) -> &'static str {
         match self.src.find('\n') {
             Some(i) if self.src[..i].ends_with('\r') => "\r\n",
             _ => "\n",
@@ -79,7 +79,7 @@ impl Tree<'_> {
         self.reindent(range, &original, prefix)
     }
 
-    fn modifier_ranges(&self, node: &Node) -> Result<Vec<Range<usize>>> {
+    pub(super) fn modifier_ranges(&self, node: &Node) -> Result<Vec<Range<usize>>> {
         let mut starts = Vec::new();
         for modifier in node.modifiers {
             let index = self
@@ -119,7 +119,7 @@ impl Tree<'_> {
             .map_or(node.range.end..node.range.end, |&i| ranges[i].clone()))
     }
 
-    fn modifier_bounds(&self, node: &Node) -> Result<Vec<usize>> {
+    pub(super) fn modifier_bounds(&self, node: &Node) -> Result<Vec<usize>> {
         let dots: Vec<usize> = self
             .modifier_ranges(node)?
             .iter()
@@ -176,7 +176,7 @@ impl Tree<'_> {
         self.joining(&modifiers, target, &self.modifier_bounds(target)?)
     }
 
-    fn joining(&self, modifiers: &[String], target: &Node, bounds: &[usize]) -> Result<String> {
+    pub(super) fn joining(&self, modifiers: &[String], target: &Node, bounds: &[usize]) -> Result<String> {
         let range = target.range.clone();
         let padding = self.indent(range.start).to_owned();
         let ending = self.line_ending();

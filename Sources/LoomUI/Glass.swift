@@ -191,14 +191,21 @@ extension CALayer: GlassMountLayer {
     }
 }
 
-extension Renderer {
-    static func glassPolicy(_ v: Value, radius: CGFloat, theme: LoomTheme) -> LoomGlassSpecPolicy {
-        LoomGlassSpecPolicy(v, cornerRadius: radius, darkTheme: theme.isDark,
-                            backgroundLightness: lightness(theme.color(.token("background"), default: "background")))
+extension LoomGlassSpecPolicy {
+    init(_ v: Value, radius: CGFloat, theme: LoomTheme) {
+        self.init(v, cornerRadius: radius, darkTheme: theme.isDark,
+                  backgroundLightness: Self.lightness(theme.color(.token("background"), default: "background")))
     }
 
+    static func lightness(_ c: CGColor) -> CGFloat {
+        guard let rgb = c.converted(to: LoomRasterSpace.sRGB, intent: .defaultIntent, options: nil)?.components, rgb.count >= 3 else { return 1 }
+        return LoomGlassSpecPolicy.lightness(rgb)
+    }
+}
+
+extension Renderer {
     static func glassSpec(_ v: Value, radius: CGFloat, theme: LoomTheme) -> LoomGlassSpec {
-        let spec = glassPolicy(v, radius: radius, theme: theme)
+        let spec = LoomGlassSpecPolicy(v, radius: radius, theme: theme)
         return LoomGlassSpec(radius: spec.radius, tint: glassTint(spec, theme: theme), tintAlpha: spec.tintAlpha, appearance: spec.appearance,
                              shadow: spec.shadow, border: spec.border, forceBlur: spec.forceBlur, customTint: spec.customTint)
     }
@@ -211,11 +218,6 @@ extension Renderer {
         case let .themed(ref, token): color = theme.color(ref, default: token)
         }
         return spec.colorAlpha.flatMap { color.copy(alpha: $0) } ?? color
-    }
-
-    static func lightness(_ c: CGColor) -> CGFloat {
-        guard let rgb = c.converted(to: LoomRasterSpace.sRGB, intent: .defaultIntent, options: nil)?.components, rgb.count >= 3 else { return 1 }
-        return LoomGlassSpecPolicy.lightness(rgb)
     }
 
     static func glassTransition(_ curve: LoomCurve) -> LoomGlassTransition {
@@ -425,7 +427,7 @@ extension Renderer {
             return
         case .legacy: break
         }
-        let spec = Renderer.glassPolicy(v, radius: s.cornerRadius, theme: theme)
+        let spec = LoomGlassSpecPolicy(v, radius: s.cornerRadius, theme: theme)
         let tint = Renderer.glassTint(spec, theme: theme) ?? LoomTheme.faded(theme.color(ColorRef(.string("card")), default: "card"), to: spec.tintAlpha)
         let border = spec.dark ? LoomTheme.rgb(0xFFFFFF, 0.10) : LoomTheme.rgb(0x000000, 0.04)
         let rgba = (LoomTheme.srgbComponents(tint) ?? []).map { CGFloat(($0 * 1000).rounded() / 1000) }

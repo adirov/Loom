@@ -69,8 +69,9 @@ extension LoomView {
         }
     }
 
-    func pressRustLayers(of e: Element, _ press: CATransform3D, by motion: CAAnimation?, forKey key: String, spring: LoomSpring? = .pressScale) {
-        guard let shown = rustPage?.layers(of: [e])[ObjectIdentifier(e)] else { return }
+    @discardableResult
+    func pressRustLayers(of e: Element, _ press: CATransform3D, by motion: CAAnimation?, forKey key: String, spring: LoomSpring? = .pressScale) -> Bool {
+        guard let shown = rustPage?.layers(of: [e])[ObjectIdentifier(e)] else { return false }
         let frame = rect(of: e)
         for layer in shown {
             guard let space = layer.superlayer, let a = (motion ?? Self.still).copy() as? CABasicAnimation else { continue }
@@ -88,6 +89,7 @@ extension LoomView {
             (a.isAdditive, a.fillMode, a.isRemovedOnCompletion) = (true, .both, CATransform3DIsIdentity(press))
             layer.add(a, forKey: key)
         }
+        return !shown.isEmpty
     }
 
     func followGlassPress(_ glass: Element, press: CATransform3D?, spring: LoomSpring?) {

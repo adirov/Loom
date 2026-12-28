@@ -284,6 +284,34 @@ fn pinch_during_a_drag_reaches_the_dragged_view_anywhere_in_the_window() {
 }
 
 #[test]
+fn the_drag_threshold_decides_between_tapping_and_dragging() {
+    for (threshold, distance, tapped) in [(0., 0., true), (0., 1., false), (14., 10., true), (2., 2., false)] {
+        scene(|c, s| {
+            s.targets[1].on_drag = Some(ActionId(3));
+            s.targets[1].control.tap = true;
+            s.targets[1].on_double_tap = Some(ActionId(4));
+            s.targets[1].drag_threshold = Some(threshold);
+            let point = Point { x: INSIDE.x + distance, ..INSIDE };
+            let mut inputs = vec![
+                event(Input::DragBegin { point: INSIDE }),
+                event(Input::ClickPress { point: INSIDE, clicks: 1 }),
+            ];
+            if distance > 0. {
+                inputs.push(event(Input::DragMove { point, threshold: 3., modifiers: 0 }));
+                inputs.push(event(Input::MovePress { point, threshold: 3. }));
+            }
+            inputs.push(event(Input::DoubleTap { point, clicks: 2 }));
+            inputs.push(event(Input::DragEnd { point, threshold: 3., modifiers: 0 }));
+            inputs.push(event(Input::Release { point, window_local: None, cancelled: false }));
+            let changes = c.batch(s, &inputs);
+            assert_eq!(changes.iter().any(|ch| matches!(ch, Change::DoubleTap { .. })), tapped);
+            assert_eq!(changes.iter().any(|ch| matches!(ch, Change::Activate { .. })), tapped);
+            assert_eq!(changes.iter().any(|ch| matches!(ch, Change::Drag { report, .. } if report.ended)), !tapped);
+        });
+    }
+}
+
+#[test]
 fn gestures_run_while_drag_is_active() {
     scene(|c, s| {
         s.targets[1].on_drag = Some(ActionId(3));

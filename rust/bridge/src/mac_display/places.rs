@@ -19,7 +19,7 @@ fn moved(a: &Style, b: &Style) -> Point {
 
 impl Style {
     fn is_group(&self) -> bool {
-        matches!(self.kind, 3..=8 | 14 | 18 | 19 | 21 | 23 | 25..=27 | 33 | 42)
+        matches!(self.kind, 3..=8 | 14 | 18 | 19 | 21 | 23 | 25..=27 | 33 | 41 | 42)
     }
 
     pub(super) fn slides_inside(&self) -> bool {
@@ -41,7 +41,7 @@ impl Style {
             || self.color != next.color
             || self.radii != next.radii
             || self.args != next.args
-            || matches!(self.kind, 41 | super::DISPLACEMENT) && !still
+            || self.kind == super::DISPLACEMENT && !still
         {
             return Change::Look;
         }
@@ -70,7 +70,7 @@ pub(super) fn follow(old: &Tree, next: &mut Tree, index: &mut Map<u64, usize>) {
         let own = moved(&before.style, &node.style);
         let slides = node.style.slides_inside() && before.style.slides_inside();
         let mut inner = before.style.inner;
-        if slides || matches!(node.style.kind, 3 | 4 | 14 | 18 | 19 | 21 | 23) {
+        if slides || matches!(node.style.kind, 3 | 4 | 14 | 18 | 19 | 21 | 23 | 41) {
             deltas.clear();
             let mut total = 0;
             for child in &node.children {
@@ -169,6 +169,25 @@ mod tests {
         assert_eq!(sent, [(4, true), (6, true)]);
         let (_, sent) = step(&new, &[(0, 0, 0., &[1, 2, 3, 4, 6]), (1, 9, 3., &[]), (2, 9, 13., &[]), (3, 28, 23., &[]), (4, 5, 0., &[5]), (5, 9, 33., &[]), (6, 9, 0., &[])]);
         assert_eq!(sent, []);
+    }
+
+    #[test]
+    fn a_scrolling_shader_keeps_the_picture_until_its_input_changes() {
+        let row = |y| [(0, 0, 0., &[1][..]), (1, 41, y, &[2, 3][..]), (2, 4, y, &[4][..]), (3, 28, y, &[][..]), (4, 9, y - 18.5, &[][..])];
+        let mut old = tree(&row(80.));
+        let mut redraws = 0;
+        for offset in 1..=60 {
+            let (next, sent) = step(&old, &row(80. - f64::from(offset)));
+            redraws += sent.iter().filter(|(_, place)| !place).count();
+            old = next;
+        }
+        assert_eq!(redraws, 0);
+        assert_eq!(old.nodes[1].1.style.inner, [0., 60.]);
+        let mut changed = row(20.);
+        changed[4].2 += 2.;
+        let (next, sent) = step(&old, &changed);
+        assert_eq!(sent, [(2, true)]);
+        assert_eq!(next.nodes[2].1.style.inner, [0., 58.]);
     }
 
     #[test]

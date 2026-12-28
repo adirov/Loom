@@ -2,6 +2,7 @@ import Foundation
 import LoomCore
 
 extension LoomSyntax {
+    #if !LOOM_NO_SWIFT_ENGINE
     package static func lexed(_ source: String) -> (tokens: [Token], comments: [(Int, Int)]) {
         let scan = Self.scan(source, recordRestartPoints: false)
         return (scan.tokens, scan.comments)
@@ -34,7 +35,6 @@ extension LoomSyntax {
         return (raw, lexer.comments + recoveredComments, restartPoints, isClosed)
     }
 
-    #if !LOOM_NO_SWIFT_ENGINE
     public static func tokens(_ source: String) -> [LoomToken] {
         let scan = lexed(source)
         return tokens(scan.tokens, comments: scan.comments)
@@ -69,12 +69,9 @@ extension LoomSyntax {
                 let kind: LoomToken.Kind = previousDollar ? .binding : previousDot ? .enumCase :
                     keywords.contains(name) ? .keyword : name.first?.isUppercase == true ? .view : .identifier
                 out.append(LoomToken(kind: kind, range: range))
-            case .number:
-                out.append(LoomToken(kind: .number, range: range))
-            case let .string(s):
-                out.append(LoomToken(kind: s.utf8.contains(UInt8(ascii: "\u{1}")) ? .interpolation : .string, range: range))
-            case .symbol:
-                out.append(LoomToken(kind: .symbol, range: range))
+            case .number: out.append(LoomToken(kind: .number, range: range))
+            case let .string(s): out.append(LoomToken(kind: s.utf8.contains(UInt8(ascii: "\u{1}")) ? .interpolation : .string, range: range))
+            case .symbol: out.append(LoomToken(kind: .symbol, range: range))
             }
             if case let .symbol(sym) = t.kind {
                 (previousDot, previousDollar) = (sym == ".", sym == "$")
@@ -85,7 +82,6 @@ extension LoomSyntax {
         for (a, b) in comments { out.append(LoomToken(kind: .comment, range: NSRange(location: a, length: b - a))) }
         return out.sorted { $0.range.location < $1.range.location }
     }
-    #endif
 
     static func lexerPartial(_ source: some StringProtocol, offset: Int = 0, line: Int = 1, comments: (([(Int, Int)]) -> Void)? = nil) -> [Token] {
         var result: [Token] = []
@@ -107,6 +103,8 @@ extension LoomSyntax {
         }
         return result
     }
+
+    #endif
 
     public static func diagnose(_ source: String, prelude: String?, libraries: LoomLibraries? = nil, trust: LoomTrust = .app) -> LoomDiagnostic? {
         do {
@@ -184,14 +182,10 @@ extension LoomSyntax {
             guard kwStart < end else { break }
             let afterKeyword: String.UTF8View.Index?
             switch utf8[kwStart] {
-            case 0x73:
-                afterKeyword = matchASCII(utf8, at: kwStart, literal: stateKeyword)
-            case 0x6C:
-                afterKeyword = matchASCII(utf8, at: kwStart, literal: letKeyword)
-            case 0x76:
-                afterKeyword = matchASCII(utf8, at: kwStart, literal: varKeyword)
-            default:
-                afterKeyword = nil
+            case 0x73: afterKeyword = matchASCII(utf8, at: kwStart, literal: stateKeyword)
+            case 0x6C: afterKeyword = matchASCII(utf8, at: kwStart, literal: letKeyword)
+            case 0x76: afterKeyword = matchASCII(utf8, at: kwStart, literal: varKeyword)
+            default: afterKeyword = nil
             }
             if let afterKeyword {
                 let nameStart = skipWhitespace(source, from: afterKeyword)
@@ -228,10 +222,8 @@ extension LoomSyntax {
     private static func isUnicodeWordScalar(_ scalar: Unicode.Scalar) -> Bool {
         if scalar.properties.isAlphabetic { return true }
         switch scalar.properties.generalCategory {
-        case .nonspacingMark, .spacingMark, .enclosingMark, .decimalNumber, .connectorPunctuation:
-            return true
-        default:
-            return scalar.value == 0x200C || scalar.value == 0x200D
+        case .nonspacingMark, .spacingMark, .enclosingMark, .decimalNumber, .connectorPunctuation: return true
+        default: return scalar.value == 0x200C || scalar.value == 0x200D
         }
     }
 
@@ -264,22 +256,16 @@ extension LoomSyntax {
         var i = index
         while i < end {
             let b = utf8[i]
-            if b == 0x0A || b == 0x0B || b == 0x0C {
-                return utf8.index(after: i)
-            }
+            if b == 0x0A || b == 0x0B || b == 0x0C { return utf8.index(after: i) }
             if b == 0x0D {
                 let next = utf8.index(after: i)
-                if next < end && utf8[next] == 0x0A {
-                    return utf8.index(after: next)
-                }
+                if next < end && utf8[next] == 0x0A { return utf8.index(after: next) }
                 return next
             }
             if b >= 0x80, let scalarIndex = i.samePosition(in: source.unicodeScalars) {
                 let scalar = source.unicodeScalars[scalarIndex]
                 let next = source.unicodeScalars.index(after: scalarIndex)
-                if scalar.value == 0x85 || scalar.value == 0x2028 || scalar.value == 0x2029 {
-                    return next
-                }
+                if scalar.value == 0x85 || scalar.value == 0x2028 || scalar.value == 0x2029 { return next }
                 i = next
                 continue
             }

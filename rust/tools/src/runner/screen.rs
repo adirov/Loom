@@ -1156,12 +1156,14 @@ impl Screen<'_> {
     }
 }
 
-impl Resolver for std::cell::RefCell<&mut Screen<'_>> {
+pub(super) struct ScreenResolver<'a, 'b>(pub(super) std::cell::RefCell<&'a mut Screen<'b>>);
+
+impl Resolver for ScreenResolver<'_, '_> {
     fn document_function(&self, name: &str) -> bool {
-        self.borrow().functions.contains_key(name)
+        self.0.borrow().functions.contains_key(name)
     }
     fn resolve(&self, name: &str, args: &[Value]) -> Result<Value, String> {
-        self.borrow_mut().resolve(name, args)
+        self.0.borrow_mut().resolve(name, args)
     }
 }
 

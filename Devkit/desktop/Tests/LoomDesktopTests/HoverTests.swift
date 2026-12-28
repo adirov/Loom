@@ -61,6 +61,12 @@ final class HoverTests: ScreenTestCase {
         XCTAssertEqual(events, ["hover true 20 30", "hover false 20 30"])
     }
 
+    private func embed(_ source: String = #"Rect().fillWidth().fillHeight().onHover { emit("child", hovering, x, y) }"#, in window: Screen) throws {
+        let child = try open(source)
+        window.embedded = { $0 == "screen:child" ? child : nil }
+        window.frame(size, scale: 1, time: 0)
+    }
+
     func testScrollingAnEmbeddedScreenUnderThePointerTransfersHover() throws {
         let window = try open("""
         ScrollView {
@@ -71,11 +77,7 @@ final class HoverTests: ScreenTestCase {
             }
         }.frame(width: 200, height: 200)
         """)
-        let child = try open("""
-        Rect().fillWidth().fillHeight().onHover { emit("child", hovering, x, y) }
-        """)
-        window.embedded = { $0 == "screen:child" ? child : nil }
-        window.frame(size, scale: 1, time: 0)
+        try embed(in: window)
         let p = CGPoint(x: 10, y: 20)
         window.move(p, held: false)
 
@@ -92,21 +94,18 @@ final class HoverTests: ScreenTestCase {
             }
         }.frame(width: 200, height: 200)
         """)
-        let child = try open("""
+        try embed("""
         VStack(spacing: 0) {
             Rect().frame(width: 200, height: 40).onHover { emit("first", hovering, x, y) }
             Rect().frame(width: 200, height: 40).onHover { emit("second", hovering, x, y) }
         }
-        """)
-        window.embedded = { $0 == "screen:child" ? child : nil }
-        window.frame(size, scale: 1, time: 0)
+        """, in: window)
         let p = CGPoint(x: 10, y: 20)
         window.move(p, held: false)
 
         XCTAssertTrue(window.scroll(p, dx: 0, dy: -30, precise: true))
-        XCTAssertEqual(events, ["first true 10 20", "first false 10 50", "second true 10 10"])
+        XCTAssertEqual(take(), ["first true 10 20", "first false 10 50", "second true 10 10"])
 
-        events = []
         window.down(p, button: 0, clicks: 1, modifiers: 0)
         window.move(CGPoint(x: 12, y: 22), held: true)
         window.up(CGPoint(x: 12, y: 22), button: 0, clicks: 1, modifiers: 0)
@@ -168,11 +167,7 @@ final class HoverTests: ScreenTestCase {
             Media("screen:child").padding(10).frame(width: 200, height: 160)
         }.fillWidth().fillHeight()
         """)
-        let child = try open("""
-        Rect().fillWidth().fillHeight().onHover { emit("child", hovering, x, y) }
-        """)
-        window.embedded = { $0 == "screen:child" ? child : nil }
-        window.frame(size, scale: 1, time: 0)
+        try embed(in: window)
         window.move(CGPoint(x: 10, y: 20), held: false)
         window.move(CGPoint(x: 20, y: 60), held: false)
         window.move(CGPoint(x: 30, y: 25), held: false)
@@ -193,7 +188,6 @@ final class HoverTests: ScreenTestCase {
 
     func testScrollUsesTheNewPositionBeforeTheNextFrame() throws {
         for embedded in [false, true] {
-            events = []
             let pad = #"Rect().fillWidth().frame(height: 40).onHover { emit("pad", hovering, x, y) }"#
             let row = embedded ? #"Media("screen:child").frame(width: 200, height: 40)"# : pad
             let screen = try open("""
@@ -222,11 +216,7 @@ final class HoverTests: ScreenTestCase {
         let window = try open("""
         Media("screen:child").frame(width: 200, height: 100)
         """)
-        let child = try open("""
-        Rect().fillWidth().fillHeight().onHover { emit("child", hovering, x, y) }
-        """)
-        window.embedded = { _ in child }
-        window.frame(size, scale: 1, time: 0)
+        try embed(in: window)
         let point = CGPoint(x: 10, y: 20)
         window.click(point)
         window.exit()
@@ -270,13 +260,11 @@ final class HoverTests: ScreenTestCase {
             Media("screen:child").frame(width: 200, height: 160)
         }.fillWidth().fillHeight()
         """)
-        let child = try open("""
+        try embed("""
         ScrollView {
             Rect().frame(width: 200, height: 400).onHover { emit("child", hovering, x, y) }
         }.elastic("none").fillWidth().fillHeight()
-        """)
-        window.embedded = { _ in child }
-        window.frame(size, scale: 1, time: 0)
+        """, in: window)
         window.move(CGPoint(x: 10, y: 20), held: false)
         XCTAssertTrue(window.scroll(CGPoint(x: 20, y: 60), dx: 0, dy: -5, precise: true))
         XCTAssertEqual(events, ["window true 10 20", "window false 20 60", "child true 20 25"])
@@ -284,8 +272,7 @@ final class HoverTests: ScreenTestCase {
         XCTAssertFalse(window.lift())
         events = []
         XCTAssertFalse(window.scroll(CGPoint(x: 10, y: 20), dx: 0, dy: 5, precise: true))
-        XCTAssertEqual(events, ["child false 10 -15", "window true 10 20"])
-        events = []
+        XCTAssertEqual(take(), ["child false 10 -15", "window true 10 20"])
         let p = CGPoint(x: 20, y: 60)
         XCTAssertTrue(window.scroll(p, dx: 0, dy: 5, precise: true))
         XCTAssertEqual(events, ["window false 20 60", "child true 20 20"])
@@ -300,11 +287,9 @@ final class HoverTests: ScreenTestCase {
         let window = try open("""
         Media("screen:child").fillWidth().fillHeight()
         """)
-        let child = try open("""
+        try embed("""
         Rect().fillWidth().fillHeight().swallowsScroll().onHover { emit("child", hovering, x, y) }
-        """)
-        window.embedded = { _ in child }
-        window.frame(size, scale: 1, time: 0)
+        """, in: window)
         let point = CGPoint(x: 15, y: 30)
         XCTAssertTrue(window.scroll(point, dx: 0, dy: -10, precise: true))
         XCTAssertTrue(window.scroll(point, dx: 0, dy: -10, precise: true))

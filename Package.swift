@@ -14,6 +14,17 @@ let portableOnly = ProcessInfo.processInfo.environment["LOOM_PORTABLE"] == "1"
 let portableOnly = true
 #endif
 let omitSwiftEngine = !portableOnly && !onAndroid && !demoOnAndroid && Context.environment["LOOM_NO_SWIFT_ENGINE"] == "1"
+let swiftCompilerFiles = [
+    "AsyncCodegen.swift", "Boxed.swift", "BraceErrors.swift", "Closures.swift", "Codegen.swift", "Codegen3D.swift",
+    "CodegenNav.swift", "CodegenTerrain.swift", "ComponentLayout.swift", "ComponentSlots.swift", "ConstantLint.swift",
+    "DeveloperSyntax.swift", "EffectOptions.swift", "ElementSource.swift", "Formatter.swift", "GameCodegen.swift",
+    "GlassWaveCodegen.swift", "GrowingLists.swift", "IdleClocks.swift", "Inlining.swift", "LoopKeys.swift", "MenuPoint.swift",
+    "ModuleConstants.swift", "Modules.swift", "NodeLint.swift", "Parser.swift", "PictureSizeLint.swift", "PreludeFamilies.swift",
+    "RepeatedComponents.swift", "RepeatedScans.swift", "RowEffectLint.swift", "RowHeightLint.swift", "ScopeTable.swift",
+    "Shaders.swift", "SourceRepair.swift", "StructuralEditing.swift", "Syntax.swift", "ThemeLint.swift", "TimelineEndLint.swift",
+    "TimerActions.swift", "Types.swift", "UnreachableNodes.swift", "UnusedExpressions.swift", "ValueLint.swift",
+    "ViewBranches.swift", "ShaderLanguage"
+]
 let programRust = Context.packageDirectory + "/../../rust/app"
 let rustLibrary = Context.environment["LOOM_RUST_LIBRARY"] ?? (FileManager.default.fileExists(atPath: programRust + "/Cargo.toml") ? programRust + "/build" : Context.packageDirectory + "/rust/target/release")
 let serverSettings: [SwiftSetting] = (try? String(contentsOfFile: programRust + "/Cargo.toml", encoding: .utf8))?.contains("\"language-server\"") ?? true ? [.define("LOOM_RUST_LANGUAGE_SERVER")] : []
@@ -59,17 +70,23 @@ let package = Package(
         .target(name: "LoomTiledImport", dependencies: ["CLoomBridge", "LoomBridge", "LoomGame", "LoomWireBytes"]),
         .target(name: "LoomAsepriteImport", dependencies: ["CLoomBridge", "LoomBridge", "LoomGame"]),
         .testTarget(name: "LoomAsepriteImportTests", dependencies: ["LoomAsepriteImport", "LoomGame", "LoomCore", "LoomCompiler"]),
-        .target(name: "LoomCore", dependencies: ["CLoomBridge", "LoomBridge", "LoomCoreAnimation", "LoomGeometry", "LoomSIMD", "LoomGame", "LoomWireBytes"]),
+        .target(name: "LoomCore", dependencies: ["CLoomBridge", "LoomBridge", "LoomCoreAnimation", "LoomGeometry", "LoomSIMD", "LoomGame", "LoomWireBytes"],
+                exclude: omitSwiftEngine ? ["Layout", "LayoutSession", "LazyGrid", "PinnedHeader",
+                                            "Expr", "VMStack", "FastTree", "Kernel", "KernelCompiler", "KernelCondition", "KernelLoop", "StandardLibrary",
+                                            "CallCosts", "CallMemory", "CostlyCall", "LoomTextCache"].map { $0 + ".swift" } : ["RustExpressions.swift"],
+                swiftSettings: omitSwiftEngine ? [.define("LOOM_NO_SWIFT_ENGINE")] : []),
         .target(name: "LoomCompiler", dependencies: ["LoomGeometry", "LoomCore", "LoomGame", "LoomTiledImport", "LoomAsepriteImport", "LoomBridge"],
-                exclude: omitSwiftEngine ? ["Formatter.swift"] : ["Rust"], resources: [.copy("Docs")],
+                exclude: omitSwiftEngine ? swiftCompilerFiles : ["Rust"], resources: [.copy("Docs")],
                 swiftSettings: omitSwiftEngine ? [.define("LOOM_NO_SWIFT_ENGINE")] : onAndroid ? [.define("LOOM_WITHOUT_METAL")] : []),
         .executableTarget(name: "loom-plans", dependencies: omitSwiftEngine ? ["CLoomBridge", "LoomBridge"] : ["LoomCompiler", "LoomCore"],
                           swiftSettings: omitSwiftEngine ? [.define("LOOM_NO_SWIFT_ENGINE")] : nil),
         .plugin(name: "LoomPlans", capability: .buildTool(), dependencies: ["loom-plans"]),
         .target(name: "LoomLayoutPlans", dependencies: ["LoomCore"], exclude: ["Plans"], plugins: [.plugin(name: "LoomPlans")]),
         .target(name: "LoomGlassHosting", dependencies: ["LoomGeometry"]),
-        .target(name: "CLoomMacDisplay", cSettings: [.define("DEBUG", .when(configuration: .debug))], linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("QuartzCore"), .linkedFramework("CoreImage"), .unsafeFlags(["_loom_ca_open", "_loom_ca_route", "_loom_ca_inside", "_loom_ca_letters", "_loom_ca_viewport", "_loom_ca_present", "_loom_ca_slide", "_loom_ca_bitmap_info", "_loom_ca_path_fit", "_loom_picture_read", "_loom_bridge_free", "_loom_bridge_read", "_loom_page_open_hosted", "_loom_page_answer", "_loom_page_element", "_loom_page_element_into", "_loom_page_motion", "_loom_page_advance", "_loom_ca_scene_asset", "_loom_page_audio", "_loom_page_scene_call", "_loom_page_scene_clock", "_loom_page_scene_fixed", "_loom_page_scene_pointer"].flatMap { ["-Xlinker", "-U", "-Xlinker", $0] })]),
-        .target(name: "LoomUI", dependencies: [.target(name: "CLoomMacDisplay", condition: .when(platforms: [.macOS])), "LoomCoreAnimation", "LoomCoreAnimationCA", "LoomGlassHosting", "LoomSIMD", "LoomCore", "LoomAtomic", "LoomNavigation", "LoomGeometry", "LoomLayoutPlans", "LoomWireBytes", "CLoomBridge", "LoomBridge"], exclude: ["Renderer"], resources: [.process("Shaders")], swiftSettings: benchSettings),
+        .target(name: "CLoomMacDisplay", cSettings: [.define("DEBUG", .when(configuration: .debug))], linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("QuartzCore"), .linkedFramework("CoreImage"), .unsafeFlags(["_loom_ca_open", "_loom_ca_route", "_loom_ca_inside", "_loom_ca_last", "_loom_ca_letters", "_loom_ca_hold", "_loom_ca_viewport", "_loom_ca_present", "_loom_ca_slide", "_loom_ca_bitmap_info", "_loom_ca_path_fit", "_loom_picture_read", "_loom_bridge_free", "_loom_bridge_read", "_loom_page_open_hosted", "_loom_page_answer", "_loom_page_element", "_loom_page_element_into", "_loom_page_motion", "_loom_page_advance", "_loom_ca_scene_asset", "_loom_page_audio", "_loom_page_scene_call", "_loom_page_scene_clock", "_loom_page_scene_fixed", "_loom_page_scene_pointer"].flatMap { ["-Xlinker", "-U", "-Xlinker", $0] })]),
+        .target(name: "LoomUI", dependencies: [.target(name: "CLoomMacDisplay", condition: .when(platforms: [.macOS])), "LoomCoreAnimation", "LoomCoreAnimationCA", "LoomGlassHosting", "LoomSIMD", "LoomCore", "LoomAtomic", "LoomNavigation", "LoomGeometry", "LoomLayoutPlans", "LoomWireBytes", "CLoomBridge", "LoomBridge"],
+                exclude: ["Renderer"] + (omitSwiftEngine ? ["PictureRendering.swift", "Vector.swift", "Mac/TextFills.swift"] : []), resources: [.process("Shaders")],
+                swiftSettings: benchSettings + (omitSwiftEngine ? [.define("LOOM_NO_SWIFT_ENGINE")] : [])),
         .target(name: "CLoomHost", path: "Devkit/desktop/Sources/CLoomHost", cSettings: demoOnAndroid ? [.define("LOOM_ANDROID_DEMO")] : []),
         .target(name: "LoomRenderer", dependencies: rendererDependencies, path: "Sources/LoomUI/Renderer", swiftSettings: rendererSettings),
         .target(name: "LoomNavigation", dependencies: ["CLoomBridge", "LoomCoreAnimation", "LoomCoreAnimationCA", "LoomCore", "LoomGeometry", "LoomLayoutPlans"]),

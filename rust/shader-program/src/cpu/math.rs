@@ -38,6 +38,17 @@ fn bits(x: i32) -> f32 {
     f32::from_bits(x as u32)
 }
 
+#[inline(always)]
+pub(super) fn floor(x: f32) -> f32 {
+    if cfg!(target_arch = "aarch64") {
+        return x.floor();
+    }
+    const WHOLE: f32 = 8388608.;
+    let near = ((x.abs() + WHOLE) - WHOLE).copysign(x);
+    let down = near - if near > x { 1. } else { 0. };
+    if x.abs() < WHOLE { down } else { x }
+}
+
 #[inline]
 fn first_nan(x: f32, value: f32) -> f32 {
     if x.is_nan() { f32::from_bits(x.to_bits() | 0x400000) } else { value }
@@ -193,11 +204,11 @@ impl Kernel {
                 } else {
                     0.
                 }),
-                (I::Floor, _) => one!(f32::floor),
+                (I::Floor, _) => one!(floor),
                 (I::Ceil, _) => one!(f32::ceil),
                 (I::Round, _) => one!(f32::round),
                 (I::Trunc, _) => one!(f32::trunc),
-                (I::Fract, _) => one!(|x: f32| x - x.floor()),
+                (I::Fract, _) => one!(|x: f32| x - floor(x)),
                 (I::Sqrt, _) => one!(f32::sqrt),
                 (I::Rsqrt, _) => one!(|x: f32| 1. / x.sqrt()),
                 (I::Exp, _) => one!(f32::exp),
@@ -220,7 +231,7 @@ impl Kernel {
                 (I::Pow, _) => two!(f32::powf),
                 (I::Atan2, _) => two!(f32::atan2),
                 (I::Fmod, _) => two!(|x: f32, y: f32| x - y * (x / y).trunc()),
-                (I::Mod, _) => two!(|x: f32, y: f32| x - y * (x / y).floor()),
+                (I::Mod, _) => two!(|x: f32, y: f32| x - y * floor(x / y)),
                 (I::Step, _) => two!(|x, y| if y < x { 0. } else { 1. }),
                 (I::Mix, _) => three!(|x, y, z| x + (y - x) * z),
                 (I::Fma, _) => three!(|x, y, z| x * y + z),

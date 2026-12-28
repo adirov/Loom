@@ -212,11 +212,10 @@ public struct LoomPortableCommandLine {
             let modules = LoomModules.fileResolver(root: LoomScreenBuild.moduleRoot(from: base))
             var doc: Document
             do {
-                doc = try LoomCompiler.compile(
+                doc = try LoomCompiler.compileForBuild(
                     source,
-                    prelude: usesPrelude ? profile.prelude : nil,
+                    prelude: usesPrelude ? try profile.prelude.map(LoomCompiler.PreparedPrelude.init) : nil,
                     libraries: usesPrelude ? profile.libraries() : nil,
-                    trust: .app,
                     resources: LoomSVG.fileResolver(base: base),
                     modules: modules,
                     sourceID: input.path,
@@ -227,7 +226,6 @@ public struct LoomPortableCommandLine {
                 return Result(exitCode: 0, stdout: "\(inputArgument): module\n", stderr: warningsOutput)
             }
             try LoomShaderBuild.embedLibrary(&doc, file: inputArgument)
-            doc = doc.withoutUnusedExpressions()
             let data = doc.encoded()
             do {
                 _ = try Document(data: data, limits: .bundled)

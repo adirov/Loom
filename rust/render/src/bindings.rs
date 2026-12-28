@@ -44,7 +44,7 @@ pub struct Prepared<'a> {
     pub image_rows: Option<(&'a crate::page_images::PageImages, crate::list::Revision)>,
     pub text_rows: Option<(&'a crate::page_text::PageText, crate::list::Revision)>,
     pub grouped_media: &'a [(u64, crate::hosted_exit::MediaFrame)],
-    pub departing_pictures: &'a [(bool, Picture)],
+    pub departing_pictures: &'a [Picture],
     pub departing_before: &'a [(u32, Picture)],
     pub hosted_pictures: &'a [(u32, Picture)],
     pub hosted: &'a [crate::runtime::HostedPage<'a>],
@@ -114,7 +114,7 @@ impl Bindings for Prepared<'_> {
         self.grouped_media
     }
 
-    fn departing_pictures(&self) -> &[(bool, Picture)] {
+    fn departing_pictures(&self) -> &[Picture] {
         self.departing_pictures
     }
 
@@ -334,7 +334,7 @@ pub struct PageResources {
     pub steps: Vec<(u32, crate::step_fills::StepFills)>,
     pub tooltip: Option<crate::tooltip::TooltipDrawing>,
     pub edit_menus: Vec<crate::edit_menu::EditMenuDrawing>,
-    pub departing_pictures: Vec<(bool, Picture)>,
+    pub departing_pictures: Vec<Picture>,
     pub departing_before: Vec<(u32, Picture)>,
     pub scene_pictures: Vec<(u32,u32)>,
     pub effects: Vec<SceneEffect>,

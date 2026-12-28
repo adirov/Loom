@@ -1,32 +1,12 @@
 import Foundation
 
 struct LoomDocumentScan {
-    let hasPagers: Bool
-    let declinesFocus: Bool
-    let hasLoadMore: Bool
-    let hasGeometryBindings: Bool
-    let hasBlocksPaging: Bool
-    let hasSwallowsScroll: Bool
-    let hasDragThresholds: Bool
-    let hasBusy: Bool
-    let hasConstantBusy: Bool
-    let hasTransitions: Bool
-    let hasOpacity: Bool
-    let hasAdjustables: Bool
+    private(set) var hasPagers = false, declinesFocus = false, hasLoadMore = false
+    private(set) var hasGeometryBindings = false, hasBlocksPaging = false, hasSwallowsScroll = false
+    private(set) var hasDragThresholds = false, hasBusy = false, hasConstantBusy = false
+    private(set) var hasTransitions = false, hasOpacity = false, hasAdjustables = false
 
     init(_ document: Document) {
-        var hasPagers = false
-        var declinesFocus = false
-        var hasLoadMore = false
-        var hasGeometryBindings = false
-        var hasBlocksPaging = false
-        var hasSwallowsScroll = false
-        var hasDragThresholds = false
-        var hasBusy = false
-        var hasConstantBusy = false
-        var hasTransitions = false
-        var hasOpacity = false
-        var hasAdjustables = false
         for node in document.nodes {
             var hasPager = false
             for p in node.props {
@@ -49,22 +29,11 @@ struct LoomDocumentScan {
             }
             if hasPager, node.kind == .hscroll { hasPagers = true }
         }
-        self.hasPagers = hasPagers
-        self.declinesFocus = declinesFocus
-        self.hasLoadMore = hasLoadMore
-        self.hasGeometryBindings = hasGeometryBindings
-        self.hasBlocksPaging = hasBlocksPaging
-        self.hasSwallowsScroll = hasSwallowsScroll
-        self.hasDragThresholds = hasDragThresholds
-        self.hasBusy = hasBusy
-        self.hasConstantBusy = hasConstantBusy
-        self.hasTransitions = hasTransitions
-        self.hasOpacity = hasOpacity
-        self.hasAdjustables = hasAdjustables
     }
 }
 
 final class LoomPreparedDocument {
+    #if !LOOM_NO_SWIFT_ENGINE
     struct Fused {
         var exprs: [Expr] = []
         var state: [UInt8] = []
@@ -78,19 +47,21 @@ final class LoomPreparedDocument {
         case built(Kernel)
         case failed
     }
+    #endif
 
     let scan: LoomDocumentScan
     fileprivate let key: ObjectIdentifier
     fileprivate let exprCount: Int
+    #if !LOOM_NO_SWIFT_ENGINE
     fileprivate var speculative: [CachedKernel?] = []
     fileprivate var plain: [Int: CachedKernel] = [:]
-    fileprivate var speculativeLoops: [Int: KLoop] = [:]
-    fileprivate var plainLoops: [Int: KLoop] = [:]
+    fileprivate var speculativeLoops: [Int: KLoop] = [:], plainLoops: [Int: KLoop] = [:]
     fileprivate var fused = Fused()
     fileprivate var fusedBytes = 0
     fileprivate var costlyCalls: [Int: LoomCostlyCall] = [:]
     fileprivate var results: [LoomCostlyCall.Key: LoomCostlyCall.Result] = [:]
     fileprivate var resultBytes = 0
+    #endif
     fileprivate var bytes = 0
     fileprivate var lastUse: UInt64 = 0
     fileprivate var evicted = false
@@ -104,45 +75,26 @@ final class LoomPreparedDocument {
 
     static let entryBytes = 256
 
-    func speculativeKernels() -> [CachedKernel?] {
-        LoomDocumentCache.registry.withLock { _ in speculative }
-    }
+    #if !LOOM_NO_SWIFT_ENGINE
+    func speculativeKernels() -> [CachedKernel?] { LoomDocumentCache.registry.withLock { _ in speculative } }
 
-    func knownCostlyCalls() -> [Int: LoomCostlyCall] {
-        LoomDocumentCache.registry.withLock { _ in costlyCalls }
-    }
+    func knownCostlyCalls() -> [Int: LoomCostlyCall] { LoomDocumentCache.registry.withLock { _ in costlyCalls } }
 
-    func result(of key: LoomCostlyCall.Key) -> LoomCostlyCall.Result? {
-        LoomDocumentCache.registry.result(self, key)
-    }
+    func result(of key: LoomCostlyCall.Key) -> LoomCostlyCall.Result? { LoomDocumentCache.registry.result(self, key) }
 
-    func keep(_ text: String, steps: Int, of key: LoomCostlyCall.Key, _ found: LoomCostlyCall?, at index: Int) {
-        LoomDocumentCache.registry.keep(self, LoomCostlyCall.Result(text: text, steps: steps), key, found, index)
-    }
+    func keep(_ text: String, steps: Int, of key: LoomCostlyCall.Key, _ found: LoomCostlyCall?, at index: Int) { LoomDocumentCache.registry.keep(self, LoomCostlyCall.Result(text: text, steps: steps), key, found, index) }
 
-    func noteAdopted() {
-        LoomDocumentCache.registry.withLock { $0.hits += 1 }
-    }
+    func noteAdopted() { LoomDocumentCache.registry.withLock { $0.hits += 1 } }
 
-    func cachedKernel(_ index: Int, speculate: Bool) -> CachedKernel? {
-        LoomDocumentCache.registry.cachedKernel(self, index, speculate: speculate)
-    }
+    func cachedKernel(_ index: Int, speculate: Bool) -> CachedKernel? { LoomDocumentCache.registry.cachedKernel(self, index, speculate: speculate) }
 
-    func fusedExprs() -> Fused {
-        LoomDocumentCache.registry.withLock { _ in fused }
-    }
+    func fusedExprs() -> Fused { LoomDocumentCache.registry.withLock { _ in fused } }
 
-    func publish(_ fused: Fused) {
-        LoomDocumentCache.registry.publish(self, fused)
-    }
+    func publish(_ fused: Fused) { LoomDocumentCache.registry.publish(self, fused) }
 
-    func loop(_ action: Int, _ locals: [Value], speculate: Bool) -> KLoop? {
-        LoomDocumentCache.registry.loop(self, action, locals, speculate: speculate)?.instance()
-    }
+    func loop(_ action: Int, _ locals: [Value], speculate: Bool) -> KLoop? { LoomDocumentCache.registry.loop(self, action, locals, speculate: speculate)?.instance() }
 
-    func publish(_ loop: KLoop, at action: Int, speculate: Bool) {
-        LoomDocumentCache.registry.publish(self, loop.template(), at: action, speculate: speculate)
-    }
+    func publish(_ loop: KLoop, at action: Int, speculate: Bool) { LoomDocumentCache.registry.publish(self, loop.template(), at: action, speculate: speculate) }
 
     func kernel(_ index: Int, _ exprs: [Expr], speculate: Bool) -> Kernel? {
         if let cached = cachedKernel(index, speculate: speculate) {
@@ -153,17 +105,13 @@ final class LoomPreparedDocument {
         LoomDocumentCache.registry.publish(self, index, speculate: speculate, built.map { .built($0.template()) } ?? .failed)
         return built
     }
+    #endif
 }
 
 public enum LoomDocumentCache {
     public struct Statistics: Equatable {
-        public var documents = 0
-        public var kernels = 0
-        public var failedKernels = 0
-        public var bytes = 0
-        public var hits = 0
-        public var misses = 0
-        public var evictions = 0
+        public var documents = 0, kernels = 0, failedKernels = 0, bytes = 0
+        public var hits = 0, misses = 0, evictions = 0
     }
 
     public static var isEnabled: Bool {
@@ -231,9 +179,7 @@ public enum LoomDocumentCache {
             var entries: [ObjectIdentifier: Entry] = [:]
             var clock: UInt64 = 0
             var bytes = 0
-            var hits = 0
-            var misses = 0
-            var evictions = 0
+            var hits = 0, misses = 0, evictions = 0
 
             mutating func touch(_ prepared: LoomPreparedDocument) {
                 clock &+= 1
@@ -241,7 +187,9 @@ public enum LoomDocumentCache {
             }
 
             mutating func trim(keeping kept: ObjectIdentifier?) {
+                #if !LOOM_NO_SWIFT_ENGINE
                 if let kept, let entry = entries[kept], entry.prepared.bytes > byteLimit { dropFused(entry.prepared) }
+                #endif
                 if let kept, let entry = entries[kept], entry.prepared.bytes > byteLimit {
                     remove(kept)
                     evictions += 1
@@ -267,25 +215,29 @@ public enum LoomDocumentCache {
                 for key in released { remove(key) }
             }
 
+            #if !LOOM_NO_SWIFT_ENGINE
             mutating func dropFused(_ prepared: LoomPreparedDocument) {
                 bytes -= prepared.fusedBytes
                 prepared.bytes -= prepared.fusedBytes
                 prepared.fused = .init()
                 prepared.fusedBytes = 0
             }
+            #endif
 
             mutating func remove(_ key: ObjectIdentifier) {
                 guard let entry = entries.removeValue(forKey: key) else { return }
                 entry.prepared.evicted = true
+                #if !LOOM_NO_SWIFT_ENGINE
                 dropFused(entry.prepared)
-                bytes -= entry.prepared.bytes
-                entry.prepared.bytes = 0
                 entry.prepared.speculative = []
                 entry.prepared.plain = [:]
                 entry.prepared.speculativeLoops = [:]
                 entry.prepared.plainLoops = [:]
                 entry.prepared.costlyCalls = [:]
                 entry.prepared.results = [:]
+                #endif
+                bytes -= entry.prepared.bytes
+                entry.prepared.bytes = 0
             }
 
             mutating func removeAll() {
@@ -295,6 +247,7 @@ public enum LoomDocumentCache {
             func statistics() -> Statistics {
                 var out = Statistics()
                 out.documents = entries.count
+                #if !LOOM_NO_SWIFT_ENGINE
                 for entry in entries.values {
                     out.kernels += entry.prepared.speculativeLoops.count + entry.prepared.plainLoops.count
                     for cached in entry.prepared.speculative {
@@ -308,6 +261,7 @@ public enum LoomDocumentCache {
                         if case .built = cached { out.kernels += 1 } else { out.failedKernels += 1 }
                     }
                 }
+                #endif
                 out.bytes = bytes
                 out.hits = hits
                 out.misses = misses
@@ -357,6 +311,7 @@ public enum LoomDocumentCache {
             return prepared
         }
 
+        #if !LOOM_NO_SWIFT_ENGINE
         func cachedKernel(_ prepared: LoomPreparedDocument, _ index: Int, speculate: Bool) -> LoomPreparedDocument.CachedKernel? {
             lock.lock()
             defer { lock.unlock() }
@@ -456,5 +411,6 @@ public enum LoomDocumentCache {
             state.touch(prepared)
             state.trim(keeping: prepared.key)
         }
+        #endif
     }
 }

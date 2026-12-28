@@ -119,7 +119,7 @@ pub use group_lens::{Panel, group_program};
 
 #[path = "segmented_lens.rs"]
 mod segmented_lens;
-pub use segmented_lens::{Coverage, segment_program};
+pub use segmented_lens::{Coverage, has_segment_size, segment_program};
 
 #[path = "tab_lens.rs"]
 mod tab_lens;

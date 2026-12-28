@@ -24,6 +24,7 @@ mod pattern;
 mod pixels;
 mod soft;
 mod still;
+pub mod strips;
 mod symbol;
 #[cfg(feature = "desktop")]
 #[path = "../../../../rust/render/named_pictures.rs"]
@@ -389,6 +390,7 @@ struct Media {
     tick: i64,
     pixels: Option<Pixmap>,
     prepared: HashMap<u32, Arc<RenderImage>>,
+    strips: Vec<Arc<RenderImage>>,
     used: HashSet<u32>,
     painted: bool,
     pane: u32,
@@ -513,6 +515,7 @@ impl Media {
 
     fn retire(&mut self, retired: &mut Vec<Arc<RenderImage>>) {
         retired.extend(self.prepared.drain().map(|(_, image)| image));
+        retired.append(&mut self.strips);
         self.retire_soft(retired);
         self.retire_soft(retired);
         self.texture = None;
@@ -825,6 +828,7 @@ fn retire_idle(store: &mut Store) {
                 store
                     .retired
                     .extend(media.prepared.drain().map(|(_, image)| image));
+                store.retired.append(&mut media.strips);
             }
             if media.idle > 1 {
                 media.read_unseen(store.generation, index as u32);
@@ -1086,7 +1090,11 @@ pub fn loom_image_paint(
 ) -> bool {
     let data = image_data(id, time, iw, ih, tint, grows, stage::scale());
     let Some(data) = data else { return false };
-    stage::image(Draw { bounds: rect(x, y, w, h), image: rect(ix, iy, iw, ih), radii: corners(a, b, c, d), opacity: opacity.clamp(0., 1.), data });
+    let whole = Draw { bounds: rect(x, y, w, h), image: rect(ix, iy, iw, ih), radii: corners(a, b, c, d), opacity: opacity.clamp(0., 1.), data };
+    match strips::place(id, seen(tint), &whole) {
+        Some(strips) => strips.into_iter().for_each(stage::image),
+        None => stage::image(whole),
+    }
     true
 }
 

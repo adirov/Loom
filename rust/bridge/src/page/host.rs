@@ -31,8 +31,12 @@ pub(crate) const TEXT_BATCH: u32 = 8;
 pub(crate) const SLOT_SNAPSHOT: u32 = 9;
 pub(crate) const BASELINE: u32 = 10;
 pub(crate) const ROW_PREPARE: u32 = 11;
+pub(crate) const TRANSLATION: u32 = 12;
+const IMAGE_DIMENSIONS: u32 = 13;
+pub(super) const LINE_CARETS: u32 = 14;
 
 const SHOWN_LETTERS: u32 = 1 << 31;
+pub(super) const CONTROL_RESOURCE: u32 = 1 << 30;
 const COPY_SHIFT: u32 = 24;
 const TEXT_KEY: u16 = 0;
 const INK_KEY: u16 = 18;
@@ -335,6 +339,15 @@ impl Asker {
         Self { host, call }
     }
 
+    pub(super) fn image_dimensions(&self, name: &str) -> Option<[f64; 2]> {
+        if name.is_empty() {
+            return None;
+        }
+        let mut request = Writer(Vec::new());
+        request.string(name)?;
+        self.ask_with(IMAGE_DIMENSIONS, &mut request.0, super::input::size)
+    }
+
     pub(crate) fn ask_with<R>(
         &self,
         kind: u32,
@@ -470,7 +483,7 @@ pub(crate) fn answer(request: u64, bytes: Option<&[u8]>) -> bool {
 }
 
 pub(crate) fn append_element(page: &Session<'_>, instance: u32, bytes: &mut Vec<u8>) -> Option<()> {
-    append_rows(page, instance, None, None, false, bytes)
+    append_rows(page, instance, None, None, false, false, bytes)
 }
 
 pub(crate) fn append_text_measure(
@@ -538,17 +551,22 @@ pub(crate) fn lettered(instance: u32, copy: u8) -> Option<u32> {
     (instance < 1 << COPY_SHIFT && copy < 64).then_some(SHOWN_LETTERS | u32::from(copy) << COPY_SHIFT | instance)
 }
 
-pub(crate) fn shown_element(page: &Snapshot<'_, '_>, instance: u32) -> Option<Vec<u8>> {
+pub(crate) fn shown_element(page: &Snapshot<'_, '_>, instance: u32, labels: &[Vec<u8>]) -> Option<Vec<u8>> {
     let mut bytes = Vec::with_capacity(512);
-    shown_element_into(page, instance, &mut bytes)?;
+    shown_element_into(page, instance, labels, &mut bytes)?;
     Some(bytes)
 }
 
 pub(crate) fn shown_element_into(
     page: &Snapshot<'_, '_>,
     instance: u32,
+    labels: &[Vec<u8>],
     bytes: &mut Vec<u8>,
 ) -> Option<()> {
+    if instance & (SHOWN_LETTERS | CONTROL_RESOURCE) == CONTROL_RESOURCE {
+        bytes.clone_from(labels.get((instance ^ CONTROL_RESOURCE) as usize)?);
+        return Some(());
+    }
     if instance & SHOWN_LETTERS == 0 {
         return element_into(page, instance, bytes);
     }
@@ -557,7 +575,7 @@ pub(crate) fn shown_element_into(
     let letters = page.layout.letters(page.layout.element(instance as usize)?)?;
     let color = if copy == 0 { None } else { Some(&*letters.color.as_ref()?.0) };
     bytes.clear();
-    append_rows(page.session, instance, Some((&letters.text, color)), None, turned(page, instance), bytes)
+    append_rows(page.session, instance, Some((&letters.text, color)), None, turned(page, instance), false, bytes)
 }
 
 fn turned(page: &Snapshot<'_, '_>, instance: u32) -> bool {
@@ -583,13 +601,20 @@ fn content_override(page: &Snapshot<'_, '_>, instance: u32) -> Option<(u16, Valu
 }
 
 fn drawn_on_parent(key: u16) -> bool {
-    matches!(key, KEYFRAMES_KEY | 59 | 75 | 86 | 87 | 115 | 177..=180 | 288)
+    matches!(key, KEYFRAMES_KEY | 59 | 75 | 85..=87 | 115 | 177..=180 | 288)
 }
 
 pub(crate) fn element_into(page: &Snapshot<'_, '_>, instance: u32, bytes: &mut Vec<u8>) -> Option<()> {
     let moved = content_override(page, instance);
     bytes.clear();
-    append_rows(page.session, instance, None, moved, turned(page, instance), bytes)
+    append_rows(page.session, instance, None, moved, turned(page, instance), false, bytes)
+}
+
+pub(crate) fn counter_text(page: &Snapshot<'_, '_>, instance: u32, text: &str, phase: Option<f64>) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let indent = phase.map(|x| (216, Value::Double(x)));
+    append_rows(page.session, instance, Some((text, None)), indent, false, true, &mut bytes)?;
+    Some(bytes)
 }
 
 fn append_rows(
@@ -598,6 +623,7 @@ fn append_rows(
     letters: Option<(&str, Option<&str>)>,
     moved: Option<(u16, Value)>,
     turned: bool,
+    counter: bool,
     bytes: &mut Vec<u8>,
 ) -> Option<()> {
     let replaced = |key: u16| {
@@ -625,7 +651,21 @@ fn append_rows(
                 w.byte(item.kind)?;
                 count_pos = w.0.len();
                 w.u32(0)?;
+                if counter {
+                    let monospaced = slice.iter().rev().find(|p| p.key == 53 && p.action.is_none()).is_some_and(|p| p.value == Value::Bool(true));
+                    if !monospaced {
+                        w.put(&53u16.to_le_bytes())?;
+                        w.byte(5)?;
+                        w.string("digits")?;
+                        count += 1;
+                    }
+                    w.put(&27u16.to_le_bytes())?;
+                    w.byte(3)?;
+                    w.u64(1)?;
+                    count += 1;
+                }
                 for p in slice {
+                    if counter && (matches!(p.key, 27 | 131..=134 | 145 | 216) || p.key == 28 && moved.is_some() || p.key == 53 && p.value != Value::Bool(true)) { continue; }
                     if p.action.is_none() && !replaced(p.key) && !(is_text && p.key == DIRECTION_KEY)
                         && !(is_drawn_still && drawn_on_parent(p.key))
                     {
@@ -682,11 +722,51 @@ pub(crate) fn named(name: &str) -> Option<Vec<u8>> {
     Some(w.0)
 }
 
-pub(crate) fn append_title(title: &str, size: f32, weight: Option<&str>, bytes: &mut Vec<u8>) -> Option<()> {
+pub(super) fn segment_panel(session: &Session<'_>, instance: u32) -> Option<Vec<u8>> {
+    let item = session.instances().get(instance as usize)?;
+    let props = item.properties.slice(session.properties())?;
+    let backdrop = props.iter().rev().find(|p| p.key == 87 && p.action.is_none()).map(|p| p.value);
+    let values = session.values();
+    let mut fields = Vec::new();
+    if let Some(Value::Record(id)) = backdrop {
+        let (keys, items) = values.record(id).ok()?;
+        for (&key, &value) in keys.iter().zip(items) {
+            let name = values.string(key).ok()?;
+            if name != "material" { fields.push((name, value)); }
+        }
+    }
+    if !fields.iter().any(|(key, _)| matches!(*key, "radius" | "cornerRadius")) {
+        fields.push(("radius", Value::Int(999)));
+    }
+    let mut w = Writer(Vec::new());
+    w.byte(Kind::Rect as u8)?;
+    w.count(1)?;
+    w.put(&87u16.to_le_bytes())?;
+    w.byte(7)?;
+    w.count(fields.len() + 1)?;
+    w.string("material")?;
+    w.byte(5)?;
+    w.string("glass")?;
+    for (name, value) in fields {
+        w.string(name)?;
+        w.value(values, value, 1)?;
+    }
+    Some(w.0)
+}
+
+pub(crate) fn append_title(title: &str, size: f32, weight: Option<&str>, color: Option<u32>, bytes: &mut Vec<u8>) -> Option<()> {
     let mut w = Writer(std::mem::take(bytes));
     let result = (|| -> Option<()> {
         w.byte(3)?;
-        w.count(2 + usize::from(weight.is_some()))?;
+        w.count(2 + usize::from(weight.is_some()) + 2 * usize::from(color.is_some()))?;
+        if let Some(tint) = color {
+            w.put(&27u16.to_le_bytes())?;
+            w.byte(3)?;
+            w.u64(1)?;
+            w.put(&INK_KEY.to_le_bytes())?;
+            w.byte(5)?;
+            w.string(&format!("#{tint:08x}"))?;
+        }
         for (key, text) in [Some((0u16, title)), weight.map(|name| (26, name))].into_iter().flatten() {
             w.put(&key.to_le_bytes())?;
             w.byte(5)?;
@@ -718,6 +798,16 @@ pub(crate) mod tests {
         }
         ASKED.fetch_add(1, Ordering::Relaxed);
         let mut w = Writer(b"LPI1".to_vec());
+        if kind == LINE_CARETS && host == 14 {
+            w.byte(6).unwrap();
+            w.count(6).unwrap();
+            for value in [40., 16., 0., 8.25, 16.5, 24.75] {
+                w.byte(4).unwrap();
+                w.floats(&[value]).unwrap();
+            }
+            assert!(answer(request, Some(&w.0)));
+            return;
+        }
         if kind == FUNCTION && host == 3 {
             assert_eq!(**question, [&10u32.to_le_bytes(), b"time.media".as_slice(), &[0; 4]].concat());
             w.byte(4).unwrap();
@@ -737,7 +827,9 @@ pub(crate) mod tests {
         assert!(answer(request, Some(&w.0)));
     }
 
-    fn opening() -> Vec<u8> {
+    fn opening() -> Vec<u8> { opening_flags(0) }
+
+    fn opening_flags(flags: i64) -> Vec<u8> {
         let mut w = Writer(b"LPI1".to_vec());
         w.byte(6).unwrap();
         w.count(5).unwrap();
@@ -748,7 +840,7 @@ pub(crate) mod tests {
             w.floats(&[side]).unwrap();
         }
         w.byte(3).unwrap();
-        w.put(&0i64.to_le_bytes()).unwrap();
+        w.put(&flags.to_le_bytes()).unwrap();
         w.byte(0).unwrap();
         w.byte(3).unwrap();
         w.put(&1i64.to_le_bytes()).unwrap();
@@ -779,7 +871,15 @@ pub(crate) mod tests {
 
     pub(crate) fn hosted(hex: &str, host: u64) -> u64 {
         let document: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
-        let page = super::super::open_hosted(Some(&document), 2, Some(&opening()), Asker::new(host, native));
+        hosted_document(&document, host)
+    }
+
+    pub(crate) fn hosted_document(document: &[u8], host: u64) -> u64 {
+        hosted_surface(document, host, 0)
+    }
+
+    pub(crate) fn hosted_surface(document: &[u8], host: u64, flags: i64) -> u64 {
+        let page = super::super::open_hosted(Some(document), 2, Some(&opening_flags(flags)), Asker::new(host, native));
         assert_eq!(page.state, crate::DONE);
         page.id
     }
@@ -1051,6 +1151,31 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_layer_anchor_neither_changes_the_text_resource_nor_invalidates_its_look() {
+        let page = hosted_document(&crate::page::motion_tests::test_document(r#"
+            VStack {
+                Text("Title").scale(0.8).anchor(.center)
+                Text("Title").scale(0.8).anchor(.leading)
+                Text("Other").scale(0.8).anchor(.leading)
+            }
+        "#), 1);
+        crate::with_page_snapshot(page, |s| {
+            let mut inherited = Map::default();
+            let mut trail = Vec::new();
+            let [first, moved, different] = [1, 2, 3].map(|at| {
+                let mut bytes = Vec::new();
+                element_into(&s, at, &mut bytes).unwrap();
+                (element_look(&s, at, &mut inherited, &mut trail), bytes)
+            });
+            assert_ne!(first.0, 0);
+            assert_eq!(first, moved);
+            assert_ne!(first.0, different.0);
+            assert_ne!(first.1, different.1);
+        }).unwrap();
+        assert!(crate::free(page));
+    }
+
+    #[test]
     fn element_look_tracks_controls_and_cached_ancestors() {
         let text = include_str!("../../../runtime/tests/fixtures/choices.txt").trim();
         let document: Vec<_> = (0..text.len())
@@ -1270,6 +1395,28 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn raw_icon_metrics_take_a_name_and_validate_both_dimensions() {
+        extern "C" fn metrics(host: u64, kind: u32, request: u64, _: usize) {
+            if kind != IMAGE_DIMENSIONS
+                || with_fast_request(request, |bytes| bytes == b"\x04\0\0\0star") != Some(true)
+            {
+                return;
+            }
+            let mut w = Writer(b"LPI1\x06\x02\0\0\0".to_vec());
+            for side in [18.5, if host == 1 { 24.0 } else { -1.0 }] {
+                w.byte(4).unwrap();
+                w.floats(&[side]).unwrap();
+            }
+            answer(request, Some(&w.0));
+        }
+        let host = Asker::new(1, metrics);
+        assert_eq!(host.image_dimensions("star"), Some([18.5, 24.0]));
+        assert_eq!(host.image_dimensions(""), None);
+        assert_eq!(host.image_dimensions("unknown"), None);
+        assert_eq!(Asker::new(2, metrics).image_dimensions("star"), None);
+    }
+
+    #[test]
     fn fast_asks_handle_inline_heap_reentrant_and_refused_replies() {
         extern "C" fn reentrant(host: u64, kind: u32, request: u64, length: usize) {
             assert!(is_fast_id(request));
@@ -1334,9 +1481,7 @@ pub(crate) mod tests {
         };
         let document = loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap();
         let says = |flags: u8| {
-            let mut surface = opening();
-            let at = surface.windows(9).position(|word| word == [3, 0, 0, 0, 0, 0, 0, 0, 0]).unwrap();
-            surface[at + 1] = flags;
+            let surface = opening_flags(i64::from(flags));
             let page = super::super::open_hosted(Some(&document), 2, Some(&surface), Asker::new(1, native));
             assert_eq!(page.state, crate::DONE);
             let said = [1, 2, 3].map(|instance| {

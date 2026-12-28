@@ -106,9 +106,7 @@ final class FingerDragTests: ScreenTestCase {
             XCTAssertFalse(finger(3, 100, 95))
             settle()
             settle()
-            XCTAssertEqual(events, ["move 0 2"], "hold \(hold)")
-
-            events = []
+            XCTAssertEqual(take(), ["move 0 2"], "hold \(hold)")
             XCTAssertTrue(finger(1, 100, 10))
             XCTAssertTrue(finger(2, 103, 10))
             XCTAssertFalse(finger(3, 103, 10))

@@ -618,6 +618,32 @@ struct GPUIGlyphRun {
 #endif
 
 extension TextBox {
+    func runInk(_ attributes: NSDictionary) -> CGColor? {
+        if let colors = inkColors, let i = attributes[LoomCoreTextBackend.inkKey.rawValue as NSString] as? Int, i < colors.count { return colors[i] }
+        return LoomCoreTextBackend.foregroundColor(attributes)
+    }
+
+    var singleInk: CGColor?? {
+        if inkResolved { return glyphInk }
+        inkResolved = true
+        glyphInk = singleInk(lines)
+        return glyphInk
+    }
+
+    private func singleInk(_ lines: [LoomShapedLine]) -> CGColor?? {
+        var first: CGColor?, seen = false
+        for line in lines {
+            for run in line.glyphRuns {
+                let color = runInk(run.attributes)
+                if let color, color.alpha == 0 { continue }
+                if run.hasColorGlyphs { return .none }
+                if seen, first != color { return .none }
+                if !seen { first = color; seen = true }
+            }
+        }
+        return .some(first)
+    }
+
     func forEachFindGlyph(revealed: Bool, color: CGColor, budget: inout Int, _ visit: (LoomFindGlyph) -> Void) {
         func spend(_ count: Int) -> Bool {
             budget = loomRustControls ? max(-1, loom_find_balance(budget, count)) : (count <= budget ? budget - count : -1)

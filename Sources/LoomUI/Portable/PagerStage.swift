@@ -45,7 +45,13 @@ extension LoomView: PagerStage {
         return pagerScrollWheel(event, at: convert(event.locationInWindow, from: nil))
     }
 
-    func holdsLayout(in page: Element) -> Bool { layoutEngine.holdsLayout(in: page) }
+    func holdsLayout(in page: Element) -> Bool {
+        #if LOOM_NO_SWIFT_ENGINE
+        return page.awaitsLayout
+        #else
+        return layoutEngine.holdsLayout(in: page)
+        #endif
+    }
 }
 
 extension PagerStage {
@@ -160,7 +166,7 @@ extension PagerStage {
         } else {
             firePage(e, position: CGFloat(selected), animated: true)
         }
-        let rest = LayoutEngine.pagerRest(e, page: e.selectedPage, width: width)
+        let rest = e.pagerRest(page: e.selectedPage, width: width)
         if rest == from {
             e.revealAnimationFrom = .nan
             pagerSettled(e)

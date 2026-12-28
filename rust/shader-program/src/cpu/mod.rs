@@ -240,7 +240,7 @@ impl<const N: usize> Machine<N> {
         let mut flow = Flow::new(active);
         match &self.fast {
             Some(fast) if lanes == full => {
-                fast::run_fast(fast, &self.code, body.end, &self.frames, &mut self.registers, &mut flow, sampler)
+                fast::run_fast(fast, 0..fast.len(), &self.code, &self.frames, &mut self.registers, &mut flow, sampler)
             }
             _ => run(&self.code, &self.code, body, &self.frames, &mut self.registers, &mut flow, sampler),
         }

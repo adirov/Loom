@@ -130,8 +130,7 @@ final class WheelTests: ScreenTestCase {
     func testAPlainWheelMovesAStripTowardsItsEndInBothDirections() throws {
         for rightToLeft in [false, true] {
             let direction = rightToLeft ? "right to left" : "left to right"
-            let screen = try make("ScrollView(.horizontal) { Rect().frame(width: 130, height: 100) }.frame(width: 100, height: 100)", rightToLeft: rightToLeft)
-            screen.frame(size, scale: 1, time: 0)
+            let screen = try open("ScrollView(.horizontal) { Rect().frame(width: 130, height: 100) }.frame(width: 100, height: 100)", rightToLeft: rightToLeft)
             let strip = try XCTUnwrap(screen.hit(point) { $0.kind == .hscroll }).element
             XCTAssertEqual(strip.rightToLeft, rightToLeft)
             func turn(_ dy: Double, dx: Double = 0, precise: Bool = false) -> CGFloat {
@@ -150,13 +149,12 @@ final class WheelTests: ScreenTestCase {
     func testAPassingStripGivesThePlainWheelToThePageAtItsEnd() throws {
         for rightToLeft in [false, true] {
             let direction = rightToLeft ? "right to left" : "left to right"
-            let screen = try make("""
+            let screen = try open("""
             ScrollView { VStack(spacing: 0) {
                 ScrollView(.horizontal, wheel: "pass") { Rect().frame(width: 130, height: 100) }.frame(width: 100, height: 100)
                 Rect().frame(width: 100, height: 400)
             } }.frame(width: 100, height: 100)
             """, rightToLeft: rightToLeft)
-            screen.frame(size, scale: 1, time: 0)
             let strip = try XCTUnwrap(screen.hit(point) { $0.kind == .hscroll }).element, page = try XCTUnwrap(screen.hit(point) { $0.kind == .scroll }).element
             XCTAssertEqual(strip.rightToLeft, rightToLeft)
             func travelled() -> CGFloat { strip.leadingScrollOffset(strip.scrollOffset.x) }

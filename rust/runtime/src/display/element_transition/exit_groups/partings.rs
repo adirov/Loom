@@ -1,4 +1,4 @@
-use super::{Followers, NIL, PageLayout, Size, TRAIL};
+use super::{Followers, NIL, PageLayout, Side, Size, TRAIL, sides};
 use crate::{hashing::Map, layout::style::flag};
 use std::{ops::Range, sync::Arc};
 
@@ -30,11 +30,18 @@ pub(crate) struct Partings {
     former: Map<u64, Range<usize>>,
     children: Vec<Child>,
     shown_rows: Vec<(u64, Range<u32>)>,
+    sinks: Vec<Sinking>,
+}
+
+struct Sinking {
+    id: u64,
+    host: (u32, u64),
+    prefix: Box<str>,
 }
 
 struct Order {
     views: Vec<(u32, u64)>,
-    gone: Map<u64, (usize, usize)>,
+    gone: Map<u64, (usize, (f64, usize))>,
     rank: usize,
 }
 
@@ -88,9 +95,32 @@ impl PageLayout {
         }
         let way = if self.partings.links { self.way_out(e) } else { WayOut::None };
         self.partings.ways.insert(self.identity(e).0, way);
+        self.partings.sinks.extend(self.sinking(e));
         if self.layout.tree.n(e).kind.transparent() && !self.layout.tree.children(e).is_empty() {
             self.keep_former_children(e);
         }
+    }
+
+    fn sinking(&self, e: u32) -> Option<Sinking> {
+        if !self.entrances.names_views() {
+            return None;
+        }
+        let tree = &self.layout.tree;
+        let mut owner = e;
+        let exit = loop {
+            if let Some(exit) = self.entrances.styles.get(&owner).and_then(|style| sides(style).1) {
+                break exit;
+            }
+            owner = tree.n(owner).parent;
+            if owner == NIL || self.present(owner, self.identity(owner).0) {
+                return None;
+            }
+        };
+        let side = Side::read(exit, crate::number::parse_double);
+        let host = tree.host(e).filter(|_| side.sinks && !side.immediate)?;
+        let name = self.entrances.name_of(owner);
+        let prefix = name.rfind(['_', '-']).map_or(name, |cut| &name[..cut]).into();
+        Some(Sinking { id: self.identity(e).0, host: (host, self.identity(host).0), prefix })
     }
 
     fn leaves(&self, id: u64) -> bool {
@@ -107,6 +137,10 @@ impl Partings {
         self.is_watched
     }
 
+    pub fn sinks(&self) -> bool {
+        !self.sinks.is_empty()
+    }
+
     pub fn showed(&self, parent: u64, child: u64) -> bool {
         let former = self.former.get(&parent).map(|range| &self.children[range.clone()]);
         former.is_none_or(|children| children.iter().all(|former| former.id != child || former.shown))
@@ -118,6 +152,7 @@ impl Partings {
         self.ways.clear();
         self.former.clear();
         self.children.clear();
+        self.sinks.clear();
     }
 }
 
@@ -144,6 +179,76 @@ fn gather(page: &PageLayout, parent: u32, units: &mut Vec<Child>) {
         } else {
             gather(page, e, units);
         }
+    }
+}
+
+pub(super) fn sunk(page: &PageLayout, sunk: &mut Vec<(u64, Followers, f64)>) {
+    let mut stacks = Map::<u64, Stack>::default();
+    for sinking in &page.partings.sinks {
+        if page.partings.overflows || !page.present(sinking.host.0, sinking.host.1) {
+            continue;
+        }
+        let stack = stacks.entry(sinking.host.1).or_insert_with(|| Stack::of(page, sinking.host));
+        sunk.extend(stack.under(page, sinking).map(|(views, depth)| (sinking.id, views, depth)));
+    }
+}
+
+fn drawn(page: &PageLayout, parent: u32, is_sorted: bool, views: &mut Vec<Child>) {
+    let mut units = Vec::new();
+    gather(page, parent, &mut units);
+    if is_sorted {
+        units.sort_by(|a, b| a.depth.total_cmp(&b.depth));
+    }
+    for unit in units {
+        if unit.is_view {
+            views.push(unit);
+        } else {
+            drawn(page, unit.element, is_sorted, views);
+        }
+    }
+}
+
+fn drawn_before(page: &PageLayout, parent: (u32, u64), views: &mut Vec<Child>) {
+    let mut units = Vec::new();
+    gather_former(page, parent, &mut units);
+    for unit in units {
+        let is_group = !unit.is_view && unit.depth != 0.;
+        views.push(unit);
+        if is_group {
+            drawn_before(page, (unit.element, unit.id), views);
+        }
+    }
+}
+
+struct Stack {
+    stays: Vec<Child>,
+    former: Vec<Child>,
+    order: Vec<Child>,
+    places: Map<u64, usize>,
+}
+
+impl Stack {
+    fn of(page: &PageLayout, host: (u32, u64)) -> Self {
+        let (mut stays, mut former, mut order) = (Vec::new(), Vec::new(), Vec::new());
+        drawn(page, host.0, false, &mut stays);
+        drawn(page, host.0, true, &mut order);
+        drawn_before(page, host, &mut former);
+        let mut places: Map<u64, usize> = stays.iter().enumerate().map(|(at, view)| (view.id, at)).collect();
+        let mut next = stays.len();
+        for unit in former.iter().rev() {
+            next = *places.entry(unit.id).or_insert(next);
+        }
+        Self { stays, former, order, places }
+    }
+
+    fn under(&self, page: &PageLayout, sinking: &Sinking) -> Option<(Followers, f64)> {
+        let own = self.places.get(&sinking.id).copied().unwrap_or(self.stays.len());
+        let target = self.stays[..own].iter().position(|view| page.entrances.name_of(view.element).starts_with(&*sinking.prefix) && !page.effects.cuts(view.element))?;
+        let depth = self.former.iter().find(|unit| unit.id == sinking.id).map_or(0., |unit| unit.depth);
+        let place = |view: &Child| (view.depth, self.places.get(&view.id).copied().unwrap_or(0));
+        let from = self.order.iter().position(|view| place(view) >= (depth, target)).unwrap_or(self.order.len());
+        let views = self.order[from..].iter().take(TRAIL).map(|view| (view.element, view.id)).collect();
+        Some((views, depth))
     }
 }
 
@@ -182,7 +287,7 @@ impl Order {
         units.sort_by(|a, b| a.depth.total_cmp(&b.depth));
         for unit in units {
             if !page.present(unit.element, unit.id) {
-                self.gone.insert(unit.id, (self.views.len(), self.rank));
+                self.gone.insert(unit.id, (self.views.len(), (unit.depth, self.rank)));
             } else if unit.is_view {
                 self.views.push((unit.element, unit.id));
             }
@@ -195,7 +300,7 @@ impl Order {
 }
 
 impl Orders {
-    pub(super) fn after(&mut self, page: &PageLayout, id: u64, host: (u32, u64)) -> Option<(Followers, usize)> {
+    pub(super) fn after(&mut self, page: &PageLayout, id: u64, host: (u32, u64)) -> Option<(Followers, (f64, usize))> {
         if page.partings.overflows || !page.present(host.0, host.1) {
             return None;
         }
@@ -205,7 +310,7 @@ impl Orders {
         Some((after.or_insert_with(|| order.views[at..].iter().take(TRAIL).copied().collect()).clone(), rank))
     }
 
-    pub(super) fn relinked(&mut self, page: &PageLayout, views: &Followers, host: (u32, u64)) -> Followers {
+    pub(super) fn relinked(&mut self, page: &PageLayout, views: &Followers, host: (u32, u64), sunk: &[(u64, Followers, f64)]) -> Followers {
         if views.iter().all(|&(element, id)| page.present(element, id)) {
             return views.clone();
         }
@@ -217,6 +322,7 @@ impl Orders {
             if page.present(element, id) {
                 next.push((element, id));
             } else if page.leaves(id)
+                && !sunk.iter().any(|sunk| sunk.0 == id)
                 && let Some((after, _)) = self.after(page, id, host)
             {
                 next.extend_from_slice(&after);

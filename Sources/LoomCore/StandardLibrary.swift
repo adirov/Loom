@@ -8,16 +8,9 @@ extension VM {
         switch fn {
         case .jsonParse:
             return first.asString.flatMap(LoomJSON.parse) ?? .null
-        case .jsonEncode:
-            return LoomJSON.encode(first).map(Value.string) ?? .null
         case .jsonDecode:
             guard let text = first.asString, let value = LoomJSON.parse(text), LoomJSON.matches(value, schema: second) else { return .null }
             return value
-        case .dateParse:
-            return first.asString.map(LoomDate.parse) ?? .null
-        case .dateFormat, .dateDayRange:
-            guard let instant = LoomDate.instant(first), let zone = LoomDate.zone(second) else { return .null }
-            return fn == .dateFormat ? LoomDate.format(instant, in: zone) : LoomDate.dayRange(instant, in: zone)
         case .unique:
             guard let items = first.asList, LoomRuntimeLimits.admits(first) else { return .null }
             var seen = Set<Value>()
@@ -175,8 +168,6 @@ extension VM {
                 return .double(d)
             default: return .null
             }
-        case .oklch:
-            return oklch(first).map(Value.list) ?? .null
         case .oklchToRGB:
             guard let lch = colorComponents(first) else { return .null }
             let steps = args.count > 1 ? Swift.min(Swift.max(args[1].asInt ?? -1, -1), 64) : 40
@@ -291,18 +282,6 @@ extension VM {
             guard let text = first.asString, text.utf8.count <= stringLimit, let bytes = LoomBase64.decode(text),
                   let decoded = String(data: bytes, encoding: .utf8) else { return .null }
             return .string(decoded)
-        case .l10nPlural:
-            guard let key = first.asString, let count = second.asInt else { return .null }
-            let pluralKey = key.hasSuffix("_other") ? key : key + "_other"
-            let values = [.int(count)] + Array(args.dropFirst(2))
-            if let translated = env?.formatted(pluralKey, values) { return string(translated) }
-            let singularKey = String(pluralKey.dropLast(6)) + "_one"
-            let fallback = count.magnitude == 1 ? singularKey : pluralKey
-            var template = env?.localized(fallback) ?? fallback
-            if template == fallback, fallback != pluralKey { template = env?.localized(pluralKey) ?? pluralKey }
-            return fill(template, values.map(\.text)).map(Value.string) ?? .null
-        case .formatNumber, .formatCurrency, .formatDate, .relativeDate, .formatFileSize, .formatDuration:
-            return localizedFormat(fn, args, env)
         case .capitalize:
             let text = first.text
             return string(LoomText.capitalized(text) ?? text.capitalized)
@@ -313,25 +292,16 @@ extension VM {
             return string(second == .string("unreserved") ? encoded : encoded.replacingOccurrences(of: "%3B", with: ";"))
         case .placeDisc:
             return LoomDiscPlacement.call(first)
-        case .symbolAvailable:
-            guard let name = first.asString else { return .bool(false) }
-            return .bool(LoomSymbolAvailability.isAvailable(name, host: env))
-        case .imageSize:
-            guard let name = first.asString, !name.isEmpty else { return .null }
-            return imageSizeValue(env?.imageSize(name))
         case .mixColors:
             guard args.count == 3 || args.count == 4, let from = ColorRef.operand(first), let to = ColorRef.operand(second), let fraction = args[2].asDouble, fraction.isFinite else { return .null }
             let hsb = args.count == 4 && args[3] == .string("hsb")
             let text = ColorRef.mixedGenericRGB(from, to, fraction, hsb: hsb).string
             return text.utf8.count <= ColorRef.maxMixedLength ? .string(text) : .null
-        case .dateParts, .shortTime, .uses12HourClock, .datePattern, .formatPercent, .currencyName, .formatUnits, .formatCompactNumber, .formatDatePattern:
-            return formatBuiltin(fn, args, env)
         case .bitAnd, .bitOr, .bitXor, .shiftLeft, .shiftRight, .wrapMul, .hash32:
             return integerBits(fn, args)
-        case .keyLabel: return first.asString.map { VM.string(LoomKeyNames.label($0)) } ?? .null
         case .splitWhitespace, .codepoints, .fromCodepoints, .emojiStripSkinTone, .emojiWithSkinTone, .emojiNormalize:
             return LoomUnicode.call(fn, args)
-        default: return .null
+        default: return hostValue(fn, args, env)
         }
     }
 

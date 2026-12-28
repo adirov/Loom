@@ -3,6 +3,38 @@
 use crate::{LoomBridgeAnswer, find, keep};
 use loom_render::picture::PictureBitmap;
 
+pub(crate) fn vector(
+    width: usize,
+    height: usize,
+    current: u32,
+    tint: u64,
+    source: &[u8],
+) -> Option<Vec<u8>> {
+    use loom_render::{
+        Frame,
+        list::{Surface, Trust},
+        software,
+        vector::{VectorLimits, VectorPicture},
+    };
+
+    let surface = Surface {
+        width: width as f32,
+        height: height as f32,
+        scale: 1.,
+        effects: true,
+    };
+    surface.validate().ok()?;
+    let frame = Frame {
+        width: width as f64,
+        height: height as f64,
+        ..Default::default()
+    };
+    let rgba = |value: u32| value.to_be_bytes().map(|b| f64::from(b) / 255.);
+    let tint = u32::try_from(tint).ok().map(rgba);
+    let vector = VectorPicture::decode(source, &VectorLimits::APP).ok()?;
+    software::vector_pixels(surface, &vector, frame, rgba(current), tint, Trust::App).ok()
+}
+
 pub(crate) fn upload(
     width: usize,
     height: usize,
@@ -139,6 +171,70 @@ pub fn with_decoded_picture<T>(id: u64, read: impl FnOnce(&PictureBitmap) -> T) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vector_pixels_preserve_the_clip_tint_and_row_order() {
+        let svg =
+            r#"<svg viewBox="0 0 4 4"><rect width="2" height="2" fill="currentColor"/></svg>"#;
+        let source = loom_svg::compile(svg, &loom_svg::Limits::APP)
+            .unwrap()
+            .vector
+            .encoded();
+        let pixels = vector(4, 4, 0xff0000ff, u64::MAX, &source).unwrap();
+        assert_eq!(pixels.len(), 64);
+        assert_eq!(&pixels[..4], &[0, 0, 255, 255]);
+        assert_eq!(&pixels[12..16], &[0; 4]);
+        assert_eq!(&pixels[48..52], &[0; 4]);
+        let tinted = vector(8, 8, 0xff0000ff, 0x0000ff80, &source).unwrap();
+        assert_eq!(&tinted[..4], &[128, 0, 0, 128]);
+        assert!(vector(4, 4, 0, 0, &source[..source.len() - 1]).is_none());
+        assert!(vector(usize::MAX, 1, 0, 0, &source).is_none());
+    }
+
+    #[test]
+    fn vector_pixels_repeat_and_reflect_gradients_in_user_space() {
+        for (kind, geometry) in [
+            ("linearGradient", r#"x1="0" x2="20""#),
+            ("radialGradient", r#"cx="0" cy="5" r="20""#),
+        ] {
+            for (spread, middle) in [("repeat", [0, 0, 255, 255]), ("reflect", [255, 0, 0, 255])] {
+                let svg = format!(
+                    r##"<svg viewBox="0 0 60 10"><defs><{kind} id="g" gradientUnits="userSpaceOnUse" {geometry} spreadMethod="{spread}"><stop offset=".25" stop-color="#ff0000"/><stop offset=".5" stop-color="#0000ff"/></{kind}></defs><rect width="60" height="10" fill="url(#g)"/></svg>"##
+                );
+                let source = loom_svg::compile(&svg, &loom_svg::Limits::APP)
+                    .unwrap()
+                    .vector
+                    .encoded();
+                let pixels = vector(60, 10, 0, u64::MAX, &source).unwrap();
+                let at = |x: usize| {
+                    let i = (5 * 60 + x) * 4;
+                    &pixels[i..i + 4]
+                };
+                assert_eq!(at(2), [0, 0, 255, 255]);
+                assert_eq!(at(17), [255, 0, 0, 255]);
+                assert_eq!(at(22), middle);
+                assert_eq!(at(42), [0, 0, 255, 255]);
+            }
+        }
+    }
+
+    #[test]
+    fn vector_pixels_round_a_uniform_ink_once_after_compositing() {
+        let svg = r##"<svg viewBox="0 0 12 10"><circle cx="5" cy="5" r="3.4" fill="#3366cc"/><path d="M1 9 L11 1" fill="none" stroke="#3366cc" stroke-opacity="0.5" stroke-width="1.3"/></svg>"##;
+        let source = loom_svg::compile(svg, &loom_svg::Limits::APP)
+            .unwrap()
+            .vector
+            .encoded();
+        let pixels = vector(24, 20, 0, u64::MAX, &source).unwrap();
+        assert!(pixels.chunks_exact(4).any(|p| p[3] > 0 && p[3] < 255));
+        for pixel in pixels.chunks_exact(4) {
+            let alpha = f64::from(pixel[3]) / 255.;
+            assert_eq!(
+                pixel[..3],
+                [204., 102., 51.].map(|c| (c * alpha).round() as u8)
+            );
+        }
+    }
 
     #[test]
     fn shared_upload_pins_the_bitmap_for_the_duration_of_the_read() {

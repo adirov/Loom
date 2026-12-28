@@ -2,13 +2,10 @@ import LoomCore
 
 final class ComponentSlots {
     struct Binding {
-        let parameters: [String]
-        let body: [ViewAST]
-        let loc: Location
+        let parameters: [String], body: [ViewAST], loc: Location
     }
 
-    let scope: Scope
-    let bindings: [String: Binding]
+    let scope: Scope, bindings: [String: Binding]
     var unused: Set<String>
     private var unexpanded: Set<String>
     var losesContent = false
@@ -67,9 +64,7 @@ extension Codegen {
     }
 
     private mutating func slotBody(_ name: String, _ arguments: [ExprAST], _ fallback: [ViewAST]?, _ scope: Scope, _ loc: Location?) throws -> ([ViewAST], Scope) {
-        if loc != nil, !scope.inComponent {
-            throw error("slot \(name) must be inside a component", loc)
-        }
+        if loc != nil, !scope.inComponent { throw error("slot \(name) must be inside a component", loc) }
         guard let slots = scope.slotsInScope, let binding = slots.bindings[name] else {
             guard let fallback else {
                 guard let call = scope.callInScope else { throw error("missing slot \(name)", loc) }
@@ -84,9 +79,7 @@ extension Codegen {
         guard binding.parameters.count == arguments.count else {
             throw Self.located(error("slot \(name) takes \(arguments.count) parameters", binding.loc), in: slots.scope.module, of: modules)
         }
-        guard !arguments.isEmpty || slots.scope.localCount != scope.localCount else {
-            return (binding.body, slots.scope)
-        }
+        guard !arguments.isEmpty || slots.scope.localCount != scope.localCount else { return (binding.body, slots.scope) }
         work.add(arguments.count)
         let inner = Scope(parent: slots.scope)
         inner.localCount = scope.localCount

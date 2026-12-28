@@ -5,6 +5,15 @@ public enum LoomComponentContracts {
     public static let maximumBuiltInUses = 2
     public static let probeSteps = 1_000
 
+    #if LOOM_NO_SWIFT_ENGINE
+    public static func implementation(_ source: String, contract definition: String, base: String) throws -> String {
+        try CompilerReply.text(["operation": "implementation", "source": source, "definition": definition, "base": base])
+    }
+
+    private static func bindings(_ sample: String) throws -> [String] {
+        try CompilerReply.request(["operation": "bindings", "source": sample]).bindings ?? []
+    }
+    #else
     static func parseReplacement(_ source: String, matching definition: String, openBrace: ([Token]) -> Int?,
                                  signatureError: String, componentError: String) throws -> (baseTokens: [Token], proposedTokens: [Token], component: ComponentAST) {
         var original = Lexer(definition), proposed = Lexer(source)
@@ -49,35 +58,6 @@ public enum LoomComponentContracts {
         return text
     }
 
-    public static func probe(_ contract: LoomComponentContract) throws -> (String, [StateSlot]) {
-        var probe = ""
-        var sampleState: [StateSlot] = []
-        if contract.sample.contains("$") {
-            var lexer = Lexer(contract.sample)
-            let tokens = try lexer.tokens()
-            var seen = Set<String>()
-            for (token, next) in zip(tokens, tokens.dropFirst()) where token.kind == .symbol("$") {
-                guard case let .ident(name) = next.kind, seen.insert(name).inserted else { continue }
-                sampleState.append(StateSlot(name: name, initial: .string("")))
-                probe += "state \(name) = \"\"\n"
-            }
-        }
-        probe += contract.name + "(" + contract.sample + ")"
-        return (probe, sampleState)
-    }
-
-    public static func check(_ contract: LoomComponentContract, prelude: LoomCompiler.PreparedPrelude, spent: (Int) -> Void = { _ in }) throws {
-        let (probe, sampleState) = try probe(contract)
-        spent(probeSteps)
-        let document: Document
-        do {
-            document = try LoomCompiler.compile(probe, prelude: prelude, libraries: LoomLibraries(), trust: .user, usedFamilies: { _ in }, spent: spent)
-        } catch {
-            throw failure("\(contract.name) doesn't compile with the contract's sample props: \(error)")
-        }
-        if let problem = contract.violation(in: document, sampleState: sampleState) { throw failure(problem) }
-    }
-
     static func isSingleView(_ body: [ViewAST]) -> Bool {
         let roots = body.filter { if case .local = $0 { return false }; return true }
         guard roots.count == 1, case let .call(name, _, _, _, _, _) = roots[0] else { return false }
@@ -120,6 +100,36 @@ public enum LoomComponentContracts {
             if ranges.count > maximumBuiltInUses { break }
         }
         return ranges
+    }
+
+    private static func bindings(_ sample: String) throws -> [String] {
+        guard sample.contains("$") else { return [] }
+        var lexer = Lexer(sample), seen = Set<String>()
+        let tokens = try lexer.tokens()
+        return zip(tokens, tokens.dropFirst()).compactMap { token, next in
+            guard token.kind == .symbol("$"), case let .ident(name) = next.kind, seen.insert(name).inserted else { return nil }
+            return name
+        }
+    }
+    #endif
+
+    public static func probe(_ contract: LoomComponentContract) throws -> (String, [StateSlot]) {
+        let names = try bindings(contract.sample)
+        let states = names.map { StateSlot(name: $0, initial: .string("")) }
+        let prefix = names.map { "state \($0) = \"\"\n" }.joined()
+        return (prefix + contract.name + "(" + contract.sample + ")", states)
+    }
+
+    public static func check(_ contract: LoomComponentContract, prelude: LoomCompiler.PreparedPrelude, spent: (Int) -> Void = { _ in }) throws {
+        let (probe, sampleState) = try probe(contract)
+        spent(probeSteps)
+        let document: Document
+        do {
+            document = try LoomCompiler.compile(probe, prelude: prelude, libraries: LoomLibraries(), trust: .user, usedFamilies: { _ in }, spent: spent)
+        } catch {
+            throw failure("\(contract.name) doesn't compile with the contract's sample props: \(error)")
+        }
+        if let problem = contract.violation(in: document, sampleState: sampleState) { throw failure(problem) }
     }
 
     static func failure(_ message: String) -> CompileError {

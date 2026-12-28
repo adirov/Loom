@@ -8,17 +8,9 @@ final class GlassTests: DesktopTextTestCase {
     private var programs: [[UInt8]] = []
 
     override func setUp() {
-        time = 0
-        programs = []
-        GlassSetting.requested = .gpui
-        GlassSetting.supported = { true }
-        GlassClock.override = { [unowned self] in time }
-    }
-
-    override func tearDown() {
-        GlassSetting.requested = nil
-        GlassSetting.supported = { true }
-        GlassClock.override = nil
+        hold(GlassSetting.requested, .gpui) { GlassSetting.requested = $0 }
+        hold(GlassSetting.supported, { true }) { GlassSetting.supported = $0 }
+        hold(GlassClock.override, { [unowned self] in time }) { GlassClock.override = $0 }
     }
 
     private func screen(_ source: String, size: CGSize = CGSize(width: 400, height: 300), rightToLeft: Bool = false) throws -> Screen {

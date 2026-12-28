@@ -121,7 +121,7 @@ impl NativePage {
     fn prepare_slots(
         slots: &mut Vec<(u32, super::Picture)>,
         exits: &mut loom_render::hosted_exit::Exits,
-        leaving: &mut Vec<(bool, super::Picture)>,
+        leaving: &mut Vec<super::Picture>,
         leaving_before: &mut Vec<(u32, super::Picture)>,
         pictures: &mut resources::NamedPictures,
         players: &mut resources::MediaPlayers,
@@ -185,7 +185,6 @@ impl NativePage {
                         width: requested.width,
                         height: requested.height,
                         picture,
-                        sinks: departure.sinks,
                         followers: Vec::new(),
                         owner_parent,
                     };
@@ -286,12 +285,11 @@ impl NativePage {
             let Some(mut picture) = picture else { return Ok(()) };
             picture.handle = image.id;
             picture.time = players.time(saved.element, &saved.source, image.id);
-            if !saved.sinks
-                && let Some(&(before, ..)) = order.iter().find(|&&(_, id)| saved.followers.contains(&id))
+            if let Some(&(before, ..)) = order.iter().find(|&&(_, id)| saved.followers.contains(&id))
             {
                 leaving_before.push((before, picture));
             } else {
-                leaving.push((saved.sinks, picture));
+                leaving.push(picture);
             }
             Ok(())
         })?;
@@ -478,10 +476,12 @@ impl NativePage {
                     snapshot,
                     kept,
                     &mut caches,
-                    |(text_cache, _), layer, text, output| {
-                        Ok(snapshot.layout.text_path(layer.element).is_none()
-                            && snapshot.layout.text_roll(layer.element).is_none()
-                            && text_cache.reuse_kept(text, layer.frame, output)?)
+                    |(text_cache, labels), layer, text, output| {
+                        let layout = &snapshot.layout;
+                        Ok(layout.text_path(layer.element).is_none()
+                            && layout.text_roll(layer.element).is_none()
+                            && (text_cache.reuse_kept(text, layer.frame, output)?
+                                || labels.reuse_kept(text, [layer.frame, layout.shifted_frame(layer.element)], layout.text_morph(layer.element), output)?))
                     },
                     |(text_cache, labels), layer, fast_key, output| {
                         if snapshot.layout.text_path(layer.element).is_some() || snapshot.layout.text_roll(layer.element).is_some() {
@@ -490,14 +490,15 @@ impl NativePage {
                         if text_cache.reuse_fast(fast_key, output)? {
                             return Ok(true);
                         }
-                        labels.reuse_tick(
-                            layer.frame,
-                            fast_key,
-                            snapshot.layout.text_morph(fast_key.element),
-                            output,
-                        )
+                        labels.reuse_fast(fast_key, snapshot.layout.text_morph(fast_key.element), output)
                     },
-                    |(text_cache, _), key, output| Ok(snapshot.layout.text_path(key.fast.element).is_none() && snapshot.layout.text_roll(key.fast.element).is_none() && text_cache.reuse(key, output)?),
+                    |(text_cache, labels), key, output| {
+                        let (layout, fast) = (&snapshot.layout, &key.fast);
+                        Ok(layout.text_path(fast.element).is_none()
+                            && layout.text_roll(fast.element).is_none()
+                            && (text_cache.reuse(key, output)?
+                                || labels.reuse_laid(fast, text_cache.laid(fast.identity.0), layout.text_morph(fast.element), output)?))
+                    },
                     |(text_cache, labels), layer, field_lines, mut request, cache_key, output| {
                     if snapshot.layout.layout.tree.n(layer.element).kind == loom_render::Kind::TokenField {
                         desktop_tokens::prepare(
@@ -568,9 +569,9 @@ impl NativePage {
                             self.blocks.push(block);
                         }
                         Ok((block, spans)) if field_lines.is_none() && !ranged && desktop_morph::Labels::tracked(&request) => {
-                            let fast_key = (!used_inline && search.is_none())
-                                .then(|| cache_key.map(|k| &k.fast))
-                                .flatten();
+                            let laid = cache_key
+                                .filter(|_| !used_inline && search.is_none())
+                                .and_then(|key| Some((&key.fast, text_cache.laid(key.fast.identity.0)?)));
                             let lasts = labels.prepare(
                                 &request,
                                 layer.frame,
@@ -579,7 +580,7 @@ impl NativePage {
                                 snapshot.layout.is_view_moving(layer.element),
                                 (block, self.blocks.split_off(blocks_before)),
                                 &spans,
-                                fast_key,
+                                laid,
                                 output,
                             )?;
                             if let Some(seconds) = lasts {
@@ -923,7 +924,7 @@ impl DesktopPage {
                     .with_scene_generation(self.root.generation())
                     .track_children(&mut self.revisions, &stamps)?;
                 self.presenter
-                    .update(surface, scene.revision(), scene.frame())?;
+                    .update_scene(surface, scene.revision(), scene.frame(), None)?;
                 self.active_children = active;
                 self.last = (!self.presenter.awaits && !self.root.scenes.awaits()).then_some(stamp);
                 self.pending = self.presenter.scene.clone();
@@ -1036,7 +1037,7 @@ impl DesktopPage {
                     super::Shape::Path(path, fill) => {
                         stage.placed_path(path, fill, by, scene.stops())
                     }
-                    shape => super::super::replay::set_down(shape, by, &outer, |at, len| {
+                    shape => super::super::replay::set_down(shape, by, &outer, stage.scale, |at, len| {
                         let next = stage.frame.stops.len() as u32;
                         stage.frame.stops.extend_from_slice(
                             &scene.stops()[at as usize..at as usize + len as usize],
@@ -1264,6 +1265,87 @@ mod tests {
     fn bytes(hex: &str) -> Vec<u8> {
         let hex = hex.trim();
         (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect()
+    }
+
+    #[test]
+    fn hovering_one_button_damages_only_its_pixels() {
+        use super::super::Damage;
+        use loom_render::runtime::{PageEvent, PageInput, Point, SlotId, StateInput, Tap, TimedInput};
+
+        let _guard = exclusive();
+        let data = bytes(include_str!("../runtime/tests/fixtures/press-answers.txt"));
+        let mut host = DesktopMeasurer::new(1.);
+        let surface = PageSurface { viewport: Size { width: 100., height: 280. }, ..Default::default() };
+        let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface, &mut host).unwrap();
+        let mut native = NativePage::default();
+        let mut presenter = Presenter::default();
+        let screen = Surface { width: 100., height: 280., scale: 1., effects: false };
+        let mut draw = |snapshot: Snapshot<'_, '_>| {
+            native.prepare(&snapshot, |_| false).unwrap();
+            let scene = native.resources.scene(&snapshot, Prepared::default()).with_scene_generation(native.generation());
+            presenter.update(screen, scene.revision(), scene.frame()).unwrap()
+        };
+        let opened = draw(page.snapshot().unwrap());
+        let taps = PageEvent::Set(SlotId(0), StateInput::Int(1));
+        let unchanged = draw(page.step(&[taps], &[], surface, &mut host).unwrap());
+        let event = PageInput::Hover { point: Point { x: 50., y: 60. }, leave_local: None, content_changed: false };
+        let inputs = [TimedInput { time: 1., event }];
+        let (snapshot, _) = page
+            .step_inputs(&[], &inputs, PageSurface { now: 1., ..surface }, &mut host, |_, _, _| Tap::default())
+            .unwrap();
+        assert_eq!(
+            [opened, unchanged, draw(snapshot)],
+            [Damage::Full, Damage::None, Damage::Pixels { left: 0, top: 39, right: 100, bottom: 81 }]
+        );
+    }
+
+    #[test]
+    fn hovering_after_removing_a_shader_keeps_the_cached_program() {
+        use super::super::Damage;
+        use loom_render::runtime::{PageInput, Point, Tap, TimedInput};
+
+        let _guard = exclusive();
+        let data = bytes(concat!(
+            "4c4f4f4d060017000573686f776e0723666630303030072330303030666604617267730576616c75650466616465077368616465",
+            "727306636f6c6f7273046b696e64046c696e650770726f6772616d06736f75726365056c61796572016601670267760176016201",
+            "6c017001729c014c4f4f4d5f4c415945525f454646454354286661646529207b0a20202020666c6f617432207630203d20666c6f",
+            "6174322830293b0a202020207630203d20706f736974696f6e3b0a2020202072657475726e2068616c66342828666c6f61743428",
+            "6c617965722e73616d706c652876302929202a20302e356629293b0a2020202072657475726e2068616c663428666c6f61743428",
+            "3029293b0a7d0a0602040501070106060408090a0b0c050e0f100911041213141500010102000201000101010001010000000511",
+            "0005110005020a0003c8010b0003507300050323030000110004110005020a0003c8010b00035087000800060005060013000001",
+            "010f000126010101020000010100030002000304000008010802080303000600050d030408040601080506020604030003000600",
+            "0602030c0300060203060604031203040603032203040602030803000602030004000000000000e03f0601035003000360060006",
+            "00050d0302051600",
+        ));
+        let Rows { mut page, mut host, mut native, mut presenter, now: _ } = Rows::open(&data);
+        let screen = Surface { width: 100., height: 200., scale: 1., effects: false };
+        let mut draw = |snapshot: Snapshot<'_, '_>| {
+            native.prepare(&snapshot, |_| false).unwrap();
+            let scene = native.resources.scene(&snapshot, Prepared::default()).with_scene_generation(native.generation());
+            let damage = presenter.update(screen, scene.revision(), scene.frame()).unwrap();
+            (native.resources.effects.len(), native.scenes.generation(), damage)
+        };
+        assert_eq!(draw(page.snapshot().unwrap()), (1, 1, Damage::Full));
+        let button = |page: &mut Page<'_>| {
+            let frame = page.control_frame(1).unwrap();
+            Point { x: frame.x + 50., y: frame.y + 20. }
+        };
+        let point = button(&mut page);
+        let click = [
+            TimedInput { time: 1., event: PageInput::ClickPress { point, clicks: 1 } },
+            TimedInput { time: 1.1, event: PageInput::Release { point, window_local: None, cancelled: false } },
+        ];
+        let (removed, _) = page
+            .step_inputs(&[], &click, PageSurface { now: 1.1, ..window() }, &mut host, |_, _, _| Tap::default())
+            .unwrap();
+        assert!(removed.display.drawing().unwrap().shaders.is_empty());
+        draw(removed);
+        let event = PageInput::Hover { point: button(&mut page), leave_local: None, content_changed: false };
+        let (hovered, _) = page
+            .step_inputs(&[], &[TimedInput { time: 2., event }], PageSurface { now: 2., ..window() }, &mut host, |_, _, _| Tap::default())
+            .unwrap();
+        let result = draw(hovered);
+        assert!(matches!(result, (1, 1, Damage::Pixels { .. })), "{result:?}");
     }
 
     #[test]

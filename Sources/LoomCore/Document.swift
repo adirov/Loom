@@ -902,8 +902,8 @@ public struct Document: Hashable {
     public static let magic: [UInt8] = Array("LOOM".utf8)
     public static let formatVersion: UInt16 = 10
 
-    public var title: String
-    public var state: [StateSlot] { didSet { slotIndex = LoomSlotIndex(state) } }
+    public var title: String { didSet { facts = LoomDocumentFactsBox() } }
+    public var state: [StateSlot] { didSet { slotIndex = LoomSlotIndex(state); facts = LoomDocumentFactsBox() } }
     private var slotIndex: LoomSlotIndex
     public var exprs: [Expr] { didSet { facts = LoomDocumentFactsBox() } }
     public var actions: [Action] {
@@ -916,11 +916,11 @@ public struct Document: Hashable {
     public var nodes: [Node] { didSet { facts = LoomDocumentFactsBox() } }
     public var root: Int32 { didSet { facts = LoomDocumentFactsBox() } }
     private var facts = LoomDocumentFactsBox()
-    public var functions: [String]
+    public var functions: [String] { didSet { facts = LoomDocumentFactsBox() } }
     public var handlers: [Handler]
     public var sources: [Source]
-    public var meta: LoomRecord
-    public var vectors: [LoomVector]
+    public var meta: LoomRecord { didSet { facts = LoomDocumentFactsBox() } }
+    public var vectors: [LoomVector] { didSet { facts = LoomDocumentFactsBox() } }
     private var symbolSlot = LoomDebugSymbolSlot()
     package var pageID: String {
         get { symbolSlot.pageID ?? rustSignature }

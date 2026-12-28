@@ -1,9 +1,8 @@
 import Foundation
 import LoomCore
 
+#if !LOOM_NO_SWIFT_ENGINE
 extension Codegen {
-    static let fieldKinds: Set<String> = ["gravity", "wind", "magnet", "drag", "buoyancy", "vortex"]
-    static let fieldLabels: Set<String> = ["center", "size", "radius", "vector", "strength", "mask"]
 
     func validateFields(_ expression: ExprAST, _ loc: Location) throws {
         guard case let .list(items) = expression else { return }
@@ -11,15 +10,16 @@ extension Codegen {
             guard case let .record(values) = item,
                   let name = values.first(where: { $0.0 == "case" }),
                   case let .literal(.string(kind)) = name.1 else { continue }
-            guard Self.fieldKinds.contains(kind) else {
-                throw error("unknown physics field .\(kind) (\(Self.fieldKinds.sorted().joined(separator: ", ")))", loc)
+            guard LoomSyntax.fieldKinds.contains(kind) else {
+                throw error("unknown physics field .\(kind) (\(LoomSyntax.fieldKinds.sorted().joined(separator: ", ")))", loc)
             }
-            for (label, _) in values where label != "case" && !Self.fieldLabels.contains(label) {
-                throw error("unknown physics field argument \(label) (\(Self.fieldLabels.sorted().joined(separator: ", ")))", loc)
+            for (label, _) in values where label != "case" && !LoomSyntax.fieldLabels.contains(label) {
+                throw error("unknown physics field argument \(label) (\(LoomSyntax.fieldLabels.sorted().joined(separator: ", ")))", loc)
             }
         }
     }
 }
+#endif
 
 extension LoomDocCatalog {
     private static let descriptions: [String: (String, String)] = [
@@ -135,17 +135,17 @@ extension LoomDocCatalog {
 
     static func physicsLabels(for call: String) -> Set<String> {
         switch call {
-        case "Physics": return Codegen.physicsLabels.union(["alignment"])
-        case "Scene3D": return Codegen.scene3DLabels.union(["perspective"])
-        case "Tilemap": return Codegen.tilemapViewLabels
-        case "Sprite": return Codegen.spriteViewLabels
-        case "follow": return Codegen.camera2DLabels.subtracting(["at"]).union(["offset"])
-        case "fixed": return Codegen.camera2DLabels.subtracting(["lookAhead", "lookAheadSmoothing", "deadZone", "smoothing"])
-        case "body": return Codegen.bodyLabels.union(Codegen.platformerLabels)
-        case "body3d": return Codegen.body3DLabels
-        case "joint": return Codegen.jointLabels
-        case "joint3d": return Codegen.joint3DLabels
-        case "gravity", "wind", "magnet", "drag", "buoyancy", "vortex": return Codegen.fieldLabels
+        case "Physics": return LoomSyntax.physicsLabels.union(["alignment"])
+        case "Scene3D": return LoomSyntax.scene3DLabels.union(["perspective"])
+        case "Tilemap": return LoomSyntax.tilemapViewLabels
+        case "Sprite": return LoomSyntax.spriteViewLabels
+        case "follow": return LoomSyntax.camera2DLabels.subtracting(["at"]).union(["offset"])
+        case "fixed": return LoomSyntax.camera2DLabels.subtracting(["lookAhead", "lookAheadSmoothing", "deadZone", "smoothing"])
+        case "body": return LoomSyntax.bodyLabels.union(LoomSyntax.platformerLabels)
+        case "body3d": return LoomSyntax.body3DLabels
+        case "joint": return LoomSyntax.jointLabels
+        case "joint3d": return LoomSyntax.joint3DLabels
+        case "gravity", "wind", "magnet", "drag", "buoyancy", "vortex": return LoomSyntax.fieldLabels
         default: return []
         }
     }
@@ -171,12 +171,12 @@ extension LoomDocCatalog {
         let values: Set<String>
         switch call {
         case "body":
-            values = label == "material" ? Codegen.physicsMaterials : Codegen.bodyTypes.union(["box", "circle", "capsule", "rounded"])
+            values = label == "material" ? LoomSyntax.physicsMaterials : LoomSyntax.bodyTypes.union(["box", "circle", "capsule", "rounded"])
         case "body3d":
-            values = label == "material" ? Codegen.physicsMaterials : Codegen.body3DTypes.union(Codegen.body3DShapes)
-        case "joint": values = Codegen.jointKinds
-        case "joint3d": values = Codegen.joint3DKinds
-        case "fields": values = Codegen.fieldKinds
+            values = label == "material" ? LoomSyntax.physicsMaterials : LoomSyntax.body3DTypes.union(LoomSyntax.body3DShapes)
+        case "joint": values = LoomSyntax.jointKinds
+        case "joint3d": values = LoomSyntax.joint3DKinds
+        case "fields": values = LoomSyntax.fieldKinds
         default: return nil
         }
         guard values.contains(name) else { return nil }

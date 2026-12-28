@@ -6,11 +6,15 @@ enum LoomLazyTextFindSupport {
     static let maxSupportedNodes = 2048
     private static let maxRowHeight: CGFloat = 32_768
 
-    static func place(_ root: Element, width: CGFloat, with layout: LayoutEngine) -> CGSize? {
-        let measured = layout.size(root, CGSize(width: width, height: .infinity))
+    static func place(_ runtime: LoomRuntime, width: CGFloat, with layout: LoomHostLayout) -> CGSize? {
+        let measured = layout.measurePage(runtime, CGSize(width: width, height: .infinity))
         guard loomRustControls ? loom_find_measure(measured.width, measured.height) : (measured.width.isFinite && measured.height.isFinite && measured.height > 0 && measured.height <= maxRowHeight) else { return nil }
         let size = CGSize(width: width, height: measured.height)
-        layout.place(root, CGRect(origin: .zero, size: size))
+        #if LOOM_NO_SWIFT_ENGINE
+        guard layout.placePage(runtime, in: size) else { return nil }
+        #else
+        layout.place(runtime.root, CGRect(origin: .zero, size: size))
+        #endif
         return size
     }
 

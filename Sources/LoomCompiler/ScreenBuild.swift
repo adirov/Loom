@@ -116,7 +116,7 @@ public enum LoomScreenBuild {
         }
         var document: Document
         do {
-            document = try LoomCompiler.compile(source, prelude: prelude, libraries: libraries, resources: resources, modules: modules, sourceID: input.path, moduleParseCache: moduleParseCache, usedFamilies: { families = $0 })
+            document = try LoomCompiler.compileForBuild(source, prelude: prelude, libraries: libraries, resources: resources, modules: modules, sourceID: input.path, moduleParseCache: moduleParseCache, usedFamilies: { families = $0 })
         } catch let error as CompileError where error.isViewlessModule {
             return Compiled(binary: nil, inputs: inputs, preludeFamilies: families)
         } catch let error as CompileError {
@@ -131,7 +131,7 @@ public enum LoomScreenBuild {
             throw Failure(description: "\(file.path): error: \(error)")
         }
         #endif
-        let data = document.withoutUnusedExpressions().encoded()
+        let data = document.encoded()
         do {
             _ = try Document(data: data, limits: .bundled)
         } catch {

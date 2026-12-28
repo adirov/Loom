@@ -17,6 +17,6 @@ extension LoomView {
     func layOutHeldChanges() {
         revealsHeldLayouts = true; updateNow()
         guard revealsHeldLayouts else { return }
-        revealsHeldLayouts = false; layoutEngine.layout(runtime.root, in: bounds.size)
+        revealsHeldLayouts = false; _ = layoutPage(in: bounds.size)
     }
 }

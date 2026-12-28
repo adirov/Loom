@@ -390,6 +390,38 @@ final class HostedPointerTests: HostedStageTestCase {
         XCTAssertEqual(tips, ["row 1"])
     }
 
+    func testAHostedViewThatMovesUnderTheRestingPointerShowsTheTooltipThere() throws {
+        for (space, tip) in [(20, "low"), (40, "high"), (80, "New")] {
+            let page = try show("""
+            state space = 0
+            VStack(spacing: 0) { Rect().frame(width: 400, height: space).tooltip("New"); Media("kid").frame(width: 400, height: 80); Spacer() }
+            """, ["kid": "VStack(spacing: 0) { Rect().fillWidth().frame(height: 40).tooltip(\"high\"); Rect().fillWidth().frame(height: 40).tooltip(\"low\") }"])
+            XCTAssertEqual(rest(50, 70), ["low"])
+            page.runtime.set("space", .int(space))
+            draw(4, step: 0.5)
+            XCTAssertEqual(stage.screen.tooltip?.text, tip)
+            page.removeFromSuperview()
+            draw(2)
+        }
+    }
+
+    func testThePointerRestsAsAnotherHostedViewTakesThePlaceOfTheFirst() throws {
+        let page = try show("""
+        state gap = 80
+        VStack(spacing: 0) { Rect().frame(width: 400, height: gap); Media("a").frame(width: 400, height: 80); Media("b").frame(width: 400, height: 80); Spacer() }
+        """, Dictionary(uniqueKeysWithValues: ["a", "b"].map { ($0, "Rect().fillWidth().fillHeight().tooltip(\"\($0)\").hoverColor(.red).onHover { emit(\"hover\", hovering) }") }))
+        XCTAssertEqual(rest(50, 110), ["a"])
+        heard = []
+        page.runtime.set("gap", .int(0))
+        draw(4, step: 0.5)
+        XCTAssertEqual(tips, ["b"])
+        XCTAssertEqual(stage.screen.tooltip?.text, "b")
+        XCTAssertNil((hosted["a"]?.surface as? Screen)?.highlighted)
+        XCTAssertNotNil((hosted["b"]?.surface as? Screen)?.highlighted)
+        XCTAssertEqual(heard, [])
+        XCTAssertEqual(move(51, 110), ["a hover false", "b hover true"])
+    }
+
     func testTheTooltipOfARemovedViewIsNotPaintedAgain() throws {
         let page = try show("""
         state shown = true

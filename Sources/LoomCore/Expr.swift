@@ -179,20 +179,7 @@ extension VM {
 
     @inline(__always)
     static func operand(_ o: Operand, _ slots: [Value], _ locals: VMLocals, _ stack: VMValues, _ steps: inout Int) -> Value {
-        switch o {
-        case let .constant(v): return v
-        case let .slot(s): return s >= 0 && s < slots.count ? slots[s] : .null
-        case let .slotField(s, f):
-            guard s >= 0 && s < slots.count else { return .null }
-            let base = slots[s]
-            if let v = f.read(value: base) { return v }
-            return VM.chargedField(base, f, &steps)
-        case let .local(l): return locals.at(l, stack) ?? .null
-        case let .localField(l, f):
-            guard let base = locals.at(l, stack) else { return .null }
-            if let v = f.read(value: base) { return v }
-            return VM.chargedField(base, f, &steps)
-        }
+        o.value(slots, &steps) { locals.at($0, stack) }
     }
 
     static func run(_ expr: Expr, _ slots: [Value], _ locals: VMLocals, _ env: LoomEnvironment?, _ program: [Expr], _ depth: Int, _ steps: inout Int, _ stack: inout VMValues) -> Value {
@@ -402,7 +389,7 @@ extension VM {
             case let .host(index, argc):
                 let n = min(Int(argc), stack.count - bottom)
                 let args = stack.popArray(n)
-                stack.append(env?.host(index, args) ?? .null)
+                stack.append(index < 0 ? .null : env?.host(index, args) ?? .null)
             case let .apply(f, argc):
                 let n = min(Int(argc), stack.count - bottom)
                 let tail = pc == code.count - 1
@@ -1069,12 +1056,7 @@ extension VM {
                 out += t
             }
             return .string(out)
-        case .l10n:
-            if args.count > 1, let s = env?.formatted(a0.text, Array(args.dropFirst())) { return string(s) }
-            let format = env?.localized(a0.text) ?? a0.text
-            if args.count == 1 { return string(format) }
-            let values = args.dropFirst().map { $0.text }
-            return fill(format, values).map(Value.string) ?? .null
+        case .l10n: return hostValue(fn, args, env)
         case .plural:
             let n = a0.asInt ?? 0
             let forms = Array(args.dropFirst())

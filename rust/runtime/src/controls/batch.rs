@@ -952,6 +952,9 @@ impl Controls {
                         self.set_press_look(shown.then_some(id));
                     }
                     if let Some(press) = &mut self.press {
+                        let threshold = self.drag.as_ref()
+                            .and_then(|drag| scene.targets.get(drag.instance as usize)?.drag_threshold)
+                            .unwrap_or(threshold);
                         press.state.travel.move_to(point, threshold);
                         let id = press.instance;
                         if let Some(&t) = scene.targets.get(id as usize)
@@ -1202,8 +1205,12 @@ impl Controls {
                             action,
                             report,
                         });
-                        if !ended && let Some(press) = &mut self.press {
+                        if let Some(press) = &mut self.press {
                             press.due = None;
+                            if matches!(press.tracking, Tracking::None) {
+                                self.press = None;
+                                self.set_press_look(None);
+                            }
                         }
                     }
                     if ended {
@@ -1224,12 +1231,15 @@ impl Controls {
                     }) && !self.yields(scene, hit.instance, point, false)
                         && let Some(action) = scene.targets[hit.instance as usize].on_press
                     {
+                        let local =
+                            self.walk
+                                .press_point(scene, hit.instance, point, Some(hit.point));
                         self.press_handler = Some((hit.instance, point));
                         self.changes.push(Change::PressHandler {
                             instance: hit.instance,
                             action,
                             pressed: true,
-                            local: hit.point,
+                            local,
                         });
                     }
                 }
@@ -1237,6 +1247,8 @@ impl Controls {
                 Input::DoubleTap { point, clicks } => {
                     let pressed = self.press.as_ref().and_then(|press| scene.targets.get(press.instance as usize));
                     if clicks == 2
+                        && !self.drag.as_ref().is_some_and(|drag| drag.active)
+                        && !self.press.as_ref().is_some_and(|press| press.state.travel.is_drag)
                         && !pressed.is_some_and(|t| t.control.keeps_double_click())
                         && scene.bar_at(&mut self.walk, point).is_none()
                         && let Some(hit) = self.hit(scene, point, |_, t| {
@@ -1296,7 +1308,10 @@ impl Controls {
                         });
                     }
                 }
-                Input::CancelPress => self.cancel_tracking(scene),
+                Input::CancelPress => {
+                    self.drag = None;
+                    self.cancel_tracking(scene);
+                }
                 Input::Hover {
                     point,
                     leave_local,
@@ -2005,8 +2020,7 @@ impl Controls {
         {
             let local = self
                 .walk
-                .local_point(&scene.tree, scene.root, instance, point.unwrap_or(start))
-                .unwrap_or_default();
+                .press_point(scene, instance, point.unwrap_or(start), None);
             self.changes.push(Change::PressHandler {
                 instance,
                 action,

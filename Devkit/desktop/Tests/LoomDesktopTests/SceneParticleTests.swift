@@ -19,8 +19,7 @@ final class SceneParticleTests: DesktopTextTestCase {
 
     func testTheGlyphsOfParticlesComeFromTheMonospacedFont() throws {
         func inked(_ glyphs: String) throws -> Int {
-            let screen = try make(scene("Particles3D(count: 1, area: 0.1, life: 60, size: 3, lit: false, glyphs: \"\(glyphs)\")"))
-            screen.frame(size, scale: 1, time: 0)
+            let screen = try open(scene("Particles3D(count: 1, area: 0.1, life: 60, size: 3, lit: false, glyphs: \"\(glyphs)\")"))
             return try painted(screen)
         }
         let dot = try inked("."), star = try inked("*"), full = try inked("#")
@@ -31,8 +30,7 @@ final class SceneParticleTests: DesktopTextTestCase {
     }
 
     func testParticlesMoveInTheWindowUntilTheyArePaused() throws {
-        let screen = try make("state held = false\n" + scene("Particles3D(count: 40, area: 4, velocity: [0, -2, 0], life: 3, size: 0.4, lit: false)", ", paused: held"))
-        screen.frame(size, scale: 1, time: 0)
+        let screen = try open("state held = false\n" + scene("Particles3D(count: 40, area: 4, velocity: [0, -2, 0], life: 3, size: 0.4, lit: false)", ", paused: held"))
         let scenes = try XCTUnwrap(screen.scenes), first = scenes.picture(0)?.pixels
         XCTAssertTrue(scenes.isRunning)
         XCTAssertNotNil(screen.clock.next)
@@ -45,8 +43,7 @@ final class SceneParticleTests: DesktopTextTestCase {
     }
 
     func testTheWeatherModuleDrawsRain() throws {
-        let screen = try make("import weather from \"loom:weather\"\n" + scene("Light(.ambient, intensity: 1); weather.Rain(intensity: 0.5)"))
-        screen.frame(size, scale: 1, time: 0)
+        let screen = try open("import weather from \"loom:weather\"\n" + scene("Light(.ambient, intensity: 1); weather.Rain(intensity: 0.5)"))
         XCTAssertGreaterThan(try painted(screen), 100)
         XCTAssertGreaterThan(try XCTUnwrap(screen.scenes).bufferBytes, 200 * 200 * 4)
     }

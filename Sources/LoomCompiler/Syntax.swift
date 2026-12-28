@@ -1,29 +1,8 @@
 import LoomCore
 
-package struct Location { package var line: Int; var column: Int; package var offset: Int = 0 }
-
-package enum TokenKind: Equatable {
-    case ident(String)
-    case number(Double, isInt: Bool)
-    case string(String)
-    case symbol(String)
-    case eof
-}
-
-package struct Token {
-    package var kind: TokenKind
-    package var loc: Location
-    package var end: Int = 0
-    var contentLine: Int = 0
-    package var interpolations: [Location] = []
-    var integerMagnitude: UInt? = nil
-}
-
 package struct Lexer {
     struct RestartPoint {
-        let offset: Int
-        let line: Int
-        let tokenIndex: Int
+        let offset, line, tokenIndex: Int
     }
 
     private struct Characters: RandomAccessCollection {
@@ -219,8 +198,7 @@ package struct Lexer {
     package init(_ source: some StringProtocol, offsetBase: Int = 0, line: Int = 1, recordRestartPoints: Bool = false, skipsInvalidCharacters: Bool = false) {
         chars = Characters(source)
         u16 = offsetBase
-        self.line = line
-        self.skipsInvalidCharacters = skipsInvalidCharacters
+        (self.line, self.skipsInvalidCharacters) = (line, skipsInvalidCharacters)
         restartPoints = recordRestartPoints ? [] : nil
         lastRestartOffset = offsetBase > 0 ? offsetBase : nil
     }
@@ -266,8 +244,7 @@ package struct Lexer {
         var j = from
         while j < chars.count {
             switch chars[j] {
-            case ")", ",", "]", "}", ":", ";", "\n", "\r\n":
-                return true
+            case ")", ",", "]", "}", ":", ";", "\n", "\r\n": return true
             case let c where c.isWhitespace:
                 j += 1
             case "/" where j + 1 < chars.count:
@@ -277,8 +254,7 @@ package struct Lexer {
                 while j + 1 < chars.count, chars[j] != "*" || chars[j + 1] != "/" { j += 1 }
                 guard j + 1 < chars.count else { return false }
                 j += 2
-            default:
-                return false
+            default: return false
             }
         }
         return true
@@ -692,9 +668,7 @@ struct Arg {
 }
 
 struct Modifier {
-    var name: String
-    var args: [Arg]
-    var loc: Location
+    var name: String, args: [Arg], loc: Location
     var views: [ViewAST]? = nil
 }
 
@@ -709,19 +683,14 @@ indirect enum ViewAST {
 }
 
 struct ComponentAST {
-    var name: String
-    var params: [(String, ExprAST?)]
-    var body: [ViewAST]
+    var name: String, params: [(String, ExprAST?)], body: [ViewAST]
     var paramTypes: [String: LoomType] = [:]
     var loc: Location
 }
 
 struct ActionFuncAST {
-    var name: String
-    var params: [String]
-    var body: [StmtAST]
-    var isAsync: Bool
-    var loc: Location
+    var name: String, params: [String], body: [StmtAST]
+    var isAsync: Bool, loc: Location
 }
 
 struct PureBinding {

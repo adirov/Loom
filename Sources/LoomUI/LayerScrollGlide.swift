@@ -43,6 +43,7 @@ extension LoomLayerScrollMotion {
 
     func tickGlide() -> Bool {
         guard glide.owned else { return false }
+        view?.restSwiftScrolls()
         let deferred = view?.rustScrollSurface == true
         let layer = deferred && !glide.issued ? nil : glide.element?.renderObject as? ScrollLayer
         let status = loomRustControls ? loom_glide_attached(glide.element?.rendered == true, deferred, layer != nil, glide.issued, layer?.glideTrack != nil) : nil
@@ -274,7 +275,7 @@ extension LoomView {
             while i < offsets.count, offsets[i] < hi {
                 rows += 1
                 if let slots = fe.lazyRows, i < slots.count, let row = slots[i] {
-                    let layers = Renderer.topLayers(row).filter { $0.superlayer != nil && !$0.isHidden }
+                    let layers = LoomLayerOrder.topLayers(row).filter { $0.superlayer != nil && !$0.isHidden }
                     if layers.isEmpty { noLayer += 1 } else if !layers.contains(where: { $0.hasRowContent }) { unpaintedFlatRows += 1 }
                 } else {
                     unrealized += 1

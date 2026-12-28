@@ -129,3 +129,11 @@ extension LoomSyntax {
         return NSRange(location: offset, length: length)
     }
 }
+
+public struct ShaderLanguageError: Error, Equatable, CustomStringConvertible {
+    public let message: String
+    public let line: Int
+    public let column: Int
+
+    public var description: String { "\(line):\(column): \(message)" }
+}

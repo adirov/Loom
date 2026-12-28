@@ -337,9 +337,21 @@ crate::border! {
     answer loom_compiler_highlight = crate::compiler::highlight;
     answer loom_compiler_format = crate::compiler::format;
     answer loom_page_compile_plan = crate::page::compile_plan;
+    answer loom_expression_prepare = crate::page::expression::prepare;
     answer loom_markdown_template = crate::markdown::template;
     answer loom_markdown_insert = crate::markdown::insert;
     answer loom_markdown_substitute = crate::markdown::substitute;
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_compiler_run(call: Option<crate::page::host::Call>) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || crate::bytes(|| {
+        let host = crate::page::host::Asker::new(0, call?);
+        let input = host.ask_with(0, &mut Vec::new(), |bytes| Some(bytes.to_vec()))?;
+        loom_compiler::service::request(&input, &|kind, mut request| {
+            host.ask_with(kind, &mut request, |bytes| Some(bytes.to_vec()))
+        })
+    }))
 }
 
 #[cfg(feature = "language-server")]
@@ -2170,6 +2182,23 @@ extern "C" fn loom_page_open_hosted(
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn loom_expression_evaluate(
+    id: u64,
+    expr: u32,
+    app: bool,
+    input: *const u8,
+    length: usize,
+    call: Option<extern "C" fn(u64, u32, u64, usize)>,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        let Some(call) = call else { return REFUSED_ANSWER; };
+        lend(input, length, |args| {
+            crate::page::expression::evaluate(id, expr, app, args, crate::page::host::Asker::new(id, call))
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn loom_page_answer(request: u64, answer: *const u8, length: usize) -> bool {
     guard(false, || {
         lend(answer, length, |bytes| {
@@ -2214,6 +2243,11 @@ extern "C" fn loom_ca_route(handle: u64, page: u64, index: u32, node: u32, ordin
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn loom_ca_hold(handle: u64, identity: u64, holds: bool) -> u64 {
+    guard(0, || crate::mac_display::hold(handle, identity, holds).unwrap_or(0))
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn loom_ca_letters(handle: u64, page: u64, node: u32, ordinal: u32) -> u64 {
     guard(0, || crate::mac_display::letters(handle, page, node, ordinal).unwrap_or(0))
 }
@@ -2250,8 +2284,8 @@ extern "C" fn loom_page_audio(id: u64, allowed: u8) -> LoomBridgeAnswer {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_ca_viewport(handle: u64, page: u64, scroll: u32) -> crate::mac_display::Viewport {
-    guard(Default::default(), || crate::mac_display::viewport(handle, page, scroll).unwrap_or_default())
+extern "C" fn loom_ca_last(handle: u64, page: u64, scroll: u32) -> u64 {
+    guard(0, || crate::mac_display::last_layer(handle, page, scroll).unwrap_or(0))
 }
 
 #[unsafe(no_mangle)]
@@ -5777,6 +5811,22 @@ mod page_tests {
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn loom_picture_vector(
+    width: usize,
+    height: usize,
+    current: u32,
+    tint: u64,
+    vector: *const u8,
+    length: usize,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(vector, length, |source| {
+            crate::bytes(|| crate::picture::vector(width, height, current, tint, source?))
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn loom_picture_bgra(
     width: usize,
     height: usize,
@@ -7559,7 +7609,7 @@ control_calls! {
 }
 
 control_calls! {
-    fn loom_row_content(page:u64,instance:u32,slide:f64) -> ControlRect = ControlRect::default(), nav::row_content(page,instance,slide).unwrap_or(ControlRect{x:f64::NAN,..Default::default()});
+    fn loom_row_content(page:u64,instance:u32,slide:crate::page::Slide) -> ControlRect = ControlRect::default(), nav::row_content(page,instance,slide).unwrap_or(ControlRect{x:f64::NAN,..Default::default()});
     fn loom_row_gap(animated:bool,old:ControlRect,new:ControlRect) -> bool = false, animated && old.width==new.width && old.height==new.height;
     fn loom_row_timer(current:bool,phase:u8) -> bool = false, current && phase==0;
 }
@@ -7589,6 +7639,7 @@ extern "C" fn loom_path_run(stops:*const f64,length:usize,base:f64,times:*const 
 
 control_calls! {
     fn loom_wheel_blocked(page:u64,x:f64,y:f64,paging:bool,slide:crate::page::Slide) -> bool = false, crate::page::wheel_blocked(page,x,y,paging,slide).unwrap_or(false);
+    fn loom_scroll_frame(page:u64,scroll:u32,slide:crate::page::Slide) -> ControlRect = ControlRect{x:f64::NAN,..Default::default()}, crate::page::scroll_frame(page,scroll,slide).unwrap_or(ControlRect{x:f64::NAN,..Default::default()});
     fn loom_wheel_hit(page:u64,x:f64,y:f64,horizontal:bool,bounce:bool,slide:crate::page::Slide) -> isize = -1, crate::page::wheel_hit(page,x,y,horizontal,bounce,slide).unwrap_or(-1);
     fn loom_wheel_defer(holds:bool,frames:bool) -> bool = false, holds && frames;
     fn loom_wheel_catch(gesture:bool,owned:bool) -> bool = false, !gesture && owned;

@@ -17,6 +17,7 @@ mod pictures;
 mod shadow;
 mod text;
 mod vector;
+pub use vector::vector_pixels;
 pub use pictures::{Bitmap, PictureSource};
 pub use text::{GlyphMask, GlyphSource};
 
@@ -41,7 +42,7 @@ pub fn paint(
         display: content,
         resources: &(),
     };
-    render(surface, list, runtime, None, None, None)
+    render(surface, list, runtime, None, None, None, None)
 }
 
 pub fn paint_with_text(
@@ -50,7 +51,7 @@ pub fn paint_with_text(
     runtime: RuntimeFrame<'_>,
     glyphs: &dyn GlyphSource,
 ) -> Result<PictureLayer, PaintError> {
-    render(surface, list, runtime, Some(glyphs), None, None)
+    render(surface, list, runtime, Some(glyphs), None, None, None)
 }
 
 pub fn paint_with_pictures(
@@ -60,7 +61,7 @@ pub fn paint_with_pictures(
     glyphs: Option<&dyn GlyphSource>,
     pictures: &dyn PictureSource,
 ) -> Result<PictureLayer, PaintError> {
-    render(surface, list, runtime, glyphs, Some(pictures), None)
+    render(surface, list, runtime, glyphs, Some(pictures), None, None)
 }
 
 pub fn paint_on_background(
@@ -78,6 +79,7 @@ pub fn paint_on_background(
         Some(glyphs),
         Some(pictures),
         background,
+        None,
     )
 }
 
@@ -88,6 +90,7 @@ fn render(
     glyphs: Option<&dyn GlyphSource>,
     pictures: Option<&dyn PictureSource>,
     background: Option<[f32; 4]>,
+    shades: Option<&crate::vector::Shades<'_>>,
 ) -> Result<PictureLayer, PaintError> {
     surface.validate()?;
     runtime.compose(list).validate()?;
@@ -115,6 +118,7 @@ fn render(
         runtime,
         glyphs,
         pictures,
+        shades,
         scale: surface.scale.into(),
         effects: surface.effects,
         rounded_clip: false,
@@ -140,6 +144,7 @@ struct Painter<'a> {
     runtime: RuntimeFrame<'a>,
     glyphs: Option<&'a dyn GlyphSource>,
     pictures: Option<&'a dyn PictureSource>,
+    shades: Option<&'a crate::vector::Shades<'a>>,
     scale: f64,
     effects: bool,
     rounded_clip: bool,
@@ -159,6 +164,7 @@ impl<'a> Painter<'a> {
             runtime: self.runtime,
             glyphs: self.glyphs,
             pictures: self.pictures,
+            shades: self.shades,
             scale: self.scale,
             effects: self.effects,
             rounded_clip: self.rounded_clip,
@@ -243,7 +249,7 @@ impl<'a> Painter<'a> {
                 Command::GradientPicture(i) => {
                     self.gradient_picture(image, self.list.gradients[i as usize], clip)?
                 }
-                Command::Path(i) => self.path(image, self.list.paths[i as usize], clip)?,
+                Command::Path(i) => self.path(image, i as usize, clip)?,
                 Command::Glass(i) => self.glass(image, self.list.glass[i as usize], clip)?,
                 Command::Shadow(i) => self.box_shadow(image, self.list.shadows[i as usize], clip)?,
             }
@@ -539,6 +545,7 @@ fn software_background_is_premultiplied_bgra() {
         None,
         None,
         Some([1., 0.5, 0.25, 0.5]),
+        None,
     )
     .unwrap();
     assert_eq!(image.bgra(), &[32, 64, 128, 128]);

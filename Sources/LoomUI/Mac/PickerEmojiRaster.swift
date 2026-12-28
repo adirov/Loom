@@ -1,6 +1,15 @@
 import LoomCore
 import LoomGeometry
 
+extension TextBox {
+    func emojiRun() -> PickerEmojiRaster.Run? {
+        if let cached = Self.inkLock.withLock({ pickerRun }) { return cached }
+        guard let line = lines.first, let run = PickerEmojiRaster.Run(line) else { return nil }
+        Self.inkLock.withLock { pickerRun = run }
+        return run
+    }
+}
+
 enum PickerEmojiRaster {
     static let size = PickerEmojiPlan.size
 

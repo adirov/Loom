@@ -128,10 +128,8 @@ public final class LoomEvaluationProbe {
 
     struct Frame {
         var expr: Int32
-        var start: UInt64
-        var child: UInt64
-        var base: Int
-        var count: Int
+        var start, child: UInt64
+        var base, count: Int
     }
 
     struct PendingFault {
@@ -140,10 +138,8 @@ public final class LoomEvaluationProbe {
         var arguments: [[Value]]
     }
 
-    var calls: [Int] = []
-    var evaluations: [Int] = []
-    var selfNanos: [UInt64] = []
-    var totalNanos: [UInt64] = []
+    var calls: [Int] = [], evaluations: [Int] = []
+    var selfNanos: [UInt64] = [], totalNanos: [UInt64] = []
     var active: [Int32] = []
     var frames: [Frame] = []
     var pending: PendingFault?
@@ -206,6 +202,7 @@ public final class LoomEvaluationProbe {
         return found
     }
 
+    #if !LOOM_NO_SWIFT_ENGINE
     func fault(_ kind: Fault, _ stack: VMValues, callee: Int32 = -1, base: Int = -1, count: Int = 0) {
         guard pending == nil else { return }
         var exprs: [Int32] = []
@@ -224,6 +221,7 @@ public final class LoomEvaluationProbe {
         }
         pending = PendingFault(fault: kind, frames: exprs, arguments: arguments)
     }
+    #endif
 
     func clearCounters() {
         for i in calls.indices {

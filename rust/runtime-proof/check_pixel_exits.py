@@ -281,6 +281,26 @@ ZStack(alignment: .topLeading) {
     replay_exit(swift, native, "a new view between two that leave from two stacks",
                 stack(f"VStack {{ if visible {{ {old} }} }}\nif !visible {{ {new} }}\nVStack {{ if visible {{ {green}{row} }} }}"))
     replay_exit(swift, native, "a new branch in place of the one that leaves", stack(f"if visible {{ {old} }} else if true {{ {new} }}"))
+    replay_exit(swift, native, "below: a tip that leaves with the one above it", "state step = 0\non hide() { step = step + 1 }\n\nZStack {\n"
+                'Rect().fill("#33cc66").frame(width: 100, height: 5)\n'
+                'for i in (step < 2 ? [step] : []) key i { Rect().fill(i == 0 ? "#cc6633" : "#003399").frame(width: 60 - i * 20, height: 30 + i * 30).transition("fade/0.3|fade/0.3+below").id("tip_\\(i)") }\n'
+                '}.frame(width: 160, height: 80).background("#242424")\n', first=[{"handle": {"name": "hide", "args": []}}, {"advance": 100}])
+    replay_exit(swift, native, "below: tips that leave one after another", "state step = 0\non hide() { step = step + 1 }\n\nZStack {\n"
+                'for i in (step == 0 ? [1, 2, 3, 4] : step == 1 ? [1, 2, 3] : step == 2 ? [1, 2] : [1]) key i { Rect().fill(i % 2 == 0 ? "#cc6633" : "#003399").frame(width: 30 + i * 20, height: 70 - i * 10).transition(i == 3 ? "|fade/0.6" : "|fade/0.6+below").id("tip_\\(i)") }\n'
+                '}.frame(width: 160, height: 80).background("#242424")\n', first=[{"handle": {"name": "hide", "args": []}}, {"advance": 100}, {"handle": {"name": "hide", "args": []}}, {"advance": 100}])
+    for name, body in (
+        ("another tip takes its place", "for i in [visible ? 1 : 2] key i { TIP(i) }"),
+        ("the tip stands before it", "TIP(2).offset(x: 12)\nHINT\nif visible { TIP(1) }"),
+        ("no other tip", "HINT\nif visible { TIP(1) }\nHINT.offset(x: 14)"),
+        ("three tips", "for i in (visible ? [1, 2] : [3]) key i { TIP(i).offset(x: i * 9) }"),
+        ("a tip in a lifted group", "TIP(2).offset(x: 12)\nGroup { if visible { TIP(1) } }.zIndex(1)\nHINT"),
+        ("a tip and a higher view", 'if visible { TIP(1) }\nif visible { Rect().fill("#33cc66").frame(width: 30, height: 40).transition("|fade/0.3").zIndex(1) }\nTIP(2).offset(x: 12).zIndex(2)'),
+        ("a higher tip", "TIP(2).offset(x: 12).zIndex(1)\nHINT\nif visible { TIP(1) }\nHINT.offset(x: 14)"),
+    ):
+        tip = 'Rect().fill("#cc6633").frame(width: 50, height: 24)'
+        for i in ("i", "1", "2"):
+            body = body.replace(f"TIP({i})", tip.replace('"#cc6633"', f'{i} == 1 ? "#cc6633" : "#003399"') + f'.transition("fade/0.3|fade/0.3+below").id("tip_\\({i})")')
+        replay_exit(swift, native, f"below: {name}", stack(body.replace("HINT", hint)))
 
 
 def stack(body):

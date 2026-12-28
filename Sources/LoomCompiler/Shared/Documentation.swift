@@ -4,8 +4,7 @@ import LoomCore
 public struct LoomParameterDoc: Equatable {
     public let name: String
     public let type, defaultValue: String?
-    public let optional: Bool
-    public let summary: String?
+    public let optional: Bool, summary: String?
 
     public init(name: String, type: String? = nil, defaultValue: String? = nil, optional: Bool = false, summary: String? = nil) {
         (self.name, self.type, self.defaultValue) = (name, type, defaultValue)
@@ -38,13 +37,10 @@ public struct LoomDocEntry: Equatable {
     }
 
     public let name, qualifiedName: String
-    public let category: String
-    public let kind: Kind
-    public let signature: String
+    public let category: String, kind: Kind, signature: String
     public let parameters: [LoomParameterDoc]
     public let returnType, returnShape: String?
-    public let access: LoomAccess?
-    public let permission: String?
+    public let access: LoomAccess?, permission: String?
     public let summary, detail: String
     public let example, insertTemplate: String?
     public let sourceLocation: LoomDocSource?
@@ -52,9 +48,7 @@ public struct LoomDocEntry: Equatable {
     public init(name: String, qualifiedName: String? = nil, category: String, kind: Kind, signature: String, parameters: [LoomParameterDoc] = [], returnType: String? = nil, returnShape: String? = nil, access: LoomAccess? = nil, permission: String? = nil, summary: String, detail: String? = nil, example: String? = nil, insertTemplate: String? = nil, sourceLocation: LoomDocSource? = nil) {
         self.name = name
         self.qualifiedName = qualifiedName ?? name
-        self.category = category
-        self.kind = kind
-        self.signature = signature
+        (self.category, self.kind, self.signature) = (category, kind, signature)
         self.parameters = parameters
         (self.returnType, self.returnShape) = (returnType, returnShape)
         (self.access, self.permission) = (access, permission)
@@ -105,9 +99,7 @@ public struct LoomDocEntry: Equatable {
 
 public struct LoomSignatureHelp: Equatable {
     public let name, signature: String
-    public let parameters: [LoomParameterDoc]
-    public let activeParameter: Int
-    public let summary: String
+    public let parameters: [LoomParameterDoc], activeParameter: Int, summary: String
     public let doc: LoomDocEntry?
 }
 
@@ -118,12 +110,8 @@ public struct LoomDocSection: Equatable {
     public var prior: Double
 
     public init(id: String, title: String, kind: String, names: String = "", keywords: String = "", text: String, prior: Double = 1) {
-        self.id = id
-        self.title = title
-        self.kind = kind
-        self.names = names
-        self.keywords = keywords
-        self.text = text
+        (self.id, self.title, self.kind) = (id, title, kind)
+        (self.names, self.keywords, self.text) = (names, keywords, text)
         self.prior = prior
     }
 }

@@ -1,6 +1,5 @@
 public struct LoomThemeVocabulary {
-    public var colors: Set<String>
-    public var fonts: Set<String>
+    public var colors, fonts: Set<String>
 
     public init<Colors: Sequence, Fonts: Sequence>(colors: Colors, fonts: Fonts) where Colors.Element == String, Fonts.Element == String {
         self.colors = Set(colors)
@@ -9,15 +8,11 @@ public struct LoomThemeVocabulary {
 }
 
 public struct LoomSkinLayer {
-    public var id: String
-    public var official: Bool
-    public var components: [String: String]
+    public var id: String, official: Bool, components: [String: String]
     public var versions: [String: Int]
 
     public init(id: String, official: Bool, components: [String: String], versions: [String: Int]) {
-        self.id = id
-        self.official = official
-        self.components = components
+        (self.id, self.official, self.components) = (id, official, components)
         self.versions = versions
     }
 }

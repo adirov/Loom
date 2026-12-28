@@ -377,7 +377,11 @@ public final class LoomContextInk {
 
     let runtime: LoomRuntime
     private let textSystem = TextSystem(theme: .light)
-    private lazy var layout = LayoutEngine(measurer: InkMeasurer(textSystem))
+    #if LOOM_NO_SWIFT_ENGINE
+    private lazy var layout = LoomHostLayout(measurer: textSystem)
+    #else
+    private lazy var layout = LoomHostLayout(measurer: InkMeasurer(textSystem))
+    #endif
     private let displayList = DisplayList()
 
     public init(document: Document, trust: LoomTrust) {
@@ -395,7 +399,7 @@ public final class LoomContextInk {
             textSystem.reset()
             runtime.invalidateAllLayout()
         }
-        layout.layout(runtime.root, in: size)
+        guard layout.placePage(runtime, in: size) else { return }
         let textSystem = textSystem
         displayList.prepare(root: runtime.root, theme: resolved, labels: labels, font: { textSystem.cachedFont($0) })
     }

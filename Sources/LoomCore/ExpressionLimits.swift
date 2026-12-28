@@ -9,3 +9,12 @@ public enum VM {
 
     static func string(_ s: String) -> Value { s.utf8.count <= stringLimit ? .string(s) : .null }
 }
+
+package final class VMStack {
+    #if LOOM_NO_SWIFT_ENGINE
+    var expressions: [Expr] = []
+    #else
+    var held = VMValues(capacity: 64)
+    #endif
+    package init() {}
+}

@@ -328,13 +328,7 @@ pub struct Scene {
 
 impl PartialEq for Scene {
     fn eq(&self, other: &Self) -> bool {
-        self.cursor == other.cursor
-            && self.cycles_alike(other)
-            && self.parts_alike(other)
-            && match (&self.frame, &other.frame) {
-                (Some(a), Some(b)) if Rc::ptr_eq(a, b) => true,
-                _ => self.items_alike(other) && self.stops() == other.stops(),
-            }
+        self.cursor == other.cursor && self.looks_like(other)
     }
 }
 
@@ -494,9 +488,7 @@ pub fn reset() {
 pub fn sweep(cx: &mut gpui::App, window: &mut Window) {
     stage(|s| {
         let mut retired = take(&mut s.lingering);
-        s.conics.sweep(|data| retired.push(data));
-        s.drawings.sweep(|data| retired.push(data));
-        s.layers.sweep(|data| retired.push(data));
+        s.sweep_pictures(|data| retired.push(data));
         text::sweep(|data| retired.push(data));
         for data in retired {
             if Arc::strong_count(&data) > 1 {
@@ -510,6 +502,15 @@ pub fn sweep(cx: &mut gpui::App, window: &mut Window) {
 }
 
 impl Scene {
+    pub fn looks_like(&self, other: &Self) -> bool {
+        self.cycles_alike(other)
+            && self.parts_alike(other)
+            && match (&self.frame, &other.frame) {
+                (Some(a), Some(b)) if Rc::ptr_eq(a, b) => true,
+                _ => self.items_alike(other) && self.stops() == other.stops(),
+            }
+    }
+
     fn items(&self) -> &[Item] {
         self.frame.as_deref().map_or(&[], |f| f.items.as_slice())
     }
@@ -986,7 +987,7 @@ fn clip_run_end(items: &[Item], start: usize) -> usize {
 }
 
 impl Scene {
-    fn show_cursor(&self, window: &mut Window) {
+    pub fn show_cursor(&self, window: &mut Window) {
         window.set_window_cursor_style(pointer::style(self.cursor));
     }
 
@@ -1166,6 +1167,10 @@ pub fn forget_glyphs() {
     stage(|s| s.layers.forget_glyphs());
 }
 
+pub fn pixel_scale() -> Option<f32> {
+    stage(|s| (!s.layers.is_open() && !s.layers.is_in_panel()).then_some(s.scale))
+}
+
 pub fn image(draw: media::Draw) {
     stage(|s| s.push(Some(draw.bounds), Shape::Image(draw)));
 }
@@ -1342,6 +1347,9 @@ impl Stage {
             }
             _ => fill,
         };
+        if matches!(fill, Fill::Solid(color) if color.a <= 0.) && (edges == Edges::default() || border.a <= 0.) {
+            return;
+        }
         let shape = Shape::Quad(bounds, radii, fill, edges, border);
         self.frame.items.push(Item { clip, shape, curve });
     }

@@ -179,17 +179,14 @@ extension Codegen {
             switch a.label {
             case nil:
                 if name == nil { name = e } else { positional.append(e) }
-            case "shader", "name":
-                name = e
+            case "shader", "name": name = e
             case "textures":
                 guard trust == .app else { throw error("independent shader textures require app trust", loc) }
                 if case let .list(items) = e, items.count > 2 { throw error("shader takes at most two independent textures", loc) }
                 noteTextureSources(e)
                 fields.append(("textures", e))
-            case "animated":
-                fields.append(("animated", e))
-            case "animatesArgs":
-                fields.append(("animatesArgs", e))
+            case "animated": fields.append(("animated", e))
+            case "animatesArgs": fields.append(("animatesArgs", e))
             case "fps":
                 if case let .literal(v) = e, !(v.asDouble.map { $0 > 0 && $0 <= 240 } ?? false) { throw error("fps: takes a frame rate from 1 to 240", loc) }
                 fields.append(("fps", e))
@@ -223,8 +220,7 @@ extension Codegen {
             case "args":
                 guard case let .list(items) = e else { throw error("shader args: takes a list", loc) }
                 positional += items
-            case let label?:
-                throw error("unknown shader argument \(label)", loc)
+            case let label?: throw error("unknown shader argument \(label)", loc)
             }
         }
         guard let n = name else { throw error("shader needs a function name", loc) }
@@ -255,10 +251,8 @@ extension Codegen {
                     dynamicTextureSource = true
                 }
                 fields.append(("ids", e))
-            case "padding":
-                fields.append(("padding", e))
-            default:
-                throw error("snapshotSource takes ids and padding:", loc)
+            case "padding": fields.append(("padding", e))
+            default: throw error("snapshotSource takes ids and padding:", loc)
             }
         }
         guard fields.contains(where: { $0.0 == "ids" }) else { throw error("snapshotSource needs the ids of the elements to capture", loc) }

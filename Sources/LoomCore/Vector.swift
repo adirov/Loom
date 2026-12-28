@@ -228,7 +228,7 @@ public final class LoomVector: Hashable {
 
     public func encoded() -> [UInt8] { LoomVector.encodedBytes(content) }
 
-    private static func encodedBytes(_ content: VectorContent) -> [UInt8] {
+    package static func encodedBytes(_ content: VectorContent) -> [UInt8] {
         var w = Writer()
         encode(content, &w)
         return w.bytes

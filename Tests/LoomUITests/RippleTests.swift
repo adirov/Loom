@@ -131,7 +131,7 @@ final class RippleTests: LoomUITestCase {
         XCTAssertEqual(center.y, expected.y, accuracy: 0.5)
         XCTAssertEqual(ripple.wave.frame.width / 2, LoomRippleLayer.radius(from: expected, in: host.bounds), accuracy: 0.5)
         let index = try XCTUnwrap(host.sublayers?.firstIndex { $0 === ripple })
-        XCTAssertTrue((host.sublayers ?? []).prefix(index).allSatisfy { Renderer.isUnderlay($0) })
+        XCTAssertTrue((host.sublayers ?? []).prefix(index).allSatisfy { LoomLayerOrder.isUnderlay($0) })
 
         view.mouseUp(with: try event(.leftMouseUp, in: view, at: point))
         XCTAssertEqual(ripple.opacity, 0)

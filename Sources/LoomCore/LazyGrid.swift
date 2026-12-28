@@ -234,11 +234,7 @@ extension LayoutEngine {
                 let y0 = s.rowOffsets[i]
                 let h0 = gridHeight(c, i, estimate: rowEstimate)
                 if y0 + h0 < b.lo || y0 > b.hi {
-                    if place {
-                        row.needsLayout = true
-                        row.subtreeNeedsLayout = true
-                    }
-                    markDeferred(c)
+                    deferRow(row, in: c, place: place)
                     continue
                 }
             }
@@ -300,14 +296,7 @@ extension LayoutEngine {
                 listWalks += 1
             }
             s.placeFrom = min(s.placeFrom, c.gridRowStart(min(changedFrom, max(0, count - 1))))
-            if !place && !e.needsLayout {
-                e.needsLayout = true
-                var p = e.parent
-                while let a = p, !a.subtreeNeedsLayout {
-                    a.subtreeNeedsLayout = true
-                    p = a.parent
-                }
-            }
+            if !place && !e.needsLayout { requirePlacement(e) }
         }
         if place {
             if s.gridAnchor != nil {
@@ -326,9 +315,7 @@ extension LayoutEngine {
                     let y0 = offsets[i]
                     let h0 = gridHeight(c, i, estimate: col == nil ? placeHeaderEstimate : placeEstimate)
                     if y0 + h0 < b.lo || y0 > b.hi {
-                        row.needsLayout = true
-                        row.subtreeNeedsLayout = true
-                        markDeferred(c)
+                        deferRow(row, in: c)
                         continue
                     }
                 }

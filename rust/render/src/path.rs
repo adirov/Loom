@@ -72,7 +72,7 @@ impl Path {
     }
 }
 
-pub(crate) fn coordinate_count(verbs: &[u8]) -> Result<usize, Error> {
+pub fn coordinate_count(verbs: &[u8]) -> Result<usize, Error> {
     let mut needed = 0;
     for verb in verbs {
         needed += match verb {

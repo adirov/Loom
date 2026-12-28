@@ -741,6 +741,28 @@ pub struct SyntaxScan {
 }
 
 impl SyntaxScan {
+    pub(crate) fn strict(source: &str, points: bool) -> (Self, Vec<Location>, Option<CompileError>) {
+        let mut lexer = Lexer::new(source, 0, 1);
+        lexer.restart_points = points.then(Vec::new);
+        let mut comments = Vec::new();
+        let mut tokens = Vec::new();
+        let failure = loop {
+            let c = lexer.skip_trivia(|comment| comments.push((comment.start_utf16, comment.end_utf16)));
+            let token = match lexer.read_token::<true>(c) {
+                Ok(t) => t,
+                Err(e) => break Some(e),
+            };
+            let done = token.kind == TokenKind::Eof;
+            tokens.push(token);
+            if done {
+                break None;
+            }
+        };
+        let is_closed = lexer.unclosed_comment.is_none();
+        let restart_points = lexer.restart_points.unwrap_or_default();
+        (Self { tokens, comments, restart_points, is_closed }, lexer.spanning_strings, failure)
+    }
+
     /// The tokens of a document that may be broken: invalid characters are skipped, and after an unterminated
     /// string the rest is lexed line by line.
     pub fn new(source: &str, record_restart_points: bool) -> Self {
