@@ -15,6 +15,7 @@ LoomBridgeAnswer loom_page_open_hosted(const uint8_t *_Nonnull document, size_t 
 bool loom_page_answer(uint64_t request, const uint8_t *_Nonnull answer, size_t length);
 LoomBridgeAnswer loom_page_element(uint64_t id, uint32_t instance);
 LoomBridgeAnswer loom_page_motion(uint64_t id);
+double loom_page_scene_clock(uint64_t id, bool tick);
 LoomBridgeAnswer loom_page_requirements(const uint8_t *_Nonnull document, size_t length, uint32_t trust, const uint8_t *_Nonnull config, size_t config_length);
 LoomBridgeAnswer loom_page_vectors(uint64_t id);
 LoomBridgeAnswer loom_page_accessibility_action(uint64_t id, uint64_t revision, uint32_t row, uint32_t action, const uint8_t *_Nonnull input, size_t length);

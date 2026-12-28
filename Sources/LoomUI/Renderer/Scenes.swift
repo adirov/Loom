@@ -126,11 +126,18 @@ final class Scenes {
 
     func install(in libraries: LoomLibraries) -> LoomLibraries {
         LoomStandardLibrary.scopedPluginQueries["g3d.keys"] = { _, origin in (origin as? Screen)?.scenes?.gameKeys.list ?? .null }
-        return SceneDriver3D.installingPhysics(in: libraries, for: screen.document, scenes: { [weak self] in
+        let installed = SceneDriver3D.installingPhysics(in: libraries, for: screen.document, scenes: { [weak self] in
             guard let self else { return [] }
             if self.pendingLayout { self.sync() }
             return self.shown.map(\.driver)
         }, redraw: { loom_host_redraw() })
+        guard screen.document.functions.contains("g3d.time") else { return installed }
+        let paged = LoomLibraries().merged(with: installed)
+        paged.implement("g3d.time") { [weak self] args in
+            guard let self, screen.drawsRustPage, let page = screen.hostedPage else { return installed.callPure("g3d.time", args) }
+            return .double(page.sceneTime)
+        }
+        return paged
     }
 
     private var models: LoomModelAssetSource? {

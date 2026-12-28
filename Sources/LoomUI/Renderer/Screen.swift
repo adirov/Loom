@@ -105,7 +105,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         fallbackReason = nil
         drawsRustPage = true
         rustPagePlace = hostedPage == nil && page.children.isEmpty ? (page.handle, size, scale) : nil
-        if let hostedPage, hostedPage.isMoving { redraw() }
+        if let hostedPage, document.uses(.scene3d) ? hostedPage.sceneMoves : hostedPage.isMoving { redraw() }
         drawnDue = clock.next
         if let drawnDue { RenderWindows.current.wake(after: max(0, drawnDue - time)) }
         return true

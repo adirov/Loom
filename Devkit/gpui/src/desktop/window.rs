@@ -2025,11 +2025,14 @@ pub fn loom_host_active() -> bool {
 }
 
 pub(crate) fn is_key_window() -> bool {
+    is_capturing() || ACTIVE.get()
+}
+
+pub(crate) fn is_capturing() -> bool {
     #[cfg(feature = "capture")]
-    if CAPTURING.get() {
-        return true;
-    }
-    ACTIVE.get()
+    return CAPTURING.get();
+    #[cfg(not(feature = "capture"))]
+    false
 }
 
 #[ffi_export]

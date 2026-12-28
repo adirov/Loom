@@ -44,7 +44,6 @@ final class RustHostedPage {
             case .scroll, .hscroll: return "scrolling"
             case .textField where RustHostedPage.typesInto(node): break
             case .textField, .searchField, .tokenField, .timePicker, .codeField, .keyEntry: return "field"
-            case .scene3D: return "game or 3D scene"
             case .media: return "media"
             default: break
             }
@@ -172,6 +171,10 @@ final class RustHostedPage {
         return (try? page?.use { loom_page_observe($0, packet, packet.count) }.bytes()).map { LoomRustReader($0) }
     }
 
+    var sceneTime: Double { page.map { loom_page_scene_clock($0.id, false) } ?? 0 }
+    var sceneTick: Double { page.map { loom_page_scene_clock($0.id, true) } ?? 0 }
+    var sceneMoves: Bool { sceneTick >= 0 && readMotion() && isMoving }
+
     func readMotion() -> Bool {
         guard let page, let bytes = try? page.use({ loom_page_motion($0) }).bytes() else { return false }
         var reader = LoomRustReader(bytes)
@@ -258,6 +261,9 @@ extension Screen {
         let flags = (theme.isDark ? 1 : 0) | (rightToLeft ? 2 : 0) | (LoomStandardLibrary.reduceMotion ? 4 : 0) | 16 | (GlassSetting.reducesTransparency ? 32 : 0) | (!painter.glass.keyWindow() ? 64 : 0)
         let step = { held.update(runtime, palette: self.theme, type: self.type, trust: self.trust, size: size, scale: scale, time: time, flags: flags) }
         guard step() else { return refuse(held.reason ?? "page refused") }
+        if document.uses(.scene3d), case let dt = held.sceneTick, dt > 0, runtime.handle("tick", [.double(dt)]) {
+            guard step() else { return refuse(held.reason ?? "page refused") }
+        }
         if let pins = painter.rowPins, !pins.update(self, on: held, again: step) { return refuse(held.reason ?? "pinned views") }
         return nil
     }
