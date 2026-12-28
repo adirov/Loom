@@ -47,6 +47,52 @@ def decorate(seed, source, scenario):
                         theme="dark" if seed & 2 else "light", actions=actions)
 
 
+def controls(seed, rng):
+    words = ["Loom", "Привет", "مرحبا", "שלום", "東京", "é🙂"]
+    width = rng.randrange(120, 241)
+    pause = {"advance": rng.randrange(30, 141)}
+    if seed <= 324:
+        initial, typed = rng.sample(words, 2)
+        source = f'''state draft = "{initial}"
+TextField("Name", text: $draft).id("edit").font(size: {rng.randrange(12, 21)})
+    .frame(width: {width}, height: 32).disabled(locked)
+'''
+        actions = [{"type": ["edit", " " + typed]}, pause, {"set": {"draft": ""}}, {"type": ["edit", typed]}]
+    elif seed <= 348:
+        first, second = rng.sample(words, 2)
+        source = f'''state open = false
+ZStack {{
+    Rect().fill(.accent).frame(width: {width}, height: 76).id("row").onMenu {{ open = true }}
+    if open {{
+        VStack(spacing: {rng.randrange(2, 10)}) {{
+            Text("{first}").padding(6).id("pick").onTap {{ open = false }}
+            Text("{second}").padding(6).color(.secondary)
+        }}.frame(width: {width - 16}).background(.card)
+    }}
+}}
+'''
+        return source, [{"menu": "row"}, pause, {"tap": "pick"}]
+    elif seed <= 372:
+        source = f'''state level = {rng.randrange(-99, 100) / 100}
+Slider(value: $level, min: -1, max: 1).frame(width: {width}, height: 32).disabled(locked)
+'''
+        actions = [{"set": {"level": -1}}, {"set": {"level": 0}}, {"set": {"level": 1}}, pause]
+    elif seed <= 396:
+        source = f'''state enabled = {rng.choice(["true", "false"])}
+Toggle(isOn: $enabled).id("switch").tint("{rng.choice(["accent", "#31ae63", "#cf5178"])}")
+    .frame(width: {rng.randrange(36, 61)}, height: {rng.randrange(20, 33)}).disabled(locked)
+'''
+        actions = [{"tap": "switch"}, pause, {"tap": "switch"}, {"advance": 500}]
+    else:
+        titles = rng.sample(words, rng.randrange(2, 5))
+        source = f'''state tab = 0
+Segments(titles: {json.dumps(titles, ensure_ascii=False)}, binding: $tab).id("tabs")
+    .frame(width: {width}, height: 40).disabled(locked)
+'''
+        actions = [{"select": ["tabs", len(titles) - 1]}, pause, {"select": ["tabs", 0]}, {"advance": 400}]
+    return "state locked = false\n" + source, actions + [{"set": {"locked": True}}]
+
+
 def pictures(root):
     for scale in (1, 2):
         for mode in ("day", "night"):
@@ -242,6 +288,8 @@ def examples(source, scenario, target, replay):
     if not example[0].strip().startswith("Segments("):
         return
     remaining = re.sub(r"^    Segments\(.*\n", "", source, flags=re.MULTILINE)
+    if remaining == source:
+        return
     actions = [a for a in scenario["actions"] if "select" not in a]
     case = dict(scenario, actions=actions)
     if differences := replay(remaining, case, (1, 2)):
@@ -254,11 +302,20 @@ def group_key(source, actions):
     return tuple(structure), tuple(events)
 
 
-def check(generator, swift, native, seed, groups):
+def sample(generator, seed):
+    if 301 <= seed <= 420:
+        source, actions = controls(seed, random.Random(seed))
+        scenario = dict(width=256, height=144, theme="dark" if seed & 2 else "light",
+                        direction="rtl" if seed & 1 else "ltr", actions=actions)
+        return source, scenario, None
     with tempfile.TemporaryDirectory() as temp:
         path, scenario = fixture(generator, Path(temp) / "source", seed)
         source, scenario = decorate(seed, path.read_text(encoding="utf-8"), scenario)
-        libraries = path.with_suffix(".libraries.json").read_bytes()
+        return source, scenario, path.with_suffix(".libraries.json").read_bytes()
+
+
+def check(generator, swift, native, seed, groups):
+    source, scenario, libraries = sample(generator, seed)
 
     def draw(body, case, scales):
         return replay(swift, native, body, case, libraries if "import api" in body else None, scales=scales)
