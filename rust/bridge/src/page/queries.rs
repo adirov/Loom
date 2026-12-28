@@ -1516,6 +1516,11 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             }
             w.byte(page.switch_side(id)?.into())?;
         }
+        [Input::Text("hostLayers"), Input::List(layers)] => {
+            let layers = super::host_layers::read(page, layers)?;
+            page.take_host_layers(layers);
+            w.byte(1)?;
+        }
         [Input::Text("watchRow"), way] => {
             let id = row_ways::rows(page, &[way])?.pop()??;
             page.watch_leaving_row(id);

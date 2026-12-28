@@ -1,3 +1,4 @@
+import CLoomHost
 import Foundation
 import LoomCore
 
@@ -28,6 +29,13 @@ struct LayerPart {
         let frame = part.pictureFrame, isWhole = abs(frame.minX) + abs(frame.minY) + abs(frame.width - size.width) + abs(frame.height - size.height) < 0.5
         let isPlain = part.leaving == nil && (part.fill?.a ?? 0) == 0 && part.dust == nil && part.document == nil && part.tint == nil && part.blend == nil
         return shown.count == 1 && isWhole && isPlain && part.radii == Radii() && part.cuts.isEmpty && part.opacity == 1 && part.arrival == 1 && part.turn == 0 ? part.picture : nil
+    }
+
+    var told: Value {
+        func box(_ rect: CGRect, _ radii: Radii) -> Value { .list([.list(rect.told), .list([radii.tl, radii.tr, radii.br, radii.bl].map(Value.double)), .bool(radii.isSmooth)]) }
+        let pictures = [picture, leaving].map { $0.map { Value.list([.int(Int($0)), .int(Int(loom_image_stamp($0)))]) } ?? .null }, inks = [fill, tint].map { $0?.told ?? .null }
+        let mix = blend.map { Value.list([.int(Int($0.mode)), .bool($0.linear)]) } ?? .null, area = ground.map { Value.list($0.told) } ?? .null
+        return .list(pictures + [.double(arrival)] + inks + [box(shape, radii), area, .list(pictureFrame.told), .double(opacity), .double(turn), mix, .list(cuts.map { box($0.rect, $0.radii) })])
     }
 
     func draw(on canvas: Canvas, at origin: CGPoint, in window: CGRect, time: Double, embed: Embed) -> Bool {
@@ -66,4 +74,12 @@ struct LayerPart {
         _ = c.image(picture, shape, picture: pictureFrame, radii, time: time, tint: tint)
         return moves
     }
+}
+
+extension CGRect {
+    var told: [Value] { [minX, minY, width, height].map { .double(Double($0)) } }
+}
+
+extension Ink {
+    var told: Value { .list([r, g, b, a].map(Value.double)) }
 }
