@@ -138,6 +138,9 @@ pub trait Bindings {
     fn text_spoilers(&self, _layer: &DisplayLayer) -> Result<&[crate::Frame], Error> {
         Ok(&[])
     }
+    fn text_display(&self) -> Option<&Display> {
+        None
+    }
     fn text_quotes(&self, _layer: &DisplayLayer) -> Result<&[crate::page_text::QuoteBox], Error> {
         Ok(&[])
     }

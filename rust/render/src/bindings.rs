@@ -1,7 +1,7 @@
 use crate::{
     Frame, TableRange,
     list::{BoxShape, DisplayList, Error, Picture, TextLine},
-    runtime::{Align, Bindings, DisplayLayer, PageLayout, Rgba},
+    runtime::{Align, Bindings, Display, DisplayLayer, PageLayout, Rgba},
 };
 use loom_runtime::display::ThumbGlass;
 
@@ -45,6 +45,7 @@ pub struct Prepared<'a> {
     pub vector_trust: Option<crate::list::Trust>,
     pub image_rows: Option<(&'a crate::page_images::PageImages, crate::list::Revision)>,
     pub text_rows: Option<(&'a crate::page_text::PageText, crate::list::Revision)>,
+    pub text_display: Option<&'a Display>,
     pub grouped_media: &'a [(u64, crate::hosted_exit::MediaFrame)],
     pub departing_pictures: &'a [Picture],
     pub departing_before: &'a [(u32, Picture)],
@@ -250,6 +251,9 @@ impl Bindings for Prepared<'_> {
         if rows.revision() != Some(expected) { return Err(Error::Resource); }
         rows.spoilers(layer)
     }
+    fn text_display(&self) -> Option<&Display> {
+        self.text_display
+    }
     fn text_quotes(&self, layer: &DisplayLayer) -> Result<&[crate::page_text::QuoteBox], Error> {
         let Some((rows, expected)) = self.text_rows else { return Ok(&[]) };
         if rows.revision() != Some(expected) { return Err(Error::Resource); }
@@ -445,6 +449,7 @@ impl<'a> PageScene<'a> {
         }
         bindings.vector_trust = Some(snapshot.session.trust());
         bindings.layout = Some(snapshot.layout);
+        bindings.text_display = Some(snapshot.display);
         bindings.page = Some(crate::page_paint::PagePaint::new(snapshot.session));
         Self {
             display: snapshot.display,
