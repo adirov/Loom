@@ -133,7 +133,7 @@ impl Timing {
 
     pub fn is_playable(&self) -> bool {
         let sum = self.delay + self.duration;
-        let finite = self.finite && self.duration.is_finite() && self.delay.is_finite() && sum.is_finite();
+        let finite = self.finite && sum.is_finite();
         if !finite || self.delay < 0.0 {
             return false;
         }
@@ -166,33 +166,60 @@ impl Timing {
 
     #[inline(always)]
     pub fn progress(&self, elapsed: f64) -> f64 {
+        self.playback().progress(elapsed)
+    }
+
+    #[inline]
+    pub(crate) fn playback(&self) -> Playback {
+        let curve = match self.kind {
+            Kind::Timing(preset) => Curve::Timing(preset),
+            Kind::Bezier(a, b, c, d) => Curve::Bezier([a, b, c, d]),
+            Kind::Spring { mass, stiffness, damping, spring_duration } => {
+                let m = swift::max(0.001, mass);
+                let omega = (swift::max(0.0, stiffness) / m).sqrt();
+                let zeta = damping / (2.0 * swift::max(0.0001, stiffness * m).sqrt());
+                Curve::Spring { omega, zeta, spring_duration }
+            }
+        };
+        Playback { curve, delay: self.delay, duration: self.duration }
+    }
+}
+
+#[derive(Debug)]
+enum Curve {
+    Timing(Preset),
+    Bezier([f64; 4]),
+    Spring { omega: f64, zeta: f64, spring_duration: f64 },
+}
+
+#[derive(Debug)]
+pub(crate) struct Playback {
+    curve: Curve,
+    delay: f64,
+    duration: f64,
+}
+
+impl Playback {
+    #[inline(always)]
+    pub(crate) fn progress(&self, elapsed: f64) -> f64 {
         let t = elapsed - self.delay;
         if t.is_nan() || t <= 0.0 {
             return 0.0;
         }
-        let ok = self.duration > 0.0 && t < self.duration;
-        if !ok {
+        if !(self.duration > 0.0 && t < self.duration) {
             return 1.0;
         }
         let x = t / self.duration;
-        match self.kind {
-            Kind::Timing(Preset::Linear) => x,
-            Kind::Timing(preset) => {
+        match self.curve {
+            Curve::Timing(Preset::Linear) => x,
+            Curve::Timing(preset) => {
                 let [a, b, c, d] = preset.control_points();
                 bezier(a, b, c, d, x)
             }
-            Kind::Bezier(a, b, c, d) => bezier(a, b, c, d, x),
-            Kind::Spring {
-                mass,
-                stiffness,
-                damping,
-                spring_duration,
-            } => {
+            Curve::Bezier([a, b, c, d]) => bezier(a, b, c, d, x),
+            Curve::Spring { omega, zeta, spring_duration } => {
                 let time = if spring_duration > 0.0 { x * spring_duration } else { t };
-                let m = swift::max(0.001, mass);
-                let w0 = (swift::max(0.0, stiffness) / m).sqrt();
-                let zeta = damping / (2.0 * swift::max(0.0001, stiffness * m).sqrt());
-                1.0 - residual::remaining(w0, zeta, 0.0, time)
+                1.0 - residual::remaining(omega, zeta, 0.0, time)
             }
         }
     }
@@ -203,7 +230,7 @@ pub fn bezier(x1: f64, y1: f64, x2: f64, y2: f64, x: f64) -> f64 {
     if x.is_nan() || x <= 0.0 {
         return 0.0;
     }
-    if x.is_nan() || x >= 1.0 {
+    if x >= 1.0 {
         return 1.0;
     }
     let coord = |t: f64, a: f64, b: f64| {

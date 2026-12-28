@@ -81,6 +81,28 @@ final class RustHostedAppMotionTests: XCTestCase {
         try compare(views, [pulse, wait(0.1), wait(0.2), pulse, wait(0.1), wait(0.5), wait(0.5)])
     }
 
+    private func conceal(_ ids: String..., hidden: Bool) -> Step { ("\(hidden ? "hide" : "show") \(ids)", 0.01, { screen in
+        screen.wakeForReading()
+        ids.forEach { id in screen.element(withId: id).map { screen.conceal($0, hidden) } }
+    }) }
+    private func press(_ id: String, _ pressed: Bool) -> Step { ("\(pressed ? "press" : "release") \(id)", 0.01, { screen in screen.element(withId: id).map { screen.press($0, pressed) } }) }
+
+    func testAViewThatTheAppHidesLeavesItsPlaceEmptyUntilItIsShown() throws {
+        let views = ##"HStack(spacing: 4) { ZStack { Rect().fill("#c02020").frame(width: 60, height: 40) Rect().fill("#2020c0").frame(width: 20, height: 20) }.id("photo") Rect().fill(on ? "#20a020" : "#a0a020").frame(width: 30, height: 40).id("next") VStack { Rect().fill("#c020c0").frame(width: 30, height: 20).opacity(0.5).id("blob") Rect().fill("#20c0c0").frame(width: 30, height: 20) } }"##
+        try compare(views, [conceal("photo", "blob", hidden: true), wait(0.2), call("turn"), conceal("photo", hidden: false), conceal("next", hidden: true), conceal("next", "blob", hidden: false)])
+    }
+
+    func testAHiddenRowOfAListStaysHiddenWhileTheListTurns() throws {
+        let views = ##"ScrollView { LazyVStack(spacing: 2) { for i in range(40) key i { Rect().fill(i % 2 == 0 ? "#c02020" : "#2020c0").frame(width: 100, height: 20).id("row" + str(i)) } } }.frame(width: 120, height: 100)"##
+        func turn(_ dy: Double) -> Step { ("wheel \(dy)", 0.05, { _ = $0.scroll(CGPoint(x: 40, y: 40), dx: 0, dy: dy, precise: true) }) }
+        try compare(views, [conceal("row2", hidden: true), turn(-30), wait(0.1), turn(30), wait(0.1), conceal("row2", hidden: false)])
+    }
+
+    func testARowThatTheAppPressesShrinksAndComesBack() throws {
+        let views = ##"Rect().fill("#c02020").frame(width: 100, height: 40).pressScale(0.8).id("row") Rect().fill("#2020c0").frame(width: 100, height: 40).pressScale(0.8).offset(y: 60).id("other")"##
+        try compare(views, [press("row", true), wait(0.05), wait(0.4), press("other", false), wait(0.1), press("row", false), wait(0.05), press("other", true), wait(0.4), press("other", false), wait(0.6)])
+    }
+
     func testTheAppReadsTheOpacityThatIsShown() throws {
         XCTAssertTrue(RustHostedPage.isOn)
         let screen = try open(##"Rect().fill("#c02020").frame(width: 40, height: 40).opacity(on ? 0.2 : 1).animation("linear", duration: 1).id("row")"##)

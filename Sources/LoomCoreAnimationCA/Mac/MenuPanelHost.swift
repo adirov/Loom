@@ -3,6 +3,7 @@ import LoomCore
 import LoomGeometry
 
 public final class LoomMenuPanel: LoomPresentationSlot {
+    public protocol Viewport { var menuVisibleFrame: CGRect { get } }
     public static let identifier = NSUserInterfaceItemIdentifier("loom.menu.panel")
 
     public typealias Backdrop = LoomMenuBackdrop
@@ -419,22 +420,19 @@ public final class LoomMenuWindow: NSPanel {
 }
 
 package struct LoomMenuScreen {
-    package let visibleFrame: CGRect
-    package let scale: CGFloat
+    package let visibleFrame: CGRect, scale: CGFloat
     package var menuHeight: CGFloat { visibleFrame.height }
     package var menuWidth: CGFloat { visibleFrame.width }
-
-    init(_ screen: NSScreen) {
-        visibleFrame = screen.visibleFrame
-        scale = screen.backingScaleFactor
-    }
-
-    package static var main: LoomMenuScreen? { NSScreen.main.map(LoomMenuScreen.init) }
+    static func of(_ screen: NSScreen) -> Self { Self(visibleFrame: screen.visibleFrame, scale: screen.backingScaleFactor) }
+    package static var main: LoomMenuScreen? { NSScreen.main.map(of) }
     package static var pointer: CGPoint { NSEvent.mouseLocation }
 }
 
 extension LoomHostWindow {
-    package var menuScreen: LoomMenuScreen? { (self as? NSWindow)?.screen.map(LoomMenuScreen.init) }
+    package var menuScreen: LoomMenuScreen? {
+        if let screen = (self as? NSWindow)?.screen { return .of(screen) }
+        return (self as? LoomMenuPanel.Viewport).map { LoomMenuScreen(visibleFrame: $0.menuVisibleFrame, scale: backingScaleFactor) }
+    }
     package var menuFrame: CGRect { frame }
     package func menuPoint(_ point: CGPoint) -> CGPoint { convertPoint(toScreen: point) }
     package var fillsScreen: Bool { (self as? NSWindow)?.styleMask.contains(.fullScreen) == true }

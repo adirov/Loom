@@ -115,6 +115,14 @@ fn module_file_observing(
     Ok((path, data))
 }
 
+fn module_text(data: Vec<u8>) -> Result<String, String> {
+    let mut text = String::from_utf8(data).map_err(|_| "module must be UTF-8 and at most 1 MiB")?;
+    if text.starts_with('\u{feff}') {
+        text.remove(0);
+    }
+    Ok(text)
+}
+
 pub fn module(root: &Path, name: &str, importer: Option<&str>) -> Result<ModuleSource, String> {
     module_observing(root, name, importer, &|_| {})
 }
@@ -126,7 +134,7 @@ pub(crate) fn module_observing(
     observe: &dyn Fn(&Path),
 ) -> Result<ModuleSource, String> {
     let (path, data) = module_file_observing(root, name, importer, observe)?;
-    let text = String::from_utf8(data).map_err(|_| "module must be UTF-8 and at most 1 MiB")?;
+    let text = module_text(data)?;
     Ok(ModuleSource {
         id: path.to_string_lossy().into_owned(),
         text,
@@ -259,7 +267,8 @@ pub fn screens(root: &Path, exclude_modules: bool) -> std::collections::BTreeMap
                                     && !path.with_extension("loomb").exists()
                                     && !path.is_symlink()
                                     && bytes(&path, 1 << 20, true)
-                                        .is_ok_and(|v| std::str::from_utf8(&v).is_ok_and(is_module))
+                                        .and_then(module_text)
+                                        .is_ok_and(|text| is_module(&text))
                                 {
                                     continue;
                                 }

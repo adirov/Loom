@@ -30,47 +30,45 @@ impl PropertyLists {
         }
     }
 
+    #[inline(always)]
     fn bucket(&self, input: &[u8], start: usize, count: u32) -> usize {
-        let end = start + 3 * (count as usize - 1);
-        if end + 4 > input.len() {
+        let list = &input[start..];
+        let Some(first) = list.first_chunk() else {
             return 0;
-        }
-        let read = |i: usize| {
-            u32::from_le_bytes([input[i], input[i + 1], input[i + 2], input[i + 3]]) as u64
         };
-        let bits = (read(start) << 32) | read(end);
+        let Some(last) = list.get(3 * (count as usize - 1)..).and_then(|bytes| bytes.first_chunk()) else {
+            return 0;
+        };
+        let bits = u64::from(u32::from_le_bytes(*first)) << 32 | u64::from(u32::from_le_bytes(*last));
         (bits.wrapping_mul(0x9e3779b97f4a7c15) >> 54) as usize & (self.recent.len() - 1)
     }
 
-    fn recall(&mut self, r: &mut Reader<'_>, start: usize, bucket: usize) -> Option<TableRange> {
+    #[inline(always)]
+    fn recall(&mut self, r: &mut Reader<'_>, at: &mut Cursor<'_>, start: usize, bucket: usize) -> Option<TableRange> {
         if self.missed >= 2048 {
             return None;
         }
         let recent = &mut self.recent[bucket];
         for i in 0..2 {
-            let entry = self.entries[recent[i] as usize];
+            let entry = &self.entries[recent[i] as usize];
             let length = entry.length as usize;
             if length == 0 {
                 break;
             }
-            if entry.constants as usize > r.values_left || length > r.input.len() - start {
+            if entry.constants as usize > r.values_left || length > at.input.len() - start {
                 continue;
             }
-            let old = entry.start as usize;
-            if r.input[old..old + length] != r.input[start..start + length] {
-                self.missed += r.input[old..old + length]
-                    .iter()
-                    .rev()
-                    .zip(r.input[start..start + length].iter().rev())
-                    .take_while(|(x, y)| x == y)
-                    .take(2048)
-                    .count();
+            let same = same_at_end(&at.input[..entry.start as usize + length], &at.input[..start + length], length);
+            if same < length {
+                self.missed += same.min(2048);
                 continue;
             }
             self.missed = self.missed.saturating_sub(length);
-            r.position = start + length;
+            at.position = start + length;
             r.values_left -= entry.constants as usize;
-            recent.swap(0, i);
+            if i == 1 {
+                recent.swap(0, 1);
+            }
             #[cfg(test)]
             {
                 self.hits += 1;
@@ -80,21 +78,36 @@ impl PropertyLists {
         None
     }
 
+    #[inline(always)]
     pub(super) fn read(
+        &mut self,
+        r: &mut Reader<'_>,
+        at: &mut Cursor<'_>,
+        c: &Counts,
+        out: &mut Vec<Property>,
+    ) -> Result<TableRange> {
+        let start = at.position;
+        let count = at.uint(64)?;
+        if count == 0 {
+            return Ok(TableRange::default());
+        }
+        let bucket = self.bucket(at.input, start, count);
+        if let Some(range) = self.recall(r, at, start, bucket) {
+            return Ok(range);
+        }
+        r.apart(at, |r| self.learn(r, c, out, start, count, bucket))
+    }
+
+    #[inline(never)]
+    fn learn(
         &mut self,
         r: &mut Reader<'_>,
         c: &Counts,
         out: &mut Vec<Property>,
+        start: usize,
+        count: u32,
+        bucket: usize,
     ) -> Result<TableRange> {
-        let start = r.position;
-        let count = r.uint(64)?;
-        if count == 0 {
-            return Ok(TableRange::default());
-        }
-        let bucket = self.bucket(r.input, start, count);
-        if let Some(range) = self.recall(r, start, bucket) {
-            return Ok(range);
-        }
         let mut properties = TableRange {
             start: out.len() as u32,
             count,
@@ -143,6 +156,30 @@ impl PropertyLists {
     }
 }
 
+#[inline(always)]
+fn same_at_end(mut first: &[u8], mut second: &[u8], length: usize) -> usize {
+    let mut left = length;
+    loop {
+        let (Some((first_rest, x)), Some((second_rest, y))) = (first.split_last_chunk(), second.split_last_chunk()) else {
+            let pairs = first.iter().rev().zip(second.iter().rev());
+            return length - left + pairs.take(left).take_while(|(x, y)| x == y).count();
+        };
+        let difference = u64::from_le_bytes(*x) ^ u64::from_le_bytes(*y);
+        if difference != 0 {
+            return length - left + left.min(difference.leading_zeros() as usize / 8);
+        }
+        if left <= 8 {
+            return length;
+        }
+        left -= 8;
+        first = first_rest;
+        second = second_rest;
+        if left > 24 && left + 8 == length && first[first.len() - left..] == second[second.len() - left..] {
+            return length;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,6 +195,30 @@ mod tests {
         Reader::new(input, DecodeProfile::Standard).unwrap()
     }
 
+    fn read(pool: &mut PropertyLists, r: &mut Reader<'_>, out: &mut Vec<Property>) -> Result<TableRange> {
+        let mut at = r.cursor;
+        let range = pool.read(r, &mut at, &COUNTS, out)?;
+        r.position = at.position;
+        Ok(range)
+    }
+
+    #[test]
+    fn equal_bytes_at_the_end_are_counted_like_one_by_one() {
+        for length in 1..60 {
+            for wrong in 0..=length {
+                let earlier: Vec<u8> = (0..70).collect();
+                let mut later = earlier.clone();
+                if wrong < length {
+                    later[70 - length + wrong] ^= 128;
+                }
+                later[..70 - length].fill(255);
+                let expected = earlier[70 - length..].iter().rev().zip(later.iter().rev()).take_while(|(x, y)| x == y).count();
+                assert_eq!(same_at_end(&earlier, &later, length), expected, "{length} {wrong}");
+                assert_eq!(same_at_end(&earlier[70 - length..], &later, length), expected, "{length} {wrong}");
+            }
+        }
+    }
+
     #[test]
     fn lists_with_shared_prefixes_keep_distinct_values_and_share_equal_ranges() {
         let mut bytes = b"LOOM\x04\0\0".to_vec();
@@ -171,13 +232,13 @@ mod tests {
         let mut first = [None; 80];
         for i in 0..1500 {
             let index = (i * 31) % 80;
-            let range = pool.read(&mut r, &COUNTS, &mut out).unwrap();
+            let range = read(&mut pool, &mut r, &mut out).unwrap();
             assert_eq!(*first[index].get_or_insert(range), range);
             assert_eq!(
                 range.slice(&out).unwrap()[0].value,
                 PropertyValue::Constant(Value::Int((index as i64 >> 1) ^ -(index as i64 & 1)))
             );
-            assert_eq!(pool.read(&mut r, &COUNTS, &mut out).unwrap().count, 0);
+            assert_eq!(read(&mut pool, &mut r, &mut out).unwrap().count, 0);
         }
         assert_eq!(out.len(), 160);
         assert_eq!(r.values_left, (1 << 20) - 3000);
@@ -196,13 +257,13 @@ mod tests {
                 let mut r = reader(&bytes[..end]);
                 let mut pool = PropertyLists::new(2);
                 let mut out = Vec::new();
-                let first = pool.read(&mut r, &COUNTS, &mut out).unwrap();
+                let first = read(&mut pool, &mut r, &mut out).unwrap();
                 r.values_left = budget;
-                let got = pool.read(&mut r, &COUNTS, &mut out);
+                let got = read(&mut pool, &mut r, &mut out);
                 let mut direct = reader(&bytes[..end]);
                 direct.position = second;
                 direct.values_left = budget;
-                let expected = PropertyLists::new(1).read(&mut direct, &COUNTS, &mut Vec::new());
+                let expected = read(&mut PropertyLists::new(1), &mut direct, &mut Vec::new());
                 if end == bytes.len() && budget == 3 {
                     assert_eq!(got.unwrap(), first);
                     assert_eq!(out.len(), 1);
@@ -239,7 +300,7 @@ mod tests {
                 .map(|_| {
                     let hits = pool.hits;
                     let before = r.values_left;
-                    pool.read(&mut r, &COUNTS, &mut out).unwrap();
+                    read(&mut pool, &mut r, &mut out).unwrap();
                     assert_eq!(r.values_left, before - suffix - 2);
                     pool.hits > hits
                 })

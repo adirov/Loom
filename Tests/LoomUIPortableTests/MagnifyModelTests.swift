@@ -12,9 +12,7 @@ final class MagnifyModelTests: XCTestCase {
     }
 
     private func wheel(dx: CGFloat = 0, dy: CGFloat = 0, momentum: LoomEventPhase = [], command: Bool = false, precise: Bool = true, inverted: Bool = false) -> InputEventStub {
-        let event = InputEventStub(dx: dx, dy: dy, momentum: momentum)
-        event.eventModifiers = command ? .command : []
-        event.hasPreciseScrollingDeltas = precise
+        let event = InputEventStub(dx: dx, dy: dy, momentum: momentum, modifiers: command ? .command : [], precise: precise)
         event.isDirectionInvertedFromDevice = inverted
         return event
     }

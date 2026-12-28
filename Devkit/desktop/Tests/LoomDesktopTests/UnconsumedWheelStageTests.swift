@@ -221,6 +221,30 @@ final class UnconsumedWheelStageTests: WindowStageTestCase {
         XCTAssertEqual(heard.count, 2)
     }
 
+    func testARustPageOffersUnconsumedWheelsWhenItsScrollCannotMove() throws {
+        let wasOn = RustHostedPage.isOn
+        defer { RustHostedPage.isOn = wasOn }
+        RustHostedPage.isOn = true
+
+        let short = try show("ScrollView { Rect().frame(height: 40) }.fillWidth().fillHeight()")
+        listen(short)
+        wheel(-3, precise: true)
+        XCTAssertEqual(heard, [Heard(dy: -3, phase: .began)])
+        XCTAssertTrue(glide(-5))
+        XCTAssertEqual(heard.last, Heard(dy: -5, momentum: .began))
+        XCTAssertFalse(glide(0))
+        short.removeFromSuperview()
+        heard = []
+
+        let list = try show("ScrollView { VStack(spacing: 0) { for i in range(40) { Rect().frame(height: 40) } } }.fillWidth().fillHeight().id(\"list\")")
+        let area = try XCTUnwrap(list.element(id: "list"))
+        listen(list)
+        wheel(-10000, precise: false)
+        XCTAssertEqual(area.scrollOffset.y, 1300)
+        wheel(-3, precise: true)
+        XCTAssertEqual(heard, [Heard(dy: -3, phase: .began)])
+    }
+
     func testAPageSwipeKeepsItsWholeGesture() throws {
         let view = try show("state page = 0\nPager(selection: $page) { Rect(); Rect() }.fillWidth().fillHeight()")
         listen(view)

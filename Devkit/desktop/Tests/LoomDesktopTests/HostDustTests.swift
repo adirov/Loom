@@ -86,7 +86,7 @@ final class HostDustTests: LayerWindowTestCase {
         XCTAssertTrue(asks)
         dust.isHidden = true
         draw()
-        XCTAssertFalse(asks)
+        XCTAssertEqual([asks, (page.surface as? Screen)?.drawsRustPage == RustHostedPage.isOn], [false, true])
         dust.isHidden = false
         draw()
         XCTAssertTrue(asks)

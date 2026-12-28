@@ -1,11 +1,25 @@
 import runpy
+import shutil
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from lsp_documents import documents
+from lsp_documents import documents, server_command
+
+
+class ServerCommandTests(unittest.TestCase):
+    def test_executable_path_with_spaces_stays_one_argument(self):
+        with tempfile.TemporaryDirectory() as folder:
+            program = Path(folder) / "Tools Folder" / ("loom tools" + Path(sys.executable).suffix)
+            program.parent.mkdir()
+            shutil.copy2(sys.executable, program)
+            options = ["--profile", "Shop Demo"]
+            self.assertEqual(server_command(str(program), options), [str(program), "lsp", *options])
+
+    def test_launcher_arguments_stay_before_lsp(self):
+        self.assertEqual(server_command("swift run loomc", ["--json"]), ["swift", "run", "loomc", "lsp", "--json"])
 
 
 class DocumentTests(unittest.TestCase):

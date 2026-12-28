@@ -25,17 +25,18 @@ final class InputEventStub: LoomInputEvent {
     var characters: String?
     var charactersIgnoringModifiers: String?
 
-    init(dx: CGFloat = 0, dy: CGFloat = 0, phase: LoomEventPhase = [], momentum: LoomEventPhase = [], at time: TimeInterval = 0) {
+    init(dx: CGFloat = 0, dy: CGFloat = 0, phase: LoomEventPhase = [], momentum: LoomEventPhase = [], modifiers: LoomModifierFlags = [], precise: Bool = true, at time: TimeInterval = 0, in window: LoomHostWindow? = nil, over point: CGPoint = .zero) {
         scrollingDeltaX = dx
         scrollingDeltaY = dy
         eventPhase = phase
         eventMomentum = momentum
         timestamp = time
+        (eventModifiers, hasPreciseScrollingDeltas, eventWindow, locationInWindow) = (modifiers, precise, window, point)
     }
 
-    init(_ kind: LoomEventKind, in window: LoomHostWindow? = nil, at point: CGPoint = .zero, key: UInt16 = 0, characters: String? = nil, modifiers: LoomModifierFlags = [], phase: LoomEventPhase = [], magnification: CGFloat = 0) {
+    init(_ kind: LoomEventKind, in window: LoomHostWindow? = nil, at point: CGPoint = .zero, dy: CGFloat = 0, key: UInt16 = 0, characters: String? = nil, clicks: Int = 1, modifiers: LoomModifierFlags = [], phase: LoomEventPhase = [], magnification: CGFloat = 0) {
         (eventKind, eventWindow, locationInWindow, keyCode, self.characters, charactersIgnoringModifiers, eventModifiers, eventPhase, self.magnification) = (kind, window, point, key, characters, characters, modifiers, phase, magnification)
-        (timestamp, eventNumber, clickCount, isDirectionInvertedFromDevice) = (LoomHostClock.now, 1, 1, true)
+        (timestamp, eventNumber, clickCount, scrollingDeltaY, isDirectionInvertedFromDevice) = (LoomHostClock.now, 1, clicks, dy, true)
     }
 }
 

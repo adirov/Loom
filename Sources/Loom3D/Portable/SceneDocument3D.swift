@@ -19,6 +19,10 @@ public enum LoomSceneDocument {
         return false
     }
 
+    public static func routesToNativeMetal(_ document: Document, nativeSceneAvailable: Bool) -> Bool {
+        nativeSceneAvailable && !usesFiles(document)
+    }
+
     static func usesFiles(_ document: Document) -> Bool {
         func needsFile(_ value: Value) -> Bool {
             if case let .record(record) = value { return record["kind"].map(needsFile) ?? false }

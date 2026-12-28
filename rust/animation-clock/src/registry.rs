@@ -123,11 +123,18 @@ impl FrameClockRegistry {
 
     pub fn begin_delivery(&mut self) -> Vec<usize> {
         self.deliveries += 1;
-        self.live().map(|subscriber| subscriber.id).collect()
+        let mut ids = Vec::with_capacity(self.subscribers.len());
+        ids.extend(self.live().map(|subscriber| subscriber.id));
+        ids
     }
 
     pub fn notify(&mut self, id: usize, now: f64) -> Option<Due> {
-        let at = self.subscribers.binary_search_by_key(&id, |subscriber| subscriber.id).ok()?;
+        let offset = id.checked_sub(self.subscribers.first()?.id)?;
+        let at = if self.subscribers.get(offset).is_some_and(|subscriber| subscriber.id == id) {
+            offset
+        } else {
+            self.subscribers.binary_search_by_key(&id, |subscriber| subscriber.id).ok()?
+        };
         let subscriber = &mut self.subscribers[at];
         let ok = subscriber.wait(now) <= 0.0;
         if !ok {

@@ -2299,6 +2299,7 @@ impl Presenter {
                         }
                         Effect::Transform(t) => {
                             style.kind = 6;
+                            style.radii[0] = s.layout.paint(cmd.element).depth;
                             if s.layout.press_scale(cmd.element).is_some() {
                                 style.flags |= 4;
                             }
@@ -2309,6 +2310,9 @@ impl Presenter {
                                 let (x, y) = (x + dx, y + dy);
                                 (style.frame[0], style.frame[1]) = (x, y);
                                 node.looped = Some(Box::new((turns.clone(), LoopPart::Turn)));
+                            } else if prop_value(85) != Value::Null {
+                                let unit = Frame { x: 0., y: 0., width: 1., height: 1. };
+                                style.color[..2].copy_from_slice(&s.layout.pivot(cmd.element, unit));
                             }
                             let [x, y, ..] = style.frame;
                             style.args = local_transform(style.args, x, y);
@@ -2333,6 +2337,19 @@ impl Presenter {
                             stencil,
                         } => {
                             let bounds = snap_frame(bounds);
+                            let material = || -> Option<&str> {
+                                let Value::Record(record) = prop_value(87) else { return None };
+                                let values = s.session.values();
+                                let (keys, fields) = values.record(record).ok()?;
+                                let owns_plate = scene.commands.get(i + 1..stop as usize)?.iter()
+                                    .take_while(|c| c.instance == cmd.instance)
+                                    .any(|c| matches!(c.step, Step::Backdrop { filter, .. } if filter.plate().is_some()));
+                                if !owns_plate { return None }
+                                Some(keys.iter().zip(fields).find_map(|(&k, &v)| match (values.string(k), v) {
+                                    (Ok("edge"), Value::String(id)) => values.string(id).ok(),
+                                    _ => None,
+                                }).unwrap_or(""))
+                            };
                             if matches!(kind, MaskKind::Sweep | MaskKind::Shimmer) {
                                 style.moving_mask(bounds, scene.masks.get(operand as usize)?)?;
                             } else if kind == MaskKind::Content {
@@ -2372,6 +2389,7 @@ impl Presenter {
                             } else if let Some(shell) = kind.shell(bounds) {
                                 style.kind = 14;
                                 style.shell(shell);
+                                style.args[5] = if matches!(material(), Some("material" | "layer")) { scale } else { 1. };
                                 if let Some(next) = scene.commands.get(i + 1)
                                     && next.instance == cmd.instance
                                     && let Step::Group { effect: Effect::Capture(frame), end } = next.step
@@ -2389,6 +2407,7 @@ impl Presenter {
                                 ..
                             }) = scene.masks.get(operand as usize)
                             {
+                                if material().is_some_and(|edge| edge != "layer") { return Some(()) }
                                 use std::hash::{DefaultHasher, Hash, Hasher};
                                 let mut hasher = DefaultHasher::new();
                                 slice.hash(&mut hasher);
@@ -2568,6 +2587,20 @@ impl Presenter {
                                     let shown = reveal.count(count) as f64;
                                     style.args[2..5].copy_from_slice(&[-1., shown, shown]);
                                 }
+                            }
+                            if last(149) != Value::Null && node.name.is_empty() {
+                                style.frame[3] = 0.;
+                            }
+                            if last(149) != Value::Null && style.flags & (1 << 14) == 0
+                                && let Some((movement, duration)) = scene.text_transition(item.identity)
+                            {
+                                use loom_runtime::display::{Edge, SwapMove};
+                                style.radii[2] = match movement {
+                                    SwapMove::Push(Edge::Bottom) => 1.,
+                                    SwapMove::Push(Edge::Top) => -1.,
+                                    _ => 0.,
+                                };
+                                style.radii[3] = duration;
                             }
                             let rolls = last(173) != Value::Null;
                             let roll = if rolls { s.layout.text_roll(cmd.element) } else { None };
@@ -2920,6 +2953,20 @@ impl Presenter {
                     style.args = local_transform(style.args, x - style.frame[0], y - style.frame[1]);
                 }
                 (style.frame[0], style.frame[1]) = (x, y);
+            }
+            if matches!(style.kind, 6 | 24) && prop_value(182) == Value::Bool(false) {
+                style.flags |= 1 << 8;
+            }
+            if matches!(style.kind, 5 | 6) && let Some((track, _)) = node.looped.as_deref()
+                && let Some(start) = track.media_start()
+            {
+                style.radii[2..].copy_from_slice(&[1., start]);
+            }
+            if matches!(style.kind, 3 | 7) && let Some((track, _)) = scene.loop_at(i)
+                && track.has(LoopPart::Shadow)
+            {
+                style.args[3] = track.commit_delay();
+                node.looped = Some(Box::new((track.clone(), LoopPart::Shadow)));
             }
             let is_finite = |values: &[f64]| !values.iter().fold(false, |bad, v| bad | !v.is_finite());
             if !(is_finite(&style.frame) && is_finite(&style.args) && is_finite(&style.radii) && is_finite(&style.color) && is_finite(&node.operands)) {
@@ -3388,9 +3435,13 @@ pub(crate) fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink
             let (id, n) = &next.nodes[idx];
             if n.style.kind == 9 && !renewed
                 && let Some(before) = next.places[idx].1
-                && let Some(roll) = counters::transition(&old[before].1, n)
             {
-                send_style(sink, ctx, 11, *id, &roll);
+                let prior = &old[before].1;
+                if let Some(roll) = counters::transition(prior, n) {
+                    send_style(sink, ctx, 11, *id, &roll);
+                } else if n.style.flags & (1 << 14) == 0 && n.style.radii[3] > 0. && n.name != prior.name {
+                    send_style(sink, ctx, 12, *id, &n.style);
+                }
             }
             if n.pixels.is_some() && next.places[idx].1.is_some_and(|at| old[at].1.pixels == n.pixels) {
                 send_style(sink, ctx, 2, *id, &n.style);

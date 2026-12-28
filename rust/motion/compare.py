@@ -101,7 +101,7 @@ def build():
 
 def answers(program, *options):
     if program == swift_program:
-        if len(options) == 3 and options[0] in ("swipe", "glide", "linear"):
+        if len(options) == 3 and options[0] in ("swipe", "momentum", "glide", "linear"):
             part, first, count = options
             with gzip.open(crate / f"reference/{part}.txt.gz", "rt") as recording:
                 rows = recording.read().splitlines()

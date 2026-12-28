@@ -1,11 +1,10 @@
-import argparse
 import json
 from pathlib import Path
 import re
 import subprocess
 import tempfile
 
-from bench import CASES, difference, documents, executable, pages, plain
+from bench import CASES, comparison, difference, documents, pages, plain
 
 DURATION = re.compile(r'(?<="durationMs" : )[-+.\de]+')
 STRING = r'(?:[^"\\]|\\.)*'
@@ -119,12 +118,7 @@ def once(entries):
 
 
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("swift", type=executable)
-    parser.add_argument("rust", type=executable)
-    parser.add_argument("--part", default="0/1")
-    options = parser.parse_args()
-    part, parts = map(int, options.part.split("/"))
+    options, select = comparison()
     repository = Path(__file__).resolve().parents[3]
     total = equal = similar = recorded = more = fewer = 0
     with tempfile.TemporaryDirectory() as folder:
@@ -137,7 +131,7 @@ def main():
                 mock = Path(file).with_suffix(".mock.json")
                 names = list(json.loads(mock.read_text(encoding="utf-8")).get("scenarios", {})) if mock.exists() else []
                 work += [[file, "--scenario", name, *journal] for name in ["default", *names]]
-        for args in work[part::parts]:
+        for args in select(work):
             output = root / "out.json" if "--journal" in args else None
             swift, rust = [answer(program, args, root, output) for program in (options.swift, options.rust)]
             total += 1

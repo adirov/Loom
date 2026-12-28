@@ -162,3 +162,18 @@ fn the_field_hears_that_its_text_went_and_shows_its_end() {
     assert_eq!((told(&page), text(&page, LOG)), (state(3, "new"), "[]".to_owned()));
     assert_eq!((chosen(&page), scroll(&page)), (None, 78.));
 }
+
+#[test]
+fn an_unfocused_field_shows_the_end_it_had_and_reports_its_cleared_text_once() {
+    let mut page = open(3);
+    send(&mut page, "add", &[Input::Int(3)]);
+    assert_eq!((told(&page), text(&page, LOG)), (state(3, ""), "[]".to_owned()));
+    let at = field(&page) as usize;
+    let node = page.snapshot().unwrap().session.instances()[at];
+    assert_eq!(scroll(&page), 52.);
+    assert_eq!(page.take_cleared_tokens(), [(node.identity, node.node.0)]);
+    assert_eq!(page.take_cleared_tokens(), []);
+    send(&mut page, "both", &[Input::Int(4)]);
+    assert_eq!((told(&page), scroll(&page)), (state(4, "new"), 78.));
+    assert_eq!(page.take_cleared_tokens(), []);
+}

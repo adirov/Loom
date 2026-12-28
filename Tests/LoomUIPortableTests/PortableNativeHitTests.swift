@@ -170,10 +170,7 @@ final class PortableNativeHitTests: XCTestCase {
     }
 
     private func wheel() -> Bool {
-        let event = InputEventStub(dy: -10)
-        event.eventWindow = window
-        event.locationInWindow = point
-        return window.send(event)
+        window.send(InputEventStub(dy: -10, in: window, over: point))
     }
 
     func testANestedScrollRespectsTheSlotAndViewsAboveIt() throws {

@@ -81,8 +81,7 @@ final class PortableViewScrollTests: XCTestCase {
     func testHoldsWheelTakesPassingVerticalNotchWhileStripHasRoom() throws {
         let view = LoomView(document: try LoomCompiler.compile("ScrollView(.horizontal, wheel: \"pass\") { HStack { Rect().frame(width: 400, height: 40) } }.frame(width: 100, height: 40).id(\"strip\")"),
                             context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 100, height: 40), trust: .app)
-        let strip = try XCTUnwrap(view.element(id: "strip")), notch = InputEventStub(dy: -2)
-        (notch.hasPreciseScrollingDeltas, notch.locationInWindow) = (false, CGPoint(x: 50, y: 20))
+        let strip = try XCTUnwrap(view.element(id: "strip")), notch = InputEventStub(dy: -2, precise: false, over: CGPoint(x: 50, y: 20))
         XCTAssertTrue(view.holdsWheel(notch))
         strip.scrollOffset.x = strip.furthestScrollOffset
         XCTAssertFalse(view.holdsWheel(notch))

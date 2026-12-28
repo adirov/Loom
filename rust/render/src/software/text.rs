@@ -1,10 +1,10 @@
 use super::{
-    Affine, BoxShape, Edges, Error, Frame, PaintError, Painter, PictureLayer, Quad, bgra, packed,
+    BoxShape, Edges, Error, Frame, PaintError, Painter, PictureLayer, Quad, bgra, packed,
 };
 use crate::{
     list::{MAX_COMMANDS, TextLine, frame_ok},
     page_text::{
-        BlockPart, QuoteBox, TextBackground, TextLayer, between_pixels, field_clip, icon_clip,
+        BlockPart, QuoteBox, TextBackground, TextLayer, field_clip, icon_clip,
     },
     quote_bar,
     selection_shape::{self, Step},
@@ -19,18 +19,6 @@ fn faded(color: u32, opacity: f64) -> u32 {
     }
     let alpha = (f64::from(color & 255) / 255. * opacity * 255.).round() as u32;
     color & !255 | alpha
-}
-
-fn text_box(frame: Frame, radii: [f32; 4], color: u32) -> Quad {
-    Quad {
-        shape: BoxShape {
-            frame,
-            radii,
-            smooth: false,
-        },
-        color,
-        ..Default::default()
-    }
 }
 
 fn block_contour(path: &mut Vec<Element>, frame: Frame, part: BlockPart) {
@@ -128,6 +116,23 @@ pub trait GlyphSource {
 }
 
 impl Painter<'_> {
+    fn edges(&self, frame: Frame) -> Edges {
+        Edges::frame(self.moved.bounds(frame)).device(self.scale, false)
+    }
+
+    fn text_box(&self, frame: Frame, radii: [f32; 4], color: u32) -> Quad {
+        let scale = self.moved.magnitude();
+        Quad {
+            shape: BoxShape {
+                frame: self.moved.bounds(frame),
+                radii: radii.map(|radius| (f64::from(radius) * scale) as f32),
+                smooth: false,
+            },
+            color,
+            ..Default::default()
+        }
+    }
+
     pub(super) fn text(
         &self,
         image: &mut PictureLayer,
@@ -142,12 +147,6 @@ impl Painter<'_> {
             return Err(Unsupported("text"));
         }
         let resources = self.runtime.resources;
-        if resources
-            .layout()
-            .is_some_and(|layout| between_pixels(layout, layer, frame, self.scale))
-        {
-            return Err(Unsupported("text between pixels"));
-        }
         let entry = match resources.text_layer(layer) {
             Some(cached) => cached?,
             None => TextLayer {
@@ -180,7 +179,7 @@ impl Painter<'_> {
             if bounds.width == 0. || bounds.height == 0. {
                 return Ok(());
             }
-            clip = clip.intersect(Edges::frame(bounds).device(self.scale, false));
+            clip = clip.intersect(self.edges(bounds));
         }
         let cost = entry.lines.len()
             + entry.backgrounds.len()
@@ -202,14 +201,14 @@ impl Painter<'_> {
                 x: bounds.x + shift,
                 ..bounds
             };
-            words = words.intersect(Edges::frame(bounds).device(self.scale, false));
+            words = words.intersect(self.edges(bounds));
         }
         if !entry.backgrounds.is_empty() {
             self.backgrounds(image, entry.backgrounds, false, layer.opacity, words)?;
         }
         for mut line in entry.lines.iter().copied() {
             line.opacity *= layer.opacity as f32;
-            self.line(image, line, words)?;
+            self.line(image, line.transformed(self.moved)?, words)?;
         }
         if !entry.backgrounds.is_empty() {
             self.backgrounds(image, entry.backgrounds, true, layer.opacity, words)?;
@@ -257,8 +256,10 @@ impl Painter<'_> {
         if !clip.positive() || opacity <= 0. || color[3] <= 0. {
             return Ok(());
         }
-        let mut transform = Affine::IDENTITY;
+        let mut transform = self.moved;
         if self.transformed {
+            transform.tx *= self.scale;
+            transform.ty *= self.scale;
             let mut parent = self.behind;
             while let Some(group) = parent {
                 transform = transform.then(group.place);
@@ -273,14 +274,7 @@ impl Painter<'_> {
         for (index, word) in visible.enumerate() {
             specks(word, index as u64 + 1, rate, time, |x, y, alpha| {
                 remaining = remaining.checked_sub(1).ok_or(Error::Limit)?;
-                let part = Edges::frame(Frame {
-                    x,
-                    y,
-                    width: SIDE,
-                    height: SIDE,
-                })
-                .device(self.scale, false)
-                .intersect(clip);
+                let part = self.edges(Frame { x, y, width: SIDE, height: SIDE }).intersect(clip);
                 if !part.positive() {
                     return Ok(());
                 }
@@ -320,13 +314,13 @@ impl Painter<'_> {
             .and_then(|layout| icon_clip(layout, layer, images, entry.icons));
         let clipped = |at, clip: Edges| match &bounds {
             Some((range, rect)) if range.contains(&at) => {
-                clip.intersect(Edges::frame(*rect).device(self.scale, false))
+                clip.intersect(self.edges(*rect))
             }
             _ => clip,
         };
         let pictures = |image: &mut PictureLayer, range: std::ops::Range<usize>, clip| {
             for at in range {
-                let mut picture = images[at];
+                let mut picture = images[at].transformed(self.moved);
                 if !picture.valid() {
                     return Err(Error::Geometry.into());
                 }
@@ -355,14 +349,9 @@ impl Painter<'_> {
             mark.color = faded(mark.color, layer.opacity);
             let area = clipped(images.len() + index, clip);
             if mark.color & 255 != 0 && area.positive() {
-                mark.draw(Affine::IDENTITY, |list| {
+                mark.draw(self.moved, |list| {
                     list.validate()?;
-                    Painter {
-                        list,
-                        shades: None,
-                        ..*self
-                    }
-                    .draw(image, list.commands, area)
+                    self.listing(list).draw(image, list.commands, area)
                 })?;
             }
         }
@@ -385,12 +374,12 @@ impl Painter<'_> {
             clip.bottom,
         ]));
         let place = Place {
-            a: self.scale,
+            a: self.moved.a * self.scale,
             b: 0.,
             c: 0.,
-            d: self.scale,
-            tx: 0.,
-            ty: 0.,
+            d: self.moved.d * self.scale,
+            tx: self.moved.tx * self.scale,
+            ty: self.moved.ty * self.scale,
         };
         ink.fill(
             &Outline::Path {
@@ -430,7 +419,7 @@ impl Painter<'_> {
                 continue;
             }
             if mark.block.is_none() {
-                self.quad(image, text_box(mark.frame, [mark.radius; 4], color), clip)?;
+                self.quad(image, self.text_box(mark.frame, [mark.radius; 4], color), clip)?;
             } else {
                 path.clear();
                 for part in group {
@@ -459,7 +448,7 @@ impl Painter<'_> {
             }
             self.quad(
                 image,
-                text_box(frame, [3.; 4], packed(quote.fill, opacity)),
+                self.text_box(frame, [3.; 4], packed(quote.fill, opacity)),
                 clip,
             )?;
             if let Some(header) = quote.header {
@@ -469,7 +458,7 @@ impl Painter<'_> {
                 };
                 self.quad(
                     image,
-                    text_box(top, [3., 3., 0., 0.], packed(header, opacity)),
+                    self.text_box(top, [3., 3., 0., 0.], packed(header, opacity)),
                     clip,
                 )?;
             }
@@ -477,16 +466,17 @@ impl Painter<'_> {
                 width: quote_bar::WIDTH,
                 ..frame
             };
-            let edge = clip.intersect(Edges::frame(bar).device(self.scale, false));
+            let edge = clip.intersect(self.edges(bar));
             if !edge.positive() {
                 continue;
             }
             self.quad(
                 image,
-                text_box(frame, [3.; 4], packed(quote.bar.color, opacity)),
+                self.text_box(frame, [3.; 4], packed(quote.bar.color, opacity)),
                 edge,
             )?;
-            let visible = (clip.top / self.scale - bar.y)..(clip.bottom / self.scale - bar.y);
+            let [first, last] = [clip.top, clip.bottom].map(|edge| (edge / self.scale - self.moved.ty) / self.moved.d - bar.y);
+            let visible = first..last;
             quote.bar.stripes_in(bar, 3., visible, |ink, points| {
                 *remaining = remaining.checked_sub(1).ok_or(Error::Limit)?;
                 if let Some((&start, rest)) = points.split_first() {

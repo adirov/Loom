@@ -197,7 +197,7 @@ fn is_emoji_modifier_base(scalar: char) -> bool {
         .is_ok()
 }
 
-pub(crate) fn glyph_count(text: &str) -> Option<usize> {
+pub fn glyph_count(text: &str) -> Option<usize> {
     if super::text::utf16_count(text) > 4096 {
         return None;
     }

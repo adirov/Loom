@@ -979,9 +979,8 @@ impl Screen<'_> {
                 }
                 Some((i, self.prop(i, PropKey::OnMenu)?.action?))
             });
-            let Some((owner, action)) =
-                owner.filter(|(i, _)| !self.ancestors(*i).any(|p| self.flag(p, PropKey::Busy)))
-            else {
+            // An explicit test menu remains available while its owner is busy, unlike a tap.
+            let Some((owner, action)) = owner else {
                 return Err(format!(
                     "cannot open the menu of #{id}: neither it nor a view around it has .onMenu {{ … }}"
                 ));

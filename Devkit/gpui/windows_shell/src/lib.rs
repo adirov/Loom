@@ -2,12 +2,14 @@
 
 mod pictures;
 pub mod assistive;
+pub mod caption;
 pub mod fault;
 #[cfg(feature = "device-loss")]
 pub mod graphics;
 pub mod hello;
 pub mod passkey_creation;
 pub mod preview;
+mod quiet_hours;
 pub mod raw_input;
 pub mod resources;
 pub mod screen_share;
@@ -131,9 +133,16 @@ fn unrestricted(mode: Result<ToastNotificationMode>, state: Result<QUERY_USER_NO
     matches!((mode, state), (Ok(ToastNotificationMode::Unrestricted), Ok(QUNS_ACCEPTS_NOTIFICATIONS)))
 }
 
+fn notification_mode() -> Result<ToastNotificationMode> {
+    ToastNotificationManager::GetDefault()?.NotificationMode()
+}
+
+fn known(mode: Result<ToastNotificationMode>, quiet_hours: impl FnOnce() -> Option<ToastNotificationMode>) -> Result<ToastNotificationMode> {
+    mode.or_else(|error| quiet_hours().ok_or(error))
+}
+
 pub fn toasts_unrestricted() -> bool {
-    let mode = ToastNotificationManager::GetDefault().and_then(|manager| manager.NotificationMode());
-    unrestricted(mode, unsafe { SHQueryUserNotificationState() })
+    unrestricted(known(notification_mode(), quiet_hours::mode), unsafe { SHQueryUserNotificationState() })
 }
 
 fn item(path: &str) -> Result<IShellItem> {
@@ -224,6 +233,7 @@ pub fn show_share(window: u64) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::Foundation::E_NOINTERFACE;
 
     #[test]
     fn toasts_are_unrestricted_only_when_the_mode_and_the_shell_both_say_so() {
@@ -232,5 +242,22 @@ mod tests {
         let pairs = modes.iter().flat_map(|mode| states.iter().map(move |state| (mode.clone(), state.clone())));
         let free: Vec<_> = pairs.filter(|(mode, state)| unrestricted(mode.clone(), state.clone())).collect();
         assert_eq!(free, [(Ok(ToastNotificationMode::Unrestricted), Ok(QUNS_ACCEPTS_NOTIFICATIONS))]);
+    }
+
+    #[test]
+    fn a_windows_without_a_notification_mode_answers_from_its_quiet_hours() {
+        let missing = || Err(E_NOINTERFACE.into());
+        for mode in (0..3).map(ToastNotificationMode) {
+            assert_eq!(known(missing(), || Some(mode)), Ok(mode));
+            assert_eq!(known(Ok(mode), || None), Ok(mode));
+        }
+        assert_eq!(known(missing(), || None), missing());
+    }
+
+    #[test]
+    fn the_quiet_hours_are_the_notification_mode() {
+        if let (Some(quiet), Ok(mode)) = (quiet_hours::mode(), notification_mode()) {
+            assert_eq!(quiet, mode);
+        }
     }
 }

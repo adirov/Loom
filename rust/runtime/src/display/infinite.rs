@@ -1,10 +1,11 @@
 use super::motion::FRAME;
-use super::outline::Tracer;
+use super::outline::{Tracer, Traces};
 use super::scene::Pen;
 use super::{Cap, Join, Rgba, Step, Stroke, View};
 use crate::layout::style::Input;
 use crate::model::Frame;
 use loom_motion::policy::PausedLoop;
+use loom_vectors::path::Path;
 use std::f64::consts::PI;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -12,6 +13,55 @@ pub(super) struct Ring {
     progress: Option<f64>,
     width: Option<f64>,
     inset: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Endless {
+    frame: Frame,
+    radius: f64,
+    cycle: f64,
+    ahead: f64,
+}
+
+impl Endless {
+    pub const EVERY: f64 = FRAME;
+
+    pub(super) fn after(self, start: f64) -> Self {
+        Self { ahead: self.ahead - start, ..self }
+    }
+
+    pub fn path(&self, time: f64) -> Option<Path> {
+        let time = time + self.ahead;
+        let [start, end] = around(turn(time), sweep_at(time - self.cycle));
+        is_shown(start, end).then(|| self.trace(start, end))?
+    }
+
+    pub fn whole(&self) -> Option<Path> {
+        self.trace(0., 2. * PI)
+    }
+
+    fn trace(&self, start: f64, end: f64) -> Option<Path> {
+        Traces::path(|tracer| arc_path(self.frame, self.radius, start, end, tracer))
+    }
+}
+
+fn is_shown(start: f64, end: f64) -> bool {
+    (end - start).abs() > 0.001
+}
+
+fn turn(time: f64) -> f64 {
+    let [from, to, period, _] = TURN;
+    from + (to - from) * ((time % period) / period) - PI / 2.
+}
+
+fn sweep_at(time: f64) -> [f64; 2] {
+    let cycle = 2. * TURN[3];
+    let phase = ease((time % cycle) / cycle) * 2.;
+    [(phase - 1.).max(0.), phase.min(1.)]
+}
+
+fn around(top: f64, [start, end]: [f64; 2]) -> [f64; 2] {
+    [top + start * 2. * PI, top + end * 2. * PI]
 }
 
 impl Ring {
@@ -34,6 +84,13 @@ impl Ring {
         [radius.max(0.), width, self.progress.unwrap_or(-1.)]
     }
 
+    /// Starts and advances the clock of a ring that is not drawn, as Swift does for a ring under an empty clip.
+    pub(super) fn tick(self, view: View, time: Option<f64>, paused: bool, pen: &mut Pen<'_>) {
+        if let Some(motion) = pen.ring(view) {
+            motion.arc(self, time, paused);
+        }
+    }
+
     pub(super) fn draw(
         self,
         view: View,
@@ -45,18 +102,19 @@ impl Ring {
     ) {
         let Some(motion) = pen.ring(view) else { return };
         let (start, end, wake) = motion.arc(self, time, paused);
+        let (cycle, ahead) = (motion.cycle, motion.elapsed);
         let [radius, width, _] = self.geometry(bounds);
         if !(radius > 0. && width > 0. && color[3] > 0.) {
             return;
         }
-        let shown = (end - start).abs() > 0.001;
+        let shown = is_shown(start, end);
         if pen.native_cycle() {
             if !shown {
                 pen.put(Step::Control { kind: crate::layout::tree::Kind::InfiniteProgress, frame: bounds });
                 return;
             }
         } else if let Some(seconds) = wake {
-            if shown && self.progress.is_none() { pen.endless(seconds) } else { pen.again(seconds) }
+            if shown && self.progress.is_none() { pen.arc(Endless { frame: bounds, radius, cycle, ahead }, seconds) } else { pen.again(seconds) }
         }
         if !shown {
             return;
@@ -173,10 +231,8 @@ impl Motion {
             });
             self.style = Some(style);
         }
-        let [turn, end, period, half] = TURN;
-        let top = turn + (end - turn) * ((time % period) / period) - PI / 2.;
         let mut wake = now.filter(|_| !paused).map(|_| FRAME);
-        let (start, end) = if let Some(sweep) = &mut self.sweep {
+        let shares = if let Some(sweep) = &mut self.sweep {
             if now.is_none() || paused {
                 sweep.from = sweep.to;
             }
@@ -185,13 +241,12 @@ impl Motion {
             } else if sweep.to == 0. || sweep.to == 1. {
                 wake = None;
             }
-            (0., sweep.value(time))
+            [0., sweep.value(time)]
         } else {
-            let cycle = 2. * half;
-            let phase = ease(((time - self.cycle) % cycle) / cycle) * 2.;
-            ((phase - 1.).max(0.), phase.min(1.))
+            sweep_at(time - self.cycle)
         };
-        (top + start * 2. * PI, top + end * 2. * PI, wake)
+        let [start, end] = around(turn(time), shares);
+        (start, end, wake)
     }
 }
 
@@ -240,7 +295,7 @@ mod tests {
             assert_eq!(scene.wake, None);
             ring.draw(view, bounds, ink, Some(6.), false, &mut scene.pen(0, 0));
             assert!(matches!(scene.commands.as_slice(), [c] if matches!(c.step, Step::Path { .. })));
-            assert_eq!(scene.wake, Some(FRAME));
+            assert_eq!((scene.wake, scene.next_wake()), (None, Some(FRAME)));
         }
     }
 }

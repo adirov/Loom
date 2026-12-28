@@ -11,8 +11,6 @@ public struct LoomMetrics {
     public var idleLayout: Double = 0
     public var idleRender: Double = 0
     public var idlePasses = 0
-    public var idlePassesOver2ms = 0
-    public var idlePassesOver4ms = 0
     public var idleRenders = 0
     public var measures = 0
     public var evaluations = 0

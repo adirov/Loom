@@ -216,6 +216,10 @@ impl Keyframes {
         self.matrices.is_some()
     }
 
+    pub(super) fn commit_delay(&self) -> f64 {
+        if self.options.since.is_some() || self.options.is_global { 0. } else { self.options.delay.max(0.) }
+    }
+
     pub(super) fn plays_plainly(&self) -> bool {
         self.simple_tracks && !self.keeps_awake
             && self.path.as_ref().is_none_or(|path| path.segments.covers_all())
@@ -619,6 +623,15 @@ impl Playing {
 
     pub fn goes_as(&self, other: &Self) -> bool {
         self.clock == other.clock && self.pause == other.pause && (Arc::ptr_eq(&self.source, &other.source) || self.source == other.source)
+    }
+
+    pub(super) fn media_start(&self) -> Option<f64> {
+        let options = &self.source.options;
+        if let Some(since) = options.since {
+            let origin = since - self.media_offset + options.delay - options.offset;
+            return (self.clock.origin() == origin).then_some(since + options.delay - options.offset);
+        }
+        (!options.is_global && options.delay == 0. && options.offset == 0. && self.pause == PausedLoop::default()).then_some(0.)
     }
 
     pub fn timing(&self) -> [f64; 4] {

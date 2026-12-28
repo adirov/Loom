@@ -1867,6 +1867,10 @@ name = "loom-audio-mixer"
 version = "0.1.0"
 
 [[package]]
+name = "loom-audio-payload"
+version = "0.1.0"
+
+[[package]]
 name = "loom-bridge"
 version = "0.1.0"
 dependencies = [
@@ -1875,6 +1879,7 @@ dependencies = [
  "loom-aseprite-import",
  "loom-asset-values",
  "loom-audio-mixer",
+ "loom-audio-payload",
  "loom-charts",
  "loom-code-editor",
  "loom-compiler",

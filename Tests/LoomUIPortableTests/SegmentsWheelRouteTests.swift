@@ -84,9 +84,7 @@ final class SegmentsWheelRouteTests: XCTestCase {
     }
 
     func testAMouseWheelAsksTheStripForEachEvent() {
-        let event = InputEventStub(dx: 6)
-        event.eventModifiers = .shift
-        XCTAssertNil(send(event))
+        XCTAssertNil(send(InputEventStub(dx: 6, modifiers: .shift)))
         XCTAssertEqual(strip?.shifts, [true])
         strip?.accepts = false
         XCTAssertEqual(send(InputEventStub(dy: 6))?.count, 0)

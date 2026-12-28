@@ -64,9 +64,7 @@ final class ViewPluginTests: XCTestCase {
     }
 
     private func event(_ kind: LoomEventKind, _ x: CGFloat = 30, _ y: CGFloat = 50, dy: CGFloat = 0, key: UInt16 = 0) -> InputEventStub {
-        let event = InputEventStub(dy: dy)
-        (event.eventKind, event.eventWindow, event.locationInWindow, event.keyCode) = (kind, window, CGPoint(x: x, y: y), key)
-        return event
+        InputEventStub(kind, in: window, at: CGPoint(x: x, y: y), dy: dy, key: key)
     }
 
     func testAPluginHearsTheWheelAfterTheHostAndBeforeTheDocument() throws {

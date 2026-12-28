@@ -110,9 +110,14 @@ public final class LoomScenePlugin: LoomPage3D {
         self.view = view
         self.index = index
         let doc = view.runtime.document
+#if os(macOS)
+        let nativeSceneAvailable = !Loom3D.headless
+#else
+        let nativeSceneAvailable = false
+#endif
         usesPageScene = view.presentsPageScenes && (view.trust == .app || !doc.uses(.panel3d)) &&
             !doc.handlers.contains { $0.name == "animationEvent" } &&
-            (view.models != nil || view.trust == .app && Loom3D.modelLoader != nil || !LoomSceneDocument.usesFiles(doc))
+            !LoomSceneDocument.routesToNativeMetal(doc, nativeSceneAvailable: nativeSceneAvailable)
         usesPanels = !usesPageScene && index == 0 && doc.uses(.panel3d)
         hostsSeveralScenes = !usesPageScene && index == 0 && LoomSceneDocument.hostsSeveralScenes(doc)
         gameKeys = LoomGameKeys(doc, hearsKeyUp: false)

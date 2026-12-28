@@ -2,6 +2,7 @@ import argparse
 import json
 import random
 import re
+import shutil
 import subprocess
 import sys
 from collections import Counter
@@ -175,6 +176,12 @@ def documents(folders):
         yield from files
 
 
+def server_command(binary, options):
+    executable = shutil.which(binary)
+    command = [executable] if executable else binary.split()
+    return [*command, "lsp", *options]
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description="Compare the answers of two language servers on whole documents")
     p.add_argument("swift")
@@ -187,7 +194,7 @@ if __name__ == "__main__":
     args = p.parse_args()
     paths = list(documents(args.documents))
     result = Comparison(args.shown)
-    clients = [Client([*binary.split(), "lsp", *args.option]) for binary in (args.swift, args.rust)]
+    clients = [Client(server_command(binary, args.option)) for binary in (args.swift, args.rust)]
     for client in clients:
         client.ask("initialize", {})
     for path in paths:

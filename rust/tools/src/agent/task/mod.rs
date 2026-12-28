@@ -295,13 +295,9 @@ impl<'a> Task<'a> {
         }
         let folder = self.file.parent().unwrap_or(self.file);
         let name = self.file.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        let mut text = files::module(folder, name, None)
+        self.source = files::module(folder, name, None)
             .map_err(|_| "Save any draft first and select a screen with source")?
             .text;
-        if text.starts_with('\u{feff}') {
-            text.remove(0);
-        }
-        self.source = text;
         let goal = Goal::new(request.goal, request.element)?;
         if request.variants.len() > 12 {
             return Err("Use at most twelve candidate variants".into());

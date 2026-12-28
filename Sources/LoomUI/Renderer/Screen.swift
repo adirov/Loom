@@ -53,7 +53,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func drawRustPage(_ size: CGSize, scale: Double, time: Double, canvas: Canvas) -> Bool {
-        (drawsRustPage, rustPagePlace, rustPageTime) = (false, nil, nil)
+        (drawsRustPage, rustPagePlace, rustPageTime, painter.wake) = (false, nil, nil, nil)
         guard RustHostedPage.isOn else { return false }
         guard !isSecret, !isShielded, !isHeldFromCapture(), !painter.leavesOutProtected,
               secretInputs.isEmpty, type.secrets.isEmpty, !holdsOldSecrets else { return fallback("protected surface") }
@@ -100,6 +100,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             scenes.finish(moving: hostedPage.isMoving)
         }
         if let hostedPage, hostedPage.isMoving { redraw() }
+        if let pointer, cursorChecks.isDue(at: pointer, time: time, drawsAgainSoon: hostedPage?.isMoving == true) { followCursor(pointer) }
         drawnDue = clock.next
         if let drawnDue { RenderWindows.current.wake(after: max(0, drawnDue - time)) }
         return true
@@ -109,17 +110,18 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     func hostedPointer(_ events: [[Value]], at p: CGPoint, modifiers: UInt32) -> Bool {
         if rustHoldsRow, runtime.hasPendingChanges { hostedPage?.follow(runtime) }
         guard drawsRustPage, !swipePress, let data = hostedPage?.send(events, at: p, modifiers: modifiers), data.count > 9 else { return false }
-        let number = { (start: Int) in (0..<4).reduce(UInt32(0)) { $0 | UInt32(data[start + $1]) << (8 * $1) } }
-        let end = 9 + 5 * Int(number(5))
-        guard end <= data.count else { return false }
-        for index in stride(from: 9, to: end, by: 5) where data[index] == 4 && !hearsSwiftPointer {
-            let kind = number(index + 1)
-            shownCursor = .some(kind == .max ? nil : kind)
-            RenderWindows.current.show(cursor: pointerCursorKind)
-        }
+        let end = 9 + 5 * (0..<4).reduce(0) { $0 | Int(data[5 + $1]) << (8 * $1) }
         guard end < data.count else { return false }
         redraw()
         return data[end] == 2 && receiveRust(data, at: end + 1)
+    }
+
+    private func followCursor(_ p: CGPoint) {
+        guard drawsRustPage, !swipePress, let shape = hostedPage?.cursor(at: p, pointsAtButtons: LoomView.buttonPointer) else { return }
+        let asksSwift = shape.asksSwift || pointerCursor != nil || heldCursor != nil
+        if asksSwift { wakeHostedPage() }
+        shownCursor = .some(asksSwift ? cursor(at: p) : shape.kind)
+        RenderWindows.current.show(cursor: pointerCursorKind)
     }
 
     private func hostedMove(_ p: CGPoint, held: Bool, modifiers: UInt32) -> Bool {
@@ -128,7 +130,9 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             hostedPointer(!rustHoldsRow && reorder?.drag.isActive == true ? [[.int(7)]] : [[.int(6), x, y, .double(Double(dragThreshold))]], at: p, modifiers: modifiers)
             return false
         }
-        hostedPointer([[.int(2), x, y, .null, .bool(false)], [.int(20), x, y, .bool(LoomView.buttonPointer)]], at: p, modifiers: modifiers)
+        heldCursor = nil
+        hostedPointer([[.int(2), x, y, .null, .bool(false)]], at: p, modifiers: modifiers)
+        followCursor(p)
         guard drawsRustPage, hostedPage != nil, reorder == nil, !hearsSwiftPointer else { return false }
         pointer = p
         return true
@@ -141,9 +145,10 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         hoverAfterScroll(p)
     }
 
-    private func lookAfterRustScroll(_ p: CGPoint) {
+    func lookAfterRustScroll(_ p: CGPoint) {
         let x = Value.double(Double(p.x)), y = Value.double(Double(p.y))
-        hostedPointer([[.int(2), x, y, .null, .bool(true)], [.int(20), x, y, .bool(LoomView.buttonPointer)]], at: p, modifiers: scrollModifiers)
+        hostedPointer([[.int(2), x, y, .null, .bool(true)]], at: p, modifiers: scrollModifiers)
+        followCursor(p)
         let inSwift = hearsSwiftPointer
         if !inSwift { pointer = p }
         guard inSwift || hostingView?.followsScroll == true else { return }
@@ -264,6 +269,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     @discardableResult func hostedPointer(_ events: [[Value]], at p: CGPoint, modifiers: UInt32) -> Bool { false }
     private func hostedMove(_ p: CGPoint, held: Bool, modifiers: UInt32) -> Bool { false }
     private func hoverAfterRustChange() {}
+    func lookAfterRustScroll(_ p: CGPoint) {}
     func stopRustWheel() {}
     @discardableResult func endRustWheel(_ phase: Int, velocity: CGPoint = .zero) -> Bool { false }
     #endif
@@ -1050,6 +1056,8 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return (session.engine.size(root, CGSize(width: width, height: .infinity)).height, list)
     }
 
+    private(set) weak var fittedList: Element?
+
     public func fitList(in room: CGSize, inset: CGFloat, scale: Double, time: Double) -> (root: Element, list: Element?) {
         if !shown {
             clock.join(at: time)
@@ -1063,6 +1071,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let viewport = CGSize(width: room.width, height: shown ? size.height : room.height)
         let root = layout(in: viewport)
         let (list, changed) = session.insetTopLists(by: inset) { window($0).apply(.zero).y < 1 }
+        fittedList = list
         return (changed && list != nil ? layout(in: viewport) : root, list)
     }
 
@@ -3497,7 +3506,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         refresh(field)
     }
 
-    private func clearQueries() -> Bool {
+    func clearQueries() -> Bool {
         let grown = type.grown
         guard !grown.isEmpty else { return false }
         type.grown = []

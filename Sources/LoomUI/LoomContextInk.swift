@@ -357,45 +357,29 @@ public final class LoomContextInk {
         return LoomMarkdown.parse(style.text, bold: style.markdown != LoomMarkdown.linksOnly).string != style.text
     }
 
-    private final class InkMeasurer: TextMeasurer {
-        let system: TextSystem
-
-        init(_ system: TextSystem) {
-            self.system = system
-        }
-
-        func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize {
-            guard element.style.lineLimit == 1 else { return system.measureText(element, maxWidth: maxWidth) }
-            let text = LoomContextInk.label(element.style, font: system.cachedFont(element.effectiveFont))
-            return text.singleLine(maxWidth: min(maxWidth, .greatestFiniteMagnitude))?.size ?? .zero
-        }
-
-        func imageSize(_ element: Element) -> CGSize { system.imageSize(element) }
-        func firstBaseline(_ element: Element) -> CGFloat? { system.firstBaseline(element) }
-        func textBrokeLines(_ element: Element) -> Bool? { system.textBrokeLines(element) }
-    }
-
     let runtime: LoomRuntime
     private let textSystem = TextSystem(theme: .light)
-    private lazy var layout = LoomHostLayout(measurer: textSystem)
+    private var resources = 0
     private let displayList = DisplayList()
 
     public init(document: Document, trust: LoomTrust) {
         LoomAccessibilityDisplay.installMotionSource()
-        runtime = LoomRuntime(document: document, libraries: .standard, trust: trust)
-        layout.fractionalFrames = true
+        runtime = LoomRuntime(document: document.withoutBehaviour(), libraries: .standard, trust: trust, openSession: { [textSystem] in LoomRustSession($0, text: textSystem) })
+        runtime.restoreDeferredFlush()
     }
 
     public func prepare(state: [String: Value], size: CGSize, theme: LoomTheme, fonts: [String: LoomFont], labels: [String: LoomCoreTextBackend.Label] = [:]) {
         let resolved = resolve(state: state, theme: theme, fonts: fonts)
         let refonts = !textSystem.theme.sameFonts(resolved)
-        for element in textSystem.themedImagesResized(under: resolved) { element.invalidateLayout() }
+        if refonts || resolved.images != nil || textSystem.theme.images != nil || resolved.icons != nil || textSystem.theme.icons != nil || resolved.imageScale != textSystem.theme.imageScale { resources &+= 1 }
         textSystem.theme = resolved
         if refonts {
             textSystem.reset()
             runtime.invalidateAllLayout()
         }
-        guard layout.placePage(runtime, in: size) else { return }
+        let surface: [Value] = [.double(size.width), .double(size.height), .int(0), .int(1), .double(textSystem.scale), .int(0), .null, .int(resources)]
+        guard let page = runtime.pageSession as? LoomRustSession, page.render(surface, []),
+              var reader = page.handle?.observe([.string("openingFrames")]), LoomRustPage.adoptFrame(runtime.root, &reader), reader.isAtEnd else { return }
         let textSystem = textSystem
         displayList.prepare(root: runtime.root, theme: resolved, labels: labels, font: { textSystem.cachedFont($0) })
     }

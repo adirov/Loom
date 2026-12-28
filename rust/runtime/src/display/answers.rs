@@ -4,6 +4,7 @@ use super::motion::{FRAME, Stage};
 use super::theme::Ink;
 use crate::builtins::color::Color;
 use crate::controls::Point;
+use crate::identity::InstanceId;
 use crate::layout::page::{PageLayout, input};
 use crate::layout::tree::{Kind, NIL};
 use crate::model::Value;
@@ -199,13 +200,10 @@ impl Answers {
         still: bool,
         scales: bool,
     ) {
-        self.release(time);
+        let held = next.filter(|_| scales);
+        self.hold(held.and_then(|(e, style)| Some((e, style.pressed_scale()?))), time, still);
         self.end_ripple(time);
-        if let Some((e, style)) = next.filter(|_| scales) {
-            if let Some(scale) = style.pressed_scale() {
-                self.resize(e, Some(scale), time, still);
-                self.down = Some((e, still));
-            }
+        if let Some((e, style)) = held {
             if style.takes_ripple()
                 && let (Some(center), Some(size)) = (point, size)
             {
@@ -213,6 +211,15 @@ impl Answers {
             }
         }
         (self.press, self.is_due) = (next, true);
+    }
+
+    fn hold(&mut self, next: Option<(u32, f64)>, time: f64, still: bool) {
+        self.release(time);
+        if let Some((e, scale)) = next {
+            self.resize(e, Some(scale), time, still);
+            self.down = Some((e, still));
+        }
+        self.is_due = true;
     }
 
     fn resize(&mut self, element: u32, pressed: Option<f64>, time: f64, still: bool) {
@@ -383,6 +390,16 @@ impl PageLayout {
             });
             self.answers.press(next, point, size, time, still, scales);
         }
+        Ok(())
+    }
+
+    pub(crate) fn hold_for_host(&mut self, session: &Session<'_>, id: Option<InstanceId>, time: f64, still: bool) -> Result<()> {
+        self.ensure_by_identity();
+        let next = match id.and_then(|id| self.live(id)) {
+            Some(e) => self.answer_style(session, e)?.pressed_scale().map(|scale| (e, scale)),
+            None => None,
+        };
+        self.answers.hold(next, time, still);
         Ok(())
     }
 

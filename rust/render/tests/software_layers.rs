@@ -226,15 +226,6 @@ fn a_vector_flips_only_in_a_right_to_left_layout() {
     }
 }
 
-#[test]
-fn posed_text_is_refused_before_resolving_lines() {
-    let body = r#"Text("A").offset(x: 12, y: 8)"#;
-    assert_eq!(
-        draw(body, 1, false).err(),
-        Some(PaintError::Unsupported("turned text"))
-    );
-}
-
 fn check_hosted_turn(with_fill: bool) {
     for scale in [1, 2] {
         let parent = page(

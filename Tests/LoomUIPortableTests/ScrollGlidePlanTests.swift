@@ -81,10 +81,8 @@ final class ScrollGlidePlanTests: XCTestCase {
     }
 
     func testWheelDistanceUsesLinesForACoarseWheel() {
-        let event = InputEventStub(dy: -2)
-        XCTAssertEqual(LoomLayerScrolling.wheelDistance(event), 2)
-        event.hasPreciseScrollingDeltas = false
-        XCTAssertEqual(LoomLayerScrolling.wheelDistance(event), 48)
+        XCTAssertEqual(LoomLayerScrolling.wheelDistance(InputEventStub(dy: -2)), 2)
+        XCTAssertEqual(LoomLayerScrolling.wheelDistance(InputEventStub(dy: -2, precise: false)), 48)
         XCTAssertEqual(LoomLayerScrolling.wheelDistance(InputEventStub(dx: -7), strip: nil), 0)
     }
 

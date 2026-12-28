@@ -308,6 +308,7 @@ pub(super) fn slide(scroll: Input<'_>, distance: Input<'_>) -> Option<Option<(u3
 pub(super) fn press_handler(event: Control<'_>) -> Option<Control<'static>> {
     match event {
         Control::ClickPress { point, .. } => Some(Control::PressHandlerBegin { point, replacing: true }),
+        Control::DoubleTap { point, clicks } if clicks >= 2 => Some(Control::PressHandlerEnd { point: Some(point) }),
         Control::Release { point, .. } => Some(Control::PressHandlerEnd { point: Some(point) }),
         Control::CancelPress => Some(Control::PressHandlerEnd { point: None }),
         _ => None,
@@ -470,13 +471,8 @@ pub(crate) fn dispatch(id: u64, data: Option<&[u8]>) -> super::LoomBridgeAnswer 
                 }
                 return answer;
             }
-            let mut pointed = None;
             let mut events = Vec::with_capacity(rows.len() + 2);
             for &row in rows {
-                if let Some(&[Input::Int(20), x, y, Input::Bool(buttons)]) = list(row) {
-                    pointed = point(x, y).map(|at| (at, buttons));
-                    continue;
-                }
                 if let Some(&[Input::Int(19), way]) = list(row) {
                     if rows.len() != 1 {
                         return None;
@@ -557,9 +553,6 @@ pub(crate) fn dispatch(id: u64, data: Option<&[u8]>) -> super::LoomBridgeAnswer 
                     break;
                 }
                 can_retry_hover = false;
-            }
-            if let Some((at, buttons)) = pointed {
-                looks.push((4, live.page.cursor_kind_at(at, buttons).ok()?));
             }
             let mut w = frame::Writer(b"LPU1".to_vec());
             w.byte(consumed as u8)?;
@@ -1688,7 +1681,7 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
                     assert!(crate::free(answer.id));
                     !data.is_empty()
                 };
-                let hover = [List(&[Int(2), x, y, Null, Bool(kind == "wheel")]), List(&[Int(20), x, y, Bool(true)])];
+                let hover = [List(&[Int(2), x, y, Null, Bool(kind == "wheel")])];
                 if kind == "down" {
                     send(&hover);
                 }
@@ -1725,6 +1718,54 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
             assert!(crate::free(id));
         }
         assert_eq!(steps, expected_steps);
+    }
+
+
+    #[test]
+    fn qa_second_click_release_order_matches_swift_recording() {
+        use Input::{Bool, Double, Int, List, Null};
+
+        let presses = include_str!("../../../runtime/tests/fixtures/presses.txt");
+        let press_recording = include_str!("../../../runtime/tests/fixtures/presses-swift.txt");
+        let fields = include_str!("../../../runtime/tests/fixtures/press-fields.txt");
+        let field_recording = include_str!("../../../runtime/tests/fixtures/press-fields-swift.txt");
+        let mut failures = Vec::new();
+        for (document, recording, case, a, b) in [
+            (presses, press_recording, "a row with a button in it: two clicks on the button", 150., 140.),
+            (presses, press_recording, "a row with a button in it: two clicks on the row", 30., 140.),
+            (fields, field_recording, "a disabled text field in a row: two clicks", 20., 150.),
+        ] {
+            let fixture = recording.strip_prefix("# ").unwrap().split("\n# ")
+                .find(|group| group.lines().next()==Some(case)).unwrap();
+            let expected = fixture.lines().find(|line| line.starts_with("again ")).unwrap()
+                .split_once(" | ").unwrap().1.split_once(" | ").unwrap().0.to_owned();
+            let id = crate::page::host::tests::hosted(document.trim(), 0);
+            let surface = [Int(300), Int(300), Int(0), Int(1), Int(1), Int(0), Null, Int(1)];
+            let (x,y) = (Double(a),Double(b));
+            let send = |events: &[Input<'_>]| {
+                let packet = [List(&surface), List(&[]), List(&[x,y,Int(0)]), List(events)];
+                let reply=dispatch(id,Some(&[b"LPI1",&written(&packet)[..]].concat()));
+                assert_eq!(reply.state,crate::DONE,"{case}");
+                assert!(crate::free(reply.id));
+            };
+            let log = || crate::with_page_snapshot(id, |s| {
+                s.session.values().text(s.session.state()[0]).unwrap().to_owned()
+            }).unwrap();
+            send(&[List(&[Int(2), x, y, Null, Bool(false)])]);
+            send(&[List(&[Int(0),x,y,Int(1)])]);
+            send(&[List(&[Int(1),x,y,Null,Bool(false)])]);
+            let pre=log();
+            assert!(pre.contains("press(true")&&pre.contains("press(false"),"{case}: {pre}");
+            send(&[List(&[Int(0),x,y,Int(2)])]);
+            send(&[List(&[Int(6),x,y,Double(3.)])]);
+            send(&[List(&[Int(8),x,y,Int(2)]),List(&[Int(1),x,y,Null,Bool(false)])]);
+            let after=log();
+            let actual=after.strip_prefix(&pre).unwrap().strip_prefix(" ").unwrap();
+            println!("{case}: expected {expected:?}; actual {actual:?}");
+            assert!(crate::free(id));
+            if actual != expected { failures.push((case, actual.to_owned(), expected)); }
+        }
+        assert!(failures.is_empty(), "{failures:?}");
     }
 
     #[test]
@@ -1768,6 +1809,44 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
             assert!(crate::free(id));
         }
         assert_eq!(count, 59);
+    }
+
+    #[test]
+    fn a_dragged_row_and_a_cleared_token_field_are_reported_apart() {
+        use Input::{Int, Text};
+        let id = open(r#"state added = false
+        state query = "bob"
+        VStack(spacing: 0) {
+            for n in [0, 1] key n { Rect().frame(width: 200, height: 30) }.onMove {}
+            TokenField("", text: $query, tokens: added ? [["id": 1, "title": "Ann"]] : []).frame(width: 150, height: 40)
+        }"#);
+        let flags = || {
+            let answer = crate::page::motion(id);
+            let byte = find::<Vec<u8>>(answer.id).unwrap()[0];
+            assert!(crate::free(answer.id));
+            byte & 0b110_0000
+        };
+        asked(id, &[Int(0), Int(100), Int(15), Int(1)]);
+        asked(id, &[Int(6), Int(100), Int(45), Int(3)]);
+        assert_eq!(flags(), 32);
+        asked(id, &[Int(7)]);
+        assert_eq!(flags(), 0);
+        let cleared = || crate::page::queries::query(id, &[Text("cleared")]).unwrap();
+        assert_eq!(cleared(), 0u32.to_le_bytes());
+        {
+            let handle = find::<PageHandle>(id).unwrap();
+            let mut guard = handle.lock().unwrap();
+            let live = guard.as_mut().unwrap();
+            let size = loom_runtime::layout::box_model::Size { width: 10., height: 16. };
+            let answers = (0..8).map(|instance| ((instance, 1, 150f64.to_bits()), loom_runtime::layout::engine::TextAnswer { size, reusable: true }));
+            live.metrics.texts.insert("Ann".into(), answers.collect());
+            let added = loom_runtime::session::Event::Set(loom_runtime::model::SlotId(0), Input::Bool(true));
+            perform(live, live.surface, &[added], &[], Output::Advance).unwrap();
+        }
+        assert_eq!(flags(), 64);
+        assert_eq!(cleared()[..4], 1u32.to_le_bytes());
+        assert_eq!(flags(), 0);
+        assert!(crate::free(id));
     }
 
     #[test]
@@ -2277,6 +2356,66 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
     }
 
     #[test]
+    fn layers_of_the_app_reach_their_element_and_broken_ones_change_nothing() {
+        use loom_runtime::layout::tree::Kind;
+        let id = open("HStack { Media(\"one\").frame(width: 40, height: 40); Media(\"two\").frame(width: 40, height: 40) }");
+        let give = |layers: &[Input<'_>]| crate::page::queries::query(id, &[Input::Text("hostLayers"), Input::List(layers)]).is_some();
+        let held = || {
+            crate::with_page_snapshot(id, |s| {
+                let media = s.session.instances().iter().enumerate().filter(|(_, item)| item.kind == Kind::Media as u8);
+                media.map(|(at, _)| s.layout.host_layers(at as u32).map(|layers| layers.iter().map(|layer| (layer.opacity, layer.cuts.len())).collect::<Vec<_>>())).collect::<Vec<_>>()
+            })
+            .unwrap()
+        };
+        let ways = crate::with_page_snapshot(id, |s| {
+            let items = s.session.instances();
+            let media: Vec<_> = items.iter().filter(|item| item.kind == Kind::Media as u8).collect();
+            let root = items[media[0].parent.unwrap() as usize].node.0;
+            [0, 1, 7].map(|at: usize| [Input::Int(root.into()), Input::Int(0), Input::Null, Input::Int(media.get(at).map_or(1 << 20, |item| item.node.0.into())), Input::Int(0), Input::Null])
+        })
+        .unwrap();
+        let box_of = |side| [Input::Double(1.), Input::Double(2.), Input::Double(side), Input::Double(10.)];
+        let (place, broken, radii) = (box_of(20.), box_of(f64::INFINITY), [Input::Double(4.); 4]);
+        let shape = [Input::List(&place), Input::List(&radii), Input::Bool(true)];
+        let (picture, ink, blend) = ([Input::Int(3), Input::Int(9)], [Input::Double(0.5); 4], [Input::Int(5), Input::Bool(false)]);
+        let cuts = [Input::List(&shape); 2];
+        let layer = |opacity| {
+            [
+                Input::List(&picture), Input::Null, Input::Double(1.), Input::List(&ink), Input::Null, Input::List(&shape), Input::List(&place),
+                Input::List(&place), Input::Double(opacity), Input::Double(30.), Input::List(&blend), Input::List(&cuts),
+            ]
+        };
+        let (faint, strong) = (layer(0.25), layer(7.));
+        let own = [Input::List(&faint), Input::List(&strong)];
+        let entry = |at: usize| [Input::List(&ways[at]), Input::List(&own)];
+        let (first, second, gone) = (entry(0), entry(1), entry(2));
+        let shown = Some(vec![(0.25, 2), (1., 2)]);
+
+        assert!(give(&[Input::List(&second), Input::List(&gone)]));
+        assert_eq!(held(), [None, shown.clone()]);
+
+        let changes = [
+            (0, Input::Int(3)), (0, Input::List(&picture[..1])), (2, Input::Null), (2, Input::Double(f64::NAN)), (3, Input::List(&ink[..3])),
+            (5, Input::Null), (5, Input::List(&shape[..2])), (6, Input::List(&broken)), (7, Input::Null), (8, Input::Text("1")), (9, Input::Double(f64::INFINITY)),
+            (10, Input::Int(5)), (11, Input::Null), (11, Input::List(&place)),
+        ];
+        for (at, value) in changes {
+            let mut own = layer(1.);
+            own[at] = value;
+            assert!(!give(&[Input::List(&[Input::List(&ways[0]), Input::List(&[Input::List(&own)])])]), "{at} {value:?}");
+        }
+        assert!(!give(&[Input::List(&[Input::List(&ways[0]), Input::List(&[Input::List(&faint[..11])])])]));
+        assert!(!give(&[Input::List(&ways[0])]));
+        assert_eq!(held(), [None, shown.clone()]);
+
+        assert!(give(&[Input::List(&first)]));
+        assert_eq!(held(), [shown, None]);
+        assert!(give(&[]));
+        assert_eq!(held(), [None, None]);
+        assert!(crate::free(id));
+    }
+
+    #[test]
     fn a_time_picker_keeps_its_first_digit_when_a_view_comes_above_it() {
         let source = |handler| {
             format!(
@@ -2464,7 +2603,7 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
             let mut changes = &reply[5..];
             let looks = count(&mut changes);
             assert!(changes.len() > 5 * looks, "the list did not move by {dy}");
-            field_list_input(id, 100., 100., &[List(&[Int(2), p, p, Null, Bool(true)]), List(&[Int(20), p, p, Bool(false)])]).unwrap();
+            field_list_input(id, 100., 100., &[List(&[Int(2), p, p, Null, Bool(true)])]).unwrap();
             click_row(id, y);
             check_row(id, name, "", 0..0);
             type_in_row(id, word);

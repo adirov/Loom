@@ -582,7 +582,7 @@ impl PageLayout {
                 let node = self.layout.tree.n(e);
                 node.kids.count != 0 && self.posed(e, node.frame).is_some()
             });
-            if self.outline.is_none() && self.row_flights.is_empty() && self.row_drag.is_none() && !self.answers.shows() && self.signs.is_empty() && !self.scrollers.shows() && self.search_turns.is_empty() && self.tabs.element().is_none() && !self.text_morphing() && !self.counters_moving() && self.watched.is_empty() && !self.has_exit_styles() && !drawing.as_ref().is_some_and(|s| s.exits.holds_items()) && self.effects.is_empty() && !transformed_container && into.flights.iter().all(|group| group.opacity == 1. && group.blur == 0.) && !into.layers.iter().enumerate().any(|(at, layer)| {
+            if self.outline.is_none() && self.host_layers.is_empty() && self.row_flights.is_empty() && self.row_drag.is_none() && !self.answers.shows() && self.signs.is_empty() && self.concealed.is_empty() && !self.scrollers.shows() && self.search_turns.is_empty() && self.tabs.element().is_none() && !self.text_morphing() && !self.counters_moving() && self.watched.is_empty() && !self.has_exit_styles() && !drawing.as_ref().is_some_and(|s| s.exits.holds_items()) && self.effects.is_empty() && !transformed_container && into.flights.iter().all(|group| group.opacity == 1. && group.blur == 0.) && !into.layers.iter().enumerate().any(|(at, layer)| {
                 let node = self.layout.tree.n(layer.element);
                 let paint = &self.paints[layer.element as usize];
                 matches!(node.kind, Kind::CodeField | Kind::StepSlider | Kind::TimePicker | Kind::Spinner | Kind::Scene3D | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend)
@@ -1119,6 +1119,10 @@ impl PageLayout {
         self.has_raised_child(e, 0) || self.lifts_child(e)
     }
 
+    pub(super) fn groups_depth(&self, e: u32) -> bool {
+        self.native_loops && self.raised != 0 && !self.layout.tree.n(e).kind.transparent() && self.has_raised_child(e, 0)
+    }
+
     fn has_raised_child(&self, e: u32, level: usize) -> bool {
         let tree = &self.layout.tree;
         level < MAX_DEPTH && tree.children(e).iter().any(|&child| {
@@ -1131,7 +1135,7 @@ impl PageLayout {
         let tree = &self.layout.tree;
         for &child in tree.children(e) {
             if level < MAX_DEPTH && tree.n(child).kind.transparent() && self.paints[child as usize].depth == 0.0 {
-                if !tree.style(child).has(flag::HIDDEN) {
+                if !tree.style(child).has(flag::HIDDEN) && !self.concealed.holds(child) {
                     self.gather_children(child, level + 1, order);
                 }
             } else {
@@ -1245,6 +1249,22 @@ impl PageLayout {
         self.holds_motion(e, 0)
     }
 
+    /// Whether a ring turns somewhere under a view that clips to an empty frame.
+    /// Swift paints it, so its clock starts, while nothing of it shows.
+    fn holds_ring(&self, e: u32) -> bool {
+        self.paints[e as usize].clips && !self.layout.tree.style(e).has(flag::HIDDEN) && self.below_ring(e, 0)
+    }
+
+    fn below_ring(&self, e: u32, depth: usize) -> bool {
+        let tree = &self.layout.tree;
+        depth < MAX_DEPTH
+            && (0..tree.children(e).len()).any(|at| {
+                let child = tree.children(e)[at];
+                let ring = tree.n(child).kind == Kind::InfiniteProgress && self.effects.get(&child).is_some_and(|fx| fx.ring().is_some());
+                !tree.style(child).has(flag::HIDDEN) && (ring || self.below_ring(child, depth + 1))
+            })
+    }
+
     fn holds_motion(&mut self, e: u32, depth: usize) -> bool {
         let node = self.layout.tree.n(e);
         let (kind, is_known) = (node.kind, node.has(bit::REACHED));
@@ -1253,7 +1273,7 @@ impl PageLayout {
         }
         let stirs = depth >= MAX_DEPTH
             || matches!(kind, Kind::Scroll | Kind::HScroll)
-            || self.effects.get(&e).is_some_and(|effects| effects.motions.is_some() || effects.timing().is_some())
+            || self.effects.get(&e).is_some_and(|effects| effects.motions.is_some() || effects.timing().is_some() || effects.ring().is_some())
             || (0..self.layout.tree.children(e).len()).any(|at| {
                 let child = self.layout.tree.children(e)[at];
                 self.holds_motion(child, depth + 1)
@@ -1292,9 +1312,9 @@ impl PageLayout {
             .is_some_and(super::slider::Slider::is_linear);
         let swaps_words = || matches!(self.watched.get(&e), Some(super::Watched::Text { style, .. }) if style.as_ref() != "stream");
         let changes_letters = || !self.native_loops && (self.text_morphs.holds(e) || self.counters.holds(e));
-        let mut sides = if hidden || transparent || empty(frame) && !draws_empty && !swaps_words() && !changes_letters() {
+        let mut sides = if hidden || transparent || empty(frame) && !draws_empty && !swaps_words() && !changes_letters() && !self.holds_ring(e) {
             NOWHERE
-        } else if draws_empty && empty(frame) {
+        } else if draws_empty && empty(frame) || empty(frame) && self.holds_ring(e) {
             widened(around(frame), 60.0)
         } else {
             let margin = crate::layout::slides::ink_margin(kind, frame);

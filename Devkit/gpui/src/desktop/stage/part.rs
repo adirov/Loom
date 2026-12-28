@@ -1,4 +1,4 @@
-use super::{Frame, Item, Scene, Shape, Stage, Stop, layer::{self, Round}, stage};
+use super::{arc::Arc, Frame, Item, Scene, Shape, Stage, Stop, layer::{self, Round}, stage};
 use crate::desktop::window::{ask, due, staged_at};
 use gpui::{Bounds, Pixels};
 use safer_ffi::prelude::*;
@@ -10,9 +10,15 @@ use std::{
 };
 
 #[derive(Clone)]
+pub(super) enum Draw {
+    Host(extern "C" fn(u32, f64) -> f64),
+    Arc(Arc),
+}
+
+#[derive(Clone)]
 pub(super) struct Part {
     number: u32,
-    draw: extern "C" fn(u32, f64) -> f64,
+    draw: Draw,
     clip: Bounds<Pixels>,
     rounds: Vec<Round>,
     room: Option<Bounds<Pixels>>,
@@ -69,6 +75,18 @@ impl Parts {
 }
 
 impl Stage {
+    pub(super) fn can_play(&self) -> bool {
+        let is_masked = !self.keeps_groups() && matches!(&self.groups[..], [open] if open.kept == 1);
+        self.is_painting && !self.parts.is_open() && self.layering.fades.is_empty() && (self.groups.is_empty() || is_masked) && !self.layers.is_open() && self.blend.is_none() && self.stops.is_empty()
+    }
+
+    pub(super) fn add_part(&mut self, draw: Draw, clip: Bounds<Pixels>, items: Range<usize>, wait: f64) -> u32 {
+        self.parts.last = self.parts.last.checked_add(1).unwrap_or(1);
+        let (due, follows) = due(staged_at(), wait);
+        self.parts.drawn.push(Part { number: self.parts.last, draw, clip, rounds: Vec::new(), room: None, above: Vec::new(), items, shown: None, wait, due, follows });
+        self.parts.last
+    }
+
     pub(super) fn holds(&self, part: &Part, items: &[Item]) -> bool {
         items.iter().all(|item| {
             matches!(item.shape, Shape::Quad(..) | Shape::Path(..) | Shape::Image(_) | Shape::Specks(_))
@@ -103,7 +121,10 @@ impl Part {
             s.parts.open = Some(0);
             take(&mut s.frame)
         });
-        self.wait = (self.draw)(self.number, time - staged_at());
+        self.wait = match &self.draw {
+            Draw::Host(draw) => draw(self.number, time - staged_at()),
+            Draw::Arc(arc) => arc.play(time),
+        };
         let (frame, holds) = stage(|s| {
             s.parts.open = None;
             s.layers.forget(0);
@@ -160,9 +181,7 @@ impl Scene {
 #[ffi_export]
 pub fn loom_part_begin() {
     stage(|s| {
-        let is_masked = !s.keeps_groups() && matches!(&s.groups[..], [open] if open.kept == 1);
-        let is_alone = s.is_painting && !s.parts.is_open() && s.layering.fades.is_empty() && (s.groups.is_empty() || is_masked) && !s.layers.is_open() && s.blend.is_none() && s.stops.is_empty();
-        s.parts.open = is_alone.then_some(s.frame.items.len());
+        s.parts.open = s.can_play().then_some(s.frame.items.len());
     });
 }
 
@@ -171,9 +190,6 @@ pub fn loom_part_end(wait: f64, draw: extern "C" fn(u32, f64) -> f64) -> u32 {
     stage(|s| {
         let clip = s.clips.last().copied().filter(|clip| (0. ..f64::INFINITY).contains(&wait) && !clip.is_empty());
         let (Some(start), Some(clip)) = (s.parts.open.take(), clip) else { return 0 };
-        s.parts.last = s.parts.last.checked_add(1).unwrap_or(1);
-        let ((due, follows), items) = (due(staged_at(), wait), start..s.frame.items.len());
-        s.parts.drawn.push(Part { number: s.parts.last, draw, clip, rounds: Vec::new(), room: None, above: Vec::new(), items, shown: None, wait, due, follows });
-        s.parts.last
+        s.add_part(Draw::Host(draw), clip, start..s.frame.items.len(), wait)
     })
 }

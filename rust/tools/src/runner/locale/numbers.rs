@@ -102,7 +102,18 @@ impl Decimal {
             .map_or('0', |&digit| char::from(digit))
     }
 
-    pub(super) fn write(mut self, least: i32, most: i32, before: &str, after: &str) -> String {
+    pub(super) fn write(self, least: i32, most: i32, before: &str, after: &str) -> String {
+        self.write_grouped(least, most, before, after, ',')
+    }
+
+    pub(super) fn write_grouped(
+        mut self,
+        least: i32,
+        most: i32,
+        before: &str,
+        after: &str,
+        grouping: char,
+    ) -> String {
         self.round(most);
         let first = self.digits.iter().take_while(|&&d| d == b'0').count() as i32;
         let whole = (self.point - first).max(1);
@@ -111,7 +122,7 @@ impl Decimal {
         for left in (0..whole).rev() {
             text.push(self.at(self.point - 1 - left));
             if left > 0 && left % 3 == 0 {
-                text.push(',');
+                text.push(grouping);
             }
         }
         let mut shown = most;

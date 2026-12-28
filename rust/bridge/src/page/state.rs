@@ -368,13 +368,10 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     let mut surface = surface(settings)?;
                     let size = &mut surface.viewport;
                     if size.width == f64::INFINITY || size.height == f64::INFINITY {
-                        let measured = live.page.measure_root(&mut live.metrics, *size).ok()?;
-                        if size.width == f64::INFINITY {
-                            size.width = measured.width;
+                        if let Some(hosted) = &mut live.metrics.hosted {
+                            hosted.use_resources(surface.resources);
                         }
-                        if size.height == f64::INFINITY {
-                            size.height = measured.height;
-                        }
+                        live.page.fit_unbounded(&mut live.metrics, &mut surface).ok()?;
                     }
                     perform(live, surface, events, &scrolls, Output::Advance)?;
                     let shown = live.page.snapshot().ok()?;

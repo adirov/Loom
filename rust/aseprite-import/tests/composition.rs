@@ -514,3 +514,291 @@ fn group_and_multithreaded_composition_matches_scalar_bit_for_bit() {
         handle.join().unwrap();
     }
 }
+
+#[test]
+fn linked_prefix_dirty_restore_matches_independent_frames() {
+    fn multi_frame(side: u16, frames: &[Vec<Vec<u8>>]) -> Vec<u8> {
+        let mut data = vec![0u8; 128];
+        for (at, n) in [
+            (4, 0xa5e0u16),
+            (6, frames.len() as u16),
+            (8, side),
+            (10, side),
+            (12, 32u16),
+            (14, 3u16),
+        ] {
+            data[at..at + 2].copy_from_slice(&n.to_le_bytes());
+        }
+        for chunks in frames {
+            let start = data.len();
+            data.extend_from_slice(&[0u8; 16]);
+            data[start + 4..start + 6].copy_from_slice(&0xf1fau16.to_le_bytes());
+            data[start + 8..start + 10].copy_from_slice(&100u16.to_le_bytes());
+            data[start + 12..start + 16].copy_from_slice(&(chunks.len() as u32).to_le_bytes());
+            for chunk in chunks {
+                data.extend_from_slice(chunk);
+            }
+            let frame_len = (data.len() - start) as u32;
+            data[start..start + 4].copy_from_slice(&frame_len.to_le_bytes());
+        }
+        let total = data.len() as u32;
+        data[..4].copy_from_slice(&total.to_le_bytes());
+        data
+    }
+
+    fn placed_cel(layer: u8, x: i16, y: i16, size: u16, opacity: u8, z: i16, pixels: &[u8]) -> Vec<u8> {
+        let mut data = vec![0u8; 16];
+        data[0] = layer;
+        data[2..4].copy_from_slice(&x.to_le_bytes());
+        data[4..6].copy_from_slice(&y.to_le_bytes());
+        data[6] = opacity;
+        data[7] = 0;
+        data[9..11].copy_from_slice(&z.to_le_bytes());
+        data.extend_from_slice(&size.to_le_bytes());
+        data.extend_from_slice(&size.to_le_bytes());
+        data.extend_from_slice(pixels);
+        chunk(0x2005, &data)
+    }
+
+    fn linked_cel(layer: u8, frame: u16, x: i16, y: i16, opacity: u8, z: i16) -> Vec<u8> {
+        let mut data = vec![0u8; 18];
+        data[0] = layer;
+        data[2..4].copy_from_slice(&x.to_le_bytes());
+        data[4..6].copy_from_slice(&y.to_le_bytes());
+        data[6] = opacity;
+        data[7] = 1;
+        data[9..11].copy_from_slice(&z.to_le_bytes());
+        data[16..18].copy_from_slice(&frame.to_le_bytes());
+        chunk(0x2005, &data)
+    }
+
+    let side = 16u16;
+    let fill = |w: usize, seed: u8, alpha: u8| -> Vec<u8> {
+        (0..w * w)
+            .flat_map(|i| {
+                let v = seed.wrapping_add((i * 13) as u8);
+                [v, v.wrapping_mul(3), 255u8.wrapping_sub(v), alpha]
+            })
+            .collect()
+    };
+
+    let bg0 = fill(16, 17, 255);
+    let bg6 = fill(16, 91, 255);
+    let badge0 = fill(4, 41, 220);
+    let badge4 = fill(4, 133, 200);
+    let ov_a = fill(5, 73, 180);
+    let ov_b = fill(5, 199, 255);
+    let grp_a = fill(4, 55, 210);
+    let grp_b = fill(4, 155, 170);
+
+    let mut overlay_layer = layer(0, false, 230);
+    overlay_layer[16] = 1;
+    let mut group_layer = layer(0, true, 180);
+    group_layer[16] = 2;
+    let group_child = layer(1, false, 255);
+    let layers = vec![
+        layer(0, false, 255),
+        layer(0, false, 255),
+        overlay_layer,
+        group_layer,
+        group_child,
+    ];
+
+    let specs: Vec<(Vec<u8>, Vec<u8>)> = vec![
+        (
+            placed_cel(0, 0, 0, 16, 255, 0, &bg0),
+            placed_cel(0, 0, 0, 16, 255, 0, &bg0),
+        ),
+        (
+            linked_cel(0, 0, 0, 0, 255, 0),
+            placed_cel(0, 0, 0, 16, 255, 0, &bg0),
+        ),
+        (
+            linked_cel(0, 0, 0, 0, 255, 0),
+            placed_cel(0, 0, 0, 16, 255, 0, &bg0),
+        ),
+        (
+            linked_cel(0, 0, 0, 0, 255, 0),
+            placed_cel(0, 0, 0, 16, 255, 0, &bg0),
+        ),
+        (
+            linked_cel(0, 0, 0, 0, 255, 0),
+            placed_cel(0, 0, 0, 16, 255, 0, &bg0),
+        ),
+        (
+            linked_cel(0, 0, 0, 0, 255, 0),
+            placed_cel(0, 0, 0, 16, 255, 0, &bg0),
+        ),
+        (
+            placed_cel(0, 0, 0, 16, 255, 0, &bg6),
+            placed_cel(0, 0, 0, 16, 255, 0, &bg6),
+        ),
+        (
+            linked_cel(0, 6, 0, 0, 255, 0),
+            placed_cel(0, 0, 0, 16, 255, 0, &bg6),
+        ),
+    ];
+
+    let badges: Vec<(Vec<u8>, Vec<u8>)> = vec![
+        (placed_cel(1, 1, 1, 4, 255, 0, &badge0), placed_cel(1, 1, 1, 4, 255, 0, &badge0)),
+        (linked_cel(1, 0, 1, 1, 255, 0), placed_cel(1, 1, 1, 4, 255, 0, &badge0)),
+        (linked_cel(1, 0, 1, 1, 255, 0), placed_cel(1, 1, 1, 4, 255, 0, &badge0)),
+        (linked_cel(1, 0, 1, 1, 255, 0), placed_cel(1, 1, 1, 4, 255, 0, &badge0)),
+        (placed_cel(1, 2, 2, 4, 255, 0, &badge4), placed_cel(1, 2, 2, 4, 255, 0, &badge4)),
+        (linked_cel(1, 4, 2, 2, 255, 0), placed_cel(1, 2, 2, 4, 255, 0, &badge4)),
+        (linked_cel(1, 4, 2, 2, 255, 0), placed_cel(1, 2, 2, 4, 255, 0, &badge4)),
+        (linked_cel(1, 4, 2, 2, 255, 0), placed_cel(1, 2, 2, 4, 255, 0, &badge4)),
+    ];
+
+    let overlays = [
+        placed_cel(2, 2, 2, 5, 255, 0, &ov_a),
+        placed_cel(2, 7, 3, 5, 200, 0, &ov_b),
+        placed_cel(2, 10, 9, 5, 255, 0, &ov_a),
+        placed_cel(2, 3, 3, 5, 255, -5, &ov_b),
+        placed_cel(2, 5, 6, 5, 255, 0, &ov_a),
+        linked_cel(2, 4, 5, 6, 255, 0),
+        placed_cel(2, 0, 11, 5, 190, 0, &ov_b),
+        placed_cel(2, 11, 0, 5, 255, 0, &ov_a),
+    ];
+
+    let overlays_standalone = [
+        placed_cel(2, 2, 2, 5, 255, 0, &ov_a),
+        placed_cel(2, 7, 3, 5, 200, 0, &ov_b),
+        placed_cel(2, 10, 9, 5, 255, 0, &ov_a),
+        placed_cel(2, 3, 3, 5, 255, -5, &ov_b),
+        placed_cel(2, 5, 6, 5, 255, 0, &ov_a),
+        placed_cel(2, 5, 6, 5, 255, 0, &ov_a),
+        placed_cel(2, 0, 11, 5, 190, 0, &ov_b),
+        placed_cel(2, 11, 0, 5, 255, 0, &ov_a),
+    ];
+
+    let groups = [
+        placed_cel(4, 1, 9, 4, 255, 0, &grp_a),
+        placed_cel(4, 9, 1, 4, 255, 0, &grp_b),
+        placed_cel(4, 6, 6, 4, 255, 0, &grp_a),
+        placed_cel(4, 11, 11, 4, 255, 0, &grp_b),
+        placed_cel(4, 4, 10, 4, 255, 0, &grp_a),
+        linked_cel(4, 4, 4, 10, 255, 0),
+        placed_cel(4, 8, 2, 4, 255, 0, &grp_b),
+        placed_cel(4, 2, 8, 4, 255, 0, &grp_a),
+    ];
+
+    let groups_standalone = [
+        placed_cel(4, 1, 9, 4, 255, 0, &grp_a),
+        placed_cel(4, 9, 1, 4, 255, 0, &grp_b),
+        placed_cel(4, 6, 6, 4, 255, 0, &grp_a),
+        placed_cel(4, 11, 11, 4, 255, 0, &grp_b),
+        placed_cel(4, 4, 10, 4, 255, 0, &grp_a),
+        placed_cel(4, 4, 10, 4, 255, 0, &grp_a),
+        placed_cel(4, 8, 2, 4, 255, 0, &grp_b),
+        placed_cel(4, 2, 8, 4, 255, 0, &grp_a),
+    ];
+
+    let mut all_frames = Vec::new();
+    let mut expected = Vec::new();
+    for i in 0..specs.len() {
+        let mut frame_chunks = if i == 0 { layers.clone() } else { Vec::new() };
+        frame_chunks.push(specs[i].0.clone());
+        frame_chunks.push(badges[i].0.clone());
+        frame_chunks.push(overlays[i].clone());
+        frame_chunks.push(groups[i].clone());
+        all_frames.push(frame_chunks);
+
+        let mut single_chunks = layers.clone();
+        single_chunks.push(specs[i].1.clone());
+        single_chunks.push(badges[i].1.clone());
+        single_chunks.push(overlays_standalone[i].clone());
+        single_chunks.push(groups_standalone[i].clone());
+        let single = multi_frame(side, &[single_chunks]);
+        let mut pixels = Vec::new();
+        parse(&single)
+            .unwrap()
+            .compose_frames(|_, canvas| pixels = canvas.to_vec())
+            .unwrap();
+        expected.push(pixels);
+    }
+
+    let bytes = multi_frame(side, &all_frames);
+    let mut got = Vec::new();
+    parse(&bytes)
+        .unwrap()
+        .compose_frames(|_, canvas| got.push(canvas.to_vec()))
+        .unwrap();
+    assert_eq!(got.len(), expected.len());
+    for (i, (actual, want)) in got.iter().zip(&expected).enumerate() {
+        assert_eq!(actual, want, "frame {i} mismatch");
+    }
+}
+
+#[test]
+fn integer_fast_paths_match_scalar_exhaustively() {
+    let mut back = Vec::with_capacity(256 * 256 * 4);
+    let mut front = Vec::with_capacity(256 * 256 * 4);
+    for b in 0..=255u8 {
+        for s in 0..=255u8 {
+            back.extend_from_slice(&[b, 255 - b, b.wrapping_mul(3), 255]);
+            front.extend_from_slice(&[s, 255 - s, s.wrapping_mul(5), if (b ^ s) == 17 { 0 } else { 255 }]);
+        }
+    }
+    for mode in 0..=18u8 {
+        let mut upper = layer(0, false, 255);
+        upper[16] = mode;
+        let bytes = file(
+            256,
+            32,
+            &[
+                layer(0, false, 255),
+                upper,
+                cel(0, 256, false, &back),
+                cel(1, 256, false, &front),
+            ],
+        );
+        let mut got = Vec::new();
+        parse(&bytes)
+            .unwrap()
+            .compose_frames(|_, canvas| got = canvas.to_vec())
+            .unwrap();
+        for (i, (&actual, (bp, fp))) in got
+            .iter()
+            .zip(back.as_chunks::<4>().0.iter().zip(front.as_chunks::<4>().0.iter()))
+            .enumerate()
+        {
+            let want = scalar_over(u16::from(mode), u32::from_be_bytes(*fp), u32::from_be_bytes(*bp), 1.0);
+            assert_eq!(actual, want, "mode {mode} pixel {i}");
+        }
+    }
+
+    let mut back_n = Vec::with_capacity(256 * 256 * 4);
+    let mut front_n = Vec::with_capacity(256 * 256 * 4);
+    for a in 0..=255u8 {
+        for x in 0..=255u8 {
+            let b = x.wrapping_mul(7).wrapping_add(a);
+            let s = x.wrapping_mul(13).wrapping_add(255 - a);
+            back_n.extend_from_slice(&[b, 255 - b, x, 255]);
+            front_n.extend_from_slice(&[s, 255 - s, 255 - x, a]);
+        }
+    }
+    let bytes = file(
+        256,
+        32,
+        &[
+            layer(0, false, 255),
+            layer(0, false, 255),
+            cel(0, 256, false, &back_n),
+            cel(1, 256, false, &front_n),
+        ],
+    );
+    let mut got = Vec::new();
+    parse(&bytes)
+        .unwrap()
+        .compose_frames(|_, canvas| got = canvas.to_vec())
+        .unwrap();
+    for (i, (&actual, (bp, fp))) in got
+        .iter()
+        .zip(back_n.as_chunks::<4>().0.iter().zip(front_n.as_chunks::<4>().0.iter()))
+        .enumerate()
+    {
+        let want = scalar_over(0, u32::from_be_bytes(*fp), u32::from_be_bytes(*bp), 1.0);
+        assert_eq!(actual, want, "normal alpha pixel {i}");
+    }
+}

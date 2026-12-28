@@ -3,8 +3,8 @@ use super::{
 };
 use crate::{
     TableRange,
-    list::{Command, Picture, frame_ok},
-    runtime::{DisplayLayer, Op, Pose},
+    list::{Command, DisplayList, Picture, frame_ok},
+    runtime::{DisplayLayer, Op},
 };
 use std::ops::Range;
 pub use loom_pixels::Image as Bitmap;
@@ -31,25 +31,17 @@ impl Painter<'_> {
             return Err(Unsupported("picture"));
         }
         let resources = self.runtime.resources;
-        if self.own_pose(layer) != Pose::default() {
-            return Err(Unsupported("transformed picture"));
-        }
-        if let Some(layout) = resources.layout() {
-            if crate::clip::fractional_layer(layout, layer.element, frame, self.scale) {
-                return Err(Unsupported("picture between pixels"));
-            }
-        }
         let mut picture = if let Some(list) = resources.placed_picture(layer)? {
             list.validate()?;
             match list.commands {
                 [Command::Picture(index)] => list.pictures[*index as usize],
                 [] => return Ok(()),
                 _ => {
-                    return Self {
-                        list,
-                        shades: None,
+                    let pictures: Vec<_> = list.pictures.iter().map(|picture| picture.transformed(self.moved)).collect();
+                    let list = DisplayList { pictures: &pictures, ..list };
+                    return Painter {
                         fade: self.fade * layer.opacity as f32,
-                        ..*self
+                        ..self.listing(list)
                     }
                     .draw(image, list.commands, clip);
                 }
@@ -60,6 +52,7 @@ impl Painter<'_> {
             picture.shape.radii = [radius.max(0.) as f32; 4];
             picture
         };
+        picture = picture.transformed(self.moved);
         picture.opacity *= layer.opacity as f32;
         if !picture.valid() {
             return Err(Error::Geometry.into());
@@ -89,6 +82,7 @@ impl Painter<'_> {
         picture_image: Frame,
         opacity: f32,
         tint: Option<u32>,
+        grows: f32,
         clip: Edges,
         pixels: Bitmap<'_>,
     ) -> Result<(), PaintError> {
@@ -96,8 +90,9 @@ impl Painter<'_> {
         if self.projected {
             return Err(Unsupported("transformed picture"));
         }
-        let bounds = Edges::frame(shape.frame).device(self.scale, true);
-        let rect = Edges::frame(picture_image).device(self.scale, true);
+        let whole = !self.transformed && (crate::clip::off_grid(shape.frame, self.scale) || !integral(clip));
+        let [bounds, rect] = [shape.frame, picture_image].map(|frame| Edges::frame(frame).device(self.scale, !whole));
+        let clip = if whole { clip.outward() } else { clip };
         if !frame_ok(bounds.points(1.)) || !frame_ok(rect.points(1.)) {
             return Err(Error::Geometry.into());
         }
@@ -105,7 +100,7 @@ impl Painter<'_> {
         let visible = clipped.intersect(rect);
         let partial = visible.positive() && !integral(visible);
         if partial
-            && (opacity < 1. || shape.radii != [0.; 4] || !integral(clipped))
+            && (opacity < 1. || shape.radii != [0.; 4] || !integral(clip))
         {
             return Err(Unsupported("picture between pixels"));
         }
@@ -117,7 +112,7 @@ impl Painter<'_> {
             rows: visible.top as i64..visible.bottom as i64,
         };
         let place = [rect.left, rect.top, rect.right, rect.bottom].map(|v| v as f32);
-        let side = picture_image.width.max(picture_image.height) as f32 * self.scale as f32;
+        let side = picture_image.width.max(picture_image.height) as f32 * self.scale as f32 * grows.max(1.);
         let sampled = |canvas: &mut loom_pixels::Canvas, pixels: Bitmap<'_>| {
             let [left, top, right, bottom] = place;
             let [width, height] = pixels.size().map(|side| side as f32);
@@ -211,6 +206,7 @@ impl Painter<'_> {
                 picture.image,
                 picture.opacity,
                 picture.tint,
+                picture.grows,
                 clip,
                 pixels,
             )
@@ -234,7 +230,7 @@ impl Painter<'_> {
         let pixels = fill.kind.raster(side, 1., &fill.arguments, fill.time);
         let n = side as usize;
         let bitmap = Bitmap::new(&pixels, n, n, n * 4).ok_or(Error::Geometry)?;
-        self.paint_bitmap(image, fill.shape, fill.shape.frame, 1., None, clip, bitmap)
+        self.paint_bitmap(image, fill.shape, fill.shape.frame, 1., None, 1., clip, bitmap)
     }
 }
 

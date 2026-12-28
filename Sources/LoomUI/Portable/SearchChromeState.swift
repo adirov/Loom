@@ -21,10 +21,9 @@ enum LoomSearchEditorEvent: String {
     case windowDetached
     case cancel
 
-    func route(to policy: LoomRuntime, model: LoomSearchFieldModel, responder: Bool) -> LoomSearchEditorAction? {
-        guard policy.handle("searchEditorEvent", [.string(rawValue), .bool(model.state == .focus), .bool(model.hasText),
-                                                  .bool(model.hasTokens), .bool(responder)]) else { return nil }
-        return LoomSearchEditorAction(policy.value(of: "editorAction"))
+    func route(to policy: LoomRule, model: LoomSearchFieldModel, responder: Bool) -> LoomSearchEditorAction? {
+        let event: [Value] = [.string(rawValue), .bool(model.state == .focus), .bool(model.hasText), .bool(model.hasTokens), .bool(responder)]
+        return LoomSearchEditorAction(policy.run("searchEditorEvent", event, reading: "editorAction"))
     }
 }
 

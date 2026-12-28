@@ -485,6 +485,7 @@ struct Batch<'a> {
     effects: bool,
     remaining: usize,
     turn: std::cell::Cell<Option<Turn>>,
+    arc: std::cell::Cell<Option<(loom_render::drawing::Endless, [f64; 2])>>,
     is_refused: std::cell::Cell<bool>,
     hosted_depth: usize,
     scroll_snap: [f64; 2],
@@ -539,6 +540,7 @@ impl<'a> Batch<'a> {
             effects,
             remaining: MAX_COMMANDS * 2,
             turn: Default::default(),
+            arc: Default::default(),
             is_refused: Default::default(),
             hosted_depth: 0,
             scroll_snap: [0.; 2],
@@ -970,19 +972,9 @@ impl<'a> Batch<'a> {
         opacity: f64,
         scale: f32,
     ) {
+        let place = super::LoomPathPlace { a: t.a, b: t.b, c: t.c, d: t.d, tx: t.tx, ty: t.ty };
         super::loom_path_begin();
-        super::loom_path_trace(
-            verbs.into(),
-            points.into(),
-            super::LoomPathPlace {
-                a: t.a,
-                b: t.b,
-                c: t.c,
-                d: t.d,
-                tx: t.tx,
-                ty: t.ty,
-            },
-        );
+        super::loom_path_trace(verbs.into(), points.into(), place);
         let color = faded(color, opacity);
         match style {
             PathStyle::Fill { even_odd } => super::loom_path_fill(color, even_odd),
@@ -1003,7 +995,11 @@ impl<'a> Batch<'a> {
                         color
                     })
                 });
+                let is_arc = self.arc.take().is_some_and(|(path, offset)| stage(|s| s.begin_arc(path, offset, place)));
                 super::loom_path_stroke(color, width, cap, join);
+                if is_arc && stage(|s| s.arc.take().is_some()) {
+                    self.is_refused.set(true);
+                }
             }
         }
     }

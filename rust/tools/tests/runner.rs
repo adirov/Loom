@@ -2031,3 +2031,71 @@ test "missing name" { scenario("missing_name") expect(count == 0) }
     assert!(summary.contains(&format!("unknown key: {expected}")), "{summary}");
     assert!(summary.contains(&format!("missing name: {expected}")), "{summary}");
 }
+
+#[test]
+fn document_menus_ignore_busy_but_not_disabled() {
+    let dir = std::env::temp_dir().join(format!("loom-busy-menu-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let env = Environment::default();
+    let mut reports = Vec::new();
+    for (name, body, command, succeeds) in [
+        (
+            "busy",
+            r#"Button("Tap") {}.id("btn").busy(true).onMenu { calls += 1 }"#,
+            r#"menu("btn") expect(calls == 1)"#,
+            true,
+        ),
+        (
+            "busy_parent",
+            r#"VStack { Button("Tap") {}.id("btn").onMenu { calls += 1 } }.busy(true)"#,
+            r#"menu("btn") expect(calls == 1)"#,
+            true,
+        ),
+        (
+            "ordinary",
+            r#"Button("Tap") {}.id("btn").onMenu { calls += 1 }"#,
+            r#"menu("btn") expect(calls == 1)"#,
+            true,
+        ),
+        (
+            "disabled",
+            r#"Button("Tap") {}.id("btn").disabled(true).onMenu { calls += 1 }"#,
+            r#"menu("btn") expect(calls == 1)"#,
+            false,
+        ),
+        (
+            "busy_disabled",
+            r#"Button("Tap") {}.id("btn").busy(true).disabled(true).onMenu { calls += 1 }"#,
+            r#"menu("btn") expect(calls == 1)"#,
+            false,
+        ),
+        (
+            "busy_tap",
+            r#"Button("Tap") { calls += 1 }.id("btn").busy(true)"#,
+            r#"tap("btn") expect(calls == 0)"#,
+            true,
+        ),
+    ] {
+        let path = dir.join(format!("{name}.loom"));
+        fs::write(&path, format!("state calls = 0\nVStack {{ {body} }}\n")).unwrap();
+        fs::write(
+            path.with_extension("test.loom"),
+            format!("test \"{name}\" {{ {command} }}\n"),
+        )
+        .unwrap();
+        let report = runner::run(&path, &env, None, None).unwrap();
+        reports.push((name, succeeds, report.summary()));
+    }
+    fs::remove_dir_all(dir).unwrap();
+    for (name, succeeds, summary) in reports {
+        if succeeds {
+            assert_eq!(summary, "1 passed, 0 failed", "{name}");
+        } else {
+            assert!(
+                summary.starts_with("0 passed, 1 failed\n")
+                    && summary.contains("neither it nor a view around it has .onMenu"),
+                "{name}: {summary}"
+            );
+        }
+    }
+}

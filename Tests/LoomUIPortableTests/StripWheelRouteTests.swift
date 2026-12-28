@@ -41,11 +41,7 @@ final class StripWheelRouteTests: XCTestCase {
 
     func testAPassingStripTakesAPlainWheelOnlyUntilItsEnd() throws {
         let strip = try strip(", wheel: \"pass\"")
-        func plain(_ dy: CGFloat) -> InputEventStub {
-            let event = InputEventStub(dy: dy)
-            event.hasPreciseScrollingDeltas = false
-            return event
-        }
+        func plain(_ dy: CGFloat) -> InputEventStub { InputEventStub(dy: dy, precise: false) }
         XCTAssertTrue(strip.style.stripWheel)
         XCTAssertTrue(send(plain(-2), to: strip) === strip)
         XCTAssertEqual(LoomLayerScrolling.wheelDistance(plain(-2), strip: strip), 24)
@@ -69,9 +65,7 @@ final class StripWheelRouteTests: XCTestCase {
             let strip = try page("ScrollView(.horizontal) { for i in range(12) key i { Rect().frame(width: 90, height: 40) } }", rightToLeft: rightToLeft)
             let end = strip.contentSize.width - strip.frame.width
             func turn(_ dy: CGFloat, _ dx: CGFloat = 0, precise: Bool = false) -> CGFloat {
-                let event = InputEventStub(dx: dx, dy: dy)
-                event.hasPreciseScrollingDeltas = precise
-                let distance = LoomLayerScrolling.wheelDistance(event, strip: strip)
+                let distance = LoomLayerScrolling.wheelDistance(InputEventStub(dx: dx, dy: dy, precise: precise), strip: strip)
                 strip.scrollOffset.x = strip.clampedScrollOffset(strip.scrollOffset.x + distance)
                 return strip.leadingScrollOffset(strip.scrollOffset.x)
             }

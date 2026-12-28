@@ -716,6 +716,10 @@ impl<'doc> Page<'doc> {
         Ok(self.layout.take_more_requests())
     }
 
+    pub fn take_cleared_tokens(&mut self) -> Vec<(crate::identity::InstanceId, u32)> {
+        self.layout.take_cleared_tokens()
+    }
+
     pub fn request_scroll(&mut self, request: crate::layout::request::ScrollRequest) {
         self.layout.scroll_to(request);
     }
@@ -1397,6 +1401,18 @@ impl<'doc> Page<'doc> {
         self.layout.entrances.skips_next = true;
     }
 
+    pub fn conceal(&mut self, ids: impl IntoIterator<Item = crate::identity::InstanceId>) -> bool {
+        let changes = self.layout.conceal(ids);
+        if changes {
+            self.show_rows_again();
+        }
+        changes
+    }
+
+    pub fn hold_for_host(&mut self, id: Option<crate::identity::InstanceId>, time: f64) -> Result<()> {
+        self.layout.hold_for_host(&self.session, id, time, self.surface.reduces_motion)
+    }
+
     pub fn shown_opacity(&self, id: crate::identity::InstanceId, time: f64) -> Option<f64> {
         self.layout.shown_opacity(id, time)
     }
@@ -1464,6 +1480,21 @@ impl<'doc> Page<'doc> {
 
     pub fn strip_slots(&self, id: crate::identity::InstanceId) -> Option<Vec<crate::model::Frame>> {
         self.display.drawing()?.strip_slots(id)
+    }
+
+    pub fn fit_unbounded<H: TextHost>(&mut self, host: &mut H, surface: &mut Surface) -> Result<()> {
+        if self.revision != 0 && surface.resources != self.surface.resources {
+            self.layout.layout.tree.invalidate_subtree(self.layout.root());
+        }
+        let size = &mut surface.viewport;
+        let measured = self.measure_root(host, *size)?;
+        if size.width == f64::INFINITY {
+            size.width = measured.width;
+        }
+        if size.height == f64::INFINITY {
+            size.height = measured.height;
+        }
+        Ok(())
     }
 
     pub fn measure_root<H: TextHost>(&mut self, host: &mut H, proposal: Size) -> Result<Size> {
@@ -1790,6 +1821,14 @@ impl<'doc> Page<'doc> {
 
     pub fn text_hit(&mut self, point: Point) -> Result<Option<crate::controls::hit::Hit>> {
         self.transformed_text_hit(point, &[], |_, _, _| true)
+    }
+
+    pub fn host_shapes_pointer(&mut self, point: Point) -> Result<bool> {
+        if self.hit_where(None, point, |_, control| control.kind == crate::controls::widgets::Kind::ChartPreview)?.is_some() {
+            return Ok(true);
+        }
+        let Some(hit) = self.text_hit(point)? else { return Ok(false) };
+        Ok(self.selectable_text_at(point)?.is_some() || access::answers_pointer(&self.session, &self.layout, hit.instance)?)
     }
 
     pub fn transformed_text_hit(
@@ -2728,6 +2767,13 @@ impl<'doc> Page<'doc> {
     pub fn time_frames(&self, row: u32, host: &mut impl TextHost) -> Result<Vec<Frame>> {
         let Some(node) = self.access.get(row as usize) else { return Ok(Vec::new()) };
         access::time_frames(&self.session, &self.layout, node, host)
+    }
+
+    pub fn take_host_layers(&mut self, layers: impl IntoIterator<Item = (crate::identity::InstanceId, Vec<crate::display::HostLayer>)>) {
+        if self.layout.take_host_layers(layers.into_iter().collect()) {
+            self.layout.redraw();
+            self.host_changed = true;
+        }
     }
 
     pub fn mark_found(&mut self, marks: &[FoundMark]) {

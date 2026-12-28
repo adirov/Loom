@@ -441,7 +441,7 @@ fn text_reveal_keeps_its_glyphs_and_hands_both_directions_to_the_layer_clock() {
             VStack {{ Text("hello world").keyframes(reveal: [{from}, {to}], duration: 0.5).id("text") }}"#
         );
         let document = motion_tests::test_document(&source);
-        let page = crate::page::host::tests::hosted_document(&document, 1);
+        let page = motion_tests::hosted(crate::page::host::tests::hosted_document(&document, 1));
         let id = open();
         assert_eq!(step(page, Some(&motion_tests::packet(None, None)), Output::Advance).state, crate::DONE);
         assert_eq!(present(id.id, page, 2., 0, accept), Some(1));
@@ -458,4 +458,142 @@ fn text_reveal_keeps_its_glyphs_and_hands_both_directions_to_the_layer_clock() {
         drop(state);
         assert!(crate::free(id.id) && crate::free(page));
     }
+}
+
+#[test]
+fn shadow_keyframes_reach_both_box_and_content_layers_before_the_delay() {
+    for (path, kind) in [(true, 3), (false, 7)] {
+        let source = format!(r##"state shown = false
+            ZStack {{
+                Rect().frame(width: 40, height: 4).fill("#ff0000")
+                    .shadow(color: "#000000", radius: 4, x: 0, y: 0, opacity: 0, path: {path})
+                    .keyframes(shadowOpacity: [0, 0.7, 0], times: [0, 0.35, 1], duration: 0.7, delay: 0.12)
+            }}"##);
+        shown(&source, |nodes| {
+            let shadow = &nodes.iter().find(|(_, n)| n.style.kind == kind).unwrap().1;
+            assert_eq!(shadow.style.args[..4], [0., 0., 4., 0.12]);
+            let (motion, part) = shadow.looped.as_deref().unwrap();
+            let rows = motion.rows(*part);
+            assert_eq!(rows[0][1..3], [16., 3.]);
+            assert_eq!(rows[2][1..3], [0.35, 0.7]);
+        });
+    }
+}
+
+#[test]
+fn text_pushes_only_when_its_letters_change_including_an_empty_label() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static PUSHES: AtomicUsize = AtomicUsize::new(0);
+    extern "C" fn record(_: usize, event: u32, _: u64, _: u64, _: u32, style: &super::Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
+        if event == 12 && style.radii[2..] == [1., 0.22] {
+            PUSHES.fetch_add(1, Ordering::Relaxed);
+        }
+        true
+    }
+    let source = r#"state shown = false
+        ZStack { Text(shown ? "" : "Weak").contentTransition("push").id("title")
+                 Text(shown ? "After" : "Before") }"#;
+    let page = crate::page::host::tests::hosted_document(&motion_tests::test_document(source), 1);
+    let id = open();
+    let mut original = None;
+    for (show, total) in [(false, 0), (true, 1), (true, 1), (false, 2)] {
+        let packet = motion_tests::packet(Some(show), None);
+        assert_eq!(step(page, Some(&packet), Output::Advance).state, crate::DONE);
+        assert!(present(id.id, page, 2., 0, record).is_some());
+        let state = crate::find::<Mutex<Presenter>>(id.id).unwrap();
+        let locked = state.lock().unwrap();
+        let (key, text) = locked.previous.nodes.iter().find(|(_, n)| n.style.kind == 9 && matches!(n.name.as_str(), "" | "Weak")).unwrap();
+        assert_eq!(*key, *original.get_or_insert(*key));
+        if show { assert_eq!(text.style.frame[3], 0.); }
+        assert_eq!(PUSHES.load(Ordering::Relaxed), total);
+    }
+    assert!(crate::free(id.id) && crate::free(page));
+}
+
+#[test]
+fn anchored_loops_keep_media_time_and_plain_loops_start_at_commit() {
+    let source = r##"state shown = false
+        ZStack {
+            Rect().fill("#ff0000").frame(width: 10, height: 2)
+                .keyframes(rotation: [0, 360], duration: 1.5, repeat: true, since: shown ? 0.123456789 : 0)
+            Rect().frame(width: 10, height: 2).keyframes(opacity: [0, 1], duration: 1)
+        }"##;
+    shown(source, |nodes| {
+        for (kind, start) in [(6, 0.123456789), (5, 0.)] {
+            let (_, node) = nodes.iter().find(|(_, n)| n.style.kind == kind && n.looped.is_some()).unwrap();
+            assert_eq!(node.style.radii[2..], [1., start]);
+        }
+    });
+}
+
+#[test]
+fn only_whole_layer_materials_share_the_image_mask_with_their_children() {
+    for (edge, whole, scale) in [("", false, 1.), ("material", false, 2.), ("layer", true, 2.)] {
+        let source = format!(r##"state shown = false
+            VStack {{
+                ZStack {{ Rect().frame(width: 20, height: 20).fill("#ff0000") }}
+                    .frame(width: 50, height: 50).backdrop(material: "light", edge: "{edge}").mask(image: "cut")
+                ZStack {{}}.frame(width: 60, height: 20).backdrop(material: "light", edge: "{edge}").mask("capsule")
+            }}"##);
+        shown(&source, |nodes| {
+            assert_eq!(nodes.iter().filter(|(_, n)| n.style.kind == 40).count(), 2);
+            assert_eq!(nodes.iter().any(|(_, n)| n.style.kind == 18), whole);
+            let (_, shape) = nodes.iter().find(|(_, n)| n.style.kind == 14).unwrap();
+            assert_eq!(shape.style.args[5], scale);
+        });
+    }
+}
+
+#[test]
+fn a_stack_keeps_one_transform_for_both_children_while_raised_and_lowered() {
+    let source = r##"state shown = false
+        VStack {
+            ZStack {
+                Rect().frame(width: 18, height: 12).fill("#ff0000")
+                Rect().frame(width: 12, height: 12).fill("#00ff00")
+            }.scale(shown ? 1.035 : 1).zIndex(shown ? 1 : 0)
+            Rect().frame(width: 10, height: 10).fill("#0000ff")
+        }.background("#888888")"##;
+    let page = motion_tests::hosted(motion_tests::test_page(source));
+    let id = open();
+    let state = crate::find::<Mutex<Presenter>>(id.id).unwrap();
+    let raise = |shown| {
+        assert_eq!(step(page, Some(&motion_tests::packet(Some(shown), None)), Output::Host).state, crate::DONE);
+        assert_eq!(present(id.id, page, 2., 0, accept), Some(1));
+        let locked = state.lock().unwrap();
+        let nodes = &locked.previous.nodes;
+        let (key, stack) = nodes.iter().find(|(_, n)| n.style.kind == 6 && n.children.len() == 2).unwrap();
+        assert_eq!(stack.style.radii[0], if shown { 1. } else { 0. });
+        if shown {
+            let (_, parent) = nodes.iter().find(|(_, n)| n.children.contains(key)).unwrap();
+            assert_eq!(parent.children.len(), 2);
+            assert_eq!(parent.children.last(), Some(key));
+        }
+        *key
+    };
+    let key = raise(false);
+    assert_eq!(raise(true), key);
+    assert_eq!(raise(false), key);
+    drop(state);
+    assert!(crate::free(id.id) && crate::free(page));
+}
+
+#[test]
+fn one_sided_stacks_expose_the_anchor_without_shifting_their_fill() {
+    let source = r##"state shown = false
+        ZStack {
+            Rect().frame(width: 100, height: 4).fill("#ff0000").anchor(.leading)
+                .scale(x: 0.5).backface(false)
+        }"##;
+    shown(source, |nodes| {
+        let (id, fill) = nodes.iter().find(|(_, n)| n.style.kind == 28).unwrap();
+        let (_, stack) = nodes.iter().find(|(_, n)| n.style.kind == 6 && n.children.contains(id)).unwrap();
+        assert_ne!(stack.style.flags & 256, 0);
+        assert_eq!(stack.style.color[..2], [0., 0.5]);
+        let turn = super::leaving::turn_of(&stack.style);
+        assert_eq!(turn.a, 0.5);
+        assert_eq!(turn.d, 1.);
+        let [x, y, ..] = fill.style.frame;
+        near([turn.a * x + turn.tx, turn.d * y + turn.ty], [x, y]);
+    });
 }

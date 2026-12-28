@@ -35,19 +35,13 @@ final class PortableTextEditorTests: XCTestCase {
 
     @discardableResult
     private func key(_ name: String, _ modifiers: LoomModifierFlags = []) -> Bool {
-        let event = InputEventStub()
-        (event.eventKind, event.eventModifiers, event.keyCode, event.eventWindow) = (.keyDown, modifiers, LoomKeyNames.code(of: name) ?? 0, window)
-        if name.count == 1 { event.charactersIgnoringModifiers = name }
-        return window.send(event)
+        window.send(InputEventStub(.keyDown, in: window, key: LoomKeyNames.code(of: name) ?? 0, characters: name.count == 1 ? name : nil, modifiers: modifiers))
     }
 
     @discardableResult
     private func pointer(_ kind: LoomEventKind, at index: Int, clicks: Int = 1, moved: CGFloat = 0, modifiers: LoomModifierFlags = []) -> Bool {
-        let caret = editor.caretRect(at: index), event = InputEventStub()
-        (event.eventKind, event.clickCount, event.eventWindow) = (kind, clicks, window)
-        event.eventModifiers = modifiers
-        event.locationInWindow = view.convert(CGPoint(x: caret.minX + moved, y: caret.midY), to: nil)
-        return window.send(event)
+        let caret = editor.caretRect(at: index), point = view.convert(CGPoint(x: caret.minX + moved, y: caret.midY), to: nil)
+        return window.send(InputEventStub(kind, in: window, at: point, clicks: clicks, modifiers: modifiers))
     }
 
     private let main = LoomModifierFlags.command
@@ -528,9 +522,7 @@ final class PortableTextEditorTests: XCTestCase {
         XCTAssertEqual(layout?.origins.last?.y ?? 0, editor.typeset.used.maxY, accuracy: 8)
         key("a", main)
         XCTAssertLessThan(shapes.count, 12)
-        let event = InputEventStub()
-        (event.eventKind, event.eventWindow, event.locationInWindow, event.scrollingDeltaY) = (.scroll, window, CGPoint(x: 60, y: 40), 10_000)
-        XCTAssertTrue(window.send(event))
+        XCTAssertTrue(window.send(InputEventStub(dy: 10_000, in: window, over: CGPoint(x: 60, y: 40))))
         XCTAssertEqual(editor.scrollOffset, 0)
         XCTAssertEqual(shapes.first?.frame.minY, 0)
         XCTAssertLessThan(layout?.origins.first?.y ?? .infinity, 20)

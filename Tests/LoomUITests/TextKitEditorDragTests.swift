@@ -165,11 +165,11 @@ final class TextKitEditorDragTests: XCTestCase {
         let first = scroll.contentView.bounds.origin.y
         XCTAssertGreaterThan(first, before)
         XCTAssertGreaterThan(editor.selection.length, 0)
-        XCTAssertNotNil(editor.autoscrollTimer)
+        XCTAssertNotNil(LoomDragScroll.timer)
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
         XCTAssertGreaterThan(scroll.contentView.bounds.origin.y, first)
         view.mouseUp(with: try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseUp, location: NSPoint(x: start.x, y: -30), modifierFlags: [], timestamp: 0,
                                                             windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
-        XCTAssertNil(editor.autoscrollTimer)
+        XCTAssertNil(LoomDragScroll.timer)
     }
 }

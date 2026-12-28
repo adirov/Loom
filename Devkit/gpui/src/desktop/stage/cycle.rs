@@ -50,7 +50,9 @@ impl Cycling {
 impl Stage {
     pub(super) fn push_path(&mut self, outline: Outline, fill: Fill) {
         let (at, key, area, cycle) = (self.frame.items.len(), outline.key, outline.area, self.cycle.take());
+        let style = outline.contours.style;
         self.push(None, Shape::Path(outline, fill));
+        self.keep_arc(at, key, style, fill);
         if let Some(cycle) = cycle && let Some(item) = self.frame.items.get(at) {
             self.frame.cycles.push(Cycling { item: at, key, shown: area.intersect(&item.clip), cycle });
         }
@@ -75,8 +77,9 @@ impl Stage {
     pub(super) fn take_turns(&mut self, is_refused: bool) -> bool {
         if is_refused {
             self.frame.cycles.clear();
+            self.frame.arcs.clear();
         }
-        !self.frame.cycles.is_empty()
+        !(self.frame.cycles.is_empty() && self.frame.arcs.is_empty())
     }
 
     pub(super) fn put_cycles(&mut self, scene: &Scene) -> Option<f64> {
@@ -102,11 +105,12 @@ impl Stage {
         }
         let next = next_turn(&self.frame.cycles, staged_at());
         self.frame.cycles.clear();
+        self.frame.arcs.clear();
         next
     }
 }
 
-fn depth_after(items: &[Item], depth: usize) -> usize {
+pub(super) fn depth_after(items: &[Item], depth: usize) -> usize {
     items.iter().fold(depth, |depth, item| match item.shape {
         Shape::Group(Group::Keep { .. }, _) => depth + 1,
         Shape::Group(group, _) => depth.saturating_sub(group.reads()),
@@ -160,7 +164,7 @@ impl Scene {
     }
 
     pub fn is_still(&self) -> bool {
-        self.cycles().is_empty() && !self.has_parts()
+        self.cycles().is_empty() && self.arcs().is_empty() && !self.has_parts()
     }
 
     pub fn next_turn(&self) -> Option<f64> {

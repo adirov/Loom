@@ -2,6 +2,21 @@ import Foundation
 import LoomCore
 import LoomGeometry
 
+enum LoomDragScroll {
+    static var timer: Timer? { didSet { oldValue?.invalidate() } }
+    private static let release = LoomView.input.monitor([.primaryDown, .primaryUp, .moved]) { _ in
+        timer = nil
+        return false
+    }
+
+    static func keep(_ step: @escaping () -> Void) {
+        _ = release
+        let next = Timer(fire: Date(timeIntervalSinceNow: 0.05), interval: 0, repeats: false) { _ in step() }
+        RunLoop.main.add(next, forMode: .common)
+        timer = next
+    }
+}
+
 extension LoomTextEditor {
     func press(_ event: LoomInputEvent, at point: CGPoint) -> Bool {
         guard viewport != nil else { return false }
@@ -25,7 +40,8 @@ extension LoomTextEditor {
             let outside = !isVisible(point)
             scrollEnclosingView(toward: event)
             autoscrollWithinBounds(toward: point)
-            keepAutoscrolling(event, outside: outside)
+            LoomDragScroll.timer = nil
+            if outside { LoomDragScroll.keep { [weak self] in self.map { _ = $0.press(event, at: $0.location(of: event)) } } }
             extendSelection(from: origin, to: point)
             return true
         case .primaryUp:
@@ -35,7 +51,7 @@ extension LoomTextEditor {
                 pendingUpstream = hitIsUpstream(location(of: pending.event), pending.index)
                 moveHead(to: pending.index, extending: false)
             }
-            stopAutoscrolling()
+            LoomDragScroll.timer = nil
             dragOrigin = nil
             return true
         default:
@@ -86,24 +102,6 @@ extension LoomTextEditor {
         closeUndoGroup()
         updateTypingAttributes()
         selectionDidChange()
-    }
-
-    func stopAutoscrolling() {
-        autoscrollEvent = nil
-        autoscrollTimer?.invalidate()
-        autoscrollTimer = nil
-    }
-
-    func keepAutoscrolling(_ event: LoomInputEvent, outside: Bool) {
-        guard outside else { return stopAutoscrolling() }
-        autoscrollEvent = event
-        guard autoscrollTimer == nil else { return }
-        autoscrollTimer = startTimer(interval: 0.05) { editor in
-            guard editor.viewport != nil, let event = editor.autoscrollEvent, editor.dragOrigin != nil else {
-                return editor.stopAutoscrolling()
-            }
-            _ = editor.press(event, at: editor.location(of: event))
-        }
     }
 
     func setFocused(_ value: Bool) {

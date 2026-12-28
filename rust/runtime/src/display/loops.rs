@@ -7,6 +7,7 @@ pub enum LoopPart {
     Turn,
     Fade,
     Line,
+    Shadow,
 }
 
 impl LoopPart {
@@ -23,6 +24,7 @@ impl LoopPart {
             (Self::Line, Channel::StrokeEnd) => 8,
             (Self::Line, Channel::LineWidth) => 12,
             (Self::Line, Channel::DashPhase) => 13,
+            (Self::Shadow, Channel::ShadowOpacity) => 16,
             _ => return None,
         })
     }
@@ -64,6 +66,7 @@ impl Loop {
             has_line && LoopPart::Line.code(channel).is_some()
                 || LoopPart::Fade.code(channel).is_some()
                 || LoopPart::Turn.code(channel).is_some()
+                || LoopPart::Shadow.code(channel).is_some()
                 || channel == Channel::StartAngle
         };
         let [across, down] = turn.scale;
@@ -84,6 +87,14 @@ impl Loop {
 
     pub(super) fn later(&self, by: f64) -> Self {
         Self { lag: self.lag + by, ..self.clone() }
+    }
+
+    pub fn media_start(&self) -> Option<f64> {
+        if self.lag == 0. { self.movement.playing.media_start() } else { None }
+    }
+
+    pub fn commit_delay(&self) -> f64 {
+        self.movement.playing.source.commit_delay()
     }
 
     pub fn has(&self, part: LoopPart) -> bool {

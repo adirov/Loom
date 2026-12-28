@@ -45,7 +45,7 @@ public class LoomSearchField: LoomSearchFieldBase {
     var loomImages: LoomSearchImages?
     var chrome = LoomSearchChromeState()
     var loomStateChanging = false
-    var loomEditorPolicy: LoomRuntime?
+    var loomEditorPolicy: LoomRule?
     var placeholderSize = CGSize.zero
     var lock = false
     var becoming = false
@@ -58,7 +58,7 @@ public class LoomSearchField: LoomSearchFieldBase {
 
     public func installEditorPolicy(_ document: Document) {
         guard editorOnly else { return }
-        loomEditorPolicy = LoomRuntime(document: document, trust: .app, openSession: { LoomRustSession($0) })
+        loomEditorPolicy = LoomRule(document: document, trust: .app)
     }
 
     public func makeLoomPresentation(document: Document) -> LoomView {
@@ -234,8 +234,8 @@ public class LoomSearchField: LoomSearchFieldBase {
     func validateReplacement(_ string: String?, in range: NSRange, isEmpty: Bool) -> Bool {
         let replacement = LoomSearchFieldReplacement(string, range: range, fieldIsEmpty: isEmpty)
         guard let policy = loomEditorPolicy else { return replacement.isAccepted }
-        guard policy.handle("searchValidateReplacement", [.bool(replacement.insertsAtStart), .bool(replacement.isBlank), .bool(replacement.isNewline), .bool(replacement.fieldIsEmpty)]),
-              case let .bool(allowed)? = policy.value(of: "allowsReplacement") else { return false }
+        let facts: [Value] = [.bool(replacement.insertsAtStart), .bool(replacement.isBlank), .bool(replacement.isNewline), .bool(replacement.fieldIsEmpty)]
+        guard case let .bool(allowed)? = policy.run("searchValidateReplacement", facts, reading: "allowsReplacement") else { return false }
         return allowed
     }
 

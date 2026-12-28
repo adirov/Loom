@@ -1,6 +1,6 @@
 use crate::stroke::Segment;
 use crate::swift;
-use crate::timing::Timing;
+use crate::timing::{Playback, Timing};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,7 +143,7 @@ const NONE: u32 = u32::MAX;
 
 #[derive(Debug)]
 struct Track {
-    timing: Timing,
+    timing: Playback,
     start: f64,
     end: f64,
     from: f64,
@@ -161,6 +161,7 @@ impl Track {
         self.layer as usize * 3 + self.property.index()
     }
 
+    #[inline(always)]
     fn value(&mut self, fraction: f64) -> f64 {
         let value = match &self.frames {
             None => self.from * (1.0 - fraction) + self.to * fraction,
@@ -193,10 +194,7 @@ pub struct Timeline {
     groups: u64,
 }
 
-fn animates(from: f64, to: f64, duration: f64) -> bool {
-    duration.is_finite() && duration > 0.0 && from.is_finite() && to.is_finite() && from != to
-}
-
+#[inline(always)]
 fn present(layers: &mut [Layer], layer: usize, property: Property, value: f64, out: &mut Output) {
     let shown = &mut layers[layer].presentation[property.index()];
     if value != *shown {
@@ -206,6 +204,7 @@ fn present(layers: &mut [Layer], layer: usize, property: Property, value: f64, o
     }
 }
 
+#[inline]
 fn finish(token: Option<u64>, finished: bool, out: &mut Output) {
     if let Some(token) = token {
         out.completions.push(Completion { token, finished });
@@ -281,10 +280,12 @@ impl Timeline {
             + self.free.capacity() * size_of::<u32>()
     }
 
+    #[inline]
     pub fn advance(&mut self, timestamp: f64, out: &mut Output) {
         self.commit(timestamp, &[], out);
     }
 
+    #[inline]
     pub fn commit(&mut self, timestamp: f64, changes: &[Change], out: &mut Output) {
         if !timestamp.is_finite() {
             for change in changes {
@@ -293,16 +294,36 @@ impl Timeline {
             return;
         }
         self.time = swift::max(self.time, timestamp);
-        let now = self.time;
+        match changes {
+            [] => {
+                if !self.tracks.is_empty() {
+                    settle_tracks(&mut self.tracks, &mut self.layers, self.time, out, |_, _| false);
+                }
+            }
+            [change] => {
+                let valid = self.resolve(change.layer).is_some() && change.is_valid();
+                let start = if self.tracks.is_empty() {
+                    None
+                } else {
+                    let slot = valid.then(|| change.layer.index as usize * 3 + change.property.index());
+                    self.settle_one(slot, out)
+                };
+                if valid {
+                    self.apply(change, start, &mut None, out);
+                } else {
+                    finish(change.token, false, out);
+                }
+            }
+            _ => self.commit_batch(changes, out),
+        }
+    }
+
+    fn commit_batch(&mut self, changes: &[Change], out: &mut Output) {
         let has_tracks = !self.tracks.is_empty();
-        let prepare = !changes.is_empty() && (changes.len() != 1 || has_tracks);
-        if prepare {
-            self.prepare(changes, has_tracks);
-        }
+        self.prepare(changes, has_tracks);
         if has_tracks {
-            self.settle(now, prepare, out);
+            self.settle_batch(out);
         }
-        let mut group = 0;
         let mut grouped = None;
         for (index, change) in changes.iter().enumerate() {
             let Some(layer) = self.resolve(change.layer) else {
@@ -310,60 +331,56 @@ impl Timeline {
                 continue;
             };
             let slot = layer * 3 + change.property.index();
-            let valid = if prepare {
-                self.last[slot] == index as u32 && self.valid[index]
-            } else {
-                change.is_valid()
-            };
-            if !valid {
+            if self.last[slot] != index as u32 || !self.valid[index] {
                 finish(change.token, false, out);
                 continue;
             }
-            let from = if prepare && has_tracks && !self.starts[slot].is_nan() {
-                self.starts[slot]
-            } else {
-                self.layers[layer].presentation[change.property.index()]
-            };
-            let to = change.property.constrained(change.destination);
-            self.layers[layer].model[change.property.index()] = to;
-            out.models.push(Update { layer: change.layer, property: change.property, value: to });
-            match change.timing {
-                Some(timing) if timing.duration > 0.0 && (change.frames.as_ref().is_some_and(|frames| !frames.keyframes.is_empty()) || animates(from, to, timing.duration)) => {
-                    let end = (now + (timing.delay + timing.duration)).next_down().next_down();
-                    if grouped != Some(timing) {
-                        group = self.groups;
-                        self.groups += 1;
-                        grouped = Some(timing);
-                    }
-                    self.tracks.push(Track {
-                        timing,
-                        start: now,
-                        end,
-                        from,
-                        to,
-                        token: change.token,
-                        frames: change.frames.clone(),
-                        hint: 0,
-                        layer: layer as u32,
-                        property: change.property,
-                        group,
-                    });
-                    present(&mut self.layers, layer, change.property, from, out);
-                }
-                _ => {
-                    present(&mut self.layers, layer, change.property, to, out);
-                    finish(change.token, true, out);
-                }
-            }
+            let start = (has_tracks && !self.starts[slot].is_nan()).then(|| self.starts[slot]);
+            self.apply(change, start, &mut grouped, out);
         }
-        if has_tracks {
-            for slot in self.touched.drain(..) {
-                self.last[slot as usize] = NONE;
+        for slot in self.touched.drain(..) {
+            self.last[slot as usize] = NONE;
+            if has_tracks {
                 self.starts[slot as usize] = f64::NAN;
             }
-        } else {
-            for slot in self.touched.drain(..) {
-                self.last[slot as usize] = NONE;
+        }
+    }
+
+    #[inline(always)]
+    fn apply(&mut self, change: &Change, start: Option<f64>, grouped: &mut Option<Timing>, out: &mut Output) {
+        let now = self.time;
+        let layer = change.layer.index as usize;
+        let from = start.unwrap_or_else(|| self.layers[layer].presentation[change.property.index()]);
+        let to = change.property.constrained(change.destination);
+        self.layers[layer].model[change.property.index()] = to;
+        out.models.push(Update { layer: change.layer, property: change.property, value: to });
+        match change.timing {
+            Some(timing) if timing.duration > 0.0 && (change.frames.as_ref().is_some_and(|frames| !frames.keyframes.is_empty()) || from != to) => {
+                let end = (now + (timing.delay + timing.duration)).next_down().next_down();
+                if *grouped != Some(timing) {
+                    self.groups += 1;
+                    *grouped = Some(timing);
+                }
+                self.tracks.push(Track {
+                    timing: timing.playback(),
+                    start: now,
+                    end,
+                    from,
+                    to,
+                    token: change.token,
+                    frames: change.frames.clone(),
+                    hint: 0,
+                    layer: layer as u32,
+                    property: change.property,
+                    group: self.groups - 1,
+                });
+                if start.is_some() {
+                    present(&mut self.layers, layer, change.property, from, out);
+                }
+            }
+            _ => {
+                present(&mut self.layers, layer, change.property, to, out);
+                finish(change.token, true, out);
             }
         }
     }
@@ -388,42 +405,64 @@ impl Timeline {
         }
     }
 
-    fn settle(&mut self, now: f64, replacing: bool, out: &mut Output) {
-        let Self { tracks, layers, last, starts, valid, .. } = self;
-        let mut kept = 0;
-        let (mut known, mut fraction) = (u64::MAX, 0.0);
-        for read in 0..tracks.len() {
-            let track = &mut tracks[read];
-            let done = now > track.start && now >= track.end;
-            let value = if done {
-                track.to
-            } else {
-                if known != track.group {
-                    fraction = track.timing.progress(now - track.start);
-                    known = track.group;
-                }
-                track.value(fraction)
-            };
+    fn settle_one(&mut self, replacing: Option<usize>, out: &mut Output) -> Option<f64> {
+        let mut start = None;
+        settle_tracks(&mut self.tracks, &mut self.layers, self.time, out, |track, value| {
+            if replacing == Some(track.slot()) {
+                start = Some(value);
+                return true;
+            }
+            false
+        });
+        start
+    }
+
+    fn settle_batch(&mut self, out: &mut Output) {
+        settle_tracks(&mut self.tracks, &mut self.layers, self.time, out, |track, value| {
             let slot = track.slot();
-            if replacing && last[slot] != NONE && valid[last[slot] as usize] {
-                starts[slot] = value;
-                finish(track.token, done, out);
-                continue;
+            let index = self.last[slot];
+            if index == NONE || !self.valid[index as usize] {
+                return false;
             }
-            present(layers, track.layer as usize, track.property, value, out);
-            if done {
-                finish(track.token, true, out);
-            } else {
-                if kept != read {
-                    tracks.swap(kept, read);
-                }
-                kept += 1;
+            self.starts[slot] = value;
+            true
+        });
+    }
+}
+
+#[inline(never)]
+fn settle_tracks(tracks: &mut Vec<Track>, layers: &mut [Layer], now: f64, out: &mut Output, mut replace: impl FnMut(&Track, f64) -> bool) {
+    let (mut known, mut fraction) = (u64::MAX, 0.0);
+    let mut kept = 0;
+    for read in 0..tracks.len() {
+        let track = &mut tracks[read];
+        let done = now > track.start && now >= track.end;
+        let value = if done {
+            track.to
+        } else {
+            if known != track.group {
+                fraction = track.timing.progress(now - track.start);
+                known = track.group;
             }
+            track.value(fraction)
+        };
+        if replace(track, value) {
+            finish(track.token, done, out);
+            continue;
         }
-        tracks.truncate(kept);
-        if tracks.capacity() > 1024 && tracks.len() < tracks.capacity() / 4 {
-            tracks.shrink_to(tracks.len() * 2);
+        present(layers, track.layer as usize, track.property, value, out);
+        if done {
+            finish(track.token, true, out);
+        } else {
+            if kept != read {
+                tracks.swap(kept, read);
+            }
+            kept += 1;
         }
+    }
+    tracks.truncate(kept);
+    if tracks.capacity() > 1024 && tracks.len() < tracks.capacity() / 4 {
+        tracks.shrink_to(tracks.len() * 2);
     }
 }
 

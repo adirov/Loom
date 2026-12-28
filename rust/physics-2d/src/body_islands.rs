@@ -75,12 +75,14 @@ where
         &mut self,
         mut joint: impl FnMut(&Joint, &[State], &mut [Sim]) -> (i32, i32),
     ) -> Option<usize> {
+        if !self.links(&mut joint, |_, link| !matches!(link, Link::Asleep)) {
+            return None;
+        }
         let moves = |&&id: &&i32| {
             let flags = self.states.get(id as usize).map_or(0, |state| state.flags());
             flags & AWAKE != 0 && flags & (DYNAMIC | KINEMATIC) != 0
         };
-        let count = self.awake.as_slice().iter().filter(moves).count();
-        self.links(&mut joint, |_, link| !matches!(link, Link::Asleep)).then_some(count)
+        Some(self.awake.as_slice().iter().filter(moves).count())
     }
 }
 

@@ -185,16 +185,6 @@ fn software_letters_use_the_prepared_page_without_a_window() {
                 assert!(text::system().is_none());
                 let result = software_text_page(&bytes, scale);
                 assert!(text::system().is_none());
-                if name == "part" && scale < 8. || name == "edge" && scale == 1. {
-                    assert_eq!(
-                        result.err(),
-                        Some(loom_render::software::PaintError::Unsupported(
-                            "text between pixels"
-                        )),
-                        "{name} at {scale}x"
-                    );
-                    continue;
-                }
                 let image = result.unwrap_or_else(|e| panic!("{name} at {scale}x: {e:?}"));
                 let pixels = image.bgra().as_chunks::<4>().0;
                 let top = pixels.iter().map(|p| p[3]).max().unwrap();
@@ -471,6 +461,104 @@ fn pictures_of_several_pieces_have_the_pixels_of_the_window() {
         });
     }
     media::named_pictures::loom_host_page_image_source(None);
+}
+
+fn beside_the_window(hex: &str, scale: f32, check: impl FnOnce(&[[u8; 4]], &[[u8; 4]])) {
+    use loom_render::{runtime::Grid, scene_drawing::SceneDrawing, software::paint_on_background};
+    let bytes = kept_page(hex);
+    let whole = Frame { width: 104., height: 96., ..Frame::default() };
+    with_glyphs(|glyphs| {
+        let surface = PageSurface { viewport: Size { width: 104., height: 96. }, grid: Grid { backing: scale.into(), ..Default::default() }, ..Default::default() };
+        let mut host = DesktopMeasurer::new(scale.into());
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
+        let snapshot = page.snapshot().unwrap();
+        let mut native = NativePage::default();
+        let prepared = native.proof_scene(&snapshot).unwrap();
+        let runtime = prepared.frame();
+        let mut capture = Capture::open(104., 96., scale).unwrap();
+        capture.render(prepared.revision(), Input::Runtime(runtime)).unwrap();
+        let window = capture.expose().unwrap();
+        let scene = snapshot.display.drawing().map(|scene| SceneDrawing::new(scene, whole, runtime.resources, snapshot.display).unwrap());
+        let layers = [Command::Layers(TableRange { start: 0, count: snapshot.display.layers.len() as u32 })];
+        let flat = DisplayList { commands: &layers, ..Default::default() };
+        let (list, frame) = scene.as_ref().map_or((flat, runtime), |scene| (scene.list(), scene.frame(runtime)));
+        let screen = Surface { width: 104., height: 96., scale, effects: true };
+        let image = paint_on_background(screen, list, frame, glyphs, &DesktopPictures, Some([0., 0., 0., 1.])).unwrap();
+        check(window.as_raw().as_chunks::<4>().0, image.bgra().as_chunks::<4>().0);
+    });
+}
+
+#[test]
+fn pictures_between_pixels_and_with_a_place_of_their_own_have_the_pixels_of_the_window() {
+    let between = concat!(
+        "4c4f4f4d060008000474696c6507737472657463680366697407233430433038300a746f704c6561",
+        "64696e6708696e66696e69747909706978656c536e61700101070000000000130400051d0005010a",
+        "0004000000000000d03f0b0003027e000502fc0001000200020a0003100b00030c01000400051d00",
+        "05010a00030e0b00030a7e000502fc0001000200030a0003100b00030c6900031801020400051d00",
+        "05010a000400000000000019400b0003087e000502fc0001000200030a0003100b00030c69000330",
+        "01040400061d0005010a00031a0b00031a7e000502fc000113000308000200030a0003200b000320",
+        "6900035001060400061d0005010a00040000000000002b400b00040000000000002b407e00050216",
+        "0004000000000000e03ffc0001000200030a0003200b0003206900037801080400061d0005010a00",
+        "031e0b00031e7e00050332000504fc0001000200030a0003200b000320690003a001010a0400031d",
+        "0005010a0003200b000320000200030a00032a0b00032afc0001010c0200030a0003500b00035067",
+        "000328010d0400041d0005010a00033c0b00033c7e000502000200030a00032a0b00032a2a000201",
+        "0f0200040a0003500b00035067000328690003780110020003020005050d0005060f000506080103",
+        "0507090b0e1112000008000200",
+    );
+    let placed = concat!(
+        "4c4f4f4d040006000474696c65077374726574636807233430433038300a746f704c656164696e67",
+        "08696e66696e6974790000000000050400061d0005017e0005020a00031c0b00031c2c00030c2d00",
+        "038201000400061d0005017e0005020a00031c0b00031c2c00040000000000803e402d0003820100",
+        "0400081d0005017e000502320005030a00031c0b00031c2e0004000000000000e03f2c0003642d00",
+        "038201000400081d0005017e0005020a00031c0b00031c2e0004000000000000f83f160004000000",
+        "000000e03f2c0003a0012d0003880100020003020005040d0005050f000505040001020304000007",
+        "00",
+    );
+    let _guard = media::tests::exclusive();
+    let tile: Vec<_> = (0..=255u8).flat_map(|at| {
+        let (x, y) = (at % 16, at / 16);
+        if (x + y) % 5 < 3 { [x * 16, y * 16, 90, 255] } else { [y, 20, x * 2, 40] }
+    }).collect();
+    let shared = media::loom_image_derive(tile.as_slice().into(), 16).id;
+    HOST_IMAGES.set(HostImages { shared, ..Default::default() });
+    media::named_pictures::loom_host_page_image_source(Some(host_image));
+    for (hex, scale) in [(between, 1u8), (between, 2), (placed, 1), (placed, 2)] {
+        beside_the_window(hex, scale.into(), |window, painter| {
+            let mut drawn = 0;
+            for (at, (&[r, g, b, _], &[blue, green, red, _])) in window.iter().zip(painter).enumerate() {
+                drawn += usize::from(r.max(g).max(b) > 0);
+                let far = r.abs_diff(red).max(g.abs_diff(green)).max(b.abs_diff(blue));
+                assert!(far <= 2, "{scale}x {at}: {:?}", [r, g, b, red, green, blue]);
+            }
+            assert!(drawn > 500 * usize::from(scale * scale), "{drawn}");
+        });
+    }
+    media::named_pictures::loom_host_page_image_source(None);
+}
+
+#[test]
+fn words_with_a_place_of_their_own_have_the_pixels_of_words_that_stand_there() {
+    let there = concat!(
+        "4c4f4f4d04000900056d6f766564072346464646464602757007233630433046460f74776f206c69",
+        "6e6573206f6620697407233330343035300a746f704c656164696e6708696e66696e697479000000",
+        "000004030005000005011900031a120005020800030c0600030800030005000005031900031a1200",
+        "05040800037806000306000300060000050519000318110005060a00036469000328670003500002",
+        "0003020005070d0005080f000508030001020300000700",
+    );
+    let moved = concat!(
+        "4c4f4f4d04000900056d6f766564072346464646464602757007233630433046460f74776f206c69",
+        "6e6573206f6620697407233330343035300a746f704c656164696e6708696e66696e697479000000",
+        "000004030005000005011900031a120005022c00030c2d00030800030005000005031900031a1200",
+        "05042c0003782d000306000300060000050519000318110005060a0003642c0003282d0003500002",
+        "0003020005070d0005080f000508030001020300000700",
+    );
+    let _guard = media::tests::exclusive();
+    for scale in [1., 2.] {
+        beside_the_window(there, scale, |_, there| {
+            assert!(there.iter().filter(|pixel| pixel[1] > 0).count() > 400);
+            beside_the_window(moved, scale, |_, moved| assert!(there == moved, "{scale}x"));
+        });
+    }
 }
 
 #[test]

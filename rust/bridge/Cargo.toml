@@ -18,6 +18,7 @@ loom-tools = { path = "../tools", optional = true }
 loom-asset-values = { path = "../asset-values" }
 loom-charts = { path = "../charts" }
 loom-audio-mixer = { path = "../audio-mixer" }
+loom-audio-payload = { path = "../audio-payload" }
 loom-model-poses = { path = "../model-poses" }
 loom-motion = { path = "../motion" }
 loom-game = { path = "../game" }

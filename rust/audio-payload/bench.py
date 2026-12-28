@@ -17,11 +17,18 @@ parser.add_argument("--repeats", type=int, default=7, help="decodings of one fil
 parser.add_argument("--seconds", type=int, default=60)
 parser.add_argument("--core", default=str(max(os.sched_getaffinity(0))), help="core for taskset")
 parser.add_argument("--only", help="regular expression for the names of the files")
+parser.add_argument("--swift-tree", type=Path, help="archived Loom checkout containing the original Swift audio readers")
 args = parser.parse_args()
 out = args.out.resolve()
 out.mkdir(parents=True, exist_ok=True)
 crate = Path(__file__).resolve().parent
-sources = crate.parents[1] / "Sources"
+if args.swift_tree:
+    sources = args.swift_tree.resolve() / "Sources"
+else:
+    sources = out / "Sources"
+    archive = out / "reference.tar"
+    subprocess.run(["git", "-C", crate, "archive", "-o", archive, "e076e528c", "Sources/LoomAudioPayload", "Sources/LoomWireBytes/WireBytes.swift"], check=True)
+    subprocess.run(["tar", "-xf", archive, "-C", out], check=True)
 env = dict(os.environ, CARGO_TARGET_DIR=str(out / "target"))
 swiftc = os.environ.get("SWIFTC", "swiftc")
 module, obj, swift_program = out / "LoomWireBytes.swiftmodule", out / "wire.o", out / "swift-bench"
@@ -113,7 +120,8 @@ def run(program, path):
 
 results = {key: {"swift": [], "rust": []} for key in files}
 for _ in range(args.runs):
-    print("load", open("/proc/loadavg").read().strip(), flush=True)
+    if Path("/proc/loadavg").exists():
+        print("load", Path("/proc/loadavg").read_text().strip(), flush=True)
     for key, path in files.items():
         results[key]["swift"].append(run(swift_program, path))
         results[key]["rust"].append(run(rust_program, path))

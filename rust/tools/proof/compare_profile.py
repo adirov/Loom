@@ -1,11 +1,10 @@
-import argparse
 import json
 from pathlib import Path
 import re
 import subprocess
 import tempfile
 
-from bench import difference, documents, executable, pages, plain
+from bench import comparison, difference, documents, pages, plain
 
 PHASE = re.compile(r"^(\w+)  \S+ instructions  [\d.]+ ms  \d+ (?:layers|elements) \(\d+ flat\)  \d+ evaluations  [-+]\d+ KiB$", re.M)
 TABLE = re.compile(r"^(\w+): \d+ evaluations, \d+ function calls, [\d.]+ ms evaluating$", re.M)
@@ -84,12 +83,7 @@ def problems(swift, rust):
 
 
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("swift", type=executable)
-    parser.add_argument("rust", type=executable)
-    parser.add_argument("--part", default="0/1")
-    options = parser.parse_args()
-    part, parts = map(int, options.part.split("/"))
+    options, select = comparison()
     repository = Path(__file__).resolve().parents[3]
     total = equal = measured = shared = ends = 0
     only = {"swift": {}, "rust": {}}
@@ -100,7 +94,7 @@ def main():
             (root / name).write_text(text)
         work = [[*case, *extra] for case in CASES for extra in [[], ["--json"]]]
         work += [[file, "--json"] for files in documents(repository) for file in files]
-        for args in work[part::parts]:
+        for args in select(work):
             answers = []
             for program in (options.swift, options.rust):
                 done = subprocess.run([program, "profile", *args], cwd=root, capture_output=True, timeout=600)

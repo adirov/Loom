@@ -2647,10 +2647,14 @@ impl Painter<'_> {
                     every: fin.every,
                     colors: fin.colors.map(|color| packed(color, canvas.alpha)),
                 }));
+                batch.arc.set(scene.arc_at(at).map(|arc| (arc, offset)));
                 let result = with_path(data, offset, frame, fits, |place, verbs, points| {
                     self.path(batch, canvas, place, fill, even_odd, stroke, verbs, points)
                 });
                 batch.turn.take();
+                if batch.arc.take().is_some() {
+                    batch.is_refused.set(true);
+                }
                 let Some(result) = result else {
                     return Ok(());
                 };
@@ -2806,7 +2810,7 @@ impl Painter<'_> {
                 batch.swap_media.push(source);
             }
         }
-        if matches!(kind, Kind::StepSlider | Kind::TimePicker | Kind::CodeField | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend | Kind::PieChart)
+        if matches!(kind, Kind::Media | Kind::StepSlider | Kind::TimePicker | Kind::CodeField | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend | Kind::PieChart)
             && let Some(fills) = self.frame.resources.step_fills(instance)
         {
             if kind == Kind::PieChart

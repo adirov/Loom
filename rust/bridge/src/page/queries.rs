@@ -170,6 +170,7 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
             let calls = std::mem::take(&mut live.swipe_calls);
             super::swipes::write(&mut w, page.snapshot().ok()?.session, rows, held, calls)?;
         }
+        [Input::Text("cleared")] => super::swipes::write_keys(&mut w, page.take_cleared_tokens().into_iter().map(super::swipes::cleared).collect())?,
         [Input::Text("keys")] => super::swipes::write_keys(&mut w, std::mem::take(&mut live.key_calls))?,
         [Input::Text("rowChanges"), Input::Int(node), Input::Int(count), previous] => {
             let session = page.snapshot().ok()?.session;
@@ -482,6 +483,11 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
             };
             w.byte(page.ring(id).ok()?.into())?;
         }
+        [Input::Text("hostLayers"), Input::List(layers)] => {
+            let layers = super::host_layers::read(page, layers)?;
+            page.take_host_layers(layers);
+            w.byte(1)?;
+        }
         [Input::Text("watchRow"), way] => {
             let id = row_ways::rows(page, &[way])?.pop()??;
             page.watch_leaving_row(id);
@@ -490,6 +496,18 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
         [Input::Text("landMotions"), Input::List(ways)] => {
             let ids = row_ways::rows(page, ways)?;
             page.land_motions(ids.into_iter().flatten());
+            w.byte(1)?;
+        }
+        [Input::Text("conceal"), Input::List(ways)] => {
+            let ids = row_ways::rows(page, ways)?;
+            w.byte(page.conceal(ids.into_iter().flatten()).into())?;
+        }
+        [Input::Text("hold"), way, time] => {
+            let id = match way {
+                Input::Null => None,
+                way => row_ways::rows(page, &[way])?.pop()?,
+            };
+            page.hold_for_host(id, number(time)?).ok()?;
             w.byte(1)?;
         }
         [Input::Text("skipEntrances")] => {
@@ -708,6 +726,11 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
                 Some(name) => name,
                 None => page.cursor_at(point, buttons).ok()??,
             })?;
+        }
+        [Input::Text("pointer"), x, y, Input::Bool(buttons)] => {
+            let point = Point { x: number(x)?, y: number(y)? };
+            w.byte(page.host_shapes_pointer(point).ok()?.into())?;
+            w.u32(page.cursor_kind_at(point, buttons).ok()?.unwrap_or(u32::MAX))?;
         }
         [Input::Text(kind @ ("textTarget" | "selectableTarget" | "markupTarget")), ref args @ ..] => {
             let (at, point) = match args {
@@ -1941,6 +1964,22 @@ Pager(selection: $p) {
             assert_eq!(u32::from_le_bytes(reply[..4].try_into().unwrap()), if visible { at } else { u32::MAX });
         }
         assert!(crate::free(id));
+    }
+
+    #[test]
+    fn only_the_selected_fitting_alternative_requests_more_rows() {
+        for (width, expected) in [(1, "wide"), (10000, "narrow")] {
+            let id = test_page(&format!(r#"ViewThatFits {{
+    ScrollView {{ Rect().frame(height: 20) }}.frame(width: {width}).loadMore(id: "wide")
+    ScrollView {{ Rect().frame(height: 20) }}.loadMore(id: "narrow")
+}}"#));
+            let handle = find::<PageHandle>(id).unwrap();
+            let mut guard = handle.lock().unwrap();
+            let page = &mut guard.as_mut().unwrap().page;
+            assert_eq!(page.host_load_more().unwrap(), [expected]);
+            assert!(page.host_load_more().unwrap().is_empty());
+            assert!(crate::free(id));
+        }
     }
 
     #[test]

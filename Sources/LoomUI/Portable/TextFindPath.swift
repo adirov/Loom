@@ -28,15 +28,14 @@ enum LoomTextFindPath {
         var scroll = list.layoutParent
         while let ancestor = scroll, ancestor.kind != .scroll { scroll = ancestor.layoutParent }
         guard let scroll else { return nil }
-        if loomRustControls { return (scroll, CGFloat(loom_find_row_target(frame(row).minY, frame(scroll).minY, scroll.scrollPosition, scroll.frame.height))) }
-        return (scroll, frame(row).minY - frame(scroll).minY + scroll.scrollOffset.y - scroll.frame.height / 2)
+        return (scroll, CGFloat(loom_find_row_target(frame(row).minY, frame(scroll).minY, scroll.scrollPosition, scroll.frame.height)))
     }
 
     static func center(_ element: Element, frame: (Element) -> CGRect, move: (Element, CGFloat) -> Void) {
         var ancestor = element.parent
         while let parent = ancestor {
             if parent.kind == .hscroll {
-                move(parent, loomRustControls ? loom_find_strip_delta(frame(element).midX, frame(parent).midX) : frame(element).midX - frame(parent).midX)
+                move(parent, loom_find_strip_delta(frame(element).midX, frame(parent).midX))
             }
             ancestor = parent.parent
         }

@@ -104,6 +104,7 @@ pub(super) struct Mark {
     pub turn_origins: usize,
     pub loops: usize,
     pub fins: usize,
+    pub arcs: usize,
     pub entering_media: usize,
     pub unseen: usize,
     pub moving_masks: usize,
@@ -190,6 +191,7 @@ impl Scene {
             turn_origins: self.turn_origins.len(),
             loops: self.loops.len(),
             fins: self.fins.len(),
+            arcs: self.arcs.len(),
             entering_media: self.entering_media.len(),
             unseen: self.exits.unseen.len(),
             moving_masks: self.moving_masks.len(),
@@ -234,6 +236,7 @@ impl Scene {
         }
         let clean = self.wake == mark.wake
             && self.fins.len() == mark.fins
+            && self.arcs.len() == mark.arcs
             && self.filters.len() == mark.filters
             && self.matrices.len() == mark.matrices
             && self.glass_groups.len() == mark.glass_groups
@@ -309,6 +312,7 @@ impl Scene {
         while self.exits.unseen.pop_if(|start| *start >= at as usize).is_some() {}
         while self.loops.pop_if(|known| known.0 >= at as usize).is_some() {}
         while self.fins.pop_if(|fins| fins.first + super::super::spinner::Fins::COUNT > at).is_some() {}
+        while self.arcs.pop_if(|known| known.0 >= at as usize).is_some() {}
         while self.kept_ranges.pop_if(|kept| kept.first + kept.count > at).is_some() {}
     }
 

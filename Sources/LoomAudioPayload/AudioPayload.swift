@@ -70,8 +70,8 @@ public struct LoomAudioLimits: Equatable {
     }
 }
 
-public enum LoomAudioPayloadError: Error, Equatable {
-    case truncated
+public enum LoomAudioPayloadError: UInt32, Error, Equatable {
+    case truncated = 1
     case badMagic
     case unsupportedVersion
     case badFormat

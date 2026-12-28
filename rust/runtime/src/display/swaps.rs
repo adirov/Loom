@@ -250,6 +250,14 @@ pub(crate) struct Swaps {
     tracks: Map<InstanceId, Track>,
 }
 
+impl super::Scene {
+    pub fn text_transition(&self, id: InstanceId) -> Option<(SwapMove, f64)> {
+        let track = self.swaps.tracks.get(&id)?;
+        let (transition, _) = track.active?;
+        (track.drawn && matches!(track.shown, Watched::Text { .. })).then_some((transition.movement, transition.duration))
+    }
+}
+
 impl Swaps {
     pub(super) fn clear(&mut self) {
         self.table.clear();

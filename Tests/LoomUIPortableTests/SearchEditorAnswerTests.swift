@@ -44,7 +44,7 @@ final class SearchEditorAnswerTests: XCTestCase {
     }
 
     func testThePolicyOfAPageDecidesAlone() throws {
-        let policy = LoomRuntime(document: try LoomCompiler.compile("""
+        let policy = LoomRule(document: try LoomCompiler.compile("""
         state editorAction = [:]
         on searchEditorEvent(event, focused, hasText, hasTokens, responder) {
             editorAction = ["name": event == "cancel" && focused && !hasText && hasTokens && responder ? "clear" : ""]
@@ -57,7 +57,7 @@ final class SearchEditorAnswerTests: XCTestCase {
     }
 
     func testAPolicyThatDoesNotKnowTheEventStillKeepsTheFieldAsItIs() throws {
-        let policy = LoomRuntime(document: try LoomCompiler.compile("Spacer()"), trust: .app)
+        let policy = LoomRule(document: try LoomCompiler.compile("Spacer()"), trust: .app)
         XCTAssertNil(LoomSearchEditorEvent.pointer.answer(closed, responder: false, policy: policy))
         XCTAssertNil(LoomSearchEditorEvent.resigned.answer(empty, responder: false, policy: policy))
     }

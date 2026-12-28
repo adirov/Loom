@@ -162,6 +162,15 @@ impl<'a> Compositor<'a> {
             }
         }
     }
+    fn draw_bounds(&self, draw: Draw<'_>) -> Option<[usize; 4]> {
+        let ox = i64::from(draw.cel.x);
+        let oy = i64::from(draw.cel.y);
+        let left = ox.max(0);
+        let right = (ox + draw.source.width as i64).min(self.doc.width as i64);
+        let top = oy.max(0);
+        let bottom = (oy + draw.source.height as i64).min(self.doc.height as i64);
+        (left < right && top < bottom).then_some([left as usize, top as usize, right as usize, bottom as usize])
+    }
     fn group_bounds(&self, siblings: &[usize]) -> Option<[usize; 4]> {
         let mut bounds: Option<[usize; 4]> = None;
         for &index in siblings {
@@ -172,16 +181,9 @@ impl<'a> Compositor<'a> {
             let child = if node.children.is_empty() {
                 let mut draw_bounds: Option<[usize; 4]> = None;
                 for &draw in &self.layers[index] {
-                    let ox = i64::from(draw.cel.x);
-                    let oy = i64::from(draw.cel.y);
-                    let left = ox.max(0);
-                    let right = (ox + draw.source.width as i64).min(self.doc.width as i64);
-                    let top = oy.max(0);
-                    let bottom = (oy + draw.source.height as i64).min(self.doc.height as i64);
-                    if left >= right || top >= bottom {
+                    let Some(b) = self.draw_bounds(draw) else {
                         continue;
-                    }
-                    let b = [left as usize, top as usize, right as usize, bottom as usize];
+                    };
                     draw_bounds = Some(match draw_bounds {
                         Some([l, t, r, bt]) => [l.min(b[0]), t.min(b[1]), r.max(b[2]), bt.max(b[3])],
                         None => b,
@@ -200,13 +202,12 @@ impl<'a> Compositor<'a> {
         }
         bounds
     }
-    fn compose(
+    fn collect_items(
         &self,
         siblings: &[usize],
-        canvas: &mut [u32],
-        spare: &mut Vec<Vec<u32>>,
-    ) -> Result<()> {
-        let mut items = Vec::with_capacity(siblings.len());
+        items: &mut Vec<(i32, i16, usize, Option<Draw<'a>>)>,
+    ) {
+        items.clear();
         let mut needs_sort = false;
         for (order, &index) in siblings.iter().enumerate() {
             if !self.active[index] {
@@ -225,53 +226,113 @@ impl<'a> Compositor<'a> {
         if needs_sort {
             items.sort_by_key(|item| (item.0, item.1))
         }
-        for (_, _, index, draw) in items {
-            let layer = &self.doc.layers[index];
-            let mode = match layer.blend {
-                12..=15 if self.doc.depth == 16 => 0,
-                0..=18 => layer.blend,
-                _ => {
-                    return Err(format!(
-                        "aseprite layer {} has blend mode {}, which this reader doesn't know",
-                        layer.name, layer.blend
-                    ));
-                }
-            };
-            if let Some(draw) = draw {
-                if self.doc.depth == 8 && self.doc.palette.is_empty() {
-                    return Err("aseprite indexed sprite is missing its palette chunk".into());
-                }
-                self.draw(draw, layer, mode, canvas);
+    }
+    fn draw_item(
+        &self,
+        index: usize,
+        draw: Option<Draw<'_>>,
+        canvas: &mut [u32],
+        spare: &mut Vec<Vec<u32>>,
+        dirty: Option<&mut Vec<[usize; 4]>>,
+    ) -> Result<()> {
+        let layer = &self.doc.layers[index];
+        let mode = match layer.blend {
+            12..=15 if self.doc.depth == 16 => 0,
+            0..=18 => layer.blend,
+            _ => {
+                return Err(format!(
+                    "aseprite layer {} has blend mode {}, which this reader doesn't know",
+                    layer.name, layer.blend
+                ));
+            }
+        };
+        if let Some(draw) = draw {
+            if self.doc.depth == 8 && self.doc.palette.is_empty() {
+                return Err("aseprite indexed sprite is missing its palette chunk".into());
+            }
+            if let Some(dirty) = dirty
+                && let Some(bounds) = self.draw_bounds(draw)
+            {
+                dirty.push(bounds);
+            }
+            self.draw(draw, layer, mode, canvas);
+        } else {
+            let node = &self.tree.nodes[index];
+            let bounds = if node.picture || dirty.is_some() {
+                self.group_bounds(&node.children)
             } else {
-                let node = &self.tree.nodes[index];
-                if !node.picture {
-                    self.compose(&node.children, canvas, spare)?;
-                } else if let Some([left, top, right, bottom]) = self.group_bounds(&node.children) {
-                    let mut picture = spare.pop().unwrap_or_default();
-                    if picture.len() != canvas.len() {
-                        picture.resize(canvas.len(), 0);
-                    }
-                    let w = self.doc.width;
-                    for y in top..bottom {
-                        let start = y * w + left;
-                        picture[start..y * w + right].fill(0);
-                    }
-                    self.compose(&node.children, &mut picture, spare)?;
-                    let opacity = layer.opacity as f32 / 255.0;
-                    for y in top..bottom {
-                        let start = y * w + left;
-                        let end = y * w + right;
-                        lay(&mut canvas[start..end], &picture[start..end], opacity, mode);
-                    }
-                    spare.push(picture);
-                } else {
-                    self.compose(&node.children, canvas, spare)?;
+                None
+            };
+            if let Some(dirty) = dirty
+                && let Some(bounds) = bounds
+            {
+                dirty.push(bounds);
+            }
+            if !node.picture {
+                self.compose(&node.children, canvas, spare)?;
+            } else if let Some([left, top, right, bottom]) = bounds {
+                let mut picture = spare.pop().unwrap_or_default();
+                if picture.len() != canvas.len() {
+                    picture.resize(canvas.len(), 0);
                 }
+                let w = self.doc.width;
+                for y in top..bottom {
+                    let start = y * w + left;
+                    picture[start..y * w + right].fill(0);
+                }
+                self.compose(&node.children, &mut picture, spare)?;
+                let opacity = layer.opacity as f32 / 255.0;
+                for y in top..bottom {
+                    let start = y * w + left;
+                    let end = y * w + right;
+                    lay(&mut canvas[start..end], &picture[start..end], opacity, mode);
+                }
+                spare.push(picture);
+            } else {
+                self.compose(&node.children, canvas, spare)?;
             }
         }
         Ok(())
     }
+    fn compose(
+        &self,
+        siblings: &[usize],
+        canvas: &mut [u32],
+        spare: &mut Vec<Vec<u32>>,
+    ) -> Result<()> {
+        let mut items = Vec::with_capacity(siblings.len());
+        self.collect_items(siblings, &mut items);
+        for (_, _, index, draw) in items {
+            self.draw_item(index, draw, canvas, spare, None)?;
+        }
+        Ok(())
+    }
 }
+
+fn same_draw(a: &Draw<'_>, b: &Draw<'_>) -> bool {
+    std::ptr::eq(a.source, b.source)
+        && a.cel.layer == b.cel.layer
+        && a.cel.x == b.cel.x
+        && a.cel.y == b.cel.y
+        && a.cel.opacity == b.cel.opacity
+        && a.cel.z == b.cel.z
+}
+
+fn restore_dirty(canvas: &mut [u32], base: &[u32], width: usize, dirty: &[[usize; 4]]) {
+    let area: usize = dirty.iter().map(|&[l, t, r, b]| (r - l) * (b - t)).sum();
+    if area >= canvas.len() / 2 {
+        canvas.copy_from_slice(base);
+        return;
+    }
+    for &[left, top, right, bottom] in dirty {
+        for y in top..bottom {
+            let start = y * width + left;
+            let end = y * width + right;
+            canvas[start..end].copy_from_slice(&base[start..end]);
+        }
+    }
+}
+
 impl Document<'_> {
     fn source<'b>(&'b self, cel: &'b Cel<'_>) -> Option<&'b Cel<'b>> {
         match cel.linked {
@@ -322,18 +383,15 @@ impl Document<'_> {
             layers: vec![Vec::new(); self.layers.len()],
             active: vec![false; self.layers.len()],
         };
-        let same_draw = |a: &Draw<'_>, b: &Draw<'_>| {
-            std::ptr::eq(a.source, b.source)
-                && a.cel.layer == b.cel.layer
-                && a.cel.x == b.cel.x
-                && a.cel.y == b.cel.y
-                && a.cel.opacity == b.cel.opacity
-                && a.cel.z == b.cel.z
-        };
         let mut canvas = vec![0; cells];
+        let mut base = Vec::new();
+        let mut base_prefix: Vec<(usize, Draw<'_>)> = Vec::new();
+        let mut dirty: Vec<[usize; 4]> = Vec::new();
         let mut spare = Vec::new();
         let mut previous: Vec<Draw<'_>> = Vec::new();
         let mut current: Vec<Draw<'_>> = Vec::new();
+        let mut prev_items: Vec<(i32, i16, usize, Option<Draw<'_>>)> = Vec::new();
+        let mut cur_items: Vec<(i32, i16, usize, Option<Draw<'_>>)> = Vec::new();
         for (i, frame) in self.frames.iter().enumerate() {
             current.clear();
             for cel in &frame.cels {
@@ -353,7 +411,6 @@ impl Document<'_> {
                     .all(|(a, b)| same_draw(a, b));
             if !unchanged {
                 if i > 0 {
-                    canvas.fill(0);
                     state.active.fill(false);
                     for layer in &mut state.layers {
                         layer.clear()
@@ -370,8 +427,62 @@ impl Document<'_> {
                         node = state.tree.nodes[n].parent;
                     }
                 }
-                state.compose(&state.tree.roots, &mut canvas, &mut spare)?;
+                state.collect_items(&state.tree.roots, &mut cur_items);
+                let reuse_base = !base_prefix.is_empty()
+                    && cur_items.len() >= base_prefix.len()
+                    && base_prefix
+                        .iter()
+                        .zip(&cur_items)
+                        .all(|(&(idx, ref d), &(_, _, cidx, cd))| {
+                            idx == cidx && cd.is_some_and(|cd| same_draw(d, &cd))
+                        });
+                if reuse_base {
+                    restore_dirty(&mut canvas, &base, self.width, &dirty);
+                    dirty.clear();
+                    for &(_, _, index, draw) in &cur_items[base_prefix.len()..] {
+                        state.draw_item(index, draw, &mut canvas, &mut spare, Some(&mut dirty))?;
+                    }
+                } else {
+                    if i > 0 {
+                        canvas.fill(0);
+                    }
+                    dirty.clear();
+                    base_prefix.clear();
+                    let shared = prev_items
+                        .iter()
+                        .zip(&cur_items)
+                        .take_while(|&(&(_, _, pi, pd), &(_, _, ci, cd))| {
+                            pi == ci
+                                && match (pd, cd) {
+                                    (Some(pd), Some(cd)) => same_draw(&pd, &cd),
+                                    _ => false,
+                                }
+                        })
+                        .count();
+                    if shared > 0 {
+                        for &(_, _, index, draw) in &cur_items[..shared] {
+                            state.draw_item(index, draw, &mut canvas, &mut spare, None)?;
+                        }
+                        if base.len() != cells {
+                            base.resize(cells, 0);
+                        }
+                        base.copy_from_slice(&canvas);
+                        for &(_, _, index, draw) in &cur_items[..shared] {
+                            if let Some(draw) = draw {
+                                base_prefix.push((index, draw));
+                            }
+                        }
+                        for &(_, _, index, draw) in &cur_items[shared..] {
+                            state.draw_item(index, draw, &mut canvas, &mut spare, Some(&mut dirty))?;
+                        }
+                    } else {
+                        for &(_, _, index, draw) in &cur_items {
+                            state.draw_item(index, draw, &mut canvas, &mut spare, None)?;
+                        }
+                    }
+                }
                 std::mem::swap(&mut previous, &mut current);
+                std::mem::swap(&mut prev_items, &mut cur_items);
             }
             visit(i, &canvas);
         }

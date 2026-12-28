@@ -126,6 +126,7 @@ fn render(
         effects: surface.effects,
         rounded_clip: false,
         transformed: false,
+        moved: Affine::IDENTITY,
         projected: false,
         depth: 0,
         flat_frost: false,
@@ -154,6 +155,7 @@ struct Painter<'a> {
     effects: bool,
     rounded_clip: bool,
     transformed: bool,
+    moved: Affine,
     projected: bool,
     depth: usize,
     flat_frost: bool,
@@ -161,6 +163,29 @@ struct Painter<'a> {
 }
 
 impl<'a> Painter<'a> {
+    pub(super) fn listing<'b>(&self, list: DisplayList<'b>) -> Painter<'b>
+    where
+        'a: 'b,
+    {
+        Painter {
+            list,
+            runtime: self.runtime,
+            glyphs: self.glyphs,
+            pictures: self.pictures,
+            shades: None,
+            scale: self.scale,
+            fade: self.fade,
+            effects: self.effects,
+            rounded_clip: self.rounded_clip,
+            transformed: self.transformed,
+            moved: Affine::IDENTITY,
+            projected: self.projected,
+            depth: self.depth,
+            flat_frost: self.flat_frost,
+            behind: self.behind,
+        }
+    }
+
     pub(super) fn under<'b>(&self, behind: &'b Behind<'b>) -> Painter<'b>
     where
         'a: 'b,
@@ -176,6 +201,7 @@ impl<'a> Painter<'a> {
             effects: self.effects,
             rounded_clip: self.rounded_clip,
             transformed: self.transformed,
+            moved: self.moved,
             projected: self.projected,
             depth: self.depth,
             flat_frost: self.flat_frost,

@@ -39,14 +39,14 @@ final class LoomLazyTextFindRows {
     }
 
     func row(at index: Int, glyphs: Int, projection: LoomTextFindProjection) -> LoomLazyTextFindRow? {
-        guard let row = rows[index], loomRustControls ? loom_find_reuse(row.glyphs, glyphs) : row.glyphs <= glyphs, row.words.allSatisfy({ projection.localize?($0.key, $0.args) == $0.text }) else { return nil }
+        guard let row = rows[index], loom_find_reuse(row.glyphs, glyphs), row.words.allSatisfy({ projection.localize?($0.key, $0.args) == $0.text }) else { return nil }
         return row
     }
 
     func keep(_ row: LoomLazyTextFindRow, at index: Int) {
         room += rows.removeValue(forKey: index)?.size ?? 0
         let size = row.size
-        guard loomRustControls ? loom_find_keep(row.texts.isComplete, size, room) : (row.texts.isComplete && size <= room) else { return }
+        guard loom_find_keep(row.texts.isComplete, size, room) else { return }
         room -= size
         rows[index] = row
     }
@@ -56,7 +56,7 @@ extension LoomView {
     func hasOpenSpoiler(in element: Element) -> Bool { revealsText(of: element) || element.children.contains(where: hasOpenSpoiler) }
 
     func findRows(of list: Element, scope: LoomTextFindScope, projection: LoomTextFindProjection) -> LoomLazyTextFindRows? {
-        guard loomRustControls ? loom_find_cache(onRenderedTextInvalidated != nil, projection.evaluate != nil, projection.image != nil) : (onRenderedTextInvalidated != nil && projection.evaluate == nil && projection.image == nil) else { return nil }
+        guard loom_find_cache(onRenderedTextInvalidated != nil, projection.evaluate != nil, projection.image != nil) else { return nil }
         let basis = LoomLazyTextFindBasis(of: list, scope: scope, in: self)
         if let textFindRows, textFindRows.holds(for: list, on: basis) { return textFindRows }
         let rows = LoomLazyTextFindRows(of: list, on: basis)

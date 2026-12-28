@@ -59,6 +59,10 @@ impl<'a> Constants<'a> {
         self.strings.get(id.0 as usize).copied()
     }
 
+    pub(crate) fn string_count(&self) -> usize {
+        self.strings.len()
+    }
+
     pub(crate) fn has_string(&self, text: &str) -> bool {
         self.any_string(|string| string == text)
     }
@@ -126,81 +130,206 @@ pub struct StateTable<'a> {
     pub functions: Vec<StringId>,
 }
 
-pub(crate) struct Reader<'a> {
+#[derive(Clone, Copy)]
+pub(crate) struct Cursor<'a> {
     pub(crate) input: &'a [u8],
     pub(crate) position: usize,
+}
+
+struct Open {
+    shape: u32,
+    left: u32,
+    start: u32,
+}
+
+pub(crate) struct Reader<'a> {
+    pub(crate) cursor: Cursor<'a>,
     pub(crate) version: u16,
     pub(crate) profile: DecodeProfile,
     pub(crate) constants: Constants<'a>,
     pending: Vec<Value>,
+    open: Vec<Open>,
+    pub(crate) pending_ops: Vec<crate::document::ActionOp>,
     pub(crate) values_left: usize,
     pub(crate) instructions_left: usize,
 }
 
-impl<'a> Reader<'a> {
-    pub(crate) fn error(&self, message: impl Into<String>) -> DecodeError {
-        DecodeError {
-            offset: self.position,
-            message: message.into(),
+impl<'a> std::ops::Deref for Reader<'a> {
+    type Target = Cursor<'a>;
+
+    fn deref(&self) -> &Cursor<'a> {
+        &self.cursor
+    }
+}
+
+impl std::ops::DerefMut for Reader<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.cursor
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn failure(offset: usize, message: &str) -> DecodeError {
+    DecodeError { offset, message: message.into() }
+}
+
+#[cold]
+#[inline(never)]
+fn over_limit(offset: usize, value: u64, limit: u32) -> DecodeError {
+    DecodeError { offset, message: format!("value {value} over limit {limit}") }
+}
+
+#[cold]
+#[inline(never)]
+fn out_of_range(offset: usize, index: u32, count: u32) -> DecodeError {
+    DecodeError { offset, message: format!("index {index} out of range {count}") }
+}
+
+#[cold]
+#[inline(never)]
+fn unknown(offset: usize, what: &str, value: u32) -> DecodeError {
+    DecodeError { offset, message: format!("{what} {value}") }
+}
+
+#[inline(never)]
+fn long_varint(input: &[u8], start: usize) -> Result<(u64, usize)> {
+    let mut value = 0;
+    let mut position = start;
+    for shift in (0..64).step_by(7) {
+        let Some(&byte) = input.get(position) else {
+            return Err(failure(position, "unexpected end"));
+        };
+        position += 1;
+        if shift == 63 && byte > 1 {
+            return Err(failure(position, "varint overflow"));
+        }
+        value |= u64::from(byte & 127) << shift;
+        if byte < 128 {
+            return Ok((value, position));
         }
     }
+    Err(failure(position, "varint too long"))
+}
 
+#[inline(never)]
+fn longest_text(input: &[u8], start: usize) -> &str {
+    let rest = &input[start..];
+    str::from_utf8(rest)
+        .or_else(|e| str::from_utf8(&rest[..e.valid_up_to()]))
+        .unwrap_or_default()
+}
+
+impl Cursor<'_> {
+    #[inline(always)]
+    pub(crate) fn error(&self, message: &str) -> DecodeError {
+        failure(self.position, message)
+    }
+
+    #[inline(always)]
     pub(crate) fn byte(&mut self) -> Result<u8> {
-        let byte = self
-            .input
-            .get(self.position)
-            .ok_or_else(|| self.error("unexpected end"))?;
+        let Some(&byte) = self.input.get(self.position) else {
+            return Err(self.error("unexpected end"));
+        };
         self.position += 1;
-        Ok(*byte)
+        Ok(byte)
     }
 
+    #[inline(always)]
     fn varint(&mut self) -> Result<u64> {
-        let mut value = 0;
-        for shift in (0..64).step_by(7) {
-            let byte = self.byte()?;
-            if shift == 63 && byte > 1 {
-                return Err(self.error("varint overflow"));
+        match self.input.get(self.position..) {
+            Some(&[low @ 0..=127, ..]) => {
+                self.position += 1;
+                Ok(u64::from(low))
             }
-            value |= u64::from(byte & 127) << shift;
-            if byte < 128 {
-                return Ok(value);
+            Some(&[low, high @ 0..=127, ..]) => {
+                self.position += 2;
+                Ok(u64::from(low & 127) | u64::from(high) << 7)
+            }
+            _ => {
+                let (value, position) = long_varint(self.input, self.position)?;
+                self.position = position;
+                Ok(value)
             }
         }
-        Err(self.error("varint too long"))
     }
 
+    pub(crate) fn room(self, count: u32) -> usize {
+        (count as usize).min(self.input.len() - self.position)
+    }
+
+    #[inline(always)]
     pub(crate) fn uint(&mut self, limit: u32) -> Result<u32> {
         let value = self.varint()?;
         if value > u64::from(limit) {
-            return Err(self.error(format!("value {value} over limit {limit}")));
+            return Err(over_limit(self.position, value, limit));
         }
         Ok(value as u32)
     }
 
+    #[inline(always)]
     pub(crate) fn index(&mut self, count: u32) -> Result<u32> {
         let index = self.uint(i32::MAX as u32)?;
         if index >= count {
-            return Err(self.error(format!("index {index} out of range {count}")));
+            return Err(out_of_range(self.position, index, count));
         }
         Ok(index)
     }
 
-    pub(crate) fn string_id(&mut self) -> Result<StringId> {
+    #[inline(always)]
+    pub(crate) fn string_id(&mut self, count: usize) -> Result<StringId> {
         let index = self.uint(i32::MAX as u32)?;
-        if index as usize >= self.constants.strings.len() {
-            return Err(self.error(format!("string index {index}")));
+        if index as usize >= count {
+            return Err(unknown(self.position, "string index", index));
         }
         Ok(StringId(index))
     }
 
+    #[inline(always)]
+    pub(crate) fn scalar(&mut self, tag: u8, strings: usize, put: impl FnOnce(Value)) -> Result<()> {
+        if tag == 3 {
+            let v = self.varint()?;
+            put(Value::Int(((v >> 1) as i64) ^ -((v & 1) as i64)));
+        } else if tag == 4 {
+            let Some(&bits) = self.input.get(self.position..).and_then(|left| left.first_chunk()) else {
+                return Err(self.error("unexpected end"));
+            };
+            self.position += 8;
+            put(Value::Double(f64::from_le_bytes(bits)));
+        } else if tag == 5 {
+            put(Value::String(self.string_id(strings)?));
+        } else if tag == 0 {
+            put(Value::Null);
+        } else {
+            put(Value::Bool(tag == 2));
+        }
+        Ok(())
+    }
+}
+
+impl<'a> Reader<'a> {
+    #[inline(always)]
+    pub(crate) fn apart<T>(&mut self, at: &mut Cursor<'_>, read: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        self.position = at.position;
+        let value = read(self)?;
+        at.position = self.position;
+        Ok(value)
+    }
+
+    #[inline(always)]
+    pub(crate) fn string_id(&mut self) -> Result<StringId> {
+        self.cursor.string_id(self.constants.strings.len())
+    }
+
     pub(crate) fn new(input: &'a [u8], profile: DecodeProfile) -> Result<Self> {
         let mut r = Self {
-            input,
-            position: 0,
+            cursor: Cursor { input, position: 0 },
             version: 0,
             profile,
             constants: Constants::default(),
             pending: Vec::new(),
+            open: Vec::new(),
+            pending_ops: Vec::new(),
             values_left: 1 << 20,
             instructions_left: 1 << 20,
         };
@@ -213,25 +342,46 @@ impl<'a> Reader<'a> {
         r.position = 6;
         r.version = u16::from_le_bytes([input[4], input[5]]);
         if !(1..=10).contains(&r.version) {
-            return Err(r.error(format!("unsupported version {}", r.version)));
+            return Err(unknown(r.position, "unsupported version", r.version.into()));
         }
-        let count = r.uint(200_000)?;
-        for _ in 0..count {
-            let len = r.uint((input.len() as u32).min(1 << 20))? as usize;
-            let end = r.position + len;
-            let bytes = input
-                .get(r.position..end)
-                .ok_or_else(|| r.error("string past end"))?;
-            let text = str::from_utf8(bytes).map_err(|_| r.error("bad utf8"))?;
-            r.constants
-                .strings
-                .push(text.strip_prefix('\u{feff}').unwrap_or(text));
-            r.position = end;
-        }
+        r.read_strings()?;
         if r.version >= 6 {
             r.read_shapes()?;
         }
         Ok(r)
+    }
+
+    fn read_strings(&mut self) -> Result<()> {
+        let count = self.uint(200_000)?;
+        let longest = (self.input.len() as u32).min(1 << 20);
+        let mut at = self.cursor;
+        let mut strings = Vec::with_capacity(self.room(count));
+        let mut checked = "";
+        let mut checked_from = 0;
+        for _ in 0..count {
+            let len = at.uint(longest)? as usize;
+            let start = at.position;
+            let end = start + len;
+            let mut text = checked.get(start - checked_from..end - checked_from);
+            if text.is_none() && len < 128 {
+                checked = longest_text(at.input, start);
+                checked_from = start;
+                text = checked.get(..len);
+            } else if text.is_none() {
+                text = at.input.get(start..end).and_then(|bytes| str::from_utf8(bytes).ok());
+            }
+            let Some(text) = text else {
+                return Err(at.error(if end > at.input.len() { "string past end" } else { "bad utf8" }));
+            };
+            strings.push(match text.as_bytes() {
+                [0xef, 0xbb, 0xbf, ..] => &text[3..],
+                _ => text,
+            });
+            at.position = end;
+        }
+        self.constants.strings = strings;
+        self.position = at.position;
+        Ok(())
     }
 
     fn read_shapes(&mut self) -> Result<()> {
@@ -283,20 +433,6 @@ impl<'a> Reader<'a> {
         Ok(id)
     }
 
-    fn values(&mut self, count: u32, depth: usize) -> Result<TableRange> {
-        let base = self.pending.len();
-        for _ in 0..count {
-            let value = self.value(depth)?;
-            self.pending.push(value);
-        }
-        let start = self.constants.values.len() as u32;
-        self.constants
-            .values
-            .extend_from_slice(&self.pending[base..]);
-        self.pending.truncate(base);
-        Ok(TableRange { start, count })
-    }
-
     fn record_value(&mut self, keys: TableRange, values: TableRange) -> Value {
         let id = self.constants.records.len() as u32;
         self.constants.records.push((keys, values));
@@ -331,6 +467,7 @@ impl<'a> Reader<'a> {
         Ok(self.record_value(keys, values))
     }
 
+    #[inline(always)]
     pub(crate) fn value(&mut self, depth: usize) -> Result<Value> {
         self.values_left = self
             .values_left
@@ -339,49 +476,94 @@ impl<'a> Reader<'a> {
         if depth >= self.profile.depth() {
             return Err(self.error("value too deep"));
         }
-        Ok(match self.byte()? {
-            0 => Value::Null,
-            1 => Value::Bool(false),
-            2 => Value::Bool(true),
-            3 => {
-                let v = self.varint()?;
-                Value::Int(((v >> 1) as i64) ^ -((v & 1) as i64))
+        let tag = self.byte()?;
+        if tag > 5 {
+            return self.nested(tag, depth + 1);
+        }
+        let mut scalar = Value::Null;
+        self.cursor.scalar(tag, self.constants.strings.len(), |value| scalar = value)?;
+        Ok(scalar)
+    }
+
+    #[inline(never)]
+    pub(crate) fn nested(&mut self, first: u8, depth: usize) -> Result<Value> {
+        if first == 7 {
+            return self.legacy_record(depth);
+        }
+        let deepest = self.profile.depth();
+        let strings = self.constants.strings.len();
+        let mut at = self.cursor;
+        let mut values_left = self.values_left;
+        let mut level = depth;
+        let mut list = self.list(&mut at, first, level < deepest, values_left)?;
+        loop {
+            while list.left > 0 {
+                list.left -= 1;
+                if values_left == 0 {
+                    self.cursor = at;
+                    self.values_left = 0;
+                    return Err(self.error("too many constant values"));
+                }
+                values_left -= 1;
+                let tag = at.byte()?;
+                if tag <= 5 {
+                    at.scalar(tag, strings, |value| self.pending.push(value))?;
+                } else if tag == 7 {
+                    self.values_left = values_left;
+                    let record = self.apart(&mut at, |r| r.legacy_record(level + 1))?;
+                    self.pending.push(record);
+                    values_left = self.values_left;
+                } else {
+                    level += 1;
+                    let inner = self.list(&mut at, tag, level < deepest, values_left)?;
+                    self.open.push(std::mem::replace(&mut list, inner));
+                }
             }
-            4 => {
-                let bytes = self
-                    .input
-                    .get(self.position..self.position + 8)
-                    .ok_or_else(|| self.error("unexpected end"))?;
-                self.position += 8;
-                let mut bits = [0; 8];
-                bits.copy_from_slice(bytes);
-                Value::Double(f64::from_le_bytes(bits))
+            let start = self.constants.values.len() as u32;
+            let held = &self.pending[list.start as usize..];
+            let values = TableRange { start, count: held.len() as u32 };
+            self.constants.values.extend_from_slice(held);
+            self.pending.truncate(list.start as usize);
+            let value = match self.constants.shapes.get(list.shape as usize) {
+                Some(&keys) => self.record_value(keys, values),
+                None => Value::List(values),
+            };
+            if level == depth {
+                self.position = at.position;
+                self.values_left = values_left;
+                return Ok(value);
             }
-            5 => Value::String(self.string_id()?),
-            6 => {
-                let count = self.uint(100_000)?;
-                Value::List(self.values(count, depth + 1)?)
+            level -= 1;
+            self.pending.push(value);
+            if let Some(outer) = self.open.pop() {
+                list = outer;
             }
-            7 => self.legacy_record(depth + 1)?,
+        }
+    }
+
+    #[inline(always)]
+    fn list(&self, at: &mut Cursor<'_>, tag: u8, is_allowed: bool, values_left: usize) -> Result<Open> {
+        let (shape, left) = match tag {
+            6 => (u32::MAX, at.uint(100_000)?),
             8 => {
-                let shape = self.uint(i32::MAX as u32)?;
-                let keys = self
-                    .constants
-                    .shapes
-                    .get(shape as usize)
-                    .copied()
-                    .ok_or_else(|| self.error(format!("shape index {shape}")))?;
-                let values = self.values(keys.count, depth + 1)?;
-                self.record_value(keys, values)
+                let shape = at.uint(i32::MAX as u32)?;
+                let Some(keys) = self.constants.shapes.get(shape as usize) else {
+                    return Err(unknown(at.position, "shape index", shape));
+                };
+                (shape, keys.count)
             }
-            _ => return Err(self.error("bad value tag")),
-        })
+            _ => return Err(at.error("bad value tag")),
+        };
+        if left > 0 && !is_allowed {
+            return Err(at.error(if values_left == 0 { "too many constant values" } else { "value too deep" }));
+        }
+        Ok(Open { shape, left, start: self.pending.len() as u32 })
     }
 
     pub(crate) fn read_state(&mut self) -> Result<(StringId, Vec<StateSlot>, Vec<StringId>)> {
         let title = self.string_id()?;
         let count = self.uint(4096)?;
-        let mut slots = Vec::new();
+        let mut slots = Vec::with_capacity(self.room(count));
         for _ in 0..count {
             slots.push(StateSlot {
                 name: self.string_id()?,
@@ -416,12 +598,13 @@ mod tests {
 
     fn reader(input: &[u8]) -> Reader<'_> {
         Reader {
-            input,
-            position: 0,
+            cursor: Cursor { input, position: 0 },
             version: 4,
             profile: DecodeProfile::Standard,
             constants: Constants::default(),
             pending: Vec::new(),
+            open: Vec::new(),
+            pending_ops: Vec::new(),
             values_left: 1 << 20,
             instructions_left: 1 << 20,
         }
@@ -478,6 +661,25 @@ mod tests {
     }
 
     #[test]
+    fn constants_stop_at_the_deepest_level_and_an_empty_list_may_sit_on_it() {
+        let nest = |lists: usize, last: &[u8]| [&[6, 1].repeat(lists), last].concat();
+        for (lists, last) in [(63, &[0][..]), (63, &[6, 0]), (62, &[7, 0])] {
+            let bytes = nest(lists, last);
+            let mut r = reader(&bytes);
+            assert!(matches!(r.value(0), Ok(Value::List(_))));
+            assert_eq!((r.position, r.values_left), (bytes.len(), (1 << 20) - lists - 1));
+        }
+        for last in [&[0][..], &[6, 0], &[]] {
+            let e = reader(&nest(64, last)).value(0).unwrap_err();
+            assert_eq!((e.message.as_str(), e.offset), ("value too deep", 128));
+        }
+        let bytes = nest(64, &[0]);
+        let mut r = reader(&bytes);
+        r.values_left = 64;
+        assert_eq!(r.value(0).unwrap_err().message, "too many constant values");
+    }
+
+    #[test]
     fn varint_values_and_failure_offsets() {
         for b in 0..=u8::MAX {
             let bytes = if b < 128 { vec![b, 85] } else { vec![b, 1, 85] };
@@ -510,6 +712,71 @@ mod tests {
             let e = reader(&bytes).varint().unwrap_err();
             assert_eq!((e.message.as_str(), e.offset), ("varint overflow", 10));
         }
+    }
+
+    #[test]
+    fn numbers_of_every_length_keep_their_messages_and_offsets() {
+        for (bytes, value) in [(&[5][..], 5), (&[133, 1], 133), (&[133, 0], 5), (&[129, 128, 1], 16_385)] {
+            let end = bytes.len();
+            for cut in 0..end {
+                let e = reader(&bytes[..cut]).uint(u32::MAX).unwrap_err();
+                assert_eq!((e.message.as_str(), e.offset), ("unexpected end", cut));
+            }
+            assert_eq!(reader(bytes).uint(value).unwrap(), value);
+            let e = reader(bytes).uint(value - 1).unwrap_err();
+            assert_eq!((e.message, e.offset), (format!("value {value} over limit {}", value - 1), end));
+            assert_eq!(reader(bytes).index(value + 1).unwrap(), value);
+            let e = reader(bytes).index(value).unwrap_err();
+            assert_eq!((e.message, e.offset), (format!("index {value} out of range {value}"), end));
+            let e = reader(bytes).string_id().unwrap_err();
+            assert_eq!((e.message, e.offset), (format!("string index {value}"), end));
+            let e = reader(&[&[8], bytes].concat()).value(0).unwrap_err();
+            assert_eq!((e.message, e.offset), (format!("shape index {value}"), end + 1));
+        }
+        let e = reader(&[4, 1, 2, 3, 4, 5, 6, 7]).value(0).unwrap_err();
+        assert_eq!((e.message.as_str(), e.offset), ("unexpected end", 1));
+    }
+
+    #[test]
+    fn a_large_string_count_reserves_no_more_than_the_document_can_hold() {
+        let bytes = b"LOOM\x04\0\xc0\x9a\x0c\0\0";
+        let e = Reader::new(bytes, DecodeProfile::Standard).err().unwrap();
+        assert_eq!((e.message.as_str(), e.offset), ("unexpected end", bytes.len()));
+        let mut r = reader(bytes);
+        assert_eq!((r.room(200_000), r.room(3)), (bytes.len(), 3));
+        r.position = bytes.len();
+        assert_eq!(r.room(1), 0);
+    }
+
+    #[test]
+    fn text_checked_in_one_run_keeps_every_string_and_the_first_failure() {
+        let strings = |parts: &[&[u8]]| {
+            let mut bytes = [b"LOOM\x04\0", &[parts.len() as u8][..]].concat();
+            for part in parts {
+                if part.len() >= 128 {
+                    bytes.push(part.len() as u8 | 128);
+                }
+                bytes.push((part.len() >> (if part.len() >= 128 { 7 } else { 0 })) as u8);
+                bytes.extend_from_slice(part);
+            }
+            bytes
+        };
+        let long = "é".repeat(100);
+        let texts = ["a", "", "é", long.as_str(), "日本", long.as_str(), "z"];
+        let bytes = strings(&texts.map(str::as_bytes));
+        assert_eq!(Reader::new(&bytes, DecodeProfile::Standard).unwrap().constants.strings, texts);
+        for (parts, offset) in [
+            (&[&b"a"[..], b"\xc3", b"\xa9"][..], 10),
+            (&[b"\xc3\xa9", b"\xa9"], 11),
+            (&[long.as_bytes(), b"ok", b"\xe6\x97"], 213),
+        ] {
+            let e = Reader::new(&strings(parts), DecodeProfile::Standard).err().unwrap();
+            assert_eq!((e.message.as_str(), e.offset), ("bad utf8", offset));
+        }
+        let mut cut = strings(&[b"a", b"bcd"]);
+        cut.pop();
+        let e = Reader::new(&cut, DecodeProfile::Standard).err().unwrap();
+        assert_eq!((e.message.as_str(), e.offset), ("string past end", 10));
     }
 
     fn prefix(text: &[u8]) -> Vec<u8> {

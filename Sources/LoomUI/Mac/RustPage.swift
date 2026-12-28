@@ -390,7 +390,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
 
     private let fieldPlaces = NSHashTable<CALayer>.weakObjects(), looseFields = NSHashTable<Element>.weakObjects()
     private let placedFields = NSMapTable<Element, CALayer>.weakToWeakObjects()
-    let selectionMark = CAShapeLayer()
+    let selectionMark = LoomShapeLayer()
     private(set) lazy var scrollBars = LoomRustScrollBars(self, in: view, over: root)
     private var hasStepped = false
 
@@ -803,17 +803,17 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
     private func surface(_ id: UInt64, _ rows: [LoomElementRow], _ frame: CGRect, group: Bool) -> CALayer? {
         guard let row = rows.first else { return nil }
         var style = Style()
-        for (key, value) in row.properties where key == .backdrop || key == .corners || key == .cornerRadius || key == .pathData || key == .glassGroup { style.apply(key, value) }
+        for (key, value) in row.properties where key == .backdrop || key == .corners || key == .cornerRadius || key == .pathData || key == .glassGroup || key == .clip || key == .mask { style.apply(key, value) }
         let descriptor = LoomBackdropStyle(style), layer = drawn[id]?.layer as? LoomLayer ?? LoomLayer()
-        let renderer = view.renderer
         layer.bounds.size = frame.size
-        if group { renderer.applyGlassGroup(layer, spacing: descriptor.glassGroup) }
-        else {
-            let corners = LoomCornerRadii(descriptor.corners, fallback: descriptor.cornerRadius)
-            layer.cornerRadius = min(corners?.uniform ?? descriptor.cornerRadius, min(frame.width, frame.height) / 2)
-            layer.setMaskedCorners(corners?.maskedCorners ?? LoomCornerRadii.all)
-            renderer.applyBackdropSurface(layer, descriptor)
-        }
+        if group { view.renderer.applyGlassGroup(layer, spacing: descriptor.glassGroup); return layer }
+        let corners = LoomCornerRadii(descriptor.corners, fallback: descriptor.cornerRadius)
+        layer.cornerRadius = min(corners?.uniform ?? descriptor.cornerRadius, min(frame.width, frame.height) / 2)
+        layer.setMaskedCorners(corners?.maskedCorners ?? LoomCornerRadii.all)
+        layer.setCornerCurve(continuous: corners?.continuous == true)
+        layer.contentsScale = view.themeScale
+        layer.masksToBounds = style.clip
+        view.renderer.applyBackdropSurface(layer, descriptor)
         return layer
     }
 

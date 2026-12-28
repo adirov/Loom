@@ -1473,14 +1473,6 @@ mod text_clipping_tests {
     }
 }
 
-
-pub fn between_pixels(layout: &crate::runtime::PageLayout, layer: &DisplayLayer, bounds: Frame, scale: f64) -> bool {
-    use loom_runtime::layout::tree::Kind;
-    let tree = &layout.layout.tree;
-    tree.nodes.get(layer.element as usize).is_some_and(|n| n.kind == Kind::Text)
-        && crate::clip::fractional_layer(layout, layer.element, bounds, scale)
-}
-
 #[cfg(test)]
 use crate::clip::off_grid;
 

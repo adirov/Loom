@@ -426,6 +426,7 @@ pub(super) fn finish_round(clip: Bounds<Pixels>, radii: Corners<Pixels>, smooth:
 
 impl Round {
     pub(super) fn apply(self, s: &mut Stage, start: usize) -> Option<Self> {
+        s.round_arcs(start, &self);
         if s.depth() >= MAX_DEPTH || !self.cuts_any(&s.frame.items[start.min(s.frame.items.len())..], s.scale) {
             s.parts.round(start, self);
             return Some(self);

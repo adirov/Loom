@@ -247,7 +247,7 @@ impl PageLayout {
                     continue;
                 };
                 remaining = remaining.or_else(|| Some(self.remaining(*place)));
-                let hidden = self.is_hidden(*element) || self.layout.tree.hidden_page(*element).is_some();
+                let hidden = self.is_left_out(*element, true) || self.layout.tree.hidden_page(*element).is_some();
                 let has_more = offer.has_more && !hidden;
                 let known = target.token.filter(|_| hidden);
                 let token = known.unwrap_or(offer.token);

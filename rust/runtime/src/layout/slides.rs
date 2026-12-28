@@ -240,6 +240,22 @@ impl Tree {
         ))
     }
 
+    /// Whether `e` is on a slide of a pager that Swift has not attached.
+    /// It paints nothing there, so nothing on the slide has started to turn.
+    pub(crate) fn is_off_slide(&self, e: u32) -> bool {
+        let mut node = e;
+        while let Some(host) = self.host(node) {
+            if self.is_pager(host) {
+                match self.attached_slides(host) {
+                    Some((slides, count)) if slides[..count].contains(&node) => {}
+                    _ => return true,
+                }
+            }
+            node = host;
+        }
+        false
+    }
+
     pub(crate) fn ink_in_range(
         &self,
         e: u32,
@@ -309,6 +325,33 @@ mod tests {
         tree.own_scroll(pager).pager_keep = -1;
         let (ids, count) = tree.attached_slides(pager).unwrap();
         assert_eq!(&ids[..count], &slides[2..]);
+    }
+
+    #[test]
+    fn a_view_on_a_slide_that_is_not_attached_is_off_the_slide_through_transparent_wrappers() {
+        let mut tree = Tree::default();
+        let mut style = super::super::style::LayoutStyle::default();
+        style.set_flag(super::super::style::flag::PAGER, true);
+        let pager = tree.create(Kind::HScroll, style);
+        let group = tree.create(Kind::ForEach, Default::default());
+        let slides = [0; 3].map(|_| tree.create(Kind::ZStack, Default::default()));
+        let wrapper = tree.create(Kind::Conditional, Default::default());
+        let rings = [0; 3].map(|_| tree.create(Kind::InfiniteProgress, Default::default()));
+        tree.set_children(group, &slides);
+        tree.set_children(pager, &[group]);
+        tree.set_children(wrapper, &[rings[2]]);
+        tree.set_children(slides[0], &[rings[0]]);
+        tree.set_children(slides[1], &[rings[1]]);
+        tree.set_children(slides[2], &[wrapper]);
+        tree.laid(pager);
+        tree.own_scroll(pager).pager_shown = 0;
+        tree.own_scroll(pager).pager_keep = -1;
+        assert_eq!(rings.map(|ring| tree.is_off_slide(ring)), [false, true, true]);
+        tree.own_scroll(pager).pager_shown = 2;
+        tree.own_scroll(pager).pager_keep = 0;
+        assert_eq!(rings.map(|ring| tree.is_off_slide(ring)), [false, true, false]);
+        let alone = tree.create(Kind::InfiniteProgress, Default::default());
+        assert!(!tree.is_off_slide(alone));
     }
 
     #[test]

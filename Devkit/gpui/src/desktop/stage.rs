@@ -1,6 +1,7 @@
 #[cfg(feature = "desktop")]
 #[path = "../../../../rust/render/gpui.rs"]
 pub mod runtime_render;
+mod arc;
 mod conic;
 pub(super) mod cycle;
 mod damage;
@@ -259,6 +260,7 @@ struct Frame {
     stops: Vec<Stop>,
     colors: Vec<u32>,
     cycles: Vec<cycle::Cycling>,
+    arcs: Vec<arc::Arc>,
     places: Vec<Bounds<Pixels>>,
     specks: usize,
 }
@@ -272,6 +274,7 @@ impl Frame {
         self.stops.clear();
         self.colors.clear();
         self.cycles.clear();
+        self.arcs.clear();
         self.places.clear();
         self.specks = 0;
     }
@@ -318,6 +321,7 @@ pub struct Stage {
     cursor: u32,
     blend: Option<Blend>,
     cycle: Option<cycle::Cycle>,
+    arc: Option<arc::Pending>,
     curve: CornerCurve,
     groups: Vec<OpenGroup>,
     parts: part::Parts,
@@ -392,7 +396,7 @@ impl Stage {
         self.steps.clear();
         self.dash.clear();
         self.blend = None;
-        self.cycle = None;
+        (self.cycle, self.arc) = (None, None);
         self.curve = CornerCurve::Circular;
     }
 }
@@ -441,6 +445,7 @@ pub fn end() -> Scene {
     let (scene, moves, next) = STAGE.with_borrow_mut(|s| {
         (s.is_single, s.is_painting) = (false, false);
         let (next, parts) = (s.end_cycles(), s.end_parts());
+        s.end_arcs();
         let cap = s.frame.items.capacity();
         let used = s.frame.items.len();
         let stops_used = s.frame.stops.len();
@@ -1450,9 +1455,20 @@ pub fn loom_path_begin() {
         s.dash.clear();
         s.kept = 0;
         s.name = None;
-        s.cycle = None;
+        (s.cycle, s.arc) = (None, None);
         s.miter = MITER_LIMIT;
     });
+}
+
+impl Step {
+    fn moved(self, x: f32, y: f32) -> Self {
+        match self {
+            Self::Move(a, b) => Self::Move(a + x, b + y),
+            Self::Line(a, b) => Self::Line(a + x, b + y),
+            Self::Cubic([a, b, c, d, e, f]) => Self::Cubic([a + x, b + y, c + x, d + y, e + x, f + y]),
+            Self::Close => Self::Close,
+        }
+    }
 }
 
 fn step(step: Step) {
@@ -1494,11 +1510,15 @@ pub fn loom_path_dash(length: f32) {
 
 #[ffi_export]
 pub fn loom_path_trace(verbs: c_slice::Ref<'_, u8>, points: c_slice::Ref<'_, f32>, place: LoomPathPlace) {
-    let mut points = points.chunks_exact(2).map(|p| [f64::from(p[0]), f64::from(p[1])]);
-    let (mut start, mut last) = ([0.; 2], [0.; 2]);
-    stage(|s| {
-        let room = MAX_STEPS.saturating_sub(s.steps.len());
-        s.steps.extend(verbs.iter().take(room).map_while(|verb| {
+    stage(|s| s.trace(&verbs, &points, place));
+}
+
+impl Stage {
+    fn trace(&mut self, verbs: &[u8], points: &[f32], place: LoomPathPlace) {
+        let mut points = points.chunks_exact(2).map(|p| [f64::from(p[0]), f64::from(p[1])]);
+        let (mut start, mut last) = ([0.; 2], [0.; 2]);
+        let room = MAX_STEPS.saturating_sub(self.steps.len());
+        self.steps.extend(verbs.iter().take(room).map_while(|verb| {
             let mut next = || points.next();
             Some(match verb {
                 0 => {
@@ -1527,7 +1547,7 @@ pub fn loom_path_trace(verbs: c_slice::Ref<'_, u8>, points: c_slice::Ref<'_, f32
                 _ => return None,
             })
         }));
-    });
+    }
 }
 
 #[ffi_export]
@@ -1743,12 +1763,7 @@ impl Stage {
         let Contours { style, steps, dash, .. } = &*old.contours;
         let (x, y) = (f32::from(by.x), f32::from(by.y));
         self.steps.clear();
-        self.steps.extend(steps.iter().map(|step| match *step {
-            Step::Move(a, b) => Step::Move(a + x, b + y),
-            Step::Line(a, b) => Step::Line(a + x, b + y),
-            Step::Cubic([a, b, c, d, e, f]) => Step::Cubic([a + x, b + y, c + x, d + y, e + x, f + y]),
-            Step::Close => Step::Close,
-        }));
+        self.steps.extend(steps.iter().map(|step| step.moved(x, y)));
         self.dash.clone_from(dash);
         outline(self, *style)
     }

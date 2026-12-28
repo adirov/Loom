@@ -2673,3 +2673,132 @@ fn spinners_in_a_list_of_a_rust_page_turn_while_it_scrolls() {
         assert!(turned.windows(2).all(|pair| pair[0] != pair[1]));
     }
 }
+
+const ARC: &str = "4c4f4f4d0400030007236666636330300a746f704c656164696e6700000000000220000576000077000308120005010a0003500b000350000200030a000390030b0003c8010200050201000100000700";
+const TWO_ARC: &str = "4c4f4f4d04000500092332303830323066660923663666336233383007236666636330300a746f704c656164696e67000000000005110001110005010020000776000077000308120005020a0003500b0003502c00049a999999999922402d00046666666666661240001500040a0003280b0003282c0003782d00031800200005120005030a00033c0b00033c2c0003602d000358000200010200050404000102030400000700";
+const HALF_ARC: &str = "4c4f4f4d040004000923323038303230666607236666636330300a746f704c656164696e67000000000004110003110005010a0003780b0003780020000576000077000308120005020a0003500b0003500002000202000503160004000000000000e03f0200010200030a000390030b0003c8010200050301020300000700";
+const ROUND_ARC: &str = "4c4f4f4d040004000923323038303230666607236666636330300a746f704c656164696e67000000000004110003110005010a0003500b0003500020000576000077000310120005020a0003500b0003500002000302000503130003242a00020200010200030a000390030b0003c8010200050301020300000700";
+const WIDE_ARC: &str = "4c4f4f4d04000200072366666363303000000000000120000576000077000308120005010a0003500b000350000000000700";
+const ROWS_ARC: &str = "4c4f4f4d04000300092332303830323066660723666663633030000000010102000006110003110005010a0003780b0003400020000576000077000306120005020a0003280b000328000200000200011000022700060e03000302030403060308030a030c030e03100312031403160318031a28010001020000010100030001030c00020a000390030b0003c80101040500000700";
+const GLASS_ARC: &str = "4c4f4f4d0600060004746578740663656e746572086d6174657269616c05676c6173730a746f704c656164696e6701010300000000000320000576000077000306120005010a00033c0b00033c00020005020005020a0003780b0003501300032857000800050401000200030a000390030b0003c801020005050101020000070000";
+const PILL_ARC: &str = "4c4f4f4d06000b0004746578740663656e74657206626f72646572046c6f6f6b086d6174657269616c0672616469757306736861646f770562616b656405676c6173730a746f704c656164696e670105030405060700000000000320000576000077000304120005010a0003280b00032800020005020005020a0003580b0003585700080002050805090310011300032c01000200030a000390030b0003c8010200050a0101020000070000";
+
+const ARC_STEPS: [u32; 8] = [2, 3, 20, 31, 62, 63, 64, 90];
+
+fn arc_pages() -> [(Page, bool); 11] {
+    let arc = Page { document: ARC, ..PAGE };
+    [
+        (arc, true),
+        (Page { at: [10.3, 7.7, 1., 1.], ..arc }, true),
+        (Page { at: [5., 3., 1.3, 0.5], back: 0x2040_60ff, ..arc }, true),
+        (Page { document: TWO_ARC, ..arc }, true),
+        (Page { document: HALF_ARC, ..arc }, false),
+        (Page { document: ROUND_ARC, ..arc }, false),
+        (Page { document: GLASS_ARC, ..arc }, true),
+        (Page { document: PILL_ARC, ..arc }, true),
+        (Page { radius: 25., back: 0x2040_60ff, ..arc }, true),
+        (Page { document: WIDE_ARC, at: [-40., -55., 1., 1.], ..arc }, true),
+        (Page { document: ROWS_ARC, ..arc }, true),
+    ]
+}
+
+#[test]
+fn an_arc_of_a_rust_page_runs_and_the_page_is_built_once() {
+    let _guard = exclusive();
+    let mut stand = PageStand::new(Page { document: ARC, ..PAGE }, 2.);
+    stand.0.pass(moment(1));
+    let before = (stand.0.painted().0, ADVANCED.get());
+    let shown: Vec<_> = (2..=140).map(|step| {
+        stand.0.pass(moment(step));
+        stand.0.pixels()
+    }).collect();
+    assert!(shown.windows(2).all(|pair| pair[0] != pair[1]));
+    assert_eq!((stand.0.painted().0, ADVANCED.get()), before);
+}
+
+#[test]
+fn an_arc_of_a_rust_page_shows_what_a_whole_frame_shows() {
+    let _guard = exclusive();
+    for (at, scale) in [1., 1.25, 1.5, 2.].into_iter().enumerate() {
+        for (page, is_alone) in arc_pages() {
+            let page = Page { is_dark: at % 2 == 1, radius: page.radius * f64::from(scale), ..page };
+            let mut stand = PageStand::new(page, scale);
+            stand.0.pass(moment(1));
+            let before = stand.0.painted().0;
+            let shown = ARC_STEPS.map(|step| {
+                stand.0.pass(moment(step));
+                stand.0.pixels()
+            });
+            let staged = stand.0.painted().0 - before;
+            drop(stand);
+            for (step, shown) in ARC_STEPS.into_iter().zip(&shown) {
+                assert!(page_without_turns(page, scale, moment(step)) == *shown, "{page:?} at {scale}, step {step}");
+            }
+            assert!(page.document == WIDE_ARC || shown.windows(2).all(|pair| pair[0] != pair[1]), "{page:?} at {scale} runs");
+            assert!(if is_alone { staged == 0 } else { staged as usize >= ARC_STEPS.len() - 1 }, "{page:?} at {scale} staged {staged} times");
+        }
+    }
+}
+
+#[test]
+fn an_arc_of_a_rust_page_keeps_its_place_over_a_pause_and_when_the_page_moves() {
+    let _guard = exclusive();
+    let arc = Page { document: ARC, ..PAGE };
+    let mut stand = PageStand::new(arc, 2.);
+    let steps = [2, 9, 31, 40, 70, 2010];
+    for (at, step) in steps.into_iter().enumerate() {
+        stand.0.pass(moment(step));
+        let shown = stand.0.pixels();
+        for is_late in [at % 2 == 0, at % 2 == 1] {
+            stand.change(|page| (page.is_late, page.at[0]) = (is_late, 0.5));
+            stand.0.repaint();
+            assert!(stand.0.pixels() != shown, "moved at step {step}");
+            stand.change(|page| page.at[0] = 0.);
+            stand.0.repaint();
+            assert!(stand.0.pixels() == shown, "back at step {step}");
+        }
+    }
+}
+
+#[test]
+fn an_arc_of_a_rust_page_stands_still_in_a_window_behind_another() {
+    let _guard = exclusive();
+    let mut stand = PageStand::new(Page { document: ARC, is_behind: true, ..PAGE }, 2.);
+    let (shown, before) = (stand.0.pixels(), stand.0.painted());
+    (1..=30).for_each(|step| stand.0.pass(moment(step)));
+    assert!(stand.0.pixels() == shown);
+    assert_eq!(stand.0.painted(), before);
+}
+
+#[test]
+fn an_arc_of_a_rust_page_leaves_no_pictures_behind() {
+    let _guard = exclusive();
+    for document in [ARC, GLASS_ARC, PILL_ARC, TWO_ARC] {
+        let mut stand = PageStand::new(Page { document, ..PAGE }, 1.);
+        (1..=130).for_each(|step| stand.0.pass(moment(step)));
+        let kept = cached_held_pictures();
+        (131..=1130).for_each(|step| stand.0.pass(moment(step)));
+        assert!(cached_held_pictures() <= kept, "{document} kept {kept}, then {}", cached_held_pictures());
+    }
+}
+
+#[test]
+fn arcs_in_a_list_of_a_rust_page_run_while_it_scrolls() {
+    let _guard = exclusive();
+    for scale in [1., 1.5, 2.] {
+        let [alone, built] = [false, true].map(|refuses| {
+            REFUSES.set(refuses);
+            let mut stand = PageStand::new(Page { document: ROWS_ARC, ..PAGE }, scale);
+            let shown: Vec<_> = (1..=24).map(|step| {
+                SCROLL.set([0, 0, 5, 0, 31, 0, 0, -9][step as usize % 8]);
+                stand.0.pass(moment(step));
+                stand.0.repaint();
+                stand.0.pixels()
+            }).collect();
+            REFUSES.set(false);
+            shown
+        });
+        assert!((0..24).all(|at| alone[at] == built[at]), "at {scale}");
+        assert!(alone.windows(2).all(|pair| pair[0] != pair[1]));
+    }
+}

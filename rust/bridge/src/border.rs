@@ -1,5 +1,6 @@
 #![allow(unsafe_code)]
 
+use crate::audio::{self, LoomAudioBounds, LoomAudioResult};
 use crate::mac_display::fits::{self, BitmapInfo, Placement};
 use crate::mixer::{self, LoomMixerPlacement, LoomMixerPoint};
 use crate::terrain_particles as scene;
@@ -461,6 +462,35 @@ extern "C" fn loom_wire_sha256_hmac(
         (output, length),
         |key, bytes, output| wire_bytes::write_digest(output, || sha256::hmac(key, bytes)),
     )
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_audio_decode_file(
+    input: *const u8,
+    length: usize,
+    limits: LoomAudioBounds,
+    wave_only: bool,
+) -> LoomAudioResult {
+    guard(LoomAudioResult::FAILED, || {
+        lend(input, length, |bytes| {
+            bytes.map_or(LoomAudioResult::FAILED, |bytes| audio::decode(bytes, limits, wave_only))
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_audio_copy_samples(id: u64, output: *mut f32, count: usize) -> bool {
+    guard(false, || {
+        let Some(samples) = find::<Vec<f32>>(id).filter(|s| s.len() == count) else {
+            return false;
+        };
+        lend_written(output, count, |out| {
+            out.is_some_and(|out| {
+                out.copy_from_slice(&samples);
+                true
+            })
+        })
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -1736,6 +1766,13 @@ extern "C" fn loom_field_text_runs(
                 })
             })
         })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_text_glyph_count(text: *const u8, length: usize) -> isize {
+    guard(-1, || {
+        shown_string(text, length, loom_runtime::glyph_count).map_or(-1, |count| count as isize)
     })
 }
 

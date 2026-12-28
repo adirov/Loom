@@ -22,16 +22,15 @@ struct LoomTextFindScope: Equatable {
         return Self.isShown(list, in: runtime.root) { _ in true }
     }
     static func canSearch(_ list: Element, in runtime: LoomRuntime) -> Bool {
-        guard loomRustControls ? loom_find_scope(list.isLazy, list.isInactiveAlternative, list.layoutParent?.kind == .list, list.isLazyGrid, runtime.hasLazyRowResources)
-            : (list.isLazy && !list.isInactiveAlternative && list.layoutParent?.kind == .list && !list.isLazyGrid && !runtime.hasLazyRowResources) else { return false }
+        guard loom_find_scope(list.isLazy, list.isInactiveAlternative, list.layoutParent?.kind == .list, list.isLazyGrid, runtime.hasLazyRowResources) else { return false }
         return isShown(list, in: runtime.root) { element in
-            loomRustControls ? loom_find_static(element.style.movesFindText, element.style.clip, element.kind.isScroll) : !element.style.movesFindText && (!element.style.clip || element.kind.isScroll)
+            loom_find_static(element.style.movesFindText, element.style.clip, element.kind.isScroll)
         }
     }
     private static func isShown(_ list: Element, in root: Element, where allowed: (Element) -> Bool) -> Bool {
         var ancestor: Element? = list
         while let element = ancestor {
-            guard loomRustControls ? loom_find_visible(element.style.hidden, element.style.opacity, element.isPager) : (!element.style.hidden && element.style.opacity > 0 && !element.isPager), allowed(element) else { return false }
+            guard loom_find_visible(element.style.hidden, element.style.opacity, element.isPager), allowed(element) else { return false }
             if element === root { return true }
             ancestor = element.parent
         }
@@ -40,5 +39,5 @@ struct LoomTextFindScope: Equatable {
 }
 
 extension ElementStyle {
-    var movesFindText: Bool { loomRustControls ? loom_find_moving(hasNonShapeEffects, scale, scaleX, scaleY, rotation) : hasNonShapeEffects || scale != 1 || scaleX != 1 || scaleY != 1 || rotation != 0 }
+    var movesFindText: Bool { loom_find_moving(hasNonShapeEffects, scale, scaleX, scaleY, rotation) }
 }

@@ -47,9 +47,109 @@ impl Spring {
     }
 
     pub fn settle_time(&self, d0: f64, v0: f64, eps: f64) -> f64 {
-        let (size, rate) = self.fade(d0, v0);
-        Self::settle_from(eps, Self::last_step(eps, size, rate), |tau| {
-            self.evaluate(d0, v0, tau).0.abs()
+        let w0 = self.omega0();
+        let z = self.damping_fraction;
+        if z < 1.0 - 1e-9 {
+            let root = (1.0 - z * z).sqrt();
+            let wd = w0 * root;
+            let b = (v0 + z * w0 * d0) / wd;
+            let size = if eps.is_normal() {
+                d0.hypot(b)
+            } else {
+                d0.abs() + b.abs()
+            };
+            let rate = z * w0;
+            let limit = Self::last_step(eps, size, rate);
+            let decay = -rate;
+            let eval = |k: i64| {
+                let t = swift_max(0.0, k as f64 * STEP);
+                let (s, c) = (wd * t).sin_cos();
+                ((decay * t).exp() * (d0 * c + b * s)).abs()
+            };
+            let mut last = limit;
+            if eps.is_normal()
+                && last > 8
+                && wd.is_finite()
+                && wd > 0.0
+                && decay.is_finite()
+                && decay < 0.0
+                && b.is_finite()
+                && d0.is_finite()
+            {
+                let phi = b.atan2(d0);
+                let delta = (z / root).atan();
+                let inv_pi = std::f64::consts::FRAC_1_PI;
+                let pi = std::f64::consts::PI;
+                let half_pi = std::f64::consts::FRAC_PI_2;
+                let mut guard = 0usize;
+                while last > 8 && guard < 16 && eval(last) < eps {
+                    guard += 1;
+                    let tau = last as f64 * STEP;
+                    let phase = wd * tau - phi;
+                    let shifted = phase + delta;
+                    let m = (shifted * inv_pi).floor();
+                    let in_period = shifted - m * pi;
+                    let zero_offset = half_pi + delta;
+                    if in_period > 1e-6 && in_period < zero_offset - 1e-6 {
+                        let peak_tau = (m * pi - delta + phi) / wd;
+                        let k_peak = ((peak_tau / STEP).ceil() as i64).clamp(0, last - 1);
+                        if k_peak + 4 < last {
+                            if eval(k_peak) >= eps {
+                                let mut lo = k_peak;
+                                let mut hi = last;
+                                while lo + 1 < hi {
+                                    let mid = lo + (hi - lo) / 2;
+                                    if eval(mid) >= eps {
+                                        lo = mid;
+                                    } else {
+                                        hi = mid;
+                                    }
+                                }
+                                last = (lo + 2).min(limit);
+                                break;
+                            }
+                            last = k_peak;
+                            continue;
+                        }
+                    } else if in_period > zero_offset + 1e-6 && in_period < pi - 1e-6 {
+                        let zero_tau = (m * pi + half_pi + phi) / wd;
+                        let k_zero = ((zero_tau / STEP).ceil() as i64).clamp(0, last - 1);
+                        if k_zero + 2 < last {
+                            last = k_zero;
+                            continue;
+                        }
+                    }
+                    last -= 1;
+                }
+            }
+            return Self::settle_from(eps, last, |tau| {
+                let t = swift_max(0.0, tau);
+                let (s, c) = (wd * t).sin_cos();
+                ((decay * t).exp() * (d0 * c + b * s)).abs()
+            });
+        }
+        if (z - 1.0).abs() <= 1e-9 {
+            let b = v0 + w0 * d0;
+            let size = d0.abs() + b.abs() / w0;
+            let limit = Self::last_step(eps, size, w0 / 2.0);
+            return Self::settle_from(eps, limit, |tau| {
+                let t = swift_max(0.0, tau);
+                ((-w0 * t).exp() * (d0 + b * t)).abs()
+            });
+        }
+        let s = (z * z - 1.0).sqrt();
+        let (r1, r2) = (-w0 * (z - s), -w0 * (z + s));
+        let c2 = (v0 - r1 * d0) / (r2 - r1);
+        let c1 = d0 - c2;
+        let size = if eps.is_normal() && c1.is_sign_positive() != c2.is_sign_positive() {
+            c1.abs().max(c2.abs())
+        } else {
+            c1.abs() + c2.abs()
+        };
+        let limit = Self::last_step(eps, size, -r1);
+        Self::settle_from(eps, limit, |tau| {
+            let t = swift_max(0.0, tau);
+            (c1 * (r1 * t).exp() + c2 * (r2 * t).exp()).abs()
         })
     }
 
@@ -74,24 +174,6 @@ impl Spring {
         }
     }
 
-    fn fade(&self, d0: f64, v0: f64) -> (f64, f64) {
-        let w0 = self.omega0();
-        let z = self.damping_fraction;
-        if z < 1.0 - 1e-9 {
-            return (
-                d0.abs() + ((v0 + z * w0 * d0) / (w0 * (1.0 - z * z).sqrt())).abs(),
-                z * w0,
-            );
-        }
-        if (z - 1.0).abs() <= 1e-9 {
-            return (d0.abs() + (v0 + w0 * d0).abs() / w0, w0 / 2.0);
-        }
-        let s = (z * z - 1.0).sqrt();
-        let (r1, r2) = (-w0 * (z - s), -w0 * (z + s));
-        let c2 = (v0 - r1 * d0) / (r2 - r1);
-        ((d0 - c2).abs() + c2.abs(), -r1)
-    }
-
     #[inline]
     pub fn evaluate(&self, d0: f64, v0: f64, tau: f64) -> (f64, f64) {
         let t = swift_max(0.0, tau);
@@ -101,9 +183,10 @@ impl Spring {
             let wd = w0 * (1.0 - z * z).sqrt();
             let b = (v0 + z * w0 * d0) / wd;
             let e = (-z * w0 * t).exp();
-            let (c, s) = ((wd * t).cos(), (wd * t).sin());
-            let d = e * (d0 * c + b * s);
-            let v = e * ((-z * w0) * (d0 * c + b * s) + (-d0 * wd * s + b * wd * c));
+            let (s, c) = (wd * t).sin_cos();
+            let pos = d0 * c + b * s;
+            let d = e * pos;
+            let v = e * ((-z * w0) * pos + (-d0 * wd * s + b * wd * c));
             return (d, v);
         }
         if (z - 1.0).abs() <= 1e-9 {
@@ -179,34 +262,41 @@ impl SpringValue {
         }
     }
 
-    fn at_age(&self, age: f64) -> f64 {
-        self.target
-            + self
-                .spring
-                .evaluate(self.start_value - self.target, self.start_velocity, age)
-                .0
-    }
-
     fn quantized(&self, t: f64, steps: Option<i64>) -> Option<f64> {
         steps
             .filter(|_| self.quantum > 0.0 && !self.direct && t > self.start_time)
             .map(|n| (n as f64 + 0.5) * self.quantum)
     }
 
-    pub fn value(&self, t: f64) -> f64 {
-        if self.direct || t <= self.start_time {
-            return if self.direct {
-                self.target
-            } else {
-                self.start_value
-            };
+    #[inline]
+    fn sample(&self, t: f64) -> (f64, f64) {
+        if self.direct {
+            return (self.target, self.start_velocity);
         }
-        if self.settled(t) {
-            return self.target;
+        if t <= self.start_time {
+            return (self.start_value, self.start_velocity);
         }
-        self.at_age(self.elapsed(t))
+        let age = self.elapsed(t);
+        if self.end_age.is_finite() && age >= self.end_age {
+            return (self.target, 0.0);
+        }
+        self.sample_at_age(age)
     }
 
+    #[inline]
+    fn sample_at_age(&self, age: f64) -> (f64, f64) {
+        let (d, v) = self
+            .spring
+            .evaluate(self.start_value - self.target, self.start_velocity, age);
+        (self.target + d, v)
+    }
+
+    #[inline]
+    pub fn value(&self, t: f64) -> f64 {
+        self.sample(t).0
+    }
+
+    #[inline]
     pub fn value_at_step(&self, t: f64, steps: Option<i64>) -> f64 {
         let Some(age) = self.quantized(t, steps) else {
             return self.value(t);
@@ -214,7 +304,7 @@ impl SpringValue {
         if self.end_age.is_finite() && age >= self.end_age {
             self.target
         } else {
-            self.at_age(age)
+            self.sample_at_age(age).0
         }
     }
 
@@ -226,12 +316,12 @@ impl SpringValue {
                 self.start_value
             };
         }
-        self.at_age(self.elapsed(t))
+        self.sample_at_age(self.elapsed(t)).0
     }
 
     pub fn raw_value_at_step(&self, t: f64, steps: Option<i64>) -> f64 {
         self.quantized(t, steps)
-            .map_or_else(|| self.raw_value(t), |age| self.at_age(age))
+            .map_or_else(|| self.raw_value(t), |age| self.sample_at_age(age).0)
     }
 
     pub fn ended(&self, t: f64) -> bool {
@@ -245,34 +335,18 @@ impl SpringValue {
         )
     }
 
+    #[inline]
     pub fn velocity(&self, t: f64) -> f64 {
-        if self.direct || t <= self.start_time {
-            return self.start_velocity;
-        }
-        if self.settled(t) {
-            return 0.0;
-        }
-        self.spring
-            .evaluate(
-                self.start_value - self.target,
-                self.start_velocity,
-                self.elapsed(t),
-            )
-            .1
+        self.sample(t).1
     }
 
     pub fn retarget(&mut self, target: f64, spring: Spring, t: f64, quantum: f64) {
-        let mut x = self.value(t);
-        let mut v = self.velocity(t);
-        if self.quantum > 0.0 && !self.direct && t > self.start_time && !self.settled(t) {
-            let (d, speed) = self.spring.evaluate(
-                self.start_value - self.target,
-                self.start_velocity,
-                t - self.start_time,
-            );
-            x = self.target + d;
-            v = speed;
-        }
+        let (x, v) =
+            if self.quantum > 0.0 && !self.direct && t > self.start_time && !self.settled(t) {
+                self.sample_at_age(t - self.start_time)
+            } else {
+                self.sample(t)
+            };
         self.target = target;
         self.spring = spring;
         self.start_time = t;
@@ -316,7 +390,49 @@ impl SpringValue {
     }
 
     pub fn is_settled(&self, t: f64, eps: f64) -> bool {
-        self.direct
-            || ((self.value(t) - self.target).abs() < eps && self.velocity(t).abs() < eps * 10.0)
+        if self.direct {
+            return true;
+        }
+        let (value, velocity) = self.sample(t);
+        (value - self.target).abs() < eps && velocity.abs() < eps * 10.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settling_matches_the_last_sample_at_or_above_the_threshold() {
+        for spring in [
+            Spring::FLEX_PRESS,
+            Spring::GLOW_RELEASE,
+            Spring::MOVE,
+            Spring::LIFT,
+        ] {
+            for (d, v) in [(9.0, 0.1), (-2.0, 0.0), (0.0, -7.0), (1.0, -30.0)] {
+                for eps in [1e-3, 0.28, spring.evaluate(d, v, 211.0 * STEP).0.abs()] {
+                    let last = (0..=STEP_LIMIT)
+                        .rev()
+                        .find(|&k| spring.evaluate(d, v, k as f64 * STEP).0.abs() >= eps);
+                    let expected = last.map_or(0.0, |k| (k + 1) as f64 * STEP);
+                    assert_eq!(spring.settle_time(d, v, eps).to_bits(), expected.to_bits());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn retarget_uses_continuous_motion_until_the_quantized_end() {
+        let mut value = SpringValue::new(0.0, Spring::LIFT);
+        value.retarget(10.0, Spring::MOVE, 0.0, 0.01);
+        let mut ended = value;
+        let (d, v) = Spring::MOVE.evaluate(-10.0, 0.0, 0.021);
+        value.retarget(5.0, Spring::DROP, 0.021, 0.0);
+        assert_eq!(value.start_value().to_bits(), (10.0 + d).to_bits());
+        assert_eq!(value.start_velocity().to_bits(), v.to_bits());
+        ended.end(0.024);
+        ended.retarget(5.0, Spring::DROP, 0.021, 0.0);
+        assert_eq!((ended.start_value(), ended.start_velocity()), (10.0, 0.0));
     }
 }

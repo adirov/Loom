@@ -813,7 +813,7 @@ final class LayerStageTests: LayerWindowTestCase {
     func testARustPageDrawsAPictureLayerOfTheAppAsSwift() throws {
         let was = RustHostedPage.isOn
         defer { RustHostedPage.isOn = was }
-        for (second, isRound, inRust) in [("film:b", false, true), ("film:b", true, false), ("film:a:tint", false, false)] {
+        for (second, isRound, isStack) in [("film:b", false, false), ("film:b", true, false), ("film:a:tint", false, false), ("film:b", false, true)] {
             let source = "component Tinted(name) { Media(name).color(\"text\") }\nZStack(alignment: .topLeading) { Tinted(\"film:a:tint\").frame(width: 48, height: 48).margin(leading: 30, top: 20); Tinted(\"\(second)\").frame(width: 60, height: 40).margin(leading: 120, top: 70); Rect().fill(\"#00ff00\").frame(width: 20, height: 20).margin(leading: 40, top: 30) }.fillWidth().fillHeight()"
             let shown = try [true, false].map { rust in
                 RustHostedPage.isOn = rust
@@ -821,14 +821,19 @@ final class LayerStageTests: LayerWindowTestCase {
                 for film in films {
                     film.layer.contents = try XCTUnwrap(LoomPixelImage(width: 1, height: 1, bytesPerRow: 4, pixels: [255, 255, 0, 255]))
                     if isRound { (film.layer.cornerRadius, film.layer.masksToBounds) = (12, true) }
+                    guard isStack else { continue }
+                    let (plate, stamp) = (SimpleLayer(frame: CGRect(x: 10, y: 6, width: 30, height: 20)), SimpleLayer(frame: CGRect(x: -4, y: 4, width: 16, height: 12)))
+                    (plate.backgroundColor, plate.opacity, plate.cornerRadius, plate.masksToBounds) = (.loomSRGB(red: 0, green: 0, blue: 1, alpha: 1), 0.5, 5, true)
+                    (stamp.contents, stamp.contentsTint) = (film.layer.contents, red)
+                    [(plate, stamp), (film.layer, plate)].forEach { $0.addSublayer($1) }
                 }
                 try show(page)
-                let initialArtwork: Set<UInt32>
+                let initialArtwork: Set<UInt32>, inRust = second == "film:b" && !isRound && !isStack
                 if inRust, let screen = page.surface as? Screen { initialArtwork = Set(screen.painter.artworks.values) } else { initialArtwork = [] }
-                let red = try redPicture()
+                let picture = try redPicture()
                 let data = try captureData(size, 1) { step in
-                    XCTAssertEqual((page.surface as? Screen)?.drawsRustPage, rust && inRust, "\(second) \(isRound) \(step)")
-                    if step == 1 { films.forEach { $0.layer.contents = red } }
+                    XCTAssertEqual((page.surface as? Screen)?.drawsRustPage, rust, "\(second) \(isRound) \(isStack) \(step)")
+                    if step == 1 { films.forEach { $0.layer.contents = picture } }
                     return step < 3
                 }
                 if rust, inRust {
@@ -837,9 +842,46 @@ final class LayerStageTests: LayerWindowTestCase {
                 }
                 return data
             }
-            XCTAssertEqual(shown[0], shown[1], "\(second) \(isRound)")
+            XCTAssertEqual(shown[0], shown[1], "\(second) \(isRound) \(isStack)")
             let picture = try XCTUnwrap(TestPNG.decode(shown[1]))
             XCTAssertEqual([(32, 22), (50, 40), (76, 66), (122, 72), (178, 108), (90, 40)].map { picture.rgb($0, $1).g == 0 }, [!isRound, false, !isRound, !isRound, !isRound, false])
+        }
+    }
+
+    func testLayersOfTheAppStayWhenARustPageChangesBehindSwift() throws {
+        let was = RustHostedPage.isOn
+        defer { RustHostedPage.isOn = was }
+        let film = "Media(\"film\").frame(width: 40, height: 40)", still = "Rect().fill(\"#00ff00\").frame(width: 40, height: 40)"
+        let changes: [(String, CGPoint, (LoomView) -> Void)] = [
+            ("HStack(spacing: 0) { \(still); Spacer(); \(film) }.fillWidth()", CGPoint(x: 180, y: 20), {
+                $0.keepsLayoutOnResize = true
+                $0.frame.size.width = 200
+            }),
+            ("state shown = false\non show { after(0.6) { shown = true } }\nVStack(alignment: .leading) { if shown { \(film) } }.fillWidth()", CGPoint(x: 20, y: 20), { $0.handle("show") }),
+            ("ScrollView { LazyVStack(alignment: .leading, spacing: 0) { for i in range(200) key i { if i < 3 { \(film) } else { \(still) } } } }.scrollIndicators(false).fillWidth().fillHeight()", CGPoint(x: 20, y: 20), { [unowned self] _ in
+                for turn in 0 ..< 24 {
+                    scroll(60, 60, 0, turn < 12 ? -400 : 400, true)
+                    draw()
+                }
+            }),
+        ]
+        for (source, spot, change) in changes {
+            let shown = try [true, false].map { rust in
+                RustHostedPage.isOn = rust
+                let page = try page(source) { _ in
+                    let film = LoomHostedArtwork(), plate = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 40, height: 40))
+                    plate.backgroundColor = self.red
+                    film.layer.addSublayer(plate)
+                    return film
+                }
+                try show(page)
+                change(page)
+                (0 ..< 6).forEach { _ in draw() }
+                XCTAssertEqual((page.surface as? Screen)?.drawsRustPage, rust, source)
+                return try captureData(size, 1) { $0 < 2 }
+            }
+            XCTAssertEqual(shown[0], shown[1], source)
+            XCTAssertEqual(try XCTUnwrap(TestPNG.decode(shown[0])).rgb(Int(spot.x), Int(spot.y)).r, 255, source)
         }
     }
 

@@ -162,6 +162,7 @@ impl NativePage {
                 .map_err(|e| format!("hosted size: {e:?}"))?;
             if slot.source.is_empty()
                 || bound(&slot.source)
+                || snapshot.layout.host_layers(layer.element).is_some()
                 || frame.width == 0.
                 || frame.height == 0.
             {
@@ -500,6 +501,8 @@ impl NativePage {
                 .begin(snapshot.session_id, &mut self.resources.token_fields);
             self.counters.begin(snapshot.session_id);
             desktop_steps::prepare(&mut self.resources.steps, &mut self.blocks, &mut self.paragraphs, &mut self.counters, &self.resources.images, snapshot).map_err(|e| ("step labels".into(), e))?;
+            loom_render::step_fills::StepFills::prepare_host_layers(&mut self.resources.steps, snapshot)
+                .map_err(|e| ("layers of the app".into(), e))?;
             if strict {
                 loom_render::step_fills::StepFills::prepare_segments(
                     &mut self.resources.steps,
@@ -969,6 +972,7 @@ impl DesktopPage {
                     active |= 1 << index;
                 } else if layer.opacity > 0.
                     && !slot.source.is_empty()
+                    && snapshot.layout.host_layers(layer.element).is_none()
                     && self
                         .root
                         .slots
@@ -1107,7 +1111,8 @@ impl DesktopPage {
                     curve: gpui::CornerCurve::Circular,
                 });
             }
-            for item in scene.items() {
+            let mut arcs = scene.arcs().iter().peekable();
+            for (at, item) in scene.items().iter().enumerate() {
                 let clip = (item.clip + by).intersect(&outer);
                 let shape = match &item.shape {
                     super::Shape::Specks(items) => Some(super::Shape::Specks(
@@ -1120,9 +1125,10 @@ impl DesktopPage {
                             })
                             .collect(),
                     )),
-                    super::Shape::Path(path, fill) => {
-                        stage.placed_path(path, fill, by, scene.stops())
-                    }
+                    super::Shape::Path(path, fill) => match arcs.next_if(|arc| arc.item == at) {
+                        Some(arc) => stage.arc_or_clear(arc, path, by),
+                        None => stage.placed_path(path, fill, by, scene.stops()),
+                    },
                     shape => super::super::replay::set_down(shape, by, &outer, stage.scale, |at, len| {
                         let next = stage.frame.stops.len() as u32;
                         stage.frame.stops.extend_from_slice(
@@ -1150,6 +1156,7 @@ impl DesktopPage {
             }
             stage.frame.specks += specks;
             stage.frame.page_text.push(self.presenter.blocks.clone());
+            stage.put_arcs(scene, by);
             Ok((zooms, !shown.is_empty(), stage.put_cycles(scene)))
         })?;
         if let Some(wait) = wait {
@@ -1214,6 +1221,7 @@ fn borrow_children(
         for entry in paint.presented_media(snapshot.layout, snapshot.display) {
             let (layer, slot) = entry?;
             if !slot.source.is_empty()
+                && snapshot.layout.host_layers(layer.element).is_none()
                 && page
                     .slots
                     .binary_search_by_key(&layer.instance, |p| p.0)

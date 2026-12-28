@@ -215,3 +215,58 @@ fn animations_sharing_a_timing_and_a_start_show_what_each_would_alone() {
         }
     }
 }
+
+#[test]
+fn invalid_single_replacement_advances_the_original_and_preserves_completion_order() {
+    let mut timeline = Timeline::new();
+    let layer = timeline.make_layer(LayerState::default());
+    let mut out = Output::default();
+    timeline.commit(0.0, &[move_to(layer, 10.0, linear(1.0), 1)], &mut out);
+    assert!(out.updates.is_empty());
+    assert_eq!(out.models.len(), 1);
+    let held = timeline.footprint();
+    out.clear();
+    timeline.commit(0.5, &[move_to(layer, f64::NAN, linear(1.0), 2)], &mut out);
+    assert_eq!(timeline.presentation(layer, Property::PositionX), Some(5.0));
+    assert_eq!(timeline.model(layer, Property::PositionX), Some(10.0));
+    assert!(out.models.is_empty());
+    assert_eq!(out.completions, [Completion { token: 2, finished: false }]);
+    out.clear();
+    timeline.commit(1.0, &[move_to(layer, 3.0, linear(f64::INFINITY), 3)], &mut out);
+    assert_eq!(out.completions, [Completion { token: 1, finished: true }, Completion { token: 3, finished: false }]);
+    assert_eq!(timeline.footprint(), held);
+    assert!(!timeline.has_animations());
+}
+
+#[test]
+fn registry_finds_live_ids_across_gaps() {
+    let mut registry = FrameClockRegistry::new();
+    let ids: Vec<_> = (0..6).map(|i| registry.add(0.0, i == 4, None)).collect();
+    registry.remove(ids[0]);
+    registry.remove(ids[2]);
+    assert_eq!(registry.begin_delivery(), [ids[1], ids[3], ids[4], ids[5]]);
+    assert!(registry.notify(ids[0], 1.0).is_none());
+    assert!(registry.notify(ids[2], 1.0).is_none());
+    assert!(registry.notify(ids[4], 1.0).unwrap().fast);
+    assert!(!registry.notify(ids[5], 1.0).unwrap().fast);
+    registry.end_delivery();
+}
+
+#[test]
+fn scalar_easing_matches_bisection_at_and_around_cell_boundaries() {
+    use loom_animation_clock::{Curve, ScalarTrack, Values};
+    let step = 1.0 / (1 << 24) as f64;
+    for (curve, x1) in [(Curve::EaseOut, 0.0), (Curve::EaseInOut, 0.42)] {
+        let track = ScalarTrack::new(Values::Tween(0.0, 1.0), 1.0, curve, false);
+        for cell in [1, 2, 31, 123456, 1 << 23, (1 << 24) - 1] {
+            let t = cell as f64 * step;
+            let u = 1.0 - t;
+            let x = 3.0 * u * t * (u * x1 + t * 0.58) + t * t * t;
+            for phase in [x.next_down(), x, x.next_up()] {
+                let mid = if phase <= x { t - step * 0.5 } else { t + step * 0.5 };
+                let expected = mid * mid * (3.0 - 2.0 * mid);
+                assert_eq!(track.sample(phase).unwrap().to_bits(), expected.to_bits());
+            }
+        }
+    }
+}

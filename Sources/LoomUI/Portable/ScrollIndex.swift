@@ -50,10 +50,15 @@ extension LoomView {
         prepareScrollLookup(); return scrollIndex.first(in: runtime)
     }
 
+    package var hostScrollInsets: (top: CGFloat, bottom: CGFloat)? {
+        guard scrollInsets != nil || footerInset > 0 else { return nil }
+        return (scrollInsets?.top ?? 0, (scrollInsets?.bottom ?? 0) + footerInset)
+    }
+
     @discardableResult
     func applyScrollInsets(reset: Bool = false) -> Bool {
-        guard scrollInsets != nil || footerInset > 0 || reset, let scroll = scrollIndex.first(in: runtime), !scroll.hasStyleContentInsets else { return false }
-        let insets = (top: scrollInsets?.top ?? 0, bottom: (scrollInsets?.bottom ?? 0) + footerInset)
+        guard let insets = hostScrollInsets ?? (reset ? (top: 0, bottom: 0) : nil),
+              let scroll = scrollIndex.first(in: runtime), !scroll.hasStyleContentInsets else { return false }
         guard scroll.contentInsetTop != insets.top || scroll.contentInsetBottom != insets.bottom else { return false }
         (scroll.contentInsetTop, scroll.contentInsetBottom) = insets
         scroll.invalidateLayout()

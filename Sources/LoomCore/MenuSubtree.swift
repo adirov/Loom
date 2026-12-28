@@ -37,7 +37,6 @@ package struct LoomMenuWay {
 }
 
 public enum LoomMenuSubtree {
-    public static let openDelay = 0.157, closeDelay = 0.1, hoverDelay = 0.5
     public static let minWidth: CGFloat = 100, clickMaxHeight: CGFloat = 600, hoverMaxHeight: CGFloat = 288
     public static let cornerRadius: CGFloat = 12, submenuAppearScale: CGFloat = 0.55
 

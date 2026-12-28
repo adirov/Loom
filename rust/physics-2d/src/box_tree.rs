@@ -373,9 +373,38 @@ impl BoxTree {
 
     #[inline]
     pub fn visit(&self, bounds: Aabb, mut body: impl FnMut(i32)) {
-        let mut i = self.root;
-        while let Some(item) = self.next(&mut i, |a| a.overlaps(bounds)) {
-            body(item);
+        if self.root == -1 {
+            return;
+        }
+        let mut stack = [0i32; 64];
+        let mut spill = Vec::new();
+        let mut top = 0usize;
+        let mut cursor = self.root;
+        loop {
+            while let Some(node) = self.nodes.get(cursor as usize) {
+                if node.twice_height < 0 || !node.bounds.overlaps(bounds) {
+                    break;
+                }
+                if node.is_leaf() {
+                    body(node.second);
+                    break;
+                }
+                if top < stack.len() {
+                    stack[top] = node.child1;
+                    top += 1;
+                } else {
+                    spill.push(node.child1);
+                }
+                cursor = node.second;
+            }
+            if let Some(next) = spill.pop() {
+                cursor = next;
+            } else if top > 0 {
+                top -= 1;
+                cursor = stack[top];
+            } else {
+                break;
+            }
         }
     }
 

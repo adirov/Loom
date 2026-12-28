@@ -1,7 +1,7 @@
 mod property_lists;
 mod shared;
 pub(crate) use shared::{cached, shared};
-use crate::binary::{Constants, DecodeError, DecodeProfile, Reader, Result, StateSlot};
+use crate::binary::{Constants, Cursor, DecodeError, DecodeProfile, Reader, Result, StateSlot};
 use crate::model::*;
 pub use loom_vectors::vector::{
     Clip as VectorClip, Gradient as VectorGradient, Limits as VectorLimits, Node as VectorNode,
@@ -245,7 +245,7 @@ impl Document<'_> {
                 has_blocks_paging,
                 holds_hidden_pages: has_pager && !doc_has_targets,
                 has_segments,
-                has_sinking_exits: self.constants.any_string(|string| string.contains("+below")),
+                has_sinking_exits: self.constants.any_string(|string| string.as_bytes().contains(&b'+') && string.contains("+below")),
                 blend_paths,
             }
         })
@@ -275,6 +275,21 @@ struct Counts {
     actions: u32,
 }
 
+struct Jumps {
+    from: u32,
+    end: u32,
+    are_invalid: bool,
+}
+
+impl Jumps {
+    #[inline(always)]
+    fn target(&mut self, at: &mut Cursor<'_>) -> Result<u32> {
+        let target = at.uint(4096)?;
+        self.are_invalid |= target <= self.from || target > self.end;
+        Ok(target)
+    }
+}
+
 impl Reader<'_> {
     fn charge(&mut self, count: u32) -> Result<()> {
         self.instructions_left = self
@@ -284,93 +299,96 @@ impl Reader<'_> {
         Ok(())
     }
 
-    fn instruction(&mut self, p: &mut Program, c: &Counts) -> Result<Instruction> {
+    #[inline(always)]
+    fn instruction(&mut self, at: &mut Cursor<'_>, keys: &mut Vec<StringId>, c: &Counts, jumps: &mut Jumps, slot: &mut Instruction) -> Result<()> {
         use Instruction::*;
-        Ok(match self.byte()? {
-            0 => Push(self.value(0)?),
-            1 => Slot(SlotId(self.index(c.slots)?)),
-            2 => Local(self.uint(255)? as u8),
-            3 => Field(self.string_id()?),
-            4 => Index,
+        let strings = self.constants.string_count();
+        match at.byte()? {
+            0 => self.constant(at, |value| *slot = Push(value))?,
+            1 => *slot = Slot(SlotId(at.index(c.slots)?)),
+            2 => *slot = Local(at.uint(255)? as u8),
+            3 => *slot = Field(at.string_id(strings)?),
+            4 => *slot = Index,
             5 => {
-                let op = self.byte()?;
+                let op = at.byte()?;
                 if op > 1 {
-                    return Err(self.error("bad unary"));
+                    return Err(at.error("bad unary"));
                 }
-                Unary(op)
+                *slot = Unary(op);
             }
             6 => {
-                let op = self.byte()?;
+                let op = at.byte()?;
                 if op > 13 {
-                    return Err(self.error("bad binary"));
+                    return Err(at.error("bad binary"));
                 }
-                Binary(op)
+                *slot = Binary(op);
             }
-            7 => Jump(self.uint(4096)?),
-            8 => JumpIfFalse(self.uint(4096)?),
+            7 => *slot = Jump(jumps.target(at)?),
+            8 => *slot = JumpIfFalse(jumps.target(at)?),
             9 => {
-                let op = self.byte()?;
+                let op = at.byte()?;
                 if op > 112 || self.version < 7 && op >= 41 || self.version < 8 && op >= 62 {
-                    return Err(self.error("bad builtin"));
+                    return Err(at.error("bad builtin"));
                 }
-                Call(op, self.byte()?)
+                *slot = Call(op, at.byte()?);
             }
-            10 => Concat(self.uint(4096)?),
-            11 => List(self.uint(4096)?),
+            10 => *slot = Concat(at.uint(4096)?),
+            11 => *slot = List(at.uint(4096)?),
             12 => {
-                let start = p.literal_keys.len() as u32;
-                let count = self.uint(256)?;
+                let start = keys.len() as u32;
+                let count = at.uint(256)?;
                 for _ in 0..count {
-                    p.literal_keys.push(self.string_id()?);
+                    keys.push(at.string_id(strings)?);
                 }
-                Record(TableRange { start, count })
+                *slot = Record(TableRange { start, count });
             }
             13 => {
-                let f = self.index(c.functions)?;
-                let n = self.byte()?;
+                let f = at.index(c.functions)?;
+                let n = at.byte()?;
                 if n > 16 {
-                    return Err(self.error("too many arguments"));
+                    return Err(at.error("too many arguments"));
                 }
-                Host(f, n)
+                *slot = Host(f, n);
             }
             14 => {
-                let f = ExprId(self.index(c.expressions)?);
-                let n = self.byte()?;
+                let f = ExprId(at.index(c.expressions)?);
+                let n = at.byte()?;
                 if n > 64 {
-                    return Err(self.error("too many arguments"));
+                    return Err(at.error("too many arguments"));
                 }
-                Apply(f, n)
+                *slot = Apply(f, n);
             }
             15 => {
-                let op = self.byte()?;
+                let op = at.byte()?;
                 if op > 12 || self.version < 7 && op == 12 {
-                    return Err(self.error("bad each op"));
+                    return Err(at.error("bad each op"));
                 }
-                Each(op, ExprId(self.index(c.expressions)?), self.byte()?)
+                *slot = Each(op, ExprId(at.index(c.expressions)?), at.byte()?);
             }
             16 if self.version >= 8 => {
-                let n = self.byte()?;
+                let n = at.byte()?;
                 if n > 64 {
-                    return Err(self.error("frame too large"));
+                    return Err(at.error("frame too large"));
                 }
-                Frame(n)
+                *slot = Frame(n);
             }
             17 if self.version >= 8 => {
-                let n = self.byte()?;
+                let n = at.byte()?;
                 if n >= 64 {
-                    return Err(self.error("bad store"));
+                    return Err(at.error("bad store"));
                 }
-                Store(n)
+                *slot = Store(n);
             }
             18 if self.version >= 10 => {
-                let op = self.byte()?;
+                let op = at.byte()?;
                 if !(11..=13).contains(&op) {
-                    return Err(self.error("bad short circuit"));
+                    return Err(at.error("bad short circuit"));
                 }
-                ShortCircuit(op, self.uint(4096)?)
+                *slot = ShortCircuit(op, jumps.target(at)?);
             }
-            _ => return Err(self.error("bad instr")),
-        })
+            _ => return Err(at.error("bad instr")),
+        }
+        Ok(())
     }
 
     fn args(&mut self, p: &mut Program, c: &Counts, max: u32) -> Result<TableRange> {
@@ -399,9 +417,11 @@ impl Reader<'_> {
         })
     }
 
+    #[inline(always)]
     fn expr(&mut self, c: &Counts) -> Result<ExprId> {
         self.index(c.expressions).map(ExprId)
     }
+    #[inline(always)]
     fn slot(&mut self, c: &Counts) -> Result<SlotId> {
         self.index(c.slots).map(SlotId)
     }
@@ -413,9 +433,9 @@ impl Reader<'_> {
         }
         let count = self.uint(1024)?;
         self.charge(count)?;
-        let mut ops = Vec::new();
+        let base = self.pending_ops.len();
         for _ in 0..count {
-            ops.push(match self.byte()? {
+            let op = match self.byte()? {
                 0 => Set(self.slot(c)?, self.expr(c)?),
                 1 => Append(self.slot(c)?, self.expr(c)?),
                 2 => Remove(self.slot(c)?, self.expr(c)?),
@@ -477,37 +497,51 @@ impl Reader<'_> {
                     )
                 }
                 _ => return Err(self.error("bad action op")),
-            });
+            };
+            self.pending_ops.push(op);
         }
         let start = p.operations.len() as u32;
-        p.operations.extend(ops);
+        p.operations.extend(self.pending_ops.drain(base..));
         Ok(TableRange { start, count })
+    }
+
+    #[inline(never)]
+    fn expressions(&mut self, p: &mut Program, c: &Counts) -> Result<()> {
+        for _ in 0..c.expressions {
+            let count = self.uint(4096)?;
+            self.charge(count)?;
+            let start = p.instructions.len();
+            let room = self.room(count);
+            if p.instructions.capacity() - start < room {
+                p.instructions.reserve_exact(room.max(start / 8));
+            }
+            p.instructions.resize_with(start + room, || Instruction::Index);
+            let mut jumps = Jumps { from: 0, end: count, are_invalid: false };
+            let mut at = self.cursor;
+            for slot in &mut p.instructions[start..] {
+                self.instruction(&mut at, &mut p.literal_keys, c, &mut jumps, slot)?;
+                jumps.from += 1;
+            }
+            self.cursor = at;
+            if jumps.from < count {
+                return Err(self.error("unexpected end"));
+            }
+            if jumps.are_invalid {
+                return Err(self.error("bad jump target"));
+            }
+            p.expressions.push(TableRange { start: start as u32, count });
+        }
+        Ok(())
     }
 
     fn program(&mut self, c: &mut Counts) -> Result<Program> {
         let mut p = Program::default();
         c.expressions = self.uint(200_000)?;
-        for _ in 0..c.expressions {
-            let count = self.uint(4096)?;
-            self.charge(count)?;
-            let start = p.instructions.len() as u32;
-            let mut invalid = false;
-            for pc in 0..count {
-                let op = self.instruction(&mut p, c)?;
-                if let Instruction::Jump(t)
-                | Instruction::JumpIfFalse(t)
-                | Instruction::ShortCircuit(_, t) = op
-                {
-                    invalid |= t <= pc || t > count;
-                }
-                p.instructions.push(op);
-            }
-            if invalid {
-                return Err(self.error("bad jump target"));
-            }
-            p.expressions.push(TableRange { start, count });
-        }
+        p.expressions.reserve_exact(self.room(c.expressions));
+        p.instructions.reserve_exact(self.room(c.expressions * 4).min(self.instructions_left));
+        self.expressions(&mut p, c)?;
         c.actions = self.uint(200_000)?;
+        p.actions.reserve_exact(self.room(c.actions));
         for _ in 0..c.actions {
             let ops = self.ops(&mut p, c, 0)?;
             p.actions.push(Action {
@@ -518,50 +552,84 @@ impl Reader<'_> {
         Ok(p)
     }
 
-    fn properties(&mut self, c: &Counts, count: u32, out: &mut Vec<Property>) -> Result<()> {
-        for _ in 0..count {
-            let low = self.byte()?;
-            let tag = self.byte()?;
-            if tag >= 4 && self.version < 9 {
-                return Err(self.error("bad prop tag"));
-            }
-            let key = (u16::from(tag >> 2) << 8) | u16::from(low);
-            if key > 293 || matches!(key, 190 | 191 | 214) {
-                return Err(self.error("bad prop key"));
-            }
-            let value = match tag & 3 {
-                0 => PropertyValue::Constant(self.value(0)?),
-                1 => PropertyValue::Expression(self.expr(c)?),
-                2 => PropertyValue::Binding(self.slot(c)?),
-                _ => PropertyValue::Action(ActionId(self.index(c.actions)?)),
-            };
-            out.push(Property { key, value });
+    #[inline(always)]
+    fn constant(&mut self, at: &mut Cursor<'_>, put: impl FnOnce(Value)) -> Result<()> {
+        self.values_left = self
+            .values_left
+            .checked_sub(1)
+            .ok_or_else(|| at.error("too many constant values"))?;
+        let tag = at.byte()?;
+        if tag <= 5 {
+            return at.scalar(tag, self.constants.string_count(), put);
         }
+        put(self.apart(at, |r| r.nested(tag, 1))?);
         Ok(())
     }
 
-    fn nodes(&mut self, c: &Counts) -> Result<(NodeTable, NodeId)> {
-        let node_count = self.uint(200_000)?;
-        let nodes = (node_count as usize).min((self.input.len() - self.position) / 4);
+    #[inline(always)]
+    fn properties(&mut self, c: &Counts, count: u32, out: &mut Vec<Property>) -> Result<()> {
+        let mut at = self.cursor;
+        let last_tag = if self.version < 9 { 3 } else { u8::MAX };
+        for _ in 0..count {
+            let low = at.byte()?;
+            let tag = at.byte()?;
+            if tag > last_tag {
+                return Err(at.error("bad prop tag"));
+            }
+            let key = (u16::from(tag >> 2) << 8) | u16::from(low);
+            if key > 293 || matches!(key, 190 | 191 | 214) {
+                return Err(at.error("bad prop key"));
+            }
+            let mut put = |value| out.push(Property { key, value });
+            let kind = tag & 3;
+            if kind == 1 {
+                put(PropertyValue::Expression(ExprId(at.index(c.expressions)?)));
+            } else if kind == 0 {
+                self.constant(&mut at, |value| put(PropertyValue::Constant(value)))?;
+            } else if kind == 2 {
+                put(PropertyValue::Binding(SlotId(at.index(c.slots)?)));
+            } else {
+                put(PropertyValue::Action(ActionId(at.index(c.actions)?)));
+            }
+        }
+        self.position = at.position;
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn nodes(&mut self, c: &Counts) -> Result<(NodeTable, NodeId, bool)> {
+        let mut at = self.cursor;
+        let node_count = at.uint(200_000)?;
+        let nodes = (node_count as usize).min((at.input.len() - at.position) / 4);
         let mut pool = property_lists::PropertyLists::new(nodes);
         let mut tree = NodeTable {
             nodes: Vec::with_capacity(nodes),
-            ..Default::default()
+            children: Vec::with_capacity(nodes),
+            properties: Vec::new(),
         };
+        let mut heights = Vec::with_capacity(nodes);
+        let mut is_surely_tree = true;
         for _ in 0..node_count {
-            let kind = self.byte()?;
+            let kind = at.byte()?;
             if kind > 48 || matches!(kind, 40 | 46) {
-                return Err(self.error("bad node kind"));
+                return Err(at.error("bad node kind"));
             }
-            let locals = self.byte()?;
-            let properties = pool.read(self, c, &mut tree.properties)?;
+            let locals = at.byte()?;
+            let properties = pool.read(self, &mut at, c, &mut tree.properties)?;
             let children = TableRange {
                 start: tree.children.len() as u32,
-                count: self.uint(node_count)?,
+                count: at.uint(node_count)?,
             };
+            let mut height = 0;
             for _ in 0..children.count {
-                tree.children.push(NodeId(self.index(node_count)?));
+                let child = at.index(node_count)?;
+                tree.children.push(NodeId(child));
+                match heights.get_mut(child as usize) {
+                    Some(below) if *below != TAKEN => height = height.max(std::mem::replace(below, TAKEN) + 1),
+                    _ => is_surely_tree = false,
+                }
             }
+            heights.push(height.min(TAKEN - 1));
             tree.nodes.push(Node {
                 kind,
                 locals,
@@ -569,9 +637,14 @@ impl Reader<'_> {
                 children,
             });
         }
-        Ok((tree, NodeId(self.index(node_count.max(1))?)))
+        let root = NodeId(at.index(node_count.max(1))?);
+        self.position = at.position;
+        is_surely_tree &= heights.get(root.0 as usize).is_some_and(|height| usize::from(*height) <= self.profile.depth());
+        Ok((tree, root, is_surely_tree))
     }
 }
+
+const TAKEN: u8 = u8::MAX;
 
 fn validate_tree(tree: &NodeTable, root: NodeId, limit: usize) -> Result<()> {
     let mut seen = vec![false; tree.nodes.len()];
@@ -625,7 +698,7 @@ pub fn decode_with_vector_limits(
         ..Counts::default()
     };
     let mut program = r.program(&mut c)?;
-    let (tree, root) = r.nodes(&c)?;
+    let (tree, root, is_surely_tree) = r.nodes(&c)?;
     let mut handlers = Vec::new();
     if r.version >= 3 {
         let count = r.uint(256)?;
@@ -691,7 +764,9 @@ pub fn decode_with_vector_limits(
     if r.position != bytes.len() {
         return Err(r.error("trailing bytes"));
     }
-    validate_tree(&tree, root, profile.depth())?;
+    if !is_surely_tree {
+        validate_tree(&tree, root, profile.depth())?;
+    }
     Ok(Document {
         title,
         slots,
@@ -704,4 +779,109 @@ pub fn decode_with_vector_limits(
         sources,
         meta,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn program(code: &[u8]) -> Result<Program> {
+        let bytes = [b"LOOM\x0a\0\0\0", code].concat();
+        let mut r = Reader::new(&bytes, DecodeProfile::Standard)?;
+        r.program(&mut Counts { slots: 1, ..Counts::default() })
+    }
+
+    #[test]
+    fn jumps_go_forward_and_a_bad_target_is_told_after_the_whole_expression() {
+        for jump in [&[7][..], &[8], &[18, 11]] {
+            for target in 0..=4 {
+                let code = [&[1, 3, 4], jump, &[target, 4, 0]].concat();
+                let end = code.len() + 7;
+                match program(&code) {
+                    Ok(p) => {
+                        assert!((2..=3).contains(&target));
+                        let (Instruction::Jump(to) | Instruction::JumpIfFalse(to) | Instruction::ShortCircuit(11, to)) =
+                            p.instructions[1]
+                        else {
+                            panic!()
+                        };
+                        assert_eq!((to, p.instructions.len()), (u32::from(target), 3));
+                    }
+                    Err(e) => {
+                        assert!(!(2..=3).contains(&target));
+                        assert_eq!((e.message.as_str(), e.offset), ("bad jump target", end));
+                    }
+                }
+            }
+        }
+        let e = program(&[1, 2, 7, 0, 99]).unwrap_err();
+        assert_eq!((e.message.as_str(), e.offset), ("bad instr", 13));
+        let e = program(&[1, 2, 7, 0]).unwrap_err();
+        assert_eq!((e.message.as_str(), e.offset), ("unexpected end", 12));
+    }
+
+    #[test]
+    fn nested_actions_come_before_the_action_that_holds_them() {
+        let p = program(&[1, 1, 4, 2, 3, 3, 0, 7, 0, 1, 3, 0, 2, 3, 0, 9, 0, 3, 0, 1, 3, 0]).unwrap();
+        let ranges: Vec<_> = p.actions.iter().map(|action| (action.ops.start, action.ops.count)).collect();
+        assert_eq!(ranges, [(3, 3), (6, 1)]);
+        assert!(matches!(
+            p.operations[..],
+            [
+                ActionOp::Toggle(_),
+                ActionOp::Toggle(_),
+                ActionOp::Bind(_),
+                ActionOp::Toggle(_),
+                ActionOp::If(_, TableRange { start: 0, count: 1 }, TableRange { start: 1, count: 2 }),
+                ActionOp::Toggle(_),
+                ActionOp::Toggle(_),
+            ]
+        ));
+        let e = program(&[1, 1, 4, 1, 1, 7, 0, 1, 3, 0, 1, 99]).unwrap_err();
+        assert_eq!((e.message.as_str(), e.offset), ("bad action op", 20));
+    }
+
+    #[test]
+    fn only_what_the_root_reaches_must_be_a_tree_of_bounded_depth() {
+        let told = |children: &[Vec<u8>], root: u8| {
+            let mut bytes = b"LOOM\x01\0\x01\0\0\0\0\0".to_vec();
+            bytes.push(children.len() as u8);
+            for children in children {
+                bytes.extend([0, 0, 0, children.len() as u8]);
+                bytes.extend(children);
+            }
+            bytes.push(root);
+            decode(&bytes, DecodeProfile::Standard).map(|_| ()).map_err(|e| (e.message, e.offset))
+        };
+        let shared = Err(("node graph is not a tree".to_string(), 0));
+        assert_eq!(told(&[vec![], vec![], vec![0, 1]], 2), Ok(()));
+        assert_eq!(told(&[vec![1], vec![]], 0), Ok(()));
+        assert_eq!(told(&[vec![], vec![0]], 0), Ok(()));
+        assert_eq!(told(&[vec![], vec![0], vec![0]], 1), Ok(()));
+        assert_eq!(told(&[vec![], vec![0], vec![0, 1]], 2), shared);
+        assert_eq!(told(&[vec![], vec![0, 0]], 1), shared);
+        assert_eq!(told(&[vec![0]], 0), shared);
+        let chain = |count: u8| (0..count).map(|i| i.checked_sub(1).into_iter().collect()).collect::<Vec<_>>();
+        assert_eq!(told(&chain(65), 64), Ok(()));
+        assert_eq!(told(&chain(66), 64), Ok(()));
+        assert_eq!(told(&chain(66), 65), Err(("tree too deep".to_string(), 0)));
+    }
+
+    #[test]
+    fn at_most_an_eighth_of_the_instruction_table_is_spare() {
+        let expression = [&[20][..], &[4; 20]].concat();
+        let p = program(&[&[0xac, 2], &expression.repeat(300)[..], &[0]].concat()).unwrap();
+        assert_eq!((p.expressions.len(), p.instructions.len()), (300, 6000));
+        assert!(p.instructions.capacity() <= 6000 + 6000 / 8, "{}", p.instructions.capacity());
+    }
+
+    #[test]
+    fn large_counts_in_a_short_program_fail_where_the_bytes_end() {
+        let e = program(&[0xc0, 0x9a, 0x0c, 0]).unwrap_err();
+        assert_eq!((e.message.as_str(), e.offset), ("unexpected end", 12));
+        let e = program(&[0, 0xc0, 0x9a, 0x0c, 0]).unwrap_err();
+        assert_eq!((e.message.as_str(), e.offset), ("unexpected end", 13));
+        let e = program(&[0xc1, 0x9a, 0x0c]).unwrap_err();
+        assert_eq!((e.message.as_str(), e.offset), ("value 200001 over limit 200000", 11));
+    }
 }

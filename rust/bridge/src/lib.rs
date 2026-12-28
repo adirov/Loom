@@ -3,6 +3,7 @@
 mod ascii_3d;
 mod aseprite;
 mod asset_values;
+mod audio;
 mod border;
 mod charts;
 mod compiler;

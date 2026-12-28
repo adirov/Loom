@@ -35,6 +35,28 @@ fn letters_get_their_rank_their_copies_and_their_place() {
 }
 
 #[test]
+fn wrapped_locations_keep_visual_rank_and_match_the_full_key() {
+    let text = TextBox { lines: 2, height: 40.0, origin: [0.0; 2], is_centered: false };
+    let pen = |location, x| Pen { line: 1, location, x, advance: 2.0, line_start: 0.0 };
+    let pens = [pen(9, 4.0), pen(7, 4.0), pen(8, 1.0)];
+    let glyph = |line, location| Glyph { line, location, frame: BOX, origin: [0.0; 2] };
+    let glyphs = [glyph(1, 9), glyph(1, 1), glyph(0, 8), glyph(1, 7), glyph(1, 8)];
+    let found = layouts(&text, &pens, &glyphs, 1, 2.0);
+    assert_eq!(found.iter().map(|p| (p.glyph, p.distance)).collect::<Vec<_>>(), [(0, 10.0), (3, 8.0), (4, 3.0)]);
+}
+
+#[test]
+fn zero_tracking_preserves_the_sign_of_zero() {
+    let text = TextBox { lines: 1, height: 10.0, origin: [0.0; 2], is_centered: false };
+    let pen = Pen { line: 0, location: i64::MIN, x: -0.0, advance: -0.0, line_start: -0.0 };
+    let glyph = Glyph { line: 0, location: pen.location, frame: BOX, origin: [0.0; 2] };
+    for tracking in [-0.0, 0.0] {
+        let found = layouts(&text, &[pen], &[glyph], 1, tracking);
+        assert_eq!(found[0].distance.to_bits(), tracking.to_bits());
+    }
+}
+
+#[test]
 fn pens_at_the_same_position_and_location_keep_their_order_across_lines() {
     let text = TextBox { lines: 2000, height: 3000.0, origin: [0.0; 2], is_centered: true };
     let pens: Vec<_> = (0..text.lines)

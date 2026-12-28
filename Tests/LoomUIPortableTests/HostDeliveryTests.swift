@@ -20,9 +20,7 @@ final class HostDeliveryTests: XCTestCase {
     override func setUp() { window.root.addSubview(parent) }
 
     private func event(_ kind: LoomEventKind, dy: CGFloat = 0) -> InputEventStub {
-        let event = InputEventStub(dy: dy)
-        (event.eventKind, event.locationInWindow) = (kind, CGPoint(x: 15, y: 30))
-        return event
+        InputEventStub(kind, at: CGPoint(x: 15, y: 30), dy: dy)
     }
 
     func testAnEventNobodyTakesGoesUp() {

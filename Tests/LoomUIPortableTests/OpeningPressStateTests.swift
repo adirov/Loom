@@ -61,10 +61,8 @@ final class OpeningPressStateTests: XCTestCase {
     private let window = Window()
 
     private func event(_ kind: LoomEventKind, _ x: CGFloat = 10, _ y: CGFloat = 10, at time: TimeInterval) -> InputEventStub {
-        let event = InputEventStub(at: time)
+        let event = InputEventStub(at: time, in: window, over: CGPoint(x: x, y: y))
         event.eventKind = kind
-        event.eventWindow = window
-        event.locationInWindow = CGPoint(x: x, y: y)
         event.eventNumber = Int(time)
         return event
     }

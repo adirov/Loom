@@ -359,6 +359,90 @@ final class HostImageTests: LayerWindowTestCase {
         XCTAssertNil(LoomPixelImage.of(rgba: [1, 2, 3], width: 1, height: 1))
     }
 
+    private var clock = 10.0
+    private let media = "Media(\"moving\").frame(width: 224, height: 48)"
+
+    private func moving(_ source: String, _ script: @escaping (SimpleLayer, () -> Void, (LoomPixelImage, Double, ((SimpleLayer) -> Void)?) -> Set<ObjectIdentifier>) -> Void) throws -> Data {
+        let layer = SimpleLayer(frame: CGRect(origin: .zero, size: size)), box = SimpleLayer(frame: layer.frame), artwork = LoomHostedArtwork(box, playsMedia: false)
+        var asked: Set<ObjectIdentifier> = []
+        box.addSublayer(layer)
+        try openWindow("Moving")
+        hold(RenderWindows.parts, [:]) { RenderWindows.parts = $0 }
+        hold(RustHostedPage.isOn, false) { RustHostedPage.isOn = $0 }
+        hold(LoomHostMotion.now, { [unowned self] in clock }) { LoomHostMotion.now = $0 }
+        hold(LoomHostMotion.onNeedsWindowFrame, { asked.insert(ObjectIdentifier($0)) }) { LoomHostMotion.onNeedsWindowFrame = $0 }
+        let view = LoomView(document: try LoomCompiler.compile(source), theme: .light, frame: layer.frame, trust: .app)
+        view.hostedLayers = { $0.kind == .media ? artwork : nil }
+        window.root.addSubview(view)
+        layer.contents = try pictures().green
+        return try captureData(size, 2, frame: { [self] scale in
+            script(layer, { frame(Float(size.width), Float(size.height), Float(scale), clock) }) { picture, seconds, change in
+                clock += seconds
+                asked = []
+                layer.contents = picture
+                change?(layer)
+                return asked
+            }
+        })
+    }
+
+    private var steps: [(Double) -> Double?] { RenderWindows.parts.values.flatMap(\.values) }
+
+    func testAMovingPictureOfALayerIsPaintedAgainWithoutThePage() throws {
+        let (red, green) = try pictures()
+        let looks = [(media, true, 220), (media + ".offset(x: 4)", true, 220), (media + ".cornerRadius(24).clip()", true, 220), (media + ".blur(3)", false, 220), (media + ".mask { Rect().fill(\"#ffffff\").cornerRadius(8) }", false, 220),
+                     ("ZStack { \(media) Rect().fill(\"#00ff00\").frame(width: 9, height: 9).offset(x: 40) }.opacity(0.5)", false, 237)]
+        for (look, isAlone, shade) in looks {
+            let picture = try XCTUnwrap(TestPNG.decode(moving("ZStack { \(look) }") { [self] _, page, arrive in
+                page()
+                XCTAssertFalse(arrive(green, 0.02, nil).isEmpty, look)
+                page()
+                XCTAssertEqual(steps.count, isAlone ? 1 : 0, look)
+                XCTAssertEqual(arrive(red, 0.02, nil).isEmpty, isAlone, look)
+                guard let step = steps.first else { return page() }
+                XCTAssertEqual(step(0.02), 1.0 / 60, look)
+                clock += 0.3
+                XCTAssertNil(step(0.32), look)
+                XCTAssertFalse(arrive(red, 0, nil).isEmpty, look)
+                XCTAssertFalse(arrive(red, 0.02, nil).isEmpty, look)
+                (0 ..< 3).forEach { _ in page() }
+                XCTAssertTrue(arrive(red, 0.02, nil).isEmpty, look)
+                page()
+                XCTAssertFalse(arrive(red, 0.02, nil).isEmpty, "the host never stepped it")
+            }))
+            XCTAssertEqual(picture.rgb(224, 48).r, shade, accuracy: 2, look)
+            if look.hasSuffix(".clip()") { XCTAssertTrue(picture.rgb(1, 1) == (255, 255, 255), look) }
+        }
+    }
+
+    func testThePictureThatComesWithAChangeOrComesLastIsShown() throws {
+        let (red, green) = try pictures(), other = LoomViewWindow(size: size)
+        func cover(_ layer: SimpleLayer) {
+            let mask = SimpleLayer(frame: CGRect(x: 60, y: 0, width: 60, height: 24))
+            mask.backgroundColor = .black
+            layer.mask = mask
+        }
+        let changes: [(name: String, change: ((SimpleLayer) -> Void)?)] = [
+            ("nothing", nil), ("place", { $0.frame.origin.x = 60 }), ("size", { $0.frame.size.width = 60 }), ("opacity", { $0.opacity = 0.5 }), ("corners", { ($0.cornerRadius, $0.masksToBounds) = (12, true) }),
+            ("mask", cover), ("another window", { other.root.layer?.addSublayer($0) })
+        ]
+        for (name, change) in changes {
+            let shots = try [0.02, 1].map { gap in
+                try moving(media) { [self] _, page, arrive in
+                    page()
+                    _ = arrive(green, 0.02, nil)
+                    page()
+                    let windows: [LoomViewWindow] = gap < 1 && change == nil ? [] : name == "another window" ? [window, other] : [window]
+                    XCTAssertEqual(arrive(red, gap, change), Set(windows.map { ObjectIdentifier($0) }), name)
+                    clock += 1
+                    XCTAssertEqual(steps.map { $0(1) }, [nil], name)
+                    page()
+                }
+            }
+            XCTAssertEqual(shots[0], shots[1], name)
+        }
+    }
+
     func testAFilmOfAnySizeIsShownInItsOwnColors() throws {
         for (width, height) in [(1920, 1080), (2560, 1440), (3840, 2160), (2160, 3840)] {
             let video = LoomEffects.videoLayer()

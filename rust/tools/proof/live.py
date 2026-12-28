@@ -7,6 +7,11 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+if __package__:
+    from .command_replies import read_replies
+else:
+    from command_replies import read_replies
+
 parser = argparse.ArgumentParser(description="Compare the Rust live-reload logic with LiveChange.swift and the real LoomLiveRegistry: seeded questions about file changes, and seeded scripts of file events.")
 parser.add_argument("out", type=Path, help="directory for the build products and the answers")
 parser.add_argument("--seed", type=int, default=4622)
@@ -16,6 +21,8 @@ parser.add_argument("--steps", type=int, default=24, help="file events in each s
 parser.add_argument("--jobs", type=int, default=12, help="registry scripts in parallel")
 parser.add_argument("--built", action="store_true", help="use the programs of an earlier run")
 args = parser.parse_args()
+if args.questions < 0 or args.scripts < 0 or not (args.questions or args.scripts):
+    parser.error("use nonnegative counts and request at least one question or script")
 out = args.out.resolve()
 out.mkdir(parents=True, exist_ok=True)
 here = Path(__file__).resolve().parent / "live"
@@ -284,6 +291,19 @@ def canonical(dump):
     return "\n".join(lines)
 
 
+def complete_dump(text, dump):
+    fields = "order notes compiles snaps prelude libraries paths mocks sources open strings".split()
+    lines = iter(dump.split("\n"))
+    commands = (line[5:] for line in text.splitlines() if line.startswith("DUMP "))
+    for step, command in enumerate(commands, 1):
+        if next(lines, None) != f"step {step} {command}":
+            return False
+        for field in fields:
+            if not next(lines, "").startswith(f" {field} "):
+                return False
+    return list(lines) == [""]
+
+
 def execute(index):
     text = script(args.steps)
     work = out / "scripts" / str(index)
@@ -292,33 +312,39 @@ def execute(index):
     work.mkdir(parents=True)
     (work / "script.txt").write_text(text)
     answers = {}
+    succeeded = True
     for name, program in (("swift", swift_registry), ("rust", rust_registry)):
         root = work / f"root-{name}"
         root.mkdir()
         done = subprocess.run([program, work / "script.txt", root], capture_output=True, text=True, timeout=600)
-        answers[name] = canonical(done.stdout + done.stderr[-2000:] * (done.returncode != 0))
+        if done.returncode:
+            succeeded = False
+            (work / f"{name}.err").write_text(f"exit {done.returncode}\n{done.stderr[-2000:]}")
+        answers[name] = canonical(done.stdout)
         (work / f"{name}.txt").write_text(answers[name])
-    return index, answers["swift"] == answers["rust"] and answers["swift"].count("step ") > 0
+    return index, succeeded and answers["swift"] == answers["rust"] and complete_dump(text, answers["swift"])
 
 
 if not args.built:
     build()
-questions = out / "questions.txt"
-questions.write_text("\n".join(question() for _ in range(args.questions)) + "\n")
-for name, program in (("swift", swift_change), ("rust", rust_change)):
-    with open(questions) as source, open(out / f"questions-{name}.txt", "w") as answer:
-        subprocess.run([program], stdin=source, stdout=answer, check=True)
-asked = questions.read_text().splitlines()
-swift_answers = (out / "questions-swift.txt").read_text().splitlines()
-rust_answers = (out / "questions-rust.txt").read_text().splitlines()
-different = [i for i, (a, b) in enumerate(zip(swift_answers, rust_answers)) if a != b]
-print(f"LiveChange: {len(asked)} questions, {len(swift_answers)} Swift answers, {len(rust_answers)} Rust answers, {len(different)} differences")
-for i in different[:5]:
-    print("  question", asked[i], "\n  swift   ", swift_answers[i], "\n  rust    ", rust_answers[i])
+different = []
+if args.questions > 0:
+    asked = [question() for _ in range(args.questions)]
+    questions = out / "questions.txt"
+    questions.write_text("\n".join(asked) + "\n")
+    for name, program in (("swift", swift_change), ("rust", rust_change)):
+        with open(questions) as source, open(out / f"questions-{name}.txt", "w") as answer:
+            subprocess.run([program], stdin=source, stdout=answer, check=True)
+    swift_answers = read_replies(out, "questions-swift", asked)
+    rust_answers = read_replies(out, "questions-rust", asked)
+    different = [i for i, (a, b) in enumerate(zip(swift_answers, rust_answers)) if a != b]
+    print(f"LiveChange: {len(asked)} questions, {len(swift_answers)} Swift answers, {len(rust_answers)} Rust answers, {len(different)} differences")
+    for i in different[:5]:
+        print("  question", asked[i], "\n  swift   ", swift_answers[i], "\n  rust    ", rust_answers[i])
 
 with ThreadPoolExecutor(args.jobs) as pool:
     results = list(pool.map(execute, range(args.scripts)))
 bad = [i for i, same in results if not same]
 total = sum((out / "scripts" / str(i) / "swift.txt").read_text().count("step ") for i, _ in results)
 print(f"LoomLiveRegistry: {len(results)} scripts, {total} steps, {len(bad)} differences" + (f" (scripts {bad[:10]})" if bad else ""))
-sys.exit(1 if different or bad or len(swift_answers) != len(rust_answers) else 0)
+sys.exit(1 if different or bad else 0)

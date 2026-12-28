@@ -334,6 +334,114 @@ fn source_alpha(c: U4, opacity: f32) -> F4 {
 }
 
 #[inline(always)]
+fn div255_u4(x: U4) -> U4 {
+    [
+        ((x[0] + 128) + ((x[0] + 128) >> 8)) >> 8,
+        ((x[1] + 128) + ((x[1] + 128) >> 8)) >> 8,
+        ((x[2] + 128) + ((x[2] + 128) >> 8)) >> 8,
+        ((x[3] + 128) + ((x[3] + 128) >> 8)) >> 8,
+    ]
+}
+
+#[inline(always)]
+fn hard_light_u4(b: U4, s: U4) -> U4 {
+    let lane = |b: u32, s: u32| {
+        if s <= 127 {
+            let x = 2 * b * s + 128;
+            (x + (x >> 8)) >> 8
+        } else {
+            let x = 2 * (255 - b) * (255 - s) + 128;
+            255 - ((x + (x >> 8)) >> 8)
+        }
+    };
+    [
+        lane(b[0], s[0]),
+        lane(b[1], s[1]),
+        lane(b[2], s[2]),
+        lane(b[3], s[3]),
+    ]
+}
+
+#[inline(always)]
+fn channel_u4<const MODE: u16>(b: U4, s: U4) -> U4 {
+    match MODE {
+        1 => div255_u4([b[0] * s[0], b[1] * s[1], b[2] * s[2], b[3] * s[3]]),
+        2 => {
+            let p = div255_u4([b[0] * s[0], b[1] * s[1], b[2] * s[2], b[3] * s[3]]);
+            [
+                b[0] + s[0] - p[0],
+                b[1] + s[1] - p[1],
+                b[2] + s[2] - p[2],
+                b[3] + s[3] - p[3],
+            ]
+        }
+        3 => hard_light_u4(s, b),
+        4 => [
+            b[0].min(s[0]),
+            b[1].min(s[1]),
+            b[2].min(s[2]),
+            b[3].min(s[3]),
+        ],
+        5 => [
+            b[0].max(s[0]),
+            b[1].max(s[1]),
+            b[2].max(s[2]),
+            b[3].max(s[3]),
+        ],
+        8 => hard_light_u4(b, s),
+        10 => [
+            b[0].abs_diff(s[0]),
+            b[1].abs_diff(s[1]),
+            b[2].abs_diff(s[2]),
+            b[3].abs_diff(s[3]),
+        ],
+        11 => [
+            b[0] + s[0] - (2 * b[0] * s[0] + 127) / 255,
+            b[1] + s[1] - (2 * b[1] * s[1] + 127) / 255,
+            b[2] + s[2] - (2 * b[2] * s[2] + 127) / 255,
+            b[3] + s[3] - (2 * b[3] * s[3] + 127) / 255,
+        ],
+        16 => [
+            (b[0] + s[0]).min(255),
+            (b[1] + s[1]).min(255),
+            (b[2] + s[2]).min(255),
+            (b[3] + s[3]).min(255),
+        ],
+        17 => [
+            b[0].saturating_sub(s[0]),
+            b[1].saturating_sub(s[1]),
+            b[2].saturating_sub(s[2]),
+            b[3].saturating_sub(s[3]),
+        ],
+        _ => s,
+    }
+}
+
+#[inline(always)]
+fn unpack_u4_rgb(colors: U4) -> [U4; 3] {
+    [
+        [
+            colors[0] >> 24,
+            colors[1] >> 24,
+            colors[2] >> 24,
+            colors[3] >> 24,
+        ],
+        [
+            (colors[0] >> 16) & 255,
+            (colors[1] >> 16) & 255,
+            (colors[2] >> 16) & 255,
+            (colors[3] >> 16) & 255,
+        ],
+        [
+            (colors[0] >> 8) & 255,
+            (colors[1] >> 8) & 255,
+            (colors[2] >> 8) & 255,
+            (colors[3] >> 8) & 255,
+        ],
+    ]
+}
+
+#[inline(always)]
 fn blend_quad<const MODE: u16>(c: U4, p: U4, opacity: f32) -> U4 {
     if (c[0] | c[1] | c[2] | c[3]) & 255 == 0 {
         return p;
@@ -344,15 +452,13 @@ fn blend_quad<const MODE: u16>(c: U4, p: U4, opacity: f32) -> U4 {
         (c[2] & 255) == 0,
         (c[3] & 255) == 0,
     ];
-    if MODE == 0
-        && opacity == 1.0
-        && ((((c[0] & 255) + 1)
-            | ((c[1] & 255) + 1)
-            | ((c[2] & 255) + 1)
-            | ((c[3] & 255) + 1))
-            & 254)
-            == 0
-    {
+    let binary_alpha = ((((c[0] & 255) + 1)
+        | ((c[1] & 255) + 1)
+        | ((c[2] & 255) + 1)
+        | ((c[3] & 255) + 1))
+        & 254)
+        == 0;
+    if MODE == 0 && opacity == 1.0 && binary_alpha {
         return select_u4(keep_pixel, p, c);
     }
     if (p[0] | p[1] | p[2] | p[3]) == 0 {
@@ -370,6 +476,46 @@ fn blend_quad<const MODE: u16>(c: U4, p: U4, opacity: f32) -> U4 {
         return select_u4(keep_pixel, [0; 4], select_u4(eq4(sa, [0.0; 4]), [0; 4], tinted));
     }
     let pa_and = p[0] & p[1] & p[2] & p[3] & 255;
+    if pa_and == 255 && opacity == 1.0 {
+        if MODE == 0 {
+            let a = [c[0] & 255, c[1] & 255, c[2] & 255, c[3] & 255];
+            let inv = [255 - a[0], 255 - a[1], 255 - a[2], 255 - a[3]];
+            let [sr, sg, sb] = unpack_u4_rgb(c);
+            let [br, bg, bb] = unpack_u4_rgb(p);
+            let mix = |sc: U4, bc: U4| {
+                div255_u4([
+                    sc[0] * a[0] + bc[0] * inv[0],
+                    sc[1] * a[1] + bc[1] * inv[1],
+                    sc[2] * a[2] + bc[2] * inv[2],
+                    sc[3] * a[3] + bc[3] * inv[3],
+                ])
+            };
+            return pack_channels(mix(sr, br), mix(sg, bg), mix(sb, bb), [255; 4]);
+        }
+        if binary_alpha && matches!(MODE, 1 | 2 | 3 | 4 | 5 | 8 | 10 | 11 | 16 | 17) {
+            let [sr, sg, sb] = unpack_u4_rgb(c);
+            let [br, bg, bb] = unpack_u4_rgb(p);
+            let blended = pack_channels(
+                channel_u4::<MODE>(br, sr),
+                channel_u4::<MODE>(bg, sg),
+                channel_u4::<MODE>(bb, sb),
+                [255; 4],
+            );
+            return select_u4(keep_pixel, p, blended);
+        }
+        if binary_alpha {
+            let s = unpack_unit_rgb(c);
+            let b = unpack_unit_rgb(p);
+            let m = mix4::<MODE>(b, s);
+            let blended = pack_channels(
+                round_byte(mul(unit4(m[0]), [255.0; 4])),
+                round_byte(mul(unit4(m[1]), [255.0; 4])),
+                round_byte(mul(unit4(m[2]), [255.0; 4])),
+                [255; 4],
+            );
+            return select_u4(keep_pixel, p, blended);
+        }
+    }
     let sa = source_alpha(c, opacity);
     let uncovered = sub([1.0; 4], sa);
     let (r, g, b, a, zero_alpha) = if MODE == 0 {

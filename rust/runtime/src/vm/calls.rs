@@ -363,26 +363,40 @@ impl Machine<'_, '_> {
             && external == self.budget.calls.external
             && (!asked || self.arena.current_build().is_some())
         {
-            let mut slots = Vec::new();
+            let mut slot_buf = [(SlotId(0), Value::Null); MAX_SLOTS];
+            let mut slot_count = 0usize;
             for &id in reads {
-                if !slots.iter().any(|&(s, _)| id == s) {
-                    if slots.len() == MAX_SLOTS {
+                if !slot_buf[..slot_count].iter().any(|&(s, _)| id == s) {
+                    if slot_count == MAX_SLOTS {
                         return Ok(result);
                     }
-                    slots.push((id, self.slots[id.0 as usize]));
+                    slot_buf[slot_count] = (id, self.slots[id.0 as usize]);
+                    slot_count += 1;
                 }
             }
-            let args = saved_args[..argc].to_vec();
+            let args_slice = &saved_args[..argc];
+            let slots_slice = &slot_buf[..slot_count];
             let pure_scalar = is_plain(result)
-                && args.iter().all(|&v| is_plain(v))
-                && slots.iter().all(|&(_, v)| is_plain(v));
+                && args_slice.iter().all(|&v| is_plain(v))
+                && slots_slice.iter().all(|&(_, v)| is_plain(v));
             let bytes = self.arena.used_bytes() - bytes;
             let held = !pure_scalar && work >= HELD_WORK && self.arena.hold(bytes);
-            let index = cached_index.unwrap_or_else(|| place(self.values(), f, &args));
+            let index = cached_index.unwrap_or_else(|| place(self.values(), f, args_slice));
+            let asked_build = self.arena.current_build().filter(|_| asked);
             let entries = &mut self.budget.calls.entries;
             if entries.is_empty() {
                 entries.resize_with(PLACES, || None);
             }
+            let (mut args_vec, mut reads_vec, mut slots_vec) = match entries[index].take() {
+                Some(old) => (old.args, old.reads, old.slots),
+                None => (Vec::new(), Vec::new(), Vec::new()),
+            };
+            args_vec.clear();
+            args_vec.extend_from_slice(args_slice);
+            reads_vec.clear();
+            reads_vec.extend_from_slice(reads);
+            slots_vec.clear();
+            slots_vec.extend_from_slice(slots_slice);
             entries[index] = Some(Entry {
                 function: f,
                 depth,
@@ -391,11 +405,11 @@ impl Machine<'_, '_> {
                 hit_limit,
                 pure_scalar,
                 held,
-                asked: self.arena.current_build().filter(|_| asked),
+                asked: asked_build,
                 translated: translated != self.budget.calls.translated,
-                args,
-                reads: reads.to_vec(),
-                slots,
+                args: args_vec,
+                reads: reads_vec,
+                slots: slots_vec,
                 result,
                 work,
                 bytes,

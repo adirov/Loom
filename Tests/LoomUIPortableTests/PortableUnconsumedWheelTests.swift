@@ -47,10 +47,7 @@ final class PortableUnconsumedWheelTests: XCTestCase {
     }
 
     private func wheel(dx: CGFloat = 0, dy: CGFloat, phase: LoomEventPhase = []) -> InputEventStub {
-        let event = InputEventStub(dx: dx, dy: dy, phase: phase)
-        event.eventWindow = window
-        event.locationInWindow = CGPoint(x: 100, y: 100)
-        return event
+        InputEventStub(dx: dx, dy: dy, phase: phase, in: window, over: CGPoint(x: 100, y: 100))
     }
 
     func testAWheelNothingScrollsReachesTheFallbackInsteadOfTheSuperview() throws {

@@ -63,9 +63,7 @@ final class PortableScrollMembersTests: XCTestCase {
     }
 
     private func wheel(_ dx: CGFloat, _ phase: LoomEventPhase, at time: Double) -> InputEventStub {
-        let event = InputEventStub(dx: dx, phase: phase, at: time)
-        (event.eventWindow, event.locationInWindow) = (window, CGPoint(x: 50, y: 50))
-        return event
+        InputEventStub(dx: dx, phase: phase, at: time, in: window, over: CGPoint(x: 50, y: 50))
     }
 
     func testAWheelTurnsThePage() throws {

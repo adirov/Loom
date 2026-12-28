@@ -72,22 +72,7 @@ impl Painter<'_> {
         opacity: f32,
         shades: Option<&crate::vector::Shades<'_>>,
     ) -> Result<(), PaintError> {
-        let nested = Painter {
-            list,
-            runtime: self.runtime,
-            glyphs: self.glyphs,
-            pictures: self.pictures,
-            shades,
-            scale: self.scale,
-            fade: self.fade,
-            rounded_clip: self.rounded_clip,
-            transformed: self.transformed,
-            projected: self.projected,
-            depth: self.depth,
-            effects: self.effects,
-            flat_frost: self.flat_frost,
-            behind: self.behind,
-        };
+        let nested = Painter { shades, ..self.listing(list) };
         if opacity == 1. {
             return nested.draw(image, list.commands, part);
         }

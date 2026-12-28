@@ -1,6 +1,8 @@
 import argparse
 import base64
 import gzip
+import lzma
+from itertools import islice
 import os
 import random
 import re
@@ -8,14 +10,65 @@ import struct
 import subprocess
 from pathlib import Path
 
-parser = argparse.ArgumentParser(description="Compare Rust and Swift audio reads, including the exact wire bytes or error.")
+parser = argparse.ArgumentParser(description="Compare Rust audio reads to the recorded Swift wire bytes and errors from e076e528c.")
 parser.add_argument("out", type=Path, help="directory for build products and the Swift reference driver")
-parser.add_argument("--swift-tree", type=Path, help="independent Loom checkout containing the reference Sources and Tests")
+parser.add_argument("--swift-tree", type=Path, help="run the original Swift generator in an archived Loom tree at e076e528c instead of replaying its recording")
 parser.add_argument("--save-inputs", type=Path, help="write the compressed corpus for cross-architecture replay")
 args = parser.parse_args()
 out = args.out.resolve()
 out.mkdir(parents=True, exist_ok=True)
 crate = Path(__file__).resolve().parent
+env = dict(os.environ, CARGO_TARGET_DIR=str(out / "target"))
+swiftc = os.environ.get("SWIFTC", "swiftc")
+module = out / "LoomWireBytes.swiftmodule"
+obj = out / ("wire.obj" if os.name == "nt" else "wire.o")
+swift_program = out / ("swift-reference.exe" if os.name == "nt" else "swift-reference")
+rust_program = out / "target" / "release" / "examples" / ("compare.exe" if os.name == "nt" else "compare")
+subprocess.run(["cargo", "build", "--release", "--offline", "-j", "2", "--manifest-path", crate / "Cargo.toml", "--example", "compare"],
+               env=env, check=True)
+
+def replay():
+    outputs = []
+    total = accepted = 0
+    with lzma.open(crate / "tests/fixtures/swift.xz", "rt", encoding="ascii") as recorded:
+        while rows := list(islice(recorded, 128)):
+            batch = []
+            for row in rows:
+                mode, encoded, *answers = row.rstrip("\n").split(" ")
+                if len(answers) != 3:
+                    raise RuntimeError("Incomplete Swift recording")
+                data = base64.b64decode(encoded)
+                for policy, answer in enumerate(answers):
+                    if answer.startswith("="):
+                        expected = base64.b64decode(answer[1:]).hex()
+                        outputs.append(expected)
+                    elif answer.startswith("!"):
+                        expected = answer
+                    else:
+                        expected = outputs[int(answer)]
+                    batch.append((mode, policy, data, expected))
+            request = "".join(f"{mode} {policy} {data.hex()}\n" for mode, policy, data, _ in batch)
+            result = subprocess.run([rust_program], input=request, text=True, capture_output=True, check=True)
+            for (mode, policy, data, expected), actual in zip(batch, result.stdout.splitlines(), strict=True):
+                if expected != actual:
+                    (out / "difference.input").write_bytes(data)
+                    raise SystemExit(f"Comparison {total}, {mode} policy {policy} differs. See {out / 'difference.input'}")
+                total += 1
+                accepted += int(not actual.startswith("!"))
+    if total != 355374:
+        raise RuntimeError(f"Expected 355374 recorded comparisons, found {total}")
+    print(f"{total // 3} inputs, {total} comparisons, {accepted} accepted, {total-accepted} refused, zero differences")
+
+
+if args.swift_tree is None:
+    if args.save_inputs:
+        with lzma.open(crate / "tests/fixtures/swift.xz", "rt", encoding="ascii") as recorded, gzip.open(args.save_inputs, "wt", encoding="ascii") as corpus:
+            for row in recorded:
+                mode, data, _ = row.split(" ", 2)
+                corpus.write(f"{mode} {data}\n")
+    replay()
+    raise SystemExit
+
 swift_tree = (args.swift_tree or crate.parents[1]).resolve()
 sources = swift_tree / "Sources"
 reference = out / "main.swift"
@@ -106,22 +159,13 @@ while let line = readLine() {
 }
 }
 """)
-env = dict(os.environ, CARGO_TARGET_DIR=str(out / "target"))
-swiftc = os.environ.get("SWIFTC", "swiftc")
-module = out / "LoomWireBytes.swiftmodule"
-obj = out / ("wire.obj" if os.name == "nt" else "wire.o")
-swift_program = out / ("swift-reference.exe" if os.name == "nt" else "swift-reference")
-rust_program = out / "target" / "release" / "examples" / ("compare.exe" if os.name == "nt" else "compare")
-flags = ["-O", "-j", "6", "-module-cache-path", str(out / "modules")]
+flags = ["-O", "-j", "2", "-module-cache-path", str(out / "modules")]
 subprocess.run([swiftc, *flags, "-parse-as-library", "-emit-object", "-emit-module", "-module-name", "LoomWireBytes",
                 "-emit-module-path", module, sources / "LoomWireBytes" / "WireBytes.swift", "-o", obj], check=True, cwd=out)
 inputs = sorted((sources / "LoomAudioPayload").glob("*.swift"))
 swift_tests = swift_tree / "Tests/LoomAudioPayloadTests"
 inputs.extend(swift_tests / name for name in ("FLACBuilder.swift", "SoundBuilder.swift", "VorbisBuilder.swift"))
 subprocess.run([swiftc, *flags, "-I", out, *inputs, reference, obj, "-o", swift_program], check=True, cwd=out)
-subprocess.run(["cargo", "build", "--release", "--offline", "-j", "6", "--manifest-path", crate / "Cargo.toml", "--example", "compare"],
-               env=env, check=True)
-
 rng = random.Random(360)
 def chunk(tag, data):
     return tag + struct.pack("<I", len(data)) + data + bytes(len(data) % 2)

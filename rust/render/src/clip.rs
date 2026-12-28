@@ -66,6 +66,24 @@ impl Edges {
         }
     }
 
+    pub fn outward(self) -> Self {
+        Self {
+            left: self.left.floor(),
+            top: self.top.floor(),
+            right: self.right.ceil(),
+            bottom: self.bottom.ceil(),
+        }
+    }
+
+    pub fn union(self, b: Self) -> Self {
+        Self {
+            left: self.left.min(b.left),
+            right: self.right.max(b.right),
+            top: self.top.min(b.top),
+            bottom: self.bottom.max(b.bottom),
+        }
+    }
+
     fn limit(self) -> f64 {
         (self.right - self.left).min(self.bottom - self.top).max(0.) / 2.
     }

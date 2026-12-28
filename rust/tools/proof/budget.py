@@ -1,11 +1,10 @@
-import argparse
 import json
 from pathlib import Path
 import re
 import subprocess
 import tempfile
 
-from bench import CASES, difference, documents, executable, pages
+from bench import CASES, comparison, difference, documents, pages
 from compare_profile import SYSTEM
 
 MEASURED = re.compile(r'(?<="measured":\{)[^}]*')
@@ -85,12 +84,7 @@ def problems(code, text):
 
 
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("swift", type=executable)
-    parser.add_argument("rust", type=executable)
-    parser.add_argument("--part", default="0/1")
-    options = parser.parse_args()
-    part, parts = map(int, options.part.split("/"))
+    options, select = comparison()
     repository = Path(__file__).resolve().parents[3]
     total = equal = 0
     ends = {0: 0, 1: 0}
@@ -99,7 +93,7 @@ def main():
         root = Path(folder).resolve()
         work = [([*case, *extra], True) for case in prepare(root) for extra in [[], ["--json"]]]
         work += [([file], False) for files in documents(repository) for file in files]
-        for args, sure in work[part::parts]:
+        for args, sure in select(work):
             swift, rust = [answer(program, args, root) for program in (options.swift, options.rust)]
             total += 1
             found = problems(rust[0], rust[3]) if rust[1].startswith("{") else []

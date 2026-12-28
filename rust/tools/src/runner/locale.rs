@@ -80,28 +80,32 @@ impl English {
     fn half_day(self) -> bool {
         self != Self::British
     }
+}
 
-    fn chosen(
-        variable: impl Fn(&str) -> Option<String>,
-        own: &str,
-        category: &str,
-    ) -> Option<Self> {
-        let read = |name| variable(name).filter(|value| !value.is_empty());
-        if let Some(name) = read(own) {
-            return Self::named(&name);
-        }
-        let name = ["LC_ALL", category, "LANG"].into_iter().find_map(read);
-        match name.as_deref().and_then(|name| name.split('.').next()) {
-            None | Some("C" | "POSIX") if cfg!(target_os = "linux") => Some(Self::World),
-            None | Some("C" | "POSIX") => Some(Self::American),
-            Some(name) => Self::named(name),
-        }
+fn chosen_locale<T>(own: &str, category: &str, named: impl FnOnce(&str) -> Option<T>) -> Option<T> {
+    let read = |name| env::var(name).ok().filter(|value| !value.is_empty());
+    if let Some(name) = read(own) {
+        return named(&name);
+    }
+    let setting = ["LC_ALL", category, "LANG"].into_iter().find_map(read);
+    let name = match setting.as_deref().and_then(|name| name.split('.').next()) {
+        None | Some("C" | "POSIX") if cfg!(target_os = "linux") => "en_001",
+        None | Some("C" | "POSIX") => "en_US",
+        Some(name) => name,
+    };
+    named(name)
+}
+
+fn number_grouping(name: &str) -> Option<char> {
+    match name {
+        "ru" | "ru_RU" | "ru-RU" | "ru_RU.UTF-8" | "ru_RU.utf8" => Some('\u{a0}'),
+        _ => English::named(name).map(|_| ','),
     }
 }
 
 pub(super) struct Formats {
     english: Option<English>,
-    number: Option<English>,
+    number_grouping: Option<char>,
     clock: Option<English>,
     zone: Result<Zone>,
     local: Result<Zone>,
@@ -116,11 +120,10 @@ impl Formats {
     pub(super) fn system() -> &'static Arc<Self> {
         static SYSTEM: OnceLock<Arc<Formats>> = OnceLock::new();
         SYSTEM.get_or_init(|| {
-            let chosen = |own, category| English::chosen(|name| env::var(name).ok(), own, category);
             Arc::new(Self {
-                english: chosen("LOOM_LOCALE", "LC_TIME"),
-                number: chosen("LOOM_LOCALE", "LC_NUMERIC"),
-                clock: chosen("LOOM_CLOCK_LOCALE", "LC_TIME"),
+                english: chosen_locale("LOOM_LOCALE", "LC_TIME", English::named),
+                number_grouping: chosen_locale("LOOM_LOCALE", "LC_NUMERIC", number_grouping),
+                clock: chosen_locale("LOOM_CLOCK_LOCALE", "LC_TIME", English::named),
                 zone: Zone::chosen(&["LOOM_TIMEZONE", "TZ"]),
                 local: Zone::chosen(&["TZ"]),
             })
@@ -294,5 +297,28 @@ impl FactHost for Formats {
 
     fn resolve(&self, _: Values<'_>, _: &[Query<'_>]) -> Result<Vec<Answer<'_>>> {
         Err(Error::InvalidReference)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Decimal, number_grouping};
+
+    #[test]
+    fn russian_integer_grouping_uses_a_nonbreaking_space() {
+        for locale in ["ru", "ru_RU", "ru-RU", "ru_RU.UTF-8", "ru_RU.utf8"] {
+            let grouping = number_grouping(locale).unwrap();
+            assert_eq!(
+                Decimal::from(99_999_i64).write_grouped(0, 0, "", "", grouping),
+                "99\u{a0}999",
+                "{locale}"
+            );
+        }
+
+        let grouping = number_grouping("ru_RU").unwrap();
+        assert_eq!(
+            Decimal::from(-9_007_199_254_740_993_i64).write_grouped(0, 0, "", "", grouping),
+            "-9\u{a0}007\u{a0}199\u{a0}254\u{a0}740\u{a0}993"
+        );
     }
 }

@@ -60,24 +60,35 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
         try send(view, 0, phase: 4, scrollCount: scrollCount)
     }
 
-    private func reference(from origin: CGFloat, velocity: CGFloat, maxY: CGFloat, clip: CGFloat = 400, scale: CGFloat = 2) -> LoomScrollMomentum {
-        LoomScrollMomentum(initialOrigin: Double(origin), velocity: Double(velocity), documentHeight: Double(maxY + clip), clipHeight: Double(clip), constrainedMinOrigin: 0, tolerance: Double(1 / scale))
+    private struct Recording: Decodable {
+        let origin, velocity, durationUntilStop, destinationOrigin: Double
+        let positions: [Double]
     }
 
-    func testThePlanIsTheCatesMomentumInScrollSpace() {
+    private func recordings(_ group: String) throws -> [Recording] {
+        let tests = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: tests.appendingPathComponent("Fixtures/swift-glide.json"))
+        return try XCTUnwrap(JSONDecoder().decode([String: [Recording]].self, from: data)[group])
+    }
+
+    func testThePlanIsTheCatesMomentumInScrollSpace() throws {
         let cases: [(x0: CGFloat, v: CGFloat, maxY: CGFloat)] = [
             (1000, 3000, 20000), (1000, -3000, 20000), (9500, 4000, 10000), (2000, 2500, 100000),
             (-80, 0, 5000), (5080, 1500, 5000), (300, -400, 5000), (0, -2000, 5000), (-21, -600, 1600), (1609, 0, 1600),
         ]
-        for c in cases {
+        let recorded = try recordings("basic")
+        XCTAssertEqual(recorded.count, cases.count)
+        for (index, c) in cases.enumerated() {
             let plan = LoomGlidePlan(at: 10, from: c.x0, velocity: c.v, maxY: c.maxY, clipHeight: 400, bounceTop: true, bounceBottom: true, scale: 2)
-            let model = reference(from: c.x0, velocity: c.v, maxY: c.maxY)
+            let model = recorded[index]
+            XCTAssertEqual(plan.anchor, model.origin)
+            XCTAssertEqual(plan.initialVelocity, model.velocity)
             let label = "x0=\(c.x0) v=\(c.v)"
             XCTAssertEqual(plan.finish, 10 + model.durationUntilStop, accuracy: 1e-12, label)
             XCTAssertEqual(Double(plan.rest), model.destinationOrigin, accuracy: 1e-9, label)
             for i in 0...Int(model.durationUntilStop * 1000) + 5 {
                 let t = Double(i) / 1000
-                XCTAssertEqual(Double(plan.offset(at: 10 + t)), model.position(at: t), accuracy: 1e-9, "\(label) t=\(t)")
+                XCTAssertEqual(Double(plan.offset(at: 10 + t)), model.positions[i], accuracy: 1e-9, "\(label) t=\(t)")
             }
         }
     }
@@ -93,30 +104,26 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
         }
     }
 
-    func testTranslatingThePlanResynchronizesTheMomentumLikeAppKit() {
+    func testTranslatingThePlanResynchronizesTheMomentumLikeAppKit() throws {
         let cases: [(x0: CGFloat, v: CGFloat, maxY: CGFloat, moved: CGFloat, newMaxY: CGFloat)] = [
             (1000.25, 2800, 20000, 37.4, 20037.4), (1000, 2800, 20000, 0, 1600), (9000, 4000, 9500, 120.5, 9620.5),
             (2000, -3000, 20000, -44.5, 20000), (500, 40000, 200000, 12.25, 200012.25), (300, -900, 5000, 0, 9000),
         ]
-        for c in cases {
+        let recorded = try recordings("translated")
+        XCTAssertEqual(recorded.count, cases.count)
+        for (index, c) in cases.enumerated() {
             let plan = LoomGlidePlan(at: 10, from: c.x0, velocity: c.v, maxY: c.maxY, clipHeight: 400, bounceTop: true, bounceBottom: true, scale: 2)
             let moved = plan.translated(by: c.moved, maxY: c.newMaxY)
-            let resynchronized = LoomScrollMomentum(
-                initialOrigin: plan.momentum.initialOrigin + Double(c.moved),
-                velocity: plan.momentum.initialVelocity,
-                documentHeight: Double(c.newMaxY) + 400,
-                clipHeight: 400,
-                constrainedMinOrigin: 0,
-                tolerance: 0.5,
-                decelerationRate: plan.momentum.decelerationRate
-            )
+            let resynchronized = recorded[index]
+            XCTAssertEqual(moved.anchor, resynchronized.origin)
+            XCTAssertEqual(moved.initialVelocity, resynchronized.velocity)
             let label = "x0=\(c.x0) v=\(c.v) moved=\(c.moved) maxY=\(c.newMaxY)"
             XCTAssertEqual(moved.anchorTime, plan.anchorTime, label)
             XCTAssertEqual(moved.finish, 10 + resynchronized.durationUntilStop, accuracy: 1e-12, label)
             XCTAssertEqual(Double(moved.rest), resynchronized.destinationOrigin, label)
             for i in 0...Int(resynchronized.durationUntilStop * 1000) + 5 {
                 let t = Double(i) / 1000
-                XCTAssertEqual(Double(moved.offset(at: 10 + t)), resynchronized.position(at: t), "\(label) t=\(t)")
+                XCTAssertEqual(Double(moved.offset(at: 10 + t)), resynchronized.positions[i], "\(label) t=\(t)")
             }
         }
     }
@@ -129,11 +136,11 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
         XCTAssertEqual(plan.samples(from: 3).offsets.first, 90)
     }
 
-    func testAStiffEdgeStopsTheGlideWhereItArrives() {
+    func testAStiffEdgeStopsTheGlideWhereItArrives() throws {
         let plan = LoomGlidePlan(at: 0, from: 1500, velocity: 3000, maxY: 1600, clipHeight: 400, bounceTop: true, bounceBottom: false, scale: 2)
         XCTAssertEqual(plan.rest, 1600)
         XCTAssertNil(plan.bounceTime)
-        XCTAssertLessThan(plan.finish, LoomScrollMomentum(initialOrigin: 1500, velocity: 3000, documentHeight: 1e9, clipHeight: 400, constrainedMinOrigin: 0).durationUntilStop)
+        XCTAssertLessThan(plan.finish, try XCTUnwrap(recordings("stiff").first).durationUntilStop)
         for t in stride(from: 0.0, through: plan.finish + 0.5, by: 0.01) {
             XCTAssertLessThanOrEqual(plan.offset(at: t), 1600)
         }
@@ -249,7 +256,9 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
         let plan = try XCTUnwrap(motion.glide.plan)
         let seed = try XCTUnwrap(motion.trackpad?.releaseVelocity)
         XCTAssertEqual(seed, 3000, accuracy: 1, "the release velocity is the filtered drag velocity, with no threshold or boost")
-        let model = reference(from: plan.anchor, velocity: CGFloat(seed), maxY: scroll.maxScrollOffset)
+        let model = try XCTUnwrap(recordings("free").first)
+        XCTAssertEqual(Double(plan.anchor), model.origin)
+        XCTAssertEqual(seed, model.velocity, accuracy: 1)
         XCTAssertEqual(Double(plan.rest), model.destinationOrigin, accuracy: 1e-9)
         XCTAssertEqual(model.destinationOrigin - Double(plan.anchor), 1000 * pow(3000.0 / 4000, 4.0 / 3), accuracy: 1, "AppKit's quartic travel of a 3000 pt/s release")
         var offsets: [CGFloat] = [scroll.scrollOffset.y]
@@ -519,7 +528,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
         XCTAssertNotNil(layer.content.animation(forKey: LoomLayerScrolling.glideKey))
         let plan = try XCTUnwrap(motion.glide.plan)
         XCTAssertEqual(plan.anchor, pulled)
-        XCTAssertEqual(plan.momentum.initialVelocity, 0)
+        XCTAssertEqual(plan.initialVelocity, 0)
         var worst: CGFloat = 0
         for _ in 0..<200 {
             advance(view)
@@ -688,7 +697,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
             let plan = try XCTUnwrap(view.layerScrollMotion.glide.plan)
             let track = try XCTUnwrap(layer.glideTrack)
             let first = track.offset(at: layer.content.convertTime(plan.anchorTime, from: nil)) + track.position - layer.content.position.y
-            return (CGFloat(plan.momentum.initialVelocity), plan.anchor, first, plan.rest)
+            return (CGFloat(plan.initialVelocity), plan.anchor, first, plan.rest)
         }
         let plain = try release(shift: 0)
         let shifted = try release(shift: 9000)

@@ -40,28 +40,75 @@ pub struct Layout {
     pub distance: f64,
 }
 
+fn pen_order(a: &Pen, b: &Pen) -> std::cmp::Ordering {
+    let place = |pen: &Pen| pen.line_start + pen.x + 0.0;
+    place(a).total_cmp(&place(b)).then(a.location.cmp(&b.location))
+}
+
+enum Pens<'a> {
+    Indexed(Vec<Option<(usize, &'a Pen)>>),
+    Sorted(Vec<(usize, &'a Pen)>),
+}
+
+impl<'a> Pens<'a> {
+    fn new(pens: &'a [Pen], tracking: f64) -> Self {
+        let size = (2 * pens.len()).next_power_of_two();
+        let slot = |pen: &Pen| pen.location as usize & (size - 1);
+        let mut entries = vec![None; size];
+        for pen in pens {
+            if entries[slot(pen)].replace((0, pen)).is_some() {
+                let mut ranked: Vec<_> = pens.iter().collect();
+                ranked.sort_by(|a, b| pen_order(a, b));
+                let mut sorted: Vec<_> = ranked.into_iter().enumerate().collect();
+                sorted.sort_unstable_by_key(|(_, pen)| (pen.line, pen.location));
+                return Self::Sorted(sorted);
+            }
+        }
+        if tracking != 0.0 {
+            let mut previous = None;
+            for (index, (rank, pen)) in entries.iter_mut().flatten().enumerate() {
+                if previous.is_some_and(|last| pen_order(last, pen).is_gt()) {
+                    let mut ranked: Vec<_> = entries.iter().flatten().map(|&(_, pen)| pen).collect();
+                    ranked.sort_unstable_by(|a, b| pen_order(a, b));
+                    for (rank, pen) in ranked.into_iter().enumerate() {
+                        entries[slot(pen)] = Some((rank, pen));
+                    }
+                    break;
+                }
+                previous = Some(*pen);
+                *rank = index;
+            }
+        }
+        Self::Indexed(entries)
+    }
+
+    fn get(&self, line: i64, location: i64) -> Option<(usize, &'a Pen)> {
+        match self {
+            Self::Indexed(entries) => entries[location as usize & (entries.len() - 1)]
+                .filter(|(_, pen)| pen.line == line && pen.location == location),
+            Self::Sorted(entries) => {
+                let i = entries.binary_search_by_key(&(line, location), |(_, pen)| (pen.line, pen.location)).ok()?;
+                Some(entries[i])
+            }
+        }
+    }
+}
+
 pub fn layouts(text: &TextBox, pens: &[Pen], glyphs: &[Glyph], copies: usize, tracking: f64) -> Vec<Layout> {
     if copies == 0 || pens.is_empty() || glyphs.is_empty() {
         return Vec::new();
     }
     let line_height = if text.lines == 0 { 0.0 } else { text.height / text.lines as f64 };
-    let mut ranked: Vec<_> = pens.iter().collect();
-    ranked.sort_by(|a, b| {
-        let place = |pen: &Pen| pen.line_start + pen.x + 0.0;
-        place(a).total_cmp(&place(b)).then(a.location.cmp(&b.location))
-    });
-    let mut known: Vec<_> = ranked.into_iter().enumerate().collect();
-    known.sort_unstable_by_key(|(_, pen)| (pen.line, pen.location));
+    let known = Pens::new(pens, tracking);
     let mut result = Vec::with_capacity(glyphs.len() * copies);
     for (glyph, Glyph { line, location, frame, origin }) in glyphs.iter().enumerate() {
-        let Ok(place) = known.binary_search_by_key(&(*line, *location), |(_, pen)| (pen.line, pen.location)) else {
+        let Some((rank, pen)) = known.get(*line, *location) else {
             continue;
         };
         let (width, height) = (frame.width.abs(), frame.height.abs());
         if !(width > 0.0 && height > 0.0) {
             continue;
         }
-        let (rank, pen) = known[place];
         let y = if text.is_centered {
             text.origin[1] + *line as f64 * line_height + line_height / 2.0
         } else {

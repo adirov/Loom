@@ -205,16 +205,20 @@ public extension LoomView {
         if gradientSpaceStore.remove(name) { gradientSpaceDidChange(name) }
     }
 
-    func autoscroll(_ element: Element, with event: LoomInputEvent) {
+    func autoscroll(_ element: Element, with event: LoomInputEvent) { autoscroll(element, with: event, atMost: .infinity) }
+
+    private func autoscroll(_ element: Element, with event: LoomInputEvent, atMost step: CGFloat) {
+        LoomDragScroll.timer = nil
         let visible = isRendered(element)
-        guard visible, loomRustControls || element.maxScrollOffset > 0 else { return }
-        let point = convert(event.locationInWindow, from: nil), frame = rect(of: element)
-        let dy = loomRustControls ? CGFloat(loom_wheel_autoscroll(visible, element.maxScrollOffset, point.y, frame.minY, frame.height))
-            : point.y < frame.minY ? point.y - frame.minY : point.y > frame.maxY ? point.y - frame.maxY : 0
-        guard dy != 0 else { return }
+        guard window != nil, visible, loomRustControls || element.maxScrollOffset > 0 else { return }
+        let y = convert(event.locationInWindow, from: nil).y, frame = rect(of: element), bars = element.styleScrollerInsets ?? (scrollerInsets.top, scrollerInsets.bottom)
+        let top = frame.minY + max(element.contentInsetTop, bars.top), bottom = frame.maxY - max(element.contentInsetBottom, bars.bottom)
+        let past = loomRustControls ? CGFloat(loom_wheel_autoscroll(visible, element.maxScrollOffset, y, top, bottom - top)) : y < top ? y - top : max(0, y - bottom)
+        guard past != 0 else { return }
         let before = loomRustControls ? element.scrollPosition : element.scrollOffset.y
-        scrollByUser(element, by: dy)
+        scrollByUser(element, by: min(step, max(-step, past)))
         if (loomRustControls ? element.scrollPosition : element.scrollOffset.y) != before { didAutoscroll(element) }
+        LoomDragScroll.keep { [weak self, weak element] in element.map { self?.autoscroll($0, with: event, atMost: 24) } }
     }
 
     @discardableResult

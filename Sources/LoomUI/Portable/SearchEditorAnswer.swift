@@ -1,7 +1,7 @@
 import LoomCore
 
 extension LoomSearchEditorEvent {
-    func answer(_ model: LoomSearchFieldModel, responder: Bool, policy: LoomRuntime?) -> LoomSearchEditorAction? {
+    func answer(_ model: LoomSearchFieldModel, responder: Bool, policy: LoomRule?) -> LoomSearchEditorAction? {
         guard let policy else { return ownAnswer(model, responder: responder) }
         return route(to: policy, model: model, responder: responder)
     }

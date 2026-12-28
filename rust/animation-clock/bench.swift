@@ -82,8 +82,35 @@ func timeline(_ name: String, animations: Int, keyed: Int, fps: Double, late: Bo
     report(name, costs, " | updates \(updates) completions \(completions) running \(timeline.hasAnimations)")
 }
 
+func idleAdd() {
+    let clocks = (0..<64).map { _ in
+        let timeline = LoomAnimationTimeline()
+        return (timeline, timeline.makeLayer())
+    }
+    let timing = LoomAnimationTiming(kind: .timing("linear"), duration: 1, delay: 0)
+    var samples: [Double] = []
+    for step in 0..<4096 {
+        let now = Double(step)
+        let destination = step % 2 == 0 ? 0.25 : 0.75
+        let spent = seconds {
+            for (timeline, layer) in clocks {
+                timeline.commit(at: now) { $0.set(layer, .opacity, to: destination, timing: timing) }
+            }
+        }
+        samples.append(spent * 1e9 / Double(clocks.count))
+        for (timeline, layer) in clocks {
+            precondition(timeline.hasAnimations)
+            timeline.advance(to: now + 1)
+            precondition(!timeline.hasAnimations && layer.presentation.opacity == destination)
+        }
+    }
+    samples.sort()
+    print(String(format: "add one animation while idle | %.1f ns each", samples[samples.count / 2]))
+}
+
 let mode = CommandLine.arguments.dropFirst().first ?? "bench"
 if mode == "bench" {
+    idleAdd()
     timeline("timeline 6000 anims 60fps", animations: 6000, keyed: 0, fps: 60, late: false, churn: 0)
     timeline("timeline 6000 anims 120fps", animations: 6000, keyed: 0, fps: 120, late: false, churn: 0)
     timeline("timeline 6000 anims 120fps late frames", animations: 6000, keyed: 0, fps: 120, late: true, churn: 0)

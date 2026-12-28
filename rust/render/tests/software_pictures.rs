@@ -400,6 +400,32 @@ fn a_faded_picture_with_fractional_edges_stays_refused() {
     }
 }
 
+#[test]
+fn an_unsnapped_sliver_is_drawn_locally_before_it_moves() {
+    let page = r#"ZStack {
+        Image("probe").frame(width: 0.25, height: 1).contentMode("stretch").pixelSnap(false)
+    }.frame(width: 8, height: 6)"#;
+    let mut expected = [[0; 4]; 8 * 6];
+    for y in [2, 3] {
+        expected[y * 8 + 3] = [2; 4];
+        expected[y * 8 + 4] = [14; 4];
+    }
+    assert_eq!(sample(page, 1., 8., 6.).unwrap().bgra(), expected.as_flattened());
+}
+
+#[test]
+fn a_picture_is_made_smaller_for_the_size_at_which_its_layer_draws_it() {
+    let show = |grows| {
+        let picture = Picture { handle: 12, grows, ..picture() };
+        let list = DisplayList { commands: &[Command::Picture(0)], pictures: &[picture], ..DisplayList::default() };
+        let frame = RuntimeFrame { display: &Display::default(), resources: &() };
+        let surface = Surface { width: 4., height: 2., scale: 1., effects: true };
+        paint_with_pictures(surface, list, frame, None, &Tile).unwrap().bgra().to_vec()
+    };
+    assert_eq!(show(0.), show(1.));
+    assert_ne!(show(250.), show(1.));
+}
+
 fn desktop_difference(actual: &[u8], reference: &mut &[u8]) -> String {
     let (page, rest) = reference.split_at(actual.len());
     *reference = rest;
@@ -451,7 +477,7 @@ fn picture_pages_match_the_desktop_at_both_scales() {
         for (scale, expected) in [(1., one), (2., two)] {
             let result = sample(source, scale, w.parse().unwrap(), h.parse().unwrap());
             match result {
-                Ok(layer) if name == "tint" => {
+                Ok(layer) if expected == "no frame" => {
                     assert!(
                         layer.bgra().iter().any(|&byte| byte != 0),
                         "{name} {scale}x"

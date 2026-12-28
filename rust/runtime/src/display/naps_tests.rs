@@ -1799,6 +1799,27 @@ fn a_ring_keeps_time_while_its_frame_is_empty() {
 }
 
 #[test]
+fn a_ring_keeps_time_while_the_clip_around_it_is_empty() {
+    for is_native in [false, true] {
+        let [(mut page, panel), (mut reference, reference_panel)] = [is_native; 2].map(view_with_a_ring);
+        for (page, panel) in [(&mut page, panel), (&mut reference, reference_panel)] {
+            page.paints[panel as usize].clips = true;
+        }
+        let frame = page.layout.n(panel).frame;
+        let [mut scene, mut always] = std::array::from_fn(|_| Scene::default());
+        page.layout.tree.put(panel, Frame { width: 0., ..frame });
+        for tick in 0..3 {
+            arc_at(tick, &mut reference, &mut always);
+            assert!(arc_at(tick, &mut page, &mut scene).is_none());
+        }
+        page.layout.tree.put(panel, frame);
+        let expected = arc_at(3, &mut reference, &mut always);
+        assert!(expected.is_some());
+        assert_eq!(arc_at(3, &mut page, &mut scene), expected, "native={is_native}");
+    }
+}
+
+#[test]
 fn a_ring_uses_the_zero_frame_only_if_it_was_already_on_the_page() {
     let mut page = PageLayout::default();
     let ring = page.layout.tree.create_default(Kind::InfiniteProgress);
@@ -1885,7 +1906,7 @@ fn a_loop_outside_the_window_is_drawn_but_requests_no_frames_until_it_comes_into
             let now = time * (at + 1) as f64 / heights.len() as f64;
             page.scene_at(Stage::at(now), Size { width: 420., height }, Grid::default(), &mut scene);
         }
-        (scene.commands.len(), scene.wake, format!("{:?}", scene.commands))
+        (scene.commands.len(), scene.next_wake(), format!("{:?}", scene.commands))
     };
     for below in [405., 455.] {
         let (commands, wake, _) = draw(&[400.], below, 0.);

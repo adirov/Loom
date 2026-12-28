@@ -1,7 +1,7 @@
 use super::{carry, panes, window, wm};
 use gpui::{
     App, BorderStyle, Bounds, CursorStyle, Decorations, Hsla, MouseButton, PathBuilder, Pixels, Point, ResizeEdge, Rgba, SharedString,
-    TextAlign, TextRun, Tiling, TruncateFrom, Window, WindowButton, WindowButtonLayout, fill, font, outline, point, px, rgba, size,
+    TextAlign, TextRun, Tiling, TruncateFrom, Window, WindowAppearance, WindowButton, WindowButtonLayout, fill, font, outline, point, px, rgba, size,
 };
 use safer_ffi::prelude::*;
 use std::cell::{Cell, RefCell};
@@ -35,6 +35,7 @@ pub struct Kept {
     asked: bool,
     title: SharedString,
     color: u32,
+    caption: Option<(u32, WindowAppearance)>,
     hover: Option<Part>,
     held: Option<(Part, Point<Pixels>)>,
 }
@@ -44,6 +45,7 @@ thread_local! {
     static ASKED: Cell<bool> = const { Cell::new(false) };
     static TITLE_TEXT: RefCell<SharedString> = RefCell::default();
     static COLOR: Cell<u32> = const { Cell::new(0) };
+    static CAPTION: Cell<Option<(u32, WindowAppearance)>> = const { Cell::new(None) };
     static HOVER: Cell<Option<Part>> = const { Cell::new(None) };
     static HELD: Cell<Option<(Part, Point<Pixels>)>> = const { Cell::new(None) };
     static CONTENT_BOTTOM: Cell<f32> = const { Cell::new(0.) };
@@ -65,6 +67,7 @@ pub fn swap(kept: &mut Kept) {
     kept.asked = ASKED.replace(kept.asked);
     TITLE_TEXT.with_borrow_mut(|title| std::mem::swap(title, &mut kept.title));
     kept.color = COLOR.replace(kept.color);
+    kept.caption = CAPTION.replace(kept.caption);
     kept.hover = HOVER.replace(kept.hover);
     kept.held = HELD.replace(kept.held);
 }
@@ -245,7 +248,22 @@ pub fn show_cursor(window: &mut Window) {
     }
 }
 
+#[cfg(any(test, target_os = "windows"))]
+fn new_caption(appearance: WindowAppearance) -> Option<([u8; 3], bool)> {
+    let (color, caption) = (COLOR.get(), Some((COLOR.get(), appearance)));
+    let [red, green, blue, _] = color.to_be_bytes();
+    (ASKED.get() && color & 0xff != 0 && CAPTION.replace(caption) != caption).then_some(([red, green, blue], ink(color).1.l > 0.5))
+}
+
+#[cfg(target_os = "windows")]
+fn paint_caption(window: &Window) {
+    let Some((color, is_dark)) = new_caption(window.appearance()) else { return };
+    let _ = loom_win32_shell::caption::paint(super::window_handle::loom_window_handle(panes::current()), color, is_dark);
+}
+
 pub fn paint(window: &mut Window, cx: &mut App) {
+    #[cfg(target_os = "windows")]
+    paint_caption(window);
     let Some(shape) = shown() else { return };
     if shape.bare {
         return;
@@ -364,6 +382,67 @@ mod tests {
         SHAPE.set(Some(bare));
         assert_eq!(loom_host_frame_inset(char_p::new("Film").as_ref(), 0), 0.);
         SHAPE.set(None);
+    }
+
+    #[test]
+    fn the_system_is_told_the_colour_of_the_page_once_and_again_after_a_change() {
+        use WindowAppearance::{Dark, Light};
+        let pages = [(0, Light), (0xffffffff, Light), (0xffffffff, Light), (0x1c1c1dff, Light), (0x1c1c1dff, Dark), (0, Dark)];
+        let told = pages.map(|(color, appearance)| {
+            loom_host_frame_inset(char_p::new("Film").as_ref(), color);
+            new_caption(appearance)
+        });
+        let (light, dark) = (Some(([0xff; 3], false)), Some(([0x1c, 0x1c, 0x1d], true)));
+        assert_eq!(told, [None, light, None, dark, dark, None]);
+        ASKED.set(false);
+        COLOR.set(0xffffffff);
+        assert_eq!(new_caption(Light), None);
+    }
+
+    #[cfg(all(feature = "capture", target_os = "windows"))]
+    #[test]
+    fn a_window_opens_without_an_icon_and_a_name_in_its_title_bar() {
+        use super::super::window_handle::loom_window_handle;
+        use gpui::{TitlebarOptions, WindowBounds, WindowOptions};
+        use loom_win32_shell::screen_share::{in_physical_pixels, window_area, window_picture};
+        use std::{collections::BTreeSet, time::Duration};
+        thread_local! {
+            static SHADES: RefCell<BTreeSet<[u8; 3]>> = RefCell::default();
+        }
+        extern "C" fn page(_: f32, _: f32, _: f32, _: f64) {
+            loom_host_frame_inset(char_p::new("Film").as_ref(), 0x17212bff);
+        }
+        extern "C" fn mouse(_: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {}
+        extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool) {}
+        extern "C" fn key(_: u32, _: u32, _: u32) {}
+        fn left_of_the_bar() -> BTreeSet<[u8; 3]> {
+            let window = loom_window_handle(panes::current());
+            let picture = in_physical_pixels(|| window_area(window).and_then(|area| window_picture(window, area, area.size(), false))).unwrap_or_default();
+            let places = (16..24).flat_map(|y| (24..200).map(move |x| (y, x))).map(|(y, x)| (y * picture.width + x) as usize * 4);
+            places.filter_map(|at| picture.pixels.get(at..at + 3)?.try_into().ok()).collect()
+        }
+        window::install_hooks(page, mouse, scroll, key);
+        gpui_platform::application().run(|cx| {
+            let bounds = Bounds::new(point(px(40.), px(40.)), size(px(640.), px(200.)));
+            let titlebar = Some(TitlebarOptions { title: Some("Film".into()), ..Default::default() });
+            let options = WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), titlebar, focus: false, ..Default::default() };
+            let window = cx.open_window(options, window::screen);
+            cx.spawn(async move |cx| {
+                if window.await.is_ok() {
+                    for _ in 0..40 {
+                        cx.background_executor().timer(Duration::from_millis(50)).await;
+                        SHADES.set(left_of_the_bar());
+                        if SHADES.with_borrow(|shades| shades.len() == 1 && !shades.contains(&[0; 3])) {
+                            break;
+                        }
+                    }
+                }
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+        });
+        let shades = SHADES.take();
+        assert!(shades.len() < 2, "{shades:x?}");
     }
 
     #[test]

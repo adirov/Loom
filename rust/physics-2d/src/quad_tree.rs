@@ -27,14 +27,14 @@ impl Quad {
     };
 
     #[inline(always)]
-    fn hits(&self, bounds: Aabb) -> [bool; LANES] {
+    fn hit_mask(&self, bounds: Aabb) -> u8 {
         let hit = |i: usize| {
             !((self.lower_x.0[i] > bounds.upper.x)
                 | (self.lower_y.0[i] > bounds.upper.y)
                 | (bounds.lower.x > self.upper_x.0[i])
                 | (bounds.lower.y > self.upper_y.0[i]))
         };
-        [hit(0), hit(1), hit(2), hit(3)]
+        u8::from(hit(0)) | (u8::from(hit(1)) << 1) | (u8::from(hit(2)) << 2) | (u8::from(hit(3)) << 3)
     }
 }
 
@@ -98,29 +98,44 @@ impl QuadTree {
         if stack.len() < LANES {
             stack.resize(64, 0);
         }
-        stack[0] = 0;
-        let mut top = 1;
-        while top > 0 {
-            top -= 1;
-            let next = stack[top];
+        let mut next = 0i32;
+        let mut top = 0usize;
+        loop {
             if next < 0 {
                 if next != NOBODY {
                     body(!next);
                 }
+                if top == 0 {
+                    return;
+                }
+                top -= 1;
+                next = stack[top];
                 continue;
             }
             let quad = &self.quads[next as usize];
-            let hits = quad.hits(bounds);
-            if stack.len() < top + LANES {
-                stack.resize(2 * stack.len(), 0);
+            let mask = quad.hit_mask(bounds);
+            if mask == 0 {
+                if top == 0 {
+                    return;
+                }
+                top -= 1;
+                next = stack[top];
+                continue;
             }
-            let free = &mut stack[top..top + LANES];
-            let mut found = 0;
-            for lane in (0..LANES).rev() {
-                free[found & (LANES - 1)] = quad.children[lane];
-                found += usize::from(hits[lane]);
+            let first = mask.trailing_zeros() as usize;
+            let rest = mask & !(1 << first);
+            if rest != 0 {
+                if stack.len() < top + LANES - 1 {
+                    stack.resize(2 * stack.len(), 0);
+                }
+                for lane in (first + 1..LANES).rev() {
+                    if rest & (1 << lane) != 0 {
+                        stack[top] = quad.children[lane];
+                        top += 1;
+                    }
+                }
             }
-            top += found;
+            next = quad.children[first];
         }
     }
 }

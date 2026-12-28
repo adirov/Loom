@@ -165,9 +165,7 @@ final class GridEditor: LoomTextEditor {
     func send(_ names: String...) -> Bool { names.map { performAction($0, sender: nil) }.last ?? false }
 
     func pointer(_ kind: LoomEventKind, _ x: CGFloat, _ y: CGFloat, clicks: Int = 1, modifiers: LoomModifierFlags = []) {
-        let event = InputEventStub()
-        (event.eventKind, event.clickCount, event.eventModifiers, event.locationInWindow) = (kind, clicks, modifiers, CGPoint(x: x, y: y))
-        _ = press(event, at: event.locationInWindow)
+        _ = press(InputEventStub(kind, at: CGPoint(x: x, y: y), clicks: clicks, modifiers: modifiers), at: CGPoint(x: x, y: y))
     }
 }
 

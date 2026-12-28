@@ -13,15 +13,28 @@ impl Curve {
             return x;
         }
         let x1 = if self == Self::EaseOut { 0.0 } else { 0.42 };
-        let (mut low, mut high) = (0.0, 1.0);
-        for _ in 0..24 {
-            let t = (low + high) * 0.5;
+        let position = |t: f64| {
             let u = 1.0 - t;
-            let position = 3.0 * u * t * (u * x1 + t * 0.58) + t * t * t;
-            if position < x {
-                low = t;
-            } else {
-                high = t;
+            3.0 * u * t * (u * x1 + t * 0.58) + t * t * t
+        };
+        const STEPS: f64 = (1 << 24) as f64;
+        let mut t = if self == Self::EaseOut { x.sqrt() } else { x };
+        for _ in 0..3 {
+            let u = 1.0 - t;
+            let slope = 3.0 * (u * u * x1 + 2.0 * u * t * (0.58 - x1) + t * t * 0.42);
+            t -= (position(t) - x) / slope;
+        }
+        let mut high = (t * STEPS).ceil() / STEPS;
+        let mut low = high - 1.0 / STEPS;
+        if !(low >= 0.0 && high <= 1.0 && position(low) < x && x <= position(high)) {
+            (low, high) = (0.0, 1.0);
+            for _ in 0..24 {
+                let mid = (low + high) * 0.5;
+                if position(mid) < x {
+                    low = mid;
+                } else {
+                    high = mid;
+                }
             }
         }
         let t = (low + high) * 0.5;
@@ -96,7 +109,12 @@ impl ScalarTrack {
                 if t.is_nan() {
                     return keys.last().map(|key| key.value);
                 }
-                let at = keys[1..].partition_point(|key| key.at < t) + 1;
+                let guess = (t * (keys.len() - 1) as f64) as usize;
+                let at = if guess < keys.len() - 1 && keys[guess].at < t && t <= keys[guess + 1].at {
+                    guess + 1
+                } else {
+                    keys[1..].partition_point(|key| key.at < t) + 1
+                };
                 let Some(b) = keys.get(at) else { return keys.last().map(|key| key.value) };
                 let a = keys[at - 1];
                 let u = (t - a.at) / (b.at - a.at);

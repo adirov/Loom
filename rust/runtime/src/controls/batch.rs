@@ -2649,7 +2649,7 @@ impl Controls {
                 self.changes.push(Change::Consumed);
             }
         }
-        if self.wheel_owner.is_some() && left == 0. && self.changes.len() == before {
+        if moved.is_some() && self.wheel_owner.is_some() && left == 0. && self.changes.len() == before {
             self.changes.push(Change::Consumed);
         }
         if pulls {

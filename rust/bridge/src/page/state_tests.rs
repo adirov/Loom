@@ -104,6 +104,30 @@ fn render_measures_only_unbounded_proposal_axes() {
 }
 
 #[test]
+fn unbounded_render_uses_the_replacement_images_size() {
+    thread_local! { static SIDE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+    extern "C" fn measure(_: u64, kind: u32, request: u64, _: usize) {
+        if kind == host::PICTURE {
+            let side = SIDE.get();
+            host::answer(request, Some(&[b"LPI1".to_vec(), list(&[int(side), int(side)])].concat()));
+        }
+    }
+    let document = motion_tests::test_document(r#"Image("frame")"#);
+    let config = commands(&[list(&[]), vec![7, 0, 0, 0, 0], vec![0], vec![2], text("rawInputs")]);
+    let page = open_hosted(Some(&document), 2, Some(&config), host::Asker::new(0, measure));
+    assert_eq!(page.state, crate::DONE);
+    let handle = crate::find::<super::PageHandle>(page.id).unwrap();
+    for side in [20, 40] {
+        SIDE.set(side);
+        let surface = list(&[num(f64::INFINITY), num(f64::INFINITY), int(1), int(1), int(1), int(0), int(0), int(side)]);
+        ask(page.id, &[text("render"), surface, list(&[])]).unwrap();
+        let viewport = handle.lock().unwrap().as_ref().unwrap().surface.viewport;
+        assert_eq!((viewport.width, viewport.height), (side as f64, side as f64));
+    }
+    assert!(crate::free(page.id));
+}
+
+#[test]
 fn unbounded_proposals_still_reject_invalid_dimensions() {
     for invalid in [f64::NAN, f64::NEG_INFINITY, -1., 1e7 + 1.] {
         let page = motion_tests::test_page("Rect().frame(width: 30, height: 20)");

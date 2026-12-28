@@ -1,4 +1,3 @@
-import argparse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -6,7 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from bench import difference, documents, executable
+from bench import comparison, difference, documents
 import tree
 import validate
 
@@ -43,12 +42,7 @@ def cases(made, repository):
 
 
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("swift", type=executable)
-    parser.add_argument("rust", type=executable)
-    parser.add_argument("--part", default="0/1")
-    options = parser.parse_args()
-    part, parts = map(int, options.part.split("/"))
+    options, select = comparison()
     repository = Path(__file__).resolve().parents[3]
     total = equal = found = wrong = 0
     reasons = Counter()
@@ -70,7 +64,7 @@ def main():
             return args, swift, rust, "the rows differ in tree" if rows[0] != rows[1] else "different"
 
         work = [[*args, *flags] for args in cases(made, repository) for flags in ([], ["--json"])]
-        for args, swift, rust, reason in pool.map(judge, work[part::parts]):
+        for args, swift, rust, reason in pool.map(judge, select(work)):
             total += 1
             equal += swift == rust
             wrong += swift[0] != 0

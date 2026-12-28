@@ -151,7 +151,37 @@ fn timed(body: impl FnOnce() -> f64) -> (f64, f64) {
     (started.elapsed().as_secs_f64(), sum)
 }
 
+fn idle_add() {
+    let mut clocks: Vec<_> = (0..64).map(|_| {
+        let mut timeline = Timeline::new();
+        let layer = timeline.make_layer(LayerState::default());
+        (timeline, layer, Output::default())
+    }).collect();
+    let timing = Some(Timing::new(Kind::Timing(Preset::Linear), 1.0, 0.0));
+    let mut samples = Vec::with_capacity(4096);
+    for step in 0..4096 {
+        let now = step as f64;
+        let destination = if step % 2 == 0 { 0.25 } else { 0.75 };
+        let started = Instant::now();
+        for (timeline, layer, out) in &mut clocks {
+            let change = Change { layer: *layer, property: Property::Opacity, destination, timing, frames: None, token: None };
+            timeline.commit(now, &[change], out);
+        }
+        samples.push(started.elapsed().as_secs_f64() * 1e9 / clocks.len() as f64);
+        for (timeline, layer, out) in &mut clocks {
+            assert!(timeline.has_animations());
+            timeline.advance(now + 1.0, out);
+            assert!(!timeline.has_animations());
+            assert_eq!(timeline.presentation(*layer, Property::Opacity), Some(destination));
+            out.clear();
+        }
+    }
+    samples.sort_by(f64::total_cmp);
+    println!("add one animation while idle | {:.1} ns each", samples[samples.len() / 2]);
+}
+
 fn main() {
+    idle_add();
     scene("timeline 6000 anims 60fps", 6000, 0, 60.0, false, 0, 0);
     scene("timeline 6000 anims 120fps", 6000, 0, 120.0, false, 0, 0);
     scene("timeline 6000 anims 120fps late frames", 6000, 0, 120.0, true, 0, 0);

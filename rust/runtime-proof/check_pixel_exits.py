@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -415,6 +416,37 @@ ZStack(alignment: .topLeading) {
     card = f'ZStack {{ {box} {hint.replace("80", "20")} }}.frame(width: 60, height: 40).background("#336699").opacity(0.5)'
     for name, body in (("alone", card), ("round", card.replace(".opacity", ".cornerRadius(12).clip().opacity")), ("part of a view", f"VStack(spacing: 2) {{ {card}\n{hint} }}")):
         replay_exit(swift, native, f"a see-through card slides over a box: {name}", stack(f'{hint.replace("80", "20")}.offset(x: -50)\nif visible {{ {body}.transition("|slideLeft/0.4").animation(0.4) }}'))
+
+    check_rings(swift, native)
+
+
+def check_rings(swift, native):
+    """The clock of a ring starts where Swift paints it, also under a clip that is empty,
+    and not on a slide of a pager that is not attached."""
+    ring = 'InfiniteProgress(nil, lineWidth: 2).color("#66ccff").frame(width: 30, height: 30)'
+    reveal = "state on = false\non hide() { on = true }\n\nZStack {\n    Rect().fill(\"#242424\").frame(width: 120, height: 60)\n    BODY\n}.frame(width: 160, height: 80)\n"
+    scales = (1, 1.25, 2)
+    with patch.dict(os.environ, LOOM_PROOF_ACTIVE="1", TG_RUST_UI_PAGES="0"):
+        for name, body in (
+            ("a ring under a clip that opens in width", f"ZStack {{ {ring} }}.frame(width: on ? 40 : 0, height: 40).clip()"),
+            ("a ring under a clip that opens in height", f"ZStack {{ {ring} }}.frame(width: 40, height: on ? 40 : 0).clip()"),
+            ("a ring under a clip that opens with an animation", f"ZStack {{ {ring} }}.frame(width: on ? 40 : 0, height: 40).clip().animation(0.3)"),
+            ("a ring that is nowhere to be seen at first", ring.replace('"#66ccff"', 'on ? "#66ccff" : "#00000000"')),
+            ("a ring in a frame without width", ring.replace("width: 30", "width: on ? 30 : 0")),
+            ("a ring that is moved out of its clip", f"ZStack {{ {ring}.offset(x: on ? 0 : 200) }}.frame(width: 60, height: 40).clip()"),
+        ):
+            replay_exit(swift, native, name, reveal.replace("BODY", body), scales=scales)
+        slide = lambda ink: f'ZStack {{ Rect().fill("{ink}").frame(width: 100, height: 50) {ring.replace("30", "28")} }}.fillWidth().fillHeight()'
+        pager = "Pager(selection: shown) {\n" + "\n".join(slide(ink) for ink in ("#335577", "#557733", "#775533")) + "\n}.frame(width: 140, height: 60)"
+        head = "state shown = 0\nstate on = true\non go0() { shown = 0 }\non go1() { shown = 1 }\non go2() { shown = 2 }\non hide() { on = on }\n\n"
+        visit = [{"handle": {"name": "go1", "args": []}}, {"advance": 120}, {"handle": {"name": "go2", "args": []}},
+                 {"advance": 120}, {"handle": {"name": "go0", "args": []}}]
+        for name, body in (
+            ("a pager page visited before", pager),
+            ("a pager page visited before, in a loop", f"for k in [1] key k {{\n{pager}\n}}"),
+            ("a pager page visited before, in a condition", f"if on {{\n{pager}\n}}"),
+        ):
+            replay_exit(swift, native, name, head + f"VStack(spacing: 2) {{\nRect().fill(\"#ffffff\").frame(width: 20, height: 4)\n{body}\n}}.frame(width: 160, height: 80).background(\"#242424\")\n", first=visit, scales=scales)
 
 
 def stack(body):

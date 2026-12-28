@@ -179,10 +179,10 @@ final class AppKitTrackpadPipelineTests: VisibleWindowTestCase {
             XCTAssertTrue(motion.glide.owned, c.id)
             XCTAssertEqual(plan.anchorTime, releaseTime, c.id)
             XCTAssertEqual(Double(plan.anchor), c.momentumOrigin, c.id)
-            seedError = max(seedError, abs(plan.momentum.initialVelocity - seed))
-            XCTAssertEqual(plan.momentum.initialVelocity, seed, accuracy: 0.01 + abs(seed) * 1e-5, c.id)
-            XCTAssertEqual(plan.momentum.destinationOrigin, c.momentumDestination, c.id)
-            XCTAssertEqual(plan.momentum.durationUntilStop, c.momentumDuration, accuracy: 1e-3, c.id)
+            seedError = max(seedError, abs(plan.initialVelocity - seed))
+            XCTAssertEqual(plan.initialVelocity, seed, accuracy: 0.01 + abs(seed) * 1e-5, c.id)
+            XCTAssertEqual(Double(plan.rest), c.momentumDestination, c.id)
+            XCTAssertEqual(plan.finish - plan.anchorTime, c.momentumDuration, accuracy: 1e-3, c.id)
 
             let exact = LoomGlidePlan(at: releaseTime, from: CGFloat(c.momentumOrigin), velocity: CGFloat(seed), maxY: CGFloat(c.documentHeight - c.clipHeight), clipHeight: CGFloat(c.clipHeight), bounceTop: true, bounceBottom: true, scale: 2)
             for (k, expected) in c.positionsPerMillisecond.enumerated() {

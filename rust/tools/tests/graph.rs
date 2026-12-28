@@ -263,3 +263,38 @@ fn compiles_screens_with_local_svg_assets() {
     assert!(users(&reverse).is_empty());
     fs::remove_dir_all(root).unwrap()
 }
+
+#[test]
+fn repository_discovery_and_imports_consume_one_utf8_signature() {
+    let root = std::env::temp_dir().join(format!("graph-bom-{}", std::process::id()));
+    let loom = root.join("packages/Shop/Sources/Shop/Loom");
+    fs::create_dir_all(&loom).unwrap();
+    let module = loom.join("shared.loom");
+    let source = "let subtitle = \"Привет 🌍\"\r\n";
+    fs::write(&module, format!("\u{feff}{source}")).unwrap();
+    fs::write(
+        loom.join("main.loom"),
+        "import \"./shared.loom\"\r\nText(subtitle)\r\n",
+    )
+    .unwrap();
+    let graph = command(&[
+        "--repo".into(),
+        root.display().to_string(),
+        "--json".into(),
+        "screens".into(),
+    ])
+    .unwrap();
+    let result = json::parse(&graph).unwrap();
+    assert_eq!(result.integer("scanned"), Some(1));
+    assert_eq!(result.integer("errors"), None);
+    fs::write(loom.join("shared.loomb"), []).unwrap();
+    assert!(loom_tools::files::screens(&root, true).contains_key("shared"));
+    fs::write(&module, format!("\u{feff}\u{feff}{source}")).unwrap();
+    assert_eq!(
+        loom_tools::files::module(&loom, "./shared.loom", None)
+            .unwrap()
+            .text,
+        format!("\u{feff}{source}")
+    );
+    fs::remove_dir_all(root).unwrap();
+}

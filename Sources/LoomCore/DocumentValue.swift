@@ -15,9 +15,8 @@ public final class LoomDocumentValue<Result> {
     public init(document: @escaping () -> Document?, handler: String, value name: String, trust: LoomTrust = .app, _ transform: @escaping (Value?) -> Result) {
         make = {
             guard let document = document() else { return transform(nil) }
-            let runtime = LoomRuntime(document: document, trust: trust, openSession: { $0.trust == .app ? LoomRustSession($0) : nil })
-            runtime.handle(handler)
-            return transform(runtime.value(of: name))
+            let rule = LoomRule(document: document, trust: trust)
+            return transform(rule.run(handler, reading: name) ?? rule.value(of: name))
         }
     }
 
@@ -88,16 +87,16 @@ public final class LoomDocumentEvaluator {
 
     private final class Session {
         weak var owner: LoomDocumentEvaluator?
-        let runtime: LoomRuntime
+        let rule: LoomRule
         var results: [Query: Value] = [:]
 
         init(_ owner: LoomDocumentEvaluator, document: Document) {
             self.owner = owner
-            runtime = LoomRuntime(document: document, environment: owner.environment(), libraries: owner.libraries, trust: owner.trust, openSession: { $0.trust == .app ? LoomRustSession($0) : nil })
+            rule = LoomRule(document: document, environment: owner.environment(), libraries: owner.libraries, trust: owner.trust)
         }
     }
 
-    private let key: String
+    private let key: NSString
     private let document: Document?
     private let environment: () -> LoomEnvironment?
     private let libraries: LoomLibraries?
@@ -106,7 +105,7 @@ public final class LoomDocumentEvaluator {
 
     public init(id: String, document: Document?, environment: @escaping () -> LoomEnvironment? = { nil },
                 libraries: LoomLibraries? = nil, trust: LoomTrust = .untrusted, memoizePureResults: Int = 0) {
-        key = "LoomDocumentEvaluator.\(id)"
+        key = "LoomDocumentEvaluator.\(id)" as NSString
         self.document = document
         self.environment = environment
         self.libraries = libraries
@@ -126,8 +125,7 @@ public final class LoomDocumentEvaluator {
         }
         let query = Query(handler: handler, arguments: arguments, slot: slot)
         if capacity > 0, let cached = session.results[query] { return cached }
-        guard session.runtime.handle(handler, arguments) else { return nil }
-        let result = session.runtime.value(of: slot)
+        let result = session.rule.run(handler, arguments, reading: slot)
         if capacity > 0, let result {
             if session.results.count >= capacity { session.results.removeAll(keepingCapacity: true) }
             session.results[query] = result
