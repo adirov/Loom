@@ -101,8 +101,9 @@ fn an_expression_that_is_a_whole_list_answers_with_its_slot() {
     assert!(crate::free(page));
 }
 
-#[test]
-fn a_timed_change_keeps_its_time_until_the_page_is_drawn() {
+type Turn = (usize, Vec<Vec<u8>>, bool);
+
+fn frames(is_sent: bool, turns: &[Turn]) -> Vec<String> {
     let source = "state on = false
         state far = 0
         on timed() { withAnimation(0.4) { on = !on } }
@@ -110,41 +111,67 @@ fn a_timed_change_keeps_its_time_until_the_page_is_drawn() {
         on plain() { far += 30 }
         ZStack { Rect().fill(\"#ff0000\").frame(width: 40, height: 40).offset(x: on ? 90 : far).opacity(on ? 1 : 0.2)
         if on { Rect().fill(\"#ff0000\").frame(width: 20, height: 20).transition(\"|fade\") } }";
-    let frames = |sent: bool, turns: &[(usize, &str)]| {
-        let page = motion_tests::test_page(source);
-        let frames: Vec<_> = (0..16)
-            .map(|frame| {
-                let now = 1. + frame as f64 * 0.05;
-                let turns = turns.iter().filter(|turn| turn.0 == frame);
-                let turns: Vec<_> = turns.map(|turn| list(&[int(1), text(turn.1), list(&[])])).collect();
-                let surface = list(&[int(420), int(1360), num(now), int(1), int(2), int(0), int(1), int(1)]);
-                if sent {
-                    for turn in turns {
-                        ask(page, &[text("send"), num(now), turn]).unwrap();
-                    }
-                    ask(page, &[text("render"), surface, list(&[])]).unwrap();
-                } else {
-                    let packet = [b"LPI1".to_vec(), list(&[surface, list(&[]), list(&turns), list(&[])])].concat();
-                    let answer = step(page, Some(&packet), Output::Advance);
-                    assert_eq!(answer.state, crate::DONE);
-                    crate::free(answer.id);
+    let page = motion_tests::test_page(source);
+    let spring = [int(11), num(0.3), num(0.), text("spring"), list(&[num(1.), num(150.), num(12.), num(0.3)])];
+    let frames = (0..16)
+        .map(|frame| {
+            let now = 1. + frame as f64 * 0.05;
+            let turns = turns.iter().filter(|turn| turn.0 == frame);
+            let surface = list(&[int(420), int(1360), num(now), int(1), int(2), int(0), int(1), int(1)]);
+            if is_sent {
+                for (_, event, is_sprung) in turns {
+                    let event = [&event[..], if *is_sprung { &spring } else { &[] }].concat();
+                    ask(page, &[text("send"), num(now), list(&event)]).unwrap();
                 }
-                crate::with_page_snapshot(page, |page| {
-                    let scene = page.display.drawing().unwrap();
-                    format!("{:?} {}", scene.commands, scene.exits.samples.len())
-                })
-                .unwrap()
+                ask(page, &[text("render"), surface, list(&[])]).unwrap();
+            } else {
+                let events: Vec<_> = turns
+                    .flat_map(|(_, event, is_sprung)| is_sprung.then(|| list(&spring)).into_iter().chain([list(event)]))
+                    .collect();
+                let packet = [b"LPI1".to_vec(), list(&[surface, list(&[]), list(&events), list(&[])])].concat();
+                let answer = step(page, Some(&packet), Output::Advance);
+                assert_eq!(answer.state, crate::DONE);
+                crate::free(answer.id);
+            }
+            crate::with_page_snapshot(page, |page| {
+                let scene = page.display.drawing().unwrap();
+                format!("{:?} {}", scene.commands, scene.exits.samples.len())
             })
-            .collect();
-        assert!(crate::free(page));
-        frames
-    };
-    for turns in [&[(1, "timed")][..], &[(1, "timed"), (4, "timed")], &[(1, "plain")], &[(1, "brief"), (1, "timed")], &[(1, "plain"), (1, "timed")]] {
-        let shown = frames(true, turns);
-        assert!(shown == frames(false, turns), "{turns:?}");
-        assert_eq!(shown[2] != shown[4], turns != [(1, "plain")]);
+            .unwrap()
+        })
+        .collect();
+    assert!(crate::free(page));
+    frames
+}
+
+fn turn(frame: usize, name: &str) -> Turn {
+    (frame, vec![int(1), text(name), list(&[])], false)
+}
+
+#[test]
+fn a_timed_change_keeps_its_time_until_the_page_is_drawn() {
+    let (timed, brief, plain) = (turn(1, "timed"), turn(1, "brief"), turn(1, "plain"));
+    for turns in [vec![timed.clone()], vec![timed.clone(), turn(4, "timed")], vec![brief, timed.clone()], vec![plain.clone(), timed.clone()]] {
+        let shown = frames(true, &turns);
+        assert!(shown == frames(false, &turns), "{turns:?}");
+        assert!(shown[2] != shown[4]);
     }
-    assert!(frames(true, &[(1, "timed"), (1, "plain")]) == frames(true, &[(1, "plain"), (1, "timed")]));
+    let shown = frames(true, std::slice::from_ref(&plain));
+    assert!(shown == frames(false, std::slice::from_ref(&plain)) && shown[2] == shown[4]);
+    assert!(frames(true, &[timed.clone(), plain.clone()]) == frames(true, &[plain, timed]));
+}
+
+#[test]
+fn a_change_from_the_host_brings_its_time_and_curve_to_a_page_that_holds_its_state() {
+    let set = vec![int(0), int(1), int(60)];
+    let sprung = |event: &[Vec<u8>]| (1, event.to_vec(), true);
+    let plain = frames(true, &[(1, set.clone(), false)]);
+    for turns in [vec![sprung(&set)], vec![sprung(&turn(1, "plain").1)], vec![sprung(&turn(1, "timed").1)], vec![sprung(&set), (4, vec![int(0), int(1), int(0)], true)]] {
+        let shown = frames(true, &turns);
+        assert!(shown == frames(false, &turns), "{turns:?}");
+        assert!(shown[2] != shown[4] && shown != plain);
+    }
+    assert!(plain[2] == plain[4]);
 }
 
 const MEASURED: &str = r#"import text

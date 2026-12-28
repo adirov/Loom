@@ -268,6 +268,13 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                 }
                 [Input::Text("send"), time, input] => {
                     let now = number(time)?;
+                    let (input, asked) = match list(input)? {
+                        [event @ .., Input::Int(11), _, _, _, _] if !event.is_empty() => {
+                            let (event, curve) = list(input)?.split_at(event.len());
+                            (Input::List(event), Some(super::event(Input::List(curve), &mut std::iter::empty())?))
+                        }
+                        _ => (input, None),
+                    };
                     let ops = match *list(input)? {
                         [Input::Int(7), _, _, _, entries] => list(entries)?
                             .iter()
@@ -288,10 +295,11 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                             if matches!(command, Event::Clock(_)) {
                                 return Ok(());
                             }
+                            let events: Vec<_> = asked.into_iter().chain([command]).collect();
                             if s.effects().is_empty() {
-                                s.step(&[command])
+                                s.step(&events)
                             } else {
-                                s.project(|s| s.step(&[command]))
+                                s.project(|s| s.step(&events))
                             }
                         })
                         .ok()?;
