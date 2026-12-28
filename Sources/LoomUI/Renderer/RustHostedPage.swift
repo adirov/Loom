@@ -313,7 +313,7 @@ final class RustHostedPage {
         (session, reason, self.surface, takesKeys) = (nil, nil, surface, Self.takesKeys(runtime))
         (pins, pinShifts, pinEntriesRead) = ([:], [:], nil)
         (slides, ghosts, fades, recordsRows, drafts, uncovered) = ([], [:], [], false, [], [:])
-        (usesSwipes, isSwiping, held, swiped) = (runtime.document.uses(.reveal, .onSwipe), false, nil, nil)
+        (usesSwipes, isSwiping, held, swiped, followed) = (runtime.document.uses(.reveal, .onSwipe), false, nil, nil, nil)
         let colors = Value.record(palette.colors.mapValues { ink in .list([ink.r, ink.g, ink.b, ink.a].map { .double(min(1, max(0, $0))) }) })
         marked = nil
         runtime.setRustSync(true)
@@ -386,6 +386,13 @@ final class RustHostedPage {
     func slide(_ row: Element, by offset: CGPoint?, fades: Bool, from height: CGFloat?, duration: Double, curve: String, at start: Double) {
         let offset = offset.map { Value.list([.double(Double($0.x)), .double(Double($0.y))]) } ?? .null
         slides.append((row.link, [offset, .int(fades ? 1 : 0), height.map { .double(Double($0)) } ?? .null, .double(start), .double(duration), .string(curve)]))
+    }
+
+    private var followed: Double??
+    func followPage(at offset: Double??) -> Bool {
+        guard offset != followed else { return true }
+        followed = offset
+        return observe([.string("scrollPathPage")] + (offset.map { [$0.map(Value.double) ?? .null] } ?? [])) != nil && tick()
     }
 
     func startSlides() -> Bool {
@@ -477,7 +484,6 @@ final class RustHostedPage {
 extension Screen {
     func updateHostedPage(_ size: CGSize, scale: Double, time: Double) -> String? {
         let runtime = self.runtime, identity = ObjectIdentifier(runtime)
-        if document.uses(.scrollPath), scrollPathPage() !== self { return "scroll path of another page" }
         if let refused = hostedRefusal, refused.runtime == identity { return refused.reason }
         func refuse(_ reason: String) -> String { hostedRefusal = (identity, reason); return reason }
         if hostedPage == nil, document.uses(.physics), document.uses(.body, .joint, .game) { return refuse("host physics bodies") }
@@ -524,6 +530,9 @@ extension Screen {
             if held.holdsSwipes { _ = held.settle() }
             painter.swipes.playIcons()
         }
+        let isOtherPage = painter.scrollPaths != nil && scrollPathPage() !== self
+        if isOtherPage { painter.scrollPaths?.follow(self) }
+        guard held.followPage(at: isOtherPage ? .some(painter.scrollPaths?.offset) : nil) else { return refuse(held.reason ?? "scroll path of another page") }
         painter.rowMoves.removeSettled(at: time)
         guard held.startSlides(), held.giveDrafts(of: self) else { return refuse(held.reason ?? "moved rows") }
         guard held.uncover(type.spoilers) else { return refuse(held.reason ?? "uncovered text") }

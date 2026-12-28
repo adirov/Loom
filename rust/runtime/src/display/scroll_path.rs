@@ -172,7 +172,21 @@ impl ScrollPath {
 }
 
 impl PageLayout {
+    pub(crate) fn follow_other_page(&mut self, offset: Option<Option<f64>>) -> bool {
+        if self.other_page_offset == offset {
+            return false;
+        }
+        self.other_page_offset = offset;
+        let elements = self.effects.scroll_paths();
+        elements.iter().for_each(|&e| self.repaint(e));
+        !elements.is_empty()
+    }
+
     pub(crate) fn follow_page(&mut self) {
+        if let Some(offset) = self.other_page_offset {
+            self.page_offset = offset;
+            return;
+        }
         let root = Some(self.root()).filter(|&root| root != NIL && self.effects.has_scroll_paths());
         self.page_offset = root.and_then(|root| self.first_scroll(root)).map(|e| self.layout.tree.offset(e).y);
     }
