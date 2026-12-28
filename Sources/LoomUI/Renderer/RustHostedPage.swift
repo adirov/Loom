@@ -20,7 +20,7 @@ final class RustHostedPage {
     var rowRules = RowRules() { didSet { if rowRules != oldValue { sendRowRules() } } }
 
     private let clock: Clock
-    private var session: LoomRustSession?, opening: Opening?
+    private var session: LoomRustSession?, opening: Opening?, colors = Value.null, wallpaper: (mode: LoomWallpaperMode?, phase: Int) = (nil, 0)
     private var page: LoomBridgeObject? { session?.handle }
     private var pins: [UInt64: Element] = [:], pinShifts: [UInt64: CGFloat] = [:], pinEntriesRead: [LoomRowPinEntry]?
     final class RowGhost {
@@ -96,8 +96,10 @@ final class RustHostedPage {
         }
         guard page != nil, settle(nextSurface) else { return false }
         runtime.deferFlushForRust()
-        let events = runtime.takeRustEvents()
-        if events.isEmpty, fades.isEmpty, nextSurface == surface, !isMoving, deadline > time { return true }
+        let events = runtime.takeRustEvents(), isKept = palette.wallpaper() == wallpaper
+        if isKept, events.isEmpty, fades.isEmpty, nextSurface == surface, !isMoving, deadline > time { return true }
+        wallpaper = palette.wallpaper()
+        guard isKept || session?.theme(colors, LoomWallpaperMode.packet(wallpaper)) == true else { return false }
         for fade in fades { _ = observe(fade.command) }
         fades = []
         return step(nextSurface, events, [])
@@ -314,10 +316,10 @@ final class RustHostedPage {
         (pins, pinShifts, pinEntriesRead) = ([:], [:], nil)
         (slides, ghosts, fades, recordsRows, drafts, uncovered) = ([], [:], [], false, [], [:])
         (usesSwipes, isSwiping, held, swiped) = (runtime.document.uses(.reveal, .onSwipe), false, nil, nil)
-        let colors = Value.record(palette.colors.mapValues { ink in .list([ink.r, ink.g, ink.b, ink.a].map { .double(min(1, max(0, $0))) }) })
+        (colors, wallpaper) = (.record(palette.colors.mapValues { ink in .list([ink.r, ink.g, ink.b, ink.a].map { .double(min(1, max(0, $0))) }) }), palette.wallpaper())
         marked = nil
         runtime.setRustSync(true)
-        session = LoomRustSession(runtime, text: type, settings: .list(values(surface)), colors: colors, drawsPins: true)
+        session = LoomRustSession(runtime, text: type, settings: .list(values(surface)), colors: colors, backdrop: LoomWallpaperMode.packet(wallpaper), drawsPins: true)
         guard page != nil else { reason = reason ?? "open refused"; return false }
         if rowRules != RowRules() { sendRowRules() }
         return readMotion()

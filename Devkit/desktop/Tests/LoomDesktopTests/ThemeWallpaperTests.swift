@@ -22,13 +22,13 @@ final class ThemeWallpaperTests: OpenStageTestCase {
         return LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: theme, localize: { $0 }), frame: CGRect(origin: .zero, size: size), trust: .app)
     }
 
-    private func shot(_ view: LoomView) throws -> Data {
+    private func shot(_ view: LoomView, steps: [Options.Step] = []) throws -> Data {
         let window = LoomViewWindow(size: size)
         window.root.addSubview(view)
         let stage = try DesktopStage(window, title: "Wallpaper")
         stage.show()
         defer { view.removeFromSuperview() }
-        return try pictureData(stage.screen, ["--scale", "1"])
+        return try pictureData(stage.screen, ["--scale", "1"], steps: steps)
     }
 
     private func list(_ count: Int) -> String { "[" + names.prefix(count).map { "\"\($0)\"" }.joined(separator: ", ") + "]" }
@@ -50,6 +50,14 @@ final class ThemeWallpaperTests: OpenStageTestCase {
             XCTAssertNotEqual(own, card)
             XCTAssertEqual(try shot(view(theme(.gradient(colors.prefix(count).compactMap { $0.copy(alpha: 0.5) }, rotation: 90), phase: 3))), own, "\(count) colors")
         }
+    }
+
+    func testAnOpenPageTurnsToTheNextPhaseInSteps() throws {
+        let shown = try view(theme(.gradient(colors, rotation: 0), phase: 1)), first = try shot(shown)
+        shown.theme = theme(.gradient(colors, rotation: 0), phase: 3)
+        let pictures = try [0.08, 1].map { try shot(shown, steps: [.wait($0)]) }
+        XCTAssertEqual(Set(pictures + [first]).count, 3)
+        XCTAssertEqual(pictures[1], try shot(view(theme(.gradient(colors, rotation: 0), phase: 3))))
     }
 
     func testAPatternOfTheThemeIsThePatternOfTheDocument() throws {

@@ -46,7 +46,6 @@ package final class LoomLanguageServer {
     private let trust: LoomTrust
     private let root: URL?
     private let preludeFile: URL?
-    private let session = LoomCompletionSession()
     private let scope = LoomCompletionScope()
     private var documents: [String: OpenDocument] = [:]
     private var dirty: [String] = []

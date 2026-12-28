@@ -792,20 +792,6 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         return layer
     }
 
-    private func wallpaper() -> Value {
-        let current = view.appliedTheme.currentWallpaper
-        guard let mode = current.mode else { return .null }
-        let parts: (kind: Int, colors: [LoomColor], intensity: CGFloat, rotation: CGFloat, size: CGSize)
-        switch mode {
-        case let .color(color): parts = (0, [color], 50, 0, .zero)
-        case let .gradient(colors, rotation): parts = (1, colors, 50, rotation, .zero)
-        case let .pattern(_, size, colors, intensity, rotation): parts = (2, colors, intensity, rotation, size)
-        }
-        let colors = parts.colors.map { Value.list((LoomTheme.srgbComponents($0) ?? [0, 0, 0, 1]).map { .double(min(1, max(0, $0))) }) }
-        return .list([.int(parts.kind), .int(current.phase), .double(Double(parts.rotation)), .double(Double(parts.intensity)),
-                                .double(Double(parts.size.width)), .double(Double(parts.size.height)), .list(colors)])
-    }
-
     var leasedLists: [Int32] { view.runtime.pageResourceLists ?? [] }
     func finishPageRows() -> Bool { view.finishLazyRowRemovals([]) }
 
@@ -857,11 +843,11 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         if let session = runtime.pageSession as? LoomRustSession {
             session.owner = self
             page = session.handle
-            return session.theme(colors, wallpaper()) && session.render(surfaceValues(current), [])
+            return session.theme(colors, LoomWallpaperMode.packet(theme.currentWallpaper)) && session.render(surfaceValues(current), [])
         }
         view.traceSwift("vm.displayOnly")
         runtime.setRustSync(true)
-        displaySession = LoomRustSession(runtime, owner: self, settings: .list(surfaceValues(current)), colors: colors, backdrop: wallpaper())
+        displaySession = LoomRustSession(runtime, owner: self, settings: .list(surfaceValues(current)), colors: colors, backdrop: LoomWallpaperMode.packet(theme.currentWallpaper))
         page = displaySession?.handle
         return page != nil
     }
