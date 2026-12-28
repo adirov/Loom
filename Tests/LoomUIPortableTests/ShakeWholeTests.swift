@@ -11,8 +11,7 @@ final class ShakeWholeTests: HeldMotionTestCase {
         var shakes: [(id: String, silent: Bool)] = []
         var wholeShakes: [(id: String, silent: Bool)] = []
 
-        func wantShake(_ id: String, silent: Bool) { shakes.append((id, silent)) }
-        func wantShakeWhole(_ id: String, silent: Bool) { wholeShakes.append((id, silent)) }
+        func wantShake(_ id: String, whole: Bool, silent: Bool) { whole ? wholeShakes.append((id, silent)) : shakes.append((id, silent)) }
     }
 
     private final class ShakeInput: LoomSecretInput, LoomHostProvider, LoomFocusProvider {

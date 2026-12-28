@@ -105,6 +105,9 @@ struct Look {
 
 #[path = "desktop_lens.rs"]
 mod desktop_lens;
+#[path = "kept_walk.rs"]
+mod kept_walk;
+pub(super) use kept_walk::{KeptWalk, Rows, note};
 #[path = "scroll_edge.rs"]
 mod scroll_edge;
 pub(super) use scroll_edge::Bending;
@@ -125,6 +128,13 @@ struct Painter<'a> {
     slides: bool,
     is_settling: bool,
     text: Option<u32>,
+    masked_by_keyframes: Option<u32>,
+}
+
+struct MovingMask {
+    region: Shell,
+    origin: [f64; 2],
+    inverted: bool,
 }
 
 pub(super) struct Trace {
@@ -636,6 +646,7 @@ impl<'a> Painter<'a> {
             image_blur: None,
             is_settling: false,
             text: None,
+            masked_by_keyframes: None,
             departing: vec![false; frame.resources.departing_before().len()],
             blurs: 0,
             slides: !scene.exits.slides.is_empty(),
@@ -684,6 +695,10 @@ impl Painter<'_> {
             let scene = self.scene;
             if batch.marks.depth > 0 {
                 batch.marks.note(at);
+            }
+            if at >= batch.next_row && let Some(end) = self.kept_row(batch, canvas, at, range_end)? {
+                at = end;
+                continue;
             }
             let command = scene.commands.get(at).ok_or(Error::Index)?;
             if batch.hosted_depth == 0 && !self.departing.is_empty() {
@@ -1363,6 +1378,43 @@ impl Painter<'_> {
         result
     }
 
+    fn moving_mask(&self, element: u32, effect: Effect) -> Option<MovingMask> {
+        let bounds = match effect {
+            Effect::Clip(shell) if shell.radii != [0.; 4] => shell.frame,
+            Effect::Mask { kind: MaskKind::Path, bounds, .. } => bounds,
+            _ => return None,
+        };
+        let mask = self.layout.filter(|_| self.masked_by_keyframes != Some(element))?.moving_mask(element)?;
+        if mask.is_inverted == matches!(effect, Effect::Clip(_)) || !mask.is_inverted && mask.radius <= 0. {
+            return None;
+        }
+        let origin = if mask.is_inverted { [bounds.x, bounds.y] } else { [bounds.x - mask.frame.x, bounds.y - mask.frame.y] };
+        let frame = Frame { x: origin[0] + mask.frame.x, y: origin[1] + mask.frame.y, ..mask.frame };
+        let region = Shell { frame, radii: [mask.radius; 4], smooth: mask.smooth == Some(true) };
+        Some(MovingMask { region, origin, inverted: mask.is_inverted })
+    }
+
+    fn revealed(&mut self, batch: &mut Batch<'_>, owner: u32, body: std::ops::Range<usize>, canvas: Canvas, mask: MovingMask) -> Result<(), Error> {
+        let canvas = if canvas.shifted { canvas } else { self.anchored(owner, mask.origin, canvas) };
+        let canvas = Canvas { shifted: false, ..canvas };
+        let Shell { frame, radii: [radius, ..], smooth } = mask.region;
+        if frame.width <= 0. || frame.height <= 0. {
+            return if mask.inverted { self.opened(batch, owner, body, canvas) } else { Ok(()) };
+        }
+        let t = canvas.t;
+        let (x, y) = t.apply(frame.x, frame.y);
+        let (sources, wholes) = (batch.sources.len(), batch.wholes.len());
+        host::soft::loom_reveal_begin();
+        let drawn = self.opened(batch, owner, body, canvas);
+        super::exit_groups::preserve(&mut batch.sources[sources..]);
+        batch.wholes.truncate(wholes);
+        host::loom_smooth_corners(smooth);
+        let [w, h, radius, a, b, c, d, x, y] = [frame.width, frame.height, radius, t.a, t.b, t.c, t.d, x, y].map(|v| v as f32);
+        host::soft::loom_reveal_end(w, h, radius, mask.inverted, a, b, c, d, x, y);
+        host::loom_smooth_corners(false);
+        drawn
+    }
+
     fn opened(&mut self, batch: &mut Batch<'_>, own: u32, range: std::ops::Range<usize>, canvas: Canvas) -> Result<(), Error> {
         super::exit_groups::clipped(batch, self.scene, own, range, canvas.alpha, |batch, range| self.walk(batch, range, canvas))
     }
@@ -1484,6 +1536,13 @@ impl Painter<'_> {
         };
         let last = last as usize;
         let body = first + 1..last;
+        if let Some(mask) = self.moving_mask(command.element, effect) {
+            let outer = self.masked_by_keyframes.replace(command.element);
+            let drawn = self.revealed(batch, command.element, body, canvas, mask);
+            self.masked_by_keyframes = outer;
+            drawn?;
+            return self.walk(batch, last..end, canvas);
+        }
         match effect {
             Effect::Composite(frame) => {
                 let area = canvas.t.bounds(frame);

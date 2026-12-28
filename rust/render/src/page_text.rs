@@ -220,6 +220,10 @@ fn block_shift(free: f64, alignment: Align, smooth: bool) -> f64 {
 }
 
 impl TextRequest<'_> {
+    pub fn changes_content(&self) -> bool {
+        self.properties.iter().any(|p| p.key == 149 && p.action.is_none())
+    }
+
     pub fn content_transition(&self) -> &str {
         match self.properties.iter().rev().find(|p| p.key == 149 && p.action.is_none()).map(|p| p.value) {
             Some(Value::String(id)) => self.values.string(id).unwrap_or_default(),
@@ -320,6 +324,11 @@ impl TextBands {
         }
     }
 
+    pub fn shift(&mut self, [x, y]: [f64; 2]) {
+        self.sides = self.sides.map(|side| side + x);
+        self.cuts.iter_mut().for_each(|cut| *cut += y);
+    }
+
     pub fn frame(&self, lines: &std::ops::Range<usize>) -> Option<Frame> {
         let [left, right] = self.sides;
         let (top, bottom) = self.cuts.get(lines.start).zip(self.cuts.get(lines.end))?;
@@ -332,6 +341,17 @@ pub struct Decorations {
     quotes: Vec<QuoteBox>,
     backgrounds: Vec<TextBackground>,
     spoilers: Vec<Frame>,
+}
+
+impl Decorations {
+    pub fn shift(&mut self, [x, y]: [f64; 2]) {
+        let quotes = self.quotes.iter_mut().map(|quote| &mut quote.frame);
+        let backgrounds = self.backgrounds.iter_mut().map(|background| &mut background.frame);
+        for frame in quotes.chain(backgrounds).chain(&mut self.spoilers) {
+            frame.x += x;
+            frame.y += y;
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -686,6 +706,8 @@ pub struct ShownLetters<'a> {
 
 #[derive(Default)]
 pub struct PageText {
+    fresh: Vec<u32>,
+    keeps: bool,
     revision: Option<Revision>,
     letters: Vec<Letters>,
     backgrounds: Vec<TextBackground>,
@@ -780,12 +802,15 @@ impl PageText {
             &mut TextOutput<'_>,
         ) -> Result<(), Error>,
     ) -> Result<bool, Error> {
+        self.keeps = false;
         let stamp = Revision::from(s);
         if self.revision == Some(stamp) {
             return Ok(false);
         }
         self.revision = None;
         self.entries.clear();
+        self.keeps = !kept.is_empty();
+        self.fresh.clear();
         self.letters.clear();
         self.quotes.clear();
         self.backgrounds.clear();
@@ -874,6 +899,7 @@ impl PageText {
                     });
                     return Ok(());
                 }
+                self.fresh.push(command);
             }
             if s.layout.element(layer.instance as usize) != Some(layer.element) {
                 return Err(Error::Index);
@@ -1285,6 +1311,10 @@ impl PageText {
             return Err(Error::Index);
         }
         Ok(())
+    }
+
+    pub(crate) fn keeps(&self, commands: &std::ops::Range<u32>) -> bool {
+        self.keeps && self.fresh.get(self.fresh.partition_point(|&at| at < commands.start)).is_none_or(|&at| at >= commands.end)
     }
 
     pub fn letters(&self, instance: u32, copy: u8) -> Result<ShownLetters<'_>, Error> {

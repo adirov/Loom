@@ -1,0 +1,1 @@
+Text("Forward").frame(width: 120, height: 36).pressScale(1.03).onTap { emit("forward") }.id("action")

@@ -221,6 +221,76 @@ impl Crest {
     }
 }
 
+pub trait WavePath {
+    fn begin(&mut self, point: [f64; 2]);
+    fn line(&mut self, x: f64, y: f64);
+    fn cubic(&mut self, a: [f64; 2], b: [f64; 2], end: [f64; 2]);
+    fn shadow_fill(&mut self, alpha: f64);
+
+    fn crest(&mut self, wave: &Sample, i: usize, crest: &Crest, width: f64, alpha: f64) -> bool {
+        if wave.disc {
+            let Some(arc) = crest.arcs.first() else {
+                return false;
+            };
+            self.begin(arc.start);
+            for arc in &crest.arcs {
+                self.cubic(arc.out, arc.into, arc.end);
+            }
+        } else {
+            if i == 0 {
+                self.shadow(crest, width, wave.edge, wave.rest, alpha);
+            }
+            self.outline(crest, width, wave.edge, wave.rest);
+        }
+        true
+    }
+
+    fn edge(&mut self, crest: &Crest, dy: f64) {
+        let lower = |[x, y]: [f64; 2]| [x, y + dy];
+        for a in crest.arcs.iter().rev() {
+            self.cubic(lower(a.into), lower(a.out), lower(a.start));
+        }
+    }
+    fn shadow(&mut self, crest: &Crest, width: f64, x: f64, rest: f64, alpha: f64) {
+        const STEPS: [f64; 9] = [
+            -1.593, -0.967, -0.589, -0.282, 0., 0.282, 0.589, 0.967, 1.593,
+        ];
+        for (i, step) in STEPS.into_iter().enumerate() {
+            let dy = 2. + step * 6.;
+            let side = rest + dy.max(0.);
+            let left = x * (1. - (i as f64 + 0.5) / STEPS.len() as f64 / 2.);
+            self.begin([width - x, rest]);
+            self.line(width - left, rest);
+            self.line(width - left, side);
+            self.line(width - x, side);
+            self.line(width - x, rest + dy);
+            self.edge(crest, dy);
+            self.line(x, side);
+            self.line(left, side);
+            self.line(left, rest);
+            self.line(x, rest);
+            self.shadow_fill(0.07 / STEPS.len() as f64 * alpha);
+        }
+    }
+    fn outline(&mut self, crest: &Crest, width: f64, x: f64, rest: f64) {
+        let y = rest.min(width) * 0.5;
+        let k = 0.4477152501;
+        self.begin([x, 0.]);
+        self.line(width - x, 0.);
+        self.cubic([width - x * k, 0.], [width, y * k], [width, y]);
+        self.line(width, rest - y);
+        self.cubic(
+            [width, rest - y * k],
+            [width - x * k, rest],
+            [width - x, rest],
+        );
+        self.edge(crest, 0.);
+        self.cubic([x * k, rest], [0., rest - y * k], [0., rest - y]);
+        self.line(0., y);
+        self.cubic([0., y * k], [x * k, 0.], [x, 0.]);
+    }
+}
+
 #[derive(Default)]
 pub struct Sample {
     pub colors: [Rgba; 2],

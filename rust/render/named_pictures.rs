@@ -26,6 +26,12 @@ pub struct HostPicture {
     pub fallback_tint: u32,
 }
 
+impl HostPicture {
+    pub fn is_inked(&self) -> bool {
+        self.has_tint && self.fallback_tint == 0
+    }
+}
+
 #[cfg(feature = "capture")]
 #[path = "hosted_frames.rs"]
 mod hosted_frames;
@@ -562,7 +568,7 @@ impl NamedPictures {
         }
         let tint = request.tint_rgba.or_else(|| {
             (image.template && !request.original_colors).then_some(request.accent_rgba)
-        }).or(image.has_tint.then_some(image.fallback_tint));
+        }).or(image.has_tint.then_some(image.fallback_tint)).filter(|_| !image.is_inked());
         let mut id = image.id;
         if hosted {
             request.sampling = Default::default();

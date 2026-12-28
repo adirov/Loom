@@ -1,0 +1,10 @@
+state swap = false
+VStack {
+    if swap {
+        Image("peer:1").frame(width: 56, height: 56).id("big")
+        Image("peer:1").frame(width: 32, height: 32).id("small")
+    } else {
+        Image("peer:1").frame(width: 32, height: 32)
+        Image("peer:1").frame(width: 56, height: 56)
+    }
+}

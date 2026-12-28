@@ -6,7 +6,7 @@ list|false|bottom; fly 399.75; wait 0.05; fly 399.25; wait 0.05; fly 400; wait 0
 list|false|fly 1.5; wait 0.3; fly 1.5; wait 0.05; wait 0.4|0.0 1.4951005332249043 1.5 1.5 1.5
 strip|false|slide 0.25; wait 0.05; wait 0.1; wait 0.1; wait 0.2|0.0 0.09365731273514302 0.22544538033573058 0.24723071880945577 0.25
 list|false|pull 60; pull 60; pull 60; top; wait 0.02; jump 0.5; wait 0.02; jump 0.75; wait 0.02|-4.0 -8.0 -12.0 -12.0 -12.0 -12.0 -12.0 0.75 0.75
-list|false|bottom; pull -60; pull -60; pull -60; bottom; wait 0.02; jump 399.5; wait 0.02; jump 399.25; wait 0.02|400.0 460.0 462.0 464.0 464.0 464.0 464.0 464.0 399.25 399.25
+list|false|bottom; pull -60; pull -60; pull -60; bottom; wait 0.02; jump 399.5; wait 0.02; jump 399.25; wait 0.02|400.0 460.0 462.0 464.0 464.0 464.0 464.0 464.0 399.25 399.25 or on Linux and Windows 400.0 404.0 408.0 412.0 412.0 412.0 412.0 412.0 399.25 399.25
 list|false|pull 60; pull 60; fly 0; wait 0.05|-4.0 -8.0 0.0 0.0
 list|false|pull 60; pull 60; jump 300; wait 0.05|-4.0 -8.0 300.0 300.0
 list|true|fly 0.25; wait 0.05; fly 300; wait 0.05|0.25 0.25 300.0 300.0

@@ -17,7 +17,7 @@ mod pictures;
 mod shadow;
 mod text;
 mod vector;
-pub use vector::vector_pixels;
+pub use vector::{vector_pixels, vector_pixels_stroked};
 pub use pictures::{Bitmap, PictureSource};
 pub use text::{GlyphMask, GlyphSource};
 

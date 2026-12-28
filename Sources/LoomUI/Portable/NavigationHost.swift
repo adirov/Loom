@@ -602,6 +602,9 @@ open class LoomNavigationHost: LoomScreenHost {
     }
 
     private func perform(_ key: NavigationKey) -> KeyHandlerResult {
+        #if LOOM_PORTABLE
+        if key == .back || key == .next, hostWindow?.fieldTakesArrows == true { return .invokeNext }
+        #endif
         switch key {
         case .escape: return escapeKeyAction()
         case .submit: return returnKeyAction()

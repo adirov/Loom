@@ -44,6 +44,8 @@ pub(crate) struct TextMorphs {
     colors: Map<u32, Rgba>,
     pending: Map<u32, Change>,
     active: Map<u32, Active>,
+    replaced: Map<u32, String>,
+    leaving: Map<u32, String>,
     turn: u32,
 }
 
@@ -65,9 +67,44 @@ impl TextMorphs {
         if !self.active.is_empty() {
             self.active.remove(&element);
         }
+        self.replaced.remove(&element);
+        self.leaving.remove(&element);
+    }
+
+    pub(crate) fn note(&mut self, element: u32, text: &str, color: Rgba, swaps: bool) {
+        self.colors.insert(element, color);
+        self.end_stream(element);
+        let changed = self.pending.remove(&element).map(|change| change.shown);
+        let shown = if self.shows(element, text) {
+            changed
+        } else {
+            if self.active.get(&element).is_some_and(|active| swaps || !active.morph.only_fades) {
+                self.active.remove(&element);
+            }
+            let last = self.labels.insert(element, text.to_owned());
+            changed.or(last)
+        };
+        if let Some(shown) = shown {
+            self.replaced.entry(element).or_insert(shown);
+        }
+    }
+
+    pub(crate) fn shows(&self, element: u32, text: &str) -> bool {
+        self.labels.get(&element).is_some_and(|shown| shown == text)
+    }
+
+    pub(super) fn leaving(&self, element: u32) -> Option<&str> {
+        self.leaving.get(&element).map(String::as_str)
+    }
+
+    fn end_stream(&mut self, element: u32) {
+        if self.active.get(&element).is_some_and(|active| active.morph.streams) {
+            self.active.remove(&element);
+        }
     }
 
     pub(crate) fn update(&mut self, element: u32, text: String, curve: Option<Curve>, color: Rgba) {
+        self.end_stream(element);
         self.follow(element, text, curve, color, false);
     }
 
@@ -76,11 +113,9 @@ impl TextMorphs {
     }
 
     fn follow(&mut self, element: u32, text: String, curve: Option<Curve>, color: Rgba, streams: bool) {
-        if self.labels.get(&element) == Some(&text) {
-            self.colors.insert(element, color);
-            return;
-        }
-        if let Some(shown) = self.labels.insert(element, text) {
+        let shown = self.replaced.remove(&element);
+        let last = if self.shows(element, &text) { None } else { self.labels.insert(element, text) };
+        if let Some(shown) = shown.or(last) {
             let shown_color = self.colors.get(&element).copied().unwrap_or(color);
             let change = self.pending.entry(element).or_insert(Change { shown, shown_color, curve, streams });
             (change.curve, change.streams) = (curve, streams);
@@ -93,6 +128,8 @@ impl TextMorphs {
         let running = self.active.len();
         self.active.retain(|_, active| stage.time.is_finite() && (active.morph.only_fades || !stage.reduces_motion));
         changed |= self.active.len() != running;
+        std::mem::swap(&mut self.leaving, &mut self.replaced);
+        self.replaced.clear();
         if !stage.time.is_finite() {
             self.pending.clear();
             return changed;
@@ -102,8 +139,13 @@ impl TextMorphs {
             if shown == next {
                 continue;
             }
+            if streams && stage.reduces_motion {
+                self.leaving.insert(element, shown);
+                continue;
+            }
             let running = self.active.remove(&element).filter(|active| active.morph.streams && active.is_running(stage.time - active.morph.start));
-            if streams && (stage.reduces_motion || running.is_none() && text_stream::is_numeric_update(&shown, next)) {
+            if streams && running.is_none() && text_stream::is_numeric_update(&shown, next) {
+                self.leaving.insert(element, shown);
                 continue;
             }
             let was_blank = shown.chars().all(char::is_whitespace);
@@ -195,6 +237,57 @@ mod tests {
             }
         }
         assert!(labels.active.is_empty());
+    }
+
+    #[test]
+    fn a_text_without_a_transition_is_remembered_for_the_next_one() {
+        let mut labels = TextMorphs::default();
+        labels.note(3, "shown", [1.; 4], false);
+        assert!(!labels.tick(Stage::at(0.)));
+        labels.note(3, "skipped", [1.; 4], true);
+        labels.note(3, "faded", [1.; 4], true);
+        labels.tick(Stage::at(1.));
+        assert_eq!((labels.leaving(3), labels.active.len()), (Some("shown"), 0));
+        labels.note(3, "faded", [1.; 4], true);
+        labels.tick(Stage::at(1.1));
+        assert_eq!(labels.leaving(3), None);
+        labels.note(3, "skipped", [1.; 4], false);
+        labels.update(3, "faded".into(), None, [1.; 4]);
+        labels.tick(Stage::at(1.2));
+        assert!(labels.active.is_empty());
+        labels.update(3, "changed".into(), None, [1.; 4]);
+        labels.tick(Stage::at(2.));
+        assert_eq!(labels.active[&3].morph.start, 2.);
+        labels.note(4, "5 files", [1.; 4], false);
+        labels.tick(Stage::at(3.));
+        labels.stream(4, "6 files".into(), [1.; 4]);
+        labels.tick(Stage::at(3.1));
+        assert_eq!((labels.leaving(4), labels.active.contains_key(&4)), (Some("5 files"), false));
+    }
+
+    #[test]
+    fn running_letters_outlive_their_transition_and_a_stream_does_not() {
+        let run = |streams: bool, stage: fn(f64) -> Stage| {
+            let mut labels = TextMorphs::default();
+            for (time, text) in [(0., "one"), (1., "two")] {
+                match streams {
+                    true => labels.stream(3, text.into(), [1.; 4]),
+                    false => labels.update(3, text.into(), None, [1.; 4]),
+                }
+                labels.tick(stage(time));
+            }
+            labels
+        };
+        let runs_after = |mut labels: TextMorphs, text: &str, swaps: bool| {
+            labels.note(3, text, [1.; 4], swaps);
+            !labels.active.is_empty()
+        };
+        let calm = |time| Stage { reduces_motion: true, ..Stage::at(time) };
+        assert!(runs_after(run(false, Stage::at), "two", true));
+        assert!(!runs_after(run(false, Stage::at), "three", false));
+        assert!(!runs_after(run(true, Stage::at), "two", false));
+        assert!(runs_after(run(false, calm), "three", false));
+        assert!(!runs_after(run(false, calm), "three", true));
     }
 
     #[test]

@@ -220,7 +220,7 @@ final class SegmentsLayer: LoomLayer {
     var accessibilityTabs: [String: LoomSegmentAccessibilityItem] = [:]
     private(set) lazy var lens = LoomSelectionLens(stage: stage)
 
-    weak var renderer: Renderer?
+    weak var renderer: LoomMetalGlassHost?
     private(set) var native: LoomGlassSegmentedControl?
 
     override func commonInit() {

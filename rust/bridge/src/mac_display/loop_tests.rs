@@ -207,3 +207,34 @@ fn a_rasterized_vector_sends_a_prepared_shape_not_a_swift_layer() {
     assert_eq!(dot.style.args[5], 2.);
     assert!(!dot.path.as_slice().is_empty());
 }
+
+#[test]
+fn direct_svg_strokes_keep_their_geometry_as_the_page_samples_width_trim_and_dash_phase() {
+    let page = motion_tests::test_page(
+        r##"VStack {
+            Svg("""<svg viewBox="0 0 60 12"><path d="M0 6H60" fill="none" stroke="#ffffff"/></svg>""")
+                .frame(width: 60, height: 12).dash([5, 2]).keyframes(lineWidth: [2, 10], lineDashPhase: [0, 12],
+                    strokeStart: [0, 0.25], strokeEnd: [0.25, 0.75], curve: "linear", duration: 2)
+        }"##,
+    );
+    let start = crate::with_page_snapshot(page, |s| s.seconds).unwrap();
+    let mut presenter = Presenter::default();
+    presenter.direct_controls = true;
+    let mut sample = || {
+        let tree = crate::with_page_snapshot(page, |s| presenter.collect(s, 2., &mut None)).flatten().unwrap();
+        assert!(tree.nodes.iter().all(|(_, n)| n.style.kind != 12));
+        let paths: Vec<_> = tree.nodes.iter().map(|(_, n)| n).filter(|n| n.style.kind == 20 && n.style.flags & 8 != 0).collect();
+        let [path] = paths.as_slice() else { panic!("expected one stroke") };
+        let rows = path.path.as_slice();
+        assert_eq!(rows.iter().filter(|r| r[0] == 5.).map(|r| r[1]).collect::<Vec<_>>(), [5., 2.]);
+        (path.style.args, rows.to_vec())
+    };
+    let (first, shape) = sample();
+    later(page, start + 1.);
+    let (middle, later_shape) = sample();
+    assert_eq!(shape, later_shape);
+    for (actual, expected) in first[..4].iter().zip([2., 0., 0.25, 0.]).chain(middle[..4].iter().zip([6., 0.125, 0.5, 6.])) {
+        assert!((*actual - expected).abs() < 1e-5, "{first:?} {middle:?}");
+    }
+    assert!(crate::free(page));
+}

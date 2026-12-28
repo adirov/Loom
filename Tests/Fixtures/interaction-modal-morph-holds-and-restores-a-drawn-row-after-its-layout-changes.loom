@@ -1,0 +1,9 @@
+state offset = 0
+state title = "Balance"
+VStack(spacing: 0) {
+    HStack { Text("Another row"); Spacer() }
+        .frame(width: 140, height: 40).background(.blue).id("neighbor")
+    Spacer().frame(height: offset)
+    HStack { Text(title); Spacer() }
+        .frame(width: 140, height: 40).background(.red).cornerRadius(20).id("row")
+}

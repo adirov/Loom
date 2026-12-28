@@ -5,7 +5,7 @@ use super::{
 use crate::{
     layout::{
         legend::{self, Legend, Shown},
-        page::TextHost,
+        page::{PageLayout, TextHost},
     },
     model::{Frame, TableRange},
 };
@@ -33,17 +33,48 @@ pub(crate) fn measure(host: &mut impl TextHost) -> [f64; 8] {
     sizes
 }
 
+const DURATION: f64 = 1.35;
+
+fn title(width: f64) -> Frame {
+    Frame {
+        x: ((width - 140.) * 0.5).floor(),
+        y: 14.,
+        width: 140.,
+        height: 14.,
+    }
+}
+
+fn colors(dark: bool) -> (f64, f64, f64) {
+    if dark { (1., 0.07, 0.16) } else { (0., 0.06, 0.12) }
+}
+
+pub struct ChartSweep {
+    pub frame: Frame,
+    pub channel: f64,
+    pub base: f64,
+    pub shine: f64,
+    pub duration: f64,
+}
+
+impl PageLayout {
+    pub fn chart_sweep(&self, element: u32, first: Frame, (width, height): (f64, f64)) -> Option<ChartSweep> {
+        let animated = self.effects.get(&element)?.loading_chart? && !self.movers.is_calm;
+        let heading = title(width);
+        if first.width != heading.width || first.height != heading.height {
+            return None;
+        }
+        let (channel, base, shine) = colors(self.theme.dark);
+        Some(ChartSweep {
+            frame: Frame { x: first.x - heading.x, y: first.y - heading.y, width, height },
+            channel, base, shine,
+            duration: if animated { DURATION } else { 0. },
+        })
+    }
+}
+
 fn shapes(width: f64, legend: &Legend, sizes: &[f64; 8], mut add: impl FnMut(Frame, f64)) {
     let span = (width - 32.).max(40.);
-    add(
-        Frame {
-            x: ((width - 140.) * 0.5).floor(),
-            y: 14.,
-            width: 140.,
-            height: 14.,
-        },
-        7.,
-    );
+    add(title(width), 7.);
     let bar = ((span - 6. * 15.) / 16.).max(4.);
     let heights = [
         0.32, 0.52, 0.44, 0.72, 0.61, 0.85, 0.54, 0.68, 0.92, 0.64, 0.48, 0.77, 0.58, 0.83, 0.69,
@@ -86,11 +117,7 @@ fn shapes(width: f64, legend: &Legend, sizes: &[f64; 8], mut add: impl FnMut(Fra
 
 fn stop(at: f64, from: f64, to: f64, width: f64, phase: f64, dark: bool) -> (f64, [f64; 4]) {
     let intensity = (1. - (at * width / width - phase).abs() * 2.).max(0.);
-    let (channel, base, shine) = if dark {
-        (1., 0.07, 0.16)
-    } else {
-        (0., 0.06, 0.12)
-    };
+    let (channel, base, shine) = colors(dark);
     (
         (at - from) / (to - from),
         [channel, channel, channel, base + (shine - base) * intensity],
@@ -108,7 +135,7 @@ pub(super) fn draw(
     if !(frame.width > 1. && frame.height > 1.) {
         return;
     }
-    let phase = time.map_or(0.5, |t| -0.5 + 2. * ((t % 1.35) / 1.35));
+    let phase = time.map_or(0.5, |t| -0.5 + 2. * ((t % DURATION) / DURATION));
     shapes(frame.width, legend, sizes, |mut rect, radius| {
         let from = rect.x / frame.width;
         let to = (rect.x + rect.width) / frame.width;
@@ -143,7 +170,7 @@ pub(super) fn draw(
         pen.put(Step::Shade { shell, gradient });
     });
     if time.is_some() {
-        pen.again(FRAME);
+        pen.endless(FRAME);
     }
 }
 

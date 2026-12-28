@@ -277,15 +277,22 @@ impl Swaps {
         if matches!(watched, Watched::Children { .. }) {
             page.swapped_children(element, &mut children);
         }
+        let morph = page.text_morph(element);
+        if morph.is_some_and(|morph| !morph.streams) {
+            return None;
+        }
         let track = self.tracks.entry(id).or_insert_with(|| Track {
             drawn: true,
-            shown: watched.clone(),
+            shown: match (watched, page.text_morphs.leaving(element)) {
+                (Watched::Text { style, .. }, Some(text)) => Watched::Text { style: style.clone(), text: text.into() },
+                _ => watched.clone(),
+            },
             children: children.clone(),
             turn: 0,
             active: None,
         });
         track.drawn = true;
-        if page.text_morph(element).is_some_and(|morph| morph.streams) {
+        if morph.is_some() {
             (track.shown, track.active) = (watched.clone(), None);
         }
         let mirrored = page.layout.tree.n(element).has(bit::RTL);

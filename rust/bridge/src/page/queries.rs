@@ -2,7 +2,7 @@ use super::{PageHandle, find, frame::Writer, host, number};
 use loom_runtime::{controls::Point, layout::tree::Kind, session::Input};
 
 fn hosted_editor(kind: u8) -> bool {
-    matches!(Kind::from_code(kind), Some(Kind::TextField | Kind::SearchField | Kind::TokenField))
+    matches!(Kind::from_code(kind), Some(Kind::TextField | Kind::SearchField | Kind::TokenField | Kind::TimePicker | Kind::CodeField))
 }
 
 pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
@@ -32,7 +32,7 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
             let mut state = 0;
             for (at, _) in instances.iter().enumerate().filter(|(_, i)| wanted[usize::from(i.kind)]) {
                 if super::media_slots::is_layer(snapshot.session, at) { continue }
-                if !super::media_slots::is_slot(snapshot.session, at) { state = 1; break }
+                if !super::media_slots::is_slot(&snapshot, at) { state = 1; break }
                 state = 3;
             }
             w.byte(if field { 2 } else { state })?;
@@ -140,6 +140,13 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
                 w.floats(&[shield.area.x, shield.area.y, shield.area.width, shield.area.height])?;
             }
         }
+        [Input::Text("textureSource"), Input::Text(name), Input::Text(consumer)] => {
+            let layout = page.snapshot().ok()?.layout;
+            let element = |id| layout.element(page.named_instance(id)? as usize);
+            let reader = if consumer.is_empty() { u32::MAX } else { element(consumer)? };
+            let source = layout.texture_source(reader, name)?;
+            w.byte(u8::from(source != element(name)? || !layout.layout.tree.is_live(source)))?;
+        }
         [Input::Text("namedLayer"), Input::Text(name)] => {
             let at = page.named_instance(name)? as usize;
             let items = page.snapshot().ok()?.session.instances();
@@ -182,9 +189,9 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
         [Input::Text("presentMoves"), Input::Bool(throughout)] => {
             live.moves.present(page, throughout, &mut w)?;
         }
-        [Input::Text("searchField"), x, y] => {
+        [Input::Text("fieldAt"), Input::Int(kind), x, y] => {
             let point = Point { x: number(x)?, y: number(y)? };
-            w.put(&page.search_field_at(point).ok()??.to_le_bytes())?;
+            w.put(&page.field_at(u8::try_from(kind).ok()?, point).ok()??.to_le_bytes())?;
         }
         [Input::Text("hitIDs"), x, y] => {
             let mut hits = Vec::new();
@@ -292,6 +299,23 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
             let item = snapshot.session.instances().get(hit.instance as usize)?;
             w.u32(item.node.0)?;
             w.floats(&[hit.point.x, hit.point.y])?;
+        }
+        [Input::Text("textLeaf"), Input::Int(node), Input::Text(id), Input::Int(row)] => {
+            let at = if id.is_empty() {
+                resolve(page, node, row.wrapping_add(1).wrapping_shl(12))?
+            } else {
+                page.named_instance(id)?
+            };
+            let snapshot = page.snapshot().ok()?;
+            let item = snapshot.session.instances().get(at as usize)?;
+            if i64::from(item.node.0) != node || Kind::from_code(item.kind) != Some(Kind::Text) {
+                return None;
+            }
+            let element = snapshot.layout.element(at as usize)?;
+            let mut bytes = Vec::new();
+            host::element_into(&snapshot, at, &mut bytes)?;
+            w.floats(&[snapshot.layout.text_frame_in_page(element).width])?;
+            w.put(&bytes)?;
         }
         [Input::Text("inputTarget"), Input::Int(index), Input::Int(identity)] => {
             let at = u32::try_from(index).ok()?;
@@ -629,6 +653,11 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
             let frames = props.iter().rev().find(|p| p.key == host::KEYFRAMES_KEY)?;
             w.value(session.values(), frames.value, 0)?;
         }
+        [Input::Text("lentRow"), Input::Text(name)] => {
+            let at = page.named_instance(name)?;
+            let frame = page.inspected_frame(at).ok()?;
+            write_lent_target(page, at, frame, &mut w)?;
+        }
         [Input::Text("lentRow"), Input::Int(node), Input::Int(name)] => {
             let at = resolve(page, node, name)?;
             write_lent_row(page, at, &mut w)?;
@@ -687,6 +716,10 @@ fn direction(node: &loom_runtime::layout::tree::Node) -> u8 {
 
 fn write_lent_row(page: &mut loom_runtime::page::Page<'_>, at: u32, w: &mut Writer) -> Option<()> {
     let frame = page.control_frame(at).ok()?;
+    write_lent_target(page, at, frame, w)
+}
+
+fn write_lent_target(page: &loom_runtime::page::Page<'_>, at: u32, frame: loom_runtime::model::Frame, w: &mut Writer) -> Option<()> {
     let snapshot = page.snapshot().ok()?;
     let session = snapshot.session;
     let items = session.instances();
@@ -742,12 +775,52 @@ mod tests {
     use crate::page::motion_tests::test_page;
 
     #[test]
-    fn token_fields_share_the_hosted_editor_order_and_locals() {
+    fn native_editor_hover_keeps_the_page_cursor_and_platform_press() {
+        use loom_runtime::controls::page::PointerRoute;
+        let id = test_page(r#"state q = ""
+SearchField("Search", text: $q).fillWidth().fillHeight()"#);
+        let handle = find::<PageHandle>(id).unwrap();
+        {
+            let mut guard = handle.lock().unwrap();
+            let page = &mut guard.as_mut().unwrap().page;
+            let inside = Point { x: 10., y: 10. };
+            assert!(page.pointer_route(inside, false).unwrap() == PointerRoute::Page);
+            assert_eq!(page.cursor_at(inside, true).unwrap(), Some("iBeam"));
+            assert!(page.pointer_route(inside, true).unwrap() == PointerRoute::Platform);
+        }
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn page_hover_follows_depth_order_and_source_order_on_ties() {
+        use loom_runtime::controls::page::PointerRoute;
+        for (z, expected) in [(1, "pointingHand"), (0, "resizeLeftRight")] {
+            let id = test_page(&format!(r#"meta hitTestDepthContainer = "root"
+ZStack {{
+    Rect().fillWidth().fillHeight().cursor("pointingHand").zIndex({z})
+    Rect().fillWidth().fillHeight().cursor("resizeLeftRight")
+}}.fillWidth().fillHeight().id("root")"#));
+            let handle = find::<PageHandle>(id).unwrap();
+            {
+                let mut guard = handle.lock().unwrap();
+                let page = &mut guard.as_mut().unwrap().page;
+                let inside = Point { x: 10., y: 10. };
+                assert!(page.pointer_route(inside, false).unwrap() == PointerRoute::Page);
+                assert_eq!(page.cursor_at(inside, true).unwrap(), Some(expected));
+            }
+            assert!(crate::free(id));
+        }
+    }
+
+    #[test]
+    fn token_time_and_code_fields_share_the_hosted_editor_order_and_locals() {
         let id = test_page(r#"state q = ""
 VStack {
     SearchField("Search", text: $q)
     for label in ["A", "B"] key label { TokenField(label, text: $q, tokens: []).frame(width: 180) }
     TextField("Plain", text: $q)
+    TimePicker(time: ["hours": 12, "minutes": 5, "seconds": nil])
+    CodeField(count: 5).secretField("auth")
 }"#);
         let handle = find::<PageHandle>(id).unwrap();
         let mut order = Vec::new();
@@ -756,7 +829,7 @@ VStack {
             let guard = handle.lock().unwrap();
             let session = guard.as_ref().unwrap().page.snapshot().unwrap().session;
             for (index, item) in session.instances().iter().enumerate() {
-                if matches!(Kind::from_code(item.kind), Some(Kind::TextField | Kind::SearchField | Kind::TokenField)) {
+                if matches!(Kind::from_code(item.kind), Some(Kind::TextField | Kind::SearchField | Kind::TokenField | Kind::TimePicker | Kind::CodeField)) {
                     order.extend_from_slice(&item.identity.0.to_le_bytes());
                 }
                 if item.kind == Kind::TokenField as u8 {
@@ -808,6 +881,27 @@ ScrollView {
     }
 
     #[test]
+    fn shader_texture_checks_the_named_layer_and_its_branch() {
+        let id = test_page(r#"VStack {
+            Rect().frame(width: 8, height: 8).id("art")
+            ZStack { Rect().id("hidden") }.hidden(true)
+            ZStack { Rect().preventsCapture() }.id("protected")
+            ZStack { Rect().id("reader") }.id("around")
+        }"#);
+        let allowed = |source, consumer| {
+            query(id, &[Input::Text("textureSource"), Input::Text(source), Input::Text(consumer)]) == Some(vec![0])
+        };
+        assert!(allowed("art", "reader"));
+        assert!(allowed("art", ""));
+        for source in ["missing", "hidden", "protected", "reader", "around"] {
+            assert!(!allowed(source, "reader"), "{source}");
+        }
+        assert!(!allowed("reader", "around"));
+        assert!(!allowed("art", "unknown"));
+        assert!(crate::free(id));
+    }
+
+    #[test]
     fn named_queries_follow_display_geometry_and_visibility() {
         let id = test_page(r#"ZStack {
             Rect().frame(width: 60, height: 20).id("child")
@@ -823,6 +917,10 @@ ScrollView {
             }
             let rect = |name| query(id, &[Input::Text("rect"), Input::Text(name), Input::Bool(true)]);
             let frame = rect("child").unwrap();
+            let lend = |name| query(id, &[Input::Text("lentRow"), Input::Text(name)]);
+            let target = lend("child").unwrap();
+            assert_eq!(&target[17..49], frame.as_slice());
+            assert!(lend("unknown").is_none());
             assert_eq!(f64::from_le_bytes(frame[16..24].try_into().unwrap()), 30.);
             assert_eq!(f64::from_le_bytes(frame[24..32].try_into().unwrap()), 10.);
             assert!(rect("hidden").is_none());
@@ -869,6 +967,26 @@ Rect().frame(width: 80, height: 40).onTap { hits += 1 }"#);
     assert_eq!(hit(true, false, Input::Null, false, true).unwrap(), b"iBeam");
     assert_eq!(hit(true, false, Input::Text("iBeam"), true, true).unwrap(), b"iBeam");
     assert_eq!(hit(true, true, Input::Text("iBeam"), false, true).unwrap(), b"pointingHand");
+    assert!(crate::free(id));
+}
+
+#[test]
+fn text_leaf_respects_the_requested_node_and_current_display_name() {
+    let document = super::motion_tests::test_document(r#"VStack { Text("alpha").id("first"); Text("beta") }"#);
+    let hex: String = document.iter().map(|byte| format!("{byte:02x}")).collect();
+    let id = host::tests::hosted(&hex, 1);
+    let (first, next) = {
+        let handle = find::<PageHandle>(id).unwrap();
+        let guard = handle.try_lock().unwrap();
+        let snapshot = guard.as_ref().unwrap().page.snapshot().unwrap();
+        let mut text = snapshot.session.instances().iter().filter(|i| i.kind == Kind::Text as u8);
+        (i64::from(text.next().unwrap().node.0), i64::from(text.next().unwrap().node.0))
+    };
+    let read = |node, name| query(id, &[Input::Text("textLeaf"), Input::Int(node), Input::Text(name), Input::Int(-1)]);
+    assert!(read(first, "first").unwrap().windows(5).any(|s| s == b"alpha"));
+    assert!(read(next, "").unwrap().windows(4).any(|s| s == b"beta"));
+    assert!(read(next, "first").is_none());
+    assert!(read(first, "missing").is_none());
     assert!(crate::free(id));
 }
 

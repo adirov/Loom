@@ -74,6 +74,34 @@ final class RustHostedPageTests: XCTestCase {
         }
     }
 
+    func testAScreenReaderHearsAndUsesARustPageAsASwiftPage() throws {
+        let source = """
+        state count = 0
+        state log = ""
+        state on = false
+        state rows = ["One", "Two"]
+        state level = 2.0
+        VStack(spacing: 4) {
+            HStack { Text("Night") Toggle(isOn: $on).padding(5).rotation(30) }.rotation(30)
+            Text(log).onTap { log = log + "t" }.accessibility("Log", value: log)
+            for row in rows key row { Text(row).accessibilityAction("Open") { log = log + row } }.onMove { rows = ["Two", "One"] }
+            Slider(value: $level, min: 0, max: 10).frame(width: 120, height: 20).accessibility("Level")
+        }
+        """
+        let steps: [(String, Access.Action, Double)] = [("Log", .press, 0), ("Night", .press, 0), ("", .press, 0), ("Two", .named, 1), ("One", .named, 0), ("Level", .increment, 0), ("Level", .edit, 7)]
+        try compare { rust in
+            let screen = try open(source, size)
+            var heard: [String] = []
+            for (label, action, value) in [("", .focus, 0)] + steps {
+                screen.accessNodes().first { $0.label == label }.map { screen.perform($0, action, value: value, text: "") }
+                _ = try pictureData(screen, steps: [.wait(1)])
+                XCTAssertEqual(screen.accessNodes().allSatisfy { $0.owner is RustHostedPage }, rust)
+                heard += screen.accessNodes().map { "\($0.role) \($0.label) \($0.value) \($0.flags) \($0.names) \($0.frame.applying(.init(scaleX: 100, y: 100)).integral)" }
+            }
+            return (Data(heard.joined(separator: "\n").utf8), [screen], 0)
+        }
+    }
+
     func testTwoRustPagesInOnePageEachKeepTheirPlaceUnderSwiftGlass() throws {
         let source = """
         ZStack {

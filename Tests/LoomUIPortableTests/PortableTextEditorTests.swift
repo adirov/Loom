@@ -434,6 +434,54 @@ final class PortableTextEditorTests: XCTestCase {
     }
     #endif
 
+    func testTheSelectionCoversALetterExactlyWhenItIsSelectedWhereDirectionsMix() {
+        for text in ["we met דוד ורות today", "שלום we met ורות", "שלום 2026 עולם abc", "abc שלום\ndef", "שלום abc\nעולם def"] {
+            editor.setAttributedText(NSAttributedString(string: text, attributes: editor.typingAttributes))
+            let letters = (0..<editor.length).filter { (text as NSString).character(at: $0) != 10 }.map { ($0, editor.lines.segments(of: NSRange(location: $0, length: 1))[0].bounds) }
+            var wrong: [String] = []
+            for start in 0..<editor.length {
+                for end in start + 1...editor.length {
+                    editor.select(NSRange(location: start, length: end - start))
+                    for (unit, box) in letters where editor.pointInSelection(CGPoint(x: box.midX + editor.textInset.width, y: box.midY + editor.textOriginY)) != (start..<end).contains(unit) {
+                        wrong.append("\(start)..<\(end) unit \(unit)")
+                    }
+                }
+            }
+            XCTAssertEqual(Array(wrong.prefix(5)), [], "\(text): \(wrong.count) wrong")
+        }
+    }
+
+    func testTheSelectionOfLatinTextKeepsItsRectanglesWhereALineWraps() {
+        let text = "one two three" + String(repeating: " ", count: 40) + "four five six seven eight nine ten eleven twelve thirteen"
+        editor.setAttributedText(NSAttributedString(string: text, attributes: editor.typingAttributes))
+        for start in 0..<editor.length {
+            for end in start + 1...editor.length {
+                editor.select(NSRange(location: start, length: end - start))
+                let rects = editor.selectionRects().map { [$0.minX, $0.maxX, $0.minY] }.flatMap { $0 }
+                let before = editor.lines.segments(of: editor.selection).flatMap { [$0.bounds.minX + editor.textInset.width, ($0.continues ? $0.line.maxX : $0.bounds.maxX) + editor.textInset.width, $0.line.minY + editor.textOriginY] }
+                guard rects.count == before.count, zip(rects, before).allSatisfy({ abs($0 - $1) < 0.001 }) else { return XCTFail("\(start)..<\(end) \(rects) \(before)") }
+            }
+        }
+    }
+
+    func testAClickPutsTheCaretBesideTheLetterWhereDirectionsMeet() {
+        for text in ["we met דוד ורות today", "שלום we met ורות", "שלום 2026 עולם abc", "abc שלום def", "one two three four five six שלום עולם seven eight nine ten טוב"] {
+            editor.setAttributedText(NSAttributedString(string: text, attributes: editor.typingAttributes))
+            for index in 0..<editor.length where (text as NSString).character(at: index) != 32 {
+                let box = editor.lines.segments(of: NSRange(location: index, length: 1))[0].bounds.offsetBy(dx: editor.textInset.width, dy: editor.textOriginY)
+                for x in [box.minX + box.width * 0.2, box.maxX - box.width * 0.2] {
+                    let point = CGPoint(x: x, y: box.midY), found = editor.index(at: point), upstream = editor.hitIsUpstream(point, found)
+                    let caret = editor.caretRectInContainer(at: found, upstream: upstream).offsetBy(dx: editor.textInset.width, dy: editor.textOriginY)
+                    XCTAssertLessThanOrEqual(abs(caret.midX - x), box.width * 0.5 + 1, "\(text) \(index) \(x - box.minX)")
+                    XCTAssertEqual(caret.midY, box.midY, accuracy: 2, "\(text) \(index) \(x - box.minX)")
+                }
+            }
+        }
+        editor.setAttributedText(NSAttributedString(string: "hello\n", attributes: editor.typingAttributes))
+        let below = CGPoint(x: 150, y: editor.caretRect(at: 6).midY)
+        XCTAssertEqual([editor.index(at: below), editor.hitIsUpstream(below, 6) ? 1 : 0], [6, 0])
+    }
+
     func testTheViewShowsTextSelectionAndCaret() throws {
         XCTAssertNil(drawn)
         XCTAssertEqual(shapes.map(\.frame), [editor.caretRect(at: 0)])

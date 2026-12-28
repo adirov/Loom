@@ -6,12 +6,23 @@ pub(super) struct Order {
     raw: Value,
     keys: Value,
     pub seen: bool,
+    is_held: bool,
 }
 
 impl Order {
     pub(super) fn sweep(&mut self, sweep: &mut crate::values::Sweep<'_>) {
         self.raw = sweep.value(self.raw);
         self.keys = sweep.value(self.keys);
+    }
+}
+
+impl Session<'_> {
+    pub(crate) fn display_order(&self, list: InstanceId) -> Option<&[u32]> {
+        self.frame.orders.get(&list).map(|order| order.indices.as_slice())
+    }
+
+    pub(crate) fn release_order(&mut self) {
+        self.frame.orders.values_mut().for_each(|order| order.is_held = false);
     }
 }
 
@@ -53,8 +64,10 @@ impl Turn<'_, '_> {
             self.state.orders.insert(id, order);
         }
         for event in events {
-            let Event::Move { instance, from, to } = *event else {
-                continue;
+            let (instance, from, to, is_held) = match *event {
+                Event::Move { instance, from, to } => (instance, from, to, false),
+                Event::Reorder { instance, from, to } => (instance, from, to, true),
+                _ => continue,
             };
             let list = old
                 .instances
@@ -101,6 +114,7 @@ impl Turn<'_, '_> {
                         keys,
                         indices: (0..count).collect(),
                         seen: false,
+                        is_held,
                     },
                 );
             }
@@ -109,6 +123,7 @@ impl Turn<'_, '_> {
                 .orders
                 .get_mut(&id)
                 .ok_or(Error::InvalidReference)?;
+            order.is_held = is_held;
             let (from, to) = (from as usize, to as usize);
             if from >= order.indices.len() || to >= order.indices.len() || from == to {
                 return Err(Error::InvalidReference);
@@ -144,7 +159,7 @@ impl Turn<'_, '_> {
             return Ok((items, count));
         };
         if order.indices.len() != count as usize
-            || (order.raw != raw && !self.values().equivalent(order.raw, raw)?)
+            || (!order.is_held && order.raw != raw && !self.values().equivalent(order.raw, raw)?)
         {
             return Ok((items, count));
         }

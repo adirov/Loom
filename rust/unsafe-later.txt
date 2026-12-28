@@ -1,2 +1,1 @@
-4 | bridge/src/mac_display/border.rs | move the Core Animation exports into the shared generated border
 4 | tools/src/process_clock.rs | read the platform process CPU clock without dependencies

@@ -1,0 +1,36 @@
+state card = ["#d94a4a", "#4a90d9", "#3fa35b", "#c98a2b"]
+state held = ["#8a5bd1", "#2ba5a5", "#a54f7b"]
+state cells = ["#101112", "#202122", "#303132", "#404142", "#505152"]
+state chips = ["#112233", "#223344", "#334455", "#445566", "#556677", "#667788"]
+state log = ""
+
+func moved(l, from, to) {
+    let rest = slice(l, 0, from) + slice(l, from + 1, count(l))
+    return slice(rest, 0, to) + [l[from]] + slice(rest, to, count(rest))
+}
+
+ZStack {
+VStack(spacing: 10) {
+    HStack(alignment: .top, spacing: 10) {
+        VStack(spacing: 0) {
+            for c in card key c { VStack(spacing: 0) { ZStack { }.frame(width: 135, height: 30).background(c); Divider() } }
+                .onMove { card = moved(card, from, to); log = log + "card \(from)>\(to) " }
+        }.background("#ffffff").cornerRadius(12).clip()
+        VStack(spacing: 4) {
+            for c in held key c { ZStack { }.frame(width: 135, height: 30).background(c) }
+                .onMove(hold: true) { held = moved(held, from, to); log = log + "held \(from)>\(to) " }
+        }
+    }
+    Grid(columns: 3, spacing: 6, rowSpacing: 6) {
+        for c in cells key c { ZStack { }.frame(width: 80, height: 30).background(c) }
+            .onMove { cells = moved(cells, from, to); log = log + "cells \(from)>\(to) " }
+    }
+    ScrollView(.horizontal) {
+        HStack(spacing: 8) {
+            for c in chips key c { ZStack { }.frame(width: 60, height: 30).background(c) }
+                .onMove { chips = moved(chips, from, to); log = log + "chips \(from)>\(to) " }
+        }
+    }.frame(height: 30)
+    Text(log).frame(height: 20)
+}.padding(10).background("#e8eef8").frame(width: 300, height: 300, alignment: .top)
+}.frame(width: 300, height: 300).background("#dfe7f2")

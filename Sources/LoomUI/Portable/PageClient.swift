@@ -365,7 +365,7 @@ public extension LoomListHost {
             #if os(macOS) && !LOOM_PORTABLE
             if let part, root.showsRustRows {
                 part.renderObject = LoomRustPage.BorrowedLayer(row, part: part)
-                part.adoptSlot(part.frameInRoot(from: part.frame, pose: root.drawnPose), under: nil)
+                part.adoptSlot(root.drawnFrameInRoot(part), under: nil)
             }
             #endif
             return part

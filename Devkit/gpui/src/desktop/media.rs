@@ -1186,6 +1186,10 @@ pub mod tests {
     const SAMPLE_PNG: &[u8] = include_bytes!("../../../media/fixtures/sample.png");
     static TEST_LOCK: Mutex<()> = Mutex::new(());
 
+    pub fn take_painted(id: u32) -> bool {
+        STORE.with_borrow_mut(|s| std::mem::take(&mut s.items[id as usize - 1].painted))
+    }
+
     pub fn exclusive() -> std::sync::MutexGuard<'static, ()> {
         TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner())
     }

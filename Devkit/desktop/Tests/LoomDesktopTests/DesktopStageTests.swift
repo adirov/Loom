@@ -3690,16 +3690,20 @@ final class DesktopStageTests: LayerWindowTestCase {
     func testALetterTypedWithoutAFieldIsAKeyOfTheWindow() throws {
         try show(LoomView(document: try LoomCompiler.compile("Rect()"), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 80), trust: .app))
         var heard: [String] = []
-        let monitor = LoomPortableInput.shared.monitor([.keyDown]) { event in
+        let monitor = LoomPortableInput.shared.monitor([.keyDown, .keyUp]) { event in
             heard.append("\(event.keyCode) \(event.characters ?? "") \(event.eventModifiers.contains(.shift)) \(event.isARepeat)")
             return event.characters != "h"
         }
+        defer { DesktopStage.letterKey = { loom_host_letter_key() } }
         XCTAssertTrue(stage.takesText(0, session: 0, text: "g"))
         XCTAssertTrue(stage.takesText(9, session: 0, text: "G"))
         XCTAssertFalse(stage.takesText(0, session: 0, text: "h"))
         for text in ["@", "🙂"] { XCTAssertTrue(stage.takesText(0, session: 0, text: text)) }
         XCTAssertFalse(stage.takesText(1, session: 0, text: "g"))
-        XCTAssertEqual(heard, ["5 g false false", "5 G true true", "4 h false false"] + ["@", "🙂"].map { "\(LoomKeyNames.otherLetter) \($0) false false" })
+        DesktopStage.letterKey = { Unicode.Scalar("f").value }
+        XCTAssertTrue(stage.takesText(0, session: 0, text: "А"))
+        XCTAssertTrue(stage.offersKeyUp("а"))
+        XCTAssertEqual(heard, ["5 g false false", "5 G true true", "4 h false false"] + ["@", "🙂"].map { "\(LoomKeyNames.otherLetter) \($0) false false" } + ["3 А true false", "3 а true false"])
         monitor.cancel()
     }
 

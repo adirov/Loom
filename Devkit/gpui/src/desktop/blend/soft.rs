@@ -307,6 +307,10 @@ impl Look for Painted {
 }
 
 impl Look for Pattern {
+    fn travels(&self) -> bool {
+        true
+    }
+
     fn bounds(&self) -> Bounds<Pixels> {
         self.bounds
     }

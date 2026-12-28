@@ -4,9 +4,7 @@ import XCTest
 
 final class TextEditorKeysTests: XCTestCase {
     private func command(_ name: String, _ modifiers: LoomModifierFlags = [], on platform: LoomSystem) -> String? {
-        let event = InputEventStub()
-        event.eventModifiers = modifiers
-        event.keyCode = LoomKeyNames.code(of: name) ?? 0
+        let event = InputEventStub(.keyDown, key: LoomKeyNames.code(of: name) ?? 0, modifiers: modifiers)
         if name.count == 1 { event.charactersIgnoringModifiers = name }
         return TextEditorKeys.command(for: event, on: platform)
     }

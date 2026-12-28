@@ -5,21 +5,14 @@ import XCTest
 @testable import LoomUI
 
 private final class IconSource: LoomImageSource {
-    struct Load {
-        let name: String
-        let size: CGSize
-        let scale: CGFloat
-        let update: (CGImage?, Bool) -> Void
-    }
-
-    var loads: [Load] = []
+    var loads: [FakeImageSource.Load] = []
     var cancelled: [String] = []
     var live = 0
 
     func handles(_ name: String) -> Bool { name.hasPrefix("icon:") }
 
     func loadImage(_ name: String, size: CGSize, scale: CGFloat, update: @escaping (CGImage?, Bool) -> Void) -> LoomImageRequest? {
-        loads.append(Load(name: name, size: size, scale: scale, update: update))
+        loads.append(.init(name: name, size: size, scale: scale, update: update))
         live += 1
         return LoomImageRequest { [weak self] in
             self?.cancelled.append(name)

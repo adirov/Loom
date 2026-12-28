@@ -1,0 +1,5 @@
+state outer = 0
+state inner = 0
+VStack {
+    Rect().frame(width: 200, height: 40).disabled(true).onSwipe { inner += direction }.id("row")
+}.onSwipe { outer += direction }

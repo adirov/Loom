@@ -80,9 +80,8 @@ final class GlideTests: ScreenTestCase {
         XCTAssertFalse(screen.glide(point, dx: 0, dy: 0))
         XCTAssertFalse(screen.glide(point, dx: 0, dy: 0))
         let fingers = ["wheel began/ false"] + Array(repeating: "wheel changed/ false", count: 3) + ["wheel ended/ false"], inertia = ["wheel /began true", "wheel /changed true", "wheel /ended true"]
-        XCTAssertEqual(events, fingers + inertia)
+        XCTAssertEqual(take(), fingers + inertia)
         XCTAssertEqual(offset(screen, "list"), 140)
-        events = []
         XCTAssertFalse(flick(screen, dy: -40))
         XCTAssertEqual(glide(screen, dy: -10, steps: 2), 2)
         XCTAssertFalse(flick(screen, dy: -40))
@@ -288,7 +287,7 @@ final class GlideTests: ScreenTestCase {
         """
         for (dx, page) in [(-30.0, ["page 1"]), (-3, []), (30, [])] {
             let screen = try open(source)
-            events = []
+            XCTAssertFalse(screen.scrolls(at: point))
             XCTAssertEqual(flick(screen, dx: dx), dx < 0)
             XCTAssertEqual(events, page)
             XCTAssertFalse(screen.glide(point, dx: dx, dy: 0))

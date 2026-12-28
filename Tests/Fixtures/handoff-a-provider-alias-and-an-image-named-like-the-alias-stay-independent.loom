@@ -1,0 +1,10 @@
+state swap = false
+VStack {
+    if swap {
+        Image("item:1@b").frame(width: 48, height: 48).id("alias")
+        Image("item:1").frame(width: 48, height: 48).id("raw")
+    } else {
+        Image("item:1@a").frame(width: 32, height: 32)
+        Image("item:1").frame(width: 32, height: 32)
+    }
+}

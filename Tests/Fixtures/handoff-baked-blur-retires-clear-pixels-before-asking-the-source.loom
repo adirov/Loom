@@ -1,0 +1,4 @@
+state radius = 0
+VStack {
+    Image("item:1").frame(width: 40, height: 40).blur(radius)
+}

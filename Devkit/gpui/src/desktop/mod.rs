@@ -173,6 +173,7 @@ mod window_handle;
 mod window_icon;
 #[cfg(target_os = "windows")]
 mod windows_microphone;
+mod wheel_press;
 mod wm;
 #[cfg(target_os = "windows")]
 mod workspace;

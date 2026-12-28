@@ -1,0 +1,5 @@
+VStack(alignment: .leading, spacing: 4) {
+    Rect().frame(width: 36, height: 36).glass(radius: 999).id("glass")
+    Rect().frame(width: 60, height: 30).fill(.red).cornerRadius(8).id("rounded")
+    Rect().frame(width: 40, height: 20).fill(.blue).cornerRadius(6).clip().id("clipped")
+}

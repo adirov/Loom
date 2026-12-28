@@ -6,26 +6,22 @@ use super::{
     module_overrides::Compiler,
 };
 use loom_compiler::{Document, Options, Prelude, Trust, libraries::Libraries};
+use super::checks::{LibraryCheck, ScreenContract, Sensitivity};
 use std::collections::BTreeMap;
 
 /// `LoomCompilation.document` over `loom_compiler::compile`, with the standard libraries.
 pub struct LoomCompiler {
     pub libraries: Libraries,
+    /// The functions a screen change may not call (the compiler keeps no such mark).
+    pub sensitive: BTreeMap<String, Sensitivity>,
 }
 
 impl Default for LoomCompiler {
     fn default() -> Self {
         Self {
             libraries: Libraries::standard(),
+            sensitive: BTreeMap::new(),
         }
-    }
-}
-
-fn trust_name(trust: Trust) -> &'static str {
-    match trust {
-        Trust::Untrusted => "untrusted",
-        Trust::User => "user",
-        Trust::App => "app",
     }
 }
 
@@ -63,20 +59,23 @@ impl Compiler for LoomCompiler {
             .map_err(|e| fail(e.to_string()))
     }
 
-    fn violation(&self, doc: &Document, trust: Trust, _refuses_sensitive: bool) -> Option<String> {
-        for name in &doc.functions {
-            let Some(function) = self.libraries.function(name) else {
-                return Some(format!("unknown function {name}"));
-            };
-            if trust < function.access {
-                return Some(format!(
-                    "{name} needs {} access; this screen is {}",
-                    trust_name(function.access),
-                    trust_name(trust)
-                ));
-            }
+    fn violation(&self, doc: &Document, trust: Trust, refuses_sensitive: bool) -> Option<String> {
+        LibraryCheck {
+            libraries: &self.libraries,
+            sensitive: &self.sensitive,
+            refuses_sensitive,
         }
-        None
+        .violation(doc, trust)
+    }
+
+    fn accepts(&self, bundled: &Document, candidate: &Document) -> bool {
+        ScreenContract::new(bundled).accepts(&ScreenContract::new(candidate))
+    }
+
+    fn keep_identity(&self, mut candidate: Document, bundled: &Document) -> Document {
+        candidate.meta = bundled.meta.clone();
+        candidate.title = bundled.title.clone();
+        candidate
     }
 
     fn state_names(&self, doc: &Document) -> Vec<String> {
@@ -84,13 +83,7 @@ impl Compiler for LoomCompiler {
     }
 
     fn is_sensitive(&self, doc: &Document) -> bool {
-        use loom_compiler::Value;
-        match doc.meta.get("sensitive") {
-            Some(Value::Bool(flag)) => *flag,
-            Some(Value::Int(number)) => *number != 0,
-            Some(Value::String(text)) => !text.is_empty(),
-            _ => false,
-        }
+        doc.meta.get("sensitive").is_some_and(|value| value.is_truthy())
     }
 
     fn libraries(&self, _refuses_sensitive: bool) -> BTreeMap<String, String> {

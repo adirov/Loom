@@ -333,11 +333,27 @@ fn shade_holds(sector: Sector, angle: f64, distance: f64, reach: f64) -> bool {
     })
 }
 
+pub struct PieRing {
+    pub sector: Sector,
+    pub stops: [(f64, Rgba); 5],
+    pub stroke: Rgba,
+    pub width: f64,
+}
+
 impl Command {
     pub fn pie_labels<'a>(
         &self,
         page: &'a PageLayout,
         scene: &'a super::Scene,
+    ) -> Option<PieLabels<'a>> {
+        self.pie_layers(page, scene, |_| {})
+    }
+
+    pub fn pie_layers<'a>(
+        &self,
+        page: &'a PageLayout,
+        scene: &'a super::Scene,
+        mut ring: impl FnMut(PieRing),
     ) -> Option<PieLabels<'a>> {
         let Step::Control {
             kind: Kind::PieChart,
@@ -355,6 +371,16 @@ impl Command {
         let (sectors, total) = layout.sectors(&pie.items, motion.count.counts(), |i| {
             motion.hover.shrink(i, hover_frame)
         });
+        for &sector in &sectors {
+            let color = page.theme.color(pie.items.get(sector.index)?.look.ink, "accent");
+            let dark = super::theme::shaded(color, SHADE_BRIGHTNESS);
+            ring(PieRing {
+                sector,
+                stops: SHADE_STOPS.map(|(at, amount)| (at, if amount > 0. { dark } else { color })),
+                stroke: page.theme.color(paint.border_ink, "background"),
+                width: pie.width,
+            });
+        }
         let particles = sectors
             .iter()
             .filter_map(|&sector| {

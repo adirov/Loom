@@ -222,7 +222,8 @@ impl PageLayout {
 
     pub(super) fn kept_elements_into(&self, kept: &mut Vec<u32>) {
         kept.clear();
-        for &id in &self.flights.kept {
+        let dragged = self.row_drag.as_deref().map(|drag| drag.id());
+        for &id in self.flights.kept.iter().chain(&dragged) {
             let mut e = self.live(id).unwrap_or(NIL);
             while e != NIL && !kept.contains(&e) {
                 kept.push(e);

@@ -1685,7 +1685,7 @@ impl<'a> KeptRows<'a> {
         let snapshot = self.page.step(&[], &[Scroll { instance, distance }], self.surface, &mut self.host).unwrap();
         let scene = self.native.proof_scene(&snapshot).unwrap();
         let asked = HOST_IMAGES.with_borrow(|host| host.asked) - before;
-        let screen = Surface { width: 100., height: 200., scale: 1., effects: false };
+        let screen = Surface { width: 100., height: 200., scale: self.surface.grid.backing as f32, effects: false };
         self.presenter.update(screen, scene.revision(), scene.frame()).unwrap();
         let shown = self.presenter.scene.as_ref().unwrap().items().iter().filter_map(|item| match &item.shape {
             Shape::Image(draw) => Some(draw.data.id),
@@ -1700,7 +1700,11 @@ fn live_host_images() -> usize {
 }
 
 fn kept_rows_page() -> Vec<u8> {
-    let hex = include_str!("../runtime/tests/fixtures/kept-symbols.txt").trim();
+    kept_page(include_str!("../runtime/tests/fixtures/kept-symbols.txt"))
+}
+
+fn kept_page(hex: &str) -> Vec<u8> {
+    let hex = hex.trim();
     (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect()
 }
 
@@ -1721,6 +1725,30 @@ fn rows_that_only_move_keep_their_symbol() {
         assert!(asked <= 3, "{asked} pictures looked up again");
         assert_eq!(shown, first);
     }
+    media::named_pictures::loom_host_page_image_source(None);
+}
+
+#[test]
+fn rows_that_only_move_are_drawn_from_the_frame_before() {
+    let _guard = media::tests::exclusive();
+    let bytes = kept_rows_page();
+    let mut rows = KeptRows::open(&bytes, 0);
+    let first = [0., 5., 5.].map(|distance| {
+        rows.scroll(distance);
+        rows.presenter.rows[0].replayed()
+    });
+    assert_eq!(first, [0; 3]);
+    for distance in [5., -5., 0.4, 5.] {
+        rows.scroll(distance);
+        let replayed = rows.presenter.rows[0].replayed();
+        assert!(replayed >= 3, "{replayed} rows are drawn from the frame before");
+    }
+    rows.surface.grid.backing = 2.;
+    let sharp = [5., 5., 5.].map(|distance| {
+        rows.scroll(distance);
+        rows.presenter.rows[0].replayed() >= 3
+    });
+    assert_eq!(sharp, [false, false, true]);
     media::named_pictures::loom_host_page_image_source(None);
 }
 
@@ -1746,12 +1774,14 @@ fn a_kept_page_looks_like_a_page_that_is_prepared_again() {
     let _guard = media::tests::exclusive();
     HOST_IMAGES.set(HostImages::default());
     let picture = shared_image(90);
-    let [cuts, exits, symbols] = [
+    let [cuts, exits, scaled, bubbles, symbols] = [
         include_str!("../runtime/tests/fixtures/scene-cuts.txt"),
         include_str!("../runtime/tests/fixtures/scene-exits.txt"),
+        include_str!("../runtime/tests/fixtures/kept-scaled.txt"),
+        include_str!("../runtime/tests/fixtures/kept-bubbles.txt"),
         include_str!("../runtime/tests/fixtures/kept-symbols.txt"),
     ];
-    for (hex, width, height, shared) in [(cuts, 420., 480., 0), (exits, 420., 480., 0), (symbols, 100., 200., 0), (symbols, 100., 200., picture)] {
+    for (hex, width, height, shared) in [(cuts, 420., 480., 0), (exits, 420., 480., 0), (scaled, 100., 200., 0), (bubbles, 100., 200., 0), (symbols, 100., 200., 0), (symbols, 100., 200., picture)] {
         HOST_IMAGES.with_borrow_mut(|host| host.shared = shared);
         media::named_pictures::loom_host_page_image_source(Some(host_image));
         let hex = hex.trim();
@@ -1783,7 +1813,7 @@ fn a_kept_page_looks_like_a_page_that_is_prepared_again() {
             assert!(one == two, "a kept page differs after {distance}");
             assert!(one.pixels().any(|pixel| *pixel != one[(0, 0)]), "an empty page after {distance}");
         }
-        assert!(drawn > 0 && kept > 0, "{drawn} drawn, {kept} kept");
+        assert!(drawn > 0 && kept > 0, "{drawn} drawn, {kept} kept of {}", hex.len());
     }
     media::named_pictures::loom_host_page_image_source(None);
 }
@@ -1847,6 +1877,115 @@ fn a_picture_without_pixels_is_prepared_again_in_every_frame() {
     assert!(media::loom_image_push_rows(late, 16, 16, 64, Some([9, 9, 9, 255].repeat(16 * 16).as_slice().into())));
     let full = rows.scroll(5.);
     assert_eq!((full.0.len(), full.1), (1, empty[2].1));
+    media::named_pictures::loom_host_page_image_source(None);
+}
+
+#[test]
+fn a_page_with_rows_from_the_frame_before_looks_like_a_drawn_one() {
+    use loom_render::runtime::{PageEvent, SlotId, StateInput};
+    struct Shown<'a> {
+        page: Page<'a>,
+        host: DesktopMeasurer,
+        surface: PageSurface,
+        native: NativePage,
+        asked: NativePage,
+        captures: [Capture; 2],
+    }
+    let _guard = media::tests::exclusive();
+    crate::desktop::text::tests::install_bundled();
+    let hex = include_str!("../runtime/tests/fixtures/kept-walk.txt").trim();
+    let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let mut pages = [1., -1.].map(|way| {
+        let surface = PageSurface { viewport: Size { width: 160., height: 210. }, dark: true, ..Default::default() };
+        let mut host = DesktopMeasurer::new(1.);
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
+        page.set_scene_only(true);
+        let captures = [(); 2].map(|()| Capture::open(160., 210., 1.).unwrap());
+        (way, Shown { page, host, surface, native: NativePage::default(), asked: NativePage::default(), captures })
+    });
+    let none = || None;
+    let changes = [
+        ("a scroll", none()),
+        ("a chosen row", Some((0, StateInput::Double(2.)))),
+        ("another chosen row", Some((0, StateInput::Double(4.)))),
+        ("another text", Some((1, StateInput::Text("Other")))),
+        ("a light page", none()),
+        ("a dark page", none()),
+        ("a row that leaves", Some((2, StateInput::Bool(true)))),
+        ("a row that comes back", Some((2, StateInput::Bool(false)))),
+        ("a part of a row that leaves", Some((3, StateInput::Bool(false)))),
+    ];
+    for (turn, (name, change)) in changes.into_iter().enumerate() {
+        for step in 0..7 {
+            for (way, shown) in &mut pages {
+                let Shown { page, host, surface, native, asked, captures } = shown;
+                surface.now += if step < 4 { 0.05 } else { 0.4 };
+                surface.dark = name != "a light page";
+                let instance = {
+                    let s = page.snapshot().unwrap();
+                    let scrolls = |&i: &usize| s.layout.element(i).is_some_and(|e| s.layout.layout.tree.n(e).kind == loom_render::Kind::Scroll);
+                    (0..s.session.instances().len()).find(scrolls).unwrap() as u32
+                };
+                let first = if turn == 0 && step == 0 && *way < 0. { 240. } else { 0. };
+                let distance = first + *way * if turn % 2 == 0 { 7. } else { -6. };
+                let events: Vec<_> = change.filter(|_| step == 0).map(|(slot, value)| PageEvent::Set(SlotId(slot), value)).into_iter().collect();
+                let snapshot = page.step(&events, &[Scroll { instance, distance }], *surface, host).unwrap();
+                asked.forget_rows();
+                let [first, second] = captures;
+                let [one, two] = [(native, first), (asked, second)].map(|(native, capture)| {
+                    let scene = native.proof_scene(&snapshot).unwrap();
+                    capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+                    (capture.expose().unwrap(), capture.replayed())
+                });
+                assert!(one.0 == two.0, "{name} differs in frame {step}");
+                assert!(one.0.pixels().any(|pixel| *pixel != one.0[(0, 0)]), "an empty page after {name}");
+                assert_eq!(two.1, 0);
+                assert!(step < 6 || one.1 >= 2, "{} rows from the frame before after {name}", one.1);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_row_with_a_path_is_recorded_once() {
+    let _guard = media::tests::exclusive();
+    crate::desktop::text::tests::install_bundled();
+    let bytes = kept_page(include_str!("../runtime/tests/fixtures/kept-bubbles.txt"));
+    let mut rows = KeptRows::open(&bytes, 0);
+    rows.scroll(0.);
+    rows.scroll(5.);
+    for dark in [true, false] {
+        rows.surface.dark = dark;
+        let recorded = [1., -1., 1., -1., 1., -1.].map(|distance| {
+            rows.scroll(distance);
+            rows.presenter.rows[0].recorded(true)
+        });
+        assert_eq!(recorded, [0, 1, 0, 0, 0, 0]);
+    }
+    media::named_pictures::loom_host_page_image_source(None);
+}
+
+#[test]
+fn a_picture_in_a_row_from_the_frame_before_counts_as_painted() {
+    let _guard = media::tests::exclusive();
+    let bytes = kept_rows_page();
+    let mut rows = KeptRows::open(&bytes, 0);
+    rows.surface.viewport.height = 180.;
+    let picture = shared_image(90);
+    HOST_IMAGES.with_borrow_mut(|host| host.shared = picture);
+    let shown = [0., 29., 0.5, 0.5, 0.5].map(|distance| {
+        rows.scroll(distance);
+        (rows.presenter.rows[0].replayed(), media::tests::take_painted(picture))
+    });
+    assert_eq!(shown[3..], [(4, true); 2]);
+    let (pictures, _) = rows.scroll(1.);
+    let mut drawn_again = 0;
+    for frame in 0..130 {
+        let (shown, _) = rows.scroll(if frame % 2 == 0 { -1. } else { 1. });
+        assert!(shown == pictures && media::tests::take_painted(picture), "frame {frame}");
+        drawn_again += rows.presenter.rows[0].recorded(false);
+    }
+    assert_eq!(drawn_again, 4);
     media::named_pictures::loom_host_page_image_source(None);
 }
 
@@ -3005,6 +3144,12 @@ fn a_counter_rolls_and_letters_slide_from_their_old_place_as_in_swift() {
 #[cfg_attr(not(target_os = "linux"), ignore = "Swift's answers are in IBM Plex Sans, which only Linux takes from Loom")]
 fn a_text_that_fades_as_a_whole_stays_in_its_old_place_as_in_swift() {
     assert_eq!(unlike_swift(include_str!("tests/faded_texts.txt")), (255, Vec::new()));
+}
+
+#[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "Swift's answers are in IBM Plex Sans, which only Linux takes from Loom")]
+fn a_transition_switched_on_or_off_with_its_text_starts_from_the_old_text_as_in_swift() {
+    assert_eq!(unlike_swift(include_str!("tests/switched_texts.txt")), (258, Vec::new()));
 }
 
 #[test]

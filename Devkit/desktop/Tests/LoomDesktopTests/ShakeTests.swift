@@ -1,21 +1,17 @@
 import Foundation
-import LoomCompiler
 import LoomCore
 import XCTest
 @testable import LoomDesktop
 @testable import LoomRenderer
 
-final class ShakeTests: XCTestCase {
-    private let size = CGSize(width: 400, height: 200)
+final class ShakeTests: DesktopTextTestCase {
+    override var size: CGSize { CGSize(width: 400, height: 200) }
     private var beeps = 0
 
     override func setUp() {
         super.setUp()
-        prepareDesktopText()
         beeps = 0
-        let beep = Screen.beep
-        Screen.beep = { [weak self] in self?.beeps += 1 }
-        addTeardownBlock { Screen.beep = beep }
+        hold(Screen.beep, { [weak self] in self?.beeps += 1 }) { Screen.beep = $0 }
     }
 
     private func open(_ source: String) throws -> Screen {
@@ -166,6 +162,36 @@ final class ShakeTests: XCTestCase {
         try tap("goMissing", in: screen, at: 5)
         XCTAssertEqual(beeps, 4)
         XCTAssertTrue(screen.painter.shakes.isEmpty)
+    }
+
+    func testTheTextOfARejectedFieldGivesWayToTheNextTry() throws {
+        let screen = try open("""
+        VStack(spacing: 0) {
+            TextField("New").secretField("new")
+            TextField("Again").secretField("again")
+            TextField("Closed").secretField("closed").disabled(true)
+            TextField("Name").id("name")
+        }
+        """)
+        func shake(_ ids: String..., silent: Bool = false) -> Field? {
+            for id in ids { screen.wantShake(id, whole: false, silent: silent) }
+            screen.frame(size, scale: 1, time: 1)
+            return screen.painter.field
+        }
+        ["new", "again", "name"].forEach { screen.setText($0, "9999") }
+        XCTAssertNil(shake("new", silent: true))
+        XCTAssertNil(shake("name"))
+        for (first, last) in [("new", "again"), ("again", "new")] {
+            let field = shake(first, last)
+            XCTAssertEqual(field?.element?.style.secretField, last)
+            XCTAssertEqual(field?.edit.selection, 0..<4)
+        }
+        XCTAssertTrue(screen.focus(on: "name"))
+        XCTAssertEqual(shake("name", silent: true)?.edit.selection, 4..<4)
+        XCTAssertEqual(shake("closed", "name")?.edit.selection, 0..<4)
+        beeps = 0
+        XCTAssertEqual(shake("name", "name")?.edit.selection, 0..<4)
+        XCTAssertEqual(beeps, 1)
     }
 
     func testShakeResolvesWrappedAndSecretFields() throws {

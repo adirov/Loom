@@ -1,0 +1,8 @@
+VStack(alignment: .leading, spacing: 4) {
+    Rect().frame(width: 36, height: 36).glass(radius: 999).morphRadius().id("glass")
+    Rect().frame(width: 60, height: 30).fill(.red).cornerRadius(8).morphRadius().id("rounded")
+    Rect().frame(width: 25, height: 25).morphRadius(12.5).id("bare")
+    Rect().frame(width: 20, height: 20).morphRadius(40).id("capped")
+    Rect().frame(width: 40, height: 20).fill(.blue).cornerRadius(6).clip().morphRadius().id("clipped")
+    Rect().frame(width: 40, height: 20).fill(.blue).morphRadius().id("square")
+}

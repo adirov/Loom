@@ -10,6 +10,7 @@ use super::{
     widgets::Kind,
 };
 use crate::{
+    display::Affine,
     layout::{
         page::{PageLayout, TextPress, TextSpot},
         tree::{Kind as Element, NIL, Tree, bit},
@@ -51,6 +52,11 @@ impl Scene<'_> {
         let props = |id: u32| instances[id as usize].properties.slice(session.properties()).unwrap_or_default();
         let platform = walk.first(&self.tree, self.root, point, |hit| {
             let t = &self.targets[hit.instance as usize];
+            if !press && t.is_cursor_field && t.on_text_action.is_none() && !t.scrub_hover
+                && instances[hit.instance as usize].kind != Element::KeyEntry as u8
+            {
+                return false;
+            }
             if t.is_picker || t.on_text_action.is_some() || t.is_cursor_field || t.scrub_hover
                 || !matches!(t.control.kind, Kind::Other | Kind::Button | Kind::Toggle | Kind::Slider | Kind::StepSlider | Kind::Segments)
             {
@@ -1835,6 +1841,38 @@ impl ControlPage {
         }
         visible = super::popover::clipped_anchor(visible, viewport)?;
         Some(if clipped { visible } else { frame })
+    }
+
+    pub(crate) fn told_frame(&self, instance: u32, part: Option<Frame>, area: Frame) -> Option<(Frame, Option<Frame>)> {
+        let own = self.nodes.get(instance as usize)?.frame;
+        let frame = self.told_place(instance)?.bounds(part.map_or(own, |part| Frame { x: own.x + part.x, y: own.y + part.y, ..part }));
+        let mut visible = super::popover::clipped_anchor(frame, area);
+        let mut parent = self.nodes[instance as usize].parent;
+        while let Some(id) = parent {
+            let node = self.nodes.get(id as usize)?;
+            if node.scroll_offset.is_some() || node.clips && !node.transparent {
+                let around = self.told_place(id)?.bounds(node.frame);
+                visible = visible.and_then(|visible| super::popover::clipped_anchor(visible, around));
+            }
+            parent = node.parent;
+        }
+        Some((frame, visible))
+    }
+
+    fn told_place(&self, instance: u32) -> Option<Affine> {
+        let pose = |node: &HitNode| node.pose.and_then(|pose| self.poses.get(pose as usize)).map_or(Affine::moved(0., 0.), |pose| pose.flat());
+        let mut place = pose(self.nodes.get(instance as usize)?);
+        let mut child = instance;
+        while let Some(parent) = self.nodes[child as usize].parent {
+            let node = self.nodes.get(parent as usize)?;
+            place = place.then(Affine::moved(0., pinned_shift_for(&self.nodes, &self.edges, parent, child)));
+            if !node.transparent {
+                let scroll = node.scroll_offset.unwrap_or_default();
+                place = place.then(Affine::moved(node.frame.x - scroll.x, node.frame.y - scroll.y)).then(pose(node));
+            }
+            child = parent;
+        }
+        Some(place)
     }
 
     pub fn answers(&self, instance: u32) -> bool {

@@ -87,7 +87,7 @@ Button("Shake") { p2d.shake(900) }
 ### Game input
 
 - Game input:
-  - `on key(code, down)` runs on key down (`down` true, no repeats) and on key up (`down` false, only when the handler takes two parameters). `code` is `"left"`, `"right"`, `"up"`, `"down"`, `"space"`, `"return"`, `"escape"`, `"tab"`, `"delete"` or the typed character (`"a"`). `on keyUp(code)` is also available. A click in the container focuses the view for keys.
+  - `on key(code, down)` runs on key down (`down` true, no repeats) and on key up (`down` false, only when the handler takes two parameters). `code` is `"left"`, `"right"`, `"up"`, `"down"`, `"space"`, `"return"`, `"escape"`, `"tab"`, `"delete"`, `"forwardDelete"`, `"pageUp"`, `"pageDown"`, `"home"`, `"end"` or the typed character (`"a"`). `on keyUp(code)` is also available. A click in the container focuses the view for keys.
   - `on drag(id, x, y)` runs while the pointer drags a body (`id`) or empty space in the container (`""`); `on drop(id, x, y, vx, vy)` runs when it lets go (the body's velocity, or the pointer's for empty space).
   - `on tick(dt)` runs on the physics clock at most 15 times per second in untrusted documents, 30 in user documents and 60 in app documents (`dt` in seconds since the last call). A document with `on tick` keeps the clock running while the view is visible and not `paused`, so pause it when the game isn't running.
     With `Physics(pauseAnimations: true)` the scene's layer animations also freeze while its view is hidden and resume when it reappears.

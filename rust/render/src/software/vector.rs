@@ -80,8 +80,21 @@ pub fn vector_pixels(
     tint: Option<crate::runtime::Rgba>,
     trust: crate::list::Trust,
 ) -> Result<Vec<u8>, PaintError> {
+    vector_pixels_stroked(surface, source, frame, color, tint, trust, Default::default())
+}
+
+pub fn vector_pixels_stroked(
+    surface: crate::list::Surface,
+    source: &crate::vector::VectorPicture<'_>,
+    frame: crate::Frame,
+    color: crate::runtime::Rgba,
+    tint: Option<crate::runtime::Rgba>,
+    trust: crate::list::Trust,
+    stroke: crate::vector::VectorStroke<'_>,
+) -> Result<Vec<u8>, PaintError> {
     let mut shades = crate::vector::Shades::new();
-    let drawing = VectorDrawing::plan(source, frame, color, tint, trust, Default::default(), Some(&mut shades))?;
+    let mut drawing = VectorDrawing::plan(source, frame, color, tint, trust, stroke, Some(&mut shades))?;
+    drawing.trim_strokes(stroke.trim.unwrap_or([0., 1.]))?;
     let runtime = crate::runtime::RuntimeFrame { display: &Default::default(), resources: &() };
     let list = drawing.list();
     let layer = super::render(surface, list, runtime, None, None, None, Some(&shades))?;

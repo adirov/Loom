@@ -73,6 +73,13 @@ final class FingerDragTests: ScreenTestCase {
         }
     }
 
+    func testAPressedWheelScrollsOnlyWhereThePageDoes() throws {
+        try open(scrolling("Rect().frame(width: 200, height: 40)"))
+        XCTAssertTrue(scrolls(at: CGPoint(x: 100, y: 100)))
+        try open("Rect().frame(width: 200, height: 200)")
+        XCTAssertFalse(scrolls(at: CGPoint(x: 100, y: 100)))
+    }
+
     func testEveryControlThatSlidesFollowsAFingerInAList() throws {
         let sized = ".frame(width: 200, height: 40)"
         for (state, control) in [
@@ -149,10 +156,8 @@ final class FingerDragTests: ScreenTestCase {
         settle()
         XCTAssertFalse(finger(3, 50, 20))
         XCTAssertEqual(events.filter { $0 == "hold" }.count, 1)
-        XCTAssertFalse(events.contains { $0 == "menu" || $0 == "tap" })
+        XCTAssertFalse(take().contains { $0 == "menu" || $0 == "tap" })
         XCTAssertEqual(LoomHostPointerButtons.pressed, 0)
-
-        events = []
         XCTAssertTrue(finger(0, 50, 20))
         XCTAssertFalse(finger(3, 50, 20))
         XCTAssertEqual(events.last, "tap")
@@ -172,8 +177,7 @@ final class FingerDragTests: ScreenTestCase {
                 }
                 XCTAssertTrue(finger(2, x, 20), source)
                 XCTAssertFalse(finger(3, x, 20), source)
-                XCTAssertEqual(events, heard, source)
-                events = []
+                XCTAssertEqual(take(), heard, source)
             }
         }
     }
@@ -250,9 +254,7 @@ final class FingerDragTests: ScreenTestCase {
         XCTAssertTrue(finger(0, 80, 60))
         XCTAssertTrue(finger(2, 100, 60))
         XCTAssertFalse(finger(3, 100, 60))
-        XCTAssertEqual(events, ["drag 20 false", "drag 20 true"])
-
-        events = []
+        XCTAssertEqual(take(), ["drag 20 false", "drag 20 true"])
         XCTAssertFalse(finger(0, 80, 120))
         XCTAssertTrue(finger(1, 80, 120))
         XCTAssertTrue(finger(2, 100, 120))

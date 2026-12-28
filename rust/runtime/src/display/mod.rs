@@ -176,6 +176,10 @@ impl crate::layout::page::PageLayout {
         }
     }
 
+    pub fn moving_opacity(&self, element: u32) -> Option<f64> {
+        self.movers.shown(element).map(|shown| shown.opacity)
+    }
+
     pub fn moving_corners(&self, element: u32) -> Option<([f64; 4], bool)> {
         let motion::Radii { values, smooth } = match self.matching.arriving_corners(element) {
             Some(corners) => corners,

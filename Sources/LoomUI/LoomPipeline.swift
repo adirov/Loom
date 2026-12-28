@@ -21,10 +21,7 @@ final class LoomPipeline {
             layoutEngine.fractionalFrames = true
             renderer.fractionalFrames = true
         }
-        if let scale {
-            renderer.scale = scale
-            layoutEngine.scale = scale
-        }
+        if let scale { renderer.scale = scale; layoutEngine.scale = scale }
         textSystem.scale = renderer.scale
         renderer.textSystem = textSystem
         renderer.pagers = pagers
@@ -52,20 +49,25 @@ final class LoomPipeline {
 
     var scale: CGFloat { renderer.scale }
 
+    private var pageView: LoomView? {
+        guard let view = renderer.hostView as? LoomView, view.rustDeferredLayout, view.rustOnly, view.rustPage?.isLive == true else { return nil }
+        return view
+    }
+
     @discardableResult
     func setScale(_ scale: CGFloat, root: Element) -> Bool {
         guard LoomPipelinePolicy.shouldUpdateScale(current: renderer.scale, next: scale) else { return false }
         renderer.scale = scale
         layoutEngine.scale = scale
         textSystem.scale = scale
-        root.invalidateSubtreeLayout()
-        renderer.rescale(root)
+        if pageView == nil { root.invalidateSubtreeLayout(); renderer.rescale(root) }
         return true
     }
 
     func recolor(_ theme: LoomTheme, root: Element) -> LoomRecolorResult {
         textSystem.theme = theme
         renderer.theme = theme
+        if let pageView { pageView.invalidateRenderedText(); return LoomRecolorResult() }
         var result = renderer.recolor()
         result.reshaped += adoptUndrawnText(root, identity: theme.identity)
         return result
@@ -89,14 +91,12 @@ final class LoomPipeline {
         beforeRenderer()
         let plan = LoomPipelinePolicy.rethemePlan(currentImageScale: renderer.theme.imageScale, nextImageScale: next.imageScale, keepsLayout: keepsLayout)
         renderer.theme = next
-        if plan.rescale {
-            renderer.rescale(runtime.root)
-        } else {
-            renderer.detach(runtime.root)
-        }
-        if plan.touchSubtree { LoomPipeline.touchSubtree(runtime.root) }
+        guard pageView == nil else { return }
+        let root: Element = runtime.root
+        if plan.rescale { renderer.rescale(root) } else { renderer.detach(root) }
+        if plan.touchSubtree { LoomPipeline.touchSubtree(root) }
         if plan.invalidateAllLayout { runtime.invalidateAllLayout() }
-        LoomPipeline.invalidateThemedText(runtime.root, identity: next.identity)
+        LoomPipeline.invalidateThemedText(root, identity: next.identity)
     }
 
     static func touchSubtree(_ e: Element) {

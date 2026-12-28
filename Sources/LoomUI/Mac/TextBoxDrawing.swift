@@ -1,6 +1,5 @@
 import Foundation
 import LoomCore
-import CLoomBridge
 
 extension TextBox {
     private static func ink(covering range: NSRange, in colors: [(range: NSRange, color: CGColor)]) -> CGColor? {
@@ -117,13 +116,7 @@ extension TextBox {
     }
 
     private func clipped(_ slab: TextPieceSlab, origin: CGFloat, in ctx: CGContext, underline: CGRect? = nil, draw: () -> Void) {
-        #if LOOM_NO_SWIFT_ENGINE
-        let t = ctx.ctm
-        let clip = loom_text_piece_clip(slab.minX, slab.maxX, TextPieceSlab.edge, origin, t.a, t.tx, t.inverted().a, underline != nil, Double(underline?.minY ?? 0), Double(underline?.height ?? 0))
-        let frame = CGRect(x: clip.x, y: clip.y, width: clip.width, height: clip.height)
-        #else
         let frame = slab.clip(origin, ctx, underline)
-        #endif
         guard frame.size.width > 0 else { return }
         ctx.saveGState()
         ctx.clip(to: frame)

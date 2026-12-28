@@ -704,6 +704,9 @@ fn random_programs_with_functions_loops_and_choices_answer_alike_for_all_points_
         let p = Program { functions, ..program(vec![], vec![]) };
         p.validate().unwrap();
         let mut m = Machine::<8>::new(&p).unwrap();
+        let alone = Machine::<1>::new(&p).unwrap();
+        assert_eq!(format!("{:?}", m.with_lanes::<1>()), format!("{alone:?}"), "program {round}");
+        assert_eq!(format!("{:?}", alone.with_lanes::<8>()), format!("{m:?}"), "program {round}");
         for time in [0., 0.7, -1.3] {
             m.set(Input::Time, &[time]);
             let spots = std::array::from_fn(|i| i as f32 * 0.6 - 1.7 + time * 0.1);

@@ -743,6 +743,7 @@ static CGPathRef displayPath(const LayerStyle *s, const uint8_t *bytes, size_t l
             case 2: CGPathAddQuadCurveToPoint(path,NULL,p[1],p[2],p[3],p[4]); break;
             case 3: CGPathAddCurveToPoint(path,NULL,p[1],p[2],p[3],p[4],p[5],p[6]); break;
             case 4: CGPathCloseSubpath(path); break;
+            case 7: CGPathAddArc(path,NULL,p[1],p[2],p[3],p[4],p[5],p[6] != 0); break;
             case 5: if (!dash) dash = [NSMutableArray new]; [dash addObject:@(p[1])]; break;
             case 6: {
                 if (!outline) outline = CGPathCreateMutable();
@@ -997,6 +998,50 @@ id LoomMacPaintImage(CGImageRef image, CGFloat scale, CALayerContentsGravity gra
     p->_center = center;
     p->_antialiased = antialiased;
     return p;
+}
+
+static id smoothedLine(NSString *text, CGSize size, const LayerStyle *s) {
+    CGFloat scale = s->args[5], inset = s->args[3], limit = MAX(0, size.width - s->args[4]);
+    CGFloat w = ceil(size.width * scale), h = ceil(size.height * scale);
+    if (!text.length || !(w > 0 && w <= 16384 && h > 0 && h <= 512 && scale > 0)) return nil;
+    static NSCache<NSArray *, id> *cache;
+    if (!cache) {
+        cache = [NSCache new];
+        cache.countLimit = 64;
+        cache.totalCostLimit = 2 * 1024 * 1024;
+    }
+    id color = (__bridge id)srgb(s->color);
+    NSArray *key = @[text, @(s->args[0]), @(s->args[1]), color, @(limit), @(h), @(w), @(inset), @(scale)];
+    id cached = [cache objectForKey:key];
+    if (cached) return LoomMacPaintImage((__bridge CGImageRef)cached, scale, kCAGravityCenter, false, CGRectMake(0, 0, 1, 1), true);
+    NSDictionary *attributes = @{NSFontAttributeName:[NSFont systemFontOfSize:s->args[0] weight:s->args[1]],
+        (__bridge NSString *)kCTForegroundColorAttributeName:color};
+    CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)[[NSAttributedString alloc] initWithString:text attributes:attributes]);
+    if (CTLineGetTypographicBounds(line, NULL, NULL, NULL) > limit) {
+        CTLineRef token = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)[[NSAttributedString alloc] initWithString:@"…" attributes:attributes]);
+        CTLineRef shortLine = CTLineCreateTruncatedLine(line, limit, kCTLineTruncationEnd, token);
+        CFRelease(line);
+        line = shortLine ?: token;
+        if (shortLine) CFRelease(token);
+    }
+    CGContextRef ctx = CGBitmapContextCreate(NULL, w, h, 8, 0, srgbSpace(), kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
+    if (!ctx) { CFRelease(line); return nil; }
+    CGFloat ascent;
+    CTLineGetTypographicBounds(line, &ascent, NULL, NULL);
+    CGContextSetShouldSmoothFonts(ctx, true);
+    CGContextTranslateCTM(ctx, 0, h);
+    CGContextScaleCTM(ctx, scale, scale);
+    CGContextSetTextPosition(ctx, inset, -ceil(ascent) - inset);
+    CTLineDraw(line, ctx);
+    CFRelease(line);
+    CGImageRef image = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    if (!image) return nil;
+    size_t cost = CGImageGetBytesPerRow(image) * CGImageGetHeight(image) + 2 * text.length;
+    if (cost <= cache.totalCostLimit) [cache setObject:(__bridge id)image forKey:key cost:cost];
+    id paint = LoomMacPaintImage(image, scale, kCAGravityCenter, false, CGRectMake(0, 0, 1, 1), true);
+    CGImageRelease(image);
+    return paint;
 }
 
 id LoomMacPaintPair(CGImageRef image, CGFloat scale, CGImageRef overlay, CGFloat overlayScale) {
@@ -1589,7 +1634,9 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             uint32_t resource = s->kind == displacementGroup ? LoomMacResourceGlass : s->kind == shaderGroup ? LoomMacResourceShader : s->kind;
             if (!mask && resource != LoomMacResourceShader && resource != LoomMacResourceGlass && resource != LoomMacResourceGlassGroup && (resource < LoomMacResourceText || resource > LoomMacResourceControl)) return true;
             id prepared;
-            if (s->kind == shaderGroup && (s->flags & 2) && display.blurLayer) {
+            if (resource == LoomMacResourceText && s->args[3] > 0) {
+                prepared = smoothedLine([[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding], frame.size, s);
+            } else if (s->kind == shaderGroup && (s->flags & 2) && display.blurLayer) {
                 prepared = display.blurLayer(CGSizeMake(s->args[0], s->args[1]), CGSizeMake(s->args[2], s->args[3]),
                     CGRectMake(s->color[0], s->color[1], s->color[2], s->color[3]), (uint32_t)s->args[4], s->args[5]);
             } else {
@@ -2307,7 +2354,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                             (__bridge id)[NSColor colorWithWhite:0 alpha:s->color[2]].CGColor];
             mask.locations = @[@(s->radii[0]), @(s->radii[1]), @(s->radii[2])];
             CABasicAnimation *motion;
-            if (s->flags == 2) {
+            if (s->flags & 2) {
                 mask.frame = bounds;
                 motion = [CABasicAnimation animationWithKeyPath:@"locations"];
                 motion.fromValue = @[@(s->args[0]), @(s->args[1]), @(s->args[2])];
@@ -2320,11 +2367,15 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 motion.fromValue = @0;
                 motion.toValue = @(s->args[4]);
             }
-            motion.duration = s->radii[3];
-            motion.timingFunction = [CAMediaTimingFunction functionWithName:s->flags ? kCAMediaTimingFunctionEaseInEaseOut : kCAMediaTimingFunctionEaseOut];
-            motion.repeatCount = INFINITY;
-            motion.removedOnCompletion = NO;
-            [mask addAnimation:motion forKey:@"sweep"];
+            if (s->radii[3] > 0) {
+                motion.duration = s->radii[3];
+                if (s->flags != 3) motion.timingFunction = [CAMediaTimingFunction functionWithName:s->flags ? kCAMediaTimingFunctionEaseInEaseOut : kCAMediaTimingFunctionEaseOut];
+                motion.repeatCount = INFINITY;
+                motion.removedOnCompletion = NO;
+                [mask addAnimation:motion forKey:@"sweep"];
+            } else {
+                [mask removeAnimationForKey:@"sweep"];
+            }
             layer.mask = mask;
             break;
         }
@@ -2344,12 +2395,19 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             if (!art.superlayer) [layer addSublayer:art];
             art.hidden = YES;
             if (name && display.maskImage) display.maskImage(name, ^(CGImageRef image) {
-                CGFloat w = CGImageGetWidth(image) * s->args[0], h = CGImageGetHeight(image) * s->args[0];
-                if (!(w > 0 && h > 0 && w <= 1e7 && h <= 1e7)) return;
+                if (s->flags & 2) {
+                    art.bounds = (CGRect){CGPointZero, bounds.size};
+                    art.position = CGPointMake(CGRectGetMidX(bounds), CGRectGetMidY(bounds));
+                    art.affineTransform = CGAffineTransformMakeRotation(s->args[0]);
+                } else {
+                    CGFloat w = CGImageGetWidth(image) * s->args[0], h = CGImageGetHeight(image) * s->args[0];
+                    if (!(w > 0 && h > 0 && w <= 1e7 && h <= 1e7)) return;
+                    art.affineTransform = CGAffineTransformIdentity;
+                    art.frame = CGRectMake((bounds.size.width-w)/2, (bounds.size.height-h)/2, w, h);
+                }
                 art.hidden = NO;
-                art.frame = CGRectMake((bounds.size.width-w)/2, (bounds.size.height-h)/2, w, h);
                 art.opacity = s->color[3];
-                if (s->flags) {
+                if (s->flags & 1) {
                     double rgb[4] = {s->color[0], s->color[1], s->color[2], 1.};
                     art.backgroundColor = srgb(rgb);
                     art.contents = nil;

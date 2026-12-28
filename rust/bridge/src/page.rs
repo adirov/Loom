@@ -563,11 +563,11 @@ impl Hosted {
         }
     }
 
-    fn title(&mut self, title: &str, size: f32, weight: Option<&str>) -> Option<Size> {
+    fn title(&mut self, title: &str, size: f32, weight: Option<&str>, design: Option<&str>) -> Option<Size> {
         self.reset_scratch();
         self.scratch.extend_from_slice(&f64::INFINITY.to_le_bytes());
         self.scratch.extend_from_slice(&1i64.to_le_bytes());
-        host::append_title(title, size, weight, None, &mut self.scratch)?;
+        host::append_title(title, size, weight, design, None, &mut self.scratch)?;
         let body = &self.scratch[8..];
         if let Some(cache) = self.texts.get(body)
             && let Some((known, _)) = cache.find(f64::INFINITY, f64::INFINITY)
@@ -787,18 +787,18 @@ impl TextHost for Measurements {
     }
 
     fn segment_width(&mut self, title: &str, size: f32) -> Option<f64> {
-        self.hosted.as_mut()?.title(title, size, Some("medium")).map(|s| s.width)
+        self.hosted.as_mut()?.title(title, size, Some("medium"), None).map(|s| s.width)
     }
 
     fn weighted_width(&mut self, title: &str, size: f32, weight: &str) -> Option<f64> {
-        self.hosted.as_mut()?.title(title, size, Some(weight)).map(|s| s.width)
+        self.hosted.as_mut()?.title(title, size, Some(weight), None).map(|s| s.width)
     }
 
     fn line_size(&mut self, text: &str, size: f32, weight: f32, room: Option<f64>) -> Option<Size> {
         if weight != 500. || room.is_some() {
             return None;
         }
-        self.hosted.as_mut()?.title(text, size, Some("medium"))
+        self.hosted.as_mut()?.title(text, size, Some("medium"), None)
     }
 
     fn icon_size(&mut self, name: &str) -> Option<Size> {
@@ -809,7 +809,7 @@ impl TextHost for Measurements {
     }
 
     fn marker_width(&mut self, size: f32) -> Option<f64> {
-        self.hosted.as_mut()?.title("A", size, None).map(|s| s.width)
+        self.hosted.as_mut()?.title("A", size, None, None).map(|s| s.width)
     }
 
     fn text(&mut self, item: TextItem<'_>, width: f64) -> TextAnswer {
@@ -1272,8 +1272,12 @@ impl ControlResources<'_> {
         self.entries.clear();
     }
 
-    pub(crate) fn measure(&mut self, text: &str, size: f32, weight: Option<&str>) -> Option<Size> {
-        self.hosted.as_mut()?.title(text, size, weight)
+    pub(crate) fn icon(&mut self, name: &str) -> Option<Size> {
+        self.hosted.as_mut()?.icon(name)
+    }
+
+    pub(crate) fn measure(&mut self, text: &str, size: f32, weight: Option<&str>, design: Option<&str>) -> Option<Size> {
+        self.hosted.as_mut()?.title(text, size, weight, design)
     }
 
     pub(crate) fn line_carets(&mut self, mut bytes: Vec<u8>) -> Option<Vec<f64>> {
@@ -1295,9 +1299,9 @@ impl ControlResources<'_> {
         Some((self.keep(bytes)?, key.finish()))
     }
 
-    pub(crate) fn store(&mut self, text: &str, size: f32, weight: Option<&str>, color: u32) -> Option<u32> {
+    pub(crate) fn store(&mut self, text: &str, size: f32, weight: Option<&str>, design: Option<&str>, color: u32) -> Option<u32> {
         let mut bytes = Vec::new();
-        host::append_title(text, size, weight, Some(color), &mut bytes)?;
+        host::append_title(text, size, weight, design, Some(color), &mut bytes)?;
         self.keep(bytes)
     }
 
@@ -1835,6 +1839,17 @@ pub fn with_page_snapshot<T>(
     Some(work(snapshot))
 }
 
+pub fn with_painted_page<T>(
+    id: u64,
+    work: impl FnOnce(loom_runtime::page::Snapshot<'_, 'static>) -> T,
+) -> Option<T> {
+    let handle = find::<PageHandle>(id)?;
+    let mut guard = handle.try_lock().ok()?;
+    let page = &mut guard.as_mut()?.page;
+    page.ensure_field_labels().ok()?;
+    Some(work(page.snapshot().ok()?))
+}
+
 pub(crate) fn scene_pointer(id: u64, phase: u32, x: f64, y: f64) -> LoomBridgeAnswer {
     bytes(|| {
         if phase >= 4 {
@@ -2154,12 +2169,8 @@ pub(crate) fn spoken_tree(id:u64,sensitive:bool,surface:SpokenSurface,x:f64,y:f6
         let handle=find::<PageHandle>(id)?;
         let mut guard=handle.try_lock().ok()?;
         let live=guard.as_mut()?;
-        struct SpokenHost(bool);
-        impl AccessHost for SpokenHost {
-            fn reads_sensitive(&self)->bool{self.0}
-        }
         live.page.snapshot().ok()?;
-        let nodes=live.page.spoken_nodes(&SpokenHost(sensitive)).ok()?;
+        let nodes=live.page.spoken_nodes(&Spoken(sensitive)).ok()?;
         let mut hit = u32::MAX;
         let mut local = None;
         if x.is_finite() && y.is_finite() {
@@ -2247,6 +2258,40 @@ pub(crate) fn accessibility(id: u64) -> LoomBridgeAnswer {
         live.page.ensure_display().ok()?;
         frame::accessibility(live.page.snapshot().ok()?)
     })
+}
+
+struct Spoken(bool);
+
+impl AccessHost for Spoken {
+    fn reads_sensitive(&self) -> bool {
+        self.0
+    }
+}
+
+pub(crate) fn told(id: u64, reads_sensitive: bool, area: loom_runtime::model::Frame) -> LoomBridgeAnswer {
+    bytes(|| {
+        let handle = find::<PageHandle>(id)?;
+        let mut guard = handle.try_lock().ok()?;
+        let page = &mut guard.as_mut()?.page;
+        page.ensure_display().ok()?;
+        let rows = page.told(&Spoken(reads_sensitive), area).ok()??;
+        frame::told(&rows, page.snapshot().ok()?.session.instances())
+    })
+}
+
+pub(crate) fn follow_told(id: u64, identity: u64, part: Option<u32>, name: Option<u32>) -> Option<bool> {
+    let handle = find::<PageHandle>(id)?;
+    let mut guard = handle.try_lock().ok()?;
+    let live = guard.as_mut()?;
+    live.page.follow_told(identity, part, name, &mut live.metrics).ok()
+}
+
+pub(crate) fn told_place(id: u64, identity: u64) -> Option<u64> {
+    with_page_snapshot(id, |s| {
+        let instances = s.session.instances();
+        let index = instances.iter().position(|instance| instance.identity.0 == identity)?;
+        Some(u64::from(instances[index].node.0) << 32 | u64::from(crate::mac_display::name(instances, index)))
+    })?
 }
 
 pub(crate) fn speech(id: u64, frame: u32, time: f64, is_covered: bool) -> LoomBridgeAnswer {

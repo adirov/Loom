@@ -15,6 +15,7 @@ impl Cache {
         element: u32,
         op: Op,
         frame: Frame,
+        native_stroke: bool,
     ) -> Option<std::sync::Arc<[Node]>> {
         let Op::Vector {
             picture,
@@ -36,7 +37,8 @@ impl Cache {
             color,
             tint,
         };
-        let keep = page.layout.vector_stroke(element) == Default::default();
+        let stroke = page.layout.vector_stroke(element);
+        let keep = stroke == Default::default();
         if keep
             && let Some((_, _, layers)) = self
                 .entries
@@ -45,7 +47,7 @@ impl Cache {
         {
             return Some(layers.clone());
         }
-        let layers: std::sync::Arc<[Node]> = paths(page, element, key, picture)?.into();
+        let layers: std::sync::Arc<[Node]> = paths(page, key, picture, stroke, native_stroke)?.into();
         let rows: usize = layers.iter().map(|node| node.path.len()).sum();
         if keep && rows <= 4096 {
             if self.entries.len() >= 32 || self.rows + rows > 8192 {
@@ -59,7 +61,13 @@ impl Cache {
     }
 }
 
-fn paths(page: &Snapshot<'_, '_>, element: u32, op: Op, picture: u32) -> Option<Vec<Node>> {
+fn paths(
+    page: &Snapshot<'_, '_>,
+    op: Op,
+    picture: u32,
+    mut stroke: loom_render::vector::VectorStroke<'_>,
+    native_stroke: bool,
+) -> Option<Vec<Node>> {
     let vector = page.session.vector(picture)?;
     if !vector.effects.is_empty()
         || !vector.gradients.is_empty()
@@ -68,11 +76,17 @@ fn paths(page: &Snapshot<'_, '_>, element: u32, op: Op, picture: u32) -> Option<
     {
         return None;
     }
+    let ([start, end], phase) = if native_stroke {
+        let trim = stroke.trim.take().unwrap_or([0., 1.]);
+        (trim.map(|v| v.clamp(0., 1.)), std::mem::take(&mut stroke.phase))
+    } else {
+        ([0., 1.], 0.)
+    };
     let drawing = VectorDrawing::stroked(
         page.session.document().vectors(),
         op,
         page.session.trust(),
-        page.layout.vector_stroke(element),
+        stroke,
     )
     .ok()?;
     let list = drawing.list();
@@ -115,7 +129,7 @@ fn paths(page: &Snapshot<'_, '_>, element: u32, op: Op, picture: u32) -> Option<
             } => {
                 style.flags = 8 | cap << 4 | join << 6;
                 style.radii = ink;
-                style.args = [f64::from(width), 0., 1., 0., f64::from(miter), 0.];
+                style.args = [f64::from(width), start, end, phase, f64::from(miter), 0.];
                 rows.extend(
                     dash.slice(list.dashes)?
                         .iter()

@@ -5,6 +5,7 @@ use super::{
     clipboard::Permissions,
     editing::{Answer, Caret, Context, Editing, PageMetrics, TextGeometry},
     field::{EditKind, FieldEditor, FieldError, Grapheme},
+    field_display::ActiveField,
     input_keys::{System, editor_command},
     keyboard::COMMAND,
 };
@@ -209,6 +210,25 @@ impl Typing {
             self.editor.edit.reset(text);
             self.editing.reset_selection();
         }
+    }
+
+    pub(crate) fn can_select_on_tab(&self, active: Option<&ActiveField>) -> bool {
+        self.editor.edit.marked().is_none() && active.is_none_or(|field| {
+            field.key_window && field.identity == self.identity
+                && field.edit.marked().is_none() && field.edit.stands_as(&self.editor.edit)
+        })
+    }
+
+    pub(crate) fn tab_to(&mut self, identity: InstanceId, text: &str, multiline: bool) {
+        if self.identity == identity {
+            self.follow(text);
+        } else {
+            self.identity = identity;
+            self.editor = FieldEditor::new(text, multiline, 0, 1);
+        }
+        let edit = &mut self.editor.edit;
+        edit.select(0, edit.length());
+        self.editing.reset_selection();
     }
 
     pub fn apply(

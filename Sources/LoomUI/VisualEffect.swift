@@ -59,6 +59,7 @@ extension LoomGlassTemplates {
 }
 
 final class LoomHostedGlassSlot: GlassHostMount<LoomNativeView> {
+    static let lazyHostedGlass = ProcessInfo.processInfo.environment["TG_LOOM_LAZY_GLASS"] == "1"
     let glass: LoomHostedGlass
     let poolKey: String
     var spec: LoomGlassSpec?
@@ -83,8 +84,8 @@ final class LoomHostedGlassSlot: GlassHostMount<LoomNativeView> {
         self.poolKey = poolKey
     }
 
-    func mount(in renderer: Renderer, owner: LoomLayer) -> CALayer? {
-        guard let view = renderer.hostView?.appKitView, let root = view.layer as? LoomRootLayer else { return nil }
+    func mount(in host: LoomEffectHost, owner: LoomLayer) -> CALayer? {
+        guard let view = host.hostView?.appKitView, let root = view.layer as? LoomRootLayer else { return nil }
         return mount(surface: glass.view, providesHost: glass.providesHost, wrapper: { LoomGlassHostView(frame: .zero) },
                      in: view, owner: owner) { root.pinned.insert(ObjectIdentifier($0)) }
     }
@@ -336,7 +337,23 @@ final class LoomMaterial {
     }
 }
 
-extension Renderer {
+extension LoomEffectHost {
+    var metalGlassKeyWindow: Bool {
+        guard let window = hostView?.appKitView?.window else { return true }
+        return window.isKeyWindow || window.isMainWindow
+    }
+
+    var windowColorSpace: CGColorSpace? { hostView?.appKitView?.window?.shownColorSpace }
+}
+
+protocol LoomMaterialHost: LoomEffectHost {
+    var windowInactive: Bool { get set }
+    var followingMaterials: NSHashTable<LoomMaterial> { get }
+    var materialPool: [LoomMaterialKey: [LoomMaterial]] { get set }
+    var materialTint: (value: Value, generation: Int, color: CGColor)? { get set }
+}
+
+extension LoomMaterialHost {
     func applyMaterial(_ l: LoomLayer, _ s: LoomBackdropStyle) {
         let v = s.backdrop
         guard let name = LoomSurfaceValues.field(v, "material")?.text, let material = LoomMaterialTemplates.material(name) else {
@@ -351,15 +368,9 @@ extension Renderer {
         let behind = LoomSurfaceValues.field(v, "blending")?.text == "behindWindow"
         let key = LoomMaterialKey(material: material, dark: dark, inactive: follows && windowInactive, behindWindow: behind)
         let surface = l.surfaceIfNeeded()
-        let m: LoomMaterial
-        if let existing = surface.material {
-            m = existing
-        } else if var list = materialPool[key], let reused = list.popLast() {
-            materialPool[key] = list.isEmpty ? nil : list
-            m = reused
-            surface.material = m
-        } else {
-            m = LoomMaterial()
+        let m = surface.material ?? materialPool[key]?.popLast() ?? LoomMaterial()
+        if surface.material == nil {
+            if materialPool[key]?.isEmpty == true { materialPool[key] = nil }
             surface.material = m
         }
         if m.root.superlayer !== l { l.insertSublayer(m.root, at: 0) }
@@ -386,7 +397,7 @@ extension Renderer {
         let corners = edge == .template ? LoomCornerRadii.all : l.modelMaskedCorners
         if m.root.maskedCorners != corners { m.root.maskedCorners = corners }
         m.layout(size: l.bounds.size, radius: edge == .template ? s.cornerRadius : l.modelCornerRadius, curve: l.animating ? l.curve : nil)
-        m.mask(edge == .layer ? nil : Renderer.maskImage(s.mask, theme))
+        m.mask(edge == .layer ? nil : LoomSurfaceValues.field(s.mask, "image").flatMap { theme.images?($0.text) })
         if edge != .template, let shape = l.mask as? LoomPathLayer {
             if shape.contentsScale != l.contentsScale { shape.contentsScale = l.contentsScale }
             m.scaledShapeMask = true
@@ -395,13 +406,6 @@ extension Renderer {
             if let shape = l.mask as? LoomPathLayer, shape.contentsScale != 1 { shape.contentsScale = 1 }
         }
     }
-
-    var metalGlassKeyWindow: Bool {
-        guard let window = hostView?.appKitView?.window else { return true }
-        return window.isKeyWindow || window.isMainWindow
-    }
-
-    var windowColorSpace: CGColorSpace? { hostView?.appKitView?.window?.shownColorSpace }
 
     func setWindowInactive(_ inactive: Bool) {
         guard inactive != windowInactive else { return }

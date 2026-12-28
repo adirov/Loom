@@ -95,7 +95,7 @@ extension LoomView {
     func followGlassPress(_ glass: Element, press: CATransform3D?, spring: LoomSpring?) {
         pressRustLayers(of: glass, press, spring: spring)
         guard let change = LoomPressedGlass.update(&pressedGlass, element: glass, layer: glass.renderObject as? CALayer, press: press, collect: { entry in
-            for e in renderer.controls.values where e.isDescendant(of: glass) {
+            for e in controlElements.values where e.isDescendant(of: glass) {
                 if let view = nativeView(for: e) { entry.views.insert(view) }
             }
         }) else { return }

@@ -101,8 +101,7 @@ final class TextEditorSharedHostTests: XCTestCase {
         for point in [CGPoint(x: 10, y: 10), CGPoint(x: 300, y: 10)] {
             XCTAssertEqual(editor.isVisible(point), view.visibleRect.contains(point))
         }
-        let pointer = InputEventStub()
-        pointer.locationInWindow = CGPoint(x: 24, y: 12)
+        let pointer = InputEventStub(.scroll, at: CGPoint(x: 24, y: 12))
         XCTAssertEqual(editor.location(of: pointer), view.convert(pointer.locationInWindow, from: nil))
 
         editor.invalidations = []

@@ -68,6 +68,18 @@ public final class Images {
         let mirror: Bool?
         let zoom: Double?
 
+        func parts(_ size: CGSize, in picture: CGRect) -> (plate: (CGRect, Radii, ColorRef)?, picture: CGRect, turn: Affine?) {
+            var picture = picture, plate: (CGRect, Radii, ColorRef)?
+            if let base {
+                let k = picture.width / CGFloat(base.side), rect = picture.insetBy(dx: k * CGFloat(base.inset), dy: k * CGFloat(base.inset))
+                plate = (rect, Radii(base.shape == "circle" ? Double(rect.width) / 2 : base.shape == "round" ? Double(k) * 5 : 0), base.color)
+                picture = CGRect(x: picture.midX - size.width * k / 2, y: picture.midY - size.height * k / 2, width: size.width * k, height: size.height * k)
+            }
+            guard flip == true || mirror == true else { return (plate, picture, nil) }
+            let x = Double(picture.midX), y = Double(picture.midY)
+            return (plate, picture, Affine.translation(-x, -y).then(.scale(mirror == true ? -1 : 1, flip == true ? -1 : 1)).then(.translation(x, y)))
+        }
+
         init(file: String, tint: String? = nil) {
             (self.file, self.tint) = (file, tint.flatMap { ColorRef(string: $0) })
             (base, flip, mirror, zoom) = (nil, nil, nil, nil)
@@ -463,11 +475,10 @@ public final class Images {
                              sqrt(PictureFrame.pixels / (natural.width * natural.height)))
             guard factor.isFinite, factor > 0 else { return LoomPageImage() }
             let width = max(1, Int((natural.width * factor).rounded())), height = max(1, Int((natural.height * factor).rounded()))
-            guard let pixels = vector.pixels(width: width, height: height, current: current) else { return LoomPageImage() }
-            guard icon.base == nil, icon.mirror != true, icon.flip != true else { return LoomPageImage() }
-            let tint = icon.tint.map { painter.palette.ink($0, "text").packed }
+            let tint = icon.tint.map { painter.palette.ink($0, "text").packed }, hasPlate = icon.base != nil
+            guard let pixels = vector.pixels(width: width, height: height, current: current, icon: icon, plate: icon.base.flatMap { painter.palette.ink($0.color) }, tint: tint) else { return LoomPageImage() }
             let made = loom_image_derived_made(pixels, pixels.count, UInt32(width))
-            return LoomPageImage(id: made.id, width: natural.width, height: natural.height, ticket: made.ticket, is_template: takesInk(name), has_tint: tint != nil, fallback_tint: tint ?? 0)
+            return LoomPageImage(id: made.id, width: natural.width, height: natural.height, ticket: made.ticket, is_template: takesInk(name), has_tint: tint != nil || hasPlate, fallback_tint: hasPlate ? 0 : tint ?? 0)
         case nil: return LoomPageImage()
         }
     }

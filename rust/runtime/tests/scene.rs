@@ -795,6 +795,31 @@ fn line_chart_and_preview_share_the_series_and_use_rounded_strokes() {
 }
 
 #[test]
+fn only_the_preview_stacks_the_series_of_a_grouped_bar_chart() {
+    use loom_charts::ChartKind;
+    use loom_runtime::model::Frame;
+    let bytes = hex_bytes(include_str!("fixtures/chart-selection.txt"));
+    let mut page = Page::open(&bytes);
+    page.set(0, Input::List(&[Input::Bool(true), Input::Bool(true)]));
+    let mut source =
+        page.scene.commands.iter().find_map(|c| c.chart(&page.session, &page.layout).unwrap()).unwrap();
+    let bounds = Frame { x: 0., y: 0., width: 300., height: 200. };
+    let strip = Frame { height: 40., ..bounds };
+    source.kind = ChartKind::Bars;
+    let grouped = source.stroke_chart(bounds, 2., false).unwrap().unwrap();
+    let preview = source.stroke_preview(strip, 2., false).unwrap().unwrap();
+    source.kind = ChartKind::StackedBars;
+    let stacked = source.stroke_chart(bounds, 2., false).unwrap().unwrap();
+    let expected = source.stroke_preview(strip, 2., false).unwrap().unwrap();
+    assert_ne!(grouped.bars, stacked.bars);
+    assert_eq!(preview.bars.len(), 2);
+    let lower = preview.bars[0].1[0];
+    let upper = preview.bars[1].1[0];
+    assert_eq!((lower.x, lower.y), (upper.x, upper.y + upper.height));
+    assert_eq!(preview.bars, expected.bars);
+}
+
+#[test]
 fn chart_legend_and_grouped_axis_ticks_match_swift_rules() {
     use loom_runtime::model::Frame;
     let bytes = hex_bytes(include_str!("fixtures/chart-selection.txt"));

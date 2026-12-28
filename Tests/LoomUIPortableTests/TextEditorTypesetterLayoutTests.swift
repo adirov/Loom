@@ -125,7 +125,7 @@ final class TextEditorTypesetterLayoutTests: XCTestCase {
         XCTAssertEqual(laid.trailingX(at: 0), 200, accuracy: 0.01)
         let bidi = try XCTUnwrap(laid.bidiLine(NSRange(location: 0, length: 8), in: laid.line(at: 0)))
         XCTAssertTrue(bidi.rightToLeftBase)
-        XCTAssertEqual(bidi.caret(0), 200, accuracy: 0.01)
+        XCTAssertEqual(bidi.caret(0).primary, 200, accuracy: 0.01)
         XCTAssertEqual(bidi.rightToLeftRuns.reduce(0) { $0 + $1.length }, 5)
         XCTAssertNil(laid.bidiLine(NSRange(location: 5, length: 3), in: laid.line(at: 0)))
     }

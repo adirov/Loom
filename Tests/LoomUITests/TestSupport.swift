@@ -117,6 +117,32 @@ class VisibleWindowTestCase: OneWindowTestCase {
     }
 }
 
+class PagerSwipeTestCase: VisibleWindowTestCase {
+    func make(_ source: String) throws -> LoomView {
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 330))
+        let view = try loomView(source, width: 400, height: 330)
+        view.hostedViewsFollowScroll = true
+        window.contentView = view
+        self.window = window
+        view.updateNow()
+        return view
+    }
+
+    static let began: Int64 = 1, changed: Int64 = 2, ended: Int64 = 4
+    static var clock: UInt64 = 3_000_000_000_000
+
+    func wheel(dx: CGFloat = 0, dy: Int32 = 0, phase: Int64, ms: UInt64) -> NSEvent {
+        fingerWheel(dx, dy: dy, phase: phase, at: Self.clock + ms * 1_000_000)
+    }
+
+    func swipe(_ view: LoomView, at p: CGPoint, dx: CGFloat = -60, finish: Bool = true) {
+        var steps: [(CGFloat, Int64, UInt64)] = [(0, Self.began, 0), (dx, Self.changed, 16), (dx, Self.changed, 32), (dx, Self.changed, 48)]
+        if finish { steps.append((0, Self.ended, 600)) }
+        for (delta, phase, ms) in steps { view.scrollWheel(with: wheel(dx: delta, phase: phase, ms: ms), at: p) }
+        Self.clock += 10_000_000_000
+    }
+}
+
 func set(_ view: LoomView, _ name: String, _ value: Value) {
     view.runtime.set(name, value)
     view.updateNow()

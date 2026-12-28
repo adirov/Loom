@@ -34,7 +34,7 @@ extension TextPieceRange {
     private func plan(_ run: some LoomGlyphRun, slabs: Bool) -> ArraySlice<LoomPieceSpan> {
         let glyphs = run.glyphs.map { LoomPieceGlyph(index: Int64($0.index), x: $0.x, advance: $0.advance) }
         var spans = Array(repeating: LoomPieceSpan(), count: glyphs.count)
-        let count = loom_text_piece(glyphs, glyphs.count, Int64(from), Int64(to), slabs, run.isToken, TextPieceSlab.edge, &spans)
+        let count = loom_text_piece_spans(glyphs, glyphs.count, Int64(from), Int64(to), slabs, run.isToken, TextPieceSlab.edge, &spans)
         return spans.prefix(count)
     }
     func parts(of run: some LoomGlyphRun) -> [Range<Int>] { plan(run, slabs: false).map { $0.start..<$0.end } }

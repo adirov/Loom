@@ -1,0 +1,67 @@
+import Foundation
+import LoomCore
+#if os(Linux) || os(Windows)
+import CLoomBridge
+#endif
+
+extension Screen {
+    func access(_ focus: Element?, readsSensitive: Bool) -> Access {
+        Access(screen: self, type: type, field: painter.field, timeEntry: painter.timeEntry, focus: focus, texts: painter.texts, readsSensitive: readsSensitive,
+               hidesText: sequence(first: self, next: \.parent).contains(where: \.isSecret), leavesOut: { [painter, hostLeavesOut] in painter.isHosted($0) || hostLeavesOut($0) }, place: { self.stableLayer($0).then(self.placement) },
+               embedded: { self.documents(in: $0).filter { !($0.isOutsideAccess && !$0.hidesHostedViews || $0.isWithheld(readsSensitive)) } })
+    }
+
+    #if os(Linux) || os(Windows)
+    func finishRustPage(at time: Double) {
+        publishRustField()
+        if hostedPage != nil, parent == nil, let next = describe(at: time) { RenderWindows.current.wake(after: next) }
+    }
+
+    func rustNodes(_ focus: Element?, readsSensitive: Bool, in area: CGRect) -> [Access.Node]? {
+        guard drawsRustPage, let owner = hostedPage, let page = owner.handle else { return nil }
+        if focus == nil, reorder == nil, let inside = placement.inverse?.bounds(area),
+           let bytes = try? loom_page_told(page, readsSensitive, Double(inside.minX), Double(inside.minY), Double(inside.width), Double(inside.height)).bytes() {
+            var reader = LoomRustReader(bytes, start: 5)
+            if let rows = reader.values() { return rows.compactMap { $0.asList.flatMap { rustNode($0, owner, page) } } }
+        }
+        wakeHostedPage()
+        return nil
+    }
+
+    private func rustNode(_ row: [Value], _ owner: RustHostedPage, _ page: UInt64) -> Access.Node? {
+        let whole = row.map { UInt64(bitPattern: Int64($0.asInt ?? 0)) }, numbers = row.map { $0.asDouble ?? 0 }, texts = row.map { $0.asString ?? "" }, flags = row.map { if case let .bool(on) = $0 { on } else { Bool?.none } }
+        guard row.count == 16, let role = Access.Role(rawValue: UInt32(whole[2])), let range = row[11].asList?.compactMap(\.asDouble), let names = row[15].asList?.compactMap(\.asString) else { return nil }
+        var node = Access.Node(element: runtime.root, screen: self, part: UInt32(whole[1]), role: role, frame: placement.bounds(CGRect(x: numbers[7], y: numbers[8], width: numbers[9], height: numbers[10])),
+                               label: texts[12], value: texts[13], help: texts[14], enabled: flags[4] == true, on: flags[5], selected: flags[6], range: range.count == 3 ? (range[0], range[1], range[2]) : nil,
+                               allowed: .init(rawValue: UInt32(whole[3])), actions: .init(hostedNames: names), owner: owner, hostedID: 1 << 61 | (page & 0xffff) << 40 | whole[0])
+        node.act = { [weak self, part = node.part] action, value in
+            guard let self, hostedPage?.handle == page else { return }
+            let place = loom_page_told_place(page, whole[0])
+            wakeHostedPage()
+            guard place != .max, let e = element(Int32(truncatingIfNeeded: place >> 32), UInt32(truncatingIfNeeded: place)),
+                  var now = access(nil, readsSensitive: true).nodes(runtime.root, in: placement.bounds(CGRect(origin: .zero, size: size))).first(where: { $0.element === e && $0.part == part }), now.role == role, now.names == names else { return }
+            now.enabled = now.enabled && flags[4] == true
+            perform(now, action, value: value, text: "")
+            guard let index = action == .named ? UInt32(exactly: value) : action == .reveal ? part : nil, loom_page_follow_told(page, whole[0], action == .named, index) else { return }
+            _ = owner.readMotion()
+            redraw()
+        }
+        return node
+    }
+
+    private func element(_ node: Int32, _ name: UInt32) -> Element? {
+        var left = name & 4095
+        func find(_ e: Element, _ outer: UInt32) -> Element? {
+            let row = outer != 0 ? outer : e.parent?.kind == .forEach ? UInt32(truncatingIfNeeded: (e.locals.last?.asInt ?? -1) + 1) : 0
+            if e.node == node, row == name >> 12 {
+                if left == 0 { return e }
+                left -= 1
+            }
+            return e.children.lazy.compactMap { find($0, row) }.first
+        }
+        return find(runtime.root, 0)
+    }
+    #else
+    func rustNodes(_: Element?, readsSensitive _: Bool, in _: CGRect) -> [Access.Node]? { nil }
+    #endif
+}

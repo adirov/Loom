@@ -21,7 +21,7 @@ impl Event<'_> {
     pub(super) fn keeps_tree(&self) -> bool {
         !matches!(
             self,
-            Self::Rows(..) | Self::RowsWith(..) | Self::Move { .. } | Self::Refresh
+            Self::Rows(..) | Self::RowsWith(..) | Self::Move { .. } | Self::Reorder { .. } | Self::Refresh
         )
     }
 }

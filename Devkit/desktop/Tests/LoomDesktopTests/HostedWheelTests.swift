@@ -285,9 +285,7 @@ final class HostedWheelTests: HostedStageTestCase {
             wheel(-20)
             _ = stage.endScroll(end)
             XCTAssertEqual(phases, ["row": [.began, .changed, end], "page": [.began, .changed, end]])
-            view.removeFromSuperview()
-            hosted = [:]
-            draw(2)
+            removePage()
         }
     }
 
@@ -324,8 +322,11 @@ final class HostedWheelTests: HostedStageTestCase {
                 return false
             }
             for _ in 0..<6 { wheel(-20) }
-            let monitor = LoomPortableInput.shared.monitor([.scroll]) { _ in isTaken }
+            let monitor = LoomPortableInput.shared.monitor([.scroll, .otherDown]) { _ in isTaken }
             lift()
+            mouse(1, 100, 100, 2, 1, 0)
+            XCTAssertEqual(scrolls(at: CGPoint(x: 100, y: 100)), !isTaken)
+            mouse(2, 100, 100, 2, 1, 0)
             monitor.cancel()
             XCTAssertEqual(phases.first, .began)
             XCTAssertEqual(phases.filter { $0 == .ended }.count, 1)
@@ -484,6 +485,7 @@ final class HostedWheelTests: HostedStageTestCase {
 
     func testSwallowedAndRefusedWheelsDoNotRise() throws {
         let page = try self.page(["*": "Rect().fillWidth().fillHeight().swallowsScroll()"])
+        XCTAssertFalse(scrolls(at: CGPoint(x: 100, y: 100)))
         wheel(-20, precise: false)
         wheel(-20)
         XCTAssertEqual(page.scrollOffset.y, 0)

@@ -1520,6 +1520,8 @@ impl PageLayout {
         let is_hollow = !is_new && lag == 0.0 && self.movers.lending
             && self.is_hollow(e, kind, &self.paints[e as usize], effects);
         let is_in_list = !is_new && lag == 0.0 && self.movers.updates.scrolled.moved && self.is_in_list(e);
+        let is_reordered = !is_new && lag == 0.0
+            && self.row_drag.as_deref().and_then(|drag| drag.shown()).is_some_and(|drag| self.layout.tree.host(e) == Some(drag.container));
         let is_carried = !is_new && lag == 0.0 && self.movers.updates.scrolled.carry != [0.0; 2] && self.is_carried(e);
         let timeline = effects.motions.as_ref()
             .and_then(|m| m.keyframes.as_ref())
@@ -1580,7 +1582,7 @@ impl PageLayout {
                 let scrolled = movers.updates.scrolled;
                 let Frame { x, y, width, height } = model.frame;
                 let center = [x + width / 2.0, y + height / 2.0];
-                if scrolled.moved && is_in_list {
+                if is_reordered || scrolled.moved && is_in_list {
                     motion.center.carry(center);
                 }
                 let origin = motion.origin();

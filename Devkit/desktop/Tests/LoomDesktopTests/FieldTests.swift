@@ -616,13 +616,13 @@ final class FieldTests: DesktopTextTestCase {
 
     func testAScrolledFieldStaysWhereItIs() throws {
         let (screen, field) = try noteScreen((1...12).map(String.init).joined(separator: "\\n"), ".lineLimit(3).frame(height: 60)")
-        let size = CGSize(width: 300, height: 400)
         screen.key("end", modifiers: 2)
-        screen.frame(size, scale: 1, time: 0)
+        screen.frame(screen.size, scale: 1, time: 0)
         let bottom = field.scroll, caret = try XCTUnwrap(screen.caret(field.session, field.edit.selection))
+        XCTAssertTrue(screen.scrolls(at: CGPoint(x: caret.midX, y: caret.midY)))
         screen.scroll(CGPoint(x: caret.midX, y: caret.midY), dx: 0, dy: 40, precise: true)
         XCTAssertEqual(field.scroll, bottom - 40)
-        screen.frame(size, scale: 1, time: 0)
+        screen.frame(screen.size, scale: 1, time: 0)
         XCTAssertEqual(field.scroll, bottom - 40)
     }
 

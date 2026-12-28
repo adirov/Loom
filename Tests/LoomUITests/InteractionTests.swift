@@ -25,17 +25,7 @@ final class InteractionTests: LoomUITestCase {
         return data
     }
 
-    let source = """
-    state shift = 0
-    VStack(spacing: 0) {
-        Rect().frame(width: 100, height: 20 + shift)
-        VStack(spacing: 0) {
-            Rect().frame(width: 60, height: 10).fill(.red)
-            Rect().frame(width: 60, height: 10).fill(.green)
-        }.id("thumb")
-        Rect().frame(width: 100, height: 600)
-    }
-    """
+    let source = try! InteractionTests.fixture("interaction-source")
 
     private func pointerEvent(_ type: NSEvent.EventType, in view: LoomView, at point: CGPoint,
                               modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
@@ -45,30 +35,11 @@ final class InteractionTests: LoomUITestCase {
             eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1))
     }
 
-    private let volumeSlider = """
-    state volume = 50
-    state locked = false
-    VStack { Slider(value: $volume, min: 0, max: 100, step: 5).frame(width: 200).disabled(locked).id("volume") }
-    """
+    private let volumeSlider = try! InteractionTests.fixture("interaction-volume-slider")
 
     func testTabRevealsTheFocusedButtonThroughNestedScrollViews() throws {
         let window = window()
-        let view = try makeView("""
-        ScrollView {
-            VStack(spacing: 0) {
-                Button("First") {}.frame(height: 32).id("first")
-                Rect().frame(height: 420)
-                ScrollView {
-                    VStack(spacing: 0) {
-                        Rect().frame(height: 160)
-                        Button("Nested") {}.frame(height: 32).id("nested")
-                        Rect().frame(height: 160)
-                    }.fillWidth()
-                }.frame(height: 96).id("inner")
-                Rect().frame(height: 400)
-            }.fillWidth()
-        }.id("outer")
-        """, window: window)
+        let view = try makeView(Self.fixture("interaction-tab-reveals-the-focused-button-through-nested-scroll-views"), window: window)
         let first = try XCTUnwrap(view.element(id: "first"))
         let nested = try XCTUnwrap(view.element(id: "nested"))
         let inner = try XCTUnwrap(view.element(id: "inner"))
@@ -93,18 +64,7 @@ final class InteractionTests: LoomUITestCase {
 
     func testFocusRingFollowsTheFocusedButtonThroughScrollingAndReflow() throws {
         let window = window()
-        let view = try makeView("""
-        state inserted = false
-        state concealed = false
-        ScrollView {
-            VStack(spacing: 0) {
-                Rect().frame(height: 100)
-                if inserted { Rect().frame(height: 40) }
-                Button("Send") {}.frame(height: 32).id("send").hidden(concealed)
-                Rect().frame(height: 800)
-            }.fillWidth()
-        }.id("list")
-        """, window: window)
+        let view = try makeView(Self.fixture("interaction-focus-ring-follows-the-focused-button-through-scrolling-and-reflow"), window: window)
         let list = try XCTUnwrap(view.element(id: "list"))
         let send = try XCTUnwrap(view.element(id: "send"))
         view.focus(send)
@@ -144,11 +104,7 @@ final class InteractionTests: LoomUITestCase {
 
     func testDisablingPressedSegmentsLeavesTheSelection() throws {
         let window = window()
-        let view = try makeView("""
-        state locked = false
-        state tab = 0
-        Segments(titles: ["First", "Second"], binding: $tab).disabled(locked).id("tabs")
-        """, window: window)
+        let view = try makeView(Self.fixture("interaction-disabling-pressed-segments-leaves-the-selection"), window: window)
         let segments = try XCTUnwrap(view.element(id: "tabs"))
         let frame = view.renderedFrame(segments)
         let point = CGPoint(x: frame.maxX - frame.width / 4, y: frame.midY)
@@ -222,13 +178,7 @@ final class InteractionTests: LoomUITestCase {
 
     func testUpAndDownArrowsMoveAFocusedVerticalSlider() throws {
         let window = window()
-        let view = try makeView("""
-        state level = 0.5
-        state waiting = false
-        state routed = 0
-        on key(name, modifiers) { routed = routed + 1 }
-        Slider(value: $level).vertical().step(0.25).frame(width: 30, height: 80).busy(waiting).id("volume")
-        """, window: window)
+        let view = try makeView(Self.fixture("interaction-up-and-down-arrows-move-a-focused-vertical-slider"), window: window)
         view.routesKeys = true
         view.focus(try XCTUnwrap(view.element(id: "volume")))
         func press(_ key: String) {
@@ -287,13 +237,7 @@ final class InteractionTests: LoomUITestCase {
 
     func testADisabledViewLeavesTheSwipeToItsContainer() throws {
         let window = window()
-        let view = try makeView("""
-        state outer = 0
-        state inner = 0
-        VStack {
-            Rect().frame(width: 200, height: 40).disabled(true).onSwipe { inner += direction }.id("row")
-        }.onSwipe { outer += direction }
-        """, window: window)
+        let view = try makeView(Self.fixture("interaction-a-disabled-view-leaves-the-swipe-to-its-container"), window: window)
         let row = try XCTUnwrap(view.element(id: "row"))
         let frame = view.renderedFrame(row)
         for (phase, dx) in [(Int64(1), Int32(0)), (2, -80), (4, 0)] {
@@ -306,13 +250,7 @@ final class InteractionTests: LoomUITestCase {
 
     func testDisabledSliderFinishesAnActiveScrubWithoutSeeking() throws {
         let window = window()
-        let view = try makeView("""
-        state locked = false
-        Slider(0.5, min: 0, max: 1, lineWidth: 5).linear(["live": false])
-            .frame(width: 200, height: 16).disabled(locked).id("bar")
-            .onScrub { emit("scrub", phase, value) }
-            .onChange { emit("seek") }
-        """, window: window)
+        let view = try makeView(Self.fixture("interaction-disabled-slider-finishes-an-active-scrub-without-seeking"), window: window)
         var events: [String] = []
         view.onEmit = { [weak view] name, args in
             let event = args.first?.asString ?? name
@@ -342,11 +280,7 @@ final class InteractionTests: LoomUITestCase {
 
     func testScrubHoverEndsWhenTheHoveredSliderBecomesDisabled() throws {
         let window = window()
-        let view = try makeView("""
-        state locked = false
-        Slider(0.5, min: 0, max: 1, lineWidth: 5).frame(width: 200, height: 16).disabled(locked).id("bar")
-            .onScrub { emit("scrub", phase, value) }
-        """, window: window)
+        let view = try makeView(Self.fixture("interaction-scrub-hover-ends-when-the-hovered-slider-becomes-disabled"), window: window)
         var values: [Value] = []
         view.onEmit = { _, args in values.append(args.last ?? .null) }
         let slider = try XCTUnwrap(view.element(id: "bar"))
@@ -365,10 +299,7 @@ final class InteractionTests: LoomUITestCase {
 
     func testSelectingTallLiveTextKeepsGlyphsAndSearchResults() throws {
         let window = window()
-        let view = try makeView("""
-        state content = ""
-        ScrollView { Text(content).font(size: 16).frame(width: 280).selectable().id("body") }
-        """, window: window)
+        let view = try makeView(Self.fixture("interaction-selecting-tall-live-text-keeps-glyphs-and-search-results"), window: window)
         let content = (1...245).map { "Section \($0). View details." }.joined(separator: "\n")
         view.runtime.set("content", .string(content))
         view.updateNow()
@@ -407,10 +338,7 @@ final class InteractionTests: LoomUITestCase {
 
     func testChangedTextDropsItsSelection() throws {
         let window = window()
-        let view = try makeView("""
-        state content = "First answer"
-        Text(content).selectable().id("body")
-        """, window: window)
+        let view = try makeView(Self.fixture("interaction-changed-text-drops-its-selection"), window: window)
         let element = try XCTUnwrap(view.element(id: "body"))
         view.setTextSelection(element, NSRange(location: 0, length: 5))
         XCTAssertEqual(view.selectedText, "First")
@@ -486,12 +414,7 @@ final class InteractionTests: LoomUITestCase {
 
     func testPointerFocusOptInPreservesAnEditorWithinTheRegion() throws {
         let window = window()
-        let view = try makeView("""
-        state taps = 0
-        ZStack(alignment: .topLeading) {
-            Rect().frame(width: 80, height: 30).fill(.red).onTap { taps = taps + 1 }
-        }.fillWidth().fillHeight()
-        """, window: window)
+        let view = try makeView(Self.fixture("interaction-pointer-focus-opt-in-preserves-an-editor-within-the-region"), window: window)
         let container = NSView(frame: view.frame)
         window.contentView = container
         container.addSubview(view)
@@ -529,12 +452,7 @@ final class InteractionTests: LoomUITestCase {
     func testWindowPointerFocusOptInPreservesTheEditorAndKeepsKeyboardFocus() throws {
         let app = NSApplication.shared
         let window = window()
-        let view = try makeView("""
-        state taps = 0
-        ZStack(alignment: .topLeading) {
-            Rect().frame(width: 80, height: 30).fill(.red).onTap { taps = taps + 1 }.id("gift")
-        }.fillWidth().fillHeight()
-        """, window: window)
+        let view = try makeView(Self.fixture("interaction-window-pointer-focus-opt-in-preserves-the-editor-and-keeps-keyboard-focus"), window: window)
         let container = NSView(frame: view.frame)
         window.contentView = container
         container.addSubview(view)
@@ -580,9 +498,7 @@ final class InteractionTests: LoomUITestCase {
         let previous = LoomView.allowsPressScaling
         defer { LoomView.allowsPressScaling = previous }
         let window = window()
-        let view = try makeView("""
-        Text("Forward").frame(width: 120, height: 36).pressScale(1.03).onTap { emit("forward") }.id("action")
-        """, window: window)
+        let view = try makeView(Self.fixture("interaction-stationary-press-still-activates-and-can-restore-scaling"), window: window)
         let action = try XCTUnwrap(view.element(id: "action"))
         let layer = try XCTUnwrap(action.renderObject as? CALayer)
         let point = CGPoint(x: view.rect(of: action).midX, y: view.rect(of: action).midY)
@@ -610,10 +526,7 @@ final class InteractionTests: LoomUITestCase {
         let frame = CGRect(x: 0, y: 0, width: 31, height: 29)
         let window = NonRetinaWindow(frame: frame)
         defer { window.close() }
-        let document = try LoomCompiler.compile("""
-        Rect().fill(.red).frame(width: 31, height: 29).pressScale(1.03)
-            .onTap { emit("open") }.id("trigger")
-        """)
+        let document = try LoomCompiler.compile(Self.fixture("interaction-standalone-button-keeps-its-morph-source-pressed-through-activation"))
         let view = LoomView(document: document, context: LoomUIContext(theme: .light, localize: { $0 }), frame: frame, trust: .app, rendersInitially: false)
         view.scalesHostLayerOnPress = true
         view.adoptBacking(of: window)
@@ -690,16 +603,7 @@ final class InteractionTests: LoomUITestCase {
         let frame = CGRect(x: 0, y: 0, width: 300, height: 400)
         let window = PointerWindow(frame: frame)
         defer { window.close() }
-        let view = try makeView("""
-        state taps = 0
-        state holds = 0
-        ZStack(alignment: .topLeading) {
-            ZStack(alignment: .trailing) {
-                Rect().frame(width: 20, height: 30).fill(.green).onTap {}.id("nested")
-            }.background(.red).frame(width: 80, height: 30)
-                .onTap { taps = taps + 1 }.onLongPress { holds = holds + 1 }.id("target")
-        }.fillWidth().fillHeight()
-        """, window: window)
+        let view = try makeView(Self.fixture("interaction-window-long-press-uses-half-open-native-slop-and-current-target"), window: window)
         let container = NSView(frame: frame)
         window.contentView = container
         container.addSubview(view)
@@ -781,14 +685,7 @@ final class InteractionTests: LoomUITestCase {
         let frame = CGRect(x: 0, y: 0, width: 300, height: 400)
         let window = PointerWindow(frame: frame)
         defer { window.close() }
-        let view = try makeView("""
-        state taps = 0
-        state plainTaps = 0
-        VStack(alignment: .leading, spacing: 0) {
-            Rect().frame(width: 80, height: 30).fill(.red).onTap { taps = taps + 1 }.windowPointerPress().id("judged")
-            Rect().frame(width: 80, height: 30).fill(.blue).onTap { plainTaps = plainTaps + 1 }.id("plain")
-        }.fillWidth().fillHeight()
-        """, window: window)
+        let view = try makeView(Self.fixture("interaction-window-pointer-press-modifier-judges-the-release-by-the-window-hit-test"), window: window)
         let container = NSView(frame: frame)
         window.contentView = container
         container.addSubview(view)
@@ -835,15 +732,7 @@ final class InteractionTests: LoomUITestCase {
             window.close()
             replacement.close()
         }
-        let view = try makeView("""
-        state hidden = false
-        state disabled = false
-        state holds = 0
-        ZStack(alignment: .topLeading) {
-            Rect().frame(width: 80, height: 30).fill(.red).hidden(hidden).disabled(disabled)
-                .onTap {}.onLongPress { holds = holds + 1 }.id("target")
-        }.fillWidth().fillHeight()
-        """, window: window)
+        let view = try makeView(Self.fixture("interaction-window-long-press-rejects-inactive-target-and-changed-window"), window: window)
         let savedSchedule = LoomView.scheduleLongPressWork
         var pendingLongPress: DispatchWorkItem?
         LoomView.scheduleLongPressWork = { _, item in pendingLongPress = item }
@@ -882,16 +771,7 @@ final class InteractionTests: LoomUITestCase {
 
     func testProxyTakesTheElementCornerRadiusOnlyWithMorphRadius() throws {
         let window = window()
-        let view = try makeView("""
-        VStack(alignment: .leading, spacing: 4) {
-            Rect().frame(width: 36, height: 36).glass(radius: 999).morphRadius().id("glass")
-            Rect().frame(width: 60, height: 30).fill(.red).cornerRadius(8).morphRadius().id("rounded")
-            Rect().frame(width: 25, height: 25).morphRadius(12.5).id("bare")
-            Rect().frame(width: 20, height: 20).morphRadius(40).id("capped")
-            Rect().frame(width: 40, height: 20).fill(.blue).cornerRadius(6).clip().morphRadius().id("clipped")
-            Rect().frame(width: 40, height: 20).fill(.blue).morphRadius().id("square")
-        }
-        """, window: window)
+        let view = try makeView(Self.fixture("interaction-proxy-takes-the-element-corner-radius-only-with-morph-radius"), window: window)
         XCTAssertEqual(try XCTUnwrap(view.interactionView(id: "glass")).layer?.cornerRadius, 18)
         XCTAssertEqual(try XCTUnwrap(view.interactionView(id: "rounded")).layer?.cornerRadius, 8)
         XCTAssertEqual(try XCTUnwrap(view.interactionView(id: "bare")).layer?.cornerRadius, 12.5)
@@ -902,13 +782,7 @@ final class InteractionTests: LoomUITestCase {
 
     func testProxyWithoutMorphRadiusKeepsTheClippedLayerRadius() throws {
         let window = window()
-        let view = try makeView("""
-        VStack(alignment: .leading, spacing: 4) {
-            Rect().frame(width: 36, height: 36).glass(radius: 999).id("glass")
-            Rect().frame(width: 60, height: 30).fill(.red).cornerRadius(8).id("rounded")
-            Rect().frame(width: 40, height: 20).fill(.blue).cornerRadius(6).clip().id("clipped")
-        }
-        """, window: window)
+        let view = try makeView(Self.fixture("interaction-proxy-without-morph-radius-keeps-the-clipped-layer-radius"), window: window)
         for id in ["glass", "rounded", "clipped"] {
             let e = try XCTUnwrap(view.element(id: id))
             XCTAssertEqual(try XCTUnwrap(view.interactionView(id: id)).layer?.cornerRadius, (e.renderObject as? CALayer)?.cornerRadius ?? 0, id)
@@ -942,17 +816,7 @@ final class InteractionTests: LoomUITestCase {
         for offset in [30, 900] {
             let window = window()
             defer { window.close() }
-            let view = try makeView("""
-            state offset = 0
-            state title = "Balance"
-            VStack(spacing: 0) {
-                HStack { Text("Another row"); Spacer() }
-                    .frame(width: 140, height: 40).background(.blue).id("neighbor")
-                Spacer().frame(height: offset)
-                HStack { Text(title); Spacer() }
-                    .frame(width: 140, height: 40).background(.red).cornerRadius(20).id("row")
-            }
-            """, window: window)
+            let view = try makeView(Self.fixture("interaction-modal-morph-holds-and-restores-a-drawn-row-after-its-layout-changes"), window: window)
             let parent = NSView(frame: view.frame)
             window.contentView = parent
             parent.addSubview(view)
@@ -1031,14 +895,7 @@ final class InteractionTests: LoomUITestCase {
         window.close()
     }
 
-    private let conditionalSource = """
-    state shown = true
-    VStack(spacing: 0) {
-        Rect().frame(width: 100, height: 20).id("anchor")
-        Rect().frame(width: 100, height: 20).id("extra")
-        if shown { Rect().frame(width: 40, height: 40).fill(.red).id("tile") }
-    }
-    """
+    private let conditionalSource = try! InteractionTests.fixture("interaction-conditional-source")
 
     private func unmountTile(_ view: LoomView) {
         view.runtime.set("shown", .bool(false))
@@ -1179,11 +1036,7 @@ final class InteractionTests: LoomUITestCase {
 
     func testCopyOfLayerlessStackKeepsSquareCorners() throws {
         let window = window()
-        let view = try makeView("""
-        VStack {
-            Rect().frame(width: 60, height: 40).fill(.red)
-        }.cornerRadius(12).id("thumb")
-        """, window: window)
+        let view = try makeView(Self.fixture("interaction-copy-of-layerless-stack-keeps-square-corners"), window: window)
         let element = try XCTUnwrap(view.element(id: "thumb"))
         XCTAssertEqual(element.style.cornerRadius, 12)
         XCTAssertNil(element.renderObject)
@@ -1197,10 +1050,7 @@ final class InteractionTests: LoomUITestCase {
     func testHiddenElementStaysHiddenAcrossUpdatesUntilShown() throws {
         let window = window()
         let images = FakeImageSource()
-        let view = try makeView("""
-        state shift = 0
-        VStack(spacing: 0) { Rect().frame(width: 100, height: 20 + shift); Image("peer:7").frame(width: 40, height: 40).id("thumb") }
-        """, window: window, images: images)
+        let view = try makeView(Self.fixture("interaction-hidden-element-stays-hidden-across-updates-until-shown"), window: window, images: images)
         let layer = try XCTUnwrap(view.element(id: "thumb")?.renderObject as? CALayer)
         view.setInteractionHidden(true, id: "thumb")
         XCTAssertTrue(layer.isHidden)
@@ -1218,9 +1068,7 @@ final class InteractionTests: LoomUITestCase {
     }
 
     func testShiftClickAtTheEndOfSelectableTextIncludesTheLastLetter() throws {
-        let view = try loomView("""
-        Text("alpha bravo gamma").font(size: 14).selectable().id("body")
-        """, width: 300, height: 40)
+        let view = try loomView(Self.fixture("interaction-shift-click-at-the-end-of-selectable-text-includes-the-last-letter"), width: 300, height: 40)
         view.updateNow()
         let element = try XCTUnwrap(view.element(id: "body"))
         let box = try XCTUnwrap(view.textBox(element))

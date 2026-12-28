@@ -116,6 +116,10 @@ pub struct Versioning {
     pub abi: String,
     pub revision: Rc<dyn Fn() -> i64>,
     pub screen: Rc<dyn Fn(&str) -> String>,
+    /// `baselineDocument`: the bundled screen of an id.
+    pub baseline_document: Option<Rc<dyn Fn(&str) -> Option<loom_compiler::Document>>>,
+    /// `baselineModules`: where the modules of the bundled screen are read from.
+    pub baseline_modules: Option<Rc<dyn Fn(&str) -> Option<super::module_overrides::ModuleResolver>>>,
 }
 
 impl Versioning {
@@ -126,6 +130,8 @@ impl Versioning {
             abi: abi.into(),
             revision: Rc::new(|| 0),
             screen: Rc::new(|_| String::new()),
+            baseline_document: None,
+            baseline_modules: None,
         }
     }
 

@@ -42,23 +42,16 @@ struct LoomEffectSublayers {
     init(_ l: LoomLayer) {
         guard l.hasEffectSublayers else { return }
         let host = l.paintHost
-        if let subs = host.sublayers {
-            for x in subs {
-                if let g = x as? LoomGradientLayer {
-                    if gradient == nil { gradient = g }
-                } else if let w = x as? LoomWallpaperLayer {
-                    if wallpaper == nil { wallpaper = w }
-                } else if let m = x as? LoomShimmerLayer {
-                    if shimmer == nil { shimmer = m }
-                } else if let b = x as? LoomShimmerBandLayer {
-                    if band == nil { band = b }
-                } else if let p = x as? LoomPathLayer {
-                    if path == nil { path = p }
-                } else if host === l, let f = x as? LoomBoxFillLayer {
-                    if fill == nil { fill = f }
-                } else if host === l, let b = x as? LoomBorderLayer {
-                    if border == nil { border = b }
-                }
+        for x in host.sublayers ?? [] {
+            switch x {
+            case let g as LoomGradientLayer where gradient == nil: gradient = g
+            case let w as LoomWallpaperLayer where wallpaper == nil: wallpaper = w
+            case let m as LoomShimmerLayer where shimmer == nil: shimmer = m
+            case let b as LoomShimmerBandLayer where band == nil: band = b
+            case let p as LoomPathLayer where path == nil: path = p
+            case let f as LoomBoxFillLayer where host === l && fill == nil: fill = f
+            case let b as LoomBorderLayer where host === l && border == nil: border = b
+            default: break
             }
         }
         if host === l {
@@ -73,7 +66,28 @@ struct LoomEffectSublayers {
     }
 }
 
-extension Renderer {
+extension Renderer: LoomShaderHost, LoomMaterialHost, LoomGlassHost {
+    func blendingGlassRole(_ e: Element) -> LoomBlendingGlassRole {
+        let id = ObjectIdentifier(e)
+        return LoomBlendingGlassRole(e, in: (hostView as? LoomView)?.runtime.document,
+                                     isRaised: raised[id] != nil || lowered[id] != nil || scrollRaised[id] != nil || lifted === e)
+    }
+
+    func glassExitFade(_ e: Element, root: Element) -> ((Float) -> CAAnimation)? {
+        switch LoomExit(e, root: root, ownFade: root.style.ownFade, animation: animation) {
+        case let .transition(side, owner):
+            let motion = Self.motion(side, owner: owner)
+            return { Self.play(.side(side, seconds: motion.duration), "opacity", from: $0, to: Float(0), timing: motion.timing) }
+        case let .own(own): return { own.animation(keyPath: "opacity", from: $0, to: Float(0)) }
+        case let .timed(duration): return { CABasicAnimation("opacity", from: $0, to: 0, seconds: duration) }
+        case nil: return nil
+        }
+    }
+
+    static func pressGlassMembers(of layer: CALayer, in tier: LoomGlassTier, transform: CATransform3D, spring: LoomSpring?) {
+        LoomGlassMemberPress.apply(to: layer, in: tier, transform: transform, spring: spring)
+    }
+
     func applyEffects(_ l: LoomLayer, _ e: Element, _ s: ElementStyle) {
         if !s.hasEffects && !s.hasBoxShape && !s.hardEdges && s.mask == .null && l.carriesNoEffects { return }
         var fx = LoomEffectSublayers(l)
@@ -670,11 +684,6 @@ extension Renderer {
         l.backgroundColor = nil
         l.borderWidth = 0
         l.cornerRadius = 0
-    }
-
-    static func maskImage(_ mask: Value, _ theme: LoomTheme) -> CGImage? {
-        guard case let .record(r) = mask, let name = r["image"]?.text else { return nil }
-        return theme.images?(name)
     }
 
     private func applyMask(_ l: LoomLayer, _ s: ElementStyle) {

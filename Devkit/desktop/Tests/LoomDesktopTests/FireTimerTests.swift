@@ -43,7 +43,7 @@ final class FireTimerTests: XCTestCase {
             XCTAssertEqual(try XCTUnwrap(screen.painter.wake), 0.2, accuracy: 0.000001)
 
             frame(screen, at: 1002)
-            XCTAssertNotNil(screen.painter.wake)
+            XCTAssertNotNil(screen.painter.paced)
             _ = screen.runtime.handle("hold", [.bool(true)])
             frame(screen, at: 1002)
             let pausedParticles = timer.overlay?.particles
@@ -53,7 +53,7 @@ final class FireTimerTests: XCTestCase {
             if sparksWhilePaused {
                 XCTAssertNotNil(pausedParticles)
                 XCTAssertTrue(try XCTUnwrap(timer.overlay).particles.contains { $0.birth == 2.125 })
-                XCTAssertEqual(screen.painter.wake, 1.0 / 60)
+                XCTAssertEqual(screen.painter.paced, 1.0 / 60)
             } else {
                 XCTAssertNil(timer.overlay)
                 XCTAssertEqual(screen.painter.wake, 7.875)
@@ -62,13 +62,13 @@ final class FireTimerTests: XCTestCase {
             _ = screen.runtime.handle("hold", [.bool(false)])
             frame(screen, at: 1004)
             XCTAssertEqual(timer.state.remaining(at: wall), 18)
-            XCTAssertNotNil(screen.painter.wake)
+            XCTAssertNotNil(screen.painter.paced)
             frame(screen, at: 1010)
             XCTAssertEqual(timer.state.remaining(at: wall), 12)
             XCTAssertEqual(events, ["half"])
             frame(screen, at: 1021.5)
             XCTAssertEqual(timer.state.remaining(at: wall), 0.5)
-            XCTAssertNotNil(screen.painter.wake)
+            XCTAssertNotNil(screen.painter.paced)
             XCTAssertEqual(events, ["half"])
 
             for wall in [1022.0, 1023.0] {
@@ -146,6 +146,23 @@ final class FireTimerTests: XCTestCase {
         _ = screen.runtime.handle("hold", [.bool(false)])
         frame(screen, at: 1016)
         XCTAssertEqual(timer.state.remaining(at: 1018), 6)
+    }
+
+    func testTheHostBurnsTheTimerWithoutTheScreen() throws {
+        hold(RenderWindows.parts, [:]) { RenderWindows.parts = $0 }
+        hold(GlassHost.capturing, true) { GlassHost.capturing = $0 }
+        for (arguments, due) in [("", 9), (", disc: 36, colors: [\"#00ff00\", \"#ff0000\"]", 9), (", sparksWhilePaused: true", 9), (", paused: true, sparksWhilePaused: true", nil)] as [(String, Double?)] {
+            let stages = try (0..<2).map { _ in try PaintStage("FireTimer(deadline: 1010, timeout: 20\(arguments)).onChange { }", size, paper: .clear) }
+            stages.forEach { stage in stage.painter.wall = { [unowned self] in wall } }
+            wall = 1001
+            _ = try stages.map { try $0.shot(1) }
+            XCTAssertEqual([stages[1].painter.wake, stages[1].painter.paced], [due, nil], arguments)
+            let step = try XCTUnwrap(RenderWindows.parts.values.first?.max { $0.key < $1.key }?.value)
+            for time in [1.1, 1.2, 5, 8.9] {
+                wall = 1000 + time
+                XCTAssertEqual(try paintedData(size) { _ in XCTAssertEqual(step(time - 1), 1.0 / 60) }, try stages[0].shot(time), "\(arguments) \(time)")
+            }
+        }
     }
 
     func testColorsBlendOverThePeriod() throws {

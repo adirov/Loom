@@ -61,30 +61,21 @@ final class TypedLetterTests: WindowStageTestCase {
         draw()
     }
 
-    private func type(_ text: String) {
-        for letter in text {
-            if letter == " " { XCTAssertNoThrow(try press("space")) } else { typeText(0, session: 0, text: String(letter)) }
-        }
-    }
-
+    private func type(_ text: String) { typeText(0, session: 0, text: text) }
     private var query: String? { view.runtime.value(of: "query")?.asString }
 
-    func testALetterThatOpensASearchStandsInIt() {
+    private func checkSearch(_ text: String) {
         onLetterSearch()
-        type("l")
-        XCTAssertEqual(query, "l")
+        type(text)
+        XCTAssertEqual(query, text)
         draw()
         XCTAssertTrue(stage.screen.editing)
-        XCTAssertEqual(query, "l")
-        XCTAssertEqual(heard, ["l"])
+        XCTAssertEqual(query, text)
+        XCTAssertEqual(heard, [String(text.prefix(1))])
     }
 
-    func testLettersTypedBeforeTheNextFrameAllArriveInOrder() {
-        onLetterSearch()
-        type("Lab 2")
-        XCTAssertEqual(query, "Lab 2")
-        XCTAssertEqual(heard, ["L"])
-    }
+    func testALetterThatOpensASearchStandsInIt() { checkSearch("l") }
+    func testLettersTypedBeforeTheNextFrameAllArriveInOrder() { checkSearch("Lab 2") }
 
     func testLettersSignsAndDigitsOfEveryAlphabetReachTheKeysOfTheWindow() {
         let signs = ["п", "é", "ł", "ش", "語", "@", "#", ":", "?", "!", "(", "\"", "_", "+", "$", "€", "№", "«", "¿", "—", "٣", "/", "7"]
@@ -149,7 +140,7 @@ final class TypedLetterTests: WindowStageTestCase {
     func testALetterReturnsTheKeyboardToTheFieldOfThePage() {
         let field = searchInput()
         window.router.setResponder(with: self, priority: .low, ignoring: LoomWindowRouter.movementKeys) { field }
-        for text in ["so", "@ada", ":)"] {
+        for text in ["so", "@ada", ":)", "'q", "e\u{301}"] {
             view.runtime.set("query", .string(""))
             leaveTheField()
             type(text)

@@ -2789,7 +2789,7 @@ VStack {
 fn keyframes_the_display_can_not_play_still_ask_for_frames() {
     for keys in [
         "width: [10, 20], duration: 1, repeat: true",
-        "opacity: [0, 1], duration: 1, repeat: 3",
+        "opacity: [0, 1], width: [10, 20], duration: 1, repeat: 3",
         "opacity: [0, 1], width: [10, 20], duration: 1, repeat: true",
         "scale: [1, 2], scaleX: [2, 1], duration: 1, repeat: true",
         "scaleX: [2, 1], rotation: [0, 90], duration: 1, repeat: true",
@@ -2798,6 +2798,42 @@ fn keyframes_the_display_can_not_play_still_ask_for_frames() {
         let mut pages = looping(&format!(r##"VStack {{ Rect().fill("#ff0000").frame(width: 20, height: 10).keyframes({keys}) }}"##));
         assert!(pages[1].step(&[], &[], beat(100.1), &mut Room).unwrap().moves_on, "{keys}");
         assert!((0..9).all(|at| pages[1].snapshot().unwrap().display.drawing().unwrap().loop_at(at).is_none()));
+    }
+}
+
+#[test]
+fn the_display_plays_finite_keyframes_then_returns_to_the_resting_value() {
+    use loom_runtime::display::LoopPart;
+    for (view, part, duration, repeats, values) in [
+        (r##"Rect().fill("#ff0000").opacity(0.25).frame(width: 20, height: 10).keyframes(opacity: [0, 1], duration: 1, repeat: 3)"##,
+            LoopPart::Fade, 1., 3., &[(0., 0.), (1., 1.)][..]),
+        (r#"Text("A").opacity(0.25).keyframes(scale: [1, 1.5, 1], duration: 60)"#,
+            LoopPart::Turn, 60., 1., &[(0., 1.), (0.5, 1.5), (1., 1.)]),
+    ] {
+        let mut pages = looping(&format!("VStack {{ {view} }}"));
+        let end = 99. + duration * repeats;
+        let revision = pages[1].snapshot().unwrap().revision;
+        let shown = pages[1].step(&[], &[], beat(end - 1. / 60.), &mut Room).unwrap();
+        assert!(!shown.moves_on);
+        assert_eq!(shown.revision, revision);
+        let scene = shown.display.drawing().unwrap();
+        let (playing, _) = (0..scene.commands.len()).find_map(|at| scene.loop_at(at)).unwrap();
+        let rows = playing.rows(part);
+        assert_eq!(&rows[0][2..], &[values.len() as f64, 99., duration, 0., repeats]);
+        assert_eq!(rows[1..].iter().map(|row| (row[1], row[2])).collect::<Vec<_>>(), values);
+        assert_eq!(pages[1].motion_schedule(), (false, f64::INFINITY));
+
+        let mut resized = beat(end);
+        resized.viewport.width += 1.;
+        for page in &mut pages {
+            let shown = page.step(&[], &[], resized, &mut Room).unwrap();
+            assert!(!shown.moves_on);
+            let scene = shown.display.drawing().unwrap();
+            assert!((0..scene.commands.len()).all(|at| scene.loop_at(at).is_none()));
+            let resting = looks(scene, end);
+            assert_eq!(resting.len(), 1);
+            assert_eq!(resting[0].1, [0.25, 0., 0., 0., 0., 0.]);
+        }
     }
 }
 
@@ -3136,14 +3172,19 @@ fn a_radial_progress_cuts_its_glyph_and_its_badge_out_of_its_own_group() {
 
 #[test]
 fn what_moves_gets_an_even_beat_from_a_host_that_calls_with_every_refresh() {
+    assert_even_beat(r#"VStack { Text("A").keyframes(scale: [1, 1.5, 1], duration: 60) }"#, false);
+    assert_even_beat(r#"VStack { Text("A").keyframes(scale: [1, 1.5, 1], width: [10, 20, 10], duration: 60) }"#, true);
+}
+
+fn assert_even_beat(source: &str, native: bool) {
     use loom_runtime::page::{Page, Surface};
-    let bytes = compiled("VStack { Text(\"A\").keyframes(scale: [1, 1.5, 1], duration: 60) }");
+    let bytes = compiled(source);
     let surface = |now| Surface { viewport: Size { width: 100., height: 100. }, now, ..Surface::default() };
     for opened in [10., 1_798_390_000.] {
         for (rate, pictures, latest) in [(60, 60, 0.002), (75, 75, 0.0005), (90, 45, 0.002), (120, 60, 0.002), (144, 72, 0.001)] {
             for late in [0., latest] {
                 let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface(opened + late), &mut Room).unwrap();
-                page.set_native_loops();
+                if native { page.set_native_loops(); }
                 let mut last = page.snapshot().unwrap().revision;
                 let mut shown = Vec::new();
                 for call in 1..=rate {
@@ -3156,7 +3197,7 @@ fn what_moves_gets_an_even_beat_from_a_host_that_calls_with_every_refresh() {
                     }
                 }
                 let even: Vec<_> = (1..=pictures).map(|at| at * rate / pictures).collect();
-                assert_eq!(shown, even, "{rate} calls a second, {late} s late, opened at {opened}");
+                assert_eq!(shown, even, "{rate} calls a second, {late} s late, opened at {opened}, native: {native}");
             }
         }
     }
@@ -4831,6 +4872,54 @@ LOOM_FILL(copied) {
     assert_eq!((image.width, image.height), (8, 8));
     let row = &image.pixels[4 * 8 * 4..5 * 8 * 4];
     assert_eq!((&row[4..8], &row[24..28]), (&red[..], &blue[..]));
+}
+
+#[test]
+fn a_shader_over_an_element_is_quick_while_it_moves_and_is_drawn_sharp_once_when_it_rests() {
+    use loom_render::scene_pictures::{FillPicture, ScenePictures, ShownTexture};
+    use loom_runtime::{model::SlotId, page::{Page, Surface}, session::{Event, Input}};
+    let source = r##"
+state turn = 0
+component Turned() {
+    MetalView("turned", [turn], textures: [["element": "art"]]).frame(width: 400, height: 400)
+}
+ZStack {
+    Rect().fill("#ffffff").frame(width: 2, height: 1).id("art").opacity(0)
+    if turn == 2 { ZStack { Turned() } } else { Turned() }
+}.frame(width: 400, height: 400)
+
+shader turned """
+LOOM_FILL(turned) {
+    float2 uv = position / u.targetSize;
+    float wave = 0;
+    for (int i = 0; i < 24; i++) { wave += sin(uv.x * i + u.args[0].x); }
+    return half4(inputs.sample0(uv + wave * 0.001));
+}
+"""
+"##;
+    let bytes = compiled(source);
+    let surface = Surface { viewport: Size { width: 400., height: 400. }, ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let art = FillPicture::new(2, 1, &[255; 8], false).unwrap();
+    let mut pictures = ScenePictures::default();
+    let mut shown = |turn: i64| {
+        let events: &[_] = &[Event::Set(SlotId(0), Input::Int(turn))];
+        let snap = page.step(events, &[], surface, &mut Room).unwrap();
+        pictures
+            .prepare_with_sprites(&snap, 1., true, |_, _| Ok(None), |_| None, |_| {
+                Ok(Some(ShownTexture { picture: Some(art.clone()), ..Default::default() }))
+            })
+            .unwrap();
+        let image = pictures.images().first().unwrap();
+        (image.width, image.pixels.clone(), pictures.refining())
+    };
+    let first = shown(0);
+    let moving = [1, 2, 3].map(&mut shown);
+    let sharp = shown(3);
+    let resting = shown(3);
+    assert!(moving.iter().all(|frame| frame.0 < first.0 && frame.2), "{:?} {}", moving.map(|frame| frame.0), first.0);
+    assert_eq!((sharp.0, first.2, sharp.2), (first.0, false, false));
+    assert!(std::sync::Arc::ptr_eq(&sharp.1, &resting.1));
 }
 
 #[test]
@@ -7367,6 +7456,47 @@ fn chart_grid_lines_keep_their_place_in_the_chart_when_it_moves() {
             assert!(moved.iter().zip(&still).all(|(a, b)| (a - b).abs() < 1e-9), "{backing}x at {y}: {moved:?} {still:?}");
         }
     }
+}
+
+#[test]
+fn a_chart_scale_waits_one_frame_before_it_moves() {
+    use loom_runtime::{page::{Page, Surface}, session::Event};
+    let bytes = compiled(r#"
+state high = false
+on flip() { high = !high }
+Chart(type: .step, series: [["id": "visits", "values": high ? [10, 11] : [2, 3]]], x: [1, 2]).fillWidth()
+"#);
+    let mut surface = Surface { viewport: Size { width: 200., height: 260. }, ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let unit = |page: &Page<'_>| {
+        let snap = page.snapshot().unwrap();
+        let drawing = snap.display.drawing().unwrap();
+        let chart = drawing.commands.iter().find_map(|c| c.chart(snap.session, snap.layout).unwrap()).unwrap();
+        let plot = chart.stroke_chart(Frame { x: 0., y: 0., width: 200., height: 250. }, 1., false).unwrap().unwrap();
+        let [first, .., last] = &plot.vertical[..] else { panic!() };
+        ((first.0 - last.0) / (last.1.parse::<f64>().unwrap() - first.1.parse::<f64>().unwrap()) * 1e6).round()
+    };
+    let low = unit(&page);
+    surface.now = 5.;
+    page.step(&[Event::Handler("flip", &[])], &[], surface, &mut Room).unwrap();
+    assert_eq!(unit(&page), low);
+    assert!(page.motion_schedule().0);
+    surface.now = 5.05;
+    page.step(&[], &[], surface, &mut Room).unwrap();
+    let moving = unit(&page);
+    assert_ne!(moving, low);
+    for _ in 0..40 {
+        surface.now += 0.05;
+        page.step(&[], &[], surface, &mut Room).unwrap();
+    }
+    let high = unit(&page);
+    assert_ne!(high, moving);
+    assert!(!page.motion_schedule().0);
+    page.step(&[Event::Handler("flip", &[])], &[], surface, &mut Room).unwrap();
+    assert_eq!(unit(&page), high);
+    page.step(&[Event::Handler("flip", &[])], &[], surface, &mut Room).unwrap();
+    assert_eq!(unit(&page), high);
+    assert!(!page.motion_schedule().0);
 }
 
 #[test]

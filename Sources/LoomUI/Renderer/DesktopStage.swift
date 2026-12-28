@@ -133,7 +133,7 @@ extension Screen: LoomViewSurface {
     public var measuresText: Bool { RenderWindows.drawsFrames }
     public var secretTexts: [String: String] { type.secrets }
 
-    public func focusInput(_ element: Element, selectAll: Bool) -> Bool { !element.style.disabled && (element.kind == .timePicker ? focusPicker(element) : focus(element, selectAll: selectAll)) }
+    public func focusInput(_ element: Element, selectAll: Bool) -> Bool { !element.style.disabled && focus(element, selectAll: selectAll) }
     public func leaveInput(_ element: Element) { if painter.field?.element === element || painter.timeEntry?.element === element { unfocus() } }
 
     public func releasePointerLock() { PointerLock.end(on: self) }
@@ -1949,8 +1949,11 @@ public final class DesktopStage: LoomWindowSystem {
         return window.send(event)
     }
 
+    static var letterKey: () -> UInt32 = { loom_host_letter_key() }
+
     private func key(_ kind: LoomEventKind, _ name: String, modifiers: UInt32) -> Input? {
-        guard let code = LoomKeyNames.code(of: name) ?? (name.count == 1 && name.first?.isWhitespace == false ? LoomKeyNames.otherLetter : nil) else { return nil }
+        let typed = Unicode.Scalar(Self.letterKey()).flatMap { LoomKeyNames.code(of: String($0)) } ?? LoomKeyNames.otherLetter
+        guard let code = LoomKeyNames.code(of: name) ?? (name.count == 1 && name.first?.isWhitespace == false ? typed : nil) else { return nil }
         let event = Input(kind, in: window, at: window.mouseLocationOutsideOfEventStream)
         event.keyCode = code
         if name.count == 1 { event.characters = modifiers & 1 != 0 ? name.uppercased() : name }
@@ -2272,11 +2275,11 @@ public final class DesktopStage: LoomWindowSystem {
         return event
     }
 
-    public func document(at p: CGPoint) -> (screen: Screen, point: CGPoint, isInScroll: Bool)? {
+    public func document(at p: CGPoint, wheel: Bool = false) -> (screen: Screen, point: CGPoint, isInScroll: Bool)? {
         let views = window.root.hitTest(p)?.responderChain ?? []
         let documents = views.compactMap { view in ((view as? LoomView)?.surface as? Screen).map { (screen: $0, point: view.convert(p, from: nil)) } }
         guard let first = documents.first else { return nil }
-        return (first.screen, first.point, documents.dropFirst().contains { $0.screen.scrollsContent(at: $0.point) })
+        return (first.screen, first.point, documents.dropFirst().contains { $0.screen.scrollsContent(at: $0.point, wheel: wheel) })
     }
 
     public func drawn(_ p: CGPoint, held: Bool) -> CGPoint {

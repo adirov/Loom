@@ -360,6 +360,7 @@ pub struct PageLayout {
     pub wave_seed: Option<i64>,
     pub(crate) movers: Movers,
     pub(crate) row_flights: Vec<crate::display::RowFlight>,
+    pub(crate) row_drag: Option<Box<crate::page::row_drag::RowDrag>>,
     pub(crate) matching: crate::display::Matches,
     pub(crate) tilts: crate::display::pointer_tilt::Tilts,
     pub(crate) answers: crate::display::Answers,
@@ -533,6 +534,7 @@ impl Default for PageLayout {
             wave_seed: None,
             movers: Movers::default(),
             row_flights: Vec::new(),
+            row_drag: None,
             matching: Default::default(),
             tilts: Default::default(),
             answers: Default::default(),
@@ -976,8 +978,9 @@ fn watched(
 ) -> Result<Option<crate::display::Watched>> {
     use crate::display::Watched;
     let style = match last(props, &[149]) {
-        Some(value) if value != Value::Null => values.text(value)?,
-        _ => return Ok(None),
+        Some(Value::Null) => String::new(),
+        Some(value) => values.text(value)?,
+        None => return Ok(None),
     };
     Ok(match kind {
         Kind::Text if style == "textMorph" || last(props, &[131]).is_some_and(|v| v != Value::Null) => None,
@@ -1361,8 +1364,10 @@ impl PageLayout {
     }
 
     pub fn morphs_text(&self, element: u32) -> bool {
-        let bound = self.bound.get(element as usize);
-        bound.is_some_and(|bound| bound.side & (side::TEXT_MORPH | side::WATCHED) == side::TEXT_MORPH)
+        self.bound.get(element as usize).is_some_and(|bound| {
+            bound.side & side::TEXT_MORPH != 0
+                && (bound.side & side::WATCHED == 0 || self.text_morph(element).is_some_and(|morph| !morph.streams))
+        })
     }
 
     pub fn identity(&self, element: u32) -> InstanceId {
@@ -2046,6 +2051,7 @@ impl PageLayout {
                 side &= !side::IMAGE_FADE;
             }
         }
+        let mut noted = None;
         if kind == Kind::Text {
             self.text_paths.update(e, next.effects.as_ref().and_then(|fx| fx.text_path()));
             self.text_rolls.update(e, next.effects.as_ref().and_then(|fx| fx.text_roll()));
@@ -2058,18 +2064,19 @@ impl PageLayout {
             }
             let counts = self.layout.tree.style_by_id(next.style_id).has(flag::COUNTER);
             let change = match last(props, &[149]) {
-                Some(Value::String(key)) if next.has_text_morph => session.values().string(key)?,
-                _ => "",
+                Some(Value::String(key)) if next.has_text_morph => Some(session.values().string(key)?),
+                other => other.filter(|_| next.has_text_morph).map(|_| ""),
             };
-            let streams = change == "stream" && !counts && !self.native_loops;
-            if streams || change == "textMorph" && !counts {
-                let (text, _) = content(session.values(), kind, props)?;
+            if let Some(change) = change.filter(|&change| !counts && (change == "textMorph" || !self.native_loops)) {
+                let text = || content(session.values(), kind, props);
                 let color = self.theme.color(next.paint.foreground, "text");
-                if streams {
-                    self.text_morphs.stream(e, text, color);
-                } else {
-                    let curve = next.effects.as_ref().and_then(|fx| fx.motions.as_ref()).and_then(|m| m.moves());
-                    self.text_morphs.update(e, text, curve, color);
+                match change {
+                    "stream" => self.text_morphs.stream(e, text()?.0, color),
+                    "textMorph" => {
+                        let curve = next.effects.as_ref().and_then(|fx| fx.motions.as_ref()).and_then(|m| m.moves());
+                        self.text_morphs.update(e, text()?.0, curve, color);
+                    }
+                    _ => noted = Some(color),
                 }
                 side |= side::TEXT_MORPH;
             } else if side & side::TEXT_MORPH != 0 {
@@ -2085,7 +2092,13 @@ impl PageLayout {
             }
         }
         if next.has_watched_key {
-            let watched = watched(kind, props, session.values(), next.effects.as_deref())?;
+            let watched = watched(kind, props, session.values(), next.effects.as_deref())?.or_else(|| {
+                let shown = self.watched.get(&e).filter(|_| side & side::TEXT_MORPH != 0 && !self.native_loops);
+                shown.filter(|shown| matches!(shown, crate::display::Watched::Text { text, .. } if self.text_morphs.shows(e, text))).cloned()
+            });
+            if let (Some(color), Some(crate::display::Watched::Text { style, text })) = (noted, &watched) {
+                self.text_morphs.note(e, text, color, !style.is_empty());
+            }
             if watched.is_some() {
                 side |= side::WATCHED;
             } else {

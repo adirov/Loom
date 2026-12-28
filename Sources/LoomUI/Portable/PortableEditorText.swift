@@ -152,7 +152,7 @@ public final class LoomFormattedText {
         var visible = line.range
         if (text.string as NSString).character(at: NSMaxRange(visible) - 1) == 10 { visible.length -= 1 }
         if let bidi = layout.bidiLine(visible, in: line), bidi.holdsCaret(at: index) {
-            x = bidi.caret(index)
+            x = bidi.caret(index).primary
         } else {
             x = index < length ? line.rect.minX + layout.glyphOrigin(at: index).x : layout.trailingX(at: length - 1)
         }

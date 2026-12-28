@@ -15,7 +15,7 @@ extension LoomView {
     }
 
     func keyFieldResponder(_ e: Element) -> LoomKeyFieldResponder? {
-        guard e.kind == .timePicker || e.kind == .codeField || e.kind == .keyEntry, let layer = e.renderObject as? LoomKeyFieldLayer else { return nil }
+        guard e.kind == .timePicker || e.kind == .codeField || e.kind == .keyEntry, let layer = (rustPage?.hostedInput(for: e) ?? e).renderObject as? LoomKeyFieldLayer else { return nil }
         layer.view = self
         return (layer as? TimePickerLayer)?.responder ?? (layer as? CodeFieldLayer)?.responder ?? (layer as? KeyEntryLayer)?.responder
     }

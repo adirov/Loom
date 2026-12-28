@@ -422,7 +422,7 @@ pub(crate) fn accessibility_action(
 mod tests {
     use super::*;
     use loom_runtime::model::Frame;
-    use crate::page::{Output, accessibility, motion_tests::test_page, perform};
+    use crate::page::{Output, accessibility, motion_tests::{test_document, test_page}, perform};
     use loom_runtime::access::Role;
 
     #[test]
@@ -528,6 +528,76 @@ mod tests {
         }
         check(26.);
         assert!(crate::free(id));
+    }
+
+    fn hosted(source: &str) -> u64 {
+        let hex: String = test_document(source).iter().map(|b| format!("{b:02x}")).collect();
+        crate::page::host::tests::hosted(&hex, 1)
+    }
+
+    fn told(id: u64, reads_sensitive: bool) -> Option<Vec<Vec<String>>> {
+        let area = Frame { x: 0., y: 0., width: 200., height: 100. };
+        let answer = crate::page::told(id, reads_sensitive, area);
+        if answer.state != crate::DONE {
+            return None;
+        }
+        let bytes = find::<Vec<u8>>(answer.id).unwrap();
+        crate::free(answer.id);
+        packet(&bytes, |root| {
+            let field = |value: &Input<'_>| match value {
+                Input::Double(n) => format!("{}", (n * 100.).round() / 100.),
+                other => format!("{other:?}"),
+            };
+            list(root)?.iter().map(|&row| Some(list(row)?.iter().map(field).collect())).collect()
+        })
+    }
+
+    #[test]
+    fn told_rows_hold_the_drawn_frames_and_follow_what_the_reader_does() {
+        let frame = |row: &[String]| row[7..11].join(" ");
+        let id = open("ZStack { Toggle(true).onChange { }.padding(5).rotation(30) }.rotation(30)");
+        assert_eq!(frame(&told(id, false).unwrap()[0]), "78.61 24.95 42.78 50.11");
+        assert!(crate::free(id));
+
+        let titles = "VStack { Segments(titles: [\"Alpha One\", \"Beta Two\", \"Gamma Three\", \"Delta Four\"], selected: 0).frame(width: 140, height: 34) }";
+        let id = hosted(titles);
+        let before = told(id, false).unwrap();
+        let identity = crate::with_page_snapshot(id, |s| s.session.instances().last().unwrap().identity.0).unwrap();
+        assert_eq!(before.len(), 4, "{before:?}");
+        assert_eq!(crate::page::follow_told(id, identity, Some(3), None), Some(true));
+        assert_ne!(frame(&told(id, false).unwrap()[3]), frame(&before[3]));
+        assert_eq!(crate::page::follow_told(id, identity, Some(4), None), Some(false));
+        assert_eq!(crate::page::follow_told(id, identity, None, Some(0)), Some(false));
+        assert_eq!(crate::page::follow_told(id, u64::MAX, Some(3), None), Some(false));
+        assert!(crate::free(id));
+        assert_eq!(told(id, false), None);
+    }
+
+    #[test]
+    fn a_reader_press_of_a_page_without_trust_does_not_join_its_views() {
+        let document = test_document("VStack { VStack { Rect().accessibility(\"Night\") Toggle(true) }.onAccessibilityPress { } }");
+        let rows = [0, 2].map(|trust| {
+            let id = crate::page::open(Some(&document), trust, Some(&crate::page::motion_tests::packet(None, None))).id;
+            let rows = told(id, false).unwrap().len();
+            assert!(crate::free(id));
+            rows
+        });
+        assert_eq!(rows, [2, 1]);
+    }
+
+    #[test]
+    fn a_page_with_parts_that_only_swift_tells_is_left_to_it() {
+        let shown = [("Toggle(true).accessibility(role: \"sensitive\")", 0, 1), ("Toggle(true)", 1, 1), ("Toggle(true).accessibility(role: \"none\")", 0, 0)];
+        for (source, plain, sensitive) in shown {
+            let id = open(source);
+            assert_eq!([false, true].map(|reads| told(id, reads).unwrap().len()), [plain, sensitive], "{source}");
+            assert!(crate::free(id));
+        }
+        for source in ["state name = \"\"\nTextField(\"Name\", text: $name)", "ScrollView { Rect().frame(width: 200, height: 1000) }.fillWidth().fillHeight()"] {
+            let id = hosted(source);
+            assert_eq!(told(id, false), None, "{source}");
+            assert!(crate::free(id));
+        }
     }
 
     #[test]

@@ -63,14 +63,7 @@ enum LoomVectorRender {
     }
 
     static func draw(_ v: LoomVector, _ p: VectorPrepared, in ctx: CGContext, rect: CGRect, current: CGColor, tint: CGColor?) {
-        let t = ctx.ctm, scale = max(hypot(t.a, t.b), hypot(t.c, t.d))
-        guard let (w, h) = LoomRuntimeLimits.bitmap(width: rect.width, height: rect.height, scale: scale),
-              let image = render(v, p, width: w, height: h, size: rect.size, current: current, tint: tint) else { return }
-        ctx.saveGState()
-        ctx.translateBy(x: 0, y: rect.minY + rect.maxY)
-        ctx.scaleBy(x: 1, y: -1)
-        ctx.draw(image, in: rect)
-        ctx.restoreGState()
+        ctx.placeRaster(in: rect) { render(v, p, width: $0, height: $1, size: rect.size, current: current, tint: tint) }
     }
     #endif
 }

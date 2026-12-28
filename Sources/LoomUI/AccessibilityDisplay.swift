@@ -2,19 +2,11 @@ import Foundation
 import LoomCore
 
 public enum LoomAccessibilityDisplay {
-    private static let settings = LoomDisplaySettings(reduceMotion: { LoomView.input.reducesMotion },
-                                                      reduceTransparency: { LoomView.input.reducesTransparency })
-    private static var observer: LoomEventMonitor?
-
-    public static var reduceMotion: () -> Bool {
-        get { settings.reduceMotion }
-        set { settings.reduceMotion = newValue }
-    }
-
-    public static var reduceTransparency: () -> Bool {
-        get { settings.reduceTransparency }
-        set { settings.reduceTransparency = newValue }
-    }
+    public static var reduceMotion = { LoomView.input.reducesMotion }
+    public static var reduceTransparency = { LoomView.input.reducesTransparency }
+    private static let settings = LoomDisplaySettings(reduceMotion: { reduceMotion() },
+                                                      reduceTransparency: { reduceTransparency() })
+    private static let observer = LoomView.input.onAccessibilityChange { refresh() }
 
     private static let motionSource: Void = {
         LoomStandardLibrary.reduceMotionSource = (
@@ -32,11 +24,13 @@ public enum LoomAccessibilityDisplay {
     }
 
     static func adopt(_ runtime: LoomRuntime) {
-        guard settings.adopt(runtime), observer == nil else { return }
-        observer = LoomView.input.onAccessibilityChange { refresh() }
+        if settings.adopt(runtime) || LoomRustPage.isOn { _ = observer }
     }
 
     public static func refresh() {
         settings.refresh()
+        guard LoomRustPage.isOn else { return }
+        let reduced = reduceMotion()
+        for page in LoomRustSession.pages { page.reducesMotion = reduced }
     }
 }

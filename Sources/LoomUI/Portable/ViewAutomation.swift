@@ -21,7 +21,7 @@ extension LoomView {
     }
 
     private func reach(_ element: Element) -> LoomElementReach {
-        LoomElementReach(element, in: bounds) { self.drawnFrameInRoot($0) }
+        LoomElementReach(element, in: bounds) { $0.frame.isEmpty ? self.rect(of: $0) : self.drawnFrameInRoot($0) }
     }
 
     private static let reachAdvice = LoomElementReach.Advice(outside: "scroll to it with scroll(…) or set width and height in the mock file",

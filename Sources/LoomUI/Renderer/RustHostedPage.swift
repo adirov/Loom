@@ -171,7 +171,7 @@ final class RustHostedPage {
         return (try? page?.use { loom_page_observe($0, packet, packet.count) }.bytes()).map { LoomRustReader($0) }
     }
 
-    private func readMotion() -> Bool {
+    func readMotion() -> Bool {
         guard let page, let bytes = try? page.use({ loom_page_motion($0) }).bytes() else { return false }
         var reader = LoomRustReader(bytes)
         guard let moving = reader.byte(), let due = reader.double() else { return false }
@@ -193,15 +193,15 @@ final class RustHostedPage {
     private func answer(_ kind: UInt32, _ request: LoomRustReader) -> [UInt8]? {
         var request = request
         switch kind {
-        case 0:
-            guard let width = request.double(), request.integer(8) != nil, let type,
+        case 0, 6:
+            guard let width = request.double(), kind == 6 || request.integer(8) != nil, let type,
                   let rows = request.rows(), let made = Element.detached(rows, vectors: [], contentOnly: true) else { return nil }
             let maxWidth: CGFloat = width.isFinite ? CGFloat(width) : .greatestFiniteMagnitude
             return withExtendedLifetime(made.ancestors) {
+                guard kind == 0 else { return type.measureControl(made.element, maxWidth: maxWidth).map(Self.packet) }
                 var out = Self.packet(type.measureText(made.element, maxWidth: maxWidth))
-                let broke = type.textBrokeLines(made.element)
                 out[5] = 3
-                out.append(broke == true ? 2 : broke == false ? 1 : 0)
+                out.append(type.textBrokeLines(made.element).map { $0 ? 2 : 1 } ?? 0)
                 return out
             }
         case 1:
@@ -239,6 +239,7 @@ extension Screen {
         }
         if hostedPage == nil, let reason = RustHostedPage.refusal(document, runtime) { return refuse(reason) }
         if painter.isStage { return "stage" }
+        if reorder != nil { return "rows are dragged" }
         if !nested.isEmpty { return "child page" }
         if painter.menu != nil || painter.field != nil { return "open menu or field" }
         if focused != nil { return "keyboard focus" }
@@ -261,24 +262,11 @@ extension Screen {
         return nil
     }
 
-    func inputRustPage(_ handle: UInt64, _ size: CGSize, scale: Double, at p: CGPoint, events: [[UInt8]]) -> (consumed: Bool, moved: Bool) {
-        var packet: [UInt8] = [76, 80, 73, 49]
-        func list(_ count: Int) {
-            packet.append(6)
-            for shift in stride(from: 0, to: 32, by: 8) { packet.append(UInt8(truncatingIfNeeded: count >> shift)) }
-        }
-        list(4)
-        list(8)
+    func inputRustPage(_ handle: UInt64, _ size: CGSize, scale: Double, at p: CGPoint, events: [[Value]]) -> (consumed: Bool, moved: Bool) {
         let grid = RenderWindows.current.grid(density: scale)
-        for n in [Double(size.width), Double(size.height), rustPageNow, Double(grid.factor), Double(grid.backing)] { packet += Self.rustNumber(n) }
-        packet += Self.rustNumber(rustFlags)
-        packet.append(0)
-        packet += Self.rustNumber(0)
-        list(0)
-        list(3)
-        packet += Self.rustNumber(Double(p.x)) + Self.rustNumber(Double(p.y)) + Self.rustNumber(Int(scrollModifiers))
-        list(events.count)
-        for event in events { packet += event }
+        let surface: [Value] = [.double(Double(size.width)), .double(Double(size.height)), .double(rustPageNow), .double(Double(grid.factor)), .double(Double(grid.backing)), .int(rustFlags), .null, .int(0)]
+        let at: [Value] = [.double(Double(p.x)), .double(Double(p.y)), .int(Int(scrollModifiers))]
+        let packet = LoomRustPacket(.list([.list(surface), .list([]), .list(at), .list(events.map { .list($0) })])).bytes
         guard let data = try? loom_page_input(handle, packet, packet.count).bytes(), data.count >= 9 else { return (false, false) }
         let looks = (0..<4).reduce(0) { $0 | Int(data[5 + $1]) << (8 * $1) }
         return (data[4] != 0, data.count > 9 + 5 * looks)
@@ -286,31 +274,14 @@ extension Screen {
 
     var rustFlags: Int { (theme.isDark ? 1 : 0) | (rightToLeft ? 2 : 0) | (LoomStandardLibrary.reduceMotion ? 4 : 0) | (GlassSetting.reducesTransparency ? 32 : 0) }
 
-    static func rustNumber(_ value: Double) -> [UInt8] { [4] + rustBytes(value.bitPattern) }
-    static func rustNumber(_ value: Int) -> [UInt8] { [3] + rustBytes(UInt64(bitPattern: Int64(value))) }
-    static func rustBytes(_ bits: UInt64) -> [UInt8] {
-        stride(from: 0, to: 64, by: 8).map { UInt8(truncatingIfNeeded: bits >> $0) }
-    }
-
     func wheelRustPage(_ handle: UInt64, _ size: CGSize, scale: Double, at p: CGPoint, dx: Double, dy: Double, precise: Bool, phase: Int) -> (consumed: Bool, moved: Bool) {
-        var rolls: [UInt8] = [6, 2, 0, 0, 0]
-        rolls += Self.rustNumber(9)
-        rolls.append(Self.rustWheelRolls ? 2 : 1)
-        var wheel: [UInt8] = [6, 10, 0, 0, 0]
-        wheel += Self.rustNumber(3)
         let line = precise ? 1 : Self.wheelLineHeight
-        for n in [Double(p.x), Double(p.y), dx / line, dy / line] { wheel += Self.rustNumber(n) }
-        wheel += Self.rustNumber(phase) + Self.rustNumber(0)
-        wheel.append(precise ? 2 : 1)
-        wheel += Self.rustNumber(Int(scrollModifiers))
-        wheel.append(painter.swipes.isInverted() ? 2 : 1)
-        return inputRustPage(handle, size, scale: scale, at: p, events: [rolls, wheel])
+        let wheel: [Value] = [.int(3), .double(Double(p.x)), .double(Double(p.y)), .double(dx / line), .double(dy / line), .int(phase), .int(0), .bool(precise), .int(Int(scrollModifiers)), .bool(painter.swipes.isInverted())]
+        return inputRustPage(handle, size, scale: scale, at: p, events: [[.int(9), .bool(Self.rustWheelRolls)], wheel])
     }
 
     func rollRustPage(_ handle: UInt64, _ size: CGSize, scale: Double) -> (consumed: Bool, moved: Bool) {
-        var frame: [UInt8] = [6, 1, 0, 0, 0]
-        frame += Self.rustNumber(10)
-        return inputRustPage(handle, size, scale: scale, at: .zero, events: [frame])
+        return inputRustPage(handle, size, scale: scale, at: .zero, events: [[.int(10)]])
     }
 }
 #endif

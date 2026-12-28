@@ -236,7 +236,8 @@ impl NativePage {
                 .or_else(|| style.foreground.shown().filter(|_| tinted))
                 .map(|ink| packed(snapshot.layout.theme.rgba(ink), 1.))
                 .or_else(|| image.template.then_some(current))
-                .or_else(|| image.has_tint.then_some(image.fallback_tint));
+                .or_else(|| image.has_tint.then_some(image.fallback_tint))
+                .filter(|_| !image.is_inked());
             placement
                 .parts(
                     Size {
@@ -366,7 +367,7 @@ impl NativePage {
     }
 
     pub(super) fn plays(&self) -> bool {
-        self.players.moves()
+        self.players.moves() || self.scenes.refining()
     }
 
     fn generation(&self) -> u64 {
@@ -476,10 +477,12 @@ impl NativePage {
                     snapshot,
                     kept,
                     &mut caches,
-                    |(text_cache, _), layer, text, output| {
-                        Ok(snapshot.layout.text_path(layer.element).is_none()
-                            && snapshot.layout.text_roll(layer.element).is_none()
-                            && text_cache.reuse_kept(text, layer.frame, output)?)
+                    |(text_cache, labels), layer, text, output| {
+                        let layout = &snapshot.layout;
+                        Ok(layout.text_path(layer.element).is_none()
+                            && layout.text_roll(layer.element).is_none()
+                            && (text_cache.reuse_kept(text, layer.frame, output)?
+                                || labels.reuse_kept(text, [layer.frame, layout.shifted_frame(layer.element)], layout.text_morph(layer.element), output)?))
                     },
                     |(text_cache, labels), layer, fast_key, output| {
                         if snapshot.layout.text_path(layer.element).is_some() || snapshot.layout.text_roll(layer.element).is_some() {
@@ -488,14 +491,15 @@ impl NativePage {
                         if text_cache.reuse_fast(fast_key, output)? {
                             return Ok(true);
                         }
-                        labels.reuse_tick(
-                            layer.frame,
-                            fast_key,
-                            snapshot.layout.text_morph(fast_key.element),
-                            output,
-                        )
+                        labels.reuse_fast(fast_key, snapshot.layout.text_morph(fast_key.element), output)
                     },
-                    |(text_cache, _), key, output| Ok(snapshot.layout.text_path(key.fast.element).is_none() && snapshot.layout.text_roll(key.fast.element).is_none() && text_cache.reuse(key, output)?),
+                    |(text_cache, labels), key, output| {
+                        let (layout, fast) = (&snapshot.layout, &key.fast);
+                        Ok(layout.text_path(fast.element).is_none()
+                            && layout.text_roll(fast.element).is_none()
+                            && (text_cache.reuse(key, output)?
+                                || labels.reuse_laid(fast, text_cache.laid(fast.identity.0), layout.text_morph(fast.element), output)?))
+                    },
                     |(text_cache, labels), layer, field_lines, mut request, cache_key, output| {
                     if snapshot.layout.layout.tree.n(layer.element).kind == loom_render::Kind::TokenField {
                         desktop_tokens::prepare(
@@ -566,9 +570,9 @@ impl NativePage {
                             self.blocks.push(block);
                         }
                         Ok((block, spans)) if field_lines.is_none() && !ranged && desktop_morph::Labels::tracked(&request) => {
-                            let fast_key = (!used_inline && search.is_none())
-                                .then(|| cache_key.map(|k| &k.fast))
-                                .flatten();
+                            let laid = cache_key
+                                .filter(|_| !used_inline && search.is_none())
+                                .and_then(|key| Some((&key.fast, text_cache.laid(key.fast.identity.0)?)));
                             let lasts = labels.prepare(
                                 &request,
                                 layer.frame,
@@ -577,7 +581,7 @@ impl NativePage {
                                 snapshot.layout.is_view_moving(layer.element),
                                 (block, self.blocks.split_off(blocks_before)),
                                 &spans,
-                                fast_key,
+                                laid,
                                 output,
                             )?;
                             if let Some(seconds) = lasts {
@@ -844,7 +848,7 @@ impl DesktopPage {
             }
         }
         self.pending = None;
-        loom_bridge::with_page_snapshot(handle, |snapshot| {
+        loom_bridge::with_painted_page(handle, |snapshot| {
             let stamp = (surface, Revision::from(&snapshot));
             if self.last == Some(stamp)
                 && self.root.tooltip.is_current(&snapshot)
@@ -1112,7 +1116,7 @@ fn borrow_children(
     if active & 1 == 0 {
         return borrow_children(rest, empty, active >> 1, previous, draw);
     }
-    loom_bridge::with_page_snapshot(*handle, |snapshot| {
+    loom_bridge::with_painted_page(*handle, |snapshot| {
         page.prepare(&snapshot, |name| empty.iter().any(|s| s == name))?;
         let snapshot = protection::snapshot(&snapshot, page.public.as_ref());
         let paint = PagePaint::new(snapshot.session);

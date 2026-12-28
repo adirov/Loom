@@ -172,6 +172,11 @@ impl Capture {
         self.expose().map(Some)
     }
 
+    #[cfg(test)]
+    pub(super) fn replayed(&self) -> usize {
+        self.presenter.borrow().rows[0].replayed()
+    }
+
     pub fn retried_media(&self) -> Vec<loom_render::runtime::DisplayLayer> {
         self.presenter.borrow().retried_media.clone()
     }

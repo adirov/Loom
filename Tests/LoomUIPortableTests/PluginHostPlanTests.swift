@@ -19,6 +19,7 @@ final class PluginHostPlanTests: XCTestCase {
         XCTAssertEqual(LoomPluginHostPlan.keyName(keyCode: 53, charactersIgnoringModifiers: nil), "escape")
         XCTAssertEqual(LoomPluginHostPlan.keyName(keyCode: 48, charactersIgnoringModifiers: "\t"), "tab")
         XCTAssertEqual(LoomPluginHostPlan.keyName(keyCode: 51, charactersIgnoringModifiers: nil), "delete")
+        XCTAssertEqual(LoomPluginHostPlan.keyName(keyCode: 116, charactersIgnoringModifiers: "\u{f72c}"), "pageUp")
         XCTAssertEqual(LoomPluginHostPlan.keyName(keyCode: 0, charactersIgnoringModifiers: "W"), "w")
         XCTAssertEqual(LoomPluginHostPlan.keyName(keyCode: 0, charactersIgnoringModifiers: nil), "")
     }

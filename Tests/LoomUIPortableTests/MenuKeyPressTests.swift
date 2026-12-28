@@ -4,12 +4,7 @@ import XCTest
 
 final class MenuKeyPressTests: XCTestCase {
     private func key(_ code: UInt16, _ characters: String = "", _ modifiers: LoomModifierFlags = []) -> InputEventStub {
-        let event = InputEventStub()
-        event.eventKind = .keyDown
-        event.keyCode = code
-        event.characters = characters
-        event.eventModifiers = modifiers
-        return event
+        InputEventStub(.keyDown, key: code, characters: characters, modifiers: modifiers)
     }
 
     func testCommandShortcutsNeedOnlyCommandAndFallBackToTheKeyPosition() {

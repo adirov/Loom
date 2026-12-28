@@ -44,31 +44,20 @@ extension LoomView: NSServicesMenuRequestor {
         documentTextInput?.writeSelection(to: pboard, types: types) ?? false
     }
 
-    public func readSelection(from pboard: NSPasteboard) -> Bool {
-        documentTextInput?.readSelection(from: pboard) ?? false
-    }
+    public func readSelection(from pboard: NSPasteboard) -> Bool { documentTextInput?.readSelection(from: pboard) ?? false }
 }
 
 extension LoomView: NSTextInputClient, NSUserInterfaceValidations {
     public override var inputContext: NSTextInputContext? {
         guard documentTextInput != nil else { return nil }
-        if let documentInputContext { return documentInputContext }
-        let context = NSTextInputContext(client: self)
-        documentInputContext = context
-        return context
+        if documentInputContext == nil { documentInputContext = NSTextInputContext(client: self) }
+        return documentInputContext
     }
 
-    public override var canBecomeKeyView: Bool {
-        documentTextInput == nil ? super.canBecomeKeyView : acceptsFirstResponder
-    }
+    public override var canBecomeKeyView: Bool { documentTextInput == nil ? super.canBecomeKeyView : acceptsFirstResponder }
+    public override var undoManager: UndoManager? { documentTextInput?.undoManager ?? super.undoManager }
 
-    public override var undoManager: UndoManager? {
-        documentTextInput?.undoManager ?? super.undoManager
-    }
-
-    public override func menu(for event: NSEvent) -> NSMenu? {
-        documentTextInput?.menu(for: event) ?? super.menu(for: event)
-    }
+    public override func menu(for event: NSEvent) -> NSMenu? { documentTextInput?.menu(for: event) ?? super.menu(for: event) }
 
     public func insertText(_ string: Any, replacementRange: NSRange) {
         guard let text = Self.inputText(string) else { return }
@@ -114,8 +103,7 @@ extension LoomView: NSTextInputClient, NSUserInterfaceValidations {
     }
 
     public override func tryToPerform(_ action: Selector, with object: Any?) -> Bool {
-        if documentTextInput?.performCommand(action, sender: object) == true { return true }
-        return super.tryToPerform(action, with: object)
+        documentTextInput?.performCommand(action, sender: object) == true || super.tryToPerform(action, with: object)
     }
 
     public func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
@@ -154,79 +142,50 @@ extension LoomView: NSTextInputClient, NSUserInterfaceValidations {
     @objc public func orderFrontSubstitutionsPanel(_ sender: Any?) { _ = documentTextInput?.performCommand(#selector(orderFrontSubstitutionsPanel(_:)), sender: sender) }
     @objc public func startSpeaking(_ sender: Any?) { _ = documentTextInput?.performCommand(#selector(startSpeaking(_:)), sender: sender) }
     @objc public func stopSpeaking(_ sender: Any?) { _ = documentTextInput?.performCommand(#selector(stopSpeaking(_:)), sender: sender) }
-    public override func uppercaseWord(_ sender: Any?) {
-        if documentTextInput?.performCommand(#selector(uppercaseWord(_:)), sender: sender) == true { return }
-        passToNextResponder(#selector(uppercaseWord(_:)), sender: sender)
-    }
-    public override func lowercaseWord(_ sender: Any?) {
-        if documentTextInput?.performCommand(#selector(lowercaseWord(_:)), sender: sender) == true { return }
-        passToNextResponder(#selector(lowercaseWord(_:)), sender: sender)
-    }
-    public override func capitalizeWord(_ sender: Any?) {
-        if documentTextInput?.performCommand(#selector(capitalizeWord(_:)), sender: sender) == true { return }
-        passToNextResponder(#selector(capitalizeWord(_:)), sender: sender)
-    }
-
+    public override func uppercaseWord(_ sender: Any?) { sendEditingCommand(#selector(uppercaseWord(_:)), sender: sender) }
+    public override func lowercaseWord(_ sender: Any?) { sendEditingCommand(#selector(lowercaseWord(_:)), sender: sender) }
+    public override func capitalizeWord(_ sender: Any?) { sendEditingCommand(#selector(capitalizeWord(_:)), sender: sender) }
     @objc public func toggleBoldface(_ sender: Any?) { _ = documentTextInput?.performCommand(#selector(toggleBoldface(_:)), sender: sender) }
     @objc public func toggleItalics(_ sender: Any?) { _ = documentTextInput?.performCommand(#selector(toggleItalics(_:)), sender: sender) }
     @objc public func toggleUnderline(_ sender: Any?) { _ = documentTextInput?.performCommand(#selector(toggleUnderline(_:)), sender: sender) }
 
-    private func passToNextResponder(_ action: Selector, sender: Any?) {
+    private func sendEditingCommand(_ action: Selector, sender: Any?) {
+        guard documentTextInput?.performCommand(action, sender: sender) != true else { return }
         _ = nextResponder?.tryToPerform(action, with: sender)
     }
 
     public override func selectAll(_ sender: Any?) {
         prepareInput()
-        if documentTextInput?.performCommand(#selector(selectAll(_:)), sender: sender) == true { return }
-        passToNextResponder(#selector(selectAll(_:)), sender: sender)
+        sendEditingCommand(#selector(selectAll(_:)), sender: sender)
     }
 
-    public override func accessibilityIsIgnored() -> Bool {
-        documentTextInput == nil ? super.accessibilityIsIgnored() : false
-    }
-
-    public override func accessibilityLabel() -> String? {
-        documentTextInput?.accessibility.label ?? super.accessibilityLabel()
-    }
+    public override func accessibilityIsIgnored() -> Bool { documentTextInput == nil ? super.accessibilityIsIgnored() : false }
+    public override func accessibilityLabel() -> String? { documentTextInput?.accessibility.label ?? super.accessibilityLabel() }
 
     public override func setAccessibilityLabel(_ label: String?) {
         guard let documentTextInput else { super.setAccessibilityLabel(label); return }
         documentTextInput.setAccessibilityLabel(label)
     }
 
-    public override func accessibilityPlaceholderValue() -> String? {
-        documentTextInput?.accessibility.placeholder ?? super.accessibilityPlaceholderValue()
-    }
+    public override func accessibilityPlaceholderValue() -> String? { documentTextInput?.accessibility.placeholder ?? super.accessibilityPlaceholderValue() }
+    public override func accessibilityValue() -> Any? { documentTextInput?.accessibility.value ?? super.accessibilityValue() }
 
-    public override func accessibilityValue() -> Any? {
-        documentTextInput?.accessibility.value ?? super.accessibilityValue()
-    }
-
-    public override func isAccessibilityFocused() -> Bool {
-        documentTextInput == nil ? super.isAccessibilityFocused() : window?.firstResponder === self
-    }
+    public override func isAccessibilityFocused() -> Bool { documentTextInput == nil ? super.isAccessibilityFocused() : window?.firstResponder === self }
 
     public override func setAccessibilityFocused(_ focused: Bool) {
         guard documentTextInput != nil else { super.setAccessibilityFocused(focused); return }
         if focused { window?.makeFirstResponder(self) }
     }
 
-    public override func accessibilityNumberOfCharacters() -> Int {
-        documentTextInput?.accessibility.characterCount ?? super.accessibilityNumberOfCharacters()
-    }
-
-    public override func accessibilitySelectedTextRange() -> NSRange {
-        documentTextInput?.accessibility.selection ?? super.accessibilitySelectedTextRange()
-    }
+    public override func accessibilityNumberOfCharacters() -> Int { documentTextInput?.accessibility.characterCount ?? super.accessibilityNumberOfCharacters() }
+    public override func accessibilitySelectedTextRange() -> NSRange { documentTextInput?.accessibility.selection ?? super.accessibilitySelectedTextRange() }
 
     public override func setAccessibilitySelectedTextRange(_ range: NSRange) {
         guard let documentTextInput else { super.setAccessibilitySelectedTextRange(range); return }
         documentTextInput.accessibilitySelect(range)
     }
 
-    public override func accessibilitySelectedText() -> String? {
-        documentTextInput?.accessibility.selectedText ?? super.accessibilitySelectedText()
-    }
+    public override func accessibilitySelectedText() -> String? { documentTextInput?.accessibility.selectedText ?? super.accessibilitySelectedText() }
 
     public override func accessibilityVisibleCharacterRange() -> NSRange {
         documentTextInput?.accessibility.visibleCharacterRange ?? super.accessibilityVisibleCharacterRange()
@@ -237,19 +196,14 @@ extension LoomView: NSTextInputClient, NSUserInterfaceValidations {
         return accessibilityLine(for: documentTextInput.accessibility.selection.location)
     }
 
-    public override func accessibilityLine(for index: Int) -> Int {
-        guard let documentTextInput else { return super.accessibilityLine(for: index) }
-        return documentTextInput.accessibility.line(for: index)
-    }
+    public override func accessibilityLine(for index: Int) -> Int { documentTextInput?.accessibility.line(for: index) ?? super.accessibilityLine(for: index) }
 
     public override func accessibilityRange(forLine line: Int) -> NSRange {
-        guard let documentTextInput else { return super.accessibilityRange(forLine: line) }
-        return documentTextInput.accessibility.range(forLine: line)
+        documentTextInput?.accessibility.range(forLine: line) ?? super.accessibilityRange(forLine: line)
     }
 
     public override func accessibilityString(for range: NSRange) -> String? {
-        guard let documentTextInput else { return super.accessibilityString(for: range) }
-        return documentTextInput.accessibility.string(for: range)
+        documentTextInput.map { $0.accessibility.string(for: range) } ?? super.accessibilityString(for: range)
     }
 
     public override func accessibilityAttributedString(for range: NSRange) -> NSAttributedString? {
@@ -258,8 +212,7 @@ extension LoomView: NSTextInputClient, NSUserInterfaceValidations {
     }
 
     public override func accessibilityRange(for index: Int) -> NSRange {
-        guard let documentTextInput else { return super.accessibilityRange(for: index) }
-        return documentTextInput.accessibility.characterRange(at: index)
+        documentTextInput?.accessibility.characterRange(at: index) ?? super.accessibilityRange(for: index)
     }
 
     public override func accessibilityRange(for point: NSPoint) -> NSRange {
@@ -298,11 +251,11 @@ extension LoomView {
         if let e = focusedKeyField?.owner { return e }
         let firstView = first as? NSView
         for (id, n) in natives {
-            guard let input = n as? LoomNativeTextInput, let e = renderer.controls[id], e.kind == .textField || e.kind.isFieldInput else { continue }
+            guard let input = n as? LoomNativeTextInput, let e = controlElements[id], LoomInputLookup.isInput(e) else { continue }
             if input.responder === first || firstView?.isDescendant(of: input.view) == true { return e }
         }
         for (id, field) in fields where field === first || field.currentEditor() === first {
-            if let e = renderer.controls[id] { return e }
+            if let e = controlElements[id] { return e }
         }
         return nil
     }
@@ -366,9 +319,7 @@ extension LoomView: LoomGestureHost {
         set { renderer.tracking = newValue }
     }
 
-    public func beginDragGesture(at p: CGPoint) {
-        gestureMouseDown(p)
-    }
+    public func beginDragGesture(at p: CGPoint) { gestureMouseDown(p) }
 
     package func dragDidEnd() {
         if LoomDocumentEventBindingPolicy.shouldSettleOffscreenRows(isLiveResizing: isLiveResizing) { settleOffscreenRows() }
@@ -384,16 +335,11 @@ extension LoomView: LoomGestureHost {
         }
     }
 
-    func gestureMagnify(_ event: LoomInputEvent, at p: CGPoint) -> Bool {
-        gestureMagnify(at: p, phase: event.eventPhase, magnification: event.magnification)
-    }
-
-    func gestureRotate(_ event: LoomInputEvent, at p: CGPoint) -> Bool {
-        gestureRotate(at: p, phase: event.eventPhase, degrees: CGFloat(event.rotation))
-    }
+    func gestureMagnify(_ event: LoomInputEvent, at p: CGPoint) -> Bool { gestureMagnify(at: p, phase: event.eventPhase, magnification: event.magnification) }
+    func gestureRotate(_ event: LoomInputEvent, at p: CGPoint) -> Bool { gestureRotate(at: p, phase: event.eventPhase, degrees: CGFloat(event.rotation)) }
 
     func gestureScroll(_ event: LoomInputEvent, at p: CGPoint) -> Bool {
-        let page = loomRustControls && rustPage?.isLive == true ? rustPage : nil
+        let page = rustPage?.isLive == true ? rustPage : nil
         return gestureScroll(at: p, find: page.map { page in { page.wheelTarget(at: p) } }, phase: event.eventPhase, momentum: event.eventMomentum, dx: event.scrollingDeltaX, dy: event.scrollingDeltaY,
                       timestamp: event.timestamp, precise: event.hasPreciseScrollingDeltas, modifiers: event.eventModifiers, inverted: event.isDirectionInvertedFromDevice)
     }
@@ -463,52 +409,35 @@ final class LoomAllowFilter {
 
 final class LoomTextInputField: NSTextField, NSTextViewDelegate {
     let filter = LoomAllowFilter()
-
-    func textView(_ textView: NSTextView, shouldChangeTextIn affectedCharRange: NSRange, replacementString: String?) -> Bool {
-        filter.shouldChange(self, textView, affectedCharRange, replacementString)
+    func textView(_ view: NSTextView, shouldChangeTextIn range: NSRange, replacementString text: String?) -> Bool {
+        filter.shouldChange(self, view, range, text)
     }
-
-    override func textDidChange(_ notification: Notification) {
-        if filter.didChange(notification) { super.textDidChange(notification) }
-    }
-
-    override func textShouldEndEditing(_ textObject: NSText) -> Bool {
-        if filter.finishComposition(textObject) {
-            super.textDidChange(Notification(name: NSText.didChangeNotification, object: textObject))
-        }
-        return super.textShouldEndEditing(textObject)
+    override func textDidChange(_ note: Notification) { if filter.didChange(note) { super.textDidChange(note) } }
+    override func textShouldEndEditing(_ editor: NSText) -> Bool {
+        if filter.finishComposition(editor) { super.textDidChange(Notification(name: NSText.didChangeNotification, object: editor)) }
+        return super.textShouldEndEditing(editor)
     }
 }
 
 final class LoomSecureTextInputField: NSSecureTextField, NSTextViewDelegate {
     let filter = LoomAllowFilter()
-
-    func textView(_ textView: NSTextView, shouldChangeTextIn affectedCharRange: NSRange, replacementString: String?) -> Bool {
-        filter.shouldChange(self, textView, affectedCharRange, replacementString)
+    func textView(_ view: NSTextView, shouldChangeTextIn range: NSRange, replacementString text: String?) -> Bool {
+        filter.shouldChange(self, view, range, text)
     }
-
-    override func textDidChange(_ notification: Notification) {
-        if filter.didChange(notification) { super.textDidChange(notification) }
-    }
-
-    override func textShouldEndEditing(_ textObject: NSText) -> Bool {
-        if filter.finishComposition(textObject) {
-            super.textDidChange(Notification(name: NSText.didChangeNotification, object: textObject))
-        }
-        return super.textShouldEndEditing(textObject)
+    override func textDidChange(_ note: Notification) { if filter.didChange(note) { super.textDidChange(note) } }
+    override func textShouldEndEditing(_ editor: NSText) -> Bool {
+        if filter.finishComposition(editor) { super.textDidChange(Notification(name: NSText.didChangeNotification, object: editor)) }
+        return super.textShouldEndEditing(editor)
     }
 }
 
 extension LoomMultilineField {
-    static func lineHeight(_ font: LoomFont) -> CGFloat {
-        NSLayoutManager().defaultLineHeight(for: font)
-    }
+    static func lineHeight(_ font: LoomFont) -> CGFloat { NSLayoutManager().defaultLineHeight(for: font) }
 
     static func lines(_ text: String, font: LoomFont, width: CGFloat, limit: Int) -> Int {
         guard !text.isEmpty else { return 1 }
         let storage = NSTextStorage(string: text, attributes: [.font: font])
-        let manager = NSLayoutManager()
-        let container = NSTextContainer(size: CGSize(width: max(1, width), height: .greatestFiniteMagnitude))
+        let manager = NSLayoutManager(), container = NSTextContainer(size: CGSize(width: max(1, width), height: .greatestFiniteMagnitude))
         container.lineFragmentPadding = 0
         manager.addTextContainer(container)
         storage.addLayoutManager(manager)
@@ -1039,7 +968,7 @@ final class LoomTokenAccessibility: NSAccessibilityElement {
 
 extension LoomView {
     func tokenField(at p: CGPoint) -> LoomTokenizedView? {
-        guard tokenFieldControls > 0, let e = uncoveredControl(.tokenField, at: p) else { return nil }
+        guard tokenFieldControls > 0, let e = rustDeferredLayout ? rustPage?.field(.tokenField, at: p) : uncoveredControl(.tokenField, at: p) else { return nil }
         return (natives[ObjectIdentifier(e)] as? LoomTokenFieldControl)?.field
     }
 

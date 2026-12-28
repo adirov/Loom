@@ -2,33 +2,51 @@ import Foundation
 import LoomCore
 import LoomCoreAnimationCA
 
+extension LoomView: LoomRowMotionHost {
+    func captureLayers(of element: Element, in batch: [ObjectIdentifier: [CALayer]]? = nil) -> [CALayer]? {
+        guard let page = rustPage, page.isLive else { return nil }
+        return (batch ?? page.layers(of: [element]))[ObjectIdentifier(element)] ?? page.layers(id: element.style.id)
+    }
+
+    public func rowImage(of layers: [CALayer], in frame: CGRect, relativeTo root: CALayer) -> CGImage? {
+        LoomLayerSnapshot.image(of: layers, in: frame, relativeTo: root, scale: root.contentsScale)
+    }
+}
+
 public extension LoomRowMotion {
     func begin(view: LoomView?, removing: Set<AnyHashable> = [], reshaping: Set<AnyHashable> = [], rows: () -> [AnyHashable: Element]) {
-        begin(view: view, removing: removing, reshaping: reshaping, targets: { view, root in Self.targets(rows, in: view, root: root, presented: true) })
+        begin(view: view, removing: removing, reshaping: reshaping) { view, root in
+            Self.targets(rows, in: view, root: root, presented: true, keys: reshaping.isEmpty ? removing : nil)
+        }
     }
 
     func end(_ motion: LoomRowMotionPlan, view: LoomView?, rows: () -> [AnyHashable: Element]) {
-        end(motion, view: view, targets: { view, root in Self.targets(rows, in: view, root: root, presented: false, slide: motion.slides && !motion.resizes && !motion.follows) })
+        end(motion, view: view) { view, root in
+            Self.targets(rows, in: view, root: root, presented: false, keys: motion.resizes ? nil : motion.fadeIn.union(motion.enterOffset.keys),
+                         slide: motion.slides && !motion.resizes && !motion.follows)
+        }
     }
 
     package static func cancelEntrance(of element: Element, in view: LoomView) {
-        cancelEntrance(of: element, in: view, shownBy: view.rustPage?.layers(of: [element])[ObjectIdentifier(element)])
+        cancelEntrance(of: element, in: view, shownBy: view.captureLayers(of: element))
     }
 
-    private static func targets(_ rows: () -> [AnyHashable: Element], in view: LoomView, root: CALayer, presented: Bool, slide: Bool = true) -> [AnyHashable: Target] {
-        if view.rustDeferredLayout {
-            guard slide, let scroll = view.firstScroll() else { return [:] }
-            let layers = view.scrollContentLayers(of: scroll)
-            guard var content = drawnTarget(of: scroll, view: view, root: root, presented: presented, shownBy: layers) else { return [:] }
+    private static func targets(_ rows: () -> [AnyHashable: Element], in view: LoomView, root: CALayer, presented: Bool, keys: @autoclosure () -> Set<AnyHashable>?, slide: Bool = true) -> [AnyHashable: Target] {
+        var targets: [AnyHashable: Target] = [:]
+        if view.rustDeferredLayout, slide, let scroll = view.firstScroll(),
+           var content = drawnTarget(of: scroll, view: view, root: root, presented: presented, shownBy: view.scrollContentLayers(of: scroll)) {
             content.movesTogether = true
             content.frame.origin.y += scroll.contentInsetTop + scroll.contentLead - scroll.scrollPosition
-            return [ObjectIdentifier(scroll): content]
+            targets[ObjectIdentifier(scroll)] = content
         }
-        let rows = rows()
-        let shown = view.rustPage?.layers(of: Array(rows.values)) ?? [:]
-        return rows.compactMapValues { element in
-            LoomRowMotionRuntimePlan.isRowLifted(element, isLifted: view.isLifted) ? nil : drawnTarget(of: element, view: view, root: root, presented: presented, shownBy: shown[ObjectIdentifier(element)])
+        let wanted = view.rustDeferredLayout ? keys() : nil
+        if wanted?.isEmpty == true { return targets }
+        let selected = wanted.map { keys in rows().filter { keys.contains($0.key) } } ?? rows()
+        let shown = view.rustPage?.layers(of: Array(selected.values))
+        for (key, element) in selected where !LoomRowMotionRuntimePlan.isRowLifted(element, isLifted: view.isLifted) {
+            targets[key] = drawnTarget(of: element, view: view, root: root, presented: presented, shownBy: view.captureLayers(of: element, in: shown))
         }
+        return targets
     }
 }
 

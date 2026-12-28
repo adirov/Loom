@@ -1,6 +1,6 @@
-mod border;
 mod counters;
 mod steps;
+mod wave;
 #[cfg(test)]
 mod card_tests;
 #[cfg(test)]
@@ -20,6 +20,7 @@ mod slide_tests;
 mod particles;
 pub(crate) mod panels;
 pub(crate) mod files;
+pub(crate) mod fits;
 mod leaving;
 mod places;
 mod slide;
@@ -262,11 +263,11 @@ impl Drop for Presenter {
     }
 }
 
-fn open() -> LoomBridgeAnswer {
+pub(crate) fn open() -> LoomBridgeAnswer {
     open_with_controls(false)
 }
 
-fn open_with_controls(direct_controls: bool) -> LoomBridgeAnswer {
+pub(crate) fn open_with_controls(direct_controls: bool) -> LoomBridgeAnswer {
     let mut presenter = Presenter::default();
     presenter.direct_controls = direct_controls;
     if let Ok(Some(buffers)) = SCENE_BUFFERS.try_with(std::cell::Cell::take) {
@@ -1369,6 +1370,11 @@ impl Presenter {
             let mut gradient_clip = None;
             let mut shape_fill = None;
             let mut end = None;
+            let chart_sweep = match cmd.step {
+                Step::Shade { shell, .. } if item.kind == Kind::Chart as u8 =>
+                    own_sizes.and_then(|(size, _)| s.layout.chart_sweep(cmd.element, shell.frame, size)),
+                _ => None,
+            };
             match cmd.step {
                 Step::Letters { .. } | Step::RowLabel { .. } => continue,
                 Step::Control { kind: Kind::Particles, .. } if s.layout.draws_particles(cmd.element) => continue,
@@ -1463,28 +1469,30 @@ impl Presenter {
                 {
                     continue;
                 }
-                Step::Shade { shell, .. } if !self.direct_controls && item.kind == Kind::Chart as u8 => {
-                    if !native_controls.insert(cmd.element) {
-                        continue;
+                Step::Shade { .. } if chart_sweep.is_some() => {
+                    let sweep = chart_sweep?;
+                    let channel = sweep.channel;
+                    style.kind = 33;
+                    style.flags = 3;
+                    style.rect(snap_frame(sweep.frame));
+                    style.radii = [0., 0.5, 1., sweep.duration];
+                    style.color = [sweep.base, sweep.shine, sweep.base, 1.];
+                    style.args = [-1., -0.5, 0., 1., 1.5, 2.];
+                    node.children = tree.take_children();
+                    for part in &scene.commands[i..] {
+                        let Step::Shade { shell, .. } = part.step else { break };
+                        if part.instance != cmd.instance { break; }
+                        let mut fill = Style {
+                            kind: 28,
+                            color: [channel, channel, channel, 1.],
+                            ..Style::default()
+                        };
+                        fill.shell(shell);
+                        let (place, id) = reserve(node.identity, fill.kind)?;
+                        tree.add(id, Node { style: fill, identity: node.identity, instance: cmd.instance, ..Node::default() }, place);
+                        node.children.push(id);
                     }
-                    let Some(((ow, oh), _)) = own_sizes else {
-                        continue;
-                    };
-                    let control_frame = Frame {
-                        x: shell.frame.x - ((ow - 140.) * 0.5).floor(),
-                        y: shell.frame.y - 14.,
-                        width: ow,
-                        height: oh,
-                    };
-                    let place = if !moves
-                        && !s.layout.layout.tree.style(cmd.element).has(loom_runtime::layout::style::flag::FRACTIONAL)
-                    {
-                        snapped(control_frame, scale)
-                    } else {
-                        control_frame
-                    };
-                    style.control(place, item.kind);
-                    node.resource = s.resources;
+                    painted = painted.max(i + node.children.len());
                 }
                 Step::Fill { shell, .. }
                     if item.kind == Kind::ColorPicker as u8
@@ -2505,14 +2513,14 @@ impl Presenter {
                             color,
                             tint,
                         } => {
-                            if s.layout.vector_stroke(cmd.element).moves {
+                            if !self.direct_controls && s.layout.vector_stroke(cmd.element).moves {
                                 self.reason = format!("Unsupported moving stroke of a vector at element {}", cmd.element);
                                 return None;
                             }
                             let frame = snap_frame(frame);
                             style.rect(frame);
                             let raster = s.session.values().truth(last(113)).unwrap_or(false);
-                            let layers = self.vectors.layers(&s, cmd.element, op, frame);
+                            let layers = self.vectors.layers(&s, cmd.element, op, frame, self.direct_controls && !raster);
                             if raster && let Some(path) = layers.as_deref().and_then(|paths| vectors::bitmap(paths, frame, scale)) {
                                 *style = path.style.clone();
                                 style.rect(frame);
@@ -2566,6 +2574,13 @@ impl Presenter {
                     style.args[..5].copy_from_slice(&arc);
                     style.args[5] = scale;
                 }
+                Step::Control { kind: Kind::GlassWave, frame } if self.direct_controls => {
+                    let sample = scene.wave(cmd.instance)?;
+                    let frame = snap_frame(frame);
+                    style.kind = 4;
+                    style.rect(frame);
+                    node.children = wave::layers(sample, frame, node.identity, node.instance, &mut tree, &mut reserve)?;
+                }
                 Step::Control { kind: Kind::ChartPreview, frame } if self.direct_controls => {
                     let frame = snap_frame(frame);
                     let Some(image) = steps::chart_preview(&s, cmd, frame, scale, &mut chart_pixels)? else {
@@ -2577,10 +2592,12 @@ impl Presenter {
                     node.pixels = Some(std::sync::Arc::new(image));
                 }
                 Step::Control { kind, frame } => {
-                    let parts = if self.direct_controls && matches!(kind, Kind::Chart | Kind::ChartLegend) {
+                    let error = kind == Kind::Chart && cmd.chart(s.session, s.layout).ok().flatten()
+                        .is_some_and(|chart| matches!(chart.error_message(), Ok(Some(_))));
+                    let parts = if error || kind == Kind::PieChart || self.direct_controls && matches!(kind, Kind::Chart | Kind::ChartLegend) {
                         let parts = steps::chart(
-                            &s, cmd, snap_frame(frame), node.identity, labels.as_deref_mut()?, scale,
-                            &mut chart_pixels, kind == Kind::ChartLegend,
+                            &s, scene, cmd, snap_frame(frame), node.identity, labels.as_deref_mut()?,
+                            scale, &mut chart_pixels, kind, &mut tree, &mut reserve,
                         )?;
                         Some((parts, 1., None))
                     } else {
@@ -3007,7 +3024,7 @@ pub(crate) fn hold(handle: u64, identity: u64, holds: bool) -> Option<u64> {
     nodes.find(|(_, node)| node.style.kind == HELD && node.identity == identity).map(|(id, _)| *id)
 }
 
-fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option<u32> {
+pub(crate) fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option<u32> {
     if !scale.is_finite() || scale <= 0. {
         return None;
     }
@@ -3457,16 +3474,17 @@ fn an_outside_shimmer_has_one_square_band_and_a_separate_corner_path() {
 
 #[test]
 fn static_meters_keep_their_disc_glyph_and_partial_arc_as_paths() {
-    use crate::page::{host::tests::hosted_document, motion_tests::test_document};
+    use crate::page::{Output, host::tests::hosted_document, motion_tests, step};
 
-    let page = hosted_document(&test_document(r##"
+    let page = motion_tests::hosted(hosted_document(&motion_tests::test_document(r##"
         VStack {
             RadialProgress("remote", progress: 0, animated: false, twist: false)
                 .background("#00000099").color(.white).frame(width: 40, height: 40)
             RadialProgress("impossible", progress: 0.6, lineWidth: 4, twist: false, animated: false, force: true)
                 .color(.accent).frame(width: 180, height: 180)
         }
-    "##), 1);
+    "##), 1));
+    assert_eq!(step(page, Some(&motion_tests::packet(None, None)), Output::Advance).state, crate::DONE);
     let mut presenter = Presenter::default();
     let tree = crate::page::with_display(page, |s, labels| presenter.collect_frame(s, 2., &mut None, Some(labels)))
         .flatten().unwrap();
@@ -3475,6 +3493,42 @@ fn static_meters_keep_their_disc_glyph_and_partial_arc_as_paths() {
     assert!(nodes().any(|n| n.instance == 1 && n.style.kind == VECTOR_BITMAP && n.style.flags & 4 != 0));
     assert!(nodes().any(|n| n.instance == 1 && n.style.kind == VECTOR_BITMAP && n.style.flags & 8 != 0 && n.path.len() > 0));
     assert!(nodes().any(|n| n.instance == 2 && n.style.kind == VECTOR_BITMAP && n.style.args[0] == 4. && n.style.args[5] == 2.));
+    assert!(crate::free(page));
+}
+
+#[test]
+fn loading_charts_share_a_single_gradient_across_the_legend_and_bars() {
+    use crate::page::{host::tests::hosted_document, motion_tests::test_document};
+    let page = hosted_document(&test_document(r#"
+        Chart(type: .line, series: [], x: [], loading: true, skeletonSeries: 3)
+            .fillWidth().frame(height: 338)
+    "#), 1);
+    let mut presenter = Presenter::default();
+    let tree = crate::page::with_display(page, |s, labels| presenter.collect_frame(s, 2., &mut None, Some(labels)))
+        .flatten().unwrap();
+    let nodes = || tree.nodes.iter().map(|(_, n)| n);
+    assert!(!nodes().any(|n| n.style.kind == 13));
+    let mask = nodes().find(|n| n.style.kind == 33).unwrap();
+    assert!(mask.children.len() >= 17);
+    assert_eq!(mask.style.color, [0.06, 0.12, 0.06, 1.]);
+    assert_eq!(mask.style.args, [-1., -0.5, 0., 1., 1.5, 2.]);
+    assert!(crate::free(page));
+}
+
+#[test]
+fn pie_sectors_keep_their_paths_and_center_labels() {
+    use crate::page::{host::tests::hosted_document, motion_tests::test_document};
+    let page = hosted_document(&test_document(r##"
+        PieChart([["id": 1, "count": 3, "color": "#3478F6"], ["id": 2, "count": 1, "color": "#e75b5b"]], text: "1.2 GB").borderColor(.background).lineWidth(1).color(.text).tint(.white).frame(width: 300, height: 200)
+    "##), 1);
+    let mut presenter = Presenter::default();
+    let tree = crate::page::with_display(page, |s, labels| presenter.collect_frame(s, 2., &mut None, Some(labels)))
+        .flatten().unwrap();
+    let nodes = || tree.nodes.iter().map(|(_, n)| n);
+    assert!(!nodes().any(|n| n.style.kind == 13));
+    assert!(nodes().any(|n| n.style.kind == 9 && n.name == "G"));
+    assert_eq!(nodes().filter(|n| n.style.kind == 21 && n.path.len() == 3).count(), 2);
+    assert_eq!(nodes().filter(|n| n.style.kind == 16 && n.stops.len() == 5).count(), 2);
     assert!(crate::free(page));
 }
 

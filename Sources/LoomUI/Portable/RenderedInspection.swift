@@ -12,6 +12,7 @@ public extension LoomView {
     func element(id: String) -> Element? {
         #if os(macOS) && !LOOM_PORTABLE
         if let field = rustPage?.inputField(id: id) { return field }
+        if rustOnly, rustDeferredLayout, !id.isEmpty { return rustPage?.lendRow([.string(id)]) }
         if !id.isEmpty, rustPage?.excludesElement(id, built: true) == true { return nil }
         if LoomSwiftTrial.enabled { prepareInput(id: id) } else { wakeSwiftLayout(id: id) }
         #endif

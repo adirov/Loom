@@ -782,7 +782,11 @@ impl ChartSource<'_> {
         let (data, preview_kind, range) = if let Some((window, zoom_range)) = &self.pie_zoom {
             (slice_data(&full_data, window.clone()), ChartKind::StackedBars, *zoom_range)
         } else {
-            let kind = if self.kind == ChartKind::Pie { ChartKind::Percent } else { self.kind };
+            let kind = match self.kind {
+                ChartKind::Bars => ChartKind::StackedBars,
+                ChartKind::Pie => ChartKind::Percent,
+                kind => kind,
+            };
             (full_data, kind, selection.range)
         };
         let colors = self.series_colors(dark)?;

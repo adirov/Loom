@@ -67,6 +67,12 @@ impl Compiler for StubCompiler {
     fn is_sensitive(&self, doc: &Stub) -> bool {
         doc.sensitive
     }
+    fn accepts(&self, _: &Stub, _: &Stub) -> bool {
+        true
+    }
+    fn keep_identity(&self, candidate: Stub, _: &Stub) -> Stub {
+        candidate
+    }
     fn libraries(&self, _: bool) -> BTreeMap<String, String> {
         BTreeMap::new()
     }

@@ -9,7 +9,7 @@ mod stretch;
 
 pub(super) use below::{mix_below, paint_below};
 pub(in crate::desktop) use below::{Look, Place, Texels};
-pub(super) use flat::{cut_corners, flatten};
+pub(super) use flat::{cut_corners, flatten, split_fade};
 pub use glyphs::with_glyphs;
 use still::EDGE_CELLS;
 use super::{Contours, Group as Layer, Fill, PathStyleKey, Shape, Step, Stop, as_painted, corners, hidden, layer, loom_glass_supported, media, rect, replay::Pictures, stage};
@@ -224,6 +224,7 @@ pub(super) struct Layers {
     mixed: Option<usize>,
     softened: [Vec<(u64, bool)>; 2],
     scratch_key: Vec<u32>,
+    slid: Vec<below::Slid>,
 }
 
 const MAX_SCRATCH_KEY: usize = 4096;
@@ -327,12 +328,14 @@ impl Layers {
 
     pub(super) fn keep(&mut self, pictures: &Pictures) {
         self.held.values_mut().for_each(|held| held.painted |= pictures.contains(&held.image.id));
+        self.slid.iter_mut().for_each(|slid| slid.painted |= slid.strips.iter().any(|(_, image)| pictures.contains(&image.id)));
     }
 
     pub(super) fn sweep(&mut self, mut retire: impl FnMut(Arc<RenderImage>)) {
         for (_, held) in self.held.extract_if(|_, held| !std::mem::take(&mut held.painted)) {
             retire(held.image);
         }
+        self.slid.retain_mut(|slid| std::mem::take(&mut slid.painted));
         self.region_page = None;
         self.lenses.sweep();
         self.turned.retain(|_, held| std::mem::take(&mut held.painted));
@@ -571,19 +574,23 @@ impl Group {
         self.areas.push(seen);
     }
 
-    fn leave_out_unseen(&mut self, resolution: f32) {
-        let (mut depth, mut first) = (0usize, 0);
+    fn last_cover(&self, resolution: f32) -> Option<usize> {
+        let (mut depth, mut last) = (0usize, None);
         for (index, (clip, part)) in self.parts.iter().enumerate() {
             match part {
                 Part::Layer(Layer::Keep { .. }, _) => depth += 1,
                 Part::Layer(layer, _) => {
-                    let Some(left) = depth.checked_sub(layer.reads()) else { return };
-                    depth = left;
+                    depth = depth.checked_sub(layer.reads())?;
                 }
-                _ if depth == 0 && self.is_covered_by(clip, part, resolution) => first = index,
+                _ if depth == 0 && self.is_covered_by(clip, part, resolution) => last = Some(index),
                 _ => {}
             }
         }
+        last
+    }
+
+    fn leave_out_unseen(&mut self, resolution: f32) {
+        let first = self.last_cover(resolution).unwrap_or(0);
         let parts = std::mem::take(&mut self.parts).into_iter().zip(std::mem::take(&mut self.areas));
         (self.parts, self.areas) = parts.skip(first).filter(|((_, part), _)| !part.is_clear()).unzip();
     }

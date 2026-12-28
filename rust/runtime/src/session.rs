@@ -244,6 +244,16 @@ pub enum Event<'a> {
         from: u32,
         to: u32,
     },
+    Reorder {
+        instance: u32,
+        from: u32,
+        to: u32,
+    },
+    Moved {
+        instance: u32,
+        from: u32,
+        to: u32,
+    },
     Rows(InstanceId, Range<u32>),
     RowsWith(InstanceId, Range<u32>, &'a [u32]),
     Set(SlotId, Input<'a>),
@@ -2146,7 +2156,7 @@ impl<'a> Session<'a> {
                     self.places.clear();
                 }
             }
-            if events.iter().any(|e| matches!(e, Event::Move { .. })) {
+            if events.iter().any(|e| matches!(e, Event::Move { .. } | Event::Reorder { .. })) {
                 self.environment_revision = revision;
             }
             for slot in next.written.drain(..) {
@@ -2305,7 +2315,7 @@ impl<'a> Session<'a> {
                     let window = rows::Window::checked(list.count, range.clone(), retained)?;
                     turn.windows.insert(id, window);
                 }
-                Event::Move { instance, from, to } => {
+                Event::Move { instance, from, to } | Event::Moved { instance, from, to } => {
                     let list = self
                         .instances()
                         .get(instance as usize)
@@ -2345,6 +2355,7 @@ impl<'a> Session<'a> {
                     turn.animation_ms = turn.animation_ms.max((curve.duration * 1000.0).ceil() as u32);
                     turn.state.asked_curve = Some(curve);
                 }
+                Event::Reorder { .. } => (),
                 Event::LeaveHovered => {
                     if let Some(mut view) = turn.state.hovered.left.take() && let Some(action) = view.leave {
                         turn.target = Some(view.id);

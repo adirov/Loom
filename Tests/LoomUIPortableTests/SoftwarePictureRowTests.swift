@@ -34,7 +34,7 @@ final class SoftwarePictureRowTests: XCTestCase {
             var drawing = LoomPictureDrawing(size: CGSize(width: 16, height: 9), isOpaque: isOpaque)
             drawing.draw(below, in: drawing.bounds, blend: .copy)
             drawing.draw(above, in: drawing.bounds, blend: blend, opacity: CGFloat(opacity))
-            let picture = try XCTUnwrap(LoomSoftwarePicture(drawing, grid: LoomPixelGrid.init))
+            let picture = try XCTUnwrap(LoomSoftwarePicture(drawing, grid: { LoomPixelGrid($0) }))
             for y in 0 ..< 9 {
                 for x in 0 ..< 16 {
                     var bottom = under.pixel(x, y)

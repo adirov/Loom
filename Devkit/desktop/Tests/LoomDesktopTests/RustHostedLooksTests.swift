@@ -100,5 +100,86 @@ final class RustHostedLooksTests: XCTestCase {
             }
         }
     }
+
+    func testARowOfAHostedPageIsDraggedOnceAsInSwift() throws {
+        let source = """
+        state rows = ["#d94a4a", "#4a90d9", "#3fa35b"]
+        state log = ""
+        func moved(l, from, to) {
+            let rest = slice(l, 0, from) + slice(l, from + 1, count(l))
+            return slice(rest, 0, to) + [l[from]] + slice(rest, to, count(rest))
+        }
+        VStack(spacing: 0) {
+            for c in rows key c { ZStack { }.frame(width: 200, height: 30).background(c) }.onMove { rows = moved(rows, from, to); log = log + "\\(from)>\\(to) " }
+            Text(log).frame(height: 20)
+        }.frame(width: 200, height: 110)
+        """
+        let size = CGSize(width: 200, height: 110), document = try LoomCompiler.compile(source)
+        hold(RustHostedPage.isOn, false) { RustHostedPage.isOn = $0 }
+        func pictures(rust: Bool, moves: String, end: @escaping (Screen) -> Void) throws -> [Data] {
+            RustHostedPage.isOn = rust
+            return try ([2, 8, 20, 22, 26] + Array(30...50) + [60]).map { steps in
+                let screen = try Screen(document: document, title: "", size: size, state: [:])
+                var wasHeld = false
+                let picture = try film(screen, size, 1, steps: steps) { step in
+                    if step > 0 { XCTAssertEqual(screen.drawsRustPage, rust && !wasHeld && (step == 1 || step > 20), "\(step)") }
+                    switch step {
+                    case 1: screen.down(CGPoint(x: 50, y: 15), button: 0, clicks: 1, modifiers: 0)
+                    case 2...16: screen.move(CGPoint(x: 50, y: 15 + Double(step - 1) * 3.5), held: true)
+                    case 20: end(screen)
+                    default: break
+                    }
+                    wasHeld = screen.reorder != nil
+                }
+                if steps == 60 {
+                    XCTAssertEqual(screen.runtime.value(of: "log"), .string(moves))
+                    XCTAssertNil(screen.reorder)
+                }
+                return picture
+            }
+        }
+        let ends: [(String, (Screen) -> Void)] = [("0>2 ", { $0.up(CGPoint(x: 50, y: 67.5), button: 0, clicks: 1, modifiers: 0) }), ("", { $0.key("escape", modifiers: 0) }), ("", { $0.cancelReorder() })]
+        for (moves, end) in ends {
+            let swift = try pictures(rust: false, moves: moves, end: end)
+            XCTAssertGreaterThan(Set(swift).count, moves.isEmpty ? 2 : 4)
+            XCTAssertEqual(swift, try pictures(rust: true, moves: moves, end: end))
+        }
+    }
+
+    func testIconsWithAPlateOrTurnedLookAsInSwift() throws {
+        let folder = try temporaryFolder()
+        let svg = ##"<svg width="18" height="12" viewBox="0 0 18 12"><path d="M0 0H18V4H6V12H0Z" fill="currentColor"/><rect x="12" y="8" width="6" height="4" fill="#00aa44"/></svg>"##
+        try Data(svg.utf8).write(to: folder.appendingPathComponent("mark.svg"))
+        let looks = [
+            "square": ##""plate": "square:#3478f6:3:24""##, "round": ##""plate": "round:accent:2:24", "tint": "#ffffff""##, "circle": ##""plate": "circle:#ff9500:1:24", "tint": "#00000080""##,
+            "both": ##""plate": "square:#ffffff:3:24", "tint": "#ff0000", "mirror": true, "flip": true"##, "flipped": ##""flip": true"##, "mirrored": ##""mirror": true, "tint": "#ff0000""##,
+        ]
+        try Data("{\(looks.map { ##""\##($0)": {"file": "mark.svg", \##($1)}"## }.joined(separator: ", "))}".utf8).write(to: folder.appendingPathComponent("icons.json"))
+        hold(RustHostedPage.isOn, false) { RustHostedPage.isOn = $0 }
+        func picture(_ body: String, rust: Bool, scale: Double) throws -> Data {
+            RustHostedPage.isOn = rust
+            let screen = try Screen(document: LoomCompiler.compile("ZStack { \(body) }.frame(width: 80, height: 60)"), title: "", size: CGSize(width: 80, height: 60), state: [:], images: Images(icons: folder, media: nil))
+            return try film(screen, CGSize(width: 80, height: 60), scale, steps: 1) { _ in XCTAssertEqual(screen.drawsRustPage, rust) }
+        }
+        func pixels(_ picture: Data, _ scale: Double) throws -> [UInt8] {
+            try capturedPixels(picture, byteCount: Int(80 * scale) * Int(60 * scale) * 4) { read in _ = try paintedData(CGSize(width: 10, height: 10)) { _ in read() } }
+        }
+        for scale in [1.0, 2] {
+            let empty = try picture("Rect().frame(width: 0, height: 0)", rust: false, scale: scale)
+            for name in looks.keys.sorted() {
+                for side in ["flipped", "mirrored"].contains(name) ? [0, 36] : [0, 36, 48] {
+                    let body = "Image(\"\(name)\")" + (side == 0 ? "" : ".frame(width: \(side), height: \(side))")
+                    let swift = try picture(body, rust: false, scale: scale), rust = try picture(body, rust: true, scale: scale)
+                    XCTAssertNotEqual(rust, empty, "\(body) is empty")
+                    if ["round", "circle"].contains(name) {
+                        let (a, b) = try (pixels(swift, scale), pixels(rust, scale))
+                        XCTAssertLessThanOrEqual(zip(a, b).map { abs(Int($0) - Int($1)) }.max() ?? 255, 32, "\(body), scale \(scale)")
+                    } else {
+                        XCTAssertEqual(rust, swift, "\(body), scale \(scale)")
+                    }
+                }
+            }
+        }
+    }
 }
 #endif

@@ -195,31 +195,11 @@ final class Renderer {
     var navigating = false
     private(set) var rowShifts: [ObjectIdentifier: CGFloat] = [:]
 
-    func rowShift(_ id: ObjectIdentifier) -> CGFloat? {
-        let shifts = rowShifts
-        return shifts[id]
-    }
+    func rowShift(_ id: ObjectIdentifier) -> CGFloat? { rowShifts[id] }
+    func addRowShift(_ id: ObjectIdentifier, _ d: CGFloat) { rowShifts[id, default: 0] += d }
+    func setRowShift(_ id: ObjectIdentifier, _ d: CGFloat) { rowShifts[id] = d }
+    func clearRowShifts() { rowShifts.removeAll(keepingCapacity: true) }
 
-    func addRowShift(_ id: ObjectIdentifier, _ d: CGFloat) {
-        var shifts: [ObjectIdentifier: CGFloat] = [:]
-        swap(&shifts, &rowShifts)
-        shifts[id, default: 0] += d
-        swap(&shifts, &rowShifts)
-    }
-
-    func setRowShift(_ id: ObjectIdentifier, _ d: CGFloat) {
-        var shifts: [ObjectIdentifier: CGFloat] = [:]
-        swap(&shifts, &rowShifts)
-        shifts[id] = d
-        swap(&shifts, &rowShifts)
-    }
-
-    func clearRowShifts() {
-        var shifts: [ObjectIdentifier: CGFloat] = [:]
-        swap(&shifts, &rowShifts)
-        shifts.removeAll(keepingCapacity: true)
-        swap(&shifts, &rowShifts)
-    }
     var compensateShifts = false
     var holdsRowPlacement = false
     var quietAppears = false
@@ -384,7 +364,9 @@ final class Renderer {
     var textSystem: TextSystem?
     var pointerTransforms: LoomPointerTransforms?
     let nativeHost = LoomRendererHost()
+    #if !LOOM_NO_SWIFT_ENGINE
     lazy var sampled = LoomSampledKeyframes(renderer: self)
+    #endif
     var onMediaPlaybackEvent: ((Element, Value) -> Void)?
     var scrollerInsets = NSEdgeInsets()
     weak var hoverTarget: Element?
@@ -454,6 +436,7 @@ final class Renderer {
             media.updatePlayback(visible: backgroundPlayback ? nil : visible) { layer.convert($0, to: root) }
         }
     }
+    #if !LOOM_NO_SWIFT_ENGINE
     private(set) lazy var pieCharts = NSHashTable<PieChartLayer>.weakObjects()
     lazy var charts = NSHashTable<ChartLayer>.weakObjects()
     lazy var chartPreviews = NSHashTable<ChartPreviewLayer>.weakObjects()
@@ -463,6 +446,7 @@ final class Renderer {
         defer { recentChartData = cache }
         return cache.resolve(style, sharing: recentChartData)
     }
+    #endif
     private(set) lazy var glassWaves = NSHashTable<GlassWaveLayer>.weakObjects()
     private(set) lazy var fireTimers = NSHashTable<FireTimerLayer>.weakObjects()
     var fireTimersVisible = false {
@@ -490,8 +474,11 @@ final class Renderer {
     var dustFrozen = false {
         didSet {
             guard dustFrozen != oldValue else { return }
+            (hostView as? LoomView)?.rustPage?.surfaceChanged()
             for t in spoilerLayers.allObjects { t.dustFrozen = dustFrozen }
+            #if !LOOM_NO_SWIFT_ENGINE
             for p in pieCharts.allObjects { p.particlesFrozen = dustFrozen }
+            #endif
             for d in mediaDust?.allObjects ?? [] { d.windowFrozen = dustFrozen }
             for emitter in particleEmitters?.allObjects ?? [] { SpoilerDust.freeze(emitter, dustFrozen) }
         }
@@ -559,10 +546,12 @@ final class Renderer {
         case .voiceBlob: return VoiceBlobLayer.self
         case .glassWave: return GlassWaveLayer.self
         case .fireTimer: return FireTimerLayer.self
+        #if !LOOM_NO_SWIFT_ENGINE
         case .pieChart: return PieChartLayer.self
         case .chart: return ChartLayer.self
         case .chartPreview: return ChartPreviewLayer.self
         case .chartLegend: return ChartLegendLayer.self
+        #endif
         case .scroll, .hscroll: return ScrollLayer.self
         case .segments: return SegmentsLayer.self
         case .colorPicker: return ColorPickerLayer.self
@@ -583,10 +572,7 @@ final class Renderer {
 
     func noteWalkedControl(_ id: ObjectIdentifier) {
         followHub.tracksStamps = true
-        var walked = Set<ObjectIdentifier>()
-        swap(&walked, &walkedControls)
-        walked.insert(id)
-        swap(&walked, &walkedControls)
+        walkedControls.insert(id)
     }
 
     func setSprite(_ id: ObjectIdentifier, _ e: Element?) {
@@ -596,24 +582,9 @@ final class Renderer {
         swap(&all, &sprites)
     }
 
-    func pinOffset(_ id: ObjectIdentifier) -> CGFloat? {
-        let offsets = pinOffsets
-        return offsets[id]
-    }
-
-    func setPinOffset(_ id: ObjectIdentifier, _ y: CGFloat) {
-        var offsets: [ObjectIdentifier: CGFloat] = [:]
-        swap(&offsets, &pinOffsets)
-        offsets[id] = y
-        swap(&offsets, &pinOffsets)
-    }
-
-    func clearPinOffsets() {
-        var offsets: [ObjectIdentifier: CGFloat] = [:]
-        swap(&offsets, &pinOffsets)
-        offsets.removeAll(keepingCapacity: true)
-        swap(&offsets, &pinOffsets)
-    }
+    func pinOffset(_ id: ObjectIdentifier) -> CGFloat? { pinOffsets[id] }
+    func setPinOffset(_ id: ObjectIdentifier, _ y: CGFloat) { pinOffsets[id] = y }
+    func clearPinOffsets() { pinOffsets.removeAll(keepingCapacity: true) }
 
     func setScroll(_ id: ObjectIdentifier, _ e: Element?) {
         var all: [ObjectIdentifier: Element] = [:]
@@ -637,35 +608,48 @@ final class Renderer {
         return all[id]?.count ?? 0
     }
 
+    func attachLayer(_ e: Element) -> LoomLayer {
+        let l = dequeue(layerClass(e))
+        if l is SegmentsLayer { segmentsCount += 1 } else if l is ColorPickerLayer { colorPickersCount += 1 } else if l is TimePickerLayer { timePickersCount += 1 } else if l is CodeFieldLayer { codeFieldsCount += 1 } else if l is KeyEntryLayer { keyEntriesCount += 1 }
+        l.owner = e; e.renderObject = l
+        liveLayers += 1
+        return l
+    }
+
     private func dequeue(_ type: LoomLayer.Type) -> LoomLayer {
         let id = ObjectIdentifier(type)
-        if !pool.isEmpty, let l = takePooled(id) {
+        let l: LoomLayer
+        if !pool.isEmpty, let pooled = takePooled(id) {
+            l = pooled
             reuseStamp = reuseStamp < 1_000_000 ? reuseStamp + 1 : 1
             l.minificationFilterBias = reuseStamp
             if l.contentsScale != scale { l.contentsScale = scale }
             if l.rasterSpace !== space { l.rasterSpace = space }
-            switch id {
-            case ObjectIdentifier(PieChartLayer.self):
-                let pie = l as! PieChartLayer
-                pieCharts.add(pie)
-                pie.particlesFrozen = dustFrozen
-            case ObjectIdentifier(ChartLayer.self):
-                let chart = l as! ChartLayer
-                chart.frameDriver = frameDriver
-                charts.add(chart)
-            case ObjectIdentifier(ChartPreviewLayer.self):
-                let preview = l as! ChartPreviewLayer
-                chartPreviews.add(preview)
-            case ObjectIdentifier(FireTimerLayer.self):
-                adopt(l as! FireTimerLayer)
-            case ObjectIdentifier(GlassWaveLayer.self):
-                (l as? GlassWaveLayer).map(adopt)
-            default:
-                break
-            }
-            if collectsCreated { createdSincePause.append(l) }
-            return l
+        } else {
+            l = newLayer(id)
         }
+        switch id {
+        #if !LOOM_NO_SWIFT_ENGINE
+        case ObjectIdentifier(PieChartLayer.self):
+            let pie = l as! PieChartLayer
+            pieCharts.add(pie)
+            pie.particlesFrozen = dustFrozen
+        case ObjectIdentifier(ChartLayer.self):
+            let chart = l as! ChartLayer
+            chart.frameDriver = frameDriver
+            charts.add(chart)
+        case ObjectIdentifier(ChartPreviewLayer.self): chartPreviews.add(l as! ChartPreviewLayer)
+        #endif
+        case ObjectIdentifier(FireTimerLayer.self): adopt(l as! FireTimerLayer)
+        case ObjectIdentifier(GlassWaveLayer.self): (l as? GlassWaveLayer).map(adopt)
+        default: break
+        }
+        if collectsCreated { createdSincePause.append(l) }
+        return l
+    }
+
+    private func newLayer(_ id: ObjectIdentifier) -> LoomLayer {
+        func input(_ field: LoomKeyFieldLayer) -> LoomLayer { field.view = hostView as? LoomView; return field }
         createdLayers += 1
         let l: LoomLayer
         switch id {
@@ -685,56 +669,35 @@ final class Renderer {
         case ObjectIdentifier(RadialProgressLayer.self): l = RadialProgressLayer(); revivableLayers.add(l)
         case ObjectIdentifier(InfiniteProgressLayer.self): l = InfiniteProgressLayer(); revivableLayers.add(l)
         case ObjectIdentifier(VoiceBlobLayer.self): l = VoiceBlobLayer()
-        case ObjectIdentifier(GlassWaveLayer.self):
-            let wave = GlassWaveLayer()
-            adopt(wave)
-            l = wave
-        case ObjectIdentifier(FireTimerLayer.self):
-            let timer = FireTimerLayer()
-            adopt(timer)
-            l = timer
-        case ObjectIdentifier(PieChartLayer.self):
-            let pie = PieChartLayer()
-            pieCharts.add(pie)
-            pie.particlesFrozen = dustFrozen
-            l = pie
+        case ObjectIdentifier(GlassWaveLayer.self): l = GlassWaveLayer()
+        case ObjectIdentifier(FireTimerLayer.self): l = FireTimerLayer()
+        #if !LOOM_NO_SWIFT_ENGINE
+        case ObjectIdentifier(PieChartLayer.self): l = PieChartLayer()
         case ObjectIdentifier(ChartLayer.self):
             let chart = ChartLayer()
             chart.chartRenderer = self
-            chart.frameDriver = frameDriver
-            charts.add(chart)
             l = chart
         case ObjectIdentifier(ChartPreviewLayer.self):
             let preview = ChartPreviewLayer()
             preview.chartRenderer = self
-            chartPreviews.add(preview)
             l = preview
         case ObjectIdentifier(ChartLegendLayer.self): l = ChartLegendLayer()
+        #endif
         case ObjectIdentifier(ScrollLayer.self):
             let scroll = ScrollLayer()
             scroll.scrollerInsets = scrollerInsets
             l = scroll
         case ObjectIdentifier(SegmentsLayer.self): l = SegmentsLayer()
         case ObjectIdentifier(ColorPickerLayer.self): l = ColorPickerLayer()
-        case ObjectIdentifier(TimePickerLayer.self):
-            let picker = TimePickerLayer()
-            picker.view = hostView as? LoomView
-            l = picker
-        case ObjectIdentifier(CodeFieldLayer.self):
-            let field = CodeFieldLayer()
-            field.view = hostView as? LoomView
-            l = field
-        case ObjectIdentifier(KeyEntryLayer.self):
-            let entry = KeyEntryLayer()
-            entry.view = hostView as? LoomView
-            l = entry
+        case ObjectIdentifier(TimePickerLayer.self): l = input(TimePickerLayer())
+        case ObjectIdentifier(CodeFieldLayer.self): l = input(CodeFieldLayer())
+        case ObjectIdentifier(KeyEntryLayer.self): l = input(KeyEntryLayer())
         case ObjectIdentifier(FieldLayer.self): l = FieldLayer()
         default: l = LoomLayer()
         }
         l.contentsScale = scale
         l.rasterSpace = space
         l.followHub = followHub
-        if collectsCreated { createdSincePause.append(l) }
         return l
     }
 
@@ -751,7 +714,9 @@ final class Renderer {
         l.themeBits = []
         if pausedLayers.count > 0 { unpause(within: l) }
         if !viewportImages.isEmpty, takeViewportImage(ObjectIdentifier(l)) != nil { Renderer.resetViewport(l) }
+        #if !LOOM_NO_SWIFT_ENGINE
         if LoomLayerRedirects.isClass(l, PieChartLayer.self), let p = l as? PieChartLayer { pieCharts.remove(p) }
+        #endif
         let kind = l.owner?.kind
         if let gap = reorderGap, gap.superlayer === l { gap.removeFromSuperlayer() }
         l.removeFromSuperlayer()
@@ -770,24 +735,16 @@ final class Renderer {
             l.revealFlash = nil
         }
         l.owner = nil
+        #if !LOOM_NO_SWIFT_ENGINE
         switch kind {
-        case .chart:
-            if let chart = l as? ChartLayer {
-                charts.remove(chart)
-                chart.reset()
-            }
-        case .chartPreview:
-            if let preview = l as? ChartPreviewLayer {
-                chartPreviews.remove(preview)
-                preview.reset()
-            }
-        case .chartLegend:
-            (l as? ChartLegendLayer)?.reset()
-        default:
-            break
+        case .chart: if let chart = l as? ChartLayer { charts.remove(chart); chart.reset() }
+        case .chartPreview: if let preview = l as? ChartPreviewLayer { chartPreviews.remove(preview); preview.reset() }
+        case .chartLegend: (l as? ChartLegendLayer)?.reset()
+        default: break
         }
         if l.hasKeyframes, l.mask is LoomRevealMask { l.mask = nil }
         if l.sampledTrack != nil { sampled.cancel(l) }
+        #endif
         if l.hasKeyframes { l.keyframes = nil }
         if l.hasCurve { l.curve = nil }
         if l.isHidden { l.isHidden = false; LoomLayer.geometryGeneration &+= 1 }
@@ -888,7 +845,9 @@ final class Renderer {
             case let f as FireTimerLayer:
                 f.reset()
                 fireTimers.remove(f)
+            #if !LOOM_NO_SWIFT_ENGINE
             case let r as PieChartLayer: r.reset()
+            #endif
             case let f as FieldLayer: f.clearPreview()
             default: break
             }
@@ -1005,7 +964,7 @@ final class Renderer {
         for child in e.children { rescale(child) }
     }
 
-    private func detachNode(_ e: Element) {
+    func detachNode(_ e: Element) {
         detaches &+= 1
         restingRows.forget(e)
         if e.kind == .scroll { setScroll(ObjectIdentifier(e), nil) }
@@ -2486,11 +2445,7 @@ final class Renderer {
                         promotedFrom = CGPoint(x: cl.frame.minX - c.frame.minX, y: cl.frame.minY - c.frame.minY)
                     }
                 }
-                let l = dequeue(layerClass(e))
-                if l is SegmentsLayer { segmentsCount += 1 } else if l is ColorPickerLayer { colorPickersCount += 1 } else if l is TimePickerLayer { timePickersCount += 1 } else if l is CodeFieldLayer { codeFieldsCount += 1 } else if l is KeyEntryLayer { keyEntriesCount += 1 }
-                l.owner = e
-                e.renderObject = l
-                liveLayers += 1
+                let l = attachLayer(e)
                 layer = l
                 if let painted {
                     attach(l, e, to: host)
@@ -2631,7 +2586,9 @@ final class Renderer {
             if recordsGlassMotion { LoomMotionLayer.glassMotionRecording = previousGlassMotionRecording }
             LoomLayer.actionShift = 0
             l.animatesFromModel = false
+            #if !LOOM_NO_SWIFT_ENGINE
             let revealBox = l.hasKeyframes && l.keyframes?.values["reveal"] != nil ? (l as? TextLayer)?.box : nil
+            #endif
             let hadShader = l.shader != nil
             if created || (releasedAbsorbed && !resizeOnly) || sizeChanged || (forced && !shallow) || !e.dirty.isSubset(of: Dirty.unpainted) {
                 if resizeOnly, settleGeometry, skipResizeOnlyPaint(e, l, box: box, zooming: zooming) {
@@ -2711,9 +2668,11 @@ final class Renderer {
             l.pixelSteps = false
             l.geometryOnly = false
             if l.hasCurve { l.curve = nil }
+            #if !LOOM_NO_SWIFT_ENGINE
             if l.hasKeyframes, let k = l.keyframes, k.values["reveal"] != nil, k == s.keyframes, sizeChanged || (l as? TextLayer)?.box !== revealBox { l.keyframes = nil }
             if l.hasKeyframes, let k = l.keyframes, k.lists["text"] != nil, k == s.keyframes, (l as? TextLayer)?.textTrackStale == true { l.keyframes = nil }
             if l.hasKeyframes || (extended && s.hasKeyframes) { applyKeyframes(e, l) }
+            #endif
             if l.zIndexed || (extended && s.zIndex != 0) { applyZIndex(s, l) }
             if created && !promoted && allowsTransitions && !reattaching && !e.isRealizedRow && !((animation > 0 || s.animation > 0) && moveMatched(e, l, host: host)) { appear(e, l) }
             childHost = l.contentHost
@@ -2868,7 +2827,12 @@ final class Renderer {
 
     private func rests(_ e: Element) -> Bool {
         guard LoomStillViews.mayRest(e) else { return false }
-        if let l = e.renderObject as? LoomLayer, l.surface != nil || l.zIndexed || l.shader != nil || l.sampledTrack != nil { return false }
+        if let l = e.renderObject as? LoomLayer {
+            if l.surface != nil || l.zIndexed || l.shader != nil { return false }
+            #if !LOOM_NO_SWIFT_ENGINE
+            if l.sampledTrack != nil { return false }
+            #endif
+        }
         return LoomStillViews.childrenRest(e)
     }
 
@@ -3585,10 +3549,12 @@ final class Renderer {
         FlatRasterizer.shared.beginSync()
         let result = boundLayers.recolor { layer, element, bits in
             let keepsLines = recolor(element, layer, bits)
+            #if !LOOM_NO_SWIFT_ENGINE
             if let text = layer as? TextLayer, text.textTrackLayer != nil, text.textTrackStale {
                 text.keyframes = nil
                 applyKeyframes(element, text)
             }
+            #endif
             return keepsLines
         }
         FlatRasterizer.shared.endThemeSync()
@@ -3736,9 +3702,11 @@ final class Renderer {
             repaintDrawnBox(l, s)
             recolorRenders &+= 1
         }
+        #if !LOOM_NO_SWIFT_ENGINE
         if steps.contains(.chartRange) {
             if e.kind == .chart { (l as? ChartLayer)?.updateRange(s.chartRange) } else { (l as? ChartPreviewLayer)?.updateRange(s.chartRange) }
         }
+        #endif
         if repaint.route == .full {
             paint(e, l)
             return

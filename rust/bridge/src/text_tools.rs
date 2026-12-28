@@ -177,6 +177,7 @@ pub(crate) fn piece(
 }
 
 #[repr(C)]
+#[derive(Default)]
 pub(crate) struct LoomPieceClip {
     x: f64,
     y: f64,

@@ -18,6 +18,7 @@ final class HostWindow: LoomRenderWindow {
     }
     var documents: Documents?
     var menu: DocumentMenu?
+    var tookWheelPress = false
     var movesByBackground = false
     var isBorderless = false
     var floats = false

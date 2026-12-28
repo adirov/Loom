@@ -120,7 +120,7 @@ impl PageLayout {
             if lifts {
                 lifted.extend(drawn.iter().map(|&part| self.view(part)));
             }
-            let Some(under) = self.layout.tree.host(list.element).filter(|_| self.row_moves.fades) else { continue };
+            let Some(under) = self.layout.tree.host(list.element).filter(|_| self.row_moves.fades && self.row_drag.is_none()) else { continue };
             let (Some(old), Some(new)) = (place, self.row_place(list.element, index)) else { continue };
             if new.scroll != old.scroll || (new.top - old.top).abs() <= 0.001 || new.is_seen == old.is_seen {
                 continue;

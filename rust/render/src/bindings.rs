@@ -74,6 +74,10 @@ impl Bindings for Prepared<'_> {
             .map(|entry| &entry.1)
     }
 
+    fn keeps(&self, commands: std::ops::Range<u32>) -> bool {
+        self.text_rows.is_some_and(|(rows, _)| rows.keeps(&commands)) && self.image_rows.is_some_and(|(rows, _)| rows.keeps(&commands))
+    }
+
     fn particle_art(&self, art: u32) -> Option<&crate::page_images::ImageAsset> {
         self.image_rows?.0.arts.get(art as usize)?.as_ref()
     }

@@ -104,6 +104,7 @@ public final class Painter {
     let portableFills: PortableFills
     public var hovered: Element?
     var focusRing: (() -> (frame: CGRect, radius: CGFloat)?)?
+    weak var ringed: Element?
     var overlays: ((Canvas) -> Double?)?
     var flights: Flights? { didSet { settle() } }
     var flightsPaint: ((Canvas) -> Void)?
@@ -319,6 +320,15 @@ public final class Painter {
         spoil()
     }
 
+    private func scatter(_ draw: @escaping (Double) -> Void) {
+        play { [weak self, time] elapsed in
+            guard let self else { return nil }
+            dustClock.move(to: time + elapsed, runs: active)
+            draw(dustClock.now)
+            return active ? Dust.frame : nil
+        }
+    }
+
     func expect(_ seconds: Double) {
         watch?.ask(in: seconds)
         if seconds > 0.05 { wake = min(wake ?? seconds, seconds) } else { paced = min(paced ?? seconds, seconds) }
@@ -397,13 +407,24 @@ public final class Painter {
     }
 
     private func paintFront(_ root: Element, on canvas: Canvas) {
-        if let ring = focusRing?() {
-            canvas.fill(ring.frame, Radii(ring.radius).clamped(ring.frame.size), nil, border: 2, borderInk: palette.ink(.token("accent"), "accent").faded(0.6))
-        }
+        if !isRinged(held), !isRinged({ presented.contains(ObjectIdentifier($0)) }) { paintRing(on: canvas) }
         rowMoves.paint(on: canvas, at: time)
         if let next = overlays?(canvas) { again(next) }
         flightsPaint?(canvas)
         editMenus(on: canvas)
+    }
+
+    private func paintRing(on canvas: Canvas) {
+        guard let ring = focusRing?() else { return }
+        canvas.fill(ring.frame, Radii(ring.radius).clamped(ring.frame.size), nil, border: 2, borderInk: palette.ink(.token("accent"), "accent").faded(0.6))
+    }
+
+    private func isRinged(_ parts: [Held]) -> Bool {
+        !parts.isEmpty && isRinged { e in parts.contains { $0.element === e } }
+    }
+
+    private func isRinged(_ holds: (Element) -> Bool) -> Bool {
+        ringed.map { sequence(first: $0, next: \.parent).contains(where: holds) } == true
     }
 
     func paintLifted(on canvas: Canvas) {
@@ -457,7 +478,9 @@ public final class Painter {
     }
 
     func paintRaised(_ plane: RaisedPlane = .view, on canvas: Canvas) {
-        paintingApart(holdingRaised: false) { paint(held.filter { $0.plane == plane }, on: canvas) }
+        let parts = held.filter { $0.plane == plane }
+        paintingApart(holdingRaised: false) { paint(parts, on: canvas) }
+        if isRinged(parts) { paintRing(on: canvas) }
     }
 
     func paint(_ presented: RaisedLayer.Presented, in rect: CGRect, _ radii: Radii, on canvas: Canvas) -> Bool {
@@ -466,7 +489,16 @@ public final class Painter {
         defer { (isPresenting, showsGuarded) = (wasPresenting, seen || showsGuarded) }
         paintingApart(holdingRaised: !presented.isForeground) {
             canvas.clipping(rect, radii) { clipped in
-                guard !presented.isForeground else { return paint(parts.held, on: clipped) }
+                let home = LoomFocusTraversal.absoluteFrame(e).origin
+                func ringCanvas() -> Canvas {
+                    let slid = animations.slid(e)
+                    return clipped.moved(Double(rect.minX + presented.origin.x - home.x - slid.x), Double(rect.minY + presented.origin.y - home.y - slid.y))
+                }
+                guard !presented.isForeground else {
+                    paint(parts.held, on: clipped)
+                    if isRinged(parts.held) { paintRing(on: ringCanvas()) }
+                    return
+                }
                 let look = look(e), outer = (held, wholeOpacity)
                 guard !look.skipped else { return }
                 (held, heldClips, wholeOpacity) = ([], [], Self.whole(clipped))
@@ -474,6 +506,7 @@ public final class Painter {
                 _ = animated(e)
                 let slid = animations.slid(e), corner = CGPoint(x: rect.minX + presented.origin.x - e.frame.minX - slid.x, y: rect.minY + presented.origin.y - e.frame.minY - slid.y)
                 draw(e, look, clipped.moved(Double(corner.x), Double(corner.y)), canvas.t.area(rect), raised: !e.style.aboveNatives)
+                if !isRinged(held), isRinged({ $0 === e }) { paintRing(on: ringCanvas()) }
                 parts.held = held
                 (held, wholeOpacity) = outer
             }
@@ -1521,35 +1554,25 @@ public final class Painter {
     }
 
     private func particleOverlay(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
-        let id = ObjectIdentifier(e)
-        let overlay: ParticleOverlay
-        if let kept = particleOverlays[id], kept.owner === e {
-            overlay = kept
-        } else {
-            overlay = ParticleOverlay(e)
-            particleOverlays[id] = overlay
-        }
-        overlay.turn = turn
+        let id = ObjectIdentifier(e), overlay = particleOverlays[id].flatMap { $0.owner === e ? $0 : nil } ?? ParticleOverlay(e)
+        (particleOverlays[id], overlay.turn) = (overlay, turn)
         guard case let .record(fields) = e.style.particles, fields["style"]?.text == "spoiler" else {
             overlay.dust = nil
             let emitter = overlay.particles ?? Particles()
             overlay.particles = emitter
-            particles(e, c, bounds, emitter)
-            return
+            return particles(e, c, bounds, emitter)
         }
-        overlay.particles = nil
         let dust = overlay.dust ?? MediaDust()
-        overlay.dust = dust
+        (overlay.particles, overlay.dust) = (nil, dust)
         let opacity = dust.update(revealed: fields["revealed"]?.isTruthy == true, at: time)
         if dust.fading { again(1.0 / 60) }
         guard opacity > 0 else { return }
-        let stationary = fields["stationary"]?.isTruthy == true
-        let holes = stationary ? [] : dustHoles(e)
-        let ink = Ink(1, 1, 1).faded(opacity)
-        var specks = Specks(c, ink, within: Area(MediaDustLayout(bounds, moving: !stationary).frame))
-        dust.draw(bounds, stationary: stationary, time: dustClock.now, limit: dustLimit, holes: holes) { specks.add(x: $0, y: $1, side: $2, $3) }
-        specks.paint()
-        if active { again(Dust.frame) }
+        let stationary = fields["stationary"]?.isTruthy == true, holes = stationary ? [] : dustHoles(e)
+        scatter { [dustLimit] now in
+            var specks = Specks(c, Ink(1, 1, 1).faded(opacity), within: Area(MediaDustLayout(bounds, moving: !stationary).frame))
+            dust.draw(bounds, stationary: stationary, time: now, limit: dustLimit, holes: holes) { specks.add(x: $0, y: $1, side: $2, $3) }
+            specks.paint()
+        }
     }
 
     private func dustHoles(_ e: Element) -> [MediaDust.Hole] {
@@ -1985,7 +2008,7 @@ public final class Painter {
         case .infiniteProgress: infinite(e, c, bounds, visible)
         case .radialProgress: radial(e, c, bounds)
         case .pieChart: pieChart(e, c, bounds)
-        case .fireTimer: fireTimer(e, c, bounds, sendsEvents: !drawsGone && !isBetweenFrames)
+        case .fireTimer: fireTimer(e, c, bounds, visible, sendsEvents: !drawsGone && !isBetweenFrames)
         case .textField, .searchField: input(e, c, bounds)
         case .tokenField:
             tokens(e, look, c, bounds) { input(e, $0, bounds) }
@@ -2251,17 +2274,15 @@ public final class Painter {
     private func dust(_ e: Element, _ c: Canvas, _ placed: Typesetter.Placed) {
         let hidden = placed.content.marks.filter { $0.spoiler && $0.shown < 1 }
         guard let shown = hidden.first?.shown else { return }
-        spoil()
-        let rects = hidden.flatMap { placed.rects($0.start..<$0.end, for: .spoiler) }
-        Dust(rects, on: c, in: window).paint(c, palette.ink(foreground(e), "text").faded(1 - shown), time: dustClock.now)
-        if shown > 0 { again(1.0 / 60) } else if active { again(Dust.frame) }
+        cover(hidden.flatMap { placed.rects($0.start..<$0.end, for: .spoiler) }, c, palette.ink(foreground(e), "text").faded(1 - shown))
+        if shown > 0 { again(1.0 / 60) }
     }
 
     func cover(_ rects: [CGRect], _ c: Canvas, _ ink: Ink) {
         guard !rects.isEmpty else { return }
         spoil()
-        Dust(rects, on: c, in: window).paint(c, ink, time: dustClock.now)
-        if active { again(Dust.frame) }
+        let dust = Dust(rects, on: c, in: window)
+        scatter { dust.paint(c, ink, time: $0) }
     }
 
     private func blur(of e: Element, _ look: Look, _ shown: Moving?) -> Double {
@@ -2338,17 +2359,10 @@ public final class Painter {
                     c.t = Affine.scale(Double(x), Double(y)).then(.translation(Double(picture.minX), Double(picture.minY))).then(c.t)
                     placed = CGRect(origin: .zero, size: size)
                 }
-                if let base = icon.base {
-                    let k = placed.width / CGFloat(base.side), plate = placed.insetBy(dx: k * CGFloat(base.inset), dy: k * CGFloat(base.inset))
-                    let radius = base.shape == "circle" ? Double(plate.width) / 2 : base.shape == "round" ? Double(k) * 5 : 0
-                    c.fill(plate, Radii(radius), palette.ink(base.color).map(ink))
-                    placed = CGRect(x: placed.midX - vector.size.width * k / 2, y: placed.midY - vector.size.height * k / 2, width: vector.size.width * k, height: vector.size.height * k)
-                }
-                if icon.flip == true || icon.mirror == true {
-                    let x = Double(placed.midX), y = Double(placed.midY)
-                    c.t = Affine.translation(-x, -y).then(.scale(icon.mirror == true ? -1 : 1, icon.flip == true ? -1 : 1)).then(.translation(x, y)).then(c.t)
-                }
-                c.vector(vector, placed, current: ink(current), tint: tint ?? icon.tint.map { ink(palette.ink($0, "text")) })
+                let parts = icon.parts(vector.size, in: placed)
+                if let (plate, radii, color) = parts.plate { c.fill(plate, radii, palette.ink(color).map(ink)) }
+                if let turn = parts.turn { c.t = turn.then(c.t) }
+                c.vector(vector, parts.picture, current: ink(current), tint: tint ?? icon.tint.map { ink(palette.ink($0, "text")) })
             }
             let parts = parts(placement, of: size, in: rect, on: c)
             switch placement {

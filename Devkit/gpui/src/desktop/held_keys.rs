@@ -23,6 +23,7 @@ thread_local! {
     static RELEASED: Cell<Option<extern "C" fn(char_p::Raw)>> = const { Cell::new(None) };
     static HELD: RefCell<Vec<Held>> = const { RefCell::new(Vec::new()) };
     static MODIFIERS: Cell<u32> = const { Cell::new(0) };
+    static LETTER_KEY: Cell<u32> = const { Cell::new(0) };
 }
 
 fn is_character(key: &str) -> bool {
@@ -36,10 +37,18 @@ fn take(key: &str) -> Vec<Held> {
     })
 }
 
+pub fn with_letter_key(key: &str, tell: impl FnOnce()) {
+    LETTER_KEY.set(key.chars().next().filter(|_| is_character(key)).map_or(0, u32::from));
+    tell();
+    LETTER_KEY.set(0);
+}
+
 fn report(released: Vec<Held>) -> bool {
     let Some(report) = RELEASED.get().filter(|_| !released.is_empty()) else { return false };
-    for name in released.iter().filter_map(|h| field::sanitized_c_box(&h.name)) {
-        report(name.as_ref().into());
+    for held in &released {
+        if let Some(name) = field::sanitized_c_box(&held.name) {
+            with_letter_key(&held.key, || report(name.as_ref().into()));
+        }
     }
     true
 }
@@ -75,6 +84,11 @@ pub fn forget() {
 #[ffi_export]
 pub fn loom_host_on_key_up(released: extern "C" fn(char_p::Raw)) {
     RELEASED.set(Some(released));
+}
+
+#[ffi_export]
+pub fn loom_host_letter_key() -> u32 {
+    LETTER_KEY.get()
 }
 
 #[cfg(all(test, feature = "capture"))]
@@ -146,6 +160,41 @@ mod tests {
             assert_eq!(names(), ["left", "enter"]);
             assert_eq!((up(visual, "w"), up(visual, "shift-left"), up(visual, "enter")), (0, 1, 1));
             assert!(names().is_empty());
+        });
+    }
+
+    #[test]
+    fn a_letter_is_told_with_its_key_when_it_is_typed_and_released() {
+        thread_local! {
+            static KEYS: RefCell<String> = const { RefCell::new(String::new()) };
+        }
+        fn note() {
+            KEYS.with_borrow_mut(|keys| keys.extend(char::from_u32(loom_host_letter_key())));
+        }
+        extern "C" fn typed(_: u32, _: u32, _: u32, _: u32, _: char_p::Raw, _: u32, _: u32) {
+            note();
+        }
+        extern "C" fn released(_: char_p::Raw) {
+            note();
+        }
+        extern "C" fn rect(_: u32, _: u32, _: u32) -> field::LoomHostRect {
+            field::LoomHostRect::default()
+        }
+        extern "C" fn index(_: u32, _: f32, _: f32) -> u32 {
+            u32::MAX
+        }
+        with_window(|visual| {
+            field::loom_host_text_input(typed, rect, index);
+            loom_host_on_key_up(released);
+            down(visual, "f->а", false);
+            down(visual, "f->а", true);
+            down(visual, "ö->ö", false);
+            down(visual, "left", false);
+            for key in ["f", "left", "ö"] {
+                up(visual, key);
+            }
+            assert_eq!(KEYS.take(), "fföf\0ö");
+            assert_eq!(loom_host_letter_key(), 0);
         });
     }
 

@@ -684,6 +684,22 @@ impl Controls {
         self.hover.is_none() && self.changes.contains(&Change::SearchHoverAgain)
     }
 
+    pub(crate) fn report(&mut self, changes: Vec<Change>) {
+        self.changes = changes;
+    }
+
+    pub(crate) fn drags(&self) -> bool {
+        self.drag.as_ref().is_some_and(|drag| drag.active)
+    }
+
+    pub(crate) fn forget_drag(&mut self) {
+        self.drag = None;
+    }
+
+    pub(crate) fn holds_link(&self) -> bool {
+        self.links.takes_press()
+    }
+
     pub(super) fn changes_mut(&mut self) -> &mut [Change] {
         &mut self.changes
     }
@@ -1564,12 +1580,15 @@ impl Controls {
                         Request::Ignore => (),
                     }
                 }
-                Input::Traverse { forward } => self.set_focus(FocusOrder::step(
-                    scene.focus_order,
-                    scene.focus_left_out,
-                    self.focus,
-                    forward,
-                )),
+                Input::Traverse { forward } => {
+                    let next = FocusOrder::step(scene.focus_order, scene.focus_left_out, self.focus, forward);
+                    self.set_focus(next);
+                    if let Some(target) = next.and_then(|id| scene.targets.get(id as usize))
+                        && target.control.kind == Kind::Field
+                    {
+                        self.pending_field.get_or_insert(position);
+                    }
+                }
                 Input::Key(key) => {
                     let focused = self.focus.and_then(|at| Some((at, *scene.targets.get(at as usize)?)));
                     match focused {

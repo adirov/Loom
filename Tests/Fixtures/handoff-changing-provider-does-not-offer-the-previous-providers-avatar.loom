@@ -1,0 +1,1 @@
+VStack { Image("peer:1").frame(width: 36, height: 36).id("avatar") }

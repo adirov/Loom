@@ -1,4 +1,4 @@
-use super::{access, carry, drag_out, drops, field, frame, glass, glide::Momentum, held_keys, media, panes, place, shield, stage, stages, stay, surface, text, wm};
+use super::{access, carry, drag_out, drops, field, frame, glass, glide::Momentum, held_keys, media, panes, place, shield, stage, stages, stay, surface, text, wheel_press, wm};
 #[cfg(target_os = "linux")]
 use super::webkit;
 use gpui::{
@@ -142,6 +142,7 @@ pub struct Kept {
     pending: Pending,
     glide_generation: u64,
     momentum: Momentum,
+    press: Option<wheel_press::Press>,
     active: bool,
     shown: Option<Shown>,
     next: Option<Shown>,
@@ -190,6 +191,7 @@ pub fn swap(kept: &mut Kept) {
     kept.modifiers = SCROLL_MODIFIERS.replace(kept.modifiers);
     kept.glide_generation = GLIDE_GENERATION.replace(kept.glide_generation);
     kept.momentum = MOMENTUM.replace(kept.momentum);
+    kept.press = wheel_press::PRESS.replace(kept.press);
     kept.active = ACTIVE.replace(kept.active);
     kept.staging = STAGING.replace(kept.staging);
     kept.generation = GENERATION.replace(kept.generation);
@@ -598,6 +600,7 @@ fn await_turn(window: &mut Window, cx: &mut App) {
 }
 
 pub fn forget() {
+    wheel_press::stop();
     PENDING.take();
     MOMENTUM.take();
     GLIDE_GENERATION.set(GLIDE_GENERATION.get().wrapping_add(1));
@@ -625,7 +628,12 @@ enum Step {
     Text(u32, String, Option<std::ops::Range<usize>>),
 }
 
-fn now() -> f64 {
+#[cfg(test)]
+pub(super) fn set_test_time(time: Option<f64>) {
+    TEST_TIME.set(time);
+}
+
+pub(super) fn now() -> f64 {
     #[cfg(test)]
     if let Some(time) = TEST_TIME.get() {
         return time;
@@ -995,7 +1003,7 @@ impl Render for Screen {
             .pb(covered(window))
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, window, cx| {
                 panes::enter(window);
-                if drag_out::ends_with(&event.keystroke.key) {
+                if drag_out::ends_with(&event.keystroke.key) || wheel_press::stop() && event.keystroke.key == "escape" {
                     return cx.stop_propagation();
                 }
                 #[cfg(target_os = "linux")]
@@ -1019,7 +1027,7 @@ impl Render for Screen {
                         return cx.stop_propagation();
                     }
                     held_keys::press(event, text);
-                    field::type_without_field(text, event.is_held);
+                    held_keys::with_letter_key(&event.keystroke.key, || field::type_without_field(text, event.is_held));
                 } else {
                     return;
                 }
@@ -1067,6 +1075,11 @@ fn await_rest(position: gpui::Point<Pixels>, window: &mut Window) {
         step(position.x.into(), position.y.into(), 0., 0.);
         settle(window, cx);
     });
+}
+
+pub(super) fn turn_wheel(at: gpui::Point<Pixels>, dy: f32) {
+    SCROLL_MODIFIERS.set(0);
+    input(|h| (h.scroll)(at.x.into(), at.y.into(), 0., dy, false));
 }
 
 fn step(x: f32, y: f32, dx: f32, dy: f32) -> bool {
@@ -1121,6 +1134,7 @@ fn listen(window: &mut Window) {
     window.on_mouse_event(|e: &MouseMoveEvent, phase, window, cx| {
         if phase.bubble() && (!cx.has_active_drag() || drag_out::carries_text()) && !drag_out::takes_moves() {
             panes::enter(window);
+            if wheel_press::is_on() { return; }
             if carry::moved(e.pressed_button.is_some(), window, cx) {
                 return;
             }
@@ -1139,6 +1153,10 @@ fn listen(window: &mut Window) {
     window.on_mouse_event(|e: &MouseDownEvent, phase, window, cx| {
         if phase.bubble() && !drag_out::replaying() {
             panes::enter(window);
+            if wheel_press::stop() {
+                settle(window, cx);
+                return window.prevent_default();
+            }
             if e.button == MouseButton::Left {
                 carry::pressed(window, cx);
             }
@@ -1156,6 +1174,7 @@ fn listen(window: &mut Window) {
             input(|h| (h.mouse)(1, e.position.x.into(), e.position.y.into(), button(e.button), clicks, mask(e.modifiers)));
             #[cfg(target_os = "linux")]
             super::pointer_lock::follow(e.position, window, cx);
+            wheel_press::pressed(e, window);
             settle(window, cx);
             window.prevent_default();
         }
@@ -1165,8 +1184,11 @@ fn listen(window: &mut Window) {
         if phase.bubble() && e.button == MouseButton::Left {
             drag_out::released();
         }
-        if phase.bubble() && (!cx.has_active_drag() || carries_text) {
+        if phase.bubble() {
             panes::enter(window);
+            wheel_press::released(e.button);
+        }
+        if phase.bubble() && (!cx.has_active_drag() || carries_text) {
             if frame::release(e.position, window, cx) || e.button == MouseButton::Left && carry::released(e.position, window, cx) {
                 return;
             }
@@ -1189,6 +1211,7 @@ fn listen(window: &mut Window) {
     window.on_mouse_event(|e: &ScrollEvent, phase, window, cx| {
         if phase.bubble() {
             panes::enter(window);
+            wheel_press::stop();
             if frame::covers(e.position, window, cx) {
                 return;
             }
@@ -1360,6 +1383,7 @@ pub(super) fn pane_view(pane: u32, window: &mut Window, cx: &mut Context<Screen>
             report_presence(window);
         } else {
             super::pointer_lock::loom_pointer_unlock();
+            wheel_press::stop();
             tell_modifiers(Modifiers::none(), window, cx);
             note_presence(window);
             tell_presence_after_the_next_window(window, cx);

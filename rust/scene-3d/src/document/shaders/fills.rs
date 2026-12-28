@@ -627,6 +627,13 @@ impl DocumentFills {
         Some((cost, machine))
     }
 
+    pub fn changes(&self, element: Option<InstanceId>, shader: &SceneShader, size: [f64; 2], scale: f64, pictures: &FillPictures) -> bool {
+        match element.and_then(|element| self.kept.get(&element)) {
+            Some(kept) => kept.size != size || kept.scale != scale || kept.shader != *shader || kept.pictures.shown != pictures.shown,
+            None => self.kept.values().any(|kept| kept.shader.name == shader.name && kept.pictures.shown == pictures.shown),
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn render_with_pictures(
         &mut self,

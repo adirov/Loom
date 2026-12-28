@@ -8,19 +8,19 @@ final class PinnedHeaderTests: XCTestCase {
     private let size = CGSize(width: 200, height: 200)
     private var events: [String] = []
 
+    private static func page(_ loops: String..., tail: String = "") -> String {
+        "state rows = []\nScrollView { List(spacing: 0) { \(loops.map { "for row in rows key row.id { \($0) }" }.joined(separator: "\n"))\n\(tail) } }.fillWidth().fillHeight()"
+    }
+
+    private static func headed(_ header: String, row: String = ".onTap { emit(\"row\", row.id) }") -> String {
+        "if row.head { \(header) } else { Rect().fillWidth().frame(height: 40)\(row) }"
+    }
+
     private static func list(_ modifiers: String = ".sticky()", header: String = ".onTap { emit(\"header\", row.id) }", tail: String = "", row: String = "") -> String {
-        """
-        state rows = []
-        ScrollView {
-            List(spacing: 0) {
-                for row in rows key row.id {
-                    if row.head { ZStack { Image("head-\\(row.id)").fillWidth().fillHeight() }.fillWidth().frame(height: 30)\(header)\(modifiers).id("head-\\(row.id)") }
-                    else { ZStack { Image("row-\\(row.id)").fillWidth().fillHeight() }.fillWidth().frame(height: 40).onTap { emit("row", row.id) }\(row).id("row-\\(row.id)") }
-                }
-                \(tail)
-            }
-        }.fillWidth().fillHeight()
-        """
+        page("""
+        if row.head { ZStack { Image("head-\\(row.id)").fillWidth().fillHeight() }.fillWidth().frame(height: 30)\(header)\(modifiers).id("head-\\(row.id)") }
+        else { ZStack { Image("row-\\(row.id)").fillWidth().fillHeight() }.fillWidth().frame(height: 40).onTap { emit("row", row.id) }\(row).id("row-\\(row.id)") }
+        """, tail: tail)
     }
 
     private static func rows(_ sections: Int = 6, _ count: Int = 5) -> [String: Value] {
@@ -93,17 +93,7 @@ final class PinnedHeaderTests: XCTestCase {
     }
 
     func testAClickBesideTheLabelOfAClearHeaderReachesTheRow() throws {
-        let screen = try open("""
-        state rows = []
-        ScrollView {
-            List(spacing: 0) {
-                for row in rows key row.id {
-                    if row.head { HStack(spacing: 0) { Rect().fill(.red).frame(width: 60, height: 30); Spacer() }.fillWidth().sticky() }
-                    else { Rect().fillWidth().frame(height: 40).onTap { emit("row", row.id) } }
-                }
-            }
-        }.fillWidth().fillHeight()
-        """)
+        let screen = try open(Self.page(Self.headed("HStack(spacing: 0) { Rect().fill(.red).frame(width: 60, height: 30); Spacer() }.fillWidth().sticky()")))
         _ = paint(screen, at: 100)
         click(screen, 5)
         XCTAssertEqual(events, [])
@@ -113,17 +103,7 @@ final class PinnedHeaderTests: XCTestCase {
 
     func testAClickBesideTheTextOfAWideHeaderReachesTheRow() throws {
         prepareDesktopText()
-        let screen = try open("""
-        state rows = []
-        ScrollView {
-            List(spacing: 0) {
-                for row in rows key row.id {
-                    if row.head { Text("Head").fillWidth().frame(height: 30).sticky() }
-                    else { Rect().fillWidth().frame(height: 40).onTap { emit("row", row.id) } }
-                }
-            }
-        }.fillWidth().fillHeight()
-        """)
+        let screen = try open(Self.page(Self.headed("Text(\"Head\").fillWidth().frame(height: 30).sticky()")))
         _ = paint(screen, at: 100)
         click(screen, 15, x: 5)
         XCTAssertEqual(events, [])
@@ -139,21 +119,10 @@ final class PinnedHeaderTests: XCTestCase {
     }
 
     func testConsecutiveLoopsKeepTheTopmostHeaderInteractive() throws {
-        let screen = try open("""
-        state rows = []
-        ScrollView {
-            List(spacing: 0) {
-                for row in rows key row.id {
-                    if row.head { Image("one").fillWidth().frame(height: 40).background(.card).sticky("fixed").onTap { emit("first") }.id("first") }
-                    else { Rect().fillWidth().frame(height: 40) }
-                }
-                for row in rows key row.id {
-                    if row.head { Image("two").fillWidth().frame(height: 40).background(.card).sticky().onTap { emit("second") }.id("second") }
-                    else { Rect().fillWidth().frame(height: 40) }
-                }
-            }
-        }.fillWidth().fillHeight()
-        """, Self.rows(1, 8))
+        let loops = [("one", "first", ".sticky(\"fixed\")"), ("two", "second", ".sticky()")].map { image, name, sticky in
+            Self.headed("Image(\"\(image)\").fillWidth().frame(height: 40).background(.card)\(sticky).onTap { emit(\"\(name)\") }.id(\"\(name)\")", row: "")
+        }
+        let screen = try open(Self.page(loops[0], loops[1]), Self.rows(1, 8))
         for offset in [359, 360, 361, 390, 360, 359] {
             let drawn = paint(screen, at: CGFloat(offset))
             let top = offset <= 360 ? "one" : "two"
@@ -180,17 +149,7 @@ final class PinnedHeaderTests: XCTestCase {
 
     func testOnlyTheVisibleEdgeOfAnEmptyHeaderBlocksRows() throws {
         for (decoration, blocksEdge) in [(".border(.red, width: 2)", true), (".border(.red, top: 2)", true), (".border(.clear, width: 2)", false), (".hoverColor(.clear)", false), (".border(.red, width: 2).hoverColor(.clear)", true)] {
-            let screen = try open("""
-            state rows = []
-            ScrollView {
-                List(spacing: 0) {
-                    for row in rows key row.id {
-                        if row.head { ZStack {}.fillWidth().frame(height: 30).background(.clear)\(decoration).sticky() }
-                        else { Rect().fillWidth().frame(height: 40).onTap { emit("row", row.id) } }
-                    }
-                }
-            }.fillWidth().fillHeight()
-            """)
+            let screen = try open(Self.page(Self.headed("ZStack {}.fillWidth().frame(height: 30).background(.clear)\(decoration).sticky()")))
             _ = paint(screen, at: 90)
             click(screen, 1)
             XCTAssertEqual(events, blocksEdge ? [] : ["row 2"], decoration)
@@ -202,17 +161,7 @@ final class PinnedHeaderTests: XCTestCase {
 
     func testAnEmptyHeaderBlocksRowsWhileItsHoverColorShows() throws {
         for (decoration, blocks) in [(".hoverColor(.red)", true), (".border(.accent, width: 2).hoverColor(.red)", true), (".hoverColor(.clear)", false)] {
-            let screen = try open("""
-            state rows = []
-            ScrollView {
-                List(spacing: 0) {
-                    for row in rows key row.id {
-                        if row.head { ZStack {}.fillWidth().frame(height: 30)\(decoration).sticky() }
-                        else { Rect().fillWidth().frame(height: 40).onTap { emit("row", row.id) } }
-                    }
-                }
-            }.fillWidth().fillHeight()
-            """)
+            let screen = try open(Self.page(Self.headed("ZStack {}.fillWidth().frame(height: 30)\(decoration).sticky()")))
             _ = paint(screen, at: 90)
             screen.move(CGPoint(x: 50, y: 10), held: false)
             click(screen, 10)
@@ -221,17 +170,10 @@ final class PinnedHeaderTests: XCTestCase {
     }
 
     private static func mixed(_ modifiers: String = "", row: String = "") -> String {
-        """
-        state rows = []
-        ScrollView {
-            List(spacing: 0) {
-                for row in rows key row.id {
-                    if row.head { ZStack { Image("head-\\(row.id)").fillWidth().fillHeight() }.fillWidth().frame(height: 30)\(modifiers).sticky().id("head-\\(row.id)") }
-                    ZStack { Image("row-\\(row.id)").fillWidth().fillHeight() }.fillWidth().frame(height: 40)\(row).id("row-\\(row.id)")
-                }
-            }
-        }.fillWidth().fillHeight()
-        """
+        page("""
+        if row.head { ZStack { Image("head-\\(row.id)").fillWidth().fillHeight() }.fillWidth().frame(height: 30)\(modifiers).sticky().id("head-\\(row.id)") }
+        ZStack { Image("row-\\(row.id)").fillWidth().fillHeight() }.fillWidth().frame(height: 40)\(row).id("row-\\(row.id)")
+        """)
     }
 
     func testARowUnderItsHeaderScrollsAwayWhileTheHeaderStays() throws {

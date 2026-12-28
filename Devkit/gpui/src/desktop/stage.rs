@@ -1286,7 +1286,7 @@ pub fn loom_group_end(kind: u32, opacity: f32) -> bool {
         let is_flat = match group {
             _ if !is_done || s.keeps_groups() => true,
             Group::Erase | Group::Outside => !s.groups.is_empty(),
-            _ => soft::flatten(s, start, None, &[], 1.),
+            _ => soft::split_fade(s, start) || soft::flatten(s, start, None, &[], 1.),
         };
         if !is_flat {
             s.frame.items.truncate(start);

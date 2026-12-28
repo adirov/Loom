@@ -63,6 +63,27 @@ final class DocumentFocusTests: DocumentsCase {
         XCTAssertEqual(focus, "page")
     }
 
+    #if LOOM_CAPTURE
+    func testTheRingShowsOnTheCloseButtonAndTheMainButtonOfACard() throws {
+        try write("page", "Button(\"Open\") { emit(\"open\", \"card\") }.id(\"open\")")
+        try write("card", "meta presentation = \"modal\"\nmeta width = 320\nmeta closeButton = true\nmeta button = \"Save\"\nButton(\"One\") { }.id(\"one\")")
+        try start()
+        try keys("tab", "enter")
+        draw(after: 1)
+        var rings = 0
+        for _ in 0..<3 {
+            try keys("tab")
+            draw(after: 1)
+            guard let ring = Desktop.card?.chrome?.screen?.focusRing?.frame else { continue }
+            rings += 1
+            let picture = try XCTUnwrap(TestPNG.decode(captureData(size, 1)))
+            let edge = picture.rgb(Int(ring.minX) + 1, Int(ring.midY))
+            XCTAssertGreaterThan(edge.b, edge.r + 40, "no ring at \(ring): \(edge)")
+        }
+        XCTAssertEqual(rings, 2)
+    }
+    #endif
+
     func testCardsOverEachOtherGiveTheFocusBackOneByOne() throws {
         try openers()
         try keys("tab", "tab", "enter", "tab", "tab", "enter", "tab")

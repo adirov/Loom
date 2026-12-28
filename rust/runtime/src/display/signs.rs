@@ -148,7 +148,7 @@ impl PageLayout {
     fn begin_pulse(&mut self, e: u32, now: f64, start: f64) {
         let known = self.signs.pulses.iter().position(|pulse| pulse.0 == e).map(|at| self.signs.pulses.swap_remove(at));
         let running = known.and_then(|(_, from, start)| pulse(from, now - start));
-        let shown = || self.movers.shown(e).map_or(self.paints[e as usize].opacity, |shown| shown.opacity);
+        let shown = || self.moving_opacity(e).unwrap_or(self.paints[e as usize].opacity);
         let from = running.unwrap_or_else(shown);
         self.signs.pulses.push((e, from, start));
     }

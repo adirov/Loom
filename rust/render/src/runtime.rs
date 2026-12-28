@@ -29,6 +29,7 @@ pub trait Bindings {
     fn token_field(&self, _instance: u32) -> Option<&crate::token_field::Layer> {
         None
     }
+    fn keeps(&self, _commands: std::ops::Range<u32>) -> bool { false }
     fn particle_art(&self, _art: u32) -> Option<&crate::page_images::ImageAsset> { None }
     fn pattern_image(&self, _pattern: u32) -> Option<&crate::page_images::ImageAsset> { None }
     fn row_icon(&self, _label: u32) -> Option<&crate::page_images::ImageAsset> { None }

@@ -192,21 +192,76 @@ fn input_count(op: FastOp) -> usize {
     }
 }
 
-fn optimize_block(block: &mut Vec<Fast>, num_regs: usize, live_out_result: Option<Range<usize>>) {
+struct Aliases {
+    sources: Vec<u16>,
+    moved: Vec<u16>,
+}
+
+impl Aliases {
+    fn new(num_regs: usize) -> Self {
+        Self { sources: (0..num_regs as u16).collect(), moved: Vec::new() }
+    }
+
+    fn of(&self, register: u16) -> u16 {
+        self.sources[register as usize]
+    }
+
+    fn write(&mut self, target: u16, source: u16) {
+        let sources = &mut self.sources;
+        self.moved.retain(|&register| {
+            let is_kept = register != target && sources[register as usize] != target;
+            if !is_kept {
+                sources[register as usize] = register;
+            }
+            is_kept
+        });
+        if source != target {
+            sources[target as usize] = source;
+            self.moved.push(target);
+        }
+    }
+
+    fn clear(&mut self) {
+        for register in self.moved.drain(..) {
+            self.sources[register as usize] = register;
+        }
+    }
+}
+
+struct Needs {
+    marks: Vec<(u32, bool)>,
+    round: u32,
+    others: bool,
+}
+
+impl Needs {
+    fn new(num_regs: usize) -> Self {
+        Self { marks: vec![(0, false); num_regs], round: 0, others: false }
+    }
+
+    fn begin(&mut self, others: bool) {
+        self.round += 1;
+        self.others = others;
+    }
+
+    fn set(&mut self, register: u16, is_needed: bool) {
+        self.marks[register as usize] = (self.round, is_needed);
+    }
+
+    fn has(&self, register: u16) -> bool {
+        let (round, is_needed) = self.marks[register as usize];
+        if round == self.round { is_needed } else { self.others }
+    }
+}
+
+struct Notes {
+    aliases: Aliases,
+    needs: Needs,
+}
+
+fn optimize_block(block: &mut Vec<Fast>, notes: &mut Notes, live_out_result: Option<Range<usize>>) {
     let mut expanded = Vec::with_capacity(block.len() + 8);
-    let mut alias: Vec<u16> = (0..num_regs as u16).collect();
-    let invalidate = |alias: &mut [u16], target: u16| {
-        for slot in alias.iter_mut() {
-            if *slot == target {
-                *slot = u16::MAX;
-            }
-        }
-        for (idx, slot) in alias.iter_mut().enumerate() {
-            if *slot == u16::MAX {
-                *slot = idx as u16;
-            }
-        }
-    };
+    let Notes { aliases, needs } = notes;
     for &step in block.iter() {
         match step.op {
             FastOp::Copy1 | FastOp::Copy2 | FastOp::Copy3 | FastOp::Copy4 => {
@@ -218,7 +273,7 @@ fn optimize_block(block: &mut Vec<Fast>, num_regs: usize, live_out_result: Optio
                 };
                 let mut srcs = [0u16; 4];
                 for k in 0..n {
-                    srcs[k] = alias[(step.a as usize) + k];
+                    srcs[k] = aliases.of(step.a + k as u16);
                 }
                 if (1..n).any(|k| (step.dst..step.dst + k as u16).contains(&srcs[k])) {
                     srcs = std::array::from_fn(|k| step.a + k as u16);
@@ -229,50 +284,46 @@ fn optimize_block(block: &mut Vec<Fast>, num_regs: usize, live_out_result: Optio
                     if dst != src {
                         expanded.push(Fast { op: FastOp::Copy1, dst, a: src, b: 0, c: 0, d: 0 });
                     }
-                    invalidate(&mut alias, dst);
-                    alias[dst as usize] = src;
+                    aliases.write(dst, src);
                 }
             }
             FastOp::Fallback => {
                 expanded.push(step);
-                for (i, slot) in alias.iter_mut().enumerate() {
-                    *slot = i as u16;
-                }
+                aliases.clear();
             }
             _ => {
                 let mut s = step;
                 let n = input_count(s.op);
                 if n >= 1 {
-                    s.a = alias[s.a as usize];
+                    s.a = aliases.of(s.a);
                 }
                 if n >= 2 {
-                    s.b = alias[s.b as usize];
+                    s.b = aliases.of(s.b);
                 }
                 if n >= 3 {
-                    s.c = alias[s.c as usize];
+                    s.c = aliases.of(s.c);
                 }
                 if n >= 4 {
-                    s.d = alias[s.d as usize];
+                    s.d = aliases.of(s.d);
                 }
                 if n > 0 {
-                    invalidate(&mut alias, s.dst);
-                    alias[s.dst as usize] = s.dst;
+                    aliases.write(s.dst, s.dst);
                 }
                 expanded.push(s);
             }
         }
     }
 
-    let mut live = vec![live_out_result.is_none(); num_regs];
-    if let Some(ref res) = live_out_result {
-        for r in res.clone() {
-            live[r] = true;
-        }
+    aliases.clear();
+
+    needs.begin(live_out_result.is_none());
+    for r in live_out_result.iter().cloned().flatten() {
+        needs.set(r as u16, true);
     }
     let mut kept = Vec::with_capacity(expanded.len());
     for &step in expanded.iter().rev() {
         if step.op == FastOp::Fallback {
-            live.fill(true);
+            needs.begin(true);
             kept.push(step);
             continue;
         }
@@ -282,21 +333,21 @@ fn optimize_block(block: &mut Vec<Fast>, num_regs: usize, live_out_result: Optio
         }
         let n = input_count(step.op);
         if n > 0 {
-            if !live[step.dst as usize] {
+            if !needs.has(step.dst) {
                 continue;
             }
-            live[step.dst as usize] = false;
+            needs.set(step.dst, false);
             if n >= 1 {
-                live[step.a as usize] = true;
+                needs.set(step.a, true);
             }
             if n >= 2 {
-                live[step.b as usize] = true;
+                needs.set(step.b, true);
             }
             if n >= 3 {
-                live[step.c as usize] = true;
+                needs.set(step.c, true);
             }
             if n >= 4 {
-                live[step.d as usize] = true;
+                needs.set(step.d, true);
             }
             kept.push(step);
         } else {
@@ -306,7 +357,7 @@ fn optimize_block(block: &mut Vec<Fast>, num_regs: usize, live_out_result: Optio
     kept.reverse();
 
     let mut out = if let Some(ref res) = live_out_result {
-        let mut use_count = vec![0u32; num_regs];
+        let mut use_count = vec![0u32; needs.marks.len()];
         for r in res.clone() {
             use_count[r] += 1;
         }
@@ -406,9 +457,9 @@ fn leaves(op: &Op) -> bool {
     matches!(op, Op::Result | Op::Exit | Op::Skip)
 }
 
-fn flush(block: &mut Vec<Fast>, num_regs: usize, out: &mut Vec<Fast>) {
+fn flush(block: &mut Vec<Fast>, notes: &mut Notes, out: &mut Vec<Fast>) {
     if !block.is_empty() {
-        optimize_block(block, num_regs, None);
+        optimize_block(block, notes, None);
         out.append(block);
     }
 }
@@ -424,7 +475,7 @@ fn compile_range(
     code: &[Op],
     frames: &[Frame],
     range: Range<usize>,
-    num_regs: usize,
+    notes: &mut Notes,
     result: Range<usize>,
     out: &mut Vec<Fast>,
 ) -> bool {
@@ -434,20 +485,20 @@ fn compile_range(
         match code[pc] {
             Op::Exit | Op::Skip => return false,
             Op::Gate { cond, yes, skip } => {
-                flush(&mut block, num_regs, out);
+                flush(&mut block, notes, out);
                 let gate = out.len();
                 out.push(Fast { op: FastOp::Gate, dst: 0, a: cond as u16, b: yes as u16, c: 0, d: 0 });
-                if !compile_range(code, frames, pc + 1..pc + 1 + skip, num_regs, result.clone(), out) {
+                if !compile_range(code, frames, pc + 1..pc + 1 + skip, notes, result.clone(), out) {
                     return false;
                 }
                 out[gate].dst = out.len() as u16;
                 pc += 1 + skip;
             }
             Op::Loop { end, .. } if !code[pc + 1..end].iter().any(leaves) => {
-                flush(&mut block, num_regs, out);
+                flush(&mut block, notes, out);
                 let start = out.len();
                 out.push(Fast { op: FastOp::Loop, dst: 0, a: pc as u16, b: 0, c: 0, d: 0 });
-                if !compile_range(code, frames, pc + 1..end, num_regs, result.clone(), out) {
+                if !compile_range(code, frames, pc + 1..end, notes, result.clone(), out) {
                     return false;
                 }
                 out[start].dst = out.len() as u16;
@@ -455,30 +506,30 @@ fn compile_range(
             }
             Op::Call { function, dst } if is_plain(code, &frames[function]) && out.len() < MOST_INLINED => {
                 let f = &frames[function];
-                flush(&mut block, num_regs, out);
+                flush(&mut block, notes, out);
                 let end = (f.result + f.width) as u16;
                 out.push(Fast { op: FastOp::Clear, dst: f.clear as u16, a: end, b: 0, c: 0, d: 0 });
-                if !compile_range(code, frames, f.body.start..f.body.end - 1, num_regs, result.clone(), out) {
+                if !compile_range(code, frames, f.body.start..f.body.end - 1, notes, result.clone(), out) {
                     return false;
                 }
                 block.extend((0..f.width).map(|k| lower_simple(&Op::Store(dst + k, f.result + k, 1), pc)));
                 pc += 1;
             }
             Op::Loop { end, .. } => {
-                flush(&mut block, num_regs, out);
+                flush(&mut block, notes, out);
                 out.push(Fast { op: FastOp::Fallback, dst: 0, a: pc as u16, b: end as u16, c: 0, d: 0 });
                 pc = end;
             }
             Op::Branch { end, .. } if returns_from_inside(&code[pc + 1..end], pc + 1) => {
-                flush(&mut block, num_regs, out);
+                flush(&mut block, notes, out);
                 out.push(Fast { op: FastOp::Fallback, dst: 0, a: pc as u16, b: end as u16, c: 0, d: 0 });
                 pc = end;
             }
             Op::Branch { cond, no, end } => {
-                flush(&mut block, num_regs, out);
+                flush(&mut block, notes, out);
                 let branch_pos = out.len();
                 out.push(Fast { op: FastOp::Branch, dst: end as u16, a: cond as u16, b: 0, c: 0, d: pc as u16 });
-                if !compile_range(code, frames, (pc + 1)..no, num_regs, result.clone(), out) {
+                if !compile_range(code, frames, (pc + 1)..no, notes, result.clone(), out) {
                     return false;
                 }
                 let jump_pos = if no < end {
@@ -489,7 +540,7 @@ fn compile_range(
                     None
                 };
                 let no_fast = out.len();
-                if !compile_range(code, frames, no..end, num_regs, result.clone(), out) {
+                if !compile_range(code, frames, no..end, notes, result.clone(), out) {
                     return false;
                 }
                 let end_fast = out.len();
@@ -505,7 +556,7 @@ fn compile_range(
             }
             Op::Result => {
                 block.push(Fast { op: FastOp::Return, dst: 0, a: 0, b: 0, c: 0, d: 0 });
-                optimize_block(&mut block, num_regs, Some(result.clone()));
+                optimize_block(&mut block, notes, Some(result.clone()));
                 out.extend_from_slice(&block);
                 block.clear();
                 pc += 1;
@@ -516,7 +567,7 @@ fn compile_range(
             }
         }
     }
-    flush(&mut block, num_regs, out);
+    flush(&mut block, notes, out);
     out.len() <= u16::MAX as usize
 }
 
@@ -526,7 +577,9 @@ pub(super) fn compile(code: &[Op], frames: &[Frame], num_regs: usize) -> Option<
         return None;
     }
     let mut out = Vec::with_capacity(entry.body.len());
-    if !compile_range(code, frames, entry.body.clone(), num_regs, entry.result..entry.result + entry.width, &mut out) {
+    let mut notes = Notes { aliases: Aliases::new(num_regs), needs: Needs::new(num_regs) };
+    let result = entry.result..entry.result + entry.width;
+    if !compile_range(code, frames, entry.body.clone(), &mut notes, result, &mut out) {
         return None;
     }
     for step in &mut out {

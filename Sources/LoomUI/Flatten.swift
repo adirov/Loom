@@ -49,7 +49,7 @@ final class FlatLayer: LoomLayer {
         contentsRect = appliedContentsRect
     }
     private(set) var displayedGeneration: Int?
-    weak var renderer: Renderer?
+    weak var renderer: LoomEffectHost?
 
     override var contents: Any? {
         get { super.contents }

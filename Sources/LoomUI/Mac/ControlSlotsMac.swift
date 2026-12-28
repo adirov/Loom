@@ -65,7 +65,7 @@ extension LoomView {
             hit: { $0.hitTest($1.convert(point, from: outer)) },
             raisedHit: { view in
                 guard let raised = view as? LoomRaisedView, let owner = raised.owner as? LoomView, !raised.isHidden else { return nil }
-                return owner.renderer.raisedHit(raised.convert(point, from: outer), in: raised.content) ? owner : nil
+                return owner.takesRaisedPress(at: raised.convert(point, from: outer), in: raised.content) ? owner : nil
             }
         ).resolve(hit)
     }

@@ -1,0 +1,11 @@
+state background = ""
+ScrollView {
+    List {
+        for i in [1] key i {
+            ZStack {
+                Image(background).frame(width: 40, height: 40).id("back")
+                Image("peer:2").frame(width: 16, height: 16).id("front")
+            }.frame(width: 40, height: 40)
+        }
+    }
+}

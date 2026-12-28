@@ -34,6 +34,7 @@ impl Run {
 impl Stream {
     pub(super) fn next(last: Label, target: &Run, sample: TextMorph, moves: bool) -> Option<Self> {
         let Label { target: source, stream, .. } = last;
+        let stream = stream.map(|stream| *stream);
         if source.value == target.value {
             let mut stream = stream.filter(|stream| stream.start == sample.start)?;
             if moves {

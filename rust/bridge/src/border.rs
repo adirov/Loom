@@ -1,5 +1,6 @@
 #![allow(unsafe_code)]
 
+use crate::mac_display::fits::{self, BitmapInfo, Placement};
 use crate::mixer::{self, LoomMixerPlacement, LoomMixerPoint};
 use crate::terrain_particles as scene;
 use crate::{
@@ -1439,11 +1440,88 @@ extern "C" fn loom_charts_pie_lives(lives: *mut Life, count: usize) -> u32 {
     fill(no_input(), 0, lives, count, |_, lives| charts::pie_lives(lives))
 }
 
+#[unsafe(no_mangle)]
+extern "C" fn loom_text_mask(
+    data: *mut u8, length: usize, width: usize, height: usize, stride: usize, colored: bool,
+) -> loom_render::text::glyph_mask::Crop {
+    guard(Default::default(), || {
+        lend_written(data, length, |bytes| {
+            bytes.and_then(|b| loom_render::text::glyph_mask::pack(b, width, height, stride, colored)).unwrap_or_default()
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_text_masks_touch(
+    first: *const u8, count: usize, width: usize, height: usize,
+    second: *const u8, length: usize, other_width: usize, other_height: usize,
+    dx: isize, dy: isize,
+) -> bool {
+    guard(false, || {
+        lend(first, count, |a| lend(second, length, |b| {
+            a.zip(b).is_some_and(|(a, b)| loom_render::text::glyph_mask::touches(a, [width, height], b, [other_width, other_height], [dx, dy]))
+        }))
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_text_position(glyph: u16, x: f64, y: f64, height: f64, steps: u32, color_offset: f64) -> loom_render::text::glyph_mask::Position {
+    loom_render::text::glyph_mask::position(glyph, x, y, height, steps, color_offset)
+}
+
+use loom_render::text::paint;
+
+impl Number for paint::Range {}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_text_steps(plan: paint::Paint, output: *mut u32, capacity: usize) -> usize {
+    guard(0, || lend_written(output, capacity, |out| {
+        let Some(out) = out else { return 0 };
+        let mut count = 0;
+        plan.walk(|step| {
+            if let Some(slot) = out.get_mut(count) { *slot = step as u32; }
+            count += 1;
+        });
+        if count <= capacity { count } else { 0 }
+    }))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_text_line_paint(line: paint::Line, colors: *const paint::Range, count: usize) -> paint::LinePaint {
+    guard(Default::default(), || lend(colors, count, |ranges| {
+        ranges.map(|r| line.paint(r)).unwrap_or_default()
+    }))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_text_image_place(
+    frame: paint::Bounds, width: usize, height: usize, image_scale: f64, scale: f64, shown: bool, only: bool, spoiler: bool,
+) -> paint::Bounds {
+    frame.image([width, height], image_scale, scale, shown, only, spoiler)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_text_figure(
+    frame: paint::Bounds, width: f64, height: f64, scale: f64, radius: f64, columns: f64, header: bool, color: u32,
+) -> loom_render::text::figure::Figure {
+    frame.figure([width, height], scale, radius, columns, header, color)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_text_playback(visible: bool, foreground: bool, covered: bool, background: bool, hosts: usize) -> paint::Playback {
+    paint::playback(visible, foreground, covered, background, hosts)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_text_start(playing: bool, playable: bool, leaves: bool, since: f64, now: f64, dwell: f64, budget: isize) -> paint::Start {
+    paint::start(playing, playable, leaves, since, now, dwell, budget)
+}
+
 impl Number for text_tools::LoomPieceGlyph {}
 impl Number for text_tools::LoomPieceSpan {}
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_text_piece(
+extern "C" fn loom_text_piece_spans(
     glyphs: *const text_tools::LoomPieceGlyph,
     count: usize,
     start: i64,
@@ -1453,12 +1531,14 @@ extern "C" fn loom_text_piece(
     edge: f64,
     spans: *mut text_tools::LoomPieceSpan,
 ) -> usize {
-    let mut used = 0;
-    let state = fill(glyphs, count, spans, count, |glyphs, spans| {
-        used = text_tools::piece(glyphs, start..end, slabs, token, edge, spans);
-        true
-    });
-    if state == DONE { used } else { 0 }
+    guard(0, || {
+        let mut used = 0;
+        let state = fill(glyphs, count, spans, count, |glyphs, spans| {
+            used = text_tools::piece(glyphs, start..end, slabs, token, edge, spans);
+            true
+        });
+        if state == DONE { used } else { 0 }
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -1466,7 +1546,9 @@ extern "C" fn loom_text_piece_clip(
     left: f64, right: f64, edge: f64, origin: f64, scale: f64, offset: f64,
     inverse: f64, underline: bool, y: f64, height: f64,
 ) -> text_tools::LoomPieceClip {
-    text_tools::piece_clip(left, right, edge, origin, scale, offset, inverse, underline, y, height)
+    guard(text_tools::LoomPieceClip::default(), || {
+        text_tools::piece_clip(left, right, edge, origin, scale, offset, inverse, underline, y, height)
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -2265,6 +2347,31 @@ extern "C" fn loom_ca_scene_asset(id: u64, width: usize, height: usize, input: *
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn loom_ca_open() -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, crate::mac_display::open)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_ca_open_direct() -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || crate::mac_display::open_with_controls(true))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_ca_present(handle: u64, page: u64, scale: f64, context: usize, sink: Option<crate::mac_display::Sink>) -> u32 {
+    guard(FAILED, || sink.and_then(|sink| crate::mac_display::present(handle, page, scale, context, sink)).unwrap_or(FAILED))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_ca_bitmap_info(handle: u64, page: u64, element: u32, width: usize, height: usize) -> BitmapInfo {
+    guard(BitmapInfo::default(), || fits::bitmap_info(handle, page, element, [width, height]).unwrap_or_default())
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_ca_path_fit(x: f64, y: f64, width: f64, height: f64, w: f64, h: f64) -> Placement {
+    guard(Placement::default(), || fits::path_fit([x, y, width, height], [w, h]))
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn loom_ca_route(handle: u64, page: u64, index: u32, node: u32, ordinal: u32) -> bool {
     guard(false, || {
         let element = (node != u32::MAX).then_some((node, ordinal));
@@ -2391,6 +2498,21 @@ extern "C" fn loom_page_observe(id: u64, request: *const u8, length: usize) -> L
 #[unsafe(no_mangle)]
 extern "C" fn loom_page_accessibility(id: u64) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || crate::page::accessibility(id))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_page_told(id: u64, sensitive: bool, x: f64, y: f64, width: f64, height: f64) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || crate::page::told(id, sensitive, loom_runtime::model::Frame { x, y, width, height }))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_page_told_place(id: u64, identity: u64) -> u64 {
+    guard(u64::MAX, || crate::page::told_place(id, identity).unwrap_or(u64::MAX))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_page_follow_told(id: u64, identity: u64, named: bool, index: u32) -> bool {
+    guard(false, || crate::page::follow_told(id, identity, (!named).then_some(index), named.then_some(index)).unwrap_or(false))
 }
 
 #[unsafe(no_mangle)]
@@ -5838,6 +5960,26 @@ mod page_tests {
             assert_eq!(loom_page_frame(page.id).state, REFUSED);
         }
     }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_picture_quote(
+    width: usize,
+    height: usize,
+    w: f64,
+    h: f64,
+    radius: f64,
+    line: f64,
+    title: f64,
+    fill: u32,
+    header: u32,
+    tint: u32,
+    secondary: u64,
+    tertiary: u64,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || crate::bytes(|| {
+        crate::picture::quote(width, height, [w, h], radius, line, title, fill, header, tint, secondary, tertiary)
+    }))
 }
 
 #[unsafe(no_mangle)]

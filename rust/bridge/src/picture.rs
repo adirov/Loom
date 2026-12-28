@@ -3,6 +3,87 @@
 use crate::{LoomBridgeAnswer, find, keep};
 use loom_render::picture::PictureBitmap;
 
+pub(crate) fn quote(
+    width: usize,
+    height: usize,
+    points: [f64; 2],
+    radius: f64,
+    bar_width: f64,
+    header_height: f64,
+    fill: u32,
+    header: u32,
+    tint: u32,
+    secondary: u64,
+    tertiary: u64,
+) -> Option<Vec<u8>> {
+    use loom_render::{
+        Frame, geometry::Affine, list::Error,
+        picture_layer::{Cap, CornerClip, Element, Join, Pen, PictureLayer},
+        quote_bar::QuoteBar,
+    };
+    if !points.into_iter().all(|v| v.is_finite() && v > 0. && v <= 8192.)
+        || ![radius, bar_width, header_height].into_iter().all(|v| v.is_finite() && (0. ..=8192.).contains(&v))
+        || bar_width == 0.
+    {
+        return None;
+    }
+    let mut image = PictureLayer::covering(Frame {
+        width: width as f64, height: height as f64, ..Default::default()
+    }).ok()?;
+    let transform = Affine {
+        a: width as f64 / points[0],
+        d: height as f64 / points[1],
+        ..Affine::IDENTITY
+    };
+    let color = |rgba: u32| rgba.to_be_bytes().map(|v| f64::from(v) / 255.);
+    let ink = |[r, g, b, a]: [f64; 4]| [b * a, g * a, r * a, a].map(|v| v as f32);
+    let frame = Frame { width: points[0], height: points[1], ..Default::default() };
+    let body = CornerClip { frame, radius, corners: [true; 4], smooth: false };
+    if fill & 255 != 0 {
+        image.fill_round(body, None, transform, ink(color(fill))).ok()?;
+    }
+    if header_height > 0. && header & 255 != 0 {
+        let top = CornerClip {
+            frame: Frame { height: header_height.min(frame.height), ..frame },
+            corners: [true, true, false, false],
+            ..body
+        };
+        image.fill_round(top, None, transform, ink(color(header))).ok()?;
+    }
+    let mark = QuoteBar::new(
+        color(tint),
+        u32::try_from(secondary).ok().map(color),
+        u32::try_from(tertiary).ok().map(color),
+    );
+    let bar = Frame { width: bar_width, ..frame };
+    let r = radius.min(bar_width).min(frame.height / 2.);
+    let h = frame.height;
+    let k = r * (1. - 0.5522847498307936);
+    let pen = Pen { width: 0., cap: Cap::Butt, join: Join::Round, miter_limit: 1. };
+    let mut path = vec![
+        Element::Move([0., r]),
+        Element::Curve([0., k], [k, 0.], [r, 0.]),
+        Element::Line([bar_width, 0.]),
+        Element::Line([bar_width, h]),
+        Element::Line([r, h]),
+        Element::Curve([k, h], [0., h - k], [0., h - r]),
+        Element::Close,
+    ];
+    let mut draw = |path: &[Element], tint| image.draw_path(path, transform, ink(tint), false, [0.; 4], &pen, 0. ..1., &[]);
+    draw(&path, mark.color).ok()?;
+    mark.stripes_with_radius(bar, r, |tint, points| {
+        if let Some((&start, rest)) = points.split_first() {
+            path.clear();
+            path.push(Element::Move(start));
+            path.extend(rest.iter().copied().map(Element::Line));
+            path.push(Element::Close);
+            draw(&path, tint)?;
+        }
+        Ok::<_, Error>(())
+    }).ok()?;
+    Some(image.bgra().to_vec())
+}
+
 pub(crate) fn vector(
     width: usize,
     height: usize,
@@ -173,6 +254,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn quote_background_header_and_stripes_keep_top_left_coordinates_at_both_scales() {
+        for scale in [1, 2] {
+            let w = 64 * scale;
+            let data = super::quote(
+                w, 60 * scale, [64., 60.], 3., 3., 22., 0x00ff0040, 0xff000080, 0x0000ffff,
+                0xff0000ff, u64::MAX,
+            ).unwrap();
+            let at = |x: usize, y: usize| &data[(y * w + x) * scale * 4..][..4];
+            assert_eq!(at(1, 20), [255, 0, 0, 255]);
+            assert_eq!(at(1, 10), [0, 0, 255, 255]);
+            assert_eq!(at(30, 43), [0, 64, 0, 64]);
+            assert!(at(30, 8)[2] >= 127 && at(30, 8)[3] > at(30, 43)[3]);
+            assert!(at(0, 0)[3] < at(0, 20)[3]);
+        }
+    }
+
+    #[test]
+    fn quote_rejects_invalid_dimensions_and_handles_monochrome_ink() {
+        let bar = |w, h, points| super::quote(
+            w, h, points, 3., 3., 0., 0, 0, 0x0000ffff, 0x0000ff33, 0x00ff00ff,
+        );
+        assert!(bar(8193, 4, [3., 60.]).is_none());
+        assert!(bar(3, 60, [3., f64::NAN]).is_none());
+        assert!(bar(3, 60, [0., 60.]).is_none());
+        let data = bar(3, 60, [3., 60.]).unwrap();
+        assert!(data.chunks_exact(4).any(|p| p[3] == 51));
+        assert!(data.chunks_exact(4).any(|p| p[3] == 255));
+        assert!(data.chunks_exact(4).all(|p| p[0] == p[3] && p[1] == 0 && p[2] == 0));
+    }
+
+    #[test]
     fn vector_pixels_preserve_the_clip_tint_and_row_order() {
         let svg =
             r#"<svg viewBox="0 0 4 4"><rect width="2" height="2" fill="currentColor"/></svg>"#;
@@ -215,6 +327,39 @@ mod tests {
                 assert_eq!(at(22), middle);
                 assert_eq!(at(42), [0, 0, 255, 255]);
             }
+        }
+    }
+
+    #[test]
+    fn vector_pixels_scale_dash_offsets_per_path_and_apply_stroke_overrides() {
+        use loom_render::{
+            Frame, list::{Surface, Trust}, software,
+            vector::{VectorLimits, VectorPicture, VectorStroke},
+        };
+        let svg = r##"<svg viewBox="0 0 32 16"><path d="M0 4H32" stroke="#ff0000" stroke-width="4" stroke-dasharray="4 4" stroke-dashoffset="4"/><path d="M0 12H32" stroke="#ff0000" stroke-width="4" stroke-dasharray="4 4"/></svg>"##;
+        let data = loom_svg::compile(svg, &loom_svg::Limits::APP).unwrap().vector.encoded();
+        let original = vector(64, 32, 0, u64::MAX, &data).unwrap();
+        let source = VectorPicture::decode(&data, &VectorLimits::APP).unwrap();
+        let alpha = |pixels: &[u8], x: usize, y: usize| pixels[4 * (y * 64 + x) + 3];
+        for x in [4, 20, 36, 52] {
+            assert_eq!(alpha(&original, x, 8), 0);
+            assert_eq!(alpha(&original, x + 8, 8), 255);
+            assert_eq!(alpha(&original, x, 24), 255);
+            assert_eq!(alpha(&original, x + 8, 24), 0);
+        }
+        let stroke = VectorStroke { trim: Some([0., 0.5]), width: Some(2.), dash: &[8., 8.], ..Default::default() };
+        let sampled = software::vector_pixels_stroked(
+            Surface { width: 64., height: 32., scale: 1., effects: true },
+            &source,
+            Frame { width: 64., height: 32., ..Default::default() },
+            [0.; 4], None, Trust::App, stroke,
+        ).unwrap();
+        for y in [8, 24] {
+            assert_eq!(alpha(&sampled, 4, y), 255);
+            assert_eq!(alpha(&sampled, 4, y - 3), 0);
+            assert_eq!(alpha(&sampled, 12, y), 0);
+            assert_eq!(alpha(&sampled, 20, y), 255);
+            assert_eq!(alpha(&sampled, 36, y), 0);
         }
     }
 

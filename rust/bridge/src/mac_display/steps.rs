@@ -1,4 +1,4 @@
-use super::{Node, Snapshot, Style};
+use super::{Node, PathRows, Place, Snapshot, Style, Tree};
 use crate::page::ControlResources;
 use loom_render::{
     list::{Command, Error},
@@ -7,6 +7,8 @@ use loom_render::{
 };
 use loom_runtime::{
     controls::step_slider,
+    display::{Scene, pie_particle_places},
+    layout::tree::Kind,
     model::{Frame, Value},
 };
 
@@ -55,52 +57,148 @@ fn raster_chart(
     })
 }
 
+fn pie_sections<'a>(
+    page: &'a Snapshot<'_, '_>,
+    scene: &'a Scene,
+    cmd: &loom_runtime::display::Command,
+    frame: Frame,
+    identity: u64,
+    labels: &mut ControlResources<'_>,
+    tree: &mut Tree,
+    reserve: &mut impl FnMut(u64, u32) -> Option<(Place, u64)>,
+    parts: &mut Vec<Node>,
+) -> Option<loom_runtime::display::PieLabels<'a>> {
+    let mut rings = Vec::new();
+    let pie = cmd.pie_layers(page.layout, scene, |ring| rings.push(ring))?;
+    let origin = pie.layout.chart_frame();
+    let area = Frame {
+        x: frame.x + origin.x, y: frame.y + origin.y, width: origin.width, height: origin.height,
+    };
+    let node = |kind| {
+        let mut n = Node { identity, instance: cmd.instance, ..Node::default() };
+        n.style.kind = kind;
+        n.style.rect(area);
+        n
+    };
+    let close = [4., 0., 0., 0., 0., 0., 0.];
+    let arc = |radius, from, to| [7., 100., 100., radius, from, to, f64::from(to < from)];
+    for ring in rings {
+        let sector = ring.sector;
+        let outer = arc(sector.radius, sector.start, sector.end);
+        let inner = arc(pie.layout.inner_radius(), sector.end, sector.start);
+        let mut mask = node(21);
+        mask.path = PathRows::Owned(vec![outer, inner, close]);
+        mask.style.flags = 4;
+        mask.style.color = [1.; 4];
+        mask.children = tree.take_children();
+        let mut gradient = node(16);
+        gradient.style.args = [0.5, 0.5, 1., 1., 0., 0.];
+        gradient.stops = tree.take_stops();
+        gradient.stops.extend(ring.stops.map(|(at, [r, g, b, a])| [at, r, g, b, a]));
+        let (place, id) = reserve(identity, 16)?;
+        tree.add(id, gradient, place);
+        mask.children.push(id);
+        if ring.width > 0. {
+            let mut outline = node(20);
+            outline.style.flags = 8 | 16;
+            outline.style.radii = ring.stroke;
+            outline.style.args = [ring.width, 0., 1., 0., 0., 0.];
+            outline.path = PathRows::Owned(vec![[0., 100., 100., 0., 0., 0., 0.], outer, close]);
+            let (place, id) = reserve(identity, 20)?;
+            tree.add(id, outline, place);
+            mask.children.push(id);
+        }
+        if let Some(particle) = pie.particles.iter().find(|p| p.sector.index == sector.index)
+            && let Some(name) = scene.arts.get(particle.art as usize)
+            && let Some(size) = labels.icon(name)
+        {
+            for place in pie_particle_places(particle.sector, [size.width, size.height], pie.drifted) {
+                if place.alpha <= 0. || place.size.iter().any(|v| !v.is_finite() || *v <= 0. || *v > 1e7) {
+                    continue;
+                }
+                let (sin, cos) = place.rotation.sin_cos();
+                let [x, y] = place.position.map(|v| v - 100.);
+                let [width, height] = place.size;
+                let mut node = Node { identity, instance: cmd.instance, resource: page.resources, ..Node::default() };
+                node.style.kind = super::particles::IMAGE;
+                node.style.flags = 2;
+                node.style.args[0] = place.rotation;
+                node.style.color[3] = place.alpha;
+                node.style.rect(Frame {
+                    x: frame.x + origin.x + 100. + x * cos - y * sin - width / 2.,
+                    y: frame.y + origin.y + 100. + x * sin + y * cos - height / 2.,
+                    width, height,
+                });
+                node.name = name.to_string();
+                let (slot, id) = reserve(identity, node.style.kind)?;
+                tree.add(id, node, slot);
+                mask.children.push(id);
+            }
+        }
+        parts.push(mask);
+    }
+    Some(pie)
+}
+
 pub(super) fn chart(
     page: &Snapshot<'_, '_>,
+    scene: &Scene,
     cmd: &loom_runtime::display::Command,
     frame: Frame,
     identity: u64,
     labels: &mut ControlResources<'_>,
     scale: f64,
     remaining: &mut usize,
-    legend: bool,
+    kind: Kind,
+    tree: &mut Tree,
+    reserve: &mut impl FnMut(u64, u32) -> Option<(Place, u64)>,
 ) -> Option<Vec<Node>> {
-    let source = cmd.chart(page.session, page.layout).ok()??;
     let local = Frame { x: 0., y: 0., ..frame };
     let mut lines = Vec::new();
+    let mut parts = Vec::new();
+    let mut has_error = false;
     let drawing = {
         let host = std::cell::RefCell::new(&mut *labels);
-        let mut line = |text: &str, size: f32, weight: f32| {
+        let mut line = |text: &str, size: f32, weight: f32, limit: Option<f64>| {
             let weight = match weight as u32 {
                 700 => Some("bold"),
                 600 => Some("semibold"),
                 500 => Some("medium"),
                 _ => None,
             };
-            let bounds = host.borrow_mut().measure(text, size, weight).ok_or(Error::Index)?;
+            let design = (kind == Kind::PieChart && weight == Some("bold")).then_some("rounded");
+            let bounds = host.borrow_mut().measure(text, size, weight, design).ok_or(Error::Index)?;
             let label = Label {
                 block: u32::try_from(lines.len()).map_err(|_| Error::Limit)?,
-                width: bounds.width,
+                width: limit.map_or(bounds.width, |w| bounds.width.min(w)),
                 height: bounds.height,
                 ascent: bounds.height * 0.8,
             };
-            lines.push((text.to_owned(), size, weight, bounds.width, bounds.height, label.ascent));
+            lines.push((text.to_owned(), size, weight, design, label.width, bounds.height, label.ascent));
             Ok(label)
         };
-        if legend {
-            StepFills::chart_legend(&source, page, local, |text| {
-                host.borrow_mut().measure(text, 14., Some("medium")).map(|s| s.width.ceil()).ok_or(Error::Index)
-            }, line).ok()?
-        } else if let Some(message) = source.error_message().ok()? {
-            let color = loom_render::runtime::packed(page.layout.theme.token("secondary"), 1.);
-            Some(StepFills::chart_error(local, line(message, 13., 400.).ok()?, color))
+        if kind == Kind::PieChart {
+            let pie = pie_sections(page, scene, cmd, frame, identity, &mut host.borrow_mut(), tree, reserve, &mut parts)?;
+            Some(StepFills::pie(pie, local, |title, size, limit, rounded| {
+                line(title, size, if rounded { 700. } else { 400. }, limit)
+            }).ok()?)
         } else {
-            StepFills::step_chart(&source, page, local, line).ok()?
+            let source = cmd.chart(page.session, page.layout).ok()??;
+            if kind == Kind::ChartLegend {
+                StepFills::chart_legend(&source, page, local, |text| {
+                    host.borrow_mut().measure(text, 14., Some("medium"), None).map(|s| s.width.ceil()).ok_or(Error::Index)
+                }, |text, size, weight| line(text, size, weight, None)).ok()?
+            } else if let Some(message) = source.error_message().ok()? {
+                has_error = true;
+                let color = loom_render::runtime::packed(page.layout.theme.token("secondary"), 1.);
+                Some(StepFills::chart_error(local, line(message, 13., 400., None).ok()?, color))
+            } else {
+                StepFills::step_chart(&source, page, local, |text, size, weight| line(text, size, weight, None)).ok()?
+            }
         }
     };
     let Some(drawing) = drawing else { return Some(Vec::new()) };
     let list = drawing.list();
-    let mut parts = Vec::new();
     for plane in drawing.chart_planes() {
         let mut ink = Vec::new();
         let mut text = Vec::new();
@@ -108,7 +206,7 @@ pub(super) fn chart(
             match *command {
                 Command::Text(i) => {
                     let line = list.text.get(i as usize)?;
-                    let (title, size, weight, width, height, ascent) = lines.get(line.block as usize)?;
+                    let (title, size, weight, design, width, height, ascent) = lines.get(line.block as usize)?;
                     let mut node = Node { identity, instance: cmd.instance, resource: page.resources, ..Node::default() };
                     let rect = Frame {
                         x: frame.x + f64::from(line.x),
@@ -116,7 +214,22 @@ pub(super) fn chart(
                         width: width.ceil().min(frame.width),
                         height: *height,
                     };
-                    place_label(&mut node, labels, i, title, *size, *weight, line.tint?, rect, scale)?;
+                    if has_error {
+                        node.style.kind = 9;
+                        node.style.rect(Frame {
+                            x: rect.x - 0.5,
+                            y: rect.y - 0.5,
+                            width: (width + 2.).ceil().min((frame.width - 32.).max(0.)),
+                            height: (height + 2.).ceil(),
+                        });
+                        node.style.color = rgba(line.tint?);
+                        node.style.args = [f64::from(*size), 0., 1., 0.5, 2., scale];
+                        node.name = title.to_owned();
+                    } else {
+                        let mut color = line.tint?.to_be_bytes();
+                        color[3] = (f32::from(color[3]) * line.opacity).round() as u8;
+                        place_label(&mut node, labels, i, title, *size, *weight, *design, u32::from_be_bytes(color), rect, scale)?;
+                    }
                     text.push(node);
                 }
                 Command::Group { layer, children } => {
@@ -185,7 +298,7 @@ pub(super) fn slider(
         page.display.thumb(item.identity),
         &PageImages::default(),
         &mut |title, size, _| {
-            let bounds = labels.measure(title, size, None).ok_or(Error::Index)?;
+            let bounds = labels.measure(title, size, None, None).ok_or(Error::Index)?;
             let block = lines.len() as u32;
             lines.push((title.to_owned(), size, bounds));
             Ok(Label {
@@ -234,7 +347,7 @@ pub(super) fn slider(
                     width: bounds.width.ceil(),
                     height: bounds.height,
                 };
-                place_label(&mut node, labels, i, text, *size, None, color, frame, scale)?;
+                place_label(&mut node, labels, i, text, *size, None, None, color, frame, scale)?;
             }
             _ => return None,
         }
@@ -250,11 +363,12 @@ fn place_label(
     title: &str,
     font: f32,
     weight: Option<&str>,
+    design: Option<&str>,
     color: u32,
     frame: Frame,
     scale: f64,
 ) -> Option<()> {
-    node.resource_instance = labels.store(title, font, weight, color)?;
+    node.resource_instance = labels.store(title, font, weight, design, color)?;
     node.identity |= (u64::from(index) + 1) << 40;
     node.name = title.to_owned();
     node.style.kind = 9;
@@ -287,7 +401,7 @@ pub(super) fn segments(
     let mut bounds = Vec::with_capacity(titles.labels.len());
     let mut widths = Vec::with_capacity(titles.labels.len());
     for title in &titles.labels {
-        let mut label = labels.measure(title, size, Some("medium"))?;
+        let mut label = labels.measure(title, size, Some("medium"), None)?;
         label.width = label.width.ceil();
         widths.push(label.width);
         bounds.push(label);
@@ -352,6 +466,7 @@ pub(super) fn segments(
             &titles.labels[index],
             size,
             Some("medium"),
+            None,
             color,
             placed(rect),
             scale,
@@ -369,6 +484,30 @@ pub(super) fn segments(
 mod tests {
     use super::super::Presenter;
     use crate::page::{host::tests::hosted_document, motion_tests::test_document};
+
+    #[test]
+    fn direct_pie_uses_sector_paths_and_native_labels_instead_of_a_control() {
+        let document = test_document(r##"ZStack {
+            PieChart([["id": 1, "count": 60, "color": "#3478F6"],
+                      ["id": 2, "count": 40, "color": "#FF9500"]], text: "12").lineWidth(1).frame(width: 300, height: 200)
+        }"##);
+        let id = crate::page::host::tests::hosted_surface(&document, 4, 4);
+        let mut presenter = Presenter::default();
+        for direct in [false, true] {
+            presenter.direct_controls = direct;
+            let tree = crate::page::with_display(id, |s, labels| presenter.collect_frame(s, 2., &mut None, Some(labels)))
+                .flatten()
+                .unwrap();
+            let nodes = || tree.nodes.iter().map(|(_, n)| n);
+            assert!(!nodes().any(|n| n.style.kind == 13));
+            assert_eq!(nodes().filter(|n| n.style.kind == 21 && n.style.flags & 4 != 0 && n.path.len() == 3).count(), 2);
+            assert_eq!(nodes().filter(|n| n.style.kind == 20 && n.style.flags & 8 != 0).count(), 2);
+            for label in ["60%", "40%", "1", "2"] {
+                assert!(nodes().any(|n| n.style.kind == 9 && n.name == label && n.resource_instance != 0), "{label}: {:?}", nodes().filter(|n| n.style.kind == 9).map(|n| &n.name).collect::<Vec<_>>());
+            }
+        }
+        crate::free(id);
+    }
 
     #[test]
     fn direct_chart_layers_include_the_plot_and_hosted_labels() {
@@ -395,6 +534,23 @@ mod tests {
             assert!(nodes().any(|n| n.style.kind == 9 && !matches!(n.name.as_str(), "✓ Alpha" | "✓ Beta")), "{kind}");
             crate::free(id);
         }
+    }
+
+    #[test]
+    fn chart_error_is_a_smoothed_line_without_a_host_control() {
+        let document = test_document(r#"Chart(type: .line, series: [], x: [], error: "Try again").frame(width: 180, height: 120)"#);
+        let id = hosted_document(&document, 4);
+        for direct_controls in [false, true] {
+            let mut presenter = Presenter::default();
+            presenter.direct_controls = direct_controls;
+            let tree = crate::page::with_display(id, |s, labels| presenter.collect_frame(s, 2., &mut None, Some(labels)))
+                .flatten().unwrap();
+            assert!(!tree.nodes.iter().any(|(_, n)| n.style.kind == 13));
+            let label = &tree.nodes.iter().find(|(_, n)| n.style.kind == 9).unwrap().1;
+            assert_eq!(label.name, "Try again");
+            assert_eq!(label.style.args, [13., 0., 1., 0.5, 2., 2.]);
+        }
+        crate::free(id);
     }
 
     #[test]

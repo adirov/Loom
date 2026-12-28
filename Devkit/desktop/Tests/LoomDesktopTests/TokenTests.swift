@@ -645,6 +645,7 @@ final class TokenTests: DesktopTextTestCase {
             let screen = try openTokens(Self.plain + modifier, people: 40)
             let before = tokens(screen).map(\.frame)
             XCTAssertEqual(before.last, .zero)
+            XCTAssertEqual(screen.scrolls(at: CGPoint(x: 100, y: 50)), scrolls)
             screen.scroll(CGPoint(x: 100, y: 50), dx: 0, dy: -30, precise: false)
             screen.frame(size, scale: 1, time: 0)
             guard scrolls else {

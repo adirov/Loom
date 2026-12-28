@@ -526,7 +526,7 @@ impl Layout {
         self.touch(e);
     }
 
-    pub(super) fn mirror_width(&self, e: u32) -> f64 {
+    pub(crate) fn mirror_width(&self, e: u32) -> f64 {
         let width = self.n(e).frame.width;
         if self.n(e).kind == Kind::HScroll { max(self.content(e).width, width) } else { width }
     }

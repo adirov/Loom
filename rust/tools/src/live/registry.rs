@@ -3,7 +3,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use super::paths::{delete_extension, directory_of, file_name, resolved_file};
+use super::paths::{
+    delete_extension, directory_of, file_name, native, path_text, resolved_file,
+};
 use super::revisions::{LiveRevisions, Subscription};
 use super::rules::{LiveChange, LiveRules};
 
@@ -461,7 +463,7 @@ impl<C: Compiler> LiveRegistry<C> {
                     .extension()
                     .is_some_and(|extension| extension == "loom")
                 {
-                    modules.push(path.to_string_lossy().into_owned());
+                    modules.push(path_text(path));
                 }
             });
         }
@@ -519,9 +521,7 @@ impl<C: Compiler> LiveRegistry<C> {
                     .is_some_and(|extension| extension == "lproj")
             })
             .map(|path| {
-                path.join("Localizable.strings")
-                    .to_string_lossy()
-                    .into_owned()
+                path_text(&path.join("Localizable.strings"))
             });
         [&self.rules.theme_path, &self.rules.prelude_path]
             .into_iter()
@@ -583,7 +583,7 @@ impl<C: Compiler> LiveRegistry<C> {
                     .file_name()
                     .map(|name| name.to_string_lossy().into_owned())
                     .unwrap_or_default();
-                let path = file.to_string_lossy().into_owned();
+                let path = path_text(file);
                 if name.ends_with(".loom")
                     && name.len() > ".loom".len()
                     && !name.ends_with(".test.loom")
@@ -703,8 +703,8 @@ impl<C: Compiler> LiveRegistry<C> {
 
     fn read_source(&self, path: &Path) -> Option<Vec<u8>> {
         let file = canonical(path);
-        let prefix = format!("{}/", self.root.to_string_lossy());
-        if !file.to_string_lossy().starts_with(&prefix) {
+        let prefix = format!("{}/", path_text(&self.root));
+        if !path_text(&file).starts_with(&prefix) {
             return None;
         }
         let info = fs::metadata(&file).ok()?;
@@ -778,8 +778,8 @@ impl<C: Compiler> LiveRegistry<C> {
             }
             let mut recorded = BTreeMap::new();
             *self.compile_counts.entry(id.clone()).or_default() += 1;
-            let directory = PathBuf::from(directory_of(&path.to_string_lossy()));
-            let source_id = canonical(&path).to_string_lossy().into_owned();
+            let directory = PathBuf::from(directory_of(&path_text(&path)));
+            let source_id = path_text(&canonical(&path));
             let outcome = self.compile(
                 &source,
                 &source_id,
@@ -873,11 +873,11 @@ impl<C: Compiler> LiveRegistry<C> {
         if !may_import_modules(source) {
             return Some(BTreeMap::new());
         }
-        let root = PathBuf::from(directory_of(&path.to_string_lossy()));
-        let built = PathBuf::from(directory_of(&bundled.to_string_lossy()));
-        let prefix = format!("{}/", resolved_file(&root).to_string_lossy());
+        let root = PathBuf::from(directory_of(&path_text(path)));
+        let built = PathBuf::from(directory_of(&path_text(bundled)));
+        let prefix = format!("{}/", path_text(&resolved_file(&root)));
         let mut recorded = BTreeMap::new();
-        let source_id = canonical(path).to_string_lossy().into_owned();
+        let source_id = path_text(&canonical(path));
         let loads = {
             let mut resolver = file_resolver(&root, &mut recorded);
             self.compiler
@@ -937,14 +937,14 @@ fn enumerate(directory: &Path, visit: &mut dyn FnMut(&Path, bool)) {
 fn join(root: &Path, relative: &str) -> String {
     format!(
         "{}/{}",
-        root.to_string_lossy().trim_end_matches('/'),
+        path_text(root).trim_end_matches('/'),
         relative
     )
 }
 
 /// `LoomLiveRegistry.canonicalURL`: the real path, or the standardized one when it does not exist.
 fn canonical(path: &Path) -> PathBuf {
-    fs::canonicalize(path).unwrap_or_else(|_| {
+    fs::canonicalize(path).map(native).unwrap_or_else(|_| {
         let mut normal = PathBuf::new();
         for part in path.components() {
             match part {
@@ -965,7 +965,7 @@ fn file_resolver<'a>(
     recorded: &'a mut BTreeMap<String, Vec<u8>>,
 ) -> impl FnMut(&str, Option<&str>) -> Result<ModuleSource, String> + 'a {
     let root = resolved_file(root);
-    let mut prefix = root.to_string_lossy().into_owned();
+    let mut prefix = path_text(&root);
     if !prefix.ends_with('/') {
         prefix.push('/');
     }
@@ -980,8 +980,7 @@ fn file_resolver<'a>(
             None => root.clone(),
         };
         let file = resolved_file(&PathBuf::from(join(&base, path)));
-        let Some(relative) = file
-            .to_string_lossy()
+        let Some(relative) = path_text(&file)
             .strip_prefix(&prefix)
             .map(str::to_string)
         else {
@@ -1008,10 +1007,10 @@ fn file_resolver<'a>(
             String::from_utf8(bytes.clone())
                 .map_err(|_| "module must be UTF-8 and at most 1 MiB".to_string())?
         };
-        recorded.insert(file.to_string_lossy().into_owned(), bytes.clone());
+        recorded.insert(path_text(&file), bytes.clone());
         let _ = relative;
         Ok(ModuleSource {
-            id: file.to_string_lossy().into_owned(),
+            id: path_text(&file),
             text,
             bytes: binary.then_some(bytes),
         })

@@ -23,6 +23,7 @@ pub struct VectorDrawing<'a> {
     dashes: Vec<f32>,
     patterns: Vec<f64>,
     phase: f64,
+    offsets: std::collections::BTreeMap<usize, f64>,
     layers: Vec<crate::list::Layer>,
     stops: Vec<ColorStop>,
     paths: Vec<Path>,
@@ -289,9 +290,13 @@ impl<'a> VectorDrawing<'a> {
                     shades.as_deref_mut(),
                 )?
             {
-                let scale = transform.magnitude();
+                let scale = if shades.is_some() { 1. } else { transform.magnitude() };
+                let override_unit = if shades.is_some() { unit(transform) } else { 1. };
                 let start = result.dashes.len();
                 if own.dash.is_empty() {
+                    if own.phase == 0. && node.dash_count > 0 && node.dash_offset != 0. {
+                        result.offsets.insert(path, f64::from(node.dash_offset));
+                    }
                     let lengths = source
                         .dashes
                         .range(node.dash_start as usize, node.dash_count as usize)
@@ -306,11 +311,11 @@ impl<'a> VectorDrawing<'a> {
                     result
                         .patterns
                         .extend(lengths.iter().map(|v| v * unit(transform)));
-                    result.dashes.extend(lengths.iter().map(|&v| v as f32));
+                    result.dashes.extend(lengths.iter().map(|&v| (v * override_unit) as f32));
                 }
                 emit(
                     PathStyle::Stroke {
-                        width: own.width.unwrap_or(f64::from(node.stroke_width) * scale) as f32,
+                        width: own.width.map_or(f64::from(node.stroke_width) * scale, |w| w * override_unit) as f32,
                         miter: node.miter,
                         cap: own.cap.map_or(node.cap.into(), |cap| cap as u32),
                         join: own.join.map_or(node.join.into(), |join| join as u32),
@@ -333,13 +338,13 @@ impl<'a> VectorDrawing<'a> {
         if !start.is_finite() || !end.is_finite() {
             return Err(Error::Geometry);
         }
-        if start <= 0. && end >= 1. && self.phase == 0. {
+        if start <= 0. && end >= 1. && self.phase == 0. && self.offsets.is_empty() {
             return Ok(());
         }
         let mut traced = Stroke::default();
         let mut work = 0usize;
         StrokeOutlines::with_cached(|outlines| -> Result<(), Error> {
-            for path in &mut self.paths {
+            for (index, path) in self.paths.iter_mut().enumerate() {
                 let PathStyle::Stroke { dash, .. } = &mut path.style else {
                     continue;
                 };
@@ -348,11 +353,15 @@ impl<'a> VectorDrawing<'a> {
                     path.coordinates = TableRange::default();
                     continue;
                 }
+                let phase = self.offsets.get(&index).copied().unwrap_or_else(|| self.phase * unit(path.transform));
+                if start <= 0. && end >= 1. && phase == 0. {
+                    continue;
+                }
                 let trim = Trim {
                     start,
                     end,
                     dash: dash.slice(&self.patterns).ok_or(Error::Index)?,
-                    phase: self.phase * unit(path.transform),
+                    phase,
                     scale: 1.,
                 };
                 outlines.trace(

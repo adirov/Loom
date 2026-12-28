@@ -36,9 +36,11 @@ extension LoomView: LoomAccessibilityHost {
         guard rustPage?.isLive != true else { return nil }
         switch e.renderObject {
         case let layer as StepSliderLayer: return .step(layer.current)
+        #if !LOOM_NO_SWIFT_ENGINE
         case let layer as ChartLayer: return .chart(layer.effectiveType, seriesCount: layer.data.series.count)
         case let layer as ChartPreviewLayer: return .chartPreview(layer.range, zoomed: layer.isPieZoomed)
         case let layer as ChartLegendLayer: return .chartLegend(layer.series, visible: layer.visibleMask)
+        #endif
         default: return nil
         }
     }
@@ -59,7 +61,8 @@ extension LoomView {
     }
 
     func customActions(for e: Element) -> [LoomAccessibilityAction] {
-        let moves = reorderActions(for: e), list = LoomAccessibilityActions(for: e, moves: moves?.actions ?? [], charts: chartSteps(for: e))
+        let moves = reorderActions(for: e)
+        let list = LoomAccessibilityActions(for: e, moves: moves?.actions ?? [], charts: e.kind == .chartPreview && shownControl(e) == nil ? [] : chartSteps(for: e))
         let actions = list.actions(controls: sliderActions(for: e) + segmentActions(for: e)) { [weak self, weak e, weak row = list.row, weak group = moves?.group] command, name in
             guard let self, let e else { return false }
             switch command {
@@ -105,10 +108,10 @@ extension LoomView {
     }
 
     func performChartStep(_ step: ChartAccessibility.Step, on e: Element) -> Bool {
-        switch step {
-        case .page, .period: guard let next = (e.renderObject as? ChartPreviewLayer)?.take(step) else { return false }; applyChartRange(e, next)
-        case let .series(index): guard let ids = (e.renderObject as? ChartLegendLayer)?.toggle(index: index) else { return false }; applyChartVisible(e, ids)
-        }
-        return true
+        #if !LOOM_NO_SWIFT_ENGINE
+        if case let .series(index) = step, let ids = (e.renderObject as? ChartLegendLayer)?.toggle(index: index) { applyChartVisible(e, ids); return true }
+        if let next = (e.renderObject as? ChartPreviewLayer)?.take(step) { applyChartRange(e, next); return true }
+        #endif
+        return false
     }
 }

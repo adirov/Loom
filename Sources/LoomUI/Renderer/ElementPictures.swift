@@ -98,7 +98,14 @@ final class ElementPictures {
 extension PictureSheet {
     static func bgra(_ texels: [SIMD4<UInt8>]) -> [UInt8] {
         var bytes = [UInt8](repeating: 0, count: texels.count * 4)
-        for (index, texel) in texels.enumerated() { bytes[pixel: index * 4] = SIMD4(texel.z, texel.y, texel.x, texel.w) }
+        var at = 0
+        for texel in texels {
+            bytes[at] = texel.z
+            bytes[at &+ 1] = texel.y
+            bytes[at &+ 2] = texel.x
+            bytes[at &+ 3] = texel.w
+            at &+= 4
+        }
         return bytes
     }
 }

@@ -356,23 +356,23 @@ public final class LoomShaders {
         if made.finish() { batchCount += 1 }
     }
 
-    static func refresh(after renderer: Renderer? = nil) {
+    static func refresh(after host: LoomShaderHost? = nil) {
         guard let s = instance else { return }
         autoreleasepool {
             batched {
                 for state in s.states.all {
-                    if let renderer, state.fill || renderer.isPiece, state.hostRenderer !== renderer { continue }
-                    if let inputs = state.inputs, renderer == nil || inputs.renderer === renderer { inputs.refresh() }
+                    if let host, state.fill || host.isPiece, state.shaderHost !== host { continue }
+                    if host == nil || state.shaderHost === host { state.inputs?.refresh() }
                     state.refresh()
                 }
             }
         }
     }
 
-    static func refreshElementInputs(after renderer: Renderer) {
+    static func refreshElementInputs(after host: LoomShaderHost) {
         guard LoomShaderTextures.elementCaptures > 0, let s = instance else { return }
         for state in s.states.all {
-            guard let inputs = state.inputs, inputs.capturesElements, inputs.renderer === renderer else { continue }
+            guard let inputs = state.inputs, inputs.capturesElements, state.shaderHost === host else { continue }
             inputs.refresh()
         }
     }
@@ -450,25 +450,10 @@ public final class LoomShaders {
 }
 
 final class LoomShaderSet: LoomManualTicks {
-    private struct Entry {
-        weak var state: LoomShaderState?
-    }
-    private var entries: [ObjectIdentifier: Entry] = [:]
-
-    func add(_ s: LoomShaderState) { entries[ObjectIdentifier(s)] = Entry(state: s) }
-
-    func remove(_ s: LoomShaderState) { entries[ObjectIdentifier(s)] = nil }
-
-    var all: [LoomShaderState] {
-        var live: [LoomShaderState] = []
-        live.reserveCapacity(entries.count)
-        for entry in entries.values {
-            if let state = entry.state { live.append(state) }
-        }
-        if live.count != entries.count { entries = entries.filter { $0.value.state != nil } }
-        return live
-    }
-
+    private var entries = LoomWeakSet<LoomShaderState>()
+    func add(_ s: LoomShaderState) { entries.insert(s) }
+    func remove(_ s: LoomShaderState) { entries.remove(s) }
+    var all: [LoomShaderState] { entries.live }
     var isEmpty: Bool { all.isEmpty }
 
     func tick() {
@@ -716,7 +701,7 @@ final class LoomShaderState {
     var still = false
     private(set) var stillKey: Int?
     weak var owner: LoomLayer?
-    weak var hostRenderer: Renderer?
+    weak var shaderHost: LoomShaderHost?
     var name = ""
     var library: Int?
     var budget: Double = 0.008
@@ -1654,7 +1639,23 @@ extension LoomLayer {
     }
 }
 
-extension Renderer {
+protocol LoomEffectHost: AnyObject {
+    var hostView: LoomHost? { get }
+    var root: CALayer { get }
+    var scale: CGFloat { get }
+    var theme: LoomTheme { get }
+    var themeGeneration: Int { get }
+    var trust: LoomTrust { get }
+}
+
+protocol LoomShaderHost: LoomEffectHost {
+    var isPiece: Bool { get }
+    var nativeKinds: Set<NodeKind> { get }
+    var shaderLibrary: Int? { get set }
+    var portableShaders: Set<String> { get set }
+}
+
+extension LoomShaderHost {
     func loadShaders(of document: Document, ready: @escaping () -> Void) {
         var meta = document.meta
         var shaders = LoomShaderCode.shaders(in: meta)
@@ -1693,13 +1694,14 @@ extension Renderer {
         if let clock = (hostView as? LoomView)?.frameClock, clock.manual { s.useManualTime(clock) }
         #endif
         s.library = library
-        if s.inputs?.specs != textures {
-            s.inputs = textures.map { LoomShaderTextures($0, renderer: self, state: s, replacing: s.inputs) }
+        let sameHost = s.shaderHost === self
+        if s.inputs?.specs != textures || (!sameHost && s.inputs != nil) {
+            s.inputs = textures.map { LoomShaderTextures($0, state: s, replacing: sameHost ? s.inputs : nil) }
             s.invalidateInputs()
         }
         s.budget = trusted ? 0.008 : 0.002
         s.trusted = trusted
-        s.host = hostView as? LoomView; s.hostRenderer = self
+        s.host = hostView as? LoomView; s.shaderHost = self
         let curve = l.animating && !CATransaction.disableActions() ? l.curve : nil
         if !s.update(v, theme: theme, bounded: !trusted, pointer: l.surface?.pointer, curve: curve, uniforms: trusted ? packed : nil) { l.endShading() }
     }

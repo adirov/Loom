@@ -213,22 +213,15 @@ struct Prelude {
         DocumentMenu.implement(in: registry)
         DocumentQuestion.implement(in: registry)
         #endif
-        if registry.function("ui.focus", kind: .action) != nil {
-            registry.implementAction("ui.focus") { arguments, call in
-                guard let id = arguments.first?.asString else { return }
-                (call.renderer as? Screen)?.wantFocus(id, selectAll: arguments.count > 1 && arguments[1].isTruthy)
-            }
-        }
-        if registry.function("ui.shake", kind: .action) != nil {
-            registry.implementAction("ui.shake") { arguments, call in
-                guard let id = arguments.first?.asString else { return }
-                (call.renderer as? Screen)?.wantShake(id, silent: arguments.count > 1 && arguments[1].isTruthy)
-            }
-        }
-        if registry.function("ui.shakeWhole", kind: .action) != nil {
-            registry.implementAction("ui.shakeWhole") { arguments, call in
-                guard let id = arguments.first?.asString else { return }
-                (call.renderer as? Screen)?.wantShakeWhole(id, silent: false)
+        let targets: [(String, (Screen, String, Bool) -> Void)] = [
+            ("ui.focus", { $0.wantFocus($1, selectAll: $2) }),
+            ("ui.shake", { $0.wantShake($1, whole: false, silent: $2) }),
+            ("ui.shakeWhole", { screen, id, _ in screen.wantShake(id, whole: true, silent: false) }),
+        ]
+        for (name, run) in targets where registry.function(name, kind: .action) != nil {
+            registry.implementAction(name) { arguments, call in
+                guard let id = arguments.first?.asString, let screen = call.renderer as? Screen else { return }
+                run(screen, id, arguments.count > 1 && arguments[1].isTruthy)
             }
         }
         if registry.function("ui.unfocus", kind: .action) != nil {

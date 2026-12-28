@@ -134,6 +134,7 @@ pub struct Presenter {
     exits: exit_groups::Groups,
     swaps: swap_groups::Groups,
     samples: resources::Samples,
+    rows: [scene_batch::Rows; 2],
     #[cfg(feature = "capture")]
     retried_media: Vec<loom_render::runtime::DisplayLayer>,
     #[cfg(feature = "capture")]
@@ -241,6 +242,7 @@ impl Presenter {
         AWAITS_PICTURE.set(false);
         self.samples.begin_drawing();
         media::runtime_samples::swap(&mut self.samples);
+        let [last_rows, rows] = &mut self.rows;
         let compiled = match list {
             Input::Commands(commands) | Input::Composed(_, commands) => {
                 batch.list = commands;
@@ -251,7 +253,12 @@ impl Presenter {
             }
             Input::Runtime(frame) => {
                 batch.runtime = Some(frame);
-                self.exits.submit(frame, &mut batch, solid_clip.filter(|_| self.pose == Pose::default() && self.clips.is_empty()))
+                let is_plain = self.pose == Pose::default() && self.clips.is_empty();
+                batch.kept = frame.display.drawing().filter(|_| is_plain).map(|scene| {
+                    scene_batch::KeptWalk::new(scene, frame.resources, last_rows, std::mem::take(rows), surface, revision.session)
+                });
+                batch.next_row = batch.kept.as_ref().map_or(usize::MAX, scene_batch::KeptWalk::first);
+                self.exits.submit(frame, &mut batch, solid_clip.filter(|_| is_plain))
             }
         };
         let compiled = compiled.and_then(|()| {
@@ -278,6 +285,8 @@ impl Presenter {
         let (sources, swapped) = (batch.sources, batch.swapped);
         self.reads_below = stage(|s| s.layers.reads_below());
         media::runtime_samples::swap(&mut self.samples);
+        *rows = batch.kept.map(scene_batch::KeptWalk::finish).unwrap_or_default();
+        self.rows.swap(0, 1);
         let committed = compiled.map(|()| {
             let next = super::end();
             self.exits.commit(list, &next, sources);
@@ -308,6 +317,7 @@ impl Presenter {
         glass::set_window_effects(effects);
         if committed.is_err() {
             self.stage = Stage::default();
+            self.rows[0].clear();
         }
         committed
     }
@@ -407,6 +417,8 @@ fn flush_specks(batch: &mut Vec<LoomSpeck>) {
 
 struct Batch<'a> {
     vector_revision: Option<(u64, u64)>,
+    kept: Option<scene_batch::KeptWalk<'a>>,
+    next_row: usize,
     previous: Option<&'a exit_groups::Groups>,
     sources: Vec<exit_groups::Source>,
     arrivals: Vec<(usize, usize, std::rc::Rc<exit_groups::Arrival>)>,
@@ -455,6 +467,8 @@ impl<'a> Batch<'a> {
             #[cfg(feature = "capture")]
             retrying: false,
             vector_revision: None,
+            kept: None,
+            next_row: usize::MAX,
             previous: None,
             sources: Vec::new(),
             arrivals: Vec::new(),
@@ -801,6 +815,7 @@ impl<'a> Batch<'a> {
             p.grows,
         );
         super::loom_smooth_corners(false);
+        scene_batch::note(&p, drawn || unseen);
         if !drawn && !unseen {
             if media::awaits_pixels(p.handle) {
                 AWAITS_PICTURE.set(true);

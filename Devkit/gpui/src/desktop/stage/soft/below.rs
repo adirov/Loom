@@ -4,7 +4,7 @@ use crate::desktop::{
     media,
     stage::{Item, Shape, Stage, hidden, layer::is_on_grid},
 };
-use gpui::{Bounds, CornerCurve, Corners, Pixels, RenderImage, px};
+use gpui::{Bounds, CornerCurve, Corners, Pixels, Point, RenderImage, px};
 use std::sync::Arc;
 
 const MOST_TEXELS: f32 = STILL_AREA / 4.;
@@ -22,6 +22,10 @@ pub(in crate::desktop) struct Place {
 pub(in crate::desktop) trait Look {
     fn bounds(&self) -> Bounds<Pixels>;
     fn radii(&self) -> Corners<Pixels>;
+
+    fn travels(&self) -> bool {
+        false
+    }
 
     fn opacity(&self) -> f32 {
         1.
@@ -98,6 +102,87 @@ fn read(s: &mut Stage, area: Bounds<Pixels>, step: f32, look: &impl Look) -> Opt
     image
 }
 
+pub(super) struct Slid {
+    key: Vec<u32>,
+    origin: Point<Pixels>,
+    covered: Bounds<Pixels>,
+    pub(super) strips: Vec<(Bounds<Pixels>, Arc<RenderImage>)>,
+    pub(super) painted: bool,
+}
+
+fn reaches(covered: Bounds<Pixels>, shown: Bounds<Pixels>) -> bool {
+    let ([left, top, right, bottom], [l, t, r, b]) = (edges(&covered), edges(&shown));
+    l >= left - 0.1 && t >= top - 0.1 && r <= right + 0.1 && b <= bottom + 0.1
+}
+
+fn own_key(s: &Stage, look: &impl Look) -> Option<Vec<u32>> {
+    let (bounds, shown) = (look.bounds(), look.bounds().intersect(&s.clips[0]));
+    let first = s.layering.fades.last().copied().unwrap_or(0);
+    let items = s.frame.items.get(first..s.frame.items.len() - usize::from(casts_shadow(s, look)))?;
+    let mut group = Group::collect(&shown, items, first, &s.frame.stops, &s.layers.drawn, true)?;
+    let inner = shown.dilate(px(-0.01));
+    group.bounds = inner;
+    let cover = group.last_cover(s.scale)?;
+    if group.is_partial || group.lacks_steps {
+        return None;
+    }
+    group.parts.drain(..cover);
+    group.areas.drain(..cover);
+    group.parts.retain(|(_, part)| !part.is_clear());
+    for (clip, _) in &mut group.parts {
+        if clip.intersect(&inner) == inner {
+            *clip = bounds;
+        }
+    }
+    group.bounds = bounds;
+    let mut key = Vec::new();
+    group.write_key(&mut key, s.scale, 1., &s.layers.drawn);
+    look.sign(&mut key);
+    Some(key)
+}
+
+fn draw_slid(s: &mut Stage, look: &impl Look, key: &[u32], area: Bounds<Pixels>) -> bool {
+    let (origin, scale) = (look.bounds().origin, s.scale);
+    let Some(slid) = s.layers.slid.iter_mut().find(|slid| slid.key == key) else { return false };
+    let mut shown = look.bounds().intersect(&s.clips[0]);
+    shown.origin -= origin;
+    if slid.origin == origin || slid.strips.is_empty() || !reaches(slid.covered, shown) {
+        return false;
+    }
+    slid.painted = true;
+    let by = |now: Pixels, then: Pixels| px((f32::from(now - then) * scale).round() / scale);
+    let by = gpui::point(by(origin.x, slid.origin.x), by(origin.y, slid.origin.y));
+    let strips = slid.strips.clone();
+    s.replay.lose();
+    let end = if s.parts.is_open() { usize::MAX } else { s.frame.items.len() };
+    s.layers.read_areas[0].push((end, area));
+    for (mut image, data) in strips {
+        s.layers.held.values_mut().filter(|held| held.image.id == data.id).for_each(|held| held.painted = true);
+        image.origin += by;
+        let bounds = image.intersect(&area);
+        if !bounds.is_empty() {
+            s.push(Some(bounds), Shape::Image(media::Draw { bounds, image, radii: Corners::default(), opacity: look.opacity(), data }));
+        }
+    }
+    true
+}
+
+fn keep_slid(s: &mut Stage, look: &impl Look, key: Vec<u32>, strips: Vec<(Bounds<Pixels>, Arc<RenderImage>)>) {
+    let origin = look.bounds().origin;
+    let mut covered = look.bounds().intersect(&s.clips[0]);
+    covered.origin -= origin;
+    let on_grid = is_on_grid(&look.bounds(), s.scale);
+    let kept = s.layers.slid.iter().position(|slid| slid.key == key);
+    let is_still = kept.is_some_and(|at| s.layers.slid[at].origin == origin);
+    let strips = if on_grid || is_still { strips } else { Vec::new() };
+    let slid = Slid { key, origin, covered, strips, painted: true };
+    match kept {
+        None => s.layers.slid.push(slid),
+        Some(at) if is_still || s.layers.slid[at].strips.is_empty() || !reaches(s.layers.slid[at].covered, covered) => s.layers.slid[at] = slid,
+        Some(at) => s.layers.slid[at].painted = true,
+    }
+}
+
 fn casts_shadow(s: &Stage, look: &impl Look) -> bool {
     s.frame.items.last().is_some_and(|item| matches!(&item.shape, Shape::Shadow(bounds, ..) if *bounds == look.bounds()))
 }
@@ -139,12 +224,19 @@ pub(in crate::desktop::stage) fn paint_below(s: &mut Stage, look: &impl Look) ->
     if count > MOST_STRIPS || count > 1. && radii.max() * count > area.size.height {
         return false;
     }
+    let own = (look.travels() && radii.max() == px(0.)).then(|| own_key(s, look)).flatten();
+    if own.as_deref().is_some_and(|key| draw_slid(s, look, key, area)) {
+        return true;
+    }
     s.replay.lose();
     let end = if s.parts.is_open() { usize::MAX } else { s.frame.items.len() };
     s.layers.read_areas[0].push((end, area));
     let Some(pictures) = strips(area, count as usize, s.scale).map(|strip| Some((strip, read(s, strip, step, look)?))).collect::<Option<Vec<_>>>() else { return false };
     if look.opacity() < 1. && casts_shadow(s, look) {
         cut_shadow(s, look);
+    }
+    if let Some(key) = own {
+        keep_slid(s, look, key, pictures.clone());
     }
     for (strip, data) in pictures {
         let [left, top, right, bottom] = edges(&strip);
@@ -472,6 +564,68 @@ mod tests {
             });
         }
         assert!(left_out > 600, "{left_out}");
+        reset();
+    }
+
+    fn page(x: f32, width: f32, scale: f32, gradient: &Arc<RenderImage>) -> Vec<media::Draw> {
+        begin(rect(0., 0., 200., 200.), scale);
+        quad(0., 0., 200., 200., 0x102030ff);
+        show([x, 0., width, 200.], 0., 1., gradient);
+        let texture = EffectTexture { size: [8, 8], format: EffectFormat::Rgba8Unorm, mip_levels: 1 };
+        let pixels = (0..64_u8).flat_map(|i| [0, 0, 0, i * 4]).collect();
+        let picture = Rc::new(EffectImage { texture, contents: EffectContents::Pixels(pixels) });
+        let (bounds, tile) = (rect(x, 0., width, 200.), rect(x, 0., 16., 16.));
+        assert!(pattern(Pattern { blend: Blend::new(8, false).unwrap(), bounds, radii: Corners::default(), tile, columns: 8, opacity: 1., id: 1, picture }));
+        let drawn = STAGE.with_borrow_mut(|s| {
+            let drawn = s.frame.items.iter().skip(2).filter_map(|item| match &item.shape {
+                Shape::Image(draw) => Some(media::Draw { data: draw.data(), ..*draw }),
+                _ => None,
+            }).collect::<Vec<_>>();
+            s.layers.sweep(|_| {});
+            drawn
+        });
+        drawn
+    }
+
+    fn seen(draws: &[media::Draw]) -> Vec<[u8; 4]> {
+        let mut pixels = Vec::new();
+        for y in 0..200 {
+            for x in 0..200 {
+                let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
+                if let Some(draw) = draws.iter().find(|draw| draw.bounds.contains(&gpui::point(px(x), px(y)))) {
+                    pixels.push(at(draw, x, y));
+                }
+            }
+        }
+        pixels
+    }
+
+    #[test]
+    fn a_sliding_page_keeps_its_blended_wallpaper() {
+        let _guard = exclusive();
+        let (gradient, other) = (picture(255), picture(255));
+        let slide = [60., 47., 31., 9., 0., -13., -37.];
+        let anew = slide.map(|x| {
+            start();
+            seen(&page(x, 120., 1., &gradient))
+        });
+        start();
+        let first = page(80., 120., 1., &gradient).remove(0).data;
+        for (x, anew) in slide.into_iter().zip(anew) {
+            let draws = page(x, 120., 1., &gradient);
+            assert!(Arc::ptr_eq(&draws[0].data, &first), "at {x}");
+            assert_eq!(seen(&draws), anew, "at {x}");
+        }
+        for x in [-33.3, -41.7, -0.1] {
+            assert!(Arc::ptr_eq(&page(x, 120., 1., &gradient)[0].data, &first), "at {x}");
+        }
+        let between = page(20.3, 120., 1., &gradient).remove(0);
+        assert!(Arc::ptr_eq(&between.data, &first));
+        assert_eq!(edges(&between.image), [20., 0., 140., 200.]);
+        for (name, x, width, scale, gradient) in [("size", 20., 110., 1., &gradient), ("scale", 20., 120., 2., &gradient), ("colors", 20., 120., 1., &other)] {
+            let draws = page(x, width, scale, gradient);
+            assert!(!Arc::ptr_eq(&draws[0].data, &first), "{name}");
+        }
         reset();
     }
 

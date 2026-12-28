@@ -843,11 +843,16 @@ pub(super) fn segment_panel(session: &Session<'_>, instance: u32) -> Option<Vec<
     Some(w.0)
 }
 
-pub(crate) fn append_title(title: &str, size: f32, weight: Option<&str>, color: Option<u32>, bytes: &mut Vec<u8>) -> Option<()> {
+pub(crate) fn append_title(title: &str, size: f32, weight: Option<&str>, design: Option<&str>, color: Option<u32>, bytes: &mut Vec<u8>) -> Option<()> {
     let mut w = Writer(std::mem::take(bytes));
     let result = (|| -> Option<()> {
         w.byte(3)?;
-        w.count(2 + usize::from(weight.is_some()) + 2 * usize::from(color.is_some()))?;
+        let centered = design == Some("rounded") && title.chars().nth(1).is_none();
+        let fields = [
+            Some((0u16, title)), weight.map(|name| (26, name)), design.map(|name| (172, name)),
+            centered.then_some((28, "center")),
+        ];
+        w.count(1 + fields.iter().flatten().count() + 2 * usize::from(color.is_some()))?;
         if let Some(tint) = color {
             w.put(&27u16.to_le_bytes())?;
             w.byte(3)?;
@@ -856,7 +861,7 @@ pub(crate) fn append_title(title: &str, size: f32, weight: Option<&str>, color: 
             w.byte(5)?;
             w.string(&format!("#{tint:08x}"))?;
         }
-        for (key, text) in [Some((0u16, title)), weight.map(|name| (26, name))].into_iter().flatten() {
+        for (key, text) in fields.into_iter().flatten() {
             w.put(&key.to_le_bytes())?;
             w.byte(5)?;
             w.string(text)?;
@@ -1101,6 +1106,34 @@ pub(crate) mod tests {
                 assert_eq!(shown, Some(height));
                 assert!(crate::free(page.id));
             }
+        }
+    }
+
+    #[test]
+    fn a_painted_page_has_the_texts_of_its_fields_before_a_click_and_after_a_change() {
+        use crate::page::{motion_tests::{packet, test_document}, Output, step};
+        use loom_runtime::controls::field_label::FieldLabel;
+        let shown = |id| {
+            crate::with_painted_page(id, |s| {
+                let texts = |layer| FieldLabel::read(s.layout, s.session, layer).unwrap().map(|label| label.text);
+                (s.display.layers.len(), s.display.layers.iter().filter_map(texts).collect::<Vec<_>>())
+            })
+            .unwrap()
+        };
+        for (source, before, after) in [
+            (r#"VStack { TextField("Name", text: $name); Toggle("On", isOn: $on) }"#, vec!["Ada"], vec!["Ada"]),
+            (r#"VStack { if on { TextField("Name", text: $name) }; Text(name) }"#, vec![], vec!["Ada"]),
+            (r#"VStack { Text(name); if on { Text("On") } }"#, vec![], vec![]),
+        ] {
+            let has_field = source.contains("TextField");
+            let document = test_document(&format!("state on = false\nstate name = \"Ada\"\n{source}"));
+            let page = super::super::open_hosted(Some(&document), 2, Some(&opening()), Asker::new(1, native));
+            let (layers, texts) = shown(page.id);
+            assert_eq!((layers > 0, texts), (has_field, before.iter().map(|text| text.to_string()).collect()), "{source}");
+            assert_eq!(step(page.id, Some(&packet(Some(true), None)), Output::Advance).state, crate::DONE);
+            let (layers, texts) = shown(page.id);
+            assert_eq!((layers > 0, texts), (has_field, after.iter().map(|text| text.to_string()).collect()), "{source}");
+            assert!(crate::free(page.id));
         }
     }
 
