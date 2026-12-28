@@ -1,5 +1,6 @@
 import Foundation
 import LoomCore
+@_spi(LoomDesktop) import LoomUI
 #if LOOM_PORTABLE && !os(Android)
 import CLoomBridge
 #endif
@@ -14,7 +15,16 @@ extension Screen {
     }
 
     #if LOOM_PORTABLE && !os(Android)
+    var hasUnseenMedia: Bool {
+        hostedPage?.hasNewMedia == true && hostingView?.hostedLayers != nil
+    }
+
     func finishRustPage(at time: Double) {
+        if hasUnseenMedia || hostingView?.followsScroll == true && (runtime.hasDeferredRust || hostedPage?.followedSize != size) {
+            hostedPage?.followedSize = size
+            wakeHostedPage()
+        }
+        if hostingView?.slotsLag == true { redraw() }
         answerRustWishes()
         if LoomSwiftTrial.rustOnly, Self.rustTypist == nil { publish() } else { publishRustField() }
         if parent == nil { (GlassHost.size, GlassHost.scale) = (size, scale) }

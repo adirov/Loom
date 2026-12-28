@@ -57,7 +57,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var permitsRustDisplay: Bool { !isSecret && !isShielded && !isHeldFromCapture() && !painter.leavesOutProtected && secretInputs.isEmpty && type.secrets.isEmpty && !holdsOldSecrets }
 
     private func drawRustPage(_ size: CGSize, scale: Double, time: Double, canvas: Canvas) -> Bool {
-        (drawsRustPage, rustPagePlace, rustPageTime) = (false, nil, nil)
+        (drawsRustPage, rustPagePlace, rustPageTime, painter.wake) = (false, nil, nil, nil)
         #if !LOOM_NO_SWIFT_ENGINE
         guard RustHostedPage.isOn else { return false }
         #endif
@@ -213,7 +213,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         followCursor(p)
         let inSwift = hearsSwiftPointer
         if !inSwift { pointer = p }
-        guard inSwift || hostingView?.followsScroll == true else { return }
+        guard inSwift || hasUnseenMedia || hostingView?.followsScroll == true else { return }
         wakeHostedPage()
         hoverAfterScroll(p, inSwift: inSwift)
     }

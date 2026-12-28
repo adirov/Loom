@@ -1800,6 +1800,10 @@ impl<'a> Session<'a> {
         self.revision
     }
 
+    pub fn next_identity(&self) -> u64 {
+        self.next_identity
+    }
+
     pub fn changed(&self) -> Option<&[u32]> {
         self.frame.changed.as_deref()
     }

@@ -184,7 +184,7 @@ public final class Painter {
     public var watch: DrawingWatch?
     var lively: Set<ObjectIdentifier> = []
     var drawnMedia = Set<ObjectIdentifier>()
-    var layers: [ObjectIdentifier: (element: Element?, parts: [LayerPart])] = [:]
+    var layers: [ObjectIdentifier: (element: Element?, parts: [LayerPart], isSeen: Bool)] = [:]
     var dusts: [String: LayerPart] = [:]
     var artworks: [String: UInt32] = [:]
     var rowsShown = 0
@@ -230,7 +230,7 @@ public final class Painter {
     var game: ((Element, Canvas, CGRect, Area) -> Bool)?
     var confetti: ((Element, Canvas) -> Void)?
     var physicsLetters: ((Element, Typesetter.Placed, Canvas, Area) -> Bool)?
-    private(set) var wake: Double?
+    var wake: Double?
     private(set) var moves = false, scrollPlaces = 0
     private(set) var paced: Double?
     private var stands: [String: Stand] = [:]

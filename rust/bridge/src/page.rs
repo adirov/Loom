@@ -9,6 +9,7 @@ mod text_hit;
 #[cfg(test)]
 mod state_tests;
 pub(crate) mod host;
+mod host_layers;
 mod input;
 pub(crate) mod interaction;
 pub use interaction::{TypingHost, set_typing_host};
@@ -47,6 +48,7 @@ use std::{collections::HashMap, sync::Mutex};
 
 #[derive(Default)]
 struct ScrollPlaces {
+    next_identity: u64,
     row_generation: u64,
     revision: u64,
     range: std::ops::Range<u32>,
@@ -1897,6 +1899,8 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
         w.floats(&[due])?;
         let instances = snapshot.session.instances();
         let revision = snapshot.session.revision();
+        let has_new_media = live.scrolls.revision != revision && instances.iter()
+            .any(|instance| instance.kind == Element::Media as u8 && instance.identity.0 >= live.scrolls.next_identity);
         let scan = if live.scrolls.revision == revision {
             live.scrolls.range.clone()
         } else {
@@ -1939,7 +1943,9 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
         w.0[0] |= u8::from(is_busy) << 1 | u8::from(snapshot.layout.is_moving()) << 2 | u8::from(snapshot.layout.has_swiped_rows()) << 3;
         w.0[0] |= u8::from(!snapshot.layout.cleared_tokens().is_empty()) << 6;
         w.0[0] |= u8::from(live.scrolls.row_generation != snapshot.layout.row_generation) << 4;
+        w.0[0] |= u8::from(has_new_media) << 7;
         live.scrolls.row_generation = snapshot.layout.row_generation;
+        live.scrolls.next_identity = snapshot.session.next_identity();
         live.scrolls.revision = revision;
         live.scrolls.range = range;
         Some(w.0)
