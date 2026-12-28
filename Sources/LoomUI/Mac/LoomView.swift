@@ -564,14 +564,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
     }
 
-    func forceFullRender() {
-        guard !runtime.isPreparingLazyRowResource, !retiringLazyRuntime else { return }
-        themeStats.switches += 1
-        let next = theme
-        _ = themeSchedule.take()
-        applyTheme(LoomThemeRequest(next, force: true, rebuilds: true))
-    }
-
     private func recolor() -> Bool {
         LoomLayerTransaction.begin(animated: false)
         paintBackground(appliedTheme)

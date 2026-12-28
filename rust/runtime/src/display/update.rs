@@ -264,10 +264,11 @@ impl PageLayout {
     pub(crate) fn begin_update(&mut self, session: &Session<'_>) {
         self.entrances.timer_pending = session.has_timers();
         let updates = &mut self.movers.updates;
-        let duration = f64::from(session.animation_ms()) / 1000.0;
-        let is_asked = duration > 0.0 && updates.announced != session.revision();
-        updates.asked =
-            is_asked.then(|| Update { curve: Curve::named("easeOut", duration, 0.0), only_moves: false });
+        updates.asked = session
+            .animation()
+            .filter(|_| updates.announced != session.revision())
+            .map(|curve| Update { curve, only_moves: false });
+        let is_asked = updates.asked.is_some();
         updates.records = is_asked;
         updates.rearranged = false;
         updates.hidden.clear();

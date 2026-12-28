@@ -1657,7 +1657,7 @@ public final class LoomRuntime {
     }
 
     private var changedSlots = SlotSet(), deferredRustSlots = SlotSet(), activeSlotChanges = SlotSet(), rustDirtySlots = SlotSet(), rustFullSlots = SlotSet()
-    private var rustSyncing = false, rustListOps: [(slot: Int, field: String?, ops: [Value])] = []
+    private var rustSyncing = false, rustCurve: LoomCurve?, rustListOps: [(slot: Int, field: String?, ops: [Value])] = []
     package var deferLazyForRust = false
     private var deferredLazyLists: [Element] = [], pendingHydrateLazy: [Element] = []
     private var slotNodes: [Int: Int] = [:]
@@ -4918,12 +4918,14 @@ public final class LoomRuntime {
     package var hasPendingTreeChanges: Bool { pending.needsLayout || !pending.changed.isEmpty || !valueChanges.isEmpty || !retiringLazyRows.isEmpty || !pendingHydrateLazy.isEmpty }
     package var hasDeferredRust: Bool { usesPlatformNodes || !deferredRustSlots.isEmpty || !deferredLazyLists.isEmpty }
 
-    package func setRustSync(_ on: Bool) { rustSyncing = on && pageSession == nil; rustDirtySlots = SlotSet(); rustFullSlots = SlotSet(); rustListOps.removeAll(keepingCapacity: true) }
+    package func setRustSync(_ on: Bool) { rustSyncing = on && pageSession == nil; rustDirtySlots = SlotSet(); rustFullSlots = SlotSet(); rustListOps.removeAll(keepingCapacity: true); rustCurve = nil }
 
     package func takeRustEvents() -> [Value] {
+        defer { rustCurve = nil }
         guard !rustDirtySlots.isEmpty else { return [] }
         var events = rustListOps.compactMap { rustFullSlots.contains($0.slot) ? nil : Value.list([.int(7), .int($0.slot), $0.field.map(Value.string) ?? .null, .null, .list($0.ops)]) }
         for slot in rustFullSlots.slots where slot < slots.count { events.append(.list([.int(0), .int(slot), slots[slot]])) }
+        if let curve = rustCurve { events.insert(.list([.int(10), .double(curve.duration), .double(curve.delay)] + curve.kind.values), at: 0) }
         rustDirtySlots = SlotSet(); rustFullSlots = SlotSet(); rustListOps.removeAll(keepingCapacity: true)
         return events
     }
@@ -4933,13 +4935,12 @@ public final class LoomRuntime {
             var pass = 0
             while pass < 8 && refreshSources(changedSlots) { pass += 1 }
         }
+        _ = takeAnimation()
         guard !changedSlots.isEmpty else { return }
         deferredRustSlots.formUnion(changedSlots)
         changedSlots = SlotSet()
         changedFields.removeAll(keepingCapacity: true)
         pendingListOps.removeAll(keepingCapacity: true)
-        pendingAnimation = 0
-        pendingAnimationCurve = nil
     }
 
     package func restoreDeferredFlush() {
@@ -5032,14 +5033,16 @@ public final class LoomRuntime {
         if !valueChanges.isEmpty { runValueChanges() }
         var result = UpdateResult()
         swap(&result, &pending)
-        result.animation = pendingAnimation
-        if var curve = pendingAnimationCurve, result.animation > 0 {
-            curve.duration = result.animation
-            result.animationCurve = curve
-        }
-        pendingAnimation = 0
-        pendingAnimationCurve = nil
+        (result.animation, result.animationCurve) = takeAnimation()
         return result
+    }
+
+    private func takeAnimation() -> (duration: Double, curve: LoomCurve?) {
+        defer { (pendingAnimation, pendingAnimationCurve) = (0, nil) }
+        guard pendingAnimation > 0 else { return (0, nil) }
+        pendingAnimationCurve?.duration = pendingAnimation
+        if rustSyncing, pendingAnimation > rustCurve?.duration ?? 0 { rustCurve = LoomUpdateChange.curve(pendingAnimationCurve, duration: pendingAnimation) }
+        return (pendingAnimation, pendingAnimationCurve)
     }
 
     private func beginMarks() -> UInt32 {

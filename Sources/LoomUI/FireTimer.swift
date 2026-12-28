@@ -168,11 +168,6 @@ final class FireTimerLayer: LoomLayer {
         timed ? state.remaining(at: now) : 0
     }
 
-    var currentShare: CGFloat {
-        guard let k = key, timed else { return 0 }
-        return FireTimerTiming.share(remaining(at: clock()), timeout: k.timeout)
-    }
-
     var running: Bool { visible && counting && !paused && remaining(at: clock()) > 0 }
 
     func refresh() {
@@ -523,10 +518,6 @@ final class FireTimerPainter {
         state.disarm()
         source?.cancel()
         source = nil
-    }
-
-    func tickNow() {
-        FireTimerPainter.queue.sync { self.tick() }
     }
 
     private func tick() {
