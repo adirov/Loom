@@ -34,6 +34,7 @@ use loom_runtime::{
     session::{EvaluatedProperty, Event, HostRows, Input, ListOp},
     values::Values,
 };
+use loom_motion::{Curve, CurveKind};
 use loom_runtime::session::Session;
 use std::{collections::HashMap, sync::Mutex};
 
@@ -1670,6 +1671,23 @@ fn event<'a>(
             arguments: list(args)?,
         },
         &[Input::Int(10)] => Event::Refresh,
+        &[Input::Int(11), duration, delay, name, shape] => Event::Animate(Curve::new(
+            curve_kind(text(name)?, list(shape)?)?,
+            number(duration).filter(|&duration| duration > 0.)?,
+            number(delay)?,
+        )),
+        _ => return None,
+    })
+}
+
+fn curve_kind(name: &str, shape: &[Input<'_>]) -> Option<CurveKind> {
+    let &[a, b, c, d] = shape else {
+        return shape.is_empty().then(|| Curve::named(name, 0., 0.).kind);
+    };
+    let (a, b, c, d) = (number(a)?, number(b)?, number(c)?, number(d)?);
+    Some(match name {
+        "spring" => CurveKind::Spring { mass: a, stiffness: b, damping: c, spring_duration: d },
+        "bezier" => CurveKind::Bezier([a, b, c, d]),
         _ => return None,
     })
 }
@@ -2449,6 +2467,49 @@ pub(crate) mod motion_tests {
             assert!(crate::free(answer.id));
         }
         assert!(crate::free(id));
+    }
+
+    fn frames(source: &str, changes: &[(usize, &[Input<'_>])]) -> Vec<String> {
+        let id = test_page(source);
+        let handle = find::<PageHandle>(id).unwrap();
+        let mut guard = handle.lock().unwrap();
+        let live = guard.as_mut().unwrap();
+        let frames = (0..16)
+            .map(|frame| {
+                let given = changes.iter().filter(|change| change.0 == frame).flat_map(|change| change.1);
+                let events: Vec<_> = given.map(|&value| event(value, &mut std::iter::empty()).unwrap()).collect();
+                let surface = Surface { now: frame as f64 * 0.05, ..live.surface };
+                perform(live, surface, &events, &[], Output::Advance).unwrap();
+                let scene = live.page.snapshot().unwrap().display.drawing().unwrap();
+                format!("{:?} {:?}", scene.commands, scene.exits.samples.len())
+            })
+            .collect();
+        drop(guard);
+        assert!(crate::free(id));
+        frames
+    }
+
+    #[test]
+    fn a_change_from_the_host_takes_the_time_and_the_curve_sent_with_it() {
+        let source = "state on = false
+            on turn() { withAnimation(0.4) { on = !on } }
+            ZStack { Rect().fill(\"#ff0000\").frame(width: 40, height: 40).offset(x: on ? 90 : 0).opacity(on ? 1 : 0.2)
+            if on { Rect().fill(\"#ff0000\").frame(width: 20, height: 20).transition(\"|fade\") } }";
+        let change = |on| Input::List(if on { &[Input::Int(0), Input::Int(0), Input::Bool(true)] } else { &[Input::Int(0), Input::Int(0), Input::Bool(false)] });
+        let turn = [Input::Int(1), Input::Text("turn"), Input::List(&[])];
+        let turn = [Input::List(&turn)];
+        let timed = [Input::Int(11), Input::Double(0.4), Input::Double(0.), Input::Text("easeOut"), Input::List(&[])];
+        let (shown, hidden) = ([Input::List(&timed), change(true)], [Input::List(&timed), change(false)]);
+        let moved = frames(source, &[(1, &shown), (4, &hidden)]);
+        assert!(moved == frames(source, &[(1, &turn), (4, &turn)]));
+        let plain = frames(source, &[(1, &[change(true)])]);
+        let shape = [Input::Double(1.), Input::Double(150.), Input::Double(12.), Input::Double(0.6)];
+        let sprung = [Input::Int(11), Input::Double(0.6), Input::Double(0.), Input::Text("spring"), Input::List(&shape)];
+        let sprung = frames(source, &[(1, &[Input::List(&sprung), change(true)])]);
+        assert!(plain[10] == plain[15] && sprung[15] == plain[15] && moved[3] != moved[2]);
+        assert!(sprung[3] != plain[3] && sprung[3] != moved[3] && moved[3] != plain[3]);
+        let unknown = [Input::Int(11), Input::Double(0.4), Input::Double(0.), Input::Text("wave"), Input::List(&shape)];
+        assert!(event(Input::List(&unknown), &mut std::iter::empty()).is_none());
     }
 
     #[test]

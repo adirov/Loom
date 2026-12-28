@@ -24,3 +24,13 @@ public struct LoomAnimatedUpdate {
     public let fades: [LoomListFade]
     public let lifted: [Element]
 }
+
+extension LoomCurve.Kind {
+    var values: [Value] {
+        switch self {
+        case let .timing(name): return [.string(name), .list([])]
+        case let .spring(mass, stiffness, damping, duration): return [.string("spring"), .list([mass, stiffness, damping, duration].map(Value.double))]
+        case let .bezier(x1, y1, x2, y2): return [.string("bezier"), .list([x1, y1, x2, y2].map(Value.double))]
+        }
+    }
+}

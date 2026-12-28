@@ -8,8 +8,8 @@ import XCTest
 final class RustHostedPageTests: XCTestCase {
     private let size = CGSize(width: 400, height: 240)
 
-    private func open(_ source: String, _ size: CGSize, _ parts: [String: Screen] = [:]) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
+    private func open(_ source: String, _ size: CGSize, _ parts: [String: Screen] = [:], libraries: LoomLibraries = .standard) throws -> Screen {
+        let screen = try Screen(document: LoomCompiler.compile(source, libraries: libraries), title: "", size: size, state: [:], libraries: libraries)
         screen.embedded = { parts[$0] }
         return screen
     }
@@ -88,6 +88,43 @@ final class RustHostedPageTests: XCTestCase {
             let parts = try ["screen:a", "screen:b"].map { ($0, try open(counter(180), CGSize(width: 200, height: 160))) }
             let whole = try open(source, size, Dictionary(uniqueKeysWithValues: parts))
             return (try pictureData(whole, steps: [.click(100, 130), .wait(1), .click(300, 130), .wait(1)]), parts.map(\.1), 1)
+        }
+    }
+
+    func testAChangeWithATimeMovesOnTheRustPageAsInSwift() throws {
+        var room = 0
+        let libraries = LoomLibraries([LoomLibrary(name: "app", summary: "", functions: [LoomFunction("room", [], access: .app, summary: "")])]).merged(with: .standard)
+        libraries.implement("app.room") { _ in .int(room) }
+        let source = """
+        import app
+        state count = 0
+        state on = false
+        state far = 0
+        on timed() { withAnimation(0.4) { on = !on } }
+        on plain() { on = !on }
+        on slide() { withAnimation(0.4) { far = far == 0 ? 60 : 0 } }
+        on two() { withAnimation(0.2) { on = !on }; withAnimation(0.6) { far = 60 } }
+        ZStack(alignment: .topLeading) {
+            Rect().fill("#ff0000").frame(width: 60, height: 40).offset(x: on ? 200 : 20, y: 20).opacity(on ? 1 : 0.3)
+            Rect().fill("#0000ff").frame(width: 60, height: 40).offset(x: 20 + far + app.room(), y: 90)
+            if on { Rect().fill("#00ff00").frame(width: 60, height: 40).offset(x: 20, y: 160).transition("|fade") }
+        }.frame(width: 400, height: 240)
+        """
+        for steps in [[1: "timed"], [1: "plain"], [1: "spring"], [1: "two"], [1: "slide", 4: "slide"], [1: "plain", 4: "timed"], [1: "refresh"], [1: "timed refresh"]] {
+            for last in 0 ..< 13 {
+                try compare("\(steps) \(last)") { _ in
+                    room = 0
+                    let screen = try open(source, size, libraries: libraries)
+                    var frame = 0
+                    return (try captureData(size, frame: { scale in
+                        let runtime = screen.runtime, step = steps[frame] ?? ""
+                        if step == "spring" { runtime.animateNextFlush(0.5, curve: .spring(response: 0.5, bounce: 0.3)) }
+                        _ = runtime.handle(step == "spring" ? "plain" : step == "timed refresh" ? "timed" : step)
+                        if step.hasSuffix("refresh") { room = 60; runtime.animateNextFlush(0.4); runtime.refreshEnvironment() }
+                        screen.frame(self.size, scale: scale, time: 1 + Double(frame) * 0.06)
+                    }, step: { _ in frame += 1; return frame <= last }), [screen], 0)
+                }
+            }
         }
     }
 }

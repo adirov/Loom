@@ -43,6 +43,7 @@ use crate::environment::Environment;
 use crate::host::{Effect, Hosts, Kind, Subscription};
 use crate::journal::Moment;
 use crate::model::*;
+use loom_motion::Curve;
 use crate::values::{Arena, Error, Result, Values};
 use crate::vm::{Budget, Machine};
 use std::sync::Arc;
@@ -230,6 +231,7 @@ impl Input<'_> {
 #[derive(Clone)]
 pub enum Event<'a> {
     Refresh,
+    Animate(Curve),
     Clock(f64),
     Reply {
         request: u64,
@@ -314,6 +316,7 @@ struct FrameState {
     kept: Vec<kept_rows::Kept>,
     lists: HashMap<InstanceId, rows::List>,
     animation_ms: u32,
+    asked_curve: Option<Curve>,
     pending: pending::Pending,
     timers: timers::Timers,
     effects: Vec<Effect>,
@@ -1874,6 +1877,10 @@ impl<'a> Session<'a> {
     pub fn animation_ms(&self) -> u32 {
         self.frame.animation_ms
     }
+    pub fn animation(&self) -> Option<Curve> {
+        let duration = f64::from(self.frame.animation_ms) / 1000.0;
+        (duration > 0.0).then(|| self.frame.asked_curve.unwrap_or_else(|| Curve::named("easeOut", duration, 0.0)))
+    }
     pub fn effects(&self) -> &[Effect] {
         &self.frame.effects
     }
@@ -2077,6 +2084,7 @@ impl<'a> Session<'a> {
                 next.slots.extend_from_slice(&self.frame.slots);
                 if self.projecting {
                     next.animation_ms = self.frame.animation_ms;
+                    next.asked_curve = self.frame.asked_curve;
                     next.effects.clone_from(&self.frame.effects);
                 }
                 next.arena = std::mem::take(&mut self.frame.arena);
@@ -2192,6 +2200,7 @@ impl<'a> Session<'a> {
         self.settled.prepare(&self.frame.arena, &mut next.arena);
         if self.projecting {
             next.animation_ms = self.frame.animation_ms;
+            next.asked_curve = self.frame.asked_curve;
             for effect in self.effects() {
                 next.effects
                     .push(effect.transfer(self.values(), &mut next.arena)?);
@@ -2326,7 +2335,11 @@ impl<'a> Session<'a> {
                         turn.action(action, &mut locals, 0)?;
                     }
                 }
-                Event::Refresh => (),
+                Event::Refresh => turn.state.animation_ms = turn.state.animation_ms.max(turn.animation_ms),
+                Event::Animate(curve) => {
+                    turn.animation_ms = turn.animation_ms.max((curve.duration * 1000.0).ceil() as u32);
+                    turn.state.asked_curve = Some(curve);
+                }
                 Event::LeaveHovered => {
                     if let Some(mut view) = turn.state.hovered.left.take() && let Some(action) = view.leave {
                         turn.target = Some(view.id);
