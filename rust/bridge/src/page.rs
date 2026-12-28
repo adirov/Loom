@@ -1839,6 +1839,17 @@ pub fn with_page_snapshot<T>(
     Some(work(snapshot))
 }
 
+pub fn with_painted_page<T>(
+    id: u64,
+    work: impl FnOnce(loom_runtime::page::Snapshot<'_, 'static>) -> T,
+) -> Option<T> {
+    let handle = find::<PageHandle>(id)?;
+    let mut guard = handle.try_lock().ok()?;
+    let page = &mut guard.as_mut()?.page;
+    page.ensure_field_labels().ok()?;
+    Some(work(page.snapshot().ok()?))
+}
+
 pub(crate) fn scene_pointer(id: u64, phase: u32, x: f64, y: f64) -> LoomBridgeAnswer {
     bytes(|| {
         if phase >= 4 {

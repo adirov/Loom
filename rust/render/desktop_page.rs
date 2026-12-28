@@ -848,7 +848,7 @@ impl DesktopPage {
             }
         }
         self.pending = None;
-        loom_bridge::with_page_snapshot(handle, |snapshot| {
+        loom_bridge::with_painted_page(handle, |snapshot| {
             let stamp = (surface, Revision::from(&snapshot));
             if self.last == Some(stamp)
                 && self.root.tooltip.is_current(&snapshot)
@@ -1116,7 +1116,7 @@ fn borrow_children(
     if active & 1 == 0 {
         return borrow_children(rest, empty, active >> 1, previous, draw);
     }
-    loom_bridge::with_page_snapshot(*handle, |snapshot| {
+    loom_bridge::with_painted_page(*handle, |snapshot| {
         page.prepare(&snapshot, |name| empty.iter().any(|s| s == name))?;
         let snapshot = protection::snapshot(&snapshot, page.public.as_ref());
         let paint = PagePaint::new(snapshot.session);

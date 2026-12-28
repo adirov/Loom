@@ -590,6 +590,10 @@ impl<'doc> Page<'doc> {
         }
     }
 
+    pub fn ensure_field_labels(&mut self) -> Result<()> {
+        if self.display.skip_field_labels { Ok(()) } else { self.ensure_display() }
+    }
+
     pub fn ensure_display(&mut self) -> Result<()> {
         if self.failed {
             return Err(Error::PageFault);

@@ -1110,6 +1110,34 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_painted_page_has_the_texts_of_its_fields_before_a_click_and_after_a_change() {
+        use crate::page::{motion_tests::{packet, test_document}, Output, step};
+        use loom_runtime::controls::field_label::FieldLabel;
+        let shown = |id| {
+            crate::with_painted_page(id, |s| {
+                let texts = |layer| FieldLabel::read(s.layout, s.session, layer).unwrap().map(|label| label.text);
+                (s.display.layers.len(), s.display.layers.iter().filter_map(texts).collect::<Vec<_>>())
+            })
+            .unwrap()
+        };
+        for (source, before, after) in [
+            (r#"VStack { TextField("Name", text: $name); Toggle("On", isOn: $on) }"#, vec!["Ada"], vec!["Ada"]),
+            (r#"VStack { if on { TextField("Name", text: $name) }; Text(name) }"#, vec![], vec!["Ada"]),
+            (r#"VStack { Text(name); if on { Text("On") } }"#, vec![], vec![]),
+        ] {
+            let has_field = source.contains("TextField");
+            let document = test_document(&format!("state on = false\nstate name = \"Ada\"\n{source}"));
+            let page = super::super::open_hosted(Some(&document), 2, Some(&opening()), Asker::new(1, native));
+            let (layers, texts) = shown(page.id);
+            assert_eq!((layers > 0, texts), (has_field, before.iter().map(|text| text.to_string()).collect()), "{source}");
+            assert_eq!(step(page.id, Some(&packet(Some(true), None)), Output::Advance).state, crate::DONE);
+            let (layers, texts) = shown(page.id);
+            assert_eq!((layers > 0, texts), (has_field, after.iter().map(|text| text.to_string()).collect()), "{source}");
+            assert!(crate::free(page.id));
+        }
+    }
+
+    #[test]
     fn keyframes_with_a_start_follow_the_media_clock_of_the_app() {
         let reads_clock = "4c4f4f4d060009000573696e63650a74696d652e6d65646961086475726174696f6e047465787401410142056c6174657206617070656172010303010400010103000102020301000003000609010d0000010100000105030004000005000a0003500b000328480008000302030206020505050600030001000005070013000001010f00012601000102000000020003040108000000070000";
         let has_start = "4c4f4f4d060007000141086475726174696f6e0573696e636504746578740574696d65730142010402030405000000000002030003000005011900032848000800030204000000000000f43f0602050105060602030004000000000000e03f000200000100010000070000";

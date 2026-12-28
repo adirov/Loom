@@ -193,15 +193,15 @@ final class RustHostedPage {
     private func answer(_ kind: UInt32, _ request: LoomRustReader) -> [UInt8]? {
         var request = request
         switch kind {
-        case 0:
-            guard let width = request.double(), request.integer(8) != nil, let type,
+        case 0, 6:
+            guard let width = request.double(), kind == 6 || request.integer(8) != nil, let type,
                   let rows = request.rows(), let made = Element.detached(rows, vectors: [], contentOnly: true) else { return nil }
             let maxWidth: CGFloat = width.isFinite ? CGFloat(width) : .greatestFiniteMagnitude
             return withExtendedLifetime(made.ancestors) {
+                guard kind == 0 else { return type.measureControl(made.element, maxWidth: maxWidth).map(Self.packet) }
                 var out = Self.packet(type.measureText(made.element, maxWidth: maxWidth))
-                let broke = type.textBrokeLines(made.element)
                 out[5] = 3
-                out.append(broke == true ? 2 : broke == false ? 1 : 0)
+                out.append(type.textBrokeLines(made.element).map { $0 ? 2 : 1 } ?? 0)
                 return out
             }
         case 1:
