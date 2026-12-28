@@ -2,7 +2,6 @@ import Foundation
 import LoomCore
 
 public enum LoomComponentContracts {
-    public static let maximumBuiltInUses = 2
     public static let probeSteps = 1_000
 
     public static func implementation(_ source: String, contract definition: String, base: String) throws -> String {

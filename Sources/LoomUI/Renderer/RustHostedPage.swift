@@ -20,7 +20,7 @@ final class RustHostedPage {
     var rowRules = RowRules() { didSet { if rowRules != oldValue { sendRowRules() } } }
 
     private let clock: Clock
-    private var session: LoomRustSession?, opening: Opening?
+    private var session: LoomRustSession?, opening: Opening?, colors = Value.null, wallpaper: (mode: LoomWallpaperMode?, phase: Int) = (nil, 0)
     private var page: LoomBridgeObject? { session?.handle }
     private var pins: [UInt64: Element] = [:], pinShifts: [UInt64: CGFloat] = [:], pinEntriesRead: [LoomRowPinEntry]?
     final class RowGhost {
@@ -92,15 +92,21 @@ final class RustHostedPage {
             }
             opening = next
             self.runtime = runtime
-            return open(runtime, palette, type, nextSurface) && settle()
+            return open(runtime, palette, type, nextSurface) && settle() && hang(palette)
         }
-        guard page != nil, settle(nextSurface) else { return false }
+        guard page != nil, settle(nextSurface), hang(palette) else { return false }
         runtime.deferFlushForRust()
         let events = runtime.takeRustEvents()
         if events.isEmpty, fades.isEmpty, nextSurface == surface, !isMoving, deadline > time { return true }
         for fade in fades { _ = observe(fade.command) }
         fades = []
-        return step(nextSurface, events, [])
+        return step(nextSurface, events, []) && hang(palette)
+    }
+
+    private func hang(_ palette: Palette) -> Bool {
+        guard let surface, runtime?.document.uses(.gradient) == true, observe([.string("needsWallpaper")])?.firstFlag == true, palette.wallpaper() != wallpaper else { return true }
+        wallpaper = palette.wallpaper()
+        return session?.theme(colors, LoomWallpaperMode.packet(wallpaper)) == true && step(surface, [], [])
     }
 
     func follow(_ runtime: LoomRuntime) {
@@ -302,7 +308,7 @@ final class RustHostedPage {
         (pins, pinShifts, pinEntriesRead) = ([:], [:], nil)
         (slides, ghosts, fades, recordsRows, hasTurned, drafts, found, uncovered) = ([], [:], [], false, false, [], [], [:])
         (usesSwipes, isSwiping, held, swiped) = (runtime.document.uses(.reveal, .onSwipe), false, nil, nil)
-        let colors = Value.record(palette.colors.mapValues { ink in .list([ink.r, ink.g, ink.b, ink.a].map { .double(min(1, max(0, $0))) }) })
+        (colors, wallpaper) = (.record(palette.colors.mapValues { ink in .list([ink.r, ink.g, ink.b, ink.a].map { .double(min(1, max(0, $0))) }) }), (nil, 0))
         marked = nil
         runtime.setRustSync(true)
         session = LoomRustSession(runtime, text: type, settings: .list(values(surface)), colors: colors, drawsPins: true)

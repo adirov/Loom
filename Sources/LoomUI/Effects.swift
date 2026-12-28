@@ -67,10 +67,6 @@ struct LoomEffectSublayers {
 }
 
 extension Renderer {
-    static func pressGlassMembers(of layer: CALayer, in tier: LoomGlassTier, transform: CATransform3D, spring: LoomSpring?) {
-        LoomGlassMemberPress.apply(to: layer, in: tier, transform: transform, spring: spring)
-    }
-
     func applyEffects(_ l: LoomLayer, _ e: Element, _ s: ElementStyle) {
         if !s.hasEffects && !s.hasBoxShape && !s.hardEdges && s.mask == .null && l.carriesNoEffects { return }
         var fx = LoomEffectSublayers(l)

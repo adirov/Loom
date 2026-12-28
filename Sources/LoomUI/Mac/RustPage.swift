@@ -773,18 +773,8 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         return layer
     }
 
-    private func wallpaper() -> Value {
-        let theme = view.appliedTheme, current = view.renderer.suppliedWallpaper ?? (mode: theme.wallpaper, phase: theme.wallpaperPhase)
-        guard let mode = current.mode else { return .null }
-        let parts: (kind: Int, colors: [LoomColor], intensity: CGFloat, rotation: CGFloat, size: CGSize)
-        switch mode {
-        case let .color(color): parts = (0, [color], 50, 0, .zero)
-        case let .gradient(colors, rotation): parts = (1, colors, 50, rotation, .zero)
-        case let .pattern(_, size, colors, intensity, rotation): parts = (2, colors, intensity, rotation, size)
-        }
-        let colors = parts.colors.map { Value.list((LoomTheme.srgbComponents($0) ?? [0, 0, 0, 1]).map { .double(min(1, max(0, $0))) }) }
-        return .list([.int(parts.kind), .int(current.phase), .double(Double(parts.rotation)), .double(Double(parts.intensity)),
-                                .double(Double(parts.size.width)), .double(Double(parts.size.height)), .list(colors)])
+    private var wallpaper: Value {
+        LoomWallpaperMode.packet(view.renderer.suppliedWallpaper ?? (mode: view.appliedTheme.wallpaper, phase: view.appliedTheme.wallpaperPhase))
     }
 
     var leasedLists: [Int32] { view.runtime.pageResourceLists ?? [] }
@@ -838,11 +828,11 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         if let session = runtime.pageSession as? LoomRustSession {
             session.owner = self
             page = session.handle
-            return session.theme(colors, wallpaper()) && session.render(surfaceValues(current), [])
+            return session.theme(colors, wallpaper) && session.render(surfaceValues(current), [])
         }
         view.traceSwift("vm.displayOnly")
         runtime.setRustSync(true)
-        displaySession = LoomRustSession(runtime, owner: self, settings: .list(surfaceValues(current)), colors: colors, backdrop: wallpaper())
+        displaySession = LoomRustSession(runtime, owner: self, settings: .list(surfaceValues(current)), colors: colors, backdrop: wallpaper)
         page = displaySession?.handle
         return page != nil
     }
@@ -2573,7 +2563,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
             view.renderer.readsThemeWallpaper = true
             view.renderer.suppliedWallpaper = provider()
             let session = (runtime.pageSession as? LoomRustSession) ?? displaySession
-            guard session?.theme(LoomRustSession.colors(theme), wallpaper()) == true, step([], []) else { return fail("wallpaper", reason) }
+            guard session?.theme(LoomRustSession.colors(theme), wallpaper) == true, step([], []) else { return fail("wallpaper", reason) }
         }
         CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
         attach()
