@@ -59,5 +59,6 @@ fn named(
         asked: None,
         optional: false,
         bitmap: false,
+        placeholder_gradient: None,
     })
 }

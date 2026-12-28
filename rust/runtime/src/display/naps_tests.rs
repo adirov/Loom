@@ -353,6 +353,28 @@ fn culled_non_leaf_container_does_not_wake_for_repeats_outside_the_window() {
 }
 
 #[test]
+fn native_pulses_keep_only_the_named_rect_at_zero_opacity() {
+    for native in [false, true] {
+        let mut page = repeaters(2);
+        let [named, other] = page.layout.tree.children(page.root())[..] else { panic!() };
+        page.native_loops = native;
+        for e in [named, other] {
+            page.layout.tree.m(e).kind = Kind::Rect;
+            page.effects.remove(&e);
+            page.paints[e as usize].opacity = 0.;
+        }
+        page.layout.tree.m(named).name = crate::layout::page::label("focus").unwrap();
+        page.layout.tree.m(other).name = crate::layout::tree::NIL;
+        let mut scene = Scene::default();
+        page.scene_at(Stage::at(0.), Size { width: 420., height: 300. }, Grid::default(), &mut scene);
+        let keeps = |c: &Command| c.element == named && matches!(c.step, Step::Group { effect: Effect::Opacity(0.), .. });
+        assert_eq!(scene.commands.iter().any(keeps), native);
+        assert!(!scene.commands.iter().any(|c| c.element == other));
+        assert!(scene.wake.is_none());
+    }
+}
+
+#[test]
 fn empty_or_invisible_leaf_does_not_wake_forever_for_repeats() {
     let mut page = repeaters(3);
     let root = page.root();
@@ -1727,6 +1749,92 @@ fn arc_at(tick: u32, page: &mut PageLayout, scene: &mut Scene) -> Option<String>
 }
 
 #[test]
+fn a_ring_uses_its_target_size_inside_the_animating_clip() {
+    for is_native in [false, true] {
+        let (mut page, panel) = view_with_a_ring(is_native);
+        let ring = page.layout.tree.children(panel)[0];
+        page.layout.tree.put(ring, Frame { x: 4., y: 4., width: 30., height: 24. });
+        let width = Input::List(&[Input::Int(12), Input::Int(30)]);
+        let height = Input::List(&[Input::Int(12), Input::Int(24)]);
+        animate(&mut page, ring, &[
+            ("width", width), ("height", height), ("duration", Input::Double(0.5)), ("curve", Input::Text("linear")),
+        ]);
+        let mut effects = page.effects.remove(&ring).unwrap();
+        std::sync::Arc::make_mut(&mut effects).extra_mut().ring = Some(Default::default());
+        page.effects.insert(ring, effects);
+        let mut scene = Scene::default();
+        arc_at(0, &mut page, &mut scene);
+        arc_at(2, &mut page, &mut scene);
+        let clip = scene.commands.iter().find_map(|command| match command.step {
+            Step::Group { effect: Effect::Clip(shell), .. } if command.element == ring => Some(shell.frame),
+            _ => None,
+        }).unwrap();
+        assert!(clip.width > 12. && clip.width < 30. && clip.height > 12. && clip.height < 24., "{clip:?}");
+        let path = scene.commands.iter().find_map(|command| match command.step {
+            Step::Path { frame, .. } if command.element == ring => Some(frame),
+            _ => None,
+        }).unwrap();
+        assert_eq!((path.width, path.height), (30., 24.));
+    }
+}
+
+#[test]
+fn a_ring_keeps_time_while_its_frame_is_empty() {
+    for is_native in [false, true] {
+        let [(mut page, panel), (mut reference, _)] = [is_native; 2].map(view_with_a_ring);
+        let ring = page.layout.tree.children(panel)[0];
+        let frame = page.layout.n(ring).frame;
+        let [mut scene, mut always] = std::array::from_fn(|_| Scene::default());
+        page.layout.tree.put(ring, Frame { width: 0., ..frame });
+        for tick in 0..3 {
+            arc_at(tick, &mut reference, &mut always);
+            assert!(arc_at(tick, &mut page, &mut scene).is_none());
+            assert_eq!(scene.wake, None);
+        }
+        page.layout.tree.put(ring, frame);
+        let expected = arc_at(3, &mut reference, &mut always);
+        assert!(expected.is_some());
+        assert_eq!(arc_at(3, &mut page, &mut scene), expected);
+    }
+}
+
+#[test]
+fn a_ring_uses_the_zero_frame_only_if_it_was_already_on_the_page() {
+    let mut page = PageLayout::default();
+    let ring = page.layout.tree.create_default(Kind::InfiniteProgress);
+    page.paints.push(Default::default());
+    page.record(ring, false);
+    assert!(!page.movers.motions.contains_key(&ring));
+    let mut effects = Effects::default();
+    effects.extra_mut().ring = Some(Default::default());
+    page.effects.insert(ring, effects.into());
+    page.record(ring, false);
+    assert!(page.movers.motions.contains_key(&ring));
+}
+
+#[test]
+fn a_ring_under_an_empty_content_mask_starts_when_it_can_be_drawn() {
+    use crate::display::{MaskKind, MaskOperand};
+
+    let (mut page, panel) = view_with_a_ring(false);
+    let ring = page.layout.tree.children(panel)[0];
+    let mut effects = Effects::default();
+    effects.extra_mut().mask = Some(Box::new(MaskOperand::Shape(MaskKind::Content)));
+    page.effects.insert(panel, effects.into());
+    let mut scene = Scene::default();
+    let frame = page.layout.n(ring).frame;
+    page.layout.tree.put(panel, Frame::default());
+    page.layout.tree.put(ring, Frame::default());
+    assert!(arc_at(0, &mut page, &mut scene).is_none());
+    page.record(ring, false);
+    assert!(!page.movers.motions.contains_key(&ring));
+    page.layout.tree.put(panel, frame);
+    page.layout.tree.put(ring, frame);
+    assert!(arc_at(1, &mut page, &mut scene).is_none());
+    assert!(arc_at(2, &mut page, &mut scene).is_some());
+}
+
+#[test]
 fn a_ring_goes_on_while_its_view_is_hidden() {
     for is_native in [false, true] {
         let [(mut page, panel), (mut reference, _)] = [is_native; 2].map(view_with_a_ring);
@@ -1805,4 +1913,24 @@ fn a_step_slider_drawn_by_the_mac_host_is_not_turned_a_second_time() {
         let mirrored = scene.commands.iter().any(|command| matches!(command.step, Step::Group { effect: Effect::Transform(turn), .. } if turn.a < 0.));
         assert_eq!(mirrored, turned, "{kind:?} native={is_native}");
     }
+}
+
+#[test]
+fn a_kept_child_restores_its_motion_when_its_parent_first_appears() {
+    let (mut page, [outer, panel, dot]) = view_with_a_turning_dot();
+    let root = page.root();
+    page.layout.tree.set_children(root, &[]);
+    page.layout.tree.set_children(outer, &[panel]);
+    page.effects.insert(dot, eased(0.4).into());
+    page.entrances.style(outer, "|fade/0.2");
+    let size = Size { width: 420., height: 300. };
+    page.scene_at(Stage::at(0.), size, Grid::default(), &mut Scene::default());
+    page.layout.tree.set_children(root, &[outer]);
+    page.entrances.inserted(outer, "fade/0.2", false);
+    let mut scene = Scene::default();
+    page.scene_at(Stage::at(0.1), size, Grid::default(), &mut scene);
+    assert_eq!(page.entrances.pose(outer).unwrap().opacity, 0.);
+    page.scene_at(Stage::at(0.2), size, Grid::default(), &mut scene);
+    assert!(page.movers.motions.contains_key(&dot));
+    assert!(scene.commands.iter().any(|command| command.element == dot));
 }

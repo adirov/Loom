@@ -61,7 +61,6 @@ final class ProfilerTests: XCTestCase {
             XCTAssertEqual(texts(plain.root), texts(profiled.root))
         }
         XCTAssertEqual(profiler.evaluations, recorded)
-        XCTAssertNil(VMValues().probe)
         XCTAssertGreaterThan(profiled.stats.evaluations, recorded)
     }
 

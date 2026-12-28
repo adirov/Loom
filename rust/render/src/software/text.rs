@@ -7,9 +7,10 @@ use crate::{
         BlockPart, QuoteBox, TextBackground, TextLayer, between_pixels, field_clip, icon_clip,
     },
     quote_bar,
+    selection_shape::{self, Step},
     runtime::{Align, DisplayLayer, Rgba},
 };
-use loom_pixels::{Element, Outline, Place, Run, Runs};
+use loom_pixels::{Area, Element, Image, Outline, Place, Run, Runs};
 
 fn faded(color: u32, opacity: f64) -> u32 {
     if opacity == 1. {
@@ -28,12 +29,6 @@ fn text_box(frame: Frame, radii: [f32; 4], color: u32) -> Quad {
         },
         color,
         ..Default::default()
-    }
-}
-
-fn block_group(part: BlockPart) -> u32 {
-    match part {
-        BlockPart::Rect { group, .. } | BlockPart::Fillet { group, .. } => group,
     }
 }
 
@@ -77,6 +72,23 @@ fn block_contour(path: &mut Vec<Element>, frame: Frame, part: BlockPart) {
                 Element::Close,
             ]);
         }
+        BlockPart::Corner { .. } => {}
+    }
+}
+
+fn corner_contours(path: &mut Vec<Element>, group: &[TextBackground]) {
+    for corners in group.split_inclusive(|part| matches!(part.block, Some(BlockPart::Corner { closes: true, .. }))) {
+        if !matches!(corners[0].block, Some(BlockPart::Corner { .. })) {
+            continue;
+        }
+        selection_shape::contour(corners, |step| {
+            path.push(match step {
+                Step::Move(to) => Element::Move(to),
+                Step::Line(to) => Element::Line(to),
+                Step::Curve(a, b, to) => Element::Curve(a, b, to),
+                Step::Close => Element::Close,
+            });
+        });
     }
 }
 
@@ -87,12 +99,30 @@ pub struct GlyphMask<'a> {
     pub rgba: [f32; 4],
 }
 
+pub struct GlyphPicture<'a> {
+    pub origin: [i32; 2],
+    pub width: usize,
+    pub bgra: &'a [u8],
+    pub opacity: f32,
+}
+
+pub enum Glyph<'a> {
+    Mask(GlyphMask<'a>),
+    Picture(GlyphPicture<'a>),
+}
+
+impl<'a> From<GlyphMask<'a>> for Glyph<'a> {
+    fn from(mask: GlyphMask<'a>) -> Self {
+        Self::Mask(mask)
+    }
+}
+
 pub trait GlyphSource {
-    fn masks(
+    fn glyphs(
         &self,
         line: TextLine,
         scale: f32,
-        draw: &mut dyn FnMut(GlyphMask<'_>) -> Result<(), PaintError>,
+        draw: &mut dyn FnMut(Glyph<'_>) -> Result<(), PaintError>,
     ) -> Result<(), PaintError>;
 }
 
@@ -300,7 +330,7 @@ impl Painter<'_> {
         let mut path = Vec::new();
         for group in backgrounds.chunk_by(|a, b| {
             a.block.is_some()
-                && a.block.map(block_group) == b.block.map(block_group)
+                && a.block.map(BlockPart::group) == b.block.map(BlockPart::group)
                 && a.color == b.color
                 && a.covers_text == b.covers_text
         }) {
@@ -322,6 +352,7 @@ impl Painter<'_> {
                 for part in group {
                     block_contour(&mut path, part.frame, part.block.unwrap());
                 }
+                corner_contours(&mut path, group);
                 self.fill_text_path(image, clip, &path, color);
             }
         }
@@ -398,9 +429,44 @@ impl Painter<'_> {
             return Err(Error::Geometry.into());
         }
         let mut runs = Runs::default();
-        source.masks(line, self.scale as f32, &mut |mask| {
-            mask.paint(image, clip, &mut runs)
+        source.glyphs(line, self.scale as f32, &mut |glyph| match glyph {
+            Glyph::Mask(mask) => mask.paint(image, clip, &mut runs),
+            Glyph::Picture(picture) => picture.paint(image, clip),
         })
+    }
+}
+
+fn seen(
+    origin: [i32; 2],
+    [width, height]: [usize; 2],
+    clip: Edges,
+) -> Result<Option<Area>, PaintError> {
+    if width > 4096 || height > 4096 {
+        return Err(Error::Limit.into());
+    }
+    let [left, top] = origin.map(i64::from);
+    let area = Area {
+        columns: left.max(clip.left.round() as i64)..(left + width as i64).min(clip.right.round() as i64),
+        rows: top.max(clip.top.round() as i64)..(top + height as i64).min(clip.bottom.round() as i64),
+    };
+    Ok((!area.columns.is_empty() && !area.rows.is_empty()).then_some(area))
+}
+
+impl GlyphPicture<'_> {
+    fn paint(&self, image: &mut PictureLayer, clip: Edges) -> Result<(), PaintError> {
+        let row = self.width * 4;
+        if row == 0 || !self.bgra.len().is_multiple_of(row) || !(0. ..=1.).contains(&self.opacity) {
+            return Err(Error::Resource.into());
+        }
+        let height = self.bgra.len() / row;
+        let Some(area) = seen(self.origin, [self.width, height], clip)? else {
+            return Ok(());
+        };
+        let pixels = Image::new(self.bgra, self.width, height, row).ok_or(Error::Resource)?;
+        let [left, top] = self.origin.map(|n| n as f32);
+        let place = [left, top, left + self.width as f32, top + height as f32];
+        image.ink().canvas_mut().draw_bilinear(pixels, &area, place, self.opacity);
+        Ok(())
     }
 }
 
@@ -418,17 +484,12 @@ impl GlyphMask<'_> {
             return Err(Error::Resource.into());
         }
         let height = self.coverage.len() / self.width;
-        if self.width > 4096 || height > 4096 {
-            return Err(Error::Limit.into());
-        }
-        let [left, top] = self.origin.map(i64::from);
-        let first = left.max(clip.left.round() as i64);
-        let last = (left + self.width as i64).min(clip.right.round() as i64);
-        let from = top.max(clip.top.round() as i64);
-        let to = (top + height as i64).min(clip.bottom.round() as i64);
-        if first >= last || from >= to {
+        let Some(area) = seen(self.origin, [self.width, height], clip)? else {
             return Ok(());
-        }
+        };
+        let [left, top] = self.origin.map(i64::from);
+        let (first, last) = (area.columns.start, area.columns.end);
+        let (from, to) = (area.rows.start, area.rows.end);
         rows.top = from;
         rows.runs.clear();
         rows.ends.clear();

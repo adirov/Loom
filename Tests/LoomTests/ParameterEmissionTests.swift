@@ -127,48 +127,6 @@ final class ParameterEmissionTests: XCTestCase {
         }
     }
 
-    private let place = Location(line: 1, column: 1)
-
-    private func codegenWithFlag() throws -> Codegen {
-        var lexer = Lexer("state flag = false\nText(\"\")")
-        var parser = Parser(try lexer.tokens())
-        var codegen = Codegen(file: try parser.file(), includesSourceMap: false)
-        codegen.slots["flag"] = 0
-        return codegen
-    }
-
-    private func componentScope() -> Scope {
-        let component = Scope(parent: nil, inComponent: true)
-        component.componentCall = ("Card", place, 0)
-        return component
-    }
-
-    func testAnArgumentIsEmittedOnce() throws {
-        var codegen = try codegenWithFlag()
-        let component = componentScope()
-        component.params["a"] = (.ternary(.ident("flag", place), .literal(.int(1)), .literal(.int(2))), Scope(parent: nil))
-        let argument = ExprAST.ident("a", place)
-
-        _ = try codegen.exprRef(argument, component)
-        XCTAssertEqual(component.emittedParams["a"]?.code, [.slot(0), .jumpIfFalse(4), .push(.int(1)), .jump(5), .push(.int(2))])
-
-        component.params["a"]?.0 = .unary(.not, .ident("missing", place))
-        let twice = try codegen.exprRef(.list([.literal(.int(0)), argument]), component)
-        XCTAssertEqual(codegen.exprs[Int(twice)].code, [.push(.int(0)), .slot(0), .jumpIfFalse(5), .push(.int(1)), .jump(6), .push(.int(2)), .makeList(2)])
-    }
-
-    func testTheKeptCodeOfAllArgumentsOfAComponentHasALimit() throws {
-        var codegen = try codegenWithFlag()
-        let component = componentScope()
-        for index in 0..<40 {
-            component.params["a\(index)"] = (.list(Array(repeating: .ident("flag", place), count: 500)), Scope(parent: nil))
-            for _ in 0..<2 { _ = try codegen.exprRef(.ident("a\(index)", place), component) }
-        }
-        XCTAssertGreaterThan(component.emittedParams.entries.count, 4)
-        XCTAssertLessThanOrEqual(component.emittedParams.entries.map(\.value).reduce(0) { $0 + $1.code.count }, 4096)
-        XCTAssertEqual(codegen.exprs.count, 1)
-    }
-
     func testAStoredExpressionDoesNotKeepTheRoomOfALongerOne() throws {
         let long = "[" + (0..<60).map { "count + \($0)" }.joined(separator: ", ") + "]"
         let short = (0..<20).map { "Row(a: flag ? [\($0), name] : [count, \($0)])" }.joined(separator: "\n")

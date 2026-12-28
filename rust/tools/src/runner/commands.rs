@@ -123,6 +123,84 @@ impl Screen<'_> {
         }
         self.execute(args)
     }
+    fn hidden_reason(&self, i: usize, id: &str, with_duplicates: bool) -> Option<String> {
+        let (frame, visible) = self.viewport.bounds(i);
+        if visible && !self.ancestors(i).any(|j| self.hidden(j)) {
+            return None;
+        }
+        let duplicates = if with_duplicates {
+            self.duplicates(id)
+        } else {
+            String::new()
+        };
+        if let Some(ancestor) = self.ancestors(i).find(|&j| self.hidden(j)) {
+            let who = if ancestor == i {
+                "it".into()
+            } else {
+                let name = self
+                    .property(ancestor, PropKey::Id)
+                    .and_then(|v| v.as_str().map(str::to_owned))
+                    .filter(|s| !s.is_empty());
+                format!(
+                    "{} around it",
+                    name.map(|s| format!("#{s}"))
+                        .unwrap_or_else(|| "a view".into())
+                )
+            };
+            return Some(format!(
+                "{who} is hidden or fully transparent{duplicates}"
+            ));
+        }
+        let whole = |v: f64| {
+            if v.is_finite() {
+                v.clamp(-1_000_000., 1_000_000.) as i64
+            } else {
+                0
+            }
+        };
+        let place = format!(
+            "x {}, y {}, {}×{}",
+            whole(frame.x),
+            whole(frame.y),
+            whole(frame.width),
+            whole(frame.height)
+        );
+        if !(frame.width > 0. && frame.height > 0.) {
+            return Some(format!("it has no size ({place}){duplicates}"));
+        }
+        let (vw, vh) = (self.viewport.size.width, self.viewport.size.height);
+        if !(vw > 0.
+            && vh > 0.
+            && frame.x < vw
+            && frame.y < vh
+            && frame.x + frame.width > 0.
+            && frame.y + frame.height > 0.)
+        {
+            return Some(format!(
+                "it is outside the {}×{} viewport ({place}); scroll to it with scroll(…) or set width and height in the mock file{duplicates}",
+                whole(vw),
+                whole(vh)
+            ));
+        }
+        if let Some((ancestor, scrolls)) = self.viewport.clipping_ancestor(i) {
+            let name = ancestor
+                .and_then(|j| self.property(j, PropKey::Id))
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .filter(|s| !s.is_empty())
+                .map(|s| format!("#{s}"))
+                .unwrap_or_else(|| {
+                    if scrolls {
+                        "its scroll view".into()
+                    } else {
+                        "a clipping view around it".into()
+                    }
+                });
+            return Some(format!(
+                "it is clipped by {name} ({place}); scroll to it with scroll(…, id:){duplicates}"
+            ));
+        }
+        Some(format!("it is not visible ({place}){duplicates}"))
+    }
     fn existing(&self, id: &str, verb: &str) -> Result<usize, String> {
         self.index(id).ok_or_else(||format!("cannot {verb} #{id}: no element has this id. Rows of a lazy List exist only near the viewport; scroll(…) first"))
     }
@@ -264,28 +342,8 @@ impl Screen<'_> {
                         "cannot tap #{id}: it is a Segments control, and a tap does not say which segment; use select(\"{id}\", index)"
                     ));
                 }
-                if let Some(ancestor) = self.ancestors(i).find(|&j| self.hidden(j)) {
-                    let who = if ancestor == i {
-                        "it".into()
-                    } else {
-                        let name = self
-                            .property(ancestor, PropKey::Id)
-                            .and_then(|v| v.as_str().map(str::to_owned))
-                            .filter(|s| !s.is_empty());
-                        format!(
-                            "{} around it",
-                            name.map(|s| format!("#{s}"))
-                                .unwrap_or_else(|| "a view".into())
-                        )
-                    };
-                    let duplicates = if menu {
-                        String::new()
-                    } else {
-                        self.duplicates(id)
-                    };
-                    return Err(format!(
-                        "cannot {verb} #{id}: {who} is hidden or fully transparent{duplicates}"
-                    ));
+                if let Some(reason) = self.hidden_reason(i, id, !menu) {
+                    return Err(format!("cannot {verb} #{id}: {reason}"));
                 }
                 let local = if args.named.is_empty() {
                     None
@@ -309,8 +367,16 @@ impl Screen<'_> {
                     Some(i) => i,
                     None => self.existing(id, "type into")?,
                 };
-                if ![NodeKind::TextField as u8, NodeKind::SearchField as u8]
-                    .contains(&self.runtime.instances()[i].kind)
+                if let Some(reason) = self.hidden_reason(i, id, true) {
+                    return Err(format!("cannot type into #{id}: {reason}"));
+                }
+                let kind = self.runtime.instances()[i].kind;
+                let secret = self
+                    .property(i, PropKey::SecretField)
+                    .is_some_and(|v| v.as_str().is_some_and(|s| !s.is_empty()));
+                if kind != NodeKind::TextField as u8
+                    && kind != NodeKind::SearchField as u8
+                    && !(kind == NodeKind::CodeField as u8 && secret)
                 {
                     return Err(format!(
                         "cannot type into #{id}: it is not a TextField or SearchField"
@@ -339,6 +405,9 @@ impl Screen<'_> {
                     return Err(format!(
                         "cannot select in #{id}: it is not a Segments control"
                     ));
+                }
+                if let Some(reason) = self.hidden_reason(i, id, false) {
+                    return Err(format!("cannot select in #{id}: {reason}"));
                 }
                 let index = args.number(1)?;
                 let count = self
@@ -397,12 +466,13 @@ impl Screen<'_> {
             }
             "focus" => {
                 args.validate(1, &[])?;
+                let id = args.string(0)?;
                 let i = match target {
                     Some(i) => i,
-                    None => self.existing(args.string(0)?, "focus")?,
+                    None => self.existing(id, "focus")?,
                 };
-                if self.ancestors(i).any(|j| self.flag(j, PropKey::Hidden)) {
-                    return Err(format!("cannot focus #{}: it is hidden", args.string(0)?));
+                if let Some(reason) = self.hidden_reason(i, id, false) {
+                    return Err(format!("cannot focus #{id}: {reason}"));
                 }
                 self.focus(i)
             }
@@ -457,14 +527,7 @@ impl Screen<'_> {
                     Some(i) => i,
                     None => self.existing(id, "move")?,
                 };
-                let (owner, from) = self
-                    .reorder(i)
-                    .ok_or_else(|| format!("cannot move #{id}: it is not a reorderable row"))?;
-                self.activate(
-                    owner,
-                    PropKey::OnMove,
-                    &[Value::Int(from as i64), Value::Int(index as i64)],
-                )
+                self.move_row(i, id, index as i64)
             }
             other => Err(format!(
                 "unknown test command {other}; commands: {}",

@@ -52,12 +52,17 @@
   },
   {
     "name": "loom_check",
-    "description": "Compiles Loom source and reports errors with line and column; with id, also checks the screen contract and returns a diff against the screen's current source. With id and edits instead of source, checks the screen with the edits applied.",
+    "description": "Compiles Loom source and reports errors with line and column; with id, also checks the screen contract and returns a diff against the screen's current source. With id and edits instead of source, checks the screen with the edits applied. findings are things the user would notice, such as a list that gets slow or a view that flashes, each with the better way to write it; repairable ones are repaired by fix, which returns the new source and its diff and installs nothing.",
     "parameters": [
       [
         "edits",
         "array",
         "[{\"old\": exact text from the current source, \"new\": its replacement}, ...]; each old must occur exactly once"
+      ],
+      [
+        "fix",
+        "boolean",
+        "return the source with the certain repairs"
       ],
       [
         "id",

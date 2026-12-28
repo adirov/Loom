@@ -640,6 +640,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     @_spi(LoomDiagnostics) public var hostedPageRevision: Int? { nil }
     public private(set) var renderPasses = 0
     private var queued = false
+    package var hostIsBehind = false { didSet { if hostIsBehind { enqueue() } } }
 
     public init(document: Document, context: LoomUIContext, environment: LoomEnvironment? = nil, initialState: [String: Value] = [:], frame: CGRect = .zero, images: LoomImageSource? = nil,
                 models: LoomModelAssetSource? = nil, media: LoomNativeControlFactory? = nil, layers: LoomHostedLayerFactory? = nil, trust: LoomTrust = .untrusted,
@@ -887,6 +888,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         plugins.forEach { $0.didRender(self) }
         guard retireRemovedRows() else { return }
         anchoredPopover?.refreshAnchor(settled: !contentResized)
+        hostIsBehind = false
         onUpdate?(metrics)
         if surface.session.listsChanged {
             surface.session.listsChanged = false
@@ -955,7 +957,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         for entry in views {
             guard let view = entry.view else { continue }
             view.queued = false
-            view.updateIfPending()
+            if view.hostIsBehind || view.hasPendingUpdate { view.updateNow() }
         }
     }
 

@@ -441,3 +441,23 @@ fn delayed_path_replicas_match_slow_path_and_share_path_entry() {
         assert_eq!(slow.paths.len(), 30);
     }
 }
+
+#[test]
+fn a_blur_touching_the_clip_has_no_ink_inside() {
+    let clip = Frame { x: 0., y: 0., width: 40., height: 40. };
+    let radius = 4.;
+    let spread = 3. * radius;
+    for scale in [1., 2.] {
+        for pixels in [-1., 0., 1.] {
+            let gap = spread + pixels / scale;
+            for (x, y) in [(-16. - gap, 8.), (40. + gap, 8.), (8., -16. - gap), (8., 40. + gap)] {
+                let room = Frame { x, y, width: 16., height: 16. };
+                let reached = super::touches_margin(room, clip, spread);
+                let inked = super::widened_clip(room, spread);
+                assert_eq!(super::overlaps(inked, clip), !super::empty(super::crossing(inked, clip)));
+                assert_eq!(reached, pixels <= 0.);
+                assert_eq!(super::ink_outside_clip(inked, clip, spread, reached), pixels >= 0.);
+            }
+        }
+    }
+}

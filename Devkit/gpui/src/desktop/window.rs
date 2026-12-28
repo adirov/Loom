@@ -569,6 +569,7 @@ fn turn_scene(window: &mut Window, cx: &mut App) {
         return restage(window, cx);
     };
     let Some(scene) = shown.scene.step(time) else { return restage(window, cx) };
+    stage::sweep(cx, window);
     let steps = shown.steps.clone().filter(|steps| !steps.is_whole()).unwrap_or_else(|| Rc::new(stage::Steps::new(&shown.scene, shown.scale, cx)));
     cx.notify(shown.view);
     NEXT.set(Some(Shown { scene, steps: Some(steps), ..shown }));
@@ -2741,6 +2742,11 @@ mod tests {
 
     const SHOWN: Shown = Shown { children: &[], every: 1001. / 120_000., x: 0., is_software: false, is_still: false, touches: &[], steps_when_touched: true, is_hidden: false };
 
+    thread_local! {
+        static TRACK_HELD_PICTURES: Cell<bool> = const { Cell::new(false) };
+        static PEAK_HELD_PICTURES: Cell<usize> = const { Cell::new(0) };
+    }
+
     fn open_page(document: &str, scale: f64, is_still: bool) -> u64 {
         let config = [
             b"LPI1\x06\x04\0\0\0\x06\x08\0\0\0".to_vec(),
@@ -2813,6 +2819,9 @@ mod tests {
             visual.advance_clock(Duration::from_secs_f64(shown.every));
             visual.platform_window().simulate_scheduled_frame();
             visual.run_until_parked();
+            if TRACK_HELD_PICTURES.get() {
+                PEAK_HELD_PICTURES.set(PEAK_HELD_PICTURES.get().max(stage::cached_held_pictures()));
+            }
             PREPARED.get() - before
         });
         TEST_TIME.set(None);
@@ -2843,6 +2852,14 @@ mod tests {
             assert_eq!(frames_of_page(SPINNER, Shown { touches: &[3], steps_when_touched, ..SHOWN }), [0, 0, 1, 0, 1, 0, 0, 0]);
         }
         assert_eq!(stage::runtime_render::DAMAGE_CHECKS.get(), 0);
+    }
+
+    #[test]
+    fn a_turning_part_does_not_accumulate_unpainted_host_pictures() {
+        TRACK_HELD_PICTURES.set(true);
+        let _ = frames_of_page(RING, Shown { is_software: true, ..SHOWN });
+        TRACK_HELD_PICTURES.set(false);
+        assert!(PEAK_HELD_PICTURES.take() <= 2);
     }
 
     #[test]

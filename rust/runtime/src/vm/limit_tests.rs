@@ -104,6 +104,35 @@ fn extrema_skip_missing_keys_with_or_without_a_call_frame() {
 }
 
 #[test]
+fn collection_comparisons_charge_one_operand_and_one_return_per_item() {
+    let input = vec![Push(Value::Int(5)), Push(Value::Int(7)), List(2), Each(6, ExprId(1), 0)];
+    let doc = page(vec![input, vec![Local(0), READ, Binary(5)]]);
+    let mut budget = Budget::frame();
+    let start = budget.left();
+    assert_eq!(eval(&doc, Trust::Untrusted, &mut budget), (Ok(Value::Int(1)), 2));
+    assert_eq!(start - budget.left(), 8);
+}
+
+#[test]
+fn reduce_charges_the_growing_list_with_or_without_a_call_frame() {
+    for framed in [false, true] {
+        let input = vec![Push(Value::Int(600)), Call(15, 1), List(0), Each(11, ExprId(1), 0)];
+        let mut body = if framed { vec![Frame(3)] } else { vec![] };
+        body.extend([Local(0), Local(1), List(1), Binary(0)]);
+        let doc = page(vec![input, body]);
+        let mut budget = Budget::frame();
+        let start = budget.left();
+        assert_eq!(
+            eval(&doc, Trust::Untrusted, &mut budget).0,
+            Err(Error::Limit("instruction limit"))
+        );
+        assert!(start - budget.left() > Budget::expression_limit(Trust::Untrusted));
+        let (value, _) = eval(&doc, Trust::App, &mut Budget::for_trust(Trust::App));
+        assert!(matches!(value, Ok(Value::List(range)) if range.count == 600));
+    }
+}
+
+#[test]
 fn an_expression_may_run_its_last_instruction_and_not_one_more() {
     for (trust, limit, calls) in [(Trust::Untrusted, 100_000, 1), (Trust::App, 4_000_000, 39)] {
         let doc = |more: usize| {

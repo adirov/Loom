@@ -340,6 +340,60 @@ fn animated_updates_fade_a_plain_fill_without_a_local_effect() {
 }
 
 #[test]
+fn an_animated_update_keeps_the_blur_until_it_reaches_zero() {
+    let data = bytes(concat!(
+        "4c4f4f4d04000500017306616363656e740a6261636b67726f756e6402676f0001010300000207010000030006050806",
+        "000306070700030007020000000605080600030007070200010106ac020100000102110004110005020a0003700b0003",
+        "484d0100000200030a0003c8010b00038c011100050301000101040100000700",
+    ));
+    let mut session = Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let mut page = PageLayout::default();
+    let mut scene = Scene::default();
+    let mut blur = |session: &mut Session<'_>, time| {
+        page.show(session, &mut Cells, VIEWPORT).unwrap();
+        page.scene_at(Stage::at(time), VIEWPORT, Grid::default(), &mut scene);
+        scene.commands.iter().find_map(|command| match command.step {
+            Step::Group { effect: Effect::Blur(radius), .. } => Some(radius),
+            _ => None,
+        }).unwrap_or(0.)
+    };
+    assert_eq!(blur(&mut session, 1.), 3.);
+    session.step(&[Event::Handler("go", &[Input::Int(1)])]).unwrap();
+    assert_eq!(blur(&mut session, 1.1), 3.);
+    let midway = blur(&mut session, 1.25);
+    assert!(midway > 0. && midway < 3., "{midway}");
+    assert_eq!(blur(&mut session, 1.5), 0.);
+}
+
+#[test]
+fn an_image_outside_a_clip_keeps_its_blur_until_the_halo_leaves() {
+    use loom_runtime::display::Op;
+
+    let data = bytes(concat!(
+        "4c4f4f4d0400070001730770686f746f3a310466696c6c0a746f704c656164696e67072330303030303002676f000101",
+        "0300000207010000030006050806000308070700030007020000000605080600030007070200010106ac020100000103",
+        "0400071d0005027e0005030a0003200b0003204d0100690003546700031000020006020005040a0003500b0003502a00",
+        "0269000330670003180100020004020005040a0003c8010b00038c011100050501010201060100000700",
+    ));
+    let mut session = Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let mut page = PageLayout::default();
+    let mut scene = Scene::default();
+    let mut picture = |session: &mut Session<'_>, time| {
+        page.show(session, &mut Cells, VIEWPORT).unwrap();
+        page.scene_at(Stage::at(time), VIEWPORT, Grid::default(), &mut scene);
+        scene.commands.iter().any(|command| matches!(command.step, Step::Content(Op::Picture { .. })))
+    };
+    assert!(picture(&mut session, 1.));
+    session.step(&[Event::Handler("go", &[Input::Int(1)])]).unwrap();
+    assert!(picture(&mut session, 1.1));
+    assert!(picture(&mut session, 1.2));
+    assert!(!picture(&mut session, 1.5));
+    session.step(&[Event::Handler("go", &[Input::Int(0)])]).unwrap();
+    picture(&mut session, 1.6);
+    assert!(picture(&mut session, 1.8));
+}
+
+#[test]
 fn what_lies_outside_the_window_moves_too() {
     let text = include_str!("fixtures/motion-parts.txt");
     let data = bytes(text.lines().next().unwrap().strip_prefix("page ").unwrap());

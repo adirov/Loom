@@ -339,6 +339,7 @@ pub(super) fn spans<'a>(
                     asked: None,
                     optional: false,
                     bitmap: false,
+                    placeholder_gradient: None,
                 },
             });
         }

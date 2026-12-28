@@ -191,31 +191,72 @@ pub(super) fn bounds(screen: &Screen<'_>) -> Frame {
 }
 
 fn secrets(screen: &Screen<'_>) -> Vec<String> {
-    use loom_compiler::PropValue;
-    screen
-        .doc
-        .nodes
-        .iter()
-        .filter(|n| n.kind == NodeKind::TextField)
-        .filter_map(|n| {
-            if !n.props.iter().any(|p| {
+    let mut slots = super::profile::secret_slots(screen.doc);
+    for i in 0..screen.runtime.instances().len() {
+        if screen.flag(i, PropKey::Secure)
+            && let Some(slot) = screen
+                .prop(i, PropKey::Binding)
+                .or_else(|| screen.prop(i, PropKey::Text))
+                .and_then(|p| p.binding)
+                .map(|s| s.0 as usize)
+            && slot < screen.doc.state.len()
+        {
+            slots.insert(slot);
+        }
+    }
+    for node in &screen.doc.nodes {
+        if node.kind == NodeKind::TextField
+            && node.props.iter().any(|p| {
                 p.key == PropKey::Secure
-                    && !matches!(&p.value,PropValue::Constant(value) if !value.is_truthy())
-            }) {
-                return None;
-            }
-            let slot = n.props.iter().rev().find_map(|p| match (p.key, &p.value) {
-                (PropKey::Binding | PropKey::Text, PropValue::Binding(slot)) => Some(*slot),
+                    && !matches!(&p.value, loom_compiler::PropValue::Constant(v) if !v.is_truthy())
+            })
+            && let Some(slot) = node.props.iter().rev().find_map(|p| match (p.key, &p.value) {
+                (PropKey::Text, loom_compiler::PropValue::Binding(slot)) => Some(*slot as usize),
                 _ => None,
-            })?;
-            let v = screen.runtime.state().get(slot as usize)?;
-            let loom_runtime::model::Value::String(id) = v else {
+            })
+            && slot < screen.doc.state.len()
+        {
+            slots.insert(slot);
+        }
+    }
+    slots
+        .into_iter()
+        .filter_map(|slot| {
+            let loom_runtime::model::Value::String(id) = screen.runtime.state().get(slot)? else {
                 return None;
             };
             let s = screen.runtime.values().string(*id).ok()?;
             (!s.is_empty()).then(|| s.to_owned())
         })
         .collect()
+}
+fn hides(secrets: &[String], text: &str) -> bool {
+    !text.is_empty()
+        && secrets.iter().any(|secret| {
+            text == secret
+                || (text.contains(secret.as_str())
+                    && loom_strings::characters(secret).nth(2).is_some())
+        })
+}
+fn redact_value(secrets: &[String], value: Value) -> Value {
+    if secrets.is_empty() {
+        return value;
+    }
+    match value {
+        Value::String(text) if hides(secrets, &text) => Value::string("<redacted>"),
+        Value::List(items) => Value::list(
+            items
+                .iter()
+                .map(|item| redact_value(secrets, item.clone()))
+                .collect(),
+        ),
+        Value::Record(fields) => Value::Record(Record::from_pairs(
+            fields
+                .iter()
+                .map(|(name, item)| (name.clone(), redact_value(secrets, item.clone()))),
+        )),
+        value => value,
+    }
 }
 fn rows(screen: &mut Screen<'_>) -> Result<Vec<Row>, String> {
     let query = Query {
@@ -258,11 +299,7 @@ pub(super) fn inspected_rows(
 ) -> Result<Vec<Row>, String> {
     let drawn = screen.drawn()?;
     let secrets = secrets(screen);
-    let redact = |s: &str| {
-        secrets.iter().any(|secret| {
-            s == secret || (secret.chars().take(3).count() == 3 && s.contains(secret))
-        })
-    };
+    let redact = |s: &str| hides(&secrets, s);
     let mut result = Vec::<Row>::new();
     let nodes = screen.runtime.instances();
     let mut tree = Vec::<Place>::with_capacity(nodes.len().min(query.limit));
@@ -403,7 +440,7 @@ pub(super) fn inspected_rows(
                     v => v,
                 };
                 if value.as_str().is_none_or(|s| !redact(s)) {
-                    fields.set("value", value)
+                    fields.set("value", redact_value(&secrets, value))
                 }
             }
         }
@@ -490,6 +527,12 @@ fn target(screen: &Screen<'_>, rows: &[Row], request: &Value, key: &str) -> Resu
         .any(|i| screen.flag(i, PropKey::Disabled))
     {
         return Err("disabled".into());
+    }
+    if screen
+        .ancestors(row.index)
+        .any(|i| screen.flag(i, PropKey::Busy))
+    {
+        return Err("busy".into());
     }
     let (frame, _) = screen.viewport.bounds(row.index);
     for r in rows.iter().rev().take_while(|r| r.index != row.index) {
@@ -641,4 +684,49 @@ pub fn serve(
             dispatch(screen, &rows, &step)?
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redact_value_scrubs_lists_and_records_recursively() {
+        let secrets = vec!["hunter2".to_owned(), "a\u{0301}b".to_owned()];
+        let input = Value::Record(Record::from_pairs([
+            ("safe".into(), Value::string("visible")),
+            ("exact".into(), Value::string("a\u{0301}b")),
+            ("short_inside".into(), Value::string("keep a\u{0301}b here")),
+            ("count".into(), Value::Int(42)),
+            (
+                "items".into(),
+                Value::list(vec![
+                    Value::string("ok"),
+                    Value::string("my hunter2 token"),
+                    Value::Record(Record::from_pairs([
+                        ("nested".into(), Value::string("hunter2")),
+                    ])),
+                ]),
+            ),
+        ]));
+        let redacted = redact_value(&secrets, input);
+        let record = redacted.as_record().unwrap();
+        assert_eq!(record.get("safe").and_then(Value::as_str), Some("visible"));
+        assert_eq!(
+            record.get("exact").and_then(Value::as_str),
+            Some("<redacted>")
+        );
+        assert_eq!(
+            record.get("short_inside").and_then(Value::as_str),
+            Some("keep a\u{0301}b here")
+        );
+        assert_eq!(record.get("count"), Some(&Value::Int(42)));
+        let items = record.get("items").and_then(Value::as_list).unwrap();
+        assert_eq!(items[0].as_str(), Some("ok"));
+        assert_eq!(items[1].as_str(), Some("<redacted>"));
+        assert_eq!(
+            items[2].as_record().unwrap().get("nested").and_then(Value::as_str),
+            Some("<redacted>")
+        );
+    }
 }

@@ -140,10 +140,6 @@ func root(_ source: String, _ state: [String: Value] = [:], trust: LoomTrust = .
     try loomRuntime(source, state: state, trust: trust).root
 }
 
-func scans(_ kernel: Kernel) -> Int {
-    kernel.code.filter { $0.op == .scanFieldV || $0.op == .scanFieldS }.count
-}
-
 func list(_ rt: LoomRuntime) throws -> Element {
     try XCTUnwrap(rt.lazyForEaches.first)
 }

@@ -53,31 +53,33 @@ final class InfiniteRing {
 
     static func of(_ e: Element) -> InfiniteRing { e.drawn(by: InfiniteRing()) }
 
-    func update(_ e: Element, at time: Double, pauses: Bool) {
-        let s = e.style
-        pause.follow(pauses, at: time)
-        if motion.apply(InfiniteProgressMotion.Style(progress: s.progress, lineWidth: s.lineWidth, inset: s.inset)) != .none { _ = motion.sweep(at: pause.time(at: time), moving: true) }
-        if pauses { motion.land() }
+    func update(_ e: Element, at time: Double, animations: Animations) -> Double {
+        pause.follow(animations.pausesLoops(e), at: time)
+        let s = e.style, clock = pause.time(at: time)
+        if motion.apply(.init(progress: s.progress, lineWidth: s.lineWidth, inset: s.inset)) != .none {
+            _ = motion.sweep(at: animations.clock(e, at: clock + animations.lag), moving: !pause.isPaused)
+        }
+        if pause.isPaused { motion.land() }
+        return clock
     }
 
     func wait(at time: Double) -> Double? {
-        let time = pause.time(at: time)
         guard !pause.isPaused, motion.moves(at: time) else { return nil }
         return motion.sweep.map { $0.from != $0.to && time < $0.begin + $0.duration } == true ? 0 : 1.0 / 60
     }
-
-    func arc(at time: Double) -> InfiniteProgressArc { motion.arc(at: pause.time(at: time)) }
 }
 
 extension Painter {
     func infinite(_ e: Element, _ c: Canvas, _ bounds: CGRect, _ visible: Area) {
-        let s = e.style, ring = InfiniteRing.of(e), now = animations.clock(e, at: time)
-        ring.update(e, at: animations.clock(e, at: time + animations.lag), pauses: animations.pausesLoops(e))
+        let s = e.style, ring = InfiniteRing.of(e)
+        let clock = ring.update(e, at: time, animations: animations), now = animations.clock(e, at: clock)
         let circle = InfiniteProgressRing(size: bounds.size, style: ring.motion.style), ink = palette.ink(s.foreground ?? s.tint, "accent")
         guard circle.radius > 0, circle.lineWidth > 0, ink.a * c.alpha > 0 else { return }
-        let speed = animations.clock(e, at: time + 1) - now, isSeen = !animations.stands(e) && !c.t.area(bounds).shared(visible).isEmpty && !RenderWindows.current.isOccluded
+        let speed = ring.pause.isPaused ? 0 : animations.clock(e, at: clock + 1) - now
+        let isSeen = !animations.stands(e) && !c.t.area(bounds).shared(visible).isEmpty && !RenderWindows.current.isOccluded
         play { elapsed in
-            let time = now + elapsed * speed, arc = ring.arc(at: time), top = Double(arc.turn) - .pi / 2
+            let time = now + elapsed * speed
+            let arc = ring.motion.arc(at: time), top = Double(arc.turn) - .pi / 2
             c.arc(circle.center, Double(circle.radius), top + Double(arc.start) * 2 * .pi, top + Double(arc.end) * 2 * .pi, width: Double(circle.lineWidth), ink)
             return isSeen ? ring.wait(at: time) : nil
         }

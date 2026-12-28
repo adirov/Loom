@@ -53,18 +53,25 @@ pub struct Scene {
     rng: u64,
     tile_actions: Vec<(usize, Action)>,
     samples: Vec<Sample>,
+    sampled_particles_id: u64,
+    sampled_particles_version: u64,
 }
 impl Default for Scene {
     fn default() -> Self {
+        let particles = Particles::default();
+        let sampled_particles_id = particles.id();
+        let sampled_particles_version = particles.version();
         Self {
             sprites: Sprites::default(),
             camera: CameraState::default(),
             maps: Vec::new(),
             paths: Paths::default(),
-            particles: Particles::default(),
+            particles,
             rng: 1,
             tile_actions: Vec::new(),
             samples: Vec::new(),
+            sampled_particles_id,
+            sampled_particles_version,
         }
     }
 }
@@ -173,14 +180,19 @@ impl Scene {
             }
         }
         let dt = if input.paused { 0. } else { input.dt };
+        let mut resampled = false;
         if dt > 0. {
             self.camera
                 .step(dt as f32, input.size, input.target, input.velocity);
-            self.particles.step(
-                dt as f32,
-                input.gravity,
-                input.bounds.then_some(input.size[1] as f32),
-            );
+            if !self.particles.items().is_empty() {
+                self.particles.step_and_sample(
+                    dt as f32,
+                    input.gravity,
+                    input.bounds.then_some(input.size[1] as f32),
+                    &mut self.samples,
+                );
+                resampled = true;
+            }
         }
         let camera = self
             .camera
@@ -208,9 +220,17 @@ impl Scene {
             input.sprite_events,
             input.sprite_ends,
         );
-        self.samples.clear();
-        self.samples
-            .extend(self.particles.items().iter().map(Particle::sample));
+        let pid = self.particles.id();
+        let pver = self.particles.version();
+        if !resampled
+            && (self.sampled_particles_id != pid || self.sampled_particles_version != pver)
+        {
+            self.samples.clear();
+            self.samples
+                .extend(self.particles.items().iter().map(Particle::sample));
+        }
+        self.sampled_particles_id = pid;
+        self.sampled_particles_version = pver;
         Snapshot {
             sprites,
             camera,

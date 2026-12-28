@@ -49,7 +49,7 @@ class PixelComparison(unittest.TestCase):
         import pixel_content
 
         with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
+            root = Path(folder).resolve()
             bundle = root / "bundles/7"
             bundle.mkdir(parents=True)
             steps = [dict(op="fixture", index=i, source="tabs") for i in range(3)]
@@ -98,7 +98,7 @@ class PixelComparison(unittest.TestCase):
 
         tool = Path(__file__).resolve().parent
         with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
+            root = Path(folder).resolve()
             corpus = root / "corpus"
             bundle = corpus / "bundles/1"
             bundle.mkdir(parents=True)

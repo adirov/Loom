@@ -162,19 +162,6 @@ final class Codegen3DSafetyTests: XCTestCase {
     }
 
     func testHexColorRejectsSignedStringsAndDecimalCoercion() {
-        XCTAssertNil(Codegen.hexColor(.string("#-12345")))
-        XCTAssertNil(Codegen.hexColor(.string("#+12345")))
-        XCTAssertNil(Codegen.hexColor(.string("-12345")))
-        XCTAssertNil(Codegen.hexColor(.string("+12345")))
-        XCTAssertNil(Codegen.hexColor(.string("5")))
-        XCTAssertNil(Codegen.hexColor(.bool(true)))
-        XCTAssertFalse(Codegen.hexColor8(.string("#+1234567")))
-        XCTAssertFalse(Codegen.hexColor8(.string("+1234567")))
-        XCTAssertEqual(Codegen.hexColor(.string("112233")), 0x112233)
-        XCTAssertEqual(Codegen.hexColor(.string("123")), 0x112233)
-        XCTAssertEqual(Codegen.hexColor(.int(0x112233)), 0x112233)
-        XCTAssertEqual(Codegen.hexColor(.string("#1a2B3c")), 0x1a2b3c)
-        XCTAssertTrue(Codegen.hexColor8(.string("#1a2B3c80")))
         XCTAssertEqual(
             compileErrorMessage("""
             voxels hero(

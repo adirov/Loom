@@ -1,4 +1,5 @@
 use crate::scroll::ControlRect;
+use loom_render::{Frame, selection_shape};
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -436,183 +437,25 @@ pub struct Mark {
     radius: f64,
     kind: u64,
 }
-type Pair = (f64, f64);
-fn mid_y(r: ControlRect) -> f64 {
-    r.y + r.height * 0.5
-}
-fn groups(rects: &[ControlRect], min_width: f64) -> Vec<Mark> {
-    let mut sorted = rects
-        .iter()
-        .copied()
-        .filter_map(|mut r| {
-            if r.height <= 0.
-                || ![r.x, r.y, r.x + r.width, r.y + r.height]
-                    .into_iter()
-                    .all(f64::is_finite)
-            {
-                return None;
-            }
-            r.width = r.width.max(min_width);
-            Some(Mark {
-                rect: r,
-                kind: 1,
-                ..Mark::default()
-            })
-        })
-        .collect::<Vec<_>>();
-    sorted.sort_by(|a, b| mid_y(a.rect).total_cmp(&mid_y(b.rect)));
-    for i in 1..sorted.len() {
-        let (previous, next) = sorted.split_at_mut(i);
-        let a = &mut previous[i - 1].rect;
-        let r = &mut next[0].rect;
-        let end = a.y + a.height;
-        if r.y - end <= a.height.min(r.height) * 0.5
-            && r.x < a.x + a.width
-            && r.x + r.width > a.x
-            && mid_y(*r) > mid_y(*a)
-        {
-            let middle = ((end + r.y) / 2.).max(mid_y(*a)).min(mid_y(*r));
-            a.height = middle - a.y;
-            r.height = (r.y + r.height) - middle;
-            r.y = middle;
-            next[0].kind = 0;
-        }
-    }
-    sorted
-}
-fn at(p: Pair) -> Mark {
-    Mark {
-        rect: ControlRect {
-            x: p.0,
-            y: p.1,
-            ..ControlRect::default()
-        },
-        ..Mark::default()
-    }
-}
-fn cross(a: Pair, b: Pair, c: Pair) -> f64 {
-    (b.0 - a.0) * (c.1 - b.1) - (b.1 - a.1) * (c.0 - b.0)
-}
-fn outline(rects: &[ControlRect]) -> Vec<Mark> {
-    let distinct = |a: Pair, b: Pair| (a.0 - b.0).abs() > 0.001 || (a.1 - b.1).abs() > 0.001;
-    let mut pts = Vec::with_capacity(rects.len() * 4);
-    for p in rects
-        .iter()
-        .flat_map(|r| [(r.x + r.width, r.y), (r.x + r.width, r.y + r.height)])
-        .chain(
-            rects
-                .iter()
-                .rev()
-                .flat_map(|r| [(r.x, r.y + r.height), (r.x, r.y)]),
-        )
-    {
-        if pts.last().is_none_or(|&last| distinct(last, p)) {
-            pts.push(p);
-        }
-    }
-    if pts.len() > 1 && !distinct(pts[0], pts[pts.len() - 1]) {
-        pts.pop();
-    }
-    let mut changed = true;
-    while changed && pts.len() > 3 {
-        changed = false;
-        let n = pts.len();
-        let mut kept = 0;
-        for i in 0..n {
-            let a = pts[if kept == 0 { n - 1 } else { kept - 1 }];
-            let c = pts[if i + 1 == n { 0 } else { i + 1 }];
-            if n - i + kept > 3 && cross(a, pts[i], c).abs() <= 0.0001 {
-                changed = true;
-            } else {
-                pts[kept] = pts[i];
-                kept += 1;
-            }
-        }
-        pts.truncate(kept);
-    }
-    pts.into_iter().map(at).collect()
-}
-fn outline_segments(input: &[ControlRect], outer: f64, inner: f64) -> Vec<Mark> {
-    let n = input.len();
-    if n < 3 {
-        return Vec::new();
-    }
-    let point = |i: usize| (input[i].x, input[i].y);
-    let distance = |a: Pair, b: Pair| (a.0 - b.0).hypot(a.1 - b.1);
-    let mut result = Vec::with_capacity(n + 2);
-    let first = point(0);
-    let last = point(n - 1);
-    result.push(at(((first.0 + last.0) / 2., (first.1 + last.1) / 2.)));
-    for i in 0..n {
-        let (a, b, c) = (point((i + n - 1) % n), point(i), point((i + 1) % n));
-        let radius = if cross(a, b, c) > 0. { outer } else { inner }
-            .min(distance(a, b) / 2.)
-            .min(distance(b, c) / 2.);
-        result.push(Mark {
-            rect: ControlRect {
-                x: b.0,
-                y: b.1,
-                width: c.0,
-                height: c.1,
-            },
-            radius,
-            kind: if radius > 0.01 { 2 } else { 1 },
-        });
-    }
-    result.push(Mark {
-        kind: 3,
-        ..Mark::default()
-    });
-    result
+fn shaped(rects: &[ControlRect], shape: impl FnOnce(&[Frame]) -> Vec<selection_shape::Mark>) -> Vec<Mark> {
+    let rects: Vec<Frame> = rects.iter().map(|&r| r.into()).collect();
+    shape(&rects)
+        .into_iter()
+        .map(|m| Mark { rect: m.rect.into(), radius: m.radius, kind: m.kind })
+        .collect()
 }
 pub fn marks(kind: u8, rects: &[ControlRect], a: f64, b: f64) -> Vec<Mark> {
     match kind {
-        0 => groups(rects, a),
-        1 => outline(rects),
-        2 => outline_segments(rects, a, b),
+        0 => shaped(rects, |rects| selection_shape::groups(rects, a)),
+        1 => shaped(rects, selection_shape::outline),
+        2 => shaped(rects, |rects| selection_shape::segments(rects, a, b)),
         3 => block_corners(rects, a, b),
         _ => Vec::new(),
     }
 }
 pub fn selection_band(baseline: f64, height: f64, descent: f64, leading: f64) -> ControlRect {
-    ControlRect {
-        y: baseline - height + height * 0.12,
-        height: height + (descent - leading).ceil(),
-        ..ControlRect::default()
-    }
-}
-
-#[cfg(test)]
-mod mark_tests {
-    use super::*;
-    #[test]
-    fn adjoining_lines_form_a_single_rounded_rectangle() {
-        let r = ControlRect {
-            x: 3.,
-            y: 7.,
-            width: 10.,
-            height: 20.,
-        };
-        let rects = [
-            ControlRect { y: 28., ..r },
-            r,
-            ControlRect {
-                x: f64::INFINITY,
-                ..r
-            },
-        ];
-        let grouped = groups(&rects, 2.);
-        assert_eq!(grouped.len(), 2);
-        assert_eq!(grouped[0].kind, 1);
-        assert_eq!(grouped[1].kind, 0);
-        assert_eq!(grouped[1].rect.y, 27.5);
-        let points = outline(&[grouped[0].rect, grouped[1].rect]);
-        assert_eq!(points.len(), 4);
-        let path = outline_segments(&points.iter().map(|p| p.rect).collect::<Vec<_>>(), 8., 3.);
-        assert_eq!(path.len(), 6);
-        assert_eq!(path[1].radius, 5.);
-        assert_eq!(path[5].kind, 3);
-    }
+    let (y, height) = selection_shape::band(baseline, height, descent - leading);
+    ControlRect { y, height, ..ControlRect::default() }
 }
 
 use loom_runtime::controls::shown_text;

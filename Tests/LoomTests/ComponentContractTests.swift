@@ -83,9 +83,9 @@ final class ComponentContractTests: XCTestCase {
         let outer = try XCTUnwrap(result.prelude.range(of: "ZStack { Group {"))
         let inner = try XCTUnwrap(result.prelude.range(of: "VStack { Group {", range: outer.upperBound..<result.prelude.endIndex))
         XCTAssertNotNil(result.prelude.range(of: "emit(\"pick\", title)", range: inner.upperBound..<result.prelude.endIndex))
-        let source = #"Text("🌟 BuiltIn()") BuiltIn ( ) // BuiltIn()"#
-        var lexer = Lexer(source)
-        XCTAssertEqual(try LoomComponentContracts.builtInCalls(lexer.tokens(), in: source).map { String(source[$0]) }, ["BuiltIn ( )"])
+        let source = #"component Pill(title, tint = "accent") { VStack { Text("🌟 BuiltIn()") BuiltIn ( ) } } // BuiltIn()"#
+        let expanded = try LoomComponentContracts.implementation(source, contract: pill, base: "component Pill(title) { Text(title) }")
+        XCTAssertEqual(expanded, source.replacingOccurrences(of: "BuiltIn ( )", with: "Group {\n Text(title) \n}"))
         let thrice = compose([layer("desk", "VStack { BuiltIn()\nBuiltIn()\nBuiltIn() }")])
         XCTAssertNotNil(thrice.failures["component.Pill"])
     }
@@ -215,7 +215,7 @@ final class ComponentContractTests: XCTestCase {
         let root = document.nodes[Int(document.root)]
         XCTAssertEqual(root.kind, .button)
         XCTAssertEqual(root.props.first { $0.key == .opacity }?.value, .constant(.double(0.5)))
-        let extracted = try XCTUnwrap(LoomComponentContracts.body(of: baseSource))
+        let extracted = try LoomComponentContracts.implementation(try XCTUnwrap(child.components["Pill"]), contract: pill, base: baseSource)
         XCTAssertFalse(extracted.contains("header"))
         XCTAssertFalse(extracted.contains("trailer"))
     }

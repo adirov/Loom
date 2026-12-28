@@ -80,9 +80,6 @@ impl Painter<'_> {
         if visible.positive() && !integral(visible) {
             return Err(Unsupported("picture between pixels"));
         }
-        if tint.is_some() && pixels.size().into_iter().any(|side| side > 512) {
-            return Err(Unsupported("picture reduction"));
-        }
         if !visible.positive() || opacity == 0. {
             return Ok(());
         }
@@ -95,23 +92,27 @@ impl Painter<'_> {
             let [r, g, b, a] = rgba.to_be_bytes().map(|v| f32::from(v) / 255.);
             [b * a * opacity, g * a * opacity, r * a * opacity, a * opacity]
         });
+        let side = picture_image.width.max(picture_image.height) as f32 * self.scale as f32;
         let draw = |layer: &mut PictureLayer| {
             if let Some(tint) = tint {
-                layer.draw_pixels(
-                    pixels,
-                    Frame {
-                        x: f64::from(place[0]),
-                        y: f64::from(place[1]),
-                        width: f64::from(place[2] - place[0]),
-                        height: f64::from(place[3] - place[1]),
-                    },
-                    Affine::IDENTITY,
-                    false,
-                    Some(tint),
-                    None,
-                )
+                let mut result = Ok(());
+                pixels.with_reduction(side, |pixels| {
+                    result = layer.draw_pixels(
+                        pixels,
+                        Frame {
+                            x: f64::from(place[0]),
+                            y: f64::from(place[1]),
+                            width: f64::from(place[2] - place[0]),
+                            height: f64::from(place[3] - place[1]),
+                        },
+                        Affine::IDENTITY,
+                        false,
+                        Some(tint),
+                        None,
+                    );
+                });
+                result
             } else {
-                let side = picture_image.width.max(picture_image.height) as f32 * self.scale as f32;
                 pixels.with_reduction(side, |pixels| {
                     let [left, top, right, bottom] = place;
                     let [width, height] = pixels.size().map(|side| side as f32);

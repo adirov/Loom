@@ -415,6 +415,7 @@ public final class LoomRowMotion {
         public var hostedView: NSView?
         public var isClipping: Bool = false
         package var movesTogether = false
+        package var followSlide: ((CABasicAnimation) -> Void)?
     }
 
     private var depth = 0
@@ -438,9 +439,7 @@ public final class LoomRowMotion {
         let targets = targets(view, root)
         guard !targets.isEmpty else { return }
         let margins = view.renderMargins
-        if let raised = keepMargin.raise(margins.keep, to: view.bounds.height) {
-            view.renderMargins = (margins.create, raised)
-        }
+        if let raised = keepMargin.raise(margins.keep, to: view.bounds.height) { view.renderMargins = (margins.create, raised) }
         func frames(of layers: [CALayer], including include: (CALayer) -> Bool = { _ in true }) -> [ObjectIdentifier: CGRect] {
             var result: [ObjectIdentifier: CGRect] = [:]
             for layer in layers where include(layer) { result[ObjectIdentifier(layer)] = Self.frame(of: layer, presented: true, in: root) }
@@ -511,6 +510,15 @@ public final class LoomRowMotion {
                     }
                 }
                 if fades { fadeIn(layer) }
+            }
+            if let follow = target.followSlide, let start = step.start {
+                let distance = start.minY - destination.minY
+                for layer in target.layers {
+                    guard let slide = layer.animation(forKey: Self.positionKey) as? CABasicAnimation,
+                          let from = (slide.fromValue as? NSValue)?.pointValue, abs(from.y - distance) < 0.01, from.x == 0 else { continue }
+                    follow(slide)
+                    break
+                }
             }
             if let height = step.clipsFrom {
                 for layer in target.layers { clip(layer, row: target.frame, from: height, down: down, root: root) }
@@ -629,9 +637,7 @@ public final class LoomRowMotion {
         guard let superlayer = layer.superlayer else { return }
         let path = LoomRowCapture.drawnPath(from: old, to: new, resizes: resizes, grows: resizes && layer.animation(forKey: "bounds") != nil)
         let from = superlayer.convert(path.from, from: root), to = superlayer.convert(path.to, from: root)
-        if resizes {
-            layer.removeAnimation(forKey: "position")
-        }
+        if resizes { layer.removeAnimation(forKey: "position") }
         move(layer, delta: CGPoint(x: from.x - to.x, y: from.y - to.y))
     }
 

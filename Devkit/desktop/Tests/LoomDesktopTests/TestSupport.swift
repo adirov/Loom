@@ -256,10 +256,11 @@ extension DesktopStage {
     }
 }
 
-final class TestRenderWindow: LoomRenderWindow {
+class TestRenderWindow: LoomRenderWindow {
     let id: UInt32
     var isOccluded = false
     var screen: Screen?
+    var isActive: Bool { loom_host_active() }
     var wake: Double?
     var redraws = 0
     var offers: [String] = []
@@ -281,6 +282,7 @@ final class TestRenderWindow: LoomRenderWindow {
 
     func redraw() { redraws += 1 }
     func wake(after seconds: Double) { wake = seconds }
+    func pace(_ seconds: Double) { loom_host_pace(seconds) }
     func retitle(_ title: String) {}
     func show(cursor: UInt32) { cursors.append(cursor) }
     func dragFiles(_ paths: [String], from screen: Screen, picture: () -> (FlightPicture, CGRect)?) -> Bool { false }

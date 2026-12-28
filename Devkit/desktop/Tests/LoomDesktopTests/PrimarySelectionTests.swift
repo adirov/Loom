@@ -3,21 +3,15 @@ import XCTest
 
 final class PrimarySelectionTests: DesktopTextTestCase {
     override var size: CGSize { CGSize(width: 300, height: 120) }
-    private let offer = Screen.offerSelection, paste = Screen.pasteSelection, copy = Screen.copy
     private var offered: [String] = []
     private var copied: [String] = []
     private var pastes = 0
 
     override func setUp() {
         super.setUp()
-        Screen.offerSelection = { [unowned self] in offered.append($0) }
-        Screen.pasteSelection = { [unowned self] in pastes += 1 }
-        Screen.copy = { [unowned self] in copied.append($0); return true }
-    }
-
-    override func tearDown() {
-        (Screen.offerSelection, Screen.pasteSelection, Screen.copy) = (offer, paste, copy)
-        super.tearDown()
+        hold(Screen.offerSelection, { [unowned self] in offered.append($0) }) { Screen.offerSelection = $0 }
+        hold(Screen.pasteSelection, { [unowned self] in pastes += 1 }) { Screen.pasteSelection = $0 }
+        hold(Screen.copy, { [unowned self] in copied.append($0); return true }) { Screen.copy = $0 }
     }
 
     private func open(_ body: String = "Text(shown).selectable().frame(width: 300, height: 40, alignment: .leading).id(\"text\")") throws -> Screen {
@@ -62,6 +56,11 @@ final class PrimarySelectionTests: DesktopTextTestCase {
         screen.key("right", modifiers: 0)
         screen.key("left", modifiers: 1)
         XCTAssertEqual(offered.last, "a")
+        let plain = try open(#"TextField("Name", text: $shown).frame(width: 300, height: 40)"#)
+        press(plain, left, clicks: 2)
+        plain.paste("😎")
+        plain.key("left", modifiers: 1)
+        XCTAssertEqual(offered, ["alpha beta", "alpha beta", "a", "alpha", "😎"])
         XCTAssertEqual(copied, [])
     }
 
@@ -142,6 +141,12 @@ final class PrimarySelectionTests: DesktopTextTestCase {
         screen.edit(4, session: try XCTUnwrap(session), range: nil, text: "!", selected: nil)
         XCTAssertEqual(events.last, "name new alpha beta!")
         XCTAssertEqual(offered, ["new alpha beta"])
+        let plain = try open(#"TextField("Name", text: $shown).frame(width: 300, height: 40)"#)
+        plain.onFieldSync = screen.onFieldSync
+        press(plain, right)
+        plain.click(right, button: 2)
+        plain.edit(4, session: try XCTUnwrap(session), range: nil, text: "!", selected: nil)
+        XCTAssertEqual(plain.runtime.value(of: "shown")?.text, "alpha beta!")
     }
 
     func testAMiddleClickNeedsAFieldThatTakesText() throws {

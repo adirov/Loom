@@ -329,18 +329,6 @@ final class RecordTests: XCTestCase {
         XCTAssertEqual(a, c)
     }
 
-    func testKernelFieldCacheIgnoresDetachedShapes() {
-        let first = LoomRecord(shape: .detached(sorted: ["id", "name"]), values: [.int(1), .string("right")])
-        let second = LoomRecord(shape: .detached(sorted: ["name", "title"]), values: [.string("left"), .string("t")])
-        var cache: UInt64 = 0
-        XCTAssertEqual(KMath.field(.record(first), &cache, ["name"], 0), .string("right"))
-        XCTAssertEqual(KMath.field(.record(second), &cache, ["name"], 0), .string("left"))
-        var missingCache: UInt64 = 0
-        XCTAssertEqual(KMath.field(.record(first), &missingCache, ["missing"], 0), .null)
-        let third = LoomRecord(shape: .detached(sorted: ["missing"]), values: [.string("found")])
-        XCTAssertEqual(KMath.field(.record(third), &missingCache, ["missing"], 0), .string("found"))
-    }
-
     func testIdentityChecksPreserveValueRepresentation() {
         XCTAssertFalse(LazyEdit.identical(.double(-0.0), .double(0.0)))
         XCTAssertTrue(LazyEdit.identical(.double(.nan), .double(.nan)))

@@ -141,7 +141,7 @@ impl Codegen<'_> {
     }
 }
 
-pub(super) fn edit_distance(a: &str, b: &str) -> usize {
+pub(crate) fn edit_distance(a: &str, b: &str) -> usize {
     let x: Vec<char> = a.chars().collect();
     let y: Vec<char> = b.chars().collect();
     if x.is_empty() {

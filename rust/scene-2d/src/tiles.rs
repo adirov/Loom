@@ -65,6 +65,8 @@ struct Cache {
     cached: Vec<usize>,
     actions: Vec<Action>,
     pending: bool,
+    pending_draws: Vec<Chunk>,
+    pending_at: usize,
     frame: u64,
 }
 
@@ -399,7 +401,10 @@ impl Tiles {
         for &i in &self.cache.cached {
             self.slots[i].drawn = 0
         }
-        self.cache.pending = true;
+        self.cache.pending_draws.clear();
+        self.cache.pending_draws.extend_from_slice(&self.cache.visible);
+        self.cache.pending_at = 0;
+        self.cache.pending = !self.cache.pending_draws.is_empty();
     }
     pub fn visible(&self) -> &[Chunk] {
         &self.cache.visible
@@ -414,12 +419,33 @@ impl Tiles {
         let cache = &mut self.cache;
         cache.actions.clear();
         let range = self.layout.chunks(view);
-        if range == cache.range && !cache.pending && cache.revision == self.revision {
+        if range == cache.range && cache.revision == self.revision {
+            if !cache.pending {
+                return &cache.actions;
+            }
+            let mut draws = 0;
+            while cache.pending_at < cache.pending_draws.len() && draws < CHUNK_DRAWS_PER_FRAME {
+                let chunk = cache.pending_draws[cache.pending_at];
+                cache.pending_at += 1;
+                let slot = &mut self.slots[chunk.index];
+                if slot.drawn != slot.change {
+                    slot.drawn = slot.change;
+                    draws += 1;
+                    cache.actions.push(Action::Draw(chunk));
+                }
+            }
+            if cache.pending_at >= cache.pending_draws.len() {
+                cache.pending_draws.clear();
+                cache.pending_at = 0;
+                cache.pending = false;
+            }
             return &cache.actions;
         }
         cache.revision = self.revision;
         cache.range = range;
         cache.pending = false;
+        cache.pending_draws.clear();
+        cache.pending_at = 0;
         cache.frame = cache.frame.wrapping_add(1);
         cache.visible.clear();
         let mut draws = 0;
@@ -443,6 +469,7 @@ impl Tiles {
                             draws += 1;
                             cache.actions.push(Action::Draw(chunk));
                         } else {
+                            cache.pending_draws.push(chunk);
                             cache.pending = true
                         }
                     }
@@ -474,9 +501,12 @@ impl Tiles {
             .len()
             .saturating_sub(budget.max(cache.attached.len()));
         if excess > 0 {
-            cache
-                .cached
-                .sort_unstable_by_key(|&i| (self.slots[i].seen, i));
+            if excess < cache.cached.len() {
+                cache
+                    .cached
+                    .select_nth_unstable_by_key(excess, |&i| (self.slots[i].seen, i));
+            }
+            cache.cached[..excess].sort_unstable_by_key(|&i| (self.slots[i].seen, i));
             for k in cache.cached.drain(..excess) {
                 self.slots[k].seen = 0;
                 self.slots[k].drawn = 0;

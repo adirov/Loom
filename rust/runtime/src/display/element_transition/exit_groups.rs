@@ -258,7 +258,7 @@ pub struct ExitGroups {
     places_sorted: bool,
     pending: Vec<(usize, usize, Host, Host, Host)>,
     chain: Vec<u32>,
-    open: Vec<(u32, Option<usize>)>,
+    open: Vec<(u32, u32)>,
     orders: Vec<Order>,
     beyond: partings::Beyond,
     found: Vec<Found>,
@@ -1004,6 +1004,7 @@ impl ExitGroups {
         let mut open = std::mem::take(&mut self.open);
         pending.clear();
         open.clear();
+        let tracks_effects = page.matching.watches() || (!self.is_hosted && !page.movers.motions.is_empty());
         let mut scope = (0, commands.len(), None, None, None);
         loop {
             let (first, end, host, stop, keeper) = scope;
@@ -1060,17 +1061,31 @@ impl ExitGroups {
                 if !tracks {
                     continue;
                 }
-                chain.clear();
-                let mut from = command.element;
-                while let Some(owner) = self.memory.owner(page, from, stop) {
-                    chain.push(owner);
-                    from = page.layout.tree.n(owner).parent;
-                    if from == NIL {
-                        break;
+                let mut owner = self.memory.owner(page, command.element, stop);
+                let turned = self.turned.len();
+                if owner != open.last().map(|&(element, _)| element) {
+                    chain.clear();
+                    while let Some(element) = owner {
+                        chain.push(element);
+                        let parent = page.layout.tree.n(element).parent;
+                        if parent == NIL {
+                            break;
+                        }
+                        owner = self.memory.owner(page, parent, stop);
+                    }
+                    let kept = open.iter().zip(chain.iter().rev()).take_while(|((element, _), owner)| element == *owner).count();
+                    open.truncate(kept);
+                    for &element in chain.iter().rev().skip(kept) {
+                        let index = self.source(page, element, commands, (first, keeper), start..at, now);
+                        open.push((element, index.map_or(NIL, |i| i as u32)));
                     }
                 }
-                if chain.is_empty() {
-                    open.clear();
+                for &(_, index) in &open {
+                    if let Some(source) = self.sources.get_mut(index as usize) {
+                        source.end = at;
+                    }
+                }
+                if !tracks_effects || open.is_empty() {
                     continue;
                 }
                 let is_unseen = self.unseen.binary_search(&start).is_ok();
@@ -1082,20 +1097,16 @@ impl ExitGroups {
                     commands.get(start..at).and_then(|steps| page.exit_fade(steps, now))
                 };
                 let fade = fade.map(|fade| (start..at, fade));
-                let hidden = is_unseen.then_some(command.element);
                 let shown = start + usize::from(is_unseen);
                 let command = commands.get(shown).unwrap_or(command);
                 let scaling = commands.get(shown..at).filter(|_| !self.is_hosted).and_then(|steps| {
                     let ([fill] | [_, fill]) = steps else { return None };
                     let Step::Fill { shell, .. } = fill.step else { return None };
-                    page.exit_scale(command, (&commands[..start], &self.turned), fill.element, now, Some(shell.frame))
+                    page.exit_scale(command, (&commands[..start], &self.turned[..turned]), fill.element, now, Some(shell.frame))
                 });
                 let color = commands.get(start..at).filter(|_| !self.is_hosted).and_then(|steps| page.exit_color(steps, now)).map(|color| (start..at, color));
-                let kept = open.iter().zip(chain.iter().rev()).take_while(|((element, _), owner)| element == *owner).count();
-                open.truncate(kept);
-                for (_, source) in &open {
-                    if let Some(source) = source.and_then(|index| self.sources.get_mut(index)) {
-                        source.end = at;
+                for &(_, index) in &open {
+                    if let Some(source) = self.sources.get_mut(index as usize) {
                         if command.element != source.element && let Some(scale) = &scaling {
                             source.scales.push((start..at, scale.clone()));
                         }
@@ -1105,21 +1116,6 @@ impl ExitGroups {
                             record_matched(&mut source.matched, start..at, matched);
                         }
                     }
-                }
-                for &element in chain.iter().rev().skip(kept) {
-                    let index = self.source(page, element, commands, (first, keeper), start..at, now);
-                    if let Some(source) = index.and_then(|index| self.sources.get_mut(index)) {
-                        source.is_unseen = hidden == Some(element);
-                        if command.element != source.element && let Some(scale) = &scaling {
-                            source.scales.push((start..at, scale.clone()));
-                        }
-                        source.fades.extend(fade.clone());
-                        source.colors.extend(color.clone());
-                        if let Some(matched) = page.matched_owner(command.element, source.element) {
-                            record_matched(&mut source.matched, start..at, matched);
-                        }
-                    }
-                    open.push((element, index));
                 }
             }
             open.clear();
@@ -1184,7 +1180,7 @@ impl ExitGroups {
     fn follow(&mut self, page: &PageLayout, commands: &[Command], changed: bool) {
         let movers = &page.movers;
         let was = std::mem::replace(&mut self.known, [movers.runs, commands.len()]);
-        let turned = was != self.known || changed || movers.is_turned || !movers.glides;
+        let turned = was != self.known || changed || movers.is_turned || !movers.glides || self.slides.is_turned();
         if (!movers.glides || !turned) && self.slides.is_empty() {
             return;
         }
@@ -1385,7 +1381,7 @@ impl ExitGroups {
             scale,
             motion,
             scope,
-            is_unseen: false,
+            is_unseen: is_unseen && commands[range.start].element == element,
             host,
             parent,
             carrier,

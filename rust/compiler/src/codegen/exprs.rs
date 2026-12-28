@@ -802,6 +802,7 @@ impl Codegen<'_> {
                         Ok(tagged("record", record(schema)))
                     }
                     TypeShape::Enumeration(cases) => {
+                        self.charge(cases.len());
                         let mut payloads = Vec::new();
                         for (key, payload_type) in &decl.payloads {
                             payloads.push((key.clone(), self.json_schema(payload_type, depth + 1, budget, loc)?));

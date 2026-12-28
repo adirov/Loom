@@ -42,25 +42,14 @@ final class GameHotPathTests: XCTestCase {
         XCTAssertTrue(doc.exprs.contains { e in e.code.contains { if case .apply = $0 { return true }; return false } })
     }
 
-    func testFusedLocalAccessMatchesPlainInstructions() {
-        let fused = Expr(code: [.local(0), .push(.int(1)), .index, .local(1), .field("x"), .binary(.add)]).fusing()
-        XCTAssertFalse(fused.exec.isEmpty)
-        XCTAssertEqual(fused.exec.count, 3)
+    func testLocalAccessMatchesPlainInstructions() {
+        let localAccess = Expr(code: [.local(0), .push(.int(1)), .index, .local(1), .field("x"), .binary(.add)])
         let locals: [Value] = [.list([.int(10), .int(20)]), .record(["x": .int(5)])]
-        XCTAssertEqual(VM.eval(fused, slots: [], locals: locals, env: nil), .int(25))
-        XCTAssertEqual(VM.eval(fused, slots: [], locals: [.string("ab"), .null], env: nil), VM.eval(Expr(code: [.push(.string("ab")), .push(.int(1)), .index, .push(.null), .field("x"), .binary(.add)]), slots: [], locals: [], env: nil))
-        let targeted = Expr(code: [.local(0), .jumpIfFalse(4), .local(1), .jump(5), .push(.list([.int(7), .int(8)])), .push(.int(0)), .index]).fusing()
+        XCTAssertEqual(VM.eval(localAccess, slots: [], locals: locals, env: nil), .int(25))
+        XCTAssertEqual(VM.eval(localAccess, slots: [], locals: [.string("ab"), .null], env: nil), VM.eval(Expr(code: [.push(.string("ab")), .push(.int(1)), .index, .push(.null), .field("x"), .binary(.add)]), slots: [], locals: [], env: nil))
+        let targeted = Expr(code: [.local(0), .jumpIfFalse(4), .local(1), .jump(5), .push(.list([.int(7), .int(8)])), .push(.int(0)), .index])
         XCTAssertEqual(VM.eval(targeted, slots: [], locals: [.bool(true), .list([.int(1)])], env: nil), .int(1))
         XCTAssertEqual(VM.eval(targeted, slots: [], locals: [.bool(false), .null], env: nil), .int(7))
-    }
-
-    func testDoubleArithmeticKeepsComparisonSemantics() {
-        let nan = Value.double(.nan)
-        XCTAssertEqual(VM.binary(.le, nan, .double(1)), VM.mixed(.le, nan, .double(1)))
-        XCTAssertEqual(VM.binary(.ge, nan, .double(1)), VM.mixed(.ge, nan, .double(1)))
-        XCTAssertEqual(VM.binary(.div, .double(1), .double(0)), .null)
-        XCTAssertEqual(VM.binary(.add, .int(1), .double(0.5)), .double(1.5))
-        XCTAssertEqual(VM.binary(.eq, .int(2), .double(2)), .bool(true))
     }
 
     func testListItemEditsInActions() throws {

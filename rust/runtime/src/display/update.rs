@@ -1,5 +1,5 @@
-use super::effects::Effects;
-use super::list::inset;
+use super::effects::{Effects, MaskKind};
+use super::list::{empty, inset};
 use super::motion::{Paces, Stage, Track};
 use super::paint::Paint;
 use crate::hashing::Map;
@@ -30,6 +30,7 @@ struct Slide {
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Scrolled {
+    pub inside: bool,
     pub moved: bool,
     pub carry: [f64; 2],
     pub slide: [f64; 2],
@@ -128,7 +129,7 @@ impl PageLayout {
         let updates = &mut self.movers.updates;
         updates.offsets.push((e, offset));
         let last = updates.last_offsets.iter().find(|last| last.0 == e);
-        updates.scrolled = Scrolled { moved: last.is_some_and(|last| last.1 != offset), ..Scrolled::default() };
+        updates.scrolled = Scrolled { inside: true, moved: last.is_some_and(|last| last.1 != offset), ..Scrolled::default() };
         if updates.shifts.is_empty() && updates.slides.is_empty() {
             return false;
         }
@@ -234,9 +235,11 @@ impl PageLayout {
 
     fn was_shown(&self, e: u32) -> bool {
         let tree = &self.layout.tree;
+        let ring = tree.n(e).kind == Kind::InfiniteProgress && empty(tree.n(e).frame);
         let mut at = e;
         while at != NIL {
             if self.was_hidden(at)
+                || ring && at != e && empty(tree.n(at).frame) && self.mask_operand(at).is_some_and(|mask| mask.kind() == MaskKind::Content)
                 || at != e && !self.matching.matches_views
                     && self.entrances.pose(at).is_some_and(|pose| pose.opacity <= super::scene::UNSEEN)
             {
@@ -250,10 +253,10 @@ impl PageLayout {
     pub(crate) fn record(&mut self, e: u32, owns: bool) {
         let node = self.layout.tree.n(e);
         let (kind, frame) = (node.kind, node.frame);
-        if kind.transparent() || frame == Frame::default() || !self.was_shown(e) {
+        let effects = self.effects.get(&e).map(AsRef::as_ref);
+        if kind.transparent() || frame == Frame::default() && effects.and_then(Effects::ring).is_none() || !self.was_shown(e) {
             return;
         }
-        let effects = self.effects.get(&e).map(AsRef::as_ref);
         let owns = owns || effects.is_some_and(|fx| fx.motions.is_some());
         if !self.movers.motions.contains_key(&e) {
             let layer = self.layer(e, frame);

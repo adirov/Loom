@@ -1,10 +1,10 @@
 import Foundation
 
-public enum LoomFingerReach {
-    case scrolls
-    case pressesAtOnce
-    case dragsAtOnce
-    case dragsAfterHold
+public enum LoomFingerReach: UInt8 {
+    case scrolls = 0
+    case pressesAtOnce = 1
+    case dragsAtOnce = 2
+    case dragsAfterHold = 3
 
     public init(isInScroll: Bool, isInteractive: @escaping (Element) -> Bool, hit: ((Element) -> Bool) -> Element?) {
         let control = hit(isInteractive)
@@ -33,20 +33,8 @@ public enum LoomHostPointerButtons {
 
     public static func followMouse(kind: UInt32, button: UInt32) {
         switch kind {
-        case 1:
-            switch button {
-            case 0: pressed |= 1
-            case 1: pressed |= 2
-            case 2: pressed |= 4
-            default: break
-            }
-        case 2:
-            switch button {
-            case 0: pressed &= ~1
-            case 1: pressed &= ~2
-            case 2: pressed &= ~4
-            default: break
-            }
+        case 1 where button < 3: pressed |= 1 << button
+        case 2 where button < 3: pressed &= ~(1 << button)
         case 0 where button == 0, 4:
             pressed = 0
         default:

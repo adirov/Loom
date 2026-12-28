@@ -19,8 +19,9 @@ use loom_runtime::{
         actions::{Actions, Tap},
         batch::{CapturedInstances, Change, Controls, Input as ControlInput, TimedInput},
         input_keys,
-        keyboard::{KeyChord, SHIFT},
+        keyboard::{COMMAND, CONTROL, KeyChord, OPTION, SHIFT},
         page::ControlPage,
+        reorder,
     },
     display::{Display, Grid, Stage, Theme},
     document::decode,
@@ -28,7 +29,7 @@ use loom_runtime::{
     host::{Binding, Effect, Kind},
     identity::InstanceId,
     journal::Recording,
-    layout::tree::Kind as LayoutKind,
+    layout::tree::{Kind as LayoutKind, NIL},
     model::{Frame, SlotId, Trust},
     session::{EvaluatedProperty, Event, Input, Instance, Session},
 };
@@ -984,33 +985,180 @@ impl Screen<'_> {
         self.controls(ControlInput::Focus(Some(i as u32)))
             .map(|_| ())
     }
+    fn focused_field(&self) -> Option<(usize, LayoutKind)> {
+        let index = self.focused()?;
+        let kind = LayoutKind::from_code(self.runtime.instances().get(index)?.kind)?;
+        kind.is_input().then_some((index, kind))
+    }
+
+    fn field_id(&self, index: usize) -> Option<String> {
+        self.ancestors(index).find_map(|i| {
+            let value = self.property(i, PropKey::Id)?;
+            let id = value.as_str()?;
+            (!id.is_empty()).then(|| id.to_owned())
+        })
+    }
+
+    fn offers_handler(&mut self, name: &str, args: &[Input<'_>]) -> Result<bool, String> {
+        let Some(h) = self.doc.handlers.iter().find(|h| &*h.name == name) else {
+            return Ok(false);
+        };
+        let taken = if self.journal.is_some() {
+            args.len()
+        } else {
+            h.parameters
+        };
+        self.runtime
+            .step(&[Event::Handler(name, &args[..taken.min(args.len())])])
+            .map_err(|e| error(self.doc, e))?;
+        let passed = self.runtime.effects().iter().any(|effect| {
+            matches!(
+                effect,
+                Effect::Action { function, .. }
+                    if self
+                        .doc
+                        .functions
+                        .get(*function as usize)
+                        .is_some_and(|name| &**name == "ui.pass")
+            )
+        });
+        self.record()?;
+        self.advance(0.)?;
+        Ok(!passed)
+    }
+
+    fn offers_key(
+        &mut self,
+        name: &str,
+        field: Option<(usize, LayoutKind)>,
+        send: bool,
+        modifiers: &[Input<'_>],
+    ) -> Result<bool, String> {
+        if let Some((index, kind)) = field
+            && matches!(
+                kind,
+                LayoutKind::TextField | LayoutKind::SearchField | LayoutKind::KeyEntry
+            )
+            && let Some(id) = self.field_id(index)
+            && self.offers_handler(
+                "fieldKey",
+                &[
+                    Input::Text(name),
+                    Input::Text(&id),
+                    Input::Bool(send),
+                    Input::List(modifiers),
+                ],
+            )?
+        {
+            return Ok(true);
+        }
+        self.offers_handler(
+            "key",
+            &[
+                Input::Text(name),
+                Input::List(modifiers),
+                Input::Bool(false),
+            ],
+        )
+    }
+
+    fn takes_shortcut(
+        &mut self,
+        chord: &KeyChord,
+        field: Option<(usize, LayoutKind)>,
+        modifiers: &[Input<'_>],
+    ) -> Result<bool, String> {
+        if chord.modifiers & CONTROL == 0 || chord.modifiers & (OPTION | COMMAND) != 0 {
+            return Ok(false);
+        }
+        let name = chord.key.as_str();
+        if name.len() != 1 || !name.as_bytes()[0].is_ascii_alphanumeric() {
+            return Ok(false);
+        }
+        if field.is_some() && matches!(name, "a" | "c" | "x" | "z") {
+            return Ok(false);
+        }
+        let alias = (chord.modifiers & SHIFT == 0).then(|| match name {
+            "f" => Some("search".to_owned()),
+            s if "rt0123456789".contains(s) => Some(format!("cmd{}", s.to_ascii_uppercase())),
+            _ => None,
+        });
+        for candidate in alias.flatten().as_deref().into_iter().chain([name]) {
+            if self.offers_key(candidate, field, false, modifiers)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     pub(super) fn key(&mut self, key: &str) -> Result<(), String> {
         let chord = KeyChord::parse(key).ok_or_else(|| format!("unsupported key {key}"))?;
+        let modifiers = input_keys::modifier_names(chord.modifiers)
+            .map(Input::Text)
+            .collect::<Vec<_>>();
+        let field = self.focused_field();
+        if self.takes_shortcut(&chord, field, &modifiers)? {
+            return Ok(());
+        }
+        let nav = input_keys::navigation(chord.code);
+        if let Some((index, kind)) = field {
+            if matches!(
+                kind,
+                LayoutKind::TextField | LayoutKind::SearchField | LayoutKind::KeyEntry
+            ) && self.doc.handlers.iter().any(|h| &*h.name == "fieldKey")
+                && let Some(field_key) = if chord.code == 48 {
+                    Some("tab")
+                } else {
+                    nav.filter(|&name| name != "space")
+                }
+                && self.field_id(index).is_some()
+            {
+                let send = matches!(chord.code, 36 | 76)
+                    && (chord.modifiers & (SHIFT | OPTION) == 0 || chord.modifiers & CONTROL != 0);
+                if self.offers_key(field_key, field, send, &modifiers)? {
+                    return Ok(());
+                }
+            }
+            if chord.code == 48 {
+                if kind == LayoutKind::CodeField {
+                    return Ok(());
+                }
+                return self
+                    .controls(ControlInput::Traverse {
+                        forward: chord.modifiers & SHIFT == 0,
+                    })
+                    .map(|_| ());
+            }
+            let Some(name) = nav else {
+                return Ok(());
+            };
+            return self.controls(ControlInput::Key(name)).map(|_| ());
+        }
         if chord.code == 48 {
+            if self.doc.functions.iter().any(|f| &**f == "ui.pass")
+                && self.offers_handler(
+                    "key",
+                    &[Input::Text("tab"), Input::List(&modifiers), Input::Bool(false)],
+                )?
+            {
+                return Ok(());
+            }
             return self
                 .controls(ControlInput::Traverse {
                     forward: chord.modifiers & SHIFT == 0,
                 })
                 .map(|_| ());
         }
-        let Some(name) = input_keys::navigation(chord.code) else {
+        let Some(name) = nav else {
             return Ok(());
         };
         if self.focused().is_some() && self.controls(ControlInput::Key(name))? {
             return Ok(());
         }
-        if let Some(h) = self.doc.handlers.iter().find(|h| &*h.name == "key") {
-            let modifiers = input_keys::modifier_names(chord.modifiers)
-                .map(Input::Text)
-                .collect::<Vec<_>>();
-            let args = [
-                Input::Text(name),
-                Input::List(&modifiers),
-                Input::Bool(false),
-            ];
-            let taken = if self.journal.is_some() { args.len() } else { h.parameters };
-            self.step(&[Event::Handler("key", &args[..taken.min(args.len())])])?;
-        }
+        let _ = self.offers_handler(
+            "key",
+            &[Input::Text(name), Input::List(&modifiers), Input::Bool(false)],
+        )?;
         Ok(())
     }
 
@@ -1103,14 +1251,85 @@ impl Screen<'_> {
         self.runtime.instances()[index].parent.map(|i| i as usize)
     }
     pub(super) fn reorder(&self, i: usize) -> Option<(usize, u32)> {
-        let row = self
-            .ancestors(i)
-            .find_map(|n| self.runtime.instances()[n].row_index)?;
-        let owner = self.ancestors(i).find(|&n| {
-            self.prop(n, PropKey::OnMove)
-                .is_some_and(|p| p.action.is_some())
-        })?;
-        Some((owner, row))
+        let (owner, row) = self.reorderable_row(i)?;
+        Some((owner, self.runtime.instances()[row].row_index?))
+    }
+    fn reorderable_row(&self, i: usize) -> Option<(usize, usize)> {
+        let instances = self.runtime.instances();
+        let mut row = i;
+        while let Some(parent) = instances[row].parent {
+            let parent = parent as usize;
+            if reorder::row_group(instances[row].kind, instances[parent].kind)
+                && self
+                    .prop(parent, PropKey::OnMove)
+                    .is_some_and(|p| p.action.is_some())
+            {
+                return Some((parent, row));
+            }
+            row = parent;
+        }
+        None
+    }
+    fn is_movable_element(&self, e: u32) -> bool {
+        let page = &self.viewport.page;
+        let tree = &page.layout.tree;
+        if page
+            .instance(e)
+            .is_some_and(|inst| self.flag(inst as usize, PropKey::MoveDisabled))
+        {
+            return false;
+        }
+        tree.children(e).iter().all(|&child| {
+            if reorder::descends(tree.n(child).kind) {
+                self.is_movable_element(child)
+            } else {
+                !page
+                    .instance(child)
+                    .is_some_and(|inst| self.flag(inst as usize, PropKey::MoveDisabled))
+            }
+        })
+    }
+    fn movable_range(&self, owner: usize, from: usize) -> Option<std::ops::RangeInclusive<usize>> {
+        let e = self.viewport.page.element(owner)?;
+        let tree = &self.viewport.page.layout.tree;
+        let lazy = tree.is_lazy(e).then(|| tree.rows(e));
+        let rows = lazy.map_or(tree.children(e), |rows| &rows.elements);
+        let headers = lazy.map(|rows| rows.headers.as_slice());
+        reorder::movable_range(from, rows.len(), usize::MAX, headers, |index| {
+            let row = rows.get(index).copied().filter(|&row| row != NIL)?;
+            Some(self.is_movable_element(row))
+        })
+    }
+    pub(super) fn move_row(&mut self, i: usize, id: &str, index: i64) -> Result<(), String> {
+        if self.ancestors(i).any(|p| self.flag(p, PropKey::Busy)) {
+            return Err(format!("cannot move #{id}: it is busy"));
+        }
+        let Some((owner, row)) = self.reorderable_row(i) else {
+            return Err(format!(
+                "cannot move #{id}: neither it nor a row around it is in a loop with .onMove {{ … }}"
+            ));
+        };
+        let Some(from) = self.runtime.instances()[row].row_index else {
+            return Err(format!(
+                "cannot move #{id}: its row is not realised; scroll(…) to it first"
+            ));
+        };
+        let Some(range) = self.movable_range(owner, from as usize) else {
+            return Err(format!(
+                "cannot move #{id}: its row cannot move (.moveDisabled)"
+            ));
+        };
+        if !usize::try_from(index).is_ok_and(|target| range.contains(&target)) {
+            return Err(format!(
+                "cannot move #{id}: index {index} is outside {}…{}, where its row can move",
+                range.start(),
+                range.end()
+            ));
+        }
+        if index == from as i64 {
+            return Ok(());
+        }
+        self.activate(owner, PropKey::OnMove, &[Value::Int(from as i64), Value::Int(index)])
     }
     pub(super) fn control_value(&self, i: usize) -> Value {
         self.property(i, PropKey::Binding)

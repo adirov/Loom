@@ -5,7 +5,6 @@ public enum LoomComponentContracts {
     public static let maximumBuiltInUses = 2
     public static let probeSteps = 1_000
 
-    #if LOOM_NO_SWIFT_ENGINE
     public static func implementation(_ source: String, contract definition: String, base: String) throws -> String {
         try CompilerReply.text(["operation": "implementation", "source": source, "definition": definition, "base": base])
     }
@@ -13,105 +12,6 @@ public enum LoomComponentContracts {
     private static func bindings(_ sample: String) throws -> [String] {
         try CompilerReply.request(["operation": "bindings", "source": sample]).bindings ?? []
     }
-    #else
-    static func parseReplacement(_ source: String, matching definition: String, openBrace: ([Token]) -> Int?,
-                                 signatureError: String, componentError: String) throws -> (baseTokens: [Token], proposedTokens: [Token], component: ComponentAST) {
-        var original = Lexer(definition), proposed = Lexer(source)
-        let baseTokens = try original.tokens(), proposedTokens = try proposed.tokens()
-        guard let end = openBrace(baseTokens), end < proposedTokens.count,
-              zip(baseTokens[...end], proposedTokens[...end]).allSatisfy({ $0.kind == $1.kind }) else {
-            throw failure(signatureError)
-        }
-        var parser = Parser(proposedTokens)
-        let file = try parser.file()
-        guard file.components.count == 1, let component = file.components.values.first,
-              file.roots.isEmpty, file.imports.isEmpty, file.moduleImports.isEmpty, file.title.isEmpty,
-              file.types.isEmpty, file.state.isEmpty, file.meta.isEmpty, file.shaders.isEmpty, file.handlers.isEmpty,
-              file.functions.isEmpty, file.actionFunctions.isEmpty, file.gameAssets.isEmpty, file.voxels.isEmpty, file.sources.isEmpty else {
-            throw failure(componentError)
-        }
-        return (baseTokens, proposedTokens, component)
-    }
-
-    public static func implementation(_ source: String, contract definition: String, base: String) throws -> String {
-        let (baseTokens, proposedTokens, component) = try parseReplacement(
-            source, matching: definition, openBrace: { Self.bodyBraceIndices(in: $0)?.open },
-            signatureError: "Keep the contract's parameters and defaults exactly",
-            componentError: "Write exactly one component: no state, on, func, import, meta or root views")
-        var contractParser = Parser(baseTokens)
-        let single = try contractParser.file().components.values.first.map { Self.isSingleView($0.body) } ?? false
-        if single && !Self.isSingleView(component.body) {
-            throw failure("Keep one root view, as the built-in \(component.name) has: callers put modifiers on it")
-        }
-        guard let body = Self.body(of: base) else { throw failure("Invalid base component") }
-        let uses = Self.builtInCalls(proposedTokens, in: source)
-        guard uses.count <= maximumBuiltInUses else { throw failure("Use BuiltIn() at most \(maximumBuiltInUses) times") }
-        var text = source
-        if single, uses.count == 1, let range = uses.first, let root = component.body.last,
-           case .call("BuiltIn", _, nil, nil, _, _) = root {
-            text.replaceSubrange(range, with: body + "\n")
-            return text
-        }
-        for range in uses.reversed() {
-            text.replaceSubrange(range, with: "Group {\n" + body + "\n}")
-        }
-        return text
-    }
-
-    static func isSingleView(_ body: [ViewAST]) -> Bool {
-        let roots = body.filter { if case .local = $0 { return false }; return true }
-        guard roots.count == 1, case let .call(name, _, _, _, _, _) = roots[0] else { return false }
-        return name != "Group"
-    }
-
-    static func body(of definition: String) -> String? {
-        var lexer = Lexer(definition)
-        guard let tokens = try? lexer.tokens(), let braces = bodyBraceIndices(in: tokens) else { return nil }
-        let start = String.Index(utf16Offset: tokens[braces.open].end, in: definition)
-        let end = String.Index(utf16Offset: tokens[braces.close].loc.offset, in: definition)
-        guard start <= end else { return nil }
-        return String(definition[start..<end])
-    }
-
-    static func bodyBraceIndices(in tokens: [Token]) -> (open: Int, close: Int)? {
-        var depth = 0
-        var open: Int?
-        for (index, token) in tokens.enumerated() {
-            guard case let .symbol(mark) = token.kind, open == nil || mark == "{" || mark == "}" else { continue }
-            if ["(", "[", "{"].contains(mark) {
-                if mark == "{", open == nil, depth == 0 { open = index }
-                depth += 1
-            } else if [")", "]", "}"].contains(mark) {
-                guard depth > 0 else { return nil }
-                depth -= 1
-                if let open, depth == 0 { return (open, index) }
-            }
-        }
-        return nil
-    }
-
-    static func builtInCalls(_ tokens: [Token], in source: String) -> [Range<String.Index>] {
-        var ranges: [Range<String.Index>] = []
-        for i in tokens.indices.dropLast(2) where tokens[i].kind == .ident("BuiltIn") {
-            guard tokens[i + 1].kind == .symbol("("), tokens[i + 2].kind == .symbol(")") else { continue }
-            let start = String.Index(utf16Offset: tokens[i].loc.offset, in: source)
-            let end = String.Index(utf16Offset: tokens[i + 2].end, in: source)
-            ranges.append(start..<end)
-            if ranges.count > maximumBuiltInUses { break }
-        }
-        return ranges
-    }
-
-    private static func bindings(_ sample: String) throws -> [String] {
-        guard sample.contains("$") else { return [] }
-        var lexer = Lexer(sample), seen = Set<String>()
-        let tokens = try lexer.tokens()
-        return zip(tokens, tokens.dropFirst()).compactMap { token, next in
-            guard token.kind == .symbol("$"), case let .ident(name) = next.kind, seen.insert(name).inserted else { return nil }
-            return name
-        }
-    }
-    #endif
 
     public static func probe(_ contract: LoomComponentContract) throws -> (String, [StateSlot]) {
         let names = try bindings(contract.sample)

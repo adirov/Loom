@@ -937,7 +937,7 @@ public struct Document: Hashable {
 
     public init(title: String = "", state: [StateSlot] = [], exprs: [Expr] = [], actions: [Action] = [], nodes: [Node] = [], root: Int32 = 0, functions: [String] = [], handlers: [Handler] = [], sources: [Source] = [], meta: LoomRecord = LoomRecord(), vectors: [LoomVector] = []) {
         var linked = exprs
-        Expr.link(&linked, shownBy: nodes)
+        Expr.link(&linked)
         self.init(title: title, state: state, linked: linked, actions: actions, nodes: nodes, root: root, functions: functions, handlers: handlers, sources: sources, meta: meta, vectors: vectors)
     }
 

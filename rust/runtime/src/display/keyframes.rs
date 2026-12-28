@@ -175,7 +175,7 @@ impl TextReveal {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Keyframes {
     options: KeyframeOptions,
     numbers: Box<[Numbers]>,
@@ -565,16 +565,29 @@ pub(crate) struct Playing {
     media_offset: f64,
     is_over: bool,
     has_line: bool,
+    has_dash: bool,
 }
 
 impl Playing {
-    pub fn new(source: &Arc<Keyframes>, has_line: bool, now: f64, media_offset: f64, local: impl Fn(f64) -> f64) -> Self {
+    pub(super) fn tween(channel: Channel, values: [f64; 2], start: f64, options: KeyframeOptions) -> Self {
+        let segments = Segments::new(2, &options, None);
+        let peak = values[0].abs().max(values[1].abs());
+        let source = Arc::new(Keyframes {
+            numbers: Box::new([Numbers { channel, values: values.into(), segments, peak }]),
+            options,
+            only_numbers: true,
+            ..Keyframes::default()
+        });
+        Self::new(&source, channel.is_line(), channel == Channel::DashPhase, start, 0., |t| t)
+    }
+
+    pub fn new(source: &Arc<Keyframes>, has_line: bool, has_dash: bool, now: f64, media_offset: f64, local: impl Fn(f64) -> f64) -> Self {
         let clock = KeyframeClock::new(&source.options, now, media_offset, local);
-        Self { source: source.clone(), clock, media_offset, is_over: false, has_line }
+        Self { source: source.clone(), clock, media_offset, is_over: false, has_line, has_dash }
     }
 
     fn plays(&self, channel: Channel) -> bool {
-        self.has_line || !channel.is_line()
+        !channel.is_line() || self.has_line && (channel != Channel::DashPhase || self.has_dash)
     }
 
     pub fn move_on(&mut self, by: f64) {
@@ -896,33 +909,7 @@ fn departing_opacity_continues_from_the_captured_phase() {
 #[cfg(test)]
 fn departure_track(channel: Channel) -> Playing {
     let options = KeyframeOptions { duration: 2., repeat_count: 3., ..Default::default() };
-    let track = Arc::new(Keyframes {
-        numbers: Box::new([Numbers {
-            channel,
-            values: vec![1., 0.],
-            peak: 1.,
-            segments: Segments::new(2, &options, None),
-        }]),
-        options,
-        colors: Box::default(),
-        gradients: None,
-        matrices: None,
-        path: None,
-        rect_mask: None,
-        round_mask: None,
-        reveal: None,
-        restart: 0,
-        settle: 0.,
-        letters: None,
-        timeline: None,
-        is_sampled: false,
-        follows: false,
-        keeps_awake: false,
-        is_partial: false,
-        drives_control: false,
-        only_numbers: true,
-    });
-    Playing::new(&track, true, 10., 0., |time| time)
+    Playing::tween(channel, [1., 0.], 10., options)
 }
 
 #[test]

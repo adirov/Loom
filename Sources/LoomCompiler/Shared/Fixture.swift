@@ -28,12 +28,8 @@ public struct LoomFixtureError: Error, CustomStringConvertible {
 }
 
 public struct LoomFixtureExpression {
-    #if LOOM_NO_SWIFT_ENGINE
     let input: [String: Any]
     public let source: String
-    #else
-    let expression: ExprAST
-    #endif
 
     static func describe(_ value: Value) -> String {
         switch value {

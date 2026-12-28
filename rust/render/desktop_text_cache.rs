@@ -3,7 +3,7 @@ use loom_render::{
     Frame,
     list::TextLine,
     page_font::LineHeight,
-    page_text::{KeptText, QuoteBox, TextBackground, TextFastKey, TextLayerKey, TextOutput},
+    page_text::{KeptText, MarkedText, QuoteBox, TextBackground, TextFastKey, TextLayerKey, TextOutput},
     text::{Value, Values},
 };
 use std::{
@@ -81,6 +81,7 @@ pub(super) struct FastSignature {
     natural: bool,
     indents_from_right: bool,
     dims: [u64; 11],
+    marked: Option<MarkedText>,
     reveal: Option<[u64; 3]>,
 }
 
@@ -106,6 +107,7 @@ impl FastSignature {
                 key.color[3].to_bits(),
                 key.uncovered.to_bits(),
             ],
+            marked: key.marked,
             reveal: key.reveal.map(|r| [r.from.to_bits(), r.to.to_bits(), r.progress.to_bits()]),
         }
     }
@@ -121,6 +123,7 @@ impl FastSignature {
             && self.natural == next.natural
             && self.indents_from_right == next.indents_from_right
             && self.dims == next.dims
+            && self.marked == next.marked
             && self.reveal == next.reveal
     }
 }
@@ -444,6 +447,15 @@ fn encode_key(buf: &mut Vec<u8>, key: &TextLayerKey<'_>) -> bool {
         for value in dims {
             push(buf, &value.to_bits().to_le_bytes())?;
         }
+        match fast.marked {
+            None => push(buf, &[0])?,
+            Some(marked) => {
+                push(buf, &[1])?;
+                for value in [marked.from, marked.to, marked.color] {
+                    push(buf, &value.to_le_bytes())?;
+                }
+            }
+        }
         match fast.reveal {
             None => push(buf, &[0])?,
             Some(r) => {
@@ -505,36 +517,75 @@ fn encode_key(buf: &mut Vec<u8>, key: &TextLayerKey<'_>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use loom_render::{Kind, runtime::{Align, TextReveal}};
 
-    fn sample(revision: u64, instance: u32) -> FastSignature {
-        FastSignature {
-            session_revision: revision,
+    fn key(session_revision: u64, instance: u32) -> TextFastKey {
+        let frame = Frame { x: 0., y: 0., width: 100., height: 20. };
+        TextFastKey {
+            command: 0,
+            identity: Default::default(),
+            element: 0,
             instance,
-            kind: 2,
-            alignment: 0,
+            kind: Kind::Text as u8,
+            session_revision,
+            reused_row: false,
+            frame,
+            local: frame,
+            inner: frame,
+            color: [0., 0., 0., 1.],
+            alignment: Align::Start,
             natural: false,
             indents_from_right: false,
-            dims: [100, 20, 0, 0, 100, 20, 0, 0, 0, 1, 0],
+            uncovered: 0.,
+            marked: None,
             reveal: None,
         }
     }
 
     #[test]
     fn fast_signature_matches_reused_row_only_on_single_step_rearrangement() {
-        let prev = sample(10, 42);
-        let same = sample(10, 42);
-        let shifted = sample(11, 35);
-        let skipped = sample(12, 35);
-        let mut resized = sample(11, 35);
-        resized.dims[0] = 120;
-        let mut revealed = sample(11, 35);
-        revealed.reveal = Some([0_f64.to_bits(), 10_f64.to_bits(), 0.5_f64.to_bits()]);
+        let original = key(10, 42);
+        let shifted = key(11, 35);
+        let skipped = key(12, 35);
+        let mut resized = shifted;
+        resized.frame.width = 120.;
+        let mut revealed = shifted;
+        revealed.reveal = Some(TextReveal { from: 0., to: 10., progress: 0.5 });
 
-        assert!(prev.matches(&same, false));
-        assert!(prev.matches(&shifted, true));
-        assert!(!prev.matches(&shifted, false));
-        assert!(!prev.matches(&skipped, true));
-        assert!(!prev.matches(&resized, true));
-        assert!(!prev.matches(&revealed, true));
+        let prev = FastSignature::of(&original);
+        assert!(prev.matches(&FastSignature::of(&original), false));
+        assert!(prev.matches(&FastSignature::of(&shifted), true));
+        assert!(!prev.matches(&FastSignature::of(&shifted), false));
+        assert!(!prev.matches(&FastSignature::of(&skipped), true));
+        assert!(!prev.matches(&FastSignature::of(&resized), true));
+        assert!(!prev.matches(&FastSignature::of(&revealed), true));
+    }
+
+    #[test]
+    fn fast_signature_reuses_only_equal_marked_text() {
+        let current = key(10, 42);
+        let reused = TextFastKey { reused_row: true, ..key(11, 35) };
+        let mark = MarkedText { from: 2, to: 5, color: 0x2848_68ff };
+        let cases = [
+            (None, None),
+            (None, Some(mark)),
+            (Some(mark), Some(mark)),
+            (Some(mark), None),
+            (Some(mark), Some(MarkedText { from: 3, ..mark })),
+            (Some(mark), Some(MarkedText { to: 6, ..mark })),
+            (Some(mark), Some(MarkedText { color: 0x4868_88ff, ..mark })),
+        ];
+        for (before, marked) in cases {
+            let previous = FastSignature::of(&TextFastKey { marked: before, ..current });
+            for base in [current, reused] {
+                let next = FastSignature::of(&TextFastKey { marked, ..base });
+                assert_eq!(
+                    previous.matches(&next, base.reused_row),
+                    before == marked,
+                    "marked text {before:?} -> {marked:?}, reused row: {}",
+                    base.reused_row,
+                );
+            }
+        }
     }
 }

@@ -200,34 +200,37 @@ impl PageLayout {
             return Ok(());
         }
         let shape = Some(self.shape());
-        let refresh = self.load_more.source_shape.take() != shape;
-        let mut indices = std::mem::take(&mut self.load_more.indices);
+        let source = |index: usize| {
+            let properties = session.instances()[index].properties.slice(session.properties()).unwrap_or_default();
+            properties.iter().rev().find(|p| p.key == LOAD_MORE).map(|p| p.value)
+        };
+        if self.load_more.source_shape != shape {
+            self.load_more.indices.clear();
+            self.load_more.indices.extend((0..session.instances().len()).filter(|&i| source(i).is_some()));
+            self.load_more.source_shape = shape;
+        }
         let mut found = Vec::new();
         let mut offers = Vec::new();
-        let mut visit = |index: usize| -> Result<bool> {
-            let node = &session.instances()[index];
-            let properties = node.properties.slice(session.properties()).unwrap_or_default();
-            let Some(property) = properties.iter().rev().find(|property| property.key == LOAD_MORE) else { return Ok(false) };
-            let Some(element) = self.element(index).filter(|_| property.value != Value::Null) else { return Ok(true) };
-            let Some(scroll) = self.loading_scroll(element) else { return Ok(true) };
-            found.push((node.identity, self.identity(scroll)));
-            offers.push((element, scroll, Offer::read(session.values(), property.value)?));
-            Ok(true)
-        };
-        if refresh {
-            indices.clear();
-            for index in 0..session.instances().len() {
-                if visit(index)? {
-                    indices.push(index);
-                }
+        for &index in &self.load_more.indices {
+            let Some(value) = source(index).filter(|v| *v != Value::Null) else { continue };
+            let Some(element) = self.element(index) else { continue };
+            let Some(scroll) = self.loading_scroll(element) else { continue };
+            let node = session.instances()[index].identity;
+            let id = self.identity(scroll);
+            let offer = Offer::read(session.values(), value)?;
+            if self.load_more.indices.len() == 1 && let Some(offer) = &offer
+                && offer.id.is_none() && !offer.loading
+                && let [target] = self.load_more.targets.as_slice()
+                && target.id == node && target.scroll == id && target.token == Some(offer.token)
+                && let [source] = self.load_more.scrolls.as_slice()
+                && source.id == id && source.gate.in_flight.is_none() && !source.gate.saw_loading
+                && self.remaining(scroll) > offer.threshold
+            {
+                return Ok(());
             }
-        } else {
-            for &index in &indices {
-                visit(index)?;
-            }
+            found.push((node, id));
+            offers.push((element, scroll, offer));
         }
-        self.load_more.source_shape = shape;
-        self.load_more.indices = indices;
         let mut tracker = std::mem::take(&mut self.load_more);
         if !found.iter().copied().eq(tracker.targets.iter().map(|target| (target.id, target.scroll))) {
             tracker.settle(found);

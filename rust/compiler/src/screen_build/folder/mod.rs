@@ -87,8 +87,8 @@ fn prepare(source: &Path, output: &Path, cache: &Path, identity: &str, names: &[
         files::remove(cache)?;
     }
     files::remove(output)?;
-    fs::create_dir_all(output)?;
-    fs::create_dir_all(cache)?;
+    files::settled(|| fs::create_dir_all(output))?;
+    files::settled(|| fs::create_dir_all(cache))?;
     files::write(&identity_file, identity.as_bytes())?;
     for name in names {
         files::copy(&source.join(name), &output.join(name))?;

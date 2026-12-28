@@ -106,9 +106,16 @@ final class InfiniteRingTests: XCTestCase {
 
     func testARingRunsOnTheClockOfItsView() throws {
         XCTAssertEqual(try stage(ring("nil") + ".speed(0.5)").shot(0, 1.2), try stage(ring("nil")).shot(0, 0.6))
-        let copies = try stage("ZStack { \(ring("nil", width: 50, height: 50)) }.replicate(count: 2, x: 50, delay: 0.5)").shot(0, 1.4)
+        let source = "ZStack { \(ring("nil", width: 50, height: 50)).beginTime(1) }.replicate(count: 2, x: 50, delay: 0.5)"
+        let copies = try stage(source).shot(0, 2.4)
         check(try arc(copies, center: CGPoint(x: 25, y: 25), radius: 21), 263, 286.2, "the first", within: 5)
         check(try arc(copies, center: CGPoint(x: 75, y: 25), radius: 21), 69, 194.9, "the second, half a second later", within: 5)
+        let paused = try stage(source)
+        paused.painter.animations.pausedLoops = { { _ in true } }
+        let held = try stage(source).shot(0, 1.708)
+        for time in [0, 0.5, 2] { XCTAssertEqual(try paused.shot(time), held) }
+        paused.painter.animations.pausedLoops = { nil }
+        XCTAssertEqual(held, try paused.shot(2))
     }
 
     func testAWideRingIsAsWideAsItsFrameAndCutByIt() throws {

@@ -12,7 +12,7 @@ def compare(swift,rust):
         cases.append(["tool","loom_"+name,json.dumps(args)])
     for name in ["list_screens","read_components","version","pending_changes","no_such_tool","read_screen","strings","docs","graph","check"]:
         tool(name)
-    for topic in ["start","start 2","state","search state","bogus","prelude"]:
+    for topic in ["start","start 2","state","search state","bogus","prelude","reference","reference 2"]:
         tool("docs",topic=topic)
     for screen in ["unknown","card","other","new","../bad","components"]:
         tool("read_screen",id=screen)
@@ -24,6 +24,21 @@ def compare(swift,rust):
     for source in ['BadView()', 'VStack {\n    Missing()\n}', 'Text("New")','state title = "Open"\nText(title).id("price")']:
         tool("check",source=source)
         tool("check",id="card",source=source)
+    for screen in ["card","other","new","unknown","../bad"]:
+        tool("check",id=screen)
+    tool("check",source="")
+    tool("check",id="other",source="")
+    tool("check",id="other",source=None)
+    tool("check",id="other",source="",edits=[{"old":"User","new":"Changed"}])
+    fade='Text("Saved").keyframes(opacity: [1, 0], duration: 0.2)'
+    tool("check",source=fade)
+    tool("check",source=fade,fix=True)
+    tool("check",source=fade+"\n"+fade,fix=True)
+    tool("check",source=fade.replace(".keyframes",".opacity(0.5).keyframes"),fix=True)
+    tool("check",id="card",source=fade,fix=True)
+    tool("check",id="other",edits=[{"old":'Text("User")',"new":fade}],fix=True)
+    tool("check",id="other",source='Text("Proposed")',fix=True)
+    tool("check",source="MissingView()",fix=True)
     for edits in [[],[{}],[{"old":"missing"}],[{"old":"title"}],[{"old":"Buy","new":"Sell"}],
                   [{"op":"set","element":"price","parameter":"0","value":"missing"}],
                   [{"op":"removeModifier","element":"no-such-id","modifier":"id"}]]:

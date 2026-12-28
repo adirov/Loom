@@ -1,6 +1,5 @@
 use crate::{
     Record, Value,
-    arguments::Arguments,
     docs::quote,
     files, json,
     profile::Profile,
@@ -265,17 +264,15 @@ fn save(
 }
 
 pub fn command(args: &[String]) -> Result<String, String> {
-    let a = Arguments::parse(
-        "export-profile",
-        args,
-        &["--profile", "--library", "--prelude"],
-        &["--host-prelude"],
-    )?;
-    a.require("export-profile", 1..=1)?;
+    let (dir, options) = args
+        .split_first()
+        .filter(|(dir, _)| !dir.starts_with('-'))
+        .ok_or(loom_compiler::command::USAGE)?;
+    let option = |name: &str| options.windows(2).find(|pair| pair[0] == name).map(|pair| &pair[1]);
     let mut paths = Vec::<PathBuf>::new();
     let mut icons = None;
     let mut name = String::from("Loom");
-    let profile = if let Some(&dir) = a.values.get("--profile") {
+    let profile = if let Some(dir) = option("--profile") {
         let root = Path::new(dir);
         let profile = Profile::load(root).map_err(|e| format!("{dir}: {e}"))?;
         name = profile.name.clone();
@@ -297,9 +294,7 @@ pub fn command(args: &[String]) -> Result<String, String> {
     } else {
         None
     };
-    let prelude = a
-        .values
-        .get("--prelude")
+    let prelude = option("--prelude")
         .map(|path| {
             fs::read_to_string(path).map_err(|_| format!("{path}: cannot read the prelude"))
         })
@@ -307,7 +302,12 @@ pub fn command(args: &[String]) -> Result<String, String> {
     let standard = Libraries::standard();
     let mut libs = BTreeMap::new();
     let base_len = paths.len();
-    paths.extend(a.libraries.into_iter().map(PathBuf::from));
+    paths.extend(
+        options
+            .windows(2)
+            .filter(|pair| pair[0] == "--library")
+            .map(|pair| PathBuf::from(&pair[1])),
+    );
     for (i, path) in paths.iter().enumerate() {
         let raw = if i < base_len {
             read(path)?
@@ -327,7 +327,6 @@ pub fn command(args: &[String]) -> Result<String, String> {
             libs.insert(key.to_owned(), manifest(&raw));
         }
     }
-    let dir = a.words[0];
     save(
         Path::new(dir),
         &name,
@@ -343,7 +342,7 @@ pub fn command(args: &[String]) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{check::Environment, runner::contracts};
+    use crate::{arguments::Arguments, check::Environment, runner::contracts};
 
     #[test]
     fn exported_profile_compiles_with_manifest_and_prelude() {

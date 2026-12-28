@@ -689,7 +689,7 @@ fn content_override(page: &Snapshot<'_, '_>, instance: u32) -> Option<(u16, Valu
 }
 
 fn drawn_on_parent(key: u16) -> bool {
-    matches!(key, KEYFRAMES_KEY | 59 | 75 | 85..=87 | 115 | 177..=180 | 288)
+    matches!(key, KEYFRAMES_KEY | 59 | 75 | 85..=87 | 115 | 135 | 173 | 177..=180 | 288)
 }
 
 pub(crate) fn element_into(page: &Snapshot<'_, '_>, instance: u32, bytes: &mut Vec<u8>) -> Option<()> {
@@ -956,10 +956,12 @@ pub(crate) mod tests {
 
     fn opening() -> Vec<u8> { opening_flags(0) }
 
-    fn opening_flags(flags: i64) -> Vec<u8> {
+    fn opening_flags(flags: i64) -> Vec<u8> { opening_mode(flags, false) }
+
+    fn opening_mode(flags: i64, deferred: bool) -> Vec<u8> {
         let mut w = Writer(b"LPI1".to_vec());
         w.byte(6).unwrap();
-        w.count(5).unwrap();
+        w.count(if deferred { 6 } else { 5 }).unwrap();
         w.byte(6).unwrap();
         w.count(8).unwrap();
         for side in [320., 480., 0., 1., 2.] {
@@ -993,6 +995,9 @@ pub(crate) mod tests {
             w.byte(4).unwrap();
             w.floats(&[part]).unwrap();
         }
+        if deferred {
+            w.byte(2).unwrap();
+        }
         w.0
     }
 
@@ -1006,7 +1011,15 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn hosted_surface(document: &[u8], host: u64, flags: i64) -> u64 {
-        let page = super::super::open_hosted(Some(document), 2, Some(&opening_flags(flags)), Asker::new(host, native));
+        open_document(document, host, &opening_flags(flags))
+    }
+
+    pub(crate) fn deferred_document(document: &[u8], host: u64) -> u64 {
+        open_document(document, host, &opening_mode(0, true))
+    }
+
+    fn open_document(document: &[u8], host: u64, config: &[u8]) -> u64 {
+        let page = super::super::open_hosted(Some(document), 2, Some(config), Asker::new(host, native));
         assert_eq!(page.state, crate::DONE);
         page.id
     }

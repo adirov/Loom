@@ -85,7 +85,7 @@ pub(crate) fn color(raw: &str, current: Option<u32>) -> Option<u32> {
     if v.starts_with('#') {
         return hexadecimal(v);
     }
-    let lower = text::lowercased(v);
+    let lower = v.to_ascii_lowercase();
     match lower.as_str() {
         "currentcolor" => return current,
         "transparent" => return Some(0),
@@ -165,14 +165,22 @@ fn function(name: &str, body: &str) -> Option<u32> {
         3
     };
     let legacy = text::contains_char(body, ',');
+    let decimal = |s: &str| {
+        if let Some(dot) = s.find('.')
+            && !s.as_bytes().get(dot + 1).is_some_and(u8::is_ascii_digit)
+        {
+            return None;
+        }
+        s.parse::<f64>().ok().filter(|n| n.is_finite())
+    };
     let channel = |s: &str, scale: f64| {
         if !legacy && s == "none" {
             return Some(0.0);
         }
         if text::ends_with(s, "%") {
-            return text::finite(&s[..s.len() - 1]).map(|value| value / 100.0 * scale);
+            return decimal(&s[..s.len() - 1]).map(|value| value / 100.0 * scale);
         }
-        text::finite(s)
+        decimal(s)
     };
     let alpha = if length == 4 {
         channel(parts[3], 1.0)?
@@ -187,7 +195,7 @@ fn function(name: &str, body: &str) -> Option<u32> {
         if legacy && !percent {
             return None;
         }
-        text::finite(if percent { &s[..s.len() - 1] } else { s }).map(|value| value / 100.0)
+        decimal(if percent { &s[..s.len() - 1] } else { s }).map(|value| value / 100.0)
     };
     let hue = |s: &str| {
         if !legacy && s == "none" {

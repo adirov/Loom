@@ -1,5 +1,5 @@
 use super::{
-    Effect, Grid, Mixing, Paint, Rgba, Shell, Step, Theme, effects::Fields, infinite::arc_path,
+    Affine, Effect, Grid, Loop, Mixing, Paint, Rgba, Shell, Step, Theme, effects::Fields, infinite::arc_path, keyframes::Channel,
     motion::FRAME, scene::Pen,
 };
 use crate::{
@@ -8,7 +8,7 @@ use crate::{
     values::{Result, Values},
 };
 use super::outline::Tracer;
-use loom_motion::{Content, FlowPath, Glyph, RadialProgress, RadialState, Spin};
+use loom_motion::{Content, FlowPath, Glyph, KeyframeOptions, RadialProgress, RadialState, RingCurve, Spin, Timing};
 use std::sync::Arc;
 use std::f64::consts::{FRAC_PI_2, TAU};
 
@@ -271,7 +271,7 @@ pub(super) fn draw(
         pen.open(Effect::Mix(Mixing::DestinationOut));
         color = [0., 0., 0., 1.];
     }
-    let time = now.unwrap_or_default();
+    let time = now.unwrap_or_else(|| model.horizon());
     let shot = model.frame(time);
     let body = shot.body;
     let inner = model.inner_radius();
@@ -338,8 +338,14 @@ pub(super) fn draw(
             color,
         );
     }
-    let spin = Spin::new(&model.frames(time));
-    if shot.ring_alpha > 0. && shot.progress > 0. && model.ring_radius() > 0. {
+    let spin = now.filter(|_| model.twist).and_then(|_| Spin::new(&model.frames(time)));
+    let native = pen.native_cycle() && now.is_some()
+        && (spin.is_some() || !model.state().force || model.ring().progress_track().is_some());
+    if native && shot.ring_alpha > 0. && model.ring_radius() > 0. {
+        let mut ink = color;
+        ink[3] *= shot.ring_alpha;
+        native_arc(&model, spin, frame, ink, pen);
+    } else if shot.ring_alpha > 0. && shot.progress > 0. && model.ring_radius() > 0. {
         let turn = spin.as_ref().map_or(0., |s| s.angle(time)) - FRAC_PI_2;
         let end = shot.progress * TAU;
         let (start, stop) = if model.clockwise {
@@ -376,9 +382,42 @@ pub(super) fn draw(
         }
         pen.close(level);
     }
-    if now.is_some() && (model.is_animating() || spin.is_some()) {
-        pen.endless(FRAME);
+    if now.is_some() {
+        if model.morph_track().is_some() || model.swap_track().is_some() || model.flow_track().is_some() || model.ring().alpha_track().is_some() {
+            pen.again(FRAME);
+        } else if spin.is_some() || model.ring().progress_track().is_some() {
+            pen.endless(FRAME);
+        }
     }
+}
+
+fn native_arc(model: &RadialProgress, spin: Option<Spin>, frame: Frame, ink: Rgba, pen: &mut Pen<'_>) {
+    let level = pen.level();
+    let center = model.ring_center();
+    if let Some(spin) = spin {
+        let from = spin.from.to_degrees();
+        let options = KeyframeOptions { duration: Spin::TURN, repeat_count: f32::INFINITY, ..Default::default() };
+        let turn = Loop::tween(Channel::Rotation, [from, from + 360.], spin.begin, options);
+        pen.play(turn, [frame.x + center.x, frame.y + center.y]);
+        pen.open(Effect::Transform(Affine::moved(0., 0.)));
+    }
+    let shape = Frame { height: center.y * 2., ..frame };
+    let ring = pen.trace(|tracer| arc_path(shape, model.ring_radius(), -FRAC_PI_2, TAU - FRAC_PI_2, tracer));
+    let progress = if let Some(track) = model.ring().progress_track() {
+        let channel = if model.clockwise { Channel::StrokeEnd } else { Channel::StrokeStart };
+        let timing = match track.curve {
+            RingCurve::EaseOut => Timing::Bezier([1. / 3., 1., 2. / 3., 1.]),
+            _ => Timing::LINEAR,
+        };
+        let options = KeyframeOptions { duration: track.duration, timing, ..Default::default() };
+        pen.play(Loop::tween(channel, [track.from, track.to], track.start + track.delay, options), [0.; 2]);
+        track.to
+    } else {
+        model.ring().shown_progress()
+    };
+    let trim = if model.clockwise { [0., progress] } else { [progress, 1.] };
+    pen.round_trim(frame, ring, model.line_width, ink, Some(trim));
+    pen.close(level);
 }
 
 fn ellipse(frame: Frame, tracer: &mut Tracer<'_>) {

@@ -87,6 +87,11 @@ pub trait PureHost: Sync {
         None
     }
 
+    #[cfg(feature = "probe")]
+    fn observe_call(&self, _name: &str, _values: Values<'_>, _args: &[Value]) -> Result<()> {
+        Ok(())
+    }
+
     fn reply(&self, name: &str, values: Values<'_>, args: &[Value]) -> Result<Option<Input<'_>>>;
 }
 
@@ -402,6 +407,10 @@ impl<'a> Hosts<'a> {
             .get(function as usize)
             .and_then(|id| doc.constants.string(*id))
             .ok_or(Error::InvalidReference)?;
+        #[cfg(feature = "probe")]
+        if let Some(host) = self.environment.as_deref().and_then(|env| env.pure) {
+            host.observe_call(name, Values { constants: &doc.constants, arena }, args)?;
+        }
         if matches!(
             name,
             "p2d.time" | "p2d.tile" | "p2d.controller" | "p2d.body" | "p2d.raycast" | "p2d.pointQuery" | "p2d.regionQuery" | "p2d.shapeCast" | "p2d.boxCast"

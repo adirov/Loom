@@ -112,6 +112,21 @@ impl PureHost for Mocks<'_> {
         self.queries?(query)
     }
 
+    fn observe_call(&self, name: &str, values: Values<'_>, args: &[Runtime]) -> Result<()> {
+        let args = args
+            .iter()
+            .map(|&v| export(values, v).map_err(|_| Error::InvalidReference))
+            .collect::<Result<Vec<_>>>()?;
+        let encoded = encode(&Value::list(args));
+        let mut trace = self.trace.lock().map_err(|_| Error::InvalidReference)?;
+        trace.bytes += name.len() + encoded.len() + 48;
+        if trace.bytes > 16 << 20 {
+            return Err(Error::Limit("mock calls"));
+        }
+        trace.calls.push((name.to_owned(), encoded));
+        Ok(())
+    }
+
     fn reply(&self, name: &str, values: Values<'_>, args: &[Runtime]) -> Result<Option<Input<'_>>> {
         if name == "time.media" && !self.scripts.contains_key(name) {
             static ORIGIN: OnceLock<Instant> = OnceLock::new();
@@ -129,12 +144,6 @@ impl PureHost for Mocks<'_> {
             .collect::<Result<Vec<_>>>()?;
         let mut trace = self.trace.lock().map_err(|_| Error::InvalidReference)?;
         let v = self.script(name, &args, &mut trace).unwrap_or(Input::Null);
-        let encoded = encode(&Value::list(args));
-        trace.bytes += name.len() + encoded.len() + 48;
-        if trace.bytes > 16 << 20 {
-            return Err(Error::Limit("mock calls"));
-        }
-        trace.calls.push((name.to_owned(), encoded));
         let wrapped = ["reply", "replies", "publish"]
             .iter()
             .any(|k| field(v, k).is_some());

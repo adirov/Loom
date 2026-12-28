@@ -497,8 +497,12 @@ pub(super) fn keep_scene_subtree(
     }
     let (loop_base, turn_base, swap_base) = (into.loops.len(), into.turn_origins.len(), into.swaps.table.len());
     let at = |command: usize| command - seen.cmd_first as usize + cmd_base as usize;
-    for (command, known, [x, y]) in &into.last.loops[loops] {
-        into.loops.push((at(*command), known.clone(), [x + dx, y + dy]));
+    for (command, known, pivot) in &into.last.loops[loops] {
+        let pivot = match into.last.commands[*command].step {
+            Step::Group { effect: Effect::Transform(_), .. } => [pivot[0] + dx, pivot[1] + dy],
+            _ => *pivot,
+        };
+        into.loops.push((at(*command), known.clone(), pivot));
     }
     into.turn_origins.extend(turns.iter().map(|&(command, [x, y])| (at(command), [x + dx, y + dy])));
     let nap_base = page.movers.naps.count();

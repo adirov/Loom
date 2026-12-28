@@ -28,6 +28,7 @@ pub struct HostPicture {
     pub has_tint: bool,
     pub is_hosted: bool,
     pub fallback_tint: u32,
+    pub fallback_end: u32,
 }
 
 impl HostPicture {
@@ -549,6 +550,7 @@ impl NamedPictures {
         source: Option<(&Snapshot<'_, '_>, Option<u32>)>,
     ) -> Result<Option<ImageAsset>, Error> {
         self.origin = Origin::Other;
+        request.placeholder_gradient = None;
         if request.name.is_empty() {
             return Ok(None);
         }
@@ -652,6 +654,9 @@ impl NamedPictures {
             } else {
                 if request.bitmap || self.proof_appearance.is_some() || source.is_some_and(|(_, instance)| instance.is_none()) {
                     return Ok(None);
+                }
+                if let Some(top) = missing.placeholder() && missing.fallback_end & 255 != 0 {
+                    request.placeholder_gradient = Some([top, missing.fallback_end]);
                 }
                 return Ok(missing.placeholder().map(|color| ImageAsset {
                     handle: 0,
@@ -841,6 +846,7 @@ mod tests {
             asked: None,
             optional: false,
             bitmap: false,
+            placeholder_gradient: None,
         }
     }
 
@@ -924,6 +930,28 @@ mod tests {
         RESOLVE.set(Some(ready));
         assert!(images.has_arrived());
         assert_eq!(images.resolve(&mut image, 1., None).unwrap().unwrap().handle, 7);
+        RESOLVE.set(previous);
+    }
+
+    #[test]
+    fn an_arriving_picture_clears_the_portrait_gradient() {
+        let _guard = super::super::tests::exclusive();
+        extern "C" fn portrait(_: char_p::Raw, _: char_p::Raw, width: f64, height: f64, _: f64, _: u32) -> HostPicture {
+            HostPicture { width, height, has_tint: true, fallback_tint: 0xff885eff, fallback_end: 0xff516aff, ..Default::default() }
+        }
+        extern "C" fn arrived(_: char_p::Raw, _: char_p::Raw, width: f64, height: f64, _: f64, _: u32) -> HostPicture {
+            HostPicture { id: 9, width, height, ..Default::default() }
+        }
+        let previous = RESOLVE.replace(Some(portrait));
+        let mut images = NamedPictures::default();
+        images.session = loom_image_session();
+        let mut image = request();
+        assert_eq!(images.resolve(&mut image, 1., None).unwrap().unwrap().handle, 0);
+        assert_eq!(image.placeholder_gradient, Some([0xff885eff, 0xff516aff]));
+        RESOLVE.set(Some(arrived));
+        assert!(images.has_arrived());
+        assert_eq!(images.resolve(&mut image, 1., None).unwrap().unwrap().handle, 9);
+        assert_eq!(image.placeholder_gradient, None);
         RESOLVE.set(previous);
     }
 

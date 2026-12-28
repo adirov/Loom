@@ -864,7 +864,7 @@ final class LanguageFeaturesTests: XCTestCase {
             [.double(-0.0), .double(-0.0)],
         ]
         for values in cases {
-            let expected = values.reduce(Value.int(0)) { VM.binary(.add, $0, $1) }
+            let expected = values.reduce(Value.int(0)) { VM.eval(Expr(code: [.local(0), .local(1), .binary(.add)]), slots: [], locals: [$0, $1], env: nil) }
             let actual = VM.call(.sum, [.list(values)], nil)
             if case let .double(number) = expected {
                 guard case let .double(sum) = actual else { return XCTFail("Expected a double") }
@@ -1395,7 +1395,6 @@ final class LanguageFeaturesTests: XCTestCase {
         let prelude = LoomDocCatalog.parsePreludeTable("| `ColorStrip(a:)` | transition `softGrow|softShrink` and trailing text |")
         XCTAssertEqual(prelude["ColorStrip"], "transition `softGrow|softShrink` and trailing text")
     }
-
 
     func testImportedGenericParameterCanShadowModuleType() throws {
         let module = """

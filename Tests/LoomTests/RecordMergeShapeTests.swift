@@ -40,7 +40,7 @@ final class RecordMergeShapeTests: XCTestCase {
                 for (key, value) in fields { expected[key] = value }
                 return .record(LoomRecord(fields))
             }
-            guard case let .record(merged) = VM.standardCall(.mergeRecord, ValueBuffer(arguments), nil) else { return XCTFail("Expected a record") }
+            guard case let .record(merged) = VM.call(.mergeRecord, arguments, nil) else { return XCTFail("Expected a record") }
             XCTAssertEqual(merged.values, expected.sorted { $0.key < $1.key }.map(\.value))
             XCTAssertTrue(merged.shape === LoomShape.of(sorted: expected.keys.sorted()))
         }
@@ -48,7 +48,7 @@ final class RecordMergeShapeTests: XCTestCase {
 
     func testAMergeHoldsAtMost256Fields() {
         func fields(_ range: Range<Int>) -> Value { .record(LoomRecord(Dictionary(uniqueKeysWithValues: range.map { ("field\($0)", Value.int($0)) }))) }
-        func merge(_ arguments: Value...) -> Value { VM.standardCall(.mergeRecord, ValueBuffer(arguments), nil) }
+        func merge(_ arguments: Value...) -> Value { VM.call(.mergeRecord, arguments, nil) }
         XCTAssertEqual(merge(fields(0..<200), fields(100..<256)), fields(0..<256))
         XCTAssertEqual(merge(fields(0..<200), .null, fields(100..<256), fields(0..<3)), fields(0..<256))
         XCTAssertEqual(merge(fields(0..<200), fields(100..<257)), .null)

@@ -2,6 +2,10 @@ import Foundation
 import LoomCore
 import LoomCoreAnimationCA
 
+extension Element {
+    var rowMotionOrigin: CGFloat { contentInsetTop + contentLead - scrollPosition }
+}
+
 extension LoomView: LoomRowMotionHost {
     func captureLayers(of element: Element, in batch: [ObjectIdentifier: [CALayer]]? = nil) -> [CALayer]? {
         guard let page = rustPage, page.isLive else { return nil }
@@ -37,7 +41,13 @@ public extension LoomRowMotion {
         if view.rustDeferredLayout, slide, let scroll = view.firstScroll(),
            var content = drawnTarget(of: scroll, view: view, root: root, presented: presented, shownBy: view.scrollContentLayers(of: scroll)) {
             content.movesTogether = presented && wanted?.isEmpty == true && !content.layers.contains { $0.animation(forKey: positionKey) != nil }
-            content.frame.origin.y += scroll.contentInsetTop + scroll.contentLead - scroll.scrollPosition
+            let origin = scroll.rowMotionOrigin
+            content.frame.origin.y += origin
+            if !presented, !view.rowPinFollowers.isEmpty {
+                content.followSlide = { slide in
+                    for follower in view.rowPinFollowers { follower.view?.plugin(LoomRowPins.self)?.followRows(slide, at: origin) }
+                }
+            }
             targets[ObjectIdentifier(scroll)] = content
         }
         if wanted?.isEmpty == true { return targets }

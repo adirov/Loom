@@ -24,6 +24,7 @@ extension LoomView: LoomAccessibilityHost {
     func offersTextActions(_ e: Element) -> Bool { textBox(e)?.actions.isEmpty == false && LoomTextActionRules.handler(of: e) != nil }
 
     func styledText(_ e: Element) -> LoomAccessibilityText? {
+        if rustDeferredLayout, LoomHostText.id(e.style.spans) != nil { e.textLayout = textBox(e) }
         if let box = e.textLayout as? TextBox, box.key.host != nil { return (box.string, box.links) }
         guard TextSystem.hasMarkup(e) else { return nil }
         let markup = TextSystem.markup(e)

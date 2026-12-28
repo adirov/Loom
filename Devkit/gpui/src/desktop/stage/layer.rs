@@ -247,8 +247,8 @@ fn placed(group: Group, bounds: Bounds<Pixels>) -> Item {
     Item { clip: bounds, shape: Shape::Group(group, bounds), curve: CornerCurve::Circular }
 }
 
-fn sheet(area: Bounds<Pixels>, color: Hsla) -> Item {
-    let shape = Shape::Quad(area, Corners::default(), Fill::Solid(color), Edges::default(), Hsla::transparent_black());
+fn sheet(area: Bounds<Pixels>, fill: Fill) -> Item {
+    let shape = Shape::Quad(area, Corners::default(), fill, Edges::default(), Hsla::transparent_black());
     Item { clip: area, shape, curve: CornerCurve::Circular }
 }
 
@@ -273,7 +273,7 @@ impl Stage {
         true
     }
 
-    fn close(&mut self, opacity: f32, group: impl FnOnce(bool) -> Option<Group>) -> bool {
+    fn close(&mut self, opacity: f32, records_fade: bool, group: impl FnOnce(bool) -> Option<Group>) -> bool {
         let Some(start) = self.layering.fades.pop() else { return false };
         let is_valid = opacity > 0. && opacity <= 1.;
         if start >= self.frame.items.len() {
@@ -291,7 +291,16 @@ impl Stage {
         if let Group::Over(opacity) = group
             && let Some(color) = self.plain(start, &area)
         {
-            self.frame.items.push(sheet(area, Hsla { a: 1. - opacity, ..color }));
+            let color = Hsla { a: 1. - opacity, ..color };
+            let fill = if records_fade && self.clips.last().is_some_and(|outer| {
+                area.left() <= outer.left() || area.top() <= outer.top()
+                    || area.right() >= outer.right() || area.bottom() >= outer.bottom()
+            }) {
+                Fill::FadeSheet { color, children: (self.frame.items.len() - start) as u32 }
+            } else {
+                Fill::Solid(color)
+            };
+            self.frame.items.push(sheet(area, fill));
             return true;
         }
         if !self.keeps_groups() && !(matches!(group, Group::Mix(..)) && self.layers.is_open()) {
@@ -344,16 +353,18 @@ pub fn loom_fade_begin() -> bool {
 
 #[ffi_export]
 pub fn loom_fade_end(opacity: f32) -> bool {
-    stage(|s| {
-        s.close(opacity, |overlaps| overlaps.then_some(Group::Over(opacity)))
-    })
+    fade_end(opacity, false)
+}
+
+pub(super) fn fade_end(opacity: f32, records_fade: bool) -> bool {
+    stage(|s| s.close(opacity, records_fade, |overlaps| overlaps.then_some(Group::Over(opacity))))
 }
 
 #[ffi_export]
 pub fn loom_mix_end(mode: u32, linear: bool, opacity: f32) -> bool {
     stage(|s| {
         let blend = Blend::new(mode, linear);
-        s.close(opacity, |_| blend.map(|blend| Group::Mix(blend, opacity)))
+        s.close(opacity, false, |_| blend.map(|blend| Group::Mix(blend, opacity)))
     })
 }
 
@@ -370,7 +381,7 @@ pub fn loom_cross_end(progress: f32) -> bool {
             let area = whole_pixels(region, s.scale.max(1.));
             let ground = if s.keeps_groups() { s.plain(old, &area) } else { None };
             if let Some(color) = ground {
-                s.frame.items.insert(new, sheet(area, color));
+                s.frame.items.insert(new, sheet(area, Fill::Solid(color)));
                 s.layers.shift(new);
                 s.keep(new, false, region);
                 s.frame.items.push(placed(Group::Over(progress), region));

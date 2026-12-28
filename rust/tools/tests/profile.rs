@@ -51,3 +51,52 @@ ScrollView {
     assert_eq!(refused, "--top takes a positive number");
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn changing_one_progress_value_keeps_the_other_rows_keys_and_heights() {
+    let root = std::env::temp_dir().join(format!("loom-profile-list-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let file = root.join("list.loom");
+    fs::write(
+        &file,
+        r#"
+state rows = []
+func height(row) = row.h ?? floor(row / 4294967296)
+ScrollView {
+    List {
+        for row in rows key (row.k ?? row % 4294967296) {
+            Rect().frame(width: row.p, height: height(row))
+        }.rowHeight(height(row))
+    }
+}.grow()
+"#,
+    )
+    .unwrap();
+    let rows = |progress| {
+        let values = (1..=512).map(|k| {
+            let p = if k == 3 { progress } else { 0 };
+            format!(r#"{{"k":{k},"h":50,"p":{p}}}"#)
+        });
+        format!(r#"{{"rows":[{}]}}"#, values.collect::<Vec<_>>().join(","))
+    };
+    fs::write(
+        root.join("list.mock.json"),
+        format!(
+            r#"{{"scenarios":{{"default":{{"state":{},"update":{}}}}}}}"#,
+            rows(10),
+            rows(20)
+        ),
+    )
+    .unwrap();
+    let output = command(&[file.to_str().unwrap().into(), "--json".into()]).unwrap();
+    fs::remove_dir_all(root).unwrap();
+    let report = json::parse(&output).unwrap();
+    let phases = report.field("functions").as_list().unwrap();
+    let evaluations = |phase: usize| phases[phase].field("evaluations").as_int().unwrap();
+    assert!(evaluations(0) >= 1024);
+    assert!(
+        (1..64).contains(&evaluations(1)),
+        "update evaluated {} expressions",
+        evaluations(1)
+    );
+}

@@ -148,3 +148,17 @@ fn signature_help_falls_back_when_no_active_parameter_is_documented() {
     let summary = |active| popup_summary(&parameters, active, "All");
     assert_eq!([-1, 0, 1, 2].map(summary), ["All", "All", "Second", "All"]);
 }
+
+#[test]
+fn highlighted_prefix_keeps_original_label_boundaries() {
+    for (name, partial, before, after) in [
+        ("Style", "st", "St", "yle"),
+        ("Style", "styleX", "", "Style"),
+        ("e\u{301}tage", "É", "e\u{301}", "tage"),
+        ("x\r\ny", "x\r", "", "x\r\ny"),
+    ] {
+        let row = EditorEntryRow::for_item(&item(name, ItemKind::Field, None), partial);
+        let Title::Completion { matched, remaining, .. } = row.title else { panic!() };
+        assert_eq!((matched.as_str(), remaining.as_str()), (before, after));
+    }
+}

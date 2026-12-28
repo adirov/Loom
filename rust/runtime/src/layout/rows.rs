@@ -448,6 +448,19 @@ impl Rows {
         self.full_grid = uniform && row_start == 0 && !self.headers.is_empty();
     }
 
+    pub(crate) fn covering_rows(&self, clip: crate::model::Frame, origin: f64) -> Option<crate::model::Frame> {
+        let top = clip.y - origin;
+        let bottom = top + clip.height;
+        if clip.height <= 0. || bottom <= self.base || top >= self.total {
+            return None;
+        }
+        let first = self.index_at(top)?;
+        let end = self.offsets.partition_point(|&y| y < bottom);
+        let above = (top - self.offsets[first]).clamp(0., clip.height);
+        let below = (self.offsets.get(end).copied().unwrap_or(self.total) - bottom).clamp(0., clip.height);
+        Some(crate::model::Frame { y: clip.y - above, height: clip.height + above + below, ..clip })
+    }
+
     pub fn index_at(&self, y: f64) -> Option<usize> {
         if self.offsets.is_empty() || self.offsets.len() != self.count() {
             return None;

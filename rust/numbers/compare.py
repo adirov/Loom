@@ -1,51 +1,26 @@
 import argparse
 import itertools
+import lzma
 import os
 import random
 import struct
 import subprocess
-import sys
 from pathlib import Path
 
-parser = argparse.ArgumentParser(description="Give Rust and Swift the same numbers and compare every bit of the 14 operators, the negation and the 10 functions.")
-parser.add_argument("out", type=Path, help="directory for build products and the Swift reference driver")
+parser = argparse.ArgumentParser(description="Compare Rust with the Swift VM answers recorded at ed1267371 for the 14 operators, negation and 10 functions.")
+parser.add_argument("out", type=Path, help="directory for build products and results")
 parser.add_argument("--cases", type=int, default=1_000_000, help="random cases after the table of edges")
-parser.add_argument("--seed", type=int, default=3947)
+parser.add_argument("--seed", type=int, default=3947, choices=[3947])
 args = parser.parse_args()
+if not 0 <= args.cases <= 1_000_000:
+    parser.error("the recording covers up to 1,000,000 random cases")
 out = args.out.resolve()
 out.mkdir(parents=True, exist_ok=True)
 crate = Path(__file__).resolve().parent
-root = crate.parents[1]
 suffix = ".exe" if os.name == "nt" else ""
-swift_program = out / f"swift-reference{suffix}"
 rust_program = out / "target/release/examples" / f"compare{suffix}"
 NAMES = "+ - * / % == != < <= > >= && || ?? negation abs round floor ceil sin cos tan atan2 pow sqrt".split()
 TWO = {*range(14), NAMES.index("atan2"), NAMES.index("pow")}
-
-
-def cargo(*arguments):
-    subprocess.run(["cargo", "build", "--release", "--locked", "-j", "4", *arguments], env=dict(os.environ, CARGO_TARGET_DIR=str(out / "target")), check=True)
-
-
-def build():
-    cargo("--manifest-path", root / "rust/bridge/Cargo.toml")
-    cargo("--manifest-path", crate / "Cargo.toml", "--example", "compare")
-    swiftc = os.environ.get("SWIFTC", "swiftc")
-    flags = ["-O", "-swift-version", "5", "-package-name", "loom", "-module-cache-path", out / "modules", "-I", out, "-I", root / "rust/bridge/include"]
-    if sys.platform == "darwin":
-        found = subprocess.run(["xcrun", "--find", "swiftc"], check=True, capture_output=True, text=True).stdout.strip()
-        flags += ["-Xlinker", "-rpath", "-Xlinker", Path(found).parents[1] / "lib" / "swift-6.2" / "macosx"]
-    system = ["-lntdll", "-luserenv", "-lws2_32", "-ldbghelp"] if os.name == "nt" else []
-    libraries = []
-    for name in ("LoomBridge", "LoomGeometry", "LoomWireBytes", "LoomPortableSIMD", "LoomSIMD", "LoomGame", "LoomCoreAnimation", "LoomCore"):
-        library = out / (f"{name}.lib" if os.name == "nt" else f"lib{name}.a")
-        listing = out / f"{name}.sources"
-        listing.write_text("".join(f'"{path.as_posix()}"\n' for path in sorted((root / "Sources" / name).rglob("*.swift"))))
-        subprocess.run([swiftc, *flags, "-wmo", "-num-threads", "4", "-parse-as-library", "-static", "-emit-library", "-emit-module",
-                        "-module-name", name, "-emit-module-path", out / f"{name}.swiftmodule", f"@{listing}", "-o", library], check=True, cwd=out)
-        libraries.insert(0, library)
-    subprocess.run([swiftc, *flags, crate / "compare.swift", "-module-name", "Reference", "-parse-as-library", *libraries, "-L", out / "target/release", "-lloom_bridge", *system, "-o", swift_program],
-                   check=True, cwd=out)
 
 
 def number(value):
@@ -94,14 +69,16 @@ def cases():
         yield bytes([rng.randrange(len(NAMES))]) + number(a) + number(picked(a))
 
 
-build()
+subprocess.run(["cargo", "build", "--release", "--locked", "-j", "4", "--manifest-path", crate / "Cargo.toml", "--example", "compare"],
+               env=dict(os.environ, CARGO_TARGET_DIR=str(out / "target")), check=True)
 data = b"".join(cases())
 (out / "cases").write_bytes(data)
-answers = []
-for name, program in (("swift", swift_program), ("rust", rust_program)):
-    subprocess.run([program, out / "cases", out / name], check=True)
-    answers.append((out / name).read_bytes())
+subprocess.run([rust_program, out / "cases", out / "rust"], check=True)
 count = len(data) // 19
+recorded = lzma.decompress((crate / "swift-3947.xz").read_bytes())
+if len(recorded) != (count - args.cases + 1_000_000) * 9:
+    raise SystemExit("wrong Swift recording length")
+answers = [recorded[:count * 9], (out / "rust").read_bytes()]
 if not len(answers[0]) == len(answers[1]) == count * 9:
     raise SystemExit(f"{count} cases, {len(answers[0]) // 9} answers of Swift, {len(answers[1]) // 9} of Rust")
 different = [at for at in range(count) if answers[0][at * 9:at * 9 + 9] != answers[1][at * 9:at * 9 + 9]]

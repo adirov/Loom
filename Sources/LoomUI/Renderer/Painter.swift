@@ -2107,9 +2107,13 @@ public final class Painter {
         return turned.turned(turned.t.area(bounds), scale: detail) { canvas, _ in _ = canvas.image(id, bounds, picture: bounds, Radii(), time: time, tint: tint) }
     }
 
+    func selectionInk(of e: Element) -> Ink {
+        glass.keyWindow() ? selectionInk?(e) ?? palette.colors["selection"] ?? palette.ink(.token("accent"), "accent").faded(0.3) : Ink(rgb: 0xaaaaaa)
+    }
+
     private func drawSelection(_ e: Element, _ c: Canvas) {
         guard let selection, selection.element === e else { return }
-        let ink = glass.keyWindow() ? selectionInk?(e) ?? palette.colors["selection"] ?? palette.ink(.token("accent"), "accent").faded(0.3) : Ink(rgb: 0xaaaaaa)
+        let ink = selectionInk(of: e)
         let rects = type.selectable(e).selectionRects(selection.range)
         if let height = rects.map(\.height).min() { c.fill(selection: rects, radius: Double(LoomSelectionShapeModel.radius(lineHeight: height)), ink) }
     }
@@ -2450,20 +2454,16 @@ public final class Painter {
             let hash = name.unicodeScalars.reduce(UInt32(7)) { ($0 &* 31) &+ $1.value }
             let pair = Painter.pairs[Int(hash % UInt32(Painter.pairs.count))]
             let gradient = Gradient(stops: [(0, Ink(rgb: pair.0)), (1, Ink(rgb: pair.1))], angle: 180)
-            guard let mark = name.firstIndex(of: ":"), name.hasPrefix("avatar") else {
-                self = .person(gradient, initials: "")
-                return
-            }
-            self = .person(gradient, initials: name[name.index(after: mark)...].split(separator: " ").prefix(2).compactMap(\.first).map(String.init).joined().uppercased())
+            let label = name.hasPrefix("avatar") ? name.split(separator: ":", maxSplits: 1).dropFirst().first : nil
+            self = .person(gradient, initials: (label ?? "").split(separator: " ").prefix(2).compactMap(\.first).map(String.init).joined().uppercased())
         }
     }
 
     var placeholderTrack: Ink { palette.ink(.token("track"), "track").faded(0.6) }
 
     func stand(_ name: String) -> Stand {
-        guard !isFixture, images.host == nil else { return .empty }
+        guard !isFixture, images.host == nil, !name.hasPrefix(LoomFlightRecord.ghostPrefix) else { return .empty }
         if let known = stands[name] { return known }
-        if name.hasPrefix(LoomFlightRecord.ghostPrefix) { return .empty }
         if stands.count >= 1024 { stands.removeAll() }
         let made = Stand(name)
         stands[name] = made

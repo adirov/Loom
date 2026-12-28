@@ -50,6 +50,21 @@ fn a_mask_counts_the_glass_container_once_and_keeps_both_shapes_in_the_stencil()
 }
 
 #[test]
+fn a_mask_counts_a_wallpaper_and_its_pattern_as_one_layer() {
+    let paper = r##"Rect().gradient(type: "wallpaper", colors: ["#ff0000", "#0000ff"], pattern: "pattern", patternSize: [40, 40]).frame(width: 100, height: 100)"##;
+    let shape = r##"Rect().fill("#000000").frame(width: 60, height: 60)"##;
+    for (content, mask, expected) in [(paper, shape, [1, 2]), (paper, "Spacer()", [1, 1]), (shape, paper, [1, 2]), (paper, paper, [1, 2])] {
+        let tree = collect(&format!("ZStack {{ {content}.mask {{ {mask} }} }}"));
+        let node = |id| &tree.nodes.iter().find(|n| n.0 == id).unwrap().1;
+        let masked = &tree.nodes.iter().find(|(_, n)| n.style.kind == 19).unwrap().1;
+        assert_eq!([masked.style.args[0] as usize, masked.children.len()], expected, "{content} {mask}");
+        assert_eq!(node(masked.children[0]).style.kind, if content == paper { 42 } else { 28 });
+        let patterns = tree.nodes.iter().filter(|(_, n)| n.style.kind == 42).map(|(_, n)| n.children.len()).collect::<Vec<_>>();
+        assert_eq!(patterns, vec![1; [content, mask].iter().filter(|&&part| part == paper).count()]);
+    }
+}
+
+#[test]
 fn segments_paint_their_glass_only_once() {
     let tree = collect(r#"
         Segments(titles: ["Posts", "Media", "Files"], selected: 1, fit: true)
@@ -133,4 +148,38 @@ fn text_and_image_backdrops_have_their_own_paint_and_change_independently() {
         }
     }
     assert!(crate::free(id));
+}
+
+#[test]
+fn a_held_or_pinned_row_stays_in_the_content_of_its_mask() {
+    use crate::page::motion_tests::hosted;
+    extern "C" fn accept(_: usize, _: u32, _: u64, _: u64, _: u32, _: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
+        true
+    }
+    let page = |pin: &str| hosted(test_page(&format!(r##"
+        ScrollView {{ VStack(spacing: 0) {{
+            for i in range(3) key i {{ ZStack {{ Rect().fill("#dddddd").frame(width: 100, height: 40) }}{pin} }}
+        }}.mask {{ Rect().fill("#000000").frame(width: 60, height: 120) }} }}.fillHeight()
+    "##)));
+    let pinned = page(".rowPin(id: str(i), from: i, until: i + 1, line: 0)");
+    let plain = page("");
+    let rows: Vec<_> = with_page_snapshot(plain, |s| {
+        s.session.instances().iter().filter(|one| one.kind == Kind::ZStack as u8).map(|one| one.identity.0).collect()
+    }).unwrap();
+    for (page, held, holders) in [(plain, None, 0), (plain, Some(rows[0]), 1), (plain, Some(rows[2]), 1), (pinned, None, 3)] {
+        let id = open().id;
+        if let Some(row) = held {
+            hold(id, row, true);
+        }
+        assert_eq!(present(id, page, 2., 0, accept), Some(1));
+        let state = find::<Mutex<Presenter>>(id).unwrap();
+        let state = state.lock().unwrap();
+        let nodes = &state.previous.nodes;
+        assert_eq!(nodes.iter().filter(|(_, node)| matches!(node.style.kind, HELD | PINNED)).count(), holders);
+        let mask = &nodes.iter().find(|(_, node)| node.style.kind == 19).unwrap().1;
+        assert_eq!((mask.style.args[0], mask.children.len()), (3., 4), "{holders} {held:?}");
+        drop(state);
+        assert!(crate::free(id));
+    }
+    assert!(crate::free(plain) && crate::free(pinned));
 }

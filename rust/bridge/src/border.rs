@@ -7355,7 +7355,6 @@ control_calls! {
     fn loom_find_supports(code:u8,pager:bool,width:f64,height:f64) -> bool = false, find_text::supports(code,pager,width,height);
     fn loom_find_measure(width:f64,height:f64) -> bool = false, width.is_finite() && height.is_finite() && height>0. && height<=32768.;
     fn loom_find_style(plain:bool,counter_empty:bool,roll_null:bool,effects:bool,frames:bool,above:bool,below:bool) -> bool = false, plain && counter_empty && roll_null && !effects && !frames && !above && !below;
-    fn loom_find_pause(processed:isize,first:isize,now:f64,deadline:f64) -> bool = true, processed>first && now>=deadline;
     fn loom_find_keep(complete:bool,size:isize,room:isize) -> bool = false, complete && size<=room;
     fn loom_find_notify(observed:bool,notifying:bool) -> bool = false, observed && !notifying;
 }
@@ -7686,7 +7685,7 @@ extern "C" fn loom_selection_marks(kind:u8,rects:*const ControlRect,count:usize,
 }
 
 control_calls! {
-    fn loom_selection_radius(height:f64) -> f64 = 0., if height.is_finite() && height>0. {height*0.25}else{0.};
+    fn loom_selection_radius(height:f64) -> f64 = 0., loom_render::selection_shape::radius(height);
     fn loom_selection_band(baseline:f64,height:f64,descent:f64,leading:f64) -> ControlRect = ControlRect::default(), find_text::selection_band(baseline,height,descent,leading);
 }
 

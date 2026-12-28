@@ -17,36 +17,13 @@ final class RowMotionTests: XCTestCase {
         "8. A row that gets a new height is clipped from the height it was shown at; its running fade, clip and slides of parts go on through a change that does not ask for new ones",
     ]
 
-    private let policySource = """
-    meta duration = 0.3
-    meta curve = "linear"
-    meta resizeTolerance = 0.5
-    func flag(bits, place) = floor(bits / place) % 2 == 1
-    state entryDirectives = map(range(128), bits => (flag(bits, 4) ? 1 : 0) + (flag(bits, 32) ? 4 : 0))
-    state clippingDirectives = map(range(32), bits => false)
-    Spacer()
-    """
-
     private func policy(clips: String = "false") throws -> LoomRowMotion.Policy {
-        LoomRowMotion.Policy(document: try LoomCompiler.compile(policySource.replacingOccurrences(of: "bits => false", with: "bits => \(clips)")))
+        LoomRowMotion.Policy(document: try LoomCompiler.compile(Self.fixture("row-motion-policy").replacingOccurrences(of: "bits => false", with: "bits => \(clips)")))
     }
 
-    private func makeMessage() throws -> LoomView {
-        let view = LoomView(document: try LoomCompiler.compile("""
-        state head = 0
-        state lines = 1
-        state width = 200
-        VStack(alignment: .leading, spacing: 0) {
-            Rect().frame(width: 10, height: head)
-            VStack(alignment: .leading, spacing: 0) {
-                Rect().frame(width: 60, height: 20).id("text")
-                if lines > 1 { Rect().frame(width: 60, height: 30).id("more") }
-                Rect().frame(width: 20, height: 10).id("time")
-                Rect().frame(width: 20, height: 10).animation(0.25).id("mark")
-            }.frame(width: width).background("#3366ff").id("r1")
-            Spacer()
-        }.fillWidth().fillHeight()
-        """), context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 200, height: 200), trust: .app)
+    private func makeView(_ fixture: String, state: [String: Value] = [:]) throws -> LoomView {
+        let view = LoomView(document: try LoomCompiler.compile(Self.fixture(fixture)), context: LoomUIContext(theme: .light, localize: { $0 }),
+                            initialState: state, frame: NSRect(x: 0, y: 0, width: 200, height: 200), trust: .app)
         view.structuralAnimation = 0
         view.updateNow()
         return view
@@ -64,22 +41,7 @@ final class RowMotionTests: XCTestCase {
     }
 
     private func makeList(_ rows: [Int]) throws -> LoomView {
-        let document = try LoomCompiler.compile("""
-        state rows = []
-        ScrollView {
-            List(spacing: 0) {
-                for row in rows key row {
-                    Rect().frame(height: 40).fillWidth().background("#3366ff").id("r\\(row)")
-                }
-            }
-        }.fillWidth().fillHeight()
-        """)
-        let view = LoomView(document: document, context: LoomUIContext(theme: .light, localize: { $0 }),
-                            initialState: ["rows": .list(rows.map { .int($0) })],
-                            frame: NSRect(x: 0, y: 0, width: 200, height: 200), trust: .app)
-        view.structuralAnimation = 0
-        view.updateNow()
-        return view
+        try makeView("row-motion-list", state: ["rows": .list(rows.map(Value.int))])
     }
 
     private func targets(_ view: LoomView, root: CALayer, presented: Bool) -> [AnyHashable: LoomRowMotion.Target] {
@@ -178,7 +140,7 @@ final class RowMotionTests: XCTestCase {
     func testThePartsOfARowThatChangesItsHeightSlideFromWhereTheyWere() throws {
         LoomLayerPresentation.evaluatesAnimations = true
         defer { LoomLayerPresentation.evaluatesAnimations = false }
-        let view = try makeMessage(), root = try XCTUnwrap(view.layer), motion = LoomRowMotion(policy: try policy()), plan = LoomRowMotionPlan(slides: true, resizes: true)
+        let view = try makeView("row-motion-message"), root = try XCTUnwrap(view.layer), motion = LoomRowMotion(policy: try policy()), plan = LoomRowMotionPlan(slides: true, resizes: true)
         motion.scheduleRestore = { _, work in work() }
         func slide(_ id: String) throws -> CABasicAnimation? { try layer(id, in: view).animation(forKey: LoomRowMotion.innerKey) as? CABasicAnimation }
         func top(_ id: String, shown: Bool = true) throws -> CGFloat { try XCTUnwrap(LoomRowMotion.frame(of: try layer(id, in: view), presented: shown, in: root)).minY }
@@ -205,7 +167,7 @@ final class RowMotionTests: XCTestCase {
     }
 
     func testARunningFadeAndClipOfARowGoOnInTheNextChange() throws {
-        let view = try makeMessage(), motion = LoomRowMotion(policy: try policy(clips: "true")), row = try layer("r1", in: view)
+        let view = try makeView("row-motion-message"), motion = LoomRowMotion(policy: try policy(clips: "true")), row = try layer("r1", in: view)
         motion.scheduleRestore = { _, work in work() }
         change(["width": 150], in: view, motion, LoomRowMotionPlan(slides: true, resizes: true))
         XCTAssertNil(row.mask)

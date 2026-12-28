@@ -36,12 +36,11 @@ impl InterfaceScale {
         }
     }
     pub fn divider(self, mut r: Rect, slot: Size, vertical: bool) -> Rect {
-        if vertical {
-            if slot.width > 0. && slot.width <= 1. / self.backing {
-                r.size.width = self.pixel()
-            }
-        } else if slot.height > 0. && slot.height <= 1. / self.backing {
-            r.size.height = self.pixel()
+        let (ink, slot) = if vertical { (&mut r.size.width, slot.width) } else { (&mut r.size.height, slot.height) };
+        if slot > 0. && (slot * self.density() < 1. || *ink > 0. && slot <= 1. / self.backing) {
+            *ink = self.pixel()
+        } else if *ink > 0. {
+            *ink = max(1., (*ink * self.density() - 0.501).ceil()) / self.density()
         }
         r
     }

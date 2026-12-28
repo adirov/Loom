@@ -222,7 +222,12 @@ final class LoomShaderTextures {
                 if slot.requested != key { self.refresh() }
             }
             #if DEBUG || LOOM_TEST_CLOCK
-            if state.usesManualClock { finish(copy == nil ? build() : Self.onWorker(build)); continue }
+            if state.usesManualClock {
+                var texture: LoomShaderTexture?
+                if copy == nil { texture = build() } else { Self.onWorker { texture = build() } }
+                finish(texture)
+                continue
+            }
             #endif
             if Self.fillsInPlace(spec) || (spec.mipmapped && source == nil), slot.texture == nil {
                 adopt(slot, build())
@@ -245,12 +250,8 @@ final class LoomShaderTextures {
 
     private static func sharedKey(_ signature: Int, _ spec: LoomShaderTextureSpec) -> Int {
         var h = Hasher()
-        h.combine(signature)
-        h.combine(spec.wrap)
-        h.combine(spec.filter)
-        h.combine(spec.mipmapped)
-        h.combine(spec.columns)
-        h.combine(spec.rows)
+        h.combine(signature); h.combine(spec.wrap); h.combine(spec.filter)
+        h.combine(spec.mipmapped); h.combine(spec.columns); h.combine(spec.rows)
         return h.finalize()
     }
 
@@ -275,15 +276,12 @@ final class LoomShaderTextures {
         }
     }
 
-    static func hash(_ layer: CALayer, into h: inout Hasher, active: inout Bool, playing: inout Bool) {
-        h.combine(ObjectIdentifier(layer))
-        h.combine(layer.shownContents.map(ObjectIdentifier.init))
-        h.combine(layer.backgroundColor)
-        h.combine(layer.borderColor)
-        h.combine(layer.borderWidth)
-        h.combine(layer.cornerRadius)
-        h.combine(layer.opacity)
-        h.combine(layer.isHidden)
+    static func hash(_ layer: CALayer, into h: inout Hasher, active: inout Bool, playing: inout Bool, tracksMotion: Bool = true) {
+        h.combine(ObjectIdentifier(layer)); h.combine(layer.shownContents.map(ObjectIdentifier.init))
+        h.combine(layer.backgroundColor); h.combine(layer.borderColor); h.combine(layer.borderWidth)
+        h.combine(layer.cornerRadius); h.combine(layer.opacity); h.combine(layer.isHidden)
+        let bounds = layer.bounds
+        h.combine(bounds.origin.x); h.combine(bounds.origin.y); h.combine(bounds.width); h.combine(bounds.height)
         if let loom = layer as? LoomLayer {
             h.combine(loom.owner?.styleStamp)
             if let morphology = loom.surface?.morphology { h.combine(morphology.tint) }
@@ -292,30 +290,23 @@ final class LoomShaderTextures {
         }
         if let live = layer as? LiveTextLayer { h.combine(live.version) }
         if let path = layer as? CAShapeLayer { h.combine(path.path.map(ObjectIdentifier.init)); h.combine(path.fillColor) }
-        if let mask = layer.mask { hash(mask, into: &h, active: &active, playing: &playing) }
-        if layer.animationKeys()?.isEmpty == false { active = true }
-        for child in layer.sublayers ?? [] {
-            h.combine(child.position.x)
-            h.combine(child.position.y)
-            h.combine(child.bounds.width)
-            h.combine(child.bounds.height)
-            h.combine(NSValue(caTransform3D: child.transform))
-            hash(child, into: &h, active: &active, playing: &playing)
+        if let gradient = layer as? CAGradientLayer { h.combine(gradient.colors?.count) }
+        if tracksMotion, layer.animationKeys()?.isEmpty == false { active = true }
+        if let mask = layer.mask { hash(mask, into: &h, active: &active, playing: &playing, tracksMotion: tracksMotion) }
+        let children = layer.sublayers ?? []
+        h.combine(children.count)
+        for child in children {
+            h.combine(child.position.x); h.combine(child.position.y)
+            if !CATransform3DIsIdentity(child.transform) { h.combine(transform: child.transform) }
+            hash(child, into: &h, active: &active, playing: &playing, tracksMotion: tracksMotion)
         }
     }
 
-    #if DEBUG || LOOM_TEST_CLOCK
-    private static func onWorker(_ build: @escaping () -> LoomShaderTexture?) -> LoomShaderTexture? {
-        var result: LoomShaderTexture?
-        let done = DispatchSemaphore(value: 0)
-        worker.async {
-            result = autoreleasepool(invoking: build)
-            done.signal()
-        }
-        done.wait()
-        return result
+    static func onWorker(_ build: @escaping () -> Void) {
+        let task = DispatchWorkItem { autoreleasepool(invoking: build) }
+        worker.async(execute: task)
+        task.wait()
     }
-    #endif
 
     private static func sampler(_ spec: LoomShaderTextureSpec, device: MTLDevice) -> MTLSamplerState? {
         let descriptor = MTLSamplerDescriptor()

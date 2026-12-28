@@ -97,6 +97,7 @@ impl LoomPathPlace {
 #[derive(Clone, Copy, PartialEq)]
 enum Fill {
     Solid(Hsla),
+    FadeSheet { color: Hsla, children: u32 },
     Gradient { angle: f32, start: u32, len: u16 },
 }
 
@@ -554,7 +555,7 @@ impl Stage {
             [r, g, b, a]
         };
         let (angle, stops) = match fill {
-            Fill::Solid(solid) => (0., vec![(0., color(solid))]),
+            Fill::Solid(solid) | Fill::FadeSheet { color: solid, .. } => (0., vec![(0., color(solid))]),
             Fill::Gradient { angle, start, len } => (angle, self.frame.stops[start as usize..][..usize::from(len)].iter().map(|stop| (stop.0, color(stop.1))).collect()),
         };
         self.layers.mix(self.frame.items.len());
@@ -841,7 +842,7 @@ impl Fill {
         draw: impl Fn(&mut Window, Background, bool),
     ) {
         match *self {
-            Fill::Solid(color) => draw(window, color.into(), true),
+            Fill::Solid(color) | Fill::FadeSheet { color, .. } => draw(window, color.into(), true),
             Fill::Gradient { angle, start, len } => {
                 let slice = &stops[start as usize..start as usize + usize::from(len)];
                 if let [a, b] = *slice {
@@ -1107,7 +1108,7 @@ impl Shape {
                 let bounds = keep_thin(*bounds, window.scale_factor());
                 let radii = radii.clamp_radii_for_quad_size(bounds.size);
                 match *fill {
-                    Fill::Solid(color) => blend.paint(bounds, radii, 0., &[(0., color)], window),
+                    Fill::Solid(color) | Fill::FadeSheet { color, .. } => blend.paint(bounds, radii, 0., &[(0., color)], window),
                     Fill::Gradient { angle, start, len } => {
                         let stops = &stops[start as usize..start as usize + usize::from(len)];
                         blend.paint(bounds, radii, angle, stops, window);
@@ -1159,6 +1160,11 @@ fn keep_thin(bounds: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
 
 fn stage<T>(f: impl FnOnce(&mut Stage) -> T) -> T {
     STAGE.with_borrow_mut(f)
+}
+
+#[cfg(test)]
+pub(super) fn cached_held_pictures() -> usize {
+    stage(|s| s.layers.cached_held_pictures())
 }
 
 pub fn forget_glyphs() {

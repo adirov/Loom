@@ -28,6 +28,7 @@ public final class Clock {
     private var entries: [Entry] = []
     private var order = 0
     let frames = LoomFrameClockRegistry()
+    var worked: (() -> Void)?
 
     public init(like clock: Clock? = nil, runs: Bool = false) {
         if let clock { uptime = { clock.uptime() } }
@@ -67,6 +68,7 @@ public final class Clock {
         entries.removeAll { $0.due <= advanced }
         frames.deliver(at: advanced, ordered: true)
         for entry in due { entry.work?() }
+        if !due.isEmpty { worked?() }
     }
 
     public func install(in libraries: LoomLibraries, for document: Document) -> LoomLibraries {

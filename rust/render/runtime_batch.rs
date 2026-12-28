@@ -8,6 +8,7 @@ use loom_render::geometry::Affine;
 use loom_render::page_text::{QuoteBox, TextBackground, TextPart};
 use loom_render::placement::Placement;
 use loom_render::runtime::{DisplayLayer, Op, Pose, RuntimeFrame, Size, packed, rectangle, transform};
+use loom_render::selection_shape::{self, Step};
 use std::ops::Range;
 
 #[path = "desktop_field.rs"]
@@ -406,9 +407,7 @@ pub(super) fn draw(
                             })?;
                             continue;
                         };
-                        let group = match part {
-                            BlockPart::Rect { group, .. } | BlockPart::Fillet { group, .. } => group,
-                        };
+                        let group = part.group();
                         let color = super::faded(background.color, opacity);
                         let mut end = i;
                         while end < backgrounds.len() {
@@ -416,11 +415,7 @@ pub(super) fn draw(
                             if next.covers_text != covers_text || next.color != background.color {
                                 break;
                             }
-                            let same = matches!(
-                                next.block,
-                                Some(BlockPart::Rect { group: g, .. } | BlockPart::Fillet { group: g, .. }) if g == group
-                            );
-                            if !same {
+                            if next.block.is_none_or(|part| part.group() != group) {
                                 break;
                             }
                             if !next.valid() {
@@ -430,7 +425,8 @@ pub(super) fn draw(
                         }
                         if color & 255 != 0 {
                             host::loom_path_begin();
-                            for item in &backgrounds[i - 1..end] {
+                            let mut first = i - 1;
+                            for (at, item) in backgrounds.iter().enumerate().take(end).skip(i - 1) {
                                 let f = item.frame;
                                 match item.block {
                                     Some(BlockPart::Fillet { left, top, .. }) => {
@@ -494,7 +490,25 @@ pub(super) fn draw(
                                         }
                                         host::loom_path_close();
                                     }
-                                    None => {}
+                                    Some(BlockPart::Corner { closes: true, .. }) => {
+                                        selection_shape::contour(&backgrounds[first..=at], |step| match step {
+                                            Step::Move([x, y]) => {
+                                                let (x, y) = pt(x, y);
+                                                host::loom_path_move(x, y);
+                                            }
+                                            Step::Line([x, y]) => {
+                                                let (x, y) = pt(x, y);
+                                                host::loom_path_line(x, y);
+                                            }
+                                            Step::Curve(a, b, to) => {
+                                                let [a, b, to] = [a, b, to].map(|[x, y]| pt(x, y));
+                                                host::loom_path_cubic(a.0, a.1, b.0, b.1, to.0, to.1);
+                                            }
+                                            Step::Close => host::loom_path_close(),
+                                        });
+                                        first = at + 1;
+                                    }
+                                    Some(BlockPart::Corner { .. }) | None => {}
                                 }
                             }
                             host::loom_path_fill(color, false);

@@ -225,45 +225,223 @@ fn clusters(
     let (height, dots) = (measure(" ")[1], measure("…")[0]);
     let mut found = Vec::new();
     let (mut index, mut at) = (0, 0);
-    for (line, row) in rows.iter().take(limit).enumerate() {
+    let mut paragraph_rtl = None;
+    for (line, &row) in rows.iter().take(limit).enumerate() {
+        let base_rtl = *paragraph_rtl.get_or_insert_with(|| paragraph_direction(rows, line));
         let is_cut = line + 1 == limit && limit < rows.len();
-        let (mut x, mut glyph) = (0., 0);
-        let mut add = |text: &str, index, size| {
-            let right = x + measure(text)[0];
-            let is_emoji = super::emoji::without_native(text).is_some_and(|rest| rest.is_empty());
+        let mut pieces = Vec::new();
+        let mut end = 0.;
+        for text in loom_strings::characters(row) {
+            let width = measure(text)[0];
+            if is_cut && (text == "\n" || end + width + dots > room) {
+                break;
+            }
+            let run = runs.partition_point(|&(end, _)| end <= at);
+            let size = runs.get(run).map_or(base, |&(_, size)| size);
+            pieces.push(Piece {
+                text,
+                index: Some(index),
+                size,
+                width,
+            });
+            end += width;
+            (at, index) = (at + text.len(), index + super::text::utf16_count(text));
+        }
+        if is_cut {
+            pieces.push(Piece {
+                text: "…",
+                index: None,
+                size: base,
+                width: dots,
+            });
+        }
+        let has_rtl = base_rtl || super::text::contains_right_to_left(row) || row.contains('\u{061c}');
+        let (order, levels) = visual_order(&pieces, base_rtl, has_rtl);
+        let mut x = 0.;
+        for (glyph, &pos) in order.iter().enumerate() {
+            let piece = &pieces[pos];
+            let right = x + piece.width;
+            let is_emoji = super::emoji::without_native(piece.text).is_some_and(|rest| rest.is_empty());
             found.push(TextCluster {
-                text: text.to_owned(),
-                index,
+                text: piece.text.to_owned(),
+                index: piece.index,
                 line,
                 edges: [x, right],
-                is_backwards: false,
+                is_backwards: levels[pos] % 2 == 1,
                 top: line as f64 * height,
                 baseline: (line + 1) as f64 * height,
                 ascent: height,
                 descent: 0.,
                 font: if is_emoji { "ColorEmoji" } else { "" }.to_owned(),
-                size,
+                size: piece.size,
                 glyphs: 1,
                 glyph_index: glyph,
             });
-            (x, glyph) = (right, glyph + 1);
-            x
-        };
-        let mut end = 0.;
-        for text in loom_strings::characters(row) {
-            if is_cut && (text == "\n" || end + measure(text)[0] + dots > room) {
-                break;
-            }
-            let run = runs.partition_point(|&(end, _)| end <= at);
-            let size = runs.get(run).map_or(base, |&(_, size)| size);
-            end = add(text, Some(index), size);
-            (at, index) = (at + text.len(), index + super::text::utf16_count(text));
+            x = right;
         }
-        if is_cut {
-            add("…", None, base);
+        if ends_paragraph(row) {
+            paragraph_rtl = None;
         }
     }
     found
+}
+
+struct Piece<'a> {
+    text: &'a str,
+    index: Option<usize>,
+    size: f64,
+    width: f64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Bidi {
+    L,
+    R,
+    En,
+    An,
+    Ws,
+    Other,
+}
+
+fn ends_paragraph(row: &str) -> bool {
+    row.ends_with(['\n', '\r', '\u{2029}'])
+}
+
+fn paragraph_direction(rows: &[&str], from: usize) -> bool {
+    for &row in &rows[from..] {
+        if let Some(rtl) = super::text::strong_direction(row) {
+            return rtl;
+        }
+        if ends_paragraph(row) {
+            break;
+        }
+    }
+    false
+}
+
+fn bidi_class(text: &str) -> Bidi {
+    for c in text.chars() {
+        if c == '\u{200e}' {
+            return Bidi::L;
+        }
+        if matches!(c, '\u{200f}' | '\u{061c}') {
+            return Bidi::R;
+        }
+        if c.is_ascii_digit() || ('\u{06f0}'..='\u{06f9}').contains(&c) {
+            return Bidi::En;
+        }
+        if ('\u{0660}'..='\u{0669}').contains(&c) {
+            return Bidi::An;
+        }
+        if c.is_ascii_alphabetic() {
+            return Bidi::L;
+        }
+        if let Some(rtl) = super::text::strong_direction(c.encode_utf8(&mut [0; 4])) {
+            return if rtl { Bidi::R } else { Bidi::L };
+        }
+    }
+    if text.chars().all(char::is_whitespace) {
+        Bidi::Ws
+    } else {
+        Bidi::Other
+    }
+}
+
+fn is_number_separator(text: &str) -> bool {
+    matches!(text, "." | "," | ":" | "/" | "+" | "-")
+}
+
+fn visual_order(pieces: &[Piece<'_>], base_rtl: bool, has_rtl: bool) -> (Vec<usize>, Vec<u8>) {
+    let n = pieces.len();
+    let mut order: Vec<usize> = (0..n).collect();
+    if !has_rtl || n == 0 {
+        return (order, vec![0; n]);
+    }
+    let base_dir = if base_rtl { Bidi::R } else { Bidi::L };
+    let base_level = u8::from(base_rtl);
+    let mut classes: Vec<Bidi> = pieces.iter().map(|piece| bidi_class(piece.text)).collect();
+    for i in 1..n.saturating_sub(1) {
+        if !is_number_separator(pieces[i].text) {
+            continue;
+        }
+        if classes[i - 1] == Bidi::En && classes[i + 1] == Bidi::En {
+            classes[i] = Bidi::En;
+        } else if classes[i - 1] == Bidi::An
+            && classes[i + 1] == Bidi::An
+            && matches!(pieces[i].text, "." | ",")
+        {
+            classes[i] = Bidi::An;
+        }
+    }
+    let mut prev_strong = base_dir;
+    for class in &mut classes {
+        match *class {
+            Bidi::L | Bidi::R => prev_strong = *class,
+            Bidi::En if prev_strong == Bidi::L => *class = Bidi::L,
+            _ => {}
+        }
+    }
+    let strong_for_neutral = |class| match class {
+        Bidi::L => Bidi::L,
+        _ => Bidi::R,
+    };
+    let mut i = 0;
+    while i < n {
+        if matches!(classes[i], Bidi::L | Bidi::R | Bidi::En | Bidi::An) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < n && !matches!(classes[i], Bidi::L | Bidi::R | Bidi::En | Bidi::An) {
+            i += 1;
+        }
+        let before = if start == 0 {
+            base_dir
+        } else {
+            strong_for_neutral(classes[start - 1])
+        };
+        let after = if i == n {
+            base_dir
+        } else {
+            strong_for_neutral(classes[i])
+        };
+        let resolved = if before == after { before } else { base_dir };
+        classes[start..i].fill(resolved);
+    }
+    let mut levels: Vec<u8> = classes
+        .into_iter()
+        .map(|class| match (base_rtl, class) {
+            (false, Bidi::L) => 0,
+            (false, Bidi::R) => 1,
+            (false, Bidi::En | Bidi::An) => 2,
+            (true, Bidi::R) => 1,
+            (true, Bidi::L | Bidi::En | Bidi::An) => 2,
+            _ => base_level,
+        })
+        .collect();
+    for i in (0..n).rev() {
+        if pieces[i].index.is_none() || pieces[i].text.chars().all(char::is_whitespace) {
+            levels[i] = base_level;
+        } else {
+            break;
+        }
+    }
+    let max_level = levels.iter().copied().max().unwrap_or(0);
+    for level in (1..=max_level).rev() {
+        let mut i = 0;
+        while i < n {
+            if levels[order[i]] < level {
+                i += 1;
+                continue;
+            }
+            let start = i;
+            while i < n && levels[order[i]] >= level {
+                i += 1;
+            }
+            order[start..i].reverse();
+        }
+    }
+    (order, levels)
 }
 
 fn list<'a>(
@@ -272,4 +450,125 @@ fn list<'a>(
     items: impl Iterator<Item = Input<'a>>,
 ) -> Result<Value> {
     List(&items.collect::<Vec<_>>()).value(c, a)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clusters;
+    use crate::host::TextCluster;
+
+    fn run(rows: &[&str], limit: usize, room: f64) -> Vec<TextCluster> {
+        let measure = |part: &str| [part.chars().count() as f64 * 7., 16.];
+        clusters(rows, limit, room, (13., Vec::new()), measure)
+    }
+
+    fn summary(items: &[TextCluster]) -> Vec<(&str, Option<usize>, bool, [f64; 2], usize)> {
+        items
+            .iter()
+            .map(|c| (c.text.as_str(), c.index, c.is_backwards, c.edges, c.glyph_index))
+            .collect()
+    }
+
+    fn reads_rtl(text: &str) -> bool {
+        let dotted = format!("{text}.");
+        run(&[&dotted], 1, f64::INFINITY)
+            .first()
+            .and_then(|c| c.index)
+            .is_some_and(|index| index > 0)
+    }
+
+    #[test]
+    fn mixed_bidi_paragraphs_keep_paragraph_direction() {
+        assert!(reads_rtl("بيت hello"));
+        assert!(!reads_rtl("hello بيت"));
+        assert!(!reads_rtl(".NET"));
+        assert!(!reads_rtl(""));
+        assert!(reads_rtl("بيت"));
+        assert!(!reads_rtl("\u{200e}بيت"));
+        assert!(reads_rtl("\u{200f}hello"));
+    }
+
+    #[test]
+    fn rtl_paragraph_orders_clusters_visually_with_backwards_flags() {
+        let items = run(&["بيت hello."], 1, f64::INFINITY);
+        let texts: Vec<_> = items.iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(texts, vec![".", "h", "e", "l", "l", "o", " ", "ت", "ي", "ب"]);
+        assert_eq!(items[0].index, Some(9));
+        assert!(items[0].is_backwards);
+        assert_eq!(items[1].index, Some(4));
+        assert!(!items[1].is_backwards);
+        assert_eq!(items[7].index, Some(2));
+        assert!(items[7].is_backwards);
+        assert_eq!(items[9].index, Some(0));
+        assert!(items[9].is_backwards);
+        for (i, c) in items.iter().enumerate() {
+            assert_eq!(c.glyph_index, i);
+            assert_eq!(c.edges, [i as f64 * 7., (i + 1) as f64 * 7.]);
+        }
+    }
+
+    #[test]
+    fn ltr_paragraph_keeps_embedded_rtl_run_reversed_in_place() {
+        let items = run(&["hello بيت."], 1, f64::INFINITY);
+        let texts: Vec<_> = items.iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(texts, vec!["h", "e", "l", "l", "o", " ", "ت", "ي", "ب", "."]);
+        assert_eq!(items[0].index, Some(0));
+        assert!(!items[0].is_backwards);
+        assert_eq!(items[6].index, Some(8));
+        assert!(items[6].is_backwards);
+        assert_eq!(items[8].index, Some(6));
+        assert!(items[8].is_backwards);
+        assert_eq!(items[9].index, Some(9));
+        assert!(!items[9].is_backwards);
+    }
+
+    #[test]
+    fn digits_and_number_separators_stay_left_to_right_in_rtl() {
+        let items = run(&["بيت 12:30."], 1, f64::INFINITY);
+        let texts: Vec<_> = items.iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(texts, vec![".", "1", "2", ":", "3", "0", " ", "ت", "ي", "ب"]);
+        assert!(!items[1].is_backwards);
+        assert!(!items[3].is_backwards);
+
+        let mixed = run(&["بيت hello 12:30."], 1, f64::INFINITY);
+        let mixed_texts: Vec<_> = mixed.iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(
+            mixed_texts,
+            vec![".", "h", "e", "l", "l", "o", " ", "1", "2", ":", "3", "0", " ", "ت", "ي", "ب"]
+        );
+    }
+
+    #[test]
+    fn wrapped_lines_inherit_paragraph_direction_and_reset_on_newline() {
+        let wrapped = run(&["بيت hello ", "hello."], 2, f64::INFINITY);
+        let line0: Vec<_> = wrapped.iter().filter(|c| c.line == 0).map(|c| c.text.as_str()).collect();
+        let line1: Vec<_> = wrapped.iter().filter(|c| c.line == 1).map(|c| c.text.as_str()).collect();
+        assert_eq!(line0, vec![" ", "h", "e", "l", "l", "o", " ", "ت", "ي", "ب"]);
+        assert_eq!(line1, vec![".", "h", "e", "l", "l", "o"]);
+
+        let separated = run(&["بيت\n", "hello."], 2, f64::INFINITY);
+        let first_line: Vec<_> = separated.iter().filter(|c| c.line == 0).map(|c| c.text.as_str()).collect();
+        let second_line: Vec<_> = separated.iter().filter(|c| c.line == 1).map(|c| c.text.as_str()).collect();
+        assert_eq!(first_line, vec!["\n", "ت", "ي", "ب"]);
+        assert_eq!(second_line, vec!["h", "e", "l", "l", "o", "."]);
+    }
+
+    #[test]
+    fn truncated_rtl_line_places_ellipsis_on_visual_left() {
+        let items = run(&["بيت hello", "more"], 1, 56.);
+        let got = summary(&items);
+        assert_eq!(got[0], ("…", None, true, [0., 7.], 0));
+        assert_eq!(got[1].0, "h");
+        assert_eq!(got[2].0, "e");
+        assert_eq!(got[3].0, "l");
+        assert_eq!(got.last().unwrap().0, "ب");
+    }
+
+    #[test]
+    fn empty_and_single_cluster_inputs_behave_cleanly() {
+        assert!(run(&[], 1, f64::INFINITY).is_empty());
+        assert!(run(&[""], 1, f64::INFINITY).is_empty());
+        let single = run(&["ب"], 1, f64::INFINITY);
+        assert_eq!(summary(&single), vec![("ب", Some(0), true, [0., 7.], 0)]);
+    }
 }

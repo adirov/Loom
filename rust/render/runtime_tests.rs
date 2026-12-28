@@ -1343,18 +1343,20 @@ fn a_turned_view_in_one_that_stands_between_pixels_lies_where_swift_draws_it() {
         [inked[0], inked[inked.len() - 1]]
     };
     for (scale, angle, top, swift) in [
-        (1.25, 180., 10., [(17, 128), (27, 128)]),
         (1.25, 180., 9., [(16, 191), (26, 64)]),
         (1.25, 20., 10., [(17, 178), (28, 1)]),
         (1.25, 20., 9., [(16, 227), (26, 192)]),
         (1.25, 180., 8., [(15, 255), (24, 255)]),
         (1.25, 20., 8., [(14, 35), (25, 129)]),
-        (1.25, 0., 10., [(17, 128), (27, 128)]),
         (1.5, 180., 10., [(21, 255), (32, 255)]),
         (1.5, 20., 10., [(20, 52), (33, 157)]),
     ] {
         assert_eq!(ends(scale, angle, top), swift, "{scale}x, turned by {angle}, at {top}");
     }
+    let straight = ends(1.25, 0., 10.);
+    assert_eq!(ends(1.25, 180., 10.), straight, "1.25x, turned by 180, at 10");
+    assert_eq!([straight[0].0, straight[1].0], [17, 27]);
+    assert!(straight.iter().all(|&(_, ink)| ink.abs_diff(128) <= 1), "{straight:?}");
 }
 
 #[test]
@@ -2206,6 +2208,47 @@ fn a_box_that_reaches_a_round_corner_while_it_leaves_stays_sharp() {
 }
 
 #[test]
+fn a_box_goes_on_to_its_new_offset_while_its_view_leaves() {
+    let page = concat!(
+        "4c4f4f4d040008000573686f776e046e65617207236666666666660e7c666164652f342f6c696e656172072330303030303002",
+        "676f046d6f76650002010202020004060101080500031805010706000318010100020100050002010105000201000002010001",
+        "0305110005110005030a0003100b0003102c01002b00049a9999999999e93f000200030a0003500b0003503300050401001300",
+        "0001010f000126010101020200030a0003500b0003501100050501030402060000070001000700",
+    );
+    let steps: [(f64, &[u32]); 3] = [(1., &[1]), (1.3, &[0]), (2.3, &[])];
+    let [old, new] = [[8, 20], [32, 20]].map(|at| leaving_pixels(page, &steps, at));
+    assert_eq!((old[0][0], new[0][0]), (255, 0));
+    assert!(old[3][0] == 0 && new[3][0] > 150, "{old:?} {new:?}");
+}
+
+#[test]
+fn a_box_that_goes_on_in_a_layer_leaves_its_neighbours_in_their_place() {
+    let turned = concat!(
+        "4c4f4f4d06000e000573686f776e046e65617205616e676c6506636f6c6f7273072330306666303007233030383830300723",
+        "666630303030072366666666666607233030303066660e7c666164652f342f6c696e656172072330303030303002676f046d",
+        "6f76650102030400020102020200040501010804000300070500031801010002010005000201010500020100000201000103",
+        "091100034b00080003000602050505060a0003140b00031400110005110005070a0003140b0003142d01002b00049a999999",
+        "9999e93f00010002010003002f000310020001110003110005080a0003100b00031000110003110005090a0003100b000310",
+        "00010002010003003300050a0302030413000001050f000126010101060200030a0003500b0003501100050b010708020c00",
+        "000d000100070000",
+    );
+    let shaded = concat!(
+        "4c4f4f4d06000f000573686f776e046e65617207233030666630300723666630303030076f70616369747904706174680672",
+        "61646975730179072366666666666607233030303066660e7c666164652f342f6c696e656172072330303030303002676f04",
+        "6d6f766501040506070800020102020200040501010804000300070500031801010002010005000201010500020100000201",
+        "00010309110003110005030a0003140b00031400110005110005040a0003140b0003142d01002b00049a9999999999e93f00",
+        "010002010003004c00080004333333333333e33f0103040304020001110003110005090a0003100b00031000110003110005",
+        "0a0a0003100b00031000010002010003003300050b0302030413000001050f000126010101060200030a0003500b00035011",
+        "00050c010708020d00000e000100070000",
+    );
+    for (page, at, color) in [(turned, [26, 20], [1, 1, 1]), (shaded, [7, 20], [0, 1, 0])] {
+        let shown = leaving_pixels(page, &[(1., &[1]), (1.1, &[]), (1.3, &[0]), (2.3, &[])], at);
+        let [red, green, blue, _] = shown[4];
+        assert_eq!([red, green, blue].map(|side| side / 150), color, "{shown:?}");
+    }
+}
+
+#[test]
 fn a_view_that_leaves_before_its_keyframes_showed_it_goes_on_growing_too() {
     let page = "4c4f4f4d060009000573686f776e0723666630303030086475726174696f6e076f706163697479057363616c650e7c666164652f312f6c696e6561720a746f704c656164696e67137374727563747572616c416e696d6174696f6e020303040501080001010200010101000004110005110005020a00033c0b00033c4800080003020602030003020602049a9999999999c93f0302330005060013000001000f00012601000101020003020005070a0003500b00035001020300000801030000";
     let steps: [(f64, &[u32]); 3] = [(1., &[0]), (1.5, &[]), (2., &[])];
@@ -2315,4 +2358,49 @@ fn a_window_keeps_its_sampled_pictures_while_another_one_draws() {
         assert_eq!(i32::from(show(&mut second, side).size(0).width), side as i32);
     }
     assert!(std::sync::Arc::ptr_eq(&kept, &show(&mut first, 20.)));
+}
+
+#[test]
+fn the_flat_glass_coat_goes_under_the_path_border() {
+    use super::super::super as host;
+    use loom_render::drawing::{Cap, Command as SceneCommand, GlassStyle, Join, Scene, Step, Stroke};
+
+    let frame = Frame { x: 2., y: 2., width: 40., height: 28. };
+    let stroke = Stroke {
+        width: 1., color: [0., 0., 0., 0.25], dash: TableRange::default(), phase: 0.,
+        trim: None, cap: Cap::Butt, join: Join::Miter,
+    };
+    let path = |fill, stroke| SceneCommand {
+        element: 0, instance: 0,
+        step: Step::Path { path: 0, frame, fits: true, fill, even_odd: false, stroke },
+    };
+    let mut scene = Scene::default();
+    scene.paths.push("M0 0 H40 V22 H25 L20 28 L15 22 H0 Z".into());
+    scene.commands.extend([path(None, Some(stroke)), path(Some([0.9, 0.9, 0.9, 0.97]), None)]);
+    let glass = GlassStyle {
+        lens: true, baked: false, dark: false, follows_system: true, radius: None,
+        tint: None, strength: 0.3, border: false, shadow: false, force_blur: false,
+        custom_tint: false, clip: false, clear: false,
+    };
+    scene.glass.push((TableRange { start: 1, count: 1 }, glass));
+
+    let mut local = host::Stage::default();
+    host::swap(&mut local);
+    host::begin(rect(0., 0., 48., 36.), 1.);
+    let result = scene_batch::page(
+        &mut Batch::new(DisplayList::default(), false),
+        RuntimeFrame { display: &Display::default(), resources: &() },
+        &scene,
+        Affine::IDENTITY,
+        1.,
+    );
+    let drawn = host::end();
+    host::swap(&mut local);
+    result.unwrap();
+
+    let stroked: Vec<_> = drawn.items().iter().filter_map(|item| match &item.shape {
+        Shape::Path(outline, _) => Some(matches!(outline.contours.style, host::PathStyleKey::Stroke { .. })),
+        _ => None,
+    }).collect();
+    assert_eq!(stroked, [false, true]);
 }

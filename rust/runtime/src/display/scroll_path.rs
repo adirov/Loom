@@ -181,12 +181,23 @@ impl PageLayout {
         if self.pin_shifts == *pins {
             return false;
         }
-        let old = std::mem::replace(&mut self.pin_shifts, pins.clone());
-        for id in pins.keys().chain(old.keys()).filter(|id| old.get(id) != pins.get(id)) {
-            if let Some(e) = self.live(*id) {
+        let mut old = std::mem::take(&mut self.pin_shifts);
+        for (&id, &shift) in pins {
+            if old.get(&id) != Some(&shift)
+                && let Some(e) = self.live(id)
+            {
                 self.repaint(e);
             }
         }
+        for &id in old.keys() {
+            if !pins.contains_key(&id)
+                && let Some(e) = self.live(id)
+            {
+                self.repaint(e);
+            }
+        }
+        old.clone_from(pins);
+        self.pin_shifts = old;
         true
     }
 
@@ -204,5 +215,13 @@ impl PageLayout {
     pub(crate) fn scroll_shift(&self, e: u32) -> Option<PathShift> {
         let path = self.effects.get(&e)?.scroll_path()?;
         path.change(self.page_offset?, self.layout.tree.n(e).has(bit::MIRRORED))
+    }
+
+    pub fn scroll_path_transform(&self, e: u32) -> Option<(Frame, [f64; 2], f64, bool)> {
+        let root = Some(self.root()).filter(|&root| root != NIL && self.effects.has_scroll_paths())?;
+        let path = self.effects.get(&e)?.scroll_path()?;
+        let offset = self.first_scroll(root).map(|s| self.layout.tree.offset(s).y)?;
+        let shift = path.change(offset, self.layout.tree.n(e).has(bit::MIRRORED))?;
+        Some((self.layout.tree.n(e).frame, shift.shift, shift.scale, shift.is_mirrored))
     }
 }

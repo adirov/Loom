@@ -271,3 +271,92 @@ fn json_mode_adds_the_verdict() {
     .unwrap();
     assert_eq!(json::parse(&text).unwrap().field("ok"), &Value::Bool(true));
 }
+
+#[test]
+fn refuses_mixed_and_dynamic_secure_text_fields() {
+    let mixed = page(
+        "secret-mixed",
+        "state word = \"x\"\nTextField(\"Word\", text: $word).secure(false).secure(true)\n",
+        "{}",
+    );
+    assert_eq!(
+        run(&mixed, &[]).unwrap_err(),
+        "Recording requires a non-sensitive screen and a duration of 1 to 60 seconds"
+    );
+    let dynamic = page(
+        "secret-dynamic",
+        "state word = \"x\"\nstate hidden = false\nTextField(\"Word\", text: $word).secure(hidden)\n",
+        "{}",
+    );
+    assert_eq!(
+        run(&dynamic, &[]).unwrap_err(),
+        "Recording requires a non-sensitive screen and a duration of 1 to 60 seconds"
+    );
+}
+
+#[test]
+fn refuses_live_secure_non_text_field_control() {
+    let search = page(
+        "secret-search",
+        "state query = \"x\"\nSearchField(\"Query\", text: $query).secure(true)\n",
+        "{}",
+    );
+    assert_eq!(
+        run(&search, &[]).unwrap_err(),
+        "Cannot record a secure or already recorded view"
+    );
+}
+
+#[test]
+fn skips_hidden_scroll_when_capturing_and_restoring() {
+    let source = r#"VStack {
+    VStack {
+        Scroll {
+            VStack {
+                Rect().width(100).height(400)
+            }
+        }.height(200)
+    }.hidden(true)
+    Scroll {
+        VStack {
+            Text("R0").height(50).id("r0")
+            Text("R1").height(50).id("r1")
+            Text("R2").height(50).id("r2")
+            Text("R3").height(50).id("r3")
+            Text("R4").height(50).id("r4")
+            Text("R5").height(50).id("r5")
+        }
+    }.height(200)
+}
+"#;
+    let file = page(
+        "hidden-scroll",
+        source,
+        r#"{"default":{"actions":[{"scroll":80}]}}"#,
+    );
+    let y_of = |report: &Value, id: &str| -> f64 {
+        report
+            .field("tree")
+            .as_list()
+            .unwrap()
+            .iter()
+            .find(|row| row.string("id") == Some(id))
+            .unwrap_or_else(|| panic!("row {id} should be in replayed tree"))
+            .field("frame")
+            .as_list()
+            .unwrap()[1]
+            .as_double()
+            .unwrap()
+    };
+    let before = run(&file, &["--step", "0"]).unwrap();
+    let after = run(&file, &[]).unwrap();
+    assert_eq!(after.field("matched"), &Value::Bool(true));
+    assert_eq!(after.field("geometryMatched"), &Value::Bool(true));
+    let delta = y_of(&before, "r2") - y_of(&after, "r2");
+    assert!(
+        (delta - 80.0).abs() < 0.01,
+        "expected visible scroll delta 80, got {delta} (before={}, after={})",
+        y_of(&before, "r2"),
+        y_of(&after, "r2")
+    );
+}

@@ -21,16 +21,16 @@ final class CodegenStackDepthTests: XCTestCase {
     }
 
     private static func deepest(_ make: (Int) -> String) -> (depth: Int, source: String) {
-        for depth in stride(from: Parser.maxDepth, through: 1, by: -1) {
+        for depth in stride(from: 128, through: 1, by: -1) {
             let source = make(depth)
-            if (try? LoomCompiler.compile(source)) != nil { return (depth, source) }
+            if (try? CompilerReply.request(["operation": "compile", "source": source, "trust": "app"]).document) != nil { return (depth, source) }
         }
         return (0, make(0))
     }
 
     func testDeeplyNestedArithmeticCompilesOnDispatchWorkers() throws {
         let cases = [Self.deepest(Self.parenthesized), Self.deepest(Self.calls), Self.deepest(Self.userCalls), Self.deepest(Self.chain)]
-        XCTAssertEqual(cases.map(\.depth), [Parser.maxDepth / 2 - 3, Parser.maxDepth / 2 - 3, Parser.maxDepth / 2 - 3, Parser.maxDepth])
+        XCTAssertEqual(cases.map(\.depth), [128 / 2 - 3, 128 / 2 - 3, 128 / 2 - 3, 128])
         let expected = try cases.map { try LoomCompiler.compile($0.source).encoded() }
         DispatchQueue.concurrentPerform(iterations: 12) { index in
             let variant = index % cases.count
@@ -50,7 +50,7 @@ final class CodegenStackDepthTests: XCTestCase {
             Self.deepest { "state list = [1, 2]\n" + Self.nested("for item in list", $0) },
             Self.deepest { "state on = true\nButton(\"a\") { " + Self.nested("if on", $0, "on = false") + " }" },
         ]
-        XCTAssertEqual(deepest.map(\.depth), [Parser.maxDepth - 3, Parser.maxDepth - 3, Parser.maxDepth - 3, Parser.maxDepth - 4])
+        XCTAssertEqual(deepest.map(\.depth), [128 - 3, 128 - 3, 128 - 3, 128 - 4])
         let sources = deepest.map(\.source) + [
             "component Card() { VStack { content } }\n" + Self.nested("Card", 31),
             (0..<31).map { "component Card\($0)() { VStack { Card\($0 + 1)() } }\n" }.joined() + "component Card31() { Text(\"a\") }\nCard0()",
@@ -59,7 +59,7 @@ final class CodegenStackDepthTests: XCTestCase {
             var compiled: Data?
             let done = DispatchSemaphore(value: 0)
             let thread = Thread {
-                compiled = try? LoomCompiler.compile(source).encoded()
+                compiled = try? CompilerReply.request(["operation": "compile", "source": source, "trust": "app"]).document
                 done.signal()
             }
             thread.stackSize = 1 << 20
@@ -70,6 +70,6 @@ final class CodegenStackDepthTests: XCTestCase {
     }
 
     func testNestingPastTheParserLimitIsRejected() {
-        XCTAssertThrowsError(try LoomCompiler.compile(Self.parenthesized(Parser.maxDepth + 1)))
+        XCTAssertThrowsError(try LoomCompiler.compile(Self.parenthesized(128 + 1)))
     }
 }

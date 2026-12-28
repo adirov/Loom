@@ -1,26 +1,6 @@
 import Foundation
 import LoomCore
 
-#if !LOOM_NO_SWIFT_ENGINE
-extension Codegen {
-
-    func validateFields(_ expression: ExprAST, _ loc: Location) throws {
-        guard case let .list(items) = expression else { return }
-        for item in items {
-            guard case let .record(values) = item,
-                  let name = values.first(where: { $0.0 == "case" }),
-                  case let .literal(.string(kind)) = name.1 else { continue }
-            guard LoomSyntax.fieldKinds.contains(kind) else {
-                throw error("unknown physics field .\(kind) (\(LoomSyntax.fieldKinds.sorted().joined(separator: ", ")))", loc)
-            }
-            for (label, _) in values where label != "case" && !LoomSyntax.fieldLabels.contains(label) {
-                throw error("unknown physics field argument \(label) (\(LoomSyntax.fieldLabels.sorted().joined(separator: ", ")))", loc)
-            }
-        }
-    }
-}
-#endif
-
 extension LoomDocCatalog {
     private static let descriptions: [String: (String, String)] = [
         "pressure": ("number", "Target area or enclosed volume as a multiple of rest size. Default 1."),

@@ -128,7 +128,7 @@ impl InkPlan {
                     damage = None;
                 }
                 Effect::Replicate { .. } | Effect::Replica { .. } | Effect::Blur(_) | Effect::Shadow { .. } => damage = None,
-                Effect::Mix(_) | Effect::Opacity(_) | Effect::Composite(_) => {}
+                Effect::Mix(_) | Effect::Opacity(_) | Effect::Composite(_) | Effect::Viewport(_) => {}
             }
             if damage.is_some_and(empty) {
                 damage = outer;

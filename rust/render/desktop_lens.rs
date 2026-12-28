@@ -25,7 +25,7 @@ impl Painter<'_> {
     pub(super) fn has_glass(&self, batch: &Batch<'_>) -> bool {
         batch.effects
             && glass::loom_glass_supported()
-            && std::env::var_os("LOOM_GLASS").is_none_or(|value| value != "flat")
+            && !super::flat_glass_requested()
     }
 
     pub(super) fn lens(
@@ -154,6 +154,36 @@ pub(super) mod tests {
         runtime::{Grid, Page, PageSurface, Scroll, Size},
     };
     use std::rc::Rc;
+
+    #[test]
+    fn lenses_prefer_the_glass_option_to_the_environment() {
+        let mut args = std::env::args_os();
+        if let Some(mode) = args.find(|arg| arg == "--glass").and_then(|_| args.next()) {
+            glass::set_window_effects(true);
+            let input = RuntimeFrame { display: &Default::default(), resources: &Empty };
+            let mut scene = Scene::default();
+            for reduced in [false, true] {
+                scene.set_reduced_transparency(reduced);
+                let (painter, canvas) = super::Painter::new(input, &scene, Affine::IDENTITY, 1.).unwrap();
+                let batch = Batch::new(DisplayList::default(), true);
+                assert_eq!(painter.lens_zoom(&batch, canvas).is_some(), !reduced && mode == "gpui");
+                assert_eq!(painter.has_glass(&batch), mode == "gpui");
+            }
+            return;
+        }
+        let (_, module) = module_path!().split_once("::").unwrap();
+        let name = format!("{module}::lenses_prefer_the_glass_option_to_the_environment");
+        for (option, environment) in [("gpui", Some("flat")), ("flat", Some("gpui")), ("flat", None)] {
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+            child.args(["--exact", &name, "--", "--glass", option]).env_remove("LOOM_GLASS");
+            if let Some(value) = environment {
+                child.env("LOOM_GLASS", value);
+            }
+            #[cfg(windows)]
+            std::os::windows::process::CommandExt::creation_flags(&mut child, windows::Win32::System::Threading::CREATE_NO_WINDOW.0);
+            assert!(child.status().unwrap().success(), "{option} {environment:?}");
+        }
+    }
 
     #[test]
     fn static_glass_and_glass_group_build_their_lens_programs_once_across_scrolled_frames() {

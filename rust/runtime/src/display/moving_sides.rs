@@ -73,8 +73,8 @@ impl SlidSides {
         self.rests
     }
 
-    pub fn scaled(self, by: f64) -> Self {
-        Self { changes: self.changes.map(|side| side.map(|change| change * by)), ..self }
+    pub fn scaled(self, [across, down]: [f64; 2]) -> Self {
+        Self { changes: self.changes.map(|[x, y, width, height]| [x * across, y * down, width * across, height * down]), ..self }
     }
 
     pub fn get(&self, side: usize) -> Option<[f64; 4]> {

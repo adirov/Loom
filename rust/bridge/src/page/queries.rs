@@ -1,5 +1,5 @@
 use super::{PageHandle, find, frame::Writer, host, input::integer, number, row_ways};
-use loom_runtime::{controls::Point, layout::{drafts::{Draft, DraftField}, tree::Kind}, session::Input};
+use loom_runtime::{controls::Point, display::FoundMark, layout::{drafts::{Draft, DraftField}, tree::Kind}, model::Frame, session::Input};
 
 fn hosted_editor(kind: u8) -> bool {
     Kind::from_code(kind).is_some_and(Kind::is_input)
@@ -167,6 +167,31 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
             super::swipes::write(&mut w, page.snapshot().ok()?.session, rows, held, calls)?;
         }
         [Input::Text("keys")] => super::swipes::write_keys(&mut w, std::mem::take(&mut live.key_calls))?,
+        [Input::Text("rowChanges"), Input::Int(node), Input::Int(count), previous] => {
+            let session = page.snapshot().ok()?.session;
+            let node = u32::try_from(node).ok()?;
+            let mut lists = session.instances().iter().filter(|item| item.node.0 == node && session.lazy_rows(item.identity).is_some());
+            let id = lists.next()?.identity;
+            let (total, next) = session.lazy_rows(id)?;
+            if lists.next().is_some() || u32::try_from(count).ok()? != total {
+                return None;
+            }
+            let retained = session.retained_rows(id)?;
+            let previous = super::list(previous)?;
+            let mut old = previous.iter().copied().map(integer::<u32>).collect::<Option<Vec<_>>>()?;
+            old.sort_unstable();
+            let leaving: Vec<_> = old.iter().copied().filter(|i| !next.contains(i) && retained.binary_search(i).is_err()).collect();
+            let mut arriving: Vec<_> = next.chain(retained.iter().copied()).filter(|i| old.binary_search(i).is_err()).collect();
+            if !retained.is_empty() {
+                arriving.sort_unstable();
+            }
+            for rows in [leaving, arriving] {
+                w.count(rows.len())?;
+                for index in rows {
+                    w.u32(index)?;
+                }
+            }
+        }
         [Input::Text("rows"), Input::Int(node)] => {
             super::swipes::rows(&mut w, page.snapshot().ok()?.session, node)?;
         }
@@ -219,6 +244,46 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
                 pending.extend_from_slice(tree.children(element));
             }
         }
+        [Input::Text("keepSpokenRow"), Input::Text(name)] => {
+            page.keep_spoken_row(name);
+            w.byte(1)?;
+        }
+        [Input::Text("revealLists")] => {
+            let session = page.snapshot().ok()?.session;
+            for row in session.instances() {
+                if session.lazy_rows(row.identity).is_some() {
+                    w.u64(row.identity.0)?;
+                    w.u64(session.row_facts_revision(row.identity).ok()?)?;
+                }
+            }
+        }
+        [Input::Text("revealMotions")] => {
+            let motions = page.snapshot().ok()?.layout.reveal_flights().collect::<Vec<_>>();
+            w.count(motions.len())?;
+            for (name, flight) in motions {
+                let curve = flight.curve();
+                let spring = match curve.kind {
+                    loom_motion::CurveKind::Spring { spring_duration, .. } => spring_duration,
+                    loom_motion::CurveKind::Bezier(_) => 0.,
+                    _ => -1.,
+                };
+                let (start, end) = (flight.start(), flight.end());
+                w.string(name)?;
+                w.floats(&[flight.to, flight.place(start), flight.residual(start), flight.residual(end), curve.duration, spring])?;
+            }
+        }
+        [Input::Text("revealFlash"), Input::Text(name)] => {
+            let at = page.named_instance(name)?;
+            let snapshot = page.snapshot().ok()?;
+            let (frame, card) = snapshot.layout.reveal_flash(at)?;
+            w.floats(&[frame.x, frame.y, frame.width, frame.height])?;
+            if let Some((host, bounds)) = card {
+                let items = snapshot.session.instances();
+                w.u32(items.get(host as usize)?.node.0)?;
+                w.u32(crate::mac_display::name(items, host as usize))?;
+                w.floats(&[bounds.x, bounds.y])?;
+            }
+        }
         [Input::Text("namedLayer"), Input::Text(name)] => {
             let at = page.named_instance(name)? as usize;
             let items = page.snapshot().ok()?.session.instances();
@@ -253,6 +318,16 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
                 Some((loom_runtime::identity::InstanceId(id as u64), number(shift)?))
             }).collect::<Option<std::collections::HashMap<_,_>>>()?;
             page.position_pins(pins).ok()?;
+            w.byte(1)?;
+        }
+        [Input::Text("markText"), way, from, to, color] => {
+            let text = loom_runtime::layout::page::MarkedText { from: integer(from)?, to: integer(to)?, color: integer(color)? };
+            let id = row_ways::rows(page, &[way])?.pop()?;
+            page.mark_text(id.map(|id| (id, text)));
+            w.byte(1)?;
+        }
+        [Input::Text("markText")] => {
+            page.mark_text(None);
             w.byte(1)?;
         }
         [Input::Text("slideRows"), Input::List(slides)] => {
@@ -314,6 +389,33 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
             page.drop_leaving_rows(ids);
             w.byte(1)?;
         }
+        [Input::Text("uncover"), Input::List(texts)] => {
+            let (mut ways, mut times) = (Vec::with_capacity(texts.len()), Vec::with_capacity(texts.len()));
+            for &text in texts {
+                let Input::List(&[way, since]) = text else { return None };
+                ways.push(way);
+                times.push(match since {
+                    Input::Null => None,
+                    since => Some(number(since)?),
+                });
+            }
+            for (id, since) in row_ways::rows(page, &ways)?.into_iter().zip(times) {
+                w.byte(match id {
+                    Some(id) => page.uncover_text(id, since).ok()?.into(),
+                    None => 0,
+                })?;
+            }
+        }
+        [Input::Text("found"), Input::List(marks)] => {
+            let marks = marks.iter().map(|&mark| found_mark(mark)).collect::<Option<Vec<_>>>()?;
+            let ways = marks.iter().map(|mark| mark.0).collect::<Vec<_>>();
+            let rows = row_ways::rows(page, &ways)?;
+            let marks = rows.into_iter().zip(marks).filter_map(|(row, (_, color, frames))| {
+                Some(FoundMark { instance: instance(page, row?.0 as i64)?, frames, color })
+            }).collect::<Vec<_>>();
+            page.mark_found(&marks);
+            w.byte(1)?;
+        }
         [Input::Text("captureMoves"), slot, field, Input::List(keys)] => {
             live.moves.capture(page, slot, field, keys, &mut w)?;
         }
@@ -357,6 +459,16 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
                 w.u32(crate::mac_display::name(session.instances(), at as usize))?;
                 host::append_element(session, at, &mut w.0)?;
             }
+        }
+        [Input::Text("finger"), x, y, Input::Bool(in_scroll)] => {
+            use loom_runtime::controls::gesture::Reach;
+            let point = Point { x: number(x)?, y: number(y)? };
+            w.byte(match page.finger_reach(point, in_scroll).ok()? {
+                Reach::Scroll => 0,
+                Reach::PressImmediate => 1,
+                Reach::Immediate => 2,
+                Reach::AfterHold => 3,
+            })?;
         }
         [Input::Text("control"), x, y] => {
             let point = Point { x: number(x)?, y: number(y)? };
@@ -926,8 +1038,12 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
             let frames = props.iter().rev().find(|p| p.key == host::KEYFRAMES_KEY)?;
             w.value(session.values(), frames.value, 0)?;
         }
-        [Input::Text("lentRow"), Input::Text(name)] => {
-            let at = page.named_instance(name)?;
+        [Input::Text("lentRow"), Input::Text(name), ref scope @ ..] => {
+            let at = match scope {
+                [] => page.named_instance(name)?,
+                [Input::Int(identity)] => page.named_descendant(name, instance(page, *identity)?)?,
+                _ => return None,
+            };
             let frame = page.inspected_frame(at).ok()?;
             write_lent_target(page, at, frame, true, &mut w)?;
         }
@@ -1091,6 +1207,13 @@ pub(super) fn instance(page: &loom_runtime::page::Page<'_>, identity: i64) -> Op
     page.snapshot().ok()?.session.instances().iter().position(|item| item.identity.0 == identity as u64).map(|at| at as u32)
 }
 
+fn found_mark(mark: Input<'_>) -> Option<(Input<'_>, [f64; 4], Vec<Frame>)> {
+    let Input::List(&[way, Input::List(color), Input::List(sides)]) = mark else { return None };
+    let numbers = |list: &[Input<'_>]| list.iter().map(|&side| number(side).filter(|side| side.is_finite())).collect::<Option<Vec<_>>>();
+    let frames = numbers(sides)?.as_chunks().0.iter().map(|&[x, y, width, height]| Frame { x, y, width, height }).collect();
+    Some((way, numbers(color)?.try_into().ok()?, frames))
+}
+
 fn hit_poses(page: &loom_runtime::page::Page<'_>, rest: &[Input<'_>]) -> Option<Vec<(u32, [f64; 9])>> {
     let mut poses = Vec::new();
     for pose in rest {
@@ -1142,6 +1265,21 @@ VStack(spacing: 0) {
 mod tests {
     use super::*;
     use crate::page::motion_tests::test_page;
+
+    #[test]
+    fn a_finger_drags_a_slider_at_once_but_waits_on_a_row_inside_a_list() {
+        let id = test_page(r#"state v = 0.0
+VStack(spacing: 0) {
+    Slider(value: $v).frame(width: 80, height: 40)
+    Rect().frame(width: 80, height: 40).onDrag { }
+}"#);
+        let reach = |y, scroll| query(id, &[Input::Text("finger"), Input::Int(202), Input::Int(y), Input::Bool(scroll)]);
+        assert_eq!(reach(649, true), Some(vec![2]));
+        assert_eq!(reach(692, false), Some(vec![2]));
+        assert_eq!(reach(692, true), Some(vec![3]));
+        assert_eq!(reach(800, false), Some(vec![0]));
+        assert!(crate::free(id));
+    }
 
     #[test]
     fn rows_of_a_short_list_can_be_captured_and_moved() {
@@ -1314,6 +1452,32 @@ VStack {
     }
 
     #[test]
+    fn a_spoken_row_survives_layout_without_retaining_its_neighbors() {
+        let items = (0..80).map(|i| format!("row-{i}")).collect::<Vec<_>>();
+        let source = r#"ScrollView {
+    List(spacing: 0) {
+        for item in items key item { Rect().frame(height: 40).fillWidth().id(item) }
+    }
+}.frame(width: 180, height: 100)"#;
+        let id = test_page(&format!("state items = {items:?}\n{source}"));
+        let built = |name| query(id, &[Input::Text("lentRow"), Input::Text(name)]).is_some();
+        assert!(!built("row-70"));
+        assert!(query(id, &[Input::Text("keepSpokenRow"), Input::Text("row-70")]).is_some());
+        let handle = find::<PageHandle>(id).unwrap();
+        for dark in [true, false] {
+            {
+                let mut guard = handle.lock().unwrap();
+                let live = guard.as_mut().unwrap();
+                let surface = super::super::Surface { dark, ..live.surface };
+                super::super::perform(live, surface, &[], &[], super::super::Output::Advance).unwrap();
+            }
+            assert!(built("row-0") && built("row-70"));
+            assert!(!built("row-69") && !built("row-71"));
+        }
+        assert!(crate::free(id));
+    }
+
+    #[test]
     fn rendered_rows_skip_empty_branches_before_the_first_view() {
         let id = test_page(r#"state showPrefix = false
 state items = ["row-1", "row-2"]
@@ -1424,6 +1588,25 @@ ScrollView {
         let names = query(id, &[Input::Text("namedParts"), Input::Text("row")]).unwrap();
         assert!(names.windows(5).any(|part| part == b"badge"));
         assert!(!names.windows(7).any(|part| part == b"private"));
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn lent_children_are_scoped_to_the_live_parent() {
+        let id = test_page(r#"VStack {
+            VStack { Rect().frame(height: 10).id("label") }.id("first")
+            VStack { Rect().frame(height: 20).id("label") }.id("last")
+        }"#);
+        let named = |key| query(id, &[Input::Text("lentRow"), Input::Text(key)]).unwrap();
+        let identity = |key| i64::from_le_bytes(named(key)[..8].try_into().unwrap());
+        let within = |key, parent| query(id, &[Input::Text("lentRow"), Input::Text(key), Input::Int(parent)]);
+        let first = identity("first");
+        let last = identity("last");
+        assert_eq!(within("label", first).unwrap(), named("label"));
+        assert_ne!(&within("label", last).unwrap()[..8], &named("label")[..8]);
+        assert_eq!(within("last", last).unwrap(), named("last"));
+        assert!(within("first", last).is_none());
+        assert!(within("label", -1).is_none());
         assert!(crate::free(id));
     }
 
@@ -2133,5 +2316,28 @@ fn text_target_stops_at_the_named_control_in_front_of_the_label() {
     assert!(moved(60).is_none());
     assert!(hit(20).is_none());
     assert!(hit(60).is_some());
+    assert!(crate::free(id));
+}
+
+#[test]
+fn reveal_flash_covers_a_rows_separator_and_stays_inside_its_rounded_card() {
+    let document = super::motion_tests::test_document(r#"
+        ZStack {
+            VStack(spacing: 0) {
+                Rect().frame(width: 80, height: 40).id("row")
+                Divider()
+                Rect().frame(width: 80, height: 40).id("end")
+                Spacer().frame(height: 1)
+            }.frame(width: 120, height: 82).cornerRadius(20).clip().id("card")
+        }
+    "#);
+    let id = host::tests::hosted_document(&document, 1);
+    let card = query(id, &[Input::Text("namedLayer"), Input::Text("card")]).unwrap();
+    for (name, y) in [("row", 0.), ("end", 41.)] {
+        let flash = query(id, &[Input::Text("revealFlash"), Input::Text(name)]).unwrap();
+        let read = |at| f64::from_le_bytes(flash[at..at + 8].try_into().unwrap());
+        assert_eq!(&flash[32..40], &card[8..16]);
+        assert_eq!([read(0) - read(40), read(8) - read(48), read(16), read(24)], [0., y, 120., 41.]);
+    }
     assert!(crate::free(id));
 }

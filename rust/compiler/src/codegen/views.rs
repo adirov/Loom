@@ -122,7 +122,7 @@ pub(super) fn declares_slot(name: &str, views: &[View]) -> bool {
     })
 }
 
-fn slots_for(children: &[View], scope: &Scope, loc: Location) -> Result<ComponentSlots> {
+fn slots_for(codegen: &mut Codegen<'_>, children: &[View], scope: &Scope, loc: Location) -> Result<ComponentSlots> {
     let mut bindings: HashMap<String, SlotBinding> = HashMap::new();
     let mut content = Vec::new();
     for child in children {
@@ -135,6 +135,7 @@ fn slots_for(children: &[View], scope: &Scope, loc: Location) -> Result<Componen
             let Ast::Ident(parameter, _) = argument else {
                 return Err(error("slot parameters must be names", Some(*l)));
             };
+            codegen.spend(parameters.len(), Some(*l))?;
             if parameters.contains(parameter) {
                 return Err(error(format!("duplicate slot parameter {parameter}"), Some(*l)));
             }
@@ -1175,7 +1176,7 @@ impl Codegen<'_> {
             return Err(error(format!("too many arguments for {}", comp.name), arg.loc.or(Some(loc))));
         }
         if let Some(children) = children {
-            inner.set_slots(Some(Rc::new(slots_for(children, scope, loc)?)));
+            inner.set_slots(Some(Rc::new(slots_for(self, children, scope, loc)?)));
         }
         let user = self.notes.as_mut().map(|n| {
             let user = n.user;
@@ -1531,6 +1532,7 @@ impl Codegen<'_> {
             };
             return self.views(fallback, scope);
         };
+        self.spend(arguments.len(), Some(binding_loc))?;
         self.expansion("slot", name, Some(binding_loc))?;
         slots.unused.borrow_mut().remove(name);
         if parameters.len() != arguments.len() {

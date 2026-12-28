@@ -157,6 +157,7 @@ def compare_state(swift, rust, bundle, env):
             return {
                 "summary": summary,
                 "matched_steps": int(counts[1]) if counts else 0,
+                "reported_steps": int(counts[2]) if counts else 0,
                 "expected_steps": int((bundle / "steps").read_text()),
                 "first_issue": message.strip()[:1000],
                 "swift_exit": code, "rust_exit": checked.returncode,
@@ -221,7 +222,7 @@ def main():
                 try:
                     result["rust_state"] = compare_state(args.swift, args.rust_session, bundle, env)
                 except subprocess.TimeoutExpired as error:
-                    result["rust_state"] = dict(matched_steps=0, expected_steps=int((bundle / "steps").read_text()),
+                    result["rust_state"] = dict(matched_steps=0, reported_steps=0, expected_steps=int((bundle / "steps").read_text()),
                                                 first_issue=str(error), swift_exit=None, rust_exit=None)
             checked = subprocess.run([args.compare, args.swift, args.candidate or args.swift, bundle], env=env, capture_output=True, check=True, timeout=180)
             assertions = sorted(set(line for line in checked.stderr.decode(errors="replace").splitlines() if line.startswith("ASSERT ")))
@@ -250,7 +251,8 @@ def main():
                 state = item["rust_state"]
                 state_same += state["matched_steps"]
                 state_expected += state["expected_steps"]
-                state_failed += state["rust_exit"] != 0 or state["swift_exit"] != 0
+                state_failed += not (state["rust_exit"] == state["swift_exit"] == 0
+                                     and 0 < state["matched_steps"] == state["reported_steps"] == state["expected_steps"])
             same += item["same"]
             recorded += item["recorded"]
             if not item["same"]:

@@ -3,22 +3,6 @@ import XCTest
 import LoomCore
 
 final class PropertyOrderTests: XCTestCase {
-    func testEveryValueWatcherIsKept() {
-        let watchers = [Prop(.changeOf, .expr(1)), Prop(.onChangeOf, .action(0)), Prop(.changeOf, .expr(2)), Prop(.onChangeOf, .action(1))]
-        XCTAssertEqual(Codegen.dedupe(watchers + [Prop(.opacity, .constant(1)), Prop(.opacity, .constant(0.5))]), watchers + [Prop(.opacity, .constant(0.5))])
-    }
-
-    func testLastOccurrenceWinsAcrossAllPropertyKeys() {
-        let originals = PropKey.allCases.filter { $0 != .changeOf && $0 != .onChangeOf }.map { Prop($0, .constant(.int(Int($0.rawValue)))) }
-        XCTAssertEqual(Codegen.dedupe([]), [])
-        XCTAssertEqual(Codegen.dedupe([originals[0]]), [originals[0]])
-        XCTAssertEqual(Codegen.dedupe(originals), originals)
-        let overrides = originals.reversed().filter { $0.key.rawValue % 3 == 0 }.map { Prop($0.key, .expr(1)) }
-        let untouched = originals.filter { $0.key.rawValue % 3 != 0 }
-        XCTAssertEqual(Codegen.dedupe(originals + overrides + overrides), untouched + overrides)
-        XCTAssertEqual(Codegen.dedupe(originals + originals), originals)
-    }
-
     func testValidationOrderAndCallSitesForConflictingProperties() {
         let cases = [
             (#"TextField("field").secretText("x").onTap { emit("tap", x) }"#, "the .onTap of a textField gets no pointer position"),

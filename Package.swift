@@ -25,17 +25,6 @@ let swiftDrawingFiles = [
     "SampledKeyframePlan.swift", "SampledParts.swift", "SampledTrack.swift", "SampledTracks.swift",
     "VectorGradientPlacement.swift", "VectorGradientSpread.swift", "VectorLayerPolicy.swift", "VectorShapeGeometry.swift",
 ].map { "Portable/" + $0 }
-let swiftCompilerFiles = [
-    "AsyncCodegen.swift", "Boxed.swift", "BraceErrors.swift", "Closures.swift", "Codegen.swift", "Codegen3D.swift",
-    "CodegenNav.swift", "CodegenTerrain.swift", "ComponentLayout.swift", "ComponentSlots.swift", "ConstantLint.swift",
-    "DeveloperSyntax.swift", "EffectOptions.swift", "ElementSource.swift", "Formatter.swift", "GameCodegen.swift",
-    "GlassWaveCodegen.swift", "GrowingLists.swift", "IdleClocks.swift", "Inlining.swift", "LoopKeys.swift", "MenuPoint.swift",
-    "ModuleConstants.swift", "Modules.swift", "NodeLint.swift", "Parser.swift", "PictureSizeLint.swift", "PreludeFamilies.swift",
-    "RepeatedComponents.swift", "RepeatedScans.swift", "RowEffectLint.swift", "RowHeightLint.swift", "ScopeTable.swift",
-    "Shaders.swift", "SourceRepair.swift", "StructuralEditing.swift", "Syntax.swift", "ThemeLint.swift", "TimelineEndLint.swift",
-    "TimerActions.swift", "Types.swift", "UnreachableNodes.swift", "UnusedExpressions.swift", "ValueLint.swift",
-    "ViewBranches.swift", "ShaderLanguage"
-]
 let programRust = Context.packageDirectory + "/../../rust/app"
 let rustLibrary = Context.environment["LOOM_RUST_LIBRARY"] ?? (FileManager.default.fileExists(atPath: programRust + "/Cargo.toml") ? programRust + "/build" : Context.packageDirectory + "/rust/target/release")
 let serverSettings: [SwiftSetting] = (try? String(contentsOfFile: programRust + "/Cargo.toml", encoding: .utf8))?.contains("\"language-server\"") ?? true ? [.define("LOOM_RUST_LANGUAGE_SERVER")] : []
@@ -83,15 +72,13 @@ package.targets = [
         .target(name: "LoomAsepriteImport", dependencies: ["CLoomBridge", "LoomBridge", "LoomGame"]),
         .testTarget(name: "LoomAsepriteImportTests", dependencies: ["LoomAsepriteImport", "LoomGame", "LoomCore", "LoomCompiler"]),
         .target(name: "LoomCore", dependencies: ["CLoomBridge", "LoomBridge", "LoomCoreAnimation", "LoomGeometry", "LoomSIMD", "LoomGame", "LoomWireBytes"],
-                exclude: omitSwiftEngine ? ["Layout", "LayoutSession", "LazyGrid", "PinnedHeader",
-                                            "Expr", "VMStack", "FastTree", "Kernel", "KernelCompiler", "KernelCondition", "KernelLoop", "StandardLibrary",
-                                            "CallCosts", "CallMemory", "CostlyCall", "LoomTextCache"].map { $0 + ".swift" } : ["RustExpressions.swift"],
+                exclude: omitSwiftEngine ? ["Layout.swift", "LayoutSession.swift", "LazyGrid.swift", "PinnedHeader.swift"] : [],
                 swiftSettings: omitSwiftEngine ? [.define("LOOM_NO_SWIFT_ENGINE")] : []),
         .target(name: "LoomCompiler", dependencies: ["LoomGeometry", "LoomCore", "LoomGame", "LoomTiledImport", "LoomAsepriteImport", "LoomBridge"],
-                exclude: omitSwiftEngine ? swiftCompilerFiles : ["Rust"], resources: [.copy("Docs")],
-                swiftSettings: omitSwiftEngine ? [.define("LOOM_NO_SWIFT_ENGINE")] : onAndroid ? [.define("LOOM_WITHOUT_METAL")] : []),
-        .executableTarget(name: "loom-plans", dependencies: omitSwiftEngine ? ["CLoomBridge", "LoomBridge"] : ["LoomCompiler", "LoomCore"],
-                          swiftSettings: omitSwiftEngine ? [.define("LOOM_NO_SWIFT_ENGINE")] : nil),
+                resources: [.copy("Docs")],
+                swiftSettings: onAndroid ? [.define("LOOM_WITHOUT_METAL")] : []),
+        .executableTarget(name: "loom-plans", dependencies: ["CLoomBridge", "LoomBridge"],
+                          linkerSettings: portableOnly ? [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", rustLibrary], .when(platforms: [.macOS]))] : nil),
         .plugin(name: "LoomPlans", capability: .buildTool(), dependencies: ["loom-plans"]),
         .target(name: "LoomLayoutPlans", dependencies: ["LoomCore"], exclude: ["Plans"], plugins: [.plugin(name: "LoomPlans")]),
         .target(name: "LoomGlassHosting", dependencies: ["LoomGeometry"]),

@@ -7,7 +7,7 @@ enum LoomRedrawMarks {
     static let shownAtStart = false
     static let fade = 0.5
     private(set) static var windows: [ObjectIdentifier: LoomWindowRedraws] = [:]
-    private static var drawn = Set<ObjectIdentifier>()
+    private(set) static var drawn = Set<ObjectIdentifier>()
     private static var observer: CFRunLoopObserver?
 
     static func show(_ shown: Bool) {
@@ -58,7 +58,7 @@ private extension CALayer {
     }
 }
 
-private struct LayerLook: Equatable {
+struct LayerLook: Equatable {
     let contents: AnyObject?, path: CGPath?, colors: [CGColor?], transform: CATransform3D, bounds: CGRect, position: CGPoint, contentsRect: CGRect, numbers: [CGFloat]
 
     init(_ layer: CALayer) {

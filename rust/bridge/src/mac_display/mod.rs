@@ -737,7 +737,7 @@ impl Planes {
                 style.args[0] = 1.;
             }
             4 => {
-                style.flags &= !2;
+                style.flags &= !(2 | 64);
                 style.color = [0.; 4];
                 style.args = [0.; 6];
             }
@@ -1188,6 +1188,9 @@ impl Presenter {
                 let (found, id) = reserve(holder.identity, holder.style.kind)?;
                 tree.add(id, holder, found);
                 tree.push_child(parent, id)?;
+                if stencil_starts.get(&parent).is_some_and(|&start| i < start) {
+                    tree.nodes[parent].1.style.args[0] += 1.;
+                }
                 parent = tree.nodes.len() - 1;
                 groups.push((end, parent, plane));
             }
@@ -2363,6 +2366,7 @@ impl Presenter {
                             copies.open(cmd.element, i, stop as usize);
                             shimmer_done.clear();
                         }
+                        Effect::Viewport(_) => return Some(()),
                         Effect::Shader { .. } | Effect::TextReveal { .. } => return None,
                         Effect::Mix(mode) => {
                             style.kind = 27;
@@ -2407,11 +2411,14 @@ impl Presenter {
                             }
                             let pad = s.layout.insets(cmd.element);
                             let frame = content_frame(frame);
+                            let (width, height) = own_sizes
+                                .filter(|_| moves && shown_letters.is_none() && item.kind == Kind::Text as u8)
+                                .map_or((frame.width, frame.height), |(size, _)| size);
                             style.rect(content_frame(Frame {
                                 x: frame.x + pad.leading,
                                 y: frame.y + pad.top,
-                                width: (frame.width - pad.horizontal()).max(0.),
-                                height: (frame.height - pad.vertical()).max(0.),
+                                width: (width - pad.horizontal()).max(0.),
+                                height: (height - pad.vertical()).max(0.),
                             }));
                             node.name = tree.labels.pop().unwrap_or_default();
                             let spans = match shown_letters {
@@ -2458,9 +2465,12 @@ impl Presenter {
                                 node.resource = s.layout.theme.generation();
                             }
                             apply_uniform_span(style, spans, values, &s.layout.theme);
-                            if last(131) != Value::Null && values.truth(last(131)).ok()?
+                            let rolls = last(173) != Value::Null;
+                            let roll = if rolls { s.layout.text_roll(cmd.element) } else { None };
+                            let counter = !rolls && last(131) != Value::Null && values.truth(last(131)).ok()?;
+                            if (counter || roll.is_some())
                                 && shown_letters.is_none() && spans == Value::Null
-                                && [173, 244, 265, 272].into_iter().all(|key| last(key) == Value::Null)
+                                && [244, 265, 272].into_iter().all(|key| last(key) == Value::Null)
                                 && !s.layout.indents_from_right(cmd.element) && !node.name.contains(['\n', '\r'])
                                 && let Some(resources) = labels.as_deref_mut()
                             {
@@ -2470,19 +2480,20 @@ impl Presenter {
                                     _ => node.name.clone(),
                                 };
                                 let look = self.looks.of(&s, cmd.element, cmd.instance);
-                                if let Some(run) = self.counters.get(&s, resources, cmd.instance, &node.name, count, look, scale)
-                                    && run.fits(style)
+                                if let Some(run) = self.counters.get(
+                                    &s, resources, cmd.instance, &node.name, count, look, scale, roll.map(|r| r.turns),
+                                ) && run.fits(style)
                                 {
-                                    let mut names = std::mem::take(&mut tree.labels);
                                     node.name.clear();
-                                    names.push(std::mem::take(&mut node.name));
-                                    let parts = run.parts(style, resources, cmd.instance, node.identity, &mut names);
-                                    node.children = tree.add_parts(parts, &mut reserve)?;
-                                    tree.labels = names;
+                                    tree.labels.push(std::mem::take(&mut node.name));
+                                    node.children = run.parts(
+                                        style, resources, cmd.instance, node.identity, &mut tree, &mut reserve,
+                                        &s, roll.map_or(0., |r| r.progress),
+                                    )?;
                                     *style = Style { kind: 5, frame: style.frame, ..Style::default() };
                                     style.args[0] = 1.;
                                     node.resource = 0;
-                                } else {
+                                } else if counter {
                                     style.args[2] = 1.;
                                     node.resource_instance = resources.keep(crate::page::host::counter_text(&s, cmd.instance, &node.name, None)?)?;
                                 }
@@ -2495,7 +2506,8 @@ impl Presenter {
                             ellipse,
                         } => {
                             style.kind = 1;
-                            style.rect(frame);
+                            let Frame { x, y, .. } = content_frame(frame);
+                            style.rect(Frame { x, y, ..frame });
                             style.color = color;
                             style.radii = [if ellipse {
                                 0.5 * frame.width.min(frame.height)
@@ -2726,7 +2738,9 @@ impl Presenter {
                 } => {
                     let data = scene.outline(path)?;
                     node.path = mac_path_rows(data)?;
-                    if (item.kind == Kind::RadialProgress as u8 || item.kind == Kind::ColorPicker as u8) && frame.width * scale <= 2048. && frame.height * scale <= 2048. {
+                    let raster = item.kind == Kind::ColorPicker as u8
+                        || item.kind == Kind::RadialProgress as u8 && stroke.is_none_or(|line| line.trim.is_none());
+                    if raster && frame.width * scale <= 2048. && frame.height * scale <= 2048. {
                         style.kind = VECTOR_BITMAP;
                     } else {
                         style.kind = 20;
@@ -2896,7 +2910,11 @@ impl Presenter {
                 let last = tree.nodes.get(parent)?.1.children.last().copied();
                 let paper = last.filter(|&id| tree.nodes.iter().rev().any(|(other, n)| *other == id && n.identity == node.identity));
                 if let Some(paper) = paper {
-                    tree.nodes.get_mut(parent)?.1.children.pop();
+                    let owner = &mut tree.nodes.get_mut(parent)?.1;
+                    owner.children.pop();
+                    if stencil_starts.get(&parent).is_some_and(|&start| i < start) {
+                        owner.style.args[0] -= 1.;
+                    }
                     if node.children.capacity() == 0 {
                         node.children = tree.take_children();
                     }
@@ -3564,7 +3582,7 @@ fn animated_media_meters_draw_their_own_progress_without_a_host_control() {
     let nodes = || tree.nodes.iter().map(|(_, n)| n);
     assert!(!nodes().any(|n| n.style.kind == 13));
     assert!(nodes().any(|n| n.instance == 1 && n.style.kind == VECTOR_BITMAP && n.path.len() > 0));
-    assert!(nodes().any(|n| n.instance == 2 && n.style.kind == VECTOR_BITMAP && n.style.args[0] == 4.));
+    assert!(nodes().any(|n| n.instance == 2 && n.style.kind == 20 && n.style.args[..3] == [4., 0., 0.6]));
     assert!(crate::free(page));
 }
 
@@ -3598,7 +3616,8 @@ fn download_rings_do_not_require_a_host_control_even_without_their_image() {
             let nodes = || tree.nodes.iter().map(|(_, n)| n);
             assert!(!nodes().any(|n| n.style.kind == 13));
             assert!(nodes().any(|n| n.style.kind == 9));
-            assert!(nodes().any(|n| n.instance == 1 && n.style.kind == VECTOR_BITMAP && n.style.args[0] == 3.));
+            let end = if later { 0.8 } else { 0.3 };
+            assert!(nodes().any(|n| n.instance == 1 && n.style.kind == 20 && n.style.args[..3] == [3., 0., end]));
             assert!(nodes().any(|n| n.instance == 2 && n.style.kind == VECTOR_BITMAP && n.style.flags & 4 != 0));
             assert_eq!(nodes().filter(|n| n.style.kind == 27 && n.name == "destinationOut").count(), 2);
             assert_eq!(nodes().filter(|n| n.style.kind == particles::IMAGE).count(), if host == 15 { 2 } else { 0 });

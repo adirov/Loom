@@ -3,23 +3,8 @@ import XCTest
 @testable import LoomCore
 
 final class IntegerOrderingTests: XCTestCase {
-    func testKernelMatchesVMForDynamicRounding() throws {
-        let large = (1 << 53) + 1
-        let inputs: [Value] = [.int(.min), .int(-large), .int(large), .int(.max), .double(-1.5), .bool(true), .null]
-        for fn in [Builtin.round, .floor, .ceil] {
-            let expression = Expr(code: [.slot(0), .call(fn, 1)])
-            let kernel = try XCTUnwrap(Kernel.build(0, [expression]))
-            for input in inputs {
-                var steps = 0
-                let expected = VM.eval(expression, slots: [input], locals: [], env: nil)
-                XCTAssertEqual(kernel.run([input], ValueBuffer([]), nil, [expression], &steps), expected, "\(fn) \(input)")
-            }
-        }
-    }
-
     func testIntegerPowersAreExact() throws {
         let expression = Expr(code: [.slot(0), .slot(1), .call(.pow, 2)])
-        let kernel = try XCTUnwrap(Kernel.build(0, [expression]))
         let cases: [(Int, Int, Value)] = [
             (10, 18, .int(1_000_000_000_000_000_000)), (3, 39, .int(4_052_555_153_018_976_267)), (-3, 39, .int(-4_052_555_153_018_976_267)),
             (2, 62, .int(1 << 62)), (-2, 63, .int(.min)), (2, 63, .double(9_223_372_036_854_775_808)), (.min, 1, .int(.min)),
@@ -27,9 +12,7 @@ final class IntegerOrderingTests: XCTestCase {
         ]
         for (base, exponent, expected) in cases {
             let slots: [Value] = [.int(base), .int(exponent)]
-            var steps = 0
             XCTAssertEqual(VM.eval(expression, slots: slots, locals: [], env: nil), expected, "\(base) \(exponent)")
-            XCTAssertEqual(kernel.run(slots, ValueBuffer([]), nil, [expression], &steps), expected, "\(base) \(exponent)")
         }
     }
 
@@ -40,23 +23,13 @@ final class IntegerOrderingTests: XCTestCase {
             (.min, .double(9_223_372_036_854_775_808)), (.min + 1, .int(.max)), (.max, .int(-.max)), (-1, .int(1)), (0, .int(0)),
         ]
         for expression in [negation, floored] {
-            let tree = try XCTUnwrap(FastTree.build(expression.code))
-            let kernels = try [true, false].map { try XCTUnwrap(Kernel.build(0, [expression], speculate: $0)) }
             for (input, expected) in cases {
                 let slots: [Value] = [.int(input)]
                 XCTAssertEqual(VM.eval(expression, slots: slots, locals: [], env: nil), expected, "vm \(input)")
-                var treeSteps = 0
-                XCTAssertEqual(tree.eval(slots, ValueBuffer([]), nil, &treeSteps), expected, "tree \(input)")
-                for kernel in kernels {
-                    var steps = 0
-                    XCTAssertEqual(kernel.run(slots, ValueBuffer([]), nil, [expression], &steps), expected, "kernel \(input)")
-                }
             }
         }
         let constant = Expr(code: [.push(.int(.min)), .unary(.neg)])
-        var steps = 0
-        let folded = try XCTUnwrap(Kernel.build(0, [constant]))
-        XCTAssertEqual(folded.run([], ValueBuffer([]), nil, [constant], &steps), .double(9_223_372_036_854_775_808))
+        XCTAssertEqual(VM.eval(constant, slots: [], locals: [], env: nil), .double(9_223_372_036_854_775_808))
     }
 
     func testRoundingPreservesExactIntegerInputs() {
@@ -184,7 +157,7 @@ final class IntegerOrderingTests: XCTestCase {
         ]))
     }
 
-    func testRuntimeAndKernelAgreeOnMixedNumericOrdering() throws {
+    func testRuntimeKeepsMixedNumericOrdering() throws {
         let doc = try LoomCompiler.compile("""
         state output = nil
         on run(low, high) {
@@ -194,9 +167,6 @@ final class IntegerOrderingTests: XCTestCase {
         Text("")
         """)
         let runtime = LoomRuntime(document: doc, trust: .app)
-        let handler = try XCTUnwrap(doc.handlers.first(where: { $0.name == "run" }))
-        guard case let .set(_, index)? = doc.actions[Int(handler.action)].ops.first else { return XCTFail("Expected a state assignment") }
-        let kernel = try XCTUnwrap(Kernel.build(Int(index), doc.exprs))
         let large = 9_007_199_254_740_992
         let pairs: [(Value, Value)] = [
             (.int(large), .int(large + 1)),
@@ -212,8 +182,6 @@ final class IntegerOrderingTests: XCTestCase {
             let args = [low, high]
             XCTAssertTrue(runtime.handle("run", args))
             XCTAssertEqual(runtime.value(of: "output"), response)
-            var steps = 0
-            XCTAssertEqual(kernel.run(runtime.slots, ValueBuffer(args), nil, doc.exprs, &steps), response)
         }
     }
 

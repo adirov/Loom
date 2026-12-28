@@ -7,7 +7,7 @@ use loom_runtime::{
         box_model::Size,
         engine::TextAnswer,
         flights::Moment,
-        page::{PageLayout, TextHost, TextItem},
+        page::{ImageItem, PageLayout, TextHost, TextItem},
         tree::Kind,
     },
     model::Frame,
@@ -84,6 +84,13 @@ impl TextHost for Fallback {
     fn image(&mut self, _: &str) -> Size {
         Size::default()
     }
+    fn page_image(&mut self, item: ImageItem<'_>, _: &Session<'_>) -> Size {
+        let side = 20.;
+        Size {
+            width: item.width.or(item.height).unwrap_or(side),
+            height: item.height.or(item.width).unwrap_or(side),
+        }
+    }
     fn field_prompt(
         &mut self,
         item: TextItem<'_>,
@@ -155,6 +162,19 @@ pub(super) fn record(frame: Frame) -> Value {
         ("width", Value::Double(frame.width)),
         ("height", Value::Double(frame.height)),
     ])
+}
+
+fn clip_rect(f: Frame, w: f64, h: f64) -> Option<Frame> {
+    let x = f.x.max(0.);
+    let y = f.y.max(0.);
+    let right = (f.x + f.width).min(w);
+    let bottom = (f.y + f.height).min(h);
+    (right > x && bottom > y).then_some(Frame {
+        x,
+        y,
+        width: right - x,
+        height: bottom - y,
+    })
 }
 
 impl<'a> Viewport<'a> {
@@ -280,16 +300,13 @@ impl<'a> Viewport<'a> {
         }
         true
     }
-    pub fn bounds(&self, i: usize) -> (Frame, bool) {
-        let Some(e) = self.page.element(i) else {
-            return (Frame::default(), false);
-        };
+    pub(super) fn clipping_ancestor(&self, i: usize) -> Option<(Option<usize>, bool)> {
+        let e = self.page.element(i)?;
         let tree = &self.page.layout.tree;
         let mut frame = tree.n(e).frame;
-        let intersects = |f: &Frame, w: f64, h: f64| {
-            f.x < w && f.y < h && f.x + f.width > 0. && f.y + f.height > 0.
-        };
-        let mut visible = frame.width > 0. && frame.height > 0.;
+        if !(frame.width > 0. && frame.height > 0.) {
+            return None;
+        }
         let mut chain = Vec::new();
         let mut child = e;
         let mut ancestor = tree.n(e).parent;
@@ -307,11 +324,17 @@ impl<'a> Viewport<'a> {
                 chain.push(child);
             } else {
                 chain.clear();
-                if matches!(node.kind, Kind::Scroll | Kind::HScroll) {
+                let scrolls = matches!(node.kind, Kind::Scroll | Kind::HScroll);
+                if scrolls {
                     let offset = tree.offset(ancestor);
                     frame.x -= offset.x;
                     frame.y -= offset.y;
-                    visible &= intersects(&frame, node.frame.width, node.frame.height);
+                }
+                if (scrolls || self.page.paint(ancestor).clips)
+                    && clip_rect(frame, node.frame.width, node.frame.height).is_none()
+                {
+                    let instance = self.page.instance(ancestor).map(|id| id as usize);
+                    return Some((instance, scrolls));
                 }
                 frame.x += node.frame.x;
                 frame.y += node.frame.y;
@@ -319,9 +342,82 @@ impl<'a> Viewport<'a> {
             child = ancestor;
             ancestor = node.parent;
         }
-        (
-            frame,
-            visible && intersects(&frame, self.size.width, self.size.height),
-        )
+        None
+    }
+    pub fn bounds(&self, i: usize) -> (Frame, bool) {
+        let Some(e) = self.page.element(i) else {
+            return (Frame::default(), false);
+        };
+        let tree = &self.page.layout.tree;
+        let clip = |shown: Option<Frame>, w: f64, h: f64| clip_rect(shown?, w, h);
+        let apply_path = |f: Frame, base: Frame, shift: [f64; 2], scale: f64, mirrored: bool| {
+            let ax = if mirrored { base.x + base.width } else { base.x };
+            let ay = base.y;
+            Frame {
+                x: ax + (f.x - ax) * scale + shift[0],
+                y: ay + (f.y - ay) * scale + shift[1],
+                width: f.width * scale,
+                height: f.height * scale,
+            }
+        };
+        let mut frame = tree.n(e).frame;
+        let mut shown = (frame.width > 0. && frame.height > 0.).then_some(frame);
+        if let Some((base, shift, scale, mirrored)) = self.page.scroll_path_transform(e) {
+            frame = apply_path(frame, base, shift, scale, mirrored);
+            if let Some(s) = &mut shown {
+                *s = apply_path(*s, base, shift, scale, mirrored);
+            }
+        }
+        let mut chain = Vec::new();
+        let mut child = e;
+        let mut ancestor = tree.n(e).parent;
+        while ancestor != loom_runtime::layout::tree::NIL {
+            let node = tree.n(ancestor);
+            if node.kind == Kind::ForEach {
+                if tree.is_lazy(ancestor)
+                    && let Some((views, dy)) = self.page.pinned_views(ancestor)
+                    && (views.contains(&child) || chain.iter().any(|c| views.contains(c)))
+                {
+                    frame.y += dy;
+                    if let Some(s) = &mut shown {
+                        s.y += dy;
+                    }
+                }
+                chain.clear();
+            } else if node.kind.transparent() {
+                chain.push(child);
+            } else {
+                chain.clear();
+                let scrolls = matches!(node.kind, Kind::Scroll | Kind::HScroll);
+                if scrolls {
+                    let offset = tree.offset(ancestor);
+                    frame.x -= offset.x;
+                    frame.y -= offset.y;
+                    if let Some(s) = &mut shown {
+                        s.x -= offset.x;
+                        s.y -= offset.y;
+                    }
+                }
+                if scrolls || self.page.paint(ancestor).clips {
+                    shown = clip(shown, node.frame.width, node.frame.height);
+                }
+                frame.x += node.frame.x;
+                frame.y += node.frame.y;
+                if let Some(s) = &mut shown {
+                    s.x += node.frame.x;
+                    s.y += node.frame.y;
+                }
+                if let Some((base, shift, scale, mirrored)) = self.page.scroll_path_transform(ancestor) {
+                    frame = apply_path(frame, base, shift, scale, mirrored);
+                    if let Some(s) = &mut shown {
+                        *s = apply_path(*s, base, shift, scale, mirrored);
+                    }
+                }
+            }
+            child = ancestor;
+            ancestor = node.parent;
+        }
+        shown = clip(shown, self.size.width, self.size.height);
+        (frame, shown.is_some())
     }
 }

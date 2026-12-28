@@ -47,6 +47,16 @@ fn rows_preserve_blank_lines_graphemes_and_role_precedence() {
 }
 
 #[test]
+fn unicode_rows_drop_a_carriage_return_only_before_a_line_feed() {
+    let raster = Raster::new("\t界e\u{301}abc\r\n\t界e\u{301}abc\r", 68.0);
+    let (rects, roles) = rows(&raster);
+    assert_eq!(roles, [Role::Normal, Role::Normal]);
+    near(rects[0].min_x(), 7.65);
+    near(rects[0].width, 3.25);
+    near(rects[1].width, 3.9);
+}
+
+#[test]
 fn long_line_still_detects_quote_and_width_clamp() {
     let source = format!("{}\"x\"\r\n", "a".repeat(5000));
     let raster = Raster::new(&source, 20.0);

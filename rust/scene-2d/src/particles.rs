@@ -90,16 +90,41 @@ impl Particle {
         }
     }
 }
-#[derive(Default)]
+static NEXT_PARTICLES_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn next_particles_id() -> u64 {
+    NEXT_PARTICLES_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 pub struct Particles {
     items: Vec<Particle>,
+    id: u64,
+    version: u64,
+}
+impl Default for Particles {
+    fn default() -> Self {
+        Self {
+            items: Vec::new(),
+            id: next_particles_id(),
+            version: 0,
+        }
+    }
 }
 impl Particles {
+    pub(crate) fn id(&self) -> u64 {
+        self.id
+    }
+    pub(crate) fn version(&self) -> u64 {
+        self.version
+    }
     pub fn items(&self) -> &[Particle] {
         &self.items
     }
     pub fn clear(&mut self) {
-        self.items.clear()
+        if !self.items.is_empty() {
+            self.items.clear();
+            self.version = self.version.wrapping_add(1);
+        }
     }
     pub fn spawn<R: FnMut() -> f32>(
         &mut self,
@@ -110,6 +135,9 @@ impl Particles {
         mut make: impl FnMut(usize, &mut R) -> [f32; 4],
     ) {
         let count = count.min(limit.min(6000).saturating_sub(self.items.len()));
+        if count > 0 {
+            self.version = self.version.wrapping_add(1);
+        }
         self.items.reserve(count);
         let colors = if colors.is_empty() {
             &PALETTE[..]
@@ -144,33 +172,65 @@ impl Particles {
             });
         }
     }
+    fn step_one(p: &mut Particle, dt: f32, damp: f32, gravity: [f32; 2], floor: Option<f32>) -> bool {
+        p.life -= dt;
+        if p.life <= 0. {
+            return false;
+        }
+        p.phase += p.flip_speed * dt;
+        let sway = (p.phase * 0.5).sin() * 120.;
+        p.v[0] = (p.v[0] + gravity[0] * dt) * damp + sway * dt;
+        p.v[1] = (p.v[1] + gravity[1] * dt) * damp;
+        for axis in 0..2 {
+            p.p[axis] += p.v[axis] * dt
+        }
+        p.angle += p.spin * dt;
+        if let Some(f) = floor
+            && p.p[1] > f - p.half[1]
+        {
+            p.p[1] = f - p.half[1];
+            p.v[1] = -p.v[1].abs() * 0.15;
+            p.v[0] *= 0.5;
+            p.spin *= 0.5;
+            p.flip_speed *= 0.6;
+        }
+        true
+    }
     pub fn step(&mut self, dt: f32, gravity: [f32; 2], floor: Option<f32>) {
+        if !self.items.is_empty() {
+            self.version = self.version.wrapping_add(1);
+        }
         let damp = 1. / (1. + 2.6 * dt);
         let mut i = 0;
         while i < self.items.len() {
-            let p = &mut self.items[i];
-            p.life -= dt;
-            if p.life <= 0. {
+            if !Self::step_one(&mut self.items[i], dt, damp, gravity, floor) {
                 self.items.swap_remove(i);
                 continue;
             }
-            p.phase += p.flip_speed * dt;
-            let sway = (p.phase * 0.5).sin() * 120.;
-            p.v[0] = (p.v[0] + gravity[0] * dt) * damp + sway * dt;
-            p.v[1] = (p.v[1] + gravity[1] * dt) * damp;
-            for axis in 0..2 {
-                p.p[axis] += p.v[axis] * dt
+            i += 1;
+        }
+    }
+    pub(crate) fn step_and_sample(
+        &mut self,
+        dt: f32,
+        gravity: [f32; 2],
+        floor: Option<f32>,
+        out: &mut Vec<Sample>,
+    ) {
+        out.clear();
+        if self.items.is_empty() {
+            return;
+        }
+        self.version = self.version.wrapping_add(1);
+        out.reserve(self.items.len());
+        let damp = 1. / (1. + 2.6 * dt);
+        let mut i = 0;
+        while i < self.items.len() {
+            if !Self::step_one(&mut self.items[i], dt, damp, gravity, floor) {
+                self.items.swap_remove(i);
+                continue;
             }
-            p.angle += p.spin * dt;
-            if let Some(f) = floor
-                && p.p[1] > f - p.half[1]
-            {
-                p.p[1] = f - p.half[1];
-                p.v[1] = -p.v[1].abs() * 0.15;
-                p.v[0] *= 0.5;
-                p.spin *= 0.5;
-                p.flip_speed *= 0.6;
-            }
+            out.push(self.items[i].sample());
             i += 1;
         }
     }

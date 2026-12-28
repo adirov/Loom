@@ -336,6 +336,7 @@ pub(super) fn end_blur(batch: &mut Batch<'_>, sigma: f32) {
 
 pub(super) struct Source {
     space: Affine,
+    plain_pictures: bool,
     page_alpha: f64,
     wholes: Vec<Whole>,
     waves: Vec<(usize, Wave)>,
@@ -363,6 +364,12 @@ pub(super) struct Source {
 }
 
 impl Source {
+    fn plain_pictures(scene: &drawing::Scene, source: &drawing::ExitSource) -> bool {
+        scene.commands[source.start..source.end].iter().all(|command| !matches!(command.step,
+            drawing::Step::Group { effect: drawing::Effect::Blur(_) | drawing::Effect::Mix(_), .. }
+        ))
+    }
+
     fn place(&mut self, start: usize) {
         let delta = start as isize - self.items.start as isize;
         let shift = |at: usize| (at as isize + delta) as usize;
@@ -414,6 +421,7 @@ impl Source {
         below.place(count);
         self.items = 0..below.items.end;
         self.saved = Some(Rc::new(whole));
+        self.plain_pictures &= below.plain_pictures;
         self.wholes.extend(below.wholes);
         self.waves.extend(below.waves);
         self.lenses.extend(below.lenses);
@@ -455,6 +463,10 @@ pub(super) struct Cut {
 }
 
 impl Cut {
+    pub(super) fn shift(&mut self, by: usize) {
+        self.items = self.items.start + by..self.items.end + by;
+    }
+
     fn holds(&self, clip: [f32; 4], scale: f64) -> bool {
         let [own, outer] = [self.sides(Default::default(), scale), sides(&self.outer)];
         (0..4).all(|at| if at < 2 { clip[at] > own[at].max(outer[at]) - 1e-3 } else { clip[at] < own[at].min(outer[at]) + 1e-3 })
@@ -634,6 +646,7 @@ fn hold_unseen(
         lenses: held_lenses,
         joined: held_joined,
         space: batch.exit_space,
+        plain_pictures: Source::plain_pictures(scene, source),
         page_alpha: batch.pose.alpha,
         alpha,
         id: source.id,
@@ -766,6 +779,7 @@ fn captured(batch: &Batch<'_>, scene: &drawing::Scene, source: &drawing::ExitSou
         wholes: wholes(batch, held, &sweeps, start..end),
         waves: batch.waves.iter().filter(is_drawn).copied().collect(),
         space: batch.exit_space,
+        plain_pictures: Source::plain_pictures(scene, source),
         page_alpha: batch.pose.alpha,
         scroll_snap: batch.scroll_snap,
         lenses: lenses(batch, base, scene, source, start..end),
@@ -1127,6 +1141,17 @@ impl Groups {
                     ref shape => direct && shifts(shape),
                 });
                 let transformed = reaches_corner || (transformed && !scales);
+                let (items, opacity) = match items.split_last() {
+                    Some((Item { shape: Shape::Quad(_, _, super::super::Fill::FadeSheet { color, children }, ..), .. }, body))
+                        if *children as usize == body.len() && scales && size == 1. && !transformed
+                            && boost == 1. && is_plain && !blur && !frosted && source.fades.is_empty()
+                            && source.matched.is_empty() && source.arrivals.is_empty() && source.joined.is_empty()
+                            && source.sweeps.is_empty() =>
+                    {
+                        (body, opacity * f64::from(1. - color.a))
+                    }
+                    _ => (items, opacity),
+                };
                 if blur {
                     soft::loom_blur_begin();
                 }
@@ -1354,6 +1379,7 @@ impl Groups {
                     }
                     Ok(())
                 };
+                let start = stage(|s| s.frame.items.len());
                 let mut replay = |opacity: f64| {
                     for lens in &source.joined {
                         if let Some(bytes) = lens.program_at(opacity, scale, |_| by) {
@@ -1373,9 +1399,16 @@ impl Groups {
                         }
                         at = end;
                     }
-                    part(at..items.len() + 1, opacity, None)
+                    part(at..items.len() + 1, opacity, None)?;
+                    if scales && !masks.is_empty() {
+                        stage(|s| {
+                            if let Some(&clip) = s.clips.last() {
+                                fit_mask_groups(&mut s.frame.items[start..], clip, s.scale);
+                            }
+                        });
+                    }
+                    Ok::<_, Error>(())
                 };
-                let start = stage(|s| s.frame.items.len());
                 let single_blur = matches!(items, [Item { shape: Shape::Image(draw), .. }]
                     if source.media.get(&0).is_some_and(|h| h.blur.is_some() && h.shows(draw)))
                     && source.arrivals.is_empty() && source.joined.is_empty() && source.sweeps.is_empty();
@@ -1413,7 +1446,7 @@ impl Groups {
                     if is_even {
                         soft::loom_turn_end(size as f32, 0., 0., size as f32, x as f32, y as f32, opacity as f32);
                     } else {
-                        turned_layer(batch, start, turn, opacity)?;
+                        turned_layer(batch, start, turn, opacity, source.plain_pictures)?;
                     }
                 }
                 if blur {
@@ -1437,11 +1470,12 @@ fn placed(from: Affine, pose: Pose, [x, y]: [f64; 2], to: Affine) -> Affine {
     inner.then(pose).then(to)
 }
 
-fn turned_layer(batch: &mut Batch<'_>, start: usize, turn: Affine, opacity: f64) -> Result<(), Error> {
+fn turned_layer(batch: &mut Batch<'_>, start: usize, turn: Affine, opacity: f64, plain_pictures: bool) -> Result<(), Error> {
     use super::super::Fill;
     enum Piece {
         Quad(super::Quad),
         Path(Outline, gpui::Hsla),
+        Image(super::media::Draw),
     }
     let packed = |color: gpui::Hsla| u32::from(gpui::Rgba::from(color));
     let pieces: Vec<_> = stage(|s| {
@@ -1459,6 +1493,16 @@ fn turned_layer(batch: &mut Batch<'_>, start: usize, turn: Affine, opacity: f64)
                 }))
             }
             Shape::Path(outline, Fill::Solid(color)) => Some(Piece::Path(outline.clone(), *color)),
+            Shape::Image(image) if plain_pictures && turn.straight() && image.radii == Default::default() && covers(&item.clip, &item.shape) => {
+                let at = drawing::Affine { tx: turn.tx, ty: turn.ty, ..drawing::Affine::scaled(turn.a, turn.d) };
+                Some(Piece::Image(super::media::Draw {
+                    bounds: placed_image(image.bounds, at),
+                    image: placed_image(image.image, at),
+                    radii: image.radii,
+                    opacity: image.opacity * opacity as f32,
+                    data: image.data.clone(),
+                }))
+            }
             _ => None,
         }).collect()
     });
@@ -1470,6 +1514,7 @@ fn turned_layer(batch: &mut Batch<'_>, start: usize, turn: Affine, opacity: f64)
         match piece {
             Piece::Quad(quad) => batch.exact_quad(quad, turn, opacity)?,
             Piece::Path(path, color) => turned_path(&path, turn, super::faded(packed(color), opacity)),
+            Piece::Image(draw) => stage(|s| s.push(Some(draw.bounds), Shape::Image(draw))),
         }
     }
     Ok(())
@@ -1570,6 +1615,67 @@ fn shadowed_image(batch: &Batch<'_>, items: &[Item], sample: &drawing::ExitSampl
     )
 }
 
+fn fit_mask_groups(items: &mut [Item], clip: gpui::Bounds<gpui::Pixels>, scale: f32) {
+    use crate::desktop::group::{Group, MAX_DEPTH};
+    type Area = gpui::Bounds<gpui::Pixels>;
+    let include = |total: &mut Option<Area>, area: Area| {
+        if !area.is_empty() {
+            *total = Some(total.map_or(area, |prior| prior.union(&area)));
+        }
+    };
+    #[derive(Clone, Copy, Default)]
+    struct Kept {
+        start: usize,
+        ink: Option<Area>,
+        extra: Option<Area>,
+    }
+    let mut open = [Kept::default(); 2 * MAX_DEPTH];
+    let mut depth = 0usize;
+    for at in 0..items.len() {
+        let Shape::Group(group, bounds) = items[at].shape else {
+            if let Some(kept) = open[..depth].last_mut()
+                && let Some(area) = super::layer::drawn(&items[at])
+            {
+                include(&mut kept.ink, area.intersect(&clip));
+            }
+            continue;
+        };
+        if matches!(group, Group::Keep { .. }) {
+            let Some(slot) = open.get_mut(depth) else { return };
+            *slot = Kept { start: at, ..Default::default() };
+            depth += 1;
+            continue;
+        }
+        let Some(base) = depth.checked_sub(group.reads()) else { return };
+        let mut extra = None;
+        if group == Group::Mask && let Some(area) = open[depth - 1].ink && !area.is_contained_within(&bounds) {
+            include(&mut extra, super::layer::whole_pixels(area, scale).intersect(&clip));
+        }
+        for index in base..depth {
+            let kept = open[index];
+            if let Some(area) = kept.extra {
+                include(&mut extra, area);
+            }
+            if base != 0 && let Some(area) = kept.ink {
+                include(&mut open[base - 1].ink, area);
+            }
+        }
+        if let Some(area) = extra {
+            for index in open[base..depth].iter().map(|part| part.start).chain([at]) {
+                let item = &mut items[index];
+                if let Shape::Group(_, bounds) = &mut item.shape {
+                    *bounds = bounds.union(&area);
+                    item.clip = *bounds;
+                }
+            }
+            if base != 0 {
+                include(&mut open[base - 1].extra, area);
+            }
+        }
+        depth = base;
+    }
+}
+
 fn mask_parts(items: &[Item]) -> Vec<Range<usize>> {
     use crate::desktop::group::Group;
     let (mut open, mut parts) = (Vec::new(), Vec::new());
@@ -1630,7 +1736,7 @@ impl Slide {
             by,
             growth: slid.growth.map(|side| side * size),
             radii: slid.radii.map(|radii| radii.map(|corners| corners.map(|radius| radius * size))),
-            sides: slid.sides.map(|sides| sides.scaled(size)),
+            sides: slid.sides.map(|sides| sides.scaled([size; 2])),
         }
     }
 }
@@ -1896,6 +2002,11 @@ pub(super) fn adjust_opacity(
     };
     let adjust_fill = |fill: &mut Fill, stops: &mut [(f32, gpui::Hsla)]| match fill {
         Fill::Solid(color) => packed(&mut color.a),
+        Fill::FadeSheet { color, .. } => {
+            let mut color = *color;
+            packed(&mut color.a);
+            *fill = Fill::Solid(color);
+        }
         Fill::Gradient { start, len, .. } => {
             let range = *start as usize..(*start as usize).saturating_add(usize::from(*len));
             if let Some(slice) = stops.get_mut(range) {
@@ -2018,6 +2129,39 @@ mod tests {
         stretch(&mut leaving, 0.5, |value, axis| value * 0.5 + [3., -5.][axis]);
         assert!(adjust_opacity(&mut leaving, &mut [], 0.5));
         assert!(leaving == pattern(rect(10., 8., 100., 50.), rect(10., 8., 40., 50.), 4., 0.25));
+    }
+
+    #[test]
+    fn a_replayed_mask_grows_only_to_its_visible_stencil() {
+        use super::super::rect;
+        let old = rect(10., 20., 40., 6.);
+        let viewport = rect(0., 0., 320., 40.);
+        let group = |kind| Item { clip: old, shape: Shape::Group(kind, old), curve: Default::default() };
+        let keep = || group(Group::Keep { clears: true });
+        let stencil = |area| Item {
+            clip: area,
+            shape: Shape::Quad(area, Default::default(),
+                super::super::super::Fill::Solid(gpui::black()), Default::default(), Default::default()),
+            curve: Default::default(),
+        };
+        for (area, visible) in [
+            (rect(10., 20., 40., 30.), rect(10., 20., 40., 20.)),
+            (rect(100., 70., 10., 10.), old),
+        ] {
+            let mut items = [
+                keep(), group(Group::Blur(2.)),
+                keep(), group(Group::Keep { clears: false }),
+                group(Group::Keep { clears: false }), keep(), stencil(area), group(Group::Mask),
+                keep(), stencil(old), group(Group::Mask), group(Group::Over(0.5)),
+                keep(), group(Group::Over(0.5)),
+            ];
+            fit_mask_groups(&mut items, viewport, 1.);
+            for (at, item) in items.iter().enumerate() {
+                let Shape::Group(_, area) = item.shape else { continue };
+                let expected = if (2..12).contains(&at) { visible } else { old };
+                assert_eq!((area, item.clip), (expected, expected), "at {at}");
+            }
+        }
     }
 
     #[test]
@@ -2152,6 +2296,7 @@ mod tests {
             joined: Vec::new(),
             alpha: 1.,
             id: 7,
+            plain_pictures: true,
             stops: Vec::new(),
             items: 1..2,
             arrivals: Vec::new(),
@@ -2196,6 +2341,7 @@ mod tests {
             joined: Vec::new(),
             alpha: 1.,
             id: 42,
+            plain_pictures: true,
             stops: Vec::new(),
             items: 0..1,
             scales: Vec::new(),
@@ -2422,6 +2568,7 @@ mod tests {
         let own = BoxShape { frame, radii: [0.; 4], smooth: false };
         let source = Source {
             id: 42,
+            plain_pictures: true,
             stops: Vec::new(),
             items: 0..1,
             drops: [(0, Frost { own, look, blur, edge: 0. })].into(),
@@ -2650,6 +2797,7 @@ mod tests {
             joined: Vec::new(),
             alpha: 1.,
             id: 42,
+            plain_pictures: true,
             stops: Vec::new(),
             items: 0..1,
             drops: Default::default(),

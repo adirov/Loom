@@ -255,6 +255,33 @@ final class FoundTextTests: DesktopTextTestCase {
         XCTAssertTrue(view.renderedTextSnapshot().matches("secret").isEmpty)
     }
 
+    func testMarksFollowTheRowsInRustAsInSwift() throws {
+        hold(RustHostedPage.isOn, true) { RustHostedPage.isOn = $0 }
+        let rows = "ScrollView { List(spacing: 0) { for i in range(0, 60) key i { VStack(alignment: .leading) { Text(\"row \\(i) needle\") }.frame(height: 30) } } }"
+        for source in [rows, "ScrollView { VStack(alignment: .leading) { Rect().frame(width: 20, height: 60)  Text(\"needle\")  Rect().frame(width: 20, height: 400) } }"] {
+            for steps in [3, 5, 9, 30] {
+                let shots = try [true, false].map { rust in
+                    RustHostedPage.isOn = rust
+                    let (view, screen, _) = try show(source), color = LoomColor(red: 1, green: 0, blue: 0, alpha: 0.4)
+                    let mark = {
+                        view.updateNow()
+                        let matches = view.renderedTextSnapshot().matches("needle")
+                        XCTAssertFalse(matches.isEmpty)
+                        XCTAssertTrue(view.setFindHighlights(matches, selected: matches.first, color: color, selectedColor: LoomColor(red: 0, green: 0, blue: 1, alpha: 0.4)))
+                    }
+                    view.onRenderedTextInvalidated = mark
+                    return try film(screen, view.frame.size, 2, steps: steps) { step in
+                        XCTAssertEqual(screen.drawsRustPage, rust)
+                        if step == 1 { mark() }
+                        if step == 4 || step == 6 { _ = screen.scroll(CGPoint(x: 20, y: 60), dx: 0, dy: -45, precise: true) }
+                        RunLoop.main.run(until: Date())
+                    }
+                }
+                XCTAssertTrue(shots[0] == shots[1], "\(steps) \(source)")
+            }
+        }
+    }
+
     func testAWheelInsideTheBuiltRowsRaisesTheNotice() throws {
         let (view, screen, frame) = try show("ScrollView { VStack(alignment: .leading) { Rect().frame(width: 20, height: 60)  Text(\"needle\")  Rect().frame(width: 20, height: 400) } }")
         screen.frame(view.frame.size, scale: 1, time: 0)

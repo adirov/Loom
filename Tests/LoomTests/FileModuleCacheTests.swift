@@ -10,7 +10,6 @@ final class FileModuleCacheTests: XCTestCase {
         return result.compiled
     }
 
-
     func testScreenBuildChecksModuleDeclarationsWithoutCountingThePrelude() throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).loom")
         defer { try? FileManager.default.removeItem(at: file) }
@@ -35,32 +34,6 @@ final class FileModuleCacheTests: XCTestCase {
                 XCTAssertEqual((error as? LoomScreenBuild.Failure)?.description, "\(file.path):\(diagnostic)", source)
             }
         }
-    }
-
-    func testAModuleIsToldFromAScreenAsByReadingTheWholeFile() throws {
-        let parts = [
-            "let answer = 42", "state answer = 1", "var count = 2", "title \"\"", "title \"Page\"", "title(1)", "import telegram",
-            "import shared from \"./shared.loom\"", "export func twice(x) { x * 2 }", "export 3", "enum Side { left, right }", "type Item { name: String }",
-            "component Badge(text) { Text(text) }", "component {", "async func load() { answer = 2 }", "func (", "meta size = 3", "meta",
-            "on open { answer = 3 }", "exclusive on open(x) { answer = x }", "on", "requires camera", "voxels house(1)", "pixels icon(1)",
-            "shader wave \"\"\"void main() {}\"\"\"", "Text(\"Hi\")", "Row { Text(\"a\") }", "state on = env.rtl", "}", "\"text\"", "/* note */", "/* open", "\"open"
-        ]
-        var modules = 0
-        for first in [""] + parts {
-            for second in [""] + parts {
-                for third in ["", "let answer = 3", "title \"\"", "Text(\"x\")"] {
-                    let source = [first, second, third].joined(separator: "\n")
-                    var lexer = Lexer(source)
-                    let isModule = (try? lexer.tokens()).map { tokens in
-                        var parser = Parser(tokens)
-                        return (try? parser.file().isModule) == true
-                    } ?? false
-                    XCTAssertEqual(LoomCompiler.isModuleSource(source), isModule, source)
-                    if isModule { modules += 1 }
-                }
-            }
-        }
-        XCTAssertGreaterThan(modules, 100)
     }
 
     func testFolderBuildKeepsSharedInputRecordsAndRebuildsAfterAChange() throws {
@@ -310,71 +283,6 @@ final class FileModuleCacheTests: XCTestCase {
             let runtime = LoomRuntime(document: cached.document)
             XCTAssertEqual(Array(runtime.root.style.text.utf8), Array(caption.utf8))
         }
-    }
-
-    func testCacheSeparatesModulePathsWithEqualLengthAndEquivalentUnicode() throws {
-        let cache = ModuleParseCache()
-        let first = "Café/Cafe\u{301}.loom"
-        let second = "Cafe\u{301}/Café.loom"
-        XCTAssertEqual(first, second)
-        XCTAssertEqual(first.utf8.count, second.utf8.count)
-        var parsed: [[UInt8]] = []
-        for id in [first, second, first, second] {
-            _ = try cache.parse(LoomModuleSource(id: id, text: "func caption() = 1")) { text in
-                parsed.append(Array(id.utf8))
-                return try FileAST.parseModule(text)
-            }
-        }
-        XCTAssertEqual(parsed, [first, second].map { Array($0.utf8) })
-    }
-
-    func testCacheUsesExactUTF8Bytes() throws {
-        let cache = ModuleParseCache()
-        let nfcThenNfd = #"func caption() = "Café/Café""#
-        let nfdThenNfc = #"func caption() = "Café/Café""#
-        XCTAssertEqual(nfcThenNfd, nfdThenNfc)
-        XCTAssertEqual(nfcThenNfd.utf8.count, nfdThenNfc.utf8.count)
-        XCTAssertNotEqual(Array(nfcThenNfd.utf8), Array(nfdThenNfc.utf8))
-
-        var parsed: [[UInt8]] = []
-        func load(_ source: String) throws {
-            _ = try cache.parse(LoomModuleSource(id: "caption", text: source)) { text in
-                parsed.append(Array(text.utf8))
-                return try FileAST.parseModule(text)
-            }
-        }
-
-        try load(nfcThenNfd)
-        try load(nfcThenNfd)
-        try load(nfdThenNfc)
-        try load(nfdThenNfc)
-        XCTAssertEqual(parsed, [nfcThenNfd, nfdThenNfc].map { Array($0.utf8) })
-    }
-
-    func testCacheEvictsAtEntryAndByteLimitsAndSkipsOversizedSources() throws {
-        func loads(for inputs: [LoomModuleSource]) throws -> [String] {
-            let cache = ModuleParseCache()
-            var parsed: [String] = []
-            for input in inputs {
-                _ = try cache.parse(input) { text in
-                    parsed.append(input.id)
-                    return try FileAST.parseModule(text)
-                }
-            }
-            return parsed
-        }
-
-        let short = (0...16).map { LoomModuleSource(id: "short-\($0)", text: "func caption() = 0") }
-        XCTAssertEqual(try loads(for: Array(short.prefix(16)) + [short[0], short[16], short[0], short[1]]),
-                       short.map(\.id) + [short[1].id])
-
-        let filler = "//" + String(repeating: " ", count: 110 * 1024) + "\nfunc caption() = 0"
-        let long = (0...4).map { LoomModuleSource(id: "long-\($0)", text: filler) }
-        XCTAssertEqual(try loads(for: long + [long[1], long[0]]), long.map(\.id) + [long[0].id])
-
-        let tooLarge = LoomModuleSource(id: "oversized", text: filler + "\n//" + String(repeating: " ", count: 32 * 1024))
-        XCTAssertEqual(try loads(for: [short[0], tooLarge, tooLarge, short[0]]),
-                       [short[0].id, tooLarge.id, tooLarge.id])
     }
 
     func testWarmFileImportsStillResolveValidateAndRelink() throws {

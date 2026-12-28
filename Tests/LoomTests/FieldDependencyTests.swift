@@ -312,7 +312,7 @@ final class FieldDependencyTests: XCTestCase {
                     rt.set("selected", next)
                     _ = rt.flush()
                     for (index, value) in corpus.enumerated() {
-                        let equal = VM.equal(next, value)
+                        let equal = VM.eval(Expr(code: [.local(0), .local(1), .binary(.eq)]), slots: [], locals: [next, value], env: nil).isTruthy
                         let expected = spec.negated ? !equal : equal
                         XCTAssertEqual(elements[index].style.hidden, expected, "\(spec.expr) lazy=\(lazy) selected=\(next) row=\(value)")
                     }

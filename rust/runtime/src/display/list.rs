@@ -54,8 +54,9 @@ impl Grid {
 
     fn divider(self, mut ink: Frame, vertical: bool) -> Frame {
         let side = if vertical { &mut ink.width } else { &mut ink.height };
-        if *side > 0.0 && *side <= 1.0 / self.backing {
-            *side = 1.0 / self.density();
+        if *side > 0.0 {
+            let pixels = if *side <= 1.0 / self.backing { 1.0 } else { (*side * self.density() - 0.501).ceil().max(1.0) };
+            *side = pixels / self.density();
         }
         ink
     }
@@ -539,7 +540,7 @@ impl PageLayout {
             | self.uncovered_texts.tick(stage)
             | self.counters.tick(stage)
             | self.text_paths.tick(stage, &self.movers.clocks, &self.layout.tree)
-            | (!self.native_loops && self.text_rolls.tick(stage, &self.movers.clocks, &self.layout.tree))
+            | self.text_rolls.tick(stage, &self.movers.clocks, &self.layout.tree)
             | self.image_fades.tick(stage)
             | self.step_scales.tick(&self.layout.tree, stage)
             | self.tick_charts(&stage)
@@ -1139,17 +1140,25 @@ impl PageLayout {
     }
 
     pub fn platform_paint_order(&self) -> Vec<u32> {
-        let mut stack = vec![self.root()];
         let mut order = Vec::new();
+        self.visit_paint_order(|kind, instance| {
+            if matches!(kind, Kind::Media | Kind::TextField) {
+                order.push(instance);
+            }
+        });
+        order
+    }
+
+    pub fn visit_paint_order(&self, mut visit: impl FnMut(Kind, u32)) {
+        let mut stack = vec![self.root()];
         while let Some(element) = stack.pop() {
-            if matches!(self.layout.tree.n(element).kind, Kind::Media | Kind::TextField) {
-                if let Some(at) = self.instance(element) { order.push(at) }
+            if let Some(at) = self.instance(element) {
+                visit(self.layout.tree.n(element).kind, at);
             }
             let start = stack.len();
             self.stack_children(element, None, &mut stack);
             stack[start..].reverse();
         }
-        order
     }
 
     pub(super) fn stack_children(&self, e: u32, pages: Option<&[u32]>, order: &mut Vec<u32>) {
@@ -1235,14 +1244,14 @@ impl PageLayout {
         } else {
             self.effects.get(&e).map(std::sync::Arc::as_ref)
         };
-        let linear_slider = initial_effects
+        let draws_empty = kind == Kind::InfiniteProgress || initial_effects
             .and_then(|fx| fx.slider())
             .is_some_and(super::slider::Slider::is_linear);
         let swaps_words = || matches!(self.watched.get(&e), Some(super::Watched::Text { style, .. }) if style.as_ref() != "stream");
         let changes_letters = || !self.native_loops && (self.text_morphs.holds(e) || self.counters.holds(e));
-        let mut sides = if hidden || transparent || empty(frame) && !linear_slider && !swaps_words() && !changes_letters() {
+        let mut sides = if hidden || transparent || empty(frame) && !draws_empty && !swaps_words() && !changes_letters() {
             NOWHERE
-        } else if linear_slider && empty(frame) {
+        } else if draws_empty && empty(frame) {
             widened(around(frame), 60.0)
         } else {
             let margin = crate::layout::slides::ink_margin(kind, frame);
@@ -1435,6 +1444,18 @@ fn rebuilding_the_display_reuses_its_storage_without_a_second_list() {
     PageLayout::default().display(Size::default(), Grid::default(), &mut display);
     assert_eq!(display.last.layers.capacity(), 0);
     assert_eq!(display.last.ops.capacity(), 0);
+}
+
+#[test]
+fn a_divider_is_equally_thick_on_every_row() {
+    for (density, pixels) in [(1., 1.), (1.1, 1.), (1.25, 1.), (1.5, 1.), (1.75, 2.), (2., 2.), (2.25, 2.)] {
+        let grid = Grid { factor: 1., backing: density };
+        for step in 0..400 {
+            let row = Frame { x: 21., y: f64::from(step) / 4., width: 300., height: 1. };
+            let ink = grid.snapped(grid.divider(row, false)).height * density;
+            assert!((ink - pixels).abs() < 1e-9, "{density} {} {ink}", row.y);
+        }
+    }
 }
 
 #[test]

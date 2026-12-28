@@ -1159,11 +1159,20 @@ pub(super) fn shape<'a>(
     } else {
         Vec::new()
     };
-    if !marks.is_empty() || !emoji.is_empty() || !highlights.is_empty() || !spoilers.is_empty() {
+    if !marks.is_empty() || !emoji.is_empty() || !highlights.is_empty() || !spoilers.is_empty() || request.marked.is_some() {
         if quotes.is_none() {
             bands = laid.bands(measured.origin(request), request, &measured)?;
         }
         let metrics = laid.line_metrics()?;
+        if let Some(marked) = request.marked
+            && marked.from < marked.to
+            && marked.to as usize <= request.text.len()
+        {
+            let bytes = TableRange { start: marked.from, count: marked.to - marked.from };
+            let mut frames = Vec::new();
+            laid.lines(&metrics, &bands).marked(bytes, fixed.unwrap_or(*height), |frame| frames.push(frame))?;
+            loom_render::selection_shape::corners(&frames, marked.color, |corner| output.background(corner))?;
+        }
         super::desktop_highlights::paint(
             highlights,
             block.handle(),
@@ -1369,54 +1378,41 @@ mod tests {
 
     #[test]
     fn joined_non_latin_text_backtracks_to_fit_ink() {
-        crate::desktop::text::tests::install_bundled();
-        let text = "شستصظطضر";
-        let face = Face { family: ".SystemUIFont", size: 16., weight: 400., flags: 0, color: 255 };
-        let spans = [Span { bytes: range(0, text.len() as u32), face, gap: 0., kern: 0., attachment: None }];
-        let cs = clusters(&mut Paragraphs::default(), text, &spans).unwrap();
-        let end = 6;
-        let prefix_end = cs[end - 1].end;
-        let block = resources::ShapedText::prepare(
-            text,
-            face,
-            &spans,
-            &[Row { bytes: range(0, prefix_end), cut: None }],
-        )
-        .unwrap();
-        let ink = block.measured_line(0, false).unwrap().width;
-        let advance = cs[..end].iter().map(|cluster| cluster.advance).sum::<f64>();
-        assert!(ink > advance, "the fixture must expose ink beyond cluster advances");
-        let width = (ink + advance) / 2.;
-        assert_eq!(next(&cs, 0, width), end);
-        assert_eq!(fit_joined(text, &spans, face, &cs, 0, end, width).unwrap(), end - 1);
-        let (lines, ..) = rows(&mut Paragraphs::default(), text, &spans, face, width, Inset::First(0.), usize::MAX, Cut::End).unwrap();
-        assert_eq!(lines[0].bytes.count, cs[end - 2].end);
+        joined_ink("شستصظطضر", 16., 6);
     }
 
     #[test]
     fn cyrillic_joined_text_backtracks_to_fit_ink() {
+        joined_ink("ивет", 22., 3);
+    }
+
+    fn joined_ink(text: &str, size: f32, end: usize) {
         crate::desktop::text::tests::install_bundled();
-        let text = "ивет";
-        let face = Face { family: ".SystemUIFont", size: 22., weight: 400., flags: 0, color: 255 };
-        let spans = [Span { bytes: range(0, text.len() as u32), face, gap: 0., kern: 0., attachment: None }];
-        let cs = clusters(&mut Paragraphs::default(), text, &spans).unwrap();
-        let end = 3;
-        let prefix_end = cs[end - 1].end;
-        let block = resources::ShapedText::prepare(
-            text,
-            face,
-            &spans,
-            &[Row { bytes: range(0, prefix_end), cut: None }],
-        )
-        .unwrap();
-        let ink = block.measured_line(0, false).unwrap().width;
-        let advance = cs[..end].iter().map(|cluster| cluster.advance).sum::<f64>();
-        assert!(ink > advance, "the fixture must expose ink beyond cluster advances");
-        let width = (ink + advance) / 2.;
-        assert_eq!(next(&cs, 0, width), end);
-        assert_eq!(fit_joined(text, &spans, face, &cs, 0, end, width).unwrap(), end - 1);
-        let (lines, ..) = rows(&mut Paragraphs::default(), text, &spans, face, width, Inset::First(0.), usize::MAX, Cut::End).unwrap();
-        assert_eq!(lines[0].bytes.count, cs[end - 2].end);
+        crate::desktop::text::system().unwrap().add_fonts(vec![
+            include_bytes!("../../Devkit/gpui/fonts/IBMPlexSans-Regular.ttf").as_slice().into(),
+        ]).unwrap();
+        let mut cache = Paragraphs::default();
+        for family in [".SystemUIFont", "IBM Plex Sans"] {
+            for scale in 10..=20 {
+                let face = Face { family, size: size * scale as f32 / 10., weight: 400., flags: 0, color: 255 };
+                let spans = [Span { bytes: range(0, text.len() as u32), face, gap: 0., kern: 0., attachment: None }];
+                let cs = clusters(&mut cache, text, &spans).unwrap();
+                let row = Row { bytes: range(0, cs[end - 1].end), cut: None };
+                let block = resources::ShapedText::prepare(text, face, &spans, &[row]).unwrap();
+                let ink = block.measured_line(0, false).unwrap().width;
+                let advance = cs[..end].iter().map(|cluster| cluster.advance).sum::<f64>();
+                let width = (ink.max(advance) + advance) / 2.;
+                let expected = if ink > advance { end - 1 } else { end };
+                assert_eq!(next(&cs, 0, width), end);
+                assert_eq!(fit_joined(text, &spans, face, &cs, 0, end, width).unwrap(), expected);
+                let (lines, ..) = rows(&mut cache, text, &spans, face, width, Inset::First(0.), usize::MAX, Cut::End).unwrap();
+                assert_eq!(lines[0].bytes.count, cs[expected - 1].end);
+                if ink > advance {
+                    return;
+                }
+            }
+        }
+        panic!("the fixture must expose ink beyond cluster advances");
     }
 
     #[test]

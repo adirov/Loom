@@ -46,6 +46,7 @@ use std::{collections::HashMap, sync::Mutex};
 
 #[derive(Default)]
 struct ScrollPlaces {
+    row_generation: u64,
     revision: u64,
     range: std::ops::Range<u32>,
 }
@@ -1790,7 +1791,7 @@ pub(crate) fn request_scroll(id: u64, request: loom_runtime::layout::request::Sc
 }
 
 pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
-    use loom_runtime::layout::tree::Kind as Element;
+    use loom_runtime::layout::tree::{Kind as Element, bit};
     bytes(|| {
         let handle = find::<PageHandle>(id)?;
         let mut guard = handle.try_lock().ok()?;
@@ -1821,9 +1822,13 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
             let Some(e) = snapshot.layout.element(at as usize) else {
                 continue;
             };
-            let offset = snapshot.layout.layout.tree.offset(e);
-            let content = snapshot.layout.layout.tree.content(e);
-            let frame = snapshot.layout.layout.tree.n(e).frame;
+            let layout = &snapshot.layout.layout;
+            if layout.holds_hidden_pages && !layout.tree.n(e).has(bit::MEASURED) {
+                continue;
+            }
+            let offset = layout.tree.offset(e);
+            let content = layout.tree.content(e);
+            let frame = layout.tree.n(e).frame;
             w.u32(at)?;
             w.u32(instance.node.0)?;
             let x = slides.iter().find(|(strip, _)| *strip == e).map_or(offset.x, |slide| slide.1);
@@ -1836,6 +1841,8 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
             }
         }
         w.0[0] |= u8::from(is_busy) << 1 | u8::from(snapshot.layout.is_moving()) << 2 | u8::from(snapshot.layout.has_swiped_rows()) << 3;
+        w.0[0] |= u8::from(live.scrolls.row_generation != snapshot.layout.row_generation) << 4;
+        live.scrolls.row_generation = snapshot.layout.row_generation;
         live.scrolls.revision = revision;
         live.scrolls.range = range;
         Some(w.0)
@@ -2194,6 +2201,7 @@ pub struct SpokenRights {
     reveal: bool,
     selected: i8,
     changes: bool,
+    unclipped: bool,
     value: f64,
 }
 
@@ -2254,7 +2262,8 @@ pub(crate) fn spoken_rights(item: SpokenItem, direction: i32) -> Option<SpokenRi
                 _ => None,
             };
         }
-        Some(SpokenRights { changes: value.is_some(), value: value.unwrap_or_default(), press, adjust, menu: allowed.has(Allowed::MENU), focus, reveal: allowed.has(Allowed::REVEAL), selected })
+        let unclipped = s.session.trust() == Trust::App && property(222).is_some_and(|p| s.session.values().truth(p.value).unwrap_or(false));
+        Some(SpokenRights { unclipped, changes: value.is_some(), value: value.unwrap_or_default(), press, adjust, menu: allowed.has(Allowed::MENU), focus, reveal: allowed.has(Allowed::REVEAL), selected })
     })?
 }
 
@@ -2359,18 +2368,28 @@ pub(crate) fn spoken_tree(id:u64,sensitive:bool,surface:SpokenSurface,x:f64,y:f6
         let mut local = None;
         if x.is_finite() && y.is_finite() {
             let mut inside = Vec::with_capacity(nodes.len());
+            let mut candidates = HashMap::new();
             for (i, node) in nodes.iter().enumerate() {
                 let identity = live.page.snapshot().ok()?.session.instances().get(node.instance as usize)?.identity;
                 let offered = node.parent.is_none_or(|parent| inside.get(parent as usize) == Some(&true));
                 let found = offered && live.page.spoken_frame(
                     node.instance, identity, (surface.slide, surface.shown), surface.bounds.into(), true,
                 ).ok()?.is_some_and(|r| x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height);
-                if found {
-                    local = live.page.spoken_frame(node.instance, identity, (surface.slide, surface.shown), surface.bounds.into(), false)
-                        .ok()?.map(|f| (x - f.x, y - f.y));
-                }
                 inside.push(found);
-                if found { hit = i.try_into().ok()?; }
+                if found {
+                    hit = i.try_into().ok()?;
+                    candidates.insert(node.instance, hit);
+                }
+            }
+            if candidates.len() > 1 {
+                live.page.snapshot().ok()?.layout.visit_paint_order(|_, instance| {
+                    if let Some(&row) = candidates.get(&instance) { hit = row; }
+                });
+            }
+            if let Some(node) = nodes.get(hit as usize) {
+                let identity = live.page.snapshot().ok()?.session.instances().get(node.instance as usize)?.identity;
+                local = live.page.spoken_frame(node.instance, identity, (surface.slide, surface.shown), surface.bounds.into(), false)
+                    .ok()?.map(|f| (x - f.x, y - f.y));
             }
         }
         let snapshot=live.page.snapshot().ok()?;
@@ -2427,7 +2446,7 @@ pub(crate) fn spoken_tree(id:u64,sensitive:bool,surface:SpokenSurface,x:f64,y:f6
                     out.byte(u8::from(picked == Some(i)))?;
                 }
             } else if instance.kind == loom_runtime::layout::tree::Kind::Text as u8 && node.link.is_none()
-                && matches!(role, Role::Group | Role::StaticText)
+                && matches!(role, Role::Group | Role::StaticText | Role::Button)
             {
                 let links = loom_runtime::access::text_links(snapshot.session, snapshot.layout, node).ok()?;
                 out.count(links.len())?;
@@ -2997,6 +3016,28 @@ pub(crate) mod motion_tests {
     }
 
     #[test]
+    fn spoken_hit_respects_layer_depth_without_reordering_reading() {
+        for (depth, expected) in [(1, 0u32), (0, 1)] {
+            let id = test_page(&format!(r#"meta hitTestDepthContainer = "stack"
+ZStack {{
+    Rect().accessibilityLabel("Cover").accessibilityRole(.button).fillWidth().fillHeight().zIndex({depth})
+    Rect().accessibilityLabel("Body").accessibilityRole(.button).fillWidth().fillHeight()
+}}.fillWidth().fillHeight().id("stack")"#));
+            let surface = SpokenSurface {
+                bounds: crate::scroll::ControlRect { width: 420., height: 1360., ..Default::default() },
+                slide: u32::MAX, shown: 0.,
+            };
+            let answer = spoken_tree(id, false, surface, 20., 30.);
+            let data = crate::find::<Vec<u8>>(answer.id).unwrap();
+            assert_eq!(data[..4], 2u32.to_le_bytes());
+            assert_eq!(data[4..8], expected.to_le_bytes());
+            let position = |s: &[u8]| data.windows(s.len()).position(|w| w == s).unwrap();
+            assert!(position(b"Cover") < position(b"Body"));
+            assert!(crate::free(answer.id) && crate::free(id));
+        }
+    }
+
+    #[test]
     fn spoken_bounds_clip_to_the_view_and_reject_discarded_rows() {
         use crate::scroll::ControlRect;
         let id = test_page("Rect().frame(width: 80, height: 80)");
@@ -3015,6 +3056,9 @@ pub(crate) mod motion_tests {
         assert!(full.width > 0. && full.height > 0.);
         surface.bounds = ControlRect { width: full.width / 2., ..full };
         assert_eq!(spoken_bounds(item(identity), surface, true).unwrap().width, full.width / 2.);
+        surface.bounds.x = full.x + full.width * 2.;
+        assert!(spoken_bounds(item(identity), surface, true).is_none());
+        assert_eq!(spoken_bounds(item(identity), surface, false).unwrap().width, full.width);
         assert!(spoken_bounds(item(u64::MAX), surface, true).is_none());
         assert!(spoken_commands(item(u64::MAX)).is_none());
         assert_eq!(spoken_commands(item(identity)).unwrap(), 0u32.to_le_bytes());

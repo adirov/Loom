@@ -21,6 +21,7 @@ pub mod page_text;
 pub mod search_field;
 pub mod search_icon;
 pub mod search_slide;
+pub mod selection_shape;
 mod path;
 pub mod stand_in;
 pub mod placement;

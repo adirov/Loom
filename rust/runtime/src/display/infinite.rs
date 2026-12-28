@@ -41,12 +41,12 @@ impl Ring {
         time: Option<f64>,
         pen: &mut Pen<'_>,
     ) {
+        let Some(motion) = pen.ring(view) else { return };
+        let (start, end, wake) = motion.arc(self, time);
         let [radius, width, _] = self.geometry(bounds);
         if !(radius > 0. && width > 0. && color[3] > 0.) {
             return;
         }
-        let Some(motion) = pen.ring(view) else { return };
-        let (start, end, wake) = motion.arc(self, time);
         let shown = (end - start).abs() > 0.001;
         if pen.native_cycle() {
             if !shown {
@@ -66,6 +66,10 @@ impl Ring {
 
 impl Pen<'_> {
     pub(super) fn round_stroke(&mut self, frame: Frame, path: u32, width: f64, color: Rgba) {
+        self.round_trim(frame, path, width, color, None);
+    }
+
+    pub(super) fn round_trim(&mut self, frame: Frame, path: u32, width: f64, color: Rgba, trim: Option<[f64; 2]>) {
         self.put(Step::Path {
             path,
             frame,
@@ -77,7 +81,7 @@ impl Pen<'_> {
                 color,
                 dash: Default::default(),
                 phase: 0.,
-                trim: None,
+                trim,
                 cap: Cap::Round,
                 join: Join::Round,
             }),
@@ -206,5 +210,30 @@ mod tests {
         assert_eq!(motion.arc(full, Some(9.)).2, None);
         let (a, b, _) = motion.arc(ring, Some(9.1));
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn a_ring_keeps_time_before_it_has_ink_or_room_to_draw() {
+        use crate::display::Scene;
+        use crate::identity::InstanceId;
+
+        let view = View { element: 0, id: InstanceId(1) };
+        let bounds = Frame { x: 0., y: 0., width: 24., height: 24. };
+        let ink = [0.2, 0.5, 0.9, 1.];
+        let ring = Ring::default();
+        for (style, frame, color) in [
+            (ring, bounds, [0.; 4]),
+            (ring, Frame { width: 4., ..bounds }, ink),
+            (Ring { width: Some(0.), ..ring }, bounds, ink),
+            (Ring { inset: 24., ..ring }, bounds, ink),
+        ] {
+            let mut scene = Scene::default();
+            style.draw(view, frame, color, Some(5.), &mut scene.pen(0, 0));
+            assert!(scene.commands.is_empty());
+            assert_eq!(scene.wake, None);
+            ring.draw(view, bounds, ink, Some(6.), &mut scene.pen(0, 0));
+            assert!(matches!(scene.commands.as_slice(), [c] if matches!(c.step, Step::Path { .. })));
+            assert_eq!(scene.wake, Some(FRAME));
+        }
     }
 }

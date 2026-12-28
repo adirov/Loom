@@ -6,7 +6,7 @@ use std::{
 };
 
 fn uses_runtime(args: &[String]) -> bool {
-    args.get(1).is_some_and(|arg| arg == "--drive")
+    loom_tools::driver::drives_file(args)
         || matches!(
             args.first().map(String::as_str),
             Some(
@@ -82,6 +82,7 @@ mod tests {
         }
         assert!(!uses_runtime(&["survey".into()]));
         assert!(uses_runtime(&["page.loom".into(), "--drive".into()]));
+        assert!(!uses_runtime(&["export-profile".into(), "--drive".into()]));
         let words = |text: &str| text.split(' ').map(String::from).collect::<Vec<_>>();
         for ported in [
             "fuzz",

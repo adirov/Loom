@@ -69,10 +69,16 @@ fn painted(page: &Snapshot<'_, '_>, scenes: &ScenePictures, scale: f32) -> Resul
     };
     let scene = PageScene::new(page, bindings);
     let runtime = scene.frame();
-    let bounds = Frame { width: SIZE.width, height: SIZE.height, ..Frame::default() };
-    let surface = Surface { width: SIZE.width as f32, height: SIZE.height as f32, scale, effects: true };
-    let drawing = SceneDrawing::new(page.display.drawing().unwrap(), bounds, runtime.resources, page.display)?;
-    Ok(paint_with_pictures(surface, drawing.list(), drawing.frame(runtime), None, &Filled(scenes)).unwrap())
+    let bounds = Frame { width: page.viewport.width, height: page.viewport.height, ..Frame::default() };
+    let surface = Surface { width: page.viewport.width as f32, height: page.viewport.height as f32, scale, effects: true };
+    if let Some(drawing) = page.display.drawing() {
+        let drawing = SceneDrawing::new(drawing, bounds, runtime.resources, page.display)?;
+        Ok(paint_with_pictures(surface, drawing.list(), drawing.frame(runtime), None, &Filled(scenes)).unwrap())
+    } else {
+        let commands = [Command::Layers(loom_render::TableRange { start: 0, count: page.display.layers.len() as u32 })];
+        let list = DisplayList { commands: &commands, ..DisplayList::default() };
+        Ok(paint_with_pictures(surface, list, runtime, None, &Filled(scenes)).unwrap())
+    }
 }
 
 #[test]
@@ -211,3 +217,133 @@ VStack {{ {body} }}.frame(width: 80, height: 40)
         assert_eq!(px(&mirrored, 55, 20), [0, 0, 255, 255], "mirror puts red on right at {scale}x");
     }
 }
+
+#[test]
+fn quad_instances_match_rects_and_skip_invalid_batches() {
+    use loom_compiler::{Options, libraries::Libraries};
+    use loom_runtime::page::{Page, Surface as PageSurface};
+
+    const BOX: Size = Size { width: 96., height: 96. };
+    let render = |source: &str, trust: Trust| {
+        let options = Options {
+            trust: match trust {
+                Trust::App => loom_compiler::Trust::App,
+                Trust::User => loom_compiler::Trust::User,
+                Trust::Untrusted => loom_compiler::Trust::Untrusted,
+            },
+            prelude: None,
+            libraries: &Libraries::standard(),
+            resolver: None,
+            source_id: None,
+            lints: false,
+            pixels: false,
+        };
+        let bytes = loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap();
+        let surface = PageSurface {
+            viewport: BOX,
+            grid: Grid { backing: 1., ..Grid::default() },
+            ..PageSurface::default()
+        };
+        let page = Page::open_bytes(&bytes, trust, &[], &[], surface, &mut Room).unwrap();
+        let shot = page.snapshot().unwrap();
+        let mut scenes = ScenePictures::default();
+        scenes.prepare_frame(&shot, 1., true).unwrap();
+        painted(&shot, &scenes, 1.).unwrap().bgra().to_vec()
+    };
+
+    let blank = render(r##"Rect().frame(width: 96, height: 96).fill("#FFFFFF")"##, Trust::App);
+
+    let bars = render(
+        r##"
+        MetalView("quad", "#34C759", instances: [
+            ["x": 26, "y": 56, "width": 16, "height": 32],
+            ["x": 48, "y": 40, "width": 16, "height": 64],
+            ["x": 70, "y": 48, "width": 16, "height": 48]
+        ]).frame(width: 96, height: 96).background("#FFFFFF")
+        "##,
+        Trust::App,
+    );
+    let expected_bars = render(
+        r##"
+        ZStack(alignment: .topLeading) {
+            Path("M0 0").frame(width: 0, height: 0)
+            Rect().frame(width: 96, height: 96).fill("#FFFFFF")
+            Rect().frame(width: 16, height: 32).fill("#34C759").offset(x: 18, y: 40)
+            Rect().frame(width: 16, height: 64).fill("#34C759").offset(x: 40, y: 8)
+            Rect().frame(width: 16, height: 48).fill("#34C759").offset(x: 62, y: 24)
+        }
+        "##,
+        Trust::App,
+    );
+    assert_ne!(bars, blank);
+    assert_eq!(bars, expected_bars);
+
+    let quad_with = |extra: &str| {
+        render(
+            &format!(
+                r##"MetalView("quad", "red", instances: [["x": 48, "y": 40, "width": 16, "height": 64]]{extra}).frame(width: 96, height: 96).background("#FFFFFF")"##
+            ),
+            Trust::App,
+        )
+    };
+    let plain = quad_with("");
+    assert_ne!(plain, blank);
+    assert_eq!(quad_with(", passes: [], textures: []"), plain);
+    assert_eq!(quad_with(r##", passes: [["blur": 2]]"##), blank);
+
+    let clipped = render(
+        r##"
+        ZStack(alignment: .topLeading) {
+            Rect().frame(width: 96, height: 96).fill("#FFFFFF")
+            MetalView("quad", "#34C759", instances: [
+                ["x": 2, "y": 38, "width": 12, "height": 16],
+                ["x": 24, "y": 16, "width": 10, "height": 12, "opacity": 0]
+            ]).frame(width: 40, height: 40).offset(x: 24, y: 16)
+        }
+        "##,
+        Trust::App,
+    );
+    let expected_clipped = render(
+        r##"
+        ZStack(alignment: .topLeading) {
+            Path("M0 0").frame(width: 0, height: 0)
+            Rect().frame(width: 96, height: 96).fill("#FFFFFF")
+            Rect().frame(width: 8, height: 10).fill("#34C759").offset(x: 24, y: 46)
+        }
+        "##,
+        Trust::App,
+    );
+    assert_eq!(clipped, expected_clipped);
+
+    let invalid = render(
+        r##"
+        MetalView("quad", "#34C759", instances: [
+            ["x": 48, "y": 40, "width": 16, "height": 64],
+            ["x": "bad"]
+        ]).frame(width: 96, height: 96).background("#FFFFFF")
+        "##,
+        Trust::App,
+    );
+    assert_eq!(invalid, blank);
+
+    let huge = render(
+        r##"
+        MetalView("quad", "#34C759", instances: [
+            ["x": 48, "y": 48, "width": 1000000, "height": 1, "scale": 1000000]
+        ]).frame(width: 96, height: 96).background("#FFFFFF")
+        "##,
+        Trust::App,
+    );
+    assert_eq!(huge, blank);
+
+    let rotated = render(
+        r##"
+        MetalView("quad", "#34C759", instances: [
+            ["x": 48, "y": 48, "width": 32, "height": 12, "rotation": 45]
+        ]).frame(width: 96, height: 96).background("#FFFFFF")
+        "##,
+        Trust::App,
+    );
+    assert_ne!(rotated, blank);
+}
+

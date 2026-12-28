@@ -16,6 +16,7 @@ public final class LoomPendingReveal {
     public let id: String
     public let mode: LoomRevealMode
     public var waitingForLazyRows = false
+    var listRevisions: [UInt64]?
     private var placementCompletion: (() -> Void)?
 
     public init(id: String, mode: LoomRevealMode, placementCompletion: (() -> Void)? = nil) {
@@ -44,7 +45,7 @@ public final class LoomPendingReveal {
     var isMinimal: Bool { if case .minimal = mode { return true }; return false }
 
     func isDue(isPresent: @autoclosure () -> Bool) -> Bool {
-        (loomRustControls ? loom_reveal_due(isMinimal, waitingForLazyRows) : isMinimal && !waitingForLazyRows) || isPresent()
+        loom_reveal_due(isMinimal, waitingForLazyRows) || isPresent()
     }
 
     func recheck(canPlace: @autoclosure () -> Bool) -> Bool {
@@ -55,26 +56,16 @@ public final class LoomPendingReveal {
     }
 
     func step(replacedBy current: LoomPendingReveal?, isPresent: @autoclosure () -> Bool, realizes: @autoclosure () -> Bool) -> Step {
-        if loomRustControls {
-            var answer: UInt8 = 0
-            while true {
-                switch loom_reveal_pending(isMinimal, current === self, current?.id == id && current?.mode == mode, waitingForLazyRows, answer) {
-                case 1: if case let .centered(flash) = mode { return .center(flash: flash) }; return .reschedule
-                case 2: answer = isPresent() ? 4 : 1
-                case 3: answer = realizes() ? 4 : 5
-                case 4: if case let .minimal(edge, previous) = mode { return .place(edge: edge, previous: previous) }; return .reschedule
-                case 5: waitingForLazyRows = true; return .wait
-                default: return .reschedule
-                }
+        var answer: UInt8 = 0
+        while true {
+            switch loom_reveal_pending(isMinimal, current === self, current?.id == id && current?.mode == mode, waitingForLazyRows, answer) {
+            case 1: if case let .centered(flash) = mode { return .center(flash: flash) }; return .reschedule
+            case 2: answer = isPresent() ? 4 : 1
+            case 3: answer = realizes() ? 4 : 5
+            case 4: if case let .minimal(edge, previous) = mode { return .place(edge: edge, previous: previous) }; return .reschedule
+            case 5: waitingForLazyRows = true; return .wait
+            default: return .reschedule
             }
-        }
-        guard let current, current.id == id, current.mode == mode else { return .reschedule }
-        switch mode {
-        case let .centered(flash): return .center(flash: flash)
-        case let .minimal(edge, previous):
-            guard current === self else { return .reschedule }
-            guard isPresent() || (!waitingForLazyRows && realizes()) else { waitingForLazyRows = true; return .wait }
-            return .place(edge: edge, previous: previous)
         }
     }
 }

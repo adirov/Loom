@@ -273,7 +273,7 @@ impl NavGrid {
                 return decision;
             }
             let mut is_decided = true;
-            for index in field.visible_cells(a, radius, room_a, |_| true) {
+            for &index in field.visible_cells(a, radius, room_a, |_| true).as_slice() {
                 if index as usize != start {
                     match self.regions.decide(field.version, index as usize, &exits, radius) {
                         Some(true) => return true,

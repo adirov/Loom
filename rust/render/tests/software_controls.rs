@@ -12,7 +12,7 @@ use loom_render::{
     picture_layer::PictureLayer,
     runtime::{AccessHost, Bindings, Display, Grid, Page, PageLayout, PageSurface, RuntimeFrame, Size, Snapshot, packed},
     scene_drawing::SceneDrawing,
-    software::{Bitmap, GlyphMask, GlyphSource, PaintError, PictureSource, paint_with_pictures},
+    software::{Bitmap, Glyph, GlyphMask, GlyphSource, PaintError, PictureSource, paint_with_pictures},
     step_fills::{Label, StepFills},
     text::{TextAnswer, TextHost, TextItem},
 };
@@ -59,11 +59,11 @@ impl PictureSource for Ink {
     }
 }
 impl GlyphSource for Ink {
-    fn masks(
+    fn glyphs(
         &self,
         line: TextLine,
         scale: f32,
-        draw: &mut dyn FnMut(GlyphMask<'_>) -> Result<(), PaintError>,
+        draw: &mut dyn FnMut(Glyph<'_>) -> Result<(), PaintError>,
     ) -> Result<(), PaintError> {
         let [r, g, b, a] = line.tint.unwrap().to_be_bytes().map(|n| f32::from(n) / 255.);
         let coverage: Vec<u8> = (0..24).map(|i| (i * 11 + line.block % 7) as u8).collect();
@@ -72,7 +72,7 @@ impl GlyphSource for Ink {
             width: 4,
             coverage: &coverage,
             rgba: [r, g, b, a * line.opacity],
-        })
+        }.into())
     }
 }
 

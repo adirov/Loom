@@ -1,6 +1,7 @@
 import argparse
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 parser = argparse.ArgumentParser(description="Record where Swift tells a screen reader the letters of a text field are, for rust/runtime/tests/field_speech.rs.")
@@ -15,7 +16,8 @@ speech = (repo / "Sources/LoomUI/Renderer/FieldSpeech.swift").read_text(encoding
 (out / "FieldSpeech.swift").write_text("import Foundation\n\n" + speech[speech.index("extension FieldLayout {"):], encoding="utf-8")
 (out / "main.swift").write_text(Path(__file__).with_suffix("").joinpath("driver.swift").read_text(encoding="utf-8"), encoding="utf-8")
 program = out / "swift-field-speech"
-subprocess.run([os.environ.get("SWIFTC", "swiftc"), "-O", "-suppress-warnings", "-module-cache-path", out / "cache", out / "main.swift", out / "FieldSpeech.swift", "-o", program], check=True)
+graphics = ["-Xfrontend", "-import-module", "-Xfrontend", "CoreGraphics"] if sys.platform == "darwin" else []
+subprocess.run([os.environ.get("SWIFTC", "swiftc"), *graphics, "-O", "-suppress-warnings", "-module-cache-path", out / "cache", out / "main.swift", out / "FieldSpeech.swift", "-o", program], check=True)
 told = subprocess.run([program], capture_output=True, check=True).stdout.decode("utf-8").replace("\r\n", "\n")
 if args.check:
     same = recording.read_text(encoding="utf-8") == told

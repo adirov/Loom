@@ -72,7 +72,6 @@ final class LimitsTests: XCTestCase {
         var v: Value = .int(1)
         for _ in 0..<(LoomRuntimeLimits.valueDepth + 2) { v = .list([v]) }
         XCTAssertFalse(LoomRuntimeLimits.admits(v))
-        XCTAssertEqual(VM.admitted(v), .null)
         var text = Value.list([])
         for _ in 0..<20 { text = .list([text, text]) }
         XCTAssertLessThanOrEqual(text.text.utf8.count, LoomRuntimeLimits.stringBytes)

@@ -29,12 +29,11 @@ extension LoomView {
 
     func textActionRect(_ e: Element, index: Int) -> CGRect? {
         guard let box = textBox(e) else { return nil }
-        let rects = box.actionRects(index)
-        guard !rects.isEmpty else { return nil }
-        return elementRect(rects.reduce(CGRect.null) { $0.union($1) }, box: box, in: e)
+        let bounds = box.actionRects(index).reduce(CGRect.null) { $0.union($1) }
+        return bounds.isNull ? nil : elementRect(bounds, box: box, in: e)
     }
 
-    private func elementRect(_ rect: CGRect, box: TextBox, in e: Element) -> CGRect {
+    func elementRect(_ rect: CGRect, box: TextBox, in e: Element) -> CGRect {
         let origin = TextLayer.origin(box, bounds: CGRect(origin: .zero, size: e.frame.size), inset: e.style.padding, align: e.style.textAlign)
         return rect.offsetBy(dx: origin.x, dy: origin.y)
     }
@@ -49,12 +48,10 @@ extension LoomView {
     func textActionAccessibilityChildren(of e: Element, parent: LoomAccessibilityElement) -> [Any] {
         guard let box = textBox(e), !box.actions.isEmpty, LoomTextActionRules.handler(of: e) != nil else { return [] }
         return box.actions.indices.compactMap { index in
-            let action = box.actions[index]
-            let label = action.spokenLabel(in: box.string)
+            let action = box.actions[index], label = action.spokenLabel(in: box.string)
             guard !label.isEmpty else { return nil }
-            let ax = LoomAccessibilityElement().adopted(by: self, e, parent: parent)
+            let ax = LoomAccessibilityElement().adopted(by: self, e, parent: parent, host: box.key.host)
             ax.textAction = (index, action.id, label)
-            ax.hostLink = box.key.host
             return ax
         }
     }

@@ -7,6 +7,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+if __package__:
+    from .command_replies import read_replies
+else:
+    from command_replies import read_replies
+
 parser = argparse.ArgumentParser(description="Compare the Rust logic of the editor window (design palette, Value.literalPrefix, the model of the element tree, the library browser state and the values of its document) with the Swift files of Sources/LoomTools/Portable on seeded inputs, byte for byte.")
 parser.add_argument("out", type=Path, help="directory for the build products and the two answers")
 parser.add_argument("--cases", type=int, default=3000, help="random cases of each kind")
@@ -222,14 +227,14 @@ if not args.built:
 lines = commands()
 (out / "commands.txt").write_text("\n".join(lines) + "\n")
 for name, program in (("swift", swift_program), ("rust", rust_program)):
-    with open(out / "commands.txt") as source, open(out / f"{name}.txt", "w") as answer:
+    with open(out / "commands.txt") as source, open(out / f"{name}.txt", "w", encoding="utf-8") as answer:
         subprocess.run([program], stdin=source, stdout=answer, check=True)
-swift = (out / "swift.txt").read_text().split("\n")
-rust = (out / "rust.txt").read_text().split("\n")
+swift = read_replies(out, "swift", lines)
+rust = read_replies(out, "rust", lines)
 differ = [i for i, (a, b) in enumerate(zip(swift, rust)) if a != b]
 print(f"{len(lines)} commands, {len(swift)} answers: {len(differ)} differ; lengths {len(swift)} {len(rust)}")
 for i in differ[:10]:
-    print("command", lines[i][:400] if i < len(lines) else "?")
+    print("command", lines[i][:400])
     print("swift  ", swift[i][:600])
     print("rust   ", rust[i][:600])
-sys.exit(1 if differ or len(swift) != len(rust) else 0)
+sys.exit(1 if differ else 0)

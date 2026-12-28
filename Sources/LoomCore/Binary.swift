@@ -765,7 +765,6 @@ extension Document {
                     case 0: props.append(Prop(key, .constant(try r.value())))
                     case 1:
                         let index = try r.index32(below: exprCount)
-                        facts.add(shown: index)
                         props.append(Prop(key, .expr(index)))
                     case 2: props.append(Prop(key, .binding(try r.index32(below: stateCount))))
                     case 3: props.append(Prop(key, .action(try r.index32(below: actionCount))))
@@ -906,7 +905,6 @@ extension Document {
             facts.add(field: name)
             return .field(name)
         case 4:
-            facts.addBuilding()
             return .index
         case 5:
             guard let op = UnaryOp(rawValue: try r.u8()) else { throw r.fail("bad unary") }
@@ -922,10 +920,8 @@ extension Document {
             return .call(fn, try r.u8())
         case 10: return .concat(UInt16(try r.uint(max: 4096)))
         case 11:
-            facts.addBuilding()
             return .makeList(UInt16(try r.uint(max: 4096)))
         case 12:
-            facts.addBuilding()
             return .makeRecord(try r.literal(count: try r.uint(max: 256)))
         case 13:
             let index = try r.index32(below: functionCount)

@@ -246,12 +246,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     let revision = live.page.snapshot().ok()?.revision;
                     live.page.set_keeps_hovered(true);
                     let mut inputs = [TimedInput { time: surface.now, event }; 3];
-                    let first = match event {
-                        Control::ClickPress { point, .. } => Some(Control::PressHandlerBegin { point, replacing: true }),
-                        Control::Release { point, .. } => Some(Control::PressHandlerEnd { point: Some(point) }),
-                        Control::CancelPress => Some(Control::PressHandlerEnd { point: None }),
-                        _ => None,
-                    };
+                    let first = super::interaction::press_handler(event);
                     let drag = match event {
                         Control::ClickPress { point, .. } if route == PointerRoute::Drag => Some(Control::DragBegin { point }),
                         Control::MovePress { point, .. } => Some(Control::DragMove { point, threshold: number(threshold)?, modifiers }),
@@ -374,9 +369,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                         .collect::<Option<Vec<_>>>()?;
                     let env = live.library.environment().with_palette(colors).ok()?;
                     live.page.set_wallpaper(backdrop, phase);
-                    live.page
-                        .with_session(|s| s.refresh_environment(env))
-                        .ok()?;
+                    live.page.defer_environment(env).ok()?;
                 }
                 [Input::Text("rowMoves"), fades, backdrop] => {
                     let backdrop = match backdrop {

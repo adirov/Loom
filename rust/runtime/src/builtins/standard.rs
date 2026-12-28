@@ -105,7 +105,7 @@ const DECIMAL_BASES: [u32; 77] = [
     0x1D7EC, 0x1D7F6, 0x1E140, 0x1E2F0, 0x1E4F0, 0x1E5F1, 0x1E950, 0x1FBF0,
 ];
 
-fn decimal_digit(ch: char) -> Option<u8> {
+pub(crate) fn decimal_digit(ch: char) -> Option<u8> {
     let code = u32::from(ch);
     let idx = DECIMAL_BASES.partition_point(|&base| base <= code);
     let base = *DECIMAL_BASES.get(idx.checked_sub(1)?)?;

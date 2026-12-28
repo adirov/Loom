@@ -43,6 +43,7 @@ pub trait Bindings {
     fn edit_menus(&self) -> &[crate::edit_menu::EditMenuDrawing] { &[] }
 
     fn scene_picture(&self, _instance: u32) -> Option<u32> { None }
+    fn shader_text(&self, _instance: u32) -> Option<&[TextLine]> { None }
     fn effect(&self, _name: &str) -> Option<&crate::bindings::SceneEffect> { None }
 
     fn scene_shape(&self, instance: u32, element: u32, frame: Frame) -> Result<BoxShape, Error> {

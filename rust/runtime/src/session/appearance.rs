@@ -190,7 +190,7 @@ impl Session<'_> {
     }
 
     pub fn run_appearance_handlers(&mut self, layout: &mut PageLayout) -> Result<bool> {
-        if !self.has_appearance {
+        if !self.has_appearance || self.document.program.operations.is_empty() {
             return Ok(false);
         }
         let check = (

@@ -97,6 +97,60 @@ final class RustHostedPageTests: XCTestCase {
         }
     }
 
+    private func compareMarked(_ content: String, _ acts: [(Screen) -> Void], marks: [Bool], active: Bool = true, line: UInt = #line) throws {
+        for (scale, count) in [1.0, 2].flatMap({ scale in (1...acts.count).map { (scale, $0) } }) {
+            var words: [[String?]] = []
+            try compare("\(content), \(scale)x, step \(count)") { _ in
+                let screen = try open("state count = 0\nVStack(alignment: .leading, spacing: 0) { \(content); Spacer() }.padding(12).frame(width: 400, height: 240)", size)
+                screen.painter.glass.keyWindow = { active }
+                var marked: [String?] = []
+                let picture = try film(screen, size, scale, steps: count + 1) { index in
+                    if index > 0 {
+                        acts[index - 1](screen)
+                        marked.append(screen.selectedText)
+                    }
+                }
+                words.append(marked)
+                return (picture, [screen], 0)
+            }
+            XCTAssertEqual(words[0], words[1], content, line: line)
+            XCTAssertEqual(words[0].map { $0 != nil }, Array(marks.prefix(count)), content, line: line)
+        }
+    }
+
+    private func press(_ x: Double, _ y: Double, clicks: Int = 1, shift: Bool = false, to end: CGPoint? = nil) -> (Screen) -> Void {
+        { screen in
+            let p = CGPoint(x: x, y: y), modifiers: UInt32 = shift ? 1 : 0
+            screen.down(p, button: 0, clicks: clicks, modifiers: modifiers)
+            if let end { screen.move(end, held: true, modifiers: modifiers) }
+            screen.up(end ?? p, button: 0, clicks: clicks, modifiers: modifiers)
+        }
+    }
+
+    func testMarkedTextOnARustPageLooksAsInSwift() throws {
+        let text = "Text(\"Words that can be marked\").font(size: 15).selectable()"
+        for active in [true, false] {
+            try compareMarked(text, [press(40, 20, clicks: 2), press(150, 20, shift: true), press(40, 20, clicks: 3), press(300, 200)], marks: [true, true, true, false], active: active)
+        }
+    }
+
+    func testMarkedTextOverLinesOnARustPageLooksAsInSwift() throws {
+        for (look, text) in [
+            (".textAlign(.leading)", "One line and then another one that is longer than its box"),
+            (".textAlign(.trailing)", "Some first line\\n\\nand after an empty line"),
+            (".textAlign(.center).lineHeight(24)", "מילים שאפשר לסמן כאן and some Latin words"),
+            (".lineLimit(2)", "Words that go on for much longer than the two lines they are given here"),
+            (".markdown()", "A [link](a), **bold** and `code` over more than one line of the text"),
+        ] {
+            try compareMarked("Text(\"\(text)\").font(size: 15).frame(width: 180)\(look).selectable()", [press(110, 20, to: CGPoint(x: 125, y: 40)), press(110, 20, to: CGPoint(x: 90, y: 56))], marks: [true, true])
+        }
+    }
+
+    func testMarkedTextInAListMovesWithTheListOnARustPage() throws {
+        let list = "ScrollView { LazyVStack(spacing: 6) { for i in range(30) key i { Text(\"Row \\(i) with words\").font(size: 15).textAlign(.leading).frame(width: 260, height: 24).selectable() } } }.frame(width: 300, height: 200)"
+        try compareMarked(list, [press(45, 54, clicks: 2), { _ = $0.scroll(CGPoint(x: 150, y: 100), dx: 0, dy: -20, precise: true) }, press(45, 100, clicks: 3)], marks: [true, true, true])
+    }
+
     func testAScreenReaderHearsAndUsesARustPageAsASwiftPage() throws {
         let source = """
         state count = 0
@@ -414,6 +468,21 @@ final class RustHostedPageTests: XCTestCase {
         }
     }
 
+    func testRustReportsRowsThatComeAndGoWithoutScrollingTheSwiftList() throws {
+        let check: Act = { screen in
+            if screen.drawsRustPage { XCTAssertEqual(screen.runtime.root.firstScrollDescendant?.scrollOffset.y, 0) }
+        }
+        let look = ##".onAppear { log = log + "a\(i)," }.onDisappear { log = log + "d\(i)," }"##
+        try compareScrolling([wheel(-6), check, wheel(-40), check, wheel(-900), check, wheel(600), check, press(240), release(240)], stacks: ["List(spacing: 0)"], pictures: Array(1...9), held: 8, height: "44", look: look)
+    }
+
+    func testAppearanceChangesBesideAndInsideStationaryRows() throws {
+        let show: Act = { $0.runtime.set("wide", .bool(true)) }, hide: Act = { $0.runtime.set("wide", .bool(false)) }
+        let row = ##"if wide { Text("Item").frame(height: 44).onAppear { log = log + "a\(i)," }.onDisappear { log = log + "d\(i)," } } else {"##
+        let foot = ##"if wide { Text("Footer").frame(height: 24).onAppear { log = log + "in," }.onDisappear { log = log + "out," } }"##
+        try compareScrolling([rest, rest, show, rest, hide, rest], stacks: ["List(spacing: 0)"], pictures: Array(2...5), held: 5, special: row, foot: foot, height: "44")
+    }
+
     func testRowsThatComeAndGoAreHeardWhileAListScrollsInRustAsInSwift() throws {
         let timed: Act = { _ = $0.runtime.handle("timed") }
         let runs: [[Act]] = [
@@ -445,7 +514,7 @@ final class RustHostedPageTests: XCTestCase {
             joined([rest, wheel(-300), lift, rest, press(45), release(45)], rests(40), [wheel(-50), press(200), release(200), lift, rest, { _ = $0.runtime.handle("next") }], rests(40), [press(200), release(200), rest]),
             joined([rest, wheel(0, dx: -60), wheel(-30), wheel(0, dx: -30), rest, lift], rests(40), [wheel(-30), press(200), release(200), rest]),
         ]
-        for acts in runs { try compareRun(source, acts, names: ["log", "page"]) }
+        for acts in runs + [Array(runs[0].dropLast(3))] { try compareRun(source, acts, names: ["log", "page"]) }
     }
 
     func testAViewThatHearsTheWheelBesideAListIsHeardInRustAsInSwift() throws {

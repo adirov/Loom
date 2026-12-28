@@ -671,6 +671,7 @@ impl NativePage {
                 snapshot,
                 &mut self.pictures,
                 &mut self.resources.scene_pictures,
+                &mut self.resources.shader_text,
                 &mut self.resources.effects,
                 &mut panel_resource,
             )

@@ -30,11 +30,9 @@ extension LoomLayerCopy {
 struct LoomCapturedProperties {
     private let kind: LoomCaptureNodeKind
     private let snapshot: LoomCapturePropertySnapshot<Any>
-    #if (DEBUG || LOOM_BENCH) && os(macOS)
     private var blend: Any?
-    #endif
 
-    init?(_ layer: CALayer, presentation: Bool, drawsMissingContents: Bool = true) {
+    init?(_ layer: CALayer, presentation: Bool, drawsMissingContents: Bool = true, blends: Bool = false) {
         guard let classified = LoomCaptureNodePolicy.classify(
             isSkippedLayer: layer is CAReplicatorLayer || layer is CAEmitterLayer || layer is CAMetalLayer || layer is CATransformLayer,
             isShapeLayer: layer is CAShapeLayer,
@@ -69,7 +67,9 @@ struct LoomCapturedProperties {
             copyFilter: { ($0 as? NSObject)?.copy() }
         )
         #if (DEBUG || LOOM_BENCH) && os(macOS)
-        if LoomHeadless.enabled { blend = layer.compositingFilter }
+        if LoomHeadless.enabled || blends { blend = layer.compositingFilter }
+        #else
+        if blends { blend = layer.compositingFilter }
         #endif
     }
 
@@ -92,9 +92,7 @@ struct LoomCapturedProperties {
         case .gradient: layer = LoomActionlessGradient()
         }
         snapshot.apply(writeValue: { layer.setValue($1, forKey: $0) }, writeContents: { layer.contents = $0 }, writeFilters: { layer.filters = $0 })
-        #if (DEBUG || LOOM_BENCH) && os(macOS)
         if let blend { layer.compositingFilter = blend }
-        #endif
         return layer
     }
 }
@@ -237,22 +235,19 @@ enum LoomElementCapture {
 
 public enum LoomLayerSnapshot {
     public static func image(of layer: CALayer, native: (scale: CGFloat, space: CGColorSpace)? = nil) -> CGImage? {
-        let size = layer.bounds.size
-        let scale = native?.scale ?? max(1, layer.contentsScale)
-        guard let context = bitmap(size, scale: scale, nativeSpace: native?.space) else { return nil }
-        if native != nil { layer.render(in: context); return context.makeImage() }
-        if layer.isGeometryFlipped || layer.contentsAreFlipped() {
-            context.translateBy(x: 0, y: size.height)
-            context.scaleBy(x: 1, y: -1)
+        if let native {
+            guard let context = bitmap(layer.bounds.size, scale: native.scale, nativeSpace: native.space) else { return nil }
+            layer.render(in: context)
+            return context.makeImage()
         }
-        LoomLayerTransaction.still { draw(layer, in: context, scale: scale) }
-        return context.makeImage()
+        let scale = max(1, layer.contentsScale)
+        return LoomRaster.image(in: layer.bounds, scale: scale, flipped: layer.isGeometryFlipped || layer.contentsAreFlipped()) { context in
+            LoomLayerTransaction.still { draw(layer, in: context, scale: scale) }
+        }
     }
 
     public static func frame(of layer: CALayer, relativeTo root: CALayer) -> CGRect {
-        if let displayed = layer.presentation(), let displayedRoot = root.presentation() {
-            return displayed.convert(displayed.bounds, to: displayedRoot)
-        }
+        if let displayed = layer.presentation(), let displayedRoot = root.presentation() { return displayed.convert(displayed.bounds, to: displayedRoot) }
         return layer.convert(layer.bounds, to: root)
     }
 
@@ -295,9 +290,7 @@ public enum LoomLayerSnapshot {
         #endif
     }
 
-    public static func containsMask(_ layer: CALayer) -> Bool {
-        layer.mask != nil || layer.sublayers?.contains(where: containsMask) == true
-    }
+    public static func containsMask(_ layer: CALayer) -> Bool { layer.mask != nil || layer.sublayers?.contains(where: containsMask) == true }
 
     private static func bitmap(_ size: CGSize, scale: CGFloat, nativeSpace: CGColorSpace? = nil) -> CGContext? {
         guard let metrics = LoomLayerSnapshotPlan.pixelMetrics(size: size, scale: scale, usesNativeSpace: nativeSpace != nil) else { return nil }
@@ -340,9 +333,7 @@ public enum LoomLayerSnapshot {
         context.restoreGState()
         shown.forEach { $0.isHidden = false }
         flipSublayers(of: layer, in: context)
-        for sublayer in LoomLayerSnapshotPlan.ordered(shown, depth: \.zPosition) {
-            place(sublayer, in: context, scale: scale, documentOrigin: documentOrigin)
-        }
+        for sublayer in LoomLayerSnapshotPlan.ordered(shown, depth: \.zPosition) { place(sublayer, in: context, scale: scale, documentOrigin: documentOrigin) }
         context.restoreGState()
     }
 

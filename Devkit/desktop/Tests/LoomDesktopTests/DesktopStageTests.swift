@@ -111,6 +111,28 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(view.runtime.value(of: "ticks"), .int(2))
     }
 
+    func testTheHostHearsOfAChangeMadeInAFrame() throws {
+        let wasOn = RustHostedPage.isOn
+        defer { RustHostedPage.isOn = wasOn }
+        for inRust in [false, true] {
+            RustHostedPage.isOn = inRust
+            let (stage, view, slot) = try slotted("import time\nstate late = false\nstate told = false\nstate drawn = 0 from time.frame()\non run { after(1) { late = true } }\nMedia(late ? \"after\" : \"before\").frame(width: 20, height: 10)")
+            var heard: [Value?] = [], shown: [String] = []
+            slot.onUpdate = { shown.append($0.style.image) }
+            view.onUpdate = { _ in
+                heard.append(view.runtime.value(of: "late"))
+                view.runtime.set("told", .bool(true))
+            }
+            XCTAssertTrue(view.runtime.handle("run", []))
+            for time in [0, 1.5, 1.6, 1.7, 1.8] {
+                stage.draw(in: CGSize(width: 100, height: 100), at: time)
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+            }
+            XCTAssertEqual(heard, [.bool(true), .bool(true)])
+            if !inRust { XCTAssertEqual(shown, ["after"]) }
+        }
+    }
+
     private func drawFrames(of stage: DesktopStage) {
         for _ in 0 ..< 3 { stage.draw(in: CGSize(width: 100, height: 100)) }
     }
@@ -2939,10 +2961,9 @@ final class DesktopStageTests: LayerWindowTestCase {
         let red: [UInt8] = [0, 0, 255], blue: [UInt8] = [255, 0, 0], yellow: [UInt8] = [0, 255, 255], green: [UInt8] = [0, 255, 0], cyan: [UInt8] = [255, 255, 0]
         XCTAssertEqual(try sampledColors(at: points, channels: 3), [blue, blue, yellow, green, cyan])
         sunk.layer?.zPosition = -1
-        for _ in 0 ..< 2 { XCTAssertEqual(try sampledColors(at: points, channels: 3), [red, blue, yellow, green, cyan]) }
-        for y in [Float(10), 40, 65] {
-            press(40, y)
-        }
+        func window() throws -> [[UInt8]] { let shot = try XCTUnwrap(TestPNG.decode(paintedData(size) { _ in self.draw() })); return points.map { let ink = shot.rgb($0, $1); return [ink.b, ink.g, ink.r].map(UInt8.init) } }
+        for _ in 0 ..< 2 { XCTAssertEqual(try window(), [red, blue, yellow, green, cyan]) }
+        for y in [Float(10), 40, 65] { press(40, y) }
         XCTAssertEqual(heard, ["header", "history", "field"])
     }
 
@@ -3698,12 +3719,12 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertTrue(stage.takesText(0, session: 0, text: "g"))
         XCTAssertTrue(stage.takesText(9, session: 0, text: "G"))
         XCTAssertFalse(stage.takesText(0, session: 0, text: "h"))
-        for text in ["@", "🙂"] { XCTAssertTrue(stage.takesText(0, session: 0, text: text)) }
+        for text in ["@", "🙂", "+", "_"] { XCTAssertTrue(stage.takesText(0, session: 0, text: text)) }
         XCTAssertFalse(stage.takesText(1, session: 0, text: "g"))
         DesktopStage.letterKey = { Unicode.Scalar("f").value }
         XCTAssertTrue(stage.takesText(0, session: 0, text: "А"))
         XCTAssertTrue(stage.offersKeyUp("а"))
-        XCTAssertEqual(heard, ["5 g false false", "5 G true true", "4 h false false"] + ["@", "🙂"].map { "\(LoomKeyNames.otherLetter) \($0) false false" } + ["3 А true false", "3 а true false"])
+        XCTAssertEqual(heard, ["5 g false false", "5 G true true", "4 h false false"] + ["@", "🙂"].map { "\(LoomKeyNames.otherLetter) \($0) false false" } + ["24 + false false", "27 _ false false", "3 А true false", "3 а true false"])
         monitor.cancel()
     }
 

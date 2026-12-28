@@ -13,8 +13,12 @@ pub fn validate_bundled(bytes: &[u8]) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+pub fn drives_file(args: &[String]) -> bool {
+    matches!(args, [file, flag, ..] if file != "export-profile" && flag == "--drive")
+}
+
 pub fn handles(args: &[String]) -> bool {
-    args.get(1).is_some_and(|s| s == "--drive")
+    drives_file(args)
         || matches!(
             args.first().map(String::as_str),
             Some(
@@ -99,7 +103,7 @@ pub fn run_with_captures(
             }
         };
     }
-    if args.get(1).is_some_and(|s| s == "--drive") {
+    if drives_file(args) {
         use crate::arguments::{Arguments, OPTIONS};
         let result = (|| {
             let mut options = OPTIONS.to_vec();
@@ -154,7 +158,11 @@ pub fn run_with_captures(
             }
         }
         [cmd, args @ ..] if cmd == "export-profile" => {
-            command_result(args, crate::export::command(args))
+            if args.first().is_none_or(|dir| dir.starts_with('-')) {
+                eprint!("{}", loom_compiler::command::USAGE);
+                return ExitCode::from(2);
+            }
+            command_result(&[], crate::export::command(args))
         }
         [cmd, args @ ..] if cmd == "find" => match crate::find::command(args) {
             Ok((text, ok)) => {

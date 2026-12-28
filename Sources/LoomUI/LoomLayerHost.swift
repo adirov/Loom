@@ -46,7 +46,8 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
                                     pagers: false)
         self.pipeline = pipeline
         runtime = LoomRuntime(document: document, environment: environment, initialState: LoomAccessibilityDisplay.seeded(initialState, for: document), lazy: false, libraries: libraries, trust: trust,
-                              imageSizes: { [weak textSystem = pipeline.textSystem] name in textSystem?.naturalImageSize(name) })
+                              imageSizes: { [weak textSystem = pipeline.textSystem] name in textSystem?.naturalImageSize(name) },
+                              openSession: { LoomSwiftTrial.rustOnly ? LoomRustSession($0, text: pipeline.textSystem) : nil })
         let renderer = pipeline.renderer
         renderer.pagers = runtime.hasPagers
         LoomAccessibilityDisplay.adopt(runtime)
@@ -59,9 +60,8 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
         setScale(pipeline.scale)
         layer.addSublayer(content)
         renderer.onInlineMedia = { [weak self] in self?.syncPlayback() }
-        renderer.onMediaPlaybackEvent = { [weak self] (element: Element, event: Value) in
-            guard let self else { return }
-            LoomHostedLayersPlan.dispatchPlaybackEvent(event, on: element, in: self.runtime)
+        renderer.onMediaPlaybackEvent = { [weak self] element, event in
+            if let self { LoomHostedLayersPlan.dispatchPlaybackEvent(event, on: element, in: self.runtime) }
         }
         runtime.delegate = self
         renderer.loadShaders(of: document) { [weak self] in self?.rebuild() }
