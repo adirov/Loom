@@ -230,7 +230,7 @@ impl HeldTexture {
         let prepared = self.page.resources.scene(&inner, Prepared::default());
         let mut stage = PanelStage(Stage { scale: scale as f32, ..Stage::default() });
         swap(&mut stage.0);
-        self.panel.begin((width / scale) as f32, (height / scale) as f32);
+        panel::loom_panel_begin((width / scale) as f32, (height / scale) as f32);
         let mut batch = Batch::new(DisplayList::default(), false);
         runtime_batch::submit(prepared.frame(), &mut batch, None).map_err(failed)?;
         Ok(self.panel.finish(scale as f32))
