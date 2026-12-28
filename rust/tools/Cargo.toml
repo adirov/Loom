@@ -11,6 +11,7 @@ loom-aseprite-import = { path = "../aseprite-import" }
 loom-audio-payload = { path = "../audio-payload" }
 loom-compiler = { path = "../compiler" }
 loom-gltf = { path = "../gltf" }
+loom-mockups = { path = "../mockups" }
 loom-model-payload = { path = "../model-payload" }
 loom-numbers = { path = "../numbers" }
 loom-regex = { path = "../regex" }

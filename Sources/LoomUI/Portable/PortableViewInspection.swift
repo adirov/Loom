@@ -167,7 +167,11 @@ public extension LoomView {
     }
 
     func hostText(_ spans: Value) -> (id: String, generation: UInt64, layout: LoomHostTextLayout)? {
-        guard trust >= .app, let id = LoomHostText.id(spans), let entry = (hostTextRegistry ?? .shared).entry(id), entry.layout.supported,
+        LoomHostText.id(spans).flatMap(hostText(id:))
+    }
+
+    func hostText(id: String) -> (id: String, generation: UInt64, layout: LoomHostTextLayout)? {
+        guard trust >= .app, let entry = (hostTextRegistry ?? .shared).entry(id), entry.layout.supported,
               entry.layout.matchesPalette(theme.identity) else { return nil }
         return (id, entry.generation, entry.layout)
     }

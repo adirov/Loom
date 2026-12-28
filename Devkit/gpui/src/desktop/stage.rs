@@ -2,7 +2,7 @@
 #[path = "../../../../rust/render/gpui.rs"]
 pub mod runtime_render;
 mod conic;
-mod cycle;
+pub(super) mod cycle;
 mod damage;
 mod hidden;
 mod layer;

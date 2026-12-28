@@ -271,6 +271,10 @@ pub struct Scene {
     reduced_transparency: bool,
     glass_tints: super::GlassTints,
     pub wake: Option<f64>,
+    turns_at: Option<f64>,
+    fins: Vec<super::spinner::Fins>,
+    composed: f64,
+    pub(crate) clock: f64,
     pub(super) native_loops: bool,
     pure: std::ops::Range<usize>,
     due: f64,
@@ -303,7 +307,7 @@ pub struct Scene {
 
 impl super::Display {
     pub fn request_animation_frame(&mut self) {
-        if let Some(scene) = self.drawing_mut() && scene.wake.is_some() {
+        if let Some(scene) = self.drawing_mut() && scene.next_wake().is_some() {
             scene.due = scene.drawn;
         }
     }
@@ -329,8 +333,12 @@ impl Scene {
         self.named_clocks.retain(|name, _| self.clocks.iter().any(|clock| clock.shared.as_ref() == Some(name)));
     }
 
-    pub(crate) fn next(&self, shown_at: f64) -> Option<f64> {
-        self.wake.map(|wake| shown_at + if wake > FRAME { wake } else { wake.min(FRAME - EARLY) })
+    pub fn next_wake(&self) -> Option<f64> {
+        self.wake.into_iter().chain(self.turns_at).reduce(f64::min)
+    }
+
+    pub(crate) fn next(&self, shown_at: f64, turns: bool) -> Option<f64> {
+        if turns { self.wake } else { self.next_wake() }.map(|wake| shown_at + if wake > FRAME { wake } else { wake.min(FRAME - EARLY) })
     }
 
     pub fn hosted_glass_group(&self, session: &crate::session::Session<'_>, at: usize, glass: &super::GlassStyle) -> Option<usize> {
@@ -359,14 +367,23 @@ impl Scene {
             for p in item.properties.slice(session.properties())? {
                 if p.action.is_some() || p.value == Value::Null { continue; }
                 let blocked = match p.key {
-                    paint::BACKGROUND | PRESS_COLOR | HOVER_COLOR | key::GRADIENT | key::SHADOW_STYLE | key::ROTATION_3D |
+                    paint::BACKGROUND | PRESS_COLOR | HOVER_COLOR | key::CORNERS | key::KEYFRAMES | key::GRADIENT | key::SHADOW_STYLE | key::ROTATION_3D |
                     key::MASK | key::PATH_DATA | key::PARTICLES | key::REPLICATE | key::TRANSFORM | key::ANCHOR |
                     key::BLEND | key::STROKE | key::DASH | key::BORDER_SIDES | RASTERIZE | key::SHADER | key::PHYSICS |
                     key::BODY | key::CUBE | ROW_PIN | key::SCROLL_PATH => true,
                     paint::BORDER_WIDTH | key::SHADOW | paint::ROTATION | key::BLUR => session.values().double(p.value) != Some(0.),
                     paint::OPACITY | paint::SCALE | paint::SCALE_X | paint::SCALE_Y => session.values().double(p.value) != Some(1.),
                     paint::CLIP | key::MASK_CONTENT | ABOVE_NATIVES | BELOW_NATIVES | PAGER => session.values().truth(p.value).ok()?,
-                    key::BACKDROP => next != instance,
+                    key::BACKDROP => {
+                        let fields = super::effects::Fields { values: session.values(), record: p.value };
+                        let on = |key| fields.find(key).ok().flatten().and_then(|v| fields.values.truth(v).ok()).unwrap_or(false);
+                        let interactive = on("interactive");
+                        if next == instance {
+                            interactive && self.glass_groups[index].1 == 0.
+                        } else {
+                            !matches!(fields.input("material").ok()?.text(), Some("glass")) || interactive || on("clip")
+                        }
+                    }
                     _ => false,
                 };
                 if blocked { return None; }
@@ -556,10 +573,16 @@ impl Scene {
         Some((&self.loops[index].1, self.loops[index].2))
     }
 
+    pub fn fin_at(&self, command: usize) -> Option<super::Fin> {
+        let after = self.fins.partition_point(|fins| fins.first as usize <= command);
+        self.fins[..after].last()?.at(command, self.composed + self.clock)
+    }
+
     fn repeat_loops(&mut self, first: usize, copies: super::Replicas, [cx, cy]: [f64; 2], mut place: Affine, step: Affine) {
         let end = self.commands.len();
         let loops = self.loops.partition_point(|known| known.0 < first)..self.loops.len();
         let origins = self.turn_origins.partition_point(|known| known.0 < first)..self.turn_origins.len();
+        let fins = self.fins.partition_point(|fins| (fins.first as usize) < first)..self.fins.len();
         for copy in 1..copies.count {
             let opacity = copies.opacity(copy);
             if first == end || opacity <= 0. {
@@ -584,6 +607,9 @@ impl Scene {
                 let (command, known, pivot) = &self.loops[at];
                 self.loops.push((command + shift, known.later(f64::from(copy) * copies.delay), *pivot));
             }
+            for at in fins.clone() {
+                self.fins.push(self.fins[at].after(shift as u32));
+            }
             for at in origins.clone() {
                 let (command, origin) = self.turn_origins[at];
                 self.turn_origins.push((command + shift, origin));
@@ -601,6 +627,7 @@ impl Scene {
         self.turn_origins.clear();
         self.bends = false;
         self.loops.clear();
+        self.fins.clear();
         self.commands.clear();
         self.lifted = None;
         self.pure = 0..0;
@@ -644,7 +671,7 @@ impl Scene {
         #[cfg(test)]
         self.visited.clear();
         self.kept_ranges.clear();
-        (self.wake, self.due) = (None, f64::INFINITY);
+        (self.wake, self.turns_at, self.due) = (None, None, f64::INFINITY);
     }
 }
 
@@ -744,6 +771,13 @@ impl Pen<'_> {
     pub(super) fn again(&mut self, seconds: f64) {
         if !self.unseen {
             self.into.wake = Some(self.into.wake.map_or(seconds, |wake| wake.min(seconds)));
+        }
+    }
+
+    pub(super) fn turn(&mut self, fins: super::spinner::Fins, seconds: f64) {
+        if !self.unseen && !self.into.native_loops {
+            self.into.turns_at = Some(self.into.turns_at.map_or(seconds, |at| at.min(seconds)));
+            self.into.fins.push(fins);
         }
     }
 
@@ -1060,7 +1094,9 @@ impl PageLayout {
         let shown = Some((stamp, viewport, grid, rules));
         let now = stage.map_or(f64::NEG_INFINITY, |stage| stage.time);
         if !flights && into.shown == shown && !self.tabs.is_stale() && (now < into.due || now == into.drawn) {
-            into.wake = into.wake.map(|wake| wake + into.drawn - now);
+            let passed = into.drawn - now;
+            into.wake = into.wake.map(|wake| wake + passed);
+            into.turns_at = into.turns_at.map(|at| at + passed);
             into.drawn = now;
             return false;
         }
@@ -1185,8 +1221,8 @@ impl PageLayout {
         if into.last.commands.capacity() / 4 > into.commands.len().max(256) {
             into.last = keep::WrittenScene::default();
         }
-        into.due = into.wake.map_or(f64::INFINITY, |wake| if wake > FRAME { now + wake } else { now });
-        into.drawn = now;
+        into.due = into.next_wake().map_or(f64::INFINITY, |wake| if wake > FRAME { now + wake } else { now });
+        (into.drawn, into.composed) = (now, now);
         true
     }
 
@@ -2585,6 +2621,10 @@ impl Traversal<'_> {
         let pose = answer.filter(|answer| answer.scale != 1.).map_or(pose, |answer| {
             let scaled = self.turned(e, Turn { scale: [answer.scale; 2], ..Turn::STILL }, frame);
             Some(pose.map_or(scaled, |pose| scaled.then(pose)))
+        });
+        let pose = answer.and_then(|answer| answer.pull).map_or(pose, |[x, y, right, down]| {
+            let pulled = self.turned(e, Turn { scale: [x, y], angle: 0., offset: [right, down] }, frame);
+            Some(pose.map_or(pulled, |pose| pulled.then(pose)))
         });
         let scaled = path.and_then(|path| path.scaled(frame));
         let mirrored = self.layout.tree.n(e).has(bit::RTL);

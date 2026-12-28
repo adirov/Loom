@@ -745,7 +745,17 @@ impl<'doc> Page<'doc> {
     }
 
     pub fn motion_schedule(&self) -> (bool, f64) {
-        let wake = self.display.drawing().and_then(|s| s.wake);
+        self.schedule_without(false)
+    }
+
+    pub fn set_host_clock(&mut self, clock: f64) {
+        if let Some(scene) = self.display.drawing_mut() {
+            scene.clock = clock;
+        }
+    }
+
+    pub fn schedule_without(&self, turns: bool) -> (bool, f64) {
+        let wake = self.display.drawing().and_then(|s| if turns { s.wake } else { s.next_wake() });
         let immediate = self.layout.charts.waits()
             || self.layout.content_moving()
             || self.slides.moving()
@@ -765,7 +775,7 @@ impl<'doc> Page<'doc> {
             || wake.is_some_and(|delay| delay <= 0.0);
         let due = [
             if self.host_timers { None } else { self.session.next_deadline() },
-            self.display.drawing().and_then(|s| s.next(self.surface.now)),
+            self.display.drawing().and_then(|s| s.next(self.surface.now, turns)),
             self.tips().and_then(|tips| tips.next_due()),
             self.layout.row_drag.as_ref().and_then(|drag| drag.due()),
             self.interaction.as_ref().and_then(|i| i.typing.as_ref()?.drag.scrolls_at()),
@@ -849,7 +859,7 @@ impl<'doc> Page<'doc> {
         Ok(Snapshot {
             session_id: self.session_id,
             seconds: self.surface.now,
-            moves_on: self.layout.charts.waits() || self.layout.content_moving() || self.slides.moving() || self.layout.is_moving() || self.layout.awaits_rows() || self.layout.has_entrances() || self.layout.asks_for_more() || self.layout.answers.is_due || self.layout.signs.is_due() || self.interaction.as_ref().is_some_and(|i| i.controls.steps_move(self.surface.now) || i.edit_menus.moves()) || self.display.drawing().is_some_and(|s| s.wake.is_some()),
+            moves_on: self.layout.charts.waits() || self.layout.content_moving() || self.slides.moving() || self.layout.is_moving() || self.layout.awaits_rows() || self.layout.has_entrances() || self.layout.asks_for_more() || self.layout.answers.is_due || self.layout.signs.is_due() || self.interaction.as_ref().is_some_and(|i| i.controls.steps_move(self.surface.now) || i.edit_menus.moves()) || self.display.drawing().is_some_and(|s| s.next_wake().is_some()),
             pager_turns: &self.pager_turns,
             resources: self.resources,
             revision: self.revision,
@@ -2677,13 +2687,6 @@ impl<'doc> Page<'doc> {
         access::time_frames(&self.session, &self.layout, node, host)
     }
 
-    pub fn take_host_layers(&mut self, layers: impl IntoIterator<Item = (crate::identity::InstanceId, Vec<crate::display::HostLayer>)>) {
-        if self.layout.take_host_layers(layers.into_iter().collect()) {
-            self.layout.redraw();
-            self.host_changed = true;
-        }
-    }
-
     pub fn mark_found(&mut self, marks: &[FoundMark]) {
         self.host_changed |= self.layout.mark_found(marks);
     }
@@ -3187,6 +3190,30 @@ impl<'doc> Page<'doc> {
                         changed = true;
                     }
                 }
+                if !self.layout.native_loops {
+                    let is_held = interaction.controls.presses();
+                    for input in inputs {
+                        match input.event {
+                            crate::controls::batch::Input::Press { point } | crate::controls::batch::Input::ClickPress { point, .. }
+                                if is_held && !surface.reduces_motion && !interaction.controls.presses_link() =>
+                            {
+                                if let Some(scene) = interaction.view.scene()
+                                    && let (crate::controls::page::GlassPress::Glass(glass), _) = scene.press_targets(session, &self.layout, point)?
+                                {
+                                    self.layout.press_glass(glass, point, surface.now);
+                                    redraws = true;
+                                }
+                            }
+                            crate::controls::batch::Input::MovePress { point, .. } if is_held => {
+                                redraws |= self.layout.drag_glass(Some(point), surface.now);
+                            }
+                            _ => {}
+                        }
+                    }
+                    if !is_held {
+                        redraws |= self.layout.drag_glass(None, surface.now);
+                    }
+                }
                 if !picked_values.is_empty() {
                     let captured = interaction.controls.capture(session);
                     for (instance, value) in picked_values {
@@ -3318,7 +3345,7 @@ impl<'doc> Page<'doc> {
         let mut changed = std::mem::take(&mut self.host_changed)
             || scene_frame
             || prior != self.session.revision()
-            || self.display.drawing().and_then(|s| s.next(self.surface.now)).is_some_and(|due| surface.now >= due)
+            || self.display.drawing().and_then(|s| s.next(self.surface.now, false)).is_some_and(|due| surface.now >= due)
             || self.slides.moving() && self.surface.now != surface.now
             || self.layout.is_moving()
             || self.layout.awaits_rows()

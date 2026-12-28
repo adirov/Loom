@@ -80,7 +80,7 @@ impl Painter<'_> {
         let visible = clipped.intersect(rect);
         let partial = visible.positive() && !integral(visible);
         if partial
-            && (opacity < 1. || tint.is_some() || shape.radii != [0.; 4] || !integral(clipped))
+            && (opacity < 1. || shape.radii != [0.; 4] || !integral(clipped))
         {
             return Err(Unsupported("picture between pixels"));
         }
@@ -92,56 +92,41 @@ impl Painter<'_> {
             rows: visible.top as i64..visible.bottom as i64,
         };
         let place = [rect.left, rect.top, rect.right, rect.bottom].map(|v| v as f32);
-        let tint = tint.map(|rgba| {
-            let [r, g, b, a] = rgba.to_be_bytes().map(|v| f32::from(v) / 255.);
-            [b * a * opacity, g * a * opacity, r * a * opacity, a * opacity]
-        });
         let side = picture_image.width.max(picture_image.height) as f32 * self.scale as f32;
-        let draw = |layer: &mut PictureLayer| {
-            if let Some(tint) = tint {
-                let mut result = Ok(());
-                pixels.with_reduction(side, |pixels| {
-                    result = layer.draw_pixels(
-                        pixels,
-                        Frame {
-                            x: f64::from(place[0]),
-                            y: f64::from(place[1]),
-                            width: f64::from(place[2] - place[0]),
-                            height: f64::from(place[3] - place[1]),
-                        },
-                        Affine::IDENTITY,
-                        false,
-                        Some(tint),
-                        None,
-                    );
-                });
-                result
+        let sampled = |canvas: &mut loom_pixels::Canvas, pixels: Bitmap<'_>| {
+            let [left, top, right, bottom] = place;
+            let [width, height] = pixels.size().map(|side| side as f32);
+            let place = if right - left == width && bottom - top == height {
+                let [x, y] = [left, top].map(|edge| (edge - 0.5).ceil());
+                [x, y, x + width, y + height]
             } else {
-                pixels.with_reduction(side, |pixels| {
-                    let [left, top, right, bottom] = place;
-                    let [width, height] = pixels.size().map(|side| side as f32);
-                    let place = if right - left == width && bottom - top == height {
-                        let [x, y] = [left, top].map(|edge| (edge - 0.5).ceil());
-                        [x, y, x + width, y + height]
-                    } else {
-                        place
-                    };
-                    let canvas = layer.ink().canvas_mut();
-                    if partial {
-                        draw_fitted(canvas, pixels, visible, place);
-                    } else {
-                        canvas.draw_bilinear(pixels, &area, place, opacity);
-                    }
-                });
-                Ok(())
+                place
+            };
+            if partial {
+                draw_fitted(canvas, pixels, visible, place);
+            } else {
+                canvas.draw_bilinear(pixels, &area, place, opacity);
             }
+        };
+        let draw = |layer: &mut PictureLayer| {
+            pixels.with_reduction(side, |pixels| {
+                let canvas = layer.ink().canvas_mut();
+                let Some(tint) = tint else {
+                    return sampled(canvas, pixels);
+                };
+                let [width, height] = pixels.size();
+                let tinted = pixels.tinted(tint);
+                if let Some(pixels) = Bitmap::new(&tinted, width, height, width * 4) {
+                    sampled(canvas, pixels);
+                }
+            });
         };
         let radius = shape.radii[0];
         if shape.radii == [0.; 4] {
-            draw(image)?;
+            draw(image);
         } else {
             let mut rounded = PictureLayer::covering(visible.points(1.))?;
-            draw(&mut rounded)?;
+            draw(&mut rounded);
             if shape.radii == [radius; 4] {
                 rounded.keep_corners(
                     CornerClip {

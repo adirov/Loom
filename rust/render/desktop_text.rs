@@ -109,6 +109,117 @@ pub(super) fn kerning(request: &TextRequest<'_>) -> f32 {
         .clamp(-100., 100.) as f32
 }
 
+type EmojiAsk = extern "C" fn(char_p::Raw, u64);
+thread_local! {
+    static EMOJI: std::cell::Cell<Option<EmojiAsk>> = const { std::cell::Cell::new(None) };
+    static HELD: std::cell::RefCell<Option<HostEmoji>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The host is asked for the emoji of the registered text `host` of one generation; it
+/// answers by calling `loom_host_page_text_emoji` before it returns.
+#[ffi_export]
+pub fn loom_host_page_text_emoji_source(source: Option<EmojiAsk>) {
+    EMOJI.set(source);
+}
+
+/// The answer of the host to the question that it is asked now: the size and the tint (0
+/// for none) of the text, the names of its emoji joined by newlines, and for each emoji
+/// five numbers: its frame in the text and 1 when a spoiler covers it.
+#[ffi_export]
+pub fn loom_host_page_text_emoji(
+    width: f64,
+    height: f64,
+    tint: u32,
+    names: char_p::Ref<'_>,
+    places: c_slice::Ref<'_, f64>,
+) {
+    let items = names
+        .to_str()
+        .split('\n')
+        .zip(places.chunks_exact(5))
+        .take(1024)
+        .filter(|(name, _)| !name.is_empty())
+        .map(|(name, place)| {
+            let frame = loom_render::Frame { x: place[0], y: place[1], width: place[2], height: place[3] };
+            (name.to_owned(), frame, place[4] != 0.)
+        })
+        .filter(|(_, frame, _)| {
+            [frame.x, frame.y, frame.width, frame.height].iter().all(|n| n.is_finite()) && frame.width >= 0. && frame.height >= 0.
+        })
+        .collect();
+    HELD.with_borrow_mut(|held| {
+        *held = Some(HostEmoji { size: [width, height], tint: (tint != 0).then_some(tint), items });
+    });
+}
+
+pub(super) struct HostEmoji {
+    pub size: [f64; 2],
+    pub tint: Option<u32>,
+    pub items: Vec<(String, loom_render::Frame, bool)>,
+}
+
+/// The name and the generation of a registered text of the host that a text shows.
+pub(super) fn host_text(request: &TextRequest<'_>) -> Option<(String, u64)> {
+    let Value::List(range) = request.spans else {
+        return None;
+    };
+    let values = request.span_values;
+    let [Value::Record(id)] = *values.list(range).ok()? else {
+        return None;
+    };
+    let (keys, fields) = values.record(id).ok()?;
+    let (mut host, mut generation) = (None, None);
+    for (&key, &value) in keys.iter().zip(fields) {
+        match (values.string(key).ok()?, value) {
+            ("host", Value::String(id)) => host = values.string(id).ok().filter(|s| !s.is_empty()),
+            ("gen", Value::Int(n)) => generation = u64::try_from(n).ok(),
+            _ => {}
+        }
+    }
+    Some((host?.to_owned(), generation?))
+}
+
+pub(super) fn host_emoji(host: &str, generation: u64) -> Option<HostEmoji> {
+    let ask = EMOJI.get()?;
+    let key = char_p::Box::try_from(host.to_owned()).ok()?;
+    HELD.with_borrow_mut(|held| *held = None);
+    ask(key.as_ref().into(), generation);
+    HELD.with_borrow_mut(Option::take).filter(|held| !held.items.is_empty())
+}
+
+/// The request for the picture of an emoji of a registered text of the host.
+pub(super) fn host_emoji_request(
+    request: &TextRequest<'_>,
+    name: &str,
+    frame: loom_render::Frame,
+    ink: u32,
+) -> loom_render::page_paint::ImageRequest<'static> {
+    loom_render::page_paint::ImageRequest {
+        identity: request.identity,
+        name: name.to_owned().into(),
+        shape: loom_render::list::BoxShape {
+            frame: loom_render::Frame { x: 0., y: 0., ..frame },
+            ..Default::default()
+        },
+        placement: Default::default(),
+        sampling: Default::default(),
+        mode: "stretch".into(),
+        tint_rgba: None,
+        accent_rgba: ink,
+        current_rgba: ink,
+        tint: Value::Null,
+        symbol: Value::Null,
+        grayscale: false,
+        inline_emoji: true,
+        original_colors: true,
+        asked: None,
+        optional: false,
+        bitmap: false,
+        placeholder_gradient: None,
+        first: None,
+    }
+}
+
 pub(super) struct Inline {
     pub span: usize,
     pub emoji: bool,

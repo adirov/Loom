@@ -529,6 +529,10 @@ typedef LoomPageImage (*LoomPageImageSource)(const char *_Nonnull name, const ch
 typedef struct { double size, weight; } LoomPageFont;
 typedef LoomPageFont (*LoomPageFontSource)(const char *_Nonnull style);
 void loom_host_page_font_source(LoomPageFontSource _Nullable source);
+typedef void (*LoomPageTextEmojiAsk)(const char *_Nonnull host, uint64_t generation);
+void loom_host_page_text_emoji_source(LoomPageTextEmojiAsk _Nullable source);
+typedef struct { const double *_Nonnull data; size_t length; } LoomPageEmojiPlaces;
+void loom_host_page_text_emoji(double width, double height, uint32_t tint, const char *_Nonnull names, LoomPageEmojiPlaces places);
 uint64_t loom_host_page_image_child(void);
 void loom_host_page_image_source(LoomPageImageSource _Nullable source);
 void loom_host_page_media_source(LoomPageImageSource _Nullable source);

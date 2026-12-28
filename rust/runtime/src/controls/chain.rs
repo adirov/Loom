@@ -160,14 +160,6 @@ impl Router {
         if redirect && dy != 0. {
             remaining = if chain[start].mirrored { dy } else { -dy };
         }
-        // A precise wheel over nested vertical lists stays with the inner list
-        // at its edge instead of bubbling into an ancestor with the same axis.
-        let clamp_nested_vertical = precise
-            && axis == Axis::Vertical
-            && chain[start..]
-                .iter()
-                .skip(1)
-                .any(|target| target.axis == Axis::Vertical);
         for t in chain[start..].iter().filter(|t| t.axis == axis) {
             if remaining.abs() <= 1e-6 {
                 break;
@@ -187,8 +179,7 @@ impl Router {
                     self.owner = Some(t.id);
                 }
             }
-            if redirect || clamp_nested_vertical {
-                remaining = 0.;
+            if redirect {
                 break;
             }
         }

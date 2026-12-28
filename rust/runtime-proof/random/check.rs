@@ -90,7 +90,7 @@ pub fn check_snapshot(snapshot: &Snapshot<'_, '_>) -> Result<(), String> {
         }
     }
     if let Some(scene) = display.drawing() {
-        if let Some(wake) = scene.wake
+        if let Some(wake) = scene.next_wake()
             && (!ok_f64(wake) || wake < 0.0)
         {
             return Err(format!("invalid scene wake {wake}"));
@@ -531,7 +531,7 @@ pub fn moves_on_reason(snapshot: &Snapshot<'_, '_>) -> String {
         parts.push("asks_for_more");
     }
     if let Some(scene) = snapshot.display.drawing()
-        && let Some(wake) = scene.wake
+        && let Some(wake) = scene.next_wake()
     {
         parts.push("scene_wake");
         let mut detail = format!("{} (wake={wake:.4} cmds={} layers={}", parts.join("+"), scene.commands.len(), snapshot.display.layers.len());

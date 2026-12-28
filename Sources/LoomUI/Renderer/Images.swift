@@ -2,6 +2,7 @@ import CLoomHost
 import Foundation
 @_spi(LoomDesktop) import LoomCompiler
 import LoomCore
+@_spi(LoomDesktop) import LoomUI
 
 final class PathShape {
     let content: VectorContent
@@ -134,6 +135,16 @@ public final class Images {
         loom_host_page_font_source { name in
             guard let (size, weight) = Screen.rustResourceOwner?.theme.fonts[String(cString: name)] else { return LoomPageFont() }
             return LoomPageFont(size: Double(size), weight: Palette.weight(weight))
+        }
+        loom_host_page_text_emoji_source { host, generation in
+            guard let view = Screen.rustResourceOwner?.hostingView, let text = view.hostText(id: String(cString: host)), text.generation == generation else { return }
+            let items = text.layout.emojiRects.filter { !$0.id.isEmpty && !$0.id.contains("\n") }
+            let places: [Double] = items.flatMap { [Double($0.rect.minX), Double($0.rect.minY), Double($0.rect.width), Double($0.rect.height), $0.spoiler ? 1 : 0] }
+            let tint = text.layout.inlineMediaTint.flatMap(Ink.init).map(\.packed) ?? 0
+            places.withUnsafeBufferPointer { places in
+                loom_host_page_text_emoji(Double(text.layout.size.width), Double(text.layout.size.height), tint, items.map(\.id).joined(separator: "\n"),
+                                          LoomPageEmojiPlaces(data: places.baseAddress ?? UnsafePointer<Double>(bitPattern: 8)!, length: places.count))
+            }
         }
         loom_host_page_image_source { name, mode, width, height, scale, current in
             guard let screen = Screen.rustResourceOwner else { return LoomPageImage() }
@@ -467,6 +478,11 @@ public final class Images {
                 let old = HostPicture(id: leaving.id, scale: leaving.scale).size
                 (image.leaving, image.leaving_width, image.leaving_height, image.arrival) = (leaving.id, old.width, old.height, leaving.arrival)
             }
+            return image
+        }
+        if let id = painter.artworks[name] {
+            var image = LoomPageImage()
+            (image.id, image.width, image.height, image.has_tint) = (id, size.width, size.height, true)
             return image
         }
         if name == "\u{1f}wallpaper" { return painter.themeWallpaperPicture().map { borrowed(HostPicture(id: $0), template: false) } ?? LoomPageImage() }

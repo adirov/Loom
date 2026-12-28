@@ -561,3 +561,116 @@ VStack(spacing: 0, alignment: .leading) {
         assert_eq!(err, expected, "case {name}");
     }
 }
+
+#[test]
+fn sample_captures_60fps_frames_and_resets_afterwards() {
+    let source = r#"state label = "start"
+VStack {
+    Text(label).id("status")
+    Button("Go") {
+        after(0.025) {
+            label = "done"
+            emit("tick")
+        }
+    }.id("go")
+}
+"#;
+    let replies = drive(
+        "sample-frames",
+        source,
+        r#"{}
+{"action":"tap","target":"@0.1"}
+{"action":"sample","value":3}
+{"action":"advance","value":0}
+"#,
+    )
+    .unwrap();
+    assert_eq!(replies.len(), 4);
+    assert!(replies[0].field("frames").as_list().unwrap().is_empty());
+    assert!(replies[1].field("frames").as_list().unwrap().is_empty());
+    let frames = replies[2].field("frames").as_list().unwrap();
+    assert_eq!(frames.len(), 3);
+    let mut contents = Vec::with_capacity(3);
+    for frame in frames {
+        assert_eq!(frame.field("visible").as_record().unwrap().len(), 0);
+        let content = frame.field("content");
+        assert!(
+            matches!(content, Value::Int(_)),
+            "expected integer content, got {content:?}"
+        );
+        contents.push(content.clone());
+    }
+    assert_eq!(contents[1], contents[2]);
+    assert_ne!(contents[0], contents[1]);
+    assert_eq!(
+        replies[2].field("changed").as_list().unwrap(),
+        &[Value::string("label")]
+    );
+    assert_eq!(
+        replies[2].field("events").as_list().unwrap(),
+        &[Value::string("tick")]
+    );
+    assert!(replies[3].field("frames").as_list().unwrap().is_empty());
+    assert!(replies[3].field("changed").as_list().unwrap().is_empty());
+    assert!(replies[3].field("events").as_list().unwrap().is_empty());
+}
+
+#[test]
+fn sample_rejects_out_of_range_and_non_integer_values() {
+    let source = r#"Text("Ready").id("ready")"#;
+    for (name, value) in [
+        ("zero", "0"),
+        ("negative", "-1"),
+        ("too-large", "121"),
+        ("float", "1.5"),
+        ("string", "\"3\""),
+        ("bool", "true"),
+    ] {
+        let err = drive(
+            &format!("sample-invalid-{name}"),
+            source,
+            &format!("{{}}\n{{\"action\":\"sample\",\"target\":\"@0\",\"value\":{value}}}\n"),
+        )
+        .unwrap_err();
+        assert_eq!(err, "unsupported action sample", "case {name}");
+    }
+    let missing_target = drive(
+        "sample-invalid-no-target",
+        source,
+        "{}\n{\"action\":\"sample\",\"value\":0}\n",
+    )
+    .unwrap_err();
+    assert_eq!(missing_target, "missing target");
+}
+
+#[test]
+fn zero_delay_reply_drains_before_report() {
+    let source = r#"import time
+state label = "no"
+VStack {
+    Text(label).id("status")
+    Button("Arm") {
+        await time.sleep(0)
+        label = "yes"
+        emit("armed")
+    }.id("arm")
+}
+"#;
+    let replies = drive(
+        "zero-delay",
+        source,
+        r#"{}
+{"action":"tap","target":"@0.1"}
+"#,
+    )
+    .unwrap();
+    assert_eq!(replies.len(), 2);
+    assert_eq!(
+        replies[1].field("changed").as_list().unwrap(),
+        &[Value::string("label")]
+    );
+    assert_eq!(
+        replies[1].field("events").as_list().unwrap(),
+        &[Value::string("armed")]
+    );
+}

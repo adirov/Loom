@@ -425,7 +425,13 @@ fn text_outset(bounds: Frame, lines: impl Iterator<Item = (f64, f64)>, backgroun
     }).ceil()
 }
 
-fn text_clip(view: Frame, bounds: Frame, lines: impl Iterator<Item = (f64, f64)>, backgrounds: &[TextBackground]) -> Option<Frame> {
+fn text_clip_with_pad<L: Iterator<Item = (f64, f64)>>(
+    view: Frame,
+    bounds: Frame,
+    lines: impl FnOnce() -> L,
+    backgrounds: &[TextBackground],
+    pad: Option<f64>,
+) -> Option<Frame> {
     if view.width <= 0. || view.height <= 0. {
         return Some(Frame::default());
     }
@@ -435,13 +441,18 @@ fn text_clip(view: Frame, bounds: Frame, lines: impl Iterator<Item = (f64, f64)>
     {
         return None;
     }
-    let pad = text_outset(bounds, lines, backgrounds);
+    let pad = pad.unwrap_or_else(|| text_outset(bounds, lines(), backgrounds));
     Some(Frame {
         x: view.x - OUTSET[0],
         y: view.y - pad,
         width: view.width + 2. * OUTSET[0],
         height: view.height + 2. * pad,
     })
+}
+
+#[cfg(test)]
+fn text_clip(view: Frame, bounds: Frame, lines: impl Iterator<Item = (f64, f64)>, backgrounds: &[TextBackground]) -> Option<Frame> {
+    text_clip_with_pad(view, bounds, || lines, backgrounds, None)
 }
 
 impl<'a> TextOutput<'a> {
@@ -580,10 +591,12 @@ impl<'a> TextOutput<'a> {
 
     pub fn fit<L: Iterator<Item = (f64, f64)>>(&mut self, bounds: Frame, lines: impl Fn() -> L, streams: bool) {
         let backgrounds = &self.backgrounds[self.first_background..];
-        if streams {
-            self.outset = text_outset(bounds, lines(), backgrounds);
-        }
-        *self.clip = text_clip(self.view, bounds, lines(), backgrounds);
+        let pad = streams.then(|| {
+            let pad = text_outset(bounds, lines(), backgrounds);
+            self.outset = pad;
+            pad
+        });
+        *self.clip = text_clip_with_pad(self.view, bounds, lines, backgrounds, pad);
     }
 
     pub fn outset(&self) -> f64 {

@@ -7,6 +7,11 @@ use crate::{
     docs,
     export::pretty,
     files, find, json,
+    live::paths::path_text,
+    overrides::{
+        module_overrides::{ModuleResolver, file_resolver, may_import_modules},
+        storage::Folder,
+    },
     protocol::{Fields, object},
     repair::{Findings, Fix, repair_with},
     runner::{ast, budget, contracts::test as contract_test, drive, graph},
@@ -16,6 +21,7 @@ use std::{
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
+    rc::Rc,
     sync::atomic::{AtomicU64, Ordering},
 };
 
@@ -164,6 +170,14 @@ fn read(p: &Path) -> Option<String> {
     String::from_utf8(files::bytes(p, 1 << 20, true).ok()?).ok()
 }
 
+fn read_screen(path: &Path) -> Option<String> {
+    let mut source = read(path)?;
+    if source.starts_with('\u{feff}') {
+        source.remove(0);
+    }
+    Some(source)
+}
+
 fn list<'a>(strings: impl Iterator<Item = &'a str>) -> Value {
     Value::list(strings.map(Value::string).collect())
 }
@@ -243,11 +257,16 @@ impl Host {
         }
     }
 
+    fn bundled_source(&self, id: &str) -> Option<String> {
+        read_screen(self.bundled.get(id)?)
+    }
+
     fn source(&self, id: &str) -> Result<String> {
         let changed = files::valid_id(id).then(|| self.overrides.join(format!("{id}.loom")));
         changed
-            .and_then(|p| read(&p))
-            .or_else(|| self.bundled.get(id).and_then(|p| read(p)))
+            .as_deref()
+            .and_then(read_screen)
+            .or_else(|| self.bundled_source(id))
             .ok_or_else(|| format!("no screen {id}"))
     }
 
@@ -265,6 +284,27 @@ impl Host {
             .map(|c| c.document)
     }
 
+    fn screen_modules(&self, file: &Path) -> Option<(String, ModuleResolver)> {
+        let local = self.overrides.canonicalize().ok()?;
+        let source_id = path_text(&local.join(file.file_name()?));
+        let bundled = file.parent()?.to_owned();
+        let folder = Folder::new(&local, None, false);
+        let resolve = file_resolver(
+            &local,
+            Some(Rc::new(move |name, from| {
+                files::module(&bundled, name, from)
+            })),
+            Rc::new(|_| true),
+            Some(Rc::new(move |path, data| {
+                match folder.rejection(path, data) {
+                    Some(problem) => Err(problem),
+                    None => Ok(()),
+                }
+            })),
+        );
+        Some((source_id, resolve))
+    }
+
     fn compile_source(
         &self,
         source: &str,
@@ -278,13 +318,28 @@ impl Host {
             .map(PathBuf::as_path);
         let env = &self.config.env;
         let root = file.map(files::module_root).unwrap_or(&self.overrides);
-        let resolve = |name: &str, from: Option<&str>| env.resolve(root, name, from);
+        let local = file
+            .filter(|_| trust == Trust::User && id.is_some_and(files::valid_id))
+            .filter(|_| may_import_modules(source))
+            .and_then(|path| self.screen_modules(path));
+        let resolve = |name: &str, from: Option<&str>| {
+            if let Some((_, modules)) = &local
+                && name.starts_with('.')
+                && !env.modules.contains_key(name)
+            {
+                return modules(name, from);
+            }
+            env.resolve(root, name, from)
+        };
         let options = Options {
             libraries: &env.libraries,
             trust,
             prelude,
             resolver: Some(&resolve),
-            source_id: file.and_then(Path::to_str),
+            source_id: local
+                .as_ref()
+                .map(|(id, _)| id.as_str())
+                .or_else(|| file.and_then(Path::to_str)),
             lints,
             pixels: false,
         };
@@ -296,7 +351,7 @@ impl Host {
     }
 
     fn baseline(&self, id: &str) -> Option<Document> {
-        self.compile(&read(self.bundled.get(id)?)?, Some(id), Trust::App)
+        self.compile(&self.bundled_source(id)?, Some(id), Trust::App)
             .ok()
     }
 
@@ -781,8 +836,7 @@ impl Host {
         let cleanup = || {
             let _ = fs::remove_dir_all(&folder);
         };
-        let id = "loom_agent_render";
-        let source_path = folder.join(format!("{id}.loom"));
+        let source_path = folder.join("loom_agent_render.loom");
         let output = folder.join("render.png");
         if let Err(error) = fs::write(&source_path, source) {
             cleanup();
@@ -797,19 +851,17 @@ impl Host {
             }
         }
         if let Err(error) = fs::write(
-            folder.join(format!("{id}.mock.json")),
+            source_path.with_extension("mock.json"),
             crate::protocol::encode(&Value::Record(scenario)),
         ) {
             cleanup();
             return Err(error.to_string());
         }
         let mut command = vec![
-            id.to_owned(),
+            source_path.to_string_lossy().into_owned(),
             output.to_string_lossy().into_owned(),
             "--json".into(),
             "--tree".into(),
-            "--overrides".into(),
-            folder.to_string_lossy().into_owned(),
         ];
         if let Some(root) = &self.config.root {
             command.extend(["--repo".into(), root.to_string_lossy().into_owned()]);
@@ -857,15 +909,12 @@ impl Host {
             result.set("tree", tree);
         }
         result.set("events", Value::list(vec![]));
-        result.set(
-            "skippedActions",
-            Value::list(args.field("actions").as_list().map_or_else(Vec::new, <[Value]>::to_vec)),
-        );
+        result.set("skippedActions", Value::list(vec![]));
         result.set(
             "timings",
             object([(
                 "renderMs",
-                Value::Double((started.elapsed().as_secs_f64() * 1000.).round() / 10.),
+                Value::Double((started.elapsed().as_secs_f64() * 10_000.).round() / 10.),
             )]),
         );
         for key in ["width", "height", "scenario", "theme"] {
@@ -975,6 +1024,7 @@ impl Host {
             "loom_graph" => self.graph(args),
             "loom_write_screen" | "loom_edit_screen" => self.write(name, args),
             "loom_revert_screen" => self.revert(self.id(args)?),
+            "loom_write_components" => self.write_components(args),
             "loom_revert_components" => self.revert(crate::overrides::history::COMPONENTS_ID),
             "loom_history" => self.history(args),
             "loom_undo" | "loom_redo" | "loom_goto" => self.step(name, args),
@@ -982,7 +1032,6 @@ impl Host {
             "loom_pending_changes" => self.pending(args),
             "loom_diff" => self.diff(args),
             "loom_contract_test" => self.contract_test(args),
-            "loom_render" => Err("loom_render requires the desktop-tools build of loom-tools".into()),
             "loom_ast" => {
                 let ops = args.field("edits").as_list();
                 if !ops.is_some_and(|l| {
@@ -1020,10 +1069,11 @@ impl Host {
     }
 }
 
-pub fn command_with_preview(
+pub(crate) fn command_with_captures(
     cmd: &str,
     args: &[String],
-    mut render: impl FnMut(&[String]) -> Result<String>,
+    mut previews: impl FnMut(&[String]) -> Result<String>,
+    mut shot: impl FnMut(&[String]) -> Result<String>,
 ) -> Result<(String, bool)> {
     let parsed = Arguments::parse(
         cmd,
@@ -1105,9 +1155,9 @@ pub fn command_with_preview(
             bundled,
         };
         if name == "loom_previews" {
-            host.previews(&args, &mut render)
+            host.previews(&args, &mut previews)
         } else if name == "loom_render" {
-            host.render(&args, &mut render)
+            host.render(&args, &mut shot)
         } else {
             host.dispatch(name, &args)
         }
@@ -1130,6 +1180,14 @@ pub fn command(cmd: &str, args: &[String]) -> Result<(String, bool)> {
     command_with_preview(cmd, args, |_| {
         Err("loom_previews requires the desktop-tools build of loom-tools".into())
     })
+}
+
+pub fn command_with_preview(
+    cmd: &str,
+    args: &[String],
+    previews: impl FnMut(&[String]) -> Result<String>,
+) -> Result<(String, bool)> {
+    command_with_captures(cmd, args, previews, crate::runner::shot::command)
 }
 
 #[cfg(test)]

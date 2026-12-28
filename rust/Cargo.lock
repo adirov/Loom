@@ -331,6 +331,7 @@ dependencies = [
  "loom-code-editor",
  "loom-compiler",
  "loom-gltf",
+ "loom-mockups",
  "loom-model-payload",
  "loom-motion",
  "loom-numbers",

@@ -131,6 +131,7 @@ pub struct Presenter {
     clips: Vec<RoundedRect>,
     reads_below: bool,
     awaits: bool,
+    turns: bool,
     exits: exit_groups::Groups,
     swaps: swap_groups::Groups,
     samples: resources::Samples,
@@ -282,13 +283,15 @@ impl Presenter {
             self.retried_media = batch.retried_media;
             self.swapped_media = batch.swapped_media;
         }
-        let (sources, swapped) = (batch.sources, batch.swapped);
+        let (sources, swapped, is_refused) = (batch.sources, batch.swapped, batch.is_refused.get());
+        let turns = stage(|s| s.take_turns(is_refused));
         self.reads_below = stage(|s| s.layers.reads_below());
         media::runtime_samples::swap(&mut self.samples);
         *rows = batch.kept.map(scene_batch::KeptWalk::finish).unwrap_or_default();
         self.rows.swap(0, 1);
         let committed = compiled.map(|()| {
             let next = super::end();
+            self.turns = !is_refused && (!turns || !next.is_still());
             self.exits.commit(list, &next, sources);
             self.swaps.commit(next.frame.clone(), swapped);
             let same_environment = compare.is_some() && self.last.is_some_and(|(previous, stamp)| {
@@ -434,6 +437,13 @@ fn flush_specks(batch: &mut Vec<LoomSpeck>) {
     });
 }
 
+#[derive(Clone, Copy)]
+struct Turn {
+    ahead: f64,
+    every: f64,
+    colors: [u32; 12],
+}
+
 struct Batch<'a> {
     vector_revision: Option<(u64, u64)>,
     kept: Option<scene_batch::KeptWalk<'a>>,
@@ -474,6 +484,8 @@ struct Batch<'a> {
     list: DisplayList<'a>,
     effects: bool,
     remaining: usize,
+    turn: std::cell::Cell<Option<Turn>>,
+    is_refused: std::cell::Cell<bool>,
     hosted_depth: usize,
     scroll_snap: [f64; 2],
     exit_space: loom_render::geometry::Affine,
@@ -526,6 +538,8 @@ impl<'a> Batch<'a> {
             list,
             effects,
             remaining: MAX_COMMANDS * 2,
+            turn: Default::default(),
+            is_refused: Default::default(),
             hosted_depth: 0,
             scroll_snap: [0.; 2],
             exit_space: loom_render::geometry::Affine::IDENTITY,
@@ -983,6 +997,12 @@ impl<'a> Batch<'a> {
                     stage(|s| s.dash.extend(dashes.iter().map(|v| (v * scale).max(0.01))));
                 }
                 super::loom_path_miter(miter);
+                let color = self.turn.take().map_or(color, |turn| {
+                    super::cycle::cycle_path(&turn.colors, turn.ahead, turn.every).unwrap_or_else(|| {
+                        self.is_refused.set(true);
+                        color
+                    })
+                });
                 super::loom_path_stroke(color, width, cap, join);
             }
         }

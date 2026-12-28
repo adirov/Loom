@@ -1159,7 +1159,7 @@ HStack { Spinner().frame(width: 32, height: 32) InfiniteProgress().frame(width: 
             let view = page.step(&[Event::Set(SlotId(0), Input::Int((now * 100.) as i64))], &[], surface, &mut Room).unwrap();
             let scene = view.display.drawing().unwrap();
             let paths = (0..scene.paths.len()).filter_map(|path| scene.outline(path as u32)?.with_prefix(|_, points, _| format!("{points:?}")));
-            (format!("{:?} {:?}", scene.commands, paths.collect::<Vec<_>>()), scene.wake)
+            (format!("{:?} {:?}", scene.commands, paths.collect::<Vec<_>>()), scene.next_wake())
         })
     };
     let still = shown(true);
@@ -3535,6 +3535,45 @@ fn a_spinner_wakes_the_page_only_when_the_display_does_not_turn_it() {
     assert!(!page.step(&[], &[], surface(1.4), &mut Room).unwrap().moves_on);
     let revision = page.snapshot().unwrap().revision;
     assert_eq!(page.step(&[], &[], surface(9.), &mut Room).unwrap().revision, revision);
+}
+
+#[test]
+fn a_spinner_names_the_colors_of_its_lines_and_the_page_can_rest_without_it() {
+    use loom_runtime::{display::{Fin, Step}, page::{Page, Surface}};
+    let bytes = compiled("VStack { Spinner().frame(width: 20, height: 20) Text(\"A\") }");
+    let surface = |now, inactive| Surface { viewport: Size { width: 100., height: 100. }, now, inactive, ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface(1., false), &mut Room).unwrap();
+    let lines = |page: &Page<'_>| -> Vec<(Option<Fin>, [f32; 4])> {
+        let view = page.snapshot().unwrap();
+        let scene = view.display.drawing().unwrap();
+        let color = |at: usize| match scene.commands[at].step {
+            Step::Path { stroke: Some(stroke), .. } => stroke.color.map(|v| v as f32),
+            _ => [0.; 4],
+        };
+        (0..scene.commands.len()).map(|at| (scene.fin_at(at), color(at))).filter(|(_, color)| *color != [0.; 4]).collect()
+    };
+    let mut kept = Vec::new();
+    for (now, inactive) in [(1.01, false), (1.05, false), (1.3, false), (7., false), (7.01, true), (30.3, true), (30.31, false), (37., false)] {
+        page.step(&[], &[], surface(now, inactive), &mut Room).unwrap();
+        let shown = lines(&page);
+        assert_eq!((shown.len(), page.schedule_without(true)), (12, (false, f64::INFINITY)));
+        let colors: Vec<_> = shown.iter().map(|line| line.1).collect();
+        assert!(!(7.005..30.35).contains(&now) || colors == kept, "a jump at {now}");
+        kept = colors;
+        let (is_moving, due) = page.motion_schedule();
+        assert!(!is_moving && if inactive { due.is_infinite() } else { due > now && due <= now + 0.041 }, "{now} {due}");
+        for (fin, color) in shown {
+            assert_eq!(fin.is_none(), inactive);
+            if let Some(fin) = fin {
+                let turn = ((now + fin.ahead) / fin.every).floor().rem_euclid(12.) as usize;
+                assert_eq!(fin.colors[turn].map(|v| v as f32), color);
+            }
+        }
+    }
+    page.set_native_loops();
+    page.set_host_insets(Some([1., 0.])).unwrap();
+    page.step(&[], &[], surface(38., false), &mut Room).unwrap();
+    assert!(lines(&page).iter().all(|(fin, _)| fin.is_none()));
 }
 
 #[test]
@@ -6835,10 +6874,14 @@ fn an_open_search_field_that_loads_turns_a_spinner_in_place_of_the_cross() {
         session::{Event, Input},
     };
     fn fins(view: &Snapshot<'_, '_>) -> Vec<(f64, f64)> {
-        let commands = view.display.drawing().into_iter().flat_map(|scene| &scene.commands);
+        let Some(scene) = view.display.drawing() else { return Vec::new() };
+        let commands = scene.commands.iter().enumerate();
         commands
-            .filter_map(|c| match c.step {
-                Step::Path { frame, stroke: Some(stroke), .. } => Some((frame.x, stroke.color[3])),
+            .filter_map(|(at, c)| match c.step {
+                Step::Path { frame, stroke: Some(stroke), .. } => {
+                    assert!(scene.fin_at(at).is_some());
+                    Some((frame.x, stroke.color[3]))
+                }
                 _ => None,
             })
             .collect()
@@ -6886,7 +6929,7 @@ SearchField(text: $query, placeholder: "Search").loading(busy).frame(width: 200,
             let (view, _) = page.step_inputs(&[], &press, surface, &mut Room, |_, _, _| unreachable!()).unwrap();
             let query = clip(&view);
             assert_eq!((query.x, query.width), (if right_to_left { 39. } else { 38. }, 123.));
-            (fins(&view), icons(&view), view.display.drawing().and_then(|scene| scene.wake))
+            (fins(&view), icons(&view), view.display.drawing().and_then(|scene| scene.next_wake()))
         };
         let (first, names, wake) = focus(&mut page, 1.01, field.map(|at| at as u32));
         assert_eq!(first.len(), 12);

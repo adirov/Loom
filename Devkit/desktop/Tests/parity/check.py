@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -120,8 +121,10 @@ def main():
         return {"name": f"{name}.{theme}", "error": failed} if failed else (f"{name}.{theme}", expected, actual)
 
     jobs = [(name, theme) for name in names for theme in ([options.theme] if options.theme else ["light", "dark"])]
+    multiplicity = Counter(jobs)
+    copies = {f"{name}.{theme}": count for (name, theme), count in multiplicity.items()}
     with ThreadPoolExecutor(options.jobs) as pool:
-        drawn = list(pool.map(draw, jobs))
+        drawn = list(pool.map(draw, multiplicity))
         pairs = [d for d in drawn if isinstance(d, tuple)]
         lines = ["\t".join(map(str, [*p, *([shots / f"{p[0]}.sheet.png"] if options.sheets else [])])) for p in pairs]
         parts = [part for i in range(options.jobs) if (part := lines[i::options.jobs])]
@@ -131,7 +134,8 @@ def main():
             (references / f"{r['name']}.png").unlink(missing_ok=True)
     if fingerprint(root, cli, drawing) != identity:
         shutil.rmtree(references)
-    results = [d for d in drawn if isinstance(d, dict)] + measured
+    measured = [r for r in measured for _ in range(copies.get(r["name"], 1))]
+    results = [d for d in drawn if isinstance(d, dict) for _ in range(copies[d["name"]])] + measured
     results.sort(key=lambda r: (-r.get("far", 2), r["name"]))
     (work / "report.json").write_text(json.dumps(results, indent=1))
     failed = [r for r in results if "error" in r]

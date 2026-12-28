@@ -1237,7 +1237,8 @@ impl Presenter {
             }
             while let Some((range, _)) = scene.glass_groups.get(containers.len()) {
                 if range.start as usize > i { break; }
-                containers.push((parent, tree.nodes.get(parent)?.1.children.len(), tree.nodes.len(), None));
+                let root = groups.last()?.1;
+                containers.push((root, tree.nodes.get(root)?.1.children.len(), tree.nodes.len(), None));
             }
             let item = s.session.instances().get(cmd.instance as usize)?;
             debug_assert_eq!(item.identity.0 >> COPY_SHIFT, 0);

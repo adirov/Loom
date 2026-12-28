@@ -135,12 +135,12 @@ fn removal_transfers_ownership_and_reset_clears_it() {
 }
 
 #[test]
-fn precise_nested_vertical_wheel_clamps_at_inner_end() {
+fn precise_nested_vertical_wheel_hands_off_the_exact_remainder() {
     let mut r = Router::default();
     let chain = [target(0, V, 90., 100.), target(1, V, 20., 500.)];
     assert_eq!(
         run(&mut r, &chain, 0., -30., true, 0.),
-        (V, vec![(0, 100., 10.)], 0.)
+        (V, vec![(0, 100., 10.), (1, 40., 20.)], 0.)
     );
 }
 

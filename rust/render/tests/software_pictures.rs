@@ -452,6 +452,23 @@ fn picture_pages_match_the_desktop_at_both_scales() {
 }
 
 #[test]
+fn a_tinted_picture_is_cut_and_sampled_like_any_other() {
+    let clipped = |look: &str| {
+        let page = format!(
+            r#"ZStack {{
+                ZStack {{ Image("probe").frame(width: 8, height: 6).contentMode("stretch"){look} }}
+                    .frame(width: 4, height: 4).clip(true)
+            }}.frame(width: 8, height: 6)"#
+        );
+        sample(&page, 1., 8., 6.).unwrap()
+    };
+    let (plain, tinted) = (clipped(""), clipped(r##".tint("#FF0000")"##));
+    for (plain, tinted) in plain.bgra().as_chunks::<4>().0.iter().zip(tinted.bgra().as_chunks::<4>().0) {
+        assert_eq!(*tinted, [0, 0, plain[3], plain[3]]);
+    }
+}
+
+#[test]
 fn a_tinted_picture_replaces_the_bitmap_colour() {
     let result = paint_with_pictures(
         Surface {

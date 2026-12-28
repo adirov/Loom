@@ -345,6 +345,17 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
                 w.floats(&[bounds.x, bounds.y])?;
             }
         }
+        [Input::Text("namedGlass"), Input::Text(name)] if !name.is_empty() => {
+            let s = page.snapshot().ok()?;
+            for (at, item) in s.session.instances().iter().enumerate() {
+                if item.properties.slice(s.session.properties())?.iter().any(|p| p.key == 87)
+                    && let Some(element) = s.layout.element(at)
+                    && s.layout.id(s.session, element) == name
+                {
+                    w.put(&item.identity.0.to_le_bytes())?;
+                }
+            }
+        }
         [Input::Text("namedLayer"), Input::Text(name)] => {
             let at = page.named_instance(name)? as usize;
             let items = page.snapshot().ok()?.session.instances();
@@ -454,11 +465,6 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
                 way => Some(row_ways::rows(page, &[way])?.pop()??),
             };
             w.byte(page.ring(id).ok()?.into())?;
-        }
-        [Input::Text("hostLayers"), Input::List(layers)] => {
-            let layers = super::host_layers::read(page, layers)?;
-            page.take_host_layers(layers);
-            w.byte(1)?;
         }
         [Input::Text("watchRow"), way] => {
             let id = row_ways::rows(page, &[way])?.pop()??;

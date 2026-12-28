@@ -5,7 +5,7 @@
 //! command line host: no editor drafts, no signing key, no module catalog and no running build whose
 //! version could be recorded. The versions, the files and the clock come from `loom_tools::overrides`.
 
-use super::{Host, Result, count, read, required};
+use super::{Host, Result, count, required};
 use crate::{
     Record, Value,
     overrides::{
@@ -17,7 +17,7 @@ use crate::{
     },
     protocol::{Fields, object},
 };
-use loom_compiler::Trust;
+use loom_compiler::{Lexer, Prelude, TokenKind, Trust};
 use std::{
     path::PathBuf,
     time::{SystemTime, UNIX_EPOCH},
@@ -52,6 +52,21 @@ fn described(error: &loom_compiler::CompileError) -> String {
     format!("{}:{}: {}", error.line, error.column, error.message)
 }
 
+fn component_names(source: &str) -> Vec<String> {
+    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
+    let (tokens, _) = Lexer::new(source, 0, 1).tokens_without_invalid();
+    let mut names = Vec::new();
+    let mut tokens = tokens.iter().map(|t| &t.kind);
+    while let Some(token) = tokens.next() {
+        if matches!(token, TokenKind::Ident(word) if word == "component")
+            && let Some(TokenKind::Ident(name)) = tokens.next()
+        {
+            names.push(name.clone());
+        }
+    }
+    names
+}
+
 fn record_of(value: Value) -> Record {
     match value {
         Value::Record(record) => record,
@@ -68,10 +83,6 @@ impl Host {
     pub(super) fn refusal(&self, id: &str) -> Option<String> {
         let sensitive = self.baseline(id)?.meta.get("sensitive")?.is_truthy();
         sensitive.then(|| format!("{id} is a sensitive screen and can't be changed"))
-    }
-
-    fn bundled_source(&self, id: &str) -> Option<String> {
-        self.bundled.get(id).and_then(|path| read(path))
     }
 
     /// What the screen shows now (or the components), `""` when there is nothing.
@@ -315,9 +326,54 @@ impl Host {
         }
     }
 
-    /// `LoomEditingTools.componentsProblem`: the library must compile.
+    pub(super) fn write_components(&self, args: &Value) -> Result<Value> {
+        let source = required(args, "source")?;
+        if let Some(problem) = self.components_problem(source) {
+            return Err(problem);
+        }
+        if matches!(args.field("dry_run"), Value::Bool(true)) {
+            let diff = crate::overrides::merge::unified_diff(
+                &self.components(),
+                source,
+                "components.loom",
+                3,
+            )
+            .unwrap_or_default();
+            let names = component_names(source);
+            let consts = super::constants(source).map(|(k, _)| k);
+            return Ok(object([
+                ("written", Value::Bool(false)),
+                ("components", super::list(names.iter().map(String::as_str))),
+                ("constants", super::list(consts)),
+                ("diff", Value::string(&diff)),
+            ]));
+        }
+        let before = self.components();
+        let request = args.string("request").unwrap_or("");
+        let store = self.store();
+        let prior = store.prepare(COMPONENTS_ID);
+        store.folder.write_components(source).map_err(failure)?;
+        let _ = store.installed(&prior, source, request, &summary(&before, source), None);
+        let after = self.components();
+        let diff = self.short_diff(COMPONENTS_ID, &before, &after);
+        Ok(Value::Record(self.applied(COMPONENTS_ID, &diff)))
+    }
+
+    /// `LoomEditingTools.componentsProblem`: the library must compile as source and as a prelude.
     fn components_problem(&self, source: &str) -> Option<String> {
-        self.compile(&format!("{source}\nText(\"\")"), None, Trust::User)
+        if let Err(error) = self.compile(&format!("{source}\nText(\"\")"), None, Trust::User) {
+            return Some(format!("components do not compile: {}", described(&error)));
+        }
+        let stripped = source.strip_prefix('\u{feff}').unwrap_or(source);
+        let combined = match &self.config.prelude {
+            Some((_, base)) if !base.is_empty() => format!("{base}\n{stripped}"),
+            _ => stripped.to_owned(),
+        };
+        let parsed = match Prelude::parse(&combined) {
+            Ok(prelude) => prelude,
+            Err(error) => return Some(format!("components do not compile: {}", described(&error))),
+        };
+        self.compile_source("Text(\"\")", None, Trust::User, Some(&parsed), false)
             .err()
             .map(|error| format!("components do not compile: {}", described(&error)))
     }

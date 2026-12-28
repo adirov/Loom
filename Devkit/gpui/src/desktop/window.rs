@@ -2787,6 +2787,7 @@ mod tests {
     const RING: &str = "4c4f4f4d04000300086665746368696e6707236666666666660000000000011f000500000501760004333333333333d33f120005020a0003500b000350000000000700";
     const LIGHT: &str = "4c4f4f4d0600060006636f6c6f72730474797065072333303330333009236666666666663430077368696d6d6572010201020000000000011100040a000390030b000378130003104b000800060205030504050500000000070000";
     const SWEEP: &str = "4c4f4f4d04000200072366666666666600000000000120000476000302120005010a0003500b000350000000000700";
+    const HALF_SPINNER: &str = "4c4f4f4d04000300092332303830323066660a746f704c656164696e67000000000003110003110005010a00033c0b00033c001500020a0003500b0003500002000202000502160004000000000000e03f0200010200000700";
     const SPINNER: &str = "4c4f4f4d040001000000000000011500020a0003280b000328000000000700";
     const PLAY: &str = "4c4f4f4d0400030004706c617907236666666666660000000000011f00050000050176000300120005020a0003500b000350000000000700";
     const HOLDER: &str = "4c4f4f4d04000400056669727374067365636f6e640562656c6f770000000000061700031d0005010a000390030b000364001700031d0005020a000390030b000364001100020a000390030b0003a006001700031d0005030a000390030b000364000000010100030004000102030c000001040500000700";
@@ -2812,7 +2813,10 @@ mod tests {
     }
 
     fn open_page(document: &str, scale: f64, is_still: bool, is_inactive: bool) -> u64 {
-        let flags = if is_still { 4 } else { 0 } | if is_inactive { 64 } else { 0 };
+        open_page_with(document, scale, if is_still { 4 } else { 0 } | if is_inactive { 64 } else { 0 })
+    }
+
+    pub(super) fn open_page_with(document: &str, scale: f64, flags: u8) -> u64 {
         let config = [
             b"LPI1\x06\x04\0\0\0\x06\x08\0\0\0".to_vec(),
             [200., 100., 10., scale, scale].iter().flat_map(|n: &f64| [vec![4], n.to_le_bytes().to_vec()].concat()).collect(),
@@ -2912,9 +2916,11 @@ mod tests {
         assert_eq!(frames_of_page(SWEEP, SHOWN), [1; 8]);
         assert_eq!(frames_of_page(SWEEP, Shown { touches: &[1, 2, 3, 4, 5, 6, 7, 8], ..SHOWN }), [1; 8]);
         assert_eq!(frames_of_page(SWEEP, Shown { every: 0.1, ..SHOWN }), [1, 1, 1, 1, 1, 1, 1, 0]);
-        assert_eq!(frames_of_page(SPINNER, SHOWN), [0, 0, 0, 0, 1, 0, 0, 0]);
+        assert_eq!(frames_of_page(SPINNER, SHOWN), [0; 8]);
+        assert_eq!(frames_of_page(HALF_SPINNER, SHOWN), [0, 0, 0, 0, 1, 0, 0, 0]);
         for steps_when_touched in [true, false] {
-            assert_eq!(frames_of_page(SPINNER, Shown { touches: &[3], steps_when_touched, ..SHOWN }), [0, 0, 1, 0, 1, 0, 0, 0]);
+            assert_eq!(frames_of_page(SPINNER, Shown { touches: &[3], steps_when_touched, ..SHOWN }), [0, 0, 1, 0, 0, 0, 0, 0]);
+            assert_eq!(frames_of_page(HALF_SPINNER, Shown { touches: &[3], steps_when_touched, ..SHOWN }), [0, 0, 1, 0, 1, 0, 0, 0]);
         }
         assert_eq!(stage::runtime_render::DAMAGE_CHECKS.get(), 0);
     }
@@ -2944,9 +2950,10 @@ mod tests {
         assert_eq!(frames(&[]), [0; 8]);
         assert_eq!(frames(&[("first", PLAY), ("second", PLAY)]), [0; 8]);
         assert_eq!(frames(&[("first", PLAY), ("second", LIGHT)]), [0, 1, 0, 1, 0, 1, 0, 1]);
-        assert_eq!(frames(&[("first", SPINNER), ("second", PLAY)]), [0, 0, 0, 0, 1, 0, 0, 0]);
-        assert_eq!(frames(&[("first", SPINNER), ("second", RING)]), [0, 1, 0, 1, 1, 1, 0, 1]);
-        assert_eq!(frames(&[("first", SPINNER), ("below", RING)]), [0, 0, 0, 0, 1, 0, 0, 0]);
+        assert_eq!(frames(&[("first", SPINNER), ("second", PLAY)]), [0; 8]);
+        assert_eq!(frames(&[("first", SPINNER), ("second", HALF_SPINNER)]), [0, 0, 0, 0, 1, 0, 0, 0]);
+        assert_eq!(frames(&[("first", SPINNER), ("second", RING)]), [0, 1, 0, 1, 0, 1, 0, 1]);
+        assert_eq!(frames(&[("first", SPINNER), ("below", RING)]), [0; 8]);
         assert_eq!(frames(&[("below", RING), ("elsewhere", LIGHT)]), [0; 8]);
     }
 

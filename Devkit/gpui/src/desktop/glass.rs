@@ -261,6 +261,7 @@ pub(crate) struct LensHead {
 pub(crate) struct LensBox {
     pub frame: [u64; 4],
     pub radius: u64,
+    pub stretch: [u64; 2],
 }
 
 pub(crate) fn lens_flags(dark: bool, clear: bool, clip: bool, active: bool) -> u8 {
@@ -309,6 +310,9 @@ fn hash_lens(head: LensHead, boxes: &[LensBox], paths: &[Option<&str>]) -> u64 {
             h = mix(h, word);
         }
         h = mix(h, panel.radius);
+        for word in panel.stretch {
+            h = mix(h, word);
+        }
     }
     for path in paths {
         h = mix(h, path.map_or(0, |text| hash_program(text.as_bytes())));
@@ -1095,6 +1099,7 @@ mod tests {
         let recycle_box = LensBox {
             frame: [0., 0., 64., 64.].map(f64::to_bits),
             radius: 16_f64.to_bits(),
+            stretch: [1_f64.to_bits(); 2],
         };
         assert!(resolve_lens(recycle_head, &[recycle_box], &[None], || Some(sample_program(43, 8, 8))).is_some());
         SCRATCH.with_borrow_mut(|scratch| {
@@ -1139,6 +1144,7 @@ mod tests {
         let base_box = LensBox {
             frame: [12., 12., 366., 44.].map(f64::to_bits),
             radius: 22_f64.to_bits(),
+            stretch: [1_f64.to_bits(); 2],
         };
         let first = resolve_lens(base_head, &[base_box], &[None], || {
             Some(sample_program(1, 0x11, 4))
@@ -1161,6 +1167,7 @@ mod tests {
             (LensHead { spacing: Some(12_f64.to_bits()), ..base_head }, base_box, None),
             (base_head, LensBox { frame: [12., 13., 366., 44.].map(f64::to_bits), ..base_box }, None),
             (base_head, LensBox { radius: 16_f64.to_bits(), ..base_box }, None),
+            (base_head, LensBox { stretch: [1.02, 0.97].map(f64::to_bits), ..base_box }, None),
             (base_head, base_box, Some("M0 0L10 10Z")),
         ];
         for (i, &(head, panel, path)) in variants.iter().enumerate() {

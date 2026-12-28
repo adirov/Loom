@@ -2606,9 +2606,16 @@ impl Painter<'_> {
                     .map(|node| node.kind);
                 let offset = loom_render::scene_strokes::path_offset(kind, data, fits, &mut frame, &mut canvas.t);
                 let item = stage(|s| s.frame.items.len());
-                let Some(result) = with_path(data, offset, frame, fits, |place, verbs, points| {
+                batch.turn.set(scene.fin_at(at).map(|fin| super::Turn {
+                    ahead: fin.ahead,
+                    every: fin.every,
+                    colors: fin.colors.map(|color| packed(color, canvas.alpha)),
+                }));
+                let result = with_path(data, offset, frame, fits, |place, verbs, points| {
                     self.path(batch, canvas, place, fill, even_odd, stroke, verbs, points)
-                }) else {
+                });
+                batch.turn.take();
+                let Some(result) = result else {
                     return Ok(());
                 };
                 result?;
@@ -2763,7 +2770,7 @@ impl Painter<'_> {
                 batch.swap_media.push(source);
             }
         }
-        if matches!(kind, Kind::Media | Kind::StepSlider | Kind::TimePicker | Kind::CodeField | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend | Kind::PieChart)
+        if matches!(kind, Kind::StepSlider | Kind::TimePicker | Kind::CodeField | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend | Kind::PieChart)
             && let Some(fills) = self.frame.resources.step_fills(instance)
         {
             if kind == Kind::PieChart

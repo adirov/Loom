@@ -48,12 +48,16 @@ impl Restack<'_> {
         for id in self.former.iter().rev() {
             next = *places.entry(*id).or_insert(next);
         }
+        let mut depths: Option<Vec<(f64, usize)>> = None;
         for (ghost, prefix) in moved {
             let own = places.get(&ghost.element).copied();
             let at = prefix.and_then(|p| sink_target(own.unwrap_or(stays.len()), p, stays.iter().map(|id| owner(*id))));
             if let Some(place) = at.or_else(|| own.is_none().then_some(stays.len())) {
                 let key = (depth(ghost.element), place);
-                let at = self.drawn.iter().position(|id| (depth(*id), places.get(id).copied().unwrap_or(0)) >= key);
+                let keys = depths.get_or_insert_with(|| {
+                    self.drawn.iter().map(|id| (depth(*id), places.get(id).copied().unwrap_or(0))).collect()
+                });
+                let at = keys.iter().position(|&item| item >= key);
                 ghost.followers = Followers::from(self.drawn.clone(), at.unwrap_or(self.drawn.len()));
                 ghost.moved = true;
             }

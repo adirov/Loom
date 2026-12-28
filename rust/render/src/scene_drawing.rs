@@ -359,7 +359,7 @@ impl SceneDrawing {
                             scene.glass_tint(style)
                         };
                         if let Some(bytes) = crate::scene_lens::program_with_path(
-                            style, tint, bounds, radius, viewport, scale, 1., active, 1., path,
+                            style, tint, bounds, radius, [1.; 2], viewport, scale, 1., active, 1., path,
                         ) {
                             program = drawing.push_program(bytes)?;
                             if style.clip && path.is_none() {
@@ -1666,16 +1666,6 @@ impl SceneDrawing {
                         return Err(Error::Limit);
                     }
                     let mut commands = commands.into_iter();
-                    let first = commands.next();
-                    following.extend(commands.map(|command| (at, command)));
-                    first.unwrap_or_else(|| drawing.quad(Quad::default()))
-                }
-                Step::Control { kind: Kind::Media, .. } if resources.step_fills(item.instance).is_some() => {
-                    let list = resources.step_fills(item.instance).unwrap_or_default();
-                    if drawing.commands.len() + following.len() + list.commands.len() > MAX_COMMANDS {
-                        return Err(Error::Limit);
-                    }
-                    let mut commands = drawing.embed(list)?.into_iter();
                     let first = commands.next();
                     following.extend(commands.map(|command| (at, command)));
                     first.unwrap_or_else(|| drawing.quad(Quad::default()))

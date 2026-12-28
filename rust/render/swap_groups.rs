@@ -321,17 +321,18 @@ impl Picture {
             }
             Ok::<_, Error>(())
         };
-        let first = parts.iter().map(|part| part.items.start).min().unwrap_or(now.items.len());
-        let last = parts.iter().map(|part| part.items.end).max().unwrap_or(now.items.len());
-        add(now, 0..first, 0, &[], [0.; 2], share)?;
+        let end = self.items.len();
+        let first = old.iter().map(|part| part.items.start).min().unwrap_or(end);
+        let last = old.iter().map(|part| part.items.end).max().unwrap_or(end);
+        let moved = [0, 1].map(|axis| origin[axis] - self.origin[axis]);
+        add(&self.record, 0..first, self.items.start, &[], moved, strength / self.alpha)?;
         let mut drawn = Vec::new();
         for part in old.iter().filter(|part| !part.guarded) {
             let shift = |shown: [f64; 2]| turn([part.place[0] - shown[0], part.place[1] - shown[1]]);
             let mut live = parts.iter().filter(|next| next.id == part.id && !next.guarded).peekable();
             if live.peek().is_none() {
                 let by = shift(part.shown);
-                let moved = [0, 1].map(|axis| origin[axis] - self.origin[axis] + by[axis]);
-                add(&self.record, part.items.clone(), self.items.start, old, moved, strength / self.alpha)?;
+                add(&self.record, part.items.clone(), self.items.start, old, [moved[0] + by[0], moved[1] + by[1]], strength / self.alpha)?;
             } else if !drawn.contains(&part.id) {
                 drawn.push(part.id);
                 for next in live {
@@ -339,7 +340,7 @@ impl Picture {
                 }
             }
         }
-        add(now, last..now.items.len(), 0, &[], [0.; 2], share)?;
+        add(&self.record, last..end, self.items.start, &[], moved, strength / self.alpha)?;
         Ok(Self {
             items: 0..record.items.len(),
             record: Rc::new(record),

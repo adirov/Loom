@@ -375,6 +375,54 @@ fn a_moved_text_has_the_pixels_of_a_text_that_stands_there() {
 }
 
 #[test]
+fn a_tinted_picture_has_the_pixels_of_the_window_inside_its_clip() {
+    use loom_render::{runtime::Grid, scene_drawing::SceneDrawing, software::paint_on_background};
+    let hex = concat!(
+        "4c4f4f4d04000d000474696c65072343303430313007737472657463680923323036304430433007",
+        "233130413034300466696c6c07233830323041300723453045304530036669740723463038303230",
+        "0a746f704c656164696e6708696e66696e6974790000000000090400071d000501320005027e0005",
+        "030a0003300b0003282c0003082d000308000400051d000501320005047e0005030a0003300b0003",
+        "28000200050a00031a0b0003122a00022c0003442d00030801010400071d000501320005057e0005",
+        "060a0003300b0003142c0003442d000324000400091d000501320005077e0005030a0003300b0003",
+        "281300030c160004333333333333e33f2c0003082d000344000400071d000501320005087e000509",
+        "0a0003200b0003202c0003442d000348000400071d0005013200050a7e0005030a0003140b000312",
+        "2c0003682d000348000400071d0005013200050a7e0005030a00030a0b00030c2c00036c2d000360",
+        "000200030200050b0d00050c0f00050c07000203040506070800000700",
+    );
+    let bytes = kept_page(hex);
+    let _guard = media::tests::exclusive();
+    let tile: Vec<_> = (0..=255u8).flat_map(|at| [at / 3, 10, 0, 255 - at / 2]).collect();
+    let shared = media::loom_image_derive(tile.as_slice().into(), 16).id;
+    HOST_IMAGES.set(HostImages { shared, ..Default::default() });
+    media::named_pictures::loom_host_page_image_source(Some(host_image));
+    for scale in [1f32, 2.] {
+        with_glyphs(|glyphs| {
+            let surface = PageSurface { viewport: Size { width: 64., height: 60. }, grid: Grid { backing: scale.into(), ..Default::default() }, ..Default::default() };
+            let mut host = DesktopMeasurer::new(scale.into());
+            let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
+            let snapshot = page.snapshot().unwrap();
+            let mut native = NativePage::default();
+            let prepared = native.proof_scene(&snapshot).unwrap();
+            let runtime = prepared.frame();
+            let mut capture = Capture::open(64., 60., scale).unwrap();
+            capture.render(prepared.revision(), Input::Runtime(runtime)).unwrap();
+            let window = capture.expose().unwrap();
+            let bounds = Frame { width: 64., height: 60., ..Frame::default() };
+            let drawing = SceneDrawing::new(snapshot.display.drawing().unwrap(), bounds, runtime.resources, snapshot.display).unwrap();
+            let screen = Surface { width: 64., height: 60., scale, effects: true };
+            let image = paint_on_background(screen, drawing.list(), drawing.frame(runtime), glyphs, &DesktopPictures, Some([0., 0., 0., 1.])).unwrap();
+            let mut drawn = 0;
+            for (&[r, g, b, _], &[blue, green, red, _]) in window.as_raw().as_chunks::<4>().0.iter().zip(image.bgra().as_chunks::<4>().0) {
+                drawn += usize::from(r.max(g).max(b) > 0);
+                assert!(r.abs_diff(red).max(g.abs_diff(green)).max(b.abs_diff(blue)) <= 1, "{scale} {:?}", [r, g, b, red, green, blue]);
+            }
+            assert!(drawn > 1000, "{drawn}");
+        });
+    }
+    media::named_pictures::loom_host_page_image_source(None);
+}
+
+#[test]
 fn letters_with_colors_of_their_own_have_the_pixels_of_the_window() {
     use loom_render::{runtime::Grid, software::paint_on_background};
     let hex = concat!(

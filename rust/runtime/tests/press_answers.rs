@@ -523,3 +523,82 @@ fn glass_presses_stay_with_the_page() {
     }
     assert_eq!(screen.page.snapshot().unwrap().session.state()[0], loom_runtime::model::Value::Int(4));
 }
+
+fn pulled(screen: &Screen) -> Vec<Affine> {
+    let shown = screen.page.snapshot().unwrap();
+    let scene = shown.display.drawing().unwrap();
+    let turn = |step| if let Step::Group { effect: effect @ Effect::Transform(_), .. } = step { scene.flat_turn(effect) } else { None };
+    scene.commands.iter().filter_map(|command| turn(command.step)).filter(|t| *t != Affine::moved(t.tx, t.ty)).collect()
+}
+
+fn near(shown: Affine, [across, down, x, y]: [f64; 4]) {
+    let moved = [x + 50. * (1. - across), y];
+    for (shown, wanted) in [(shown.a, across), (shown.d, down), (shown.tx, moved[0]), (shown.ty, moved[1])] {
+        assert!((shown - wanted).abs() < 1e-6, "{shown} instead of {wanted}");
+    }
+}
+
+fn glass_screen() -> Screen {
+    Screen::of(include_str!("fixtures/glass-press.txt").trim(), 160.)
+}
+
+#[test]
+fn pressed_glass_grows_follows_the_pointer_and_springs_back() {
+    for top in [0., 40.] {
+        let (width, height, middle) = if top == 0. { (100., 40., 20.) } else { (60., 30., 60.) };
+        let mut screen = glass_screen();
+        assert!(pulled(&screen).is_empty());
+        screen.press(1., top + 20.);
+        assert!(screen.at(1.05));
+        let grown = 1. + 4. / width;
+        let part = pulled(&screen)[0].a;
+        assert!(part > 1. && part < grown, "{part}");
+        assert!(!screen.at(2.));
+        near(pulled(&screen)[0], [grown, grown, 0., middle * (1. - grown)]);
+        screen.drag(2.1, top + 60.);
+        let aspect: f64 = width / height;
+        let share = 1. - 1. / ((40. / height) / (5. * aspect) + 1.);
+        let long = 1. + (16. / aspect / height) * share * aspect;
+        near(pulled(&screen)[0], [grown / long, grown * long, 0., 24. * share + middle * (1. - grown * long)]);
+        screen.release(2.2, top + 60.);
+        assert!(screen.at(2.25));
+        assert!(!pulled(&screen).is_empty());
+        assert!(!screen.at(6.));
+        assert!(pulled(&screen).is_empty());
+    }
+}
+
+#[test]
+fn a_released_glass_springs_back_once() {
+    let shown = |moves: bool| {
+        let mut screen = glass_screen();
+        screen.press(1., 20.);
+        screen.at(2.);
+        screen.release(2.1, 20.);
+        if moves {
+            screen.drag(2.13, 30.);
+        }
+        screen.at(2.16);
+        pulled(&screen)[0].a
+    };
+    check(shown(true), shown(false));
+}
+
+#[test]
+fn cancelled_glass_lets_go_and_reduced_motion_keeps_it_still() {
+    let mut screen = glass_screen();
+    screen.press(1., 20.);
+    screen.at(2.);
+    screen.touch(2.1, [Touch::CancelPress]);
+    screen.at(6.);
+    assert!(pulled(&screen).is_empty());
+    screen.press(7., 100.);
+    screen.at(7.5);
+    assert!(pulled(&screen).is_empty());
+    screen.release(7.6, 100.);
+    screen.surface.reduces_motion = true;
+    screen.press(8., 20.);
+    screen.drag(8.1, 60.);
+    screen.at(8.5);
+    assert!(pulled(&screen).is_empty());
+}

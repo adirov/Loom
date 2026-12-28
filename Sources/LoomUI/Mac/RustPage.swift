@@ -1321,6 +1321,15 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         }
     }
 
+    func pane(_ id: String) -> LoomLayer? {
+        flushPendingSync()
+        guard var reply = observe([.string("namedGlass"), .string(id)]) else { return nil }
+        while let key = reply.integer(8) {
+            if let pane = drawn[key << 8 | UInt64(LoomMacResource.glass.rawValue)]?.layer as? LoomLayer { return pane }
+        }
+        return nil
+    }
+
     func layers(id: String) -> [CALayer] { layers(id: id, part: nil) }
 
     private func layers(id: String, part: (node: UInt32, index: UInt32)?) -> [CALayer] {

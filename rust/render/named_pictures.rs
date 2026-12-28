@@ -100,6 +100,10 @@ pub fn loom_host_page_image_source(source: Option<Resolve>) {
 
 thread_local! { static MEDIA: Cell<Option<Resolve>> = const { Cell::new(None) }; }
 
+fn can_stand_in(kind: u8) -> bool {
+    kind == loom_render::Kind::Image as u8 || kind == loom_render::Kind::Media as u8
+}
+
 #[ffi_export]
 pub fn loom_host_page_media_source(source: Option<Resolve>) {
     MEDIA.set(source);
@@ -597,14 +601,26 @@ impl NamedPictures {
         (page, instance): (&Snapshot<'_, '_>, Option<u32>),
     ) -> Option<HostPicture> {
         let instance = page.session.instances().get(instance? as usize)?;
-        if instance.kind != loom_render::Kind::Image as u8 {
+        if !can_stand_in(instance.kind) {
             return None;
         }
         let Frame { width, height, .. } = request.shape.frame;
-        let dot = StandIn::dot(Size { width, height }, scale, request.accent_rgba)?;
+        self.stand_in_frame(width, height, scale, request.accent_rgba)
+    }
+
+    fn stand_in_frame(&mut self, width: f64, height: f64, scale: f64, color: u32) -> Option<HostPicture> {
+        let dot = StandIn::dot(Size { width, height }, scale, color)?;
         let made = still::loom_image_derive(dot.bgra.as_slice().into(), dot.width);
         self.owned.push(made);
         Some(HostPicture { id: made.id, ticket: made.ticket, width, height, ..Default::default() })
+    }
+
+    pub(crate) fn stand_in_media(&mut self, page: &Snapshot<'_, '_>, instance: u32, frame: Frame, scale: f64, color: u32) -> Option<HostPicture> {
+        let item = page.session.instances().get(instance as usize)?;
+        if item.kind != loom_render::Kind::Media as u8 {
+            return None;
+        }
+        self.stand_in_frame(frame.width, frame.height, scale, color)
     }
 
     fn resolve(
@@ -800,6 +816,17 @@ impl Drop for NamedPictures {
 mod tests {
     use super::*;
     use loom_render::{Frame, list::BoxShape, placement::Placement, text::Value};
+
+    #[test]
+    fn image_and_media_instances_receive_missing_picture_stand_ins() {
+        assert!(can_stand_in(loom_render::Kind::Image as u8));
+        assert!(can_stand_in(loom_render::Kind::Media as u8));
+        assert!(!can_stand_in(loom_render::Kind::Text as u8));
+
+        let mut pictures = NamedPictures::default();
+        let dot = pictures.stand_in_frame(24., 16., 1., 0xff336699);
+        assert_eq!(dot.map(|image| (image.width, image.height)), Some((24., 16.)));
+    }
 
     #[test]
     fn a_page_may_outlive_the_pictures_of_its_thread() {

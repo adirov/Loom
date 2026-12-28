@@ -117,12 +117,25 @@ fn previews_are_routed_to_the_desktop_renderer() {
 }
 
 #[test]
-fn render_is_routed_to_the_desktop_renderer() {
+fn render_returns_a_png_and_tree_from_shot() {
     let repo = Repo::new("render-route");
-    let result = repo.tool("render", r#"{"source":"Text(\"Hello\")"}"#);
-    let error = result.string("error").unwrap();
-    assert!(error.contains("desktop-tools"), "{error}");
-    assert!(!error.contains("unavailable on this host"), "{error}");
+    let result = repo.tool(
+        "render",
+        r##"{"source":"Rect().fill(\"#dc4242\").fillWidth().fillHeight()","width":24,"height":18,"theme":"dark"}"##,
+    );
+    assert_eq!(result.field("ok"), &Value::Bool(true), "{result:?}");
+    let images = result.field("images").as_list().unwrap();
+    assert_eq!(images.len(), 1);
+    assert!(
+        images[0]
+            .string("base64")
+            .unwrap()
+            .starts_with("iVBORw0KGgo")
+    );
+    assert!(result.contains("tree"));
+    assert_eq!(result.integer("width"), Some(48));
+    assert_eq!(result.integer("height"), Some(36));
+    assert_eq!(result.string("theme"), Some("dark"));
 }
 
 #[test]
@@ -225,6 +238,40 @@ fn reads_overrides_but_preserves_bundled_state_contracts() {
             .string("error")
             .unwrap()
             .starts_with("unknown tool loom_unknown; tools: loom_docs")
+    );
+}
+
+#[test]
+fn screen_files_drop_one_leading_utf8_signature() {
+    let repo = Repo::new("screen-bom");
+    let bundled = repo
+        .0
+        .join("packages/Shop/Sources/ShopUI/Loom/shop.home.loom");
+    let changed = repo.0.join("overrides/shop.home.loom");
+    let args = r#"{"id":"shop.home"}"#;
+    let original = repo.tool("read_screen", args);
+    fs::write(&bundled, format!("\u{feff}{HOME}")).unwrap();
+    assert_eq!(repo.tool("read_screen", args), original);
+    assert_eq!(
+        repo.tool("check", args).field("state"),
+        &list(["count"].into_iter())
+    );
+
+    let source = "state count = 2\r\nText(\"a\u{feff}b\")\r\n";
+    fs::write(&changed, format!("\u{feff}{source}")).unwrap();
+    let result = repo.tool("read_screen", args);
+    assert_eq!(result.string("source"), Some(source));
+    assert_eq!(result.field("contract"), original.field("contract"));
+
+    fs::write(&changed, "\u{feff}\u{feff}Text(1)").unwrap();
+    assert_eq!(
+        repo.tool("read_screen", args).string("source"),
+        Some("\u{feff}Text(1)")
+    );
+    assert!(repo.tool("check", args).contains("errors"));
+    assert!(
+        repo.tool("check", r#"{"source":"\ufeffText(1)"}"#)
+            .contains("errors")
     );
 }
 
@@ -364,6 +411,74 @@ fn check_prefers_edits_then_even_an_empty_source_over_the_screen() {
         fs::read_to_string(repo.0.join("overrides/shop.empty.loom")).unwrap(),
         "Text(\"Changed\")\n"
     );
+}
+
+#[test]
+fn check_prefers_local_modules_and_keeps_bundled_imports_for_the_contract() {
+    let repo = Repo::new("check-local-module");
+    let folder = repo.0.join("packages/Shop/Sources/ShopUI/Loom");
+    let overrides = repo.0.join("overrides");
+    let bundled = "import \"./parts.loom\"\nstate count = 1\nOld()";
+    fs::write(folder.join("shop.home.loom"), bundled).unwrap();
+    fs::write(folder.join("parts.loom"), "component Old() { Text(1) }").unwrap();
+    let local = overrides.join("parts.loom");
+    fs::write(&local, "component Badge() { Text(2) }").unwrap();
+    let screen = overrides.join("shop.home.loom");
+    let source = "import \"./parts.loom\"\nBadge().keyframes(opacity: [1, 0], duration: 0.2)";
+    fs::write(&screen, source).unwrap();
+    let current = repo.tool("check", r#"{"id":"shop.home"}"#);
+    assert_eq!(current.string("contract"), Some("missing state: count"));
+    let fixed = repo.tool("check", r#"{"id":"shop.home","fix":true}"#);
+    assert_eq!(fixed.integer("nodes"), Some(1));
+    assert_eq!(fixed.field("repaired").as_list().unwrap().len(), 1);
+    assert_eq!(fs::read_to_string(screen).unwrap(), source);
+
+    let check_old = || {
+        repo.tool(
+            "check",
+            &format!(r#"{{"id":"shop.home","source":{}}}"#, docs::quote(bundled)),
+        )
+    };
+    assert!(check_old().contains("errors"));
+    fs::remove_file(local).unwrap();
+    assert_eq!(check_old().integer("nodes"), Some(1));
+}
+
+#[test]
+fn check_resolves_nested_local_imports_without_falling_back_on_invalid_files() {
+    let repo = Repo::new("check-nested-module");
+    let folder = repo.0.join("packages/Shop/Sources/ShopUI/Loom");
+    let local = repo.0.join("overrides/parts");
+    fs::create_dir(folder.join("parts")).unwrap();
+    fs::create_dir(&local).unwrap();
+    fs::write(
+        folder.join("parts/card.loom"),
+        "import \"./badge.loom\"\ncomponent Card() { Badge() }",
+    )
+    .unwrap();
+    let badge = local.join("badge.loom");
+    let module = "component Badge() { Text(2) }";
+    fs::write(&badge, module).unwrap();
+    let check = || {
+        repo.tool(
+            "check",
+            r#"{"id":"shop.empty","source":"import \"./parts/card.loom\"\nCard()"}"#,
+        )
+    };
+    assert_eq!(check().integer("nodes"), Some(1));
+    fs::write(folder.join("parts/badge.loom"), module).unwrap();
+    fs::write(&badge, [0xff]).unwrap();
+    assert!(check().contains("errors"));
+    fs::write(&badge, vec![b' '; (1 << 20) + 1]).unwrap();
+    assert!(check().contains("errors"));
+    #[cfg(unix)]
+    {
+        fs::remove_file(&badge).unwrap();
+        let outside = repo.0.join("outside.loom");
+        fs::write(&outside, module).unwrap();
+        std::os::unix::fs::symlink(outside, badge).unwrap();
+        assert!(check().contains("errors"));
+    }
 }
 
 #[test]
@@ -903,6 +1018,101 @@ fn revert_components_without_an_override_stays_at_version_zero() {
     assert_eq!(back.integer("version"), Some(0));
     assert_eq!(back.field("canRedo"), &Value::Bool(false));
     assert!(!repo.0.join("overrides/components.loom").exists());
+}
+
+#[test]
+fn write_components_dry_run_and_history_round_trip() {
+    let repo = Repo::new("write-components");
+    let path = repo.0.join("overrides/components.loom");
+    let source = "let pageInset = 24\ncomponent Badge(label) { Text(label) }\ncomponent Pill() { Text(\"New\") }\n";
+    let dry_args = crate::protocol::encode(&object([
+        ("source", Value::string(source)),
+        ("dry_run", Value::Bool(true)),
+    ]));
+    let dry = repo.tool("write_components", &dry_args);
+    assert_eq!(dry.field("ok"), &Value::Bool(true), "{dry:?}");
+    assert_eq!(dry.field("written"), &Value::Bool(false));
+    assert_eq!(dry.field("components"), &list(["Badge", "Pill"].into_iter()));
+    assert_eq!(dry.field("constants"), &list(["pageInset"].into_iter()));
+    let diff = dry.string("diff").unwrap();
+    assert!(diff.contains("--- a/components.loom"), "{diff}");
+    assert!(diff.contains("+let pageInset = 24"), "{diff}");
+    assert!(diff.contains("+component Badge(label) { Text(label) }"), "{diff}");
+    assert!(!path.exists());
+
+    let write_args = crate::protocol::encode(&object([
+        ("source", Value::string(source)),
+        ("request", Value::string("add badge")),
+    ]));
+    let first = repo.tool("write_components", &write_args);
+    assert_eq!(first.field("ok"), &Value::Bool(true), "{first:?}");
+    assert_eq!(first.integer("version"), Some(1));
+    assert_eq!(first.integer("versions"), Some(2));
+    assert_eq!(first.field("canUndo"), &Value::Bool(true));
+    assert_eq!(first.field("canRedo"), &Value::Bool(false));
+    assert!(first.string("diff").unwrap().contains("+let pageInset = 24"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), source);
+
+    let read = repo.tool("read_components", "{}");
+    assert_eq!(read.string("source"), Some(source));
+    let constants = read.field("constants").as_list().unwrap();
+    assert_eq!(constants[0].string("user"), Some("24"));
+
+    let next = "let pageInset = 32\ncomponent Badge(label) { PriceTag(label: label) }\n";
+    let next_args = crate::protocol::encode(&object([
+        ("source", Value::string(next)),
+        ("request", Value::string("bigger inset")),
+    ]));
+    let second = repo.tool("write_components", &next_args);
+    assert_eq!(second.integer("version"), Some(2));
+    assert_eq!(second.integer("versions"), Some(3));
+    assert_eq!(fs::read_to_string(&path).unwrap(), next);
+
+    let history = repo.tool("history", r#"{"id":"components"}"#);
+    assert_eq!(history.integer("current"), Some(2));
+    let versions = history.field("versions").as_list().unwrap();
+    let requests = versions
+        .iter()
+        .map(|v| v.string("request").unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(requests, ["", "add badge", "bigger inset"]);
+
+    let undone = repo.tool("undo", r#"{"id":"components"}"#);
+    assert_eq!(undone.integer("version"), Some(1));
+    assert_eq!(fs::read_to_string(&path).unwrap(), source);
+
+    let redone = repo.tool("redo", r#"{"id":"components"}"#);
+    assert_eq!(redone.integer("version"), Some(2));
+    assert_eq!(fs::read_to_string(&path).unwrap(), next);
+
+    let reverted = repo.tool("revert_components", "{}");
+    assert_eq!(reverted.integer("version"), Some(0));
+    assert_eq!(reverted.field("canUndo"), &Value::Bool(false));
+    assert_eq!(reverted.field("canRedo"), &Value::Bool(true));
+    assert!(!path.exists());
+    assert_eq!(repo.tool("read_components", "{}").string("source"), Some(""));
+}
+
+#[test]
+fn write_components_rejects_invalid_and_restricted_sources() {
+    let repo = Repo::new("write-components-reject");
+    let path = repo.0.join("overrides/components.loom");
+    assert_eq!(failure(&repo, "write_components", "{}"), "missing source");
+    assert_eq!(
+        failure(&repo, "write_components", r#"{"source":""}"#),
+        "missing source"
+    );
+    for bad in [
+        "import shop\nfunc act() { shop.buy(\"tea\") }\n",
+        "import shop\nButton(\"No\") { shop.refund(\"tea\") }\n",
+        "component Bad( { Text(\"x\") }",
+        "component Broken() {\n",
+    ] {
+        let args = crate::protocol::encode(&object([("source", Value::string(bad))]));
+        let error = failure(&repo, "write_components", &args);
+        assert!(error.starts_with("components do not compile: "), "{bad:?}: {error}");
+    }
+    assert!(!path.exists());
 }
 
 #[test]

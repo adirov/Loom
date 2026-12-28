@@ -142,7 +142,7 @@ pub fn run_with_captures(
             let result = if cmd == "task" {
                 crate::agent::task::command(args)
             } else {
-                crate::agent::command_with_preview(cmd, args, previews)
+                crate::agent::command_with_captures(cmd, args, previews, shot)
             };
             match result {
                 Ok((text, ok)) => {

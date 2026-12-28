@@ -1,5 +1,5 @@
 use super::*;
-use crate::desktop::{backdrop::{LoomBackdrop, loom_backdrop}, blend, glass::loom_glass, media::{self, loom_image_paint, tests::{Photo, exclusive}}, stage::{*, soft::{loom_turn_begin, loom_turn_end}}, text};
+use crate::desktop::{backdrop::{LoomBackdrop, loom_backdrop}, blend, glass::loom_glass, media::{self, loom_image_paint, tests::{Photo, exclusive}}, stage::{*, cycle::REFUSES, soft::{loom_turn_begin, loom_turn_end}}, text};
 use crate::glass::tests::shift_program;
 use gpui::{AnyWindowHandle, RequestFrameOptions, TestAppContext, TestBackgroundExecutorExt as _};
 use std::{collections::HashMap, ffi::CStr};
@@ -431,11 +431,15 @@ struct Stand {
 
 impl Stand {
     fn new(content: Content, scale: f32) -> Self {
+        CONTENT.set(content);
+        Self::of(draw, scale)
+    }
+
+    fn of(draw: extern "C" fn(f32, f32, f32, f64), scale: f32) -> Self {
         forget();
         surface::recycle();
         TEXTS.take().into_values().for_each(|id| text::loom_text_free(id));
         TEST_TIME.set(Some(10.));
-        CONTENT.set(content);
         install_hooks(draw, mouse, scroll, key);
         let system = gpui_platform::current_text_system();
         text::install_platform(system.clone());
@@ -2447,4 +2451,225 @@ fn a_turning_part_leaves_the_pictures_of_its_page_and_none_of_its_own() {
         assert!(still.iter().all(|picture| now.contains(picture)), "{look:?}: the wallpaper was built again, {still:?}, {now:?}");
     }
     (LOOK.set(Look::Plain), WAIT.set(None));
+}
+const SPIN: &str = "4c4f4f4d040001000000000000011500020a0003500b000350000000000700";
+const TWO_SPIN: &str = "4c4f4f4d040004000923323038303230666607236666336233300a746f704c656164696e670000000000041500020a0003500b00035000110004110005010a0003180b0003502c00031c00150005120005020a0003500b0003502c0003142d00030c0002000102000503030001020300000700";
+const HALF_SPIN: &str = "4c4f4f4d04000300092332303830323066660a746f704c656164696e67000000000003110003110005010a00033c0b00033c001500020a0003500b0003500002000202000502160004000000000000e03f0200010200000700";
+const ROUND_SPIN: &str = "4c4f4f4d04000300092332303830323066660a746f704c656164696e67000000000003110003110005010a0003500b000350001500020a0003500b00035000020003020005021300031c2a00020200010200000700";
+const CORNER_SPIN: &str = "4c4f4f4d040002000a746f704c656164696e670000000000021500020a0003500b00035000020003020005010a000390030b0003c80101000100000700";
+const ROWS_SPIN: &str = "4c4f4f4d04000200092332303830323066660000000101020100061500020a0003280b00032800110003110005010a00033c0b000320000100010b0003300200011000022700061403000302030403060308030a030c030e03100312031403160318031a031c031e032003220324032628010001020000010100030001030c00020a0003a0010b00037801040500000700";
+const GLASS_SPIN: &str = "4c4f4f4d060005000663656e746572086d6174657269616c0672616469757305676c617373010202030000000000021500020a00033c0b00033c00020004020005010a0003780b00035057000800050403280100010000070000";
+const MIXED_SPIN: &str = "4c4f4f4d04000300092332303830323066660a746f704c656164696e670000000000051500020a0003500b00035000110003110005010a00033c0b00033c001500020a0003500b0003500002000302000502160004000000000000e03f2c000314020102020001020005020200030400000700";
+
+#[derive(Clone, Copy, Debug)]
+struct Page {
+    document: &'static str,
+    at: [f32; 4],
+    radius: f64,
+    back: u32,
+    is_dark: bool,
+    is_late: bool,
+    is_behind: bool,
+}
+
+const PAGE: Page = Page { document: SPIN, at: [0., 0., 1., 1.], radius: 0., back: 0, is_dark: false, is_late: false, is_behind: false };
+
+thread_local! {
+    static SPINS: Cell<Option<(u64, Page)>> = const { Cell::new(None) };
+    static ADVANCED: Cell<u32> = const { Cell::new(0) };
+    static SCROLL: Cell<i64> = const { Cell::new(0) };
+}
+
+extern "C" fn draw_page(_: f32, _: f32, scale: f32, time: f64) {
+    STAGED.set(STAGED.get() + 1);
+    loom_quad(0., 0., 120., 90., 0., 0., 0., 0., 0x1c2733ff, 0., 0);
+    block(4., 4., 60., 40., 0x3390ecff);
+    let Some((page, Page { at: [x, y, zoom, opacity], radius, back, is_late, .. })) = SPINS.get() else { return };
+    if !is_late {
+        ADVANCED.set(ADVANCED.get() + 1);
+        let tick = [b"LPI0".as_slice(), &time.to_le_bytes()].concat();
+        assert_eq!(loom_bridge::loom_page_advance(page, tick.as_ptr(), tick.len()).state, 0);
+    }
+    let distance = SCROLL.take();
+    if distance != 0 {
+        scroll_page(page, scale.into(), time, distance);
+    }
+    loom_host_page_begin();
+    let [left, top, right, bottom] = [x, y, x + 200. * zoom, y + 100. * zoom].map(|v| f64::from(v * scale));
+    assert!(radius == 0. || loom_host_page_clip(left, top, right, bottom, radius, radius, radius, radius, false));
+    assert!(loom_host_page_place(page, 200., 100., scale, x, y, zoom, opacity.into(), false, back));
+}
+
+fn scroll_page(page: u64, scale: f64, time: f64, distance: i64) {
+    let list = |count: u32| [vec![6], count.to_le_bytes().to_vec()].concat();
+    let int = |value: i64| [vec![3], value.to_le_bytes().to_vec()].concat();
+    let numbers = [200., 100., time, scale, scale].map(|n: f64| [vec![4], n.to_le_bytes().to_vec()].concat()).concat();
+    let at = loom_bridge::with_page_snapshot(page, |s| s.session.instances().iter().position(|i| i.kind == loom_render::Kind::Scroll as u8)).flatten().unwrap();
+    let packet = [b"LPI1".to_vec(), list(4), list(8), numbers, int(0), vec![0], int(0), list(0), list(0), list(1), list(2), int(at as i64), int(distance)].concat();
+    assert_eq!(loom_bridge::loom_page_advance(page, packet.as_ptr(), packet.len()).state, 0);
+}
+
+struct PageStand(Stand);
+
+impl PageStand {
+    fn new(page: Page, scale: f32) -> Self {
+        SPINS.set(Some((super::tests::open_page_with(page.document, scale.into(), u8::from(page.is_dark) | if page.is_behind { 64 } else { 0 }), page)));
+        Self(Stand::of(draw_page, scale))
+    }
+
+    fn change(&self, change: impl FnOnce(&mut Page)) {
+        let (id, mut page) = SPINS.get().unwrap();
+        change(&mut page);
+        SPINS.set(Some((id, page)));
+    }
+}
+
+impl Drop for PageStand {
+    fn drop(&mut self) {
+        forget();
+        assert!(loom_bridge::loom_bridge_free(SPINS.take().unwrap().0));
+    }
+}
+
+fn page_without_turns(page: Page, scale: f32, time: f64) -> Vec<u8> {
+    REFUSES.set(true);
+    let mut stand = PageStand::new(page, scale);
+    for time in [time - EVERY, time] {
+        TEST_TIME.set(Some(time));
+        stand.0.repaint();
+    }
+    let pixels = stand.0.pixels();
+    REFUSES.set(false);
+    pixels
+}
+
+#[test]
+fn a_spinner_of_a_rust_page_turns_and_the_page_is_built_once() {
+    let _guard = exclusive();
+    let mut stand = PageStand::new(PAGE, 2.);
+    let (before, built) = (stand.0.painted(), ADVANCED.get());
+    let mut last = stand.0.pixels();
+    for step in 1..=10 {
+        stand.0.pass(moment(step));
+        let pixels = stand.0.pixels();
+        assert!(pixels != last, "step {step}");
+        last = pixels;
+    }
+    let after = stand.0.painted();
+    assert_eq!((after.0 - before.0, ADVANCED.get() - built), (0, 0));
+    assert!((10..=11).contains(&(after.1 - before.1)), "painted {} times", after.1 - before.1);
+}
+
+#[test]
+fn a_spinner_of_a_rust_page_shows_what_a_whole_frame_shows() {
+    let _guard = exclusive();
+    let pages = [
+        (PAGE, 0),
+        (Page { at: [10.3, 7.7, 1., 1.], ..PAGE }, 0),
+        (Page { at: [-20., 3., 1.3, 0.5], back: 0x2040_60ff, ..PAGE }, 0),
+        (Page { document: TWO_SPIN, ..PAGE }, 0),
+        (Page { document: HALF_SPIN, ..PAGE }, 7),
+        (Page { document: ROUND_SPIN, ..PAGE }, 7),
+        (Page { document: GLASS_SPIN, ..PAGE }, 0),
+        (Page { document: MIXED_SPIN, ..PAGE }, 7),
+        (Page { radius: 25., back: 0x2040_60ff, ..PAGE }, 0),
+        (Page { document: CORNER_SPIN, ..PAGE }, 0),
+        (Page { document: CORNER_SPIN, radius: 50., ..PAGE }, 0),
+        (Page { document: CORNER_SPIN, radius: 50., back: 0x2040_60ff, ..PAGE }, 0),
+    ];
+    for (at, scale) in [1., 1.25, 1.5, 2.].into_iter().enumerate() {
+        for (page, most) in pages {
+            let page = Page { is_dark: at % 2 == 1, radius: page.radius * f64::from(scale), ..page };
+            let mut stand = PageStand::new(page, scale);
+            let before = stand.0.painted().0;
+            let shown: Vec<_> = (1..=7).map(|step| {
+                stand.0.pass(moment(step));
+                stand.0.pixels()
+            }).collect();
+            let staged = stand.0.painted().0 - before;
+            drop(stand);
+            assert!(shown.windows(2).all(|pair| pair[0] != pair[1]), "{page:?} at {scale} turns");
+            for (step, shown) in (1..).zip(&shown) {
+                assert!(page_without_turns(page, scale, moment(step)) == *shown, "{page:?} at {scale}, step {step}");
+            }
+            assert!(if most == 0 { staged == 0 } else { (most..=most + 1).contains(&staged) }, "{page:?} at {scale} staged {staged} times");
+        }
+    }
+}
+
+#[test]
+fn a_spinner_of_a_rust_page_keeps_its_turn_over_a_pause() {
+    let _guard = exclusive();
+    let mut stand = PageStand::new(PAGE, 2.);
+    let steps = [1, 2, 9, 40, 41, 2000];
+    let mut shown = Vec::new();
+    for (at, step) in steps.into_iter().enumerate() {
+        stand.0.pass(moment(step));
+        shown.push(stand.0.pixels());
+        if at % 2 == 1 {
+            stand.change(|page| page.is_late = at % 4 == 1);
+            stand.0.repaint();
+            assert!(stand.0.pixels() == shown[at], "again at step {step}");
+            stand.change(|page| page.at[0] = 0.5);
+            stand.0.repaint();
+            stand.change(|page| page.at[0] = 0.);
+            stand.0.repaint();
+            assert!(stand.0.pixels() == shown[at], "drawn anew at step {step}");
+        }
+    }
+    drop(stand);
+    for (step, shown) in steps.into_iter().zip(shown) {
+        assert!(page_without_turns(PAGE, 2., moment(step)) == shown, "step {step}");
+    }
+}
+
+#[test]
+fn a_spinner_of_a_rust_page_stands_still_in_a_window_behind_another() {
+    let _guard = exclusive();
+    let mut stand = PageStand::new(Page { is_behind: true, ..PAGE }, 2.);
+    let (shown, before) = (stand.0.pixels(), stand.0.painted());
+    (1..=30).for_each(|step| stand.0.pass(moment(step)));
+    assert!(stand.0.pixels() == shown);
+    assert_eq!(stand.0.painted(), before);
+}
+
+#[test]
+fn a_spinner_of_a_rust_page_leaves_no_pictures_behind() {
+    let _guard = exclusive();
+    for page in [PAGE, Page { document: GLASS_SPIN, ..PAGE }, Page { document: MIXED_SPIN, ..PAGE }] {
+        let mut stand = PageStand::new(page, 1.);
+        (1..=30).for_each(|step| stand.0.pass(moment(step)));
+        let kept = cached_held_pictures();
+        (31..=1030).for_each(|step| stand.0.pass(moment(step)));
+        assert!(cached_held_pictures() <= kept, "{page:?} kept {kept}, then {}", cached_held_pictures());
+    }
+}
+
+#[test]
+fn spinners_in_a_list_of_a_rust_page_turn_while_it_scrolls() {
+    let _guard = exclusive();
+    for scale in [1., 1.5, 2.] {
+        let [turned, built] = [false, true].map(|refuses| {
+            REFUSES.set(refuses);
+            let mut stand = PageStand::new(Page { document: ROWS_SPIN, ..PAGE }, scale);
+            let shown: Vec<_> = (1..=24).map(|step| {
+                let distance = [0, 0, 5, 0, 31, 0, 0, -9][step as usize % 8];
+                SCROLL.set(distance);
+                let before = stand.0.painted().0;
+                stand.0.pass(moment(step));
+                if distance != 0 {
+                    stand.0.repaint();
+                }
+                assert!(refuses || distance != 0 || stand.0.painted().0 == before, "step {step} at {scale}");
+                SCROLL.set(0);
+                stand.0.pixels()
+            }).collect();
+            REFUSES.set(false);
+            shown
+        });
+        for (step, (turned, built)) in (1..).zip(turned.iter().zip(&built)) {
+            assert!(turned == built, "step {step} at {scale}");
+        }
+        assert!(turned.windows(2).all(|pair| pair[0] != pair[1]));
+    }
 }

@@ -679,6 +679,10 @@ impl Controls {
         self.hover
     }
 
+    pub(crate) fn presses(&self) -> bool {
+        self.press.is_some()
+    }
+
     pub(crate) fn hold_deadline(&self) -> Option<f64> {
         self.press.as_ref()?.due
     }
@@ -3018,16 +3022,27 @@ impl Controls {
         instances: &[crate::session::Instance],
     ) {
         let mut indices = [None; 18];
-        let mut unresolved = captured.ids.iter().filter(|i| i.is_some()).count();
-        if unresolved != 0 {
+        let mut pending = [(0usize, crate::identity::InstanceId(0)); 18];
+        let mut pending_len = 0usize;
+        for (i, id) in captured.ids.iter().enumerate() {
+            if let Some(id) = *id {
+                pending[pending_len] = (i, id);
+                pending_len += 1;
+            }
+        }
+        if pending_len != 0 {
             for (index, instance) in instances.iter().enumerate() {
-                for (i, id) in captured.ids.iter().enumerate() {
-                    if *id == Some(instance.identity) && indices[i].is_none() {
-                        indices[i] = u32::try_from(index).ok();
-                        unresolved -= 1;
+                let mut at = 0;
+                while at < pending_len {
+                    if pending[at].1 == instance.identity {
+                        indices[pending[at].0] = u32::try_from(index).ok();
+                        pending_len -= 1;
+                        pending[at] = pending[pending_len];
+                    } else {
+                        at += 1;
                     }
                 }
-                if unresolved == 0 {
+                if pending_len == 0 {
                     break;
                 }
             }

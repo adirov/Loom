@@ -652,9 +652,9 @@ impl Screen<'_> {
                     let (delay, value, failed) = match script {
                         None if name == "time.sleep" => (
                             args.first()
-                                .and_then(Value::as_double)
-                                .unwrap_or(0.)
-                                .clamp(0., 3_600_000.),
+                                .and_then(Value::as_finite_double)
+                                .filter(|&ms| ms > 0.)
+                                .map_or(0., |ms| ms.min(3_600_000.)),
                             Value::Bool(true),
                             false,
                         ),
@@ -882,11 +882,14 @@ impl Screen<'_> {
                     if *instance as usize == index)
             })
         };
-        if let Some((index, identity)) = aimed
+        let activated = if let Some((index, identity)) = aimed
             && activates(index)
         {
-            self.active = Some(identity)
-        }
+            self.active = Some(identity);
+            Some(identity)
+        } else {
+            None
+        };
         let instances = self.runtime.instances();
         keyboard.held = keyboard.controls.capture_instances(instances);
         if self.runtime.revision() != before {
@@ -895,6 +898,9 @@ impl Screen<'_> {
         }
         let current = self.held_focus();
         if current.map(|focus| focus.1) != previous.map(|focus| focus.1) {
+            if activated.is_none() {
+                self.active = current.map(|(_, id)| id);
+            }
             for (focus, focused) in [(previous, false), (current, true)] {
                 if let Some((at, identity)) = focus
                     && let Some(i) = self.follow(at, identity)

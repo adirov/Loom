@@ -53,7 +53,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func drawRustPage(_ size: CGSize, scale: Double, time: Double, canvas: Canvas) -> Bool {
-        (drawsRustPage, rustPagePlace, rustPageTime, painter.wake) = (false, nil, nil, nil)
+        (drawsRustPage, rustPagePlace, rustPageTime) = (false, nil, nil)
         guard RustHostedPage.isOn else { return false }
         guard !isSecret, !isShielded, !isHeldFromCapture(), !painter.leavesOutProtected,
               secretInputs.isEmpty, type.secrets.isEmpty, !holdsOldSecrets else { return fallback("protected surface") }
@@ -3097,7 +3097,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         runtime.perform(action: action, on: e, arguments: [.bool(focused), .bool(responder), .bool(true)])
     }
 
-    private func focus(_ e: Element?, notify: Bool = true) {
+    func focus(_ e: Element?, notify: Bool = true) {
         if let e, painter.isHosted(e) {
             focus(nil)
             return hostFocuses(e)

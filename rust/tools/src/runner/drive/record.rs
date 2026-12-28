@@ -211,6 +211,11 @@ fn snapshot(screen: &mut Screen<'_>) -> Result<Vec<Row>, String> {
     )
 }
 
+pub(super) fn snapshot_content(screen: &mut Screen<'_>) -> Result<i64, String> {
+    let rows = snapshot(screen)?;
+    Ok(layout(&rows).1.map_or(0, |hash| hash as i64))
+}
+
 /// What identifies a row for comparing a recorded frame with its replay, and the rectangles of the rows.
 fn layout(rows: &[Row]) -> (Vec<Value>, Option<u64>) {
     let mut hash = DefaultHasher::new();
