@@ -56,6 +56,17 @@ final class FieldTexts {
         searches.append(draft)
     }
 
+    func drafts(in screen: Screen, _ way: (Element) -> [Value]?) -> [Value] {
+        guard !kept.isEmpty || !searches.isEmpty else { return [] }
+        var drafts: [(place: Value, text: String)] = []
+        screen.forEachVisibleField { e in
+            if let key = Self.key(e) {
+                if !Field.secret(e), let text = kept[key] { drafts.append((.string(key.name), text)) }
+            } else if e.style.binding == nil, let text = search(e)?.text, let way = way(e) { drafts.append((.list(way), text)) }
+        }
+        return drafts.map { .list([$0.place, .string($0.text)]) }
+    }
+
     func forgetSearch(_ e: Element) { searches.removeAll { $0.element === e } }
 
     func syncSearches(in runtime: LoomRuntime) -> [Element] {

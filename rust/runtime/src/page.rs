@@ -17,6 +17,7 @@ use crate::{
     identity::InstanceId,
     layout::{
         box_model::Size,
+        drafts::Draft,
         flights::{Moment, Turn},
         page::{PageLayout, ShownText, TextHost},
         tree::Kind,
@@ -1226,6 +1227,12 @@ impl<'doc> Page<'doc> {
 
     pub fn slide_rows(&mut self, slides: impl IntoIterator<Item = (crate::identity::InstanceId, crate::display::RowSlide)>) {
         if self.layout.slide_rows(slides) {
+            self.show_rows_again();
+        }
+    }
+
+    pub fn take_drafts(&mut self, drafts: Vec<Draft>) {
+        if self.layout.take_drafts(&self.session, drafts) {
             self.show_rows_again();
         }
     }
@@ -2713,7 +2720,7 @@ impl<'doc> Page<'doc> {
         surface: Surface,
         host: &mut (impl TextHost + AccessHost),
     ) -> Result<crate::controls::typing::Outcome<'t>> {
-        use crate::controls::{field_display::FieldUpdate, typing::{Outcome, Typed, Typing}};
+        use crate::controls::{field_display::FieldUpdate, typing::{Keeper, Outcome, Typed, Typing}};
         self.step(&[], &[], surface, host)?;
         self.sync_controls()?;
         let (mut committed, mut takes_press, mut part, mut cell) = (None, None, None, None);
@@ -2812,10 +2819,14 @@ impl<'doc> Page<'doc> {
             let mut events = Vec::new();
             match binding {
                 Some(slot) => {
-                    outcome.stored = Some((slot.0, typed.to_string()));
+                    outcome.stored = Some((Keeper::Slot(slot.0), typed.to_string()));
                     events.push(Event::Set(slot, value[0]));
                 }
-                None => self.layout.keep_draft(&self.session, instance, typed)?,
+                None => {
+                    if let Some(name) = self.layout.keep_draft(&self.session, instance, typed)? {
+                        outcome.stored = Some((Keeper::Name(name), typed.to_string()));
+                    }
+                }
             }
             if changes {
                 events.push(Event::ActivateWith { instance, property: 36, arguments: &value });

@@ -328,6 +328,7 @@ pub struct PageLayout {
     pub layout: Box<Layout>,
     drafts: Vec<Draft>,
     pub(crate) codes: Vec<TypedCode>,
+    given_drafts: Vec<InstanceId>,
     pub row_keep: Option<f64>,
     pub(crate) keeps_rows: bool,
     pub reduces_transparency: bool,
@@ -510,6 +511,7 @@ impl Default for PageLayout {
             layout: Box::default(),
             drafts: Vec::new(),
             codes: Vec::new(),
+            given_drafts: Vec::new(),
             row_keep: None,
             keeps_rows: false,
             reduces_transparency: false,
@@ -1085,15 +1087,39 @@ impl PageLayout {
         Ok(matches!(DraftField::of(session.values(), instance.identity, props), DraftField::Named(_)))
     }
 
-    pub(crate) fn keep_draft(&mut self, session: &Session<'_>, instance: u32, text: &str) -> Result<()> {
+    pub(crate) fn keep_draft(&mut self, session: &Session<'_>, instance: u32, text: &str) -> Result<Option<String>> {
         let instance = session.instances().get(instance as usize).ok_or(Error::InvalidReference)?;
         let props = instance.properties.slice(session.properties()).ok_or(Error::InvalidReference)?;
         let field = DraftField::of(session.values(), instance.identity, props);
+        let name = if let DraftField::Named(name) = &field { Some(name.clone()) } else { None };
         match self.drafts.iter_mut().find(|draft| draft.field == field) {
             Some(draft) => text.clone_into(&mut draft.text),
             None => self.drafts.push(Draft { field, text: text.to_owned() }),
         }
-        Ok(())
+        Ok(name)
+    }
+
+    pub(crate) fn take_drafts(&mut self, session: &Session<'_>, given: Vec<Draft>) -> bool {
+        let is_replaced = |draft: &Draft| match draft.field {
+            DraftField::Named(_) => given.iter().any(|new| new.field == draft.field),
+            DraftField::Nameless(id) => self.given_drafts.contains(&id) || given.iter().any(|new| new.field == draft.field),
+        };
+        let (old, own): (Vec<_>, Vec<_>) = std::mem::take(&mut self.drafts).into_iter().partition(is_replaced);
+        self.drafts = own;
+        self.given_drafts = given.iter().filter_map(|draft| if let DraftField::Nameless(id) = draft.field { Some(id) } else { None }).collect();
+        let changed = |field: &DraftField| old.iter().find(|draft| draft.field == *field) != given.iter().find(|draft| draft.field == *field);
+        let mut changes = false;
+        for item in session.instances() {
+            let is_typed = Kind::from_code(item.kind).is_some_and(|kind| is_field(kind) || kind == Kind::TextField);
+            let Some(props) = item.properties.slice(session.properties()).filter(|_| is_typed) else { continue };
+            let element = self.live(item.identity).filter(|_| changed(&DraftField::of(session.values(), item.identity, props)));
+            if let Some(element) = element {
+                self.layout.tree.invalidate_from(element);
+                changes = true;
+            }
+        }
+        self.drafts.extend(given);
+        changes
     }
 
     pub(crate) fn dusts_words(&self, e: u32) -> bool {

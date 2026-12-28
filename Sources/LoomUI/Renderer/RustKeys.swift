@@ -127,6 +127,7 @@ extension Screen {
         var answer = RustAnswer(data: data, at: 5)
         if flags & 2 != 0 { _ = Self.copyVisible(answer.string()) }
         if flags & 4 != 0 { _ = runtime.set(slot: answer.number(), .string(answer.string())) }
+        let kept = flags & 128 != 0 ? (name: answer.string(), text: answer.string()) : nil
         if flags & 32 != 0 {
             wakeHostedPage()
             let pickers = rustPickers
@@ -144,6 +145,10 @@ extension Screen {
         }
         if flags & 64 != 0 { Self.beep() }
         if flags & 8 != 0 { Self.leaveRustField() } else { publishRustField() }
+        if let kept {
+            painter.texts[.id(kept.name)] = kept.text
+            typed?(kept.name, kept.text, Int(Self.rustField.shown.caret))
+        }
         if flags & 16 != 0 { returned?() }
         return flags & 1 != 0
     }

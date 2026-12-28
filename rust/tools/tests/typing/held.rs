@@ -10,7 +10,7 @@ use loom_runtime::{
         batch::Input as PageInput,
         caret_places::CaretPlaces,
         input_keys::{System, code},
-        typing::{Press, Row, Rows, Typed},
+        typing::{Keeper, Press, Row, Rows, Typed},
         wheel::Phase,
     },
     layout::{box_model::Size, tree::Kind},
@@ -57,7 +57,7 @@ impl Held {
         let outcome = page.type_into(input, &Text, &self.rows, self.system, *surface, &mut Host).unwrap();
         let shown = page.snapshot().unwrap().layout.focused_field().map(|(_, field)| field.identity);
         assert_eq!(shown, page.focused_identity(), "the caret stands in another field");
-        if let Some((slot, text)) = outcome.stored {
+        if let Some((Keeper::Slot(slot), text)) = outcome.stored {
             assert_eq!(self.screen.text(loom_runtime::model::SlotId(slot)), text);
         }
         self.screen.collect();

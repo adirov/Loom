@@ -3186,7 +3186,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return LoomFocusTraversal.isVisible(e, in: runtime, forTab: false)
     }
 
-    private func forEachVisibleField(pickers: Bool = false, _ body: (Element) -> Void) {
+    func forEachVisibleField(pickers: Bool = false, _ body: (Element) -> Void) {
         runtime.root.forEachInSubtree { e in
             if Field.takes(e) || pickers && e.kind == .timePicker, fieldIsVisible(e) { body(e) }
         }

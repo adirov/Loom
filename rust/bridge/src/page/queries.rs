@@ -1,5 +1,5 @@
 use super::{PageHandle, find, frame::Writer, host, input::integer, number, row_ways};
-use loom_runtime::{controls::Point, layout::tree::Kind, session::Input};
+use loom_runtime::{controls::Point, layout::{drafts::{Draft, DraftField}, tree::Kind}, session::Input};
 
 fn hosted_editor(kind: u8) -> bool {
     Kind::from_code(kind).is_some_and(Kind::is_input)
@@ -277,6 +277,23 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
             }
             let rows = row_ways::rows(page, &ways)?;
             page.slide_rows(rows.into_iter().zip(moves).filter_map(|(row, slide)| Some((row?, slide))));
+            w.byte(1)?;
+        }
+        [Input::Text("drafts"), Input::List(drafts)] => {
+            let pairs = drafts.iter().map(|&draft| match draft {
+                Input::List(&[place, Input::Text(text)]) => Some((place, text)),
+                _ => None,
+            }).collect::<Option<Vec<_>>>()?;
+            let ways = pairs.iter().map(|pair| pair.0).filter(|place| matches!(place, Input::List(_))).collect::<Vec<_>>();
+            let mut found = row_ways::rows(page, &ways)?.into_iter();
+            let drafts = pairs.into_iter().filter_map(|(place, text)| {
+                let field = match place {
+                    Input::Text(name) => DraftField::Named(name.to_owned()),
+                    _ => DraftField::Nameless(found.next()??),
+                };
+                Some(Draft { field, text: text.to_owned() })
+            }).collect();
+            page.take_drafts(drafts);
             w.byte(1)?;
         }
         [Input::Text("watchRow"), way] => {
