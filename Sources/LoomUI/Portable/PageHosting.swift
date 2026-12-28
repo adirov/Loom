@@ -36,11 +36,6 @@ public extension LoomView {
         }
         return node
     }
-    func nextFocus(forward: Bool, from matches: (Element) -> Bool) -> Element? {
-        let stops = LoomFocusTraversal.order(in: runtime, keeping: nil) { $0.isInteractive }
-        guard let current = stops.first(where: matches) else { return nil }
-        return LoomFocusTraversal.next(in: stops, after: current, forward: forward)
-    }
     func isPageRoot(_ element: Element?) -> Bool { element === runtime.root }
     func dispatchLongPress(on element: Element, directInput: Bool) {
         if let action = element.style.onLongPress { runtime.perform(action: action, on: element, directInput: directInput) }

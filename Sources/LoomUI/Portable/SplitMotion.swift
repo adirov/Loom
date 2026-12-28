@@ -17,7 +17,7 @@ struct LoomSplitEdges: Equatable {
 struct LoomSplitSlide {
     let frames: [ObjectIdentifier: CGRect]
     let size: CGSize
-    let edges: LoomSplitEdges
+    let edges: LoomSplitEdges, folds: Bool
     var tween: LoomSplitTween?
     var isDrawn = false, progress: CGFloat = 0
 

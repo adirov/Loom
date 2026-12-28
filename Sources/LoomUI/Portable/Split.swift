@@ -360,9 +360,11 @@ public final class LoomSplit {
         updateSidebarLayout(animated: animated) { sidebarSide = side }
     }
 
-    public func updateSidebarLayout(animated: Bool, _ update: () -> Void) {
+    public func updateSidebarLayout(animated: Bool, _ update: () -> Void) { slide(animated: animated, folds: false, update) }
+
+    private func slide(animated: Bool, folds: Bool, _ update: () -> Void) {
         let frames = entries.map { (ObjectIdentifier($0), placedView($0)?.frame ?? $0.rect) }
-        sidebarSlide = animated && animationsVisible && !inLiveResize && !Host.reducesMotion ? LoomSplitSlide(frames: Dictionary(uniqueKeysWithValues: frames), size: frame.size, edges: shownEdges) : nil
+        sidebarSlide = animated && animationsVisible && !inLiveResize && !Host.reducesMotion ? LoomSplitSlide(frames: Dictionary(uniqueKeysWithValues: frames), size: frame.size, edges: shownEdges, folds: folds) : nil
         update()
         needsLayout = true
         layoutSubtreeIfNeeded()
@@ -382,7 +384,7 @@ public final class LoomSplit {
             forceNotice = false
             delegate?.splitViewDidNeedSwapToLayout(state: state)
         }
-        if let slide = sidebarSlide, slide.size != frame.size || inLiveResize || handleDrag.isDown || Set(slide.frames.keys) != Set(entries.map(ObjectIdentifier.init)) {
+        if let slide = sidebarSlide, slide.size != frame.size || inLiveResize || (handleDrag.isDown && !slide.folds) || Set(slide.frames.keys) != Set(entries.map(ObjectIdentifier.init)) {
             sidebarSlide = nil
         }
 
@@ -479,8 +481,8 @@ public final class LoomSplit {
                                          accessorySide: sidebarAccessory?.side, expandedAccessoryWidth: accessoryWidth(collapsed: false),
                                          collapsedAccessoryWidth: accessoryWidth(collapsed: true))
         switch collapse.change(at: point.x, state: state) {
-        case .minimize: needMinimisize()
-        case .restore: needFullsize()
+        case .minimize: slide(animated: true, folds: true, needMinimisize)
+        case .restore: slide(animated: true, folds: true, needFullsize)
         case nil: break
         }
     }

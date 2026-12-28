@@ -222,11 +222,6 @@ public struct LoomPlacement {
     public var isLeaf: Bool { item.children.isEmpty }
     public var metrics: any LoomScrollMetrics { item }
     public func shiftX(by offset: CGFloat) { view.scroll(item, byX: offset) }
-    public func invalidateIfUndrawn() -> Bool {
-        guard !view.hasDrawing(in: item) else { return false }
-        item.invalidateLayout()
-        return true
-    }
     public var image: String { item.style.image }
     public var text: String { item.style.text }
     public var attachment: LoomPlatformLayer? { view.attachmentLayer(for: item) }
@@ -367,11 +362,6 @@ public struct LoomRenderedRow {
 public struct LoomListLayout {
     fileprivate let view: LoomView, list: Element?, pins: LoomPinRows?
     public var originY: CGFloat { pins?.origin ?? list?.layoutParent?.frame.minY ?? 0 }
-    public func verticalOrigin(in scroll: any LoomScrollMetrics) -> CGFloat? {
-        if let pins { return pins.origin }
-        guard let list, list.offsetsLaidOut, let place = list.verticalListPlace, place.scroll === scroll else { return nil }
-        return place.top
-    }
     public var rowOffsets: [CGFloat] { pins?.offsets ?? list?.rowOffsets ?? [] }
     public var rowHeightList: [CGFloat] { pins?.heights ?? list?.rowHeightList ?? [] }
     public var count: Int? { pins?.offsets.count ?? list?.lazyRows?.count }

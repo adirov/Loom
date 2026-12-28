@@ -161,11 +161,22 @@ final class SplitHostTests: XCTestCase {
         columns.drag(by: 80)
         XCTAssertEqual(frame(columns.list).width, 380)
         XCTAssertEqual(columns.chat.slot.0, 380)
-        columns.drag(by: -350)
+        columns.split.clockNow = { columns.time }
+        columns.drag(by: -350) {
+            XCTAssertEqual([0, 9, 0.1].map { columns.seam(after: $0) }, [380, 380, 235], "the list folds in a slide while the divider is held")
+        }
+        XCTAssertEqual(columns.seam(after: 0.2), 90)
         XCTAssertEqual(columns.split.state, .minimisize)
         XCTAssertEqual(frame(columns.list).width, 90)
-        columns.drag(by: 250)
+        columns.drag(by: 250) {
+            XCTAssertEqual([0, 9, 0.1].map { columns.seam(after: $0) }, [90, 90, 195])
+            for (x, seams) in [(0, [195, 195, 142]), (260, [142, 142, 221]), (330, [281, 420]), (300, [390, 390])] as [(Double, [CGFloat])] {
+                columns.split.view.onEmit?("drag", [.bool(false), .bool(false), .double(5), .double(100), .double(x), .double(0)])
+                XCTAssertEqual((seams.count == 3 ? [0, 0, 0.1] : [0, 0.2]).map { columns.seam(after: $0) }, seams, "a slide turns where it stands and ends under the pointer")
+            }
+        }
         XCTAssertEqual(columns.split.state, .dual)
+        XCTAssertFalse(columns.split.isAnimating)
     }
 
     func testOnlyTheDividerShowsAResizePointer() {
