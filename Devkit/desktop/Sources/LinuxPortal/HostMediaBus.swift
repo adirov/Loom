@@ -8,7 +8,7 @@ public final class HostMediaBus: MprisBus {
     public let supportsArtwork = true
 
     private static let lock = NSLock()
-    private static let calls = DispatchQueue(label: "loom.player")
+    static let calls = DispatchQueue(label: "loom.player")
     private static var connected: HostMediaBus?
     private static var stopped = false
 
@@ -21,15 +21,21 @@ public final class HostMediaBus: MprisBus {
     init() {}
 
     public static func connect() -> HostMediaBus? {
+        connect {
+            loom_player_connect(
+                { HostMediaBus.current?.position ?? 0 },
+                { kind, value, track in HostMediaBus.current?.receive(kind, value: value, track: String(cString: track)) }
+            )
+        }
+    }
+
+    static func connect(using open: () -> Bool) -> HostMediaBus? {
         calls.sync {
             guard !stopped else { return nil }
             let bus = HostMediaBus()
             return lock.withLock {
                 if let connected { return connected }
-                guard loom_player_connect(
-                    { HostMediaBus.current?.position ?? 0 },
-                    { kind, value, track in HostMediaBus.current?.receive(kind, value: value, track: String(cString: track)) }
-                ) else { return nil }
+                guard open() else { return nil }
                 connected = bus
                 return bus
             }
@@ -94,7 +100,7 @@ public final class HostMediaBus: MprisBus {
         Self.calls.async { self.withdrawOnQueue() }
     }
 
-    private static var current: HostMediaBus? { lock.withLock { connected } }
+    static var current: HostMediaBus? { lock.withLock { connected } }
 
     private var position: Int64 { lock.withLock { player }?.position ?? 0 }
 
@@ -126,12 +132,10 @@ public final class HostMediaBus: MprisBus {
         default: .busLost
         }
         if event == .busLost {
-            Self.calls.async {
-                Self.lock.withLock {
-                    if Self.connected === self { Self.connected = nil }
-                }
-                self.withdrawOnQueue()
+            Self.lock.withLock {
+                if Self.connected === self { Self.connected = nil }
             }
+            Self.calls.async { self.withdrawOnQueue() }
         }
         HostMainQueue.async { self.observers.notify(event) }
     }

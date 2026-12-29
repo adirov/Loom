@@ -694,48 +694,33 @@ public final class LoomLibraries {
         return nil
     }
 
-    func resolve(_ document: Document, trust: LoomTrust) -> (pure: [(([Value]) -> Value)?], actions: [(([Value], LoomCall) -> Void)?], asyncActions: [(([Value], LoomCall) -> Void)?], asyncAllowed: [Bool], sources: [(([Value], LoomCall, @escaping (Value) -> Void) -> () -> Void)?]) {
+    typealias Bindings = (pure: [(([Value]) -> Value)?], actions: [(([Value], LoomCall) -> Void)?], asyncActions: [(([Value], LoomCall) -> Void)?], asyncAllowed: [Bool], sources: [(([Value], LoomCall, @escaping (Value) -> Void) -> () -> Void)?])
+
+    func resolve(_ document: Document, trust: LoomTrust) -> Bindings {
         noteMissing(document)
-        let count = document.functions.count
-        var p: [(([Value]) -> Value)?] = []
-        var a: [(([Value], LoomCall) -> Void)?] = []
-        var s: [(([Value], LoomCall, @escaping (Value) -> Void) -> () -> Void)?] = []
-        p.reserveCapacity(count)
-        a.reserveCapacity(count)
-        s.reserveCapacity(count)
-        if !document.hasAsyncActions {
-            for name in document.functions {
-                guard let f = functions[name], trust.allows(f.access), refusal(name, f) == nil else {
-                    p.append(nil); a.append(nil); s.append(nil)
-                    continue
-                }
-                p.append(f.kind == .pure ? pure[name] : nil)
-                a.append(f.kind == .action ? actions[name] : nil)
-                s.append(f.kind == .source ? sources[name] : nil)
-            }
-            return (p, a, [], [], s)
-        }
-        var ay: [(([Value], LoomCall) -> Void)?] = []
-        var allowedAsync: [Bool] = []
-        ay.reserveCapacity(count)
-        allowedAsync.reserveCapacity(count)
-        for name in document.functions {
+        let count = document.functions.count, hasAsync = document.hasAsyncActions
+        var result: Bindings = (Array(repeating: nil, count: count), Array(repeating: nil, count: count),
+                                Array(repeating: nil, count: hasAsync ? count : 0), Array(repeating: false, count: hasAsync ? count : 0),
+                                Array(repeating: nil, count: count))
+        for (i, name) in document.functions.enumerated() {
             if let f = functions[name], trust.allows(f.access), refusal(name, f) == nil {
-                p.append(f.kind == .pure ? pure[name] : nil)
-                a.append(f.kind == .action ? actions[name] : nil)
-                s.append(f.kind == .source ? sources[name] : nil)
-            } else {
-                p.append(nil); a.append(nil); s.append(nil)
+                switch f.kind {
+                case .pure: result.pure[i] = pure[name]
+                case .action: result.actions[i] = actions[name]
+                case .source: result.sources[i] = sources[name]
+                case .async: break
+                }
             }
-            let asyncOk = asyncFunctions[name].map { trust.allows($0.access) && refusal(name, $0) == nil } ?? false
-            ay.append(asyncOk ? asyncActions[name] : nil)
-            allowedAsync.append(asyncOk)
+            if hasAsync, let f = asyncFunctions[name], trust.allows(f.access), refusal(name, f) == nil {
+                result.asyncActions[i] = asyncActions[name]
+                result.asyncAllowed[i] = true
+            }
         }
-        return (p, a, ay, allowedAsync, s)
+        return result
     }
 
     #if DEBUG
-    func fillingStubs(_ bindings: (pure: [(([Value]) -> Value)?], actions: [(([Value], LoomCall) -> Void)?], asyncActions: [(([Value], LoomCall) -> Void)?], asyncAllowed: [Bool], sources: [(([Value], LoomCall, @escaping (Value) -> Void) -> () -> Void)?]), document: Document, trust: LoomTrust) -> (pure: [(([Value]) -> Value)?], actions: [(([Value], LoomCall) -> Void)?], asyncActions: [(([Value], LoomCall) -> Void)?], asyncAllowed: [Bool], sources: [(([Value], LoomCall, @escaping (Value) -> Void) -> () -> Void)?]) {
+    func fillingStubs(_ bindings: Bindings, document: Document, trust: LoomTrust) -> Bindings {
         guard trust == .app, let provided = stubs?() else { return bindings }
         let stubbed = (refusesSensitive ? provided.refusingSensitive() : provided).resolve(document, trust: trust)
         var filled = bindings

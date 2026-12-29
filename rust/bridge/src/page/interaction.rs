@@ -1,4 +1,4 @@
-use super::{Measurements, PageHandle, bytes, find, frame, input::*, library, surface};
+use super::{Measurements, PageHandle, find, frame, input::*, library, surface};
 use loom_runtime::{
     layout::page::PageLayout,
     page::Surface,
@@ -53,6 +53,7 @@ pub struct TypingHost {
     pub clusters: fn(&str) -> Vec<usize>,
     pub words: fn(&str) -> Vec<usize>,
     pub rows: fn(FieldRows) -> Rows,
+    pub speech: fn(&PageLayout, loom_runtime::identity::InstanceId, &loom_runtime::access::SpokenField<'_>) -> Option<loom_runtime::controls::field_speech::FieldSpeech>,
     pub spot: fn(&PageLayout, Point, bool) -> Option<Caret>,
     pub room: fn(&PageLayout) -> Option<FieldRoom>,
 }
@@ -576,14 +577,14 @@ pub(crate) fn dispatch(id: u64, data: Option<&[u8]>) -> super::LoomBridgeAnswer 
             let mut events = Vec::with_capacity(rows.len() + 2);
             let mut missed = Vec::new();
             let mut press = None;
-            if let [Input::List(row @ [Input::Int(0), .., Input::List(ids)])] = rows {
+            if let [Input::List(row @ [Input::Int(0), .., Input::List([Input::Bool(keep), Input::List(ids)])])] = rows {
                 press = Some(Input::List(row.split_last()?.1));
                 for &id in *ids {
                     let Input::Int(id) = id else { return None };
                     missed.push(id as u64);
                 }
                 missed.sort_unstable();
-                events.push(TimedInput { time: surface.now, event: Control::MissedLayers(&missed) });
+                events.push(TimedInput { time: surface.now, event: Control::HostPress { missed: &missed, keeps_focus: *keep } });
             }
             for &row in rows {
                 let row = press.unwrap_or(row);
@@ -733,6 +734,157 @@ pub(crate) fn dispatch(id: u64, data: Option<&[u8]>) -> super::LoomBridgeAnswer 
     })
 }
 
+fn field_speech(snapshot: &loom_runtime::page::Snapshot<'_, '_>, node: &loom_runtime::access::AccessNode) -> Option<loom_runtime::controls::field_speech::FieldSpeech> {
+    use loom_runtime::controls::field_speech::FieldSpeech;
+    let field = loom_runtime::access::spoken_field(snapshot.session, snapshot.layout, node).ok()??;
+    let identity = snapshot.session.instances().get(node.instance as usize)?.identity;
+    TYPING.get().and_then(|host| (host.speech)(snapshot.layout, identity, &field))
+        .or_else(|| FieldSpeech::unseen(&field.edit, field.is_edited))
+}
+
+pub(super) fn write_speech(w: &mut frame::Writer, snapshot: &loom_runtime::page::Snapshot<'_, '_>, node: &loom_runtime::access::AccessNode) -> Option<()> {
+    let speech = field_speech(snapshot, node)?;
+    let start = w.0.len();
+    w.u32(0)?;
+    crate::text_tools::write_field_runs(&mut w.0, &speech.runs)?;
+    let length = u32::try_from(w.0.len().checked_sub(start + 4)?).ok()?;
+    w.0[start..start + 4].copy_from_slice(&length.to_le_bytes());
+    w.byte(u8::from(speech.selection.is_some()))?;
+    if let Some(selected) = speech.selection {
+        for position in [selected.anchor, selected.caret] {
+            w.count(position.run)?;
+            w.count(position.character)?;
+        }
+        w.count(speech.lines.len())?;
+        for line in speech.lines {
+            w.byte(u8::from(line.is_some()))?;
+            if let Some(line) = line {
+                let f = line.frame;
+                w.floats(&[f.x, f.y, f.width, f.height])?;
+                w.count(line.characters.len())?;
+                for character in line.characters { w.floats(&[character.x, character.width])?; }
+            }
+        }
+    }
+    Some(())
+}
+
+fn edit_spoken(live: &mut super::LivePage, identity: loom_runtime::identity::InstanceId, part: u32, change: Option<&str>, selection: Option<[usize; 2]>) -> Option<()> {
+    let surface = live.surface;
+    if live.page.field_edit().is_some_and(|edit| edit.marked().is_some()) {
+        if selection.is_some() { return None; }
+        if live.page.focused_identity() != Some(identity) || change.is_some() {
+            typed_reply(live, Typed::Unmark, surface, true)?;
+        }
+    }
+    if !live.page.focus_spoken(identity, part, surface, &mut live.metrics).ok()? { return None; }
+    track_editor(live);
+    if live.page.entry_frame().is_some() {
+        if let Some(text) = change {
+            let at = live.page.snapshot().ok()?.layout.mounted_instance(identity)?;
+            let outcome = loom_runtime::controls::typing::Outcome {
+                reports: vec![(at as usize, Report::Entry(Action::Text("set", text)))],
+                ..Default::default()
+            };
+            live.page.perform_entry_reports(&outcome, surface, &mut live.metrics).ok()?;
+        }
+        return Some(());
+    }
+    if part != 0 { return Some(()) }
+    if live.page.field_edit().is_none() { typed_reply(live, Typed::Unmark, surface, true)?; }
+    if live.page.focused_identity() != Some(identity) { return None; }
+    if let Some(text) = change {
+        let end = live.page.field_edit()?.length();
+        typed_reply(live, Typed::Replace { range: [0, end], text, marked: None }, surface, true)?;
+    } else if let Some(range) = selection {
+        typed_reply(live, Typed::Select(range), surface, true)?;
+    }
+    Some(())
+}
+
+fn act_spoken(live: &mut super::LivePage, part: u32, mode: u32, args: &[Input<'_>]) -> Option<()> {
+    use loom_runtime::{access::{Allowed, Role, ToldRole}, identity::InstanceId, layout::tree::Kind, page::AccessAction as Act};
+    let &[Input::Int(id), Input::Bool(sensitive), request, ref rest @ ..] = args else { return None };
+    let identity = InstanceId(id as u64);
+    let at = live.page.snapshot().ok()?.layout.mounted_instance(identity)?;
+    let asker = live.metrics.hosted.as_ref().map(|host| host.asker);
+    let host = super::Spoken(sensitive, asker.as_ref());
+    let (nodes, row, action, now) = if mode == 15 || mode == 16 {
+        if !rest.is_empty() || mode == 15 && part != 0 { return None; }
+        let nodes = live.page.spoken_nodes(&host).ok()?;
+        let row = nodes.iter().position(|node| node.instance == at && node.role != Role::ScrollBar)?;
+        let snapshot = live.page.snapshot().ok()?;
+        let action = if mode == 15 {
+            super::command_list(&snapshot, at)?.into_iter().nth(integer(request)?)?.2
+        } else {
+            let allowed = loom_runtime::access::Allowed::for_item(snapshot.session, at, nodes[row].focused, nodes[row].link.is_some()).ok()?;
+            let segments = snapshot.session.instances()[at as usize].kind == Kind::Segments as u8;
+            match integer::<u32>(request)? {
+                0 if segments && allowed.has(Allowed::PRESS) => Act::Segment(part),
+                0 if part == 0 && allowed.has(Allowed::PRESS) => Act::Press,
+                2 if part == 0 && allowed.has(Allowed::ADJUST) => Act::Increment,
+                3 if part == 0 && allowed.has(Allowed::ADJUST) => Act::Decrement,
+                _ => return None,
+            }
+        };
+        (nodes, row, action, live.surface.now)
+    } else {
+        let &[value, Input::Text(text), x, y, width, height, now] = rest else { return None };
+        let area = Frame { x: scalar(x)?, y: scalar(y)?, width: scalar(width)?, height: scalar(height)? };
+        let (nodes, rows) = live.page.told_nodes(&host, area, &mut live.metrics, Some(at)).ok()??;
+        let mut candidates = rows.iter().filter(|item| item.part == part && item.media.is_none());
+        let item = candidates.next()?;
+        if candidates.next().is_some() { return None; }
+        let snapshot = live.page.snapshot().ok()?;
+        let kind = Kind::from_code(snapshot.session.instances().get(at as usize)?.kind)?;
+        let token = kind == Kind::TokenField && item.role == ToldRole::Button;
+        let row = nodes.iter().position(|n| (n.role == Role::ScrollBar) == item.scroll.is_some() && (n.role == Role::Tokens) == token)?;
+        let allowed = |right| item.is_enabled && item.allowed.has(right);
+        let segment = kind == Kind::Segments && item.role == ToldRole::RadioButton;
+        let action = match integer::<u32>(request)? {
+            0 if item.allowed.has(Allowed::PRESS) => {
+                if segment { Act::Segment(part) }
+                else if token { Act::Token(rows.iter().filter(|r| r.role == ToldRole::Button).position(|r| r.part == part)?.try_into().ok()?) }
+                else if kind == Kind::SearchField { return edit_spoken(live, identity, part, None, None) }
+                else { Act::Press }
+            }
+            1 if allowed(Allowed::MENU) => Act::Menu(segment.then_some(part as usize)),
+            direction @ (2 | 3) if allowed(Allowed::ADJUST) => {
+                if kind == Kind::TimePicker { Act::StepField(part.checked_sub(1)?, direction == 2) }
+                else if direction == 2 { Act::Increment } else { Act::Decrement }
+            }
+            4 if allowed(Allowed::FOCUS) => return edit_spoken(live, identity, part, None, None),
+            5 if allowed(Allowed::EDIT) => match (kind, item.role) {
+                (_, ToldRole::ScrollBar) => Act::ScrollTo(scalar(value)?),
+                (Kind::TimePicker, _) => Act::SetField(part.checked_sub(1)?, scalar(value)?),
+                (Kind::Slider | Kind::StepSlider, _) => Act::SetSlider(scalar(value)?),
+                _ if !item.secret => return edit_spoken(live, identity, part, Some(text), None),
+                _ => return None,
+            },
+            6 if item.allowed.has(Allowed::REVEAL) => Act::Reveal(segment.then_some(part)),
+            7 => {
+                let n = scalar(value)?;
+                if n < 0. || n.fract() != 0. || n >= item.actions.len() as f64 { return None }
+                loom_runtime::access::offered_actions(snapshot.session, snapshot.layout, at).ok()?.get(n as usize)?.action
+            }
+            8 if allowed(Allowed::FOCUS) && !item.secret => {
+                let speech = field_speech(&snapshot, &nodes[row])?;
+                let mut parts = text.split_whitespace();
+                let mut position = || speech.runs.offset(loom_text_tools::Position {
+                    run: parts.next()?.parse().ok()?,
+                    character: parts.next()?.parse().ok()?,
+                }).map(|(offset, _)| offset);
+                let range = [position()?, position()?];
+                if parts.next().is_some() { return None }
+                return edit_spoken(live, identity, part, None, Some(range));
+            }
+            _ => return None,
+        };
+        (nodes, row, action, scalar(now)?)
+    };
+    live.page.act_on_told(nodes, row, action, now, &mut live.metrics).ok()?.then_some(())
+}
+
 pub(crate) fn accessibility_action(
     id: u64,
     revision: u64,
@@ -741,7 +893,21 @@ pub(crate) fn accessibility_action(
     data: Option<&[u8]>,
 ) -> super::LoomBridgeAnswer {
     use loom_runtime::page::AccessAction;
-    bytes(|| {
+    super::reply(id, |guard, reason| {
+        let live = guard.as_mut()?;
+        if live.page.revision().ok()? != revision {
+            *reason = super::Reason::Stale;
+            return None;
+        }
+        if matches!(action, 14..=16) {
+            let before = live.page.snapshot().ok()?.session.revision();
+            packet(data?, |root| act_spoken(live, row, action, list(root)?))?;
+            if live.metrics.missing { return None; }
+            track_editor(live);
+            let snap = live.page.snapshot().ok()?;
+            super::selection::check(&mut live.selection, &snap, &live.metrics);
+            return super::state::outcome(snap.session, before, frame::Writer(Vec::new()));
+        }
         let (action, tap) = packet(data?, |root| match (action, list(root)?) {
             (0..=2, &[x, y, wx, wy]) => {
                 let action = match action {
@@ -784,9 +950,6 @@ pub(crate) fn accessibility_action(
             (13, &[index]) => Some((AccessAction::Chart(integer(index)?), Tap::default())),
             _ => None,
         })?;
-        let handle = find::<PageHandle>(id)?;
-        let mut guard = handle.try_lock().ok()?;
-        let live = guard.as_mut()?;
         match live
             .page
             .accessibility_action(revision, row, action, tap, &mut live.metrics)
@@ -1472,6 +1635,50 @@ mod tests {
     }
 
     #[test]
+    fn spoken_edits_check_the_revision_part_and_sensitivity_before_delivery() {
+        use Input::{Bool, Int, Null, Text};
+        install_field_host();
+        let id = open(r#"state draft = "a😀b"
+            VStack {
+                TextField("Message", text: $draft).frame(width: 120, height: 28).onChange { emit("edited") }
+                KeyEntry(text: "hidden value", selection: [0, 0]).accessibility(role: "sensitive")
+            }"#);
+        let tree = |sensitive| {
+            let reply = super::super::accessibility_in(id, sensitive, Frame { x: 0., y: 0., width: 200., height: 100. });
+            let bytes = find::<Vec<u8>>(reply.id).unwrap();
+            assert!(crate::free(reply.id));
+            bytes
+        };
+        let visible = tree(false);
+        assert!(!visible.windows(12).any(|v| v == b"hidden value"));
+        assert!(tree(true).windows(12).any(|v| v == b"hidden value"));
+        let revision = u64::from_le_bytes(visible[..8].try_into().unwrap());
+        let packet_end = |tree: &[u8]| 12 + u32::from_le_bytes(tree[8..12].try_into().unwrap()) as usize;
+        let (identity, part) = packet(&visible[12..packet_end(&visible)], |root| {
+            let field = list(*list(root)?.first()?)?;
+            Some((integer::<i64>(field[0])?, integer::<u32>(field[1])?))
+        }).unwrap();
+        let change = |revision, part| {
+            let data = written(&[Int(identity), Bool(false), Int(5), Null, Text("new"), Int(0), Int(0), Int(200), Int(100), Int(0)]);
+            accessibility_action(id, revision, part, 14, Some(&[b"LPI1", data.as_slice()].concat()))
+        };
+        assert_eq!(change(revision, part + 1).state, crate::REFUSED);
+        let edited = change(revision, part);
+        let bytes = find::<Vec<u8>>(edited.id).unwrap();
+        assert_eq!(bytes.windows(6).filter(|v| *v == b"edited").count(), 1);
+        assert!(crate::free(edited.id));
+        assert_eq!(change(revision, part).reason, super::super::Reason::Stale.refused().reason);
+        let after = tree(false);
+        assert!(after.len() > packet_end(&after));
+        let focused = packet(&after[12..packet_end(&after)], |root| {
+            let field = list(*list(root)?.first()?)?;
+            Some(matches!(field[13], Text("new")) && matches!(field.get(16), Some(Bool(true))))
+        });
+        assert_eq!(focused, Some(true));
+        assert!(crate::free(id));
+    }
+
+    #[test]
     fn edits_belong_to_the_field_and_composition_that_requested_them() {
         use Input::{Bool, Int, List, Text};
         install_field_host();
@@ -1864,6 +2071,24 @@ mod tests {
                 assert_eq!(spoken[index].label, label);
             }
         }
+    }
+
+    #[test]
+    fn spoken_markdown_uses_the_rendered_text_to_skip_blank_rows() {
+        let id = hosted(
+            r#"VStack {
+                Text("Top **story**").markdown()
+                Text("   ").markdown().accessibilityLabel("Blank")
+                Text("Next **post**").markdown().accessibilityLabel("Preview")
+                Text(" ").markdown().accessibilityRole("staticText").accessibilityLabel("Named")
+            }"#,
+        );
+        let rows = told(id, false).unwrap();
+        assert!(crate::free(id));
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0][12], format!("{:?}", Input::Text("Top story")));
+        assert_eq!(rows[1][12], format!("{:?}", Input::Text("Preview")));
+        assert_eq!(rows[2][12], format!("{:?}", Input::Text("Named")));
     }
 
     #[test]
@@ -2410,6 +2635,7 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
             clusters: character_ends,
             words: |_| vec![],
             rows: single_line_rows,
+            speech: |_, _, _| None,
             spot: |_, point, _| {
                 Some(Caret {
                     index: (point.x / 10.) as usize,
@@ -2653,6 +2879,27 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         assert!(anchor("first", Bool(true)).is_none());
         asked(id, &[Int(7)]);
         assert!(anchor("second", Bool(true)).is_none());
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn a_menu_pick_anchors_the_named_row_around_the_pressed_button() {
+        use Input::{Bool, Int, Null, Text};
+        let id = open(r#"VStack(spacing: 0) {
+            for i in range(0, 2) key i {
+                if i >= 0 {
+                    VStack(spacing: 0) { Rect().frame(width: 190, height: 40).onTap { emit("pick", i) } }.padding(5).id("menu." + str(i))
+                }
+            }
+        }"#);
+        let revision = crate::with_page_snapshot(id, |s| s.revision).unwrap();
+        assert!(super::super::page_presented(id, revision));
+        let anchor = |name, action| super::super::queries::query(id, &[Text("popoverAnchor"), Text(name), Null, Int(0), action]);
+        let row = anchor("menu.1", Null).unwrap();
+        asked(id, &[Int(0), Int(100), Int(75), Int(1)]);
+        asked(id, &[Int(1), Int(100), Int(75), Null, Bool(false)]);
+        assert!(anchor("menu.1", Bool(true)).unwrap().ends_with(&row[row.len() - 32..]));
+        assert!(anchor("menu.0", Bool(true)).is_none());
         assert!(crate::free(id));
     }
 

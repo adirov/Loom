@@ -1,69 +1,50 @@
+import CLoomBridge
 import Foundation
 import LoomGeometry
 
 public struct LoomRowPinSpec: Equatable {
-    public enum Edge: String {
-        case top
-        case bottom
-    }
+    public enum Edge: String { case top, bottom }
 
     public let id: String
-    public enum Reach: Equatable {
-        case row(Value)
-        case before(Value)
-        case end
-    }
+    public enum Reach: Equatable { case row(Value), before(Value), end }
 
     public let from: Value
     public let reach: Reach
-    public let line: CGFloat
+    public let line, top, bottom: CGFloat
     public let edge: Edge
-    public let top: CGFloat
-    public let bottom: CGFloat
     public let level: Int
 
     public init?(_ value: Value) {
         guard case let .record(fields) = value, let from = fields["from"], from != .null else { return nil }
         func number(_ name: String) -> CGFloat { fields[name]?.asFiniteDouble.map { CGFloat($0) } ?? 0 }
         self.from = from
-        if let until = fields["until"] {
-            reach = until == .null ? .end : .before(until)
-        } else {
-            reach = .row(fields["to"].flatMap { $0 == .null ? nil : $0 } ?? from)
-        }
+        if let until = fields["until"] { reach = until == .null ? .end : .before(until) }
+        else { reach = .row(fields["to"].flatMap { $0 == .null ? nil : $0 } ?? from) }
         id = fields["id"]?.asString ?? ""
-        line = number("line")
+        (line, top, bottom) = (number("line"), number("top"), number("bottom"))
         edge = fields["edge"]?.asString.flatMap(Edge.init) ?? .top
-        top = number("top")
-        bottom = number("bottom")
         level = fields["level"]?.asInt ?? 0
     }
 
     public func pin(in rows: LoomPinRows, height: CGFloat, viewport: CGFloat) -> LoomSpanPin? {
-        guard let first = rows.index(of: from), let end = end(in: rows, from: first) else { return nil }
-        return LoomSpanPin(start: rows.origin + rows.offsets[first] + top,
-                           end: rows.origin + end - bottom,
-                           height: height,
-                           line: edge == .top ? line : viewport - line - height)
-    }
-
-    private func end(in rows: LoomPinRows, from first: Int) -> CGFloat? {
+        guard let first = rows.index(of: from) else { return nil }
+        let end: CGFloat
         switch reach {
-        case .end:
-            return rows.bottom(of: rows.offsets.count - 1)
+        case .end: guard let last = rows.bottom(of: rows.offsets.count - 1) else { return nil }; end = last
         case let .row(key):
-            guard let last = key == from ? first : rows.index(of: key), last >= first else { return nil }
-            return rows.bottom(of: last)
+            guard let last = key == from ? first : rows.index(of: key), last >= first, let y = rows.bottom(of: last) else { return nil }
+            end = y
         case let .before(key):
             guard let next = rows.index(of: key), next > first else { return nil }
-            return rows.offsets[next]
+            end = rows.offsets[next]
         }
+        return LoomSpanPin(start: rows.origin + rows.offsets[first] + top, end: rows.origin + end - bottom,
+                           height: height, line: edge == .top ? line : viewport - line - height)
     }
 }
 
 public struct LoomPinRows: Equatable {
-    public let offsets: [CGFloat]
-    public let heights: [CGFloat]
+    public let offsets, heights: [CGFloat]
     public let origin: CGFloat
     private let indices: [Value: Int]
 
@@ -122,8 +103,7 @@ public struct LoomRowPinWindow: Equatable {
 
 public struct LoomRowPinHeldChange: Equatable {
     public let id: String
-    public let held: Bool
-    public let away: Bool
+    public let held, away: Bool
 }
 
 public struct LoomRowPinHeldState {
@@ -147,9 +127,7 @@ public struct LoomRowPinHeldState {
 }
 
 public struct LoomRowPinScrollView: Equatable {
-    public let offset: CGFloat
-    public let limit: CGFloat
-    public let height: CGFloat
+    public let offset, limit, height: CGFloat
     public let rows: LoomPinRows
 
     public init(scroll: Element, rows: LoomPinRows) {
@@ -245,46 +223,31 @@ public struct LoomRowPinPlan {
     }
 
     public struct Placement {
-        public let top, shift: CGFloat
+        let pin: LoomPinPlacement
+        public var top: CGFloat { pin.top }
+        public var shift: CGFloat { pin.shift }
         public let leader: Int?
         public let heldAway: Bool?
     }
 
     public func placement(_ item: Item, at offset: CGFloat, scale: CGFloat, glide: [CGFloat]) -> Placement {
-        let (top, leader) = position(item, at: offset)
-        let density = max(1, scale)
-        func snap(_ y: CGFloat) -> CGFloat { (y * density).rounded() / density }
-        let distance = abs(top - item.pin.start)
-        let shift = distance < 0.01 ? snap(top) + snap(-offset) : snap(top - offset)
-        let held = isHeld(item, top: top, at: offset) || glide.contains { isHeld(item, at: offset + $0) }
-        return Placement(top: top, shift: shift, leader: leader, heldAway: held ? distance >= item.pin.height / 2 : nil)
+        let pin = item.pin.placement(offset, scale, viewport, item.leading)
+        let held = pin.held || glide.contains { isHeld(item, at: offset + $0) }
+        return Placement(pin: pin, leader: pin.leader < 0 ? nil : item.leaders[pin.leader], heldAway: held ? pin.away : nil)
     }
 
     public func placement(_ item: Item, at offset: CGFloat, scale: CGFloat, heldAlong path: [CGFloat], awayAt spot: CGFloat) -> Placement {
         let base = placement(item, at: offset, scale: scale, glide: [])
         if path.count == 1, path[0] == offset, spot == offset { return base }
         let held = path.contains { isHeld(item, at: $0) }
-        return Placement(top: base.top, shift: base.shift, leader: base.leader, heldAway: held ? isAway(item, at: spot) : nil)
+        return Placement(pin: base.pin, leader: base.leader, heldAway: held ? isAway(item, at: spot) : nil)
     }
 
-    public func shift(_ placement: Placement, origin: CGFloat, own: CGFloat, rowTop: CGFloat) -> CGFloat {
-        placement.shift + origin - own - rowTop
-    }
-
-    private func position(_ item: Item, at offset: CGFloat) -> (top: CGFloat, leader: Int?) {
-        if item.leading.isEmpty { return (item.pin.top(at: offset), nil) }
-        let stacked = item.pin.stacked(at: offset, below: item.leading, viewport: viewport)
-        return (stacked.top, stacked.leader.map { item.leaders[$0] })
-    }
-
-    public func top(_ item: Item, at offset: CGFloat) -> CGFloat { position(item, at: offset).top }
-    public func leader(of item: Item, at offset: CGFloat) -> Int? { position(item, at: offset).leader }
-    public func isAway(_ item: Item, at offset: CGFloat) -> Bool { abs(top(item, at: offset) - item.pin.start) >= item.pin.height / 2 }
-    public func isHeld(_ item: Item, at offset: CGFloat) -> Bool { isHeld(item, top: top(item, at: offset), at: offset) }
-
-    private func isHeld(_ item: Item, top: CGFloat, at offset: CGFloat) -> Bool {
-        abs(top - item.pin.start) > LoomSpanPin.tolerance && top + item.pin.height > offset
-    }
+    public func shift(_ placement: Placement, origin: CGFloat, own: CGFloat, rowTop: CGFloat) -> CGFloat { placement.shift + origin - own - rowTop }
+    public func top(_ item: Item, at offset: CGFloat) -> CGFloat { item.pin.placement(offset, 1, viewport, item.leading).top }
+    public func leader(of item: Item, at offset: CGFloat) -> Int? { placement(item, at: offset, scale: 1, glide: []).leader }
+    public func isAway(_ item: Item, at offset: CGFloat) -> Bool { item.pin.placement(offset, 1, viewport, item.leading).away }
+    public func isHeld(_ item: Item, at offset: CGFloat) -> Bool { item.pin.placement(offset, 1, viewport, item.leading).held }
 
     public func glide(_ item: Item, times: [TimeInterval], offsets: [CGFloat], from offset: CGFloat) -> (times: [TimeInterval], values: [CGFloat]) {
         let kinks = item.leading.isEmpty ? item.pin.kinks : item.pin.kinks(below: item.leading)
@@ -300,6 +263,7 @@ public final class LoomRowPinState {
         public let shift, top: CGFloat
         public let resting: LoomSpanPin
         public let leader: String?
+        let span: LoomPinSpan
     }
 
     public typealias Snapshot = (pins: [ObjectIdentifier: Placed], rows: LoomPinRows?, offset: CGFloat, viewport: CGFloat)
@@ -313,21 +277,38 @@ public final class LoomRowPinState {
 
     public init() {}
 
+    private var anchor: CGFloat = 0, snapped: CGFloat = 0
+    private var drift: (top: CGFloat, layer: CGFloat) = (0, 0)
+
+    package func present(_ reply: LoomRustReader?, pins: [UInt64: Element], apply: (Element, CGFloat, Bool) -> Void = { _, _, _ in }) -> CGFloat? {
+        guard var reader = reply, reader.byte() == 1, let offset = reader.double(), let y = reader.double(), let count = reader.count() else { return nil }
+        if offset == anchor { snapped = y }
+        drift = (anchor - offset, snapped - y)
+        for _ in 0..<count {
+            guard let id = reader.integer(8), let shift = reader.double(), let fixed = reader.byte(), let element = pins[id] else { return nil }
+            apply(element, shift, fixed != 0)
+        }
+        return y
+    }
+
     public func shift(for element: Element, following: Bool) -> CGFloat? {
         guard following, element.style.rowPin != .null else { return nil }
-        return placed[ObjectIdentifier(element)]?.shift ?? LoomRowPinPlan.parked
+        let id = ObjectIdentifier(element)
+        return placed[id].map { $0.shift + ($0.span.content ? drift.layer : 0) } ?? LoomRowPinPlan.parked
     }
 
-    public func resetSource() {
-        placed = [:]
-        rowCache.reset()
-        scrollState.reset()
+    package func projection(_ pins: [UInt64: Element], scale: CGFloat, scrolling: Bool = false, shift: (Element) -> CGFloat?) -> [Value] {
+        let entries = pins.map { id, element -> Value in
+            let span = placed[ObjectIdentifier(element)]?.span ?? LoomPinSpan()
+            return .list([.int(Int(bitPattern: UInt(id))), .double(shift(element) ?? 0), .double(span.before), .double(span.after),
+                          .bool(span.content), .bool(span.snapDifference), .bool(span.fractional)])
+        }
+        return [.string("scrollPins"), .double(anchor), .double(scale), .list(entries), .bool(scrolling)]
     }
 
-    public func collect(in root: Element) {
-        LoomRowPinPlan.collect(in: root, into: &elements)
-        prune()
-    }
+    public func resetSource() { placed.removeAll(); rowCache.reset(); scrollState.reset() }
+
+    public func collect(in root: Element) { LoomRowPinPlan.collect(in: root, into: &elements); prune() }
     package func collect(_ projected: [LoomRowPinEntry]) { elements = projected; prune() }
     private func prune() {
         let live = Set(elements.map { ObjectIdentifier($0.element) })
@@ -346,12 +327,14 @@ public final class LoomRowPinState {
     public func place(scroll: Element, rows: LoomPinRows, scale: CGFloat, heldAlong path: [CGFloat], awayAt spot: CGFloat,
                       allowHop: Bool, keepDeparting: Bool = false, apply: (LoomRowPinPlan, Step) -> Void = { _, _ in }) -> (moved: Bool, changes: [LoomRowPinHeldChange]) {
         let offset = scroll.scrollOffset.y, origin = scroll.rowPinTop + scroll.frame.minY
+        let previousDrift = drift
+        (anchor, drift) = (offset, (0, 0))
         let plan = LoomRowPinPlan(elements.map { ($0.spec, $0.element.frame.height) }, rows: rows, viewport: scroll.frame.height)
         var now: [String: Bool] = [:], moved = false
         hasDepartingPins = false
         for (index, item) in plan.items.enumerated() {
-            guard let item else { continue }
             let (element, spec, own) = elements[index], id = ObjectIdentifier(element), previous = placed[id]
+            guard let item else { placed[id] = nil; continue }
             let placement = plan.placement(item, at: offset, scale: scale, heldAlong: path, awayAt: spot)
             if let away = placement.heldAway { now[spec.id] = away }
             else if keepDeparting, placement.top + item.pin.height <= offset, let away = heldState.floating[spec.id] {
@@ -360,10 +343,11 @@ public final class LoomRowPinState {
             }
             let shift = plan.shift(placement, origin: origin, own: own, rowTop: element.frame.minY)
             let top = placement.top - offset, leader = placement.leader.map { elements[$0].spec.id }
-            placed[id] = Placed(element: element, shift: shift, top: top, resting: item.pin.placed(at: offset), leader: leader)
-            let changed = previous?.shift != shift
+            placed[id] = Placed(element: element, shift: shift, top: top, resting: item.pin.placed(at: offset), leader: leader, span: placement.pin.span)
+            let oldTop = previous.map { $0.top + ($0.span.content ? previousDrift.top : 0) } ?? top
+            let changed = previous.map { $0.shift + ($0.span.content ? previousDrift.layer : 0) } != shift
             moved = moved || changed
-            let hop = allowHop && before == nil ? previous.flatMap { old in old.leader.flatMap { leader != nil && $0 != leader && abs(old.top - top) > LoomRowPinPlan.hopThreshold ? old.top - top : nil } } : nil
+            let hop = allowHop && before == nil && previous?.leader != nil && leader != nil && previous?.leader != leader && abs(oldTop - top) > LoomRowPinPlan.hopThreshold ? oldTop - top : nil
             apply(plan, (element, item, shift, hop, changed))
         }
         return (moved, heldState.update(now))

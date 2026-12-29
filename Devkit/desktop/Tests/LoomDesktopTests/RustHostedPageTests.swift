@@ -268,6 +268,26 @@ final class RustHostedPageTests: XCTestCase {
         try compareMarked(list, [press(45, 54, clicks: 2), { _ = $0.scroll(CGPoint(x: 150, y: 100), dx: 0, dy: -20, precise: true) }, press(45, 100, clicks: 3)], marks: [true, true, true])
     }
 
+    func testSpokenRowsRejectEarlierRevisions() throws {
+        let screen = try open("state rows = [1,2]\nstate count = 0\nVStack(spacing: 0) { for row in rows key row { Text(\"Same\").frame(width: 100, height: 40).accessibilityAction(\"Choose\") { count += row } }; Text(\"hidden value\").accessibility(role: \"sensitive\"); Spacer() }", CGSize(width: 100, height: 120))
+        func read() throws -> [Access.Node] {
+            _ = try pictureData(screen, steps: [.wait(1)]); XCTAssertTrue(screen.drawsRustPage)
+            let nodes = screen.accessNodes(readsSensitive: false, in: CGRect(x: 0, y: 0, width: 100, height: 54))
+            XCTAssertFalse(nodes.contains { $0.label.contains("hidden value") || $0.value.contains("hidden value") })
+            return nodes.filter { $0.label == "Same" }
+        }
+        let old = try read(), held = try XCTUnwrap(old.last)
+        XCTAssertEqual(old.map(\.frame.height), [40, 14])
+        screen.runtime.set("rows", .list([.int(2), .int(1)]))
+        let moved = try XCTUnwrap(read().first); XCTAssertEqual(moved.id, held.id)
+        screen.perform(held, .named, value: 0, text: "")
+        screen.runtime.set("rows", .list([.int(1)]))
+        let fresh = try XCTUnwrap(read().first)
+        for (node, expected) in [(moved, 0), (fresh, 1)] {
+            screen.perform(node, .named, value: 0, text: ""); XCTAssertEqual(screen.runtime.value(of: "count"), .int(expected))
+        }
+    }
+
     func testAScreenReaderHearsAndUsesARustPageAsASwiftPage() throws {
         let source = """
         state count = 0
@@ -648,17 +668,17 @@ final class RustHostedPageTests: XCTestCase {
     }
 
     func testAVerticalSliderUsesTheRustWheelWhileRustDrawsThePage() throws {
-        let screen = try open("state level = 0.5\nSlider(value: $level, vertical: true).frame(width: 40, height: 100)", CGSize(width: 200, height: 100))
-        XCTAssertNil(RustHostedPage.wheelRefusal(screen.document))
+        let screen = try open("state level = 0.5\nSlider(value: $level, vertical: true).onChange { emit(\"volume\", newValue) }", CGSize(width: 40, height: 100))
+        var changes: [Value] = []
+        screen.hear { _, args in changes += args }
         XCTAssertTrue(screen.usesRustWheel)
         _ = try paintedData(screen.size) { screen.frame(screen.size, scale: $0, time: 1) }
         XCTAssertTrue(screen.drawsRustPage)
-
-        let point = CGPoint(x: 20, y: 50)
-        XCTAssertTrue(screen.scroll(point, dx: 0, dy: 6, precise: true))
-        XCTAssertEqual(screen.runtime.value(of: "level"), .double(0.6))
-        XCTAssertTrue(screen.scroll(point, dx: 0, dy: -560, precise: false))
-        XCTAssertEqual(screen.runtime.value(of: "level"), .double(0.4))
+        for (dy, precise, level) in [(6.0, true, 0.6), (-560, false, 0.6 - 14.0 / 60), (60, true, 1), (60, true, 1)] {
+            XCTAssertTrue(screen.scroll(CGPoint(x: 20, y: 50), dx: 0, dy: dy, precise: precise))
+            XCTAssertEqual(screen.runtime.value(of: "level"), .double(level))
+        }
+        XCTAssertEqual(changes, [.double(0.6), .double(0.6 - 14.0 / 60), .double(1)])
     }
 
     func testAPressRightAfterTheHostMovedAListLightsTheRowUnderItInRustAsInSwift() throws {

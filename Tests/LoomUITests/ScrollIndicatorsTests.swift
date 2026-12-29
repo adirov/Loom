@@ -5,9 +5,10 @@ import XCTest
 @testable import LoomUI
 
 final class ScrollIndicatorsTests: VisibleWindowTestCase {
-    private func make(_ modifier: String) throws -> (LoomView, NSWindow) {
+    private func make(_ modifier: String) throws -> LoomView {
         let source = """
         state count = 60
+        state shown = true
         ScrollView {
             VStack(spacing: 0) {
                 for i in range(count) { Text("Row \\(i)").frame(height: 40).fillWidth() }
@@ -15,18 +16,18 @@ final class ScrollIndicatorsTests: VisibleWindowTestCase {
         }\(modifier)
         """
         let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        self.window = window
         let view = try loomView(source, width: 300, height: 400)
         window.contentView = view
         view.updateNow()
-        return (view, window)
+        return view
     }
 
     func testIndicatorsAreOnByDefault() throws {
-        let (view, window) = try make("")
-        defer { window.close() }
+        let view = try make("")
         let scroll = try XCTUnwrap(view.firstScroll())
         XCTAssertTrue(scroll.style.scrollIndicators)
-        let layer = try XCTUnwrap(scroll.renderObject as? ScrollLayer)
+        let layer = try XCTUnwrap(view.scrollBar(of: scroll))
         XCTAssertTrue(layer.showsIndicator)
         XCTAssertTrue(layer.indicatorScrollable)
         view.layerScrollMotion.hover(at: CGPoint(x: 295, y: 50))
@@ -35,29 +36,23 @@ final class ScrollIndicatorsTests: VisibleWindowTestCase {
     }
 
     func testAHiddenIndicatorIsNeitherDrawnNorHit() throws {
-        let (view, window) = try make(".scrollIndicators(false)")
-        defer { window.close() }
+        let view = try make(".scrollIndicators(false)")
         let scroll = try XCTUnwrap(view.firstScroll())
         XCTAssertFalse(scroll.style.scrollIndicators)
-        let layer = try XCTUnwrap(scroll.renderObject as? ScrollLayer)
-        XCTAssertFalse(layer.showsIndicator)
-        XCTAssertFalse(layer.indicatorScrollable)
+        XCTAssertNil(view.scrollBar(of: scroll))
         view.layerScrollMotion.hover(at: CGPoint(x: 295, y: 50))
-        XCTAssertFalse(layer.indicatorExpanded)
+        XCTAssertNil(view.scrollBar(of: scroll))
         XCTAssertFalse(view.layerScrollMotion.scrollerMouseDown(at: CGPoint(x: 295, y: 50)))
-        layer.flashIndicator()
-        layer.showIndicator()
-        XCTAssertEqual(layer.indicator.opacity, 0)
-        XCTAssertNil(layer.indicator.animation(forKey: "flash"))
+        view.didAutoscroll(scroll)
+        XCTAssertNil(view.scrollBar(of: scroll))
         view.scroll(scroll, toOffset: 200, animated: false)
-        XCTAssertEqual(layer.indicator.opacity, 0)
+        XCTAssertNil(view.scrollBar(of: scroll))
     }
 
     func testDraggingTheThumbReachesTheBottomAfterTheListGrows() throws {
-        let (view, window) = try make(".anchor(.bottom)")
-        defer { window.close() }
+        let view = try make(".anchor(.bottom)")
         let scroll = try XCTUnwrap(view.firstScroll())
-        let layer = try XCTUnwrap(scroll.renderObject as? ScrollLayer)
+        let layer = try XCTUnwrap(view.scrollBar(of: scroll))
         view.scroll(scroll, toOffset: scroll.maxScrollOffset / 2, animated: false)
         let x = view.bounds.maxX - 5
         let start = layer.knobRect(offset: scroll.scrollOffset.y, contentSize: scroll.contentSize)
@@ -75,39 +70,32 @@ final class ScrollIndicatorsTests: VisibleWindowTestCase {
     }
 
     func testTheIndicatorFollowsAStateToggle() throws {
-        let source = """
-        state shown = true
-        ScrollView {
-            VStack(spacing: 0) {
-                for i in range(60) { Text("Row \\(i)").frame(height: 40).fillWidth() }
-            }
-        }.scrollIndicators(shown)
-        """
-        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 300, height: 400))
-        defer { window.close() }
-        let view = try loomView(source, width: 300, height: 400)
-        window.contentView = view
-        view.updateNow()
-        let scroll = try XCTUnwrap(view.firstScroll())
-        let layer = try XCTUnwrap(scroll.renderObject as? ScrollLayer)
+        let view = try make(".scrollIndicators(shown)")
+        let scroll = try XCTUnwrap(view.firstScroll()), layer = try XCTUnwrap(view.scrollBar(of: scroll))
         XCTAssertTrue(layer.showsIndicator)
+        layer.showIndicator()
         view.runtime.set("shown", .bool(false))
         view.updateNow()
+        XCTAssertNil(view.scrollBar(of: scroll))
         XCTAssertFalse(layer.showsIndicator)
+        XCTAssertFalse(layer.indicatorScrollable)
+        layer.flashIndicator()
+        layer.showIndicator()
+        XCTAssertEqual(layer.indicator.opacity, 0)
+        XCTAssertNil(layer.indicator.animation(forKey: "flash"))
         view.runtime.set("shown", .bool(true))
         view.updateNow()
-        XCTAssertTrue(layer.showsIndicator)
+        XCTAssertTrue(try XCTUnwrap(view.scrollBar(of: scroll)).showsIndicator)
     }
 
     func testHitZoneRespectsScrollerInsetsAndWideSkin() throws {
         let saved = LoomScrollIndicator.style
         defer { LoomScrollIndicator.style = saved }
         LoomScrollIndicator.style = .init(width: 14, radius: 2, inset: 4, day: nil, night: nil, hoverWidth: 16)
-        let (view, window) = try make("")
-        defer { window.close() }
+        let view = try make("")
         view.scrollerInsets = NSEdgeInsets(top: 40, left: 0, bottom: 50, right: 0)
         view.updateNow()
-        let layer = try XCTUnwrap(view.firstScroll()?.renderObject as? ScrollLayer)
+        let layer = try XCTUnwrap(view.firstScroll().flatMap(view.scrollBar))
         view.layerScrollMotion.hover(at: CGPoint(x: 295, y: 15))
         XCTAssertTrue(!layer.indicatorExpanded && !view.layerScrollMotion.scrollerMouseDown(at: CGPoint(x: 295, y: 370)))
         view.layerScrollMotion.hover(at: CGPoint(x: 282, y: 100))

@@ -25,12 +25,6 @@ extension Element {
         return nil
     }
 
-    var topmostParent: Element {
-        var node = self
-        while let parent = node.parent { node = parent }
-        return node
-    }
-
     private var scrollsRows: Bool { kind.isScroll || kind == .list || kind == .hlist }
 
     func isScrolled(inside container: Element) -> Bool {
@@ -40,18 +34,6 @@ extension Element {
             node = e.parent
         }
         return false
-    }
-
-    func releaseHeldLayout() {
-        layoutHeld = false
-        var ancestor = parent
-        while let e = ancestor {
-            e.measuredFor = nil
-            e.subtreeNeedsLayout = true
-            e.touched = true
-            e.cullPlain = 0
-            ancestor = e.parent
-        }
     }
 
     var isConcealed: Bool {

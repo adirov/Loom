@@ -5,7 +5,7 @@ use gpui::{
     App, AppContext, AsyncApp, Bounds, ClipboardItem, Context, InteractiveElement, IntoElement,
     KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
     NavigationDirection, ParentElement, Platform, Render, ScrollDelta, ScrollEvent, StyleRefinement, Styled, Subscription, Task, TaskExt, Window, WindowBackgroundAppearance, WindowBounds, WindowDecorations,
-    WindowHandle, WindowKind, WindowOptions, Pixels, Point, canvas, div, px, size,
+    WindowHandle, WindowKind, WindowOptions, Pixels, Point, Size, canvas, div, px, size,
 };
 use futures::{StreamExt, channel::mpsc::UnboundedSender};
 use safer_ffi::prelude::*;
@@ -14,7 +14,10 @@ use std::mem::ManuallyDrop;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
-    sync::Mutex,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -63,6 +66,13 @@ struct Signals {
 }
 
 static SIGNALS: Mutex<Signals> = Mutex::new(Signals { waiting: false, send: None });
+/// The desktop's "middle click paste" switch; on where no desktop says otherwise.
+static PRIMARY_PASTE: AtomicBool = AtomicBool::new(true);
+
+#[cfg(any(target_os = "linux", test))]
+pub fn follow_primary_paste(on: bool) {
+    PRIMARY_PASTE.store(on, Ordering::Relaxed);
+}
 
 const EARLY: f64 = 0.004;
 const SOON: f64 = 0.02;
@@ -130,6 +140,7 @@ struct Shown {
     window: gpui::AnyWindowHandle,
     view: gpui::EntityId,
     bounds: Bounds<Pixels>,
+    viewport: Size<Pixels>,
     scale: f32,
     scene: stage::Scene,
     steps: Option<Rc<stage::Steps>>,
@@ -311,9 +322,11 @@ fn stage_frame(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Opt
         stages::note(window, cx);
         access::begin(window, time);
         frame::begin(window);
-        #[cfg(feature = "desktop")]
-        RUST_PAGE.with_borrow_mut(|page| page.frame());
-        hooks(|hooks| (hooks.frame)(w, h, window.scale_factor(), time));
+        hooks(|hooks| {
+            #[cfg(feature = "desktop")]
+            RUST_PAGE.with_borrow_mut(|page| page.frame());
+            (hooks.frame)(w, h, window.scale_factor(), time);
+        });
         media::read_asked();
         stage::sweep(cx, window);
     }
@@ -615,9 +628,14 @@ pub(super) fn refresh_cursor(window: &mut Window, cx: &mut App) {
     }
 }
 
+fn page_size(window: &Window) -> Size<Pixels> {
+    let viewport = window.viewport_size();
+    size(viewport.width, (viewport.height - covered(window)).max(px(0.)))
+}
+
 fn restage(window: &mut Window, cx: &mut App) {
     let Some(shown) = SHOWN.with_borrow(Option::clone)
-        .filter(|s| s.window == window.window_handle() && s.scale == window.scale_factor() && s.is_marked == stage::SHOWS_DAMAGE.get())
+        .filter(|s| s.window == window.window_handle() && s.scale == window.scale_factor() && s.viewport == page_size(window) && s.is_marked == stage::SHOWS_DAMAGE.get())
     else {
         return window.refresh();
     };
@@ -661,7 +679,7 @@ fn turn_scene(window: &mut Window, cx: &mut App) {
     }
     let time = frame_time(cx);
     let Some(shown) = SHOWN.with_borrow(Option::clone)
-        .filter(|s| s.window == window.window_handle() && s.scale == window.scale_factor() && !window.is_a11y_active())
+        .filter(|s| s.window == window.window_handle() && s.scale == window.scale_factor() && s.viewport == page_size(window) && !window.is_a11y_active())
         .filter(|s| s.scene.turns_by(time))
     else {
         return restage(window, cx);
@@ -859,7 +877,7 @@ pub fn settle(window: &mut Window, cx: &mut App) {
     if PENDING.with_borrow_mut(|p| std::mem::take(&mut p.paste)) {
         paste(false, cx);
     }
-    if PENDING.with_borrow_mut(|p| std::mem::take(&mut p.paste_selection)) {
+    if PENDING.with_borrow_mut(|p| std::mem::take(&mut p.paste_selection)) && PRIMARY_PASTE.load(Ordering::Relaxed) {
         if let Some(text) = selected(cx) {
             field::paste(&text);
         }
@@ -979,11 +997,11 @@ impl Drop for Screen {
     }
 }
 
-const NAMED: [&str; 62] = [
+const NAMED: [&str; 63] = [
     "enter", "backspace", "delete", "left", "right", "up", "down", "home", "end", "tab", "escape", "pageup", "pagedown", "a",
     "c", "x", "z", "space", "b", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "w",
     "y", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "menu",
-    "'", ",", "-", ".", "/", ";", "=", "[", "\\", "]", "`", "f11",
+    "'", ",", "-", ".", "/", ";", "=", "[", "\\", "]", "`", "f11", "v",
 ];
 
 fn letter_shortcut(modifiers: Modifiers) -> bool {
@@ -1081,14 +1099,15 @@ impl Render for Page {
                 panes::enter(window);
                 let handle = window.window_handle();
                 let scale = window.scale_factor();
-                let matches = |s: &Shown| s.window == handle && s.bounds == bounds && s.scale == scale;
+                let viewport = page_size(window);
+                let matches = |s: &Shown| s.window == handle && s.bounds == bounds && s.viewport == viewport && s.scale == scale;
                 let next = NEXT.take().filter(|n| window.is_visible() && matches(n));
                 let staged = next.or_else(|| {
                     stage::expect_single_frame();
                     let scene = stage_frame(bounds, window, cx)?;
                     let is_still = !window.is_a11y_active() && scene.is_still();
                     let steps = is_still.then(|| Rc::new(stage::Steps::new(&scene, scale, cx)));
-                    Some(Shown { window: handle, view: window.current_view(), bounds, scale, scene, steps, is_marked: stage::SHOWS_DAMAGE.get(), waits: false })
+                    Some(Shown { window: handle, view: window.current_view(), bounds, viewport, scale, scene, steps, is_marked: stage::SHOWS_DAMAGE.get(), waits: false })
                 });
                 let Some(shown) = staged else {
                     if !window.is_visible() {

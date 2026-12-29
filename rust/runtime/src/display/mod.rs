@@ -104,6 +104,8 @@ pub use mask::{MaskBand, MaskOperand};
 mod paint;
 mod scene;
 mod scroll_path;
+mod pin_scroll;
+pub use pin_scroll::{PinBounds, PinPlacement, PinPosition, PinScroll, PinSpan};
 pub(crate) use scroll_path::PathShift;
 pub use scroll_path::ScrollPath;
 pub(crate) use scene::sprite::Note as SpriteNote;
@@ -161,6 +163,7 @@ pub use scene::{
 };
 pub(crate) use scene::EffectTable;
 pub use shader::{
+    EffectFrames,
     SceneShader, ShaderArguments, ShaderGlyphAtlas, ShaderInstance, ShaderPass, ShaderTexture, TextureFilter, TextureSource, TextureWrap,
     effect_reach,
 };

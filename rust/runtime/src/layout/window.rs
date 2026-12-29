@@ -265,7 +265,6 @@ fn wanted(
     rows: u32,
     seen: Option<&Window>,
     empty: bool,
-    frames_only: bool,
     margin: f64,
     ahead: f64,
 ) -> Range<u32> {
@@ -276,9 +275,6 @@ fn wanted(
     };
     let limit = seen.top + seen.length * (1.0 + ahead);
     if state.estimate == 0.0 && empty {
-        if !frames_only && count > 0 && list_place(tree, rows).is_some_and(|(scroll, _)| tree.sticks_to_bottom(scroll)) {
-            return 0..1;
-        }
         let first = first_row(tree, rows, seen.top - seen.length * margin);
         let shown = state.offsets.get(first).is_some_and(|&o| o <= limit);
         return first as u32..first as u32 + u32::from(shown);
@@ -723,7 +719,7 @@ impl PageLayout {
     }
 
     pub(super) fn rows_within(&self, rows: u32, seen: &Window, ahead: f64) -> Range<u32> {
-        wanted(&self.layout.tree, rows, Some(seen), false, self.frames_only, ahead, ahead)
+        wanted(&self.layout.tree, rows, Some(seen), false, ahead, ahead)
     }
 
     fn ask_into(&mut self, session: &mut Session<'_>, viewport: Size, releases: bool) {
@@ -767,7 +763,7 @@ impl PageLayout {
                 (None, Some(seen)) if self.margins.settled && !now.is_empty() => {
                     wanted_step(tree, rows, seen, &now, ahead)
                 }
-                _ => wanted(tree, rows, seen.as_ref(), before == 0, self.frames_only, margin, ahead),
+                _ => wanted(tree, rows, seen.as_ref(), before == 0, margin, ahead),
             };
             let low = match (retained.first().copied(), (!now.is_empty()).then_some(now.start)) {
                 (Some(a), Some(b)) => Some(a.min(b)),
@@ -845,7 +841,7 @@ impl PageLayout {
                     );
                 }
                 if built.is_empty() && before != 0 {
-                    next = wanted(tree, rows, seen.as_ref(), true, self.frames_only, margin, ahead);
+                    next = wanted(tree, rows, seen.as_ref(), true, margin, ahead);
                 }
             }
             let released = built.len() != before;

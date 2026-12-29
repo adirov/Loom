@@ -392,6 +392,15 @@ func texts(_ view: LoomView) -> [String] {
     return out
 }
 
+func segmentSelection(_ view: LoomView, _ id: String = "tabs") throws -> (index: Int?, frame: CGRect?, moving: Bool) {
+    let page = try XCTUnwrap(view.rustPage)
+    page.flushPendingSync()
+    var state = try XCTUnwrap(page.observe([.string("segmentSelection"), .string(id)]))
+    let index = try XCTUnwrap(state.count()), moving = try XCTUnwrap(state.byte())
+    let frame = state.isAtEnd && index == 0 ? nil : try XCTUnwrap(state.rect())
+    return (index == 0 ? nil : index - 1, frame, moving != 0)
+}
+
 func click(_ view: LoomView, _ p: CGPoint) {
     view.mouseDown(with: event(view, .leftMouseDown, p))
     view.mouseUp(with: event(view, .leftMouseUp, p))

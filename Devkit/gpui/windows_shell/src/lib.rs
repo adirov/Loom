@@ -7,6 +7,7 @@ pub mod fault;
 #[cfg(feature = "device-loss")]
 pub mod graphics;
 pub mod hello;
+pub mod menus;
 pub mod passkey_creation;
 pub mod preview;
 mod quiet_hours;

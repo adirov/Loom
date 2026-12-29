@@ -106,11 +106,11 @@ impl MovingSides {
     }
 
     pub fn starts(&self, now: f64) -> bool {
-        self.track.start.is_some_and(|(_, pace)| pace.start == now)
+        self.track.start.as_deref().is_some_and(|(_, pace)| pace.start == now)
     }
 
     pub fn change(&self, start: f64, old: [f64; 2], now: f64, new: [f64; 2]) -> SlidSides {
-        let rests = |time| self.track.start.is_none_or(|(_, pace)| pace.is_over(time, 0.));
+        let rests = |time| self.track.start.as_deref().is_none_or(|(_, pace)| pace.is_over(time, 0.));
         let [before, after] = [(start, old), (now, new)].map(|(time, size)| {
             if rests(time) { Sides::resting(self.insets, size) } else { self.track.value(time) }
         });

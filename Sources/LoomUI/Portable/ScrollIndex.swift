@@ -50,6 +50,16 @@ extension LoomView {
         prepareScrollLookup(); return scrollIndex.first(in: runtime)
     }
 
+    public func heightOutside(_ scroll: any LoomScrollMetrics) -> CGFloat {
+        #if os(macOS) && !LOOM_PORTABLE
+        rustPage?.flushPendingSync()
+        let height = rustPage?.laidOutSize?.height ?? bounds.height
+        #else
+        let height = bounds.height
+        #endif
+        return max(0, height - scroll.frame.height)
+    }
+
     package var hostScrollInsets: (top: CGFloat, bottom: CGFloat)? {
         guard scrollInsets != nil || footerInset > 0 else { return nil }
         return (scrollInsets?.top ?? 0, (scrollInsets?.bottom ?? 0) + footerInset)

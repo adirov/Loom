@@ -358,7 +358,7 @@ fn matching(a: &[Cow<[u16]>], b: &[Cow<[u16]>]) -> Vec<(usize, usize)> {
     let tail = a[head..].iter().rev().zip(b[head..].iter().rev()).take_while(|(a, b)| same(a, b)).count();
     let mut found: Vec<_> = (0..head).map(|at| (at, at)).collect();
     let (n, m) = (a.len() - head - tail, b.len() - head - tail);
-    if n > 0 && m > 0 && n * m <= TOKEN_CELLS {
+    if n > 0 && m > 0 && (n != 1 || m != 1) && n * m <= TOKEN_CELLS {
         let mut numbers = HashMap::new();
         let x: Vec<usize> = a[head..head + n]
             .iter()

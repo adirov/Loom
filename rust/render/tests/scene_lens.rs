@@ -166,11 +166,13 @@ fn one(style: GlassStyle) -> Vec<u8> {
 fn two(style: GlassStyle, spacing: f64, path: Option<&str>) -> Option<Vec<u8>> {
     let panels = [
         Panel {
+            stretch: [1.; 2],
             frame: square(40.),
             radius: 40.,
             path: None,
         },
         Panel {
+            stretch: [1.; 2],
             frame: square(130.),
             radius: 24.,
             path,

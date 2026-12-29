@@ -242,6 +242,10 @@ impl Page<'_> {
         self.layout.row_drag.is_some()
     }
 
+    pub fn drags_rows_of(&self, list: InstanceId) -> bool {
+        self.layout.row_drag.as_ref().is_some_and(|drag| drag.list == list && drag.is_lifted())
+    }
+
     pub fn lifted_row_hole(&self) -> Option<usize> {
         self.layout.row_drag.as_ref().filter(|drag| drag.is_lifted()).map(|drag| drag.row.drag.hole())
     }

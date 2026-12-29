@@ -43,6 +43,22 @@ pub enum TextFacts {
     Size([f64; 2], i64),
     Rows(Vec<TextRow>),
     Clusters(Vec<TextCluster>),
+    Frames(Vec<TextFrame>),
+    Font(TextFont),
+}
+
+pub struct TextFrame {
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub is_right_to_left: bool,
+}
+
+pub struct TextFont {
+    pub ascent: f64,
+    pub descent: f64,
+    pub cap_height: f64,
+    pub x_height: f64,
 }
 
 pub struct TextRow {
@@ -69,6 +85,7 @@ pub struct TextCluster {
 }
 
 pub type TextQueries = fn(&TextQuery<'_>) -> Option<TextFacts>;
+pub type DrawsSymbol = fn(name: &str, is_dark: bool) -> bool;
 
 pub trait PureHost: Sync {
     fn image_size(&self, _name: &str) -> Option<[f64; 2]> {
@@ -342,6 +359,31 @@ impl<'a> Hosts<'a> {
             scene: Default::default(),
             environment: None,
         })
+    }
+
+    pub(crate) fn is_standard_pure_math(&self, doc: &Document<'_>, fn_idx: u32) -> bool {
+        let Some(range) = self.functions.get(fn_idx as usize) else {
+            return false;
+        };
+        let entries = &self.overloads[range.clone()];
+        let standard_pure = entries.iter().any(|f| f.kind == Kind::Pure && f.standard)
+            && !entries.iter().any(|f| f.kind == Kind::Pure && !f.standard);
+        if !standard_pure {
+            return false;
+        }
+        doc.functions
+            .get(fn_idx as usize)
+            .and_then(|&id| doc.constants.string(id))
+            .is_some_and(|name| {
+                matches!(
+                    name,
+                    "motion.ease"
+                        | "motion.springRemaining"
+                        | "motion.springImpulse"
+                        | "motion.springSettle"
+                        | "motion.springSamples"
+                )
+            })
     }
 
     pub(crate) fn for_search(&self, doc: &Document<'a>, env: crate::environment::Environment<'a>) -> Result<Self> {

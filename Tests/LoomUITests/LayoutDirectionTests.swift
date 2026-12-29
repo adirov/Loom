@@ -99,12 +99,12 @@ final class LayoutDirectionTests: LoomUITestCase {
         }
         """
         let ltr = try view(source, rtl: false)
-        XCTAssertEqual(try XCTUnwrap(ltr.element(id: "o")?.renderObject as? CALayer).transform.m41, 7)
-        XCTAssertEqual(try XCTUnwrap(ltr.element(id: "f")?.renderObject as? CALayer).transform.m11, 1)
+        XCTAssertEqual(try XCTUnwrap(ltr.attachmentLayers(id: "o").first).transform.m41, 7)
+        XCTAssertEqual(try XCTUnwrap(ltr.attachmentLayers(id: "f").first).transform.m11, 1)
         let rtl = try view(source, rtl: true)
-        XCTAssertEqual(try XCTUnwrap(rtl.element(id: "o")?.renderObject as? CALayer).transform.m41, -7)
-        XCTAssertEqual(try XCTUnwrap(rtl.element(id: "f")?.renderObject as? CALayer).transform.m11, -1)
-        XCTAssertEqual(try XCTUnwrap(rtl.element(id: "plain")?.renderObject as? CALayer).transform.m11, 1)
+        XCTAssertEqual(try XCTUnwrap(rtl.attachmentLayers(id: "o").first).transform.m41, -7)
+        XCTAssertEqual(try XCTUnwrap(rtl.attachmentLayers(id: "f").first).transform.m11, -1)
+        XCTAssertEqual(try XCTUnwrap(rtl.attachmentLayers(id: "plain").first).transform.m11, 1)
     }
 
     func testFlippedViewsMirrorInsideListRows() throws {
@@ -116,7 +116,7 @@ final class LayoutDirectionTests: LoomUITestCase {
         }
         """
         let rtl = try view(source, rtl: true)
-        XCTAssertEqual(try XCTUnwrap(rtl.element(id: "f")?.renderObject as? CALayer).transform.m11, -1)
+        XCTAssertEqual(try XCTUnwrap(rtl.attachmentLayers(id: "f").first).transform.m11, -1)
     }
 
     func testNamedAnchorsMirrorInRightToLeft() throws {
@@ -133,9 +133,9 @@ final class LayoutDirectionTests: LoomUITestCase {
             live.runtime.set("kept", .bool(kept))
             live.updateNow()
             for (id, expected) in [("leading", CGFloat(kept ? 0 : 1)), ("trailing", kept ? 1 : 0), ("point", 0)] {
-                let layer = try XCTUnwrap(live.element(id: id)?.renderObject as? CALayer)
+                let layer = try XCTUnwrap(live.attachmentLayers(id: id).first)
                 XCTAssertEqual(layer.anchorPoint.x, expected, "\(id), kept \(kept)")
-                XCTAssertEqual(layer.position.x - layer.anchorPoint.x * layer.bounds.width, kept ? 0 : 60, "\(id), kept \(kept)")
+                XCTAssertEqual(try XCTUnwrap(layer.superlayer).convert(layer.position, to: live.layer).x - layer.anchorPoint.x * layer.bounds.width, kept ? 0 : 60, "\(id), kept \(kept)")
             }
         }
     }
@@ -150,11 +150,11 @@ final class LayoutDirectionTests: LoomUITestCase {
         }
         """
         let ltr = try view(source, rtl: false)
-        XCTAssertEqual(try XCTUnwrap(ltr.element(id: "d")?.renderObject as? CALayer).frame.minX, 0)
+        XCTAssertEqual(try XCTUnwrap(ltr.attachmentLayers(id: "d").first).frame.minX, 0)
         let rtl = try view(source, rtl: true)
         let divider = try XCTUnwrap(rtl.element(id: "d"))
         XCTAssertEqual(divider.frame.minX, 70)
-        XCTAssertEqual(try XCTUnwrap(divider.renderObject as? CALayer).frame.minX, 80)
+        XCTAssertEqual(try XCTUnwrap(rtl.attachmentLayers(id: "d").first.map { $0.convert($0.bounds, to: rtl.layer) }).minX, 80)
         XCTAssertEqual(divider.style.padding, Insets(leading: 10))
         XCTAssertEqual(divider.style.logicalPadding, Insets(trailing: 10))
     }
@@ -167,9 +167,9 @@ final class LayoutDirectionTests: LoomUITestCase {
         }
         """
         func bar(_ view: LoomView, _ id: String) throws -> CGRect {
-            let layer = try XCTUnwrap(view.element(id: id)?.renderObject as? CALayer)
-            let border = try XCTUnwrap(layer.sublayers?.compactMap { $0 as? LoomBorderLayer }.first)
-            return try XCTUnwrap(border.path).boundingBoxOfPath
+            let layer = try XCTUnwrap(view.attachmentLayers(id: id).first)
+            let rect = try XCTUnwrap(view.pageRect(id: id))
+            return (layer.sublayers?.first?.frame ?? layer.convert(layer.bounds, to: view.layer)).offsetBy(dx: -rect.minX, dy: -rect.minY)
         }
         let ltr = try view(source, rtl: false)
         XCTAssertEqual(try bar(ltr, "q"), CGRect(x: 0, y: 0, width: 2, height: 10))
@@ -186,10 +186,10 @@ final class LayoutDirectionTests: LoomUITestCase {
         }
         """
         let ltr = try view(source, rtl: false)
-        XCTAssertEqual(try XCTUnwrap(ltr.element(id: "t")?.renderObject as? CALayer).transform.m11, 1)
+        XCTAssertEqual(try XCTUnwrap(ltr.attachmentLayers(id: "t").first).transform.m11, 1)
         let rtl = try view(source, rtl: true)
-        XCTAssertEqual(try XCTUnwrap(rtl.element(id: "t")?.renderObject as? CALayer).transform.m11, -1)
-        XCTAssertEqual(try XCTUnwrap(rtl.element(id: "kept")?.renderObject as? CALayer).transform.m11, 1)
+        XCTAssertEqual(try XCTUnwrap(rtl.attachmentLayers(id: "t").first).transform.m11, -1)
+        XCTAssertEqual(try XCTUnwrap(rtl.attachmentLayers(id: "kept").first).transform.m11, 1)
     }
 
     func testNamedCornersKeepTheirLeadingAndTrailingSides() throws {
@@ -200,7 +200,8 @@ final class LayoutDirectionTests: LoomUITestCase {
         }
         """
         func corners(_ view: LoomView, _ id: String) throws -> CACornerMask {
-            try XCTUnwrap(view.element(id: id)?.renderObject as? CALayer).maskedCorners
+            let layer = try XCTUnwrap(view.attachmentLayers(id: id).first)
+            return (layer.sublayers?.first ?? layer).maskedCorners
         }
         let ltr = try view(source, rtl: false)
         XCTAssertEqual(try corners(ltr, "c"), .layerMinXMaxYCorner)
@@ -323,15 +324,14 @@ final class LayoutDirectionTests: LoomUITestCase {
         }.frame(width: 400, height: 80).id("strip")
         """
         let view = try loomView(source, width: 400, height: 80, encoded: true)
-        view.userInterfaceLayoutDirection = .rightToLeft
-        keepWindow(view, deferred: true)
+        view.userInterfaceLayoutDirection = .rightToLeft; keepWindow(view, deferred: true)
         view.runtime.set("items", .list((0..<10_000).map { .record(["id": .int($0)]) }))
-        view.updateNow()
+        view.updateNow(); view.rustPage?.flushPendingSync()
+        XCTAssertTrue(try XCTUnwrap(view.runtime.pageSession).adoptFrames(view.runtime, placed: true))
         let rows = try XCTUnwrap(view.runtime.lazyForEaches.first)
         XCTAssertLessThan(rows.children.count, 40)
-        XCTAssertNotNil(rows.lazyRows?[0])
-        XCTAssertNotNil(rows.lazyRows?[5])
-        XCTAssertNil(rows.lazyRows?[9_000])
+        XCTAssertNotNil(rows.descendant(id: "cell-0")); XCTAssertNotNil(rows.descendant(id: "cell-5"))
+        XCTAssertNil(rows.descendant(id: "cell-9000"))
         XCTAssertEqual(try minX(view, "cell-0"), 340, accuracy: 0.5)
         XCTAssertEqual(try minX(view, "cell-1"), 276, accuracy: 0.5)
     }

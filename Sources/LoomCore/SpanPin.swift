@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 
 public struct LoomSpanPin: Equatable {
@@ -17,24 +18,13 @@ public struct LoomSpanPin: Equatable {
     }
 
     public func stacked(at offset: CGFloat, below leading: [LoomSpanPin], viewport: CGFloat) -> (top: CGFloat, leader: Int?) {
-        let shown = leading.indices.filter { leading[$0].start < offset + viewport && leading[$0].end > offset }
-        var limit = end
-        if let next = shown.first(where: { leading[$0].start > start && leading[$0].start < limit && abs(leading[$0].start + leading[$0].height - limit) < 1 }) {
-            limit = leading[next].start
-        }
-        var y = min(max(start, offset + line), end - height, limit - height)
-        var leader: Int?
-        for _ in 0 ..< 2 {
-            var lowest: (index: Int, bottom: CGFloat)?
-            for index in shown {
-                let top = leading[index].top(at: offset), bottom = top + leading[index].height
-                if top < y + height, bottom > y, lowest.map({ bottom > $0.bottom }) ?? true { lowest = (index, bottom) }
-            }
-            guard let lowest else { break }
-            y = min(limit - height, max(y, lowest.bottom))
-            leader = lowest.index
-        }
-        return (y, leader)
+        let result = placement(offset, 1, viewport, leading)
+        return (result.top, result.leader >= 0 ? result.leader : nil)
+    }
+
+    func placement(_ offset: CGFloat, _ scale: CGFloat, _ viewport: CGFloat, _ leading: [LoomSpanPin]) -> LoomPinPlacement {
+        let bounds: [Double] = leading.flatMap { [Double($0.start), Double($0.end), Double($0.height), Double($0.line)] }
+        return loom_span_place(start, end, height, line, offset, scale, viewport, bounds, bounds.count)
     }
 
     public func kinks(below leading: [LoomSpanPin]) -> [CGFloat] {
@@ -49,6 +39,4 @@ public struct LoomSpanPin: Equatable {
         }
         return result
     }
-
-    static let tolerance: CGFloat = 0.5
 }

@@ -373,11 +373,15 @@ impl Turn<'_, '_> {
                 }
                 ListOp::Insert { .. } | ListOp::Splice { .. } => return Err(Error::InvalidReference),
             }
-            if keys.index.is_some()
+            if (keys.index.is_some() || self.state.edit_positions.is_some())
                 && matches!(op, ListOp::Update { .. } | ListOp::Patch { .. })
-                && !keys.matches(self, rows[i], i, key)?
             {
-                keys.index = None;
+                if !keys.matches(self, rows[i], i, key)? {
+                    keys.index = None;
+                    self.state.edit_positions = None;
+                } else if let Some(positions) = &mut self.state.edit_positions {
+                    positions.push(i);
+                }
             }
         }
         if self.values().list(list)? == rows {

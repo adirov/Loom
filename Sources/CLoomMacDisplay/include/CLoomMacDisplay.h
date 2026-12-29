@@ -20,6 +20,7 @@ typedef id _Nonnull (^LoomMacInlineBinding)(CALayer *layer, id _Nullable kept, C
 typedef NSArray * _Nonnull (^LoomMacRevealPaths)(NSArray<NSNumber *> *counts);
 id LoomMacRevealText(id ink, CAShapeLayer *mask, LoomMacRevealPaths paths);
 id LoomMacTextMedia(id ink, CGSize measured, BOOL smooth, LoomMacInlineBinding mount);
+id _Nullable LoomMacKeptPaint(CALayer *layer);
 id LoomMacPaintGrown(CGFloat scale, CALayerContentsGravity gravity, BOOL clips, LoomMacLayerPaint paint);
 
 @interface LoomMacDisplay : NSObject
@@ -45,6 +46,8 @@ id LoomMacPaintGrown(CGFloat scale, CALayerContentsGravity gravity, BOOL clips, 
 @property (nonatomic, readonly) BOOL hasUpperContent;
 @property (nonatomic) BOOL raisesInScrolls;
 - (CALayer *)rootOfRoute:(NSUInteger)index isForeground:(BOOL)isForeground NS_SWIFT_NAME(root(route:isForeground:));
+- (void)placePin:(nullable CALayer *)layer at:(CGFloat)y fixed:(BOOL)fixed;
+- (void)scrollPins:(CGFloat)offset;
 - (nullable CALayer *)pinnedLayerOfNode:(uint32_t)node ordinal:(uint32_t)ordinal NS_SWIFT_NAME(pinnedLayer(node:ordinal:));
 - (nullable CALayer *)holdRow:(uint64_t)identity isHeld:(BOOL)isHeld NS_SWIFT_NAME(hold(row:isHeld:));
 - (nullable CALayer *)lettersOnPage:(uint64_t)page node:(uint32_t)node ordinal:(uint32_t)ordinal NS_SWIFT_NAME(letters(page:node:ordinal:));
@@ -56,6 +59,7 @@ id LoomMacPaintGrown(CGFloat scale, CALayerContentsGravity gravity, BOOL clips, 
 @property (nonatomic, copy, nullable) CALayer *_Nullable (^resourceLayer)(LoomMacResource resource, uint64_t identity, uint32_t instance, NSString *name, CGRect frame);
 @property (nonatomic, copy, nullable) void (^glassPress)(CALayer *layer, CGFloat scale, CGFloat dx, CGFloat dy);
 @property (nonatomic, copy, nullable) id _Nullable (^resourceContent)(LoomMacResource resource, uint64_t identity, uint32_t instance, CGRect frame, uint32_t textFlags);
+@property (nonatomic, copy, nullable) void (^mediaOpacity)(CALayer *layer, CGFloat own, float shown, CGFloat sampled);
 @property (nonatomic, copy, nullable) void (^loopChanged)(CALayer *layer, BOOL playing);
 @property (nonatomic, copy, nullable) BOOL (^protectLayer)(CALayer *layer, BOOL active);
 @property (nonatomic, copy, nullable) void (^detachInline)(id slot);

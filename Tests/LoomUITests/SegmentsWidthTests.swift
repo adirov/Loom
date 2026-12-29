@@ -80,27 +80,24 @@ final class SegmentsWidthTests: XCTestCase {
             Segments(titles: ["A", "B"], selected: 0, compact: true, overlapping: true).id("tabs")
         }
         """
-        func layers(rtl: Bool) throws -> (SegmentsLayer, SegmentsLayer) {
-            let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }),
-                                frame: NSRect(x: 0, y: 0, width: 400, height: 150))
-            if rtl { view.userInterfaceLayoutDirection = .rightToLeft }
-            view.updateNow()
-            let plain = try XCTUnwrap(view.element(id: "plain")?.renderObject as? SegmentsLayer)
-            let tabs = try XCTUnwrap(view.element(id: "tabs")?.renderObject as? SegmentsLayer)
-            return (plain, tabs)
-        }
-        let (ltr, ltrTabs) = try layers(rtl: false)
-        let (rtl, rtlTabs) = try layers(rtl: true)
-        XCTAssertLessThan(ltr.slotFrames[0].minX, ltr.slotFrames[2].minX)
-        XCTAssertEqual(rtl.slotFrames[0].maxX, rtl.bounds.width - ltr.slotFrames[0].minX)
-        XCTAssertGreaterThan(rtl.slotFrames[0].minX, rtl.slotFrames[2].minX)
-        XCTAssertEqual(rtl.selectionLayer.frame.midX, rtl.bounds.width - ltr.selectionLayer.frame.midX, accuracy: 0.5)
-        XCTAssertEqual(rtlTabs.slotFrames[0].maxX, rtlTabs.bounds.width - ltrTabs.slotFrames[0].minX)
-        for (index, slot) in rtl.slotFrames.enumerated() {
-            let point = CGPoint(x: slot.midX, y: slot.midY)
-            rtl.press(at: point)
-            XCTAssertEqual(rtl.release(at: point)?.index, index)
-        }
+        let normal = try rendered(source, width: 400, height: 150), view = try loomView(source, width: 400, height: 150)
+        view.userInterfaceLayoutDirection = .rightToLeft
+        view.updateNow()
+        let frame = view.rect(of: try XCTUnwrap(view.element(id: "plain"))), tabs = view.rect(of: try XCTUnwrap(view.element(id: "tabs")))
+        let ltr = normal.segmentFrames(id: "plain"), rtl = view.segmentFrames(id: "plain")
+        let ltrTabs = normal.segmentFrames(id: "tabs"), rtlTabs = view.segmentFrames(id: "tabs")
+        guard ltr.count == 3, rtl.count == 3, ltrTabs.count == 2, rtlTabs.count == 2 else { return XCTFail("Missing segment slots") }
+        let left = try XCTUnwrap(segmentSelection(normal, "plain").frame).midX
+        let right = try XCTUnwrap(segmentSelection(view, "plain").frame).midX
+        XCTAssertLessThan(ltr[0].minX, ltr[2].minX)
+        XCTAssertEqual(rtl[0].maxX, frame.width - ltr[0].minX)
+        XCTAssertGreaterThan(rtl[0].minX, rtl[2].minX)
+        XCTAssertEqual(right, frame.width - left, accuracy: 0.5)
+        XCTAssertEqual(rtlTabs[0].maxX, tabs.width - ltrTabs[0].minX)
+        var picks: [Int] = []
+        view.onSegmentPick = { _, index in picks.append(index) }
+        for slot in rtl { click(view, CGPoint(x: frame.minX + slot.midX, y: frame.minY + slot.midY)) }
+        XCTAssertEqual(picks, [0, 1, 2])
     }
 
     func testDefaultWidthFitsLongTitlesAndKeepsExplicitWidths() throws {
@@ -143,8 +140,7 @@ final class SegmentsWidthTests: XCTestCase {
         let window = makeWindow(view)
         defer { window.close() }
         view.updateNow()
-        view.runtime.set("selected", .double(1e300))
-        view.updateNow()
+        set(view, "selected", .double(1e300))
         XCTAssertTrue(view.automationSelect(try XCTUnwrap(view.element(id: "plain")), index: 0))
     }
 
@@ -167,24 +163,24 @@ final class SegmentsWidthTests: XCTestCase {
         VStack { Segments(titles: ["All", "Missed", "Out"], selected: tab).onChange { tab = newValue }.id("tabs") }
         """
         let view = try rendered(source, width: 300, height: 120)
-        let segments = try XCTUnwrap(view.element(id: "tabs")?.renderObject as? SegmentsLayer)
-        XCTAssertNil(segments.selectedIndex)
-        XCTAssertTrue(segments.selectionLayer.isHidden)
-        let first = CGPoint(x: segments.slotFrames[0].midX, y: 20)
-        segments.press(at: first)
-        XCTAssertNil(segments.release(at: CGPoint(x: first.x, y: 90)))
-        XCTAssertTrue(segments.selectionLayer.isHidden)
-        segments.press(at: first)
-        let pick = try XCTUnwrap(segments.release(at: first))
-        XCTAssertEqual(pick.index, 0)
-        XCTAssertTrue(pick.changed)
-        view.runtime.set("tab", .int(2))
-        view.updateNow()
-        XCTAssertEqual(segments.selectedIndex, 2)
-        XCTAssertFalse(segments.selectionLayer.isHidden)
-        view.runtime.set("tab", .int(-1))
-        view.updateNow()
-        XCTAssertNil(segments.selectedIndex)
-        XCTAssertTrue(segments.selectionLayer.isHidden)
+        let frame = view.rect(of: try XCTUnwrap(view.element(id: "tabs")))
+        let first = CGPoint(x: frame.minX + (try XCTUnwrap(view.segmentFrames(id: "tabs").first)).midX, y: frame.minY + 20)
+        var picks: [Int] = []
+        view.onSegmentPick = { _, index in picks.append(index) }
+        XCTAssertNil(try segmentSelection(view).index)
+        XCTAssertNil(try segmentSelection(view).frame)
+        view.mouseDown(with: event(view, .leftMouseDown, first))
+        view.mouseUp(with: event(view, .leftMouseUp, CGPoint(x: first.x, y: frame.minY + 90)))
+        XCTAssertTrue(picks.isEmpty)
+        XCTAssertNil(try segmentSelection(view).frame)
+        click(view, first)
+        XCTAssertEqual(picks, [0])
+        XCTAssertEqual(view.runtime.value(of: "tab"), .int(0))
+        set(view, "tab", .int(2))
+        XCTAssertEqual(try segmentSelection(view).index, 2)
+        XCTAssertNotNil(try segmentSelection(view).frame)
+        set(view, "tab", .int(-1))
+        XCTAssertNil(try segmentSelection(view).index)
+        XCTAssertNil(try segmentSelection(view).frame)
     }
 }

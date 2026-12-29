@@ -44,7 +44,11 @@ impl Art {
                 _ => paint.media_slot(&layer)?.map(|slot| slot.source),
             };
             if let Some(name) = name {
-                let f = layer.frame;
+                let f = if kind == Kind::Media {
+                    loom_render::page_paint::PagePaint::media_geometry(s.layout, &layer)?.0
+                } else {
+                    layer.frame
+                };
                 let (tx, ty) = t.apply(f.x, f.y);
                 let place = Affine { a: t.a, b: t.b, c: t.c, d: t.d, tx, ty };
                 pictures.push((index, Picture { name: name.as_ref().into(), place, size: [f.width, f.height], opacity, projected, hidden }));
@@ -150,12 +154,31 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         }
         return Some(w.0);
     }
+    if let [Input::Text("movingParts"), Input::List(ways)] = request {
+        let mut w = Writer(Vec::with_capacity(ways.len()));
+        for part in row_ways::rows(&live.page, ways)? {
+            w.byte(part.is_some_and(|id| live.page.moves_itself(id)).into())?;
+        }
+        return Some(w.0);
+    }
+    if let [Input::Text("scrollOffsets"), owner] = *request {
+        let id = match owner {
+            Input::Int(id) => loom_runtime::identity::InstanceId(id as u64),
+            Input::List(_) => row_ways::rows(&live.page, &[owner])?.pop()??,
+            _ => return None,
+        };
+        let (shown, goal) = live.page.scroll_offsets(id)?;
+        let mut w = Writer(Vec::new());
+        w.floats(&[shown.x, shown.y])?;
+        if let Some(y) = goal { w.floats(&[y])?; }
+        return Some(w.0);
+    }
     if let [Input::Text("scope"), args @ ..] = request {
         let snapshot = live.page.snapshot().ok()?;
         let revision = snapshot.revision;
         let mut out = live.stamp(id, revision);
         if let [Input::Bool(true)] = args {
-            if revision != live.presented { *reason = Reason::Pending; return None }
+            if Some(revision) != live.presented { *reason = Reason::Pending; return None }
             return Some(out.0);
         }
         if args.is_empty() { return Some(out.0) }
@@ -201,7 +224,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         [Input::Text("revision")] => w.u64(page.snapshot().ok()?.revision)?,
         [Input::Text("captureAllowed"), Input::Text(name), Input::Bool(subtree)] => {
             let s = page.snapshot().ok()?;
-            if s.revision != live.presented || live.presented == 0 { *reason = Reason::Pending; return None }
+            if Some(s.revision) != live.presented { *reason = Reason::Pending; return None }
             let root = if name.is_empty() { None } else {
                 Some(s.layout.element(unique(&s, name, None, reason)? as usize)?)
             };
@@ -376,6 +399,13 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 }
             }
         }
+        [Input::Text("sceneUsage"), Input::Bool(redraw)] => {
+            let snapshot = page.snapshot().ok()?;
+            let scene = snapshot.display.drawing()?;
+            w.u64(scene.turn())?;
+            w.count(scene.kept_commands())?;
+            if redraw { page.show_rows_again(); }
+        }
         [Input::Text("fillDraws")] => w.u64(page.snapshot().ok()?.display.drawing()?.fill_draws.load(std::sync::atomic::Ordering::Relaxed))?,
         [Input::Text("particleLayer")] => {
             let s = page.snapshot().ok()?;
@@ -403,6 +433,32 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 w.floats(&[side])?;
             }
             for spark in sparks { w.floats(&spark)?; }
+        }
+        [Input::Text("needsHostTexts")] => w.byte((!page.needed_host_texts().is_empty()).into())?,
+        [Input::Text("neededHostTexts")] => {
+            let needed = page.needed_host_texts();
+            let count = needed.len().min(loom_runtime::layout::host_text::MAX_BATCH);
+            w.count(count)?;
+            for (name, generation) in &needed[..count] {
+                w.string(name)?;
+                w.put(&generation.to_le_bytes())?;
+            }
+        }
+        [Input::Text("hostTextLayouts"), Input::List(items)] => {
+            let decoded = decode_host_text_batch(items)?;
+            let affected = page.put_host_text_layouts(decoded);
+            if !affected.is_empty() {
+                live.metrics.forget_hosted_texts(page.session(), &affected);
+            }
+            w.byte(1)?;
+        }
+        [Input::Text("dropHostTexts"), Input::List(items)] => {
+            let names = items.iter().copied().map(super::text).collect::<Option<Vec<_>>>()?;
+            let affected = page.drop_host_texts(&names);
+            if !affected.is_empty() {
+                live.metrics.forget_hosted_texts(page.session(), &affected);
+            }
+            w.byte(1)?;
         }
         [Input::Text("needsWallpaper")] => w.byte(page.snapshot().ok()?.layout.needs_theme_wallpaper().into())?,
         [Input::Text("leaving")] => w.byte(page.snapshot().ok()?.display.drawing().is_some_and(|scene| scene.exits.is_leaving()).into())?,
@@ -648,7 +704,9 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         [Input::Text("moveDisplayRow"), Input::Int(id), from, to] => {
             let at = instance(page, id)?;
             let (from, to) = (integer(from)?, integer(to)?);
-            page.with_session(|session| session.move_display_row(at, from, to)).ok()?;
+            if !page.drags_rows_of(loom_runtime::identity::InstanceId(id as u64)) {
+                page.with_session(|session| session.move_display_row(at, from, to)).ok()?;
+            }
             w.byte(1)?;
         }
         [Input::Text("rowOrder"), Input::Int(node), Input::Int(name)] => {
@@ -690,6 +748,12 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             let clip = page.anchor(at, None).ok()??;
             w.floats(&[f.x, f.y, f.width, f.height, clip.x, clip.y, clip.width, clip.height])?;
             w.byte(row.is_some_and(|id| page.is_movable_row_for_identity(id).unwrap_or(false)).into())?;
+        }
+        [Input::Text("elementName"), Input::Int(identity)] => {
+            let snapshot = page.snapshot().ok()?;
+            let at = snapshot.layout.mounted_instance(loom_runtime::identity::InstanceId(identity as u64))?;
+            let element = snapshot.layout.element(at as usize)?;
+            w.string(&snapshot.layout.id(snapshot.session, element))?;
         }
         [Input::Text("namedParts"), Input::Text(name)] => {
             let snapshot = page.snapshot().ok()?;
@@ -870,6 +934,38 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             };
             if !page.turn_told(id as u64, action, number(now)?, &mut live.metrics).ok()? { return None }
             w.byte(1)?;
+        }
+        [Input::Text("scrollPins"), offset, ref args @ ..] => {
+            use loom_runtime::{display::PinSpan, identity::InstanceId};
+            let offset = number(offset)?;
+            let previous = if let [scale, Input::List(entries), Input::Bool(scrolling)] = args {
+                let spans = entries.iter().map(|&entry| {
+                    let Input::List(&[Input::Int(id), shift, before, after, Input::Bool(content), Input::Bool(snap_difference), Input::Bool(fractional)]) = entry else { return None };
+                    Some((InstanceId(id as u64), number(shift)?, PinSpan {
+                        before: number(before)?, after: number(after)?, content, snap_difference, fractional,
+                    }))
+                }).collect::<Option<Vec<_>>>()?;
+                page.track_pins(&spans, offset, number(*scale)?).ok()?.filter(|_| *scrolling)
+            } else if args.is_empty() && page.slide_pins(offset) {
+                None
+            } else {
+                w.byte(0)?;
+                return Some(w.0);
+            };
+            let pins = page.pin_scroll()?;
+            w.byte(1)?;
+            w.floats(&[offset, pins.offset])?;
+            if args.is_empty() {
+                w.count(0)?;
+            } else {
+                let updates: Vec<_> = pins.updates(previous.as_deref()).collect();
+                w.count(updates.len())?;
+                for (id, shift, fixed) in updates {
+                    w.u64(id.0)?;
+                    w.floats(&[shift])?;
+                    w.byte(fixed.into())?;
+                }
+            }
         }
         [Input::Text("positionPins"), Input::List(entries)] => {
             let pins = entries.iter().map(|&entry| {
@@ -1111,6 +1207,10 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             let id = row_ways::rows(page, &[way])?.pop()??;
             w.put(&page.shown_opacity(id, number(time)?)?.to_le_bytes())?;
         }
+        [Input::Text("shownShaderFrames"), way] => {
+            let id = row_ways::rows(page, &[way])?.pop()??;
+            w.u64(page.shown_shader_frames(id))?;
+        }
         [Input::Text("fadeRow"), Input::Int(id), x, y, start, seconds] => {
             let id = loom_runtime::identity::InstanceId(id as u64);
             page.fade_leaving_row(id, [number(x)?, number(y)?], number(start)?, number(seconds)?);
@@ -1160,25 +1260,26 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             page.mark_found(&marks);
             w.byte(1)?;
         }
-        [Input::Text("captureMoves"), slot, field, Input::List(keys)] => {
-            live.moves.capture(page, slot, field, keys, &mut w)?;
+        [Input::Text("captureMoves"), slot, field, Input::List(keys), Input::Bool(enters)] => {
+            live.moves.capture(page, slot, field, keys, enters, &mut w)?;
         }
-        [Input::Text("presentMoves"), Input::Bool(throughout)] => {
-            live.moves.present(page, throughout, &mut w)?;
+        [Input::Text("presentMoves"), Input::Bool(throughout), Input::Bool(offscreen)] => {
+            live.moves.present(page, throughout, offscreen, &mut w)?;
         }
         [Input::Text("fieldAt"), Input::Int(kind), x, y] => {
             let point = Point { x: number(x)?, y: number(y)? };
             w.put(&page.field_at(u8::try_from(kind).ok()?, point).ok()??.to_le_bytes())?;
         }
-        [Input::Text(kind @ ("hitIDs" | "hitRows")), x, y, ref rest @ ..] => {
+        [Input::Text(kind @ ("hitIDs" | "hitRows" | "hitTargets")), x, y, ref rest @ ..] => {
             let transforms = hit_poses(page, rest)?;
             let hits = page.transformed_hits_at(Point { x: number(x)?, y: number(y)? }, &transforms).ok()?;
             let snapshot = page.snapshot().ok()?;
             for hit in hits {
                 let at = hit.instance as usize;
-                if kind == "hitRows" {
+                if kind != "hitIDs" {
                     let item = snapshot.session.instances().get(at)?;
                     w.put(&item.identity.0.to_le_bytes())?;
+                    if kind == "hitTargets" { w.u32(item.node.0)?; }
                     w.floats(&[hit.point.x, hit.point.y])?;
                 } else {
                     let name = snapshot.layout.id(snapshot.session, snapshot.layout.element(at)?);
@@ -1252,7 +1353,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 &[scroll, distance] if name == "pageMenu" => slide(scroll, distance)?,
                 _ => return None,
             };
-            if name == "pageMenu" && page.snapshot().ok()?.revision != live.presented { *reason = Reason::Pending; return None }
+            if name == "pageMenu" && Some(page.snapshot().ok()?.revision) != live.presented { *reason = Reason::Pending; return None }
             let (text, menu) = page.menu_hits(point, slide).ok()?;
             if name == "pageMenu" {
                 let action = if slide.is_none() {
@@ -1296,6 +1397,10 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         }
         [Input::Text("segmentSlots"), Input::Text(id)] => {
             write_segments(page, page.named_instance(id)?, &mut w)?;
+        }
+        [Input::Text("segmentSlots"), Input::Int(identity)] => {
+            let at = page.snapshot().ok()?.layout.mounted_instance(loom_runtime::identity::InstanceId(identity as u64))?;
+            write_segments(page, at, &mut w)?;
         }
         [Input::Text("segmentSlots"), Input::Int(node), Input::Int(name)] => {
             let at = resolve(page, node, name)?;
@@ -1457,14 +1562,15 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             if name.is_empty() { *reason = Reason::Invalid; return None }
             let snapshot = page.snapshot().ok()?;
             let acting = matches!(args, [Input::Bool(true)]);
-            if live.presented == 0 || snapshot.revision != live.presented && !acting { *reason = Reason::Pending; return None }
+            if live.presented.is_none() || Some(snapshot.revision) != live.presented && !acting { *reason = Reason::Pending; return None }
             let at = match args {
                 [] | [Input::Null] => unique(&snapshot, name, None, reason)?,
                 [Input::Bool(true)] => {
                     *reason = Reason::Stale;
                     let target = snapshot.layout.mounted_instance(page.activated()?)?;
-                    if unique(&snapshot, name, Some(target), reason)? != target { return None }
-                    target
+                    let items = snapshot.session.instances();
+                    std::iter::successors(Some(target), |&at| items.get(at as usize)?.parent)
+                        .find(|&at| snapshot.layout.unique_instance(snapshot.session, name, Some(at)).is_ok_and(|found| found[0] == Some(at)))?
                 }
                 [Input::List([generation, Input::Int(identity)])] => {
                     *reason = Reason::Stale;
@@ -1510,6 +1616,11 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 w.string(&region.text)?;
             }
         }
+        [Input::Text("holdsRow"), Input::Text(name)] => {
+            let at = page.named_instance(name)?;
+            let layout = page.snapshot().ok()?.layout;
+            w.byte(layout.holds_row(layout.element(at as usize)?).into())?;
+        }
         [Input::Text("heldRow"), Input::Int(instance), slide] => {
             let snapshot = page.snapshot().ok()?;
             let scroll = snapshot.layout.element(usize::try_from(instance).ok()?)?;
@@ -1544,7 +1655,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 [scope, scroll, distance, rest @ ..] => {
                     let snapshot = page.snapshot().ok()?;
                     let root = row_scope(&snapshot, id, *scope, reason)?;
-                    if snapshot.revision != live.presented { *reason = Reason::Pending; return None }
+                    if Some(snapshot.revision) != live.presented { *reason = Reason::Pending; return None }
                     (root, slide(*scroll, *distance)?, rest)
                 }
                 _ => return None,
@@ -1623,6 +1734,13 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 keys.iter().try_for_each(|&key| w.value(values, key, 0))
             })).ok()??;
         }
+        [Input::Text("paintRows"), node] => {
+            let snapshot = page.snapshot().ok()?;
+            let list = snapshot.layout.element(list_at(snapshot.session, integer(node)?)?)?;
+            let range = snapshot.layout.paint_rows(list, snapshot.viewport)?;
+            w.u32(range.start)?;
+            w.u32(range.end)?;
+        }
         [Input::Text("rows"), Input::Int(instance), slide] => {
             let snapshot = page.snapshot().ok()?;
             let scroll = snapshot.layout.element(usize::try_from(instance).ok()?)?;
@@ -1693,7 +1811,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         }
         [Input::Text("keyboardRow"), scope, key @ Input::Text(name), inset, direction, previous] => {
             let snapshot = page.snapshot().ok()?;
-            if snapshot.revision != live.presented { *reason = Reason::Pending; return None }
+            if Some(snapshot.revision) != live.presented { *reason = Reason::Pending; return None }
             let scroll = row_scope(&snapshot, id, scope, reason)??;
             let row = row_part(&snapshot, Some(scroll), key, name, reason)?;
             let previous = match previous {
@@ -1708,13 +1826,42 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         [Input::Text("motionRow"), scope, key, Input::Text(name), scroll, distance] => {
             let snapshot = page.snapshot().ok()?;
             let root = row_scope(&snapshot, id, scope, reason)?;
-            if snapshot.revision != live.presented { *reason = Reason::Pending; return None }
+            if Some(snapshot.revision) != live.presented { *reason = Reason::Pending; return None }
             let at = row_part(&snapshot, root, key, name, reason)?;
             let slide = slide(scroll, distance)?;
             w.u64(snapshot.session.instances().get(at as usize)?.identity.0)?;
             let full = page.scroll_frame(at, slide).ok()??;
             let visible = page.visible_frame(at, slide, 0.).ok()??;
             w.floats(&[full.x, full.y, full.width, full.height, visible.x, visible.y, visible.width, visible.height])?;
+        }
+        [Input::Text("headerInputs"), node] => {
+            let node = integer(node)?;
+            let plan = page.with_session(|s| s.header_inputs(node)).ok()?;
+            w.byte(plan.headed.into())?;
+            w.count(plan.sticky.len())?;
+            for id in plan.sticky { w.u32(id)?; }
+            for expr in plan.expressions { w.u32(expr)?; }
+            w.u32(u32::MAX)?;
+            w.byte(plan.reads_index.into())?;
+            w.byte(plan.reach)?;
+            if let Some(index) = plan.single { w.u32(index)?; }
+        }
+        [Input::Text("rowHeaders"), node, start, count, displayed, Input::List(locals), Input::Bool(profile)] => {
+            let (node, start, count) = (integer(node)?, integer(start)?, integer(count)?);
+            #[cfg(feature = "language-server")]
+            let probe = profile.then(loom_runtime::probe::Probe::start);
+            let (reads, headers) = page.with_session(|s| s.projected_headers(
+                node, start, count, displayed, locals, profile
+            )).ok()?;
+            w.u32(reads)?;
+            w.count(headers.len())?;
+            for (index, kind) in headers { w.u32(index)?; w.byte(kind)?; }
+            #[cfg(feature = "language-server")]
+            if let Some(probe) = probe { w.profile(probe)?; }
+        }
+        [Input::Text("rowReadsIndex"), node, Input::Bool(actions)] => {
+            let node = integer(node)?;
+            w.byte(page.with_session(|s| s.row_reads_index(node, actions)).ok()?.into())?;
         }
         [Input::Text("rowContaining"), node, Input::Text(name), displayed, Input::List(locals),
          Input::List(built), Input::Bool(bind)] => {
@@ -1865,24 +2012,37 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             w.0[0] = u8::from(missing);
             w.0[1..5].copy_from_slice(&count.to_le_bytes());
         }
+        [Input::Text("restPager"), instance] => {
+            page.rest_pager(integer(instance)?)?;
+            w.byte(1)?;
+        }
         [Input::Text("keepPage"), instance, index] => {
             page.keep_page(integer(instance)?, integer(index)?)?;
             w.byte(1)?;
         }
-        [Input::Text("pagerLayout"), instance] => {
+        [Input::Text(mode @ ("pagerLayout" | "pagerState")), instance] => {
             use loom_runtime::layout::tree::bit;
+            let instance = integer::<u32>(instance)?;
             let snapshot = page.snapshot().ok()?;
             let layout = &snapshot.layout.layout;
             let tree = &layout.tree;
-            let e = snapshot.layout.element(integer(instance)?)?;
+            let e = snapshot.layout.element(instance as usize)?;
             if !tree.is_pager(e) || !tree.n(e).has(bit::LAID) { return None; }
             let pages = tree.n(e).laid;
             let state = tree.scroll(e)?;
-            w.count(layout.measure_count)?;
-            w.byte(direction(tree.n(e)))?;
+            if mode == "pagerLayout" {
+                w.count(layout.measure_count)?;
+                w.byte(direction(tree.n(e)))?;
+            }
             w.count(pages.len())?;
             w.count((state.pager_shown + 1) as usize)?;
             w.count((state.pager_keep + 1) as usize)?;
+            if mode == "pagerState" {
+                if let Some((x, ..)) = page.slide_motion(instance) {
+                    w.floats(&[x])?;
+                }
+                return Some(w.0);
+            }
             let frame = tree.n(e).frame;
             w.floats(&[frame.x, frame.y, frame.width, frame.height])?;
             for i in 0..pages.len() {
@@ -2022,7 +2182,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 page.named_instance(name)?
             } else {
                 let snapshot = page.snapshot().ok()?;
-                if snapshot.revision != live.presented { *reason = Reason::Pending; return None }
+                if Some(snapshot.revision) != live.presented { *reason = Reason::Pending; return None }
                 unique(&snapshot, name, None, reason)?
             };
             if skip_hidden {
@@ -2054,6 +2214,17 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             let props = item.properties.slice(session.properties())?;
             let frames = props.iter().rev().find(|p| p.key == host::KEYFRAMES_KEY)?;
             w.value(session.values(), frames.value, 0)?;
+        }
+        [Input::Text("testTree")] => {
+            let snapshot = page.snapshot().ok()?;
+            let session = snapshot.session;
+            w.u64(session.evaluations())?;
+            w.count(session.instances().len())?;
+            for item in session.instances() {
+                w.u64(item.identity.0)?;
+                w.u32(session.lazy_rows(item.identity).map_or(u32::MAX, |(count, _)| count))?;
+            }
+            write_tree(session, snapshot.layout, 0, &mut w, host::append_inspected)?;
         }
         [Input::Text("placedTree")] => {
             let snapshot = page.snapshot().ok()?;
@@ -2208,6 +2379,16 @@ fn write_hit_frame(page: &loom_runtime::page::Page<'_>, hit: loom_runtime::contr
 }
 
 pub(super) fn write_row_tree(session: &super::Session<'_>, layout: &loom_runtime::layout::page::PageLayout, at: u32, w: &mut Writer) -> Option<()> {
+    write_tree(session, layout, at, w, host::append_element)
+}
+
+fn write_tree(
+    session: &super::Session<'_>,
+    layout: &loom_runtime::layout::page::PageLayout,
+    at: u32,
+    w: &mut Writer,
+    append: impl Fn(&super::Session<'_>, u32, &mut Vec<u8>) -> Option<()>,
+) -> Option<()> {
     let tree = &layout.layout.tree;
     for (index, item) in session.instances().iter().enumerate().skip(at as usize) {
         if index as u32 != at && item.parent.is_none_or(|parent| parent < at) {
@@ -2218,17 +2399,23 @@ pub(super) fn write_row_tree(session: &super::Session<'_>, layout: &loom_runtime
         write_page_frame(item, node, false, w)?;
         let start = w.0.len();
         w.u32(0)?;
-        write_target(session, index as u32, w)?;
+        write_locals(session, index as u32, w)?;
+        append(session, index as u32, &mut w.0)?;
         close_record(&mut w.0, start)?;
     }
     Some(())
 }
 
 pub(super) fn write_target(session: &loom_runtime::session::Session<'_>, at: u32, w: &mut Writer) -> Option<()> {
+    write_locals(session, at, w)?;
+    host::append_element(session, at, &mut w.0)
+}
+
+fn write_locals(session: &super::Session<'_>, at: u32, w: &mut Writer) -> Option<()> {
     let locals = session.instance_locals(at)?;
     w.count(locals.len())?;
     for &value in locals { w.value(session.values(), value, 0)?; }
-    host::append_element(session, at, &mut w.0)
+    Some(())
 }
 
 fn direction(node: &loom_runtime::layout::tree::Node) -> u8 {
@@ -2302,6 +2489,100 @@ fn found_mark(mark: Input<'_>) -> Option<(Input<'_>, [f64; 4], Vec<Frame>)> {
     let numbers = |list: &[Input<'_>]| list.iter().map(|&side| number(side).filter(|side| side.is_finite())).collect::<Option<Vec<_>>>();
     let frames = numbers(sides)?.as_chunks().0.iter().map(|&[x, y, width, height]| Frame { x, y, width, height }).collect();
     Some((way, numbers(color)?.try_into().ok()?, frames))
+}
+
+fn decode_host_text_batch(
+    items: &[Input<'_>],
+) -> Option<Vec<(String, i64, loom_runtime::layout::host_text::HostTextEntry)>> {
+    use loom_runtime::layout::{
+        box_model::Size,
+        host_text::{
+            HostTextEntry, HostTextFont, HostTextLayout, HostTextPiece, HostTextStep,
+            MAX_BATCH, MAX_NAME_BYTES, MAX_STEPS,
+        },
+    };
+    if items.len() > MAX_BATCH {
+        return None;
+    }
+    let rgba = |v: Input<'_>| -> Option<[f64; 4]> {
+        let &[r, g, b, a] = super::list(v)? else { return None };
+        Some([number(r)?, number(g)?, number(b)?, number(a)?])
+    };
+    let mut out = Vec::with_capacity(items.len());
+    for &item in items {
+        let fields = super::list(item)?;
+        let name = super::text(*fields.first()?)?;
+        let generation: i64 = integer(*fields.get(1)?)?;
+        let kind: u8 = integer(*fields.get(2)?)?;
+        let bad_name = name.is_empty() || name.len() > MAX_NAME_BYTES;
+        let entry = match kind {
+            1 if fields.len() == 3 => HostTextEntry::Complex,
+            2 if fields.len() == 3 => HostTextEntry::Plain,
+            0 if fields.len() == 8 => {
+                let width = number(fields[3])?;
+                let height = number(fields[4])?;
+                let baseline = match fields[5] {
+                    Input::Null => None,
+                    v => Some(number(v)?),
+                };
+                let lines: u32 = integer(fields[6])?;
+                let raw_steps = super::list(fields[7])?;
+                if bad_name || raw_steps.len() > MAX_STEPS {
+                    HostTextEntry::Complex
+                } else {
+                    let mut steps = Vec::with_capacity(raw_steps.len());
+                    for &raw in raw_steps {
+                        let step = super::list(raw)?;
+                        let tag: u8 = integer(*step.first()?)?;
+                        match tag {
+                            0 if step.len() == 9 || (step.len() == 6 && matches!(step[5], Input::Null)) => {
+                                let rect = Frame {
+                                    x: number(step[1])?,
+                                    y: number(step[2])?,
+                                    width: number(step[3])?,
+                                    height: number(step[4])?,
+                                };
+                                let color = if step.len() == 9 {
+                                    Some([number(step[5])?, number(step[6])?, number(step[7])?, number(step[8])?])
+                                } else {
+                                    None
+                                };
+                                steps.push(HostTextStep::Fill { rect, color });
+                            }
+                            1 if step.len() == 11 => {
+                                let color = match step[8] {
+                                    Input::Null => None,
+                                    v => Some(rgba(v)?),
+                                };
+                                steps.push(HostTextStep::Letters(HostTextPiece {
+                                    text: super::text(step[1])?.to_owned(),
+                                    font: HostTextFont {
+                                        family: super::text(step[2])?.to_owned(),
+                                        size: number(step[3])?,
+                                        weight: number(step[4])?,
+                                        features: super::text(step[5])?.to_owned(),
+                                    },
+                                    kern: number(step[6])?,
+                                    flags: integer(step[7])?,
+                                    color,
+                                    x: number(step[9])?,
+                                    baseline: number(step[10])?,
+                                }));
+                            }
+                            _ => return None,
+                        }
+                    }
+                    let layout = HostTextLayout { size: Size { width, height }, baseline, lines, steps };
+                    if layout.validate() { HostTextEntry::Ready(layout) } else { HostTextEntry::Complex }
+                }
+            }
+            _ => return None,
+        };
+        if !bad_name {
+            out.push((name.to_owned(), generation, entry));
+        }
+    }
+    Some(out)
 }
 
 fn hit_poses(page: &loom_runtime::page::Page<'_>, rest: &[Input<'_>]) -> Option<Vec<(u32, [f64; 9])>> {
@@ -2726,6 +3007,31 @@ ScrollView {
     }
 
     #[test]
+    fn playback_tracks_the_visible_edge_when_a_host_moves_a_pin() {
+        let id = test_page(r#"VStack {
+            ZStack { Media("video").frame(width: 10, height: 10).id("movie") }.frame(height: 40).id("pin")
+        }"#);
+        let key = |name| {
+            let bytes = query(id, &[Input::Text("namedLayer"), Input::Text(name)]).unwrap();
+            i64::from_le_bytes(bytes[..8].try_into().unwrap())
+        };
+        let (pin, movie) = (key("pin"), key("movie"));
+        let viewport = query(id, &[Input::Text("rect"), Input::Text("pin"), Input::Bool(true)]).unwrap();
+        let y = f64::from_le_bytes(viewport[8..16].try_into().unwrap());
+        let players = [Input::List(&[Input::Int(movie), Input::Text("pin")])];
+        let visible = || query(id, &[Input::Text("visiblePlayback"), Input::List(&players), Input::Int(0), Input::Double(y), Input::Int(1000), Input::Int(40), Input::Int(0), Input::Int(0)]).unwrap();
+        assert_eq!(visible(), movie.to_le_bytes());
+        for shift in [40, 39, -40, -39] {
+            let entry = [Input::Int(pin), Input::Int(shift)];
+            query(id, &[Input::Text("positionPins"), Input::List(&[Input::List(&entry)])]).unwrap();
+            assert_eq!(visible().is_empty(), shift.abs() == 40);
+        }
+        query(id, &[Input::Text("positionPins"), Input::List(&[])]).unwrap();
+        assert_eq!(visible(), movie.to_le_bytes());
+        assert!(crate::free(id));
+    }
+
+    #[test]
     fn shader_texture_checks_the_named_layer_and_its_branch() {
         let id = test_page(r#"VStack {
             Rect().frame(width: 8, height: 8).id("art")
@@ -3057,6 +3363,34 @@ Pager(selection: $p) {
     }
 
     #[test]
+    fn dragging_back_to_the_selected_page_does_not_start_a_release_slide() {
+        let doc = super::super::motion_tests::test_document(r#"state selected = 0
+Pager(selection: $selected) { Rect(); Rect() }.id("pager")"#);
+        let id = super::super::host::tests::hosted_document(&doc, 0);
+        let handle = find::<PageHandle>(id).unwrap();
+        let instance = handle.lock().unwrap().as_ref().unwrap().page.named_instance("pager").unwrap();
+        let step = |scrolls: &[loom_runtime::page::Scroll]| {
+            let mut guard = handle.lock().unwrap();
+            let live = guard.as_mut().unwrap();
+            super::super::perform(live, live.surface, &[], scrolls, super::super::Output::Advance).unwrap();
+            let snapshot = live.page.snapshot().unwrap();
+            let x = snapshot.layout.layout.tree.offset(snapshot.layout.element(instance as usize).unwrap()).x;
+            drop(guard);
+            let state = query(id, &[Input::Text("pagerState"), Input::Int(instance.into())]).unwrap();
+            let kept = i32::from_le_bytes(state[8..12].try_into().unwrap()) - 1;
+            let slide = state.get(12..20).map(|bytes| f64::from_le_bytes(bytes.try_into().unwrap()));
+            (x, kept, slide)
+        };
+        let drag = loom_runtime::page::Scroll { instance, distance: 120. };
+        assert_eq!(step(&[drag]), (120., 1, None));
+        assert_eq!(query(id, &[Input::Text("restPager"), Input::Int(instance.into())]), Some(vec![1]));
+        assert_eq!(step(&[]), (0., -1, None));
+        assert_eq!(step(&[drag]), (120., 1, None));
+        assert_eq!(step(&[loom_runtime::page::Scroll { instance, distance: -120. }]), (120., 1, Some(120.)));
+        assert!(crate::free(id));
+    }
+
+    #[test]
     fn hosted_pager_defers_the_neighbour_until_the_first_drag_step() {
         let doc = super::super::motion_tests::test_document(r#"state selected = 0
 Pager(selection: $selected) {
@@ -3262,18 +3596,21 @@ impl super::TextHost for RowMeasure<'_> {
     }
 }
 
+fn list_at(session: &super::Session<'_>, node: u32) -> Option<usize> {
+    let mut lists = session.instances().iter().enumerate().filter(|(_, i)| i.node.0 == node && session.lazy_rows(i.identity).is_some());
+    let (at, _) = lists.next()?;
+    lists.next().is_none().then_some(at)
+}
+
 fn search_identity(session: &super::Session<'_>, node: u32) -> Option<super::InstanceId> {
     if session.trust() != super::Trust::App { return None; }
-    let mut lists = session.instances().iter().filter(|i| i.node.0 == node && session.lazy_rows(i.identity).is_some());
-    let id = lists.next()?.identity;
-    lists.next().is_none().then_some(id)
+    Some(session.instances()[list_at(session, node)?].identity)
 }
 
 fn search_list(snapshot: &loom_runtime::page::Snapshot<'_, '_>, node: u32) -> Option<(u32, super::InstanceId, f64)> {
     let session = snapshot.session;
-    let mut lists = session.instances().iter().enumerate().filter(|(_, i)| i.node.0 == node && session.lazy_rows(i.identity).is_some());
-    let (at, item) = lists.next()?;
-    if lists.next().is_some() { return None; }
+    let at = list_at(session, node)?;
+    let item = &session.instances()[at];
     use loom_runtime::layout::{tree::Kind, style::flag};
     if session.trust() != super::Trust::App || session.instances().get(item.parent? as usize)?.kind != Kind::List as u8 {
         return None;
@@ -3390,6 +3727,25 @@ fn scoped_rows_follow_the_presented_list_and_refuse_recycled_handles() {
     assert!(answer(id, guard.as_mut().unwrap(), &[Input::Text("motionRow"), Input::List(&stale), Input::Int(0), Input::Text("part"), Input::Null, Input::Double(0.)], &mut reason).is_none());
     assert!(matches!(reason, Reason::Stale));
     drop(guard);
+    assert!(crate::free(id));
+}
+
+#[test]
+fn scroll_offsets_agree_before_and_after_the_host_knows_the_instance() {
+    use super::{Output, motion_tests, step, with_page_snapshot};
+    let id = motion_tests::test_page("ScrollView { Rect().frame(width: 420, height: 2400) }");
+    let (node, scroll, child) = with_page_snapshot(id, |s| {
+        let items = s.session.instances();
+        (items[0].node.0, items[0].identity.0, items[1].identity.0)
+    }).unwrap();
+    let path = [Input::Int(node.into()), Input::Int(0), Input::Null];
+    let read = |owner| query(id, &[Input::Text("scrollOffsets"), owner]);
+    assert_eq!(read(Input::List(&path)).unwrap(), [0; 16]);
+    assert_eq!(step(id, Some(&motion_tests::packet(None, Some(0))), Output::Advance).state, crate::DONE);
+    let shown = read(Input::List(&path)).unwrap();
+    assert_eq!(shown, [0_f64.to_le_bytes(), 23_f64.to_le_bytes()].concat());
+    assert_eq!(read(Input::Int(scroll as i64)), Some(shown));
+    assert!(read(Input::Int(child as i64)).is_none());
     assert!(crate::free(id));
 }
 
@@ -3895,4 +4251,214 @@ fn voice_playback_reports_the_current_cycle_and_held_scale() {
         }
     }
     assert!(crate::free(id));
+}
+
+#[cfg(test)]
+#[test]
+fn host_text_layouts_round_trip_validate_replace_and_drop() {
+    use super::{Output, frame, library, motion_tests, step, with_page_snapshot};
+    use loom_runtime::layout::host_text::{HostTextEntry, HostTextStep};
+
+    let document = motion_tests::test_document(r#"
+        state gen = 1
+        VStack {
+            Text("Other")
+            Text(spans: [["host": "msg/1", "gen": gen, "text": "12:34"]])
+        }
+    "#);
+    let id = host::tests::hosted_document(&document, 1);
+    let send_step = |names: Option<&[Input<'_>]>, gen_val: Option<i64>| {
+        let fields = [Input::Int(0), Input::Bool(false)];
+        let mut settings = vec![
+            Input::Int(320), Input::Int(240), Input::Int(0), Input::Int(1), Input::Int(2), Input::Int(0),
+            Input::Null, Input::Int(1), Input::Null, Input::Null, Input::List(&[]), Input::List(&fields), Input::Null,
+        ];
+        settings.extend(names.map(Input::List));
+        let set_event = gen_val.map(|g| [Input::Int(0), Input::Int(0), Input::Int(g)]);
+        let events: Vec<Input<'_>> = set_event.as_ref().map(|e| vec![Input::List(e)]).unwrap_or_default();
+        let mut w = frame::Writer(b"LPI1".to_vec());
+        library::input(&mut w, Input::List(&[Input::List(&settings), Input::List(&[]), Input::List(&events), Input::List(&[])])).unwrap();
+        assert_eq!(step(id, Some(&w.0), Output::Advance).state, crate::DONE);
+    };
+    let read_needed = || -> Vec<(String, i64)> {
+        let bytes = query(id, &[Input::Text("neededHostTexts")]).unwrap();
+        let mut at = 0;
+        let count = u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+        at += 4;
+        let mut out = Vec::with_capacity(count);
+        for _ in 0..count {
+            let len = u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+            at += 4;
+            let name = std::str::from_utf8(&bytes[at..at + len]).unwrap().to_owned();
+            at += len;
+            let gen_val = i64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+            at += 8;
+            out.push((name, gen_val));
+        }
+        assert_eq!(at, bytes.len());
+        out
+    };
+    let motion_flag = || query(id, &[Input::Text("needsHostTexts")]) == Some(vec![1]);
+
+    assert!(!motion_flag());
+    assert!(read_needed().is_empty());
+
+    let unused_owned: Vec<String> = (0..200).map(|i| format!("unused/{i}")).collect();
+    let mut reg_names: Vec<Input<'_>> = vec![Input::Text("msg/1")];
+    reg_names.extend(unused_owned.iter().map(|s| Input::Text(s.as_str())));
+    send_step(Some(&reg_names), None);
+    assert!(motion_flag());
+    assert_eq!(read_needed(), vec![("msg/1".to_owned(), 1)]);
+
+    let fill_step = [
+        Input::Int(0), Input::Double(1.25), Input::Double(2.5), Input::Double(30.75), Input::Double(14.5),
+        Input::Double(0.25), Input::Double(0.5), Input::Double(0.75), Input::Double(0.9),
+    ];
+    let explicit_color = [Input::Double(0.1), Input::Double(0.2), Input::Double(0.3), Input::Double(1.0)];
+    let letter_step_a = [
+        Input::Int(1), Input::Text("12:34"), Input::Text(".SystemUIFont"), Input::Double(11.5),
+        Input::Double(600.), Input::Text("tnum"), Input::Double(-0.25), Input::Int(1 | 8),
+        Input::List(&explicit_color), Input::Double(3.125), Input::Double(12.75),
+    ];
+    let letter_step_b = [
+        Input::Int(1), Input::Text(" ok"), Input::Text("Georgia"), Input::Double(13.),
+        Input::Double(400.), Input::Text(""), Input::Double(0.), Input::Int(0),
+        Input::Null, Input::Double(34.5), Input::Double(12.75),
+    ];
+    let cover_step = [
+        Input::Int(0), Input::Double(5.), Input::Double(1.), Input::Double(12.), Input::Double(10.), Input::Null,
+    ];
+    let steps = [Input::List(&fill_step), Input::List(&letter_step_a), Input::List(&letter_step_b), Input::List(&cover_step)];
+    let good_entry = [
+        Input::Text("msg/1"), Input::Int(1), Input::Int(0), Input::Double(60.5), Input::Double(17.25),
+        Input::Double(12.75), Input::Int(1), Input::List(&steps),
+    ];
+    let bad_nan = [
+        Input::Text("msg/nan"), Input::Int(1), Input::Int(0), Input::Double(f64::NAN), Input::Double(17.),
+        Input::Null, Input::Int(1), Input::List(&[]),
+    ];
+    let bad_empty = [
+        Input::Text(""), Input::Int(1), Input::Int(0), Input::Double(10.), Input::Double(10.),
+        Input::Null, Input::Int(1), Input::List(&[]),
+    ];
+    let bad_flags = [Input::Text("msg/1"), Input::Int(1), Input::Int(9)];
+    let bad_step_tag = [Input::Int(7)];
+    let bad_steps = [Input::List(&bad_step_tag)];
+    let bad_step_entry = [
+        Input::Text("msg/1"), Input::Int(1), Input::Int(0), Input::Double(10.), Input::Double(10.),
+        Input::Null, Input::Int(1), Input::List(&bad_steps),
+    ];
+
+    for bad in [&bad_flags[..], &bad_step_entry[..]] {
+        assert!(query(id, &[Input::Text("hostTextLayouts"), Input::List(&[Input::List(bad)])]).is_none());
+    }
+    assert_eq!(read_needed(), vec![("msg/1".to_owned(), 1)]);
+
+    let cached_texts = || {
+        let handle = find::<PageHandle>(id).unwrap();
+        let guard = handle.try_lock().unwrap();
+        guard.as_ref().unwrap().metrics.hosted_text_count()
+    };
+    let resources_before = with_page_snapshot(id, |s| s.resources).unwrap();
+    let count_before = cached_texts();
+    assert!(count_before >= 2);
+    assert_eq!(
+        query(
+            id,
+            &[
+                Input::Text("hostTextLayouts"),
+                Input::List(&[Input::List(&bad_nan), Input::List(&bad_empty), Input::List(&good_entry)]),
+            ],
+        ),
+        Some(vec![1])
+    );
+    assert!(matches!(
+        with_page_snapshot(id, |s| s.layout.host_text_layouts.get("msg/nan", 1).cloned()).unwrap(),
+        Some(HostTextEntry::Complex)
+    ));
+    assert!(with_page_snapshot(id, |s| s.layout.host_text_layouts.get("", 1).is_none()).unwrap());
+    assert_eq!(cached_texts(), count_before - 1);
+    assert_eq!(with_page_snapshot(id, |s| s.resources).unwrap(), resources_before);
+    assert!(!motion_flag());
+    assert!(read_needed().is_empty());
+
+    let stored = with_page_snapshot(id, |s| s.layout.host_text_layouts.get("msg/1", 1).cloned()).unwrap();
+    let Some(HostTextEntry::Ready(layout)) = stored else { panic!("expected ready layout") };
+    assert_eq!((layout.size.width, layout.size.height, layout.baseline, layout.lines), (60.5, 17.25, Some(12.75), 1));
+    assert_eq!(layout.steps.len(), 4);
+    assert!(matches!(layout.steps[0], HostTextStep::Fill { rect, color } if rect.x == 1.25 && color == Some([0.25, 0.5, 0.75, 0.9])));
+    assert!(matches!(&layout.steps[1], HostTextStep::Letters(p) if p.text == "12:34" && p.font.size == 11.5 && p.font.features == "tnum" && p.color == Some([0.1, 0.2, 0.3, 1.0])));
+    assert!(matches!(&layout.steps[2], HostTextStep::Letters(p) if p.text == " ok" && p.color.is_none()));
+    assert!(matches!(layout.steps[3], HostTextStep::Fill { rect, color } if rect.x == 5. && color.is_none()));
+
+    assert_eq!(
+        query(id, &[Input::Text("dropHostTexts"), Input::List(&[Input::Text("msg/1")])]),
+        Some(vec![1])
+    );
+    assert!(motion_flag());
+    assert_eq!(read_needed(), vec![("msg/1".to_owned(), 1)]);
+    assert!(with_page_snapshot(id, |s| s.layout.host_text_layouts.get("msg/1", 1).is_none()).unwrap());
+
+    let plain = [Input::Text("msg/1"), Input::Int(1), Input::Int(2)];
+    assert_eq!(query(id, &[Input::Text("hostTextLayouts"), Input::List(&[Input::List(&plain)])]), Some(vec![1]));
+    assert!(!motion_flag());
+    assert!(matches!(
+        with_page_snapshot(id, |s| s.layout.host_text_layouts.get("msg/1", 1).cloned()).unwrap(),
+        Some(HostTextEntry::Plain)
+    ));
+
+    send_step(None, Some(2));
+    assert!(motion_flag());
+    assert_eq!(read_needed(), vec![("msg/1".to_owned(), 2)]);
+    assert!(matches!(
+        with_page_snapshot(id, |s| s.layout.host_text_layouts.get("msg/1", 1).cloned()).unwrap(),
+        Some(HostTextEntry::Plain)
+    ));
+
+    let complex = [Input::Text("msg/1"), Input::Int(2), Input::Int(1)];
+    assert_eq!(query(id, &[Input::Text("hostTextLayouts"), Input::List(&[Input::List(&complex)])]), Some(vec![1]));
+    assert!(matches!(
+        with_page_snapshot(id, |s| s.layout.host_text_layouts.get("msg/1", 2).cloned()).unwrap(),
+        Some(HostTextEntry::Complex)
+    ));
+    assert!(matches!(
+        with_page_snapshot(id, |s| s.layout.host_text_layouts.get("msg/1", 1).cloned()).unwrap(),
+        Some(HostTextEntry::Plain)
+    ));
+
+    send_step(Some(&[]), None);
+    assert!(!motion_flag());
+    assert!(read_needed().is_empty());
+    assert!(with_page_snapshot(id, |s| s.layout.host_text_layouts.is_empty()).unwrap());
+    assert!(crate::free(id));
+
+    let many_doc = motion_tests::test_document(r#"
+        VStack(spacing: 0) {
+            for i in range(0, 520) {
+                Text(spans: [["host": "m/" + str(i), "gen": 1, "text": "x"]]).frame(height: 10)
+            }
+        }
+    "#);
+    let many_id = host::tests::hosted_document(&many_doc, 1);
+    let many_owned: Vec<String> = (0..520).map(|i| format!("m/{i}")).collect();
+    let many_names: Vec<Input<'_>> = many_owned.iter().map(|s| Input::Text(s.as_str())).collect();
+    let fields = [Input::Int(0), Input::Bool(false)];
+    let settings = [
+        Input::Int(320), Input::Int(20000), Input::Int(0), Input::Int(1), Input::Int(2), Input::Int(0),
+        Input::Null, Input::Int(1), Input::Null, Input::Null, Input::List(&[]), Input::List(&fields), Input::Null,
+        Input::List(&many_names),
+    ];
+    let mut w = frame::Writer(b"LPI1".to_vec());
+    library::input(&mut w, Input::List(&[Input::List(&settings), Input::List(&[]), Input::List(&[]), Input::List(&[])])).unwrap();
+    assert_eq!(step(many_id, Some(&w.0), Output::Advance).state, crate::DONE);
+    let bytes = query(many_id, &[Input::Text("neededHostTexts")]).unwrap();
+    let count = u32::from_le_bytes(bytes[0..4].try_into().unwrap()) as usize;
+    assert_eq!(count, loom_runtime::layout::host_text::MAX_BATCH);
+    let many_entries: Vec<[Input<'_>; 3]> = (0..count).map(|i| [Input::Text(many_owned[i].as_str()), Input::Int(1), Input::Int(2)]).collect();
+    let many_batch: Vec<Input<'_>> = many_entries.iter().map(|e| Input::List(e)).collect();
+    assert_eq!(query(many_id, &[Input::Text("hostTextLayouts"), Input::List(&many_batch)]), Some(vec![1]));
+    assert_eq!(query(many_id, &[Input::Text("needsHostTexts")]), Some(vec![0]));
+    let bytes = query(many_id, &[Input::Text("neededHostTexts")]).unwrap();
+    assert_eq!(u32::from_le_bytes(bytes[0..4].try_into().unwrap()), 0);
+    assert!(crate::free(many_id));
 }

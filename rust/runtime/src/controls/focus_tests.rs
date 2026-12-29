@@ -134,6 +134,7 @@ impl Fixture {
             focus_left_out: &[],
             root: 0,
             tree: HitTree {
+                pin_offset: 0.,
                 nodes: &mut self.nodes,
                 edges: &self.edges,
                 poses: &[],

@@ -4,10 +4,7 @@ import XCTest
 
 final class ReentrantSourceLifecycleTests: XCTestCase {
     private func makeRuntime(_ subscribe: @escaping ([Value], LoomCall, @escaping (Value) -> Void) -> () -> Void) throws -> LoomRuntime {
-        let feed = LoomLibrary(name: "feed", summary: "", functions: [
-            LoomFunction("watch", ["query"], kind: .source, access: .public, summary: "")
-        ])
-        let libraries = LoomLibraries([feed])
+        let libraries = feedLibrary("watch", "query")
         libraries.implementSource("feed.watch", subscribe)
         return try loomRuntime("""
         import feed
@@ -120,10 +117,7 @@ final class ReentrantSourceLifecycleTests: XCTestCase {
     }
 
     func testASourceFollowsAnotherSourceWhenEverythingChangedBeforeTheUpdate() throws {
-        let feed = LoomLibrary(name: "feed", summary: "", functions: [
-            LoomFunction("double", ["value"], kind: .source, access: .public, summary: "")
-        ])
-        let libraries = LoomLibraries([feed])
+        let libraries = feedLibrary("double", "value")
         var publish: [Value: (Value) -> Void] = [:]
         libraries.implementSource("feed.double") { args, _, emit in
             publish[args[0]] = emit

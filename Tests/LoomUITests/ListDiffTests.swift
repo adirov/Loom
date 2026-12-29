@@ -16,10 +16,7 @@ final class ListDiffTests: XCTestCase {
     }
     """
 
-    struct Row: Equatable {
-        var id: Int
-        var h: Double
-    }
+    struct Row: Equatable { var id: Int, h: Double }
 
     func value(_ rows: [Row]) -> Value {
         .list(rows.map { .record(["id": .int($0.id), "c": .string("#3366cc"), "h": .double($0.h)]) })
@@ -34,7 +31,10 @@ final class ListDiffTests: XCTestCase {
         return (view, window)
     }
 
-    func lazyList(_ view: LoomView) -> Element? { view.runtime.lazyForEaches.first }
+    func lazyList(_ view: LoomView) -> Element? {
+        view.rustPage?.flushPendingSync()
+        return view.runtime.pageSession?.adoptFrames(view.runtime, placed: true) == true ? view.runtime.lazyForEaches.first : nil
+    }
 
     func check(_ view: LoomView, _ rows: [Row], spacing: CGFloat, _ context: String, file: StaticString = #filePath, line: UInt = #line) {
         guard let fe = lazyList(view) else { return XCTFail("no lazy list", file: file, line: line) }

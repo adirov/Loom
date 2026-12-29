@@ -79,7 +79,7 @@ cargo run --manifest-path Devkit/gpui/Cargo.toml --features desktop-tools --bin 
 
 This build uses the same scenario and output arguments as the standalone Rust command. It draws boxes, text and static images up to 512×512 pixels supplied by the proof picture catalog (`LOOM_PROOF_PICTURE_CATALOG`). The command reports an error for unsupported drawing operations. See the [proof picture catalog format](../../rust/runtime-proof/PIXELS.md).
 
-In this build `tree`, `query`, `validate`, `inspect`, `run`, `budget` and `test` measure text with the same fonts, and so do `text.measure`, `text.size`, `text.drawingSize`, `text.lines` and `text.clusters` in a page.
+In this build `tree`, `query`, `validate`, `inspect`, `run`, `budget` and `test` measure text with the same fonts, and so do `text.measure`, `text.size`, `text.drawingSize`, `text.lines`, `text.clusters`, `text.frames`, `text.containerSize`, `text.font` and `text.ink` in a page. In these commands a page's `symbolAvailable` is true for the symbols this build can draw.
 
 Set `LOOM_SHOT_TREE=1` to write the captured element tree to `<output>.json` and its layout findings to `<output>.layout`. This also works with `--all`, with two reports beside each PNG.
 

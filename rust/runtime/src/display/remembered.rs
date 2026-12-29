@@ -26,12 +26,16 @@ impl<T> Remembered<T> {
     }
 
     pub fn begin_with(&mut self, lives: impl Fn(View) -> bool, unseen: impl Fn(&mut T)) {
+        self.begin_checked(|view, drawn, state| {
+            if drawn { return true; }
+            unseen(state);
+            lives(view)
+        });
+    }
+
+    pub fn begin_checked(&mut self, keep: impl Fn(View, bool, &mut T) -> bool) {
         self.0.retain(|&id, kept| {
-            if std::mem::take(&mut kept.is_drawn) {
-                return true;
-            }
-            unseen(&mut kept.state);
-            lives(View { element: kept.element, id })
+            keep(View { element: kept.element, id }, std::mem::take(&mut kept.is_drawn), &mut kept.state)
         });
     }
 
@@ -62,7 +66,11 @@ impl<T> Remembered<T> {
     }
 
     pub fn is_drawn(&self, id: InstanceId) -> bool {
-        self.0.get(&id).is_some_and(|kept| kept.is_drawn)
+        self.get_drawn(id).is_some()
+    }
+
+    pub fn get_drawn(&self, id: InstanceId) -> Option<&T> {
+        self.0.get(&id).filter(|kept| kept.is_drawn).map(|kept| &kept.state)
     }
 
     pub fn drawn(&self) -> impl Iterator<Item = &T> {

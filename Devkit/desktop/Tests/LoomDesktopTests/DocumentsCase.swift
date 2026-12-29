@@ -1,6 +1,6 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
-import LoomCore
+@testable import LoomCore
 @testable import LoomNavigation
 import LoomUI
 import XCTest
@@ -33,9 +33,7 @@ extension Desktop {
     }
 }
 
-extension HostWindow {
-    var layers: [OpenedDocument] { documents?.layers ?? [] }
-}
+extension HostWindow { var layers: [OpenedDocument] { documents?.layers ?? [] } }
 
 extension OpenedDocument {
     var box: CGRect { (self as? DocumentCard)?.frame ?? (self as? DocumentPopover)?.frame ?? .zero }
@@ -95,11 +93,7 @@ class DocumentsCase: XCTestCase {
         frame(Float(size.width), Float(size.height), 1, time)
     }
 
-    func rest() {
-        draw()
-        draw(after: 0.5)
-        draw()
-    }
+    func rest() { draw(); draw(after: 0.5); draw() }
 
     func move(to p: CGPoint, held: Bool = false) {
         mouse(0, Float(p.x), Float(p.y), held ? 1 : 0, 1, 0)
@@ -135,6 +129,12 @@ class DocumentsCase: XCTestCase {
         Desktop.endDocuments()
         XCTAssertTrue(try Desktop.run(Desktop.start(with: Screen(options)), options))
         return try Data(contentsOf: picture)
+    }
+
+    func elementID(_ node: Access.Node) -> String? {
+        guard let owner = node.owner as? RustHostedPage else { return node.element.style.id }
+        var answer = node.hostedInstance.flatMap { owner.observe([.string("elementName"), .int(Int(truncatingIfNeeded: $0))]) }
+        return answer?.text()
     }
 
     func place(_ id: String) throws -> CGRect {

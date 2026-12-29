@@ -12,9 +12,7 @@ public final class LoomLayoutSession {
     public var onAnimatedUpdate: ((LoomAnimatedUpdate) -> Void)?
     public var onCarriedRows: ((_ scroll: Element, _ distance: CGPoint) -> Void)?
     public var flushed: ((_ result: UpdateResult, _ animation: Double) -> Void)?
-    public var structuralAnimation: Double {
-        didSet { _ = runtime.pageSession?.handle?.observe([.string("structuralAnimation"), .double(structuralAnimation)]) }
-    }
+    public var structuralAnimation: Double { didSet { runtime.pageSession?.setStructuralAnimation(structuralAnimation) } }
     private var asked: LoomCurve?
     public private(set) var askedMotion: (duration: Double, curve: LoomCurve?) = (0, nil)
     public var nextCurve: LoomCurve?

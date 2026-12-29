@@ -1,0 +1,2034 @@
+language	aa	Afar
+language	ab	Abkhazian
+language	ae	Avestan
+language	af	Afrikaans
+language	ak	Akan
+language	am	Amharic
+language	an	Aragonese
+language	ar	Arabic
+language	as	Assamese
+language	av	Avaric
+language	ay	Aymara
+language	az	Azerbaijani
+language	ba	Bashkir
+language	be	Belarusian
+language	bg	Bulgarian
+language	bh	Bhojpuri
+language	bi	Bislama
+language	bm	Bambara
+language	bn	Bangla
+language	bo	Tibetan
+language	br	Breton
+language	bs	Bosnian
+language	ca	Catalan
+language	ce	Chechen
+language	ch	Chamorro
+language	co	Corsican
+language	cr	Cree
+language	cs	Czech
+language	cu	Church Slavic
+language	cv	Chuvash
+language	cy	Welsh
+language	da	Danish
+language	de	German
+language	dv	Dhivehi
+language	dz	Dzongkha
+language	ee	Ewe
+language	el	Greek
+language	en	English
+language	eo	Esperanto
+language	es	Spanish
+language	et	Estonian
+language	eu	Basque
+language	fa	Persian
+language	ff	Fula
+language	fi	Finnish
+language	fj	Fijian
+language	fo	Faroese
+language	fr	French
+language	fy	Western Frisian
+language	ga	Irish
+language	gd	Scottish Gaelic
+language	gl	Galician
+language	gn	Guarani
+language	gu	Gujarati
+language	gv	Manx
+language	ha	Hausa
+language	he	Hebrew
+language	hi	Hindi
+language	ho	Hiri Motu
+language	hr	Croatian
+language	ht	Haitian Creole
+language	hu	Hungarian
+language	hy	Armenian
+language	hz	Herero
+language	ia	Interlingua
+language	id	Indonesian
+language	ie	Interlingue
+language	ig	Igbo
+language	ii	Liangshan Yi
+language	ik	Inupiaq
+language	in	Indonesian
+language	io	Ido
+language	is	Icelandic
+language	it	Italian
+language	iu	Inuktitut
+language	iw	Hebrew
+language	ja	Japanese
+language	ji	Yiddish
+language	jv	Javanese
+language	jw	Javanese
+language	ka	Georgian
+language	kg	Kongo
+language	ki	Kikuyu
+language	kj	Kuanyama
+language	kk	Kazakh
+language	kl	Kalaallisut
+language	km	Khmer
+language	kn	Kannada
+language	ko	Korean
+language	kr	Kanuri
+language	ks	Kashmiri
+language	ku	Kurdish
+language	kv	Komi
+language	kw	Cornish
+language	ky	Kyrgyz
+language	la	Latin
+language	lb	Luxembourgish
+language	lg	Ganda
+language	li	Limburgish
+language	ln	Lingala
+language	lo	Lao
+language	lt	Lithuanian
+language	lu	Luba-Katanga
+language	lv	Latvian
+language	mg	Malagasy
+language	mh	Marshallese
+language	mi	Māori
+language	mk	Macedonian
+language	ml	Malayalam
+language	mn	Mongolian
+language	mo	Romanian
+language	mr	Marathi
+language	ms	Malay
+language	mt	Maltese
+language	my	Burmese
+language	na	Nauru
+language	nb	Norwegian Bokmål
+language	nd	North Ndebele
+language	ne	Nepali
+language	ng	Ndonga
+language	nl	Dutch
+language	nn	Norwegian Nynorsk
+language	no	Norwegian
+language	nr	South Ndebele
+language	nv	Navajo
+language	ny	Nyanja
+language	oc	Occitan
+language	oj	Ojibwa
+language	om	Oromo
+language	or	Odia
+language	os	Ossetic
+language	pa	Punjabi
+language	pi	Pali
+language	pl	Polish
+language	ps	Pashto
+language	pt	Portuguese
+language	qu	Quechua
+language	rm	Romansh
+language	rn	Rundi
+language	ro	Romanian
+language	ru	Russian
+language	rw	Kinyarwanda
+language	sa	Sanskrit
+language	sc	Sardinian
+language	sd	Sindhi
+language	se	North Sámi
+language	sg	Sango
+language	sh	Serbo-Croatian
+language	si	Sinhala
+language	sk	Slovak
+language	sl	Slovenian
+language	sm	Samoan
+language	sn	Shona
+language	so	Somali
+language	sq	Albanian
+language	sr	Serbian
+language	ss	Swati
+language	st	Southern Sotho
+language	su	Sundanese
+language	sv	Swedish
+language	sw	Swahili
+language	ta	Tamil
+language	te	Telugu
+language	tg	Tajik
+language	th	Thai
+language	ti	Tigrinya
+language	tk	Turkmen
+language	tl	Tagalog
+language	tn	Tswana
+language	to	Tongan
+language	tr	Turkish
+language	ts	Tsonga
+language	tt	Tatar
+language	tw	Twi
+language	ty	Tahitian
+language	ug	Uyghur
+language	uk	Ukrainian
+language	ur	Urdu
+language	uz	Uzbek
+language	ve	Venda
+language	vi	Vietnamese
+language	vo	Volapük
+language	wa	Walloon
+language	wo	Wolof
+language	xh	Xhosa
+language	yi	Yiddish
+language	yo	Yoruba
+language	za	Zhuang
+language	zh	Chinese
+language	zu	Zulu
+language	aar	Afar
+language	abk	Abkhazian
+language	ace	Acehnese
+language	ach	Acoli
+language	ada	Adangme
+language	adp	Dzongkha
+language	ady	Adyghe
+language	aeb	Tunisian Arabic
+language	afh	Afrihili
+language	afr	Afrikaans
+language	agq	Aghem
+language	ain	Ainu
+language	ajt	Tunisian Arabic
+language	aju	Judeo-Arabic
+language	aka	Akan
+language	akk	Akkadian
+language	akz	Alabama
+language	alb	Albanian
+language	ale	Aleut
+language	aln	Gheg Albanian
+language	als	Albanian
+language	alt	Southern Altai
+language	amh	Amharic
+language	ang	Old English
+language	ann	Obolo
+language	anp	Angika
+language	apw	Apache, Western
+language	ara	Arabic
+language	arb	Arabic
+language	arc	Aramaic
+language	arg	Aragonese
+language	arm	Armenian
+language	arn	Mapuche
+language	aro	Araona
+language	arp	Arapaho
+language	arq	Algerian Arabic
+language	ars	Arabic, Najdi
+language	arw	Arawak
+language	ary	Moroccan Arabic
+language	arz	Egyptian Arabic
+language	asa	Asu
+language	ase	American Sign Language
+language	asm	Assamese
+language	ast	Asturian
+language	atj	Atikamekw
+language	ava	Avaric
+language	ave	Avestan
+language	avk	Kotava
+language	awa	Awadhi
+language	aym	Aymara
+language	ayr	Aymara
+language	aze	Azerbaijani
+language	azj	Azerbaijani
+language	bak	Bashkir
+language	bal	Baluchi
+language	bam	Bambara
+language	ban	Balinese
+language	baq	Basque
+language	bar	Bavarian
+language	bas	Basaa
+language	bax	Bamun
+language	bbc	Batak Toba
+language	bbj	Ghomala
+language	bcc	Baluchi
+language	bcl	Bikol
+language	bej	Beja
+language	bel	Belarusian
+language	bem	Bemba
+language	ben	Bangla
+language	ber	Amazigh
+language	bew	Betawi
+language	bez	Bena
+language	bfd	Bafut
+language	bfq	Badaga
+language	bgc	Haryanvi
+language	bgn	Western Balochi
+language	bho	Bhojpuri
+language	bih	Bhojpuri
+language	bik	Bikol
+language	bin	Bini
+language	bis	Bislama
+language	bjn	Banjar
+language	bkm	Kom
+language	bla	Siksiká
+language	blg	Iban
+language	blo	Anii
+language	blt	Tai Dam
+language	bod	Tibetan
+language	bos	Bosnian
+language	bpy	Bishnupriya
+language	bqi	Bakhtiari
+language	bra	Braj
+language	bre	Breton
+language	brh	Brahui
+language	brx	Bodo
+language	bss	Akoose
+language	bua	Buriat
+language	bug	Buginese
+language	bul	Bulgarian
+language	bum	Bulu
+language	bur	Burmese
+language	bxk	Luyia
+language	bxr	Buriat
+language	byn	Blin
+language	byv	Medumba
+language	cad	Caddo
+language	car	Carib
+language	cat	Catalan
+language	cay	Cayuga
+language	cch	Atsam
+language	ccp	Chakma
+language	ceb	Cebuano
+language	ces	Czech
+language	cgg	Chiga
+language	cha	Chamorro
+language	chb	Chibcha
+language	che	Chechen
+language	chg	Chagatai
+language	chi	Chinese
+language	chk	Chuukese
+language	chm	Mari
+language	chn	Chinook Jargon
+language	cho	Choctaw
+language	chp	Chipewyan
+language	chr	Cherokee
+language	chu	Church Slavic
+language	chv	Chuvash
+language	chy	Cheyenne
+language	cic	Chickasaw
+language	ckb	Kurdish, Sorani
+language	clc	Tsilhqot’in
+language	cld	Assyrian
+language	cmn	Chinese
+language	cnr	Montenegrin
+language	cop	Coptic
+language	cor	Cornish
+language	cos	Corsican
+language	cps	Capiznon
+language	cre	Cree
+language	crg	Michif
+language	crh	Crimean Tatar
+language	crj	Southern East Cree
+language	crk	Plains Cree
+language	crl	Northern East Cree
+language	crm	Moose Cree
+language	crr	Carolina Algonquian
+language	crs	Seselwa Creole French
+language	csb	Kashubian
+language	csw	Swampy Cree
+language	cwd	Woods Cree
+language	cym	Welsh
+language	cze	Czech
+language	dak	Dakota
+language	dan	Danish
+language	dar	Dargwa
+language	dav	Taita
+language	del	Delaware
+language	den	Slave
+language	deu	German
+language	dgo	Dogri
+language	dgr	Dogrib
+language	dhd	Marwari
+language	dik	Dinka
+language	din	Dinka
+language	diq	Zaza
+language	div	Dhivehi
+language	dje	Zarma
+language	doi	Dogri
+language	drh	Mongolian
+language	drw	Dari
+language	dsb	Lower Sorbian
+language	dtp	Central Dusun
+language	dua	Duala
+language	dum	Middle Dutch
+language	dut	Dutch
+language	dyo	Jola-Fonyi
+language	dyu	Dyula
+language	dzg	Dazaga
+language	dzo	Dzongkha
+language	ebu	Embu
+language	efi	Efik
+language	egl	Emilian
+language	egy	Ancient Egyptian
+language	eka	Ekajuk
+language	ekk	Estonian
+language	ell	Greek
+language	elx	Elamite
+language	emk	Mandingo
+language	eng	English
+language	enm	Middle English
+language	epo	Esperanto
+language	esk	Inupiaq
+language	est	Estonian
+language	esu	Central Yupik
+language	eus	Basque
+language	ewe	Ewe
+language	ewo	Ewondo
+language	ext	Extremaduran
+language	fan	Fang
+language	fao	Faroese
+language	fas	Persian
+language	fat	Fanti
+language	fij	Fijian
+language	fil	Filipino
+language	fin	Finnish
+language	fit	Tornedalen Finnish
+language	fon	Fon
+language	fra	French
+language	frc	Cajun French
+language	fre	French
+language	frm	Middle French
+language	fro	Old French
+language	frp	Arpitan
+language	frr	Northern Frisian
+language	frs	Eastern Frisian
+language	fry	Western Frisian
+language	fuc	Fula
+language	ful	Fula
+language	fur	Friulian
+language	gaa	Ga
+language	gag	Gagauz
+language	gan	Gan Chinese
+language	gay	Gayo
+language	gaz	Oromo
+language	gba	Gbaya
+language	gbo	Grebo
+language	gbz	Zoroastrian Dari
+language	geo	Georgian
+language	ger	German
+language	gez	Geez
+language	gil	Gilbertese
+language	gla	Scottish Gaelic
+language	gle	Irish
+language	glg	Galician
+language	glk	Gilaki
+language	glv	Manx
+language	gmh	Middle High German
+language	gno	Gondi
+language	goh	Old High German
+language	gom	Konkani
+language	gon	Gondi
+language	gor	Gorontalo
+language	got	Gothic
+language	grb	Grebo
+language	grc	Ancient Greek
+language	gre	Greek
+language	grn	Guarani
+language	gsw	Swiss German
+language	guc	Wayuu
+language	gug	Guarani
+language	guj	Gujarati
+language	gur	Frafra
+language	guz	Gusii
+language	gwi	Gwichʼin
+language	gya	Gbaya
+language	hai	Haida
+language	hak	Hakka Chinese
+language	hat	Haitian Creole
+language	hau	Hausa
+language	haw	Hawaiian
+language	hax	Southern Haida
+language	hdn	Northern Haida
+language	hea	Hmong
+language	heb	Hebrew
+language	her	Herero
+language	hif	Fiji Hindi
+language	hil	Hiligaynon
+language	hin	Hindi
+language	hit	Hittite
+language	hmn	Hmong
+language	hmo	Hiri Motu
+language	hnj	Hmong Njua
+language	hrv	Croatian
+language	hsb	Upper Sorbian
+language	hsn	Xiang Chinese
+language	hun	Hungarian
+language	hup	Hupa
+language	hur	Halkomelem
+language	hye	Armenian
+language	iba	Iban
+language	ibb	Ibibio
+language	ibo	Igbo
+language	ice	Icelandic
+language	ido	Ido
+language	iii	Liangshan Yi
+language	ike	Eastern Canadian Inuktitut
+language	ikt	Western Canadian Inuktitut
+language	iku	Inuktitut
+language	ile	Interlingue
+language	ilo	Iloko
+language	ina	Interlingua
+language	ind	Indonesian
+language	inh	Ingush
+language	ipk	Inupiaq
+language	isl	Icelandic
+language	ita	Italian
+language	izh	Ingrian
+language	jam	Jamaican Creole English
+language	jav	Javanese
+language	jaw	Javanese
+language	jbo	Lojban
+language	jgo	Ngomba
+language	jmc	Machame
+language	jpn	Japanese
+language	jpr	Judeo-Persian
+language	jrb	Judeo-Arabic
+language	jut	Jutish
+language	kaa	Kara-Kalpak
+language	kab	Kabyle
+language	kac	Kachin
+language	kaj	Jju
+language	kal	Kalaallisut
+language	kam	Kamba
+language	kan	Kannada
+language	kas	Kashmiri
+language	kat	Georgian
+language	kau	Kanuri
+language	kaw	Kawi
+language	kaz	Kazakh
+language	kbd	Kabardian
+language	kbl	Kanembu
+language	kcg	Tyap
+language	kde	Makonde
+language	kea	Kabuverdianu
+language	ken	Kenyang
+language	kfo	Koro
+language	kgp	Kaingang
+language	kha	Khasi
+language	khk	Mongolian
+language	khm	Khmer
+language	kho	Khotanese
+language	khq	Koyra Chiini
+language	khw	Khowar
+language	kik	Kikuyu
+language	kin	Kinyarwanda
+language	kir	Kyrgyz
+language	kiu	Kirmanjki
+language	kkj	Kako
+language	kln	Kalenjin
+language	kmb	Kimbundu
+language	kmr	Kurdish
+language	knc	Kanuri
+language	kng	Kongo
+language	koi	Komi-Permyak
+language	kok	Konkani
+language	kom	Komi
+language	kon	Kongo
+language	kor	Korean
+language	kos	Kosraean
+language	kpe	Kpelle
+language	kpv	Komi
+language	krc	Karachay-Balkar
+language	kri	Krio
+language	krj	Kinaray-a
+language	krl	Karelian
+language	kru	Kurukh
+language	ksb	Shambala
+language	ksf	Bafia
+language	ksh	Colognian
+language	ktr	Central Dusun
+language	kua	Kuanyama
+language	kum	Kumyk
+language	kur	Kurdish
+language	kut	Kutenai
+language	kwk	Kwakʼwala
+language	kxl	Kurukh
+language	kxv	Kuvi
+language	kzj	Central Dusun
+language	kzt	Central Dusun
+language	lad	Ladino
+language	lag	Langi
+language	lah	Western Panjabi
+language	lam	Lamba
+language	lao	Lao
+language	lat	Latin
+language	lav	Latvian
+language	lez	Lezghian
+language	lfn	Lingua Franca Nova
+language	lij	Ligurian
+language	lil	Lillooet
+language	lim	Limburgish
+language	lin	Lingala
+language	lit	Lithuanian
+language	liv	Livonian
+language	lkt	Lakota
+language	lmo	Lombard
+language	lol	Mongo
+language	lou	Louisiana Creole
+language	loz	Lozi
+language	lrc	Northern Luri
+language	lsm	Saamia
+language	ltg	Latgalian
+language	ltz	Luxembourgish
+language	lua	Luba-Lulua
+language	lub	Luba-Katanga
+language	lug	Ganda
+language	lui	Luiseno
+language	lun	Lunda
+language	luo	Luo
+language	lus	Mizo
+language	lut	Lushootseed
+language	luy	Luyia
+language	lvs	Latvian
+language	lzh	Literary Chinese
+language	lzz	Laz
+language	mac	Macedonian
+language	mad	Madurese
+language	maf	Mafa
+language	mag	Magahi
+language	mah	Marshallese
+language	mai	Maithili
+language	mak	Makasar
+language	mal	Malayalam
+language	man	Mandingo
+language	mao	Māori
+language	mar	Marathi
+language	mas	Masai
+language	may	Malay
+language	mde	Maba
+language	mdf	Moksha
+language	mdh	Maguindanaon
+language	mdr	Mandar
+language	men	Mende
+language	mer	Meru
+language	mfe	Morisyen
+language	mga	Middle Irish
+language	mgh	Makhuwa-Meetto
+language	mgo	Metaʼ
+language	mhr	Mari
+language	mic	Mi’kmaw
+language	mid	Mandaic
+language	min	Minangkabau
+language	mkd	Macedonian
+language	mlg	Malagasy
+language	mlt	Maltese
+language	mnc	Manchu
+language	mni	Manipuri
+language	mnk	Mandingo
+language	moe	Innu-aimun
+language	moh	Mohawk
+language	mol	Romanian
+language	mon	Mongolian
+language	mos	Mossi
+language	mri	Māori
+language	mrj	Western Mari
+language	msa	Malay
+language	mua	Mundang
+language	mul	Multiple languages
+language	mup	Rajasthani
+language	mus	Mvskoke
+language	mwl	Mirandese
+language	mwr	Marwari
+language	mwv	Mentawai
+language	mya	Burmese
+language	mye	Myene
+language	myv	Erzya
+language	mzn	Mazanderani
+language	nan	Min Nan Chinese
+language	nap	Neapolitan
+language	naq	Nama
+language	nau	Nauru
+language	nav	Navajo
+language	nbl	South Ndebele
+language	nde	North Ndebele
+language	ndo	Ndonga
+language	nds	Low German
+language	nep	Nepali
+language	new	Newari
+language	nia	Nias
+language	niu	Niuean
+language	njo	Ao Naga
+language	nld	Dutch
+language	nmg	Kwasio
+language	nnh	Ngiemboon
+language	nno	Norwegian Nynorsk
+language	nnp	Wancho
+language	nob	Norwegian Bokmål
+language	nog	Nogai
+language	non	Old Norse
+language	nor	Norwegian
+language	nov	Novial
+language	npi	Nepali
+language	nqo	N’Ko
+language	nso	Northern Sotho
+language	nus	Nuer
+language	nwc	Classical Newari
+language	nya	Nyanja
+language	nym	Nyamwezi
+language	nyn	Nyankole
+language	nyo	Nyoro
+language	nzi	Nzima
+language	oci	Occitan
+language	ojb	Northwestern Ojibwa
+language	ojc	Central Ojibwa
+language	ojg	Eastern Ojibwa
+language	oji	Ojibwa
+language	ojs	Oji-Cree
+language	ojw	Western Ojibwa
+language	oka	Nsyilxcən
+language	ori	Odia
+language	orm	Oromo
+language	ory	Odia
+language	osa	Osage
+language	oss	Ossetic
+language	ota	Ottoman Turkish
+language	otk	Old Turkish
+language	oui	Old Uighur
+language	pag	Pangasinan
+language	pal	Pahlavi
+language	pam	Pampanga
+language	pan	Punjabi
+language	pap	Papiamento
+language	pau	Palauan
+language	pbu	Pashto
+language	pcd	Picard
+language	pcm	Nigerian Pidgin
+language	pdc	Pennsylvania German
+language	pdt	Plautdietsch
+language	peo	Old Persian
+language	per	Persian
+language	pes	Persian
+language	pfl	Palatine German
+language	phn	Phoenician
+language	pis	Pijin
+language	pli	Pali
+language	plt	Malagasy
+language	pmk	Carolina Algonquian
+language	pms	Piedmontese
+language	pnb	Western Panjabi
+language	pnt	Pontic
+language	pol	Polish
+language	pon	Pohnpeian
+language	por	Portuguese
+language	pqm	Wolastoqey
+language	prg	Prussian
+language	pro	Old Provençal
+language	prp	Gujarati
+language	prs	Dari
+language	pus	Pashto
+language	quc	Kʼicheʼ
+language	que	Quechua
+language	qug	Chimborazo Highland Quichua
+language	quz	Quechua
+language	raj	Rajasthani
+language	rap	Rapanui
+language	rar	Rarotongan
+language	rej	Rejang
+language	rgn	Romagnol
+language	rhg	Rohingya
+language	rif	Riffian
+language	rmy	Romany
+language	rof	Rombo
+language	roh	Romansh
+language	rom	Romany
+language	ron	Romanian
+language	rtm	Rotuman
+language	rue	Rusyn
+language	rug	Roviana
+language	rum	Romanian
+language	run	Rundi
+language	rup	Aromanian
+language	rus	Russian
+language	rwk	Rwa
+language	sad	Sandawe
+language	sag	Sango
+language	sah	Sakha
+language	sam	Samaritan Aramaic
+language	san	Sanskrit
+language	saq	Samburu
+language	sas	Sasak
+language	sat	Santali
+language	saz	Saurashtra
+language	sba	Ngambay
+language	sbp	Sangu
+language	scc	Serbian
+language	scn	Sicilian
+language	sco	Scots
+language	scr	Croatian
+language	sdc	Sassarese Sardinian
+language	sdh	Southern Kurdish
+language	see	Seneca
+language	seh	Sena
+language	sei	Seri
+language	sel	Selkup
+language	ses	Koyraboro Senni
+language	sga	Old Irish
+language	sgs	Samogitian
+language	shi	Tachelhit
+language	shn	Shan
+language	shu	Chadian Arabic
+language	sid	Sidamo
+language	sin	Sinhala
+language	sjd	Kildin Sámi
+language	sje	Pite Sámi
+language	sju	Ume Sámi
+language	slh	Southern Lushootseed
+language	sli	Lower Silesian
+language	slk	Slovak
+language	slo	Slovak
+language	slv	Slovenian
+language	sly	Selayar
+language	sma	South Sámi
+language	smd	Kimbundu
+language	sme	North Sámi
+language	smj	Lule Sami
+language	smn	Inari Sami
+language	smo	Samoan
+language	sms	Skolt Sami
+language	sna	Shona
+language	snb	Iban
+language	snd	Sindhi
+language	snk	Soninke
+language	sog	Sogdien
+language	som	Somali
+language	sot	Southern Sotho
+language	spa	Spanish
+language	spy	Kalenjin
+language	sqi	Albanian
+language	src	Sardinian
+language	srd	Sardinian
+language	srn	Sranan Tongo
+language	srp	Serbian
+language	srr	Serer
+language	ssw	Swati
+language	ssy	Saho
+language	stq	Saterland Frisian
+language	str	North Straits Salish
+language	suk	Sukuma
+language	sun	Sundanese
+language	sus	Susu
+language	sux	Sumerian
+language	swa	Swahili
+language	swb	Comorian
+language	swc	Congo Swahili
+language	swe	Swedish
+language	swh	Swahili
+language	syc	Classical Syriac
+language	syr	Assyrian
+language	szl	Silesian
+language	tah	Tahitian
+language	tam	Tamil
+language	tat	Tatar
+language	tce	Southern Tutchone
+language	tcy	Tulu
+language	tdu	Central Dusun
+language	tel	Telugu
+language	tem	Timne
+language	teo	Teso
+language	ter	Tereno
+language	tet	Tetum
+language	tgk	Tajik
+language	tgl	Tagalog
+language	tgx	Tagish
+language	tha	Thai
+language	tht	Tahltan
+language	tib	Tibetan
+language	tig	Tigre
+language	tir	Tigrinya
+language	tiv	Tiv
+language	tkl	Tokelau
+language	tkr	Tsakhur
+language	tlh	Klingon
+language	tli	Tlingit
+language	tly	Talysh
+language	tmh	Tamashek
+language	tnf	Dari
+language	tog	Nyasa Tonga
+language	tok	Toki Pona
+language	ton	Tongan
+language	tpi	Tok Pisin
+language	tru	Turoyo
+language	trv	Taroko
+language	trw	Torwali
+language	tsd	Tsakonian
+language	tsi	Tsimshian
+language	tsn	Tswana
+language	tso	Tsonga
+language	ttm	Northern Tutchone
+language	ttq	Tamashek
+language	ttt	Muslim Tat
+language	tuk	Turkmen
+language	tum	Tumbuka
+language	tur	Turkish
+language	tvl	Tuvalu
+language	twi	Twi
+language	twq	Tasawaq
+language	tyv	Tuvinian
+language	tzm	Central Atlas Tamazight
+language	udm	Udmurt
+language	uga	Ugaritic
+language	uig	Uyghur
+language	ukr	Ukrainian
+language	umb	Umbundu
+language	umu	Delaware
+language	und	Unknown language
+language	urd	Urdu
+language	uzb	Uzbek
+language	uzn	Uzbek
+language	vai	Vai
+language	vec	Venetian
+language	ven	Venda
+language	vep	Veps
+language	vie	Vietnamese
+language	vls	West Flemish
+language	vmf	Main-Franconian
+language	vmw	Makhuwa
+language	vol	Volapük
+language	vot	Votic
+language	vro	Võro
+language	vun	Vunjo
+language	wae	Walser
+language	wal	Wolaytta
+language	war	Waray
+language	was	Washo
+language	wbp	Warlpiri
+language	wel	Welsh
+language	wln	Walloon
+language	wol	Wolof
+language	wuu	Shanghainese
+language	xal	Kalmyk
+language	xho	Xhosa
+language	xmf	Mingrelian
+language	xnr	Kangri
+language	xog	Soga
+language	xpe	Kpelle
+language	xsl	Slave
+language	yao	Yao
+language	yap	Yapese
+language	yav	Yangben
+language	ybb	Yemba
+language	ydd	Yiddish
+language	yid	Yiddish
+language	yor	Yoruba
+language	yrl	Nheengatu
+language	yue	Cantonese
+language	zai	Zapotec
+language	zap	Zapotec
+language	zbl	Blissymbols
+language	zea	Zeelandic
+language	zen	Zenaga
+language	zgh	Tamazight, Standard Moroccan
+language	zha	Zhuang
+language	zho	Chinese
+language	zsm	Malay
+language	zul	Zulu
+language	zun	Zuni
+language	zxx	No linguistic content
+language	zyb	Zhuang
+language	zza	Zaza
+language	root	Root
+region	AC	Ascension Island
+region	AD	Andorra
+region	AE	United Arab Emirates
+region	AF	Afghanistan
+region	AG	Antigua & Barbuda
+region	AI	Anguilla
+region	AL	Albania
+region	AM	Armenia
+region	AN	Curaçao
+region	AO	Angola
+region	AQ	Antarctica
+region	AR	Argentina
+region	AS	American Samoa
+region	AT	Austria
+region	AU	Australia
+region	AW	Aruba
+region	AX	Åland Islands
+region	AZ	Azerbaijan
+region	BA	Bosnia & Herzegovina
+region	BB	Barbados
+region	BD	Bangladesh
+region	BE	Belgium
+region	BF	Burkina Faso
+region	BG	Bulgaria
+region	BH	Bahrain
+region	BI	Burundi
+region	BJ	Benin
+region	BL	St Barthélemy	St. Barthélemy
+region	BM	Bermuda
+region	BN	Brunei
+region	BO	Bolivia
+region	BQ	Caribbean Netherlands
+region	BR	Brazil
+region	BS	Bahamas
+region	BT	Bhutan
+region	BU	Myanmar (Burma)
+region	BV	Bouvet Island
+region	BW	Botswana
+region	BY	Belarus
+region	BZ	Belize
+region	CA	Canada
+region	CC	Cocos (Keeling) Islands
+region	CD	Congo - Kinshasa
+region	CF	Central African Republic
+region	CG	Congo - Brazzaville
+region	CH	Switzerland
+region	CI	Côte d’Ivoire
+region	CK	Cook Islands
+region	CL	Chile
+region	CM	Cameroon
+region	CN	China mainland
+region	CO	Colombia
+region	CP	Clipperton Island
+region	CQ	Sark
+region	CR	Costa Rica
+region	CS	Serbia
+region	CU	Cuba
+region	CV	Cape Verde
+region	CW	Curaçao
+region	CX	Christmas Island
+region	CY	Cyprus
+region	CZ	Czechia
+region	DD	Germany
+region	DE	Germany
+region	DG	Diego Garcia
+region	DJ	Djibouti
+region	DK	Denmark
+region	DM	Dominica
+region	DO	Dominican Republic
+region	DY	Benin
+region	DZ	Algeria
+region	EA	Ceuta & Melilla
+region	EC	Ecuador
+region	EE	Estonia
+region	EG	Egypt
+region	EH	Western Sahara
+region	ER	Eritrea
+region	ES	Spain
+region	ET	Ethiopia
+region	EU	European Union
+region	EZ	Eurozone
+region	FI	Finland
+region	FJ	Fiji
+region	FK	Falkland Islands
+region	FM	Micronesia
+region	FO	Faroe Islands
+region	FR	France
+region	FX	France
+region	GA	Gabon
+region	GB	United Kingdom
+region	GD	Grenada
+region	GE	Georgia
+region	GF	French Guiana
+region	GG	Guernsey
+region	GH	Ghana
+region	GI	Gibraltar
+region	GL	Greenland
+region	GM	Gambia
+region	GN	Guinea
+region	GP	Guadeloupe
+region	GQ	Equatorial Guinea
+region	GR	Greece
+region	GS	So. Georgia & So. Sandwich Isl.
+region	GT	Guatemala
+region	GU	Guam
+region	GW	Guinea-Bissau
+region	GY	Guyana
+region	HK	Hong Kong
+region	HM	Heard & McDonald Islands
+region	HN	Honduras
+region	HR	Croatia
+region	HT	Haiti
+region	HU	Hungary
+region	HV	Burkina Faso
+region	IC	Canary Islands
+region	ID	Indonesia
+region	IE	Ireland
+region	IL	Israel
+region	IM	Isle of Man
+region	IN	India
+region	IO	Chagos Archipelago
+region	IQ	Iraq
+region	IR	Iran
+region	IS	Iceland
+region	IT	Italy
+region	JE	Jersey
+region	JM	Jamaica
+region	JO	Jordan
+region	JP	Japan
+region	KE	Kenya
+region	KG	Kyrgyzstan
+region	KH	Cambodia
+region	KI	Kiribati
+region	KM	Comoros
+region	KN	St Kitts & Nevis	St. Kitts & Nevis
+region	KP	North Korea
+region	KR	South Korea
+region	KW	Kuwait
+region	KY	Cayman Islands
+region	KZ	Kazakhstan
+region	LA	Laos
+region	LB	Lebanon
+region	LC	St Lucia	St. Lucia
+region	LI	Liechtenstein
+region	LK	Sri Lanka
+region	LR	Liberia
+region	LS	Lesotho
+region	LT	Lithuania
+region	LU	Luxembourg
+region	LV	Latvia
+region	LY	Libya
+region	MA	Morocco
+region	MC	Monaco
+region	MD	Moldova
+region	ME	Montenegro
+region	MF	St Martin	St. Martin
+region	MG	Madagascar
+region	MH	Marshall Islands
+region	MK	North Macedonia
+region	ML	Mali
+region	MM	Myanmar (Burma)
+region	MN	Mongolia
+region	MO	Macao
+region	MP	Northern Mariana Islands
+region	MQ	Martinique
+region	MR	Mauritania
+region	MS	Montserrat
+region	MT	Malta
+region	MU	Mauritius
+region	MV	Maldives
+region	MW	Malawi
+region	MX	Mexico
+region	MY	Malaysia
+region	MZ	Mozambique
+region	NA	Namibia
+region	NC	New Caledonia
+region	NE	Niger
+region	NF	Norfolk Island
+region	NG	Nigeria
+region	NH	Vanuatu
+region	NI	Nicaragua
+region	NL	Netherlands
+region	NO	Norway
+region	NP	Nepal
+region	NR	Nauru
+region	NU	Niue
+region	NZ	New Zealand
+region	OM	Oman
+region	PA	Panama
+region	PE	Peru
+region	PF	French Polynesia
+region	PG	Papua New Guinea
+region	PH	Philippines
+region	PK	Pakistan
+region	PL	Poland
+region	PM	St Pierre & Miquelon	St. Pierre & Miquelon
+region	PN	Pitcairn Islands
+region	PR	Puerto Rico
+region	PS	Palestinian Territories
+region	PT	Portugal
+region	PW	Palau
+region	PY	Paraguay
+region	QA	Qatar
+region	QO	Outlying Oceania
+region	RE	Réunion
+region	RH	Zimbabwe
+region	RO	Romania
+region	RS	Serbia
+region	RU	Russia
+region	RW	Rwanda
+region	SA	Saudi Arabia
+region	SB	Solomon Islands
+region	SC	Seychelles
+region	SD	Sudan
+region	SE	Sweden
+region	SG	Singapore
+region	SH	St Helena	St. Helena
+region	SI	Slovenia
+region	SJ	Svalbard & Jan Mayen
+region	SK	Slovakia
+region	SL	Sierra Leone
+region	SM	San Marino
+region	SN	Senegal
+region	SO	Somalia
+region	SR	Suriname
+region	SS	South Sudan
+region	ST	São Tomé & Príncipe
+region	SU	Russia
+region	SV	El Salvador
+region	SX	Sint Maarten
+region	SY	Syria
+region	SZ	Eswatini
+region	TA	Tristan da Cunha
+region	TC	Turks & Caicos Islands
+region	TD	Chad
+region	TF	French Southern Territories
+region	TG	Togo
+region	TH	Thailand
+region	TJ	Tajikistan
+region	TK	Tokelau
+region	TL	Timor-Leste
+region	TM	Turkmenistan
+region	TN	Tunisia
+region	TO	Tonga
+region	TP	Timor-Leste
+region	TR	Türkiye
+region	TT	Trinidad & Tobago
+region	TV	Tuvalu
+region	TW	Taiwan
+region	TZ	Tanzania
+region	UA	Ukraine
+region	UG	Uganda
+region	UK	United Kingdom
+region	UM	US Outlying Islands	U.S. Outlying Islands
+region	UN	United Nations
+region	US	United States
+region	UY	Uruguay
+region	UZ	Uzbekistan
+region	VA	Vatican City
+region	VC	St Vincent & the Grenadines	St. Vincent & Grenadines
+region	VD	Vietnam
+region	VE	Venezuela
+region	VG	British Virgin Islands
+region	VI	US Virgin Islands	U.S. Virgin Islands
+region	VN	Vietnam
+region	VU	Vanuatu
+region	WF	Wallis & Futuna
+region	WS	Samoa
+region	XA	Pseudo-Accents
+region	XB	Pseudo-Bidi
+region	XK	Kosovo
+region	YD	Yemen
+region	YE	Yemen
+region	YT	Mayotte
+region	YU	Serbia
+region	ZA	South Africa
+region	ZM	Zambia
+region	ZR	Congo - Kinshasa
+region	ZW	Zimbabwe
+region	ZZ	Unknown Region
+region	ABW	Aruba
+region	AFG	Afghanistan
+region	AGO	Angola
+region	AIA	Anguilla
+region	ALA	Åland Islands
+region	ALB	Albania
+region	AND	Andorra
+region	ANT	Curaçao
+region	ARE	United Arab Emirates
+region	ARG	Argentina
+region	ARM	Armenia
+region	ASC	Ascension Island
+region	ASM	American Samoa
+region	ATA	Antarctica
+region	ATF	French Southern Territories
+region	ATG	Antigua & Barbuda
+region	AUS	Australia
+region	AUT	Austria
+region	AZE	Azerbaijan
+region	BDI	Burundi
+region	BEL	Belgium
+region	BEN	Benin
+region	BES	Caribbean Netherlands
+region	BFA	Burkina Faso
+region	BGD	Bangladesh
+region	BGR	Bulgaria
+region	BHR	Bahrain
+region	BHS	Bahamas
+region	BIH	Bosnia & Herzegovina
+region	BLM	St Barthélemy	St. Barthélemy
+region	BLR	Belarus
+region	BLZ	Belize
+region	BMU	Bermuda
+region	BOL	Bolivia
+region	BRA	Brazil
+region	BRB	Barbados
+region	BRN	Brunei
+region	BTN	Bhutan
+region	BUR	Myanmar (Burma)
+region	BVT	Bouvet Island
+region	BWA	Botswana
+region	CAF	Central African Republic
+region	CAN	Canada
+region	CCK	Cocos (Keeling) Islands
+region	CHE	Switzerland
+region	CHL	Chile
+region	CHN	China mainland
+region	CIV	Côte d’Ivoire
+region	CMR	Cameroon
+region	COD	Congo - Kinshasa
+region	COG	Congo - Brazzaville
+region	COK	Cook Islands
+region	COL	Colombia
+region	COM	Comoros
+region	CPT	Clipperton Island
+region	CPV	Cape Verde
+region	CRI	Costa Rica
+region	CRQ	Sark
+region	CUB	Cuba
+region	CUW	Curaçao
+region	CXR	Christmas Island
+region	CYM	Cayman Islands
+region	CYP	Cyprus
+region	CZE	Czechia
+region	DEU	Germany
+region	DGA	Diego Garcia
+region	DJI	Djibouti
+region	DMA	Dominica
+region	DNK	Denmark
+region	DOM	Dominican Republic
+region	DZA	Algeria
+region	ECU	Ecuador
+region	EGY	Egypt
+region	ERI	Eritrea
+region	ESH	Western Sahara
+region	ESP	Spain
+region	EST	Estonia
+region	ETH	Ethiopia
+region	FIN	Finland
+region	FJI	Fiji
+region	FLK	Falkland Islands
+region	FRA	France
+region	FRO	Faroe Islands
+region	FSM	Micronesia
+region	FXX	France
+region	GAB	Gabon
+region	GBR	United Kingdom
+region	GEO	Georgia
+region	GGY	Guernsey
+region	GHA	Ghana
+region	GIB	Gibraltar
+region	GIN	Guinea
+region	GLP	Guadeloupe
+region	GMB	Gambia
+region	GNB	Guinea-Bissau
+region	GNQ	Equatorial Guinea
+region	GRC	Greece
+region	GRD	Grenada
+region	GRL	Greenland
+region	GTM	Guatemala
+region	GUF	French Guiana
+region	GUM	Guam
+region	GUY	Guyana
+region	HKG	Hong Kong
+region	HMD	Heard & McDonald Islands
+region	HND	Honduras
+region	HRV	Croatia
+region	HTI	Haiti
+region	HUN	Hungary
+region	IDN	Indonesia
+region	IMN	Isle of Man
+region	IND	India
+region	IOT	Chagos Archipelago
+region	IRL	Ireland
+region	IRN	Iran
+region	IRQ	Iraq
+region	ISL	Iceland
+region	ISR	Israel
+region	ITA	Italy
+region	JAM	Jamaica
+region	JEY	Jersey
+region	JOR	Jordan
+region	JPN	Japan
+region	KAZ	Kazakhstan
+region	KEN	Kenya
+region	KGZ	Kyrgyzstan
+region	KHM	Cambodia
+region	KIR	Kiribati
+region	KNA	St Kitts & Nevis	St. Kitts & Nevis
+region	KOR	South Korea
+region	KWT	Kuwait
+region	LAO	Laos
+region	LBN	Lebanon
+region	LBR	Liberia
+region	LBY	Libya
+region	LCA	St Lucia	St. Lucia
+region	LIE	Liechtenstein
+region	LKA	Sri Lanka
+region	LSO	Lesotho
+region	LTU	Lithuania
+region	LUX	Luxembourg
+region	LVA	Latvia
+region	MAC	Macao
+region	MAF	St Martin	St. Martin
+region	MAR	Morocco
+region	MCO	Monaco
+region	MDA	Moldova
+region	MDG	Madagascar
+region	MDV	Maldives
+region	MEX	Mexico
+region	MHL	Marshall Islands
+region	MKD	North Macedonia
+region	MLI	Mali
+region	MLT	Malta
+region	MMR	Myanmar (Burma)
+region	MNE	Montenegro
+region	MNG	Mongolia
+region	MNP	Northern Mariana Islands
+region	MOZ	Mozambique
+region	MRT	Mauritania
+region	MSR	Montserrat
+region	MTQ	Martinique
+region	MUS	Mauritius
+region	MWI	Malawi
+region	MYS	Malaysia
+region	MYT	Mayotte
+region	NAM	Namibia
+region	NCL	New Caledonia
+region	NER	Niger
+region	NFK	Norfolk Island
+region	NGA	Nigeria
+region	NIC	Nicaragua
+region	NIU	Niue
+region	NLD	Netherlands
+region	NOR	Norway
+region	NPL	Nepal
+region	NRU	Nauru
+region	NZL	New Zealand
+region	OMN	Oman
+region	PAK	Pakistan
+region	PAN	Panama
+region	PCN	Pitcairn Islands
+region	PER	Peru
+region	PHL	Philippines
+region	PLW	Palau
+region	PNG	Papua New Guinea
+region	POL	Poland
+region	PRI	Puerto Rico
+region	PRK	North Korea
+region	PRT	Portugal
+region	PRY	Paraguay
+region	PSE	Palestinian Territories
+region	PYF	French Polynesia
+region	QAT	Qatar
+region	REU	Réunion
+region	ROM	Romania
+region	ROU	Romania
+region	RUS	Russia
+region	RWA	Rwanda
+region	SAU	Saudi Arabia
+region	SCG	Serbia
+region	SDN	Sudan
+region	SEN	Senegal
+region	SGP	Singapore
+region	SGS	So. Georgia & So. Sandwich Isl.
+region	SHN	St Helena	St. Helena
+region	SJM	Svalbard & Jan Mayen
+region	SLB	Solomon Islands
+region	SLE	Sierra Leone
+region	SLV	El Salvador
+region	SMR	San Marino
+region	SOM	Somalia
+region	SPM	St Pierre & Miquelon	St. Pierre & Miquelon
+region	SRB	Serbia
+region	SSD	South Sudan
+region	STP	São Tomé & Príncipe
+region	SUN	Russia
+region	SUR	Suriname
+region	SVK	Slovakia
+region	SVN	Slovenia
+region	SWE	Sweden
+region	SWZ	Eswatini
+region	SXM	Sint Maarten
+region	SYC	Seychelles
+region	SYR	Syria
+region	TAA	Tristan da Cunha
+region	TCA	Turks & Caicos Islands
+region	TCD	Chad
+region	TGO	Togo
+region	THA	Thailand
+region	TJK	Tajikistan
+region	TKL	Tokelau
+region	TKM	Turkmenistan
+region	TLS	Timor-Leste
+region	TMP	Timor-Leste
+region	TON	Tonga
+region	TTO	Trinidad & Tobago
+region	TUN	Tunisia
+region	TUR	Türkiye
+region	TUV	Tuvalu
+region	TWN	Taiwan
+region	TZA	Tanzania
+region	UGA	Uganda
+region	UKR	Ukraine
+region	UMI	US Outlying Islands	U.S. Outlying Islands
+region	URY	Uruguay
+region	USA	United States
+region	UZB	Uzbekistan
+region	VAT	Vatican City
+region	VCT	St Vincent & the Grenadines	St. Vincent & Grenadines
+region	VEN	Venezuela
+region	VGB	British Virgin Islands
+region	VIR	US Virgin Islands	U.S. Virgin Islands
+region	VNM	Vietnam
+region	VUT	Vanuatu
+region	WLF	Wallis & Futuna
+region	WSM	Samoa
+region	XEA	Ceuta & Melilla
+region	XIC	Canary Islands
+region	XKK	Kosovo
+region	YEM	Yemen
+region	YMD	Yemen
+region	YUG	Serbia
+region	ZAF	South Africa
+region	ZAR	Congo - Kinshasa
+region	ZMB	Zambia
+region	ZWE	Zimbabwe
+region	001	world
+region	002	Africa
+region	003	North America
+region	005	South America
+region	009	Oceania
+region	011	Western Africa
+region	013	Central America
+region	014	Eastern Africa
+region	015	Northern Africa
+region	017	Middle Africa
+region	018	Southern Africa
+region	019	Americas
+region	021	Northern America
+region	029	Caribbean
+region	030	Eastern Asia
+region	034	Southern Asia
+region	035	Southeast Asia
+region	039	Southern Europe
+region	053	Australasia
+region	054	Melanesia
+region	057	Micronesian Region
+region	061	Polynesia
+region	142	Asia
+region	143	Central Asia
+region	145	Western Asia
+region	150	Europe
+region	151	Eastern Europe
+region	154	Northern Europe
+region	155	Western Europe
+region	202	Sub-Saharan Africa
+region	419	Latin America
+script	Adlm	Adlam
+script	Afak	Afaka
+script	Aghb	Caucasian Albanian
+script	Ahom	Ahom
+script	Arab	Arabic
+script	Aran	Nastaliq
+script	Armi	Imperial Aramaic
+script	Armn	Armenian
+script	Avst	Avestan
+script	Bali	Balinese
+script	Bamu	Bamum
+script	Bass	Bassa Vah
+script	Batk	Batak
+script	Beng	Bangla
+script	Bhks	Bhaiksuki
+script	Blis	Blissymbols
+script	Bopo	Bopomofo
+script	Brah	Brahmi
+script	Brai	Braille
+script	Bugi	Buginese
+script	Buhd	Buhid
+script	Cakm	Chakma
+script	Cans	Unified Canadian Aboriginal Syllabics
+script	Cari	Carian
+script	Cham	Cham
+script	Cher	Cherokee
+script	Chrs	Chorasmian
+script	Cirt	Cirth
+script	Copt	Coptic
+script	Cpmn	Cypro-Minoan
+script	Cprt	Cypriot
+script	Cyrl	Cyrillic
+script	Cyrs	Old Church Slavonic Cyrillic
+script	Deva	Devanagari
+script	Diak	Dives Akuru
+script	Dogr	Dogra
+script	Dsrt	Deseret
+script	Dupl	Duployan shorthand
+script	Egyd	Egyptian demotic
+script	Egyh	Egyptian hieratic
+script	Egyp	Egyptian hieroglyphs
+script	Elba	Elbasan
+script	Elym	Elymaic
+script	Ethi	Ethiopic
+script	Gara	Garay
+script	Geok	Georgian Khutsuri
+script	Geor	Georgian
+script	Glag	Glagolitic
+script	Gong	Gunjala Gondi
+script	Gonm	Masaram Gondi
+script	Goth	Gothic
+script	Gran	Grantha
+script	Grek	Greek
+script	Gujr	Gujarati
+script	Gukh	Gurung Khema
+script	Guru	Gurmukhi
+script	Hanb	Han with Bopomofo
+script	Hang	Hangul
+script	Hani	Han
+script	Hano	Hanunoo
+script	Hans	Simplified Han
+script	Hant	Traditional Han
+script	Hatr	Hatran
+script	Hebr	Hebrew
+script	Hira	Hiragana
+script	Hluw	Anatolian Hieroglyphs
+script	Hmng	Pahawh Hmong
+script	Hmnp	Nyiakeng Puachue Hmong
+script	Hrkt	Japanese syllabaries
+script	Hung	Old Hungarian
+script	Inds	Indus
+script	Ital	Old Italic
+script	Jamo	Jamo
+script	Java	Javanese
+script	Jpan	Japanese
+script	Jurc	Jurchen
+script	Kali	Kayah Li
+script	Kana	Katakana
+script	Kawi	Kawi
+script	Khar	Kharoshthi
+script	Khmr	Khmer
+script	Khoj	Khojki
+script	Kits	Khitan small script
+script	Knda	Kannada
+script	Kore	Korean
+script	Kpel	Kpelle
+script	Krai	Kirat Rai
+script	Kthi	Kaithi
+script	Lana	Lanna
+script	Laoo	Lao
+script	Latf	Fraktur Latin
+script	Latg	Gaelic Latin
+script	Latn	Latin
+script	Lepc	Lepcha
+script	Limb	Limbu
+script	Lina	Linear A
+script	Linb	Linear B
+script	Lisu	Fraser
+script	Loma	Loma
+script	Lyci	Lycian
+script	Lydi	Lydian
+script	Mahj	Mahajani
+script	Maka	Makasar
+script	Mand	Mandaean
+script	Mani	Manichaean
+script	Marc	Marchen
+script	Maya	Mayan hieroglyphs
+script	Medf	Medefaidrin
+script	Mend	Mende
+script	Merc	Meroitic Cursive
+script	Mero	Meroitic
+script	Mlym	Malayalam
+script	Modi	Modi
+script	Mong	Mongolian
+script	Moon	Moon
+script	Mroo	Mro
+script	Mtei	Meitei Mayek
+script	Mult	Multani
+script	Mymr	Myanmar
+script	Nagm	Nag Mundari
+script	Nand	Nandinagari
+script	Narb	Old North Arabian
+script	Nbat	Nabataean
+script	Newa	Newa
+script	Nkgb	Naxi Geba
+script	Nkoo	N’Ko
+script	Nshu	Nüshu
+script	Ogam	Ogham
+script	Olck	Ol Chiki
+script	Onao	Ol Onal
+script	Orkh	Orkhon
+script	Orya	Odia
+script	Osge	Osage
+script	Osma	Osmanya
+script	Ougr	Old Uyghur
+script	Palm	Palmyrene
+script	Pauc	Pau Cin Hau
+script	Perm	Old Permic
+script	Phag	Phags-pa
+script	Phli	Inscriptional Pahlavi
+script	Phlp	Psalter Pahlavi
+script	Phlv	Book Pahlavi
+script	Phnx	Phoenician
+script	Plrd	Pollard Phonetic
+script	Prti	Inscriptional Parthian
+script	Qaag	Zawgyi
+script	Rjng	Rejang
+script	Rohg	Hanifi Rohingya
+script	Roro	Rongorongo
+script	Runr	Runic
+script	Samr	Samaritan
+script	Sara	Sarati
+script	Sarb	Old South Arabian
+script	Saur	Saurashtra
+script	Sgnw	SignWriting
+script	Shaw	Shavian
+script	Shrd	Sharada
+script	Sidd	Siddham
+script	Sind	Khudawadi
+script	Sinh	Sinhala
+script	Sogd	Sogdian
+script	Sogo	Old Sogdian
+script	Sora	Sora Sompeng
+script	Soyo	Soyombo
+script	Sund	Sundanese
+script	Sunu	Sunuwar
+script	Sylo	Syloti Nagri
+script	Syrc	Syriac
+script	Syre	Estrangelo Syriac
+script	Syrj	Western Syriac
+script	Syrn	Eastern Syriac
+script	Tagb	Tagbanwa
+script	Takr	Takri
+script	Tale	Tai Le
+script	Talu	New Tai Lue
+script	Taml	Tamil
+script	Tang	Tangut
+script	Tavt	Tai Viet
+script	Telu	Telugu
+script	Teng	Tengwar
+script	Tfng	Tifinagh
+script	Tglg	Tagalog
+script	Thaa	Thaana
+script	Thai	Thai
+script	Tibt	Tibetan
+script	Tirh	Tirhuta
+script	Tnsa	Tangsa
+script	Todr	Todhri
+script	Toto	Toto
+script	Tutg	Tulu-Tigalari
+script	Ugar	Ugaritic
+script	Vaii	Vai
+script	Visp	Visible Speech
+script	Vith	Vithkuqi
+script	Wara	Varang Kshiti
+script	Wcho	Wancho
+script	Wole	Woleai
+script	Xpeo	Old Persian
+script	Xsux	Sumero-Akkadian Cuneiform
+script	Yezi	Yezidi
+script	Yiii	Yi
+script	Zanb	Zanabazar Square
+script	Zinh	Inherited
+script	Zmth	Mathematical Notation
+script	Zsye	Emoji
+script	Zsym	Symbols
+script	Zxxx	Unwritten
+script	Zyyy	Common
+script	Zzzz	Unknown Script
+currency	ADP	Andorran Peseta
+currency	AED	United Arab Emirates Dirham
+currency	AFA	Afghan Afghani (1927–2002)
+currency	AFN	Afghan Afghani
+currency	ALK	Albanian Lek (1946–1965)
+currency	ALL	Albanian Lek
+currency	AMD	Armenian Dram
+currency	ANG	Netherlands Antillean Guilder
+currency	AOA	Angolan Kwanza
+currency	AOK	Angolan Kwanza (1977–1991)
+currency	AON	Angolan New Kwanza (1990–2000)
+currency	AOR	Angolan Readjusted Kwanza (1995–1999)
+currency	ARA	Argentine Austral
+currency	ARL	Argentine Peso Ley (1970–1983)
+currency	ARM	Argentine Peso (1881–1970)
+currency	ARP	Argentine Peso (1983–1985)
+currency	ARS	Argentine Peso
+currency	ATS	Austrian Schilling
+currency	AUD	Australian Dollar
+currency	AWG	Aruban Florin
+currency	AZM	Azerbaijani Manat (1993–2006)
+currency	AZN	Azerbaijani Manat
+currency	BAD	Bosnia-Herzegovina Dinar (1992–1994)
+currency	BAM	Bosnia-Herzegovina Convertible Mark
+currency	BAN	Bosnia-Herzegovina New Dinar (1994–1997)
+currency	BBD	Barbadian Dollar
+currency	BDT	Bangladeshi Taka
+currency	BEC	Belgian Franc (convertible)
+currency	BEF	Belgian Franc
+currency	BEL	Belgian Franc (financial)
+currency	BGL	Bulgarian Hard Lev
+currency	BGM	Bulgarian Socialist Lev
+currency	BGN	Bulgarian Lev
+currency	BGO	Bulgarian Lev (1879–1952)
+currency	BHD	Bahraini Dinar
+currency	BIF	Burundian Franc
+currency	BMD	Bermudian Dollar	Bermudan Dollar
+currency	BND	Brunei Dollar
+currency	BOB	Bolivian Boliviano
+currency	BOL	Bolivian Boliviano (1863–1963)
+currency	BOP	Bolivian Peso
+currency	BOV	Bolivian Mvdol
+currency	BRB	Brazilian New Cruzeiro (1967–1986)
+currency	BRC	Brazilian Cruzado (1986–1989)
+currency	BRE	Brazilian Cruzeiro (1990–1993)
+currency	BRL	Brazilian Real
+currency	BRN	Brazilian New Cruzado (1989–1990)
+currency	BRR	Brazilian Cruzeiro (1993–1994)
+currency	BRZ	Brazilian Cruzeiro (1942–1967)
+currency	BSD	Bahamian Dollar
+currency	BTN	Bhutanese Ngultrum
+currency	BUK	Burmese Kyat
+currency	BWP	Botswanan Pula
+currency	BYB	Belarusian New Rouble (1994–1999)	Belarusian Ruble (1994–1999)
+currency	BYN	Belarusian Rouble	Belarusian Ruble
+currency	BYR	Belarusian Rouble (2000–2016)	Belarusian Ruble (2000–2016)
+currency	BZD	Belize Dollar
+currency	CAD	Canadian Dollar
+currency	CDF	Congolese Franc
+currency	CHE	WIR Euro
+currency	CHF	Swiss Franc
+currency	CHW	WIR Franc
+currency	CLE	Chilean Escudo
+currency	CLF	Chilean Unit of Account (UF)
+currency	CLP	Chilean Peso
+currency	CNH	Chinese Yuan (offshore)
+currency	CNX	Chinese People’s Bank Dollar
+currency	CNY	Chinese Yuan
+currency	COP	Colombian Peso
+currency	COU	Colombian Real Value Unit
+currency	CRC	Costa Rican Colón
+currency	CSD	Serbian Dinar (2002–2006)
+currency	CSK	Czechoslovak Hard Koruna
+currency	CUC	Cuban Convertible Peso
+currency	CUP	Cuban Peso
+currency	CVE	Cape Verdean Escudo
+currency	CYP	Cypriot Pound
+currency	CZK	Czech Koruna
+currency	DDM	East German Mark
+currency	DEM	German Mark
+currency	DJF	Djiboutian Franc
+currency	DKK	Danish Krone
+currency	DOP	Dominican Peso
+currency	DZD	Algerian Dinar
+currency	ECS	Ecuadorian Sucre
+currency	ECV	Ecuadorian Unit of Constant Value
+currency	EEK	Estonian Kroon
+currency	EGP	Egyptian Pound
+currency	ERN	Eritrean Nakfa
+currency	ESA	Spanish Peseta (A account)
+currency	ESB	Spanish Peseta (convertible account)
+currency	ESP	Spanish Peseta
+currency	ETB	Ethiopian Birr
+currency	EUR	Euro
+currency	FIM	Finnish Markka
+currency	FJD	Fijian Dollar
+currency	FKP	Falkland Islands Pound
+currency	FRF	French Franc
+currency	GBP	British Pound
+currency	GEK	Georgian Kupon Larit
+currency	GEL	Georgian Lari
+currency	GHC	Ghanaian Cedi (1979–2007)
+currency	GHS	Ghanaian Cedi
+currency	GIP	Gibraltar Pound
+currency	GMD	Gambian Dalasi
+currency	GNF	Guinean Franc
+currency	GNS	Guinean Syli
+currency	GQE	Equatorial Guinean Ekwele
+currency	GRD	Greek Drachma
+currency	GTQ	Guatemalan Quetzal
+currency	GWE	Portuguese Guinea Escudo
+currency	GWP	Guinea-Bissau Peso
+currency	GYD	Guyanaese Dollar
+currency	HKD	Hong Kong Dollar
+currency	HNL	Honduran Lempira
+currency	HRD	Croatian Dinar
+currency	HRK	Croatian Kuna
+currency	HTG	Haitian Gourde
+currency	HUF	Hungarian Forint
+currency	IDR	Indonesian Rupiah
+currency	IEP	Irish Pound
+currency	ILP	Israeli Pound
+currency	ILR	Israeli Shekel (1980–1985)
+currency	ILS	Israeli New Shekel
+currency	INR	Indian Rupee
+currency	IQD	Iraqi Dinar
+currency	IRR	Iranian Rial
+currency	ISJ	Icelandic Króna (1918–1981)
+currency	ISK	Icelandic Króna
+currency	ITL	Italian Lira
+currency	JMD	Jamaican Dollar
+currency	JOD	Jordanian Dinar
+currency	JPY	Japanese Yen
+currency	KES	Kenyan Shilling
+currency	KGS	Kyrgystani Som
+currency	KHR	Cambodian Riel
+currency	KMF	Comorian Franc
+currency	KPW	North Korean Won
+currency	KRH	South Korean Hwan (1953–1962)
+currency	KRO	South Korean Won (1945–1953)
+currency	KRW	South Korean Won
+currency	KWD	Kuwaiti Dinar
+currency	KYD	Cayman Islands Dollar
+currency	KZT	Kazakhstani Tenge
+currency	LAK	Laotian Kip
+currency	LBP	Lebanese Pound
+currency	LKR	Sri Lankan Rupee
+currency	LRD	Liberian Dollar
+currency	LSL	Lesotho Loti
+currency	LTL	Lithuanian Litas
+currency	LTT	Lithuanian Talonas
+currency	LUC	Luxembourgian Convertible Franc
+currency	LUF	Luxembourgian Franc
+currency	LUL	Luxembourg Financial Franc
+currency	LVL	Latvian Lats
+currency	LVR	Latvian Rouble	Latvian Ruble
+currency	LYD	Libyan Dinar
+currency	MAD	Moroccan Dirham
+currency	MAF	Moroccan Franc
+currency	MCF	Monegasque Franc
+currency	MDC	Moldovan Cupon
+currency	MDL	Moldovan Leu
+currency	MGA	Malagasy Ariary
+currency	MGF	Malagasy Franc
+currency	MKD	Macedonian Denar
+currency	MKN	Macedonian Denar (1992–1993)
+currency	MLF	Malian Franc
+currency	MMK	Myanmar Kyat
+currency	MNT	Mongolian Tugrik
+currency	MOP	Macanese Pataca
+currency	MRO	Mauritanian Ouguiya (1973–2017)
+currency	MRU	Mauritanian Ouguiya
+currency	MTL	Maltese Lira
+currency	MTP	Maltese Pound
+currency	MUR	Mauritian Rupee
+currency	MVP	Maldivian Rupee (1947–1981)
+currency	MVR	Maldivian Rufiyaa
+currency	MWK	Malawian Kwacha
+currency	MXN	Mexican Peso
+currency	MXP	Mexican Silver Peso (1861–1992)
+currency	MXV	Mexican Investment Unit
+currency	MYR	Malaysian Ringgit
+currency	MZE	Mozambican Escudo
+currency	MZM	Mozambican Metical (1980–2006)
+currency	MZN	Mozambican Metical
+currency	NAD	Namibian Dollar
+currency	NGN	Nigerian Naira
+currency	NIC	Nicaraguan Córdoba (1988–1991)
+currency	NIO	Nicaraguan Córdoba
+currency	NLG	Dutch Guilder
+currency	NOK	Norwegian Krone
+currency	NPR	Nepalese Rupee
+currency	NZD	New Zealand Dollar
+currency	OMR	Omani Rial
+currency	PAB	Panamanian Balboa
+currency	PEI	Peruvian Inti
+currency	PEN	Peruvian Sol
+currency	PES	Peruvian Sol (1863–1965)
+currency	PGK	Papua New Guinean Kina
+currency	PHP	Philippine Peso
+currency	PKR	Pakistani Rupee
+currency	PLN	Polish Zloty
+currency	PLZ	Polish Zloty (1950–1995)
+currency	PTE	Portuguese Escudo
+currency	PYG	Paraguayan Guarani
+currency	QAR	Qatari Riyal
+currency	RHD	Rhodesian Dollar
+currency	ROL	Romanian Leu (1952–2006)
+currency	RON	Romanian Leu
+currency	RSD	Serbian Dinar
+currency	RUB	Russian Rouble	Russian Ruble
+currency	RUR	Russian Rouble (1991–1998)	Russian Ruble (1991–1998)
+currency	RWF	Rwandan Franc
+currency	SAR	Saudi Riyal
+currency	SBD	Solomon Islands Dollar
+currency	SCR	Seychellois Rupee
+currency	SDD	Sudanese Dinar (1992–2007)
+currency	SDG	Sudanese Pound
+currency	SDP	Sudanese Pound (1957–1998)
+currency	SEK	Swedish Krona
+currency	SGD	Singapore Dollar
+currency	SHP	St Helena Pound	St. Helena Pound
+currency	SIT	Slovenian Tolar
+currency	SKK	Slovak Koruna
+currency	SLE	Sierra Leonean Leone
+currency	SLL	Sierra Leonean Leone (1964—2022)
+currency	SOS	Somali Shilling
+currency	SRD	Surinamese Dollar
+currency	SRG	Surinamese Guilder
+currency	SSP	South Sudanese Pound
+currency	STD	São Tomé & Príncipe Dobra (1977–2017)
+currency	STN	São Tomé & Príncipe Dobra
+currency	SUR	Soviet Rouble
+currency	SVC	Salvadoran Colón
+currency	SYP	Syrian Pound
+currency	SZL	Swazi Lilangeni
+currency	THB	Thai Baht
+currency	TJR	Tajikistani Rouble	Tajikistani Ruble
+currency	TJS	Tajikistani Somoni
+currency	TMM	Turkmenistani Manat (1993–2009)
+currency	TMT	Turkmenistani Manat
+currency	TND	Tunisian Dinar
+currency	TOP	Tongan Paʻanga
+currency	TPE	Timorese Escudo
+currency	TRL	Turkish Lira (1922–2005)
+currency	TRY	Turkish Lira
+currency	TTD	Trinidad & Tobago Dollar
+currency	TWD	New Taiwan Dollar
+currency	TZS	Tanzanian Shilling
+currency	UAH	Ukrainian Hryvnia
+currency	UAK	Ukrainian Karbovanets
+currency	UGS	Ugandan Shilling (1966–1987)
+currency	UGX	Ugandan Shilling
+currency	USD	US Dollar
+currency	USN	US Dollar (Next day)
+currency	USS	US Dollar (Same day)
+currency	UYI	Uruguayan Peso (Indexed Units)
+currency	UYP	Uruguayan Peso (1975–1993)
+currency	UYU	Uruguayan Peso
+currency	UYW	Uruguayan Nominal Wage Index Unit
+currency	UZS	Uzbekistani Som
+currency	VEB	Venezuelan Bolívar (1871–2008)
+currency	VED	Bolívar Soberano
+currency	VEF	Venezuelan Bolívar (2008–2018)
+currency	VES	Venezuelan Bolívar
+currency	VND	Vietnamese Dong
+currency	VNN	Vietnamese Dong (1978–1985)
+currency	VUV	Vanuatu Vatu
+currency	WST	Samoan Tala
+currency	XAF	Central African CFA Franc
+currency	XAG	Silver
+currency	XAU	Gold
+currency	XBA	European Composite Unit
+currency	XBB	European Monetary Unit
+currency	XBC	European Unit of Account (XBC)
+currency	XBD	European Unit of Account (XBD)
+currency	XCD	East Caribbean Dollar
+currency	XCG	Caribbean guilder
+currency	XDR	Special Drawing Rights
+currency	XEU	European Currency Unit
+currency	XFO	French Gold Franc
+currency	XFU	French UIC-Franc
+currency	XOF	West African CFA Franc
+currency	XPD	Palladium
+currency	XPF	CFP Franc
+currency	XPT	Platinum
+currency	XRE	RINET Funds
+currency	XSU	Sucre
+currency	XTS	Testing Currency Code
+currency	XUA	ADB Unit of Account
+currency	XXX	Unknown Currency
+currency	YDD	Yemeni Dinar
+currency	YER	Yemeni Rial
+currency	YUD	Yugoslavian Hard Dinar (1966–1990)
+currency	YUM	Yugoslavian New Dinar (1994–2002)
+currency	YUN	Yugoslavian Convertible Dinar (1990–1992)
+currency	YUR	Yugoslavian Reformed Dinar (1992–1993)
+currency	ZAL	South African Rand (financial)
+currency	ZAR	South African Rand
+currency	ZMK	Zambian Kwacha (1968–2012)
+currency	ZMW	Zambian Kwacha
+currency	ZRN	Zairean New Zaire (1993–1998)
+currency	ZRZ	Zairean Zaire (1971–1993)
+currency	ZWD	Zimbabwean Dollar (1980–2008)
+currency	ZWG	Zimbabwean Gold
+currency	ZWL	Zimbabwean Dollar (2009–2024)
+currency	ZWR	Zimbabwean Dollar (2008)

@@ -20,8 +20,6 @@ LoomBridgeAnswer loom_page_vectors(uint64_t id);
 LoomBridgeAnswer loom_page_accessibility_action(uint64_t id, uint64_t revision, uint32_t row, uint32_t action, const uint8_t *_Nonnull input, size_t length);
 LoomBridgeAnswer loom_page_accessibility(uint64_t id);
 LoomBridgeAnswer loom_page_told(uint64_t id, bool sensitive, double x, double y, double width, double height);
-uint64_t loom_page_told_place(uint64_t id, uint64_t identity);
-bool loom_page_follow_told(uint64_t id, uint64_t identity, bool named, uint32_t index);
 LoomBridgeAnswer loom_page_speech(uint64_t id, uint32_t frame, double time, bool covered);
 bool loom_page_announce(uint64_t id, const uint8_t *_Nonnull text, size_t length);
 LoomBridgeAnswer loom_page_observe(uint64_t id, const uint8_t *_Nonnull request, size_t length);

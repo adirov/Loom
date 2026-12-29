@@ -11,7 +11,7 @@ use loom_runtime::{
         engine::TextAnswer,
         page::{TextHost, TextItem},
     },
-    model::{SlotId, Trust, Value},
+    model::{Frame, SlotId, Trust, Value},
     page::{Page, Surface},
     session::{Event, Input},
     values::Values,
@@ -19,6 +19,7 @@ use loom_runtime::{
 
 const BOUND: &str = include_str!("fixtures/chart-input.txt");
 const FREE: &str = include_str!("fixtures/chart-input-free.txt");
+const SERIES: SlotId = SlotId(1);
 const KIND: SlotId = SlotId(2);
 const OPTIONS: SlotId = SlotId(3);
 const RANGE: SlotId = SlotId(4);
@@ -130,6 +131,16 @@ impl<'a> Charts<'a> {
         self.hear();
     }
 
+    fn bubble(&mut self, point: Point) -> Vec<String> {
+        self.touch(Touch::Hover { point, leave_local: None, content_changed: false });
+        let shown = self.page.snapshot().unwrap();
+        let scene = shown.display.drawing().unwrap();
+        let chart = scene.commands.iter().find_map(|c| c.chart(shown.session, shown.layout).unwrap()).unwrap();
+        let bounds = Frame { x: 0., y: 0., width: 400., height: 250. };
+        let overlay = chart.stroke_chart(bounds, 2., false).unwrap().unwrap().overlay.unwrap();
+        overlay.tooltip.unwrap().tooltip.rows.into_iter().map(|row| row.label + " " + &row.value).collect()
+    }
+
     fn state(&self, slot: SlotId) -> String {
         let shown = self.page.snapshot().unwrap();
         text(shown.session.values(), shown.session.state()[slot.0 as usize])
@@ -222,6 +233,36 @@ fn a_click_on_a_chip_hides_its_series_but_never_the_last() {
     charts.up(LEFT);
     charts.click(Point { x: 300., y: 313. });
     assert!(charts.calls().is_empty());
+}
+
+#[test]
+fn the_bubble_names_the_series_instead_of_their_ids() {
+    let data = bytes(BOUND);
+    let mut charts = Charts::open(&data, &[]);
+    assert_eq!(charts.bubble(MIDDLE), ["Joined 30", "Left 15"]);
+    charts.click(JOINED);
+    assert_eq!(charts.calls(), ["visible [y1]"]);
+    assert_eq!(charts.bubble(MIDDLE), ["Left 15"]);
+    let mut percent = Charts::open(&data, &[(KIND, Input::Text("percent"))]);
+    assert_eq!(percent.bubble(MIDDLE), ["Joined 30", "Left 15"]);
+    let mut pie = Charts::open(&data, &[(KIND, Input::Text("pie"))]);
+    assert_eq!(pie.bubble(Point { x: 170., y: 130. }), ["Joined 150"]);
+    assert_eq!(pie.bubble(Point { x: 230., y: 130. }), ["Left 75"]);
+}
+
+#[test]
+fn a_hidden_series_stays_hidden_under_a_new_name() {
+    let data = bytes(FREE);
+    let mut charts = Charts::open(&data, &[]);
+    charts.click(JOINED);
+    assert_eq!(charts.calls(), ["visible [y1]"]);
+    let values = [10., 20., 30., 40., 50.].map(Input::Double);
+    let named = |id, name| [("id", Input::Text(id)), ("name", Input::Text(name)), ("values", Input::List(&values))];
+    for (ids, seen) in [(["y0", "y1"], vec!["Gone 30"]), (["y2", "y1"], vec!["Came 30", "Gone 30"])] {
+        let series = [named(ids[0], "Came"), named(ids[1], "Gone")];
+        charts.set(SERIES, Input::List(&[Input::Record(&series[0]), Input::Record(&series[1])]));
+        assert_eq!(charts.bubble(MIDDLE), seen);
+    }
 }
 
 #[test]

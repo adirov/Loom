@@ -49,7 +49,7 @@ impl Jobs {
         match event {
             Event::Accepted(serial, handle) => {
                 let Some(id) = self.asked.remove(serial) else { return Vec::new() };
-                let early = self.early.contains(handle);
+                let early = self.early.iter().position(|entry| entry == handle).map(|index| self.early.swap_remove(index)).is_some();
                 if !early {
                     self.running.insert(*handle, id);
                 }
@@ -192,6 +192,18 @@ mod tests {
         assert!(jobs.early.is_empty() && jobs.running.is_empty());
         assert!(jobs.receive(&Event::Finished(77)).is_empty());
         assert!(jobs.early.is_empty());
+    }
+
+    #[test]
+    fn an_early_finish_is_consumed_once_when_accepted() {
+        let mut jobs = asked(&[(5, 1), (6, 2)]);
+        assert!(jobs.receive(&Event::Finished(40)).is_empty());
+        assert_eq!(jobs.receive(&Event::Accepted(serial(5), 40)), [1]);
+        assert!(jobs.early.is_empty() && jobs.running.is_empty());
+        assert!(jobs.receive(&Event::Accepted(serial(6), 40)).is_empty());
+        assert_eq!(jobs.running.get(&40), Some(&2));
+        assert_eq!(jobs.cancel(2), Some(40));
+        assert!(jobs.running.is_empty());
     }
 
     #[test]

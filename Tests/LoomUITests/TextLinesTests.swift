@@ -139,8 +139,8 @@ final class TextLinesTests: XCTestCase {
             let expected = try XCTUnwrap(ReferenceCaption.make(text, width: 560, height: 72))
             for (line, origin) in zip(expected.texts, expected.origins) {
                 let element = try XCTUnwrap(view.element(id: "line-" + line))
-                let box = try XCTUnwrap(element.textLayout as? TextBox), start = try XCTUnwrap(box.origins.first)
-                let frame = view.drawnFrameInRoot(element)
+                let box = try XCTUnwrap(view.textBox(element)), start = try XCTUnwrap(box.origins.first)
+                let frame = try XCTUnwrap(view.rustPage?.rect(of: element.style.id, skipHidden: true))
                 XCTAssertEqual(frame.minX + start.x, origin.x, accuracy: 0.01, line)
                 XCTAssertEqual(frame.minY + start.y, origin.y, accuracy: 0.01, line)
             }

@@ -35,16 +35,26 @@ def prepare_steps(recorder, page, bundle, actions):
     return steps
 
 
-def check_missing_call(recorder, session, folder, page, env):
+def check_call_changes(recorder, folder, page, mismatch):
     source = page.read_text(encoding="utf-8")
-    page.write_text(source.replace('; api.note("next", count)', ''), encoding="utf-8")
-    modified = folder / "missing-call"
-    subprocess.run([recorder, "prepare", page, modified], check=True)
-    result = dict(bundle=str(modified))
-    (modified / "steps").write_bytes((folder / "bundle" / "steps").read_bytes())
-    compare(session, folder, result, env)
-    if result.get("step") != 1 or not result.get("issue", "").startswith("state.receipts "):
-        raise ValueError(f"expected a missing call at step 1: {result}")
+
+    def changed(name, replacement):
+        page.write_text(source.replace('; api.note("next", count)', replacement), encoding="utf-8")
+        modified = folder / name
+        subprocess.run([recorder, "prepare", page, modified], check=True)
+        (modified / "steps").write_bytes((folder / "bundle" / "steps").read_bytes())
+        result = mismatch(modified)
+        if result is None:
+            raise ValueError(f"{name}: changed page matched the recording")
+        return result
+
+    missing = changed("missing-call", "")
+    if missing["step"] != 1 or not missing["issue"].startswith("state.receipts "):
+        raise ValueError(f"expected a missing call at step 1: {missing}")
+    argument = changed("changed-argument", '; api.note("next", count + 1)')
+    if (argument["step"] != 1 or argument["channel"] != "calls"
+            or any(argument[key] != argument["steps"] for key in ("state", "frame", "display", "access"))):
+        raise ValueError(f"expected only the call argument to differ at step 1: {argument}")
 
 
 def check(generator, recorder, session, seed):
@@ -53,19 +63,24 @@ def check(generator, recorder, session, seed):
         page, scenario = fixture(generator, folder / "source", seed)
         bundle = folder / "bundle"
         steps = prepare_steps(recorder, page, bundle, scenario["actions"])
-        result = dict(page=str(page), bundle=str(bundle))
-        prepare(recorder, result, folder, folder / "telegram/profile")
+        prepare(recorder, dict(page=str(page), bundle=str(bundle)), folder, folder / "telegram/profile")
         env = host_environment(recorder, bundle, folder)
-        compare(session, folder, result, env)
-        if result["steps"] != steps:
-            raise ValueError(f"seed {seed}: expected {steps} checkpoints, got {result['steps']}")
-        if result["state"] != steps or result["frame"] != steps:
+
+        def mismatch(candidate):
+            result = dict(bundle=str(candidate))
+            compare(session, folder, result, env)
+            if result["steps"] != steps:
+                raise ValueError(f"seed {seed}: expected {steps} checkpoints, got {result['steps']}")
+            return None if result["same"] else result
+
+        result = mismatch(bundle)
+        if result is not None:
             print(json.dumps(dict(seed=seed, page=page.read_text(encoding="utf-8"), scenario=scenario,
                                   step=result["step"], channel=result["channel"], issue=result["issue"]),
                              ensure_ascii=False), flush=True)
             return False
         if seed == 1:
-            check_missing_call(recorder, session, folder, page, env)
+            check_call_changes(recorder, folder, page, mismatch)
         return True
 
 

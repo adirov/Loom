@@ -25,7 +25,7 @@ final class OrderedListSnapshotTests: XCTestCase {
         let runtime = LoomRuntime(document: document, initialState: ["rows": rows(initial)], trust: .app)
         for snapshot in [edited, moved, initial] {
             let expected = rows(snapshot)
-            runtime.setKeyedListSnapshot("rows", expected)
+            runtime.set("rows", expected)
             _ = runtime.flush()
             XCTAssertEqual(runtime.value(of: "rows"), expected)
         }

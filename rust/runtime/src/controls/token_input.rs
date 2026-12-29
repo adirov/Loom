@@ -420,6 +420,7 @@ pub(super) fn route(
     walk: &mut HitWalk,
     input: &TimedInput<'_>,
     changes: &mut Vec<Change>,
+    host_keeps_focus: bool,
 ) -> Result<bool> {
     match input.event {
         Input::Press { point } | Input::ClickPress { point, .. } => {
@@ -434,7 +435,7 @@ pub(super) fn route(
                 return Ok(false);
             }
             if let Some((token, clear)) = page.token_at(session, hit.instance, hit.point)? {
-                let keeps_focus = target.declines_focus && page.active_field(hit.instance).is_none();
+                let keeps_focus = host_keeps_focus || target.declines_focus && page.active_field(hit.instance).is_none();
                 page.tokens.held = Some(Held { field: target.identity, token, clear, keeps_focus });
                 changes.push(Change::Consumed);
                 return Ok(true);

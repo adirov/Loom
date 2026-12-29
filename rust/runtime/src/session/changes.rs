@@ -51,10 +51,34 @@ pub(super) fn identical(values: Values<'_>, a: Value, b: Value, remaining: &mut 
         }
         (Value::Record(x), Value::Record(y)) if x != y => {
             let (x, y) = (values.record(x).ok()?, values.record(y).ok()?);
-            x.0 == y.0 && all_identical(values, x.1, y.1, remaining)?
+            same_keys(values, x.0, y.0, remaining)? && all_identical(values, x.1, y.1, remaining)?
         }
         _ => a == b,
     })
+}
+
+fn same_keys(
+    values: Values<'_>,
+    a: &[StringId],
+    b: &[StringId],
+    remaining: &mut usize,
+) -> Option<bool> {
+    if std::ptr::eq(a.as_ptr(), b.as_ptr()) && a.len() == b.len() || a == b {
+        return Some(true);
+    }
+    if a.len() != b.len() {
+        return Some(false);
+    }
+    for (&ka, &kb) in a.iter().zip(b) {
+        if ka != kb {
+            let (sa, sb) = (values.key(ka).ok()?, values.key(kb).ok()?);
+            if sa != sb {
+                return Some(false);
+            }
+            *remaining = remaining.checked_sub(sa.len())?;
+        }
+    }
+    Some(true)
 }
 
 fn all_identical(

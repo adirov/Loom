@@ -844,6 +844,25 @@ final class LayerStageTests: LayerWindowTestCase {
         }
     }
 
+    func testADeclinedPageDrawsInSwiftWithItsHostedViewInPlace() throws {
+        hold(RustHostedPage.isOn, true) { RustHostedPage.isOn = $0 }
+        hold(Screen.rustPage, { _, _, _, _ in throw CancellationError() }) { Screen.rustPage = $0 }
+        let source = """
+        ZStack(alignment: .topLeading) {
+            Rect().fill("#00ff00").fillWidth().fillHeight()
+            Media("card").frame(width: 80, height: 60).margin(leading: 20, top: 20).id("card")
+            Rect().fill("#ff0000").frame(width: 80, height: 20).margin(leading: 20, top: 20).aboveNatives()
+        }.fillWidth().fillHeight()
+        """
+        let card = LoomHostView(frame: .zero)
+        card.backgroundColor = .loomSRGB(red: 0, green: 0, blue: 1, alpha: 1)
+        let parent = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(origin: .zero, size: size), media: { _, _ in LoomViewSlot(card) }, trust: .app)
+        try show(parent)
+        XCTAssertEqual((parent.surface as? Screen)?.fallbackReason, "host could not prepare page")
+        XCTAssertEqual(card.frame, CGRect(x: 20, y: 20, width: 80, height: 60))
+        XCTAssertEqual(try colors([(60, 25), (60, 60), (200, 100)]), ["red", "blue", "green"])
+    }
+
     func testARustPageDrawsEveryLayerOfTheApp() throws {
         hold(RustHostedPage.isOn, true) { RustHostedPage.isOn = $0 }
         let red = LoomPixelImage(width: 1, height: 1, bytesPerRow: 4, pixels: [0, 0, 255, 255]), beside = "Rect().fill(\"#00ff00\").frame(width: 40, height: 40)"
@@ -1312,5 +1331,33 @@ final class LayerStageTests: LayerWindowTestCase {
         XCTAssertEqual(press(100) { view.applyKeyframes(still(["maskWidth": 100]), LoomKeyframeMirrorOptions(maximumDuration: 60, maximumRepeats: 1), completion: nil) }, 1)
         XCTAssertEqual(press(10) {}, 2, "a mask doesn't change what a press hits")
         XCTAssertEqual(press(100) { view.removeKeyframes() }, 3)
+    }
+
+    func testHostedLayersReturnAfterScrollingPastThem() throws {
+        hold(RustHostedPage.isOn, true) { RustHostedPage.isOn = $0 }
+        let source = """
+        ScrollView {
+            List(spacing: 0) {
+                for i in range(40) key i {
+                    if i < 2 { Media("film:\\(i)").frame(width: 40, height: 80) } else { Rect().fill("#cccccc").frame(width: 40, height: 80) }
+                }
+            }
+        }.fillWidth().fillHeight().id("list")
+        """
+        let red = try redPicture()
+        let page = try page(source) { _ in
+            let film = LoomHostedArtwork()
+            film.layer.contents = red
+            return film
+        }
+        try show(page)
+        XCTAssertTrue((page.surface as? Screen)?.drawsRustPage == true)
+        XCTAssertEqual(page.mountedLayers.count, 2)
+        for _ in 0 ..< 20 { scroll(200, 150, 0, -100, true) }
+        draw()
+        XCTAssertEqual(page.mountedLayers.count, 0)
+        for _ in 0 ..< 20 { scroll(200, 150, 0, 100, true) }
+        draw()
+        XCTAssertEqual(page.mountedLayers.count, 2)
     }
 }

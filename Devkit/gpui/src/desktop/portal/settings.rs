@@ -4,6 +4,8 @@ use zbus::{message::Message, zvariant::Value};
 
 pub const INTERFACE: &str = "org.freedesktop.portal.Settings";
 pub const NAMESPACE: &str = "org.freedesktop.appearance";
+pub const GNOME: &str = "org.gnome.desktop.interface";
+const PRIMARY_PASTE: &str = "gtk-enable-primary-paste";
 const COLOR_SCHEME: &str = "color-scheme";
 const ACCENT: &str = "accent-color";
 const REDUCED_MOTION: &str = "reduced-motion";
@@ -57,12 +59,25 @@ pub fn read(message: &Message) -> Option<LoomPortalAppearance> {
     })
 }
 
+pub fn primary_paste(message: &Message) -> bool {
+    let body = message.body();
+    if body.data().len() > BODY_LIMIT {
+        return true;
+    }
+    let namespaces = body.deserialize::<HashMap<&str, HashMap<&str, Value>>>().ok();
+    namespaces.as_ref().and_then(|all| all.get(GNOME)?.get(PRIMARY_PASTE)) != Some(&Value::Bool(false))
+}
+
 pub fn changed(message: &Message) -> bool {
     let body = message.body();
     body.data().len() <= BODY_LIMIT
         && body
             .deserialize::<(&str, &str, Value)>()
-            .is_ok_and(|(namespace, key, _)| namespace == NAMESPACE && [COLOR_SCHEME, ACCENT, REDUCED_MOTION, CONTRAST].contains(&key))
+            .is_ok_and(|(namespace, key, _)| match namespace {
+                NAMESPACE => [COLOR_SCHEME, ACCENT, REDUCED_MOTION, CONTRAST].contains(&key),
+                GNOME => key == PRIMARY_PASTE,
+                _ => false,
+            })
 }
 
 #[cfg(test)]
@@ -145,6 +160,16 @@ mod tests {
         assert_eq!(read(&message(&1u32)), None);
         assert_eq!(read(&message(&HashMap::from([(NAMESPACE, "dark")]))), None);
         assert_eq!(settings([("color-scheme", Value::from(1u32)), ("other", Value::from("a".repeat(BODY_LIMIT)))]), None);
+    }
+
+    #[test]
+    fn primary_paste_is_off_only_when_the_desktop_says_so() {
+        let paste = |value: Value<'_>| primary_paste(&message(&HashMap::from([(GNOME, HashMap::from([(PRIMARY_PASTE, value)]))])));
+        assert!(!paste(Value::from(false)));
+        assert!(paste(Value::from(true)));
+        assert!(paste(Value::from(0u32)));
+        assert!(primary_paste(&message(&HashMap::<&str, HashMap<&str, Value>>::new())));
+        assert!(changed(&message(&(GNOME, PRIMARY_PASTE, Value::from(false)))));
     }
 
     #[test]

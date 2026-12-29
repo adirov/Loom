@@ -7,10 +7,10 @@ use super::{
 use crate::desktop::text::{self, LoomTextGlyph};
 use loom_render::{
     page_font::PageFont,
-    page_text::{TextRequest, requested_alone},
+    page_text::{FieldLines, TextRequest, requested_alone},
     runtime::Theme,
     text::{
-        EvaluatedProperty, TextCluster, TextFacts, TextQuery, TextRow, Value, Values, characters, plain_text, span_text,
+        EvaluatedProperty, TextCluster, TextFacts, TextFont, TextFrame, TextQuery, TextRow, Value, Values, characters, plain_text, span_text,
     },
 };
 
@@ -136,6 +136,12 @@ impl<'a> Look<'a> {
 fn facts(query: &TextQuery<'_>) -> Result<TextFacts, Error> {
     let values = query.values;
     let look = Look::new(values, query.font)?;
+    if query.name == "text.font" {
+        let metrics = look.face(values)?.0.metrics()?;
+        let [ascent, descent, cap_height, x_height] =
+            [metrics.ascent, metrics.descent, metrics.cap_height, metrics.x_height].map(f64::from);
+        return Ok(TextFacts::Font(TextFont { ascent, descent, cap_height, x_height }));
+    }
     let is_rendered = values.truth(look.field("rendered")).map_err(|_| Error::Index)?;
     let has_own_runs = match query.name {
         "text.drawingSize" => false,
@@ -144,18 +150,21 @@ fn facts(query: &TextQuery<'_>) -> Result<TextFacts, Error> {
     };
     let mut properties = look.properties();
     let cut = match look.field("truncation") {
-        Value::String(name) if query.name != "text.lines" => Cut::named(values.string(name).map_err(|_| Error::Index)?),
+        Value::String(name) if !matches!(query.name, "text.lines" | "text.containerSize") => Cut::named(values.string(name).map_err(|_| Error::Index)?),
         _ => Cut::End,
     };
     let is_one_line = matches!(cut, Cut::Middle | Cut::Start);
-    if matches!(query.name, "text.lines" | "text.drawingSize") {
+    if matches!(query.name, "text.lines" | "text.drawingSize" | "text.containerSize") {
         properties.retain(|p| p.key != TRUNCATION);
     }
-    let (text, spans) = match query.text {
+    let (mut text, spans) = match query.text {
         spans @ (Value::List(_) | Value::Spans(_)) => (plain_text(values, spans).map_err(|_| Error::Index)?, spans),
         text => (values.text(text).map_err(|_| Error::Index)?, Value::Null),
     };
-    if text.is_empty() {
+    let is_empty = text.is_empty();
+    if is_empty && query.name == "text.containerSize" {
+        text.push('x');
+    } else if is_empty {
         return Ok(match query.name {
             "text.lines" => TextFacts::Rows(Vec::new()),
             "text.clusters" => TextFacts::Clusters(Vec::new()),
@@ -203,6 +212,10 @@ fn facts(query: &TextQuery<'_>) -> Result<TextFacts, Error> {
         )?;
         Reader { laid: &laid, text: &request.text, request: Some(&request), is_one_line }.facts(query)
     })?
+    .map(|facts| match facts {
+        TextFacts::Size([_, height], lines) if is_empty => TextFacts::Size([0., height], lines),
+        facts => facts,
+    })
 }
 
 struct Shape<'a> {
@@ -228,6 +241,11 @@ impl<'a> Reader<'a> {
         Ok(match query.name {
             "text.lines" => TextFacts::Rows(self.rows(&widths)),
             "text.clusters" => TextFacts::Clusters(self.clusters()?),
+            "text.frames" => TextFacts::Frames(self.frames(&widths, query.line_limit)?),
+            "text.containerSize" => {
+                let [ascent, descent] = self.extents()?;
+                TextFacts::Size([widths.into_iter().fold(0., f64::max), count as f64 * (ascent + descent).ceil()], count as i64)
+            }
             "text.drawingSize" if self.laid.quotes.is_none() => {
                 let widest = self.clusters()?.iter().map(|cluster| cluster.edges[1]).fold(0., f64::max);
                 let count = if self.is_one_line { 1 } else { count };
@@ -244,6 +262,31 @@ impl<'a> Reader<'a> {
                 TextFacts::Size(size, count as i64)
             }
         })
+    }
+
+    fn extents(&self) -> Result<[f64; 2], Error> {
+        let metrics = self.laid.font.metrics()?;
+        Ok([metrics.ascent, metrics.descent].map(f64::from))
+    }
+
+    fn frames(&self, widths: &[f64], line_limit: i64) -> Result<Vec<TextFrame>, Error> {
+        let [ascent, descent] = self.extents()?;
+        let clusters = self.clusters()?;
+        let starts = self.laid.rows.iter().map(|row| row.bytes.start);
+        let paragraphs = FieldLines::paragraph_directions(self.text, starts).zip(self.pieces());
+        let rows = self.baselines().into_iter().zip(widths).zip(paragraphs).enumerate();
+        Ok(rows
+            .map(|(line, ((y, &width), (reads_right_to_left, (_, text))))| {
+                let mut row = clusters.iter().filter(|cluster| cluster.line == line).map(|cluster| cluster.is_backwards);
+                let is_last_allowed = line_limit == line as i64 + 1;
+                let ends_in_space = !text.trim_end().is_empty()
+                    && text.ends_with(char::is_whitespace)
+                    && (self.cut().is_none() || line + 1 < widths.len());
+                let is_right_to_left = reads_right_to_left && ends_in_space
+                    || if is_last_allowed { row.any(|is| is) } else { row.next() == Some(true) };
+                TextFrame { y, width, height: (ascent + descent).floor(), is_right_to_left }
+            })
+            .collect())
     }
 
     fn baselines(&self) -> Vec<f64> {
@@ -330,8 +373,7 @@ impl<'a> Reader<'a> {
 
     fn clusters(&self) -> Result<Vec<TextCluster>, Error> {
         let baselines = self.baselines();
-        let metrics = self.laid.font.metrics()?;
-        let [ascent, descent] = [metrics.ascent, metrics.descent].map(f64::from);
+        let [ascent, descent] = self.extents()?;
         let pieces = self.pieces();
         let (mut clusters, mut unit) = (Vec::new(), 0);
         for (line, &piece) in pieces.iter().enumerate() {

@@ -242,6 +242,43 @@ fn a_shot_needs_no_pictures_and_views_of_the_app_and_a_comparison_refuses_the_pa
 }
 
 #[test]
+fn a_shot_needs_no_pictures_of_the_app_on_a_3d_panel_and_in_a_shader() {
+    use loom_render::{scene_drawing::SceneDrawing, software::paint_on_background};
+    let hex = include_str!("tests/fixtures/stand-ins.txt").trim_end();
+    let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let _guard = media::tests::exclusive();
+    for scale in [1f32, 2.] {
+        let size = Size { width: 40., height: 120. };
+        let mut surface = PageSurface { viewport: size, ..Default::default() };
+        surface.grid.backing = scale.into();
+        let mut host = DesktopMeasurer::new(scale.into());
+        host.proof(false);
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
+        let snapshot = page.snapshot().unwrap();
+        let refused = NativePage::default().proof_scene(&snapshot).err().unwrap();
+        assert!(refused.starts_with("picture icon.") && refused.ends_with(": Resource"), "{refused}");
+        let image = with_glyphs(|glyphs| {
+            let mut native = NativePage::default();
+            let prepared = native.shot_scene(&snapshot).unwrap();
+            let runtime = prepared.frame();
+            let bounds = Frame { width: size.width, height: size.height, ..Default::default() };
+            let drawing = SceneDrawing::new(snapshot.display.drawing().unwrap(), bounds, runtime.resources, snapshot.display).unwrap();
+            let screen = Surface { width: 40., height: 120., scale, effects: true };
+            paint_on_background(screen, drawing.list(), drawing.frame(runtime), glyphs, &DesktopPictures, None).unwrap()
+        });
+        let pixels = image.bgra().as_chunks::<4>().0;
+        let side = |points: f32| (points * scale) as usize;
+        let pixel = |x: f32, y: f32| pixels[side(y) * side(40.) + side(x)];
+        for top in [0., 40., 80.] {
+            let dot = [(20., 20.), (10., 20.), (30., 20.), (20., 10.), (20., 30.)].map(|(x, y)| pixel(x, top + y));
+            assert!(dot.iter().all(|p| *p == dot[0] && p[3] == 255 && p[0] > p[2]), "{scale} {top} {dot:?}");
+            let around = [(4., 20.), (36., 20.), (20., 4.), (20., 36.), (10., 10.), (30., 30.)].map(|(x, y)| pixel(x, top + y));
+            assert_eq!(around, [[0; 4]; 6], "{scale} {top}");
+        }
+    }
+}
+
+#[test]
 fn a_page_of_particles_has_the_pixels_of_the_window() {
     use loom_render::{runtime::Grid, scene_drawing::SceneDrawing, software::paint_with_pictures};
     let sparks = concat!(
@@ -926,7 +963,54 @@ fn a_page_measures_text_itself_with_the_letters_of_its_layout() {
         let last = clusters.last().unwrap();
         assert_eq!((last.text.as_str(), last.index), ("…", None));
         assert!(last.edges[1] < width);
+        let TextFacts::Font(font) = ask("text.font", Value::Int(20), f64::INFINITY, 0) else { panic!() };
+        assert!(0. < font.x_height && font.x_height < font.cap_height && font.cap_height < font.ascent && font.descent > 0.);
+        let TextFacts::Font(base) = ask("text.font", Value::Null, f64::INFINITY, 0) else { panic!() };
+        let line = base.ascent + base.descent;
+        let TextFacts::Size(room, 2) = ask("text.containerSize", Value::Null, width - 1., 0) else { panic!() };
+        assert_eq!(room, [narrower, 2. * line.ceil()]);
+        let query = TextQuery { name: "text.containerSize", text: Value::Null, font: Value::Null, max_width: 90., line_limit: 0, values };
+        let Some(TextFacts::Size(empty, 1)) = host.text_queries().unwrap()(&query) else { panic!() };
+        assert_eq!(empty, [0., line.ceil()]);
+        let TextFacts::Frames(frames) = ask("text.frames", Value::Null, width - 1., 0) else { panic!() };
+        let widths: Vec<_> = frames.iter().map(|frame| frame.width).collect();
+        assert_eq!(widths, rows.iter().map(|row| row.width).collect::<Vec<_>>());
+        assert!(frames.iter().all(|frame| frame.height == line.floor() && !frame.is_right_to_left));
+        assert_eq!((frames[0].y, frames[1].y - frames[0].y), (rows[0].baseline, height));
     });
+}
+
+#[test]
+fn frames_of_a_page_text_tell_lines_that_read_from_right_to_left() {
+    use loom_render::text::{TextFacts, TextQuery, Value};
+    let cases = [
+        ("Hello there", vec![false], vec![false]),
+        ("ab שלום", vec![false], vec![true]),
+        ("שלום ab", vec![false], vec![true]),
+        ("שלום\nab", vec![true, false], vec![true]),
+        ("שלום\n\na", vec![true, false, false], vec![true]),
+        ("של ab\n123", vec![true, false], vec![true]),
+    ];
+    for (words, starts, first) in cases {
+        let mut bytes = greeting();
+        let place = bytes.windows(11).position(|part| part == b"Hello there").unwrap();
+        bytes[place..place + 11].copy_from_slice(words.as_bytes());
+        with_glyphs(|_| {
+            let mut host = DesktopMeasurer::new(1.);
+            let surface = PageSurface { viewport: Size { width: 400., height: 100. }, ..Default::default() };
+            let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
+            let snapshot = page.snapshot().unwrap();
+            let values = snapshot.session.values();
+            let mut texts = snapshot.session.properties().iter().map(|p| p.value);
+            let text = texts.find(|&value| matches!(value, Value::String(id) if values.string(id) == Ok(words))).unwrap();
+            let reads = |line_limit| {
+                let query = TextQuery { name: "text.frames", text, font: Value::Null, max_width: f64::INFINITY, line_limit, values };
+                let Some(TextFacts::Frames(frames)) = host.text_queries().unwrap()(&query) else { panic!() };
+                frames.iter().map(|frame| frame.is_right_to_left).collect::<Vec<_>>()
+            };
+            assert_eq!((reads(0), reads(1), reads(9)), (starts.clone(), first, starts), "{words:?}");
+        });
+    }
 }
 
 #[test]
@@ -4986,12 +5070,11 @@ fn each_field_tells_its_text_and_the_edited_one_its_places() {
     }
     let mut dots = TextEdit::new("••••", 0, false);
     dots.select(0, 4);
-    for name in ["Secure", "Secret"] {
-        for edit in [None, Some(&dots)] {
-            let (told, unseen, _) = told(name, edit);
-            assert!(told.is_none() && unseen.is_none(), "{name}");
-        }
+    for edit in [None, Some(&dots)] {
+        let (told, unseen, _) = told("Secure", edit);
+        assert!(told.is_none() && unseen.is_none());
     }
+    assert!(page.snapshot().unwrap().access.iter().all(|node| node.label != "Secret"));
 }
 
 #[test]
@@ -6179,5 +6262,104 @@ fn a_leaving_rows_opacity_covers_the_part_scrolled_into_view() {
                 }
             }
         }
+    }
+}
+
+fn taken_ask() -> (u32, u64, Vec<u8>) {
+    let mut key = [0u8; 16];
+    let ask = media::frame_pictures::loom_frames_take_ask(key.as_mut_slice().into());
+    (ask.kind, ask.request, key[..ask.key_length as usize].to_vec())
+}
+
+fn shown_frames(players: &mut resources::MediaPlayers, is_shown: bool) -> u32 {
+    players.begin(0., true, [7].into_iter());
+    let image = is_shown.then(|| players.frame_picture(7, 0, "frames:k:loop", [2, 2], false));
+    players.finish_frames();
+    image.map_or(0, |image| image.id)
+}
+
+#[test]
+fn a_frames_picture_asks_to_be_drawn_again_only_when_an_answer_arrives() {
+    use media::frame_pictures::{loom_frames_deliver, loom_frames_opened};
+    let _guard = media::tests::exclusive();
+    let mut players = resources::MediaPlayers::default();
+    assert_eq!(shown_frames(&mut players, true), 0);
+    assert!(!players.moves() && players.waits(true));
+    assert_eq!(taken_ask(), (1, 0, b"k".to_vec()));
+    loom_frames_opened(b"k".as_slice().into(), 2, 2, 1, 30, false);
+    assert!(!players.waits(true));
+    assert_eq!(shown_frames(&mut players, true), 0);
+    let (kind, request, _) = taken_ask();
+    assert_eq!(kind, 2);
+    assert!(players.waits(true));
+    assert!(!loom_frames_deliver(request, 8, [255u8; 15].as_slice().into()));
+    assert!(!players.waits(true));
+    assert_eq!(shown_frames(&mut players, true), 0);
+    assert_eq!(taken_ask().0, 0);
+    assert!(!players.moves() && players.waits(true));
+}
+
+#[test]
+fn a_frames_picture_is_released_after_its_element() {
+    use media::frame_pictures::{loom_frames_deliver, loom_frames_opened};
+    let _guard = media::tests::exclusive();
+    let mut players = resources::MediaPlayers::default();
+    shown_frames(&mut players, true);
+    assert_eq!(taken_ask().0, 1);
+    loom_frames_opened(b"k".as_slice().into(), 2, 2, 1, 30, false);
+    shown_frames(&mut players, true);
+    let (kind, request, _) = taken_ask();
+    assert_eq!(kind, 2);
+    assert!(loom_frames_deliver(request, 8, [255u8; 16].as_slice().into()));
+    assert!(shown_frames(&mut players, true) != 0);
+    assert!(!players.moves() && players.waits(true));
+    assert_eq!(taken_ask().0, 0);
+    shown_frames(&mut players, false);
+    assert!(players.waits(true));
+    std::thread::sleep(std::time::Duration::from_millis(2100));
+    shown_frames(&mut players, false);
+    assert_eq!(taken_ask().0, 3);
+}
+
+#[test]
+fn a_frames_source_is_closed_after_the_page_that_showed_it_is_gone() {
+    use media::frame_pictures::loom_frames_opened;
+    let _guard = media::tests::exclusive();
+    let mut players = resources::MediaPlayers::default();
+    shown_frames(&mut players, true);
+    assert_eq!(taken_ask().0, 1);
+    loom_frames_opened(b"k".as_slice().into(), 2, 2, 1, 30, false);
+    shown_frames(&mut players, true);
+    assert!(media::frame_pictures::loom_frames_deliver(taken_ask().1, 8, [255u8; 16].as_slice().into()));
+    drop(players);
+    let mut other = resources::MediaPlayers::default();
+    other.finish_frames();
+    assert_eq!(taken_ask().0, 0);
+    std::thread::sleep(std::time::Duration::from_millis(2100));
+    other.finish_frames();
+    assert_eq!(taken_ask().0, 3);
+}
+
+#[test]
+fn a_frames_picture_takes_a_tint_only_when_its_source_says_so() {
+    use media::frame_pictures::{loom_frames_deliver, loom_frames_opened};
+    let _guard = media::tests::exclusive();
+    for (key, tintable) in [("own", false), ("ink", true)] {
+        let name = format!("frames:{key}:still:tint");
+        let mut players = resources::MediaPlayers::default();
+        let mut show = |players: &mut resources::MediaPlayers| {
+            players.begin(0., true, [7].into_iter());
+            let image = players.frame_picture(7, 0, &name, [2, 2], false);
+            players.finish_frames();
+            image
+        };
+        show(&mut players);
+        taken_ask();
+        loom_frames_opened(key.as_bytes().into(), 2, 2, 1, 30, tintable);
+        show(&mut players);
+        assert!(loom_frames_deliver(taken_ask().1, 8, [255u8; 16].as_slice().into()));
+        let image = show(&mut players);
+        assert!(image.id != 0);
+        assert_eq!(image.is_inked(), !tintable, "{key}");
     }
 }

@@ -1,0 +1,837 @@
+de_DE		short	dd.MM.yy
+de_DE		medium	dd.MM.y
+de_DE		long	d. MMMM y
+de_DE		full	EEEE, d. MMMM y
+de_DE		time	HH:mm
+de_DE		shortDateTime	dd.MM.yy, HH:mm
+de_DE		dateTime	dd.MM.y, HH:mm
+de_DE		longDateTime	d. MMMM y 'um' HH:mm
+de_DE		mediumDateTime	dd.MM.y, HH:mm:ss
+de_DE		y	y
+de_DE		yyyy	yyyy
+de_DE		M	L
+de_DE		LLLL	LLLL
+de_DE		d	d
+de_DE		dd	dd
+de_DE		E	ccc
+de_DE		EEEE	cccc
+de_DE		yM	M.y
+de_DE		yMMM	MMM y
+de_DE		yyyyMMMM	MMMM yyyy
+de_DE		Md	d.M.
+de_DE		MMMd	d. MMM
+de_DE		MMMMdd	dd. MMMM
+de_DE		yMd	d.M.y
+de_DE		yyMMMd	d. MMM yy
+de_DE		yMMMMd	d. MMMM y
+de_DE		Ed	EEE d.
+de_DE		EMd	EEE d.M.
+de_DE		EMMMd	EEE d. MMM
+de_DE		EEEEMMMMd	EEEE, d. MMMM
+de_DE		EyMd	EEE d.M.y
+de_DE		EEEEyMMMd	EEEE, d. MMM y
+de_DE		EyMMMMd	EEE, d. MMMM y
+de_DE		j	HH 'Uhr'
+de_DE		jm	HH:mm
+de_DE		jms	HH:mm:ss
+de_DE		h	h a
+de_DE		hm	h:mm a
+de_DE		hms	h:mm:ss a
+de_DE		ms	mm:ss
+de_DE		m	m
+de_DE		MMMMdjm	d. MMMM 'um' HH:mm
+de_DE		MMMdjm	d. MMM, HH:mm
+de_DE		yMdjms	d.M.y, HH:mm:ss
+de_DE		EEEEMMMMdhm	EEEE, d. MMMM 'um' h:mm a
+de_DE	1704844800	EEEEyMMMMd	Mittwoch, 10. Januar 2024
+de_DE	1704844800	EMMMdhm	Mi. 10. Jan., 12:00 AM
+de_DE	1704844800	yMMMM	Januar 2024
+de_DE	1704844800	LLLL	Januar
+de_DE	1707487300	EEEEyMMMMd	Freitag, 9. Februar 2024
+de_DE	1707487300	EMMMdhm	Fr. 9. Feb., 2:01 PM
+de_DE	1707487300	yMMMM	Februar 2024
+de_DE	1707487300	LLLL	Februar
+de_DE	1710129800	EEEEyMMMMd	Montag, 11. März 2024
+de_DE	1710129800	EMMMdhm	Mo. 11. März, 4:03 AM
+de_DE	1710129800	yMMMM	März 2024
+de_DE	1710129800	LLLL	März
+de_DE	1712772300	EEEEyMMMMd	Mittwoch, 10. April 2024
+de_DE	1712772300	EMMMdhm	Mi. 10. Apr., 6:05 PM
+de_DE	1712772300	yMMMM	April 2024
+de_DE	1712772300	LLLL	April
+de_DE	1715414800	EEEEyMMMMd	Samstag, 11. Mai 2024
+de_DE	1715414800	EMMMdhm	Sa. 11. Mai, 8:06 AM
+de_DE	1715414800	yMMMM	Mai 2024
+de_DE	1715414800	LLLL	Mai
+de_DE	1718057300	EEEEyMMMMd	Montag, 10. Juni 2024
+de_DE	1718057300	EMMMdhm	Mo. 10. Juni, 10:08 PM
+de_DE	1718057300	yMMMM	Juni 2024
+de_DE	1718057300	LLLL	Juni
+de_DE	1720699800	EEEEyMMMMd	Donnerstag, 11. Juli 2024
+de_DE	1720699800	EMMMdhm	Do. 11. Juli, 12:10 PM
+de_DE	1720699800	yMMMM	Juli 2024
+de_DE	1720699800	LLLL	Juli
+de_DE	1723342300	EEEEyMMMMd	Sonntag, 11. August 2024
+de_DE	1723342300	EMMMdhm	So. 11. Aug., 2:11 AM
+de_DE	1723342300	yMMMM	August 2024
+de_DE	1723342300	LLLL	August
+de_DE	1725984800	EEEEyMMMMd	Dienstag, 10. September 2024
+de_DE	1725984800	EMMMdhm	Di. 10. Sept., 4:13 PM
+de_DE	1725984800	yMMMM	September 2024
+de_DE	1725984800	LLLL	September
+de_DE	1728627300	EEEEyMMMMd	Freitag, 11. Oktober 2024
+de_DE	1728627300	EMMMdhm	Fr. 11. Okt., 6:15 AM
+de_DE	1728627300	yMMMM	Oktober 2024
+de_DE	1728627300	LLLL	Oktober
+de_DE	1731269800	EEEEyMMMMd	Sonntag, 10. November 2024
+de_DE	1731269800	EMMMdhm	So. 10. Nov., 8:16 PM
+de_DE	1731269800	yMMMM	November 2024
+de_DE	1731269800	LLLL	November
+de_DE	1733912300	EEEEyMMMMd	Mittwoch, 11. Dezember 2024
+de_DE	1733912300	EMMMdhm	Mi. 11. Dez., 10:18 AM
+de_DE	1733912300	yMMMM	Dezember 2024
+de_DE	1733912300	LLLL	Dezember
+es_ES		short	d/M/yy
+es_ES		medium	d MMM y
+es_ES		long	d 'de' MMMM 'de' y
+es_ES		full	EEEE, d 'de' MMMM 'de' y
+es_ES		time	H:mm
+es_ES		shortDateTime	d/M/yy, H:mm
+es_ES		dateTime	d MMM y, H:mm
+es_ES		longDateTime	d 'de' MMMM 'de' y, H:mm
+es_ES		mediumDateTime	d MMM y, H:mm:ss
+es_ES		y	y
+es_ES		yyyy	yyyy
+es_ES		M	L
+es_ES		LLLL	LLLL
+es_ES		d	d
+es_ES		dd	dd
+es_ES		E	ccc
+es_ES		EEEE	cccc
+es_ES		yM	M/y
+es_ES		yMMM	MMM y
+es_ES		yyyyMMMM	MMMM 'de' yyyy
+es_ES		Md	d/M
+es_ES		MMMd	d MMM
+es_ES		MMMMdd	dd 'de' MMMM
+es_ES		yMd	d/M/y
+es_ES		yyMMMd	d MMM yy
+es_ES		yMMMMd	d 'de' MMMM 'de' y
+es_ES		Ed	EEE d
+es_ES		EMd	EEE, d/M
+es_ES		EMMMd	EEE, d MMM
+es_ES		EEEEMMMMd	EEEE, d 'de' MMMM
+es_ES		EyMd	EEE, d/M/y
+es_ES		EEEEyMMMd	EEEE, d 'de' MMM 'de' y
+es_ES		EyMMMMd	EEE, d 'de' MMMM 'de' y
+es_ES		j	H
+es_ES		jm	H:mm
+es_ES		jms	H:mm:ss
+es_ES		h	h a
+es_ES		hm	h:mm a
+es_ES		hms	h:mm:ss a
+es_ES		ms	mm:ss
+es_ES		m	m
+es_ES		MMMMdjm	d 'de' MMMM, H:mm
+es_ES		MMMdjm	d MMM, H:mm
+es_ES		yMdjms	d/M/y, H:mm:ss
+es_ES		EEEEMMMMdhm	EEEE, d 'de' MMMM, h:mm a
+es_ES	1704844800	EEEEyMMMMd	miércoles, 10 de enero de 2024
+es_ES	1704844800	EMMMdhm	mié, 10 ene, 12:00 a. m.
+es_ES	1704844800	yMMMM	enero de 2024
+es_ES	1704844800	LLLL	enero
+es_ES	1707487300	EEEEyMMMMd	viernes, 9 de febrero de 2024
+es_ES	1707487300	EMMMdhm	vie, 9 feb, 2:01 p. m.
+es_ES	1707487300	yMMMM	febrero de 2024
+es_ES	1707487300	LLLL	febrero
+es_ES	1710129800	EEEEyMMMMd	lunes, 11 de marzo de 2024
+es_ES	1710129800	EMMMdhm	lun, 11 mar, 4:03 a. m.
+es_ES	1710129800	yMMMM	marzo de 2024
+es_ES	1710129800	LLLL	marzo
+es_ES	1712772300	EEEEyMMMMd	miércoles, 10 de abril de 2024
+es_ES	1712772300	EMMMdhm	mié, 10 abr, 6:05 p. m.
+es_ES	1712772300	yMMMM	abril de 2024
+es_ES	1712772300	LLLL	abril
+es_ES	1715414800	EEEEyMMMMd	sábado, 11 de mayo de 2024
+es_ES	1715414800	EMMMdhm	sáb, 11 may, 8:06 a. m.
+es_ES	1715414800	yMMMM	mayo de 2024
+es_ES	1715414800	LLLL	mayo
+es_ES	1718057300	EEEEyMMMMd	lunes, 10 de junio de 2024
+es_ES	1718057300	EMMMdhm	lun, 10 jun, 10:08 p. m.
+es_ES	1718057300	yMMMM	junio de 2024
+es_ES	1718057300	LLLL	junio
+es_ES	1720699800	EEEEyMMMMd	jueves, 11 de julio de 2024
+es_ES	1720699800	EMMMdhm	jue, 11 jul, 12:10 p. m.
+es_ES	1720699800	yMMMM	julio de 2024
+es_ES	1720699800	LLLL	julio
+es_ES	1723342300	EEEEyMMMMd	domingo, 11 de agosto de 2024
+es_ES	1723342300	EMMMdhm	dom, 11 ago, 2:11 a. m.
+es_ES	1723342300	yMMMM	agosto de 2024
+es_ES	1723342300	LLLL	agosto
+es_ES	1725984800	EEEEyMMMMd	martes, 10 de septiembre de 2024
+es_ES	1725984800	EMMMdhm	mar, 10 sept, 4:13 p. m.
+es_ES	1725984800	yMMMM	septiembre de 2024
+es_ES	1725984800	LLLL	septiembre
+es_ES	1728627300	EEEEyMMMMd	viernes, 11 de octubre de 2024
+es_ES	1728627300	EMMMdhm	vie, 11 oct, 6:15 a. m.
+es_ES	1728627300	yMMMM	octubre de 2024
+es_ES	1728627300	LLLL	octubre
+es_ES	1731269800	EEEEyMMMMd	domingo, 10 de noviembre de 2024
+es_ES	1731269800	EMMMdhm	dom, 10 nov, 8:16 p. m.
+es_ES	1731269800	yMMMM	noviembre de 2024
+es_ES	1731269800	LLLL	noviembre
+es_ES	1733912300	EEEEyMMMMd	miércoles, 11 de diciembre de 2024
+es_ES	1733912300	EMMMdhm	mié, 11 dic, 10:18 a. m.
+es_ES	1733912300	yMMMM	diciembre de 2024
+es_ES	1733912300	LLLL	diciembre
+hu_HU		short	y. MM. dd.
+hu_HU		medium	y. MMM d.
+hu_HU		long	y. MMMM d.
+hu_HU		full	y. MMMM d., EEEE
+hu_HU		time	H:mm
+hu_HU		shortDateTime	y. MM. dd. H:mm
+hu_HU		dateTime	y. MMM d. H:mm
+hu_HU		longDateTime	y. MMMM d. H:mm
+hu_HU		mediumDateTime	y. MMM d. H:mm:ss
+hu_HU		y	y.
+hu_HU		yyyy	yyyy.
+hu_HU		M	L
+hu_HU		LLLL	LLLL
+hu_HU		d	d
+hu_HU		dd	dd
+hu_HU		E	ccc
+hu_HU		EEEE	cccc
+hu_HU		yM	y. M.
+hu_HU		yMMM	y. MMM
+hu_HU		yyyyMMMM	yyyy. MMMM
+hu_HU		Md	M. d.
+hu_HU		MMMd	MMM d.
+hu_HU		MMMMdd	MMMM dd.
+hu_HU		yMd	y. MM. dd.
+hu_HU		yyMMMd	yy. MMM d.
+hu_HU		yMMMMd	y. MMMM d.
+hu_HU		Ed	d., EEE
+hu_HU		EMd	M. d., EEE
+hu_HU		EMMMd	MMM d., EEE
+hu_HU		EEEEMMMMd	MMMM d., EEEE
+hu_HU		EyMd	y. MM. dd., EEE
+hu_HU		EEEEyMMMd	y. MMM d., EEEE
+hu_HU		EyMMMMd	y. MMMM d., EEE
+hu_HU		j	H
+hu_HU		jm	H:mm
+hu_HU		jms	H:mm:ss
+hu_HU		h	a h
+hu_HU		hm	a h:mm
+hu_HU		hms	a h:mm:ss
+hu_HU		ms	mm:ss
+hu_HU		m	m
+hu_HU		MMMMdjm	MMMM d. H:mm
+hu_HU		MMMdjm	MMM d. H:mm
+hu_HU		yMdjms	y. MM. dd. H:mm:ss
+hu_HU		EEEEMMMMdhm	MMMM d., EEEE a h:mm
+hu_HU	1704844800	EEEEyMMMMd	2024. január 10., szerda
+hu_HU	1704844800	EMMMdhm	jan. 10., Sze de. 12:00
+hu_HU	1704844800	yMMMM	2024. január
+hu_HU	1704844800	LLLL	január
+hu_HU	1707487300	EEEEyMMMMd	2024. február 9., péntek
+hu_HU	1707487300	EMMMdhm	febr. 9., P du. 2:01
+hu_HU	1707487300	yMMMM	2024. február
+hu_HU	1707487300	LLLL	február
+hu_HU	1710129800	EEEEyMMMMd	2024. március 11., hétfő
+hu_HU	1710129800	EMMMdhm	márc. 11., H de. 4:03
+hu_HU	1710129800	yMMMM	2024. március
+hu_HU	1710129800	LLLL	március
+hu_HU	1712772300	EEEEyMMMMd	2024. április 10., szerda
+hu_HU	1712772300	EMMMdhm	ápr. 10., Sze du. 6:05
+hu_HU	1712772300	yMMMM	2024. április
+hu_HU	1712772300	LLLL	április
+hu_HU	1715414800	EEEEyMMMMd	2024. május 11., szombat
+hu_HU	1715414800	EMMMdhm	máj. 11., Szo de. 8:06
+hu_HU	1715414800	yMMMM	2024. május
+hu_HU	1715414800	LLLL	május
+hu_HU	1718057300	EEEEyMMMMd	2024. június 10., hétfő
+hu_HU	1718057300	EMMMdhm	jún. 10., H du. 10:08
+hu_HU	1718057300	yMMMM	2024. június
+hu_HU	1718057300	LLLL	június
+hu_HU	1720699800	EEEEyMMMMd	2024. július 11., csütörtök
+hu_HU	1720699800	EMMMdhm	júl. 11., Cs du. 12:10
+hu_HU	1720699800	yMMMM	2024. július
+hu_HU	1720699800	LLLL	július
+hu_HU	1723342300	EEEEyMMMMd	2024. augusztus 11., vasárnap
+hu_HU	1723342300	EMMMdhm	aug. 11., V de. 2:11
+hu_HU	1723342300	yMMMM	2024. augusztus
+hu_HU	1723342300	LLLL	augusztus
+hu_HU	1725984800	EEEEyMMMMd	2024. szeptember 10., kedd
+hu_HU	1725984800	EMMMdhm	szept. 10., K du. 4:13
+hu_HU	1725984800	yMMMM	2024. szeptember
+hu_HU	1725984800	LLLL	szeptember
+hu_HU	1728627300	EEEEyMMMMd	2024. október 11., péntek
+hu_HU	1728627300	EMMMdhm	okt. 11., P de. 6:15
+hu_HU	1728627300	yMMMM	2024. október
+hu_HU	1728627300	LLLL	október
+hu_HU	1731269800	EEEEyMMMMd	2024. november 10., vasárnap
+hu_HU	1731269800	EMMMdhm	nov. 10., V du. 8:16
+hu_HU	1731269800	yMMMM	2024. november
+hu_HU	1731269800	LLLL	november
+hu_HU	1733912300	EEEEyMMMMd	2024. december 11., szerda
+hu_HU	1733912300	EMMMdhm	dec. 11., Sze de. 10:18
+hu_HU	1733912300	yMMMM	2024. december
+hu_HU	1733912300	LLLL	december
+it_IT		short	dd/MM/yy
+it_IT		medium	d MMM y
+it_IT		long	d MMMM y
+it_IT		full	EEEE d MMMM y
+it_IT		time	HH:mm
+it_IT		shortDateTime	dd/MM/yy, HH:mm
+it_IT		dateTime	d MMM y, HH:mm
+it_IT		longDateTime	d MMMM y 'alle' 'ore' HH:mm
+it_IT		mediumDateTime	d MMM y, HH:mm:ss
+it_IT		y	y
+it_IT		yyyy	yyyy
+it_IT		M	L
+it_IT		LLLL	LLLL
+it_IT		d	d
+it_IT		dd	dd
+it_IT		E	ccc
+it_IT		EEEE	cccc
+it_IT		yM	MM/y
+it_IT		yMMM	MMM y
+it_IT		yyyyMMMM	MMMM yyyy
+it_IT		Md	dd/MM
+it_IT		MMMd	d MMM
+it_IT		MMMMdd	dd MMMM
+it_IT		yMd	dd/MM/y
+it_IT		yyMMMd	d MMM yy
+it_IT		yMMMMd	d MMMM y
+it_IT		Ed	EEE d
+it_IT		EMd	EEE dd/MM
+it_IT		EMMMd	EEE d MMM
+it_IT		EEEEMMMMd	EEEE d MMMM
+it_IT		EyMd	EEE dd/MM/y
+it_IT		EEEEyMMMd	EEEE d MMM y
+it_IT		EyMMMMd	EEE d MMMM y
+it_IT		j	HH
+it_IT		jm	HH:mm
+it_IT		jms	HH:mm:ss
+it_IT		h	h a
+it_IT		hm	h:mm a
+it_IT		hms	h:mm:ss a
+it_IT		ms	mm:ss
+it_IT		m	m
+it_IT		MMMMdjm	d MMMM 'alle' 'ore' HH:mm
+it_IT		MMMdjm	d MMM, HH:mm
+it_IT		yMdjms	dd/MM/y, HH:mm:ss
+it_IT		EEEEMMMMdhm	EEEE d MMMM 'alle' 'ore' h:mm a
+it_IT	1704844800	EEEEyMMMMd	mercoledì 10 gennaio 2024
+it_IT	1704844800	EMMMdhm	mer 10 gen, 12:00 AM
+it_IT	1704844800	yMMMM	gennaio 2024
+it_IT	1704844800	LLLL	gennaio
+it_IT	1707487300	EEEEyMMMMd	venerdì 9 febbraio 2024
+it_IT	1707487300	EMMMdhm	ven 9 feb, 2:01 PM
+it_IT	1707487300	yMMMM	febbraio 2024
+it_IT	1707487300	LLLL	febbraio
+it_IT	1710129800	EEEEyMMMMd	lunedì 11 marzo 2024
+it_IT	1710129800	EMMMdhm	lun 11 mar, 4:03 AM
+it_IT	1710129800	yMMMM	marzo 2024
+it_IT	1710129800	LLLL	marzo
+it_IT	1712772300	EEEEyMMMMd	mercoledì 10 aprile 2024
+it_IT	1712772300	EMMMdhm	mer 10 apr, 6:05 PM
+it_IT	1712772300	yMMMM	aprile 2024
+it_IT	1712772300	LLLL	aprile
+it_IT	1715414800	EEEEyMMMMd	sabato 11 maggio 2024
+it_IT	1715414800	EMMMdhm	sab 11 mag, 8:06 AM
+it_IT	1715414800	yMMMM	maggio 2024
+it_IT	1715414800	LLLL	maggio
+it_IT	1718057300	EEEEyMMMMd	lunedì 10 giugno 2024
+it_IT	1718057300	EMMMdhm	lun 10 giu, 10:08 PM
+it_IT	1718057300	yMMMM	giugno 2024
+it_IT	1718057300	LLLL	giugno
+it_IT	1720699800	EEEEyMMMMd	giovedì 11 luglio 2024
+it_IT	1720699800	EMMMdhm	gio 11 lug, 12:10 PM
+it_IT	1720699800	yMMMM	luglio 2024
+it_IT	1720699800	LLLL	luglio
+it_IT	1723342300	EEEEyMMMMd	domenica 11 agosto 2024
+it_IT	1723342300	EMMMdhm	dom 11 ago, 2:11 AM
+it_IT	1723342300	yMMMM	agosto 2024
+it_IT	1723342300	LLLL	agosto
+it_IT	1725984800	EEEEyMMMMd	martedì 10 settembre 2024
+it_IT	1725984800	EMMMdhm	mar 10 set, 4:13 PM
+it_IT	1725984800	yMMMM	settembre 2024
+it_IT	1725984800	LLLL	settembre
+it_IT	1728627300	EEEEyMMMMd	venerdì 11 ottobre 2024
+it_IT	1728627300	EMMMdhm	ven 11 ott, 6:15 AM
+it_IT	1728627300	yMMMM	ottobre 2024
+it_IT	1728627300	LLLL	ottobre
+it_IT	1731269800	EEEEyMMMMd	domenica 10 novembre 2024
+it_IT	1731269800	EMMMdhm	dom 10 nov, 8:16 PM
+it_IT	1731269800	yMMMM	novembre 2024
+it_IT	1731269800	LLLL	novembre
+it_IT	1733912300	EEEEyMMMMd	mercoledì 11 dicembre 2024
+it_IT	1733912300	EMMMdhm	mer 11 dic, 10:18 AM
+it_IT	1733912300	yMMMM	dicembre 2024
+it_IT	1733912300	LLLL	dicembre
+ja_JP		short	y/MM/dd
+ja_JP		medium	y/MM/dd
+ja_JP		long	y年M月d日
+ja_JP		full	y年M月d日 EEEE
+ja_JP		time	H:mm
+ja_JP		shortDateTime	y/MM/dd H:mm
+ja_JP		dateTime	y/MM/dd H:mm
+ja_JP		longDateTime	y年M月d日 H:mm
+ja_JP		mediumDateTime	y/MM/dd H:mm:ss
+ja_JP		y	y年
+ja_JP		yyyy	yyyy年
+ja_JP		M	M月
+ja_JP		LLLL	M月
+ja_JP		d	d日
+ja_JP		dd	dd日
+ja_JP		E	ccc
+ja_JP		EEEE	cccc
+ja_JP		yM	y/M
+ja_JP		yMMM	y年M月
+ja_JP		yyyyMMMM	yyyy年M月
+ja_JP		Md	M/d
+ja_JP		MMMd	M月d日
+ja_JP		MMMMdd	M月dd日
+ja_JP		yMd	y/M/d
+ja_JP		yyMMMd	yy年M月d日
+ja_JP		yMMMMd	y年M月d日
+ja_JP		Ed	d日(EEE)
+ja_JP		EMd	M/d(EEE)
+ja_JP		EMMMd	M月d日(EEE)
+ja_JP		EEEEMMMMd	M月d日 EEEE
+ja_JP		EyMd	y/M/d(EEE)
+ja_JP		EEEEyMMMd	y年M月d日 EEEE
+ja_JP		EyMMMMd	y年M月d日(EEE)
+ja_JP		j	H時
+ja_JP		jm	H:mm
+ja_JP		jms	H:mm:ss
+ja_JP		h	aK時
+ja_JP		hm	aK:mm
+ja_JP		hms	aK:mm:ss
+ja_JP		ms	mm:ss
+ja_JP		m	m
+ja_JP		MMMMdjm	M月d日 H:mm
+ja_JP		MMMdjm	M月d日 H:mm
+ja_JP		yMdjms	y/M/d H:mm:ss
+ja_JP		EEEEMMMMdhm	M月d日 EEEE aK:mm
+ja_JP	1704844800	EEEEyMMMMd	2024年1月10日 水曜日
+ja_JP	1704844800	EMMMdhm	1月10日(水) 午前0:00
+ja_JP	1704844800	yMMMM	2024年1月
+ja_JP	1704844800	LLLL	1月
+ja_JP	1707487300	EEEEyMMMMd	2024年2月9日 金曜日
+ja_JP	1707487300	EMMMdhm	2月9日(金) 午後2:01
+ja_JP	1707487300	yMMMM	2024年2月
+ja_JP	1707487300	LLLL	2月
+ja_JP	1710129800	EEEEyMMMMd	2024年3月11日 月曜日
+ja_JP	1710129800	EMMMdhm	3月11日(月) 午前4:03
+ja_JP	1710129800	yMMMM	2024年3月
+ja_JP	1710129800	LLLL	3月
+ja_JP	1712772300	EEEEyMMMMd	2024年4月10日 水曜日
+ja_JP	1712772300	EMMMdhm	4月10日(水) 午後6:05
+ja_JP	1712772300	yMMMM	2024年4月
+ja_JP	1712772300	LLLL	4月
+ja_JP	1715414800	EEEEyMMMMd	2024年5月11日 土曜日
+ja_JP	1715414800	EMMMdhm	5月11日(土) 午前8:06
+ja_JP	1715414800	yMMMM	2024年5月
+ja_JP	1715414800	LLLL	5月
+ja_JP	1718057300	EEEEyMMMMd	2024年6月10日 月曜日
+ja_JP	1718057300	EMMMdhm	6月10日(月) 午後10:08
+ja_JP	1718057300	yMMMM	2024年6月
+ja_JP	1718057300	LLLL	6月
+ja_JP	1720699800	EEEEyMMMMd	2024年7月11日 木曜日
+ja_JP	1720699800	EMMMdhm	7月11日(木) 午後0:10
+ja_JP	1720699800	yMMMM	2024年7月
+ja_JP	1720699800	LLLL	7月
+ja_JP	1723342300	EEEEyMMMMd	2024年8月11日 日曜日
+ja_JP	1723342300	EMMMdhm	8月11日(日) 午前2:11
+ja_JP	1723342300	yMMMM	2024年8月
+ja_JP	1723342300	LLLL	8月
+ja_JP	1725984800	EEEEyMMMMd	2024年9月10日 火曜日
+ja_JP	1725984800	EMMMdhm	9月10日(火) 午後4:13
+ja_JP	1725984800	yMMMM	2024年9月
+ja_JP	1725984800	LLLL	9月
+ja_JP	1728627300	EEEEyMMMMd	2024年10月11日 金曜日
+ja_JP	1728627300	EMMMdhm	10月11日(金) 午前6:15
+ja_JP	1728627300	yMMMM	2024年10月
+ja_JP	1728627300	LLLL	10月
+ja_JP	1731269800	EEEEyMMMMd	2024年11月10日 日曜日
+ja_JP	1731269800	EMMMdhm	11月10日(日) 午後8:16
+ja_JP	1731269800	yMMMM	2024年11月
+ja_JP	1731269800	LLLL	11月
+ja_JP	1733912300	EEEEyMMMMd	2024年12月11日 水曜日
+ja_JP	1733912300	EMMMdhm	12月11日(水) 午前10:18
+ja_JP	1733912300	yMMMM	2024年12月
+ja_JP	1733912300	LLLL	12月
+nl_NL		short	dd-MM-y
+nl_NL		medium	d MMM y
+nl_NL		long	d MMMM y
+nl_NL		full	EEEE d MMMM y
+nl_NL		time	HH:mm
+nl_NL		shortDateTime	dd-MM-y, HH:mm
+nl_NL		dateTime	d MMM y, HH:mm
+nl_NL		longDateTime	d MMMM y 'om' HH:mm
+nl_NL		mediumDateTime	d MMM y, HH:mm:ss
+nl_NL		y	y
+nl_NL		yyyy	yyyy
+nl_NL		M	L
+nl_NL		LLLL	LLLL
+nl_NL		d	d
+nl_NL		dd	dd
+nl_NL		E	ccc
+nl_NL		EEEE	cccc
+nl_NL		yM	M-y
+nl_NL		yMMM	MMM y
+nl_NL		yyyyMMMM	MMMM yyyy
+nl_NL		Md	d-M
+nl_NL		MMMd	d MMM
+nl_NL		MMMMdd	dd MMMM
+nl_NL		yMd	d-M-y
+nl_NL		yyMMMd	d MMM yy
+nl_NL		yMMMMd	d MMMM y
+nl_NL		Ed	EEE d
+nl_NL		EMd	EEE d-M
+nl_NL		EMMMd	EEE d MMM
+nl_NL		EEEEMMMMd	EEEE d MMMM
+nl_NL		EyMd	EEE d-M-y
+nl_NL		EEEEyMMMd	EEEE d MMM y
+nl_NL		EyMMMMd	EEE d MMMM y
+nl_NL		j	HH
+nl_NL		jm	HH:mm
+nl_NL		jms	HH:mm:ss
+nl_NL		h	h a
+nl_NL		hm	h:mm a
+nl_NL		hms	h:mm:ss a
+nl_NL		ms	mm:ss
+nl_NL		m	m
+nl_NL		MMMMdjm	d MMMM 'om' HH:mm
+nl_NL		MMMdjm	d MMM, HH:mm
+nl_NL		yMdjms	d-M-y, HH:mm:ss
+nl_NL		EEEEMMMMdhm	EEEE d MMMM 'om' h:mm a
+nl_NL	1704844800	EEEEyMMMMd	woensdag 10 januari 2024
+nl_NL	1704844800	EMMMdhm	wo 10 jan, 12:00 AM
+nl_NL	1704844800	yMMMM	januari 2024
+nl_NL	1704844800	LLLL	januari
+nl_NL	1707487300	EEEEyMMMMd	vrijdag 9 februari 2024
+nl_NL	1707487300	EMMMdhm	vr 9 feb, 2:01 PM
+nl_NL	1707487300	yMMMM	februari 2024
+nl_NL	1707487300	LLLL	februari
+nl_NL	1710129800	EEEEyMMMMd	maandag 11 maart 2024
+nl_NL	1710129800	EMMMdhm	ma 11 mrt, 4:03 AM
+nl_NL	1710129800	yMMMM	maart 2024
+nl_NL	1710129800	LLLL	maart
+nl_NL	1712772300	EEEEyMMMMd	woensdag 10 april 2024
+nl_NL	1712772300	EMMMdhm	wo 10 apr, 6:05 PM
+nl_NL	1712772300	yMMMM	april 2024
+nl_NL	1712772300	LLLL	april
+nl_NL	1715414800	EEEEyMMMMd	zaterdag 11 mei 2024
+nl_NL	1715414800	EMMMdhm	za 11 mei, 8:06 AM
+nl_NL	1715414800	yMMMM	mei 2024
+nl_NL	1715414800	LLLL	mei
+nl_NL	1718057300	EEEEyMMMMd	maandag 10 juni 2024
+nl_NL	1718057300	EMMMdhm	ma 10 jun, 10:08 PM
+nl_NL	1718057300	yMMMM	juni 2024
+nl_NL	1718057300	LLLL	juni
+nl_NL	1720699800	EEEEyMMMMd	donderdag 11 juli 2024
+nl_NL	1720699800	EMMMdhm	do 11 jul, 12:10 PM
+nl_NL	1720699800	yMMMM	juli 2024
+nl_NL	1720699800	LLLL	juli
+nl_NL	1723342300	EEEEyMMMMd	zondag 11 augustus 2024
+nl_NL	1723342300	EMMMdhm	zo 11 aug, 2:11 AM
+nl_NL	1723342300	yMMMM	augustus 2024
+nl_NL	1723342300	LLLL	augustus
+nl_NL	1725984800	EEEEyMMMMd	dinsdag 10 september 2024
+nl_NL	1725984800	EMMMdhm	di 10 sep, 4:13 PM
+nl_NL	1725984800	yMMMM	september 2024
+nl_NL	1725984800	LLLL	september
+nl_NL	1728627300	EEEEyMMMMd	vrijdag 11 oktober 2024
+nl_NL	1728627300	EMMMdhm	vr 11 okt, 6:15 AM
+nl_NL	1728627300	yMMMM	oktober 2024
+nl_NL	1728627300	LLLL	oktober
+nl_NL	1731269800	EEEEyMMMMd	zondag 10 november 2024
+nl_NL	1731269800	EMMMdhm	zo 10 nov, 8:16 PM
+nl_NL	1731269800	yMMMM	november 2024
+nl_NL	1731269800	LLLL	november
+nl_NL	1733912300	EEEEyMMMMd	woensdag 11 december 2024
+nl_NL	1733912300	EMMMdhm	wo 11 dec, 10:18 AM
+nl_NL	1733912300	yMMMM	december 2024
+nl_NL	1733912300	LLLL	december
+pt_BR		short	dd/MM/y
+pt_BR		medium	d 'de' MMM 'de' y
+pt_BR		long	d 'de' MMMM 'de' y
+pt_BR		full	EEEE, d 'de' MMMM 'de' y
+pt_BR		time	HH:mm
+pt_BR		shortDateTime	dd/MM/y, HH:mm
+pt_BR		dateTime	d 'de' MMM 'de' y, HH:mm
+pt_BR		longDateTime	d 'de' MMMM 'de' y 'às' HH:mm
+pt_BR		mediumDateTime	d 'de' MMM 'de' y, HH:mm:ss
+pt_BR		y	y
+pt_BR		yyyy	yyyy
+pt_BR		M	L
+pt_BR		LLLL	LLLL
+pt_BR		d	d
+pt_BR		dd	dd
+pt_BR		E	ccc
+pt_BR		EEEE	cccc
+pt_BR		yM	MM/y
+pt_BR		yMMM	MMM 'de' y
+pt_BR		yyyyMMMM	MMMM 'de' yyyy
+pt_BR		Md	dd/MM
+pt_BR		MMMd	d 'de' MMM
+pt_BR		MMMMdd	dd 'de' MMMM
+pt_BR		yMd	dd/MM/y
+pt_BR		yyMMMd	d 'de' MMM 'de' yy
+pt_BR		yMMMMd	d 'de' MMMM 'de' y
+pt_BR		Ed	EEE, d
+pt_BR		EMd	EEE, dd/MM
+pt_BR		EMMMd	EEE, d 'de' MMM
+pt_BR		EEEEMMMMd	EEEE, d 'de' MMMM
+pt_BR		EyMd	EEE, dd/MM/y
+pt_BR		EEEEyMMMd	EEEE, d 'de' MMM 'de' y
+pt_BR		EyMMMMd	EEE, d 'de' MMMM 'de' y
+pt_BR		j	HH
+pt_BR		jm	HH:mm
+pt_BR		jms	HH:mm:ss
+pt_BR		h	h a
+pt_BR		hm	h:mm a
+pt_BR		hms	h:mm:ss a
+pt_BR		ms	mm:ss
+pt_BR		m	m
+pt_BR		MMMMdjm	d 'de' MMMM 'às' HH:mm
+pt_BR		MMMdjm	d 'de' MMM, HH:mm
+pt_BR		yMdjms	dd/MM/y, HH:mm:ss
+pt_BR		EEEEMMMMdhm	EEEE, d 'de' MMMM 'às' h:mm a
+pt_BR	1704844800	EEEEyMMMMd	quarta-feira, 10 de janeiro de 2024
+pt_BR	1704844800	EMMMdhm	qua., 10 de jan., 12:00 AM
+pt_BR	1704844800	yMMMM	janeiro de 2024
+pt_BR	1704844800	LLLL	janeiro
+pt_BR	1707487300	EEEEyMMMMd	sexta-feira, 9 de fevereiro de 2024
+pt_BR	1707487300	EMMMdhm	sex., 9 de fev., 2:01 PM
+pt_BR	1707487300	yMMMM	fevereiro de 2024
+pt_BR	1707487300	LLLL	fevereiro
+pt_BR	1710129800	EEEEyMMMMd	segunda-feira, 11 de março de 2024
+pt_BR	1710129800	EMMMdhm	seg., 11 de mar., 4:03 AM
+pt_BR	1710129800	yMMMM	março de 2024
+pt_BR	1710129800	LLLL	março
+pt_BR	1712772300	EEEEyMMMMd	quarta-feira, 10 de abril de 2024
+pt_BR	1712772300	EMMMdhm	qua., 10 de abr., 6:05 PM
+pt_BR	1712772300	yMMMM	abril de 2024
+pt_BR	1712772300	LLLL	abril
+pt_BR	1715414800	EEEEyMMMMd	sábado, 11 de maio de 2024
+pt_BR	1715414800	EMMMdhm	sáb., 11 de mai., 8:06 AM
+pt_BR	1715414800	yMMMM	maio de 2024
+pt_BR	1715414800	LLLL	maio
+pt_BR	1718057300	EEEEyMMMMd	segunda-feira, 10 de junho de 2024
+pt_BR	1718057300	EMMMdhm	seg., 10 de jun., 10:08 PM
+pt_BR	1718057300	yMMMM	junho de 2024
+pt_BR	1718057300	LLLL	junho
+pt_BR	1720699800	EEEEyMMMMd	quinta-feira, 11 de julho de 2024
+pt_BR	1720699800	EMMMdhm	qui., 11 de jul., 12:10 PM
+pt_BR	1720699800	yMMMM	julho de 2024
+pt_BR	1720699800	LLLL	julho
+pt_BR	1723342300	EEEEyMMMMd	domingo, 11 de agosto de 2024
+pt_BR	1723342300	EMMMdhm	dom., 11 de ago., 2:11 AM
+pt_BR	1723342300	yMMMM	agosto de 2024
+pt_BR	1723342300	LLLL	agosto
+pt_BR	1725984800	EEEEyMMMMd	terça-feira, 10 de setembro de 2024
+pt_BR	1725984800	EMMMdhm	ter., 10 de set., 4:13 PM
+pt_BR	1725984800	yMMMM	setembro de 2024
+pt_BR	1725984800	LLLL	setembro
+pt_BR	1728627300	EEEEyMMMMd	sexta-feira, 11 de outubro de 2024
+pt_BR	1728627300	EMMMdhm	sex., 11 de out., 6:15 AM
+pt_BR	1728627300	yMMMM	outubro de 2024
+pt_BR	1728627300	LLLL	outubro
+pt_BR	1731269800	EEEEyMMMMd	domingo, 10 de novembro de 2024
+pt_BR	1731269800	EMMMdhm	dom., 10 de nov., 8:16 PM
+pt_BR	1731269800	yMMMM	novembro de 2024
+pt_BR	1731269800	LLLL	novembro
+pt_BR	1733912300	EEEEyMMMMd	quarta-feira, 11 de dezembro de 2024
+pt_BR	1733912300	EMMMdhm	qua., 11 de dez., 10:18 AM
+pt_BR	1733912300	yMMMM	dezembro de 2024
+pt_BR	1733912300	LLLL	dezembro
+ru_RU		short	dd.MM.y
+ru_RU		medium	d MMM y 'г'.
+ru_RU		long	d MMMM y 'г'.
+ru_RU		full	EEEE, d MMMM y 'г'.
+ru_RU		time	HH:mm
+ru_RU		shortDateTime	dd.MM.y, HH:mm
+ru_RU		dateTime	d MMM y 'г'., HH:mm
+ru_RU		longDateTime	d MMMM y 'г'. 'в' HH:mm
+ru_RU		mediumDateTime	d MMM y 'г'., HH:mm:ss
+ru_RU		y	y
+ru_RU		yyyy	yyyy
+ru_RU		M	L
+ru_RU		LLLL	LLLL
+ru_RU		d	d
+ru_RU		dd	dd
+ru_RU		E	ccc
+ru_RU		EEEE	cccc
+ru_RU		yM	MM.y
+ru_RU		yMMM	LLL y 'г'.
+ru_RU		yyyyMMMM	LLLL yyyy 'г'.
+ru_RU		Md	dd.MM
+ru_RU		MMMd	d MMM
+ru_RU		MMMMdd	dd MMMM
+ru_RU		yMd	dd.MM.y
+ru_RU		yyMMMd	d MMM yy 'г'.
+ru_RU		yMMMMd	d MMMM y 'г'.
+ru_RU		Ed	ccc, d
+ru_RU		EMd	EEE, dd.MM
+ru_RU		EMMMd	ccc, d MMM
+ru_RU		EEEEMMMMd	cccc, d MMMM
+ru_RU		EyMd	ccc, dd.MM.y 'г'.
+ru_RU		EEEEyMMMd	EEEE, d MMM y 'г'.
+ru_RU		EyMMMMd	EEE, d MMMM y 'г'.
+ru_RU		j	HH
+ru_RU		jm	HH:mm
+ru_RU		jms	HH:mm:ss
+ru_RU		h	h a
+ru_RU		hm	h:mm a
+ru_RU		hms	h:mm:ss a
+ru_RU		ms	mm:ss
+ru_RU		m	m
+ru_RU		MMMMdjm	d MMMM 'в' HH:mm
+ru_RU		MMMdjm	d MMM, HH:mm
+ru_RU		yMdjms	dd.MM.y, HH:mm:ss
+ru_RU		EEEEMMMMdhm	cccc, d MMMM 'в' h:mm a
+ru_RU	1704844800	EEEEyMMMMd	среда, 10 января 2024 г.
+ru_RU	1704844800	EMMMdhm	Ср, 10 янв., 12:00 AM
+ru_RU	1704844800	yMMMM	январь 2024 г.
+ru_RU	1704844800	LLLL	январь
+ru_RU	1707487300	EEEEyMMMMd	пятница, 9 февраля 2024 г.
+ru_RU	1707487300	EMMMdhm	Пт, 9 февр., 2:01 PM
+ru_RU	1707487300	yMMMM	февраль 2024 г.
+ru_RU	1707487300	LLLL	февраль
+ru_RU	1710129800	EEEEyMMMMd	понедельник, 11 марта 2024 г.
+ru_RU	1710129800	EMMMdhm	Пн, 11 марта, 4:03 AM
+ru_RU	1710129800	yMMMM	март 2024 г.
+ru_RU	1710129800	LLLL	март
+ru_RU	1712772300	EEEEyMMMMd	среда, 10 апреля 2024 г.
+ru_RU	1712772300	EMMMdhm	Ср, 10 апр., 6:05 PM
+ru_RU	1712772300	yMMMM	апрель 2024 г.
+ru_RU	1712772300	LLLL	апрель
+ru_RU	1715414800	EEEEyMMMMd	суббота, 11 мая 2024 г.
+ru_RU	1715414800	EMMMdhm	Сб, 11 мая, 8:06 AM
+ru_RU	1715414800	yMMMM	май 2024 г.
+ru_RU	1715414800	LLLL	май
+ru_RU	1718057300	EEEEyMMMMd	понедельник, 10 июня 2024 г.
+ru_RU	1718057300	EMMMdhm	Пн, 10 июня, 10:08 PM
+ru_RU	1718057300	yMMMM	июнь 2024 г.
+ru_RU	1718057300	LLLL	июнь
+ru_RU	1720699800	EEEEyMMMMd	четверг, 11 июля 2024 г.
+ru_RU	1720699800	EMMMdhm	Чт, 11 июля, 12:10 PM
+ru_RU	1720699800	yMMMM	июль 2024 г.
+ru_RU	1720699800	LLLL	июль
+ru_RU	1723342300	EEEEyMMMMd	воскресенье, 11 августа 2024 г.
+ru_RU	1723342300	EMMMdhm	Вс, 11 авг., 2:11 AM
+ru_RU	1723342300	yMMMM	август 2024 г.
+ru_RU	1723342300	LLLL	август
+ru_RU	1725984800	EEEEyMMMMd	вторник, 10 сентября 2024 г.
+ru_RU	1725984800	EMMMdhm	Вт, 10 сент., 4:13 PM
+ru_RU	1725984800	yMMMM	сентябрь 2024 г.
+ru_RU	1725984800	LLLL	сентябрь
+ru_RU	1728627300	EEEEyMMMMd	пятница, 11 октября 2024 г.
+ru_RU	1728627300	EMMMdhm	Пт, 11 окт., 6:15 AM
+ru_RU	1728627300	yMMMM	октябрь 2024 г.
+ru_RU	1728627300	LLLL	октябрь
+ru_RU	1731269800	EEEEyMMMMd	воскресенье, 10 ноября 2024 г.
+ru_RU	1731269800	EMMMdhm	Вс, 10 нояб., 8:16 PM
+ru_RU	1731269800	yMMMM	ноябрь 2024 г.
+ru_RU	1731269800	LLLL	ноябрь
+ru_RU	1733912300	EEEEyMMMMd	среда, 11 декабря 2024 г.
+ru_RU	1733912300	EMMMdhm	Ср, 11 дек., 10:18 AM
+ru_RU	1733912300	yMMMM	декабрь 2024 г.
+ru_RU	1733912300	LLLL	декабрь
+uk_UA		short	dd.MM.yy
+uk_UA		medium	d MMM y 'р'.
+uk_UA		long	d MMMM y 'р'.
+uk_UA		full	EEEE, d MMMM y 'р'.
+uk_UA		time	HH:mm
+uk_UA		shortDateTime	dd.MM.yy, HH:mm
+uk_UA		dateTime	d MMM y 'р'., HH:mm
+uk_UA		longDateTime	d MMMM y 'р'. 'о' HH:mm
+uk_UA		mediumDateTime	d MMM y 'р'., HH:mm:ss
+uk_UA		y	y
+uk_UA		yyyy	yyyy
+uk_UA		M	LL
+uk_UA		LLLL	LLLL
+uk_UA		d	d
+uk_UA		dd	dd
+uk_UA		E	ccc
+uk_UA		EEEE	cccc
+uk_UA		yM	MM.y
+uk_UA		yMMM	LLL y 'р'.
+uk_UA		yyyyMMMM	LLLL yyyy 'р'.
+uk_UA		Md	dd.MM
+uk_UA		MMMd	d MMM
+uk_UA		MMMMdd	dd MMMM
+uk_UA		yMd	dd.MM.y
+uk_UA		yyMMMd	d MMM yy 'р'.
+uk_UA		yMMMMd	d MMMM y 'р'.
+uk_UA		Ed	EEE, d
+uk_UA		EMd	EEE, dd.MM
+uk_UA		EMMMd	EEE, d MMM
+uk_UA		EEEEMMMMd	EEEE, d MMMM
+uk_UA		EyMd	EEE, dd.MM.y
+uk_UA		EEEEyMMMd	EEEE, d MMM y 'р'.
+uk_UA		EyMMMMd	EEE, d MMMM y 'р'.
+uk_UA		j	HH
+uk_UA		jm	HH:mm
+uk_UA		jms	HH:mm:ss
+uk_UA		h	h a
+uk_UA		hm	h:mm a
+uk_UA		hms	h:mm:ss a
+uk_UA		ms	mm:ss
+uk_UA		m	m
+uk_UA		MMMMdjm	d MMMM 'о' HH:mm
+uk_UA		MMMdjm	d MMM, HH:mm
+uk_UA		yMdjms	dd.MM.y, HH:mm:ss
+uk_UA		EEEEMMMMdhm	EEEE, d MMMM 'о' h:mm a
+uk_UA	1704844800	EEEEyMMMMd	середа, 10 січня 2024 р.
+uk_UA	1704844800	EMMMdhm	ср, 10 січ., 12:00 дп
+uk_UA	1704844800	yMMMM	січень 2024 р.
+uk_UA	1704844800	LLLL	січень
+uk_UA	1707487300	EEEEyMMMMd	пʼятниця, 9 лютого 2024 р.
+uk_UA	1707487300	EMMMdhm	пт, 9 лют., 2:01 пп
+uk_UA	1707487300	yMMMM	лютий 2024 р.
+uk_UA	1707487300	LLLL	лютий
+uk_UA	1710129800	EEEEyMMMMd	понеділок, 11 березня 2024 р.
+uk_UA	1710129800	EMMMdhm	пн, 11 бер., 4:03 дп
+uk_UA	1710129800	yMMMM	березень 2024 р.
+uk_UA	1710129800	LLLL	березень
+uk_UA	1712772300	EEEEyMMMMd	середа, 10 квітня 2024 р.
+uk_UA	1712772300	EMMMdhm	ср, 10 квіт., 6:05 пп
+uk_UA	1712772300	yMMMM	квітень 2024 р.
+uk_UA	1712772300	LLLL	квітень
+uk_UA	1715414800	EEEEyMMMMd	субота, 11 травня 2024 р.
+uk_UA	1715414800	EMMMdhm	сб, 11 трав., 8:06 дп
+uk_UA	1715414800	yMMMM	травень 2024 р.
+uk_UA	1715414800	LLLL	травень
+uk_UA	1718057300	EEEEyMMMMd	понеділок, 10 червня 2024 р.
+uk_UA	1718057300	EMMMdhm	пн, 10 черв., 10:08 пп
+uk_UA	1718057300	yMMMM	червень 2024 р.
+uk_UA	1718057300	LLLL	червень
+uk_UA	1720699800	EEEEyMMMMd	четвер, 11 липня 2024 р.
+uk_UA	1720699800	EMMMdhm	чт, 11 лип., 12:10 пп
+uk_UA	1720699800	yMMMM	липень 2024 р.
+uk_UA	1720699800	LLLL	липень
+uk_UA	1723342300	EEEEyMMMMd	неділя, 11 серпня 2024 р.
+uk_UA	1723342300	EMMMdhm	нд, 11 серп., 2:11 дп
+uk_UA	1723342300	yMMMM	серпень 2024 р.
+uk_UA	1723342300	LLLL	серпень
+uk_UA	1725984800	EEEEyMMMMd	вівторок, 10 вересня 2024 р.
+uk_UA	1725984800	EMMMdhm	вт, 10 вер., 4:13 пп
+uk_UA	1725984800	yMMMM	вересень 2024 р.
+uk_UA	1725984800	LLLL	вересень
+uk_UA	1728627300	EEEEyMMMMd	пʼятниця, 11 жовтня 2024 р.
+uk_UA	1728627300	EMMMdhm	пт, 11 жовт., 6:15 дп
+uk_UA	1728627300	yMMMM	жовтень 2024 р.
+uk_UA	1728627300	LLLL	жовтень
+uk_UA	1731269800	EEEEyMMMMd	неділя, 10 листопада 2024 р.
+uk_UA	1731269800	EMMMdhm	нд, 10 лист., 8:16 пп
+uk_UA	1731269800	yMMMM	листопад 2024 р.
+uk_UA	1731269800	LLLL	листопад
+uk_UA	1733912300	EEEEyMMMMd	середа, 11 грудня 2024 р.
+uk_UA	1733912300	EMMMdhm	ср, 11 груд., 10:18 дп
+uk_UA	1733912300	yMMMM	грудень 2024 р.
+uk_UA	1733912300	LLLL	грудень

@@ -81,6 +81,11 @@ struct Mover<'a, 's, H> {
 }
 
 impl PageLayout {
+    pub fn holds_row(&self, scroll: u32) -> bool {
+        let id = self.identity(scroll);
+        self.flights.anchors.iter().any(|a| a.scroll == id)
+    }
+
     pub fn held_row_in_view(&self, scroll: u32, slide: f64) -> Option<(InstanceId, usize, f64)> {
         let offset = position(&self.layout.tree, scroll) + slide;
         let height = self.layout.tree.n(scroll).frame.height;
@@ -244,9 +249,16 @@ impl PageLayout {
         !self.flights.pending.is_empty() || !self.flights.moving.is_empty()
     }
 
-    pub fn reveal_flights(&self) -> impl Iterator<Item = (&str, Flight)> {
+    fn reveals(&self) -> impl Iterator<Item = &Motion> {
         self.flights.moving.iter().filter(|m| matches!(m.request.aim, Aim::Centered(_) | Aim::Minimal { .. }))
-            .map(|m| (m.request.id.as_str(), m.flight))
+    }
+
+    pub fn reveal_flights(&self) -> impl Iterator<Item = (&str, Flight)> {
+        self.reveals().map(|m| (m.request.id.as_str(), m.flight))
+    }
+
+    pub(crate) fn reveal_goal(&self, scroll: InstanceId, shown: f64) -> Option<f64> {
+        self.reveals().find(|m| m.scroll == scroll && m.flight.shown == shown).map(|m| m.flight.to)
     }
 
     pub fn scroll_goal(&self, scroll: u32) -> Option<f64> {

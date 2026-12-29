@@ -541,6 +541,11 @@ mod tests {
             cx.update_window(handle.into(), |_, window, cx| window.dispatch_event(PlatformInput::MouseDown(event), cx)).unwrap();
         }
         assert_eq!(PASTES.take(), [4]);
+        let middle = MouseDownEvent { button: MouseButton::Middle, position: gpui::point(px(5.), px(5.)), modifiers: Default::default(), click_count: 1, first_mouse: false };
+        window::follow_primary_paste(false);
+        cx.update_window(handle.into(), |_, window, cx| window.dispatch_event(PlatformInput::MouseDown(middle), cx)).unwrap();
+        window::follow_primary_paste(true);
+        assert_eq!(PASTES.take(), [0u32; 0], "the desktop has middle click paste switched off");
         assert_eq!(cx.update(|cx| cx.read_clipboard(gpui::ClipboardKind::Primary)).and_then(|item| item.text()).as_deref(), Some("picked"));
         assert_eq!(cx.update(|cx| cx.read_clipboard(gpui::ClipboardKind::Standard)).and_then(|item| item.text()).as_deref(), Some("copied"));
         reset();

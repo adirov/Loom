@@ -7,14 +7,8 @@ import XCTest
 final class ElasticEdgeTests: ScreenTestCase {
     private let point = CGPoint(x: 100, y: 50)
     private var now = 0.0
-    private var usual = false
 
-    override func setUp() {
-        usual = Screen.endsScrollAtRest
-        Screen.endsScrollAtRest = false
-    }
-
-    override func tearDown() { Screen.endsScrollAtRest = usual }
+    override func setUp() { hold(Screen.endsScrollAtRest, false) { Screen.endsScrollAtRest = $0 } }
 
     private func open(_ source: String, rightToLeft: Bool = false) throws -> Screen {
         let screen = try make(source, rightToLeft: rightToLeft)

@@ -2,6 +2,6 @@ state held = []
 on rowPinHeld(id, value) { held = value ? held + [id] : filter(held, other => other != id) }
 ZStack(alignment: .topLeading) {
     for day in range(4) key day {
-        Rect().frame(height: 20).fillWidth().onTap { emit("day", day) }.rowPin(id: "d\(day)", from: day * 10, to: day * 10 + 9, line: 8).id("d\(day)")
+        Rect().fill(.accent).frame(height: 20).fillWidth().onTap { emit("day", day) }.rowPin(id: "d\(day)", from: day * 10, to: day * 10 + 9, line: 8).id("d\(day)")
     }
 }.fillWidth().fillHeight()

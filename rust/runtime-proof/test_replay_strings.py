@@ -33,7 +33,7 @@ class ReplayStringsTests(unittest.TestCase):
             "import os, struct, sys\nfrom pathlib import Path\n"
             "assert Path(os.environ['LOOM_PROOF_STRINGS']).read_bytes() == b'prepared string reference'\n"
             "assert sys.stdin.buffer.read() == struct.pack('<II', 0, 0)\n"
-            "print('1\\t1\\t1\\t1\\t1\\tOK')\n", encoding="utf-8")
+            "print('1\\t1\\t1\\t1\\t1\\t1\\tOK')\n", encoding="utf-8")
 
     def replay(self, mode, swift=None):
         script = Path(__file__).with_name("replay.py")

@@ -2,6 +2,7 @@ use super::super::super::swap;
 use crate::desktop::{media::runtime_samples::{copy, dimensions}, shader_fill};
 use super::super::{Batch, DisplayList, Stage, runtime_batch, soft::panel};
 use super::{Error, NativePage, Prepared, resources::{DecodedPicture, Face, NamedPictures, ShapedText}};
+use crate::desktop::media::named_pictures::StandIns;
 use loom_render::{
     Kind,
     bindings::SceneEffect,
@@ -79,6 +80,13 @@ impl NativePage {
 }
 
 impl DesktopScenes {
+    pub fn restarted(&mut self) -> Self {
+        let mut scenes = Self::default();
+        scenes.elements.depth = self.elements.depth;
+        scenes.frames.models = std::mem::take(&mut self.frames.models);
+        scenes
+    }
+
     pub fn generation(&self) -> u64 {
         self.generation
     }
@@ -109,6 +117,8 @@ impl DesktopScenes {
         let (elements, assets) = (&mut self.elements, &mut self.assets);
         elements.turn += 1;
         let turn = elements.turn;
+        let stands_in = pictures.stands_in.clone();
+        let accent = packed(snapshot.layout.theme.token("accent"), 1.);
         let pictures = std::cell::RefCell::new(pictures);
         let updated =
             self.frames
@@ -117,7 +127,7 @@ impl DesktopScenes {
                     scale,
                     capture,
                     |instance, backing| {
-                        texture(snapshot, instance, [scale, backing], capture, &mut missing.borrow_mut()).map(Some)
+                        texture(snapshot, instance, [scale, backing], capture, stands_in.clone(), &mut missing.borrow_mut()).map(Some)
                     },
                     |name| {
                         pictures
@@ -127,10 +137,10 @@ impl DesktopScenes {
                     },
                     |asked| {
                         if let Some(size) = asked.asset {
-                            let image = pictures.borrow_mut().texture(asked.id, size, scale);
+                            let image = pictures.borrow_mut().texture(asked.id, size, scale, accent);
                             return Ok(Some(app_picture(assets, asked, image, turn)));
                         }
-                        match elements.texture(snapshot, asked, scale, capture) {
+                        match elements.texture(snapshot, asked, scale, capture, stands_in.clone()) {
                             Err((name, error)) if capture => {
                                 **missing.borrow_mut() = Some(name);
                                 Err(error)
@@ -139,6 +149,10 @@ impl DesktopScenes {
                         }
                     },
                 )?;
+        if self.textures.first().is_some_and(|(texture, _)| texture.handle().is_err()) {
+            self.textures.clear();
+            self.uploaded = false;
+        }
         if !updated {
             elements.turn -= 1;
             if self.uploaded {
@@ -292,6 +306,7 @@ impl HeldTexture {
         element: u32,
         scale: f64,
         capture: bool,
+        stands_in: Option<StandIns>,
         depth: usize,
     ) -> Result<Option<panel::PanelPicture>, (String, Error)> {
         let failed = |error| ("element texture".to_owned(), error);
@@ -309,6 +324,7 @@ impl HeldTexture {
             self.page = NativePage { empty_secret_host: capture, ..NativePage::default() };
         }
         self.page.scenes.elements.depth = depth + 1;
+        self.page.pictures.stands_in = stands_in;
         let inner = Snapshot { display: &self.display, ..*snapshot };
         self.page.prepare_resources(&inner, capture)?;
         let prepared = self.page.resources.scene(&inner, Prepared::default());
@@ -328,6 +344,7 @@ impl ElementTextures {
         asked: NamedTexture<'_>,
         scale: f64,
         capture: bool,
+        stands_in: Option<StandIns>,
     ) -> Result<Option<ShownTexture>, (String, Error)> {
         let Some(element) = snapshot.layout.texture_source(asked.consumer, asked.id).filter(|_| self.depth < MOST_NESTED_TEXTURES)
         else {
@@ -352,7 +369,7 @@ impl ElementTextures {
         let mut is_moving = false;
         if held.turn != self.turn {
             held.turn = self.turn;
-            match held.draw(snapshot, element, scale, capture, self.depth) {
+            match held.draw(snapshot, element, scale, capture, stands_in, self.depth) {
                 Ok(Some(panel::PanelPicture::Unchanged)) => {}
                 Ok(Some(panel::PanelPicture::Drawn(width, height, rgba))) => {
                     held.picture = FillPicture::new(width, height, &rgba, asked.is_reduced);
@@ -418,6 +435,7 @@ fn texture(
     instance: usize,
     [scale, backing]: [f64; 2],
     capture: bool,
+    stands_in: Option<StandIns>,
     missing: &mut Option<String>,
 ) -> Result<PanelTexture, Error> {
     let grid = Grid {
@@ -434,6 +452,7 @@ fn texture(
         ..*snapshot
     };
     let mut page = NativePage::default();
+    page.pictures.stands_in = stands_in;
     page.prepare_resources(&inner, capture)
         .map_err(|(name, error)| {
             *missing = Some(name);
@@ -930,8 +949,8 @@ mod tests {
             })
             .unwrap();
         let mut missing = None;
-        let at_page_scale = texture(&snapshot, instance, [2., 2.], true, &mut missing).unwrap();
-        let at_unit_scale = texture(&snapshot, instance, [1., 2.], true, &mut missing).unwrap();
+        let at_page_scale = texture(&snapshot, instance, [2., 2.], true, None, &mut missing).unwrap();
+        let at_unit_scale = texture(&snapshot, instance, [1., 2.], true, None, &mut missing).unwrap();
         assert_eq!([at_page_scale.width(), at_page_scale.height()], [132, 132]);
         assert_ne!(at_page_scale.rgba(), at_unit_scale.rgba());
         let mut scenes = DesktopScenes::default();
@@ -947,5 +966,58 @@ mod tests {
             .prepare_panels(&snapshot, 2., true, |_, _| Ok(Some(at_page_scale.clone())))
             .unwrap();
         assert_eq!(&*prepared, &*expected.images()[0].pixels);
+    }
+
+    fn bytes(hex: &str) -> Vec<u8> {
+        (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect()
+    }
+
+    fn page(data: &[u8], height: f64) -> Page<'_> {
+        let surface = PageSurface { viewport: Size { width: 40., height }, ..PageSurface::default() };
+        Page::open_bytes(data, Trust::App, &[], &[], surface, &mut DesktopMeasurer::new(1.)).unwrap()
+    }
+
+    #[test]
+    fn a_model_given_for_a_picture_is_in_the_picture() {
+        let _guard = exclusive();
+        let data = bytes(concat!(
+            "4c4f4f4d06000e0009696e74656e73697479046b696e64056c6967687407616d6269656e740561737365740673616d706c65",
+            "056d6f64656c0663616d657261046361736508706f736974696f6e0473697a6506746172676574056f7274686f0403010203",
+            "020502010804090a0b0c000000000003110001a300080003020503050400020001a30008010506050700180003a200080208",
+            "03050d0603030003000308030206030300030003000a0003500b000350020001020000070000",
+        ));
+        let page = page(&data, 40.);
+        let snapshot = page.snapshot().unwrap();
+        let mut words = vec![0x334d4754, 1, 1, 0, 1, 1f32.to_bits(), 0, 0, 1f32.to_bits(), 0, 0.5f32.to_bits(), u32::MAX, 1, 1, 3, 1, 0, 0];
+        words.extend([-1f32, -1., 0., 1., -1., 0., 0., 1., 0.].map(f32::to_bits));
+        words.extend([0, 1, 2]);
+        let model: Vec<u8> = words.into_iter().flat_map(u32::to_le_bytes).collect();
+        let drawn = |mut native: NativePage| {
+            native.proof_scene(&snapshot).unwrap();
+            let pixels = &native.scenes.frames.images()[0].pixels;
+            pixels.as_chunks::<4>().0.iter().filter(|pixel| pixel[3] == 255).count()
+        };
+        assert_eq!(drawn(NativePage::default()), 0);
+        assert!(drawn(NativePage::proof_with_model("sample", &model).unwrap()) > 200);
+    }
+
+    #[test]
+    fn views_that_show_each_other_end_in_a_picture_where_they_end_in_the_window() {
+        let _guard = exclusive();
+        let data = bytes(include_str!("tests/fixtures/shown-in-turn.txt").trim_end());
+        let page = page(&data, 80.);
+        let snapshot = page.snapshot().unwrap();
+        let (mut window, mut picture) = (NativePage::default(), NativePage::default());
+        window.prepare(&snapshot, |_| false).unwrap();
+        picture.proof_scene(&snapshot).unwrap();
+        let shown = |native: &NativePage| native.scenes.elements.held.iter().map(|held| format!("{:?}", held.picture.as_ref().unwrap())).collect::<Vec<_>>();
+        assert_eq!(shown(&window).len(), 2);
+        assert!(shown(&window) == shown(&picture));
+        let mut depth = 0;
+        let mut inner = &picture;
+        while let Some(held) = inner.scenes.elements.held.first() {
+            (inner, depth) = (&held.page, depth + 1);
+        }
+        assert_eq!(depth, MOST_NESTED_TEXTURES);
     }
 }

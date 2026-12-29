@@ -1,7 +1,116 @@
 #![forbid(unsafe_code)]
 
 use loom_tools::{Value, check::Environment, json, protocol::Fields, runner::drive::serve};
-use std::fs;
+use std::{fs, process::Command};
+
+mod support;
+
+#[test]
+fn drive_uses_the_nearest_desktop_strings_unless_overridden() {
+    let dir = support::Folder::new();
+    let folder = dir.join("app/one/two/three");
+    fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("ok.loom");
+    fs::write(&file, r#"Text(l10n("Modal.OK")).id("label")"#).unwrap();
+    let read = |desktop: bool, args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_loom-tools"));
+        if desktop {
+            cmd.arg(&file).arg("--drive");
+        } else {
+            cmd.arg("drive").arg(&file).arg("--json");
+        }
+        let output = cmd.args(args).output().unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        let report = json::parse(std::str::from_utf8(&output.stdout).unwrap()).unwrap();
+        let rows = report.field(if desktop { "rows" } else { "elements" });
+        rows.as_list().unwrap()[0].field("text").text()
+    };
+    let write = |folder: &std::path::Path, value: &str| {
+        let path = folder.join("Localizable.strings");
+        fs::write(&path, format!(r#""Modal.OK" = "{value}";"#)).unwrap();
+        path
+    };
+    write(&dir, "too far");
+    assert_eq!(read(false, &[]), "Modal.OK");
+    let far = write(&dir.join("app"), "parent");
+    assert_eq!(read(false, &[]), "parent");
+    fs::create_dir(folder.join("assets")).unwrap();
+    write(&folder.join("assets"), "assets");
+    assert_eq!(read(true, &[]), "assets");
+    write(&folder, "beside");
+    assert_eq!(read(false, &[]), "beside");
+    assert_eq!(read(true, &["--strings", far.to_str().unwrap()]), "parent");
+    assert_eq!(
+        read(false, &["--strings", r#"{"Modal.OK":"custom"}"#]),
+        "custom"
+    );
+    assert_eq!(read(false, &["--trust", "untrusted"]), "Modal.OK");
+}
+
+#[test]
+fn both_drivers_place_nested_rows_at_the_requested_scale() {
+    let dir = support::Folder::new();
+    let file = dir.join("rows.loom");
+    fs::write(
+        &file,
+        r#"meta width = 100
+meta height = 40
+HStack(spacing: 0, alignment: .center) {
+    HStack(spacing: 0, alignment: .center) {
+        Text("Hi").frame(width: 20, height: 20).id("label")
+    }.frame(width: 40, height: 29).pixelCenter()
+}.frame(height: 40).pixelCenter().fillWidth()"#,
+    )
+    .unwrap();
+    for desktop in [false, true] {
+        let run = |scale: Option<&str>| {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_loom-tools"));
+            if desktop {
+                cmd.arg(&file).arg("--drive");
+            } else {
+                cmd.arg("drive").arg(&file).args(["--frames", "--json"]);
+            }
+            if let Some(scale) = scale {
+                cmd.args(["--scale", scale]);
+            }
+            cmd.output().unwrap()
+        };
+        for (scale, y) in [
+            (None, 10),
+            (Some("0.5"), 9),
+            (Some("1"), 9),
+            (Some("1.25"), 8),
+            (Some("1.5"), 9),
+            (Some("2"), 10),
+            (Some("4"), 10),
+        ] {
+            let out = run(scale);
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let report = json::parse(std::str::from_utf8(&out.stdout).unwrap()).unwrap();
+            let rows = report.field(if desktop { "rows" } else { "elements" });
+            let label = rows
+                .as_list()
+                .unwrap()
+                .iter()
+                .find(|r| r.string("id") == Some("label"))
+                .unwrap();
+            assert_eq!(
+                label.field("frame").as_list().unwrap()[1],
+                Value::Int(y),
+                "{desktop} {scale:?}"
+            );
+        }
+        for scale in ["0.49", "4.01", "NaN", "inf", "bad"] {
+            let out = run(Some(scale));
+            assert!(!out.status.success());
+            assert!(String::from_utf8_lossy(&out.stderr).contains("--scale"));
+        }
+    }
+}
 
 fn drive(id: &str, source: &str, steps: &str) -> Result<Vec<Value>, String> {
     let file = std::env::temp_dir().join(format!("loom-drive-{id}-{}.loom", std::process::id()));
@@ -256,6 +365,90 @@ fn path_of<'a>(reply: &'a Value, id: &str) -> &'a str {
         .unwrap()
         .string("path")
         .unwrap()
+}
+
+#[test]
+fn desktop_drive_hits_the_front_control_at_the_visible_center() {
+    let dir = support::Folder::new();
+    let file = dir.join("cover.loom");
+    let steps = dir.join("steps.jsonl");
+    fs::write(&steps, "{}\n{\"action\":\"tap\",\"target\":\"@0.0\"}\n").unwrap();
+    for (overlay, blocked) in [
+        ("", true),
+        (".offset(x: 70)", false),
+        (".hidden(true)", false),
+        (".disabled(true)", false),
+        (".hitThrough()", true),
+    ] {
+        fs::write(
+            &file,
+            format!(
+                r#"ZStack {{
+    Button("Bottom") {{ emit("bottom") }}.frame(width: 200, height: 100).id("bottom")
+    VStack {{ Button("Top") {{ emit("top") }}.frame(width: 60, height: 36){overlay} }}
+}}"#
+            ),
+        )
+        .unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_loom-tools"))
+            .arg(&file)
+            .arg("--drive")
+            .stdin(fs::File::open(&steps).unwrap())
+            .output()
+            .unwrap();
+        let replies: Vec<_> = std::str::from_utf8(&out.stdout)
+            .unwrap()
+            .lines()
+            .map(|s| json::parse(s).unwrap())
+            .collect();
+        assert_eq!(path_of(&replies[0], "bottom"), "@0.0");
+        assert!(replies[0].field("events").as_list().unwrap().is_empty());
+        if blocked {
+            assert!(!out.status.success());
+            assert_eq!(
+                String::from_utf8_lossy(&out.stderr).trim(),
+                "covered by another element"
+            );
+            assert_eq!(replies.len(), 1);
+        } else {
+            assert!(out.status.success(), "{overlay}");
+            assert_eq!(
+                replies[1].field("events").as_list().unwrap(),
+                &[Value::string("bottom")]
+            );
+        }
+    }
+}
+
+#[test]
+fn drive_uses_the_scrolled_piece_of_the_button() {
+    let source = r#"ZStack {
+    ScrollView {
+        VStack(spacing: 0) {
+            Button("Bottom") { emit("bottom") }.frame(width: 200, height: 100)
+            Rect().frame(width: 200, height: 100)
+        }
+    }.frame(width: 200, height: 100)
+    Button("Top") {}.frame(width: 60, height: 20).offset(y: -25)
+}"#;
+    let steps = r#"{}
+{"action":"scroll","target":"@0.0","value":50}
+{"action":"tap","target":"@0.0.0.0"}
+"#;
+    assert_eq!(
+        drive("scroll-covered", source, steps).unwrap_err(),
+        "covered by another element"
+    );
+    for free in [
+        source.replace("-25", "-45"),
+        source.replace("-25)", "-25).zIndex(-1)"),
+    ] {
+        let replies = drive("scroll-open", &free, steps).unwrap();
+        assert_eq!(
+            replies[2].field("events").as_list().unwrap(),
+            &[Value::string("bottom")]
+        );
+    }
 }
 
 #[test]
@@ -673,4 +866,167 @@ VStack {
         replies[1].field("events").as_list().unwrap(),
         &[Value::string("armed")]
     );
+}
+
+#[test]
+fn desktop_drive_opens_the_telegram_prelude_folder() {
+    let dir = support::Folder::new();
+    let prelude = dir.join("prelude.loom");
+    let file = dir.join("screen.loom");
+    let run = |extra: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_loom-tools"))
+            .arg(&file)
+            .arg("--drive")
+            .arg("--prelude")
+            .arg(&prelude)
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+    fs::create_dir(dir.join("modules")).unwrap();
+    fs::create_dir(dir.join("families")).unwrap();
+    fs::write(
+        dir.join("modules/titles.loom"),
+        r#"func title() = "Loaded""#,
+    )
+    .unwrap();
+    fs::write(dir.join("TelegramLibraries.json"), r#"[
+        {"name":"demo","summary":"Demo","functions":[{"name":"open","kind":"action","access":"app","summary":"Open"}]},
+        {"name":"internalOnly","scope":"host","summary":"Host","functions":[{"name":"open","kind":"action","access":"app","summary":"Open"}]}
+    ]"#).unwrap();
+    fs::write(
+        dir.join("contracts.json"),
+        r#"{"contracts":{
+        "Title":{"base":"Base","parameters":["label"],"map":{"label":"text"},"variant":"compact"},
+        "Base":{"component":"RowTitle"}
+    }}"#,
+    )
+    .unwrap();
+    let family = r#"component RowTitle(text, variant) { Text(text).id("label") }"#;
+    fs::write(dir.join("families/rows.loom"), family).unwrap();
+    fs::write(&prelude, "component Fade() { VStack {}.gradient(colors: {{barFadeColors}}, angle: 90, stops: {{barFadeStops}}) }").unwrap();
+    fs::write(
+        &file,
+        r#"import demo
+import titles from "telegram:titles"
+VStack {
+    Fade()
+    Title(label: titles.title()).onTap { demo.open() }
+}"#,
+    )
+    .unwrap();
+    let out = run(&[]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("Loaded"));
+    fs::write(&prelude, format!("//@family rows\n{family}")).unwrap();
+    fs::write(dir.join("families/rows.loom"), "broken {").unwrap();
+    fs::write(&file, r#"RowTitle(text: "Ready", variant: .compact)"#).unwrap();
+    assert!(run(&[]).status.success());
+    fs::write(
+        &file,
+        r#"import internalOnly
+Text("Demo").onTap { internalOnly.open() }"#,
+    )
+    .unwrap();
+    let hidden = run(&[]);
+    assert!(!hidden.status.success());
+    assert!(String::from_utf8_lossy(&hidden.stderr).contains("unknown library internalOnly"));
+    fs::write(dir.join("TelegramLibraries.json"), "invalid").unwrap();
+    fs::write(&file, r#"Text("Demo")"#).unwrap();
+    assert!(run(&["--trust", "untrusted"]).status.success());
+    assert!(!run(&[]).status.success());
+}
+
+#[test]
+fn desktop_drive_uses_the_selected_palette_for_sources_and_contrast() {
+    let dir = support::Folder::new();
+    let file = dir.join("screen.loom");
+    let themes = dir.join("colors.JSON");
+    fs::write(
+        &file,
+        r#"import theme
+state colors = [] from theme.components([.accent, .link])
+VStack { Text(str(colors)).color(.text).id("label") }.background(.background)"#,
+    )
+    .unwrap();
+    fs::write(
+        file.with_extension("mock.json"),
+        r#"{"scenarios":{"night":{"theme":"dark"},"scripted":{"libraries":{"theme.components":{"value":[0,1,0,1]}}}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        &themes,
+        r##"{
+            "order":["Night","Day"],
+            "Day":{"colors":{"accent":"#ff0000"},"fonts":{},"isDark":false},
+            "Night":{"colors":{"accent":"#00ff0080","link":"#0000ff","background":"#ffffff","text":"#eeeeee"},"fonts":{"body":[16,"regular"]},"isDark":true},
+            "Broken":{"colors":{"link":"#xyz"},"fonts":{},"isDark":false}
+        }"##,
+    )
+    .unwrap();
+    let run = |case: &str, theme: &str| {
+        Command::new(env!("CARGO_BIN_EXE_loom-tools"))
+            .arg(&file)
+            .args(["--drive", "--scenario", case, "--theme", theme])
+            .output()
+            .unwrap()
+    };
+    let report = |case: &str, theme: &str| {
+        let out = run(case, theme);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        json::parse(std::str::from_utf8(&out.stdout).unwrap()).unwrap()
+    };
+    let label = |page: &Value| {
+        page.field("rows").as_list().unwrap()[1]
+            .field("text")
+            .text()
+    };
+    let path = themes.to_str().unwrap();
+    let day = report("default", path);
+    assert_eq!(label(&day), "[[1, 0, 0, 1], [1, 0, 0, 1]]");
+    assert!(day.field("findings").as_list().unwrap().is_empty());
+    let night = report("night", path);
+    assert_eq!(
+        label(&night),
+        "[[0, 1, 0, 0.5019607843137255], [0, 0, 1, 1]]"
+    );
+    let findings = night.field("findings").as_list().unwrap();
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].string("rule"), Some("contrast"));
+    assert_eq!(findings[0].string("detail"), Some("1.16 below 4.5"));
+    assert_eq!(label(&report("night", &format!("{path}:Day"))), label(&day));
+    assert_eq!(
+        label(&report("default", &format!("{path}:Night"))),
+        label(&night)
+    );
+    assert_eq!(label(&report("scripted", path)), "[0, 1, 0, 1]");
+    assert_eq!(
+        label(&report("default", "Night")),
+        label(&report("default", "dark"))
+    );
+    assert_ne!(
+        label(&report("default", "Night")),
+        label(&report("default", "Day"))
+    );
+    for (name, reason) in [
+        ("Missing", "available: Broken, Day, Night"),
+        ("Broken", "bad color #xyz for link"),
+    ] {
+        let out = run("default", &format!("{path}:{name}"));
+        assert!(!out.status.success());
+        assert!(out.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&out.stderr).contains(reason));
+    }
+    fs::write(&themes, "{").unwrap();
+    assert!(!run("default", path).status.success());
+    fs::remove_file(&themes).unwrap();
+    assert!(!run("default", path).status.success());
 }

@@ -1,5 +1,6 @@
 import CLoomBridge
 import Foundation
+import LoomBridge
 
 package struct LoomRustScroll {
     package struct Row { package let node: Int32, index: Int, place: CGFloat }
@@ -11,11 +12,17 @@ package struct LoomRustScroll {
     }
 
     package static func read(motion bytes: [UInt8]) -> (flags: UInt8, deadline: Double, scrolls: [LoomRustScroll])? {
+        readHostMotion(bytes).map { ($0.flags, $0.deadline, $0.scrolls) }
+    }
+
+    package static func readHostMotion(_ bytes: [UInt8]) -> (flags: UInt8, deadline: Double, scrolls: [LoomRustScroll], needsHostTexts: Bool)? {
         var reader = LoomRustReader(bytes)
         guard let flags = reader.byte(), let deadline = reader.double() else { return nil }
-        var scrolls: [LoomRustScroll] = []
+        var scrolls: [LoomRustScroll] = [], needsHostTexts = false
         while !reader.isAtEnd {
-            guard let instance = reader.count(), let node = reader.integer(4).map({ Int32(truncatingIfNeeded: $0) }) else { return nil }
+            guard let instance = reader.count() else { return nil }
+            if instance == UInt32.max - 1 { needsHostTexts = true; continue }
+            guard let node = reader.integer(4).map({ Int32(truncatingIfNeeded: $0) }) else { return nil }
             if instance == UInt32.max {
                 guard !scrolls.isEmpty, let index = reader.count(), let place = reader.double() else { return nil }
                 scrolls[scrolls.count - 1].row = Row(node: node, index: index, place: place)
@@ -24,7 +31,7 @@ package struct LoomRustScroll {
                 scrolls.append(LoomRustScroll(instance: instance, node: node, offset: CGPoint(x: x, y: y), content: content, size: size))
             }
         }
-        return (flags, deadline, scrolls)
+        return (flags, deadline, scrolls, needsHostTexts)
     }
 }
 
@@ -38,10 +45,19 @@ package struct LoomRustPlace {
 
     package var pull: CGFloat { offset.y - min(max(0, offset.y), max(0, content.height - size.height)) }
 
-    package init(_ element: Element, _ scroll: LoomRustScroll, lists: @autoclosure () -> [Element]) {
-        let lists = scroll.row.map { row in lists().filter { $0.node == row.node && $0.verticalListPlace?.scroll === element } } ?? []
+    private static let scrollStyle: Set<PropKey> = [.scrollIndicators, .contentInsets, .scrollerInsets]
+
+    package init(_ element: Element, _ scroll: LoomRustScroll, in runtime: LoomRuntime, deferred: Bool = false) {
+        let lists = deferred ? [] : scroll.row.map { row in runtime.lazyForEaches.filter { $0.node == row.node && $0.verticalListPlace?.scroll === element } } ?? []
         (self.element, rows, count) = (element, lists.count == 1 ? lists[0] : nil, lists.first?.rowCount ?? 0)
         (instance, offset, row, content, size) = (scroll.instance, scroll.offset, scroll.row, scroll.content, scroll.size)
+        guard element.kind == .scroll, runtime.document.nodes.indices.contains(Int(scroll.node)), runtime.document.nodes[Int(scroll.node)].props.contains(where: {
+            if case .expr = $0.value { return Self.scrollStyle.contains($0.key) }
+            return false
+        }), let page = runtime.pageSession?.handle, let bytes = try? page.use({ loom_page_element($0, UInt32(scroll.instance)) }).bytes() else { return }
+        var reader = LoomRustReader(bytes)
+        guard reader.byte() == NodeKind.scroll.rawValue, let props = reader.properties() else { return }
+        element.updateStyle { style in for (key, value) in props where Self.scrollStyle.contains(key) { style.apply(key, value) } }
     }
 
     package func distance(deferred: Bool) -> CGFloat? {

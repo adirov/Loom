@@ -208,20 +208,6 @@ public struct LoomSurfaceMenu: Sendable {
         return min(rowCount - 1, max(0, index))
     }
 
-    public mutating func setReducesMotion(_ reduces: Bool) {
-        guard reduces != reducesMotion else { return }
-        reducesMotion = reduces
-        morph = LoomMorph(source: morph.source, destination: destination, destinationRadius: morph.destinationRadius, settings: morph.settings, presented: isPresented)
-        menuAlpha.place(at: isPresented ? 1 : 0)
-        sourceAlpha.place(at: isPresented ? 0 : 1)
-        press.place(at: 1)
-        anchor.place(at: 0)
-        openedByHold = false
-        deadlines[.start] = nil
-        releaseStretch()
-        (caption, captionLimited) = (captionTarget, false)
-    }
-
     public mutating func open() {
         present(byHold: false)
     }

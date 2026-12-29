@@ -1,6 +1,5 @@
 import CLoomBridge
 import Foundation
-import LoomCore
 
 enum LoomBlurKernel {
     static func taps(sigma: Float) -> [Float] {
@@ -8,11 +7,5 @@ enum LoomBlurKernel {
         let count = loom_pixels_kernel(sigma, true, &taps, taps.count)
         taps.removeLast(taps.count - count)
         return taps
-    }
-}
-
-extension LoomShaderPass {
-    static func blurTaps(sigma: Float) -> [Float] {
-        LoomBlurKernel.taps(sigma: sigma)
     }
 }

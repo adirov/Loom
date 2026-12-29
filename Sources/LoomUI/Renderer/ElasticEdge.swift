@@ -46,12 +46,6 @@ extension Screen {
         hold(edge, at: offset)
     }
 
-    func takeEdge(_ e: Element, at p: CGPoint?) {
-        dropEdge()
-        hold(ElasticEdge(e, at: p ?? .zero), at: nil)
-        if p == nil { releaseEdge() }
-    }
-
     func bounceEdge(_ e: Element, at p: CGPoint, by delta: Double, since last: Double?) {
         guard !reducesMotion, track(e).stretches(e, by: CGFloat(delta)) else { return }
         dropEdge()

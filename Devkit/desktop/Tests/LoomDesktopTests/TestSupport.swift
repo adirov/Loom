@@ -60,6 +60,12 @@ class ScreenTestCase: XCTestCase {
         return screen
     }
 
+    func seen(_ steps: () -> Void) -> [String] {
+        events = []
+        steps()
+        return events
+    }
+
     func take() -> [String] {
         defer { events = [] }
         return events
@@ -291,6 +297,10 @@ class TestRenderWindow: LoomRenderWindow {
         keyboards.append(field.opensKeyboard)
         self.field = field
     }
+}
+
+func texts(_ element: Element) -> [String] {
+    (element.kind == .text ? [element.style.text] : []) + element.children.flatMap(texts)
 }
 
 func pixel(_ image: LoomPixelImage, _ x: Int, _ y: Int) -> [UInt8] {

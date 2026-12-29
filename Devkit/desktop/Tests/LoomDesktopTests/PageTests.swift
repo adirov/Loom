@@ -872,7 +872,7 @@ final class PageTests: DocumentsCase {
         try toggleSearch()
         XCTAssertEqual(try place("navigation.search.band"), CGRect(x: 0, y: 64, width: 480, height: 50))
         XCTAssertTrue(page.isSearching)
-        XCTAssertEqual((page.keyView.screen?.accessNodes() ?? []).filter { $0.element.style.id.hasPrefix("navigation.search") }.map(\.label), ["Search", "Close"])
+        XCTAssertEqual((page.keyView.screen?.accessNodes() ?? []).filter { elementID($0)?.hasPrefix("navigation.search") == true }.map(\.label), ["Search", "Close"])
         XCTAssertEqual(log, .list([]))
         type("a")
         type("n")

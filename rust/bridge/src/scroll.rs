@@ -1043,15 +1043,7 @@ pub struct Knob {
 impl Knob {
     pub fn frame(self, expanded: bool, scale: f64) -> ControlRect {
         let bar = Scroller::from(self.bar);
-        let rounded = |value: f64| {
-            if scale.is_nan() {
-                value
-            } else {
-                (value * scale).round() / scale
-            }
-        };
-        let height = rounded(bar.length(self.offset));
-        let y = rounded(bar.position(self.offset, height));
+        let (y, height) = bar.knob(self.offset, scale);
         let width = value_or(
             if expanded { self.hover } else { self.normal },
             self.style.width(expanded),
@@ -1182,6 +1174,11 @@ pub fn decision(target: f64, old: f64, animated: bool, duration: f64) -> ScrollD
         fly: active && target != old,
         cancel: !animated || duration <= 0.,
     }
+}
+
+pub fn place_pin(bounds: loom_runtime::display::PinBounds, offset: f64, scale: f64, viewport: f64, leaders: &[f64]) -> loom_runtime::display::PinPlacement {
+    let leading = leaders.chunks_exact(4).map(|v| loom_runtime::display::PinBounds { start: v[0], end: v[1], height: v[2], line: v[3] });
+    bounds.placement(offset, scale, viewport, leading)
 }
 
 #[repr(C)]

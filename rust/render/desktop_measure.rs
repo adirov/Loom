@@ -5,7 +5,7 @@ use loom_render::{
     page_text::{FieldLines, TextPlace, TextRequest, requested, requested_with_font},
     runtime::{Align, Size, Theme},
     text::{
-        AccessHost, EvaluatedProperty, ImageItem, InstanceId, Session, ShownText, TextAnswer, TextHost,
+        AccessHost, DrawsSymbol, EvaluatedProperty, ImageItem, InstanceId, Session, ShownText, TextAnswer, TextHost,
         TextItem, TextLink, TextPress, TextQueries, TextSpot, Value, Values,
     },
 };
@@ -207,6 +207,10 @@ impl DesktopMeasurer {
 impl TextHost for DesktopMeasurer {
     fn text_queries(&self) -> Option<TextQueries> {
         Some(super::desktop_queries::answer)
+    }
+
+    fn symbols(&self) -> Option<DrawsSymbol> {
+        Some(Self::proof_draws_symbol)
     }
 
     fn marker_width(&mut self, size: f32) -> Option<f64> {

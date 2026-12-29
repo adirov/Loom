@@ -10,7 +10,7 @@ final class TextQuoteTests: XCTestCase {
         let view = try loomView("ZStack { Text(spans: \(spans)).font(size: 13)\(line).frame(maxWidth: \(width)).id(\"t\") }", width: 300, height: 300)
         view.trust = .app
         view.updateNow()
-        return try XCTUnwrap(view.element(id: "t")?.textLayout as? TextBox)
+        return try XCTUnwrap(view.textBox(XCTUnwrap(view.element(id: "t"))))
     }
 
     private let quote = "[\"id\": \"q\", \"color\": \"accent\"]"
@@ -134,7 +134,7 @@ final class TextQuoteTests: XCTestCase {
         """, width: 200, height: 80)
         view.trust = .app
         view.updateNow()
-        let box = try XCTUnwrap(view.element(id: "t")?.textLayout as? TextBox)
+        let box = try XCTUnwrap(view.textBox(XCTUnwrap(view.element(id: "t"))))
         let q = try XCTUnwrap(box.quotes.first)
         let bar = try XCTUnwrap(q.headerFrame)
         let width = Int(ceil(box.size.width)), height = Int(ceil(box.size.height))

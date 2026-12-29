@@ -2,7 +2,7 @@ use super::values::reason;
 use crate::{Value, protocol::object, scenario::Scenario};
 use loom_compiler::Document;
 use loom_runtime::{
-    host::TextQueries,
+    host::{DrawsSymbol, TextQueries},
     layout::{
         box_model::Size,
         engine::TextAnswer,
@@ -112,6 +112,9 @@ pub trait LayoutHost {
     fn text_queries(&self) -> Option<TextQueries> {
         None
     }
+    fn symbols(&self) -> Option<DrawsSymbol> {
+        None
+    }
     fn lines(
         &mut self,
         item: TextItem<'_>,
@@ -136,6 +139,9 @@ impl<T: TextHost> LayoutHost for T {
     }
     fn text_queries(&self) -> Option<TextQueries> {
         TextHost::text_queries(self)
+    }
+    fn symbols(&self) -> Option<DrawsSymbol> {
+        TextHost::symbols(self)
     }
     fn lines(
         &mut self,
@@ -195,6 +201,7 @@ impl<'a> Viewport<'a> {
         scenario: &Scenario,
         host: &'a mut dyn LayoutHost,
         backing: Option<f64>,
+        theme: loom_runtime::display::Theme,
     ) -> Self {
         let dim = |key: &str, value: Option<f64>, default: f64| {
             value
@@ -216,8 +223,7 @@ impl<'a> Viewport<'a> {
             page.layout.scale = backing;
         }
         page.layout.right_to_left = scenario.direction.as_deref() == Some("rtl");
-        page.theme =
-            loom_runtime::display::Theme::standard(scenario.theme.as_deref() == Some("dark"));
+        page.theme = theme;
         Self {
             page,
             size,

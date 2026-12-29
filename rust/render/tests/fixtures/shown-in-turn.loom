@@ -1,0 +1,16 @@
+shader shown """
+LOOM_FILL(shown) {
+    return inputs.sample0(position / u.size);
+}
+"""
+
+VStack(spacing: 0) {
+    ZStack {
+        Rect().fill("#ff0000").frame(width: 10, height: 10)
+        MetalView("shown", textures: [["element": "second"]]).frame(width: 20, height: 20)
+    }.frame(width: 40, height: 40).id("first")
+    ZStack {
+        Rect().fill("#0000ff").frame(width: 10, height: 10)
+        MetalView("shown", textures: [["element": "first"]]).frame(width: 20, height: 20)
+    }.frame(width: 40, height: 40).id("second")
+}

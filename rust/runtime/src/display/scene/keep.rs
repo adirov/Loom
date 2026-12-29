@@ -306,6 +306,7 @@ impl Scene {
     /// Takes back the commands from `at` on, with every record that reaches into them.
     pub(super) fn cut_commands(&mut self, at: u32) {
         self.commands.truncate(at as usize);
+        while self.pin_groups.pop_if(|group| group.0 >= at as usize).is_some() {}
         while self.raised_switches.pop_if(|switch| switch.command + 1 >= at).is_some() {}
         self.pure = 0..0;
         while self.seen.pop_if(|seen| seen.cmd_end > at).is_some() {}

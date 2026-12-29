@@ -16,9 +16,6 @@ final class StringsTests: XCTestCase {
         }
         """
         let runtime = LoomRuntime(document: try LoomCompiler.compile(source), environment: environment)
-        func texts(_ element: Element) -> [String] {
-            (element.kind == .text ? [element.style.text] : []) + element.children.flatMap(texts)
-        }
         _ = runtime.flush()
         XCTAssertEqual(texts(runtime.root), ["1 file", "1 file", "1 file"])
         for (count, expected) in [(2, "2 files"), (0, "0 files"), (-1, "-1 file")] {

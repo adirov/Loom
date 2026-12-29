@@ -414,7 +414,7 @@ public final class LoomRowMotion {
         public let natives: [CALayer]
         public var hostedView: NSView?
         public var isClipping: Bool = false
-        package var movesTogether = false
+        package var movesTogether = false, holdsRows = false
         package var followSlide: ((CABasicAnimation) -> Void)?
     }
 
@@ -490,29 +490,29 @@ public final class LoomRowMotion {
             let step = policy.step(of: id, in: motion, captured: previous, target: destination, hosted: target.hostedView != nil, down: down)
             let entering = step.entry.contains(.enters), fades = step.entry.contains(.fades)
             let movesParts = step.start != destination || destination.intersection(root.bounds).height > 0
+            func drawnStart(of layer: CALayer) -> CGRect? { LoomLayerPresentation.owned(layer) < began ? previous?.drawnFrames[ObjectIdentifier(layer)] : nil }
+            lazy var last = !target.holdsRows || previous?.drawnFrames.isEmpty != false ? nil : target.layers.compactMap { layer in drawnStart(of: layer).flatMap { from in settled(layer).map { (from: from, to: $0) } } }.max { $0.to.maxY < $1.to.maxY }
+            func start(of layer: CALayer, _ old: CGRect) -> CGRect {
+                guard movesParts, let last, let to = settled(layer), to.minY >= last.to.minY else { return old }
+                return destination.offsetBy(dx: 0, dy: last.from.minY - last.to.minY)
+            }
             for layer in target.layers {
                 if motion.resizes, previous?.wasClipping == true, step.clipsFrom == nil, layer.mask?.name == Self.clipKey { layer.mask = nil }
                 if let old = step.start {
-                    let drawn = LoomLayerPresentation.owned(layer) < began ? previous?.drawnFrames[ObjectIdentifier(layer)] : nil
-                    if movesParts, let from = drawn, let to = settled(layer) {
+                    if movesParts, let from = drawnStart(of: layer), let to = settled(layer) {
                         moveDrawnLayer(layer, from: from, to: to, in: root, resizes: motion.resizes)
                     } else {
-                        animate(layer, from: old, to: destination, root: root, entering: entering, resizes: motion.resizes)
+                        animate(layer, from: start(of: layer, old), to: destination, root: root, entering: entering, resizes: motion.resizes)
                     }
                     if step.holdsParts, let previous, let to = settled(layer) {
-                        holdInner(layer, start: drawn?.minY ?? (old.minY + to.minY - destination.minY), end: to.minY, captured: previous.inner, root: root, shift: held)
+                        holdInner(layer, start: drawnStart(of: layer)?.minY ?? (start(of: layer, old).minY + to.minY - destination.minY), end: to.minY, captured: previous.inner, root: root, shift: held)
                     }
                 }
                 if fades { fadeIn(layer) }
             }
-            if let follow = target.followSlide, let start = step.start {
-                let distance = start.minY - destination.minY
-                for layer in target.layers {
-                    guard let slide = layer.animation(forKey: Self.positionKey) as? CABasicAnimation,
-                          let from = (slide.fromValue as? NSValue)?.pointValue, abs(from.y - distance) < 0.01, from.x == 0 else { continue }
-                    follow(slide)
-                    break
-                }
+            if let follow = target.followSlide, let distance = step.start.map({ $0.minY - destination.minY }), abs(distance) > 0.25,
+               target.layers.contains(where: { layer in drawnStart(of: layer).map { abs($0.minY - (settled(layer)?.minY ?? 0) - distance) < 0.01 } ?? true }) {
+                follow(Self.slide(from: CGPoint(x: 0, y: distance), duration: policy.duration, timing: policy.timing))
             }
             if let height = step.clipsFrom {
                 for layer in target.layers { clip(layer, row: target.frame, from: height, down: down, root: root) }
@@ -522,7 +522,7 @@ public final class LoomRowMotion {
                     if let from = step.entry.nativeStart(of: layer, in: previous), let to = settled(layer) {
                         move(layer, from: from, to: to, root: root)
                     } else {
-                        animate(layer, from: old, to: destination, root: root, entering: entering, resizes: false)
+                        animate(layer, from: start(of: layer, old), to: destination, root: root, entering: entering, resizes: false)
                     }
                 }
                 if fades { fadeIn(layer) }

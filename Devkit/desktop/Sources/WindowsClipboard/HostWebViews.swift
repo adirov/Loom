@@ -173,7 +173,9 @@ public final class HostWebPage {
         case .window: client?.receive(.newWindow(first, isUserInitiated: value != 0))
         case .answer: calls.removeValue(forKey: number)?(value != 0 ? first : nil)
         case .closed: client?.receive(.closed)
-        case .crashed: WindowsPlatform.onMain { [weak self] in self?.client?.receive(.crashed) }
+        case .crashed:
+            failPendingCalls()
+            WindowsPlatform.onMain { [weak self] in self?.client?.receive(.crashed) }
         case .focused:
             hasFocus = value != 0
             if hasFocus { pane?.pageTookFocus() }
@@ -200,7 +202,14 @@ public final class HostWebPage {
 
     fileprivate func navigate(to url: String) { loom_web_navigate(id, url) }
 
+    private func failPendingCalls() {
+        let pending = calls.values
+        calls = [:]
+        for completion in pending { completion(nil) }
+    }
+
     fileprivate func call(_ method: String, _ parameters: String, _ completion: @escaping (String?) -> Void) {
+        guard HostWebViews.pages[id] === self else { return completion(nil) }
         lastCall += 1
         calls[lastCall] = completion
         loom_web_call(id, lastCall, method, parameters)
@@ -212,7 +221,7 @@ public final class HostWebPage {
         loom_web_close(id)
         pane?.page = nil
         pane?.removeFromSuperview()
-        calls = [:]
+        failPendingCalls()
     }
 }
 

@@ -110,7 +110,7 @@ import LoomCompiler
     }
 
     public func record(_ event: String, _ arguments: [Value]) {
-        events.append((event, arguments, nil, "event"))
+        events.append((event, arguments, .int(mocks.calls.filter { $0.kind == "action" || $0.kind == "async" }.count), "event"))
     }
 }
 

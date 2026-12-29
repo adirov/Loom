@@ -1,7 +1,7 @@
 import Foundation
 import LoomCore
 
-protocol HostTextCache: AnyObject {
+package protocol HostTextCache: AnyObject {
     func remove(_ id: String, through generation: UInt64)
 }
 
@@ -147,7 +147,7 @@ public final class LoomHostText {
         entry(id, attaching: nil)
     }
 
-    func entry(_ id: String, attaching cache: HostTextCache?) -> (layout: LoomHostTextLayout, generation: UInt64)? {
+    package func entry(_ id: String, attaching cache: HostTextCache?) -> (layout: LoomHostTextLayout, generation: UInt64)? {
         lock.lock()
         defer { lock.unlock() }
         guard let entry = entries[id] else { return nil }

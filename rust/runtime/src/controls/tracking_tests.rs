@@ -67,6 +67,7 @@ fn scene(kind: Kind, test: impl FnOnce(&mut Controls, &mut Scene<'_>)) {
     }];
     let mut s = Scene {
         tree: HitTree {
+            pin_offset: 0.,
             nodes: &mut [HitNode {
                 frame,
                 ..Default::default()

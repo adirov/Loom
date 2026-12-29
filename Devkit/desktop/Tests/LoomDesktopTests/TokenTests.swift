@@ -503,17 +503,15 @@ final class TokenTests: DesktopTextTestCase {
 
     func testAScreenThatDeclinesFocusSelectsNoToken() throws {
         let (window, child) = try embedded(takesFocus: false)
-        click(window, point(window, 1))
+        click(window, point(window, 1), selects: [])
         XCTAssertFalse(child.editing)
-        XCTAssertEqual(selected(window), [])
         XCTAssertEqual(window.accessNodes().filter(\.focused).map(\.label), ["Outer"])
     }
 
     func testAFieldThatDeclinesFocusStillLosesTokensThroughTheirGlyphs() throws {
         let screen = try openTokens(Self.plain + ".takesFocus(false)")
-        click(screen, point(screen, 1))
+        click(screen, point(screen, 1), selects: [])
         XCTAssertFalse(screen.editing)
-        XCTAssertEqual(selected(screen), [])
         click(screen, point(screen, 1, clear: true))
         XCTAssertEqual(events, ["remove 2"])
         XCTAssertFalse(screen.editing)

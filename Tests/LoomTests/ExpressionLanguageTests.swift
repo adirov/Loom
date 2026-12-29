@@ -33,10 +33,9 @@ final class ExpressionLanguageTests: XCTestCase {
         """
         let compiled = try LoomCompiler.compile(source)
         for document in [compiled, try roundTrip(compiled)] {
-            let runtime = LoomRuntime(document: document)
+            let runtime = LoomTestPage(document: document)
             XCTAssertEqual(texts(runtime.root), ["state/parameter", "state", "state/parameter/local", "state/parameter/local"])
             runtime.set("title", .string("changed"))
-            _ = runtime.flush()
             XCTAssertEqual(texts(runtime.root), ["changed/parameter", "changed", "changed/parameter/local", "changed/parameter/local"])
         }
     }
@@ -65,10 +64,9 @@ final class ExpressionLanguageTests: XCTestCase {
         }
         """#
         let document = try LoomCompiler.compile(source)
-        let runtime = LoomRuntime(document: try roundTrip(document))
+        let runtime = LoomTestPage(document: try roundTrip(document))
         XCTAssertEqual(texts(runtime.root), ["4", "6", "13", "4", "103"])
         runtime.set("value", .int(5))
-        _ = runtime.flush()
         XCTAssertEqual(texts(runtime.root), ["6", "10", "15", "6", "105"])
     }
 
@@ -78,10 +76,9 @@ final class ExpressionLanguageTests: XCTestCase {
         XCTAssertNotNil(document.slot(named: "env.rtl"))
         XCTAssertNotNil(document.slot(named: "env.reduceMotion"))
         XCTAssertNil(document.slot(named: "env.reduceTransparency"))
-        let runtime = LoomRuntime(document: document)
+        let runtime = LoomTestPage(document: document)
         XCTAssertEqual(texts(runtime.root), ["0/0/0"])
         runtime.set("env.rtl", .bool(true))
-        _ = runtime.flush()
         XCTAssertEqual(texts(runtime.root), ["1/0/1"])
     }
 
@@ -97,27 +94,21 @@ final class ExpressionLanguageTests: XCTestCase {
         let mapped = try LoomCompiler.compileWithSourceMap(source)
         let simple = try LoomCompiler.compile(source)
         XCTAssertEqual(mapped.document.encoded(), simple.encoded())
-        let runtime = LoomRuntime(document: simple)
+        let runtime = LoomTestPage(document: simple)
         XCTAssertEqual(runtime.root.children.map(\.style.text), ["24", "12", "8"])
         runtime.set("input", .int(4))
-        _ = runtime.flush()
         XCTAssertEqual(runtime.root.children.map(\.style.text), ["32", "16", "16"])
     }
 
     func elements(_ e: Element, _ kind: NodeKind) -> [Element] {
         var out: [Element] = []
-        if e.kind == kind { out.append(e) }
-        for c in e.children { out += elements(c, kind) }
+        e.forEachInSubtree { if $0.kind == kind { out.append($0) } }
         return out
     }
 
-    func tap(_ rt: LoomRuntime, _ id: String) throws {
-        var found: Element?
-        func visit(_ e: Element) { if e.style.id == id { found = e }; e.children.forEach(visit) }
-        visit(rt.root)
-        let e = try XCTUnwrap(found, "no element \(id)")
+    func tap(_ rt: LoomTestPage, _ id: String) throws {
+        let e = try XCTUnwrap(rt.element(id), "no element \(id)")
         rt.perform(action: try XCTUnwrap(e.style.onTap), on: e)
-        _ = rt.flush()
     }
 
     func roundTrip(_ doc: Document) throws -> Document {
@@ -139,20 +130,18 @@ final class ExpressionLanguageTests: XCTestCase {
             }
         }
         """)
-        let rt = LoomRuntime(document: try roundTrip(doc))
-        _ = rt.flush()
+        let rt = LoomTestPage(document: try roundTrip(doc))
         XCTAssertEqual(texts(rt.root), ["207/414", "208/414", "209/414"])
         XCTAssertEqual(elements(rt.root, .bind).count, 4)
         let leadUses = doc.exprs.filter { $0.code.contains(.push(.int(100))) }
         XCTAssertEqual(leadUses.count, 1)
 
-        let before = rt.stats.evaluations
+        let before = rt.evaluations
         rt.set("pick", .int(208))
-        _ = rt.flush()
-        XCTAssertLessThanOrEqual(rt.stats.evaluations - before, 3)
+        rt.flush()
+        XCTAssertLessThanOrEqual(rt.evaluations - before, 3)
 
         rt.set("m", .int(3))
-        _ = rt.flush()
         XCTAssertEqual(texts(rt.root), ["307/614", "308/614", "309/614"])
     }
 
@@ -174,11 +163,9 @@ final class ExpressionLanguageTests: XCTestCase {
         """)
         XCTAssertTrue(doc.exprs.contains { $0.code.first == .frame(5) })
         XCTAssertTrue(doc.exprs.contains { $0.code.first == .frame(3) })
-        let rt = LoomRuntime(document: try roundTrip(doc))
-        _ = rt.flush()
+        let rt = LoomTestPage(document: try roundTrip(doc))
         XCTAssertEqual(texts(rt.root), ["[37, 38, 39]|120"])
         rt.set("n", .int(1))
-        _ = rt.flush()
         XCTAssertEqual(texts(rt.root), ["[25]|6"])
     }
 
@@ -193,7 +180,7 @@ final class ExpressionLanguageTests: XCTestCase {
         VStack { Cell(w: 40).id("cell") }
         """)
         XCTAssertFalse(doc.nodes.contains { $0.kind == .bind })
-        let rt = LoomRuntime(document: doc)
+        let rt = LoomTestPage(document: doc)
         XCTAssertEqual(texts(rt.root), ["w20"])
         var cell: Element?
         func visit(_ e: Element) { if e.style.id == "cell" { cell = e }; e.children.forEach(visit) }
@@ -202,14 +189,14 @@ final class ExpressionLanguageTests: XCTestCase {
     }
 
     func testModifiersOnAComponentLandBelowItsLets() throws {
-        let rt = try loomRuntime("""
+        let rt = LoomTestPage(document: try LoomCompiler.compile("""
         state n = 3
         component Badge(v) {
             let s = v * 2
             Text("\\(s)")
         }
         VStack { Badge(v: n).id("badge") }
-        """)
+        """))
         var badge: Element?
         func visit(_ e: Element) { if e.style.id == "badge" { badge = e }; e.children.forEach(visit) }
         visit(rt.root)
@@ -219,7 +206,7 @@ final class ExpressionLanguageTests: XCTestCase {
     }
 
     func testLetsInsideRowsFollowReorderedItems() throws {
-        let rt = try loomRuntime("""
+        let rt = LoomTestPage(document: try LoomCompiler.compile("""
         state items = [["id": 1, "n": 10], ["id": 2, "n": 20]]
         VStack {
             for it in items key it.id {
@@ -227,30 +214,28 @@ final class ExpressionLanguageTests: XCTestCase {
                 Text("\\(it.id):\\(doubled)")
             }
         }
-        """)
+        """))
         XCTAssertEqual(texts(rt.root), ["1:20", "2:40"])
         rt.set("items", .list([.record(["id": 2, "n": 21]), .record(["id": 1, "n": 10]), .record(["id": 3, "n": 5])]))
-        _ = rt.flush()
         XCTAssertEqual(texts(rt.root), ["2:42", "1:20", "3:10"])
     }
 
     func testNestedRowsSeeTheirOuterItemChange() throws {
-        let rt = try loomRuntime("""
+        let rt = LoomTestPage(document: try LoomCompiler.compile("""
         state items = [["id": 1, "x": "a"]]
         VStack {
             for it in items key it.id {
                 for b in range(2) key b { Text("\\(it.x)\\(b)") }
             }
         }
-        """)
+        """))
         XCTAssertEqual(texts(rt.root), ["a0", "a1"])
         rt.set("items", .list([.record(["id": 1, "x": "z"])]))
-        _ = rt.flush()
         XCTAssertEqual(texts(rt.root), ["z0", "z1"])
     }
 
     func testLetInsideConditionalBranch() throws {
-        let rt = try loomRuntime("""
+        let rt = LoomTestPage(document: try LoomCompiler.compile("""
         state on = false
         state v = 4
         VStack {
@@ -261,13 +246,11 @@ final class ExpressionLanguageTests: XCTestCase {
                 Text("off")
             }
         }
-        """)
+        """))
         XCTAssertEqual(texts(rt.root), ["off"])
         rt.set("on", .bool(true))
-        _ = rt.flush()
         XCTAssertEqual(texts(rt.root), ["sq 16"])
         rt.set("v", .int(5))
-        _ = rt.flush()
         XCTAssertEqual(texts(rt.root), ["sq 25"])
     }
 
@@ -294,7 +277,7 @@ final class ExpressionLanguageTests: XCTestCase {
             }
         }
         """)
-        let rt = LoomRuntime(document: try roundTrip(doc))
+        let rt = LoomTestPage(document: try roundTrip(doc))
         try tap(rt, "go")
         XCTAssertEqual(rt.value(of: "log"), .string("big6"))
         XCTAssertEqual(rt.value(of: "total"), .int(72))
@@ -331,13 +314,11 @@ final class ExpressionLanguageTests: XCTestCase {
         """)
         let calls = doc.exprs.flatMap(\.code).filter { if case .apply = $0 { return true } else { return false } }
         XCTAssertGreaterThan(calls.count, 0)
-        let rt = LoomRuntime(document: try roundTrip(doc))
+        let rt = LoomTestPage(document: try roundTrip(doc))
         XCTAssertEqual(texts(rt.root), ["Feb! 28", "120 29"])
         rt.set("y", .int(2028))
-        _ = rt.flush()
         XCTAssertEqual(texts(rt.root), ["Feb! 29", "120 29"])
         rt.set("names", .list(["a", "b", "c"]))
-        _ = rt.flush()
         XCTAssertEqual(texts(rt.root), ["b! 29", "120 29"])
     }
 
@@ -352,7 +333,7 @@ final class ExpressionLanguageTests: XCTestCase {
     }
 
     func testMutuallyRecursiveFunctionsThatReadStateAreNotFolded() throws {
-        let rt = try loomRuntime("""
+        let rt = LoomTestPage(document: try LoomCompiler.compile("""
         state base = 7
         func even(n) = n > 0 ? odd(n - 1) : base
         func odd(n) = n > 0 ? even(n - 1) : 100
@@ -360,10 +341,9 @@ final class ExpressionLanguageTests: XCTestCase {
             Text("\\(even(1))")
             Text("\\(odd(1))")
         }
-        """)
+        """))
         XCTAssertEqual(texts(rt.root), ["100", "7"])
         rt.set("base", .int(9))
-        _ = rt.flush()
         XCTAssertEqual(texts(rt.root), ["100", "9"])
     }
 
@@ -594,7 +574,7 @@ final class ExpressionLanguageTests: XCTestCase {
         state counts = ["a": 1]
         Text("go").id("go").onTap { cells[1] = "X"; cells[9] = "Y"; counts["b"] = 2; counts["a"] = counts["a"] + 1 }
         """)
-        let rt = LoomRuntime(document: try roundTrip(doc))
+        let rt = LoomTestPage(document: try roundTrip(doc))
         try tap(rt, "go")
         XCTAssertEqual(rt.value(of: "cells"), .list(["", "X", ""]))
         XCTAssertEqual(rt.value(of: "counts"), .record(["a": 2, "b": 2]))

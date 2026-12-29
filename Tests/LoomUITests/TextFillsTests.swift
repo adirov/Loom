@@ -89,7 +89,7 @@ final class TextFillsTests: XCTestCase {
         }
         """
         let view = try rendered(source, width: 200, height: 260, trust: .app)
-        let box = try XCTUnwrap(view.element(id: "t")?.textLayout as? TextBox)
+        let box = try XCTUnwrap(view.textBox(XCTUnwrap(view.element(id: "t"))))
         XCTAssertGreaterThanOrEqual(box.quotes.count, 1)
         XCTAssertGreaterThanOrEqual(box.backgrounds.count, 3)
         for scale in [1, 2, 2.5] as [CGFloat] {

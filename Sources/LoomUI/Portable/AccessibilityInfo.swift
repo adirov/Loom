@@ -46,18 +46,11 @@ private struct LoomAccessibilityHostReader<Host: LoomAccessibilityHost>: LoomAcc
     }
 
     func shownChart(_ e: Element) -> ChartAccessibility {
-        let style = e.style, shown = host.shownControl(e)
-        switch e.kind {
-        case .chartPreview:
-            guard case let .chartPreview(range, _) = shown else { return ChartAccessibility(range: ChartRange.parse(style.chartRange)) }
-            return ChartAccessibility(range: range)
-        case .chartLegend:
-            guard case let .chartLegend(series, visible) = shown else { return ChartAccessibility(names: ChartLegendLayout.titles(from: style.series)) }
-            return ChartAccessibility(series: series, visible: visible)
-        default:
-            let options = ChartOptions.parse(style.chartOptions)
-            guard case let .chart(type, count) = shown else { return ChartAccessibility(options: options, type: ChartType.parse(style.chartType), seriesCount: nil) }
-            return ChartAccessibility(options: options, type: type, seriesCount: count)
+        switch (e.kind, host.shownControl(e)) {
+        case let (.chartPreview, .chartPreview(range, _)): return ChartAccessibility(range: range)
+        case let (.chartLegend, .chartLegend(series, visible)): return ChartAccessibility(series: series, visible: visible)
+        case let (.chart, .chart(type, count)): return ChartAccessibility(options: ChartOptions.parse(e.style.chartOptions), type: type, seriesCount: count)
+        default: return ChartAccessibility(unmounted: e)
         }
     }
 

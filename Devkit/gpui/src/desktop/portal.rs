@@ -98,7 +98,11 @@ impl Reply {
                 emit(event, 1, id, code, &handle);
             }
             Self::Appearance(id, appeared) => {
-                let appearance = message.filter(|message| message.message_type() == Type::MethodReturn).and_then(settings::read);
+                let reply = message.filter(|message| message.message_type() == Type::MethodReturn);
+                if let Some(reply) = reply {
+                    super::window::follow_primary_paste(settings::primary_paste(reply));
+                }
+                let appearance = reply.and_then(settings::read);
                 appeared(id, appearance.is_some(), appearance.unwrap_or_default());
             }
         }
@@ -305,6 +309,11 @@ fn connect(connection: Connection, event: Event, located: Located) -> zbus::Resu
             settings::INTERFACE,
             settings::NAMESPACE
         ),
+        format!(
+            "type='signal',sender='{SERVICE}',path='{PATH}',interface='{}',member='SettingChanged',arg0='{}'",
+            settings::INTERFACE,
+            settings::GNOME
+        ),
         format!("type='signal',sender='{SERVICE}',path='{PATH}',interface='{}'", shortcuts::INTERFACE),
         format!("type='signal',sender='{SERVICE}',path='{PATH}',interface='{MEMORY}',member='LowMemoryWarning'"),
         format!("type='signal',sender='{BUS}',interface='{BUS}',member='NameOwnerChanged',arg0='{SERVICE}'"),
@@ -487,7 +496,7 @@ fn current(connection: &zbus::Connection, generation: u64, message: &Message) ->
 
 #[ffi_export]
 pub fn loom_portal_appearance(id: u32, appeared: extern "C" fn(u32, bool, LoomPortalAppearance)) {
-    request(Reply::Appearance(id, appeared), settings::INTERFACE, "ReadAll", &([settings::NAMESPACE].as_slice(),));
+    request(Reply::Appearance(id, appeared), settings::INTERFACE, "ReadAll", &([settings::NAMESPACE, settings::GNOME].as_slice(),));
 }
 
 #[ffi_export]

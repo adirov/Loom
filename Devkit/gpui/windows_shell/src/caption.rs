@@ -1,3 +1,4 @@
+use super::menus;
 use windows::Win32::{
     Foundation::HWND,
     Graphics::Dwm::{DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute},
@@ -8,6 +9,7 @@ use windows::core::Result;
 const EMPTY: u32 = WTNCA_NODRAWCAPTION | WTNCA_NODRAWICON | WTNCA_NOSYSMENU;
 
 pub fn paint(window: u64, [red, green, blue]: [u8; 3], is_dark: bool) -> Result<()> {
+    menus::dress(is_dark);
     let window = HWND(window as _);
     let options = WTA_OPTIONS { dwFlags: EMPTY, dwMask: EMPTY };
     let _ = unsafe { SetWindowThemeAttribute(window, WTA_NONCLIENT, (&raw const options).cast(), size_of::<WTA_OPTIONS>() as u32) };

@@ -276,12 +276,13 @@ package struct LoomRustReader {
     }
 
     package mutating func count() -> Int? { integer(4).map { Int($0) } }
-    mutating func items<T>(minimum: Int = 1, _ read: (inout Self) -> T?) -> [T]? {
+    package mutating func items<T>(minimum: Int = 1, _ read: (inout Self) -> T?) -> [T]? {
         guard minimum > 0, let total = count(), total <= (end - at) / minimum else { return nil }
         var items: [T] = []; items.reserveCapacity(min(total, 64))
         for _ in 0..<total { guard let item = read(&self) else { return nil }; items.append(item) }
         return items
     }
+    mutating func take(_ n: Int) -> [UInt8]? { slice(n).map { Array($0.bytes[$0.at..<$0.end]) } }
     package mutating func counts() -> [Int]? { items(minimum: 4) { $0.count() } }
     package mutating func double() -> Double? { integer(8).map { Double(bitPattern: $0) } }
 

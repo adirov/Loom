@@ -349,9 +349,9 @@ public extension LoomView {
 
     func frame(ofElement id: String) -> CGRect? { pageRect(id: id) }
 
-    var actionsLeadingEdge: CGFloat? {
-        NavigationBarPlan.actionsLeadingEdge(runtime.value(of: "bar")) { pageRect(id: $0) }
-    }
+    func navigationActionFrame(_ id: String) -> CGRect? { presentedPage?.readFrame([.string("rect"), .string("navigation.action." + id), .bool(true)]).map(viewRect(fromProjection:)) }
+
+    var actionsLeadingEdge: CGFloat? { NavigationBarPlan.actionsLeadingEdge(runtime.value(of: "bar")) { pageRect(id: $0) } }
 }
 
 open class LoomScreenHost: LoomController {

@@ -210,14 +210,9 @@ final class WheelTests: ScreenTestCase {
         }
         """)
         let view = CGPoint(x: 50, y: 25), list = CGPoint(x: 50, y: 75)
-        var events: [String] = [], now = 0.0
+        var now = 0.0
         screen.clock.uptime = { now }
-        screen.hear { _, args in events.append(args.map(\.text).joined(separator: " ")) }
-        func seen(_ steps: () -> Void) -> [String] {
-            events = []
-            steps()
-            return events
-        }
+        screen.hear { [self] _, args in events.append(args.map(\.text).joined(separator: " ")) }
         func move(_ points: CGPoint..., precise: Bool = true) {
             for p in points {
                 now += 0.1

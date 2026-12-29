@@ -1,11 +1,35 @@
-use crate::{Record, Value, BinaryOp as Op, Builtin, EachOp, Instr, UnaryOp, syntax::Expr};
+use crate::{
+    BinaryOp as Op, Builtin, CompileError, EachOp, Instr, Record, UnaryOp, Value,
+    syntax::{Expr, Location},
+};
 
-type Compute = fn(Vec<Instr>) -> Result<Value,String>;
+type Compute = fn(Vec<Instr>) -> Result<Value, String>;
+
+pub(crate) enum EvaluationError {
+    Message(String),
+    Diagnostic(Box<CompileError>),
+}
+
+impl EvaluationError {
+    fn at(loc: &Location, message: String) -> Self {
+        Self::Diagnostic(Box::new(CompileError::new(message, loc.line, loc.column)))
+    }
+
+    fn into_message(self) -> String {
+        match self {
+            Self::Message(message) => message,
+            Self::Diagnostic(error) => error.to_string(),
+        }
+    }
+}
 
 pub const ALLOWED: &str = "A test expression holds literals, operators, .field, [index], a ? b : c, slot names or state(\"slot\"), element(\"id\"), the document's pure functions (statusText([\"count\": 3]), or call(\"statusText\", [[\"count\": 3]])) and built-in functions without lambdas (count, where, contains, indexOf, first, last, slice, keys, join, …); lambdas, handlers and action functions are not available";
 
 pub trait Resolver {
     fn resolve(&self, name: &str, args: &[Value]) -> Result<Value, String>;
+    fn localize(&self, code: Vec<Instr>, compute: Compute) -> Result<Value, String> {
+        compute(code)
+    }
     fn document_function(&self, _name: &str) -> bool {
         false
     }
@@ -25,8 +49,17 @@ impl Resolver for Constant {
 }
 
 pub fn evaluate(expr: &Expr, context: &impl Resolver, compute: Compute) -> Result<Value, String> {
-    let eval = |e: &Expr| evaluate(e, context, compute);
-    let args = |items: &[Expr]| items.iter().map(eval).collect::<Result<Vec<_>, String>>();
+    evaluate_checked(expr, context, compute).map_err(EvaluationError::into_message)
+}
+
+pub(crate) fn evaluate_checked(
+    expr: &Expr,
+    context: &impl Resolver,
+    compute: Compute,
+) -> Result<Value, EvaluationError> {
+    let eval = |e: &Expr| evaluate_checked(e, context, compute);
+    let args = |items: &[Expr]| items.iter().map(eval).collect::<Result<Vec<_>, _>>();
+    let run = |code| compute(code).map_err(EvaluationError::Message);
     match expr {
         Expr::Literal(v) => Ok(v.clone()),
         Expr::EnumCase(name) => Ok(Value::string(name)),
@@ -52,36 +85,24 @@ pub fn evaluate(expr: &Expr, context: &impl Resolver, compute: Compute) -> Resul
                 && let Some(fields) = v.as_record()
                 && fields.get(k).is_none()
             {
-                let id = items
-                    .first()
-                    .and_then(|e| eval(e).ok())
-                    .unwrap_or_default()
-                    .text();
+                let id = items.first().and_then(|e| eval(e).ok()).unwrap_or_default().text();
                 if fields.get("exists") == Some(&Value::Bool(false)) {
-                    return Err(format!(
+                    return Err(EvaluationError::Message(format!(
                         "no element has id {id}, so element(\"{id}\").{k} has no value; check element(\"{id}\").exists first. Rows of a lazy List exist only near the viewport; scroll(…) first"
-                    ));
+                    )));
                 }
-                return Err(format!(
+                return Err(EvaluationError::Message(format!(
                     "element(\"{id}\") has no {k}; it has {}",
-                    fields
-                        .iter()
-                        .map(|(k, _)| k.as_ref())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ));
+                    fields.iter().map(|(k, _)| k.as_ref()).collect::<Vec<_>>().join(", ")
+                )));
             }
             if let Some(r) = v.as_record() {
                 return Ok(r.get(k).cloned().unwrap_or_default());
             }
-            compute(vec![Instr::Push(v), Instr::Field(k.as_str().into())])
+            run(vec![Instr::Push(v), Instr::Field(k.as_str().into())])
         }
-        Expr::Index(base, i) => compute(vec![
-            Instr::Push(eval(base)?),
-            Instr::Push(eval(i)?),
-            Instr::Index,
-        ]),
-        Expr::Unary(op, v) => compute(vec![Instr::Push(eval(v)?), Instr::Unary(*op)]),
+        Expr::Index(base, i) => run(vec![Instr::Push(eval(base)?), Instr::Push(eval(i)?), Instr::Index]),
+        Expr::Unary(op, v) => run(vec![Instr::Push(eval(v)?), Instr::Unary(*op)]),
         Expr::Binary(op, lhs, rhs) => {
             let a = eval(lhs)?;
             if matches!(op, Op::And) && !a.is_truthy()
@@ -90,21 +111,14 @@ pub fn evaluate(expr: &Expr, context: &impl Resolver, compute: Compute) -> Resul
             {
                 return Ok(a);
             }
-            compute(vec![
-                Instr::Push(a),
-                Instr::Push(eval(rhs)?),
-                Instr::Binary(*op),
-            ])
+            run(vec![Instr::Push(a), Instr::Push(eval(rhs)?), Instr::Binary(*op)])
         }
         Expr::Ternary(cond, a, b) => eval(if eval(cond)?.is_truthy() { a } else { b }),
         Expr::Ident(name, loc) | Expr::Binding(name, loc) => {
             if context.constant() {
-                return Err(format!(
-                    "{}:{}: expected a constant, got {name}",
-                    loc.line, loc.column
-                ));
+                return Err(EvaluationError::at(loc, format!("expected a constant, got {name}")));
             }
-            context.resolve("state", &[Value::string(name)])
+            context.resolve("state", &[Value::string(name)]).map_err(EvaluationError::Message)
         }
         Expr::Call(name, items, loc) => {
             let builtin = Builtin::named(name);
@@ -115,9 +129,11 @@ pub fn evaluate(expr: &Expr, context: &impl Resolver, compute: Compute) -> Resul
                     || matches!(each, EachOp::Count | EachOp::Find)
                         && matches!(items.as_slice(), [_, Expr::Literal(Value::String(_))]))
             {
-                return Err(format!(
-                    "{}:{}: {name} takes a lambda (x => …), which a test expression cannot hold; count matching records with count(where(list, \"field\", value)). {ALLOWED}",
-                    loc.line, loc.column
+                return Err(EvaluationError::at(
+                    loc,
+                    format!(
+                        "{name} takes a lambda (x => …), which a test expression cannot hold; count matching records with count(where(list, \"field\", value)). {ALLOWED}"
+                    ),
                 ));
             }
             let values = args(items)?;
@@ -126,23 +142,24 @@ pub fn evaluate(expr: &Expr, context: &impl Resolver, compute: Compute) -> Resul
                 && !matches!(op, Builtin::Random | Builtin::ImageSize)
                 && let Ok(n) = u8::try_from(values.len())
             {
-                op.check_count(name, values.len())
-                    .map_err(|e| format!("{}:{}: {e}", loc.line, loc.column))?;
+                op.check_count(name, values.len()).map_err(|e| EvaluationError::at(loc, e))?;
                 let mut code = Vec::with_capacity(values.len() + 1);
                 code.extend(values.into_iter().map(Instr::Push));
                 code.push(Instr::Call(op, n));
-                return compute(code);
+                if matches!(op, Builtin::L10n | Builtin::L10nPlural) {
+                    return context.localize(code, compute).map_err(EvaluationError::Message);
+                }
+                return run(code);
             }
-            context.resolve(name, &values)
+            context.resolve(name, &values).map_err(EvaluationError::Message)
         }
-        Expr::Lambda(_, _, loc) => Err(format!(
-            "{}:{}: a test expression cannot hold a lambda (x => …); count matching records with count(where(list, \"field\", value)). {ALLOWED}",
-            loc.line, loc.column
+        Expr::Lambda(_, _, loc) => Err(EvaluationError::at(
+            loc,
+            format!(
+                "a test expression cannot hold a lambda (x => …); count matching records with count(where(list, \"field\", value)). {ALLOWED}"
+            ),
         )),
-        Expr::Await { loc, .. } => Err(format!(
-            "{}:{}: a test expression cannot await. {ALLOWED}",
-            loc.line, loc.column
-        )),
+        Expr::Await { loc, .. } => Err(EvaluationError::at(loc, format!("a test expression cannot await. {ALLOWED}"))),
     }
 }
 
@@ -244,10 +261,14 @@ fn literal(e: &Expr) -> bool {
 }
 
 pub fn failure(e: &Expr, resolver: &impl Resolver, compute: Compute) -> Result<String, String> {
-    let eval = |arg| evaluate(arg, resolver, compute);
+    failure_checked(e, resolver, compute).map_err(EvaluationError::into_message)
+}
+
+pub(crate) fn failure_checked(e: &Expr, resolver: &impl Resolver, compute: Compute) -> Result<String, EvaluationError> {
+    let eval = |arg| evaluate_checked(arg, resolver, compute);
     let s = source(e);
     match e {
-        Expr::Binary(Op::And, a, b) => failure(if eval(a)?.is_truthy() { b } else { a }, resolver, compute),
+        Expr::Binary(Op::And, a, b) => failure_checked(if eval(a)?.is_truthy() { b } else { a }, resolver, compute),
         Expr::Binary(op @ (Op::Eq | Op::Ne | Op::Gt | Op::Lt | Op::Ge | Op::Le), a, b) => {
             let left = describe(&eval(a)?);
             let right = describe(&eval(b)?);

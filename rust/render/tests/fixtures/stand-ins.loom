@@ -1,0 +1,20 @@
+shader shown """
+LOOM_FILL(shown) {
+    return inputs.sample0(position / u.size);
+}
+"""
+
+VStack(spacing: 0) {
+    Scene3D(camera: .ortho(size: 1, position: [0, 0, 4], target: [0, 0, 0])) {
+        Panel3D(.texture, width: 1) {
+            Image("icon.side").frame(width: 40, height: 40)
+        }.material(.unlit)
+    }.frame(width: 40, height: 40)
+    ZStack {
+        ZStack {
+            Image("icon.view").frame(width: 40, height: 40)
+        }.frame(width: 40, height: 40).id("view").opacity(0)
+        MetalView("shown", textures: [["element": "view"]]).frame(width: 40, height: 40)
+    }
+    MetalView("shown", textures: [["asset": "icon.fill"]]).frame(width: 40, height: 40)
+}

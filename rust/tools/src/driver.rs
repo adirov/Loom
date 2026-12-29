@@ -1,3 +1,5 @@
+mod prelude;
+
 use crate::{check_command, runner::Fonts};
 
 use std::{
@@ -110,14 +112,16 @@ pub fn run_with_captures(
             options.extend(["--scale", "--scenario", "--strings", "--theme", "--icons"]);
             let parsed = Arguments::parse("drive", args, &options, &["--drive"])?;
             parsed.require("drive", 1..=1)?;
-            let mut setup = parsed.environment()?;
-            if let Some(file) = parsed.values.get("--strings") {
-                setup.env.strings = crate::runner::strings::load(std::path::Path::new(file))?;
-            }
+            let mut setup = prelude::desktop(&parsed)?;
             let file = std::path::Path::new(parsed.words[0])
                 .canonicalize()
                 .map_err(|e| e.to_string())?;
-            crate::runner::drive::serve(
+            if let Some(path) = parsed.values.get("--strings") {
+                setup.env.strings = crate::runner::strings::load(std::path::Path::new(path))?;
+            } else {
+                crate::runner::strings::load_nearby(&file, &mut setup.env)?;
+            }
+            crate::runner::drive::serve_desktop(
                 &file,
                 &setup.env,
                 parsed
@@ -125,6 +129,8 @@ pub fn run_with_captures(
                     .get("--scenario")
                     .copied()
                     .unwrap_or("default"),
+                crate::runner::drive::scale(&parsed)?,
+                parsed.values.get("--theme").copied(),
                 io::stdin().lock(),
                 io::stdout().lock(),
             )
@@ -262,10 +268,16 @@ pub fn run_with_captures(
                 let parsed = Arguments::parse("test", args, &options, &[])?;
                 parsed.require("test", 1..=1)?;
                 let configured = parsed.runtime_environment()?.measured_with(fonts);
-                let path = crate::files::screen(configured.root.as_deref(), parsed.words[0])
+                let name = crate::files::named_screen(configured.root.as_deref(), parsed.words[0])
                     .ok_or_else(|| format!("screen or path not found: {}", parsed.words[0]))?;
-                runner::run(
-                    &path,
+                let folder = name
+                    .is_dir()
+                    .then(|| name.canonicalize())
+                    .transpose()
+                    .map_err(|e| e.to_string())?;
+                runner::run_as(
+                    folder.as_deref().unwrap_or(&name),
+                    &name,
                     &configured.env,
                     parsed.values.get("--filter").copied(),
                     parsed.values.get("--scenario").copied(),

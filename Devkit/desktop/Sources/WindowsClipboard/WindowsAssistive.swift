@@ -6,9 +6,9 @@ import PlatformWindows
 extension HostAssistive: WindowsAssistiveSource {
     convenience init(window: @escaping () -> UInt64 = { 0 }) {
         #if os(Windows)
-        self.init(announce: { handle, text in _ = loom_assistive_announce(handle, text) }, window: window)
+        self.init(announce: { _, text in WindowsPlatform.onMain { WindowsPlatform.speak(text) } }, window: window)
         #else
-        self.init(screenReader: { false }, start: { _ in }, stop: {}, announce: { _, _ in }, window: window)
+        self.init(screenReader: { false }, start: { _ in }, stop: {}, announce: { _, text in WindowsPlatform.speak(text) }, window: window)
         #endif
     }
 

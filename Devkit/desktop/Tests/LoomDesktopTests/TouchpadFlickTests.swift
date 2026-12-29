@@ -8,14 +8,8 @@ final class TouchpadFlickTests: ScreenTestCase {
     private let point = CGPoint(x: 200, y: 360)
     private let window = CGSize(width: 400, height: 720)
     private var now = 0.0
-    private var usual = false
 
-    override func setUp() {
-        usual = Screen.endsScrollAtRest
-        Screen.endsScrollAtRest = false
-    }
-
-    override func tearDown() { Screen.endsScrollAtRest = usual }
+    override func setUp() { hold(Screen.endsScrollAtRest, false) { Screen.endsScrollAtRest = $0 } }
 
     private func chat(scale: CGFloat) throws -> Screen {
         let screen = try make("""

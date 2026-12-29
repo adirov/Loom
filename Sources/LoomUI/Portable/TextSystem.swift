@@ -487,10 +487,6 @@ public final class TextSystem: TextMeasurer {
         return fallback.hashingContentOnce()
     }
 
-    static let parallelMinimum = 16
-    var deferring = false
-    private var deferred: [(element: Element, key: TextKey, width: CGFloat)] = []
-
     func needsShaping(_ e: Element) -> TextKey? {
         let old = e.textLayout as? TextBox
         let stampMatches = e.textStamp == e.styleStamp
@@ -820,21 +816,6 @@ public final class TextSystem: TextMeasurer {
         cached(k, width: TextSystem.width(width), generation: generation)
     }
 
-    func takeDeferred() -> [(element: Element, key: TextKey, width: CGFloat)] {
-        defer { deferred = [] }
-        return deferred
-    }
-
-    private func estimate(_ e: Element, key k: TextKey, width: CGFloat) -> CGSize? {
-        if let b = e.textLayout as? TextBox, b.key == k, b.serves(width) { return nil }
-        guard cached(k, width: width) == nil, let ideal = cached(k, width: .greatestFiniteMagnitude), ideal.lineHeight > 0 else { return nil }
-        deferred.append((e, k.hashingContentOnce(), width))
-        var lines = max(1, Int((ideal.size.width / max(1, width)).rounded(.up)))
-        if k.lineLimit > 0 { lines = min(lines, k.lineLimit) } else if k.truncates { lines = 1 }
-        let spacing = k.font.lineHeightBits != 0 ? 0 : floor(ideal.lineHeight * 0.12)
-        return CGSize(width: min(ideal.size.width, width), height: CGFloat(lines) * (ideal.lineHeight + spacing))
-    }
-
     func box(_ e: Element, maxWidth: CGFloat) -> TextBox {
         let width = TextSystem.width(maxWidth)
         if let b = current(e, width: width, maxWidth: maxWidth) { hits += 1; return b }
@@ -910,10 +891,6 @@ public final class TextSystem: TextMeasurer {
               !b.inkRanges.contains(where: { current.color(b.inks[$0.ink].ref, default: "text").alpha == 0 }) else { return false }
         b.recolor(current)
         return true
-    }
-
-    func standsInForRegisteredText(_ b: TextBox, _ e: Element) -> Bool {
-        b.key.hostFallback && hostStatus(LoomHostText.id(e.style.spans), existing: nil, for: e).resolves
     }
 
     func adopt(_ b: TextBox) -> Bool { lock.withLock { adoptLocked(b) } }
@@ -1817,7 +1794,7 @@ public final class TextSystem: TextMeasurer {
     }
 
     func textBrokeLines(_ box: TextBox) -> Bool? {
-        guard !deferring, !box.checksHostRegistration, box.quotes.isEmpty, box.key.firstLineIndent == 0,
+        guard !box.checksHostRegistration, box.quotes.isEmpty, box.key.firstLineIndent == 0,
               box.key.truncation != TextKey.balance, box.size.width.rounded(.down) == box.size.width else { return nil }
         return box.truncated || box.lines.count > 1
     }
@@ -1831,12 +1808,11 @@ public final class TextSystem: TextMeasurer {
             attachHost(hosted, to: element)
             return hosted.size
         }
-        if deferring, let size = estimate(element, key: k, width: width) { return size }
         return box(element, key: k, width: width).size
     }
 
     static func key(spans: Value, style s: Style, lineLimit: Int?) -> TextKey {
-        var k = TextKey(text: "", font: s.font, lineLimit: lineLimit ?? 0, align: .start, strike: false, underline: false, markdown: s.markdown, spans: spans, truncation: s.truncation)
+        var k = TextKey(text: "", font: s.font, lineLimit: lineLimit ?? 0, align: .start, strike: false, underline: false, markdown: s.markdown, ink: ink("", spans: spans, markdown: s.markdown, markdownInk: s.markdownInk, foreground: s.foreground), spans: spans, truncation: s.truncation)
         k.kern = s.kerning
         return k
     }

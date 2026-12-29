@@ -38,6 +38,7 @@ fn scene(test: impl FnOnce(&mut Controls, &mut Scene<'_>)) {
     });
     let mut scene = Scene {
         tree: HitTree {
+            pin_offset: 0.,
             nodes: &mut nodes,
             edges: &edges,
             poses: &[],

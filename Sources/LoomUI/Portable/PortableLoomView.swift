@@ -77,6 +77,7 @@ public protocol LoomViewSurface: AnyObject {
     func finishMotion(of element: Element)
     func isGliding(_ element: Element) -> Bool
     func glideOffset(of element: Element) -> CGFloat?
+    func scrollOffsets(of element: Element) -> (shown: CGPoint, goal: CGFloat?)?
     func isScrollTouched(_ element: Element) -> Bool
     func revealRow(_ id: String, scale: CGFloat, animated: Bool, flash: Bool) -> Bool
     func wakeForReading()
@@ -93,6 +94,7 @@ public protocol LoomViewSurface: AnyObject {
     func rowShift(of element: Element) -> CGPoint
     func drawsLayer(of element: Element) -> Bool
     func movesItself(_ element: Element) -> Bool
+    func movingParts(_ parts: [Element]) -> Set<ObjectIdentifier>
     func moveRow(_ row: Element, by offset: CGPoint?, fades: Bool, from height: CGFloat?, duration: Double, curve: String)
     func ghost(of row: Element) -> AnyObject?
     func fade(_ ghost: AnyObject, as id: AnyHashable, in frame: CGRect, duration: Double)
@@ -255,6 +257,7 @@ public extension LoomViewSurface {
     func finishMotion(of element: Element) {}
     func isGliding(_ element: Element) -> Bool { false }
     func glideOffset(of element: Element) -> CGFloat? { isGliding(element) ? element.scrollOffset.y : nil }
+    func scrollOffsets(of element: Element) -> (shown: CGPoint, goal: CGFloat?)? { nil }
     func isScrollTouched(_ element: Element) -> Bool { false }
     func revealRow(_ id: String, scale: CGFloat, animated: Bool, flash: Bool) -> Bool { false }
     func wakeForReading() {}
@@ -269,6 +272,7 @@ public extension LoomViewSurface {
     func rowShift(of element: Element) -> CGPoint { .zero }
     func drawsLayer(of element: Element) -> Bool { false }
     func movesItself(_ element: Element) -> Bool { false }
+    func movingParts(_ parts: [Element]) -> Set<ObjectIdentifier> { Set(parts.filter(movesItself).map(ObjectIdentifier.init)) }
     func moveRow(_ row: Element, by offset: CGPoint?, fades: Bool, from height: CGFloat?, duration: Double, curve: String) {}
     func ghost(of row: Element) -> AnyObject? { nil }
     func fade(_ ghost: AnyObject, as id: AnyHashable, in frame: CGRect, duration: Double) {}
@@ -316,7 +320,6 @@ final class LoomPlainSurface: LoomViewSurface {
     init(_ request: LoomViewSurfaceRequest) {
         session = LoomLayoutSession(document: request.document, state: request.state, measurer: measurer, environment: request.environment,
                                     libraries: request.context.libraries, trust: request.trust, maximumElements: request.context.maximumElements, visibleRowsOnly: request.context.virtualizesLists)
-        session.engine.presentsPlacement = true
         wear(request.context.theme)
     }
 
@@ -541,7 +544,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var usesWindowPointerForPressTarget: ((Element) -> Bool)?
     public var scalesHostLayerOnPress = false
     public var nativesFollowPaintOrder = false
-    public var structuralAnimation = 0.0 { didSet { adoptHostSettings() } }
+    public var structuralAnimation = 0.0 { didSet { if structuralAnimation != oldValue { surface.session.structuralAnimation = structuralAnimation } } }
     public var mediaMeasure: LoomNativeControlMeasure? {
         didSet {
             adoptHostSettings()
@@ -683,7 +686,9 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
                                 gradientSpaces: LoomSurfaceGradientSpaces) -> LoomViewSurface {
         let request = LoomViewSurfaceRequest(document: document, context: context, state: state, trust: trust, environment: environment,
                                              gradientSpaces: gradientSpaces)
-        return makeSurface.flatMap { $0(request) } ?? LoomPlainSurface(request)
+        let surface = makeSurface.flatMap { $0(request) } ?? LoomPlainSurface(request)
+        surface.session.engine.presentsPlacement = true
+        return surface
     }
 
     let themeListeners = LoomThemeListeners()
@@ -1139,22 +1144,23 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         slots?.element(of: view) ?? (view as? LoomLayerView)?.hosted.hostedMount?.element ?? released.values.first { $0.view === view }?.element
     }
 
-    public func hostsContent(of element: Element) -> Bool {
-        nativeView(for: element) != nil || mountedLayer(element)?.isCurrent == true
+    private func pageSlot(_ element: Element) -> Element? {
+        var path: [ObjectIdentifier: [Value]] = [:]
+        guard !pageSlots.mounts.isEmpty, let way = runtime.pagePath(to: element, &path), var reply = presentedPage?.observe([.string("rowHandles"), .list([.list(way)])]), let id = reply.integer(8) else { return nil }
+        return pageSlots.mounts[id]?.element
     }
-
+    public func hostsContent(of element: Element) -> Bool {
+        func mounted(_ e: Element) -> Bool { nativeView(for: e) != nil || mountedLayer(e)?.isCurrent == true }
+        return mounted(element) || pageSlot(element).map(mounted) == true
+    }
     private func mountedLayer(_ element: Element) -> LoomMountedLayer? {
         if mountedLayers.count <= 32 { return mountedLayers.first { $0.element === element } }
         if hostedLayerLookup == nil { hostedLayerLookup = Dictionary(uniqueKeysWithValues: mountedLayers.map { (ObjectIdentifier($0.element), $0) }) }
         return hostedLayerLookup?[ObjectIdentifier(element)]
     }
-
     @_spi(LoomDesktop) public func inHitShape(_ element: Element, _ point: CGPoint) -> Bool {
         guard element.kind == .media, !mountedLayers.isEmpty else { return element.inHitShape(point) }
-        var path: [ObjectIdentifier: [Value]] = [:], layer = mountedLayer(element)
-        if layer == nil, let way = runtime.pagePath(to: element, &path), var reply = presentedPage?.observe([.string("rowHandles"), .list([.list(way)])]),
-           let id = reply.integer(8), let target = pageSlots.mounts[id] { layer = mountedLayer(target.element) }
-        let shape = layer.flatMap { $0.isCurrent ? $0.hosted as? LoomHostedHitShape : nil }
+        let shape = (mountedLayer(element) ?? pageSlot(element).flatMap(mountedLayer)).flatMap { $0.isCurrent ? $0.hosted as? LoomHostedHitShape : nil }
         return element.inHitShape(point, hosted: shape?.takesPointer(at: point))
     }
 
@@ -1167,8 +1173,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         }
     }
 
-    @discardableResult
-    public func releaseNative(for element: Element) -> LoomHostView? {
+    @discardableResult public func releaseNative(for element: Element) -> LoomHostView? {
         guard let host = slots?.release(element) else { return nil }
         released = released.filter { $0.value.element != nil }
         released[ObjectIdentifier(element)] = Released(element: element, view: host.hostView)
@@ -1637,10 +1642,15 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
 
     @_spi(LoomDesktop) public func isReached(at local: CGPoint) -> Bool {
-        guard let hit = reachedHit(at: convert(local, to: nil)) else { return false }
+        guard !opensOutsideThePointer, let hit = reachedHit(at: convert(local, to: nil)) else { return false }
         let hosts = { [self] (e: Element) in nativeView(for: e).map(hit.isDescendant) == true }
         return contentLayer.zPosition <= 0 || sequence(first: hit, next: \.superview).first { $0 is LoomView } === self
             || deepestElement(at: local) { hosts($0) || $0.stopsClick(interactive: isInteractive) }.map(hosts) == false
+    }
+
+    private var opensOutsideThePointer: Bool {
+        guard let pointer = window?.mouseLocationOutsideOfEventStream else { return false }
+        return sequence(first: self as LoomHostView, next: \.superview).contains { $0.layer?.animationKeys()?.contains("popoverScale") == true && !$0.bounds.contains($0.convert(pointer, from: nil)) }
     }
 
     private func isRaisedOverAll(_ e: Element) -> Bool {

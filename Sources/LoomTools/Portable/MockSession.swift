@@ -53,9 +53,7 @@ public final class LoomMockSession {
         for name in document.functions {
             let scripted = responses[name]
             let missing = registry.isUnimplemented(name)
-            let isClock = name.hasPrefix("time.") || name == "motion.reduced"
-            for function in registry.functions(named: name) {
-                let kind = function.kind
+            for kind in registry.functions(named: name).map(\.kind) {
                 switch kind {
                 case .pure where scripted != nil || missing:
                     libraries.implement(name) { [weak self] arguments in
@@ -85,7 +83,7 @@ public final class LoomMockSession {
                         self?.record(name, kind, arguments)
                         registry.callAction(name, arguments, call)
                     }
-                case .source where scripted != nil || missing || (delivery == nil && isClock):
+                case .source where scripted != nil || missing || (delivery == nil && (name.hasPrefix("time.") || name == "motion.reduced")):
                     libraries.implementSource(name) { [weak self] arguments, _, emit in
                         let subscription = Subscription()
                         guard let self, let response = self.response(name, kind, arguments, scripted) else { return {} }
@@ -103,6 +101,7 @@ public final class LoomMockSession {
                     libraries.implementAsync(name) { [weak self] arguments, call in
                         guard let self else { return }
                         self.record(name, kind, arguments)
+                        call.onCancel { [weak self] in self?.record("await.cancel", kind, [.string(name)] + arguments) }
                         let milliseconds = arguments.first?.asDouble ?? 0
                         guard milliseconds.isFinite && milliseconds > 0 else { return call.reply(.bool(true)) }
                         self.schedule(min(3_600_000, milliseconds)) { call.reply(.bool(true)) }
@@ -111,6 +110,7 @@ public final class LoomMockSession {
                     libraries.implementAsync(name) { [weak self] arguments, call in
                         guard let self else { return }
                         let response = self.response(name, kind, arguments, scripted)
+                        call.onCancel { [weak self] in self?.record("await.cancel", kind, [.string(name)] + arguments) }
                         self.schedule(self.delay(response?.delay, name) ?? 0) {
                             if let failure = response?.failure { call.fail(failure) } else { call.reply(response?.value ?? .null) }
                         }

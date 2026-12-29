@@ -1,6 +1,14 @@
 use super::*;
 use loom_runtime::model::{ActionId, ExprId, Value};
 
+fn row_heights(hints: &[Input<'_>]) -> Option<Vec<(u32, Vec<f64>)>> {
+    hints.iter().map(|&entry| {
+        let &[node, Input::List(values)] = list(entry)? else { return None };
+        let heights = values.iter().map(|&value| number(value).filter(|n| n.is_finite())).collect::<Option<_>>()?;
+        Some((integer(node)?, heights))
+    }).collect()
+}
+
 fn shared(out: &mut frame::Writer, values: Values<'_>, value: Value) -> Option<()> {
     if let Some(slot) = values.snapshot_slot(value) {
         out.byte(9)?;
@@ -120,6 +128,10 @@ fn theme(live: &mut LivePage, colors: Input<'_>, backdrop: Input<'_>) -> Option<
     let env = live.library.environment().with_palette(colors).ok()?;
     live.page.defer_environment(env).ok()?;
     live.page.set_wallpaper(backdrop, phase);
+    let affected = live.page.clear_host_text_layouts();
+    if !affected.is_empty() {
+        live.metrics.forget_hosted_texts(live.page.session(), &affected);
+    }
     Some(())
 }
 
@@ -180,6 +192,11 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     }
                     return Some(out.0);
                 }
+                [Input::Text("rowItems"), node] => {
+                    let mut out = frame::Writer(Vec::new());
+                    out.value(session.values(), session.lazy_items(integer(node)?).unwrap_or(Value::Null), 0)?;
+                    return Some(out.0);
+                }
                 [Input::Text("read"), index] => {
                     let mut out = frame::Writer(Vec::new());
                     if matches!(index, Input::Null) {
@@ -224,16 +241,8 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                         .ok()??;
                     #[cfg(feature = "language-server")]
                     if let Some(probe) = probe {
-                        let counts = probe.take();
                         let mut out = frame::Writer(result);
-                        out.put(&counts.nanos.to_le_bytes())?;
-                        for (i, count) in counts.expressions.into_iter().enumerate().filter(|(_, c)| c.calls != 0) {
-                            out.count(i)?;
-                            out.u32(count.calls.try_into().ok()?)?;
-                            out.u32(count.evaluations.try_into().ok()?)?;
-                            out.put(&count.own_nanos.to_le_bytes())?;
-                            out.put(&count.total_nanos.to_le_bytes())?;
-                        }
+                        out.profile(probe)?;
                         return Some(out.0);
                     }
                     return Some(result);
@@ -312,6 +321,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     let modifiers = integer(mods)?;
                     let window = Point { x: number(wx)?, y: number(wy)? };
                     let allows_focus = match event { Control::ClickPress { point, .. } => !live.page.declines_focus_at(point).ok()?, _ => false };
+                    let held_thumb = live.page.holds_scroll_thumb();
                     let revision = live.page.snapshot().ok()?.revision;
                     live.page.set_keeps_hovered(true);
                     let mut inputs = [TimedInput { time: surface.now, event }; 3];
@@ -346,6 +356,10 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                         let item = snapshot.session.instances().get(instance as usize)?;
                         (item.kind == loom_runtime::layout::tree::Kind::Segments as u8).then_some((item.identity.0, index))
                     });
+                    let uncovered = changes.iter().find_map(|change| {
+                        let Change::Uncover { instance, .. } = *change else { return None };
+                        Some(snapshot.session.instances().get(instance as usize)?.identity.0)
+                    });
                     let changed = revision != snapshot.revision || !changes.is_empty() || live.metrics.missing
                         || snapshot.moves_on && !matches!(event, Control::Hover { .. });
                     let handled = match event {
@@ -361,7 +375,8 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                         | Control::Pinch { .. } | Control::DragBegin { .. } | Control::DragEnd { .. })
                         && live.page.monitors_pinches().ok()?;
                     let flags = u8::from(allows_focus) | u8::from(monitors) << 1 | u8::from(handled) << 2 | u8::from(selection) << 3
-                        | u8::from(live.page.checks_window()) << 4 | u8::from(route == PointerRoute::Editor) << 5;
+                        | u8::from(live.page.checks_window()) << 4 | u8::from(route == PointerRoute::Editor) << 5
+                        | u8::from(held_thumb || live.page.holds_scroll_thumb()) << 7;
                     live.surface = surface;
                     let hold = match event {
                         Control::ClickPress { .. } => live.page.row_hold().map(|(_, delay)| delay)
@@ -373,7 +388,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                         (_, Some(at)) => live.page.cursor_at(at, buttons).ok()?.unwrap_or("").to_owned(),
                         _ => String::new(),
                     };
-                    pointer_result = Some((changed, flags, cursor, hold, glass, picked));
+                    pointer_result = Some((changed, flags, cursor, hold, glass, picked, uncovered));
                 }
                 [Input::Text("drop"), Input::Text(phase), x, y, kinds, Input::List(paths), Input::Text(content), Input::Text(board)] => {
                     use loom_runtime::controls::{Point, drops::{DropContents, DropKinds}};
@@ -421,11 +436,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                 }
                 [Input::Text("place"), settings, Input::List(options), Input::List(previous), Input::List(kept), Input::Bool(later), step, margin] => {
                     let &[Input::Bool(holds_hidden_pages), Input::Bool(resize), Input::Bool(reflow), resize_margin, least, per_view, Input::Bool(fractional), Input::List(hints)] = options else { return None };
-                    let heights = hints.iter().map(|&entry| {
-                        let &[node, Input::List(values)] = list(entry)? else { return None };
-                        let heights = values.iter().map(|&value| number(value).filter(|n| n.is_finite())).collect::<Option<_>>()?;
-                        Some((integer(node)?, heights))
-                    }).collect::<Option<_>>()?;
+                    let heights = row_heights(hints)?;
                     let options = loom_runtime::page::HostPlacement {
                         heights,
                         holds_hidden_pages, resize, reflow, fractional,
@@ -450,6 +461,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     live.page.set_host_rows(host_rows(settings)?);
                     let layout = &live.page.snapshot().ok()?.layout.layout;
                     let before = [layout.measure_count, layout.place_count, layout.arrange_count, layout.move_count, layout.list_walks];
+                    if live.presented == Some(0) { live.presented = None; }
                     live.page.place_host_frames(&mut live.metrics, surface(settings)?, options, &previous, kept, (later, step, margin)).ok()?;
                     let layout = &live.page.snapshot().ok()?.layout.layout;
                     let after = [layout.measure_count, layout.place_count, layout.arrange_count, layout.move_count, layout.list_walks];
@@ -496,6 +508,10 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     live.page.set_flat_tabs(integer::<u16>(*list(settings)?.get(5)?)? & 2048 != 0);
                     live.page.set_host_rows(rows);
                     live.page.set_loop_pause(pause);
+                    if let Some(names) = host_texts(settings)? {
+                        let affected = live.page.set_host_texts(&names);
+                        if !affected.is_empty() { live.metrics.forget_hosted_texts(live.page.session(), &affected); }
+                    }
                     let events = events.as_ref().map_or(&[][..], |events| &events[..]);
                     fit_surface(live, &mut surface)?;
                     perform(live, surface, events, &scrolls, Output::Advance)?;
@@ -505,6 +521,10 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     }
                 }
                 [Input::Text("theme"), colors, backdrop] => theme(live, colors, backdrop)?,
+                [Input::Text("rowHeights"), Input::List(hints)] => {
+                    live.page.set_host_heights(row_heights(hints)?);
+                    return Some(vec![1]);
+                }
                 [Input::Text("rowMoves"), fades, backdrop] => {
                     let backdrop = match backdrop {
                         Input::Text(token) => Some(token),
@@ -587,9 +607,6 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     return Some(vec![1]);
                 }
                 [Input::Text("flight"), ref args @ ..] => flights::deliver(live, args, &mut flights)?,
-                [Input::Text("followTold"), Input::Int(identity), index] => {
-                    if !live.page.follow_told(identity as u64, None, Some(integer(index)?), &mut live.metrics).ok()? { return None; }
-                }
                 [Input::Text("rule"), time, name, args, slot] => {
                     let slot = integer::<usize>(slot).filter(|&i| i < session.state().len())?;
                     let now = number(time)?;
@@ -644,7 +661,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                             .collect::<Option<Vec<_>>>()?,
                         _ => Vec::new(),
                     };
-                    if positions.is_some() && !ops.iter().all(|op| matches!(op, ListOp::Insert { .. } | ListOp::Remove { .. } | ListOp::Move { .. })) {
+                    if positions.is_some() && ops.iter().any(|op| matches!(op, ListOp::Splice { .. })) {
                         return None;
                     }
                     let command = match *list(input)? {
@@ -747,7 +764,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                 }
                 reply.push(flags);
             }
-            if let Some((changed, flags, cursor, hold, glass, picked)) = pointer_result {
+            if let Some((changed, flags, cursor, hold, glass, picked, uncovered)) = pointer_result {
                 let mut writer = frame::Writer(reply);
                 writer.byte(changed.into())?;
                 writer.byte(flags | u8::from(picked.is_some()) << 6)?;
@@ -755,6 +772,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                 writer.floats(&[hold.unwrap_or(-1.)])?;
                 if let Some((id, index)) = picked { writer.u64(id)?; writer.count(index)?; }
                 if let Some(glass) = glass { writer.put(&glass)?; }
+                if let Some(id) = uncovered { writer.u64(id)?; }
                 return Some(writer.0)
             }
 

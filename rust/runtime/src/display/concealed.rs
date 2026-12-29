@@ -14,6 +14,7 @@ pub struct FlightCover {
 #[derive(Default)]
 pub(crate) struct Concealed {
     hidden: Vec<u32>,
+    pub(super) sources: Vec<InstanceId>,
     pub(super) airborne: Vec<u32>,
     pub(super) slide: [f64; 2],
     covers: Vec<FlightCover>,
@@ -43,7 +44,9 @@ impl PageLayout {
 
     pub(crate) fn conceal(&mut self, ids: impl IntoIterator<Item = InstanceId>, lifting: impl IntoIterator<Item = InstanceId>, slide: [f64; 2], covers: Vec<FlightCover>) -> bool {
         self.ensure_by_identity();
-        let mut next = ids.into_iter().filter_map(|id| self.live(id)).collect::<Vec<_>>();
+        let sources = ids.into_iter().collect::<Vec<_>>();
+        let mut next = sources.iter().filter_map(|&id| self.live(id)).collect::<Vec<_>>();
+        self.concealed.sources = sources;
         let mut airborne = Vec::new();
         for e in lifting.into_iter().filter_map(|id| self.live(id)) {
             if !next.contains(&e) {

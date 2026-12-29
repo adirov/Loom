@@ -269,11 +269,7 @@ final class DocumentHostTests: ScreenTestCase {
         XCTAssertEqual(submissions, ["1234"])
     }
 
-    func testChangingAFieldsRoleDoesNotExposeThePreviousValue() throws {
-        let screen = try make("""
-        state hidden = true
-        VStack { TextField("Input").secretField(hidden ? "key" : "").id("key") }
-        """, size: CGSize(width: 300, height: 100))
+    private func hideTypedSecret(_ screen: Screen) throws -> LoomSecretField {
         let field = screen.secretField("key")
         screen.frame(screen.initialSize, scale: 1, time: 0)
         XCTAssertTrue(field.focus())
@@ -282,6 +278,15 @@ final class DocumentHostTests: ScreenTestCase {
         screen.frame(screen.initialSize, scale: 1, time: 1)
         XCTAssertFalse(field.isAttached)
         XCTAssertEqual(screen.accessNodes().first?.value, "")
+        return field
+    }
+
+    func testChangingAFieldsRoleDoesNotExposeThePreviousValue() throws {
+        let screen = try make("""
+        state hidden = true
+        VStack { TextField("Input").secretField(hidden ? "key" : "").id("key") }
+        """, size: CGSize(width: 300, height: 100))
+        let field = try hideTypedSecret(screen)
         XCTAssertTrue(screen.focus(on: "key"))
         screen.type("Public")
         screen.runtime.set("hidden", .bool(true))
@@ -344,14 +349,7 @@ final class DocumentHostTests: ScreenTestCase {
         }
         """)
         let screen = try Screen(document: document, title: "", size: CGSize(width: 300, height: 100), state: [:])
-        let field = screen.secretField("key")
-        screen.frame(screen.initialSize, scale: 1, time: 0)
-        XCTAssertTrue(field.focus())
-        field.set("Synthetic")
-        screen.runtime.set("hidden", .bool(false))
-        screen.frame(screen.initialSize, scale: 1, time: 1)
-        XCTAssertFalse(field.isAttached)
-        XCTAssertEqual(screen.accessNodes().first?.value, "")
+        _ = try hideTypedSecret(screen)
         XCTAssertEqual(screen.runtime.value(of: "events"), .list([]))
     }
 

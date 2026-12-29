@@ -17,14 +17,14 @@ final class LazyFirstRowProbeTests: LoomUITestCase {
         """, width: 300, height: 800, encoded: true)
         keepWindow(view, deferred: true)
         view.runtime.set("rows", .list((0..<count).map { .int($0) }))
-        view.updateNow()
-        CATransaction.flush()
+        view.updateNow(); view.rustPage?.flushPendingSync(); CATransaction.flush()
+        XCTAssertTrue(try XCTUnwrap(view.runtime.pageSession).adoptFrames(view.runtime, placed: true))
         return view
     }
 
     private func realized(_ view: LoomView) throws -> [Int] {
         let fe = try XCTUnwrap(view.runtime.lazyForEaches.first)
-        return (fe.lazyRows ?? []).enumerated().compactMap { $0.element == nil ? nil : $0.offset }
+        return fe.children.compactMap { $0.locals.last?.asInt }
     }
 
     func testTallRowsRealiseOnlyWhatTheirMeasuredHeightNeeds() throws {

@@ -129,10 +129,10 @@ open class LoomNavigationHost: LoomScreenHost {
             LoomNavigationStage.pageX($0.minX, width: $0.width, in: containerView.frame.width)
         }
         #if LOOM_PORTABLE
-        if screen.pageMotion.map({ $0.target.minY != rect.minY || $0.target.size != rect.size }) ?? true {
+        if screen.pageMotion.map({ $0.target.minY != rect.minY || $0.target.size != rect.size || $0.offset != plan.offset }) ?? true {
             screen.pageMotion = nil
-            if let curve, curve.duration > 0, existing != nil, rect.height != page.view.frame.height {
-                screen.pageMotion = LoomFrameMotion(page.view, from: page.view.frame, to: rect, curve: curve) { [weak self, weak screen, offset = screen.pageOffset] shown, along, ended in
+            if let curve, curve.duration > 0, existing != nil, rect.height != page.view.frame.height || plan.offset != screen.pageOffset {
+                screen.pageMotion = LoomFrameMotion(page.view, from: page.view.frame, to: rect, offset: plan.offset, curve: curve) { [weak self, weak screen, offset = screen.pageOffset] shown, along, ended in
                     guard let self, let screen, let page = screen.page else { return }
                     page.view.frame = CGRect(x: page.view.frame.minX, y: shown.minY.rounded(), width: page.view.frame.width, height: shown.maxY.rounded() - shown.minY.rounded())
                     screen.pageOffset = offset + (plan.offset - offset) * along

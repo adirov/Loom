@@ -226,6 +226,7 @@ pub struct Server {
     host: Host,
     prelude_error: Option<loom_compiler::CompileError>,
     initialized: bool,
+    completion_base: i64,
     completions: Vec<super::index::Item>,
     indexes: Vec<(Option<Rc<Local>>, Rc<Index>)>,
     localized_keys: OnceCell<Vec<Search>>,
@@ -456,7 +457,7 @@ impl Server {
                 self.shutdown = true;
                 Value::Null
             }
-            "completionItem/resolve" => resolve(params, &self.completions),
+            "completionItem/resolve" => resolve(params, self.completion_base, &self.completions),
             "textDocument/completion"
             | "textDocument/signatureHelp"
             | "textDocument/hover"
@@ -629,6 +630,7 @@ impl Server {
 
     fn complete(&mut self, uri: &str, offset: usize) -> Value {
         let doc = self.docs[uri].clone();
+        let base = self.completion_base + self.completions.len() as i64;
         let (items, saved) = self.with_data(uri, offset, |data| {
             let (prefix, items) = data.complete();
             let edits = items.iter().enumerate().map(|(i, item)| {
@@ -643,12 +645,13 @@ impl Server {
                     ("detail", string(&item.detail)),
                     ("sortText", string(&format!("{i:04}"))),
                     ("filterText", string(&item.label)),
-                    ("data", Value::Int(i as i64)),
+                    ("data", Value::Int(base + i as i64)),
                     ("textEdit", edit),
                 ])
             });
             (array(edits), items)
         });
+        self.completion_base = base;
         self.completions = saved;
         object([("isIncomplete", Value::Bool(true)), ("items", items)])
     }
@@ -763,10 +766,11 @@ fn markdown(text: &str) -> Value {
     object([("kind", string("markdown")), ("value", string(text))])
 }
 
-fn resolve(params: &Value, saved: &[super::index::Item]) -> Value {
+fn resolve(params: &Value, base: i64, saved: &[super::index::Item]) -> Value {
     let mut out = params.clone();
     if let Some(item) = params
         .integer("data")
+        .and_then(|id| id.checked_sub(base))
         .and_then(|i| saved.get(usize::try_from(i).ok()?))
         && params.string("label") == Some(&item.label)
         && let Value::Record(record) = &mut out

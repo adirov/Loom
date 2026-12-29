@@ -13,9 +13,7 @@ final class RichSpanTests: XCTestCase {
     }
 
     func texts(_ view: LoomView) -> [Element] {
-        var out: [Element] = []
-        view.runtime.root.forEachDescendant { if $0.kind == .text { out.append($0) } }
-        return out
+        view.elements(where: { $0.kind == .text })
     }
 
     func testLinkRunBoundariesWithEscapesAndUnmatchedBrackets() {
@@ -101,7 +99,7 @@ final class RichSpanTests: XCTestCase {
         """, width: 600)
         let t = texts(view)
         func fonts(_ e: Element) -> [String: String] {
-            guard let box = e.textLayout as? TextBox, let line = box.lines.first, let runs = CTLineGetGlyphRuns(line) as? [CTRun] else { return [:] }
+            guard let box = view.textBox(e), let line = box.lines.first, let runs = CTLineGetGlyphRuns(line) as? [CTRun] else { return [:] }
             var out: [String: String] = [:]
             for run in runs {
                 let range = CTRunGetStringRange(run)
@@ -117,7 +115,7 @@ final class RichSpanTests: XCTestCase {
         XCTAssertEqual(weighted["Subscribe to"], plain["Subscribe to"])
         XCTAssertGreaterThan(t[1].frame.width, t[0].frame.width)
         XCTAssertNotEqual(bold["Premium Plan"], weighted["Premium Plan"])
-        XCTAssertEqual((t[1].textLayout as? TextBox)?.links.count, 1)
+        XCTAssertEqual(view.textBox(t[1])?.links.count, 1)
         _ = window
     }
 
@@ -198,7 +196,7 @@ final class RichSpanTests: XCTestCase {
     func testBackgroundLineCullingMatchesIndividualFullScans() throws {
         let (view, window) = try render(#"VStack { Text("alpha\nbeta\ngamma\ndelta").font(size: 14) }"#)
         defer { window.contentView = nil }
-        let source = try XCTUnwrap(texts(view).first?.textLayout as? TextBox)
+        let source = try XCTUnwrap(texts(view).first.flatMap(view.textBox))
         XCTAssertEqual(source.lines.count, 4)
         guard source.lines.count == 4 else { return }
         let red = CGColor(red: 1, green: 0, blue: 0, alpha: 0.6)
@@ -231,7 +229,7 @@ final class RichSpanTests: XCTestCase {
         }
         """, width: 172)
         defer { window.contentView = nil }
-        let box = try XCTUnwrap(texts(view).first?.textLayout as? TextBox)
+        let box = try XCTUnwrap(texts(view).first.flatMap(view.textBox))
         XCTAssertEqual(box.lines.count, 2)
         XCTAssertTrue(box.truncated)
         XCTAssertGreaterThan(box.backgrounds.count, 1)
@@ -263,24 +261,25 @@ final class RichSpanTests: XCTestCase {
         let (view, window) = try render("""
         state n = 2
         VStack(alignment: .leading) {
-            Text { Span("Run "); Span("npm i").code(); Span(" \\(n) times").bold(); Span(" docs").link("https://x") }.onLink { emit("link", url) }
+            Text { Span("Run "); Span("npm i").code(); Span(" \\(n) times").bold(); Span(" docs").link("https://x") }.id("command").onLink { emit("link", url) }
             Text("Run npm i 2 times docs")
         }
         """)
         let t = texts(view)
         XCTAssertEqual(t[0].style.text, "Run npm i 2 times docs")
-        let box = try XCTUnwrap(t[0].textLayout as? TextBox)
+        let box = try XCTUnwrap(view.textBox(t[0]))
         XCTAssertEqual(box.lines.count, 1)
         XCTAssertEqual(box.backgrounds.count, 1)
         XCTAssertEqual(box.backgrounds.first?.range, NSRange(location: 4, length: 5))
         XCTAssertEqual(box.links.map { $0.target }, ["https://x"])
         XCTAssertGreaterThan(t[0].frame.width, t[1].frame.width, "code padding and bold make the span text wider")
-        XCTAssertNil(t[0].renderObject.flatMap { ($0 as? CALayer)?.sublayers?.first { $0.name == "span" } })
+        let layer = try XCTUnwrap(view.attachmentLayers(id: "command").first)
+        XCTAssertNil(layer.sublayers?.first { $0.name == "span" })
         var emitted: [String] = []
         view.onEmit = { name, args in emitted.append(name + ":" + (args.first?.text ?? "")) }
         view.runtime.set("n", .int(3))
         view.updateNow()
-        XCTAssertEqual(t[0].style.text, "Run npm i 3 times docs")
+        XCTAssertEqual(texts(view)[0].style.text, "Run npm i 3 times docs")
         _ = window
     }
 
@@ -293,7 +292,7 @@ final class RichSpanTests: XCTestCase {
         }
         """)
         let t = texts(view)
-        let badge = try XCTUnwrap(t[0].textLayout as? TextBox)
+        let badge = try XCTUnwrap(view.textBox(t[0]))
         XCTAssertEqual(badge.backgrounds.count, 1)
         XCTAssertEqual(badge.backgrounds.first?.range, NSRange(location: 9, length: 7))
         XCTAssertEqual(badge.backgrounds.first?.shape, .badge)
@@ -310,17 +309,17 @@ final class RichSpanTests: XCTestCase {
         }
         """)
         let t = texts(view)
-        XCTAssertEqual((t[0].textLayout as? TextBox)?.string, "a `b` ~~c~~ *d*")
-        XCTAssertEqual((t[1].textLayout as? TextBox)?.string, "a b c d")
-        XCTAssertEqual((t[1].textLayout as? TextBox)?.backgrounds.count, 1)
+        XCTAssertEqual(view.textBox(t[0])?.string, "a `b` ~~c~~ *d*")
+        XCTAssertEqual(view.textBox(t[1])?.string, "a b c d")
+        XCTAssertEqual(view.textBox(t[1])?.backgrounds.count, 1)
         _ = window
     }
 
     func testTextsWithoutSpansKeepTheOldLayout() throws {
         let (view, window) = try render("VStack { Text(\"Hello **x**\").markdown(); Text(\"plain\") }")
         let t = texts(view)
-        XCTAssertEqual((t[0].textLayout as? TextBox)?.backgrounds.isEmpty, true)
-        XCTAssertEqual((t[1].textLayout as? TextBox)?.key.spans, .null)
+        XCTAssertEqual(view.textBox(t[0])?.backgrounds.isEmpty, true)
+        XCTAssertEqual(view.textBox(t[1])?.key.spans, .null)
         _ = window
     }
 
@@ -405,7 +404,7 @@ final class RichSpanTests: XCTestCase {
         let (view, window) = try render("""
         VStack { Text(spans: [["text": "Head\\n"], ["text": "x **y** z", "size": 13]]).markdown("medium") }
         """)
-        let box = try XCTUnwrap(texts(view).first?.textLayout as? TextBox)
+        let box = try XCTUnwrap(texts(view).first.flatMap(view.textBox))
         XCTAssertEqual(box.string, "Head\nx y z")
         _ = window
     }
@@ -421,7 +420,7 @@ final class RichSpanTests: XCTestCase {
         """, width: 200)
         let t = texts(view)
         func edges(_ e: Element) -> (first: CGGlyph, last: CGGlyph, d: CGGlyph, a: CGGlyph) {
-            guard let box = e.textLayout as? TextBox, let line = box.lines.first, let runs = CTLineGetGlyphRuns(line) as? [CTRun], let firstRun = runs.first, let lastRun = runs.last else { return (0, 0, 1, 1) }
+            guard let box = view.textBox(e), let line = box.lines.first, let runs = CTLineGetGlyphRuns(line) as? [CTRun], let firstRun = runs.first, let lastRun = runs.last else { return (0, 0, 1, 1) }
             func glyphs(_ run: CTRun) -> [CGGlyph] {
                 var g = [CGGlyph](repeating: 0, count: CTRunGetGlyphCount(run))
                 CTRunGetGlyphs(run, CFRange(location: 0, length: 0), &g)
@@ -433,15 +432,15 @@ final class RichSpanTests: XCTestCase {
             CTFontGetGlyphsForCharacters(font, &chars, &out, 2)
             return (glyphs(firstRun).first ?? 0, glyphs(lastRun).last ?? 0, out[0], out[1])
         }
-        XCTAssertEqual((t[0].textLayout as? TextBox)?.lines.count, 1)
+        XCTAssertEqual(view.textBox(t[0])?.lines.count, 1)
         XCTAssertNotEqual(edges(t[0]).last, edges(t[0]).d)
         XCTAssertEqual(edges(t[0]).first, edges(t[0]).a)
         XCTAssertEqual(edges(t[1]).last, edges(t[1]).d)
         XCTAssertEqual(edges(t[1]).first, edges(t[1]).a)
         XCTAssertNotEqual(edges(t[2]).first, edges(t[2]).a)
-        XCTAssertEqual((t[2].textLayout as? TextBox)?.lines.count, 1)
+        XCTAssertEqual(view.textBox(t[2])?.lines.count, 1)
         XCTAssertEqual(edges(t[2]).last, edges(t[2]).d)
-        XCTAssertEqual((t[3].textLayout as? TextBox)?.string, "short")
+        XCTAssertEqual(view.textBox(t[3])?.string, "short")
         XCTAssertEqual(t[1].frame.height, t[0].frame.height)
         _ = window
     }
@@ -457,8 +456,8 @@ final class RichSpanTests: XCTestCase {
         }
         """, width: 220)
         let t = texts(view)
-        let plain = try XCTUnwrap(t[0].textLayout as? TextBox)
-        let balanced = try XCTUnwrap(t[1].textLayout as? TextBox)
+        let plain = try XCTUnwrap(view.textBox(t[0]))
+        let balanced = try XCTUnwrap(view.textBox(t[1]))
         func widths(_ box: TextBox) -> [CGFloat] {
             box.lines.map { CGFloat(CTLineGetTypographicBounds($0, nil, nil, nil)) - CGFloat(CTLineGetTrailingWhitespaceWidth($0)) }
         }
@@ -473,8 +472,8 @@ final class RichSpanTests: XCTestCase {
         let ranges = balanced.lines.map { CTLineGetStringRange($0).length }
         XCTAssertEqual(ranges.reduce(0, +), (text as NSString).length)
         XCTAssertEqual(LoomTypesetter.Breaker(LoomTypesetter.Text("one line", font: NSFont.systemFont(ofSize: 13)).typesetter, length: 8).balancedWidth(300), 300)
-        XCTAssertEqual((t[2].textLayout as? TextBox)?.string, "short")
-        XCTAssertEqual((t[3].textLayout as? TextBox)?.lines.count, 1)
+        XCTAssertEqual(view.textBox(t[2])?.string, "short")
+        XCTAssertEqual(view.textBox(t[3])?.lines.count, 1)
         _ = window
     }
 
@@ -536,8 +535,8 @@ final class RichSpanTests: XCTestCase {
         XCTAssertEqual(parsedText.style.rawText, "")
         XCTAssertEqual(parsedText.style.text, listText.style.text)
         XCTAssertEqual(parsedText.frame, listText.frame)
-        let boxA = try XCTUnwrap(listText.textLayout as? TextBox)
-        let boxB = try XCTUnwrap(parsedText.textLayout as? TextBox)
+        let boxA = try XCTUnwrap(listView.textBox(listText))
+        let boxB = try XCTUnwrap(parsedView.textBox(parsedText))
         XCTAssertEqual(boxA.string, boxB.string)
         XCTAssertEqual(boxA.size, boxB.size)
         XCTAssertEqual(boxA.links.map(\.target), boxB.links.map(\.target))
@@ -548,7 +547,7 @@ final class RichSpanTests: XCTestCase {
         let second = LoomParsedSpans(LoomRichText(string: "Other", runs: [LoomRun(location: 0, length: 5)]))
         parsedView.runtime.set("s", .spans(second))
         parsedView.updateNow()
-        let updatedBox = try XCTUnwrap(texts(parsedView).first?.textLayout as? TextBox)
+        let updatedBox = try XCTUnwrap(texts(parsedView).first.flatMap(parsedView.textBox))
         XCTAssertEqual(updatedBox.string, "Other")
         XCTAssertNotEqual(updatedBox.key, boxB.key)
     }
@@ -624,7 +623,7 @@ final class RichSpanTests: XCTestCase {
             view.updateNow()
             let t = texts(view)
             func color(_ e: Element, _ word: String) -> NSColor? {
-                guard let box = e.textLayout as? TextBox else { return nil }
+                guard let box = view.textBox(e) else { return nil }
                 let range = box.string.range(of: word)
                 guard range.location != NSNotFound else { return nil }
                 for line in box.lines {
@@ -644,7 +643,7 @@ final class RichSpanTests: XCTestCase {
             XCTAssertEqual(color(t[2], "docs")?.blueComponent ?? 0, red.blueComponent, accuracy: 0.002)
             XCTAssertEqual(color(t[2], "docs")?.greenComponent ?? 0, red.greenComponent, accuracy: 0.002)
             XCTAssertEqual(color(t[1], "Allow"), color(t[0], "Allow"))
-            XCTAssertEqual((t[1].textLayout as? TextBox)?.links.count, 1)
+            XCTAssertEqual(view.textBox(t[1])?.links.count, 1)
             _ = window
         }
     }
@@ -655,7 +654,7 @@ final class RichSpanTests: XCTestCase {
             themed.colors["accent"] = LoomTheme.rgb(0x11AA33)
             themed.colors["link"] = LoomTheme.rgb(0x2255EE)
             let view = try rendered("VStack { Text(\"Allow [screen recording](x)\").markdown([\"links\": true, \"linkColor\": .accent]) }", width: 500, height: 100, theme: themed, encoded: true)
-            let box = try XCTUnwrap(texts(view).first?.textLayout as? TextBox)
+            let box = try XCTUnwrap(texts(view).first.flatMap(view.textBox))
             let location = box.string.range(of: "screen").location
             var found: CGColor?
             for line in box.lines {
@@ -680,7 +679,7 @@ final class RichSpanTests: XCTestCase {
                 Text(spans: [["text": "a \(emoji)"], ["text": "b"], ["text": " c"]])
             }
             """)
-            let boxes = texts(view).compactMap { $0.textLayout as? TextBox }
+            let boxes = texts(view).compactMap { view.textBox($0) }
             XCTAssertEqual(boxes.count, 4)
             for (highlighted, plain) in [(boxes[0], boxes[1]), (boxes[2], boxes[3])] {
                 XCTAssertEqual(CTLineGetGlyphCount(highlighted.lines[0]), CTLineGetGlyphCount(plain.lines[0]), emoji)
@@ -699,7 +698,7 @@ final class RichSpanTests: XCTestCase {
         }
         """)
         for element in texts(view) {
-            let box = try XCTUnwrap(element.textLayout as? TextBox)
+            let box = try XCTUnwrap(view.textBox(element))
             let word = try XCTUnwrap(box.lines[0].visualSpans(NSRange(location: box.string.length == 12 ? 4 : 5, length: 4)).first)
             let width = Int(ceil(box.size.width)), height = Int(ceil(box.size.height))
             let bitmap = try XCTUnwrap(LoomBitmap(width: width, height: height, space: CGColorSpaceCreateDeviceRGB()))

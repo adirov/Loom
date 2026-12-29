@@ -40,9 +40,14 @@ impl Style {
             || self.frame[2..] != next.frame[2..]
             || self.color != next.color
             || self.radii != next.radii
-            || self.args != next.args
             || self.kind == super::DISPLACEMENT && !still
         {
+            return Change::Look;
+        }
+        if self.args != next.args {
+            if self.kind == 11 && self.args[0] == next.args[0] && self.args[4..] == next.args[4..] {
+                return Change::Place;
+            }
             return Change::Look;
         }
         let at = |s: &Self, by: Point| [s.frame[0] + by[0], s.frame[1] + by[1]];
@@ -159,6 +164,26 @@ mod tests {
         for masked in [3, 14, 18, 19, 21, 24, 25, 33, 41] {
             assert!(matches!(at(masked, 1., 4.).change(&at(masked, 2., 4.)), Change::Look));
         }
+    }
+
+    #[test]
+    fn a_media_view_keeps_its_content_when_an_ancestor_fades() {
+        let mut old = at(11, 1., 4.);
+        old.args = [0.5, 0.5, 0., 0., 0., 2.];
+        let mut next = old.clone();
+        next.args[1] = 0.25;
+        assert!(matches!(old.change(&next), Change::Place));
+        next.args[2] = 0.5;
+        assert!(matches!(old.change(&next), Change::Place));
+        next.args[3] = 0.75;
+        assert!(matches!(old.change(&next), Change::Place));
+        next.frame[0] += 5.;
+        assert!(matches!(old.change(&next), Change::Place));
+        next.args[5] = 1.;
+        assert!(matches!(old.change(&next), Change::Look));
+        next.args[5] = 2.;
+        next.args[0] = 0.25;
+        assert!(matches!(old.change(&next), Change::Look));
     }
 
     #[test]

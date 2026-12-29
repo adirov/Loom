@@ -98,6 +98,80 @@ test "old calendar" {{
 }
 
 #[test]
+fn library_dates_follow_a_non_english_clock_locale() {
+    let folder = folder("library-non-english");
+    let page = r#"import format
+VStack {
+    Text(format.time(1710498030)).id("time")
+    Text(format.dateTime(1710498030)).id("date")
+}
+"#;
+    let test = r#"test "library" {
+    expect(element("time").text == "13:20")
+    expect(element("date").text == "15.03.2024, 13:20")
+}
+"#;
+    let output = shown(
+        &folder,
+        page,
+        test,
+        &[("LOOM_CLOCK_LOCALE", "de_DE"), ("LOOM_TIMEZONE", "UTC")],
+    );
+    fs::remove_dir_all(folder).unwrap();
+    assert_eq!(output.trim(), "1 passed, 0 failed");
+}
+
+#[test]
+fn languages_countries_scripts_and_currencies_have_their_english_names() {
+    let folder = folder("names");
+    let page = r#"import format
+VStack {
+    Text(format.languageName("de") + ", " + format.regionName("lc")).id("system")
+    Text(format.regionName("LC", "en_GB") + ", " + format.scriptName("Cyrl", "en")).id("named")
+    Text(str(format.regionName("XX1") == nil)).id("unknown")
+}
+"#;
+    let test = r#"test "names" {
+    expect(element("system").text == "German, St. Lucia")
+    expect(element("named").text == "St Lucia, Cyrillic")
+    expect(element("unknown").text == "true")
+    expect(currencyName("rub") == "Russian Ruble" && currencyName("RUB", "en_GB") == "Russian Rouble")
+    expect(currencyName("ton") == "TON" && currencyName("US") == nil)
+}
+"#;
+    let output = shown(&folder, page, test, &[("LOOM_LOCALE", "en_US")]);
+    assert_eq!(output.trim(), "1 passed, 0 failed");
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn date_templates_follow_the_requested_script_region_and_clock() {
+    let dir = folder("date-regions");
+    let test = r#"test "calendar" {
+    expect(datePattern("yMd", "en") == "M/d/y")
+    expect(datePattern("yMd", "en_CA") == "y-MM-dd")
+    expect(datePattern("yMd", "zh-hans") == "y/M/d")
+    expect(datePattern("yMd", "zh-hans-raw") == "M/d/y")
+    expect(formatDatePattern(0, datePattern("dMMMMyyyy", "zh-hans"), "zh-hans-raw", "UTC", "current") == "1970年1月1日")
+    expect(formatDatePattern(0, "e", "zh-hans-raw", "UTC", "current") == "4")
+    expect(formatDate(1699963200, "medium", "fr", "UTC") == "14 nov. 2023")
+}
+test "clock" {
+    expect(datePattern("Hm", "ko_KR") == "HH:mm")
+    expect(datePattern("Hms", "ko_KR") == "H시 m분 s초")
+    expect(datePattern("HHmmss", "ko_KR") == "HH:mm:ss")
+    expect(datePattern("jj", "ko_KR") == "aaaa h시")
+    expect(datePattern("jjm", "ko_KR") == "a h:mm")
+    expect(shortTime(9, 5, "zh_CN") == "09:05")
+    expect(shortTime(13, 5, "ko_KR") == "오후 1:05")
+    expect(shortTime(13, 5, "en_CA") == "1:05 PM")
+}"#;
+    let output = shown(&dir, "Text(\"date\")", test, &[]);
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(output.trim(), "2 passed, 0 failed");
+}
+
+#[test]
 fn a_language_without_rules_is_refused_and_a_script_still_answers() {
     let folder = folder("refused-formats");
     let settings = [("LOOM_LOCALE", "de_CH"), ("LOOM_TIMEZONE", "UTC")];
@@ -118,6 +192,70 @@ fn a_language_without_rules_is_refused_and_a_script_still_answers() {
     let test = "test \"number\" { expect(element(\"number\").text == \"scripted\") }\n";
     let output = shown(&folder, page, test, &settings);
     assert_eq!(output.trim(), "1 passed, 0 failed");
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn compact_numbers_and_percents_follow_non_english_locales() {
+    let folder = folder("locale-numbers");
+    let page = r#"import format
+VStack {
+    Text(formatCompactNumber(1234)).id("compact")
+    Text(formatPercent(0.5)).id("percent")
+    Text(formatCompactNumber(1234, "fr")).id("explicitCompact")
+    Text(formatPercent(0.5, 0, "fr")).id("explicitPercent")
+}
+"#;
+    for (locale, compact, percent) in [
+        ("ru_RU", "1,2K", "50\u{a0}%"),
+        ("fr_FR", "1,2K", "50\u{a0}%"),
+        ("hu_HU", "1,2K", "50%"),
+        ("ja_JP", "1.2K", "50%"),
+        ("ko_KR", "1.2K", "50%"),
+        ("zh_CN", "1.2K", "50%"),
+    ] {
+        let explicit_percent = "50\u{a0}%";
+        let test = format!(
+            r#"test "numbers" {{
+    expect(element("compact").text == "{compact}")
+    expect(element("percent").text == "{percent}")
+    expect(element("explicitCompact").text == "1,2K")
+    expect(element("explicitPercent").text == "{explicit_percent}")
+}}
+"#
+        );
+        let output = shown(&folder, page, &test, &[("LOOM_LOCALE", locale)]);
+        assert_eq!(output.trim(), "1 passed, 0 failed", "{locale}: {output}");
+    }
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn durations_follow_non_english_locales() {
+    let folder = folder("locale-durations");
+    let page = r#"import format
+VStack {
+    Text(formatDuration(65, "full")).id("full")
+    Text(formatDuration(3690)).id("short")
+}
+"#;
+    for (locale, full, short) in [
+        ("ru_RU", "1 минута 5 секунд", "1 ч 2 мин"),
+        ("de_DE", "1 Minute, 5 Sekunden", "1 Std., 2 Min."),
+        ("fr_FR", "1 minute et 5\u{a0}secondes", "1\u{202f}h et 2\u{202f}min"),
+        ("ja_JP", "1 分 5 秒", "1 時間 2 分"),
+        ("es_ES", "1 minuto y 5 segundos", "1 h y 2 min"),
+    ] {
+        let test = format!(
+            r#"test "duration" {{
+    expect(element("full").text == "{full}")
+    expect(element("short").text == "{short}")
+}}
+"#
+        );
+        let output = shown(&folder, page, &test, &[("LOOM_LOCALE", locale)]);
+        assert_eq!(output.trim(), "1 passed, 0 failed", "{locale}: {output}");
+    }
     fs::remove_dir_all(folder).unwrap();
 }
 

@@ -57,9 +57,9 @@ public struct Access {
         public var link: String?
         var textAction: LoomTextActionHit?
         var panel: AnyObject?, owner: AnyObject?
-        var hostedID: UInt64?
+        var hostedID: UInt64?, hostedInstance: UInt64?
         var marksHost = false
-        var act: ((Action, Double) -> Void)?
+        var act: ((Action, Double, String) -> Void)?
         var jump = 0.0
         var horizontal = false
 
@@ -331,10 +331,10 @@ extension Access: LoomAccessibilityReader {
 }
 
 extension Screen {
-    func describe(at time: Double) -> Double? {
+    func describe(at time: Double, screenReader: Bool = loom_access_screen_reader()) -> Double? {
         let window = RenderWindows.current
         guard loom_access_active() else {
-            window.announcements.clear()
+            if !screenReader { window.announcements.clear() }
             return nil
         }
         let said = window.announcements.nodes(at: time, on: self)

@@ -306,7 +306,7 @@ final class ListMergeThreadStressTests: XCTestCase {
             handoff.unlock()
             if let snapshot {
                 if rng.chance(50) {
-                    runtime.setKeyedListSnapshot("rows", snapshot)
+                    runtime.set("rows", snapshot)
                     counters.add("snapshot")
                 } else if case let .record(next) = snapshot, case let .record(current)? = runtime.value(of: "rows"),
                           case let .list(old)? = current["rest"], case let .list(new)? = next["rest"] {

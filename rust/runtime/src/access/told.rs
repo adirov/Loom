@@ -1,9 +1,9 @@
 use super::actions::{acts, last, offered_actions, properties, waits};
 use super::allowed::{Allowed, allowed};
-use super::links::{styled, text_links};
+use super::links::linked_text;
 use super::segments::segments;
 use super::time_fields::word;
-use super::{AccessNode, Role, items, key, trim_text};
+use super::{AccessNode, Role, items, key, trim};
 use crate::display::Scene;
 use crate::layout::page::{PageLayout, TextHost};
 use crate::layout::tree::Kind;
@@ -59,6 +59,8 @@ pub struct Told {
     pub media: Option<String>,
     pub is_enabled: bool,
     pub is_focused: bool,
+    pub secret: bool,
+    pub localized: bool,
     pub on: Option<bool>,
     pub is_selected: Option<bool>,
     pub range: Option<[f64; 3]>,
@@ -193,11 +195,6 @@ impl<P: ToldPlaces> Teller<'_, '_, P> {
         Ok(!self.session.values().string(name)?.is_empty())
     }
 
-    fn is_blank(&self, node: &AccessNode) -> Result<bool> {
-        let text = styled(self.session, self.layout, node.instance, |text, _, _| Ok(text))?;
-        Ok(trim_text(text).is_empty())
-    }
-
     fn range(&self, node: &AccessNode, kind: Kind) -> Result<Option<[f64; 3]>> {
         if kind == Kind::StepSlider {
             let last_step = items(self.session.values(), self.value(node.instance, key::STEPS)?)?.len().saturating_sub(1) as f64;
@@ -215,6 +212,8 @@ impl<P: ToldPlaces> Teller<'_, '_, P> {
         rows.push(Told {
             instance,
             role: ToldRole::Group,
+            localized: node.role == Role::TimePicker && self.session.values().text(self.value(instance, key::LABEL)?)?.is_empty(),
+            secret: protected,
             frame: self.part_frame(instance, None)?,
             label: node.label.clone(),
             value: if protected { String::new() } else { node.value.clone().unwrap_or_default() },
@@ -237,6 +236,7 @@ impl<P: ToldPlaces> Teller<'_, '_, P> {
                     range: Some([field.value as f64, 0., field.limit as f64]),
                     is_enabled: node.enabled,
                     is_focused: field.is_focused,
+                    localized: true,
                     allowed: fields.allowed,
                     ..Told::default()
                 });
@@ -253,6 +253,7 @@ impl<P: ToldPlaces> Teller<'_, '_, P> {
                     value: cell.value.filter(|_| !protected).map(|v| v.to_string()).unwrap_or_default(),
                     is_enabled: node.enabled,
                     is_focused: cell.is_focused,
+                    secret: protected,
                     allowed: cells.allowed,
                     ..Told::default()
                 });
@@ -314,12 +315,21 @@ impl<P: ToldPlaces> Teller<'_, '_, P> {
         }
         let Some(role) = self.role(node, kind)? else { return Ok(false) };
         if kind == Kind::Text {
-            let is_plain = Role::named(&self.session.values().text(self.value(instance, key::ROLE)?)?).is_none();
-            if acts(self.session, instance, ON_TEXT_ACTION)? || node.link.is_none() && !text_links(self.session, self.layout, node)?.is_empty() {
+            if acts(self.session, instance, ON_TEXT_ACTION)? {
                 return Ok(false);
             }
-            if is_plain && !matches!(role, ToldRole::Button | ToldRole::Slider) && self.is_blank(node)? {
-                return Ok(true);
+            if node.link.is_none() {
+                let (text, links) = linked_text(self.session, self.layout, node)?;
+                if !links.is_empty() {
+                    return Ok(false);
+                }
+                if !matches!(role, ToldRole::Button | ToldRole::Slider) && trim(&text).is_empty() {
+                    let explicit = self.value(instance, key::ROLE)?;
+                    let name = self.session.values().text(explicit)?;
+                    if Role::named(&name).is_none() {
+                        return Ok(true);
+                    }
+                }
             }
         }
         let mut row = Told {
@@ -333,9 +343,11 @@ impl<P: ToldPlaces> Teller<'_, '_, P> {
             is_enabled: node.enabled,
             on: node.on,
             allowed: allowed(self.session, node)?,
+            is_focused: node.focused && node.role == Role::TextField,
+            secret: super::is_secret(self.session, instance)?,
             ..Told::default()
         };
-        if role == ToldRole::Secret || kind == Kind::KeyEntry && super::is_secret(self.session, instance)? { row.value.clear(); }
+        if role == ToldRole::Secret || row.secret { row.value.clear(); }
         if kind == Kind::TokenField && node.role == Role::TextField {
             let Some(frames) = self.layout.token_frames(self.session, instance) else { return Ok(false) };
             row.frame = self.part_frame(instance, Some(frames.input))?;

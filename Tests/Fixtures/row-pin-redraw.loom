@@ -1,8 +1,12 @@
 ZStack(alignment: .topLeading) {
+    Text("18 November").frame(width: 110, height: 24).margin(leading: 125)
+        .rowPin(id: "nextDate", from: 8, to: 19, line: 8).id("nextDate")
+    Text("General").frame(width: 110, height: 24).margin(leading: 125)
+        .rowPin(id: "topic", from: 9, to: 19, line: 8, level: 1).id("topic")
     for i in range(2) key i {
         ZStack(alignment: .topLeading) {
             Image("peer:\(i)").frame(width: 36, height: 36).cornerRadius(18).clip()
-        }.frame(width: 36, height: 36).margin(leading: 12)
+        }.frame(width: 36, height: 36).onTap { emit("openAuthor", i) }.margin(leading: 12)
             .rowPin(id: str(i), from: i * 5, to: i * 10 + 4, line: 8, edge: .bottom, bottom: 4).id("p\(i)")
     }
     Text("17 November").frame(width: 110, height: 24).margin(leading: 125)

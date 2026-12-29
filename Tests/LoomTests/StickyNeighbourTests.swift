@@ -58,12 +58,41 @@ final class StickyNeighbourTests: XCTestCase {
         """
     }
 
+    private var comparison = 0
+
     private func assertMatchesRebuild(_ rt: LoomRuntime, source: String, items: [Value], extra: [String: Value] = [:], file: StaticString = #filePath, line: UInt = #line) throws {
         let live = try forEach(rt)
         let fresh = try rebuild(source, items: items, extra: extra)
+        let label = try XCTUnwrap(name.components(separatedBy: CharacterSet.alphanumerics.inverted).first { $0.hasPrefix("test") })
+        let path = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/headers/" + label + ".txt")
+        let answers = try String(contentsOf: path, encoding: .utf8).split(whereSeparator: { $0.isNewline })
+        func indices(_ rows: [Int]?) -> String { rows?.map(String.init).joined(separator: ",") ?? "-" }
+        let reply = indices(live.sectionRows) + "|" + (live.sectionRows == live.stickyRows ? "=" : indices(live.stickyRows)) + "|" + String(live.stickyFixed)
+        XCTAssertEqual(answers.dropFirst(comparison).first.map(String.init), reply, file: file, line: line)
+        comparison += 1
         XCTAssertEqual(live.stickyRows, fresh.stickyRows, file: file, line: line)
         XCTAssertEqual(live.sectionRows, fresh.sectionRows, file: file, line: line)
         XCTAssertEqual(live.stickyFixed, fresh.stickyFixed, file: file, line: line)
+    }
+
+    func testMixedOperationsKeepHeaderWorkLocalAfterLongMoves() throws {
+        let items = (0..<3000).map { cell($0, head: $0 == 2) }
+        let (rt, engine) = try runtime(source("item.head", sticky: #""fixed""#), items: items)
+        let list = try forEach(rt)
+        let before = rt.stats.evaluations
+        XCTAssertTrue(rt.applyListOps("items", [
+            .patch(key: .int(1), fields: ["head": .bool(true)], at: 1),
+            .remove(key: .int(2), at: 2),
+            .insert(at: 5, record: cell(4000, head: true)),
+            .move(key: .int(1), to: 2999, from: 1),
+            .patch(key: .int(4000), fields: ["head": .bool(false)], at: 4)
+        ]))
+        layout(rt, engine)
+        XCTAssertEqual(list.stickyRows, [2999])
+        XCTAssertEqual(list.sectionRows, [2999])
+        XCTAssertTrue(list.stickyFixed)
+        XCTAssertLessThan(rt.stats.evaluations - before, 1000)
     }
 
     func testOffscreenPageSkipsBranchesWithoutHeaders() throws {

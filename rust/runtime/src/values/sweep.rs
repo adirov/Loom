@@ -950,6 +950,25 @@ mod tests {
     }
 
     #[test]
+    fn a_text_of_a_lazy_chunk_is_written_like_any_other() {
+        let constants = Constants::default();
+        let mut arena = Arena {
+            app: true,
+            ..Default::default()
+        };
+        let Value::List(rows) = import_test_lazy(&mut arena, &constants, 100, 64) else { panic!() };
+        let view = Values { constants: &constants, arena: &arena };
+        let Value::Record(row) = view.list(rows).unwrap()[40] else { panic!() };
+        let label = view.record(row).unwrap().1[1];
+        let made = arena.written(|arena| {
+            arena.write(&constants, label)?;
+            arena.write(&constants, label)
+        });
+        let view = Values { constants: &constants, arena: &arena };
+        assert_eq!(view.text(made.unwrap()).unwrap(), "row-140row-140");
+    }
+
+    #[test]
     fn compact_preserves_unmaterialized_lazy_chunks_and_reclaims_dead_ones() {
         let constants = Constants::default();
         let mut arena = Arena {

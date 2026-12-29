@@ -1,7 +1,10 @@
 use super::Constants;
 use crate::model::Value::{self, *};
 use crate::number::{double_text, parse_int};
-use crate::values::{Arena, Result, Values};
+use crate::values::{Arena, Result, Values, push_int};
+use loom_numbers::Number;
+use std::cmp::Ordering;
+use std::fmt::Write;
 
 pub(super) fn exact_int(value: Value) -> Option<i64> {
     match value {
@@ -9,6 +12,51 @@ pub(super) fn exact_int(value: Value) -> Option<i64> {
         Double(number) => loom_numbers::exact(number),
         _ => None,
     }
+}
+
+pub(crate) fn plain(op: u8, args: &[Value]) -> Option<Value> {
+    let number = |at: usize| args.get(at).map_or(Some(Number::Null), |value| value.scalar());
+    let is_number = |value: &Value| matches!(value, Int(_) | Double(_));
+    Some(match op {
+        6..=9 | 34..=39 => math(op, number(0)?, number(1)?),
+        4 | 5 if args.len() == 2 && args.iter().all(is_number) => {
+            let wanted = if op == 4 { Ordering::Less } else { Ordering::Greater };
+            let order = loom_numbers::order(number(1)?, number(0)?);
+            args[usize::from(order == Some(wanted))]
+        }
+        49 if args.len() == 3 && args.iter().all(is_number) => {
+            let (value, low, high) = (number(0)?, number(1)?, number(2)?);
+            if loom_numbers::order(low, high)?.is_gt() {
+                Null
+            } else if loom_numbers::order(value, low)?.is_lt() {
+                args[1]
+            } else if loom_numbers::order(value, high)?.is_gt() {
+                args[2]
+            } else {
+                args[0]
+            }
+        }
+        40 if let &[Int(seed)] = args => Double(random(seed)),
+        _ => return None,
+    })
+}
+
+pub(super) fn math(op: u8, a: Number, b: Number) -> Value {
+    use loom_numbers::{abs, atan2, ceil, cos, floor, pow, round, sin, sqrt, tan};
+    match op {
+        6 => abs(a),
+        7 => round(a),
+        8 => floor(a),
+        9 => ceil(a),
+        34 => sin(a),
+        35 => cos(a),
+        36 => tan(a),
+        37 => atan2(a, b),
+        38 => pow(a, b),
+        39 => sqrt(a),
+        _ => Number::Null,
+    }
+    .into()
 }
 
 fn shift(value: i64, count: i64, left: bool) -> i64 {
@@ -227,7 +275,9 @@ pub(super) fn parse_with_syntax(text: &str, syntax: FloatSyntax) -> Option<f64> 
     Some(f64::from_bits(sign | ((biased << 52) + mantissa)))
 }
 
-fn decimal(negative: bool, mut value: u64, digits: usize) -> std::string::String {
+const FIXED_BYTES: usize = 336;
+
+fn decimal(out: &mut std::string::String, negative: bool, mut value: u64, digits: usize) {
     let mut bytes = [0u8; 32];
     let mut start = bytes.len();
     let point = start - digits;
@@ -247,31 +297,33 @@ fn decimal(negative: bool, mut value: u64, digits: usize) -> std::string::String
         start -= 1;
         bytes[start] = b'-';
     }
-    std::str::from_utf8(&bytes[start..]).unwrap().to_owned()
+    out.push_str(std::str::from_utf8(&bytes[start..]).unwrap());
 }
 
-fn fixed(number: f64, digits: usize) -> std::string::String {
+fn nan(number: f64) -> &'static str {
+    let bits = number.to_bits();
+    if cfg!(target_os = "windows") {
+        if bits == 0xfff8_0000_0000_0000 {
+            return "-nan(ind)";
+        }
+        if bits & (1 << 51) == 0 {
+            return if number.is_sign_negative() {
+                "-nan(snan)"
+            } else {
+                "nan(snan)"
+            };
+        }
+    }
+    if !cfg!(target_vendor = "apple") && number.is_sign_negative() {
+        "-nan"
+    } else {
+        "nan"
+    }
+}
+
+fn fixed(out: &mut std::string::String, number: f64, digits: usize) {
     if number.is_nan() {
-        let bits = number.to_bits();
-        if cfg!(target_os = "windows") {
-            if bits == 0xfff8_0000_0000_0000 {
-                return "-nan(ind)".into();
-            }
-            if bits & (1 << 51) == 0 {
-                return if number.is_sign_negative() {
-                    "-nan(snan)"
-                } else {
-                    "nan(snan)"
-                }
-                .into();
-            }
-        }
-        return if !cfg!(target_vendor = "apple") && number.is_sign_negative() {
-            "-nan"
-        } else {
-            "nan"
-        }
-        .into();
+        return out.push_str(nan(number));
     }
     let bits = number.to_bits();
     let shift = 1075 - ((bits >> 52) & 2047) as i32;
@@ -284,9 +336,9 @@ fn fixed(number: f64, digits: usize) -> std::string::String {
             rounded = product >> shift;
             rounded += u64::from(remainder > half || remainder == half && rounded & 1 != 0);
         }
-        decimal(number.is_sign_negative(), rounded, digits)
+        decimal(out, number.is_sign_negative(), rounded, digits);
     } else {
-        format!("{number:.digits$}")
+        let _ = write!(out, "{number:.digits$}");
     }
 }
 
@@ -302,25 +354,38 @@ pub(super) fn call(
     Ok(match op {
         10 => {
             let digits = v.integer(b).unwrap_or(0).clamp(0, 10) as usize;
-            let text = match a {
-                Int(i) if digits == 0 => i.to_string(),
-                Int(i) => format!("{i}.{:0digits$}", 0),
-                _ => fixed(v.double(a).unwrap_or(0.0), digits),
-            };
-            arena.string(text)?
+            let number = v.double(a).unwrap_or(0.0);
+            arena.written(|arena| {
+                let out = arena.tail(FIXED_BYTES);
+                if let Int(whole) = a {
+                    push_int(out, whole);
+                    if digits != 0 {
+                        out.push('.');
+                        out.extend(std::iter::repeat_n('0', digits));
+                    }
+                } else {
+                    fixed(out, number, digits);
+                }
+                Ok(())
+            })?
         }
         27 => {
             let value = v.double(a).unwrap_or(0.0);
-            let text = if value.abs() >= 999_950_000.0 {
-                fixed(value / 1e9, 1) + "B"
+            let (unit, suffix) = if value.abs() >= 999_950_000.0 {
+                (1e9, 'B')
             } else if value.abs() >= 999_950.0 {
-                fixed(value / 1e6, 1) + "M"
+                (1e6, 'M')
             } else if value.abs() >= 10_000.0 {
-                fixed(value / 1e3, 1) + "K"
+                (1e3, 'K')
             } else {
-                double_text(value)
+                return arena.string(double_text(value));
             };
-            arena.string(text)?
+            arena.written(|arena| {
+                let out = arena.tail(FIXED_BYTES);
+                fixed(out, value / unit, 1);
+                out.push(suffix);
+                Ok(())
+            })?
         }
         71 | 72 => match a {
             Int(i) if op == 72 => Double(i as f64),
@@ -376,4 +441,137 @@ pub(super) fn random(seed: i64) -> f64 {
     z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
     ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::builtins;
+
+    #[test]
+    fn numbers_are_written_as_the_standard_library_writes_them() {
+        let constants = Constants::default();
+        let mut wholes = vec![0, 1, 9, 10, 11, 99, 100, 101, i64::MAX, i64::MIN, i64::MIN + 1];
+        wholes.extend((0..19).flat_map(|power| [10i64.pow(power) - 1, 10i64.pow(power)]));
+        wholes.extend(wholes.clone().into_iter().map(i64::wrapping_neg));
+        let mut numbers = vec![
+            0.0, -0.0, 0.5, 1.5, 2.5, -0.5, 0.05, 0.15, 0.25, 0.0005, 0.9995, 9.995, 999.9995, 1e15, 9.2e18, 9.3e18,
+            1e300, f64::MAX, f64::MIN_POSITIVE, 5e-324, f64::INFINITY, f64::NEG_INFINITY, 9_999.95, 10_000.0,
+            999_949.9, 999_950.0, 999_949_999.0, 999_950_000.0, -1e9, -12_345.678, 4_503_599_627_370_495.5,
+        ];
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        for _ in 0..4000 {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            wholes.push(seed as i64 >> (seed % 64));
+            numbers.push(f64::from_bits(seed));
+            numbers.push((seed >> 40) as f64 / 1000.0 - 8000.0);
+        }
+        numbers.retain(|number| !number.is_nan());
+        let check = |op: u8, args: &[Value], expected: std::string::String| {
+            let (mut arena, mut plain) = (Arena::default(), Arena::default());
+            for _ in 0..2 {
+                let made = builtins::call(&constants, &mut arena, op, args).unwrap();
+                assert_eq!(made, plain.push_text(&expected).unwrap(), "{op} {args:?}");
+                assert_eq!(arena.used_bytes(), plain.used_bytes());
+                assert_eq!(Values { constants: &constants, arena: &arena }.text(made).unwrap(), expected, "{op} {args:?}");
+            }
+        };
+        for &whole in &wholes {
+            check(1, &[Int(whole)], whole.to_string());
+            check(10, &[Int(whole)], whole.to_string());
+            check(10, &[Int(whole), Int(3)], format!("{whole}.000"));
+        }
+        for &number in &numbers {
+            for digits in [0, 1, 2, 3, 4, 10] {
+                check(10, &[Double(number), Int(digits as i64)], format!("{number:.digits$}"));
+            }
+            let short = match number.abs() {
+                size if size >= 999_950_000.0 => format!("{:.1}B", number / 1e9),
+                size if size >= 999_950.0 => format!("{:.1}M", number / 1e6),
+                size if size >= 10_000.0 => format!("{:.1}K", number / 1e3),
+                _ => double_text(number),
+            };
+            check(27, &[Double(number)], short);
+            let whole = number.trunc() == number && number.abs() < 9.2e18;
+            check(1, &[Double(number)], if whole { (number as i64).to_string() } else { double_text(number) });
+        }
+        for nothing in [f64::NAN, -f64::NAN] {
+            check(10, &[Double(nothing), Int(2)], nan(nothing).to_owned());
+        }
+        check(1, &[Null], "".into());
+        check(1, &[Bool(true)], "true".into());
+    }
+
+    #[test]
+    fn every_value_costs_by_its_size() {
+        let long = "x".repeat(999);
+        let constants = Constants::of_texts(&["", "short", &long]);
+        let mut arena = Arena::default();
+        let mut sized = vec![(Null, 0), (Bool(true), 0), (Int(1 << 40), 0), (Double(f64::NAN), 0)];
+        sized.extend((0..3).map(|at| (String(crate::model::StringId(at)), [0, 0, 31][at as usize])));
+        for size in [0, 15, 16, 31, 32, 63, 64, 1000] {
+            sized.push((arena.push_text(&"y".repeat(size)).unwrap(), size >> 5));
+            sized.push((arena.list(&vec![Null; size]).unwrap(), size >> 4));
+        }
+        let keys: Vec<_> = (0..40).map(|_| crate::model::StringId(1)).collect();
+        sized.push((arena.record_ordered(&constants, &keys, &[Null; 40]).unwrap(), 2));
+        let v = Values { constants: &constants, arena: &arena };
+        let missing = String(crate::model::StringId(77));
+        for op in [1, 2, 3, 11, 12, 13, 24, 31, 32, 33, 48, 68] {
+            for &(a, first) in &sized {
+                assert_eq!(builtins::cost(v, op, &[a]), Ok(first), "{op} {a:?}");
+                for &(b, second) in &sized {
+                    assert_eq!(builtins::cost(v, op, &[a, b, a]), Ok(2 * first + second), "{op} {a:?} {b:?}");
+                }
+                assert_eq!(builtins::cost(v, op, &[a, missing]), Err(crate::values::Error::InvalidReference));
+            }
+        }
+        for &(a, size) in &sized {
+            let expected = if let String(_) = a { size } else { 0 };
+            assert_eq!(builtins::cost(v, 0, &[a]), Ok(expected), "{a:?}");
+        }
+    }
+
+    #[test]
+    fn plain_numbers_answer_and_cost_like_any_other_values() {
+        let numbers = [
+            Null, Bool(true), Bool(false), Int(0), Int(1), Int(-7), Int(64), Int(i64::MIN), Int(i64::MAX),
+            Double(0.0), Double(-0.0), Double(0.5), Double(-2.5), Double(1e15), Double(9.3e18),
+            Double(f64::NAN), Double(-f64::NAN), Double(f64::INFINITY), Double(f64::NEG_INFINITY),
+        ];
+        let bits = |value| match value {
+            Double(d) => (true, d.to_bits(), Null),
+            other => (false, 0, other),
+        };
+        let (constants, mut arena) = (Constants::default(), Arena::default());
+        let text = arena.string("4".into()).unwrap();
+        let mut answered = [false; 256];
+        let mut check = |args: &[Value]| {
+            for op in 0..=255 {
+                let v = Values { constants: &constants, arena: &arena };
+                assert_eq!(builtins::cost(v, op, args), builtins::weigh(v, op, args), "{op} {args:?}");
+                if let Some(value) = plain(op, args) {
+                    let expected = builtins::call(&constants, &mut arena, op, args).unwrap();
+                    assert_eq!(bits(value), bits(expected), "{op} {args:?}");
+                    answered[op as usize] = true;
+                }
+            }
+        };
+        check(&[]);
+        for a in numbers {
+            check(&[a]);
+            check(&[text, a]);
+            check(&[a, text]);
+            for b in numbers {
+                check(&[a, b]);
+                for c in numbers {
+                    check(&[a, b, c]);
+                }
+            }
+        }
+        let expected = [4, 5, 6, 7, 8, 9, 34, 35, 36, 37, 38, 39, 40, 49];
+        assert!((0..=255).all(|op| answered[op] == expected.contains(&op)));
+    }
 }

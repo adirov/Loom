@@ -6,6 +6,12 @@ import XCTest
 
 class RustPageTestCase: DesktopTextTestCase {
     let window = TestRenderWindow()
+    private var reference = 0
+    func recorded<T: Decodable>(_ file: String) throws -> T {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("CheckScreens/\(file).json")
+        defer { reference += 1 }
+        return try XCTUnwrap(JSONDecoder().decode([String: [T]].self, from: Data(contentsOf: url))[name]?.dropFirst(reference).first)
+    }
     func play(_ source: String, inRust: Bool, _ steps: [(Screen) -> Void], step: Double = 1.0 / 60, prepare: (Screen) -> Void = { _ in }, inside: (Screen) throws -> Screen = { $0 }, staysInRust: Bool = true, look: @escaping (Screen) -> Void) throws -> Data {
         let previous = (RustHostedPage.isOn, GlassHost.capturing)
         var clock = 0.0
@@ -29,14 +35,8 @@ class RustPageTestCase: DesktopTextTestCase {
 
 final class RustPageCallsTests: RustPageTestCase {
     private struct Playback: Decodable { let calls: [[String]], picture: Data }
-    private var reference = 0
     private func told(by source: String, inRust: Bool, inside: (Screen) throws -> Screen = { $0 }, _ steps: [(Screen) -> Void]) throws -> Playback {
-        if !inRust && RustHostedPage.rustOnly {
-            let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("CheckScreens/RustPageCalls.json")
-            let frames = try JSONDecoder().decode([String: [Playback]].self, from: Data(contentsOf: url))
-            defer { reference += 1 }
-            return try XCTUnwrap(frames[name]?.dropFirst(reference).first)
-        }
+        if !inRust && RustHostedPage.rustOnly { return try recorded("RustPageCalls") }
         var calls: [[String]] = []
         let picture = try play(source, inRust: inRust, steps, step: 0.5, inside: inside) { [unowned self] _ in calls.append(take()) }
         return Playback(calls: calls, picture: picture)

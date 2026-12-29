@@ -111,7 +111,9 @@ pub struct Environment<'a> {
     pub(crate) library_host: Option<std::sync::Arc<dyn crate::host::LibraryHost>>,
     pub(crate) forms: Option<std::sync::Arc<Forms>>,
     pub(crate) pure: Option<&'a dyn crate::host::PureHost>,
-    provider: Option<(FactProvider<'a>, [u64; 4])>,
+    provider: Option<FactProvider<'a>>,
+    supplied: [u64; 4],
+    answered: [u64; 4],
     libraries: HashMap<&'a str, Vec<LibraryFact<'a>>>,
     strings: HashMap<&'a str, &'a str>,
     translations: Option<std::sync::Arc<Translations>>,
@@ -153,7 +155,10 @@ impl<'a> Environment<'a> {
                 return Err(Error::InvalidReference);
             }
             env.facts.entry(fact.opcode).or_default().push(*fact);
+            env.note(fact.opcode);
         }
+        env.note(13);
+        env.note(61);
         Ok(env)
     }
 
@@ -183,6 +188,8 @@ impl<'a> Environment<'a> {
 
     pub fn with_translations(mut self, translations: std::sync::Arc<Translations>) -> Self {
         self.translations = Some(translations);
+        self.note(13);
+        self.note(61);
         self
     }
 
@@ -191,6 +198,8 @@ impl<'a> Environment<'a> {
         lookup: impl Fn(&str) -> Option<String> + Send + Sync + 'static,
     ) -> Self {
         self.lookup = Some(std::sync::Arc::new(lookup));
+        self.note(13);
+        self.note(61);
         self
     }
 
@@ -235,21 +244,23 @@ impl<'a> Environment<'a> {
     }
 
     fn with_provider(mut self, opcodes: &[u8], host: FactProvider<'a>) -> Self {
-        let mut mask = [0; 4];
+        self.supplied = [0; 4];
         for &op in opcodes {
-            mask[(op / 64) as usize] |= 1u64 << (op % 64);
+            self.supplied[usize::from(op / 64)] |= 1 << (op % 64);
         }
-        self.provider = Some((host, mask));
+        self.provider = Some(host);
         self
     }
 
     pub fn with_integer_format(mut self, format: &'a LocaleInteger) -> Self {
         self.integers = Some(format);
+        self.note(55);
         self
     }
 
     pub fn with_symbols(mut self, symbols: &'a (dyn Fn(&str) -> bool + Sync)) -> Self {
         self.symbols = Some(symbols);
+        self.note(106);
         self
     }
 
@@ -258,9 +269,7 @@ impl<'a> Environment<'a> {
     }
 
     fn supplied(&self, op: u8) -> bool {
-        self.provider
-            .as_ref()
-            .is_some_and(|(_, mask)| mask[(op / 64) as usize] & (1u64 << (op % 64)) != 0)
+        self.supplied[usize::from(op / 64)] >> (op % 64) & 1 != 0
     }
 
     pub fn with_source_host(mut self, host: &'a dyn crate::host::SourceHost) -> Self {
@@ -391,7 +400,21 @@ impl<'a> Environment<'a> {
         }
     }
 
+    #[inline]
     pub(crate) fn handles(&self, op: u8) -> bool {
+        let word = usize::from(op / 64);
+        (self.answered[word] | self.supplied[word]) >> (op % 64) & 1 != 0
+    }
+
+    fn note(&mut self, op: u8) {
+        if self.answers(op) {
+            self.answered[usize::from(op / 64)] |= 1 << (op % 64);
+        } else {
+            self.answered[usize::from(op / 64)] &= !(1 << (op % 64));
+        }
+    }
+
+    fn answers(&self, op: u8) -> bool {
         op == 55 && self.integers.is_some()
             || op == 106 && self.symbols.is_some()
             || matches!(op, 13 | 61)
@@ -399,7 +422,6 @@ impl<'a> Environment<'a> {
                     || !self.strings.is_empty()
                     || self.translations.as_ref().is_some_and(|t| !t.0.is_empty()))
             || self.facts.contains_key(&op)
-            || self.supplied(op)
     }
 
     fn hosted(
@@ -721,8 +743,7 @@ impl Host for &Environment<'_> {
             });
         }
         if !missing.is_empty() {
-            let (provider, _) = self.provider.as_ref().ok_or(Error::InvalidReference)?;
-            let provider = provider.host();
+            let provider = self.provider.as_ref().ok_or(Error::InvalidReference)?.host();
             let values = Values {
                 constants: c,
                 arena: a,
@@ -830,6 +851,55 @@ mod image_size_tests {
             let mut answers = Vec::new();
             crate::builtins::batch::evaluate(&c, &mut arena, &[request], &mut &env, &mut answers).unwrap();
             assert_eq!(answers, [Value::Bool(available)]);
+        }
+    }
+
+    #[test]
+    fn the_answered_builtins_are_those_of_every_source() {
+        let texts: Vec<_> = LocaleInteger::samples().map(|n| n.to_string()).collect();
+        let texts: Vec<_> = texts.iter().map(String::as_str).collect();
+        let integers = LocaleInteger::new(0, 0, "", &texts).unwrap();
+        let symbols = |_: &str| true;
+        let facts = [0, 13, 63, 64, 112].map(|opcode| Fact { opcode, arguments: &[], answer: Answer::Value(Input::Null) });
+        let translations = |pairs: &[(&str, &str)]| std::sync::Arc::new(Translations::new(pairs.iter().copied()).unwrap());
+        for choice in 0..512u32 {
+            let has = |bit: u32| choice >> bit & 1 != 0;
+            let strings: &[_] = if has(0) { &[("a", "b")] } else { &[] };
+            let facts = if has(1) { &facts[..] } else { &[] };
+            let mut environment = Environment::new(strings, facts).unwrap();
+            let mut supplied: &[u8] = &[];
+            if has(2) {
+                environment = environment.with_translations(translations(&[("a", "b")]));
+            }
+            if has(3) {
+                environment = environment.with_translations(translations(&[]));
+            }
+            if has(4) {
+                environment = environment.with_translation_lookup(|_| None);
+            }
+            if has(5) {
+                environment = environment.with_integer_format(&integers);
+            }
+            if has(6) {
+                environment = environment.with_symbols(&symbols);
+            }
+            if has(7) {
+                supplied = &[1, 13, 64, 200, 255];
+                environment = environment.with_fact_host(supplied, &Pictures);
+            }
+            if has(8) {
+                supplied = &[55, 127, 128];
+                environment = environment.with_owned_fact_host(supplied, std::sync::Arc::new(Pictures));
+            }
+            let translated = has(0) || has(4) || has(2) && !has(3);
+            for op in 0..=255 {
+                let expected = facts.iter().any(|fact| fact.opcode == op)
+                    || supplied.contains(&op)
+                    || matches!(op, 13 | 61) && translated
+                    || op == 55 && has(5)
+                    || op == 106 && has(6);
+                assert_eq!(environment.handles(op), expected, "{choice} {op}");
+            }
         }
     }
 

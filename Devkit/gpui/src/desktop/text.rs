@@ -27,6 +27,9 @@ const MAX_TEXT: usize = 1 << 20;
 const RASTER_STEPS: f32 = 4.;
 const EMOJI_STEPS: f32 = 2.;
 const SHORT_LINE: usize = 6;
+const MAX_EMOJI_CACHE: usize = 256;
+const MAX_EMOJI_BYTES: usize = 2 << 20;
+const MAX_EMOJI_ENTRY_BYTES: usize = 256 << 10;
 
 #[derive(Clone, PartialEq)]
 struct Style {
@@ -435,6 +438,9 @@ struct State {
     cluster_order: VecDeque<u64>,
     recent: FastMap<u64, Rc<Block>>,
     recent_order: VecDeque<u64>,
+    emoji_cache: FastMap<RenderGlyphParams, (Bounds<DevicePixels>, Vec<u8>)>,
+    emoji_order: VecDeque<RenderGlyphParams>,
+    emoji_bytes: usize,
     features: FastMap<u32, Vec<String>>,
     feature_cache: FastMap<u64, FontFeatures>,
     blocks: FastMap<u32, Rc<Block>>,
@@ -466,12 +472,42 @@ impl State {
         built
     }
 
+    fn clear_emoji_cache(&mut self) {
+        self.emoji_cache.clear();
+        self.emoji_order.clear();
+        self.emoji_bytes = 0;
+    }
+
+    fn remember_emoji(&mut self, key: RenderGlyphParams, place: Bounds<DevicePixels>, pixels: &[u8]) {
+        let size = pixels.len();
+        if size > MAX_EMOJI_ENTRY_BYTES {
+            return;
+        }
+        while self.emoji_cache.len() >= MAX_EMOJI_CACHE || self.emoji_bytes + size > MAX_EMOJI_BYTES {
+            let Some(oldest) = self.emoji_order.pop_front() else { break };
+            if let Some((_, dropped)) = self.emoji_cache.remove(&oldest) {
+                self.emoji_bytes = self.emoji_bytes.saturating_sub(dropped.len());
+            }
+        }
+        self.emoji_bytes += size;
+        self.emoji_cache.insert(key.clone(), (place, pixels.to_vec()));
+        self.emoji_order.push_back(key);
+    }
+
+    fn set_platform(&mut self, system: Arc<dyn PlatformTextSystem>) {
+        if self.platform.as_ref().is_none_or(|old| !Arc::ptr_eq(old, &system)) {
+            self.clear_emoji_cache();
+        }
+        self.platform = Some(system);
+    }
+
     fn forget_measured(&mut self) {
         self.face_metrics.clear();
         self.cluster_cache.clear();
         self.cluster_order.clear();
         self.recent.clear();
         self.recent_order.clear();
+        self.clear_emoji_cache();
         self.generation = self.generation.wrapping_add(1);
     }
 }
@@ -513,7 +549,7 @@ pub fn install_platform(system: Arc<dyn PlatformTextSystem>) {
     }
     *shared = Some(system.clone());
     drop(shared);
-    STATE.with_borrow_mut(|s| s.platform = Some(system));
+    STATE.with_borrow_mut(|s| s.set_platform(system));
 }
 
 fn shared() -> Arc<dyn PlatformTextSystem> {
@@ -544,8 +580,8 @@ pub(super) fn ensure_system() -> bool {
     let platform = shared();
     let system = Rc::new(WindowTextSystem::new(Arc::new(TextSystem::new(platform.clone()))));
     STATE.with_borrow_mut(|s| {
+        s.set_platform(platform);
         s.system = Some(system);
-        s.platform = Some(platform);
     });
     true
 }
@@ -578,12 +614,16 @@ pub(super) fn raster(params: &RenderGlyphParams) -> Option<(Bounds<DevicePixels>
 }
 
 pub(super) fn emoji(params: &RenderGlyphParams) -> Option<(Bounds<DevicePixels>, Vec<u8>)> {
+    if let Some(cached) = STATE.with_borrow(|s| s.emoji_cache.get(params).cloned()) {
+        return Some(cached);
+    }
     let (place, mut pixels) = raster(params)?;
     for [colors @ .., alpha] in pixels.as_chunks_mut::<4>().0 {
         for color in colors {
             *color = ((u16::from(*color) * u16::from(*alpha) + 127) / 255) as u8;
         }
     }
+    STATE.with_borrow_mut(|s| s.remember_emoji(params.clone(), place, &pixels));
     Some((place, pixels))
 }
 
@@ -5237,6 +5277,168 @@ mod painted_emoji_tests {
         assert!(!right_to_left("Привет мир 🙂"));
         assert!(right_to_left("שלום"));
         assert!(right_to_left("hello مرحبا"));
+    }
+
+    #[test]
+    fn cached_emoji_rasterizes_once_and_respects_bounds_and_invalidation() {
+        use gpui::{FontMetrics, FontRun, NoopTextSystem, Size, TextRenderingMode, UNSMOOTHED_GLYPH};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct CountingEmojiSystem {
+            inner: NoopTextSystem,
+            bounds_calls: AtomicUsize,
+            raster_calls: AtomicUsize,
+            side: i32,
+        }
+
+        impl CountingEmojiSystem {
+            fn new(side: i32) -> Arc<Self> {
+                Arc::new(Self {
+                    inner: NoopTextSystem::new(),
+                    bounds_calls: AtomicUsize::new(0),
+                    raster_calls: AtomicUsize::new(0),
+                    side,
+                })
+            }
+
+            fn counts(&self) -> (usize, usize) {
+                (
+                    self.bounds_calls.load(Ordering::Relaxed),
+                    self.raster_calls.load(Ordering::Relaxed),
+                )
+            }
+        }
+
+        impl PlatformTextSystem for CountingEmojiSystem {
+            fn add_fonts(&self, fonts: Vec<Cow<'static, [u8]>>) -> gpui::Result<()> {
+                self.inner.add_fonts(fonts)
+            }
+
+            fn all_font_names(&self) -> Vec<String> {
+                self.inner.all_font_names()
+            }
+
+            fn font_id(&self, descriptor: &Font) -> gpui::Result<FontId> {
+                self.inner.font_id(descriptor)
+            }
+
+            fn font_metrics(&self, font_id: FontId) -> FontMetrics {
+                self.inner.font_metrics(font_id)
+            }
+
+            fn typographic_bounds(&self, font_id: FontId, glyph_id: GlyphId) -> gpui::Result<Bounds<f32>> {
+                self.inner.typographic_bounds(font_id, glyph_id)
+            }
+
+            fn advance(&self, font_id: FontId, glyph_id: GlyphId) -> gpui::Result<Size<f32>> {
+                self.inner.advance(font_id, glyph_id)
+            }
+
+            fn glyph_for_char(&self, font_id: FontId, ch: char) -> Option<GlyphId> {
+                self.inner.glyph_for_char(font_id, ch)
+            }
+
+            fn glyph_raster_bounds(&self, _params: &RenderGlyphParams) -> gpui::Result<Bounds<DevicePixels>> {
+                self.bounds_calls.fetch_add(1, Ordering::Relaxed);
+                Ok(Bounds::new(
+                    point(DevicePixels(1), DevicePixels(-self.side)),
+                    size(DevicePixels(self.side), DevicePixels(self.side)),
+                ))
+            }
+
+            fn rasterize_glyph(
+                &self,
+                params: &RenderGlyphParams,
+                raster_bounds: Bounds<DevicePixels>,
+            ) -> gpui::Result<(Size<DevicePixels>, Vec<u8>)> {
+                self.raster_calls.fetch_add(1, Ordering::Relaxed);
+                let count = (raster_bounds.size.width.0 * raster_bounds.size.height.0) as usize;
+                let tag = (params.glyph_id.0 & 0xff) as u8;
+                let mut pixels = Vec::with_capacity(count * 4);
+                for _ in 0..count {
+                    pixels.extend_from_slice(&[200, 100, tag, 128]);
+                }
+                Ok((raster_bounds.size, pixels))
+            }
+
+            fn layout_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout {
+                self.inner.layout_line(text, font_size, runs)
+            }
+
+            fn recommended_rendering_mode(&self, font_id: FontId, font_size: Pixels) -> TextRenderingMode {
+                self.inner.recommended_rendering_mode(font_id, font_size)
+            }
+        }
+
+        let params = |glyph: u32| RenderGlyphParams {
+            font_id: FontId(1),
+            glyph_id: GlyphId(glyph),
+            font_size: px(19.),
+            subpixel_variant: point(0, 0),
+            scale_factor: 1.,
+            is_emoji: true,
+            subpixel_rendering: false,
+            dilation: UNSMOOTHED_GLYPH,
+        };
+
+        std::thread::spawn(move || {
+            reset();
+            let first = CountingEmojiSystem::new(4);
+            STATE.with_borrow_mut(|s| s.set_platform(first.clone()));
+            let key = params(42);
+            let a = emoji(&key).unwrap();
+            let b = emoji(&key).unwrap();
+            assert_eq!(a, b);
+            assert_eq!(a.1[..4], [100, 50, 21, 128]);
+            assert_eq!(first.counts(), (1, 1));
+
+            let other = emoji(&params(43)).unwrap();
+            assert_ne!(other.1, a.1);
+            assert_eq!(first.counts(), (2, 2));
+
+            STATE.with_borrow_mut(|s| s.set_platform(first.clone()));
+            assert_eq!(emoji(&key).unwrap(), a);
+            assert_eq!(first.counts(), (2, 2));
+
+            STATE.with_borrow_mut(State::forget_measured);
+            assert_eq!(emoji(&key).unwrap(), a);
+            assert_eq!(first.counts(), (3, 3));
+
+            reset();
+            assert_eq!(emoji(&key).unwrap(), a);
+            assert_eq!(first.counts(), (4, 4));
+
+            let second = CountingEmojiSystem::new(4);
+            STATE.with_borrow_mut(|s| s.set_platform(second.clone()));
+            assert_eq!(emoji(&key).unwrap(), a);
+            assert_eq!(second.counts(), (1, 1));
+
+            for glyph in 100..400 {
+                assert!(emoji(&params(glyph)).is_some());
+            }
+            let before_evicted = second.counts();
+            assert!(emoji(&key).is_some());
+            assert_eq!(second.counts(), (before_evicted.0 + 1, before_evicted.1 + 1));
+
+            let medium = CountingEmojiSystem::new(200);
+            STATE.with_borrow_mut(|s| s.set_platform(medium.clone()));
+            assert!(emoji(&key).is_some());
+            for glyph in 500..514 {
+                assert!(emoji(&params(glyph)).is_some());
+            }
+            let before_byte_evicted = medium.counts();
+            assert!(emoji(&key).is_some());
+            assert_eq!(medium.counts(), (before_byte_evicted.0 + 1, before_byte_evicted.1 + 1));
+
+            let huge = CountingEmojiSystem::new(300);
+            STATE.with_borrow_mut(|s| s.set_platform(huge.clone()));
+            assert!(emoji(&key).is_some());
+            assert!(emoji(&key).is_some());
+            assert_eq!(huge.counts(), (2, 2));
+            reset();
+        })
+        .join()
+        .unwrap();
     }
 }
 

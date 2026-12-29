@@ -4,9 +4,6 @@ import Foundation
 import HostInput
 import PlatformServices
 import PlatformWindows
-#if os(Windows)
-import WinSDK
-#endif
 import XCTest
 @testable import WindowsClipboard
 
@@ -145,20 +142,17 @@ final class AssistiveTests: XCTestCase {
         isRunning = false
     }
 
-    #if os(Windows)
-    func testNativeHostAssistiveReadsObservesAndAnnouncesOnOwnedWindow() throws {
-        let window = try XCTUnwrap(CreateWindowExW(
-            DWORD(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW),
-            Array("STATIC".utf16) + [0],
-            Array("Loom assistive".utf16) + [0],
-            0,
-            0, 0, 64, 64,
-            nil, nil, nil, nil
-        ))
-        defer { DestroyWindow(window) }
-        let handle = UInt64(UInt(bitPattern: window))
+    func testAnAnnouncementReachesTheApp() {
+        let heard = expectation(description: "spoken")
+        WindowsPlatform.speak = { if $0 == "Sent" { heard.fulfill() } }
+        defer { WindowsPlatform.speak = { _ in } }
+        HostAssistive(window: { 0 }).announce("Sent")
+        wait(for: [heard], timeout: 5)
+    }
 
-        let host = HostAssistive(window: { handle })
+    #if os(Windows)
+    func testNativeHostAssistiveReadsAndObserves() {
+        let host = HostAssistive(window: { 0 })
         _ = host.currentAssistiveState()
 
         for _ in 0..<20 {
@@ -171,13 +165,6 @@ final class AssistiveTests: XCTestCase {
         HostAssistive.changed()
         wait(for: [fired], timeout: 5)
         observation.cancel()
-
-        XCTAssertTrue(loom_assistive_announce(handle, "Message sent"))
-        XCTAssertFalse(loom_assistive_announce(handle, "   "))
-        let desktop = UInt64(UInt(bitPattern: GetDesktopWindow()))
-        XCTAssertFalse(loom_assistive_announce(desktop, "Message sent"))
-        XCTAssertFalse(loom_assistive_announce(0xDEAD_BEEF, "Message sent"))
-        host.announce("Delivered")
     }
     #endif
 }

@@ -154,10 +154,13 @@ impl Turn<'_, '_> {
         result
     }
 
-    fn revise(&mut self, revision: &mut Revision, written: &[SlotId]) -> Result<bool> {
+    fn revise(&mut self, revision: &mut Revision, written: &[SlotId], before: parts::Before<'_>) -> Result<bool> {
+        let changes = parts::Changes::new(written, before, &self.state.slots);
         for &id in self.state.dependencies.affected_by(written).iter() {
             let consumer = self.state.dependencies.consumer(id);
-            revision.due.push((consumer.instance, consumer.property, Some(id)));
+            if changes.as_ref().is_none_or(|changes| changes.reach(self.values(), &self.doc.program, consumer)) {
+                revision.due.push((consumer.instance, consumer.property, Some(id)));
+            }
         }
         if self.is_watched_change(revision) {
             return Ok(false);
@@ -654,7 +657,7 @@ impl Session<'_> {
                 budget,
             };
             turn.state.arena.begin_build();
-            let done = turn.revise(&mut revision, &written);
+            let done = turn.revise(&mut revision, &written, &|slot| next.slots.get(slot.0 as usize).copied());
             turn.budget.swap_calls_with(calls);
             match done {
                 Err(Error::Limit(_)) => Ok(None),

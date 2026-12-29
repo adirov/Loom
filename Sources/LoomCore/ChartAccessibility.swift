@@ -45,6 +45,14 @@ public struct ChartAccessibility: Equatable {
     public let label: String
     public let value: String
 
+    package init(unmounted e: Element) {
+        switch e.kind {
+        case .chartPreview: self.init(range: ChartRange.parse(e.style.chartRange))
+        case .chartLegend: self.init(names: ChartLegendLayout.titles(from: e.style.series))
+        default: self.init(options: ChartOptions.parse(e.style.chartOptions), type: ChartType.parse(e.style.chartType), seriesCount: nil)
+        }
+    }
+
     public init(options: ChartOptions, type: ChartType, seriesCount: Int?) {
         label = options.title.isEmpty ? "Chart" : options.title
         switch options.stage {

@@ -120,7 +120,7 @@ pub struct HitNode {
 #[derive(Clone, Copy, Debug)]
 pub struct HitEdge {
     pub child: u32,
-    pub pinned_shift: Option<f64>,
+    pub pinned_shift: Option<crate::display::PinPosition>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -168,6 +168,7 @@ pub struct RowEdge {
 }
 
 pub struct HitTree<'a> {
+    pub pin_offset: f64,
     pub nodes: &'a mut [HitNode],
     pub edges: &'a [HitEdge],
     pub poses: &'a [ProjectivePose],
@@ -427,7 +428,7 @@ impl HitWalk {
                             careful,
                         });
                     }
-                    let local = if let Some(dy) = edge.pinned_shift {
+                    let local = if let Some(dy) = edge.pinned_shift.map(|s| s.screen(tree.pin_offset)) {
                         Point {
                             x: point.x,
                             y: point.y - dy,
@@ -613,7 +614,7 @@ impl HitWalk {
                     .iter()
                     .chain(parent.children.slice(tree.edges)?.iter())
                     .find(|e| e.child == i)?;
-                if let Some(shift) = edge.pinned_shift {
+                if let Some(shift) = edge.pinned_shift.map(|s| s.screen(tree.pin_offset)) {
                     p.y -= shift;
                 }
             }
@@ -712,7 +713,7 @@ impl HitWalk {
     ) -> bool {
         if let Some(edges) = node.pinned_children.slice(tree.edges) {
             for edge in edges {
-                let local = match edge.pinned_shift {
+                let local = match edge.pinned_shift.map(|s| s.screen(tree.pin_offset)) {
                     Some(dy) => Point { x: p.x, y: p.y - dy },
                     None => p,
                 };
@@ -726,7 +727,7 @@ impl HitWalk {
             && let Some(edges) = range.slice(tree.row_edges)
         {
             return edges.iter().any(|r| {
-                let local = match r.edge.pinned_shift {
+                let local = match r.edge.pinned_shift.map(|s| s.screen(tree.pin_offset)) {
                     Some(dy) => Point { x: p.x, y: p.y - dy },
                     None => p,
                 };
@@ -806,7 +807,7 @@ impl HitWalk {
     ) -> bool {
         if let Some(edges) = node.pinned_children.slice(tree.edges) {
             for edge in edges {
-                let local = match edge.pinned_shift {
+                let local = match edge.pinned_shift.map(|s| s.screen(tree.pin_offset)) {
                     Some(dy) => Point { x: p.x, y: p.y - dy },
                     None => p,
                 };
@@ -820,7 +821,7 @@ impl HitWalk {
             && let Some(edges) = range.slice(tree.row_edges)
         {
             return edges.iter().any(|r| {
-                let local = match r.edge.pinned_shift {
+                let local = match r.edge.pinned_shift.map(|s| s.screen(tree.pin_offset)) {
                     Some(dy) => Point { x: p.x, y: p.y - dy },
                     None => p,
                 };
@@ -857,6 +858,7 @@ mod tests {
         poses: &'a [ProjectivePose],
     ) -> HitTree<'a> {
         HitTree {
+            pin_offset: 0.,
             nodes,
             edges,
             poses,

@@ -171,7 +171,7 @@ impl<'a> ChartSource<'a> {
         let x = self.axis.iter().map(number).collect();
         let series = styles
             .into_iter()
-            .map(|s| (s.id, s.samples.iter().take(count).map(number).collect()))
+            .map(|s| (s.name, s.samples.iter().take(count).map(number).collect()))
             .collect();
         Ok(ChartData::from_samples(x, series))
     }
@@ -324,8 +324,9 @@ impl ChartSource<'_> {
     pub fn selection(&self, data: &ChartData) -> Result<ChartSelection> {
         let settings = self.settings()?;
         let range = self.shown_range(settings.minimum)?;
-        let ids: Vec<_> = data.series().iter().map(|s| s.name()).collect();
-        let visible = self.visibility(&ids)?;
+        let ids = self.ids()?;
+        let shown: Vec<_> = ids.iter().take(data.series().len()).map(String::as_str).collect();
+        let visible = self.visibility(&shown)?;
         Ok(ChartSelection {
             weights: self.motion.map_or_else(|| visible.iter().copied().map(f64::from).collect(), |motion| motion.weights.clone()),
             range: self.motion.map_or(range, |motion| motion.range),

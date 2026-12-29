@@ -293,6 +293,11 @@ pub(crate) fn field_runs(
         backwards.next_if_eq(&bytes.start).is_some()
     });
     let mut output = Vec::new();
+    write_field_runs(&mut output, &runs)?;
+    Some(output)
+}
+
+pub(crate) fn write_field_runs(output: &mut Vec<u8>, runs: &loom_text_tools::FieldTextRuns) -> Option<()> {
     for (index, run) in runs.runs().enumerate() {
         let (offset, units) = runs.run_units(index)?;
         for value in [
@@ -306,13 +311,13 @@ pub(crate) fn field_runs(
             run.characters.len(),
             run.words.len(),
         ] {
-            number(&mut output, value)?;
+            number(output, value)?;
         }
         output.extend(run.characters);
         output.extend(units);
         output.extend(run.words);
     }
-    Some(output)
+    Some(())
 }
 
 #[cfg(test)]

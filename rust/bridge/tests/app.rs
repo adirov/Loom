@@ -34,14 +34,6 @@ loom_bridge::border! {
     fill app_turn = turn;
 }
 
-fn state(answer: LoomBridgeAnswer) -> String {
-    format!("{answer:?}")
-        .rsplit("state: ")
-        .next()
-        .unwrap()
-        .into()
-}
-
 #[test]
 fn a_program_writes_into_a_buffer_of_the_caller() {
     let (input, mut output) = ([1, 2, 3], [7; 3]);
@@ -58,15 +50,15 @@ fn a_program_writes_into_a_buffer_of_the_caller() {
 #[test]
 fn a_program_keeps_an_object_and_changes_it() {
     let kept = app_open(0, [1].as_ptr(), 1);
-    assert_eq!(state(kept), "0 }");
+    assert_eq!(kept.state, 0);
     let id = (1..100)
         .find(|&id| find::<Mutex<Vec<u8>>>(id).is_some())
         .unwrap();
-    assert_eq!(state(app_add(id, [2, 3].as_ptr(), 2)), "0 }");
+    assert_eq!(app_add(id, [2, 3].as_ptr(), 2).state, 0);
     assert_eq!(
         *find::<Mutex<Vec<u8>>>(id).unwrap().lock().unwrap(),
         [1, 2, 3]
     );
-    assert_eq!(state(app_add(0, [2, 3].as_ptr(), 2)), "1 }");
-    assert_eq!(state(app_add(id, null(), 2)), "1 }");
+    assert_eq!(app_add(0, [2, 3].as_ptr(), 2).state, 1);
+    assert_eq!(app_add(id, null(), 2).state, 1);
 }

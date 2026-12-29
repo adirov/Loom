@@ -205,12 +205,13 @@ extension LoomLayerScrollMotion {
             let o = view.glideShown(e)
             LoomGlideTrace.log("stop reason=\(reason()) touching=\(touching) at=\(LoomGlideTrace.f(glide.plan?.offset(at: glideTime) ?? e.scrollOffset.y)) model=\(LoomGlideTrace.f(o.model)) shown=\(LoomGlideTrace.f(o.shown))")
         }
-        let element = glide.element, previous = glide.lastModel
+        let element = glide.element, previous = glide.lastModel, plan = glide.plan
         let layer = view?.rustScrollSurface == true && !glide.issued ? nil : element?.renderObject as? ScrollLayer
         glide.release()
         guard let e = element, e.rendered, layer != nil || view?.rustScrollSurface == true else { return }
         let s = state(e), now = sampleTime ?? glide.now?() ?? LoomHostClock.now
-        let sample = layer.flatMap { layer in layer.glideTrack.map { $0.offset(at: layer.content.convertTime(now, from: nil)) } }, maxY = e.maxScrollOffset
+        let sample = layer.flatMap { layer in layer.glideTrack.map { $0.offset(at: layer.content.convertTime(now, from: nil)) } }
+            ?? (layer == nil ? plan?.offset(at: now) : nil), maxY = e.maxScrollOffset
         let tick = loomRustControls ? loom_glide_caught(e.scrollPosition, previous, sample ?? 0, sample != nil, maxY) : nil
         let y = tick.map { CGFloat($0.offset) } ?? sample.map { $0 + (e.scrollOffset.y - previous) } ?? e.scrollOffset.y
         LoomFrameCommit.frame(bracket: true) {

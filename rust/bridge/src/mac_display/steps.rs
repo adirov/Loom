@@ -519,7 +519,8 @@ pub(super) fn segments(
         style,
         ..Node::default()
     });
-    if let Some(pill) = scene.selection_pill(page.layout, cmd.element, &layout) {
+    let playback = scene.selection_playback(page.layout, cmd.element, &layout);
+    if let Some(pill) = playback.as_ref().map(|(frame, _)| *frame).or_else(|| scene.selection_pill(page.layout, cmd.element, &layout)) {
         let mut style = Style {
             kind: 28,
             color: ink,
@@ -530,6 +531,7 @@ pub(super) fn segments(
         style.color[3] = titles.pill_alpha(theme.dark);
         style.rect(placed(pill));
         parts.push(Node {
+            looped: playback.map(|(_, plan)| Box::new((plan, loom_runtime::display::LoopPart::Turn))),
             identity,
             instance: cmd.instance,
             style,

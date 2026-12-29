@@ -32,6 +32,7 @@ struct Call {
     device: String,
 }
 
+#[derive(Clone, Copy)]
 struct Step {
     id: u32,
     checking: bool,
@@ -115,12 +116,28 @@ fn status(signal: &Message) -> Option<(String, bool)> {
 
 impl State {
     fn begin(&mut self, id: u32, member: &str, device: &str) -> Option<Message> {
+        let message = request(member, device, self.owner.as_deref())?;
         if member != "ListEnrolledFingers" {
             self.last_steps.insert(device.into(), Step { id, checking: false });
         }
-        let message = request(member, device, self.owner.as_deref())?;
         self.pending.insert(message.primary_header().serial_num(), Call { id, member: member.into(), device: device.into() });
         Some(message)
+    }
+
+    fn rollback(&mut self, serial: NonZeroU32, previous: Option<Step>) {
+        let Some(call) = self.pending.remove(&serial) else { return };
+        if call.member != "ListEnrolledFingers"
+            && self.last_steps.get(&call.device).is_some_and(|step| step.id == call.id)
+        {
+            match previous {
+                Some(step) => {
+                    self.last_steps.insert(call.device, step);
+                }
+                None => {
+                    self.last_steps.remove(&call.device);
+                }
+            }
+        }
     }
 
     fn receive(&mut self, message: &Message) -> Vec<Outcome> {
@@ -253,10 +270,12 @@ pub fn loom_fprint_connect(event: extern "C" fn(u32, u32, u32, char_p::Raw)) -> 
 #[ffi_export]
 pub fn loom_fprint_call(id: u32, member: char_p::Ref<'_>, device: char_p::Ref<'_>) -> bool {
     fprint(|f| {
-        let Some(message) = f.state.begin(id, member.to_str(), device.to_str()) else { return false };
+        let (member, device) = (member.to_str(), device.to_str());
+        let previous = f.state.last_steps.get(device).copied();
+        let Some(message) = f.state.begin(id, member, device) else { return false };
         let serial = message.primary_header().serial_num();
         if f.connection.send(&message).is_err() {
-            f.state.pending.remove(&serial);
+            f.state.rollback(serial, previous);
             return false;
         }
         f.deadlines.send((Instant::now() + CALL_TIMEOUT, serial)).is_ok()
@@ -514,5 +533,56 @@ mod tests {
         state.expired(start.primary_header().serial_num());
         assert_eq!(reply(&mut state, OWNER, &start, &()), []);
         assert_eq!(matched(&mut state), []);
+    }
+
+    #[test]
+    fn a_failed_begin_preserves_an_active_check() {
+        let mut state = connected();
+        start_check(&mut state, 1);
+        assert!(state.begin(2, "DeleteEnrolledFingers", READER).is_none());
+        assert!(state.pending.is_empty());
+        assert_eq!(matched(&mut state), status_of(1, true, "verify-match"));
+
+        start_check(&mut state, 3);
+        assert!(state.begin(4, "Claim", "reader").is_none());
+        assert!(state.pending.is_empty());
+        assert_eq!(matched(&mut state), status_of(3, true, "verify-match"));
+
+        start_check(&mut state, 5);
+        state.owner = None;
+        assert!(state.begin(6, "VerifyStop", READER).is_none());
+        assert!(state.pending.is_empty());
+        state.owner = Some(OWNER.into());
+        assert_eq!(matched(&mut state), status_of(5, true, "verify-match"));
+    }
+
+    #[test]
+    fn rolling_back_a_failed_send_restores_the_previous_step() {
+        let mut state = connected();
+        start_check(&mut state, 1);
+        let previous = state.last_steps.get(READER).copied();
+        let stop = state.begin(2, "VerifyStop", READER).unwrap();
+        assert_eq!(matched(&mut state), []);
+        state.rollback(stop.primary_header().serial_num(), previous);
+        assert!(state.pending.is_empty());
+        assert_eq!(matched(&mut state), status_of(1, true, "verify-match"));
+
+        let mut fresh = connected();
+        let start = fresh.begin(1, "VerifyStart", READER).unwrap();
+        fresh.rollback(start.primary_header().serial_num(), None);
+        assert!(fresh.pending.is_empty());
+        assert!(!fresh.last_steps.contains_key(READER));
+
+        start_check(&mut state, 10);
+        let previous = state.last_steps.get(READER).copied();
+        let stale_stop = state.begin(11, "VerifyStop", READER).unwrap();
+        start_check(&mut state, 12);
+        state.rollback(stale_stop.primary_header().serial_num(), previous);
+        assert_eq!(matched(&mut state), status_of(12, true, "verify-match"));
+
+        start_check(&mut state, 20);
+        let list = state.begin(20, "ListEnrolledFingers", READER).unwrap();
+        state.rollback(list.primary_header().serial_num(), None);
+        assert_eq!(matched(&mut state), status_of(20, true, "verify-match"));
     }
 }

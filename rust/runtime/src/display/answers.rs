@@ -376,7 +376,12 @@ impl PageLayout {
             at = self.layout.tree.n(at).parent;
         }
         let values = session.values();
-        for prop in properties(session, self.instance_of(e)) {
+        let props = properties(session, self.instance_of(e));
+        if self.button_feedback.applies(session, style.kind, props)? {
+            style.ripple = self.theme.ink("track", false);
+            style.has_color = true;
+        }
+        for prop in props {
             let value = prop.value;
             let number = |plain: f64| -> Result<f64> { Ok(Some(input(values, value)?.finite()).filter(|n| !n.is_nan()).unwrap_or(plain)) };
             match prop.key {

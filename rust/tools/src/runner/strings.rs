@@ -1,4 +1,4 @@
-use crate::files;
+use crate::{check::Environment, files};
 use std::{collections::HashMap, path::Path};
 
 pub fn telegram(repo: &Path) -> HashMap<String, String> {
@@ -8,6 +8,22 @@ pub fn telegram(repo: &Path) -> HashMap<String, String> {
 pub fn load(path: &Path) -> Result<HashMap<String, String>, String> {
     decode(&files::bytes(path, 16 << 20, false)?)
         .ok_or_else(|| format!("{}: invalid strings", path.display()))
+}
+
+pub(crate) fn load_nearby(screen: &Path, env: &mut Environment) -> Result<(), String> {
+    if env.trust != loom_compiler::Trust::App || !env.strings.is_empty() {
+        return Ok(());
+    }
+    for folder in screen.ancestors().skip(1).take(4) {
+        for name in ["Localizable.strings", "assets/Localizable.strings"] {
+            let path = folder.join(name);
+            if path.is_file() {
+                env.strings = load(&path)?;
+                return Ok(());
+            }
+        }
+    }
+    Ok(())
 }
 
 fn decode(bytes: &[u8]) -> Option<HashMap<String, String>> {

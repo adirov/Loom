@@ -1,4 +1,4 @@
-pub use loom_runtime::layout::{page::MarkedText, tree::bit::RTL};
+pub use loom_runtime::layout::{host_text, page::MarkedText, tree::bit::RTL};
 pub use loom_runtime::controls::{caret_places, field, field_display, field_drag, field_geometry, field_speech, input_keys, keyboard, tokens, typing};
 pub use loom_runtime::controls::field_label::FieldLines;
 use crate::{
@@ -54,6 +54,7 @@ pub fn icon_clip(
 pub struct TextRequest<'a> {
     kind: u8,
     pub host_texts: Option<&'a std::collections::HashSet<String>>,
+    pub host_text_layouts: Option<&'a host_text::HostTextCache>,
     pub identity: InstanceId,
     pub instance: u32,
     pub text: String,
@@ -192,6 +193,7 @@ fn owned<T>(
             visit(TextRequest {
                 kind,
                 host_texts: None,
+                host_text_layouts: None,
                 identity,
                 instance,
                 text,
@@ -1126,7 +1128,11 @@ impl PageText {
                     reveal,
                 };
                 requested_with_font(s.session, layer.instance, props, font, text, spans, place, |request| {
-                    let request = TextRequest { host_texts: Some(&s.layout.host_texts), ..request };
+                    let request = TextRequest {
+                        host_texts: Some(&s.layout.host_texts),
+                        host_text_layouts: Some(&s.layout.host_text_layouts),
+                        ..request
+                    };
                     shape(cache, layer, None, request, Some(&key), &mut output)
                 })??;
             } else {
@@ -1181,7 +1187,11 @@ impl PageText {
                     reveal: None,
                 };
                 requested_with_font(s.session, layer.instance, props, font, text, spans, place, |request| {
-                    let request = TextRequest { host_texts: Some(&s.layout.host_texts), ..request };
+                    let request = TextRequest {
+                        host_texts: Some(&s.layout.host_texts),
+                        host_text_layouts: Some(&s.layout.host_text_layouts),
+                        ..request
+                    };
                     shape(
                         cache,
                         layer,
@@ -1278,6 +1288,7 @@ impl PageText {
                     let request = TextRequest {
                         kind: item.kind,
                         host_texts: None,
+                        host_text_layouts: None,
                         identity: item.identity,
                         instance,
                         text: scene.letters.get(text as usize).ok_or(Error::Index)?.to_string(),

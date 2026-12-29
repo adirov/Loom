@@ -1986,8 +1986,6 @@ impl SceneDrawing {
                 || style.clip
                 || is_segment
                 || !t.straight()
-                || (t.a - t.d).abs() >= 1e-6
-                || t.a <= 0.
             {
                 if let Some(layout) = layout
                     && !layout.layout.tree.children(command.element).is_empty()
@@ -2004,14 +2002,13 @@ impl SceneDrawing {
                 return Ok(());
             };
             let Some(panel) = slice.iter().enumerate().find_map(|(offset, c)| match c.step {
-                Step::Fill { shell, .. } => Some(crate::scene_lens::Panel {
-                    frame: t.bounds(shell.frame),
-                    radius: style.radius.unwrap_or(shell.radii[0]) * t.magnitude(),
-                    path: None,
-                }),
+                Step::Fill { shell, .. } => Some(crate::scene_lens::Panel::rounded(
+                    t, shell.frame, style.radius.unwrap_or(shell.radii[0]),
+                )),
                 Step::Path { frame, path, .. } => Some(crate::scene_lens::Panel {
                     frame: t.bounds(anchors.frame(cursor + offset, frame)),
                     radius: 0.,
+                    stretch: [1.; 2],
                     path: Some(scene.paths.get(path as usize)?.text()?.as_ref()),
                 }),
                 _ => None,

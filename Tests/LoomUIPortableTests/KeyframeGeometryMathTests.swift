@@ -85,4 +85,49 @@ final class KeyframeGeometryMathTests: XCTestCase {
         XCTAssertEqual(result.m42, -39.275, accuracy: 1e-9)
         XCTAssertEqual(result.m44, 1.255, accuracy: 1e-9)
     }
+
+    func testBatchMaskFramesMatchSingleFrameCalls() {
+        let bounds = CGRect(x: 4, y: 8, width: 100, height: 60)
+        let anchor = CGPoint(x: 54, y: 38)
+        let tilted = LoomPlanarMatrix(
+            m11: 0.8, m12: 0.1, m14: 0.001,
+            m21: -0.2, m22: 0.7, m24: -0.0014,
+            m41: 12, m42: -6, m44: 1
+        )
+        let singular = LoomPlanarMatrix(
+            m11: 0, m12: 0, m14: 0,
+            m21: 0, m22: 1, m24: 0,
+            m41: 0, m42: 0, m44: 1
+        )
+        let rects = [
+            CGRect(x: 10, y: 12, width: 40, height: 24),
+            CGRect(x: -1000, y: 30, width: 2000, height: 1000),
+            CGRect(x: 500, y: 500, width: 20, height: 20)
+        ]
+        let matrices = [LoomPlanarMatrix.identity, tilted, singular]
+        var rings: [[CGPoint]] = []
+        LoomKeyframeGeometryMath.forEachMaskFrame(rects, bounds: bounds, anchor: anchor, matrices: matrices, origin: bounds.origin) { ring in
+            rings.append(ring)
+        }
+        XCTAssertEqual(rings.count, rects.count)
+        for index in rects.indices {
+            let expected = LoomKeyframeGeometryMath.paddedVertices(
+                LoomKeyframeGeometryMath.polygon(rects[index], bounds: bounds, anchor: anchor, matrix: matrices[index]),
+                origin: bounds.origin
+            )
+            XCTAssertEqual(rings[index], expected)
+        }
+        var shared: [[CGPoint]] = []
+        LoomKeyframeGeometryMath.forEachMaskFrame(rects, bounds: bounds, anchor: anchor, matrices: [tilted], origin: bounds.origin) { ring in
+            shared.append(ring)
+        }
+        XCTAssertEqual(shared.count, rects.count)
+        for index in rects.indices {
+            let expected = LoomKeyframeGeometryMath.paddedVertices(
+                LoomKeyframeGeometryMath.polygon(rects[index], bounds: bounds, anchor: anchor, matrix: tilted),
+                origin: bounds.origin
+            )
+            XCTAssertEqual(shared[index], expected)
+        }
+    }
 }

@@ -44,7 +44,7 @@ final class HostTextActionTests: OneWindowTestCase {
         self.window = window
         view.updateNow()
         let element = try XCTUnwrap(view.element(id: "t"))
-        XCTAssertEqual((element.textLayout as? TextBox)?.actions.count, 2)
+        XCTAssertEqual(view.textBox(element)?.actions.count, 2)
         return (view, element)
     }
 

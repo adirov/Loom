@@ -560,7 +560,8 @@ fn name_and_value<'a>(role: u32, label: &'a str, value: &'a str, values_are_lost
 }
 
 fn node(snapshot: &Snapshot, entry: &Entry, scale: f64) -> Node {
-    let values_are_lost = VALUES_ARE_LOST || cfg!(windows) && ROLES.get(entry.info.role as usize) == Some(&Role::Group);
+    let skipped = matches!(ROLES.get(entry.info.role as usize), Some(Role::Group | Role::CheckBox | Role::RadioButton | Role::Link | Role::MenuItem));
+    let values_are_lost = VALUES_ARE_LOST || cfg!(windows) && skipped;
     platform_node(snapshot, entry, scale, values_are_lost, SELECTION_IS_LOST)
 }
 
@@ -1070,6 +1071,23 @@ mod tests {
             assert_eq!(heard, (Role::Group, Some("Boris"), Some("See you tomorrow")));
         } else {
             assert_eq!(heard, (Role::Group, Some("Boris, See you tomorrow"), None));
+        }
+    }
+
+    #[test]
+    fn a_control_is_heard_with_its_value_where_readers_skip_it() {
+        for (at, role) in ROLES.into_iter().enumerate() {
+            let state = PRESS | CHECKABLE | CHECKED;
+            let snapshot = single_snapshot((7, 0), sample_info(at as u32, state), "Ann", "last seen recently", "", &[]);
+            let made = node(&snapshot, &snapshot.nodes[0], 1.);
+            assert_eq!((made.role(), made.toggled()), (role, Some(Toggled::True)));
+            let joins = match role {
+                Role::Label | Role::TextInput | Role::MultilineTextInput | Role::SearchInput | Role::PasswordInput => continue,
+                Role::Group | Role::CheckBox | Role::RadioButton | Role::Link | Role::MenuItem => cfg!(not(target_os = "macos")),
+                _ => VALUES_ARE_LOST,
+            };
+            let told = if joins { (Some("Ann, last seen recently"), None) } else { (Some("Ann"), Some("last seen recently")) };
+            assert_eq!((made.label(), made.value()), told, "{role:?}");
         }
     }
 

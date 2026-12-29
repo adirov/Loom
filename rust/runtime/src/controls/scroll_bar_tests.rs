@@ -80,7 +80,16 @@ fn scroll_bar_presses_and_drags_match_swift() {
             ..Default::default()
         };
         let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Host).unwrap();
-        for (step, expected) in steps.split(';').zip(super::edge_tests::answer(expected).split(';')) {
+        let expected = expected
+            .split_once(" or at 1x ")
+            .map_or(expected, |(raw, _)| raw);
+        let expected = super::edge_tests::answer(expected);
+        assert_eq!(
+            steps.split(';').count(),
+            expected.split(';').count(),
+            "{line}"
+        );
+        for (step, expected) in steps.split(';').zip(expected.split(';')) {
             surface.now += 0.016;
             let words: Vec<_> = step.split(' ').collect();
             if words[0] == "wait" {

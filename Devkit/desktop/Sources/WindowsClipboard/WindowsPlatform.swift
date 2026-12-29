@@ -10,6 +10,7 @@ import PlatformServices
 import PlatformWindows
 
 public final class WindowsPlatform: HostServices {
+    public static var speak: (String) -> Void = { _ in }
     #if os(Windows)
     package static var makeSharePreview: () -> PlatformShareSurface? = { nil }
     private static var idle: WindowsIdleTime?

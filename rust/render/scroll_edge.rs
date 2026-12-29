@@ -92,6 +92,7 @@ impl Painter<'_> {
         batch.waves.truncate(waves);
         batch.wholes.truncate(wholes);
         batch.exit_drops.retain(|&at, _| at < start);
+        super::super::exit_groups::forget_blurs(batch, start);
         batch.exit_alphas.truncate(start);
         if !done {
             batch.sources.truncate(sources);

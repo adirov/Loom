@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
 pub(crate) struct RowMoves {
+    pub(crate) hosted: Vec<View>,
     fades: bool,
     backdrop: Option<Box<str>>,
     noted: Vec<Noted>,
@@ -112,6 +113,17 @@ impl PageLayout {
             self.row_moves.backdrop = backdrop.map(Box::from);
         }
         !std::mem::replace(&mut self.row_moves.fades, fades) && fades
+    }
+
+    pub(super) fn groups_moving_row(&self, e: u32) -> bool {
+        if !self.native_loops || self.row_moves.backdrop.is_none() { return false }
+        let tree = &self.layout.tree;
+        let mut parent = tree.n(e).parent;
+        while parent != NIL && tree.n(parent).kind.transparent() {
+            if tree.is_lazy(parent) { return true }
+            parent = tree.n(parent).parent;
+        }
+        false
     }
 
     pub(super) fn fades_moved_rows(&self) -> bool {

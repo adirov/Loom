@@ -222,6 +222,28 @@ impl PageLayout {
         self.facts.get(&self.identity(rows)).is_some_and(|learned| !learned.facts.sticky.is_empty())
     }
 
+    pub(crate) fn held_during_slide(&self, element: u32, slide: crate::page::Scroll) -> bool {
+        let Some(scroll) = self.element(slide.instance as usize) else { return false };
+        let tree = &self.layout.tree;
+        let mut parent = tree.n(element).parent;
+        while parent != NIL && parent != scroll {
+            if tree.is_lazy(parent) && self.has_headers(parent)
+                && let Some(seen) = self.window(parent, Default::default())
+                && seen.scroll == Some(scroll)
+            {
+                let mut fixed = Vec::new();
+                if let Some([lo, hi]) = self.pin_holds(parent, &seen, &mut fixed)
+                    && (lo..=hi).contains(&slide.distance)
+                    && fixed.into_iter().any(|part| part == element || self.is_inside(element, part))
+                {
+                    return true;
+                }
+            }
+            parent = tree.n(parent).parent;
+        }
+        false
+    }
+
     pub fn header_at(&self, rows: u32, viewport: super::box_model::Size, offset: f64) -> Option<(u32, f64)> {
         let mut seen = self.window(rows, viewport)?;
         seen.top += offset - self.layout.tree.offset(seen.scroll?).y;

@@ -184,8 +184,9 @@ fn a_click_digits_tab_and_arrows_edit_the_time_of_the_page() {
     assert!(click(&mut page, 0, Some(1)).handled);
     assert!(page.types_time());
     assert_eq!(part(&page, 0), Some(1));
+    let picker = page.snapshot().unwrap().access[0].instance as usize;
     let typed = type_into(&mut page, Typed::Text("3"));
-    assert_eq!((typed.reports, shown(&page)), (vec![(0, Report::Time(time("9 3")))], time("9 3")));
+    assert_eq!((typed.reports, shown(&page)), (vec![(picker, Report::Time(time("9 3")))], time("9 3")));
     assert_eq!(part(&page, 0), Some(1));
     type_into(&mut page, Typed::Text("7"));
     assert_eq!((shown(&page), part(&page, 0)), (time("9 37"), Some(0)));

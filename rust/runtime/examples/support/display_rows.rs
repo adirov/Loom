@@ -43,7 +43,7 @@ fn encoded(bytes: &[u8]) -> String {
     out
 }
 
-fn text(s: &str) -> String {
+pub fn text(s: &str) -> String {
     format!("s{}", encoded(s.as_bytes()))
 }
 

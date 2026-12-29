@@ -12,7 +12,7 @@ extension LoomHostedField {
         } else { source.write(.string(text()), to: field) }
         guard current() else { return nil }
         let binding = field.style.binding
-        let bound = binding.map { source.slots[Int($0)].text } ?? field.style.text
+        let bound = binding.map { source.slotValue(Int($0)).text } ?? field.style.text
         return (bound, binding != nil && bound != text())
     }
 }

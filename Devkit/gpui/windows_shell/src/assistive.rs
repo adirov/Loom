@@ -1,8 +1,7 @@
-use super::APARTMENT;
 use std::{
     cell::RefCell,
     rc::Rc,
-    sync::{LazyLock, OnceLock, mpsc},
+    sync::{OnceLock, mpsc},
     thread::{self, JoinHandle},
 };
 use windows::{
@@ -21,28 +20,19 @@ use windows::{
                 SYNCHRONIZATION_SYNCHRONIZE,
             },
         },
-        UI::{
-            Accessibility::{
-                NotificationKind_Other, NotificationProcessing_MostRecent, UiaHostProviderFromHwnd,
-                UiaRaiseNotificationEvent,
-            },
-            WindowsAndMessaging::{
-                CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetForegroundWindow,
-                GetWindowThreadProcessId, IsWindow, MSG, MWMO_INPUTAVAILABLE,
-                MsgWaitForMultipleObjectsEx, PM_REMOVE, PeekMessageW, PostMessageW,
-                PostQuitMessage, QS_ALLINPUT, RegisterClassW, SPI_GETSCREENREADER,
-                SPI_SETSCREENREADER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
-                WINDOW_STYLE, WM_CLOSE, WM_DESTROY, WM_QUIT, WM_SETTINGCHANGE, WNDCLASSW,
-                WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-            },
+        UI::WindowsAndMessaging::{
+            CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetForegroundWindow,
+            GetWindowThreadProcessId, IsWindow, MSG, MWMO_INPUTAVAILABLE,
+            MsgWaitForMultipleObjectsEx, PM_REMOVE, PeekMessageW, PostMessageW,
+            PostQuitMessage, QS_ALLINPUT, RegisterClassW, SPI_GETSCREENREADER,
+            SPI_SETSCREENREADER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+            WINDOW_STYLE, WM_CLOSE, WM_DESTROY, WM_QUIT, WM_SETTINGCHANGE, WNDCLASSW,
+            WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
         },
     },
-    core::{BOOL, BSTR, HSTRING, Owned, PCWSTR, Result, w},
+    core::{BOOL, HSTRING, Owned, PCWSTR, Result, w},
 };
 
-pub const MAX_ANNOUNCEMENT_UTF16: usize = 1024;
-
-const ACTIVITY_ID: &str = "loom.announcement";
 const WATCH_CLASS: PCWSTR = w!("LoomAssistiveWatch");
 const NARRATOR_MUTEX: PCWSTR = w!("NarratorRunning");
 const NARRATOR_SETTINGS: &str = r"Software\Microsoft\Narrator";
@@ -88,17 +78,6 @@ pub fn is_setting_change(wparam: usize) -> bool {
     wparam == SPI_SETSCREENREADER.0 as usize || wparam == 0
 }
 
-pub fn validate_announcement(text: &str) -> Option<&str> {
-    if text.contains('\0') {
-        return None;
-    }
-    let trimmed = text.trim();
-    if trimmed.is_empty() || trimmed.encode_utf16().count() > MAX_ANNOUNCEMENT_UTF16 {
-        return None;
-    }
-    Some(trimmed)
-}
-
 fn window_pid(window: HWND) -> u32 {
     let mut pid = 0u32;
     unsafe { GetWindowThreadProcessId(window, Some(&mut pid)) };
@@ -119,31 +98,6 @@ pub fn owned_window(requested: u64) -> Option<HWND> {
         return None;
     }
     Some(candidate)
-}
-
-pub fn announce(window: u64, text: &str) -> bool {
-    let Some(text) = validate_announcement(text) else {
-        return false;
-    };
-    let Some(hwnd) = owned_window(window) else {
-        return false;
-    };
-    LazyLock::force(&APARTMENT);
-    let Ok(provider) = (unsafe { UiaHostProviderFromHwnd(hwnd) }) else {
-        return false;
-    };
-    let message = BSTR::from(text);
-    let activity = BSTR::from(ACTIVITY_ID);
-    unsafe {
-        UiaRaiseNotificationEvent(
-            &provider,
-            NotificationKind_Other,
-            NotificationProcessing_MostRecent,
-            &message,
-            &activity,
-        )
-    }
-    .is_ok()
 }
 
 struct SettingsWatch {
@@ -472,39 +426,12 @@ mod tests {
     }
 
     #[test]
-    fn announcement_validation_rejects_empty_nul_and_oversized_text() {
-        assert_eq!(validate_announcement("  Message sent \n"), Some("Message sent"));
-        assert_eq!(validate_announcement(""), None);
-        assert_eq!(validate_announcement("   \t\r\n"), None);
-        assert_eq!(validate_announcement("bad\0text"), None);
-        let at_limit = "a".repeat(MAX_ANNOUNCEMENT_UTF16);
-        assert_eq!(validate_announcement(&at_limit), Some(at_limit.as_str()));
-        let over_limit = "a".repeat(MAX_ANNOUNCEMENT_UTF16 + 1);
-        assert_eq!(validate_announcement(&over_limit), None);
-        let emoji_limit = "😀".repeat(MAX_ANNOUNCEMENT_UTF16 / 2);
-        assert_eq!(validate_announcement(&emoji_limit), Some(emoji_limit.as_str()));
-        let emoji_over = "😀".repeat(MAX_ANNOUNCEMENT_UTF16 / 2 + 1);
-        assert_eq!(validate_announcement(&emoji_over), None);
-    }
-
-    #[test]
     fn owned_window_accepts_self_and_refuses_foreign_windows() {
         let own = TestWindow::new();
         assert_eq!(owned_window(own.raw()), Some(own.0));
         let desktop = unsafe { GetDesktopWindow() }.0 as u64;
         assert_eq!(owned_window(desktop), None);
         assert_eq!(owned_window(0xDEAD_BEEF), None);
-    }
-
-    #[test]
-    fn announce_succeeds_for_owned_window_and_refuses_invalid_or_foreign() {
-        let own = TestWindow::new();
-        assert!(announce(own.raw(), "Message sent"));
-        assert!(!announce(own.raw(), "   "));
-        assert!(!announce(own.raw(), "bad\0text"));
-        let desktop = unsafe { GetDesktopWindow() }.0 as u64;
-        assert!(!announce(desktop, "Message sent"));
-        assert!(!announce(0xDEAD_BEEF, "Message sent"));
     }
 
     #[test]

@@ -5,18 +5,17 @@ import LoomCompiler
 @testable import LoomUI
 
 final class PaintOnlyTextTests: XCTestCase {
-    private func view(_ source: String) throws -> LoomView {
-        return try rendered(source, width: 320, height: 200, encoded: true)
-    }
+    private func view(_ source: String) throws -> LoomView { try rendered(source, width: 320, height: 200, encoded: true) }
 
-    private func box(_ view: LoomView, _ id: String) throws -> TextBox {
-        let e = try XCTUnwrap(view.element(id: id))
-        return try XCTUnwrap(e.textLayout as? TextBox)
-    }
+    private func box(_ view: LoomView, _ id: String) throws -> TextBox { try XCTUnwrap(view.textBox(XCTUnwrap(view.element(id: id)))) }
 
-    private func layerBox(_ view: LoomView, _ id: String) throws -> TextBox? {
-        let e = try XCTUnwrap(view.element(id: id))
-        return (e.renderObject as? TextLayer)?.box
+    private func checkPaint(_ view: LoomView, _ box: TextBox, line: UInt = #line) throws {
+        let e = try XCTUnwrap(view.element(id: "t"))
+        if let drawn = view.rustPage?.drawnText("t") { XCTAssertTrue(drawn === box, line: line); return }
+        let layer = try XCTUnwrap(view.attachmentLayers(id: "t").first)
+        let color = view.theme.color(e.effectiveForeground, default: "text")
+        let image = TextRasterizer.shared.cached(box, color: color, size: layer.bounds.size, scale: layer.contentsScale, inset: Insets(), align: e.style.textAlign, space: view.renderer.space)
+        XCTAssertTrue(layer.contents as CFTypeRef? === (try XCTUnwrap(image)) as CFTypeRef, line: line)
     }
 
     private func attribute(_ box: TextBox, _ name: NSAttributedString.Key) -> Any? {
@@ -55,7 +54,7 @@ final class PaintOnlyTextTests: XCTestCase {
         XCTAssertTrue(after.key.strike)
         XCTAssertNotNil(attribute(after, .strikethroughStyle))
         XCTAssertEqual(after.size, before.size)
-        XCTAssertTrue(try layerBox(view, "t") === after)
+        try checkPaint(view, after)
         XCTAssertEqual(view.layoutEngine.measureCount, measures)
         view.runtime.set("done", .bool(false))
         view.updateNow()
@@ -74,7 +73,7 @@ final class PaintOnlyTextTests: XCTestCase {
         let after = try box(view, "t")
         XCTAssertTrue(after.key.underline)
         XCTAssertNotNil(attribute(after, LoomCoreTextBackend.underlineKey))
-        XCTAssertTrue(try layerBox(view, "t") === after)
+        try checkPaint(view, after)
     }
 
     func testSpanColourChangeRebuildsTheBox() throws {
@@ -87,7 +86,7 @@ final class PaintOnlyTextTests: XCTestCase {
         view.updateNow()
         let after = try box(view, "t")
         XCTAssertNotEqual(colors(after), before)
-        XCTAssertTrue(try layerBox(view, "t") === after)
+        try checkPaint(view, after)
     }
 
     func testSpanColourFollowsAForegroundChange() throws {
@@ -100,7 +99,7 @@ final class PaintOnlyTextTests: XCTestCase {
         view.updateNow()
         let after = try box(view, "t")
         XCTAssertNotEqual(colors(after), before)
-        XCTAssertTrue(try layerBox(view, "t") === after)
+        try checkPaint(view, after)
     }
 
     func testMarkdownColourChangeRebuildsTheBox() throws {
@@ -116,7 +115,7 @@ final class PaintOnlyTextTests: XCTestCase {
         let after = try box(view, "t")
         XCTAssertNotEqual(after.key.ink, first.key.ink)
         XCTAssertNotEqual(colors(after), before)
-        XCTAssertTrue(try layerBox(view, "t") === after)
+        try checkPaint(view, after)
     }
 
     func testFlattenedListRowRepaintsAStrikethroughToggle() throws {

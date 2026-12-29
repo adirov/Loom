@@ -79,6 +79,110 @@ final class HostPortalBusTests: XCTestCase {
         XCTAssertEqual(handles, [nil])
     }
 
+    func testARestartClearsBufferedStateAndKeepsPendingChooserAndAppearanceReader() {
+        let bus = connected()
+        let path = "/org/freedesktop/portal/desktop/request/1_1/token"
+        var chooserHandles: [String?] = []
+        var chooserResponses: [PortalFileChooserResponse] = []
+        var staleURIs: [PortalFileChooserResponse] = []
+        var shortcutResponses: [PortalShortcutResponse] = []
+        var shortcutSignals: [PortalShortcutSignal] = []
+        var appearanceAnswers: [PortalAppearanceSnapshot?] = []
+
+        let chooserObs = bus.onResponse(handle: path) { (response: PortalFileChooserResponse) in chooserResponses.append(response) }
+        let uriObs = bus.onResponse(handle: "/request/chooser") { (response: PortalFileChooserResponse) in staleURIs.append(response) }
+        let shortcutObs = bus.onResponse(handle: "/request/shortcuts") { (response: PortalShortcutResponse) in shortcutResponses.append(response) }
+        let signalObs = bus.onSignal { shortcutSignals.append($0) }
+        defer {
+            chooserObs.cancel()
+            uriObs.cancel()
+            shortcutObs.cancel()
+            signalObs.cancel()
+        }
+
+        let request = PortalFileChooserRequest(open: PlatformOpenPanelRequest(), host: .modal, token: "token")
+        guard let chooserID = bus.expect(request, { chooserHandles.append($0) }) else { return XCTFail("not connected") }
+        XCTAssertEqual(bus.expectAppearance { appearanceAnswers.append($0) }, 1)
+
+        bus.receive(2, id: 0, code: 0, text: "file:///stale.txt")
+        bus.receive(8, id: 0, code: 0, text: "stale-bound")
+        bus.receive(9, id: 0, code: 0, text: "Ctrl+S")
+        bus.receive(10, id: 0, code: 1, text: "/session/stale")
+        bus.receive(8, id: 0, code: 0, text: "stale-changed")
+
+        bus.receive(4, id: 0, code: 0, text: "")
+
+        XCTAssertEqual(bus.appearanceReaderCount, 1)
+        XCTAssertTrue(appearanceAnswers.isEmpty)
+
+        bus.receive(3, id: 0, code: 0, text: "/request/chooser")
+        bus.receive(5, id: 0, code: 0, text: "/request/shortcuts")
+        bus.receive(12, id: 0, code: 0, text: "/session/1")
+
+        XCTAssertEqual(staleURIs, [PortalFileChooserResponse(code: 0, uris: [])])
+        XCTAssertEqual(shortcutResponses, [PortalShortcutResponse(code: 0, session: nil, shortcuts: nil)])
+        XCTAssertEqual(shortcutSignals, [.serviceLost, .changed(session: "/session/1", shortcuts: [])])
+
+        bus.receive(1, id: chooserID, code: 2, text: "")
+        XCTAssertEqual(chooserHandles, [path])
+        XCTAssertEqual(chooserResponses, [PortalFileChooserResponse(code: .max, uris: [])])
+    }
+
+    func testALostConnectionClearsBufferedStateAndDrainsAppearanceReadersUnderLock() {
+        let bus = connected()
+        var events: [String] = []
+        var readerCountDuringLoss: Int?
+        var staleURIs: [PortalFileChooserResponse] = []
+        var shortcutResponses: [PortalShortcutResponse] = []
+        var shortcutSignals: [PortalShortcutSignal] = []
+
+        let lossObs = bus.onServiceLoss { [weak bus] in
+            readerCountDuringLoss = bus?.appearanceReaderCount
+            events.append("loss")
+        }
+        let signalObs = bus.onSignal { signal in
+            shortcutSignals.append(signal)
+            if case .serviceLost = signal { events.append("signal") }
+        }
+        let appearanceObs = bus.observe { signal in
+            if case .invalidated = signal { events.append("invalidated") }
+        }
+        let uriObs = bus.onResponse(handle: "/request/chooser") { (response: PortalFileChooserResponse) in staleURIs.append(response) }
+        let shortcutObs = bus.onResponse(handle: "/request/shortcuts") { (response: PortalShortcutResponse) in shortcutResponses.append(response) }
+        defer {
+            lossObs.cancel()
+            signalObs.cancel()
+            appearanceObs.cancel()
+            uriObs.cancel()
+            shortcutObs.cancel()
+        }
+
+        let request = PortalFileChooserRequest(open: PlatformOpenPanelRequest(), host: .modal, token: "token")
+        XCTAssertNotNil(bus.expect(request) { events.append("reply:\($0 == nil ? "nil" : "value")") })
+        XCTAssertNotNil(bus.expectAppearance { events.append("appearance:\($0 == nil ? "nil" : "value")") })
+        XCTAssertEqual(bus.appearanceReaderCount, 1)
+
+        bus.receive(2, id: 0, code: 0, text: "file:///stale.txt")
+        bus.receive(8, id: 0, code: 0, text: "stale-bound")
+        bus.receive(10, id: 0, code: 1, text: "/session/stale")
+        bus.receive(8, id: 0, code: 0, text: "stale-changed")
+
+        bus.receive(4, id: 1, code: 0, text: "")
+
+        XCTAssertEqual(readerCountDuringLoss, 0)
+        XCTAssertEqual(bus.appearanceReaderCount, 0)
+        XCTAssertEqual(events, ["loss", "signal", "reply:nil", "appearance:nil", "invalidated"])
+        XCTAssertNil(bus.expectAppearance { _ in })
+
+        bus.receive(3, id: 0, code: 0, text: "/request/chooser")
+        bus.receive(5, id: 0, code: 0, text: "/request/shortcuts")
+        bus.receive(12, id: 0, code: 0, text: "/session/1")
+
+        XCTAssertEqual(staleURIs, [PortalFileChooserResponse(code: 0, uris: [])])
+        XCTAssertEqual(shortcutResponses, [PortalShortcutResponse(code: 0, session: nil, shortcuts: nil)])
+        XCTAssertEqual(shortcutSignals, [.serviceLost, .changed(session: "/session/1", shortcuts: [])])
+    }
+
     private final class Answers: @unchecked Sendable {
         private let lock = NSLock()
         private var answers: [PortalProxyReply] = []

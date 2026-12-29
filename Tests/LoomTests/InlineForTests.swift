@@ -53,11 +53,9 @@ final class InlineForTests: XCTestCase {
         state flag = true
         Rows(rows: [["kind": "switch", "id": "a", "value": $flag]])
         """#, prelude: prelude)
-        let runtime = LoomRuntime(document: doc)
-        _ = runtime.flush()
-        let row = try XCTUnwrap(find("a", in: runtime))
+        let runtime = LoomTestPage(document: doc)
+        let row = try XCTUnwrap(runtime.element("a"))
         runtime.perform(action: try XCTUnwrap(row.style.onTap), on: row)
-        _ = runtime.flush()
         XCTAssertEqual(runtime.value(of: "flag"), .bool(false))
     }
 
@@ -77,16 +75,14 @@ final class InlineForTests: XCTestCase {
             }
         }
         """#)
-        let runtime = LoomRuntime(document: doc)
-        _ = runtime.flush()
-        let button = try XCTUnwrap(find("go", in: runtime))
+        let runtime = LoomTestPage(document: doc)
+        let button = try XCTUnwrap(runtime.element("go"))
         runtime.perform(action: try XCTUnwrap(button.style.onTap), on: button)
-        _ = runtime.flush()
         XCTAssertEqual(runtime.value(of: "total"), .int(11))
     }
 
     func testAFoldedBranchMayCallAnActionFunction() throws {
-        let runtime = try loomRuntime(#"""
+        let runtime = LoomTestPage(document: try LoomCompiler.compile(#"""
         state flag = false
         state log = []
         func note(text) { log.append(text) }
@@ -106,12 +102,10 @@ final class InlineForTests: XCTestCase {
         VStack {
             inline for r in [["id": "a", "value": $flag], ["id": "b"]] { Row(value: r.value, id: r.id) }
         }
-        """#)
-        _ = runtime.flush()
+        """#))
         for id in ["a", "b"] {
-            let button = try XCTUnwrap(find(id, in: runtime))
+            let button = try XCTUnwrap(runtime.element(id))
             runtime.perform(action: try XCTUnwrap(button.style.onTap), on: button)
-            _ = runtime.flush()
         }
         XCTAssertEqual(runtime.value(of: "flag"), .bool(true))
         XCTAssertEqual(runtime.value(of: "log")?.text, "[a was false, after a, b has no value, after b]")
@@ -122,11 +116,9 @@ final class InlineForTests: XCTestCase {
         state showFirst = false
         Rows(rows: [["kind": "text", "id": "a", "title": "A", "hidden": !showFirst], ["kind": "text", "id": "b", "title": "B"], ["kind": "text", "id": "c", "title": "C"]])
         """#, prelude: prelude)
-        let runtime = LoomRuntime(document: doc)
-        _ = runtime.flush()
+        let runtime = LoomTestPage(document: doc)
         XCTAssertEqual(kinds(runtime), [.text, .divider, .text])
         runtime.set("showFirst", .bool(true))
-        _ = runtime.flush()
         XCTAssertEqual(kinds(runtime), [.text, .divider, .text, .divider, .text])
     }
 
@@ -136,9 +128,8 @@ final class InlineForTests: XCTestCase {
             slot row(r) { if r.id == "b" { Text("custom").id("custom") } }
         }
         """#, prelude: prelude)
-        let runtime = LoomRuntime(document: doc)
-        _ = runtime.flush()
-        XCTAssertNotNil(find("custom", in: runtime))
+        let runtime = LoomTestPage(document: doc)
+        XCTAssertNotNil(runtime.element("custom"))
         XCTAssertEqual(kinds(runtime), [.text, .divider, .text])
     }
 
@@ -147,9 +138,8 @@ final class InlineForTests: XCTestCase {
         state named = false
         Rows(rows: [["kind": "text", "id": "a", "title": named ? "Named" : nil]])
         """#, prelude: prelude)
-        let runtime = LoomRuntime(document: doc)
-        _ = runtime.flush()
-        XCTAssertNotNil(find("a", in: runtime))
+        let runtime = LoomTestPage(document: doc)
+        XCTAssertNotNil(runtime.element("a"))
     }
 
     func testDescriptionsAreTypeChecked() {
@@ -181,9 +171,7 @@ final class InlineForTests: XCTestCase {
         XCTAssertEqual(typed.encoded(), untyped.encoded())
     }
 
-    private func find(_ id: String, in runtime: LoomRuntime) -> Element? { runtime.root.descendant(id: id) }
-
-    private func kinds(_ runtime: LoomRuntime) -> [NodeKind] {
+    private func kinds(_ runtime: LoomTestPage) -> [NodeKind] {
         var leaves: [NodeKind] = []
         runtime.root.forEachDescendant { if $0.children.isEmpty && $0.kind != .conditional { leaves.append($0.kind) } }
         return leaves

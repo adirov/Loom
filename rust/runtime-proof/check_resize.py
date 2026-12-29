@@ -37,8 +37,8 @@ FIXED = '''HStack(spacing: 0) {
 
 BOUND = '''meta widthState = "wide"
 meta heightState = "tall"
-state wide = 400
-state tall = 700
+state wide = 300
+state tall = 500
 state clicks = 0
 on mark() { wide = 91; clicks = clicks + 1 }
 Text("Viewport").id("label")

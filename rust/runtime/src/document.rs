@@ -127,6 +127,7 @@ pub struct Program {
     pub arguments: Vec<ExprId>,
     pub branches: Vec<HostCall>,
     pub(crate) expr_plans: std::sync::OnceLock<Vec<crate::vm::ExprPlan>>,
+    pub(crate) parts: std::sync::OnceLock<crate::session::parts::KnownParts>,
     pub(crate) facts: std::sync::OnceLock<DocumentFacts>,
     pub(crate) row_reads: std::sync::OnceLock<crate::session::patched_reads::RowFieldReads>,
 }

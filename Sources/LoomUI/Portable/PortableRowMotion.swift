@@ -49,6 +49,8 @@ public final class LoomRowMotion {
         guard !motion.isEmpty else { return }
         let targets = rows.mapValues(view.rect), raised = view.raisedLayers(in: rows)
         let held = motion.anchor.flatMap { anchor in rows[anchor].flatMap { row in captured[anchor]?.heldShift(to: view.rect(of: row), drawnBy: row.needsLayer ? nil : view.drawnParts(of: row), settled: view.rect) } } ?? 0
+        var slides: [(part: Element, offset: CGPoint)] = []
+        var riders: [(element: Element, view: LoomHostView, shifts: Bool, fades: Bool)] = []
         for (id, element) in rows {
             guard let target = targets[id]?.offsetBy(dx: 0, dy: held) else { continue }
             let previous = captured[id], step = policy.step(of: id, in: motion, captured: previous, target: target, hosted: false, down: 1), fades = step.entry.contains(.fades)
@@ -56,24 +58,31 @@ public final class LoomRowMotion {
             let shift = step.start.map { $0.minY - target.minY }
             surface.moveRow(element, by: shift.map { CGPoint(x: 0, y: $0) }, fades: fades, from: step.clipsFrom, duration: policy.duration, curve: policy.preset)
             if let start = step.start, let previous {
-                func movesItself(_ part: Element) -> Bool { part.style.animation > 0 || surface.movesItself(part) }
-                func slide(_ part: Element, by offset: CGPoint) { surface.moveRow(part, by: offset, fades: false, from: nil, duration: policy.duration, curve: policy.preset) }
+                func animated(_ part: Element) -> Bool { part.style.animation > 0 }
                 for part in view.drawnParts(of: element) {
                     let settled = view.rect(of: part).offsetBy(dx: 0, dy: held)
-                    if let old = previous.drawnFrames[ObjectIdentifier(part)], !movesItself(part) {
+                    if let old = previous.drawnFrames[ObjectIdentifier(part)], !animated(part) {
                         let path = LoomRowCapture.drawnPath(from: old, to: settled, resizes: motion.resizes, grows: false)
-                        slide(part, by: CGPoint(x: path.from.x - path.to.x, y: path.from.y - path.to.y - (start.minY - target.minY)))
+                        slides.append((part, CGPoint(x: path.from.x - path.to.x, y: path.from.y - path.to.y - (start.minY - target.minY))))
                     }
                     guard step.holdsParts else { continue }
                     let top = previous.innerStart(of: part, from: start, to: target, settled: settled)
-                    view.rowParts(shift: { _ in held }).hold(part, start: top, end: settled.minY, captured: previous.inner, movesItself: movesItself) { slide($0, by: CGPoint(x: 0, y: $2)) }
+                    view.rowParts(shift: { _ in held }).hold(part, start: top, end: settled.minY, captured: previous.inner, movesItself: animated) { slides.append(($0, CGPoint(x: 0, y: $2))) }
                 }
             }
             for hosted in view.hostedViews(in: element) {
                 let settled = view.settledFrame(of: hosted), own = step.entry.nativeStart(of: hosted, in: previous).map { CGPoint(x: $0.minX - settled.minX, y: $0.minY - settled.minY - held) }
                 hosted.ride(from: own ?? shift.map { CGPoint(x: hosted.slid?.x ?? 0, y: $0) }, fades: fades, along: policy)
             }
-            for layer in raised[ObjectIdentifier(element)] ?? [] { layer.view.ride(from: shift.map { _ in surface.rowShift(of: layer.element) }, fades: fades, along: policy) }
+            for layer in raised[ObjectIdentifier(element)] ?? [] { riders.append((layer.element, layer.view, shift != nil, fades)) }
+        }
+        // Ask once for the whole change, before raised views read their parts' shifts.
+        let moving = surface.movingParts(slides.map(\.part))
+        for (part, offset) in slides where !moving.contains(ObjectIdentifier(part)) {
+            surface.moveRow(part, by: offset, fades: false, from: nil, duration: policy.duration, curve: policy.preset)
+        }
+        for rider in riders {
+            rider.view.ride(from: rider.shifts ? surface.rowShift(of: rider.element) : nil, fades: rider.fades, along: policy)
         }
         for id in motion.fadeOut where rows[id] == nil {
             guard let ghost = ghosts[id], let frame = captured[id]?.frame else { continue }

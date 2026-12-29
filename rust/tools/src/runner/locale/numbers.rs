@@ -42,6 +42,7 @@ pub(super) struct NumberSeparators {
     pub(super) decimal: &'static str,
     pub(super) grouping: &'static str,
     min_grouped_digits: i32,
+    percent_suffix: &'static str,
 }
 
 impl NumberSeparators {
@@ -49,11 +50,13 @@ impl NumberSeparators {
         decimal: ".",
         grouping: ",",
         min_grouped_digits: 4,
+        percent_suffix: "%",
     };
     const DOT_GROUPING: Self = Self {
         decimal: ",",
         grouping: ".",
         min_grouped_digits: 4,
+        percent_suffix: "%",
     };
     const DOT_GROUPING_FROM_FIVE: Self = Self {
         min_grouped_digits: 5,
@@ -63,7 +66,21 @@ impl NumberSeparators {
         decimal: ",",
         grouping: "\u{a0}",
         min_grouped_digits: 4,
+        percent_suffix: "%",
     };
+    const NARROW_NONBREAKING_SPACE_GROUPING: Self = Self {
+        decimal: ",",
+        grouping: "\u{202f}",
+        min_grouped_digits: 4,
+        percent_suffix: "%",
+    };
+
+    const fn with_percent_suffix(self, percent_suffix: &'static str) -> Self {
+        Self {
+            percent_suffix,
+            ..self
+        }
+    }
 
     pub(super) fn named(name: &str) -> Option<Self> {
         let identifier = name
@@ -71,16 +88,27 @@ impl NumberSeparators {
             .or_else(|| name.strip_suffix(".utf8"))
             .unwrap_or(name);
         match identifier {
-            "de" | "de_DE" | "de-DE" | "nl" | "nl_NL" | "nl-NL" | "pt" | "pt_BR" | "pt-BR" => {
-                Some(Self::DOT_GROUPING)
+            "de" | "de_DE" | "de-DE" => Some(Self::DOT_GROUPING.with_percent_suffix("\u{a0}%")),
+            "nl" | "nl_NL" | "nl-NL" | "pt" | "pt_BR" | "pt-BR" => Some(Self::DOT_GROUPING),
+            "es" | "es_ES" | "es-ES" => {
+                Some(Self::DOT_GROUPING_FROM_FIVE.with_percent_suffix("\u{a0}%"))
             }
-            "es" | "es_ES" | "es-ES" | "it" | "it_IT" | "it-IT" => {
-                Some(Self::DOT_GROUPING_FROM_FIVE)
+            "it" | "it_IT" | "it-IT" => Some(Self::DOT_GROUPING_FROM_FIVE),
+            "fr" | "fr_FR" | "fr-FR" | "fr_CA" | "fr-CA" => {
+                Some(Self::NARROW_NONBREAKING_SPACE_GROUPING.with_percent_suffix("\u{a0}%"))
             }
+            "hu" | "hu_HU" | "hu-HU" => Some(Self::NONBREAKING_SPACE_GROUPING),
+            "ja" | "ja_JP" | "ja-JP" | "ko" | "ko_KR" | "ko-KR"
+            | "zh" | "zh_CN" | "zh-CN" | "zh_Hans" | "zh-Hans" | "zh_Hans_CN"
+            | "zh-Hans-CN" => Some(Self::ENGLISH),
             "uk" | "uk_UA" | "uk-UA" => Some(Self::NONBREAKING_SPACE_GROUPING),
-            _ if russian_locale(name) => Some(Self::NONBREAKING_SPACE_GROUPING),
+            _ if russian_locale(name) => Some(Self::NONBREAKING_SPACE_GROUPING.with_percent_suffix("\u{a0}%")),
             _ => English::named(name).map(|_| Self::ENGLISH),
         }
+    }
+
+    pub(super) fn percent_suffix(self) -> &'static str {
+        self.percent_suffix
     }
 }
 
@@ -234,7 +262,7 @@ pub(super) fn plural(count: i64, unit: &str) -> String {
     format!("{number} {unit}{}", if count == 1 { "" } else { "s" })
 }
 
-pub(super) fn short_duration(seconds: f64) -> String {
+pub(super) fn short_duration(seconds: f64, locale: FullDuration) -> String {
     let total = seconds as i64;
     let mut rest = total;
     let mut smallest = 1;
@@ -248,65 +276,273 @@ pub(super) fn short_duration(seconds: f64) -> String {
     }
     let mut rest = (total + smallest / 2) / smallest * smallest;
     let mut parts = Vec::new();
-    for (length, unit) in [(86_400, "d"), (3_600, "h"), (60, "m"), (1, "s")] {
+    for (length, unit) in [
+        (86_400, locale.short_day()),
+        (3_600, locale.short_hour()),
+        (60, locale.short_minute()),
+        (1, locale.short_second()),
+    ] {
         if rest >= length || length == 1 && parts.is_empty() {
             parts.push(Decimal::from(rest / length).write(0, 0, "", unit));
         }
         rest %= length;
     }
-    parts.join(" ")
+    locale.join_short(parts)
 }
 
 #[derive(Clone, Copy)]
 pub(super) enum FullDuration {
     English,
     Russian,
+    Spanish,
+    German,
+    French,
+    Japanese,
+    Korean,
+    Chinese,
+    Hungarian,
+    Italian,
+    Portuguese,
+    Dutch,
+    Ukrainian,
 }
 
 impl FullDuration {
     pub(super) fn named(name: &str) -> Option<Self> {
-        if russian_locale(name) {
-            Some(Self::Russian)
-        } else {
-            English::named(name).map(|_| Self::English)
+        let identifier = name
+            .strip_suffix(".UTF-8")
+            .or_else(|| name.strip_suffix(".utf8"))
+            .unwrap_or(name);
+        if NumberSeparators::named(identifier).is_none() && English::named(identifier).is_none() {
+            return None;
+        }
+        let code = identifier.split(['_', '-']).next().unwrap_or(identifier);
+        match code {
+            "ru" => Some(Self::Russian),
+            "es" => Some(Self::Spanish),
+            "de" => Some(Self::German),
+            "fr" => Some(Self::French),
+            "ja" => Some(Self::Japanese),
+            "ko" => Some(Self::Korean),
+            "zh" => Some(Self::Chinese),
+            "hu" => Some(Self::Hungarian),
+            "it" => Some(Self::Italian),
+            "pt" => Some(Self::Portuguese),
+            "nl" => Some(Self::Dutch),
+            "uk" => Some(Self::Ukrainian),
+            _ => English::named(identifier).map(|_| Self::English),
         }
     }
 
     pub(super) fn write(self, seconds: i64) -> String {
         let mut rest = seconds;
         let mut parts = Vec::new();
-        for (length, english, russian) in [
-            (3_600, "hour", ["час", "часа", "часов"]),
-            (60, "minute", ["минута", "минуты", "минут"]),
-            (1, "second", ["секунда", "секунды", "секунд"]),
-        ] {
+        for (length, unit) in [(3_600, 0), (60, 1), (1, 2)] {
             if rest >= length || length == 1 && parts.is_empty() {
                 let count = rest / length;
-                parts.push(match self {
-                    Self::English => plural(count, english),
-                    Self::Russian => {
-                        let form = match (count % 100, count % 10) {
-                            (11..=14, _) => 2,
-                            (_, 1) => 0,
-                            (_, 2..=4) => 1,
-                            _ => 2,
-                        };
-                        let number = Decimal::from(count).write_separated(
-                            0,
-                            0,
-                            "",
-                            "",
-                            NumberSeparators::NONBREAKING_SPACE_GROUPING,
-                        );
-                        format!("{number} {}", russian[form])
-                    }
-                });
+                parts.push(self.full_part(count, unit));
             }
             rest %= length;
         }
-        parts.join(match (self, parts.len()) {
-            (Self::Russian, 2) => " ",
-            _ => ", ",
-        })
+        self.join_full(parts)
+    }
+
+    fn full_part(self, count: i64, unit: usize) -> String {
+        let number = Decimal::from(count).write(0, 0, "", "");
+        match self {
+            Self::English => plural(count, ["hour", "minute", "second"][unit]),
+            Self::Russian => {
+                let names = [
+                    ["час", "часа", "часов"],
+                    ["минута", "минуты", "минут"],
+                    ["секунда", "секунды", "секунд"],
+                ];
+                let form = match (count % 100, count % 10) {
+                    (11..=14, _) => 2,
+                    (_, 1) => 0,
+                    (_, 2..=4) => 1,
+                    _ => 2,
+                };
+                let number = Decimal::from(count).write_separated(
+                    0,
+                    0,
+                    "",
+                    "",
+                    NumberSeparators::NONBREAKING_SPACE_GROUPING,
+                );
+                format!("{number} {}", names[unit][form])
+            }
+            Self::Spanish => {
+                let names = ["hora", "minuto", "segundo"];
+                format!("{number} {}{}", names[unit], if count == 1 { "" } else { "s" })
+            }
+            Self::German => {
+                let names = [
+                    ["Stunde", "Stunden"],
+                    ["Minute", "Minuten"],
+                    ["Sekunde", "Sekunden"],
+                ];
+                format!("{number} {}", names[unit][usize::from(count != 1)])
+            }
+            Self::French => {
+                let names = [
+                    ["\u{a0}heure", "\u{a0}heures"],
+                    [" minute", " minutes"],
+                    ["\u{a0}seconde", "\u{a0}secondes"],
+                ];
+                format!("{number}{}", names[unit][usize::from(count != 1)])
+            }
+            Self::Japanese => format!("{number} {}", ["時間", "分", "秒"][unit]),
+            Self::Korean => format!("{number}{}", ["시간", "분", "초"][unit]),
+            Self::Chinese => format!("{number}{}", ["小时", "分钟", "秒钟"][unit]),
+            Self::Hungarian => format!("{number} {}", ["óra", "perc", "másodperc"][unit]),
+            Self::Italian => {
+                let names = [
+                    ["ora", "ore"],
+                    ["minuto", "minuti"],
+                    ["secondo", "secondi"],
+                ];
+                format!("{number} {}", names[unit][usize::from(count != 1)])
+            }
+            Self::Portuguese => {
+                let names = ["hora", "minuto", "segundo"];
+                format!("{number} {}{}", names[unit], if count == 1 { "" } else { "s" })
+            }
+            Self::Dutch => {
+                let names = ["uur", "minuut", "seconde"];
+                let plural = ["uur", "minuten", "seconden"];
+                format!("{number} {}", if count == 1 { names[unit] } else { plural[unit] })
+            }
+            Self::Ukrainian => {
+                let names = [
+                    ["година", "години", "годин"],
+                    ["хвилина", "хвилини", "хвилин"],
+                    ["секунда", "секунди", "секунд"],
+                ];
+                let form = match (count % 100, count % 10) {
+                    (11..=14, _) => 2,
+                    (_, 1) => 0,
+                    (_, 2..=4) => 1,
+                    _ => 2,
+                };
+                let number = Decimal::from(count).write_separated(
+                    0,
+                    0,
+                    "",
+                    "",
+                    NumberSeparators::NONBREAKING_SPACE_GROUPING,
+                );
+                format!("{number} {}", names[unit][form])
+            }
+        }
+    }
+
+    fn join_full(self, parts: Vec<String>) -> String {
+        let conjunction = match self {
+            Self::Spanish => Some(" y "),
+            Self::German => Some(" und "),
+            Self::French => Some(" et "),
+            Self::Hungarian => Some(" és "),
+            Self::Italian | Self::Portuguese => Some(" e "),
+            Self::Dutch => Some(" en "),
+            _ => None,
+        };
+        match self {
+            Self::Russian if parts.len() == 2 => parts.join(" "),
+            Self::German if parts.len() == 2 => parts.join(", "),
+            Self::Japanese | Self::Korean => parts.join(" "),
+            Self::Chinese => parts.concat(),
+            Self::Ukrainian if parts.len() == 2 => parts.join(" і "),
+            _ => match conjunction {
+                Some(conjunction) if parts.len() == 2 => parts.join(conjunction),
+                Some(conjunction) if parts.len() > 2 => {
+                    format!("{}{}{}", parts[..parts.len() - 1].join(", "), conjunction, parts.last().unwrap())
+                }
+                _ => parts.join(", "),
+            },
+        }
+    }
+
+    fn short_day(self) -> &'static str {
+        match self {
+            Self::Russian => " д",
+            Self::German => " Tg.",
+            Self::French => "\u{202f}j",
+            Self::Spanish => " d",
+            Self::Japanese => " 日",
+            Self::Korean => "일",
+            Self::Chinese => "天",
+            Self::Hungarian => " n",
+            Self::English => "d",
+            Self::Italian | Self::Portuguese => "d",
+            Self::Dutch => " dag",
+            Self::Ukrainian => " д",
+        }
+    }
+
+    fn short_hour(self) -> &'static str {
+        match self {
+            Self::Russian => " ч",
+            Self::German => " Std.",
+            Self::French => "\u{202f}h",
+            Self::Spanish => " h",
+            Self::Japanese => " 時間",
+            Self::Korean => "시간",
+            Self::Chinese => "小时",
+            Self::Hungarian => " ó",
+            Self::English => "h",
+            Self::Italian | Self::Portuguese => "h",
+            Self::Dutch => " uur",
+            Self::Ukrainian => " год",
+        }
+    }
+
+    fn short_minute(self) -> &'static str {
+        match self {
+            Self::Russian => " мин",
+            Self::German => " Min.",
+            Self::French => "\u{202f}min",
+            Self::Spanish => " min",
+            Self::Japanese => " 分",
+            Self::Korean => "분",
+            Self::Chinese => "分钟",
+            Self::Hungarian => " p",
+            Self::English => "m",
+            Self::Italian | Self::Portuguese => " min",
+            Self::Dutch => " min",
+            Self::Ukrainian => " хв",
+        }
+    }
+
+    fn short_second(self) -> &'static str {
+        match self {
+            Self::Russian => " с",
+            Self::German => " Sek.",
+            Self::French => "\u{202f}s",
+            Self::Spanish => " s",
+            Self::Japanese => " 秒",
+            Self::Korean => "초",
+            Self::Chinese => "秒",
+            Self::Hungarian => " mp",
+            Self::English => "s",
+            Self::Italian | Self::Portuguese => " s",
+            Self::Dutch => " sec",
+            Self::Ukrainian => " с",
+        }
+    }
+
+    fn join_short(self, parts: Vec<String>) -> String {
+        match self {
+            Self::French => parts.join(" et "),
+            Self::Spanish => parts.join(" y "),
+            Self::German => parts.join(", "),
+            Self::Hungarian => parts.join(" és "),
+            Self::Italian | Self::Portuguese => parts.join(" e "),
+            Self::Dutch => parts.join(", "),
+            Self::Korean => parts.join(" "),
+            Self::Chinese => parts.concat(),
+            Self::Ukrainian => parts.join(" і "),
+            _ => parts.join(" "),
+        }
     }
 }

@@ -2802,3 +2802,31 @@ fn arcs_in_a_list_of_a_rust_page_run_while_it_scrolls() {
         assert!(alone.windows(2).all(|pair| pair[0] != pair[1]));
     }
 }
+
+#[test]
+fn narrowing_window_before_restage_does_not_stage_old_width() {
+    let _guard = exclusive();
+    thread_local! { static SEEN: RefCell<Vec<f32>> = const { RefCell::new(Vec::new()) }; }
+    extern "C" fn record(w: f32, h: f32, _: f32, _: f64) {
+        SEEN.with_borrow_mut(|v| v.push(w));
+        loom_quad(0., 0., w, h, 0., 0., 0., 0., 0xffffffff, 0., 0);
+        loom_quad(w - 20., 10., 20., 20., 0., 0., 0., 0., 0xff0000ff, 0., 0);
+    }
+    SEEN.with_borrow_mut(Vec::clear);
+    let mut stand = Stand::of(record, 1.);
+    assert_eq!(SEEN.with_borrow(|v| v.last().copied()), Some(120.));
+    SEEN.with_borrow_mut(Vec::clear);
+    stand.cx.platform().window(stand.window).unwrap().simulate_resize(size(px(80.), px(90.)));
+    loom_host_redraw();
+    stand.cx.update_window(stand.window, |_, window, cx| {
+        settle(window, cx);
+        STAGING.set(false);
+        advance(window, cx);
+        window.draw(cx).clear(cx);
+    }).unwrap();
+    let seen = SEEN.with_borrow(Vec::clone);
+    assert_eq!(seen, vec![80.]);
+    let pixels = stand.pixels();
+    let at = (20 * 80 + 70) * 4;
+    assert_eq!(&pixels[at..at + 4], &[0, 0, 255, 255]);
+}

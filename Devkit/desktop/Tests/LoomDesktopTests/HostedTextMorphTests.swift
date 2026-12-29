@@ -103,6 +103,145 @@ final class HostedTextMorphTests: DesktopStageTextTestCase {
             XCTAssertEqual(try draw(false, theme, scale), try draw(true, theme, scale))
         }
     }
+
+    func testRustDrawsSimpleHostedTextsLikeSwift() throws {
+        hold(RustHostedPage.isOn, false) { RustHostedPage.isOn = $0 }
+        let gray = LoomColor(red: 0.5, green: 0.5, blue: 0.5), pale = LoomColor(red: 1, green: 0.85, blue: 0.85)
+        let layouts: [LoomHostTextLayout] = [
+            try XCTUnwrap(LoomCoreTextBackend.Label("12:34", font: .systemFont(ofSize: 11)).layout(width: 100)).withFixedColors(),
+            try XCTUnwrap(LoomCoreTextBackend.Label("Today", font: .systemFont(ofSize: 13), color: gray).layout(width: 100)).withFixedColors(),
+            try XCTUnwrap(LoomCoreTextBackend.Label(spans: [.init("Alice", font: .systemFont(ofSize: 15, weight: .bold), color: red), .init(" hello", font: .systemFont(ofSize: 15))]).layout(width: 200)).withFixedColors(),
+            try XCTUnwrap(LoomCoreTextBackend.Label("First line wraps onto second", font: .systemFont(ofSize: 14)).layout(width: 110)).withFixedColors(),
+            try XCTUnwrap(LoomCoreTextBackend.Label("שלום עולם", font: .systemFont(ofSize: 15)).layout(width: 200)).withFixedColors(),
+            try XCTUnwrap(LoomCoreTextBackend.Label("Marked", font: .systemFont(ofSize: 14)).layout(width: 120)).withFixedColors()
+                .withFills([(CGRect(x: 2, y: 12, width: 32, height: 3), red)], backgroundFills: [(CGRect(x: 0, y: 0, width: 58, height: 18), pale)]),
+        ]
+        let items = layouts.map { spans($0) }
+        let document = try LoomCompiler.compile("state items = []\nScrollView { VStack(spacing: 4, alignment: .leading) { for s in items { Text(spans: s) } Spacer().frame(height: 600) }.padding(8) }.background(\"background\")")
+        func draw(_ rust: Bool, _ theme: LoomTheme, _ scale: Double) throws -> Data {
+            RustHostedPage.isOn = rust
+            view = LoomView(document: document, context: LoomUIContext(theme: theme, localize: { $0 }), initialState: ["items": .list(items)],
+                            frame: CGRect(origin: .zero, size: size), trust: .app, hostTextRegistry: registry)
+            let screen = try XCTUnwrap(view?.surface as? Screen)
+            let data = try captureData(size, scale) { screen.frame(self.size, scale: $0, time: 1) }
+            XCTAssertEqual(screen.drawsRustPage, rust, "\(theme.isDark) \(scale) \(screen.fallbackReason ?? "")")
+            return data
+        }
+        for theme in [LoomTheme.light, .dark] {
+            for scale in [1.0, 1.25, 1.5, 2.0] {
+                XCTAssertEqual(try draw(false, theme, scale), try draw(true, theme, scale), "\(theme.isDark) \(scale)")
+            }
+        }
+        let firstId = try XCTUnwrap(LoomHostText.id(items[0]))
+        registry.register(firstId, try layout("Updated", size: 12))
+        let liveScreen = try XCTUnwrap(view?.surface as? Screen)
+        let replaced = try captureData(size, 2) { liveScreen.frame(self.size, scale: $0, time: 2) }
+        XCTAssertTrue(liveScreen.drawsRustPage)
+        XCTAssertEqual(replaced, try draw(false, .dark, 2))
+    }
+
+    func testRustDrawsLinksSpoilersEmojiAndPlainFallbacks() throws {
+        hold(RustHostedPage.isOn, true) { RustHostedPage.isOn = $0 }
+        let f = LoomFont.systemFont(ofSize: 15), gray = LoomColor(red: 0.5, green: 0.5, blue: 0.5), blue = LoomColor(red: 0, green: 0.3, blue: 1, alpha: 1)
+        let doc = try LoomCompiler.compile("state text = []\nScrollView { VStack(alignment: .leading) { Text(spans: text).selectable().contentTransition(\"textMorph\").id(\"t\").onTextAction { emit(\"act\", phase, id) }; Spacer().frame(height: 600) }.padding(8) }.background(\"background\").onLink { emit(\"link\", url) }")
+        var emits: [String] = []
+        func show(_ item: LoomHostTextLayout, rust: Bool = true) throws -> (Data, Screen) {
+            RustHostedPage.isOn = rust
+            emits = []
+            let v = LoomView(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), initialState: ["text": spans(item)], frame: CGRect(origin: .zero, size: size), trust: .app, hostTextRegistry: registry)
+            v.onEmit = { emits.append(([$0] + $1.map(\.text)).joined(separator: " ")) }
+            view = v
+            let s = try XCTUnwrap(v.surface as? Screen)
+            let data = try captureData(size, 1) { s.frame(self.size, scale: $0, time: 1) }
+            XCTAssertEqual(s.drawsRustPage, rust, s.fallbackReason ?? "")
+            return (data, s)
+        }
+        let linked = try XCTUnwrap(LoomCoreTextBackend.Label(spans: [.init("Open ", font: f, color: .black), .init("link", font: f, color: blue, underline: true)]).layout(width: 200)).withLinks([(NSRange(location: 5, length: 4), "https://t.me")], paletteIdentity: 0).withFixedColors()
+        let (linkSwift, swiftScreen) = try show(linked, rust: false)
+        let o = swiftScreen.window(try XCTUnwrap(view?.element(id: "t"))).apply(.zero)
+        let (linkRust, linkScreen) = try show(linked)
+        XCTAssertEqual(linkRust, linkSwift)
+        let lf = try XCTUnwrap(linked.embeddedRect(for: NSRange(location: 5, length: 4)))
+        let lp = CGPoint(x: o.x + lf.midX, y: o.y + lf.midY)
+        linkScreen.down(lp, button: 0, clicks: 1, modifiers: 0)
+        linkScreen.up(lp, button: 0, clicks: 1, modifiers: 0)
+        XCTAssertTrue(emits.contains("link https://t.me"), "\(emits)")
+        let acted = try layout("Tap").withActions([LoomHostTextAction(rect: CGRect(x: 0, y: 0, width: 60, height: 24), id: "go")])
+        let actSwift = try show(acted, rust: false).0
+        let (actRust, actScreen) = try show(acted)
+        XCTAssertEqual(actRust, actSwift)
+        let ap = CGPoint(x: o.x + 10, y: o.y + 10)
+        actScreen.down(ap, button: 0, clicks: 1, modifiers: 0)
+        actScreen.up(ap, button: 0, clicks: 1, modifiers: 0)
+        XCTAssertTrue(emits.contains("act tap go"), "\(emits)")
+        func reds(_ data: Data) throws -> Int {
+            let p = try XCTUnwrap(TestPNG.decode(data))
+            return stride(from: 0, to: p.rgba.count, by: 4).filter { p.rgba[$0] > 200 && p.rgba[$0 + 1] < 80 && p.rgba[$0 + 2] < 80 }.count
+        }
+        let spBase = try XCTUnwrap(LoomCoreTextBackend.Label(spans: [.init("Hi ", font: f, color: .black), .init("SECRET", font: f, color: red)]).layout(width: 200)).withFixedColors()
+        let spBox = try XCTUnwrap(spBase.embeddedRect(for: NSRange(location: 3, length: 6))), spMid = CGPoint(x: o.x + spBox.midX, y: o.y + spBox.midY)
+        for spColor in [gray as LoomColor?, nil] {
+            let (spData, spScreen) = try show(spBase.withSpoilers([(NSRange(location: 3, length: 6), spBox)], color: spColor))
+            let pic = try XCTUnwrap(TestPNG.decode(spData))
+            XCTAssertEqual(try reds(spData), 0)
+            XCTAssertTrue((Int(o.x)..<Int(o.x + spBox.minX)).contains { x in (Int(o.y)..<Int(o.y + spBase.size.height)).contains { isDark(pic.rgb(x, $0)) } })
+            XCTAssertLessThan(pic.rgb(Int(spMid.x), Int(spMid.y)).r, 180)
+            if spColor != nil {
+                spScreen.down(spMid, button: 0, clicks: 1, modifiers: 0)
+                spScreen.up(spMid, button: 0, clicks: 1, modifiers: 0)
+                XCTAssertGreaterThan(try reds(try captureData(size, 1) { spScreen.frame(self.size, scale: $0, time: 2) }), 0)
+                XCTAssertTrue(spScreen.drawsRustPage)
+            }
+        }
+        var gap = LoomCoreTextBackend.Label.Span("\u{FFFC}", font: f)
+        gap.spacer = LoomTextSpacer(width: 24, ascent: 14, descent: 4)
+        let emBase = try XCTUnwrap(LoomCoreTextBackend.Label(spans: [.init("A", font: f, color: .black), gap, .init("B", font: f, color: .black)]).layout(width: 200)).withFixedColors()
+        let emBox = try XCTUnwrap(emBase.embeddedRect(for: NSRange(location: 1, length: 1)))
+        let emPic = try XCTUnwrap(TestPNG.decode(try show(emBase.withEmojis([(NSRange(location: 1, length: 1), "1", emBox)])).0))
+        XCTAssertTrue((Int(o.x)..<Int(o.x + emBox.minX)).contains { x in (Int(o.y)..<Int(o.y + emBase.size.height)).contains { isDark(emPic.rgb(x, $0)) } })
+        XCTAssertTrue((Int(o.x + emBox.maxX)..<Int(o.x + emBase.size.width)).contains { x in (Int(o.y)..<Int(o.y + emBase.size.height)).contains { isDark(emPic.rgb(x, $0)) } })
+        XCTAssertFalse((Int(o.x + emBox.minX) + 4..<Int(o.x + emBox.maxX) - 4).contains { x in (Int(o.y)..<Int(o.y + emBase.size.height)).contains { isDark(emPic.rgb(x, $0)) } })
+        let world = try layout("world"), worldSwift = try show(world, rust: false).0, base = try layout("hello")
+        let (plainPng, screen) = try show(base)
+        let mid = CGPoint(x: o.x + base.size.width / 2, y: o.y + base.size.height / 2)
+        screen.down(mid, button: 0, clicks: 2, modifiers: 0)
+        screen.up(mid, button: 0, clicks: 2, modifiers: 0)
+        XCTAssertEqual(screen.selectedText, "hello")
+        XCTAssertEqual(try captureData(size, 1) { screen.frame(self.size, scale: $0, time: 2) }, plainPng)
+        XCTAssertTrue(screen.drawsRustPage)
+        view?.runtime.set("text", spans(world))
+        XCTAssertEqual(try captureData(size, 1) { screen.frame(self.size, scale: $0, time: 2.05) }, worldSwift)
+        XCTAssertTrue(screen.drawsRustPage)
+        XCTAssertEqual(try show(base.withHighlight([CGRect(x: 0, y: 0, width: 20, height: 16)], color: red)).0, plainPng)
+    }
+
+    func testLazyListDeliversAllVisibleHostTextsAndRests() throws {
+        hold(RustHostedPage.isOn, false) { RustHostedPage.isOn = $0 }
+        let reg = LoomHostText(limit: 128, keepsTextForRegistration: true), window = TestRenderWindow()
+        let doc = try LoomCompiler.compile("state rows = []\nScrollView { List(spacing: 2) { for row in rows key row.id { Text(spans: row.text) } } }.frame(width: 320, height: 520).background(\"background\")")
+        let rows: [Value] = try (0..<60).map { i in
+            let tall = i == 0 || i % 7 == 0
+            let item = try layout(tall ? "Row \(i) " + words(18, "tall") : "Row \(i)", size: tall ? 18 : 10, width: 300)
+            let id = "lazy/row.\(i)"
+            return .record(["id": .int(i), "text": LoomHostText.spans(id: id, generation: reg.register(id, item), text: tall ? "x" : "x\nx\nx\nx")])
+        }
+        func draw(_ rust: Bool) throws -> (Data, Screen) {
+            RustHostedPage.isOn = rust
+            let v = LoomView(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), initialState: ["rows": .list(rows)], frame: CGRect(origin: .zero, size: size), trust: .app, hostTextRegistry: reg)
+            view = v
+            let s = try XCTUnwrap(v.surface as? Screen)
+            let data = try window.perform { try captureData(size, 1) { s.frame(self.size, scale: $0, time: 1) } }
+            XCTAssertEqual(s.drawsRustPage, rust, s.fallbackReason ?? "")
+            return (data, s)
+        }
+        let (swiftPng, _) = try draw(false)
+        let (rustPng, screen) = try draw(true)
+        XCTAssertEqual(rustPng, swiftPng)
+        window.redraws = 0
+        _ = try window.perform { try captureData(size, 1) { screen.frame(self.size, scale: $0, time: 2) } }
+        XCTAssertEqual(window.redraws, 0)
+        XCTAssertTrue(screen.drawsRustPage)
+    }
     #endif
 
     func testEveryStyledPieceGivesItsOwnLetters() throws {

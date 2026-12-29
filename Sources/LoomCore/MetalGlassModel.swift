@@ -615,11 +615,6 @@ public struct MetalGlassColorMatrix: Equatable {
         }
         return t
     }
-
-    public static func yccComposite(white: Double, black: Double, saturation: Double, fill: [Double]?) -> MetalGlassColorMatrix {
-        let t = composite(white: white, black: black, saturation: saturation, fill: fill)
-        return MetalGlassColorMatrix(rows: [t.first, t.second, t.third].map { row in (0..<5).map { row[$0] } })
-    }
 }
 
 public enum MetalGlassPacker {

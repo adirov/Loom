@@ -4,6 +4,18 @@ import LoomCompiler
 import LoomBridge
 
 final class PageScopeTests: XCTestCase {
+    func testHeadlessPageReadsTheUpdatedTreeAndCallsItsLibrary() throws {
+        let libs = LoomLibraries([LoomLibrary(name: "api", summary: "", functions: [LoomFunction("save", ["value"], kind: .action, summary: "")])])
+        var saved: [Value] = []
+        libs.implementAction("api.save") { args, _ in saved += args }
+        let doc = try LoomCompiler.compile("import api\nstate n = 1\nText(str(n)).id(\"label\")\non add() { n += 1; api.save(n) }", libraries: libs, trust: .app)
+        let page = LoomTestPage(document: doc, initialState: ["n": 5], libraries: libs, trust: .app)
+        XCTAssertEqual(page.element("label")?.style.text, "5")
+        XCTAssertTrue(page.handle("add"))
+        XCTAssertEqual(page.element("label")?.style.text, "6")
+        XCTAssertEqual(saved, [try XCTUnwrap(page.value(of: "n"))])
+    }
+
     func testStandaloneActionsAndReadsUseOnePage() throws {
         let document = try LoomCompiler.compile("state n = 1\nRect().height(n)\non add() { n = n + 1 }")
         let runtime = LoomRuntime(document: document, trust: .app)

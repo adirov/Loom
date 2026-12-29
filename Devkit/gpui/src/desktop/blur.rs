@@ -33,6 +33,10 @@ impl Shape {
         let drawable = sigma > 0. && sizes.iter().all(|v| *v > 0.) && shape.picture.iter().chain(&shape.frame).all(|v| v.is_finite());
         (drawable && shape.frame[0].max(shape.frame[1]) + 2. * REACH <= 2. * MAX_CELLS).then_some(shape)
     }
+
+    pub fn least_sigma([width, height]: [f32; 2]) -> f32 {
+        width.max(height) / (2. * (MAX_CELLS - REACH) - 1.)
+    }
 }
 
 pub fn reduce(source: &[[u8; 4]], size: (u32, u32), premultiplied: bool) -> (u32, u32, Vec<u8>) {

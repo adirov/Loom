@@ -26,6 +26,42 @@ struct Plan: Codable {
     var version = 1
     var scripts: [Script], functions: [Symbol]
 }
+#if os(Linux)
+private let proofTextMeasurementNames = ["text.measure", "text.size", "text.drawingSize"]
+
+// Linux runtime-proof only: use deterministic 8 × 16 cells when the host query has no reply.
+// This substitute does not define production text layout.
+private func proofTextMeasurement(_ name: String, _ args: [Value]) -> Value? {
+    guard let source = args.first else { return nil }
+    let text: String
+    if case .list = source {
+        text = LoomSpans.plainText(source)
+    } else if case .spans = source {
+        text = LoomSpans.plainText(source)
+    } else {
+        text = source.text
+    }
+    let columns: Int
+    if let width = args.count > 2 ? args[2].asDouble : nil, width.isFinite, width > 0 {
+        columns = max(1, Int(min(8_000_000, width) / 8))
+    } else {
+        columns = 1_000_000
+    }
+    var rows = 0, longest = 0
+    if !text.isEmpty {
+        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            let count = line.utf16.count
+            rows += max(1, (count + columns - 1) / columns)
+            longest = max(longest, count)
+        }
+        if let limit = args.count > 3 ? args[3].asInt : nil, limit > 0 {
+            rows = min(rows, limit)
+        }
+    }
+    let size: [Value] = [.double(Double(min(columns, longest) * 8)), .double(Double(rows * 16))]
+    return .list(name == "text.drawingSize" ? size : size + [.int(rows)])
+}
+#endif
 func proofScenarios(_ page: URL) throws -> LoomScenarioFile {
     let json = page.deletingPathExtension().appendingPathExtension("mock.json")
     let loom = page.deletingPathExtension().appendingPathExtension("mock.loom")
@@ -153,6 +189,14 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
             }
         }
         document.symbols = symbols
+#if os(Linux)
+        if mode == "project", ProcessInfo.processInfo.environment["LOOM_PROOF_TEXT_MEASURE_FALLBACK"] == "1",
+           document.functions.contains(where: { proofTextMeasurementNames.contains($0) }) {
+            // TextQueries installs the portable text entries from Environment.init.
+            // Initialize it before capturing the entries that the recorder wraps below.
+            _ = try Environment(nil)
+        }
+#endif
         let queries = LoomStandardLibrary.environmentQueries
         let drawnScale = pixels ? Double(CommandLine.arguments[3]).map(Value.double) : nil
         var extraCalls: [Value] = [], overlayReplies: [String: [[Value]]] = [:], rebound = (0..<0, 0..<0)
@@ -178,6 +222,13 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
                 if let query = queries[name] {
                     LoomStandardLibrary.environmentQueries[name] = { args, environment in
                         let reply = query(args, environment)
+#if os(Linux)
+                        if mode == "project", reply == .null, proofTextMeasurementNames.contains(name),
+                           let fallback = proofTextMeasurement(name, args) {
+                            extraCalls.append(.list([.string(name), .string("pure"), .list(args), .bool(true), fallback]))
+                            return fallback
+                        }
+#endif
                         extraCalls.append(.list([.string(name), .string("pure"), .list(args), .bool(true), reply]))
                         return reply
                     }

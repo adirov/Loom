@@ -3,7 +3,7 @@ import CoreText
 import XCTest
 @testable import LoomCompiler
 @testable import LoomCore
-@testable import LoomUI
+@_spi(LoomTools) @testable import LoomUI
 
 final class HostTextRichTests: HostTextTestCase {
     private let font = NSFont.systemFont(ofSize: 13)
@@ -30,9 +30,7 @@ final class HostTextRichTests: HostTextTestCase {
     private func view(_ id: String, text: String) throws -> LoomView {
         let source = """
         state message = []
-        ZStack {
-            Text(spans: message).font(size: 13).id("t")
-        }
+        ZStack { Text(spans: message).font(size: 13).id("t") }
         """
         let span: LoomRecord = ["text": .string(text), "host": .string(id)]
         let view = LoomView(document: try LoomCompiler.compile(source), theme: .light, initialState: ["message": .list([.record(span)])],
@@ -41,8 +39,12 @@ final class HostTextRichTests: HostTextTestCase {
         return view
     }
 
-    private func textBox(_ view: LoomView) throws -> TextBox {
-        try XCTUnwrap(view.element(id: "t")?.textLayout as? TextBox)
+    private func textBox(_ view: LoomView) throws -> TextBox { try XCTUnwrap(view.textBox(XCTUnwrap(view.element(id: "t")))) }
+
+    private func reveal(_ view: LoomView, _ rect: CGRect, times: Int = 1) throws {
+        let frame = try XCTUnwrap(view.rustPage?.rect(of: "t", skipHidden: true))
+        for _ in 0..<times { click(view, CGPoint(x: frame.minX + rect.midX, y: frame.minY + rect.midY)) }
+        view.rustPage?.flushPendingSync()
     }
 
     private func alphaSum(_ image: CGImage, in rect: CGRect, scale: CGFloat) -> Int {
@@ -155,23 +157,22 @@ final class HostTextRichTests: HostTextTestCase {
         let message: Value = .list([.record(["text": .string("Hidden words here"), "host": .string(id)])])
         let mounted = LoomView(document: doc, initialState: ["message": message], frame: NSRect(x: 0, y: 0, width: 320, height: 120), trust: .app, rendersInitially: false)
         mounted.updateNow()
-        let layer = try XCTUnwrap(mounted.element(id: "line")?.renderObject as? TextLayer)
+        let layer = try XCTUnwrap(mounted.attachmentLayers(id: "line").first)
         let dust = try XCTUnwrap(layer.sublayers?.first { $0 is CAEmitterLayer })
-        let original = try XCTUnwrap(layer.image as AnyObject?)
+        let original = try XCTUnwrap(layer.contents as AnyObject?)
         let origin = dust.frame.origin
         XCTAssertEqual(passes, 1)
         passes = 0
-        mounted.runtime.set("width", .int(260))
-        mounted.updateNow()
+        set(mounted, "width", .int(260))
         XCTAssertEqual(passes, 1)
         XCTAssertEqual(layer.bounds.width, 260)
         XCTAssertTrue(dust.superlayer === layer)
         XCTAssertEqual(dust.frame.origin, CGPoint(x: origin.x + 40, y: origin.y))
-        XCTAssertNotNil(layer.image)
-        XCTAssertFalse(layer.image as AnyObject? === original)
+        XCTAssertNotNil(layer.contents)
+        XCTAssertFalse(layer.contents as AnyObject? === original)
         passes = 0
-        layer.contentsScale *= 2
-        layer.layoutContent()
+        mounted.setDeveloperRasterScale(mounted.themeScale * 2)
+        mounted.rustPage?.flushPendingSync()
         XCTAssertEqual(passes, 1)
     }
 
@@ -184,23 +185,22 @@ final class HostTextRichTests: HostTextTestCase {
         let live = try XCTUnwrap(layout(spoilers: spoilers, decoration: decoration, onSpoilerReveal: { reveals += 1 }))
         LoomHostText.shared.register("rich/bitmap-spoiler", ordinary)
         LoomHostText.shared.register("rich/live-spoiler", live)
-        let mounted = try view("rich/bitmap-spoiler", text: "Hidden words here")
-        let layer = try XCTUnwrap(mounted.element(id: "t")?.renderObject as? TextLayer)
+        let mounted = try view("rich/bitmap-spoiler", text: "Hidden words here"), window = makeWindow(mounted)
+        defer { window.close() }
+        let layer = try XCTUnwrap(mounted.attachmentLayers(id: "t").first)
         let dust = try XCTUnwrap(layer.sublayers?.first { $0 is CAEmitterLayer })
         XCTAssertNil(layer.sublayers?.first { $0 is LiveTextLayer })
         let span: LoomRecord = ["text": .string("Hidden words here"), "host": .string("rich/live-spoiler")]
-        mounted.runtime.set("message", .list([.record(span)]))
-        mounted.updateNow()
-        XCTAssertTrue(mounted.element(id: "t")?.renderObject === layer)
+        set(mounted, "message", .list([.record(span)]))
+        XCTAssertTrue(mounted.attachmentLayers(id: "t").first === layer)
         let sublayers = try XCTUnwrap(layer.sublayers)
         let liveIndex = try XCTUnwrap(sublayers.firstIndex { $0 is LiveTextLayer })
         let dustIndex = try XCTUnwrap(sublayers.firstIndex { $0 === dust })
         XCTAssertLessThan(liveIndex, dustIndex)
         XCTAssertEqual(reveals, 0)
-        layer.reveal()
-        layer.reveal()
+        try reveal(mounted, rect, times: 2)
         XCTAssertEqual(reveals, 1)
-        layer.refresh()
+        mounted.updateNow(); mounted.rustPage?.flushPendingSync()
         XCTAssertNil(layer.sublayers?.first { $0 is LiveTextLayer })
     }
 
@@ -229,23 +229,17 @@ final class HostTextRichTests: HostTextTestCase {
         defer { window.close() }
         view.updateNow()
 
-        let strip = try XCTUnwrap(view.element(id: "strip"))
-        let content = try XCTUnwrap(view.element(id: "t"))
+        let strip = try XCTUnwrap(view.element(id: "strip")), content = try XCTUnwrap(view.element(id: "t"))
         let frame = view.frameInRoot(content)
-        XCTAssertNil(view.spoiler(at: CGPoint(x: frame.minX + rect.midX, y: frame.minY + rect.midY)), "text=\(frame), strip=\(view.frameInRoot(strip)), contentWidth=\(strip.contentSize.width), offset=\(strip.scrollOffset)")
+        XCTAssertFalse(view.concealsSpoiler(at: CGPoint(x: frame.minX + rect.midX, y: frame.minY + rect.midY)), "text=\(frame), strip=\(view.frameInRoot(strip)), contentWidth=\(strip.contentSize.width), offset=\(strip.scrollOffset)")
         view.scroll(strip, byX: 120)
         let visible = view.frameInRoot(content)
         let point = CGPoint(x: visible.minX + rect.midX, y: visible.minY + rect.midY)
-        XCTAssertNotNil(view.spoiler(at: point), "text=\(visible), point=\(point), offset=\(strip.scrollOffset)")
+        XCTAssertTrue(view.concealsSpoiler(at: point), "text=\(visible), point=\(point), offset=\(strip.scrollOffset)")
 
-        let location = view.convert(point, to: nil)
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: location, modifierFlags: [], timestamp: 0,
-                                                        windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-            if type == .leftMouseDown { view.mouseDown(with: event) } else { view.mouseUp(with: event) }
-        }
+        click(view, point)
         XCTAssertEqual(revealed, 1)
-        XCTAssertNil(view.spoiler(at: point))
+        XCTAssertFalse(view.concealsSpoiler(at: point))
     }
 
     func testHostSpoilersUseTheRegisteredRectsAndHideTheGlyphsUntilShown() throws {
@@ -330,11 +324,12 @@ final class HostTextRichTests: HostTextTestCase {
         let host = try XCTUnwrap(layout("Hi 🤡⭐ there", spoilers: [(range, covered)],
                                         emojis: [(range, "one", covered), (NSRange(location: 5, length: 1), "two", exposed)]))
         LoomHostText.shared.register("rich/covered", host)
-        let view = try view("rich/covered", text: "Hi 🤡⭐ there")
-        let layer = try XCTUnwrap(view.element(id: "t")?.renderObject as? TextLayer)
+        let view = try view("rich/covered", text: "Hi 🤡⭐ there"), window = makeWindow(view)
+        defer { window.close() }
+        let layer = try XCTUnwrap(view.attachmentLayers(id: "t").first)
         let slots = try XCTUnwrap(layer.sublayers?.filter { !($0 is CAEmitterLayer) })
         XCTAssertEqual(slots.map(\.opacity), [0, 1])
-        layer.revealForTextProjection()
+        try reveal(view, covered)
         XCTAssertEqual(slots.map(\.opacity), [1, 1])
     }
 

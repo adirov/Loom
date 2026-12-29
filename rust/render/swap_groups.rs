@@ -5,7 +5,7 @@ use super::{
     layer, soft, stage,
 };
 use gpui::{Bounds, Pixels, Point, px};
-use loom_render::drawing::{Command, Step, Swap, SwapMove, SwapPart, SwapPose};
+use loom_render::drawing::{Swap, SwapMove, SwapPart, SwapPose};
 use loom_render::{geometry::Affine, runtime::PageLayout};
 use std::{collections::HashMap, ops::Range, rc::Rc};
 
@@ -128,15 +128,15 @@ impl Marks {
         self.found.push((at, self.depth, count()));
     }
 
-    pub(super) fn spans(&self, from: usize, commands: &[Command], range: &Range<usize>) -> Vec<(usize, Range<usize>)> {
+    pub(super) fn spans(&self, from: usize, range: &Range<usize>) -> Vec<(usize, Range<usize>)> {
         let mut spans = Vec::new();
         let found = self.found.get(from..).unwrap_or_default();
         let first = found.partition_point(|mark| mark.0 < range.start);
         let last = found.partition_point(|mark| mark.0 <= range.end);
-        for pair in found[first..(last + 1).min(found.len())].windows(2) {
+        for (index, pair) in found[..(last + 1).min(found.len())].windows(2).enumerate().skip(first) {
             let (&(at, depth, first), &(_, next, last)) = (&pair[0], &pair[1]);
-            let closes = |command: &Command| matches!(command.step, Step::Group { end, .. } if end as usize == at);
-            let owner = if next < depth { commands[..at].iter().rposition(closes) } else { Some(at) };
+            let opened = || self.found[..from + index].iter().rfind(|mark| mark.1 <= next).map(|mark| mark.0);
+            let owner = if next < depth { opened() } else { Some(at) };
             if let Some(owner) = owner.filter(|owner| first < last && range.contains(owner)) {
                 spans.push((owner, first..last));
             }
@@ -211,10 +211,12 @@ fn count() -> usize {
 }
 
 pub(super) fn rewind(start: usize) {
-    stage(|s| {
-        s.frame.items.truncate(start);
-        s.layers.forget(start);
-    });
+    stage(|s| cut(s, start));
+}
+
+pub(super) fn cut(s: &mut super::Stage, start: usize) {
+    s.frame.items.truncate(start);
+    s.layers.forget(start);
 }
 
 pub(super) fn copied(items: Range<usize>) -> Option<Rc<Recorded>> {

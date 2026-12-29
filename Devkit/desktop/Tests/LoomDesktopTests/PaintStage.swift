@@ -33,6 +33,12 @@ class PaintStage {
         return painter.paint(root, size: size, background: paper ?? painter.palette.ink(.token("background"), "background"))
     }
 
+    @discardableResult
+    func draw(after seconds: Double = 1.0 / 60, _ changes: [String: Value] = [:]) -> Double? {
+        time += seconds
+        return frame(time, changes)
+    }
+
     func find(_ id: String) -> Element? {
         func find(_ e: Element) -> Element? { e.style.id == id ? e : e.children.lazy.compactMap(find).first }
         return find(session.runtime.root)

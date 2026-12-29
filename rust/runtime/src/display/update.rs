@@ -270,7 +270,8 @@ impl PageLayout {
         let update = asked.or(structural);
         self.entrances.update_duration = update.map_or(0., |update| update.curve.duration).max(self.entrances.update_duration);
         let update = update.filter(|update| update.curve.duration > AT_ONCE);
-        let faded = self.queue_row_moves(update.map(|update| update.curve));
+        let mut faded = self.queue_row_moves(update.map(|update| update.curve));
+        faded.extend(self.row_moves.hosted.iter().filter(|list| self.has(**list)).map(|list| list.element));
         if update.is_none() && (!self.movers.shows_exits || self.layout.left_offsets.is_empty()) { return; }
         self.shift_scrolls(update.is_some());
         if update.is_none() && self.movers.updates.shifts.is_empty() { return; }

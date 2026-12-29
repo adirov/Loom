@@ -29,13 +29,6 @@ struct LoomReads: Hashable {
         for name in other.fields where add(field: name) { changed = true }
         return changed
     }
-
-    @inline(__always)
-    func touches(_ keys: [String]) -> Bool {
-        if whole { return true }
-        for key in keys where fields.contains(key) { return true }
-        return false
-    }
 }
 
 struct LoomPushUse {
@@ -272,15 +265,6 @@ final class LoomArgumentReads {
             for call in calls { delegated.append((local, call.callee, call.position, call.argc)) }
         }
         return (reads, delegated)
-    }
-
-    func localReads(_ index: Int32) -> [(local: Int, reads: LoomReads)]? {
-        var out: [(local: Int, reads: LoomReads)] = []
-        let ok = visitLocals(index, limit: Int.max, onInvalid: { _ in false }) { local, read, calls in
-            let resolved = resolvedReads(read, calls: calls)
-            if let k = out.firstIndex(where: { $0.local == local }) { out[k].reads.formUnion(resolved) } else { out.append((local, resolved)) }
-        }
-        return ok ? out : nil
     }
 
     private var slotDepsMemo: [Int32: ExprFieldDeps] = [:]

@@ -766,8 +766,8 @@ final class CardTests: DocumentsCase {
         }
         _ = try openPopover()
         let nodes = try XCTUnwrap(Desktop.screen?.accessNodes())
-        XCTAssertEqual(nodes.filter { $0.element.style.id == "open" }.count, 1)
-        XCTAssertEqual(nodes.filter { $0.element.style.id == "own" }.count, 1)
+        XCTAssertEqual(nodes.filter { elementID($0) == "open" }.count, 1)
+        XCTAssertEqual(nodes.filter { elementID($0) == "own" }.count, 1)
     }
 
     func testAssistiveTechnologySeesOnlyTheEditMenuOfACard() throws {
@@ -775,7 +775,7 @@ final class CardTests: DocumentsCase {
             _ = isModal ? try openModal("meta closeButton = true\nstate text = \"\"\nVStack { TextField(\"Text\", text: $text).id(\"own\").frame(width: 200, height: 30) }")
                 : try openPopover("meta acceptsFocus = true")
             let window = try XCTUnwrap(Desktop.screen), field = try place("own")
-            let close = try XCTUnwrap(window.accessNodes().first { isModal ? $0.label == "Close" : $0.element.style.id == "done" })
+            let close = try XCTUnwrap(window.accessNodes().first { isModal ? $0.label == "Close" : elementID($0) == "done" })
             mouse(1, Float(field.midX), Float(field.midY), 1, 1, 0)
             draw()
             XCTAssertEqual(window.accessNodes().map(\.label), EditMenu.Command.editing.map { $0.title { _ in nil } })

@@ -38,6 +38,7 @@ final class LayerScrollTests: VisibleWindowTestCase {
     private func wheel(_ view: LoomView, _ event: NSEvent, at p: CGPoint) {
         view.scrollWheel(with: event, at: p)
         view.layerScrollMotion.flush()
+        view.rustPage?.flushPendingSync()
     }
 
     private func settle(_ view: LoomView) {
@@ -69,9 +70,9 @@ final class LayerScrollTests: VisibleWindowTestCase {
         XCTAssertEqual(scroll.scrollOffset.y, expected, "the rubber band is AppKit's whole-point hyperbolic curve of the drag past the edge")
         XCTAssertLessThan(scroll.scrollOffset.y, -10, "the chat list's archive reveal sees y < -10")
         XCTAssertEqual(seen.last ?? 0, scroll.scrollOffset.y, "scroll observers see the stretched offset")
-        let layer = try XCTUnwrap(scroll.renderObject as? ScrollLayer)
-        XCTAssertEqual(layer.content.position.y, -scroll.scrollOffset.y, accuracy: 0.5, "the content moves down with the stretch")
-        XCTAssertEqual(layer.content.sublayerTransform.m42, 0, "no visual-only transform")
+        let layer = try XCTUnwrap(view.scrollContentLayers(of: scroll).first)
+        XCTAssertEqual(layer.convert(CGPoint.zero, to: view.layer).y, -scroll.scrollOffset.y, accuracy: 0.5, "the content moves down with the stretch")
+        XCTAssertEqual(layer.sublayerTransform.m42, 0, "no visual-only transform")
         wheel(view, try gesture(0, phase: 4), at: p)
         clock += 1.0 / 60
         view.layerScrollMotion.tick(1.0 / 60)
@@ -158,19 +159,18 @@ final class LayerScrollTests: VisibleWindowTestCase {
     func testNativeViewsRideTheContentThroughScrollAndStretch() throws {
         let (view, _) = try make(source())
         let scroll = try XCTUnwrap(view.firstScroll())
-        let layer = try XCTUnwrap(scroll.renderObject as? ScrollLayer)
-        var found: NSTextField?
-        func walk(_ v: NSView) { for s in v.subviews { if let f = s as? NSTextField { found = f } else { walk(s) } } }
-        walk(view)
-        let field = try XCTUnwrap(found)
-        let document = try XCTUnwrap(field.superview as? LoomMediaScrollContainer.Document, "the field lives in the scroll's container")
+        let field = try XCTUnwrap(view.subviews.compactMap { $0 as? NSTextField }.first)
+        XCTAssertTrue(field.superview === view)
+        let row = try XCTUnwrap(view.scrollContentLayers(of: scroll).dropFirst(2).first)
         let p = CGPoint(x: 100, y: 100)
-        func top() -> CGFloat { document.frame.minY + field.frame.minY }
+        func top() -> CGFloat { field.convert(field.bounds, to: view).minY }
+        func rowTop() -> CGFloat { row.convert(CGPoint.zero, to: view.layer).y }
+        let initialRow = rowTop()
         let rest = top()
         wheel(view, try gesture(0, phase: 1), at: p)
         wheel(view, try gesture(-50), at: p)
         XCTAssertEqual(top(), rest - 50, accuracy: 0.5)
-        XCTAssertEqual(document.frame.minY, layer.content.position.y, accuracy: 0.01)
+        XCTAssertEqual(top() - rest, rowTop() - initialRow, accuracy: 0.01)
         view.scroll(scroll, toOffset: 0, animated: false)
         wheel(view, try gesture(60), at: p)
         XCTAssertLessThan(scroll.scrollOffset.y, 0)
@@ -181,11 +181,10 @@ final class LayerScrollTests: VisibleWindowTestCase {
         let (view, window) = try make(source())
         defer { window.close() }
         let scroll = try XCTUnwrap(view.firstScroll())
-        let layer = try XCTUnwrap(scroll.renderObject as? ScrollLayer)
         view.scroll(scroll, toOffset: 1600, animated: true, duration: 10, timing: .named("linear"))
-        let shown = scroll.scrollOffset.y + layer.residualOffsetY()
+        let shown = try XCTUnwrap(view.animatedScrollOffset(of: scroll))
         wheel(view, try gesture(0, phase: 1), at: CGPoint(x: 100, y: 100))
-        XCTAssertNil(layer.activeNavigation)
+        XCTAssertNil(view.rustPage?.jumpLayer(scroll))
         XCTAssertEqual(scroll.scrollOffset.y, shown, accuracy: 2)
         wheel(view, try gesture(-25), at: CGPoint(x: 100, y: 100))
         XCTAssertEqual(scroll.scrollOffset.y, shown + 25, accuracy: 2)
@@ -194,18 +193,19 @@ final class LayerScrollTests: VisibleWindowTestCase {
     func testProgrammaticAnimatedScrollIsCriticallyDamped() throws {
         let (view, _) = try make(source())
         let scroll = try XCTUnwrap(view.firstScroll())
-        let layer = try XCTUnwrap(scroll.renderObject as? ScrollLayer)
         view.scroll(scroll, toOffset: 600, animated: true)
-        let residual = (layer.content.animationKeys() ?? []).compactMap { layer.content.animation(forKey: $0) as? CASpringAnimation }.first
+        let content = try XCTUnwrap(view.rustPage?.jumpLayer(scroll))
+        let residual = (content.animationKeys() ?? []).compactMap { content.animation(forKey: $0) as? CASpringAnimation }.first
         let spring = try XCTUnwrap(residual)
         XCTAssertEqual(spring.damping, 2 * (spring.stiffness * spring.mass).squareRoot(), accuracy: 0.01)
         XCTAssertEqual(LoomResidualCurve.progress(spring, elapsed: spring.duration * 0.999), 1, accuracy: 0.002)
         XCTAssertEqual(scroll.scrollOffset.y, 600)
-        let beforeKeys = Set(layer.content.animationKeys() ?? [])
+        let previous = (content.animationKeys() ?? []).compactMap { content.animation(forKey: $0) }
         view.scroll(scroll, toOffset: 0, animated: true, timing: .named("linear"))
-        let added = Set(layer.content.animationKeys() ?? []).subtracting(beforeKeys).compactMap { layer.content.animation(forKey: $0) }
+        let returning = try XCTUnwrap(view.rustPage?.jumpLayer(scroll))
+        let added = (returning.animationKeys() ?? []).compactMap { returning.animation(forKey: $0) }.filter { current in !previous.contains { $0 === current } }
         XCTAssertEqual(added.count, 1)
-        XCTAssertFalse(added[0] is CASpringAnimation, "an explicit timing function is kept")
+        XCTAssertFalse(try XCTUnwrap(added.first) is CASpringAnimation, "an explicit timing function is kept")
     }
 
     func testAPageStaysWithinTheContentInsets() throws {
@@ -222,7 +222,7 @@ final class LayerScrollTests: VisibleWindowTestCase {
     func testTheKnobWidensUnderThePointer() throws {
         let (view, _) = try make(source())
         let scroll = try XCTUnwrap(view.firstScroll())
-        let layer = try XCTUnwrap(scroll.renderObject as? ScrollLayer)
+        let layer = try XCTUnwrap(view.scrollBar(of: scroll))
         let thin = layer.knobRect(offset: 0, contentSize: scroll.contentSize)
         XCTAssertEqual(thin.width, ScrollLayer.knobWidth)
         view.layerScrollMotion.hover(at: CGPoint(x: 295, y: 50))
@@ -237,8 +237,7 @@ final class LayerScrollTests: VisibleWindowTestCase {
 
     func testScrollStepsHoldOneKnobFlashThatFadesAfterTheLastStep() throws {
         let (view, _) = try make(source())
-        let scroll = try XCTUnwrap(view.firstScroll())
-        let layer = try XCTUnwrap(scroll.renderObject as? ScrollLayer)
+        let layer = try XCTUnwrap(view.firstScroll().flatMap(view.scrollBar))
         let savedClock = ScrollLayer.indicatorClock, savedSchedule = ScrollLayer.scheduleIndicatorWork
         defer {
             ScrollLayer.indicatorClock = savedClock
@@ -277,7 +276,7 @@ final class LayerScrollTests: VisibleWindowTestCase {
     func testAFadingKnobNeedsNoCommitOfItsOwn() throws {
         hold(LoomScrollIndicator.style, .init(width: 4, radius: 2, inset: 3, day: nil, night: nil, hold: 0.1)) { LoomScrollIndicator.style = $0 }
         let (view, _) = try make(source())
-        let layer = try XCTUnwrap(view.firstScroll()?.renderObject as? ScrollLayer)
+        let layer = try XCTUnwrap(view.firstScroll().flatMap(view.scrollBar))
         var shown = false
         XCTAssertEqual(FrameCommitTests.commitsBetweenFrames(of: view, frames: 40) { frame in
             if frame == 2 { layer.flashIndicator() }
@@ -289,7 +288,7 @@ final class LayerScrollTests: VisibleWindowTestCase {
 
     func testAKnobShownAgainBeforeItsFrameDoesNotFade() throws {
         let (view, _) = try make(source())
-        let layer = try XCTUnwrap(view.firstScroll()?.renderObject as? ScrollLayer)
+        let layer = try XCTUnwrap(view.firstScroll().flatMap(view.scrollBar))
         let savedClock = ScrollLayer.indicatorClock, savedSchedule = ScrollLayer.scheduleIndicatorWork
         defer {
             ScrollLayer.indicatorClock = savedClock
@@ -325,7 +324,7 @@ final class LayerScrollTests: VisibleWindowTestCase {
     func testTheKnobShrinksWhileStretched() throws {
         let (view, _) = try make(source())
         let scroll = try XCTUnwrap(view.firstScroll())
-        let layer = try XCTUnwrap(scroll.renderObject as? ScrollLayer)
+        let layer = try XCTUnwrap(view.scrollBar(of: scroll))
         let rest = layer.knobRect(offset: 0, contentSize: scroll.contentSize)
         let stretched = layer.knobRect(offset: -20, contentSize: scroll.contentSize)
         XCTAssertEqual(stretched.height, max(ScrollLayer.squeezedKnob, rest.height - 20), accuracy: 0.5)
@@ -342,7 +341,8 @@ final class LayerScrollTests: VisibleWindowTestCase {
     func testTheKnobStaysWithinTheScrollerInsets() throws {
         let (view, _) = try make(source())
         let scroll = try XCTUnwrap(view.firstScroll())
-        let layer = try XCTUnwrap(scroll.renderObject as? ScrollLayer)
+        let layer = try XCTUnwrap(view.scrollBar(of: scroll))
+        layer.showIndicator()
         view.scrollerInsets = NSEdgeInsets(top: 50, left: 0, bottom: 30, right: 0)
         let top = layer.knobRect(offset: 0, contentSize: scroll.contentSize)
         let bottom = layer.knobRect(offset: scroll.maxScrollOffset, contentSize: scroll.contentSize)
@@ -356,7 +356,8 @@ final class LayerScrollTests: VisibleWindowTestCase {
         defer { LoomScrollIndicator.style = saved }
         let (view, _) = try make(source())
         let scroll = try XCTUnwrap(view.firstScroll())
-        let layer = try XCTUnwrap(scroll.renderObject as? ScrollLayer)
+        let layer = try XCTUnwrap(view.scrollBar(of: scroll))
+        layer.showIndicator()
         view.setScrollInsets(top: 56, bottom: 20)
         view.updateNow()
         LoomScrollIndicator.style = nil
@@ -384,8 +385,7 @@ final class LayerScrollTests: VisibleWindowTestCase {
             ScrollLayer.scheduleIndicatorWork = savedSchedule
         }
         let (view, _) = try make(source())
-        let scroll = try XCTUnwrap(view.firstScroll())
-        let layer = try XCTUnwrap(scroll.renderObject as? ScrollLayer)
+        let layer = try XCTUnwrap(view.firstScroll().flatMap(view.scrollBar))
         var now: CFTimeInterval = 100
         var scheduled: [(at: CFTimeInterval, work: () -> Void)] = []
         ScrollLayer.indicatorClock = { now }

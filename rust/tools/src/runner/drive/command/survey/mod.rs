@@ -118,6 +118,17 @@ impl Visit<'_> {
         if duration == 0 {
             return Ok(false);
         }
+        let selector_counts = session.controls.iter().filter(|row| row.visible).fold(
+            HashMap::<String, usize>::new(),
+            |mut counts, row| {
+                let id = row.id();
+                *counts.entry(id.to_owned()).or_default() += 1;
+                if row.path != id {
+                    *counts.entry(row.path.clone()).or_default() += 1;
+                }
+                counts
+            },
+        );
         let mut pending = HashSet::new();
         let mut scrolls = HashMap::<String, usize>::new();
         loop {
@@ -135,7 +146,13 @@ impl Visit<'_> {
                     .into_iter()
                     .find(|v| row.actions.contains(v))
                 {
-                    let key = (verb, row.id().to_owned());
+                    let mut selector = row.id().to_owned();
+                    if selector_counts.get(&selector).copied().unwrap_or_default() > 1
+                        && selector_counts.get(&row.path).copied().unwrap_or_default() == 1
+                    {
+                        selector = row.path.clone();
+                    }
+                    let key = (verb, selector);
                     if !self.survey.attempted.contains(&key) {
                         pending.insert(key.clone());
                         next.get_or_insert((i, key));

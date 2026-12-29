@@ -72,10 +72,20 @@ public final class HostWebPage: LinuxWebPage {
     private var scale = 1.0
     private var heldButton: UInt32?
     private var fillsScreen = false
+    private let releaseFocus: (UInt32) -> Void
+    private let releaseHold: (UInt32) -> Void
     private lazy var keys = HostPageKeys { [weak self] in self?.pane?.pageOffersKey($0, modifiers: $1) ?? false }
 
-    init(_ options: [String: Any], scrolls: Bool = true, pane: HostWebPane?, client: LinuxWebPageClient) {
+    init(
+        _ options: [String: Any],
+        scrolls: Bool = true,
+        pane: HostWebPane?,
+        client: LinuxWebPageClient,
+        releaseFocus: @escaping (UInt32) -> Void = { loom_webkit_focus($0, nil) },
+        releaseHold: @escaping (UInt32) -> Void = { loom_webkit_hold($0, false) }
+    ) {
         (self.scrolls, self.pane, self.client) = (scrolls, pane, client)
+        (self.releaseFocus, self.releaseHold) = (releaseFocus, releaseHold)
         id = HostWebEngine.shared.open(self, options)
         pane?.page = self
     }
@@ -203,6 +213,10 @@ public final class HostWebPage: LinuxWebPage {
     }
 
     func end() {
+        if id != 0 {
+            releaseFocus(id)
+            releaseHold(id)
+        }
         (field, composed, fillsScreen) = (nil, "", false)
         pane?.withdrawOptions()
         failAnswers()

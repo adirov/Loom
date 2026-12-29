@@ -292,7 +292,7 @@ pub fn opening(id: u32, extent: Size<Pixels>, near: Option<DisplayId>, cx: &App)
 
 fn tell(id: u32, work: Bounds<Pixels>) {
     AREAS.with_borrow_mut(|areas| {
-        let scaled_minimum = areas.get(&id).and_then(|area| area.scaled_minimum);
+        let scaled_minimum = areas.get(&id).map_or_else(|| minimum(id), |area| area.scaled_minimum);
         areas.insert(id, Area { work, is_lent: false, scaled_minimum });
     });
     if let Some(told) = WORK_AREA.get() {
@@ -315,18 +315,16 @@ pub fn tell_work_area(id: u32, window: &Window, cx: &App) {
 
 pub fn scale(id: u32, window: &mut Window, cx: &mut App) {
     let scale = asked_scale(id);
-    if scale != 1. || scale != window.content_scale() {
-        fit(id, scale, window, cx);
-    }
+    fit(id, scale, window, cx);
     window.set_content_scale(scale, cx);
 }
 
 fn fit(id: u32, scale: f32, window: &mut Window, cx: &App) {
     let Some(area) = AREAS.with_borrow(|areas| areas.get(&id).copied()) else { return };
-    if area.is_lent || (scale == 1. && area.scaled_minimum.is_none()) {
+    let least = minimum(id);
+    if area.is_lent || (scale == 1. && area.scaled_minimum == least) {
         return;
     }
-    let least = minimum(id);
     if (least.is_none() && area.scaled_minimum.is_none()) || wm::settles(id) || !window.is_resizable() {
         return;
     }
@@ -339,15 +337,14 @@ fn fit(id: u32, scale: f32, window: &mut Window, cx: &App) {
         available = available.min(&current);
     }
     let least = least.map(|size| size.map(|side| (side * scale).ceil()).min(&available));
-    let next = least.filter(|_| scale != 1.);
-    if area.scaled_minimum == next || window.is_fullscreen() || window.is_maximized()
+    if area.scaled_minimum == least || window.is_fullscreen() || window.is_maximized()
         || matches!(decorations, gpui::Decorations::Client { tiling } if tiling.is_tiled())
     {
         return;
     }
     AREAS.with_borrow_mut(|areas| {
         if let Some(area) = areas.get_mut(&id) {
-            area.scaled_minimum = next;
+            area.scaled_minimum = least;
         }
     });
     window.set_min_size(least);
@@ -772,6 +769,13 @@ mod tests {
             limit(90, 0., 0.);
             scale(90, window, cx);
             assert_eq!(content(window), extent(630., 825.));
+            loom_host_scale_window(90, 1.);
+            limit(90, 380., 550.);
+            scale(90, window, cx);
+            window.set_bounds(small, None);
+            limit(90, 460., 550.);
+            scale(90, window, cx);
+            assert_eq!(content(window), extent(460., 550.));
             closed(90);
             wm::closed(90);
         })

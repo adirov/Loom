@@ -501,26 +501,23 @@ final class PortableDocumentModalTests: HeldMotionTestCase {
         XCTAssertEqual(try entrance(from: nil), own)
     }
 
+    private func assertShown(_ box: LoomPlatformView, _ rest: CGRect, scale: CGFloat, shift: CGPoint, file: StaticString = #filePath, line: UInt = #line) {
+        let shown = box.shownFrame, size = box.shownScale
+        for (value, expected) in [(size.width, scale), (size.height, scale), (shown.midX - rest.midX, shift.x), (shown.midY - rest.midY, shift.y), (shown.width, rest.width * scale), (shown.height, rest.height * scale)] {
+            XCTAssertEqual(value, expected, accuracy: 0.0001, file: file, line: line)
+        }
+    }
+
     func testTheBoxFollowsTheDocumentKeyframesAtHalfTime() {
         let modal = present()
         let box = modal.rootView.containerHost
         let rest = modal.rootView.containerFrame
         XCTAssertEqual(rest, CGRect(x: 250, y: 200, width: 300, height: 200))
         XCTAssertEqual(box.shownOpacity, 0, accuracy: 0.0001)
-        XCTAssertEqual(box.shownScale.width, 0.5, accuracy: 0.0001)
-        XCTAssertEqual(box.shownScale.height, 0.5, accuracy: 0.0001)
-        XCTAssertEqual(box.shownFrame.midX - rest.midX, 40, accuracy: 0.0001)
-        XCTAssertEqual(box.shownFrame.midY - rest.midY, 20, accuracy: 0.0001)
-        XCTAssertEqual(box.shownFrame.width, 150, accuracy: 0.0001)
-        XCTAssertEqual(box.shownFrame.height, 100, accuracy: 0.0001)
+        assertShown(box, rest, scale: 0.5, shift: CGPoint(x: 40, y: 20))
         pass(0.4)
         XCTAssertEqual(box.shownOpacity, 0.5, accuracy: 0.0001)
-        XCTAssertEqual(box.shownScale.width, 0.75, accuracy: 0.0001)
-        XCTAssertEqual(box.shownScale.height, 0.75, accuracy: 0.0001)
-        XCTAssertEqual(box.shownFrame.midX - rest.midX, 20, accuracy: 0.0001)
-        XCTAssertEqual(box.shownFrame.midY - rest.midY, 10, accuracy: 0.0001)
-        XCTAssertEqual(box.shownFrame.width, 225, accuracy: 0.0001)
-        XCTAssertEqual(box.shownFrame.height, 150, accuracy: 0.0001)
+        assertShown(box, rest, scale: 0.75, shift: CGPoint(x: 20, y: 10))
     }
 
     func testOpeningCompletionFiresOnceAtTheEndOfTheDoneCarrier() throws {
@@ -553,11 +550,7 @@ final class PortableDocumentModalTests: HeldMotionTestCase {
         XCTAssertNotNil(modal.rootView.view.superview)
         XCTAssertNotNil(modal.content)
         XCTAssertEqual(box.shownOpacity, 0.5, accuracy: 0.0001)
-        XCTAssertEqual(box.shownScale.width, 0.875, accuracy: 0.0001)
-        XCTAssertEqual(box.shownFrame.midX - rest.midX, 10, accuracy: 0.0001)
-        XCTAssertEqual(box.shownFrame.midY - rest.midY, 5, accuracy: 0.0001)
-        XCTAssertEqual(box.shownFrame.width, rest.width * 0.875, accuracy: 0.0001)
-        XCTAssertEqual(box.shownFrame.height, rest.height * 0.875, accuracy: 0.0001)
+        assertShown(box, rest, scale: 0.875, shift: CGPoint(x: 10, y: 5))
         pass(0.39)
         XCTAssertNotNil(modal.rootView.view.superview)
         XCTAssertGreaterThan(box.shownOpacity, 0)
@@ -566,12 +559,7 @@ final class PortableDocumentModalTests: HeldMotionTestCase {
         XCTAssertNil(modal.content)
         XCTAssertEqual(content.events.suffix(3), ["willDisappear", "didDisappear", "detach"])
         XCTAssertEqual(box.shownOpacity, 0, accuracy: 0.0001)
-        XCTAssertEqual(box.shownScale.width, 0.75, accuracy: 0.0001)
-        XCTAssertEqual(box.shownScale.height, 0.75, accuracy: 0.0001)
-        XCTAssertEqual(box.shownFrame.midX - rest.midX, 20, accuracy: 0.0001)
-        XCTAssertEqual(box.shownFrame.midY - rest.midY, 10, accuracy: 0.0001)
-        XCTAssertEqual(box.shownFrame.width, rest.width * 0.75, accuracy: 0.0001)
-        XCTAssertEqual(box.shownFrame.height, rest.height * 0.75, accuracy: 0.0001)
+        assertShown(box, rest, scale: 0.75, shift: CGPoint(x: 20, y: 10))
     }
 
     func testDismissDuringOpeningCutsTheOpeningAndCallsBackOnce() {
@@ -739,8 +727,15 @@ final class PortableDocumentModalTests: HeldMotionTestCase {
         [field, next].forEach(window.root.addSubview)
         window.makeFirstResponder(field)
         let modal = present(animated: false)
-        modal.dismiss()
+        modal.handBackKeyboard()
+        XCTAssertTrue(window.focusTarget === content.view, "an open window keeps the keyboard")
+        _ = window.send(HostEvent(.keyDown, in: window, key: 36))
+        modal.dismiss(.noMorph)
         XCTAssertFalse(window.focusTarget === field)
+        modal.handBackKeyboard()
+        XCTAssertTrue(window.focusTarget === field, "what is typed after a send goes to the field")
+        XCTAssertTrue(window.send(HostEvent(.keyDown, in: window, key: 36)), "but not a Return")
+        XCTAssertEqual(content.events.filter { $0 == "askReturn" }.count, 1, "the window sends once")
         window.makeFirstResponder(next)
         pass(1)
         XCTAssertTrue(window.focusTarget === next)

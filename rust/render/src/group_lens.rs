@@ -11,7 +11,19 @@ use loom_glass::{
 pub struct Panel<'a> {
     pub frame: Frame,
     pub radius: f64,
+    pub stretch: [f64; 2],
     pub path: Option<&'a str>,
+}
+
+impl Panel<'_> {
+    pub fn rounded(t: crate::geometry::Affine, frame: Frame, radius: f64) -> Self {
+        let (radius, stretch) = if (t.a - t.d).abs() < 1e-6 {
+            (radius * t.magnitude(), [1.; 2])
+        } else {
+            (radius, [t.a, t.d])
+        };
+        Self { frame: t.bounds(frame), radius, stretch, path: None }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -73,6 +85,7 @@ pub fn group_program(
             || height < 1.
             || width.min(height) * zoom < 1.
             || !panel.radius.is_finite()
+            || !panel.stretch.into_iter().all(|n| n.is_finite() && n > 0.)
             || !loom_glass::sdf::usable(&[x, y, x + width, y + height])
         {
             return None;
@@ -83,7 +96,9 @@ pub fn group_program(
             frames.push((fit.bounds, 0.));
             paths.push(Some(fit));
         } else {
-            frames.push((rect, panel.radius.clamp(0., width.min(height) / 2.)));
+            let [across, down] = panel.stretch;
+            let limit = (width / across).min(height / down) / 2.;
+            frames.push((rect, panel.radius.clamp(0., limit)));
             paths.push(None);
         }
     }
@@ -94,6 +109,11 @@ pub fn group_program(
     } else {
         recipe.scene("group", canvas, scale, &frames, 1.)
     };
+    if !merged {
+        for (element, panel) in scene.elements.iter_mut().zip(panels) {
+            element.stretch = Size::new(panel.stretch[0], panel.stretch[1]);
+        }
+    }
     scene.scale *= zoom;
     scene.render_options.target_gamma = 2.2;
     shade(&mut scene, style);
@@ -127,7 +147,8 @@ pub fn group_program(
             ]
         };
         let mut members = Vec::with_capacity(panels.len());
-        for (((rect, radius), path), image) in frames.into_iter().zip(paths).zip(layout.rects) {
+        for (index, ((rect, radius), path)) in frames.into_iter().zip(paths).enumerate() {
+            let image = layout.rects[index];
             if let Some(path) = path {
                 members.push(Member::Path(outline::outline(
                     &path.steps,
@@ -138,6 +159,8 @@ pub fn group_program(
                 )));
             } else {
                 let mut element = Element::new(rect.offset(-origin.x, -origin.y), radius);
+                let [across, down] = panels[index].stretch;
+                element.stretch = Size::new(across, down);
                 element.gradient_ovalization =
                     glass.plan.root.elements.first()?.gradient_ovalization;
                 members.push(Member::Rounded(element, local(image)));
@@ -190,6 +213,7 @@ fn analytic_and_mixed_groups_keep_the_spacing_and_canvas_limits() {
             height: 74.,
         },
         radius: 37.,
+        stretch: [1.; 2],
         path,
     };
     let run = |panels: &[Panel<'_>], spacing, zoom| {
@@ -211,13 +235,20 @@ fn analytic_and_mixed_groups_keep_the_spacing_and_canvas_limits() {
         )
     };
     let mut items = [panel(24., None), panel(102., None)];
-    assert!(run(&items, 24., 1.).is_some());
+    let round = run(&items, 24., 1.).unwrap();
+    items[0].stretch = [1.2, 0.96];
+    assert_ne!(round, run(&items, 24., 1.).unwrap());
     assert!(run(&items, f64::NAN, 1.).is_none());
     assert!(run(&items[..1], 24., 1.).is_none());
     assert!(run(&items, 24., 0.).is_none());
     items[1].path = Some("M0 0L10 10L0 10Z");
     let narrow = run(&items, 8., 1.).unwrap();
     assert_ne!(narrow, run(&items, 24., 1.).unwrap());
+    items[0].stretch = [1.; 2];
+    assert_ne!(narrow, run(&items, 8., 1.).unwrap());
+    items[0].stretch = [0., 1.];
+    assert!(run(&items, 8., 1.).is_none());
+    items[0].stretch = [1.; 2];
     items[1].frame.x = 5000.;
     assert!(run(&items, 24., 1.).is_none());
 }

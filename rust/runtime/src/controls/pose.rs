@@ -227,6 +227,7 @@ mod tests {
             Point { x: 10., y: 10. },
         )];
         let mut tree = HitTree {
+            pin_offset: 0.,
             nodes: &mut nodes,
             edges: &[HitEdge {
                 child: 1,
@@ -294,6 +295,7 @@ mod tests {
             from_matrix(tilt, Point { x: 50., y: 50. }),
         )];
         let tree = HitTree {
+            pin_offset: 0.,
             nodes: &mut nodes,
             edges: &[HitEdge {
                 child: 1,
@@ -356,6 +358,7 @@ mod tests {
         let center = Point { x: 50., y: 50. };
         let poses = [compose(from_matrix(combined, center), matrix(pose, center))];
         let tree = HitTree {
+            pin_offset: 0.,
             nodes: &mut nodes,
             edges: &[HitEdge {
                 child: 1,
@@ -423,6 +426,7 @@ mod tests {
             matrix(Pose::default(), center),
         )];
         let tree = HitTree {
+            pin_offset: 0.,
             nodes: &mut nodes,
             edges: &[HitEdge {
                 child: 1,

@@ -184,6 +184,7 @@ impl Sample {
 }
 
 struct Active {
+    concealed: bool,
     element: u32,
     frame: Frame,
     anchor: [f64; 2],
@@ -972,6 +973,7 @@ impl ExitGroups {
             };
             let lifts = departure.lifts;
             let data = Active {
+                concealed: page.concealed.sources.iter().any(|id| id.0 == source.id),
                 element: source.element,
                 frame: source.frame,
                 anchor: source.anchor,
@@ -1041,6 +1043,7 @@ impl ExitGroups {
                         .map(|(_, key)| key);
                     let kept = |host: Host| host.is_none_or(|(parent, key)| page.present(parent, key) || inside == Some(key));
                     gone = (active.is_moved || !page.present(active.element, id)) && kept(active.parent) && kept(active.host);
+                    if active.concealed { return; }
                     if gone {
                         self.waves.extend_from_slice(&active.waves);
                         if !active.is_moved && let Some((parent, key)) = active.carrier {
@@ -1603,7 +1606,8 @@ impl ExitGroups {
         } else if arriving.is_none()
             && let Some(center) = page.movers.moving_center(&page.layout.tree, element)
         {
-            Some(ExitMotion::Translation(Box::new(Translation { center, from: center.value(now) })))
+            let from = center.value(now);
+            Some(ExitMotion::Translation(Box::new(Translation { center, from })))
         } else {
             None
         };

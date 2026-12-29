@@ -97,6 +97,42 @@ fn errors_stop_the_repairs_of_their_file_only() {
     assert_eq!(fs::read_to_string(mocked).unwrap(), FADE);
 }
 #[test]
+fn a_broken_sidecar_stops_only_its_own_screen_in_a_folder() {
+    let env = Environment::default();
+    for (name, contents) in [
+        ("chat.test.loom", "bad test"),
+        ("chat.mock.loom", "bad scenario"),
+        ("chat.mock.json", r#"{"state":{"missing":1}}"#),
+    ] {
+        let dir = Folder::new();
+        let chat = dir.write("chat.loom", FADE);
+        let menu = dir.write("chat.menu.loom", FADE);
+        dir.write(name, contents);
+        let dry = env.run(&dir.0, true, true).unwrap().text(true, true);
+        assert!(dry.contains("+++ b/chat.menu.loom"), "{dry}");
+        assert!(!dry.contains("+++ b/chat.loom"), "{dry}");
+        assert_eq!(fs::read_to_string(&menu).unwrap(), FADE);
+        assert!(!env.run(&dir.0, true, false).unwrap().ok());
+        assert_eq!(fs::read_to_string(chat).unwrap(), FADE);
+        assert_eq!(
+            fs::read_to_string(menu).unwrap(),
+            FADE.replace(".keyframes", ".opacity(0).keyframes")
+        );
+    }
+}
+#[test]
+fn a_sidecar_without_its_screen_does_not_block_a_neighbor() {
+    let dir = Folder::new();
+    let chat = dir.write("chat.loom", FADE);
+    dir.write("other.test.loom", "bad test");
+    let report = Environment::default().run(&dir.0, true, false).unwrap();
+    assert!(!report.ok());
+    assert_eq!(
+        fs::read_to_string(chat).unwrap(),
+        FADE.replace(".keyframes", ".opacity(0).keyframes")
+    );
+}
+#[test]
 fn json_names_what_was_repaired() {
     use loom_tools::{Value, json, protocol::Fields};
     let dir = Folder::new();

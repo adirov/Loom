@@ -152,6 +152,10 @@ fn start(path: &str, event: Tell) -> io::Result<()> {
     Ok(())
 }
 
+fn is_paste(down: bool, modifiers: Modifiers, key: &str) -> bool {
+    down && modifiers.control && !modifiers.shift && !modifiers.alt && !modifiers.platform && key == "v"
+}
+
 pub fn takes(key: &Keystroke, down: bool, held: bool, cx: &App) -> bool {
     let Some((_, page)) = FOCUS.get().filter(|(window, _)| *window == panes::current()) else { return false };
     if HELD.get() == Some(page) {
@@ -160,7 +164,7 @@ pub fn takes(key: &Keystroke, down: bool, held: bool, cx: &App) -> bool {
     let Some(send) = TYPE.get() else { return false };
     let Modifiers { shift, control, alt, platform, .. } = key.modifiers;
     let flags = [shift, control, alt, platform, down, held].iter().enumerate().fold(0, |flags, (bit, on)| flags | u32::from(*on) << bit);
-    let pasted = if down && control && key.key == "v" { cx.read_from_clipboard().and_then(|item| item.text()) } else { None };
+    let pasted = if is_paste(down, key.modifiers, &key.key) { cx.read_from_clipboard().and_then(|item| item.text()) } else { None };
     let typed = pasted.or_else(|| key.key_char.clone()).unwrap_or_default();
     if let (Ok(name), Ok(typed)) = (char_p::Box::try_from(key.key.clone()), char_p::Box::try_from(typed)) {
         send(page, flags, name.as_ref().into(), typed.as_ref().into());
@@ -244,6 +248,18 @@ mod tests {
         }
         assert!(sheet.bgra.is_empty());
         assert_eq!(draw(&[0; 8]), None);
+    }
+
+    #[test]
+    fn paste_requires_plain_ctrl_v_down() {
+        let ctrl = Modifiers::control();
+        assert!(is_paste(true, ctrl, "v"));
+        assert!(!is_paste(true, Modifiers { shift: true, ..ctrl }, "v"));
+        assert!(!is_paste(true, Modifiers { alt: true, ..ctrl }, "v"));
+        assert!(!is_paste(true, Modifiers { platform: true, ..ctrl }, "v"));
+        assert!(!is_paste(true, Modifiers::alt(), "v"));
+        assert!(!is_paste(false, ctrl, "v"));
+        assert!(!is_paste(true, ctrl, "c"));
     }
 
     #[test]

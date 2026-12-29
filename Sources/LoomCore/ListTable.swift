@@ -176,7 +176,22 @@ public struct LoomListPatch {
     }
 }
 
-public extension LoomRuntime {
+public protocol LoomListPublisher: AnyObject {
+    func value(of name: String) -> Value?
+    func set(_ name: String, _ value: Value)
+    @discardableResult func applyListOps(_ name: String, _ edits: [LoomListOp]) -> Bool
+    func publishList(_ slot: String, updates: [LoomListOp]?, count: Int, fallback: () -> [Value]) -> (rows: [Value], incremental: Bool)
+}
+
+extension LoomRuntime: LoomListPublisher {}
+extension LoomTestPage: LoomListPublisher {
+    public func applyListOps(_ name: String, _ edits: [LoomListOp]) -> Bool {
+        guard let slot = document.slot(named: name), !edits.isEmpty else { return false }
+        return pageSession?.send(LoomRustSession.listEvent(slot, nil, edits)).contains(slot) == true
+    }
+}
+
+public extension LoomListPublisher {
     func publishList(_ slot: String, updates: [LoomListOp]?, count: Int, fallback: () -> [Value]) -> (rows: [Value], incremental: Bool) {
         if count <= VM.collectionLimit, let updates, applyListOps(slot, updates),
            let applied = value(of: slot)?.asList, applied.count == count {

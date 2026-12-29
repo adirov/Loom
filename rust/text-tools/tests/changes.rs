@@ -46,6 +46,13 @@ fn letters_that_stay_are_paired() {
 }
 
 #[test]
+fn one_changed_letter_keeps_both_edges_and_a_single_word_can_still_move() {
+    assert_eq!(paired(&units("e\u{301}3f"), &units("é4f")), [(0, 0), (3, 2)]);
+    assert_eq!(paired(&units("3"), &units("1 3 2")), [(0, 2)]);
+    assert_eq!(paired(&units("1 3 2"), &units("3")), [(2, 0)]);
+}
+
+#[test]
 fn the_shared_word_is_paired_at_40000_cells_but_not_at_40001() {
     let words = |n: usize, letter: &str| {
         let mut words = vec![letter; n];

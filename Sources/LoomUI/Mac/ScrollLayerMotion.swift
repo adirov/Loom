@@ -35,14 +35,14 @@ extension LoomRowPins {
         let pin = view.rustPage?.pinnedLayer(of: step.element)
         if !view.rustDeferredLayout, step.moved { pin?.placePin(step.shift) }
         if direct, follower.isEmpty, let row = step.element.parent, view.renderer.restingRows.rests(row), pin?.animationKeys() == nil { return }
-        let track = glide.map(frames)
+        let track = glide.map(frames), hopKey = "loom.rowPin.hop"
         for layer in view.rowPinLayers(step.element) {
             if direct {
-                for key in layer.animationKeys() ?? [] where ((scrolling || step.moved) && key.hasPrefix("loom.rowPin.")) || key == "position" || key == "position.y" { layer.removeAnimation(forKey: key) }
+                for key in layer.animationKeys() ?? [] where ((step.moved || scrolling && key != hopKey) && key.hasPrefix("loom.rowPin.")) || key == "position" || key == "position.y" { layer.removeAnimation(forKey: key) }
             }
             if let hop = step.hop {
                 let animation = LoomRowMotion.slide(from: CGPoint(x: 0, y: hop), duration: LoomRowPinPlan.hopDuration, timing: LoomCurve.timingFunction(LoomView.scrollTiming))
-                layer.add(animation, forKey: nextMotionKey())
+                layer.add(animation, forKey: hopKey)
             }
             if let glide, let track { follower.follow(layer, times: track.times, values: track.values, base: step.shift, content: glide.content) }
             else { follower.stop(layer) }
@@ -300,8 +300,8 @@ final class LoomRustScrollBars {
     init(_ page: LoomRustPage, in view: LoomView, over root: CALayer) { (self.page, self.view, self.root) = (page, view, root) }
 
     func bar(of element: Element) -> ScrollLayer? {
-        if let known = bars.first(where: { $0.element === element }) { return known.layer }
         guard element.kind == .scroll, element.style.scrollIndicators, page.isScrolling(element) else { return nil }
+        if let known = bars.first(where: { $0.element === element }) { return known.layer }
         bars.append(Bar(element))
         update(bars.count - 1, element)
         attach(bars.count - 1, element)

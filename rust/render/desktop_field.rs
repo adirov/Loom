@@ -28,6 +28,7 @@ struct Laid {
     page: u64,
     field: InstanceId,
     area: Frame,
+    align: Align,
     rows: Vec<TextLine>,
     typed: Option<(String, usize)>,
     room: Option<FieldRoom>,
@@ -370,21 +371,23 @@ pub(super) fn paint(
             let Some((field, text)) = request.other else { return laid_rows(request.layout) };
             Laid::find(request.layout, field, |laid| Some(laid.all_rows(text, 0))).unwrap_or_default()
         },
+        speech: |layout, id, field| Laid::find(layout, id, |laid| {
+            let lines = typed_lines(&laid.rows, laid.area);
+            Shape::new(&laid.rows, &lines, &field.prefix, &field.edit).layout(laid.area, laid.align)?.speech(field.is_edited)
+        }),
         spot: laid_spot,
         room: laid_room,
     });
     let typed = active.map(|active| (active.prefix.clone() + active.edit.text(), active.prefix.len()));
     let field = layout.identity(layer.element);
     let room = ROOM.get().filter(|(shown, _)| active.is_some() && *shown == field).map(|(_, room)| room);
-    Laid { page: layout.serial(), field, area, rows: rows.to_vec(), typed, room }.keep();
+    let Op::Text { color, align, .. } = glyphs else { return None };
+    Laid { page: layout.serial(), field, area, align, rows: rows.to_vec(), typed, room }.keep();
     let misspelled = layout.misspelled(layer.element);
     let (edit, prefix) = match (active, misspelled) {
         (Some(active), _) => (&active.edit, &active.prefix),
         (None, Some(field)) => (&field.edit, &field.prefix),
         (None, None) => return None,
-    };
-    let Op::Text { color, align, .. } = glyphs else {
-        return None;
     };
     let lines = typed_lines(rows, area);
     let shape = Shape::new(rows, &lines, prefix, edit);

@@ -9,8 +9,8 @@ final class FirstRenderTests: LoomUITestCase {
     state title = "Title"
     ScrollView {
         VStack(spacing: 0) {
-            Text(title).frame(height: 40).fillWidth()
-            for i in range(8) { Text("Row \\(i)").frame(height: 40).fillWidth().background(.card) }
+            Text(title).id("title").frame(height: 40).fillWidth()
+            for i in range(8) { Text("Row \\(i)").id("row" + str(i)).frame(height: 40).fillWidth().background(.card) }
         }
     }.background(.background)
     """
@@ -26,10 +26,13 @@ final class FirstRenderTests: LoomUITestCase {
         return window
     }
 
-    private func texts(_ view: LoomView) -> [TextLayer] {
-        var found: [TextLayer] = []
-        view.runtime.root.forEachDescendant { if let l = $0.renderObject as? TextLayer { found.append(l) } }
-        return found
+    private func texts(_ view: LoomView) -> [CALayer] {
+        func ink(_ layer: CALayer) -> CALayer? { layer.contents != nil ? layer : layer.sublayers?.lazy.compactMap(ink).first }
+        return (["title"] + (0..<8).map { "row" + String($0) }).compactMap { view.attachmentLayers(id: $0).lazy.compactMap(ink).first }
+    }
+
+    private func space(_ layer: CALayer) -> CGColorSpace? {
+        layer.contents.flatMap { CFGetTypeID($0 as AnyObject) == CGImage.typeID ? ($0 as! CGImage).colorSpace : nil }
     }
 
     func testADeferredViewRendersOnceWithItsHostSettingsAndInsets() throws {
@@ -73,11 +76,8 @@ final class FirstRenderTests: LoomUITestCase {
         }
         wait(for: [drained], timeout: 5)
         XCTAssertEqual(updates, 1, "no second update is dispatched for a value that the first update already drew")
-        var title: TextLayer?
-        view.runtime.root.forEachDescendant { e in
-            if title == nil, e.kind == .text, let l = e.renderObject as? TextLayer { title = l }
-        }
-        XCTAssertNotNil(title)
+        XCTAssertEqual(texts(view).count, 9)
+        XCTAssertEqual(view.element(id: "title")?.style.text, "Changed")
     }
 
     func testStandaloneDocumentKeepsHalfPointAlignmentBeforeAttachment() throws {
@@ -92,14 +92,14 @@ final class FirstRenderTests: LoomUITestCase {
         let images = FakeImageSource()
         let doc = try LoomCompiler.compile(#"Image("peer:42").frame(width: 36, height: 36).id("avatar")"#)
         let view = LoomView(document: doc, frame: try XCTUnwrap(target.contentView).bounds, images: images)
-        let layer = try XCTUnwrap(view.element(id: "avatar")?.renderObject as? ImageLayer)
+        let layer = try XCTUnwrap(view.attachmentLayers(id: "avatar").first { $0.contents != nil })
         let first = try XCTUnwrap(layer.contents)
         XCTAssertEqual(images.loads.map(\.scale), [target.backingScaleFactor])
         target.contentView = view
         view.updateNow()
         XCTAssertEqual(images.loads.count, 1)
         XCTAssertTrue(images.cancelled.isEmpty)
-        XCTAssertTrue(view.element(id: "avatar")?.renderObject === layer)
+        XCTAssertTrue(view.attachmentLayers(id: "avatar").contains { $0 === layer })
         XCTAssertTrue(layer.contents as AnyObject? === first as AnyObject)
     }
 
@@ -110,8 +110,8 @@ final class FirstRenderTests: LoomUITestCase {
         view.updateNow()
         let space = LoomRasterSpace.of(target)
         let before = texts(view)
-        XCTAssertFalse(before.isEmpty)
-        XCTAssertTrue(before.allSatisfy { $0.rasterSpace === space })
+        XCTAssertEqual(before.count, 9)
+        XCTAssertTrue(before.allSatisfy { self.space($0) === space })
         let contents = before.map { $0.contents.map { $0 as AnyObject } }
         target.contentView = view
         let after = texts(view)
@@ -123,9 +123,9 @@ final class FirstRenderTests: LoomUITestCase {
 
     func testAdoptBackingAfterTheFirstCommitIsIgnored() throws {
         let view = LoomView(document: try document(), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
-        let spaceBefore = texts(view).first?.rasterSpace
+        let spaceBefore = try XCTUnwrap(texts(view).first.flatMap(space))
         view.adoptBacking(of: window(.displayP3))
         view.updateNow()
-        XCTAssertTrue(texts(view).first?.rasterSpace === spaceBefore)
+        XCTAssertTrue(texts(view).first.flatMap(space) === spaceBefore)
     }
 }

@@ -19,4 +19,11 @@ typedef struct { double carried, duration; uint32_t state; } LoomVectorPlan;
 size_t loom_vector_layouts(LoomVectorTextBox box, const LoomVectorPen *_Nonnull pens, size_t pen_count, const LoomVectorGlyph *_Nonnull glyphs, size_t count, double tracking, LoomVectorLayout *_Nonnull output, size_t length);
 LoomVectorPlan loom_vector_plan(LoomVectorTextPath path, const LoomVectorCluster *_Nonnull clusters, size_t count, bool animate, double carried, LoomVectorSample *_Nonnull output, size_t length);
 
+typedef struct { double x, y; } LoomVectorPoint;
+typedef struct { double m11, m12, m14, m21, m22, m24, m41, m42, m44; } LoomVectorPlanar;
+
+uint32_t loom_vector_mask_frames(const LoomVectorRect *_Nonnull rects, size_t count, LoomVectorRect bounds, LoomVectorPoint anchor, const LoomVectorPlanar *_Nonnull matrices, size_t matrix_count, LoomVectorPoint origin, LoomVectorPoint *_Nonnull output, size_t length);
+size_t loom_vector_mask_polygon(LoomVectorRect rect, LoomVectorRect bounds, LoomVectorPoint anchor, LoomVectorPlanar matrix, LoomVectorPoint *_Nonnull output, size_t length);
+uint32_t loom_vector_pad_vertices(const LoomVectorPoint *_Nonnull points, size_t count, LoomVectorPoint origin, LoomVectorPoint *_Nonnull output, size_t length);
+
 #endif

@@ -53,9 +53,10 @@ final class RowPins {
         state.resetSource()
     }
 
-    func hold() {
+    func hold(_ screen: Screen) {
         release = nil
         guard state.before == nil else { return }
+        _ = place(screen)
         let list = list
         state.hold(scroll: list?.scroll, rows: list?.rows)
     }
@@ -76,6 +77,15 @@ final class RowPins {
     #if LOOM_PORTABLE && !os(Android)
     func update(_ screen: Screen, on page: RustHostedPage, again: () -> Bool) -> Bool {
         moved = false
+        var window = state.window
+        if state.before == nil, moves.isEmpty, let (scroll, rows) = list, let old = seen, old.height == scroll.frame.height, old.rows == rows,
+           old.offset != scroll.scrollOffset.y, (!screen.runtime.hasHandler("rowPinRows") || window.moved(over: rows, at: scroll.scrollOffset.y, viewport: old.height) == nil),
+           page.slidePins([.string("scrollPins"), .double(scroll.scrollOffset.y)], state) {
+            let now = LoomRowPinScrollView(scroll: scroll, rows: rows)
+            moved = true; seen = now
+            if !noteScroll(now, screen) { return true }
+            guard again() else { return false }
+        }
         for pass in 0...4 {
             guard let entries = page.pinEntries() else { return false }
             state.collect(entries)
@@ -85,7 +95,7 @@ final class RowPins {
         }
         let time = screen.clock.advanced
         var moves = false
-        let placed = page.placePins { element in
+        let placed = page.placePins(state, scale: screen.painter.scale) { element in
             let now = pose(of: element, at: time)
             moves = moves || now?.moves == true
             return now?.shift
@@ -107,7 +117,7 @@ final class RowPins {
         if let changed = state.updateWindow(rows: rows, at: end, viewport: viewport, in: runtime) { return changed }
         let result = state.place(scroll: scroll, rows: rows, scale: screen.painter.scale, heldAlong: way.isEmpty ? [offset] : way, awayAt: end, allowHop: !screen.reducesMotion) { _, step in
             let id = ObjectIdentifier(step.element)
-            moves[id] = moves[id]?.filter { time < $0.start + $0.duration }
+            if let active = moves[id]?.filter({ time < $0.start + $0.duration }) { moves[id] = active.isEmpty ? nil : active }
             if let hop = step.hop {
                 moves[id, default: []].append(Move(start: time, duration: LoomRowPinPlan.hopDuration, curve: LoomTimingCurve(LoomRevealMotion.far), progress: [0, 1], values: [hop, 0]))
             }
@@ -153,7 +163,7 @@ extension Screen {
         loom_host_redraw()
     }
 
-    public func holdRowPins() { painter.rowPins?.hold() }
+    public func holdRowPins() { painter.rowPins?.hold(self) }
 
     public func releaseRowPins(duration: Double = 0, timing: LoomTiming = .named("easeOut")) {
         painter.rowPins?.letGo(duration: duration, timing: timing)

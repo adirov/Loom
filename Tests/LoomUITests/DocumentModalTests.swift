@@ -156,6 +156,36 @@ final class DocumentModalTests: XCTestCase {
         }
     }
 
+    func testAPageThatGrowsItsModalFillsItAtOnce() throws {
+        let window = window(height: 1000), content = try content(width: 320, height: 300)
+        let source = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Fixtures/scroll-beside-growing-field.loom"), encoding: .utf8)
+        let page = LoomView(document: try LoomCompiler.compile(source), theme: .light, frame: content.view.bounds)
+        page.autoresizingMask = [.width, .height]
+        content.view.addSubview(page)
+        let modal = LoomDocumentModal(content: content, window: window, animated: false)
+        defer { close(modal) }
+        window.orderFront(nil); modal.show()
+        page.updateNow()
+        awaitMain()
+        var last: CGFloat = 0
+        page.onUpdate = { [unowned page] _ in
+            guard let scroll = page.firstScroll() else { return }
+            let height = page.heightOutside(scroll) + scroll.contentSize.height
+            guard height != last else { return }
+            last = height
+            modal.resize(to: CGSize(width: 320, height: height), animated: true)
+        }
+        for field in [55, 72, 89, 40] {
+            page.set("field", .int(field))
+            awaitMain(after: 0.3)
+            let size = CGSize(width: 320, height: field + 260)
+            XCTAssertEqual(modal.rootView.pageFrame.size, size)
+            XCTAssertEqual(content.view.frame.size, size)
+            XCTAssertEqual(page.frame.size, size)
+            XCTAssertEqual(page.rustPage?.laidOutSize, size)
+        }
+    }
+
     func testAModalAppearsResizesAndLeavesItsWindow() throws {
         let window = window(), content = try content()
         let modal = LoomDocumentModal(content: content, window: window, animated: false)

@@ -1,7 +1,202 @@
 use super::{Error, TableRange, desktop_highlights::Shape, resources};
-use loom_render::page_text::TextRequest;
-use loom_render::text::{Value, for_each_run};
+use loom_render::{
+    Frame,
+    list::TextLine,
+    page_text::{
+        OUTSET, TextBackground, TextOutput, TextPart, TextRequest,
+        host_text::{HostTextEntry, HostTextLayout, HostTextPiece, HostTextStep},
+    },
+    runtime::{Align, packed},
+    text::{Value, for_each_run},
+};
 use safer_ffi::prelude::*;
+
+pub(super) fn shape_host_text(
+    layout: &HostTextLayout,
+    request: &TextRequest<'_>,
+    output: &mut TextOutput<'_>,
+    blocks: &mut Vec<resources::ShapedText>,
+) -> Result<bool, Error> {
+    let room = (request.inner.width - layout.size.width).max(0.);
+    let lead = match request.alignment {
+        Align::Center => room / 2.,
+        Align::End => room,
+        _ => 0.,
+    };
+    let origin = [
+        request.inner.x + lead.round(),
+        request.inner.y + ((request.inner.height - layout.size.height) / 2.).round().max(0.),
+    ];
+    let view = output.view();
+    if view.width <= 0. || view.height <= 0. {
+        output.set_clip(Some(Frame::default()));
+    } else {
+        let bounds = layout.drawn_bounds();
+        let (min_x, min_y) = (origin[0] + bounds.x, origin[1] + bounds.y);
+        let (max_x, max_y) = (min_x + bounds.width, min_y + bounds.height);
+        if min_x < view.x - OUTSET[0]
+            || min_y < view.y - OUTSET[1]
+            || max_x > view.x + view.width + OUTSET[0]
+            || max_y > view.y + view.height + OUTSET[1]
+        {
+            output.set_clip(Some(Frame {
+                x: view.x - OUTSET[0],
+                y: view.y - OUTSET[1],
+                width: view.width + 2. * OUTSET[0],
+                height: view.height + 2. * OUTSET[1],
+            }));
+        }
+    }
+    let default_color = packed(request.color, 1.);
+    let mut seen_letters = false;
+    let mut seen_post_fill = false;
+    let mut interleaved = false;
+    for step in &layout.steps {
+        match step {
+            HostTextStep::Letters(_) => {
+                if seen_post_fill {
+                    interleaved = true;
+                    break;
+                }
+                seen_letters = true;
+            }
+            HostTextStep::Fill { .. } => {
+                if seen_letters {
+                    seen_post_fill = true;
+                }
+            }
+        }
+    }
+    let emit_fill = |output: &mut TextOutput<'_>, rect: Frame, color: Option<[f64; 4]>, covers_text: bool| -> Result<(), Error> {
+        let color = color.map_or(default_color, |c| packed(c, 1.));
+        if rect.width <= 0. || rect.height <= 0. || color & 255 == 0 {
+            return Ok(());
+        }
+        output.background(TextBackground {
+            frame: Frame {
+                x: origin[0] + rect.x,
+                y: origin[1] + rect.y,
+                width: rect.width,
+                height: rect.height,
+            },
+            radius: 0.,
+            color,
+            covers_text,
+            block: None,
+        })
+    };
+    let emit_piece = |piece: &HostTextPiece, output: &mut TextOutput<'_>, blocks: &mut Vec<resources::ShapedText>| -> Result<(), Error> {
+        let raw = piece.text.split(['\n', '\r']).next().unwrap_or("");
+        if raw.is_empty() {
+            return Ok(());
+        }
+        let clean: std::borrow::Cow<'_, str> = if raw.as_bytes().contains(&0) {
+            std::borrow::Cow::Owned(raw.replace('\0', " "))
+        } else {
+            std::borrow::Cow::Borrowed(raw)
+        };
+        let mut flags = piece.flags;
+        if !piece.font.features.is_empty() {
+            let tags: Vec<&str> = piece
+                .font
+                .features
+                .split(',')
+                .map(str::trim)
+                .filter(|t| t.len() == 4 && t.bytes().all(|b| b.is_ascii_alphanumeric()))
+                .take(64)
+                .collect();
+            if !tags.is_empty() {
+                flags |= crate::desktop::text::batch::feature_set(&tags) << 16;
+            }
+        }
+        let color = piece.color.map_or(default_color, |c| packed(c, 1.));
+        let face = resources::Face {
+            family: if piece.font.family.is_empty() {
+                ".SystemUIFont"
+            } else {
+                &piece.font.family
+            },
+            size: piece.font.size as f32,
+            weight: piece.font.weight as f32,
+            flags,
+            color,
+        };
+        let bytes = TableRange {
+            start: 0,
+            count: u32::try_from(clean.len()).map_err(|_| Error::Limit)?,
+        };
+        let span = resources::Span {
+            bytes,
+            face,
+            gap: 0.,
+            kern: piece.kern as f32,
+            attachment: None,
+        };
+        let row = resources::Row { bytes, cut: None };
+        let block = resources::ShapedText::prepare(&clean, face, &[span], &[row])?;
+        output.line(TextLine {
+            block: block.handle(),
+            line: 0,
+            x: (origin[0] + piece.x) as f32,
+            baseline: (origin[1] + piece.baseline) as f32,
+            scale: 1.,
+            opacity: 1.,
+            tint: None,
+        })?;
+        blocks.push(block);
+        Ok(())
+    };
+    if !interleaved {
+        let mut after_letters = false;
+        for step in &layout.steps {
+            match step {
+                HostTextStep::Fill { rect, color } => emit_fill(output, *rect, *color, after_letters)?,
+                HostTextStep::Letters(piece) => {
+                    after_letters = true;
+                    emit_piece(piece, output, blocks)?;
+                }
+            }
+        }
+        return Ok(false);
+    }
+    let mut i = 0;
+    while i < layout.steps.len() {
+        let start = i;
+        while i < layout.steps.len() && matches!(layout.steps[i], HostTextStep::Fill { .. }) {
+            i += 1;
+        }
+        let letters_start = i;
+        while i < layout.steps.len() && matches!(layout.steps[i], HostTextStep::Letters(_)) {
+            i += 1;
+        }
+        let letters_end = i;
+        let post_end = if i < layout.steps.len() && layout.steps[i..].iter().all(|s| matches!(s, HostTextStep::Fill { .. })) {
+            i = layout.steps.len();
+            i
+        } else {
+            letters_end
+        };
+        output.part(TextPart { opacity: 1., ..Default::default() }, |output| {
+            for step in &layout.steps[start..letters_start] {
+                if let HostTextStep::Fill { rect, color } = *step {
+                    emit_fill(output, rect, color, false)?;
+                }
+            }
+            for step in &layout.steps[letters_start..letters_end] {
+                if let HostTextStep::Letters(piece) = step {
+                    emit_piece(piece, output, blocks)?;
+                }
+            }
+            for step in &layout.steps[letters_end..post_end] {
+                if let HostTextStep::Fill { rect, color } = *step {
+                    emit_fill(output, rect, color, true)?;
+                }
+            }
+            Ok(())
+        })?;
+    }
+    Ok(true)
+}
 
 pub(super) use loom_render::page_font::weight;
 
@@ -339,8 +534,18 @@ pub(super) fn spans<'a>(
                     named(values.lookup(attrs, "host").map_err(|_| Error::Index)?, values)?
                 } else { "" };
                 if !host.is_empty() && request.host_texts.is_some_and(|names| names.contains(host)) {
-                    missing("span", "host")?;
-                    return Err(Error::Effect);
+                    let generation = match values.lookup(attrs, "gen").map_err(|_| Error::Index)? {
+                        Value::Int(n) => n,
+                        Value::Double(n) if n.is_finite() => n as i64,
+                        _ => 0,
+                    };
+                    if !matches!(
+                        request.host_text_layouts.and_then(|cache| cache.get(host, generation)),
+                        Some(HostTextEntry::Plain)
+                    ) {
+                        missing("span", "host")?;
+                        return Err(Error::Effect);
+                    }
                 }
                 for (&key, &value) in keys.iter().zip(fields) {
                     if value == Value::Null {

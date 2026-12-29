@@ -202,10 +202,8 @@ final class HostTextTests: HostTextTestCase {
     }
 
     private func drawnBox(_ view: LoomView, id: String = "t") throws -> TextBox {
-        let element = try XCTUnwrap(view.element(id: id))
-        let layer = try XCTUnwrap(element.renderObject as? TextLayer)
-        let box = try XCTUnwrap(layer.box)
-        XCTAssertTrue(box === element.textLayout as? TextBox)
+        let element = try XCTUnwrap(view.element(id: id)), box = try XCTUnwrap(view.rustPage?.drawnText(id))
+        XCTAssertTrue(box === view.textBox(element))
         return box
     }
 
@@ -281,7 +279,7 @@ final class HostTextTests: HostTextTestCase {
         let text = "Host laid out text that wraps onto more than one line at this width"
         let host = try layout(text)
         LoomHostText.shared.register("chat/m1.v1", host)
-        let box = try XCTUnwrap(try view("chat/m1.v1", text: text).element(id: "t")?.textLayout as? TextBox)
+        let box = try drawnBox(view("chat/m1.v1", text: text))
         XCTAssertGreaterThan(host.lines.count, 1)
         XCTAssertEqual(box.lines.count, host.lines.count)
         for (a, b) in zip(box.lines, host.lines) { XCTAssertTrue(a === b, "the box draws the host's CTLines") }
@@ -294,7 +292,7 @@ final class HostTextTests: HostTextTestCase {
     }
 
     func testAnUnregisteredHostFallsBackToShapingTheSpanText() throws {
-        let box = try XCTUnwrap(try view("chat/missing", text: "Plain fallback").element(id: "t")?.textLayout as? TextBox)
+        let box = try drawnBox(view("chat/missing", text: "Plain fallback"))
         XCTAssertEqual(box.lines.count, 1)
         XCTAssertTrue(box.fills.isEmpty)
         XCTAssertEqual(box.string as String, "Plain fallback")
@@ -888,8 +886,7 @@ final class HostTextTests: HostTextTestCase {
         let view = try view(id, text: "Span fallback")
         let original = try drawnBox(view)
         let element = try XCTUnwrap(view.element(id: "t"))
-        let layer = try XCTUnwrap(element.renderObject as? TextLayer)
-        XCTAssertTrue(layer.hasGlyphs)
+        XCTAssertTrue(view.attachmentLayers(id: "t").contains { $0.contents != nil })
         XCTAssertTrue(original.lines.first === host.lines.first)
 
         view.trust = .user

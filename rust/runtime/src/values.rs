@@ -154,6 +154,12 @@ pub(crate) fn room<T>(table: &mut Vec<T>, more: usize) {
     }
 }
 
+fn text_room(text: &mut String, more: usize) {
+    if text.capacity() - text.len() < more {
+        text.reserve_exact(more.max(text.len() / 8).max(256));
+    }
+}
+
 const SAMPLED_ROWS: usize = 64;
 const HELD_BYTES: usize = 1 << 20;
 
@@ -288,13 +294,81 @@ impl Arena {
             }
         }
         let id = StringId(DYNAMIC | self.ends.len() as u32);
-        if self.text.capacity() - self.text.len() < text.len() {
-            self.text.reserve_exact(text.len().max(self.text.len() / 8).max(256));
-        }
+        text_room(&mut self.text, text.len());
         self.text.push_str(text);
         room(&mut self.ends, 1);
         self.ends.push(self.text.len() as u32);
         Ok(Value::String(id))
+    }
+
+    pub(crate) fn tail(&mut self, more: usize) -> &mut String {
+        text_room(&mut self.text, more);
+        &mut self.text
+    }
+
+    pub(crate) fn written(&mut self, write: impl FnOnce(&mut Self) -> Result<()>) -> Result<Value> {
+        let start = self.text.len();
+        let made = write(self).and_then(|()| self.keep_written(start));
+        if !matches!(made, Ok(Value::String(_))) {
+            self.text.truncate(start);
+        }
+        made
+    }
+
+    fn keep_written(&mut self, start: usize) -> Result<Value> {
+        let size = self.text.len() - start;
+        if size > STRING_BYTES {
+            return Ok(Value::Null);
+        }
+        if size == 0 {
+            return self.push_text("");
+        }
+        self.charge(size + size_of::<u32>())?;
+        if size >= size_of::<Value>()
+            && let Some(last) = self.ends.len().checked_sub(1)
+        {
+            let before = if last == 0 { 0 } else { self.ends[last - 1] as usize };
+            if start - before == size && self.text[before..start] == self.text[start..] {
+                self.text.truncate(start);
+                return Ok(Value::String(StringId(DYNAMIC | last as u32)));
+            }
+        }
+        let id = StringId(DYNAMIC | self.ends.len() as u32);
+        room(&mut self.ends, 1);
+        self.ends.push(self.text.len() as u32);
+        Ok(Value::String(id))
+    }
+
+    pub(crate) fn write(&mut self, constants: &Constants<'_>, value: Value) -> Result<()> {
+        if let Some(whole) = whole(value) {
+            push_int(self.tail(20), whole);
+            return Ok(());
+        }
+        match value {
+            Value::Null => (),
+            Value::String(id) => {
+                if let Some((from, to)) = self.dynamic_str_span(id) {
+                    self.tail(to - from).extend_from_within(from..to);
+                } else {
+                    let text = if id.0 < DYNAMIC {
+                        constants.string(id)
+                    } else if is_lazy(id.0) {
+                        let (chunk_idx, local) = lazy_parts(id.0);
+                        self.chunks.get(chunk_idx).and_then(|chunk| chunk.string(chunk_idx, local).ok())
+                    } else {
+                        None
+                    };
+                    let text = text.ok_or(Error::InvalidReference)?;
+                    text_room(&mut self.text, text.len());
+                    self.text.push_str(text);
+                }
+            }
+            _ => {
+                let text = Values { constants, arena: self }.text(value)?;
+                self.tail(text.len()).push_str(&text);
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn reserve_rows(&mut self, rows: &[crate::session::Input<'_>]) {
@@ -1054,26 +1128,31 @@ pub struct Values<'a> {
 }
 
 impl<'a> Values<'a> {
+    #[inline]
     pub fn string(self, id: StringId) -> Result<&'a str> {
+        self.known_string(id).ok_or(Error::InvalidReference)
+    }
+
+    #[inline]
+    pub(crate) fn string_size(self, id: StringId) -> Result<usize> {
+        match self.arena.dynamic_str_span(id) {
+            Some((start, end)) => Ok(end - start),
+            None => Ok(self.string(id)?.len()),
+        }
+    }
+
+    fn known_string(self, id: StringId) -> Option<&'a str> {
         if id.0 < DYNAMIC {
-            return self.constants.string(id).ok_or(Error::InvalidReference);
+            return self.constants.string(id);
         }
         if is_lazy(id.0) {
             let (chunk_idx, local) = lazy_parts(id.0);
-            return self
-                .arena
-                .chunks
-                .get(chunk_idx)
-                .ok_or(Error::InvalidReference)?
-                .string(chunk_idx, local);
+            return self.arena.chunks.get(chunk_idx)?.string(chunk_idx, local).ok();
         }
         let i = (id.0 - DYNAMIC) as usize;
-        let end = *self.arena.ends.get(i).ok_or(Error::InvalidReference)?;
+        let end = *self.arena.ends.get(i)?;
         let start = if i == 0 { 0 } else { self.arena.ends[i - 1] };
-        self.arena
-            .text
-            .get(start as usize..end as usize)
-            .ok_or(Error::InvalidReference)
+        self.arena.text.get(start as usize..end as usize)
     }
 
     pub(crate) fn canonical<'s>(self, text: &'s str) -> Result<Cow<'s, str>>
@@ -1331,6 +1410,28 @@ impl<'a> Values<'a> {
 
 fn is_plain(value: Value) -> bool {
     matches!(value, Value::Null | Value::Bool(_) | Value::Int(_) | Value::Double(_))
+}
+
+fn whole(value: Value) -> Option<i64> {
+    match value {
+        Value::Int(i) => Some(i),
+        Value::Double(d) if d.trunc() == d && d.abs() < 9.2e18 => Some(d as i64),
+        _ => None,
+    }
+}
+
+pub(crate) fn push_int(out: &mut String, value: i64) {
+    if value < 0 {
+        out.push('-');
+    }
+    push_digits(out, value.unsigned_abs());
+}
+
+fn push_digits(out: &mut String, value: u64) {
+    if value >= 10 {
+        push_digits(out, value / 10);
+    }
+    out.push(char::from(b'0' + (value % 10) as u8));
 }
 
 fn emit(out: &mut String, s: &str) {
@@ -2127,6 +2228,33 @@ mod tests {
         *seed ^= *seed >> 7;
         *seed ^= *seed << 17;
         (*seed % below as u64) as usize
+    }
+
+    #[test]
+    fn texts_are_found_by_their_places_and_nothing_else_is() {
+        let written = ["", "a", "é", "a", "e\u{301}", "🙂", "", "longer than one value"];
+        let plain = Constants::of_texts(&written);
+        let owned = Constants::of_texts(&written).into_owned();
+        let mut arena = Arena::default();
+        for text in written {
+            arena.push_text(text).unwrap();
+        }
+        let kept = ["", "a", "é", "a", "e\u{301}", "🙂", "longer than one value"];
+        for constants in [&plain, &owned] {
+            let view = Values { constants, arena: &arena };
+            for at in 0..12 {
+                let expected = |texts: &[&'static str]| texts.get(at).copied().ok_or(Error::InvalidReference);
+                assert_eq!(view.string(StringId(at as u32)), expected(&written), "{at}");
+                assert_eq!(view.string(StringId(DYNAMIC | at as u32)), expected(&kept), "{at}");
+                for id in [at as u32, DYNAMIC | at as u32].map(StringId) {
+                    assert_eq!(view.string_size(id), view.string(id).map(str::len), "{at}");
+                }
+            }
+            for id in [DYNAMIC - 1, LAZY_BASE - 1, LAZY_BASE, u32::MAX] {
+                assert_eq!(view.string(StringId(id)), Err(Error::InvalidReference), "{id}");
+                assert_eq!(view.string_size(StringId(id)), Err(Error::InvalidReference), "{id}");
+            }
+        }
     }
 
     #[test]

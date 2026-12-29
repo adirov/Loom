@@ -26,9 +26,7 @@ final class HostedMediaRowTests: LoomUITestCase {
     }
 
     private func media(_ view: LoomView) -> [Element] {
-        var found: [Element] = []
-        view.runtime.root.forEachDescendant { if $0.kind == .media { found.append($0) } }
-        return found
+        view.elements(where: { $0.kind == .media })
     }
 
     func testTheHostSizesAMediaRowWithoutAHeight() throws {
@@ -79,14 +77,14 @@ final class HostedMediaRowTests: LoomUITestCase {
             VStack(spacing: 0) { Text("above").padding(10); Media("inner").frame(height: 40).fillWidth().padding(h: 20); Text("below").padding(10) }.cornerRadius(20).clip()
         }.padding(h: 20)
         """, heights: { _, _ in 0 }, made: { rows.append($0) })
-        let map = try XCTUnwrap(rows.first { $0.source == "map" })
+        let map = try XCTUnwrap(rows.first { $0.source == "map" && $0.view.isDescendant(of: view) })
         let mask = try XCTUnwrap(map.view.layer?.mask as? CAShapeLayer)
         let card = try XCTUnwrap(map.view.superview).convert(map.view.frame, to: view)
         XCTAssertEqual(mask.frame.size, card.size)
         let box = try XCTUnwrap(mask.path?.boundingBox)
         XCTAssertEqual(box.width, card.width, accuracy: 0.5)
         XCTAssertGreaterThan(box.height, card.height, "the card continues below the media, so only its top corners round it")
-        let inner = try XCTUnwrap(rows.first { $0.source == "inner" })
+        let inner = try XCTUnwrap(rows.first { $0.source == "inner" && $0.view.isDescendant(of: view) })
         XCTAssertNil(inner.view.layer?.mask, "media away from the corners is not masked")
     }
 }

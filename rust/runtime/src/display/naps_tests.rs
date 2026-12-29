@@ -1491,7 +1491,7 @@ fn a_moving_effect_is_written_over_the_last_one_and_never_keeps_an_old_value() {
         offset: [0., 1.],
         follows_content: false,
     };
-    let own = |page: &PageLayout| page.movers.motions[&dot].followed.as_ref().map(|(_, own)| std::sync::Arc::as_ptr(own));
+    let own = |page: &PageLayout| page.movers.motions[&dot].followed.as_deref().map(|(_, own)| std::sync::Arc::as_ptr(own));
     let mut kept = None;
     for at in 0..24 {
         for page in [&mut page, &mut fresh] {
@@ -1516,7 +1516,7 @@ fn a_moving_effect_is_written_over_the_last_one_and_never_keeps_an_old_value() {
         assert_eq!(format!("{:?}", drawn[0].commands), format!("{:?}", drawn[1].commands), "{at}");
         let now = own(&page);
         assert!(now.is_some(), "{at}");
-        let (base, _) = page.movers.motions[&dot].followed.as_ref().unwrap();
+        let (base, _) = page.movers.motions[&dot].followed.as_deref().unwrap();
         assert!(std::sync::Arc::ptr_eq(base, page.effects.get(&dot).unwrap()), "{at}");
         if at % 8 != 0 {
             assert_eq!(now, kept, "{at}");

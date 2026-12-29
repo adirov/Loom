@@ -2,7 +2,7 @@
 import AppKit
 @testable import LoomCompiler
 import LoomCore
-@testable import LoomUI
+@_spi(LoomTools) @testable import LoomUI
 import LoomWireBytes
 import XCTest
 
@@ -58,16 +58,14 @@ class RustPageTestCase: VisibleWindowTestCase {
         }
     }
 
-    func playPage(_ source: String, size: CGSize, state: [String: Value] = [:], images: LoomImageSource? = nil, at points: [CGPoint] = [], _ play: (Hand) throws -> Void) throws -> Hand {
+    func playPage(_ source: String, size: CGSize, state: [String: Value] = [:], images: LoomImageSource? = nil, at points: [CGPoint] = [], rasterScale: CGFloat? = nil, _ play: (Hand) throws -> Void) throws -> Hand {
         let button = LoomView.primaryButtonDown
         defer { LoomView.primaryButtonDown = button }
         let view = try loomView(source, width: size.width, height: size.height, state: state, images: images, trust: .app, encoded: true)
         let window = makeWindow(view)
         window.orderFrontRegardless()
-        defer {
-            window.contentView = nil
-            window.close()
-        }
+        defer { window.contentView = nil; window.close() }
+        if let rasterScale { view.setDeveloperRasterScale(rasterScale) }
         view.updateNow()
         let hand = Hand(view, points)
         LoomView.primaryButtonDown = { hand.isDown }
@@ -82,7 +80,7 @@ class RustPageTestCase: VisibleWindowTestCase {
     func compareDrawing(_ source: String, size: CGSize, state: [String: Value] = [:], at points: [CGPoint], tolerance: Int = 6, spare: Int = 0, _ play: (Hand) throws -> Void) throws -> [String: [[Int]]] {
         let expected: [String: [[Int]]] = try swiftDrawing("\(drawingName)-\(sample)")
         sample += 1
-        let hand = try playPage(source, size: size, state: state, at: points, play)
+        let hand = try playPage(source, size: size, state: state, at: points, rasterScale: 1, play)
         XCTAssertEqual(hand.seen.count, expected.count)
         for (step, colors) in hand.seen {
             let swift = try XCTUnwrap(expected[step])

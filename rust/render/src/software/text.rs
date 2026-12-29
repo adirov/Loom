@@ -172,7 +172,17 @@ impl Painter<'_> {
             self.chips(image, field, layer.opacity, clip)?;
         }
         let shift = resources.search_shift(layer)?;
-        if !resources.text_parts(layer)?.parts.is_empty() {
+        let parts = resources.text_parts(layer)?;
+        let flat_parts = parts.dissolved.is_none()
+            && entry.turns.is_empty()
+            && parts.parts.iter().all(|part| {
+                part.band.is_none()
+                    && part.clip.is_none()
+                    && part.turned.is_none()
+                    && part.quotes.count == 0
+                    && part.spoilers.count == 0
+            });
+        if !parts.parts.is_empty() && !flat_parts {
             return Err(Unsupported("changing text"));
         }
         let outer = clip;
@@ -207,20 +217,42 @@ impl Painter<'_> {
             };
             words = words.intersect(self.edges(bounds));
         }
-        if !entry.backgrounds.is_empty() {
-            self.backgrounds(image, entry.backgrounds, false, layer.opacity, words)?;
-        }
-        if entry.turns.is_empty() {
-            for mut line in entry.lines.iter().copied() {
-                line.opacity *= layer.opacity as f32;
-                self.line(image, line.transformed(self.moved)?, words)?;
+        if !parts.parts.is_empty() {
+            for part in parts.parts {
+                let opacity = layer.opacity * part.opacity;
+                let bg_start = part.backgrounds.start as usize;
+                let bg_end = bg_start.checked_add(part.backgrounds.count as usize).ok_or(Error::Index)?;
+                let bgs = entry.backgrounds.get(bg_start..bg_end).ok_or(Error::Index)?;
+                let line_start = part.lines.start as usize;
+                let line_end = line_start.checked_add(part.lines.count as usize).ok_or(Error::Index)?;
+                let lines = entry.lines.get(line_start..line_end).ok_or(Error::Index)?;
+                if !bgs.is_empty() {
+                    self.backgrounds(image, bgs, false, opacity, words)?;
+                }
+                for mut line in lines.iter().copied() {
+                    line.opacity *= opacity as f32;
+                    self.line(image, line.transformed(self.moved)?, words)?;
+                }
+                if !bgs.is_empty() {
+                    self.backgrounds(image, bgs, true, opacity, words)?;
+                }
             }
-        }
-        for (&line, &turned) in entry.lines.iter().zip(entry.turns) {
-            self.letter(image, line, turned, [frame.x, frame.y], layer.opacity as f32, words)?;
-        }
-        if !entry.backgrounds.is_empty() {
-            self.backgrounds(image, entry.backgrounds, true, layer.opacity, words)?;
+        } else {
+            if !entry.backgrounds.is_empty() {
+                self.backgrounds(image, entry.backgrounds, false, layer.opacity, words)?;
+            }
+            if entry.turns.is_empty() {
+                for mut line in entry.lines.iter().copied() {
+                    line.opacity *= layer.opacity as f32;
+                    self.line(image, line.transformed(self.moved)?, words)?;
+                }
+            }
+            for (&line, &turned) in entry.lines.iter().zip(entry.turns) {
+                self.letter(image, line, turned, [frame.x, frame.y], layer.opacity as f32, words)?;
+            }
+            if !entry.backgrounds.is_empty() {
+                self.backgrounds(image, entry.backgrounds, true, layer.opacity, words)?;
+            }
         }
         if !entry.spoilers.is_empty() {
             let shown = resources
@@ -351,15 +383,13 @@ impl Painter<'_> {
         }
         let mut transform = self.moved;
         if self.transformed {
-            transform.tx *= self.scale;
-            transform.ty *= self.scale;
+            transform = transform.then(Affine { a: self.scale, d: self.scale, ..Affine::IDENTITY });
             let mut parent = self.behind;
             while let Some(group) = parent {
                 transform = transform.then(group.place);
                 parent = group.parent;
             }
-            transform.tx /= self.scale;
-            transform.ty /= self.scale;
+            transform = transform.then(Affine { a: 1. / self.page_scale, d: 1. / self.page_scale, ..Affine::IDENTITY });
         }
         let (visible, _, rate) = visible_words(words, transform, size);
         let rgb = packed(color, 1.) & !255;

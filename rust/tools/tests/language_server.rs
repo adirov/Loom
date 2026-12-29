@@ -618,6 +618,105 @@ fn a_module_changed_on_disk_is_read_when_a_document_is_saved() {
     c.tell("textDocument/didSave", &at(&main, 0, 0));
     assert_eq!(c.issues()[&main].len(), 1);
 }
+
+#[test]
+fn a_local_library_changed_by_a_watcher_refreshes_language_features() {
+    let price = r#"{"name":"shop","summary":"Test shop","functions":[{"name":"shop.price","parameters":["item"],"optional":0,"kind":"pure","access":"public","summary":"Price"}]}"#;
+    let amount = r#"{"name":"shop","summary":"Test shop","functions":[{"name":"shop.amount","parameters":["item"],"optional":0,"kind":"pure","access":"public","summary":"Amount"}]}"#;
+    let root = Folder::new(&[("main.libraries.json", price)]);
+    let main = root.uri("main.loom");
+    let mut c = Client::new();
+    c.open(&main, "import shop\nText(shop.price(1))");
+    assert!(c.issues()[&main].is_empty());
+    let completion = c.ask("textDocument/completion", &at(&main, 1, 10));
+    assert!(
+        completion
+            .field("result")
+            .field("items")
+            .as_list()
+            .unwrap()
+            .iter()
+            .any(|item| item.string("label") == Some("price")),
+        "{completion:?}"
+    );
+    let hover = c.ask("textDocument/hover", &at(&main, 1, 12));
+    assert!(
+        hover
+            .field("result")
+            .field("contents")
+            .string("value")
+            .unwrap()
+            .contains("shop.price")
+    );
+    let help = c.ask("textDocument/signatureHelp", &at(&main, 1, 17));
+    assert!(
+        help.field("result").field("signatures").as_list().unwrap()[0]
+            .string("label")
+            .unwrap()
+            .contains("shop.price")
+    );
+
+    fs::write(root.0.join("main.libraries.json"), amount).unwrap();
+    c.tell(
+        "workspace/didChangeWatchedFiles",
+        &format!(
+            r#"{{"changes":[{{"uri":{},"type":2}}]}}"#,
+            quote(&root.uri("main.libraries.json"))
+        ),
+    );
+    assert_eq!(c.issues()[&main].len(), 1);
+    let completion = c.ask("textDocument/completion", &at(&main, 1, 10));
+    let items = completion.field("result").field("items").as_list().unwrap();
+    assert!(
+        items
+            .iter()
+            .any(|item| item.string("label") == Some("amount"))
+    );
+    assert!(
+        !items
+            .iter()
+            .any(|item| item.string("label") == Some("price"))
+    );
+    c.change(&main, r#"{"text":"import shop\nText(shop.amount(1))"}"#);
+    assert!(c.issues()[&main].is_empty());
+    let hover = c.ask("textDocument/hover", &at(&main, 1, 12));
+    assert!(
+        hover
+            .field("result")
+            .field("contents")
+            .string("value")
+            .unwrap()
+            .contains("shop.amount")
+    );
+    let help = c.ask("textDocument/signatureHelp", &at(&main, 1, 18));
+    assert!(
+        help.field("result").field("signatures").as_list().unwrap()[0]
+            .string("label")
+            .unwrap()
+            .contains("shop.amount")
+    );
+
+    fs::remove_file(root.0.join("main.libraries.json")).unwrap();
+    c.tell(
+        "workspace/didChangeWatchedFiles",
+        &format!(
+            r#"{{"changes":[{{"uri":{},"type":3}}]}}"#,
+            quote(&root.uri("main.libraries.json"))
+        ),
+    );
+    assert_eq!(c.issues()[&main].len(), 1);
+    let completion = c.ask("textDocument/completion", &at(&main, 1, 10));
+    assert!(
+        !completion
+            .field("result")
+            .field("items")
+            .as_list()
+            .unwrap()
+            .iter()
+            .any(|item| item.string("label") == Some("amount"))
+    );
+}
+
 #[test]
 fn lost_edits_suspend_a_document_until_full_text_arrives() {
     let mut c = Client::new();
@@ -704,6 +803,40 @@ fn completion_argument_help_and_hover() {
             .string("value")
             .unwrap()
             .starts_with("```loom")
+    );
+}
+
+#[test]
+fn a_delayed_resolve_never_uses_documentation_from_another_page() {
+    let price = r#"{"name":"shop","summary":"Shop.","functions":[{"name":"shop.price","parameters":["item"],"optional":0,"kind":"pure","access":"app","summary":"Price."}]}"#;
+    let page = "import shop\nText(shop.price(1))";
+    let root = Folder::new(&[
+        ("a.loom", page),
+        ("b.loom", page),
+        ("a.libraries.json", price),
+        ("b.libraries.json", &price.replace("item", "sku")),
+    ]);
+    let mut c = Client::new();
+    let mut complete = |name| {
+        let uri = root.uri(name);
+        c.open(&uri, page);
+        let reply = c.ask("textDocument/completion", &at(&uri, 1, 10));
+        let item = &reply.field("result").field("items").as_list().unwrap()[0];
+        assert_eq!(item.string("label"), Some("price"));
+        loom_tools::protocol::encode(item)
+    };
+    let first = complete("a.loom");
+    let second = complete("b.loom");
+    let delayed = c.ask("completionItem/resolve", &first);
+    assert_eq!(delayed.field("result"), &value(&first));
+    let current = c.ask("completionItem/resolve", &second);
+    assert!(
+        current
+            .field("result")
+            .field("documentation")
+            .string("value")
+            .unwrap()
+            .contains("shop.price(sku)")
     );
 }
 

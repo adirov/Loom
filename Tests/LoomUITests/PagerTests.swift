@@ -670,28 +670,19 @@ final class PagerTests: PagerSwipeTestCase {
         XCTAssertFalse(view.holdsLayout(in: p1))
     }
 
-    private func selection(_ view: LoomView) throws -> (index: Int?, x: CGFloat, moving: Bool) {
-        if let page = view.rustPage, page.isLive {
-            page.flushPendingSync()
-            var state = try XCTUnwrap(page.observe([.string("segmentSelection"), .string("tabs")]))
-            let index = try XCTUnwrap(state.count()), moving = try XCTUnwrap(state.byte())
-            return (index == 0 ? nil : index - 1, try XCTUnwrap(state.rect()).minX, moving != 0)
-        }
-        let layer = try XCTUnwrap(element(view, "tabs").renderObject as? SegmentsLayer)
-        return (layer.selectedIndex, layer.selectionLayer.frame.minX, layer.selectionLayer.animation(forKey: "position") != nil)
-    }
-
     func testTheSegmentsPillFollowsThePositionAndSpringsOnTheSettle() throws {
         let view = try make()
         drag(view, [(0, PagerTests.began, 0), (-30, PagerTests.changed, 16), (-100, PagerTests.changed, 32)])
         XCTAssertEqual(double(view, "pos"), 0.325, accuracy: 0.0001)
-        let pill = try selection(view)
+        let pill = try segmentSelection(view)
         XCTAssertFalse(pill.moving, "a drag moves the pill at once")
         let expected = LoomSegmentsGeometry.selectionFrame(at: 0.325, slots: view.segmentFrames(id: "tabs"))
-        XCTAssertEqual(pill.x, expected.minX, accuracy: 0.5)
+        XCTAssertEqual(try XCTUnwrap(pill.frame).minX, expected.minX, accuracy: 0.5)
         drag(view, [(0, PagerTests.ended, 600)])
         XCTAssertEqual(int(view, "page"), 0)
-        XCTAssertTrue(try selection(view).moving, "the settle springs it to the selected tab")
+        XCTAssertTrue(try segmentSelection(view).moving, "the settle springs it to the selected tab")
+        let layers = try XCTUnwrap(view.rustPage?.layers(id: "tabs").first?.sublayers)
+        XCTAssertTrue(layers.contains { $0.animation(forKey: "transform.translation.x") is CAKeyframeAnimation })
     }
 
     func testSegmentsBoundsNumericSelectionFromDecodedDocuments() throws {
@@ -706,7 +697,7 @@ final class PagerTests: PagerSwipeTestCase {
         ]
         for (value, expected) in selections {
             set(view, "selection", .double(value))
-            XCTAssertEqual(try selection(view).index, expected, "\(value)")
+            XCTAssertEqual(try segmentSelection(view).index, expected, "\(value)")
         }
     }
 

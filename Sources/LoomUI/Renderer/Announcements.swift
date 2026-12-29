@@ -15,7 +15,9 @@ public struct Announcements {
     public init() {}
 
     public mutating func add(_ text: String) {
-        guard !text.isEmpty else { return }
+        guard !text.contains("\0") else { return }
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, text.utf16.count <= 1024 else { return }
         last = last % 1_000 + 1
         lines = lines.suffix(Self.limit - 1) + [Line(part: .max - last, text: text)]
     }

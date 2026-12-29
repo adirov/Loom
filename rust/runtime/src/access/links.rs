@@ -121,19 +121,30 @@ pub fn text_links(session: &Session<'_>, page: &PageLayout, node: &AccessNode) -
     if kind != Some(Kind::Text) {
         return Ok(Vec::new());
     }
-    let (units, headers, links) = styled(session, page, node.instance, |text, spans, values| {
-        let (headers, links) = (headers(values, spans)?, read(values, spans)?);
-        let units: Vec<u16> = if links.is_empty() { Vec::new() } else { text.encode_utf16().collect() };
-        Ok((units, headers, links))
+    Ok(linked_text(session, page, node)?.1)
+}
+
+pub(super) fn linked_text(
+    session: &Session<'_>,
+    page: &PageLayout,
+    node: &AccessNode,
+) -> Result<(String, Vec<TextLink>)> {
+    let (text, headers, links) = styled(session, page, node.instance, |text, spans, values| {
+        Ok((text, headers(values, spans)?, read(values, spans)?))
     })?;
     if headers.is_empty() && links.is_empty() {
-        return Ok(Vec::new());
+        return Ok((text, Vec::new()));
     }
+    let units: Vec<u16> = if links.is_empty() {
+        Vec::new()
+    } else {
+        text.encode_utf16().collect()
+    };
     let is_answered = answers_link(session, node.instance)?;
     let headers = headers.into_iter().map(|[text, target, _]| TextLink { range: 0..0, text, target, is_answered });
     let links = links.into_iter().filter_map(|Link { range, target }| {
         let text = String::from_utf16_lossy(units.get(range.clone())?);
         Some(TextLink { range, text, target, is_answered })
     });
-    Ok(headers.chain(links).collect())
+    Ok((text, headers.chain(links).collect()))
 }

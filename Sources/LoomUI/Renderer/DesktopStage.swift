@@ -105,9 +105,7 @@ extension Screen: LoomViewSurface {
                       palette: Palette(request.context.theme), libraries: request.context.libraries, trust: request.trust, fallback: request.environment)
         maximumElements = request.context.maximumElements
         painter.nativeControls = request.context.nativeControls
-        startsSourcesOnOpen = false
-        paintsBackground = false
-        keepsTheme = true
+        (startsSourcesOnOpen, paintsBackground, keepsTheme) = (false, false, true)
         painter.spaceInks = { element, gradient, top, height in
             request.gradientSpaces.colors(of: element, gradient: gradient, top: top, height: height)?.compactMap(Ink.init) ?? []
         }
@@ -368,6 +366,15 @@ extension Screen: LoomViewSurface {
         guard glideOwner?.time != nil, let target = glideTarget, target.element === element else { return nil }
         return target.offset
     }
+
+    #if os(Linux) || os(Windows)
+    public func scrollOffsets(of element: Element) -> (shown: CGPoint, goal: CGFloat?)? {
+        guard drawsRustPage, let hostedPage, let offsets = hostedPage.scrollOffsets(of: element) else { return nil }
+        // After waking the host may have already placed a jump for the next frame.
+        return hostedPage.holdsLists || offsets.shown == element.scrollOffset ? offsets : nil
+    }
+    #endif
+
     public func skipNextAppearances() {
         painter.transitions.quiet = true
         #if LOOM_PORTABLE && !os(Android)
@@ -398,7 +405,12 @@ extension Screen: LoomViewSurface {
         endLiveScroll()
     }
 
-    public func shownShaderFrames(of element: Element) -> Int { painter.shownEffectFrames(element) }
+    public func shownShaderFrames(of element: Element) -> Int {
+        #if os(Linux) || os(Windows)
+        if drawsRustPage { return hostedPage?.shownShaderFrames(of: element) ?? 0 }
+        #endif
+        return painter.shownEffectFrames(element)
+    }
     public func elementInspector(in bounds: CGRect, isInteractive: @escaping (Element) -> Bool) -> LoomElementInspector? { elementInspector(bounds: bounds, isInteractive: isInteractive) }
 
     public func pinRows(of source: LoomViewSurface?) { pinRows(to: source as? Screen) }
@@ -1765,7 +1777,9 @@ public final class DesktopStage: LoomWindowSystem {
         }
     }
 
-    private static func isSunk(_ view: LoomHostView) -> Bool { (view.layer?.zPosition ?? 0) < 0 }
+    static func isSunk(_ view: LoomHostView) -> Bool {
+        (view.layer?.zPosition ?? 0) < 0 || ((view as? LoomLayerView)?.hosted.zPosition ?? 0) < 0
+    }
 
     private static func cover(from first: Int, of placed: inout [Placed], with mask: LoomShownMask, on owner: AnyObject, isCut: Bool = false, at origin: CGPoint, scale: CGSize) {
         guard placed.count > first else { return }

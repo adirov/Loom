@@ -67,7 +67,7 @@ The replay driver selects only completed Swift recordings. It stages references 
 
 The project command takes a bundle and an empty host file. Each script writes a length-prefixed core value to that file containing step count, width, height, dark mode, host calls, right-to-left direction and an optional record of scenario translations. Each call carries name, kind, arguments, answer presence, value and optionally the raw mock response for delayed deliveries. For pure calls, the optional final field marks a scripted sequence, the live media clock or a fixed media reply with the strings `sequence`, `clock` and `fixed`. Stdout alternates a framed core command and a framed UTF-8 transcript for each step. Length prefixes are little-endian UInt32. The driver stores this stream in steps.gz. To replay one page, decompress it into the standard input of proof-session BUNDLE project HOSTS. The driver supplies the English strings table for profile pages and Swift grapheme offsets for non-ASCII initials in seeded chat lists.
 
-Rust receives the resolved inputs and mock responses. It executes Session events, matches subscription and await arguments, runs scheduled replies on the script clock and lays out with the portable cell measurer. The layout engine uses two pixels per point. The paint grid uses one. Comparison uses typed slots, element paths with kind, node, frame and scroll geometry, ordered logical paint rows and ordered access rows. Element kind names follow Rust's lowercase variant spelling. Coordinates and paint values retain their original binary64 bits. Device pixels, scene rasters and the host call log are outside these four comparisons.
+Rust receives the resolved inputs and mock responses. It executes Session events, matches subscription and await arguments, runs scheduled replies on the script clock and lays out with the portable cell measurer. The layout engine uses two pixels per point. The paint grid uses one. Comparison uses typed slots, element paths with kind, node, frame and scroll geometry, ordered logical paint rows and ordered access rows. Element kind names follow Rust's lowercase variant spelling. Coordinates and paint values retain their original binary64 bits. Device pixels and scene rasters are outside the comparison. The fifth one is described under Comparing the calls.
 
 The Rust benchmark uses five fresh processes for the same prepared chat list. It calls Page::open and Page::step with the decoded event inputs, checks the scroll offset and samples process RSS immediately after opening. The driver reads the benchmark commands outside timed sections. Raw results go to rust-samples.json beside Swift's samples.json. Scene3D layout can replay through the runtime. Measuring the 3D frame requires a connected scene driver that produces raster pixels.
 
@@ -76,6 +76,20 @@ The Rust benchmark uses five fresh processes for the same prepared chat list. It
 The replay driver starts its Release Swift recorder in `locale` mode on the first unresolved locale query. The process serves batches for the lifetime of the projection. An explicit `--locale-host PATH` or `LOOM_PROOF_LOCALE_HOST` selects another installation of the same service. The host inherits the recorder's locale and time zone.
 
 Each request is one JSON line containing an array of queries. A query is an array beginning with the numeric opcode and followed by its arguments. Strings have an s prefix, signed decimal integers an i prefix and hexadecimal IEEE binary64 bit patterns a d prefix. Record keys, booleans and null use their JSON representations. The reply uses the existing length-prefixed CoreValue encoding. It contains one array of scalar Foundation fields per query, in the same order. The service receives only the arguments supplied by Rust.
+
+## Comparing the calls
+
+The full Rust comparison has a fifth channel, calls. After every step it compares, between the two engines:
+
+* the action and async calls, in order, with name, arguments and count;
+* the events, in order, with name, arguments and the number of action and async calls made before each one in the script;
+* the source subscriptions, with name, arguments and count. Their order within a step is not compared.
+
+Pure functions are left out, and so are theme.scale, theme.components and time.cancelAwaits, which the Swift recorder answers itself. A cancelled await is the call await.cancel with the name and the arguments of the call that was cancelled. A call without a reply is in the list as any other call. A difference doesn't end the script, so the other four channels are still compared.
+
+    python3 -B rust/runtime-proof/check_calls.py ../out/swift/release/loom-runtime-record ../out/rust/release/examples/proof-session
+
+The check records one page in Swift and replays it on changed pages that draw the same: another flag, a lost call or event, a call made twice, two calls or a call and an event swapped, and an await that isn't cancelled. Each has to fail in calls while every frame and drawing stays equal.
 
 ## Keys and the focus
 

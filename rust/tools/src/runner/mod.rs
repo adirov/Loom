@@ -94,7 +94,7 @@ impl Report {
     }
 }
 
-fn test_files(path: &Path) -> Result<Vec<PathBuf>, String> {
+fn test_files(path: &Path, name: &Path) -> Result<Vec<PathBuf>, String> {
     if !path.exists() {
         return Err(format!("file not found: {}", path.display()));
     }
@@ -118,7 +118,7 @@ fn test_files(path: &Path) -> Result<Vec<PathBuf>, String> {
     };
     tests.retain(|p| is_test(p));
     if tests.is_empty() {
-        return Err(format!("no .test.loom files in {}", path.display()));
+        return Err(format!("no .test.loom files in {}", name.display()));
     }
     Ok(tests)
 }
@@ -212,7 +212,11 @@ fn run_file(
             report.0.push(Test {
                 file: e
                     .file
-                    .unwrap_or_else(|| screen.to_string_lossy().into_owned()),
+                    .map(PathBuf::from)
+                    .map(files::report_path)
+                    .unwrap_or(screen)
+                    .to_string_lossy()
+                    .into_owned(),
                 name: format!(
                     "{} did not run, the screen does not compile",
                     file.file_name().unwrap().to_string_lossy()
@@ -248,9 +252,19 @@ pub fn run(
     filter: Option<&str>,
     selected: Option<&str>,
 ) -> Result<Report, String> {
+    run_as(path, path, env, filter, selected)
+}
+
+pub(crate) fn run_as(
+    path: &Path,
+    name: &Path,
+    env: &Environment,
+    filter: Option<&str>,
+    selected: Option<&str>,
+) -> Result<Report, String> {
     let mut report = Report(vec![]);
     let runner = Runner::new(env)?;
-    for file in test_files(path)? {
+    for file in test_files(path, name)? {
         if let Err((line, e)) = run_file(&file, &runner, filter, selected, &mut report) {
             report.0.push(Test {
                 file: file.to_string_lossy().into_owned(),

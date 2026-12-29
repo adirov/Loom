@@ -413,7 +413,7 @@ mod tests {
         fs::create_dir_all(root.join("b")).unwrap();
         fs::write(
             root.join("profile.json"),
-            r#"{"name":"Sample","libraries":[],"modules":{"host:one":"a/same.loom","host:alias":"a/same.loom","host:two":"b/same.loom","host:Case":"b/aux.loom","host:case":"b/aux.loom","host:..":"a/same.loom","host:relative":"relative.loom"}}"#,
+            r#"{"name":"Sample","libraries":[],"modules":{"host:one":"a/same.loom","host:alias":"a/same.loom","host:two":"b/same.loom","host:Case":"b/extra.loom","host:case":"b/extra.loom","host:..":"a/same.loom","host:relative":"relative.loom"}}"#,
         )
         .unwrap();
         fs::write(
@@ -422,7 +422,7 @@ mod tests {
         )
         .unwrap();
         fs::write(root.join("b/same.loom"), "func suffix() = \"雪\"\n").unwrap();
-        fs::write(root.join("b/aux.loom"), "let label = \"Alias\"\n").unwrap();
+        fs::write(root.join("b/extra.loom"), "let label = \"Alias\"\n").unwrap();
         fs::write(
             root.join("local.loom"),
             "import first from \"host:one\"\nfunc message() = first.caption()\n",

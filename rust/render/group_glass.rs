@@ -53,7 +53,7 @@ impl Painter<'_> {
         let place = if zoom == 1. { canvas.t } else { canvas.t.then(scaled(1. / zoom)) };
         let full = |t: Affine| if zoom == 1. { t } else { t.then(scaled(zoom)) };
         let mut count = 0usize;
-        let mut panels = std::array::from_fn::<_, 16, _>(|_| Panel { frame: Frame::default(), radius: 0., path: None });
+        let mut panels = std::array::from_fn::<_, 16, _>(|_| Panel { frame: Frame::default(), radius: 0., stretch: [1.; 2], path: None });
         let mut boxes = [glass::LensBox { frame: [0; 4], radius: 0, stretch: [0; 2] }; 16];
         let mut paths = [None; 16];
         let mut members = Vec::new();
@@ -118,7 +118,7 @@ impl Painter<'_> {
                 return;
             };
             let Some(segmented) = self.is_glass_segment(last, command.element, canvas.alpha) else { return };
-            if !style.lens || style.baked || style.clip || segmented || !t.straight() || (t.a - t.d).abs() >= 1e-6 || t.a <= 0. {
+            if !style.lens || style.baked || style.clip || segmented || !t.straight() {
                 let Some(layout) = self.layout else { return };
                 if !layout.layout.tree.children(command.element).is_empty() {
                     blocked.insert(command.element);
@@ -131,14 +131,13 @@ impl Painter<'_> {
             }
             let Some(slice) = self.scene.commands.get(cursor..last) else { return };
             let Some(panel) = slice.iter().enumerate().find_map(|(offset, c)| match c.step {
-                Step::Fill { shell, .. } => Some(Panel {
-                    frame: t.bounds(shell.frame),
-                    radius: style.radius.unwrap_or(shell.radii[0]) * t.magnitude(),
-                    path: None,
-                }),
+                Step::Fill { shell, .. } => Some(Panel::rounded(
+                    t, shell.frame, style.radius.unwrap_or(shell.radii[0]),
+                )),
                 Step::Path { frame, path, .. } => Some(Panel {
                     frame: t.bounds(self.anchors.frame(cursor + offset, frame)),
                     radius: 0.,
+                    stretch: [1.; 2],
                     path: Some(self.scene.paths.get(path as usize)?.text()?.as_ref()),
                 }),
                 _ => None,
@@ -148,7 +147,7 @@ impl Painter<'_> {
             boxes[count] = glass::LensBox {
                 frame: [panel.frame.x, panel.frame.y, panel.frame.width, panel.frame.height].map(f64::to_bits),
                 radius: panel.radius.to_bits(),
-                stretch: [0; 2],
+                stretch: panel.stretch.map(f64::to_bits),
             };
             paths[count] = panel.path;
             panels[count] = panel;
@@ -209,7 +208,7 @@ impl Painter<'_> {
             let is_drawn = stage(|s| s.frame.items.len()) > slot && lenses.len() == count;
             let union = is_drawn.then(|| {
                 let panes = lenses.iter().zip(&panels).map(|((range, lens), panel)| Pane {
-                    commands: (*range).clone(), frame: panel.frame, radius: panel.radius, path: lens.path.clone(),
+                    commands: (*range).clone(), frame: panel.frame, radius: panel.radius, stretch: panel.stretch, path: lens.path.clone(),
                 });
                 Rc::new(Union { start: at, spacing, style, panes: panes.collect() })
             });

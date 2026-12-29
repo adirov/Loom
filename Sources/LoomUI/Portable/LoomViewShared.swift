@@ -23,6 +23,7 @@ public extension LoomView {
     static var buttonPointer = false
     static var buttonFeedback = false
     static var buttonHoverFallback = true
+    package static var buttonFeedbackFlags: Int { buttonFeedback ? 16384 | (buttonHoverFallback ? 32768 : 0) : 0 }
     static var allowsPressScaling = true
     static var showsRedraws = LoomRedrawMarks.shownAtStart { didSet { if showsRedraws != oldValue { LoomRedrawMarks.show(showsRedraws) } } }
     static var glideActive: Bool { LoomTraceClock.glideActive }

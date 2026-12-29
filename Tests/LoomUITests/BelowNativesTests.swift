@@ -61,6 +61,13 @@ final class BelowNativesTests: LoomUITestCase {
         XCTAssertLessThan(belowZ, view.content.zPosition)
     }
 
+    func testHostedLayerDepthSinksItsView() {
+        let view = LoomLayerView(SimpleLayer())
+        XCTAssertFalse(DesktopStage.isSunk(view))
+        view.hosted.zPosition = -1
+        XCTAssertTrue(DesktopStage.isSunk(view))
+    }
+
     func testTheBelowPlaneDrawsUnderASubviewTheHostAttachedAboveTheDocument() throws {
         let view = try makeView("""
         ZStack(alignment: .topLeading) {

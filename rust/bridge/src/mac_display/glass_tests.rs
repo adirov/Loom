@@ -241,11 +241,37 @@ fn a_held_or_pinned_row_stays_in_the_content_of_its_mask() {
         let nodes = &state.previous.nodes;
         assert_eq!(nodes.iter().filter(|(_, node)| matches!(node.style.kind, HELD | PINNED)).count(), holders);
         let mask = &nodes.iter().find(|(_, node)| node.style.kind == 19).unwrap().1;
-        assert_eq!((mask.style.args[0], mask.children.len()), (3., 4), "{holders} {held:?}");
+        if page == pinned {
+            assert_eq!((mask.style.args[0], mask.children.len()), (1., 2));
+            let content = &nodes.iter().find(|(id, _)| *id == mask.children[0]).unwrap().1;
+            assert_eq!(content.style.kind, PIN_SCROLL);
+            assert_eq!(content.children, nodes.iter().filter(|(_, n)| n.style.kind == PINNED).map(|(id, _)| *id).collect::<Vec<_>>());
+        } else {
+            assert_eq!((mask.style.args[0], mask.children.len()), (3., 4), "{holders} {held:?}");
+        }
         drop(state);
         assert!(crate::free(id));
     }
     assert!(crate::free(plain) && crate::free(pinned));
+}
+
+#[test]
+fn pins_in_a_stencil_scroll_separately_from_its_content() {
+    let tree = collected(crate::page::motion_tests::hosted(test_page(r##"
+        ZStack {
+            Rect().fill("#dddddd").frame(width: 80, height: 40).rowPin(id: "a", from: 0, line: 0)
+        }.mask {
+            Rect().fill("#000000").frame(width: 60, height: 40).rowPin(id: "b", from: 1, line: 0)
+        }
+    "##)));
+    let node = |id| &tree.nodes.iter().find(|n| n.0 == id).unwrap().1;
+    let mask = &tree.nodes.iter().find(|(_, n)| n.style.kind == 19).unwrap().1;
+    assert_eq!((mask.style.args[0], mask.children.len()), (1., 2));
+    for &id in &mask.children {
+        assert_eq!(node(id).style.kind, PIN_SCROLL);
+        assert_eq!(node(id).children.len(), 1);
+        assert_eq!(node(node(id).children[0]).style.kind, PINNED);
+    }
 }
 
 #[test]
@@ -306,4 +332,23 @@ fn row_pin_layers_cover_their_own_boxes_in_page_coordinates() {
     }.fillWidth().fillHeight()"##);
     let pins = tree.nodes.iter().filter(|(_, n)| n.style.kind == PINNED).map(|(_, n)| n.style.frame).collect::<Vec<_>>();
     assert_eq!(pins, [[12., 0., 36., 36.], [125., 0., 110., 24.]]);
+}
+
+#[test]
+fn inactive_motion_tracks_keep_the_interactive_panes_in_one_blending_group() {
+    let tree = collect(r#"
+        ZStack(alignment: .topLeading) {
+            for m in [["id": "clip", "x": 0, "w": 40], ["id": "field", "x": 46, "w": 120], ["id": "voice", "x": 172, "w": 40]] key m.id {
+                ZStack {}.frame(width: m.w, height: 40).glass(radius: 20, interactive: true)
+                    .margin(leading: m.x).id(m.id)
+                    .keyframes(scale: [], x: [], y: [], opacity: [], duration: 0, curve: "linear")
+            }
+            ZStack {}.frame(width: 40, height: 40).glass(radius: 20).keyframes(scale: [1, 2], duration: 1)
+        }.frame(width: 212, height: 40).glassGroup(spacing: 5)
+    "#);
+    let groups = tree.nodes.iter().filter(|(_, n)| n.style.kind == GLASS_GROUP).collect::<Vec<_>>();
+    assert_eq!(groups.len(), 1);
+    let group = &groups[0].1;
+    assert_eq!(group.style.args[0], 5.);
+    assert_eq!(group.children.len(), 3);
 }

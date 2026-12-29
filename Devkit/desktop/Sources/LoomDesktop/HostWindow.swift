@@ -52,7 +52,7 @@ final class HostWindow: LoomRenderWindow {
         return workArea.isEmpty ? nil : workArea.insetBy(dx: workArea.width * hidden, dy: workArea.height * hidden)
     }
     fileprivate func rescale() {
-        if !floats, !isBorderless { interfaceScale = LoomInterfaceScale(percent: Desktop.percent, backing: 1, display: workArea.size).factor }
+        if !floats { interfaceScale = LoomInterfaceScale(percent: Desktop.percent, backing: 1, display: workArea.size).factor }
     }
     func retitle(_ title: String) { Desktop.retitle(title) }
     func shield(_ isShielded: Bool) { Desktop.shield(isShielded) }

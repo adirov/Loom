@@ -164,13 +164,7 @@ private struct Reader: LoomAccessibilityReader {
     func readsParts(of e: Element) -> Bool { true }
     func shownChoice(_ e: Element) -> Bool { e.style.value != 0 }
     func shownStep(_ e: Element, count: Int) -> Int { LoomStepSliderGeometry.index(of: e.style.value, count: count) }
-    func shownChart(_ e: Element) -> ChartAccessibility {
-        switch e.kind {
-        case .chartPreview: return ChartAccessibility(range: ChartRange.parse(e.style.chartRange))
-        case .chartLegend: return ChartAccessibility(names: ChartLegendLayout.titles(from: e.style.series))
-        default: return ChartAccessibility(options: ChartOptions.parse(e.style.chartOptions), type: ChartType.parse(e.style.chartType), seriesCount: nil)
-        }
-    }
+    func shownChart(_ e: Element) -> ChartAccessibility { ChartAccessibility(unmounted: e) }
     func fieldValue(_ e: Element) -> String? { e.style.secure ? nil : e.style.text }
 }
 
@@ -244,7 +238,12 @@ struct Snapshot {
                     guard let index = loop.reorderIndex(of: moved), let range = loop.movableRange(around: index, reach: 1) else { return nil }
                     return ReorderMove.actions(from: index, in: range, horizontal: moved.layoutChildren.first?.layoutParent?.rowLineIsHorizontal == true) { runtime.environment?.localized($0) }
                 }
-                let offered = waits ? [] : LoomAccessibilityActions(for: e, moves: moves ?? [], charts: []).names.map(string)
+                let charts: [(name: String, step: ChartAccessibility.Step)] = switch e.kind {
+                case .chartPreview where !e.style.disabled: ChartAccessibility.previewSteps(zoomed: false) { runtime.environment?.localized($0) }
+                case .chartLegend where !e.style.disabled: ChartAccessibility.seriesSteps(ChartData.parse(x: .null, series: e.style.series, includeValues: false).series)
+                default: []
+                }
+                let offered = waits ? [] : LoomAccessibilityActions(for: e, moves: moves ?? [], charts: charts).names.map(string)
                 for (name, data) in [
                     ("parent", parent), ("role", string(String(describing: spoken.state ?? role))), ("label", string(spoken.label)),
                     ("value", spoken.value.map(string) ?? "n"), ("number", spoken.number.map(bits) ?? "n"), ("on", spoken.isOn.map { value(.bool($0)) } ?? "n"),

@@ -174,7 +174,10 @@ pub(super) fn airborne(batch: &mut Batch<'_>, frame: RuntimeFrame<'_>, t: Affine
         posed(batch, [0.; 2], t, batch.pose.alpha, |batch, place, alpha| {
             let (mut painter, mut canvas) = Painter::new(frame, scene, place, alpha)?;
             canvas.flat = batch.pose.flat;
-            painter.walk(batch, scene.body() - scene.airborne..scene.body(), canvas)
+            let outer = std::mem::replace(&mut batch.exit_space, place);
+            let result = super::exit_groups::walk(batch, scene, scene.body() - scene.airborne..scene.body(), canvas.alpha, |batch, range| painter.walk(batch, range, canvas));
+            batch.exit_space = outer;
+            result
         })?;
     }
     if batch.hosted_depth == 0 && !batch.airborne.is_empty() {
@@ -1594,11 +1597,17 @@ impl Painter<'_> {
             host::soft::loom_blur_begin();
         }
         let (before, layer) = (batch.sources.len(), batch.marks.here());
+        let command = batch.marks.found.last().filter(|_| batch.marks.depth > 0 && batch.hosted_depth == 0 && !self.scene.exits.sources.is_empty()).map(|mark| mark.0);
         let result = self.posed(batch, range, canvas, look);
         if look.blur > 0. {
             super::exit_groups::preserve(&mut batch.sources[before..]);
             let transform = look.deep.map_or(canvas.t, |tilt| tilt.flat);
-            Marks::close_layer(batch, layer, |batch| super::exit_groups::end_blur(batch, (look.blur * transform.magnitude()) as f32));
+            let sigma = (look.blur * transform.magnitude()) as f32;
+            let moves = self.layout.is_some_and(|layout| layout.moves_blur(look.own));
+            Marks::close_layer(batch, layer, |batch| match command {
+                Some(command) => super::exit_groups::end_held_blur(batch, sigma, command, moves),
+                None => super::exit_groups::end_blur(batch, sigma),
+            });
             self.blurs -= 1;
         }
         result
@@ -2134,7 +2143,7 @@ impl Painter<'_> {
             let [x, y, w, h] = pass.within;
             host::soft::loom_effect_pass(pass.radius[0], pass.radius[1], pass.flags, x, y, w, h);
         }
-        let _ = Marks::close_layer(batch, layer, |_| host::soft::loom_effect_end(
+        let shown = Marks::close_layer(batch, layer, |_| host::soft::loom_effect_end(
             code,
             seconds,
             area.x as f32,
@@ -2146,6 +2155,9 @@ impl Painter<'_> {
             starts.as_slice().into(),
             columns,
         ));
+        if shown && result.is_ok() && let Some(frames) = self.layout.and_then(|page| self.scene.effect_frames(page, owner)) {
+            batch.effect_frames.push(frames.clone());
+        }
         result
     }
 

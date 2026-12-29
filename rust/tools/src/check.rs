@@ -9,21 +9,6 @@ use std::{
 pub(crate) mod localization;
 use crate::repair::{Change, Findings, Fix, repair};
 
-pub(crate) fn report_path(path: PathBuf) -> PathBuf {
-    if cfg!(target_os = "macos")
-        && let Some(text) = path.to_str()
-    {
-        let short = crate::files::shown_path(text);
-        if !short.is_ascii() {
-            return loom_strings::macos_file_name(short).into();
-        }
-        if short != text {
-            return short.into();
-        }
-    }
-    path
-}
-
 #[derive(Clone, Debug)]
 struct Issue {
     file: PathBuf,
@@ -52,7 +37,7 @@ impl Issue {
             file: error
                 .file
                 .map(PathBuf::from)
-                .map(report_path)
+                .map(crate::files::report_path)
                 .unwrap_or_else(|| file.into()),
             severity,
             message: error.message,
@@ -360,6 +345,10 @@ fn is_sidecar(path: &Path) -> bool {
     })
 }
 
+fn sidecar_screen(path: &Path) -> PathBuf {
+    path.with_extension("").with_extension("loom")
+}
+
 pub fn input_files(path: &Path) -> Result<Vec<PathBuf>, String> {
     if path.is_file() {
         let mut found = vec![path.to_owned()];
@@ -478,7 +467,7 @@ impl Environment {
         }
         let is_mock = is_sidecar(file);
         let screen = if is_mock {
-            file.with_extension("").with_extension("loom")
+            sidecar_screen(file)
         } else {
             file.into()
         };
@@ -617,12 +606,24 @@ impl Environment {
     ) -> Result<Report, String> {
         let all = paths.iter().map(PathBuf::as_path).collect();
         let mut report = Report::default();
+        let mut ordered;
         let mut remaining = paths;
+        if fix && paths.len() > 1 && paths.iter().any(|p| is_sidecar(p)) {
+            ordered = paths.to_vec();
+            ordered.sort_by_cached_key(|path| {
+                if is_sidecar(path) {
+                    (sidecar_screen(path), true)
+                } else {
+                    (path.clone(), false)
+                }
+            });
+            remaining = &ordered;
+        }
         while let Some(file) = remaining.first() {
             let end = remaining
                 .iter()
                 .skip(1)
-                .position(|p| !is_sidecar(p))
+                .position(|p| !is_sidecar(p) || (fix && sidecar_screen(p) != *file))
                 .map_or(remaining.len(), |i| i + 1);
             let (group, rest) = remaining.split_at(end);
             remaining = rest;

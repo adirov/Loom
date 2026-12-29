@@ -127,9 +127,14 @@ public extension LoomView {
         return (flight.shown, LoomScrollNavigationPlan.flightRemaining(end: flight.end, now: LoomHostMotion.now()))
     }
 
-    func visualScrollOffset(of element: Element) -> CGPoint { element.scrollOffset }
+    func visualScrollOffset(of element: Element) -> CGPoint {
+        surface.scrollOffsets(of: element)?.shown ?? element.scrollOffset
+    }
+
     func restingScrollOffset(of element: Element) -> CGFloat {
-        guard let index = scrolling.index(of: element), scrolling.moves[index].flight.shown == element.scrollOffset.y else { return element.scrollOffset.y }
+        let offsets = surface.scrollOffsets(of: element), shown = offsets?.shown.y ?? element.scrollOffset.y
+        if let goal = offsets?.goal { return goal }
+        guard let index = scrolling.index(of: element), scrolling.moves[index].flight.shown == shown else { return shown }
         return scrolling.moves[index].flight.to
     }
 
@@ -166,7 +171,11 @@ public extension LoomView {
         notifyGestureObservers(element, started: started, gesture: gesture)
     }
 
-    @_spi(LoomDesktop) var followsScroll: Bool { renderedTextState != nil || !mounted.isEmpty || !mountedLayers.isEmpty || !scrollObservers.entries.isEmpty }
+    @_spi(LoomDesktop) var followsScroll: Bool {
+        if renderedTextState != nil || !mounted.isEmpty || !mountedLayers.isEmpty || !scrollObservers.entries.isEmpty { return true }
+        let kinds = slots != nil || hostedLayers != nil ? runtime.document.memoized("kinds") { Set(runtime.document.nodes.map(\.kind)) } : []
+        return kinds.contains(.media) || !nativeKinds.isDisjoint(with: kinds)
+    }
 
     func advanceScrolling() {
         advanceMoves()

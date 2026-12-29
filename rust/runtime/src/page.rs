@@ -23,7 +23,7 @@ use crate::{
         tree::Kind,
     },
     model::{Frame, SlotId, Trust},
-    session::{Event, HostRows, Input, OpenError, Session},
+    session::{Event, HostRows, Input, OpenError, PendingAnimation, Session},
     values::{Error, Result},
 };
 use std::hash::{Hash, Hasher};
@@ -39,8 +39,15 @@ pub enum ContextMenu {
     Hit(crate::controls::hit::Hit),
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ButtonFeedback {
+    pub enabled: bool,
+    pub hover: bool,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Surface {
+    pub button_feedback: ButtonFeedback,
     pub viewport: Size,
     pub now: f64,
     pub reduces_motion: bool,
@@ -108,6 +115,8 @@ pub struct Scroll {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum AccessAction {
     Press,
+    Menu(Option<usize>),
+    SetSlider(f64),
     Increment,
     Decrement,
     Named(u32),
@@ -227,7 +236,7 @@ pub struct Page<'doc> {
     reports_edits: bool,
     host_changed: bool,
     pending_environment: bool,
-    host_animation: Option<loom_motion::Curve>,
+    host_animation: Option<PendingAnimation>,
     host_timers: bool,
     looks_ahead: bool,
     loop_pause: LoopPause,
@@ -615,9 +624,10 @@ impl<'doc> Page<'doc> {
         let answer = catch_unwind(AssertUnwindSafe(|| run(&mut self.session)));
         if self.session.revision() != before {
             self.host_changed = true;
-            let asked = self.session.animation();
-            if asked.is_some_and(|asked| self.host_animation.is_none_or(|kept| asked.duration > kept.duration)) {
-                self.host_animation = asked;
+            if let Some(asked) = self.session.pending_animation()
+                && self.host_animation.is_none_or(|kept| asked.curve.duration > kept.curve.duration)
+            {
+                self.host_animation = Some(asked);
             }
             if let Some((captured, state)) = held {
                 state.controls.rebind(captured, &mut self.session);
@@ -649,6 +659,7 @@ impl<'doc> Page<'doc> {
             let at = self.layout.mounted_instance(key)?;
             Some(self.layout.element_origin(self.layout.element(at as usize)?))
         })?;
+        self.layout.redraw();
         self.host_changed = true;
         Some(event)
     }
@@ -681,9 +692,11 @@ impl<'doc> Page<'doc> {
         if changed && !self.display.skip_field_labels {
             self.display.append_field_labels(&self.layout, &self.session)?;
         }
+        if let Some(scene) = self.display.drawing_mut() { scene.session_id = self.session_id; }
         if !self.display.is_complete() {
             return Err(Error::Limit("display layers"));
         }
+        self.refresh_needed_host_texts();
         Ok(())
     }
 
@@ -709,7 +722,9 @@ impl<'doc> Page<'doc> {
             (host.range.end <= count && (range != host.range || retained != host.retained))
                 .then(|| Event::RowsWith(item.identity, host.range.clone(), &host.retained))
         }).collect::<Vec<_>>();
+        let animation = self.session.pending_animation();
         self.session.step(&windows)?;
+        self.session.keep_animation(animation);
         if self.layout.element(0).is_none() {
             self.layout.learn(&mut self.session)?;
             self.layout.sync(&self.session)?;
@@ -754,6 +769,7 @@ impl<'doc> Page<'doc> {
             if same && state.offset.x == x && state.offset.y == y && (!pager ||
                 (state.pager_shown == shown as i32 && state.pager_keep == keep as i32 && state.pager_offset == offset
                     && state.reveal_from.to_bits() == reveal.to_bits() && state.pager_shift == 0.)) { continue }
+            self.host_changed = true;
             state.offset.x = x;
             state.offset.y = y;
             if pager {
@@ -821,16 +837,162 @@ impl<'doc> Page<'doc> {
         Ok(())
     }
 
+    pub fn set_host_heights(&mut self, heights: Vec<(u32, Vec<f64>)>) {
+        if self.layout.host_heights != heights {
+            self.layout.host_heights = heights;
+            self.host_changed = true;
+        }
+    }
+
     pub fn set_host_rows(&mut self, rows: Vec<HostRows>) {
         self.host_changed |= self.layout.set_host_rows(rows);
     }
 
-    pub fn set_host_texts(&mut self, names: &[&str]) {
-        let current = &mut self.layout.host_texts;
-        if current.len() != names.len() || names.iter().any(|name| !current.contains(*name)) {
-            *current = names.iter().map(|name| (*name).to_owned()).collect();
+    pub fn session(&self) -> &Session<'doc> {
+        &self.session
+    }
+
+    pub fn set_host_texts(&mut self, names: &[&str]) -> Vec<u32> {
+        let current = &self.layout.host_texts;
+        if current.len() == names.len() && names.iter().all(|name| current.contains(*name)) {
+            return Vec::new();
+        }
+        let next: std::collections::HashSet<String> = names.iter().map(|name| (*name).to_owned()).collect();
+        let old = std::mem::take(&mut self.layout.host_texts);
+        let affected = self
+            .layout
+            .invalidate_host_texts(&self.session, |name| old.contains(name) != next.contains(name));
+        self.layout.host_texts = next;
+        self.layout.host_text_layouts.retain_names(&self.layout.host_texts);
+        self.resources += 1;
+        self.host_changed = true;
+        self.refresh_needed_host_texts();
+        affected
+    }
+
+    pub fn put_host_text_layouts(
+        &mut self,
+        entries: Vec<(String, i64, crate::layout::host_text::HostTextEntry)>,
+    ) -> Vec<u32> {
+        if entries.is_empty() {
+            return Vec::new();
+        }
+        let mut names = std::collections::HashSet::with_capacity(entries.len());
+        let mut replaced = false;
+        for (name, generation, entry) in entries {
+            names.insert(name.clone());
+            replaced |= self.layout.host_text_layouts.insert(name, generation, entry);
+        }
+        let affected = self.layout.invalidate_host_texts(&self.session, |name| names.contains(name));
+        if replaced {
             self.resources += 1;
-            self.host_changed = true;
+        }
+        self.host_changed = true;
+        self.refresh_needed_host_texts();
+        affected
+    }
+
+    pub fn drop_host_texts(&mut self, names: &[&str]) -> Vec<u32> {
+        let mut removed = false;
+        for &name in names {
+            removed |= self.layout.host_text_layouts.remove(name);
+        }
+        if !removed {
+            return Vec::new();
+        }
+        let affected = self.layout.invalidate_host_texts(&self.session, |name| names.contains(&name));
+        self.resources += 1;
+        self.host_changed = true;
+        self.refresh_needed_host_texts();
+        affected
+    }
+
+    pub fn clear_host_text_layouts(&mut self) -> Vec<u32> {
+        if !self.layout.host_text_layouts.clear() {
+            return Vec::new();
+        }
+        let affected = self.layout.invalidate_host_texts(&self.session, |_| true);
+        self.resources += 1;
+        self.host_changed = true;
+        self.refresh_needed_host_texts();
+        affected
+    }
+
+    pub fn needed_host_texts(&self) -> &[(String, i64)] {
+        &self.layout.needed_host_texts
+    }
+
+    pub fn refresh_needed_host_texts(&mut self) {
+        self.layout.needed_host_texts.clear();
+        if self.layout.host_texts.is_empty() {
+            return;
+        }
+        let instances = self.session.instances();
+        let properties = self.session.properties();
+        let values = self.session.values();
+        let host_texts = &self.layout.host_texts;
+        let cache = &mut self.layout.host_text_layouts;
+        let limit = cache.limit();
+        let needed = &mut self.layout.needed_host_texts;
+        let mut seen = std::collections::HashSet::new();
+        let mut visit = |instance: u32| {
+            let Some(item) = instances.get(instance as usize) else {
+                return;
+            };
+            if item.kind != crate::layout::tree::Kind::Text as u8 {
+                return;
+            }
+            let Some(props) = item.properties.slice(properties) else {
+                return;
+            };
+            if crate::controls::field_capture::uses_host_text(item.kind, props, values).unwrap_or(false) {
+                return;
+            }
+            let Some((name, generation)) = crate::layout::host_text::host_text_ref(props, values) else {
+                return;
+            };
+            if !host_texts.contains(name) || !seen.insert((name, generation)) {
+                return;
+            }
+            if !cache.touch(name, generation) && seen.len() <= limit {
+                needed.push((name.to_owned(), generation));
+            }
+        };
+        if let Some(scene) = self.display.drawing() {
+            let mut hidden_until = 0usize;
+            for (at, cmd) in scene.commands.iter().enumerate() {
+                match cmd.step {
+                    crate::display::Step::Group {
+                        effect: crate::display::Effect::Opacity(by),
+                        end,
+                    } if by <= 0.001 => {
+                        hidden_until = hidden_until.max(end as usize);
+                    }
+                    crate::display::Step::Content(crate::display::Op::Text { .. }) if at >= hidden_until => {
+                        visit(cmd.instance);
+                    }
+                    _ => {}
+                }
+            }
+        } else {
+            for (i, layer) in self.display.layers.iter().enumerate() {
+                if layer.opacity <= 0.001 {
+                    continue;
+                }
+                let end = self
+                    .display
+                    .layers
+                    .get(i + 1)
+                    .map_or(self.display.ops.len(), |next| next.ops as usize);
+                if self
+                    .display
+                    .ops
+                    .get(layer.ops as usize..end)
+                    .is_some_and(|ops| ops.iter().any(|op| matches!(op, crate::display::Op::Text { .. })))
+                {
+                    visit(layer.instance);
+                }
+            }
         }
     }
 
@@ -845,6 +1007,18 @@ impl<'doc> Page<'doc> {
 
     pub fn held_swipe(&self) -> Option<crate::controls::swipe::Held> {
         self.interaction.as_ref()?.controls.held_swipe()
+    }
+
+    pub fn begin_host_list_moves(&mut self, lists: &[u32]) {
+        for &at in lists {
+            if let Some(list) = self.layout.element(at as usize) {
+                self.layout.row_moves.hosted.push(self.layout.view(list));
+            }
+        }
+    }
+
+    pub fn end_host_list_moves(&mut self) {
+        self.layout.row_moves.hosted.clear();
     }
 
     pub fn follow_row_moves(&mut self, fades: bool, backdrop: Option<&str>) {
@@ -911,6 +1085,18 @@ impl<'doc> Page<'doc> {
     pub fn glide_owner(&self) -> Option<(crate::identity::InstanceId, u32)> {
         let id = self.interaction.as_ref()?.controls.glide_owner()?;
         Some((id, self.layout.mounted_instance(id)?))
+    }
+
+    pub fn scroll_offsets(&self, id: InstanceId) -> Option<(crate::layout::tree::Point, Option<f64>)> {
+        let e = self.layout.live(id)?;
+        let tree = &self.layout.layout.tree;
+        let shown = tree.offset(e);
+        let goal = match tree.n(e).kind {
+            Kind::Scroll => self.layout.reveal_goal(id, shown.y),
+            Kind::HScroll | Kind::TokenField => None,
+            _ => return None,
+        };
+        Some((shown, goal))
     }
 
     pub fn host_token_edit(&mut self, field: crate::identity::InstanceId, text: &str) -> Option<()> {
@@ -1059,11 +1245,17 @@ impl<'doc> Page<'doc> {
     }
 
     pub fn told(&mut self, host: &impl AccessHost, area: crate::model::Frame, text: &mut impl TextHost) -> Result<Option<Vec<access::Told>>> {
+        Ok(self.told_nodes(host, area, text, None)?.map(|(_, rows)| rows))
+    }
+
+    pub fn told_nodes(&mut self, host: &impl AccessHost, area: Frame, text: &mut impl TextHost, target: Option<u32>) -> Result<Option<(Vec<AccessNode>, Vec<access::Told>)>> {
         self.sync_controls()?;
-        let nodes = self.access_rows(host, true)?;
+        let mut nodes = self.access_rows(host, true)?;
+        if let Some(instance) = target { nodes.retain(|n| n.instance == instance); }
         let Some(state) = &self.interaction else { return Ok(None) };
         let places = ToldView { view: &state.view, area };
-        access::Teller { session: &self.session, layout: &self.layout, scene: self.display.drawing(), places, host }.tell(&nodes, text)
+        let Some(rows) = (access::Teller { session: &self.session, layout: &self.layout, scene: self.display.drawing(), places, host }).tell(&nodes, text)? else { return Ok(None) };
+        Ok(Some((nodes, rows)))
     }
 
     pub fn follow_told(&mut self, identity: u64, part: Option<u32>, name: Option<u32>, host: &mut (impl TextHost + AccessHost)) -> Result<bool> {
@@ -1099,7 +1291,7 @@ impl<'doc> Page<'doc> {
         self.act_on_told(nodes, row, action, now, host)
     }
 
-    fn act_on_told(&mut self, nodes: Vec<AccessNode>, row: usize, action: AccessAction, now: f64, host: &mut (impl TextHost + AccessHost)) -> Result<bool> {
+    pub fn act_on_told(&mut self, nodes: Vec<AccessNode>, row: usize, action: AccessAction, now: f64, host: &mut (impl TextHost + AccessHost)) -> Result<bool> {
         let kept = std::mem::replace(&mut self.access, nodes);
         let previous = std::mem::replace(&mut self.surface.now, now);
         let follows = self.accessibility_action(self.revision, row as u32, action, Tap::default(), host);
@@ -1279,10 +1471,12 @@ impl<'doc> Page<'doc> {
         };
         let on_control = matches!(
             action,
-            AccessAction::Press | AccessAction::Increment | AccessAction::Decrement | AccessAction::ScrollTo(_) | AccessAction::Link(_) | AccessAction::Segment(_)
+            AccessAction::Press | AccessAction::Menu(_) | AccessAction::SetSlider(_) | AccessAction::Increment | AccessAction::Decrement | AccessAction::ScrollTo(_) | AccessAction::Link(_) | AccessAction::Segment(_)
                 | AccessAction::StepField(..) | AccessAction::SetField(..) | AccessAction::Token(_)
         );
-        if revision != self.revision || on_control && !node.enabled {
+        let permitted_tap = action == AccessAction::Press && self.session.trust() != Trust::App
+            && access::allowed(&self.session, node)?.has(access::Allowed::PRESS);
+        if revision != self.revision || on_control && !node.enabled && !permitted_tap {
             return Ok(false);
         }
         let instance = node.instance;
@@ -1311,7 +1505,7 @@ impl<'doc> Page<'doc> {
                 .targets
                 .get(instance as usize)
                 .ok_or(Error::InvalidReference)?;
-            if on_control && target.control.disabled || target.control.busy {
+            if on_control && target.control.disabled && !permitted_tap || target.control.busy {
                 return Ok(false);
             }
             let pressed = Change::Activate { instance, local: Some(tap.local) };
@@ -1331,15 +1525,31 @@ impl<'doc> Page<'doc> {
                 }
             }
             if let AccessAction::Chart(index) = action {
-                change = if access::can_adjust(&self.session, instance)? {
-                    self.layout.chart_step(&self.session, instance, index as usize)?
-                } else {
-                    None
-                };
-                if change.is_none() {
+                if !access::can_adjust(&self.session, instance)? {
                     return Ok(false);
                 }
+                change = match self.layout.chart_step(&self.session, instance, index as usize)? {
+                    Some(crate::controls::charts::ChartStep::Change(change)) => Some(change),
+                    Some(crate::controls::charts::ChartStep::Page(_)) => None,
+                    None => return Ok(false),
+                };
             }
+            let slider = match action {
+                AccessAction::SetSlider(value) => state.actions.slider_value(&self.session, instance, target.control.kind, value)?,
+                _ => None,
+            };
+            let menu = if let AccessAction::Menu(segment) = action {
+                let mut owner = instance;
+                loop {
+                    let item = scene.targets.get(owner as usize).ok_or(Error::InvalidReference)?;
+                    if item.control.disabled || item.control.busy { return Ok(false); }
+                    if let Some(action) = item.on_menu {
+                        break Some(Change::ContextMenu { instance: owner, action, local: tap.local, window: tap.window, segment });
+                    }
+                    let Some(parent) = self.session.instances()[owner as usize].parent else { return Ok(false); };
+                    owner = parent;
+                }
+            } else { None };
             let captured = state.controls.capture(&mut self.session);
             let mut dispatch = |change| {
                 state.actions.dispatch_accessibility(
@@ -1365,6 +1575,14 @@ impl<'doc> Page<'doc> {
                 _ if !node.has_actions() => Ok(false),
                 _ if let Some(target) = link => state.actions.follow_link(&mut self.session, instance, target).map(|()| true),
                 AccessAction::Press => dispatch(pressed),
+                AccessAction::Menu(_) => dispatch(menu.ok_or(Error::InvalidReference)?),
+                AccessAction::SetSlider(_) => {
+                    match slider {
+                        Some(Input::Int(index)) => dispatch(Change::Pick { instance, index: index as usize }),
+                        Some(Input::Double(value)) => dispatch(Change::Slider { instance, value }),
+                        _ => Ok(false),
+                    }
+                }
                 AccessAction::Increment => dispatch(Change::Adjust {
                     instance,
                     direction: 1,
@@ -1607,14 +1825,61 @@ impl<'doc> Page<'doc> {
         self.layout.instance(element)
     }
 
+    pub fn pin_scroll(&self) -> Option<&crate::display::PinScroll> {
+        self.layout.pin_scroll.as_deref()
+    }
+
+    pub fn track_pins(&mut self, spans: &[(InstanceId, f64, crate::display::PinSpan)], offset: f64, scale: f64) -> Result<Option<Box<crate::display::PinScroll>>> {
+        let mut plan = crate::display::PinScroll::plan(spans, offset, scale).ok_or(Error::InvalidReference)?;
+        plan.shape = self.layout.shape();
+        self.sync_controls()?;
+        let view = &mut self.interaction.as_mut().ok_or(Error::PageFault)?.view;
+        view.position_pins(&self.session, &self.layout, plan.positions().collect())?;
+        view.pin_offset = plan.offset;
+        if self.layout.limits.draws_pins {
+            let changed = self.layout.place_pins(&plan.local);
+            let previous = self.layout.pin_scroll.as_deref();
+            if changed || previous.is_none_or(|old| old.fixed != plan.fixed) {
+                self.layout.redraw();
+                self.host_changed = true;
+            } else if previous.is_some_and(|old| old.offset != plan.offset) && plan.local.len() > plan.fixed.len() {
+                self.slide_pin_groups(plan.offset);
+            }
+        }
+        Ok(self.layout.pin_scroll.replace(Box::new(plan)))
+    }
+
+    pub fn slide_pins(&mut self, offset: f64) -> bool {
+        let shape = self.layout.shape();
+        let Some(plan) = self.layout.pin_scroll.as_mut().filter(|p| p.shape == shape) else { return false };
+        let previous = plan.offset;
+        if !plan.slide(offset) { return false; }
+        if previous != plan.offset {
+            if let Some(input) = &mut self.interaction { input.view.pin_offset = plan.offset; }
+            if self.layout.limits.draws_pins && plan.local.len() > plan.fixed.len() {
+                let y = plan.offset;
+                self.slide_pin_groups(y);
+            }
+        }
+        true
+    }
+
+    fn slide_pin_groups(&mut self, offset: f64) {
+        if !self.display.drawing_mut().is_some_and(|scene| scene.scroll_pins(offset)) { self.layout.redraw(); }
+        self.host_changed = true;
+    }
+
     pub fn position_pins(&mut self, pins: std::collections::HashMap<crate::identity::InstanceId, f64>) -> Result<()> {
+        self.layout.pin_scroll = None;
         if pins.len() > crate::values::COLLECTION_LIMIT || pins.values().any(|shift| !shift.is_finite()) { return Err(Error::InvalidReference) }
         self.sync_controls()?;
         if self.layout.limits.draws_pins && self.layout.place_pins(&pins) && self.display.drawing().is_some() {
             self.layout.redraw();
             self.host_changed = true;
         }
-        self.interaction.as_mut().ok_or(Error::PageFault)?.view.position_pins(&self.session, &self.layout, pins)
+        let view = &mut self.interaction.as_mut().ok_or(Error::PageFault)?.view;
+        view.pin_offset = 0.;
+        view.position_pins(&self.session, &self.layout, pins.into_iter().map(|(id, y)| (id, crate::display::PinPosition::Viewport(y))).collect())
     }
 
     pub fn mark_text(&mut self, marked: Option<(crate::identity::InstanceId, crate::layout::page::MarkedText)>) {
@@ -1632,6 +1897,11 @@ impl<'doc> Page<'doc> {
             self.show_rows_again();
         }
         Ok(())
+    }
+
+    pub fn moves_itself(&mut self, id: InstanceId) -> bool {
+        self.layout.ensure_by_identity();
+        self.layout.live(id).is_some_and(|e| self.layout.movers.displaces(e))
     }
 
     pub fn slide_rows(&mut self, slides: impl IntoIterator<Item = (crate::identity::InstanceId, crate::display::RowSlide)>) {
@@ -1670,7 +1940,7 @@ impl<'doc> Page<'doc> {
         Ok(is_uncovered)
     }
 
-    fn show_rows_again(&mut self) {
+    pub fn show_rows_again(&mut self) {
         self.layout.redraw();
         self.host_changed = true;
     }
@@ -1703,6 +1973,10 @@ impl<'doc> Page<'doc> {
 
     pub fn shown_opacity(&self, id: crate::identity::InstanceId, time: f64) -> Option<f64> {
         self.layout.shown_opacity(id, time)
+    }
+
+    pub fn shown_shader_frames(&self, id: crate::identity::InstanceId) -> u64 {
+        self.display.drawing().map_or(0, |scene| scene.shown_shader_frames(id))
     }
 
     pub fn original_pin_frame(&mut self, at: u32) -> Result<Frame> {
@@ -1865,6 +2139,10 @@ impl<'doc> Page<'doc> {
         if let Some(state) = &mut self.interaction {
             state.controls.check_press_target(window, topmost);
         }
+    }
+
+    pub fn holds_scroll_thumb(&self) -> bool {
+        self.interaction.as_ref().is_some_and(|i| i.controls.holds_thumb())
     }
 
     pub fn checks_window(&self) -> bool {
@@ -2046,6 +2324,23 @@ impl<'doc> Page<'doc> {
         Ok((0, 0., 0.))
     }
 
+    pub fn rest_pager(&mut self, instance: u32) -> Option<()> {
+        let e = self.layout.element(instance as usize)?;
+        let tree = &mut self.layout.layout.tree;
+        if !tree.is_pager(e) || !tree.n(e).has(crate::layout::tree::bit::LAID) {
+            return None;
+        }
+        let rest = tree.pager_rest(e);
+        let state = tree.own_scroll(e);
+        state.offset.x = rest;
+        state.pager_offset = 0.;
+        state.reveal_from = f64::NAN;
+        self.slides.stop(self.layout.identity(e));
+        self.layout.redraw();
+        self.host_changed = true;
+        self.keep_page(instance, -1)
+    }
+
     pub fn keep_page(&mut self, instance: u32, index: i32) -> Option<()> {
         let e = self.layout.element(instance as usize)?;
         let tree = &mut self.layout.layout.tree;
@@ -2176,9 +2471,13 @@ impl<'doc> Page<'doc> {
         let Some(scroll) = self.layout.element(instance as usize) else { return Ok(None) };
         let tree = &self.layout.layout.tree;
         let mut path = std::iter::successors(Some(scroll), |&e| Some(tree.n(e).parent).filter(|&e| e != crate::layout::tree::NIL));
-        if self.layout.tilts.is_empty() && !path.any(|e| crate::controls::page::moves_content(&self.layout, e)) {
+        if self.layout.tilts.is_empty()
+            && self.interaction.as_ref().is_none_or(|state| !state.view.has_host_pins())
+            && !path.any(|e| crate::controls::page::moves_content(&self.layout, e))
+        {
             return Ok(Some(self.layout.frame_after(scroll, slide)));
         }
+        let slide = slide.filter(|&move_by| !self.layout.held_during_slide(scroll, move_by));
         self.sync_controls()?;
         Ok(self.interaction.as_ref().and_then(|state| state.view.slid_frame(instance, slide)))
     }
@@ -3307,8 +3606,7 @@ impl<'doc> Page<'doc> {
     }
 
     pub fn switch_side(&self, id: InstanceId) -> Option<bool> {
-        let choices = &self.interaction.as_ref()?.controls.switch_choices;
-        choices.iter().find(|choice| choice.id == id).map(|choice| choice.side)
+        self.interaction.as_ref()?.controls.kept_side(id)
     }
 
     pub fn focused_identity(&mut self) -> Option<crate::identity::InstanceId> {
@@ -3415,6 +3713,26 @@ impl<'doc> Page<'doc> {
             return Some(&self.layout.active_field(state.controls.focus?)?.edit);
         }
         Some(&typing.editor.edit)
+    }
+
+    pub fn focus_spoken(&mut self, id: InstanceId, part: u32, surface: Surface, host: &mut (impl TextHost + AccessHost)) -> Result<bool> {
+        self.sync_controls()?;
+        let Some(at) = self.layout.mounted_instance(id) else { return Ok(false) };
+        if self.focus() != Some(at) {
+            self.move_focus(Some(at), surface, host)?;
+            self.sync_controls()?;
+            if self.focused_identity() != Some(id) { return Ok(false) }
+            if let Some(state) = &mut self.interaction { state.typing = None; }
+        }
+        let Some(at) = self.layout.mounted_instance(id) else { return Ok(false) };
+        if self.is_code(at) {
+            let Some(cell) = part.checked_sub(1) else { return Ok(false) };
+            self.pick_cell(at, cell as usize, surface, host)?;
+        } else if self.is_time(at) {
+            let Some(field) = part.checked_sub(1) else { return Ok(false) };
+            self.aim_time(field as usize, surface, host)?;
+        }
+        Ok(self.focused_identity() == Some(id))
     }
 
     fn field_to_focus(&mut self, place: Option<usize>, press: Option<crate::controls::typing::Press>) -> Result<(Option<u32>, bool)> {
@@ -3727,8 +4045,9 @@ impl<'doc> Page<'doc> {
                         && let Some(element) = self.layout.element(instance as usize)
                         && let Some(scene) = self.display.drawing_mut()
                     {
-                        let frame = self.layout.layout.tree.n(element).frame;
-                        if let Some(rgb) = scene.touch_color(target.identity, frame, touch) {
+                        let own = self.layout.layout.tree.n(element).frame;
+                        let frame = self.layout.layer(element, own);
+                        if let Some(rgb) = scene.touch_color(target.identity, frame, touch.moved(own.x - frame.x, own.y - frame.y)) {
                             picked_values.push((instance, format!("#{rgb:06x}")));
                         }
                         redraws = true;
@@ -3946,9 +4265,7 @@ impl<'doc> Page<'doc> {
         let prior = self.session.revision();
         self.layout.hear_typing(&self.session, events);
         self.session.step_with_more(&mut self.layout, events)?;
-        if let Some(curve) = self.host_animation.take() {
-            self.session.keep_animation(curve);
-        }
+        self.session.keep_animation(self.host_animation.take());
         let scene_frame = surface.now > self.surface.now && self.session.scene_moving();
         if surface.now > self.surface.now {
             self.session.advance_scene(surface.now)?;
@@ -4065,6 +4382,10 @@ impl<'doc> Page<'doc> {
     ) -> Result<()> {
         self.failed = true;
         if let Some(media) = &mut self.media {
+            // An overlay can be laid out on its own clock before it joins the window.
+            if surface.renders_frames && !self.surface.renders_frames {
+                media.asked = None;
+            }
             media.follow(surface.now, host);
         }
         self.layout.layout.scale = surface.grid.factor * surface.grid.backing;
@@ -4073,6 +4394,7 @@ impl<'doc> Page<'doc> {
         self.layout.row_keep = surface.row_keep;
         self.layout.reduces_transparency = surface.reduces_transparency;
         self.layout.nests_glass = surface.nests_glass;
+        self.layout.button_feedback = surface.button_feedback;
         if surface.renders_frames && self.layout.native_loops {
             self.layout.set_native_loops(false);
             self.layout.presented_rolls(&[]);
@@ -4188,9 +4510,11 @@ impl<'doc> Page<'doc> {
         {
             self.display.append_field_labels(&self.layout, &self.session)?;
         }
+        if let Some(scene) = self.display.drawing_mut() { scene.session_id = self.session_id; }
         if !self.display.is_complete() {
             return Err(Error::Limit("display layers"));
         }
+        self.refresh_needed_host_texts();
         if let Some(events) = self
             .display
             .drawing_mut()

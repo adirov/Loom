@@ -42,14 +42,12 @@ final class ListTableTests: XCTestCase {
     }
 
     func testRejectedPatchResetsTheSlot() throws {
-        let runtime = try loomRuntime("state rows = []\nList { for row in rows key row { Text(str(row)) } }", trust: .app)
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("state rows = []\nList { for row in rows key row { Text(str(row)) } }"), trust: .app)
         let result = runtime.publishList("rows", updates: [.remove(key: .int(4), at: 4)], count: 1) { [.int(1)] }
         XCTAssertFalse(result.incremental)
         XCTAssertEqual(runtime.value(of: "rows")?.asList, [.int(1)])
     }
-}
 
-extension ListTableTests {
     func testCompactRowsRetainExactIntegerKeysAndFallbackForFractionalHeights() {
         let packed = LoomTableRow.compact(height: 2097151, key: 4294967295, revision: 3)
         XCTAssertEqual(packed, .int(9007199254740991))
@@ -63,9 +61,7 @@ extension ListTableTests {
         XCTAssertNil(LoomTableRow.identity(spacer))
         XCTAssertNil(LoomTableRow.height(.record(["h": .int(20)])))
     }
-}
 
-extension ListTableTests {
     func testMovingBoundaryAndInvalidationsInAReversedTable() throws {
         var keys = [1, 2, 3, 4]
         var positions = LoomReversedListIndex(keys)
@@ -86,17 +82,13 @@ extension ListTableTests {
         XCTAssertEqual(positions[3], 1)
         XCTAssertNil(LoomListChange(from: 4, to: 4, prefixLimit: 2, invalidated: [], sameKey: { _, _ in false }, unchanged: { _, _ in false }))
     }
-}
 
-extension ListTableTests {
     func testARemovalDownToThePrefixRebuildsTheRowThatEntersIt() throws {
         let change = try XCTUnwrap(LoomListChange(from: 3, to: 2, prefixLimit: 2, invalidated: [],
             sameKey: { $0 + 1 == $1 }, unchanged: { _, _ in true }))
         XCTAssertEqual(change.positions, [1])
     }
-}
 
-extension ListTableTests {
     func testTableBuildsOnlyChangedAndInsertedRows() throws {
         var order = [1, 2, 3, 4]
         var positions = LoomReversedListIndex(order)
@@ -127,9 +119,7 @@ extension ListTableTests {
         XCTAssertEqual(order, [])
         XCTAssertNil(positions[2])
     }
-}
 
-extension ListTableTests {
     func testDocumentSizingAppliesToFirstLayoutAndInvalidMeasurements() {
         let sizing = LoomTableSizing(["minimumHeight": .int(2), "heightStep": .double(0.5), "initialWidth": .int(240), "initialHeight": .int(300)])
         XCTAssertEqual(sizing.height(.nan), 2)

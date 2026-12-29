@@ -34,6 +34,9 @@ pub mod named_pictures;
 #[cfg(feature = "desktop")]
 #[path = "../../../../rust/render/media_players.rs"]
 pub mod media_players;
+#[cfg(feature = "desktop")]
+#[path = "../../../../rust/render/frame_pictures.rs"]
+pub mod frame_pictures;
 pub use hosted::{MAX_SIDE, loom_image_push, show_snapshot};
 #[cfg(target_os = "linux")]
 pub use hosted::{MAX_PAGE_SIDE, show_page};

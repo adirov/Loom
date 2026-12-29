@@ -63,11 +63,11 @@ extension Screen {
 
     func performHosted(_ node: Access.Node, _ action: Access.Action, value: Double, text: String) {
         #if LOOM_PORTABLE && !os(Android)
-        if node.owner is RustHostedPage { return node.act?(action, value) ?? () }
+        if node.owner is RustHostedPage { return node.act?(action, value, text) ?? () }
         #endif
         guard let root = sequence(first: self, next: \.parent).reversed().first,
               let now = root.accessNodes().first(where: { $0.owner === node.owner && $0.id == node.id && $0.screen === self }), now.enabled || action == .reveal, action != .named || now.names == node.names else { return }
-        if !performEditor(node, now, action, text: text) { now.act?(action, value) }
+        if !performEditor(node, now, action, text: text) { now.act?(action, value, text) }
         loom_host_redraw()
     }
 
@@ -148,7 +148,7 @@ extension Screen {
             if read.showMenu != nil { node.allowed.insert(.menu) }
             if read.adjust != nil { node.allowed.insert(.adjust) }
         }
-        node.act = { action, value in
+        node.act = { action, value, _ in
             switch action {
             case .press: _ = read.press?()
             case .menu: _ = read.showMenu?()

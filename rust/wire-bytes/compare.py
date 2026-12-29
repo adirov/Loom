@@ -9,6 +9,8 @@ import sys
 import zlib
 from pathlib import Path
 
+from compare_protocol import decode_answers
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
 import swift_bridge
 
@@ -503,13 +505,7 @@ for start in range(0, len(cases), 100_000):
     answers = []
     for name, program in (("swift", swift_program), ("rust", rust_program)):
         subprocess.run([program, out / "cases", out / name], check=True)
-        data, cursor, results = (out / name).read_bytes(), 0, []
-        while cursor < len(data):
-            size, = struct.unpack_from("<I", data, cursor)
-            cursor += 4
-            results.append(None if size == 0xFFFFFFFF else data[cursor:cursor + size])
-            cursor += 0 if size == 0xFFFFFFFF else size
-        answers.append(results)
+        answers.append(decode_answers((out / name).read_bytes()))
     swift, rust = answers
     if not len(batch) == len(swift) == len(rust):
         raise SystemExit("A program returned an incomplete batch")

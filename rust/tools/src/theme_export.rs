@@ -67,7 +67,7 @@ fn number(value: &Value) -> Option<f64> {
 }
 
 /// `#rrggbb` or `#rrggbbaa` packed as 0xRRGGBBAA; other lengths and digits are rejected.
-fn hex_rgba(text: &str) -> Option<u32> {
+pub(crate) fn hex_rgba(text: &str) -> Option<u32> {
     let bytes = text.as_bytes();
     if !(bytes.len() == 7 || bytes.len() == 9) || bytes[0] != b'#' {
         return None;

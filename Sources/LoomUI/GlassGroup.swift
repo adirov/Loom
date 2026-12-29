@@ -334,13 +334,6 @@ extension LoomGlassHost {
                                           needsWalk: blendingGlassRole(e).needsWalk(after: cached?.role, childrenChanged: e.dirty.contains(.children)))
     }
 
-    func detachFromBlendingGlassTree(_ e: Element) {
-        guard blendingGlassGroupCount > 0 else { return }
-        guard let previous = blendingGlassContexts.object(forKey: e) else { return }
-        previous.group?.currentGroup(for: previous.walk)?.membershipDirty = true
-        blendingGlassContexts.removeObject(forKey: e)
-    }
-
     func reconcileGlassMembers(_ group: LoomHostedGlassGroupSlot) {
         let ordered = group.blends && pluginsMoveGlass ? [] : group.layer?.sublayers?.last?.sublayers?.compactMap { $0.rustGlassLayer?.surface?.hostedGlass } ?? []
         if group.blends, !group.membershipDirty, let tier = group.tiers.first, tier.members.elementsEqual(ordered, by: { $0 === $1 }) { return }
@@ -371,30 +364,6 @@ extension LoomGlassHost {
             tier.group.press(member.glass, transform: pressed, spring: nil)
         }
         orderBlendingGlass(tier, ordered)
-    }
-
-    func retireBlendingGlass(_ member: LoomHostedGlassSlot, element: Element, fade: @autoclosure () -> ((Float) -> CAAnimation)?) {
-        guard let tier = member.group,
-              tier.canRetire(placed: member.placed, fadesOut: LoomSurfaceValues.field(element.style.backdrop, "fadesOut")?.isTruthy == true),
-              let fade = fade() else {
-            recycleHostedGlass(member)
-            return
-        }
-        cancelGlassPlacement(member)
-        tier.retire(member)
-        member.owner = nil
-        LoomLayerTransaction.begin()
-        CATransaction.setCompletionBlock { [weak self, weak member, weak tier] in
-            guard let self, let member, let tier else { return }
-            self.finishGlassRetirement(member, in: tier)
-        }
-        for layer in member.placedLayers {
-            let animation = fade(layer.presentation()?.opacity ?? layer.opacity)
-            animation.fillMode = .forwards
-            animation.isRemovedOnCompletion = false
-            layer.add(animation, forKey: LoomGlassTier.retireKey)
-        }
-        LoomLayerTransaction.commit()
     }
 
     func finishGlassRetirement(_ member: LoomHostedGlassSlot, in tier: LoomGlassTier) {

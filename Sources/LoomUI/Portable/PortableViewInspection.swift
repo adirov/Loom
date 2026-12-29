@@ -168,6 +168,10 @@ public extension LoomView {
 
     package var registeredTextNames: (version: UInt64, list: Value)? { trust == .app && runtime.document.uses(.spans) ? (hostTextRegistry ?? .shared).registeredNames : nil }
 
+    package func attachHostText(_ id: String, to cache: HostTextCache) {
+        if trust == .app { _ = (hostTextRegistry ?? .shared).entry(id, attaching: cache) }
+    }
+
     func hostText(_ spans: Value) -> (id: String, generation: UInt64, layout: LoomHostTextLayout)? {
         LoomHostText.id(spans).flatMap(hostText(id:))
     }

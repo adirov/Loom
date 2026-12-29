@@ -272,6 +272,17 @@ pub enum ColorTouch {
     Cancel,
 }
 
+impl ColorTouch {
+    pub(crate) fn moved(self, x: f64, y: f64) -> Self {
+        let shift = |p: Point| Point { x: p.x + x, y: p.y + y };
+        match self {
+            Self::Press(p) => Self::Press(shift(p)),
+            Self::Drag(p) => Self::Drag(shift(p)),
+            touch => touch,
+        }
+    }
+}
+
 pub struct ColorPicker {
     pub color: Hsv,
     shown: Option<u32>,

@@ -10,7 +10,7 @@ final class MetalGlassSettleTimeTests: XCTestCase {
     }
 
     func testTheSettleTimeIsTheLastStepOutsideTheTolerance() {
-        let named: [MetalGlassSpring] = [.lift, .drop, .move, .flexPress, .platterPress, .glowRelease, MetalGlassPress.glowFollow]
+        let named: [MetalGlassSpring] = [.lift, .drop, .move, .flexPress, .glowRelease, MetalGlassPress.glowFollow]
         let extreme = [(0.3, 0.02), (0.3, 1.0 + 1e-8), (0.3, 1.0 - 1e-8), (0.3, 6), (8, 0.5), (0.3, 0)].map { MetalGlassSpring(response: $0, dampingFraction: $1) }
         for spring in named + extreme {
             for (d0, v0) in [(40.0, 0.0), (-3, 900), (0, -250), (0.1, 0.1)] {

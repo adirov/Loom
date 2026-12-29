@@ -1,0 +1,13 @@
+state field = 40
+
+ZStack {
+    ScrollView { Rect().fillWidth().frame(height: 200) }.fillWidth().fillHeight().margin(top: 44, bottom: field + 16).id("content")
+    VStack {
+        ZStack {
+            HStack(spacing: 0, alignment: .bottom) {
+                Spacer()
+                Rect().fill("#3390ec").frame(width: 30, height: 30).id("button")
+            }.fillWidth().frame(height: field).cornerRadius(20).clip().animation(duration: 0.2, curve: "easeOut").id("inner")
+        }.fillWidth().frame(height: field).background("#808080").cornerRadius(20).animation(duration: 0.2, curve: "easeOut").id("box")
+    }.padding(8).fillWidth().alignSelf(.bottom).animation(duration: 0.2, curve: "easeOut").id("bar")
+}.fillWidth().fillHeight()

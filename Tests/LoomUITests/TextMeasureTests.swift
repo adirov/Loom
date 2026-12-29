@@ -50,7 +50,7 @@ final class TextMeasureTests: XCTestCase {
                 """, width: 400, height: 300, theme: theme, state: ["value": .string(text)])
                 view.shapesOffMain = false
                 view.updateNow()
-                let box = try XCTUnwrap(view.element(id: "t")?.textLayout as? TextBox)
+                let box = try XCTUnwrap(view.textBox(XCTUnwrap(view.element(id: "t"))))
                 XCTAssertEqual(box.lines.count, limit, "\(modifier) \(text)")
                 XCTAssertEqual(LoomTypesetter.lineWidth(try XCTUnwrap(box.lines.last)), width(last), accuracy: 0.5, "\(modifier) \(text)")
             }
@@ -223,9 +223,7 @@ final class TextMeasureTests: XCTestCase {
     func testClustersMatchTheGlyphsARenderedTextDraws() throws {
         for (source, font) in [("Kowalski office", "font(size: 15, weight: .semibold)"), ("Hi 👨‍👩‍👧‍👦 🇺🇸 ok", "font(size: 15, weight: .semibold)"), ("UQAR EBVW 7c2G", "font(size: 13)")] {
             let view = try rendered("ZStack { Text(\"\(source)\").\(font).id(\"t\") }", width: 600, height: 200, encoded: true)
-            var box: TextBox?
-            view.runtime.root.forEachDescendant { if $0.style.id == "t" { box = $0.textLayout as? TextBox } }
-            let rendered = try XCTUnwrap(box)
+            let rendered = try XCTUnwrap(view.textBox(XCTUnwrap(view.element(id: "t"))))
             let pens = TextPathLetters.pens(rendered)
             let record: Value = font.contains("semibold") ? .record(["size": .int(15), "weight": .string("semibold")]) : .int(13)
             let clusters = LoomTextMeasure.clusters(source, font: LoomTextMeasure.font(record), maxWidth: .greatestFiniteMagnitude, lineLimit: nil)

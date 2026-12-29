@@ -1,6 +1,7 @@
 use super::{
-    English, Formats,
+    English, Formats, Language,
     dates::{self, Moment},
+    names,
     numbers::Decimal,
     zones::Zone,
 };
@@ -18,19 +19,15 @@ fn clock() -> f64 {
         .map_or(0.0, |elapsed| elapsed.as_secs_f64())
 }
 
-fn dated(seconds: f64, now: f64, zone: &Zone, english: English) -> Result<String> {
+fn dated(seconds: f64, now: f64, zone: &Zone, language: Language) -> Result<String> {
     let moment = Moment::new(seconds, zone)?;
-    let time = moment.pattern(&dates::style("time", english).unwrap_or_default(), english)?;
-    let name = match moment.days - Moment::new(now, zone)?.days {
-        -1 => "Yesterday",
-        0 => "Today",
-        1 => "Tomorrow",
-        _ => {
-            let pattern = dates::style("dateTime", english).unwrap_or_default();
-            return moment.pattern(&pattern, english);
-        }
+    let time = moment.pattern(&language.style("time").unwrap_or_default(), language)?;
+    let difference = moment.days - Moment::new(now, zone)?.days;
+    let Some(name) = language.relative_day(difference) else {
+        let pattern = language.style("dateTime").unwrap_or_default();
+        return moment.pattern(&pattern, language);
     };
-    Ok(format!("{name} at {time}"))
+    Ok(format!("{name}{}{time}", language.relative_between()))
 }
 
 impl LibraryHost for Formats {
@@ -41,7 +38,7 @@ impl LibraryHost for Formats {
             None => Ok(clock()),
             Some(seconds) => seconds.ok_or(Error::InvalidReference),
         };
-        let known = |english: Option<English>| english.map_or_else(super::refused, Ok);
+        let known = |language: Option<Language>| language.map_or_else(super::refused, Ok);
         let text = match name {
             "format.number" => {
                 let separators = self.system_numbers.map_or_else(super::refused, Ok)?;
@@ -52,9 +49,9 @@ impl LibraryHost for Formats {
                 Decimal::from(number).write_separated(0, 0, "", "", separators)
             }
             "format.time" => {
-                let english = known(self.clock)?;
-                let pattern = dates::style("time", english).unwrap_or_default();
-                Moment::new(seconds()?, &self.local.clone()?)?.pattern(&pattern, english)?
+                let language = known(self.clock)?;
+                let pattern = language.style("time").unwrap_or_default();
+                Moment::new(seconds()?, &self.local.clone()?)?.pattern(&pattern, language)?
             }
             "format.dateTime" => dated(
                 seconds()?,
@@ -62,6 +59,19 @@ impl LibraryHost for Formats {
                 &self.local.clone()?,
                 known(self.clock)?,
             )?,
+            "format.languageName" | "format.regionName" | "format.scriptName" => {
+                let text = |at: usize| match args.get(at) {
+                    Some(&Value::String(id)) => values.string(id).map(Some),
+                    _ => Ok(None),
+                };
+                let kind = name.trim_start_matches("format.").trim_end_matches("Name");
+                let code = text(0)?.ok_or(Error::InvalidReference)?;
+                let Some(english) = text(1)?.map_or(self.english, English::named) else {
+                    return Ok(());
+                };
+                let name = names::named(kind, code, english)?;
+                return call.answer(name.map_or(Input::Null, Input::Text));
+            }
             "time.tzOffset" => {
                 let offset = self.local.clone()?.offset(dates::whole(seconds()?));
                 return call.answer(Input::Int(offset));
@@ -107,8 +117,36 @@ mod tests {
             (2.0, English::American, "Mar 17, 2024 at 10:20\u{202f}AM"),
             (-2.0, English::British, "13 Mar 2024 at 10:20"),
         ] {
-            let shown = dated(now + days * 86_400.0, now, &Zone::Fixed(0), english).unwrap();
+            let shown = dated(
+                now + days * 86_400.0,
+                now,
+                &Zone::Fixed(0),
+                Language::English(english),
+            )
+            .unwrap();
             assert_eq!(shown, expected);
         }
+    }
+
+    #[test]
+    fn library_clock_uses_supported_non_english_locales() {
+        let german = Language::named("de_DE").unwrap();
+        let russian = Language::named("ru_RU").unwrap();
+        let now = 1_710_498_030.0;
+        assert_eq!(
+            dated(now, now, &Zone::Fixed(0), german).unwrap(),
+            "Heute um 10:20"
+        );
+        assert_eq!(
+            dated(now, now, &Zone::Fixed(0), russian).unwrap(),
+            "сегодня в 10:20"
+        );
+        assert_eq!(
+            Moment::new(now, &Zone::Fixed(0))
+                .unwrap()
+                .pattern(&german.style("time").unwrap(), german)
+                .unwrap(),
+            "10:20"
+        );
     }
 }

@@ -49,12 +49,6 @@ final class PointerLightTests: XCTestCase {
             draw(after: 0)
         }
 
-        @discardableResult
-        func draw(after seconds: Double = 1.0 / 60, _ changes: [String: Value] = [:]) -> Double? {
-            time += seconds
-            return frame(time, changes)
-        }
-
         func point(_ x: Double, _ y: Double) { painter.tilts.pointer = CGPoint(x: x, y: y) }
 
         func settle() -> Int? { (1...600).first { _ in draw() == nil } }

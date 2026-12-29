@@ -6,14 +6,12 @@ import XCTest
 
 final class PaintTests: ScreenTestCase {
     private func painted(_ screen: Screen, at time: Double = 0) -> [String] {
-        var log: [String] = []
-        screen.draw { name, canvas, rect in
-            let corner = canvas.place.apply(rect.origin), width = Double(rect.width) * canvas.place.magnitude
-            log.append("\(name) at \(Int(corner.x.rounded())) \(Int(corner.y.rounded())) width \(Int(width.rounded())) alpha \(canvas.alpha)")
-            return true
-        }
         screen.frame(size, scale: 1, time: time)
-        return log
+        guard let art = screen.hostedPage?.presentedArt() else { XCTFail("Missing paint order"); return [] }
+        return art.map { picture in
+            let corner = picture.place.apply(.zero), width = Double(picture.size.width) * picture.place.magnitude
+            return "\(picture.name) at \(Int(corner.x.rounded())) \(Int(corner.y.rounded())) width \(Int(width.rounded())) alpha \(picture.opacity)"
+        }
     }
 
     private func click(_ screen: Screen, _ x: Double, _ y: Double) -> [String] {

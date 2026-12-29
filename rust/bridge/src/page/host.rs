@@ -721,7 +721,11 @@ pub(crate) fn counter_text(page: &Snapshot<'_, '_>, instance: u32, text: &str, p
     Some(bytes)
 }
 
-enum Rows { Element, Press, Counter }
+enum Rows { Element, Press, Counter, Inspection }
+
+pub(super) fn append_inspected(page: &Session<'_>, instance: u32, bytes: &mut Vec<u8>) -> Option<()> {
+    append_rows(page, instance, None, None, false, Rows::Inspection, bytes)
+}
 
 fn append_rows(
     page: &Session<'_>,
@@ -773,8 +777,8 @@ fn append_rows(
                 }
                 for p in slice {
                     if counter && (matches!(p.key, 27 | 131..=134 | 145 | 216 | 271) || p.key == 28 && moved.is_some() || p.key == 53 && p.value != Value::Bool(true)) { continue; }
-                    if p.action.is_none() && !replaced(p.key) && !(is_text && p.key == DIRECTION_KEY)
-                        && !(is_drawn_still && drawn_on_parent(p.key))
+                    if p.action.is_none() && !replaced(p.key) && (matches!(rows, Rows::Inspection)
+                        || !(is_text && p.key == DIRECTION_KEY || is_drawn_still && drawn_on_parent(p.key)))
                     {
                         count = count.checked_add(1)?;
                         w.put(&p.key.to_le_bytes())?;
@@ -1150,7 +1154,8 @@ pub(crate) mod tests {
                 .find(|(_, n)| n.kind == loom_runtime::layout::tree::Kind::Segments as u8).unwrap();
             (i as u32, e.identity.0)
         }).unwrap();
-        let item = |identity| SpokenItem { page: id, identity, instance, focused: false, linked: false };
+        let revision = crate::with_page_snapshot(id, |s| s.revision).unwrap();
+        let item = |identity| SpokenItem { page: id, identity, revision, sensitive: false, instance, focused: false, linked: false };
         let a = spoken_segment(item(identity), 0, "Chats").unwrap();
         let b = spoken_segment(item(identity), 1, "Files").unwrap();
         assert!(a.present && a.press && !a.selected && b.selected);

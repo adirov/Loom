@@ -68,6 +68,10 @@ public final class LoomMenuPresenter {
         }
 
         func contains(_ screenPoint: CGPoint) -> Bool { surface.contains(screenPoint) }
+        func target(_ row: Int, holding receipt: Value? = nil) -> (rect: CGRect, receipt: Value)? {
+            if receipt != .bool(true), let page = content.presentedPage, (try? page.scope(presented: true)) == nil { content.updateNow() }
+            return content.popoverTarget("menu.\(row)", holding: receipt)
+        }
     }
 
     public struct TopPanel {
@@ -136,9 +140,7 @@ public final class LoomMenuPresenter {
         LoomMenuVisibilityPolicy.isShown(shown.presented, excluding: names) { ($0.isClosed, $0.name) }
     }
 
-    public static func closeAll() {
-        for presenter in shown.presented { presenter.close() }
-    }
+    public static func closeAll() { for presenter in shown.presented { presenter.close() } }
 
     #if DEBUG
     public var liveDocument: AnyObject?
@@ -152,9 +154,7 @@ public final class LoomMenuPresenter {
             level.frame = adjust(frame, parent: index == 0 ? nil : levels[index - 1])
             level.content.postLayoutChange()
         }
-        if let topPanel, let frame = levels.first?.frame {
-            layoutTopPanel(topPanel, menu: frame)
-        }
+        if let topPanel, let frame = levels.first?.frame { layoutTopPanel(topPanel, menu: frame) }
         fitHost()
     }
     #endif
@@ -460,7 +460,7 @@ public final class LoomMenuPresenter {
         let path = self.path(level, row: row), revision = entriesRevision
         if let shouldPick, !shouldPick(path, entry) { return }
         guard !isClosed, revision == entriesRevision else { return }
-        let rect = level.content.popoverTarget("menu.\(row)", holding: byMouse && level.content.runtime.isHandlingDirectInput ? .bool(true) : nil)?.rect
+        let rect = level.target(row, holding: byMouse && level.content.runtime.isHandlingDirectInput ? .bool(true) : nil)?.rect
         guard shortcut || rect != nil else { close(); return }
         arm(level, nil)
         if let rect, let image = LoomModalMorphContext.picture(of: level.content, rect) {
@@ -600,7 +600,7 @@ public final class LoomMenuPresenter {
         let current = levels.dropFirst(index + 1).first?.parentRow, plan = loom_menu_child(isClosed, index, levels.count, current ?? -1, row, level.entries.count)
         guard plan != 0 else { return }
         if plan == 2 { dismiss(from: index + 1) }
-        guard let screen = level.window.menuScreen ?? parentWindow?.menuScreen ?? .main, let target = level.content.popoverTarget("menu.\(row)") else { close(); return }
+        guard let screen = level.window.menuScreen ?? parentWindow?.menuScreen ?? .main, let target = level.target(row) else { close(); return }
         let entry = level.entries[row]
         let source = loom_menu_child_source(entry.submenu.isEmpty, entry.loadSubmenu != nil, level.loading?.row ?? -1, row)
         if source != 1 {
@@ -611,7 +611,7 @@ public final class LoomMenuPresenter {
                 let entries = LoomMenuEntry.purify(entries)
                 guard let self, let level, !self.isClosed, self.levels.contains(where: { $0 === level }),
                       pending.accept(entries, in: level.entries, loading: &level.loading) else { return }
-                guard level.content.popoverTarget("menu.\(row)", holding: target.receipt) != nil else { self.close(); return }
+                guard level.target(row, holding: target.receipt) != nil else { self.close(); return }
                 level.entries[row].submenu = entries; level.entries[row].loadSubmenu = nil
                 guard let focus = pending.focus(keyboardRevision: self.keyboardRevision,
                                                 hovered: self.row(in: level, at: LoomMenuScreen.pointer), selected: level.selected) else { return }
@@ -622,7 +622,7 @@ public final class LoomMenuPresenter {
         let child = makeLevel(entry.submenu, screen: screen, parentRow: row, source: entry.source)
         child.way = LoomMenuWay(from: LoomMenuScreen.pointer)
         select(level, row)
-        guard let itemRect = level.content.popoverTarget("menu.\(row)", holding: target.receipt)?.rect else { close(); return }
+        guard let itemRect = level.target(row, holding: target.receipt)?.rect else { close(); return }
         let itemScreen = level.content.screenRect(itemRect), itemSize = itemRect.size
         let proposed = LoomMenuPlacement.submenuFrame(item: itemScreen, itemSize: itemSize,
                                                       size: child.surface.frame.size, rtl: LoomView.interfaceRightToLeft)

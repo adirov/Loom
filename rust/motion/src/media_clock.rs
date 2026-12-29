@@ -8,6 +8,9 @@ pub struct MediaSource<'a> {
     to: Option<usize>,
     replay: Option<&'a str>,
     triggers: Vec<usize>,
+    times: Option<usize>,
+    ends_first: bool,
+    ends_last: bool,
 }
 
 impl<'a> MediaSource<'a> {
@@ -18,20 +21,26 @@ impl<'a> MediaSource<'a> {
         let is_data = parts.clone().count() >= 2 && parts.next_if_eq(&"data").is_some();
         let name = parts.next().filter(|name| !name.is_empty())?;
         let flags: Vec<_> = parts.collect();
-        let (mut from, mut to, mut replay, mut triggers) = (None, None, None, Vec::new());
+        let (mut from, mut to, mut replay, mut triggers, mut times, mut ends_first, mut ends_last) = (None, None, None, Vec::new(), None, false, false);
         for (key, value) in flags.iter().filter_map(|flag| flag.split_once('=')) {
             let frame = |text: &str| text.parse::<i64>().ok();
             match key {
                 "from" => from = frame(value).map(|frame| frame.max(0) as usize),
                 "to" => to = frame(value).map(|frame| frame.max(0) as usize),
                 "play" => replay = Some(value),
+                "count" => times = frame(value).map(|count| count.max(1) as usize),
+                "end" => (ends_first, ends_last) = (value == "first", value == "last"),
                 "at" => triggers.extend(value.split(',').filter_map(frame).filter(|&frame| frame >= 0).map(|frame| frame as usize)),
                 _ => {}
             }
         }
         triggers.sort_unstable();
         triggers.dedup();
-        Some(Self { kind, name, is_data, flags, from, to, replay, triggers })
+        Some(Self { kind, name, is_data, flags, from, to, replay, triggers, times, ends_first, ends_last })
+    }
+
+    pub fn rate(&self) -> Option<u32> {
+        self.flags.iter().find_map(|flag| flag.strip_prefix("rate=")?.parse().ok())
     }
 
     pub fn has(&self, flag: &str) -> bool {
@@ -48,18 +57,21 @@ impl<'a> MediaSource<'a> {
     }
 
     fn is_cut(&self) -> bool {
-        self.from.is_some() || self.to.is_some() || self.replay.is_some()
+        self.from.is_some() || self.to.is_some() || self.replay.is_some() || self.times.is_some()
     }
 
     pub fn repeats(&self) -> bool {
         self.has("loop") || !(self.is_data || self.is_cut() || ["once", "last", "manual"].iter().any(|flag| self.has(flag)))
     }
 
-    fn waits(&self) -> bool {
-        self.has("still") || self.has("last") || self.has("manual") && self.replay.is_none()
+    pub(crate) fn resting(&self, (first, last): (usize, usize)) -> Option<usize> {
+        let is_unstarted = self.kind == "frames" && self.replay == Some("0");
+        let is_still = self.has("still") || self.has("last") || self.has("manual") && self.replay.is_none();
+        let ends = self.kind == "frames" && self.has("still") && self.ends_last;
+        (is_still || is_unstarted).then_some(if ends { last } else { first })
     }
 
-    fn range(&self, count: usize) -> Option<(usize, usize)> {
+    pub(crate) fn range(&self, count: usize) -> Option<(usize, usize)> {
         let end = count.checked_sub(1)?;
         let (a, b) = (self.from.unwrap_or(0).min(end), self.to.unwrap_or(end).min(end));
         let (first, last) = (a.min(b), a.max(b));
@@ -114,6 +126,7 @@ struct Run {
     range: (usize, usize),
     replay: Option<String>,
     repeats: bool,
+    times: usize,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -139,12 +152,14 @@ impl MediaClock {
         }
         let from = timeline.starts[first];
         let length = timeline.end(last) - from;
-        if !timeline.is_animated() || length <= 0. || source.waits() {
+        let resting = source.resting(range);
+        if !timeline.is_animated() || length <= 0. || resting.is_some() {
             self.run = None;
-            return MediaShown { frame: first, moves: false, events };
+            return MediaShown { frame: resting.unwrap_or(first), moves: false, events };
         }
         let repeats = source.repeats();
-        let next = Run { identity, range, replay: source.replay.map(str::to_owned), repeats };
+        let times = source.times.unwrap_or(1);
+        let next = Run { identity, range, replay: source.replay.map(str::to_owned), repeats, times };
         if self.run.as_ref() != Some(&next) {
             self.run = Some(next);
             (self.start, self.held, self.seen) = (now, None, 0);
@@ -156,16 +171,23 @@ impl MediaClock {
             self.start = now - held;
         }
         let elapsed = self.held.unwrap_or((now - self.start).max(0.));
-        let pass = if repeats { (elapsed / length).floor() } else { 0. };
-        let ended = !repeats && elapsed >= length;
-        let frame = if ended { last } else { timeline.frame(from + elapsed - pass * length).clamp(first, last) };
+        let pass = (elapsed / length).floor();
+        let ended = !repeats && elapsed >= length * times as f64;
+        let playing = timeline.frame(from + elapsed - pass * length).clamp(first, last);
         let count = last - first + 1;
-        let reached = if ended { count } else { pass.min(1e9) as usize * count + frame - first };
+        let total = times.saturating_mul(count);
+        let reached = if ended { total } else { pass.min(1e9) as usize * count + playing - first };
+        let frame = match ended {
+            true if source.ends_first => first,
+            true => last,
+            false => playing,
+        };
         for step in self.seen.max((reached + 1).saturating_sub(count))..=reached {
             let frame = first + step % count;
             if step > 0 && frame == first {
-                events.push(if repeats { MediaEvent::Looped { frame: last } } else { MediaEvent::Ended { frame: last } });
-                if !repeats {
+                let is_end = !repeats && step == total;
+                events.push(if is_end { MediaEvent::Ended { frame: last } } else { MediaEvent::Looped { frame: last } });
+                if is_end {
                     break;
                 }
             }
@@ -288,5 +310,37 @@ mod tests {
         assert_eq!(["", "gif", ":a", "gif:", "gif:data:"].map(MediaSource::read), [const { None }; 5]);
         assert_eq!(MediaSource::read("lottie:data").unwrap().identity(), "lottie:data");
         assert_eq!(MediaSource::read("lottie:data:a:loop").unwrap().identity(), "lottie:data:a");
+    }
+
+    #[test]
+    fn a_picture_plays_a_number_of_times_and_ends_on_the_frame_asked() {
+        for (flags, shown) in [
+            (":count=2", ["0>load4", "0>loop3", "3|end3", "3|"]),
+            (":once:count=2:end=first", ["0>load4", "0>loop3", "0|end3", "0|"]),
+            (":once:end=first", ["0>load4", "0|end3", "0|", "0|"]),
+            (":once:from=1:to=2:end=first", ["1>load4", "1|end2", "1|", "1|"]),
+        ] {
+            let steps = [(0., flags), (1.05, flags), (3., flags), (4., flags)];
+            let mut clock = MediaClock::default();
+            let got: Vec<_> = steps.iter().map(|&(now, flags)| show(&mut clock, flags, now, true)).collect();
+            assert_eq!(got, shown, "{flags}");
+        }
+        assert!(!MediaSource::read("frames:a:count=2").unwrap().repeats());
+    }
+
+    #[test]
+    fn a_picture_not_started_rests_until_its_number_changes_and_a_still_one_may_rest_on_its_end() {
+        for (name, shown, moves) in [
+            ("frames:a:still", "0|load4", false),
+            ("frames:a:still:end=first", "0|load4", false),
+            ("frames:a:still:end=last", "3|load4", false),
+            ("frames:a:once:end=first:play=0", "0|load4", false),
+            ("frames:a:once:end=first:from=1:play=0", "1|load4", false),
+            ("frames:a:once:play=1", "0|load4", true),
+            ("gif:a:once:play=0", "0|load4", true),
+        ] {
+            let got = MediaClock::default().show(&MediaSource::read(name).unwrap(), &wave(), 5., true);
+            assert_eq!((format!("{}|{}", got.frame, names(&got.events)), got.moves), (shown.to_owned(), moves), "{name}");
+        }
     }
 }

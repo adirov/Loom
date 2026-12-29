@@ -7,8 +7,9 @@ import PlatformServices
 public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationBus, PortalInhibitBus, PortalCameraBus, PortalAppearanceBus, PortalGlobalShortcutsBus, PortalMemoryBus, PortalNetworkBus, PortalProxyBus, PortalContrastBus, PortalScreenCastBus, @unchecked Sendable {
     private typealias Listeners<Value> = HostEventObservers<(handle: String, value: Value)>
 
-    private static let lock = NSLock()
+    private static let lock = NSRecursiveLock()
     private static var connected: HostPortalBus?
+    private static var current: HostPortalBus? { lock.withLock { connected } }
 
     private let lock = NSLock()
     private let sending = NSLock()
@@ -45,9 +46,9 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationB
             let bus = HostPortalBus()
             connected = bus
             guard loom_portal_connect({ kind, id, code, text in
-                HostPortalBus.connected?.receive(kind, id: id, code: code, text: String(cString: text))
+                HostPortalBus.current?.receive(kind, id: id, code: code, text: String(cString: text))
             }, { session, place in
-                HostPortalBus.connected?.places.notify((String(cString: session), PortalLocationUpdate(place)))
+                HostPortalBus.current?.places.notify((String(cString: session), PortalLocationUpdate(place)))
             }) else {
                 connected = nil
                 return nil
@@ -146,7 +147,7 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationB
 
     public func readNetworkStatus(_ reply: @escaping (PortalNetworkStatus?) -> Void) {
         loom_portal_network(networkReaders.add(reply)) { id, known, available, metered, connectivity in
-            guard let bus = HostPortalBus.connected else { return }
+            guard let bus = HostPortalBus.current else { return }
             bus.networkReaders.answer(id, known ? PortalNetworkStatus(isAvailable: available, isMetered: metered, connectivity: connectivity) : nil)
             HostMainQueue.wake()
         }
@@ -154,14 +155,14 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationB
 
     public func availableSourceTypes(reply: @escaping (UInt32?) -> Void) {
         loom_portal_screencast(screenCastReaders.add(reply)) { id, known, types in
-            guard let bus = HostPortalBus.connected else { return }
+            guard let bus = HostPortalBus.current else { return }
             bus.screenCastReaders.answer(id, known ? types : nil)
             HostMainQueue.wake()
         }
     }
 
     public func onNetworkChange(_ handler: @escaping () -> Void) -> PlatformObservation {
-        guard loom_portal_network_observe({ HostPortalBus.connected?.networkObservers.notify() }) else { return PlatformBlockObservation {} }
+        guard loom_portal_network_observe({ HostPortalBus.current?.networkObservers.notify() }) else { return PlatformBlockObservation {} }
         return networkObservers.add(handler)
     }
 
@@ -175,12 +176,19 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationB
     }
 
     public func read(_ reply: @escaping (PortalAppearanceSnapshot?) -> Void) {
-        guard let id = lock.withLock({ isConnected ? readers.add(reply) : nil }) else { return reply(nil) }
+        guard let id = expectAppearance(reply) else { return reply(nil) }
         loom_portal_appearance(id) { id, found, appearance in
-            HostPortalBus.connected?.follow(contrast: found && appearance.high_contrast)
-            HostPortalBus.connected?.readers.answer(id, found ? PortalAppearanceSnapshot(appearance) : nil)
+            guard let bus = HostPortalBus.current else { return }
+            bus.follow(contrast: found && appearance.high_contrast)
+            bus.readers.answer(id, found ? PortalAppearanceSnapshot(appearance) : nil)
         }
     }
+
+    func expectAppearance(_ reply: @escaping (PortalAppearanceSnapshot?) -> Void) -> UInt32? {
+        lock.withLock { isConnected ? readers.add(reply) : nil }
+    }
+
+    var appearanceReaderCount: Int { readers.count }
 
     public func observe(_ handler: @escaping (PortalAppearanceSignal) -> Void) -> PlatformObservation {
         observers.add(handler)
@@ -297,20 +305,23 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationB
             let found = lock.withLock { proxies.removeValue(forKey: id) ?? [] }
             lookups.answer(id, code == 0 ? .proxies(found) : code == 1 ? .missing : .failed)
         default:
-            let (unanswered, pending) = lock.withLock {
+            let (unanswered, pending, appearance) = lock.withLock {
                 proxies = [:]
+                uris = []
+                shortcuts = []
+                answer = (nil, nil)
                 let pending = lookups.removeAll()
-                guard id == 1 else { return ([(String?) -> Void](), pending) }
+                guard id == 1 else { return ([(String?) -> Void](), pending, [(PortalAppearanceSnapshot?) -> Void]()) }
                 isConnected = false
                 choosers = [:]
-                return (replies.removeAll(), pending)
+                return (replies.removeAll(), pending, readers.removeAll())
             }
             pending.forEach { $0(.failed) }
             losses.notify()
             signals.notify(.serviceLost)
             unanswered.forEach { $0(nil) }
             guard id == 1 else { return }
-            readers.removeAll().forEach { $0(nil) }
+            appearance.forEach { $0(nil) }
             observers.notify(.invalidated)
         }
     }

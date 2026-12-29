@@ -195,6 +195,15 @@ pub fn run(
     env: &super::Environment,
     request: Request<'_>,
 ) -> Result<String, String> {
+    run_at_scale(file, env, request, None)
+}
+
+fn run_at_scale(
+    file: &std::path::Path,
+    env: &super::Environment,
+    request: Request<'_>,
+    scale: Option<f64>,
+) -> Result<String, String> {
     if request.steps.len() > 100 {
         return Err("--steps expects at most 100 actions".into());
     }
@@ -203,6 +212,8 @@ pub fn run(
         env,
         request.case,
         request.setup,
+        scale,
+        None,
         |screen, scenario| {
             let missing = missing(screen, scenario);
             let frames = request.frames;
@@ -392,7 +403,7 @@ pub fn command(args: &[String]) -> Result<String, String> {
         &["--day", "--night", "--rtl", "--frames", "--reduced-motion"],
     )?;
     parsed.require("drive", 1..=1)?;
-    let config = parsed.runtime_environment()?;
+    let mut config = parsed.runtime_environment()?;
     let file = crate::files::screen(config.root.as_deref(), parsed.words[0])
         .ok_or_else(|| format!("cannot open {}", parsed.words[0]))?;
     let get = |k: &str| parsed.values.get(k).copied();
@@ -407,7 +418,8 @@ pub fn command(args: &[String]) -> Result<String, String> {
     }
     let setup = setup(&parsed)?;
     let steps = json_option(&parsed, "--steps", "[]")?;
-    run(
+    crate::runner::strings::load_nearby(&file, &mut config.env)?;
+    run_at_scale(
         &file,
         &config.env,
         Request {
@@ -424,5 +436,6 @@ pub fn command(args: &[String]) -> Result<String, String> {
                 .parse()
                 .map_err(|_| "--tokens requires an integer")?,
         },
+        super::scale(&parsed)?,
     )
 }

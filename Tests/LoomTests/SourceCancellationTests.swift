@@ -2,12 +2,13 @@ import XCTest
 @testable import LoomCompiler
 @testable import LoomCore
 
+func feedLibrary(_ name: String, _ argument: String) -> LoomLibraries {
+    LoomLibraries([LoomLibrary(name: "feed", summary: "", functions: [LoomFunction(name, [argument], kind: .source, summary: "")])])
+}
+
 final class SourceCancellationTests: XCTestCase {
     func testRetiredSourceCannotPublishOrSendToTheDocument() throws {
-        let library = LoomLibrary(name: "feed", summary: "", functions: [
-            LoomFunction("watch", ["query"], kind: .source, access: .public, summary: "")
-        ])
-        let libraries = LoomLibraries([library])
+        let libraries = feedLibrary("watch", "query")
         var emitters: [(Value) -> Void] = []
         var calls: [LoomCall] = []
         libraries.implementSource("feed.watch") { args, call, emit in
@@ -55,10 +56,7 @@ final class SourceCancellationTests: XCTestCase {
         let saved = (LoomListOps.enabled, LoomListOps.offMain)
         defer { (LoomListOps.enabled, LoomListOps.offMain) = saved }
         (LoomListOps.enabled, LoomListOps.offMain) = (true, true)
-        let library = LoomLibrary(name: "feed", summary: "", functions: [
-            LoomFunction("watch", ["query"], kind: .source, access: .public, summary: "")
-        ])
-        let libraries = LoomLibraries([library])
+        let libraries = feedLibrary("watch", "query")
         var emitters: [(Value) -> Void] = []
         libraries.implementSource("feed.watch") { _, _, emit in
             emitters.append(emit)

@@ -206,7 +206,7 @@ impl Scene<'_> {
                 .iter()
                 .find(|e| e.child == child)
             {
-                frame.y += edge.pinned_shift.unwrap_or_default();
+                frame.y += edge.pinned_shift.map_or(0., |s| s.screen(self.tree.pin_offset));
             }
             if !n.transparent {
                 let offset = n.scroll_offset.unwrap_or_default();

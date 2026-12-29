@@ -673,13 +673,25 @@ impl Page {
     }
 
     pub fn call(&self, method: &str, parameters: &str, reply: impl FnOnce(Option<String>) + 'static) {
+        if self.closed.get() || self.ended.get() {
+            reply(None);
+            return;
+        }
         let (method, parameters) = (HSTRING::from(method), HSTRING::from(parameters));
+        let reply = Rc::new(Cell::new(Some(reply)));
         self.enqueue(move |_, web| {
+            let answered_reply = Rc::clone(&reply);
             let answered = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |status, answer| {
-                reply(status.is_ok().then_some(answer));
+                if let Some(reply) = answered_reply.take() {
+                    reply(status.is_ok().then_some(answer));
+                }
                 Ok(())
             }));
-            let _ = unsafe { web.CallDevToolsProtocolMethod(&method, &parameters, &answered) };
+            if unsafe { web.CallDevToolsProtocolMethod(&method, &parameters, &answered) }.is_err()
+                && let Some(reply) = reply.take()
+            {
+                reply(None);
+            }
         });
     }
 

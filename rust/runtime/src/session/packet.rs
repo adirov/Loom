@@ -458,6 +458,19 @@ pub(super) fn one_with_shapes<'a, T>(
     reader.tree(data)?.visit(work)
 }
 
+pub fn unpacked<T>(bytes: &[u8], max_values: usize, work: impl FnOnce(Input<'_>) -> T) -> Option<T> {
+    let body = bytes.strip_prefix(b"LPI1")?;
+    let mut shapes = WireShapes::default();
+    Reader {
+        left: MAX_VALUES.min(max_values.checked_sub(1)?),
+        recording: false,
+        packs: false,
+        v2: false,
+        shapes: &mut shapes,
+    }
+    .read(body, work)
+}
+
 pub fn page<T>(bytes: &[u8], work: impl FnOnce(Input<'_>) -> T) -> Option<T> {
     if bytes.len() > 16 << 20 {
         return None;

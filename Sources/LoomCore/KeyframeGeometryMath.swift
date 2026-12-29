@@ -1,34 +1,27 @@
+import CLoomBridge
 import LoomCoreAnimation
 import Foundation
 
+private extension CGRect {
+    var vectorRect: LoomVectorRect { LoomVectorRect(x: origin.x, y: origin.y, width: size.width, height: size.height) }
+}
+
+private extension CGPoint {
+    var vectorPoint: LoomVectorPoint { LoomVectorPoint(x: x, y: y) }
+}
+
 package struct LoomPlanarMatrix: Equatable {
-    package var m11: Double
-    package var m12: Double
-    package var m14: Double
-    package var m21: Double
-    package var m22: Double
-    package var m24: Double
-    package var m41: Double
-    package var m42: Double
-    package var m44: Double
+    package var m11, m12, m14, m21, m22, m24, m41, m42, m44: Double
 
     package init(m11: Double, m12: Double, m14: Double, m21: Double, m22: Double, m24: Double, m41: Double, m42: Double, m44: Double) {
-        self.m11 = m11
-        self.m12 = m12
-        self.m14 = m14
-        self.m21 = m21
-        self.m22 = m22
-        self.m24 = m24
-        self.m41 = m41
-        self.m42 = m42
-        self.m44 = m44
+        (self.m11, self.m12, self.m14, self.m21, self.m22, self.m24, self.m41, self.m42, self.m44) = (m11, m12, m14, m21, m22, m24, m41, m42, m44)
     }
 
-    package static let identity = LoomPlanarMatrix(
-        m11: 1, m12: 0, m14: 0,
-        m21: 0, m22: 1, m24: 0,
-        m41: 0, m42: 0, m44: 1
-    )
+    fileprivate var raw: LoomVectorPlanar {
+        LoomVectorPlanar(m11: m11, m12: m12, m14: m14, m21: m21, m22: m22, m24: m24, m41: m41, m42: m42, m44: m44)
+    }
+
+    package static let identity = LoomPlanarMatrix(m11: 1, m12: 0, m14: 0, m21: 0, m22: 1, m24: 0, m41: 0, m42: 0, m44: 1)
 }
 
 public enum LoomKeyframeGeometryMath {
@@ -49,95 +42,33 @@ public enum LoomKeyframeGeometryMath {
     }
 
     package static func paddedVertices(_ points: [CGPoint], origin: CGPoint, limit: Int = maxVertices) -> [CGPoint] {
-        var padded = points.map { CGPoint(x: $0.x - origin.x, y: $0.y - origin.y) }
-        if padded.isEmpty { padded = [.zero] }
-        while padded.count < limit { padded.append(padded[padded.count - 1]) }
-        return Array(padded.prefix(limit))
+        guard limit > 0 else { return [] }
+        let input = points.map(\.vectorPoint)
+        var fallback = LoomVectorPoint(x: 0, y: 0)
+        var output = [LoomVectorPoint](repeating: .init(), count: limit)
+        let state = input.isEmpty
+            ? loom_vector_pad_vertices(&fallback, 0, origin.vectorPoint, &output, limit)
+            : loom_vector_pad_vertices(input, input.count, origin.vectorPoint, &output, limit)
+        return state == LOOM_BRIDGE_DONE ? output.map { CGPoint(x: $0.x, y: $0.y) } : []
     }
 
     package static func polygon(_ rect: CGRect, bounds: CGRect, anchor a: CGPoint, matrix t: LoomPlanarMatrix) -> [CGPoint] {
-        let shift = CGPoint(x: a.x - bounds.minX, y: a.y - bounds.minY)
-        func forward(_ q: CGPoint) -> CGPoint? {
-            let x = Double(q.x - a.x), y = Double(q.y - a.y)
-            let w = x * t.m14 + y * t.m24 + t.m44
-            guard w > 1e-6 else { return nil }
-            return CGPoint(
-                x: shift.x + CGFloat((x * t.m11 + y * t.m21 + t.m41) / w),
-                y: shift.y + CGFloat((x * t.m12 + y * t.m22 + t.m42) / w)
-            )
-        }
-        let m00 = t.m11, m01 = t.m12, m02 = t.m14
-        let m10 = t.m21, m11 = t.m22, m12 = t.m24
-        let m20 = t.m41, m21 = t.m42, m22 = t.m44
-        let c00 = m11 * m22 - m12 * m21
-        let c01 = m12 * m20 - m10 * m22
-        let c02 = m10 * m21 - m11 * m20
-        let det = m00 * c00 + m01 * c01 + m02 * c02
-        guard abs(det) > 1e-12 else { return [] }
-        let i00 = c00 / det
-        let i01 = (m02 * m21 - m01 * m22) / det
-        let i02 = (m01 * m12 - m02 * m11) / det
-        let i10 = c01 / det
-        let i11 = (m00 * m22 - m02 * m20) / det
-        let i12 = (m02 * m10 - m00 * m12) / det
-        let i20 = c02 / det
-        let i21 = (m01 * m20 - m00 * m21) / det
-        let i22 = (m00 * m11 - m01 * m10) / det
-        func backward(_ p: CGPoint) -> CGPoint {
-            let x = Double(p.x - shift.x), y = Double(p.y - shift.y)
-            let X = x * i00 + y * i10 + i20
-            let Y = x * i01 + y * i11 + i21
-            let W = x * i02 + y * i12 + i22
-            guard abs(W) > 1e-9 else { return a }
-            return CGPoint(x: a.x + CGFloat(X / W), y: a.y + CGFloat(Y / W))
-        }
-        var quad: [CGPoint] = []
-        for grow in [max(bounds.width, bounds.height), 0] {
-            let b = bounds.insetBy(dx: -grow, dy: -grow)
-            let corners = [
-                CGPoint(x: b.minX, y: b.minY),
-                CGPoint(x: b.maxX, y: b.minY),
-                CGPoint(x: b.maxX, y: b.maxY),
-                CGPoint(x: b.minX, y: b.maxY)
-            ].compactMap(forward)
-            if corners.count == 4 {
-                quad = corners
-                break
-            }
-        }
-        guard !quad.isEmpty else { return [] }
-        return clip(quad, to: rect).map(backward)
+        var output = [LoomVectorPoint](repeating: .init(), count: 19)
+        let count = loom_vector_mask_polygon(rect.vectorRect, bounds.vectorRect, a.vectorPoint, t.raw, &output, output.count)
+        return output.prefix(count).map { CGPoint(x: $0.x, y: $0.y) }
     }
 
-    package static func clip(_ polygon: [CGPoint], to r: CGRect) -> [CGPoint] {
-        var out = polygon
-        let edges: [(CGPoint) -> CGFloat] = [
-            { $0.x - r.minX },
-            { r.maxX - $0.x },
-            { $0.y - r.minY },
-            { r.maxY - $0.y }
-        ]
-        for inside in edges {
-            guard !out.isEmpty else { break }
-            let input = out
-            out = []
-            for (index, current) in input.enumerated() {
-                let previous = input[(index + input.count - 1) % input.count]
-                let dc = inside(current), dp = inside(previous)
-                if dc >= 0 {
-                    if dp < 0 { out.append(cross(previous, current, dp, dc)) }
-                    out.append(current)
-                } else if dp >= 0 {
-                    out.append(cross(previous, current, dp, dc))
-                }
-            }
+    package static func forEachMaskFrame(_ rects: [CGRect], bounds: CGRect, anchor: CGPoint, matrices: [LoomPlanarMatrix], origin: CGPoint, _ body: ([CGPoint]) -> Void) {
+        guard !rects.isEmpty, !matrices.isEmpty else { return }
+        let rawRects = rects.map(\.vectorRect), rawMatrices = matrices.map(\.raw)
+        var output = [LoomVectorPoint](repeating: .init(), count: rects.count * maxVertices)
+        guard loom_vector_mask_frames(rawRects, rawRects.count, bounds.vectorRect, anchor.vectorPoint, rawMatrices, rawMatrices.count, origin.vectorPoint, &output, output.count) == LOOM_BRIDGE_DONE else { return }
+        var ring = [CGPoint](repeating: .zero, count: maxVertices)
+        for frame in 0..<rects.count {
+            let base = frame * maxVertices
+            for vertex in 0..<maxVertices { ring[vertex] = CGPoint(x: output[base + vertex].x, y: output[base + vertex].y) }
+            body(ring)
         }
-        return out
-    }
-
-    private static func cross(_ a: CGPoint, _ b: CGPoint, _ da: CGFloat, _ db: CGFloat) -> CGPoint {
-        let f = da / (da - db)
-        return CGPoint(x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f)
     }
 
     package static func conjugated(_ m: LoomPlanarMatrix, pivot: CGPoint, scaleX: CGFloat, scaleY: CGFloat) -> LoomPlanarMatrix {

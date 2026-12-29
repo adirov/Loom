@@ -40,11 +40,7 @@ final class AsyncRuntimeTests: XCTestCase {
 
     private func element(_ rt: LoomRuntime, id: String) -> Element? {
         var found: Element?
-        func visit(_ e: Element) {
-            if e.style.id == id { found = e }
-            for c in e.children { visit(c) }
-        }
-        visit(rt.root)
+        rt.root.forEachInSubtree { if $0.style.id == id { found = $0 } }
         return found
     }
 

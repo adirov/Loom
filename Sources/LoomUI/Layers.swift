@@ -210,9 +210,7 @@ class LoomLayer: LoomMotionLayer, LoomThemeBoundLayer {
     final var themeBits: ThemeBits = []
     final var animating = false
     final var geometryOnly = false
-    final var shapedCorners = false
     final var castsShadow = false
-    final var animatesShadowPath = false
     final var animatesFromModel = false
     final var declaresMove = false
     final var surface: LoomSurface?
@@ -221,7 +219,6 @@ class LoomLayer: LoomMotionLayer, LoomThemeBoundLayer {
     final private(set) var hasColorCurve = false
     final var colorCurve: LoomCurve? { didSet { hasColorCurve = colorCurve != nil } }
     final var pixelSteps = false
-    final var zIndexed = false
     final var isDisplacementMap = false {
         didSet {
             name = isDisplacementMap ? LoomBackdropDisplacement.mapName : nil
@@ -267,7 +264,6 @@ class LoomLayer: LoomMotionLayer, LoomThemeBoundLayer {
     static let animBitTransform: UInt8 = 1 << 4
     static let animBitCornerRadius: UInt8 = 1 << 5
     static let animBitOther: UInt8 = 1 << 6
-    static let animBitGeometryMask: UInt8 = animBitPosition | animBitBounds | animBitBoundsSize | animBitBoundsOrigin
     final var trackedAnimBits: UInt8 = 0
     final var absorbedBackground = false
 
@@ -286,10 +282,6 @@ class LoomLayer: LoomMotionLayer, LoomThemeBoundLayer {
 
     var hasEffectSublayers = false
     var hasRipples = false
-    final var carriesNoEffects: Bool {
-        !hasEffectSublayers && !hasFilters && !modelHasMask && !shapedCorners && !modelCornerContinuous
-            && modelMaskedCorners == LoomCornerRadii.all && modelIsDoubleSided && drawnBox == nil
-    }
     var mayMove = false
     var hasFilters = false
     var pressTransform: CATransform3D?
@@ -383,17 +375,6 @@ class LoomLayer: LoomMotionLayer, LoomThemeBoundLayer {
         set {
             super.cornerRadius = newValue
             modelCornerRadius = newValue
-        }
-    }
-
-    private var modelSpeed: Float = 1
-    final var customTiming: Bool { modelSpeed != 1 || modelAnchorPoint != CGPoint(x: 0.5, y: 0.5) }
-
-    override var speed: Float {
-        get { super.speed }
-        set {
-            super.speed = newValue
-            modelSpeed = newValue
         }
     }
 
@@ -652,6 +633,7 @@ enum LoomParticleColors {
 final class FieldLayer: LoomLayer, LoomInkedField {
     var editor: Value?
     var inputFrame: CGRect?
+    var mediaLevel: Float?
     struct Key: Equatable {
         let text: String
         let placeholder: String
@@ -903,7 +885,6 @@ final class LoomAfterFrameWork {
 final class TextRasterizer {
     static let shared = TextRasterizer()
     let queue = DispatchQueue(label: "loom.text", qos: .userInitiated, attributes: .concurrent)
-    private lazy var afterFrame = LoomAfterFrameWork(queue: queue)
     private let tileQueue = DispatchQueue(label: "loom.text.tiles", qos: .userInitiated)
     struct Key: Hashable {
         var box: UInt64
@@ -1038,14 +1019,13 @@ final class TextRasterizer {
 
     private let aheadLock = NSLock()
     private var ahead: Set<Key> = []
-    private var drawing: Set<Key> = []
 
     private func takeAhead(_ key: Key) -> Bool { aheadLock.withLock { ahead.remove(key) != nil } }
 
     func drawAhead(_ texts: [(place: Place, box: TextBox)]) {
         var missing: [(plan: Plan, copy: TextBox, store: (CGImage) -> Void)] = []
         for (place, box) in texts {
-            guard let plan = place.plan(box), !drawing.contains(plan.key), hit(plan.key, box: box) == nil, aheadLock.withLock({ ahead.insert(plan.key).inserted }) else { continue }
+            guard let plan = place.plan(box), hit(plan.key, box: box) == nil, aheadLock.withLock({ ahead.insert(plan.key).inserted }) else { continue }
             missing.append((plan, box.snapshot(), { [weak box] image in
                 self.rendered += 1
                 if let box { self.store(plan.key, image, box: box) }
@@ -1067,7 +1047,6 @@ final class TextRasterizer {
     func removeOrphans() { cache.removeOrphans() }
 
     func waitForPending() {
-        afterFrame.start()
         queue.sync(flags: .barrier) {}
     }
 
@@ -1224,8 +1203,6 @@ final class TextRasterizer {
         }
     }
 
-    private var batch: [Job] = [], liveBatch: [LiveJob] = []
-    var drawsAhead = false
     private var syncDepth = 0
     private var syncJobs: [Job] = [], liveJobs: [LiveJob] = [], hostRasters: [HostRaster] = []
     private var syncUnique: [Key: Int] = [:], syncFirst: [Int] = [], syncSlot: [Int] = []
@@ -1246,8 +1223,7 @@ final class TextRasterizer {
             hostRasters.append(pending)
             return true
         }
-        let job = LiveJob(layer: layer, version: layer.version, raster: raster)
-        if drawsAhead, layer.contents == nil { liveBatch.append(job) } else { liveJobs.append(job) }
+        liveJobs.append(LiveJob(layer: layer, version: layer.version, raster: raster))
         return true
     }
 
@@ -1260,18 +1236,6 @@ final class TextRasterizer {
         swap(&hosted, &hostRasters)
         hostRasterGroup.wait()
         for h in hosted { h.layer.finishContents(h.image, version: h.version) }
-    }
-
-    private static func shared(_ jobs: [Job]) -> (first: [Int], slot: [Int]) {
-        var unique: [Key: Int] = [:], first: [Int] = []
-        unique.reserveCapacity(jobs.count)
-        let slot = jobs.enumerated().map { i, j -> Int in
-            if !j.banded, let k = unique[j.plan.key] { return k }
-            if !j.banded { unique[j.plan.key] = first.count }
-            first.append(i)
-            return first.count - 1
-        }
-        return (first, slot)
     }
 
     private func drawSyncJobs() {
@@ -1371,44 +1335,10 @@ final class TextRasterizer {
     func draw(_ plan: Plan, box: TextBox, color: CGColor, scale: CGFloat, async: Bool, streamed: StreamedText? = nil, banded: Bool = false, store: Bool = true, direct: Bool = false, completion: @escaping (Drawing?) -> Void) {
         rendered += 1; _ = takeAhead(plan.key)
         let job = Job(plan: plan, box: box, color: color, scale: scale, streamed: streamed, banded: banded, store: store, direct: direct, completion: completion, layer: nil)
-        let background = async && !box.rastersOnMain
-        if !background && syncDepth > 0 && !box.rastersOnMain { _ = appendSync(job); return }
-        if !background { let drawing = job.draw(); if store { keep(drawing, plan.key, box: box) }; completion(drawing); return }
-        drawing.insert(plan.key)
-        batch.append(job)
-    }
-
-    func flushBatch() {
-        guard !batch.isEmpty || !liveBatch.isEmpty else { return }
-        var taken: [Job] = []
-        swap(&taken, &batch)
-        let jobs = taken
-        var takenLive: [LiveJob] = []
-        swap(&takenLive, &liveBatch)
-        let live = takenLive
-        let (first, slot) = Self.shared(jobs)
-        let shared = first.count
-        afterFrame.add {
-            let drawings = LoomParallel.map(shared + live.count) { i in
-                i < shared ? jobs[first[i]].draw() : live[i - shared].raster.draw().map(Drawing.image)
-            }
-            DispatchQueue.main.async {
-                for (k, i) in first.enumerated() where jobs[i].store {
-                    self.keep(drawings[k], jobs[i].plan.key, box: jobs[i].box)
-                }
-                for job in jobs { self.drawing.remove(job.plan.key) }
-                LoomFrameCommit.deliver(refreshingShaders: true) {
-                    for (i, j) in jobs.enumerated() { j.deliver(drawings[slot[i]]) }
-                    for (l, drawing) in zip(live, drawings[shared...]) {
-                        guard case .image(let image) = drawing else {
-                            l.layer.finishContents(nil, version: l.version)
-                            continue
-                        }
-                        l.layer.finishContents(image, version: l.version)
-                    }
-                }
-            }
-        }
+        if syncDepth > 0 && !box.rastersOnMain { _ = appendSync(job); return }
+        let drawing = job.draw()
+        if store { keep(drawing, plan.key, box: box) }
+        completion(drawing)
     }
 }
 
@@ -1446,7 +1376,6 @@ final class TextLayer: LoomLayer {
     var align: Align = .start
     var renderedKey: TextRasterizer.Key?
     var generation = 0
-    var placedOffset = CGPoint.zero
     var placedAlone = false
     var selection: (range: NSRange, color: CGColor)? {
         didSet {
@@ -1807,7 +1736,6 @@ final class TextLayer: LoomLayer {
         endTextTrack()
         trackFrames = nil
         sampledContents = false
-        textTrackPending = false
         endLetters()
         dropMorph()
         dropStream()
@@ -1910,16 +1838,7 @@ final class TextLayer: LoomLayer {
     }
 
     private(set) var textTrack: CALayer?
-    private var textTrackSignature: (color: CGColor, size: CGSize, scale: CGFloat, box: UInt64)?
     static let textTrackKey = "loom.kf.text"
-
-    var textTrackPending = false
-
-    var textTrackStale: Bool {
-        if textTrackPending { return true }
-        guard let signature = textTrackSignature else { return false }
-        return !CFEqual(signature.color, color) || signature.size != bounds.size || signature.scale != contentsScale || signature.box != (box?.serial ?? 0)
-    }
 
     private(set) var textTrackOnSelf = false
 
@@ -1955,39 +1874,10 @@ final class TextLayer: LoomLayer {
 
     var trackFrames: TrackFrames?
 
-    func startTextTrack(_ contents: CAAnimation, hide: CAAnimation) {
-        endTextTrack()
-        LoomLayerTransaction.begin(animated: false)
-        textTrackPending = false
-        dropLive()
-        if (box?.string.length ?? 0) == 0, glyphs == nil, roll == nil, pathLetters == nil, !hasEffectSublayers {
-            textTrackOnSelf = true
-            contentsGravity = .center
-            add(contents, forKey: TextLayer.textTrackKey)
-        } else {
-            let track = LoomLayer()
-            track.anchorPoint = .zero
-            track.frame = bounds
-            track.contentsGravity = .center
-            track.contentsScale = contentsScale
-            textTrack = track
-            liftGlyphs(true)
-            addSublayer(track)
-            track.add(contents, forKey: TextLayer.textTrackKey)
-            glyphs?.add(hide, forKey: TextLayer.textTrackKey)
-        }
-        textTrackSignature = (color, bounds.size, contentsScale, box?.serial ?? 0)
-        renderedKey = nil
-        syncOnce = true
-        LoomLayerTransaction.commit()
-        refresh()
-    }
-
     func endTextTrack() {
         guard textTrackOnSelf || textTrack != nil else { return }
         LoomLayerTransaction.begin(animated: false)
         defer { LoomLayerTransaction.commit() }
-        textTrackSignature = nil
         if textTrackOnSelf {
             textTrackOnSelf = false
             removeAnimation(forKey: TextLayer.textTrackKey)
@@ -2370,7 +2260,7 @@ final class TextLayer: LoomLayer {
             return
         }
         let g = generation
-        TextRasterizer.shared.draw(plan, box: box, color: color, scale: scale, async: (TextRasterizer.shared.asyncEnabled || TextRasterizer.shared.drawsAhead) && !sync && !leavesLive,
+        TextRasterizer.shared.draw(plan, box: box, color: color, scale: scale, async: TextRasterizer.shared.asyncEnabled && !sync && !leavesLive,
                                    streamed: streamed, banded: origin != nil) { drawing in
             guard self.generation == g else { return }
             switch drawing {
@@ -3780,7 +3670,6 @@ extension CALayer {
 final class ScrollLayer: LoomLayer {
     let content = CALayer()
     var lastOffset = CGPoint(x: -1, y: -1)
-    var lastContentSize = CGSize.zero
     let indicator = CALayer()
     var horizontal = false
     var showsIndicator = true {
@@ -3815,7 +3704,6 @@ final class ScrollLayer: LoomLayer {
     }
 
     var revealFrom: CGPoint?
-    var revealTarget: CGFloat = 0
     var glideTrack: LoomGlideTrack?
     var glideChanged: (() -> Void)?
     var trackingBlend: LoomTrackingBlend?
@@ -3951,11 +3839,6 @@ final class ScrollLayer: LoomLayer {
         trailEnd = max(trailEnd, end)
     }
 
-    func shiftTrail(_ dy: CGFloat) {
-        guard dy != 0, let t = activeTrail else { return }
-        trail = (t.lowerBound + dy)...(t.upperBound + dy)
-    }
-
     func addResidual(y: CGFloat, curve: LoomCurve, offset: CGFloat, counter: Bool = true) {
         guard y != 0 else { return }
         let a = curve.animation(keyPath: "position", from: NSValue(point: CGPoint(x: 0, y: y)), to: NSValue(point: .zero), additive: true)
@@ -4020,20 +3903,6 @@ final class ScrollLayer: LoomLayer {
         guard !records.isEmpty else { return glide }
         let now = localTime
         return records.reduce(glide) { $0 + residual($1, at: now) }
-    }
-
-    func foldResiduals(committed: CGFloat) -> CGFloat {
-        pruneRecords()
-        let own = records.filter { $0.key.hasPrefix(ScrollLayer.residualPrefix) && !counterKeys.contains($0.key) }
-        guard own.count >= LoomMotionLayer.residualFoldLimit, own.count == records.count else { return 0 }
-        let now = localTime
-        let remaining = own.reduce(CGFloat(0)) { $0 + residual($1, at: now) }
-        for r in own {
-            content.removeAnimation(forKey: r.key)
-            mirror?.removeAnimation(forKey: r.key)
-        }
-        records.removeAll()
-        return remaining
     }
 
     weak var mirrorDocument: LoomMediaScrollContainer.Document?

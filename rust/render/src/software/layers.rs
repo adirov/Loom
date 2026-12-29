@@ -1,6 +1,6 @@
 //! The layers of a group that move or mix what its children drew.
 
-use super::{PaintError, Painter, bgra, corners, integral, packed};
+use super::{PaintError, Painter, bgra, corners, glass::edges, integral, packed};
 use crate::{
     Frame,
     geometry::{Affine, Edges},
@@ -476,6 +476,7 @@ impl<'a> Painter<'a> {
                 pictures: self.pictures,
                 shades: self.shades,
                 scale: self.scale,
+                page_scale: self.page_scale,
                 fade: self.fade,
                 effects: self.effects,
                 rounded_clip: self.rounded_clip,
@@ -551,15 +552,38 @@ impl<'a> Painter<'a> {
         if children.is_empty() || !clip.positive() {
             return self.draw(image, children, Edges::default());
         }
-        let device = Affine {
+        let placed = |size: f64| Affine {
+            a: t.a / size,
+            b: t.b / size,
+            c: t.c / size,
+            d: t.d / size,
             tx: t.tx * self.scale,
             ty: t.ty * self.scale,
-            ..t
         };
+        let page = edges(image.area()).points(1.);
+        let layer = |size| {
+            let seen = Edges::frame(placed(size).inverse()?.bounds(page));
+            let around = Edges { left: seen.left - 2., top: seen.top - 2., right: seen.right + 2., bottom: seen.bottom + 2. };
+            PictureLayer::covering(around.points(1.)).ok()
+        };
+        let upright = t.b.abs() < 1e-9 && t.c.abs() < 1e-9;
+        let kept = |side: f64| (side.abs() - 1.).abs() < 1e-9;
+        let size = match upright {
+            true if kept(t.a) || kept(t.d) => 1.,
+            true => turned_scale(t).max(1.),
+            false => turned_scale(t),
+        };
+        let (size, mut content) = match layer(size) {
+            Some(content) => (size, content),
+            None => (1., image.empty()),
+        };
+        let device = placed(size);
         if !device.is_finite() {
             return Err(Error::Geometry.into());
         }
-        let (content, _) = self.isolated_under(image, device, children)?;
+        let whole = edges(content.area());
+        let behind = super::Behind { layer: &*image, place: device, parent: self.behind };
+        Painter { scale: self.scale * size, ..self.under(&behind) }.draw(&mut content, children, whole)?;
         Self::turned_pixels(image, device, &content, clip, 1., false)
     }
 
@@ -603,15 +627,6 @@ impl<'a> Painter<'a> {
     /// The children drawn upright into a blank layer of the picture's size,
     /// with the edges of the whole layer.
     pub(super) fn isolated(&self, image: &PictureLayer, children: &[Command]) -> Result<(PictureLayer, Edges), PaintError> {
-        self.isolated_under(image, Affine::IDENTITY, children)
-    }
-
-    pub(super) fn isolated_under(
-        &self,
-        image: &PictureLayer,
-        place: Affine,
-        children: &[Command],
-    ) -> Result<(PictureLayer, Edges), PaintError> {
         let mut content = image.empty();
         let area = content.area().clone();
         let whole = Edges {
@@ -622,7 +637,7 @@ impl<'a> Painter<'a> {
         };
         let behind = super::Behind {
             layer: image,
-            place,
+            place: Affine::IDENTITY,
             parent: self.behind,
         };
         self.under(&behind).draw(&mut content, children, whole)?;

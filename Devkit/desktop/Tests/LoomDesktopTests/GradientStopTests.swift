@@ -80,11 +80,12 @@ final class GradientStopTests: XCTestCase {
         XCTAssertEqual(try render(##"4).stroke(start: 0.25, end: 1).keyframes(strokeEnd: [0.5, 1], duration: 1, curve: "linear").scrub(by: 0.5)"##), expected)
     }
 
-    func testPathGeometryKeepsTheOriginalFit() throws {
+    private func render(_ suffix: String) throws -> Data {
         let path = ##"ZStack { Path("M0 0 H160").frame(width: 80, height: 40).border("#ff0000", 4)"##
-        func render(_ suffix: String) throws -> Data {
-            try shot(source: path + suffix + " }.fillWidth().fillHeight()", scale: 2)
-        }
+        return try shot(source: path + suffix + " }.fillWidth().fillHeight()", scale: 2)
+    }
+
+    func testPathGeometryKeepsTheOriginalFit() throws {
         let frames = ##".keyframes(path: ["M0 0 H160", "M0 0 H80", "M0 0 H40"], times: [0, 0.25, 1], duration: 1, curve: "linear")"##
         XCTAssertEqual(try render(frames + ".scrub(by: 0.125)"), try render(".stroke(0.75)"))
         XCTAssertEqual(try render(frames + ".scrub(by: 0.25).stroke(0.5)"), try render(".stroke(0.25)"))
@@ -104,10 +105,6 @@ final class GradientStopTests: XCTestCase {
     }
 
     func testDashPhaseMovesByPointsInFittedPath() throws {
-        let path = ##"ZStack { Path("M0 0 H160").frame(width: 80, height: 40).border("#ff0000", 4)"##
-        func render(_ suffix: String) throws -> Data {
-            try shot(source: path + suffix + " }.fillWidth().fillHeight()", scale: 2)
-        }
         let shifted = try render(##".dash([10, 10]).keyframes(dashPhase: [0, 20], duration: 1, curve: "linear").scrub(by: 0.5)"##)
         XCTAssertNotEqual(shifted, try render(".dash([10, 10])"))
         XCTAssertEqual(shifted, try render(##".dash([10, 10]).keyframes(lineDashPhase: [-20, 0], duration: 1, curve: "linear").scrub(by: 0.5)"##))

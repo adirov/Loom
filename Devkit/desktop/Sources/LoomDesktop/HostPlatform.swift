@@ -76,6 +76,7 @@ extension Desktop {
         HostWebViews.makePane = { WebPane() }
         CameraRecording.makeLayer = { CameraLayer() }
         WindowsPlatform.makeSharePreview = { CameraLayer().fitted() }
+        WindowsPlatform.speak = { Desktop.announce($0) }
         if let identity { WindowsPlatform.install(app: identity.id, name: identity.name, program: identity.program, earlier: identity.earlierID, icon: identity.icon) } else { WindowsPlatform.install() }
         running = WindowsPlatform.run
         loom_host_attend { RunLoopAlarm.attend(WindowsPlatform.drain) }
@@ -94,13 +95,15 @@ extension Desktop {
         if let copy {
             Screen.copy = copy
             LoomTypesetEditor.pastesText = { Platform.current.pasteboard.string(forType: .string) }
-            loom_host_on_paste { plain in
-                if Desktop.stage?.takesPaste(plain: plain) == true { return }
-                guard let screen = Desktop.screen, screen.editing,
-                      let text = Platform.current.pasteboard.string(forType: .string) else { return }
-                screen.paste(text)
-            }
+            loom_host_on_paste { Desktop.pasted(plain: $0) }
         }
+    }
+
+    static func pasted(plain: Bool) {
+        if Desktop.stage?.takesPaste(plain: plain) == true { return }
+        if let screen = Desktop.screen, screen.editing {
+            if let text = Platform.current.pasteboard.string(forType: .string) { screen.paste(text) }
+        } else if let v = Screen.keys.firstIndex(of: "v") { key(0, UInt32(v), plain ? 19 : 18) }
     }
     #else
     static func installPlatform(followsSystem _: Bool, identity _: HostIdentity? = nil) {}

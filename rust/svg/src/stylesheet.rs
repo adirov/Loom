@@ -384,6 +384,52 @@ struct Rule {
     duplicates: bool,
 }
 
+impl Rule {
+    fn matches(
+        &self,
+        walk: &Walk,
+        steps: &mut usize,
+        maximum_steps: usize,
+        position: usize,
+        depth: usize,
+    ) -> Result<Outcome, Error> {
+        *steps += self.compounds[position].work(&walk.path[depth]);
+        if *steps > maximum_steps {
+            return error(format!(
+                "style sheets need more than {} matching steps",
+                maximum_steps
+            ));
+        }
+        if !self.compounds[position].matches(
+            &walk.path[depth],
+            walk.elements,
+            depth == 0,
+            walk.source,
+        ) {
+            return Ok(Outcome::Failed);
+        }
+        let Some(&combinator) = self.combinators.get(position) else {
+            return Ok(Outcome::Matched);
+        };
+        match combinator {
+            Combinator::Child if depth > 0 => {
+                self.matches(walk, steps, maximum_steps, position + 1, depth - 1)
+            }
+            Combinator::Child => Ok(Outcome::Exhausted),
+            Combinator::Descendant => {
+                for ancestor in (0..depth).rev() {
+                    let outcome =
+                        self.matches(walk, steps, maximum_steps, position + 1, ancestor)?;
+                    if outcome != Outcome::Failed {
+                        return Ok(outcome);
+                    }
+                }
+                Ok(Outcome::Exhausted)
+            }
+        }
+    }
+}
+
 struct Node<'e> {
     element: usize,
     classes: Vec<&'e str>,
@@ -623,46 +669,6 @@ impl Sheet {
         out
     }
 
-    fn matches(
-        &mut self,
-        walk: &Walk,
-        rule: usize,
-        position: usize,
-        depth: usize,
-    ) -> Result<Outcome, Error> {
-        self.steps += self.rules[rule].compounds[position].work(&walk.path[depth]);
-        if self.steps > self.maximum_steps {
-            return error(format!(
-                "style sheets need more than {} matching steps",
-                self.maximum_steps
-            ));
-        }
-        if !self.rules[rule].compounds[position].matches(
-            &walk.path[depth],
-            walk.elements,
-            depth == 0,
-            walk.source,
-        ) {
-            return Ok(Outcome::Failed);
-        }
-        let Some(&combinator) = self.rules[rule].combinators.get(position) else {
-            return Ok(Outcome::Matched);
-        };
-        match combinator {
-            Combinator::Child if depth > 0 => self.matches(walk, rule, position + 1, depth - 1),
-            Combinator::Child => Ok(Outcome::Exhausted),
-            Combinator::Descendant => {
-                for ancestor in (0..depth).rev() {
-                    let outcome = self.matches(walk, rule, position + 1, ancestor)?;
-                    if outcome != Outcome::Failed {
-                        return Ok(outcome);
-                    }
-                }
-                Ok(Outcome::Exhausted)
-            }
-        }
-    }
-
     pub fn apply(
         &mut self,
         elements: &mut [Element],
@@ -694,23 +700,21 @@ impl Sheet {
     }
 
     fn check(&mut self, walk: &mut Walk, key: Lookup) -> Result<(), Error> {
-        let mut at = 0;
-        loop {
-            let list = match key {
-                Lookup::Universal => Some(&self.universal),
-                Lookup::Kind(name) => self.by_kind.get(name),
-                Lookup::Id(name) => self.by_id.get(name),
-                Lookup::Class(name) => self.by_class.get(name),
-            };
-            let Some(&rule) = list.and_then(|l| l.get(at)) else {
-                return Ok(());
-            };
-            at += 1;
-            let depth = walk.path.len() - 1;
-            if self.matches(walk, rule, 0, depth)? == Outcome::Matched {
+        let candidates = match key {
+            Lookup::Universal => Some(&self.universal),
+            Lookup::Kind(name) => self.by_kind.get(name),
+            Lookup::Id(name) => self.by_id.get(name),
+            Lookup::Class(name) => self.by_class.get(name),
+        };
+        let depth = walk.path.len() - 1;
+        for &rule in candidates.into_iter().flatten() {
+            if self.rules[rule].matches(walk, &mut self.steps, self.maximum_steps, 0, depth)?
+                == Outcome::Matched
+            {
                 walk.matched.push(rule);
             }
         }
+        Ok(())
     }
 
     fn copy(&mut self, rule: usize) {

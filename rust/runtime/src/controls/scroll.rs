@@ -212,6 +212,13 @@ impl Scroller {
             + (self.track - length)
                 * swift_min(1., swift_max(0., offset / (self.content - self.visible)))
     }
+    pub fn knob(self, offset: f64, scale: f64) -> (f64, f64) {
+        let snap = |v: f64| if scale > 0. && scale.is_finite() { (v * scale).round() / scale } else { v };
+        let length = self.length(offset);
+        let rounded = snap(length);
+        let length = if rounded > 0. { rounded } else { length };
+        (snap(self.position(offset, length)), length)
+    }
     pub fn offset(self, point: f64, grab: f64, length: f64) -> f64 {
         swift_min(
             1.,

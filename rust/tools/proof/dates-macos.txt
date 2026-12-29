@@ -1,0 +1,465 @@
+fr_FR		short	dd/MM/y
+fr_FR		medium	d MMM y
+fr_FR		long	d MMMM y
+fr_FR		full	EEEE d MMMM y
+fr_FR		time	HH:mm
+fr_FR		shortDateTime	dd/MM/y HH:mm
+fr_FR		dateTime	d MMM y 'à' HH:mm
+fr_FR		longDateTime	d MMMM y 'à' HH:mm
+fr_FR		mediumDateTime	d MMM y 'à' HH:mm:ss
+fr_FR		y	y
+fr_FR		yyyy	yyyy
+fr_FR		M	L
+fr_FR		LLLL	LLLL
+fr_FR		d	d
+fr_FR		dd	dd
+fr_FR		E	EEE
+fr_FR		EEEE	EEEE
+fr_FR		yM	MM/y
+fr_FR		yMMM	MMM y
+fr_FR		yyyyMMMM	MMMM yyyy
+fr_FR		Md	dd/MM
+fr_FR		MMMd	d MMM
+fr_FR		MMMMdd	dd MMMM
+fr_FR		yMd	dd/MM/y
+fr_FR		yyMMMd	d MMM yy
+fr_FR		yMMMMd	d MMMM y
+fr_FR		Ed	EEE d
+fr_FR		EMd	EEE dd/MM
+fr_FR		EMMMd	EEE d MMM
+fr_FR		EEEEMMMMd	EEEE d MMMM
+fr_FR		EyMd	EEE dd/MM/y
+fr_FR		EEEEyMMMd	EEEE d MMM y
+fr_FR		EyMMMMd	EEE d MMMM y
+fr_FR		j	HH 'h'
+fr_FR		jm	HH:mm
+fr_FR		jms	HH:mm:ss
+fr_FR		h	h a
+fr_FR		hm	h:mm a
+fr_FR		hms	h:mm:ss a
+fr_FR		ms	mm:ss
+fr_FR		m	m
+fr_FR		MMMMdjm	d MMMM 'à' HH:mm
+fr_FR		MMMdjm	d MMM 'à' HH:mm
+fr_FR		yMdjms	dd/MM/y HH:mm:ss
+fr_FR		EEEEMMMMdhm	EEEE d MMMM 'à' h:mm a
+fr_FR	1704844800	EEEEyMMMMd	mercredi 10 janvier 2024
+fr_FR	1704844800	EMMMdhm	mer. 10 janv. à 12:00 AM
+fr_FR	1704844800	yMMMM	janvier 2024
+fr_FR	1704844800	LLLL	janvier
+fr_FR	1707487300	EEEEyMMMMd	vendredi 9 février 2024
+fr_FR	1707487300	EMMMdhm	ven. 9 févr. à 2:01 PM
+fr_FR	1707487300	yMMMM	février 2024
+fr_FR	1707487300	LLLL	février
+fr_FR	1710129800	EEEEyMMMMd	lundi 11 mars 2024
+fr_FR	1710129800	EMMMdhm	lun. 11 mars à 4:03 AM
+fr_FR	1710129800	yMMMM	mars 2024
+fr_FR	1710129800	LLLL	mars
+fr_FR	1712772300	EEEEyMMMMd	mercredi 10 avril 2024
+fr_FR	1712772300	EMMMdhm	mer. 10 avr. à 6:05 PM
+fr_FR	1712772300	yMMMM	avril 2024
+fr_FR	1712772300	LLLL	avril
+fr_FR	1715414800	EEEEyMMMMd	samedi 11 mai 2024
+fr_FR	1715414800	EMMMdhm	sam. 11 mai à 8:06 AM
+fr_FR	1715414800	yMMMM	mai 2024
+fr_FR	1715414800	LLLL	mai
+fr_FR	1718057300	EEEEyMMMMd	lundi 10 juin 2024
+fr_FR	1718057300	EMMMdhm	lun. 10 juin à 10:08 PM
+fr_FR	1718057300	yMMMM	juin 2024
+fr_FR	1718057300	LLLL	juin
+fr_FR	1720699800	EEEEyMMMMd	jeudi 11 juillet 2024
+fr_FR	1720699800	EMMMdhm	jeu. 11 juil. à 12:10 PM
+fr_FR	1720699800	yMMMM	juillet 2024
+fr_FR	1720699800	LLLL	juillet
+fr_FR	1723342300	EEEEyMMMMd	dimanche 11 août 2024
+fr_FR	1723342300	EMMMdhm	dim. 11 août à 2:11 AM
+fr_FR	1723342300	yMMMM	août 2024
+fr_FR	1723342300	LLLL	août
+fr_FR	1725984800	EEEEyMMMMd	mardi 10 septembre 2024
+fr_FR	1725984800	EMMMdhm	mar. 10 sept. à 4:13 PM
+fr_FR	1725984800	yMMMM	septembre 2024
+fr_FR	1725984800	LLLL	septembre
+fr_FR	1728627300	EEEEyMMMMd	vendredi 11 octobre 2024
+fr_FR	1728627300	EMMMdhm	ven. 11 oct. à 6:15 AM
+fr_FR	1728627300	yMMMM	octobre 2024
+fr_FR	1728627300	LLLL	octobre
+fr_FR	1731269800	EEEEyMMMMd	dimanche 10 novembre 2024
+fr_FR	1731269800	EMMMdhm	dim. 10 nov. à 8:16 PM
+fr_FR	1731269800	yMMMM	novembre 2024
+fr_FR	1731269800	LLLL	novembre
+fr_FR	1733912300	EEEEyMMMMd	mercredi 11 décembre 2024
+fr_FR	1733912300	EMMMdhm	mer. 11 déc. à 10:18 AM
+fr_FR	1733912300	yMMMM	décembre 2024
+fr_FR	1733912300	LLLL	décembre
+ko_KR		short	y. M. d.
+ko_KR		medium	y. M. d.
+ko_KR		long	y년 MMMM d일
+ko_KR		full	y년 MMMM d일 EEEE
+ko_KR		time	a h:mm
+ko_KR		shortDateTime	y. M. d. a h:mm
+ko_KR		dateTime	y. M. d. a h:mm
+ko_KR		longDateTime	y년 MMMM d일 a h:mm
+ko_KR		mediumDateTime	y. M. d. a h:mm:ss
+ko_KR		y	y년
+ko_KR		yyyy	yyyy년
+ko_KR		M	M월
+ko_KR		LLLL	LLLL
+ko_KR		d	d일
+ko_KR		dd	dd일
+ko_KR		E	ccc
+ko_KR		EEEE	cccc
+ko_KR		yM	y. M.
+ko_KR		yMMM	y년 MMM
+ko_KR		yyyyMMMM	yyyy년 MMMM
+ko_KR		Md	M. d.
+ko_KR		MMMd	MMM d일
+ko_KR		MMMMdd	MMMM dd일
+ko_KR		yMd	y. M. d.
+ko_KR		yyMMMd	yy년 MMM d일
+ko_KR		yMMMMd	y년 MMMM d일
+ko_KR		Ed	d일 (EEE)
+ko_KR		EMd	M. d. (EEE)
+ko_KR		EMMMd	MMM d일 (EEE)
+ko_KR		EEEEMMMMd	MMMM d일 EEEE
+ko_KR		EyMd	y. M. d. (EEE)
+ko_KR		EEEEyMMMd	y년 MMM d일 EEEE
+ko_KR		EyMMMMd	y년 MMMM d일 EEE
+ko_KR		j	a h시
+ko_KR		jm	a h:mm
+ko_KR		jms	a h:mm:ss
+ko_KR		h	a h시
+ko_KR		hm	a h:mm
+ko_KR		hms	a h:mm:ss
+ko_KR		ms	mm:ss
+ko_KR		m	m
+ko_KR		MMMMdjm	MMMM d일 a h:mm
+ko_KR		MMMdjm	MMM d일 a h:mm
+ko_KR		yMdjms	y. M. d. a h:mm:ss
+ko_KR		EEEEMMMMdhm	MMMM d일 EEEE a h:mm
+ko_KR	1704844800	EEEEyMMMMd	2024년 1월 10일 수요일
+ko_KR	1704844800	EMMMdhm	1월 10일 (수) 오전 12:00
+ko_KR	1704844800	yMMMM	2024년 1월
+ko_KR	1704844800	LLLL	1월
+ko_KR	1707487300	EEEEyMMMMd	2024년 2월 9일 금요일
+ko_KR	1707487300	EMMMdhm	2월 9일 (금) 오후 2:01
+ko_KR	1707487300	yMMMM	2024년 2월
+ko_KR	1707487300	LLLL	2월
+ko_KR	1710129800	EEEEyMMMMd	2024년 3월 11일 월요일
+ko_KR	1710129800	EMMMdhm	3월 11일 (월) 오전 4:03
+ko_KR	1710129800	yMMMM	2024년 3월
+ko_KR	1710129800	LLLL	3월
+ko_KR	1712772300	EEEEyMMMMd	2024년 4월 10일 수요일
+ko_KR	1712772300	EMMMdhm	4월 10일 (수) 오후 6:05
+ko_KR	1712772300	yMMMM	2024년 4월
+ko_KR	1712772300	LLLL	4월
+ko_KR	1715414800	EEEEyMMMMd	2024년 5월 11일 토요일
+ko_KR	1715414800	EMMMdhm	5월 11일 (토) 오전 8:06
+ko_KR	1715414800	yMMMM	2024년 5월
+ko_KR	1715414800	LLLL	5월
+ko_KR	1718057300	EEEEyMMMMd	2024년 6월 10일 월요일
+ko_KR	1718057300	EMMMdhm	6월 10일 (월) 오후 10:08
+ko_KR	1718057300	yMMMM	2024년 6월
+ko_KR	1718057300	LLLL	6월
+ko_KR	1720699800	EEEEyMMMMd	2024년 7월 11일 목요일
+ko_KR	1720699800	EMMMdhm	7월 11일 (목) 오후 12:10
+ko_KR	1720699800	yMMMM	2024년 7월
+ko_KR	1720699800	LLLL	7월
+ko_KR	1723342300	EEEEyMMMMd	2024년 8월 11일 일요일
+ko_KR	1723342300	EMMMdhm	8월 11일 (일) 오전 2:11
+ko_KR	1723342300	yMMMM	2024년 8월
+ko_KR	1723342300	LLLL	8월
+ko_KR	1725984800	EEEEyMMMMd	2024년 9월 10일 화요일
+ko_KR	1725984800	EMMMdhm	9월 10일 (화) 오후 4:13
+ko_KR	1725984800	yMMMM	2024년 9월
+ko_KR	1725984800	LLLL	9월
+ko_KR	1728627300	EEEEyMMMMd	2024년 10월 11일 금요일
+ko_KR	1728627300	EMMMdhm	10월 11일 (금) 오전 6:15
+ko_KR	1728627300	yMMMM	2024년 10월
+ko_KR	1728627300	LLLL	10월
+ko_KR	1731269800	EEEEyMMMMd	2024년 11월 10일 일요일
+ko_KR	1731269800	EMMMdhm	11월 10일 (일) 오후 8:16
+ko_KR	1731269800	yMMMM	2024년 11월
+ko_KR	1731269800	LLLL	11월
+ko_KR	1733912300	EEEEyMMMMd	2024년 12월 11일 수요일
+ko_KR	1733912300	EMMMdhm	12월 11일 (수) 오전 10:18
+ko_KR	1733912300	yMMMM	2024년 12월
+ko_KR	1733912300	LLLL	12월
+sv_SE		short	y-MM-dd
+sv_SE		medium	d MMM y
+sv_SE		long	d MMMM y
+sv_SE		full	EEEE d MMMM y
+sv_SE		time	HH:mm
+sv_SE		shortDateTime	y-MM-dd HH:mm
+sv_SE		dateTime	d MMM y HH:mm
+sv_SE		longDateTime	d MMMM y HH:mm
+sv_SE		mediumDateTime	d MMM y HH:mm:ss
+sv_SE		y	y
+sv_SE		yyyy	yyyy
+sv_SE		M	L
+sv_SE		LLLL	MMMM
+sv_SE		d	d
+sv_SE		dd	dd
+sv_SE		E	ccc
+sv_SE		EEEE	cccc
+sv_SE		yM	y-MM
+sv_SE		yMMM	MMM y
+sv_SE		yyyyMMMM	MMMM yyyy
+sv_SE		Md	d/M
+sv_SE		MMMd	d MMM
+sv_SE		MMMMdd	dd MMMM
+sv_SE		yMd	y-MM-dd
+sv_SE		yyMMMd	d MMM yy
+sv_SE		yMMMMd	d MMMM y
+sv_SE		Ed	EEE d
+sv_SE		EMd	EEE d/M
+sv_SE		EMMMd	EEE d MMM
+sv_SE		EEEEMMMMd	EEEE d MMMM
+sv_SE		EyMd	EEE, y-MM-dd
+sv_SE		EEEEyMMMd	EEEE d MMM y
+sv_SE		EyMMMMd	EEE d MMMM y
+sv_SE		j	HH
+sv_SE		jm	HH:mm
+sv_SE		jms	HH:mm:ss
+sv_SE		h	h a
+sv_SE		hm	h:mm a
+sv_SE		hms	h:mm:ss a
+sv_SE		ms	mm:ss
+sv_SE		m	m
+sv_SE		MMMMdjm	d MMMM HH:mm
+sv_SE		MMMdjm	d MMM HH:mm
+sv_SE		yMdjms	y-MM-dd HH:mm:ss
+sv_SE		EEEEMMMMdhm	EEEE d MMMM h:mm a
+sv_SE	1704844800	EEEEyMMMMd	onsdag 10 januari 2024
+sv_SE	1704844800	EMMMdhm	ons 10 jan. 12:00 fm
+sv_SE	1704844800	yMMMM	januari 2024
+sv_SE	1704844800	LLLL	januari
+sv_SE	1707487300	EEEEyMMMMd	fredag 9 februari 2024
+sv_SE	1707487300	EMMMdhm	fre 9 feb. 2:01 em
+sv_SE	1707487300	yMMMM	februari 2024
+sv_SE	1707487300	LLLL	februari
+sv_SE	1710129800	EEEEyMMMMd	måndag 11 mars 2024
+sv_SE	1710129800	EMMMdhm	mån 11 mars 4:03 fm
+sv_SE	1710129800	yMMMM	mars 2024
+sv_SE	1710129800	LLLL	mars
+sv_SE	1712772300	EEEEyMMMMd	onsdag 10 april 2024
+sv_SE	1712772300	EMMMdhm	ons 10 apr. 6:05 em
+sv_SE	1712772300	yMMMM	april 2024
+sv_SE	1712772300	LLLL	april
+sv_SE	1715414800	EEEEyMMMMd	lördag 11 maj 2024
+sv_SE	1715414800	EMMMdhm	lör 11 maj 8:06 fm
+sv_SE	1715414800	yMMMM	maj 2024
+sv_SE	1715414800	LLLL	maj
+sv_SE	1718057300	EEEEyMMMMd	måndag 10 juni 2024
+sv_SE	1718057300	EMMMdhm	mån 10 juni 10:08 em
+sv_SE	1718057300	yMMMM	juni 2024
+sv_SE	1718057300	LLLL	juni
+sv_SE	1720699800	EEEEyMMMMd	torsdag 11 juli 2024
+sv_SE	1720699800	EMMMdhm	tors 11 juli 12:10 em
+sv_SE	1720699800	yMMMM	juli 2024
+sv_SE	1720699800	LLLL	juli
+sv_SE	1723342300	EEEEyMMMMd	söndag 11 augusti 2024
+sv_SE	1723342300	EMMMdhm	sön 11 aug. 2:11 fm
+sv_SE	1723342300	yMMMM	augusti 2024
+sv_SE	1723342300	LLLL	augusti
+sv_SE	1725984800	EEEEyMMMMd	tisdag 10 september 2024
+sv_SE	1725984800	EMMMdhm	tis 10 sep. 4:13 em
+sv_SE	1725984800	yMMMM	september 2024
+sv_SE	1725984800	LLLL	september
+sv_SE	1728627300	EEEEyMMMMd	fredag 11 oktober 2024
+sv_SE	1728627300	EMMMdhm	fre 11 okt. 6:15 fm
+sv_SE	1728627300	yMMMM	oktober 2024
+sv_SE	1728627300	LLLL	oktober
+sv_SE	1731269800	EEEEyMMMMd	söndag 10 november 2024
+sv_SE	1731269800	EMMMdhm	sön 10 nov. 8:16 em
+sv_SE	1731269800	yMMMM	november 2024
+sv_SE	1731269800	LLLL	november
+sv_SE	1733912300	EEEEyMMMMd	onsdag 11 december 2024
+sv_SE	1733912300	EMMMdhm	ons 11 dec. 10:18 fm
+sv_SE	1733912300	yMMMM	december 2024
+sv_SE	1733912300	LLLL	december
+zh_CN		short	y/M/d
+zh_CN		medium	y年M月d日
+zh_CN		long	y年M月d日
+zh_CN		full	y年M月d日 EEEE
+zh_CN		time	HH:mm
+zh_CN		shortDateTime	y/M/d HH:mm
+zh_CN		dateTime	y年M月d日 HH:mm
+zh_CN		longDateTime	y年M月d日 HH:mm
+zh_CN		mediumDateTime	y年M月d日 HH:mm:ss
+zh_CN		y	y年
+zh_CN		yyyy	yyyy年
+zh_CN		M	M月
+zh_CN		LLLL	LLLL
+zh_CN		d	d日
+zh_CN		dd	dd日
+zh_CN		E	ccc
+zh_CN		EEEE	cccc
+zh_CN		yM	y/M
+zh_CN		yMMM	y年M月
+zh_CN		yyyyMMMM	yyyy年M月
+zh_CN		Md	M/d
+zh_CN		MMMd	M月d日
+zh_CN		MMMMdd	M月dd日
+zh_CN		yMd	y/M/d
+zh_CN		yyMMMd	yy年M月d日
+zh_CN		yMMMMd	y年M月d日
+zh_CN		Ed	d EEE
+zh_CN		EMd	M/dEEE
+zh_CN		EMMMd	M月d日 EEE
+zh_CN		EEEEMMMMd	M月d日 EEEE
+zh_CN		EyMd	y/M/dEEE
+zh_CN		EEEEyMMMd	y年M月d日 EEEE
+zh_CN		EyMMMMd	y年M月d日 EEE
+zh_CN		j	H时
+zh_CN		jm	HH:mm
+zh_CN		jms	HH:mm:ss
+zh_CN		h	Bh时
+zh_CN		hm	Bh:mm
+zh_CN		hms	Bh:mm:ss
+zh_CN		ms	mm:ss
+zh_CN		m	m
+zh_CN		MMMMdjm	M月d日 HH:mm
+zh_CN		MMMdjm	M月d日 HH:mm
+zh_CN		yMdjms	y/M/d HH:mm:ss
+zh_CN		EEEEMMMMdhm	M月d日 EEEE Bh:mm
+zh_CN	1704844800	EEEEyMMMMd	2024年1月10日 星期三
+zh_CN	1704844800	EMMMdhm	1月10日 周三 凌晨12:00
+zh_CN	1704844800	yMMMM	2024年1月
+zh_CN	1704844800	LLLL	一月
+zh_CN	1707487300	EEEEyMMMMd	2024年2月9日 星期五
+zh_CN	1707487300	EMMMdhm	2月9日 周五 下午2:01
+zh_CN	1707487300	yMMMM	2024年2月
+zh_CN	1707487300	LLLL	二月
+zh_CN	1710129800	EEEEyMMMMd	2024年3月11日 星期一
+zh_CN	1710129800	EMMMdhm	3月11日 周一 凌晨4:03
+zh_CN	1710129800	yMMMM	2024年3月
+zh_CN	1710129800	LLLL	三月
+zh_CN	1712772300	EEEEyMMMMd	2024年4月10日 星期三
+zh_CN	1712772300	EMMMdhm	4月10日 周三 下午6:05
+zh_CN	1712772300	yMMMM	2024年4月
+zh_CN	1712772300	LLLL	四月
+zh_CN	1715414800	EEEEyMMMMd	2024年5月11日 星期六
+zh_CN	1715414800	EMMMdhm	5月11日 周六 上午8:06
+zh_CN	1715414800	yMMMM	2024年5月
+zh_CN	1715414800	LLLL	五月
+zh_CN	1718057300	EEEEyMMMMd	2024年6月10日 星期一
+zh_CN	1718057300	EMMMdhm	6月10日 周一 晚上10:08
+zh_CN	1718057300	yMMMM	2024年6月
+zh_CN	1718057300	LLLL	六月
+zh_CN	1720699800	EEEEyMMMMd	2024年7月11日 星期四
+zh_CN	1720699800	EMMMdhm	7月11日 周四 中午12:10
+zh_CN	1720699800	yMMMM	2024年7月
+zh_CN	1720699800	LLLL	七月
+zh_CN	1723342300	EEEEyMMMMd	2024年8月11日 星期日
+zh_CN	1723342300	EMMMdhm	8月11日 周日 凌晨2:11
+zh_CN	1723342300	yMMMM	2024年8月
+zh_CN	1723342300	LLLL	八月
+zh_CN	1725984800	EEEEyMMMMd	2024年9月10日 星期二
+zh_CN	1725984800	EMMMdhm	9月10日 周二 下午4:13
+zh_CN	1725984800	yMMMM	2024年9月
+zh_CN	1725984800	LLLL	九月
+zh_CN	1728627300	EEEEyMMMMd	2024年10月11日 星期五
+zh_CN	1728627300	EMMMdhm	10月11日 周五 早上6:15
+zh_CN	1728627300	yMMMM	2024年10月
+zh_CN	1728627300	LLLL	十月
+zh_CN	1731269800	EEEEyMMMMd	2024年11月10日 星期日
+zh_CN	1731269800	EMMMdhm	11月10日 周日 晚上8:16
+zh_CN	1731269800	yMMMM	2024年11月
+zh_CN	1731269800	LLLL	十一月
+zh_CN	1733912300	EEEEyMMMMd	2024年12月11日 星期三
+zh_CN	1733912300	EMMMdhm	12月11日 周三 上午10:18
+zh_CN	1733912300	yMMMM	2024年12月
+zh_CN	1733912300	LLLL	十二月
+en_CA		short	y-MM-dd
+en_CA		medium	MMM d, y
+en_CA		long	MMMM d, y
+en_CA		full	EEEE, MMMM d, y
+en_CA		time	h:mm a
+en_CA		shortDateTime	y-MM-dd, h:mm a
+en_CA		dateTime	MMM d, y 'at' h:mm a
+en_CA		longDateTime	MMMM d, y 'at' h:mm a
+en_CA		mediumDateTime	MMM d, y 'at' h:mm:ss a
+en_CA		y	y
+en_CA		yyyy	yyyy
+en_CA		M	L
+en_CA		LLLL	LLLL
+en_CA		d	d
+en_CA		dd	dd
+en_CA		E	ccc
+en_CA		EEEE	cccc
+en_CA		yM	y-MM
+en_CA		yMMM	MMM y
+en_CA		yyyyMMMM	MMMM yyyy
+en_CA		Md	MM-dd
+en_CA		MMMd	MMM d
+en_CA		MMMMdd	MMMM dd
+en_CA		yMd	y-MM-dd
+en_CA		yyMMMd	MMM d, yy
+en_CA		yMMMMd	MMMM d, y
+en_CA		Ed	EEE d
+en_CA		EMd	EEE, MM-dd
+en_CA		EMMMd	EEE, MMM d
+en_CA		EEEEMMMMd	EEEE, MMMM d
+en_CA		EyMd	EEE, y-MM-dd
+en_CA		EEEEyMMMd	EEEE, MMM d, y
+en_CA		EyMMMMd	EEE, MMMM d, y
+en_CA		j	h a
+en_CA		jm	h:mm a
+en_CA		jms	h:mm:ss a
+en_CA		h	h a
+en_CA		hm	h:mm a
+en_CA		hms	h:mm:ss a
+en_CA		ms	mm:ss
+en_CA		m	m
+en_CA		MMMMdjm	MMMM d 'at' h:mm a
+en_CA		MMMdjm	MMM d 'at' h:mm a
+en_CA		yMdjms	y-MM-dd, h:mm:ss a
+en_CA		EEEEMMMMdhm	EEEE, MMMM d 'at' h:mm a
+en_CA	1704844800	EEEEyMMMMd	Wednesday, January 10, 2024
+en_CA	1704844800	EMMMdhm	Wed, Jan 10 at 12:00 AM
+en_CA	1704844800	yMMMM	January 2024
+en_CA	1704844800	LLLL	January
+en_CA	1707487300	EEEEyMMMMd	Friday, February 9, 2024
+en_CA	1707487300	EMMMdhm	Fri, Feb 9 at 2:01 PM
+en_CA	1707487300	yMMMM	February 2024
+en_CA	1707487300	LLLL	February
+en_CA	1710129800	EEEEyMMMMd	Monday, March 11, 2024
+en_CA	1710129800	EMMMdhm	Mon, Mar 11 at 4:03 AM
+en_CA	1710129800	yMMMM	March 2024
+en_CA	1710129800	LLLL	March
+en_CA	1712772300	EEEEyMMMMd	Wednesday, April 10, 2024
+en_CA	1712772300	EMMMdhm	Wed, Apr 10 at 6:05 PM
+en_CA	1712772300	yMMMM	April 2024
+en_CA	1712772300	LLLL	April
+en_CA	1715414800	EEEEyMMMMd	Saturday, May 11, 2024
+en_CA	1715414800	EMMMdhm	Sat, May 11 at 8:06 AM
+en_CA	1715414800	yMMMM	May 2024
+en_CA	1715414800	LLLL	May
+en_CA	1718057300	EEEEyMMMMd	Monday, June 10, 2024
+en_CA	1718057300	EMMMdhm	Mon, Jun 10 at 10:08 PM
+en_CA	1718057300	yMMMM	June 2024
+en_CA	1718057300	LLLL	June
+en_CA	1720699800	EEEEyMMMMd	Thursday, July 11, 2024
+en_CA	1720699800	EMMMdhm	Thu, Jul 11 at 12:10 PM
+en_CA	1720699800	yMMMM	July 2024
+en_CA	1720699800	LLLL	July
+en_CA	1723342300	EEEEyMMMMd	Sunday, August 11, 2024
+en_CA	1723342300	EMMMdhm	Sun, Aug 11 at 2:11 AM
+en_CA	1723342300	yMMMM	August 2024
+en_CA	1723342300	LLLL	August
+en_CA	1725984800	EEEEyMMMMd	Tuesday, September 10, 2024
+en_CA	1725984800	EMMMdhm	Tue, Sep 10 at 4:13 PM
+en_CA	1725984800	yMMMM	September 2024
+en_CA	1725984800	LLLL	September
+en_CA	1728627300	EEEEyMMMMd	Friday, October 11, 2024
+en_CA	1728627300	EMMMdhm	Fri, Oct 11 at 6:15 AM
+en_CA	1728627300	yMMMM	October 2024
+en_CA	1728627300	LLLL	October
+en_CA	1731269800	EEEEyMMMMd	Sunday, November 10, 2024
+en_CA	1731269800	EMMMdhm	Sun, Nov 10 at 8:16 PM
+en_CA	1731269800	yMMMM	November 2024
+en_CA	1731269800	LLLL	November
+en_CA	1733912300	EEEEyMMMMd	Wednesday, December 11, 2024
+en_CA	1733912300	EMMMdhm	Wed, Dec 11 at 10:18 AM
+en_CA	1733912300	yMMMM	December 2024
+en_CA	1733912300	LLLL	December

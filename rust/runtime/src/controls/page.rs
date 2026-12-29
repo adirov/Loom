@@ -1,3 +1,4 @@
+use crate::display::PinPosition;
 use super::{
     Point,
     actions::{Actions, Tap},
@@ -149,7 +150,8 @@ fn kind(element: Element) -> Kind {
 
 #[derive(Default)]
 pub struct ControlPage {
-    host_pins: std::collections::HashMap<crate::identity::InstanceId, f64>,
+    pub(crate) pin_offset: f64,
+    host_pins: std::collections::HashMap<crate::identity::InstanceId, PinPosition>,
     host_pin_edges: Vec<(crate::identity::InstanceId, u32, u32)>,
     projected: Vec<(usize, Frame, Option<u32>)>,
     nodes: Vec<HitNode>,
@@ -178,6 +180,7 @@ pub struct ControlPage {
     has_morph_radius: bool,
     has_embed_state: bool,
     read: Option<(u64, [u64; 3])>,
+    button_feedback: crate::page::ButtonFeedback,
     scrolls: Vec<Scrolled>,
     lists: Vec<u32>,
     pins: Vec<(u32, u32)>,
@@ -564,7 +567,7 @@ fn translation_offset(poses: &[ProjectivePose], node: &HitNode) -> (f64, f64) {
     }
 }
 
-fn pinned_shift_for(nodes: &[HitNode], edges: &[HitEdge], parent: u32, child: u32) -> f64 {
+fn pinned_shift_for(nodes: &[HitNode], edges: &[HitEdge], parent: u32, child: u32, offset: f64) -> f64 {
     let Some(pnode) = nodes.get(parent as usize) else {
         return 0.;
     };
@@ -574,7 +577,7 @@ fn pinned_shift_for(nodes: &[HitNode], edges: &[HitEdge], parent: u32, child: u3
         .into_iter()
         .flatten()
         .find(|e| e.child == child)
-        .and_then(|e| e.pinned_shift)
+        .and_then(|e| e.pinned_shift).map(|s| s.screen(offset))
         .unwrap_or(0.)
 }
 
@@ -583,6 +586,7 @@ pub(super) fn absolute_frame(
     edges: &[HitEdge],
     poses: &[ProjectivePose],
     instance: u32,
+    offset: f64,
 ) -> crate::model::Frame {
     let Some(node) = nodes.get(instance as usize) else {
         return crate::model::Frame::default();
@@ -603,7 +607,7 @@ pub(super) fn absolute_frame(
         let Some(pnode) = nodes.get(parent as usize) else {
             break;
         };
-        y += pinned_shift_for(nodes, edges, parent, child);
+        y += pinned_shift_for(nodes, edges, parent, child, offset);
         if !pnode.transparent {
             if let Some(scroll) = pnode.scroll_offset {
                 x -= scroll.x;
@@ -977,6 +981,7 @@ impl ControlPage {
             return Ok(());
         }
         self.ready = false;
+        self.button_feedback = page.button_feedback;
         self.has_text_actions = false;
         self.has_selectable_text = false;
         self.has_declines_focus = false;
@@ -1117,6 +1122,10 @@ impl ControlPage {
                 &mut self.allows,
                 &mut self.embed_states,
             )?);
+            if !target.control.disabled && self.button_feedback.applies(session, n.kind, props)? {
+                target.press_feedback = true;
+                target.hover_color |= self.button_feedback.hover && !props.iter().any(|p| p.key == 59 && p.value != Value::Null);
+            }
             if n.kind == Element::TokenField {
                 read_scroll(tree, e, &mut node, &mut target);
                 self.scrolls.push(Scrolled { instance: index as u32, element: e, page: attached(tree, e) });
@@ -1158,7 +1167,7 @@ impl ControlPage {
                     page.tilts
                         .look(e, tilt, [n.frame.width, n.frame.height], page.layout.scale.max(1.), unit)
                 });
-            if look.as_ref().is_some_and(|look| !look.is_visible) {
+            if look.as_ref().is_some_and(|look| !look.is_visible) || effects.is_some_and(|fx| page.shows_back(e, fx)) {
                 node.hidden = true;
             }
             let leaning = look.and_then(|look| look.matrix);
@@ -1325,7 +1334,7 @@ impl ControlPage {
         Ok(())
     }
 
-    pub(crate) fn position_pins(&mut self, session: &Session<'_>, page: &PageLayout, pins: std::collections::HashMap<crate::identity::InstanceId, f64>) -> Result<()> {
+    pub(crate) fn position_pins(&mut self, session: &Session<'_>, page: &PageLayout, pins: std::collections::HashMap<crate::identity::InstanceId, PinPosition>) -> Result<()> {
         if self.host_pins == pins { return Ok(()) }
         let same_keys = self.host_pins.len() == pins.len()
             && self.host_pin_edges.len() == pins.len()
@@ -1353,7 +1362,7 @@ impl ControlPage {
         let mut next = Some(at);
         while let Some(index) = next {
             let instance = session.instances().get(index as usize)?;
-            frame.y -= self.host_pins.get(&instance.identity).copied().unwrap_or_default();
+            frame.y -= self.host_pins.get(&instance.identity).map_or(0., |p| p.screen(self.pin_offset));
             next = instance.parent;
         }
         Some(frame)
@@ -1366,7 +1375,7 @@ impl ControlPage {
             for &view in views.as_slice() {
                 let (mut child, mut shift) = (view, Some(shift));
                 while child != list {
-                    self.pin(self.by_element[child as usize], shift.take())?;
+                    self.pin(self.by_element[child as usize], shift.take().map(PinPosition::Viewport))?;
                     child = page.layout.tree.n(child).parent;
                 }
             }
@@ -1402,11 +1411,11 @@ impl ControlPage {
     }
 
     pub(crate) fn keeps(&self, session: &Session<'_>, page: &PageLayout) -> bool {
-        self.ready && self.read == Some((session.revision(), page.shape())) && page.tilts.is_empty()
+        self.ready && self.button_feedback == page.button_feedback && self.read == Some((session.revision(), page.shape())) && page.tilts.is_empty()
     }
 
     pub(crate) fn is_untouched(&self, session: &Session<'_>, page: &PageLayout) -> bool {
-        page.tilts.is_empty()
+        page.tilts.is_empty() && self.button_feedback == page.button_feedback
             && self.read.is_some_and(|(read, [serial, laid, shape])| {
             let now = session.revision();
             laid == read
@@ -1470,19 +1479,19 @@ impl ControlPage {
         self.row_dirty = false;
         for target in &mut self.targets {
             if target.control.kind == Kind::Toggle {
-                let choice = controls.switch_choices.iter().find(|choice| choice.id == target.identity);
-                target.chosen = choice.map(|choice| choice.side);
+                target.chosen = controls.kept_side(target.identity);
             }
         }
         let mut scene = self.scene().ok_or(Error::InvalidReference)?;
         let mut dirty = false;
+        controls.bar_scale = page.scroller_scale();
         controls.open_rows.clear();
         controls.open_rows.extend(page.swiped_rows());
         let charts = !page.charts.is_empty();
         let has_overlays = !page.row_flights.is_empty() || page.tabs.element().is_some();
         let mut failure = None;
         let mut presses = 0..;
-        controls.batch_with(&mut scene, inputs, |walk, scene, input, links, changes| {
+        controls.batch_with(&mut scene, inputs, |walk, scene, input, links, changes, keeps_focus| {
             let press_index = match input.event {
                 super::batch::Input::ClickPress { .. } => presses.next(),
                 _ => None,
@@ -1516,7 +1525,7 @@ impl ControlPage {
                     }
                 }
             }
-            match super::token_input::route(page, session, scene, walk, input, changes) {
+            match super::token_input::route(page, session, scene, walk, input, changes, keeps_focus) {
                 Ok(true) => return true,
                 Ok(false) => {}
                 Err(error) => {
@@ -1623,10 +1632,7 @@ impl ControlPage {
                 tap(id, local, press)
             },
         )?;
-        for choice in actions.chose.drain(..) {
-            controls.switch_choices.retain(|old| old.id != choice.id);
-            controls.switch_choices.push(choice);
-        }
+        actions.keep_sides(controls);
         session.report_tabs(page)?;
         self.row_dirty = dirty;
         if self.revision != session.revision() {
@@ -1652,10 +1658,10 @@ impl ControlPage {
         if !self.ready || !shift.is_finite() {
             return Err(Error::InvalidReference);
         }
-        self.pin(row, Some(shift))
+        self.pin(row, Some(PinPosition::Viewport(shift)))
     }
 
-    fn pin(&mut self, child: u32, shift: Option<f64>) -> Result<()> {
+    fn pin(&mut self, child: u32, shift: Option<PinPosition>) -> Result<()> {
         let parent = self.nodes.get(child as usize).and_then(|n| n.parent).ok_or(Error::InvalidReference)?;
         let node = &mut self.nodes[parent as usize];
         if node.pinned_children.slice(&self.edges).is_some_and(|edges| edges.iter().any(|e| e.child == child)) {
@@ -1677,6 +1683,7 @@ impl ControlPage {
     pub fn scene(&mut self) -> Option<Scene<'_>> {
         self.ready.then_some(Scene {
             tree: HitTree {
+                pin_offset: self.pin_offset,
                 nodes: &mut self.nodes,
                 edges: &self.edges,
                 poses: &self.poses,
@@ -1718,6 +1725,7 @@ impl ControlPage {
             return false;
         }
         let tree = HitTree {
+            pin_offset: self.pin_offset,
             nodes: &mut self.nodes,
             edges: &self.edges,
             poses: &self.poses,
@@ -1781,6 +1789,7 @@ impl ControlPage {
         let mut shaped: Option<(u32, Point)> = None;
         let mut walk = super::hit::HitWalk::default();
         let tree = HitTree {
+            pin_offset: self.pin_offset,
             nodes: &mut self.nodes,
             edges: &self.edges,
             poses: &self.poses,
@@ -1881,7 +1890,7 @@ impl ControlPage {
     }
 
     fn absolute_frame(&self, instance: u32) -> crate::model::Frame {
-        absolute_frame(&self.nodes, &self.edges, &self.poses, instance)
+        absolute_frame(&self.nodes, &self.edges, &self.poses, instance, self.pin_offset)
     }
 
     fn posed(&self, node: &HitNode, frame: crate::model::Frame) -> crate::model::Frame {
@@ -1933,7 +1942,7 @@ impl ControlPage {
         let mut child = instance;
         while let Some(parent) = self.nodes[child as usize].parent {
             let node = self.nodes.get(parent as usize)?;
-            frame.y += pinned_shift_for(&self.nodes, &self.edges, parent, child);
+            frame.y += pinned_shift_for(&self.nodes, &self.edges, parent, child, self.pin_offset);
             if !node.transparent {
                 let scroll = node.scroll_offset.unwrap_or_default();
                 let slid = slide.filter(|slide| slide.instance == parent).map_or(0., |slide| slide.distance);
@@ -1959,7 +1968,7 @@ impl ControlPage {
         let mut child = instance;
         while let Some(parent) = self.nodes[child as usize].parent {
             let Some(node) = self.nodes.get(parent as usize) else { break };
-            frame.y += pinned_shift_for(&self.nodes, &self.edges, parent, child);
+            frame.y += pinned_shift_for(&self.nodes, &self.edges, parent, child, self.pin_offset);
             if !node.transparent {
                 let offset = node.scroll_offset.unwrap_or_default();
                 frame.x -= offset.x;
@@ -2041,7 +2050,7 @@ impl ControlPage {
         let mut child = instance;
         while let Some(parent) = self.nodes[child as usize].parent {
             let node = self.nodes.get(parent as usize)?;
-            place = place.then(Affine::moved(0., pinned_shift_for(&self.nodes, &self.edges, parent, child)));
+            place = place.then(Affine::moved(0., pinned_shift_for(&self.nodes, &self.edges, parent, child, self.pin_offset)));
             if !node.transparent {
                 let scroll = node.scroll_offset.unwrap_or_default();
                 place = place.then(Affine::moved(node.frame.x - scroll.x, node.frame.y - scroll.y)).then(pose(node));
@@ -2173,6 +2182,7 @@ impl ControlPage {
         }
         let mut walk = super::hit::HitWalk::default();
         let tree = HitTree {
+            pin_offset: self.pin_offset,
             nodes: &mut self.nodes,
             edges: &self.edges,
             poses: &self.poses,
@@ -2325,7 +2335,7 @@ impl ControlPage {
                             edge.child,
                             child_origin,
                             child_clip,
-                            edge.pinned_shift.unwrap_or(0.),
+                            edge.pinned_shift.map_or(0., |s| s.screen(self.pin_offset)),
                         ));
                     }
                 }
@@ -2416,6 +2426,7 @@ impl ControlPage {
         }
         let mut walk = super::hit::HitWalk::default();
         let tree = HitTree {
+            pin_offset: self.pin_offset,
             nodes: &mut self.nodes,
             edges: &self.edges,
             poses: &self.poses,
@@ -2600,6 +2611,7 @@ impl ControlPage {
         }
         let mut walk = super::hit::HitWalk::default();
         let tree = HitTree {
+            pin_offset: self.pin_offset,
             nodes: &mut self.nodes,
             edges: &self.edges,
             poses: &self.poses,
@@ -2763,6 +2775,7 @@ impl ControlPage {
         }
         let mut walk = super::hit::HitWalk::default();
         let tree = HitTree {
+            pin_offset: self.pin_offset,
             nodes: &mut self.nodes,
             edges: &self.edges,
             poses: &self.poses,

@@ -25,7 +25,7 @@ final class RustParticlesTests: RustPageTestCase {
     }
 
     private func compare(_ source: String, _ active: [Bool] = Array(repeating: true, count: 24), steps: [Int: (Screen) -> Void] = [:], isPicture: Bool = false, line: UInt = #line) throws {
-        let swift = try film(source, by: .swift, active, isPicture: isPicture, steps)
+        let swift = try RustHostedPage.rustOnly ? XCTUnwrap(TestPNG.decode(recorded("RustParticles"))) : film(source, by: .swift, active, isPicture: isPicture, steps)
         XCTAssertGreaterThan(Set(stride(from: 0, to: swift.rgba.count, by: 4).map { Array(swift.rgba[$0..<$0 + 3]) }).count, 1, "nothing is drawn: \(source)", line: line)
         for engine in steps.isEmpty ? [Engine.page, .pageWithState] : [.pageWithState] {
             let rust = try film(source, by: engine, active, isPicture: isPicture, steps)

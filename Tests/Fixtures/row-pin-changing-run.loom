@@ -1,6 +1,6 @@
 state split = false
 ZStack(alignment: .topLeading) {
-    Rect().frame(width: 30, height: 30).rowPin(from: split ? 4 : 1, to: 5, line: 10, edge: .bottom).id("whole")
-    if split { Rect().frame(width: 30, height: 30).rowPin(from: 1, to: 2, line: 10, edge: .bottom).id("part") }
-    if split { Rect().frame(width: 30, height: 30).rowPin(from: 100, line: 10, edge: .bottom).id("stranger") }
+    Rect().fill(.accent).frame(width: 30, height: 30).rowPin(from: split ? 4 : 1, to: 5, line: 10, edge: .bottom).id("whole")
+    if split { Rect().fill(.accent).frame(width: 30, height: 30).rowPin(from: 1, to: 2, line: 10, edge: .bottom).id("part") }
+    if split { Rect().fill(.accent).frame(width: 30, height: 30).rowPin(from: 100, line: 10, edge: .bottom).id("stranger") }
 }.fillWidth().fillHeight()

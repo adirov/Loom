@@ -1,6 +1,9 @@
 use std::{
     collections::HashMap,
-    sync::{Mutex, PoisonError},
+    sync::{
+        Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 use zbus::{
@@ -20,11 +23,13 @@ const PROMPT: &str = "org.freedesktop.Secret.Prompt";
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 const BODY_LIMIT: usize = 4 << 20;
 const TIMEOUT: Duration = Duration::from_secs(25);
+const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 
 type Values = Vec<Vec<u8>>;
 type Secret<'a> = (ObjectPath<'a>, Vec<u8>, Vec<u8>, String);
 
 static CONNECTION: Mutex<Option<Connection>> = Mutex::new(None);
+static SILENT: AtomicBool = AtomicBool::new(false);
 
 fn connection() -> zbus::Result<Connection> {
     let mut connection = CONNECTION.lock().unwrap_or_else(PoisonError::into_inner);
@@ -38,6 +43,15 @@ fn connection() -> zbus::Result<Connection> {
 
 fn is_lost(error: &zbus::Error) -> bool {
     matches!(error, zbus::Error::InputOutput(_))
+}
+
+fn timed_out<T>(result: &zbus::Result<T>) -> bool {
+    matches!(result, Err(zbus::Error::InputOutput(error)) if error.kind() == std::io::ErrorKind::TimedOut)
+}
+
+fn is_still_silent() -> bool {
+    let probe = Builder::session().and_then(|bus| bus.method_timeout(PROBE_TIMEOUT).build());
+    timed_out(&probe.and_then(|connection| send(&connection, ROOT, MANAGER, "ReadAlias", &"default")))
 }
 
 fn forget_connection() {
@@ -183,7 +197,14 @@ fn perform(connection: &Connection, operation: u32, mut arguments: Values) -> zb
 }
 
 pub fn call(operation: u32, arguments: Values) -> Option<Values> {
+    let asks_service = operation != 0;
+    if asks_service && SILENT.load(Ordering::Relaxed) && is_still_silent() {
+        return None;
+    }
     let result = connection().and_then(|connection| perform(&connection, operation, arguments));
+    if asks_service {
+        SILENT.store(timed_out(&result), Ordering::Relaxed);
+    }
     if result.as_ref().err().is_some_and(is_lost) {
         forget_connection();
     }
@@ -214,6 +235,15 @@ mod tests {
         assert_eq!(completion(&left(BUS, SERVICE), "/prompt/1", ":1.5"), Some(None));
         assert_eq!(completion(&left(BUS, "org.example"), "/prompt/1", ":1.5"), None);
         assert_eq!(completion(&left(":1.9", SERVICE), "/prompt/1", ":1.5"), None);
+    }
+
+    #[test]
+    fn only_a_call_without_an_answer_counts_as_silence() {
+        let failed = |kind: std::io::ErrorKind| Err::<(), _>(zbus::Error::from(std::io::Error::from(kind)));
+        assert!(timed_out(&failed(std::io::ErrorKind::TimedOut)));
+        assert!(!timed_out(&failed(std::io::ErrorKind::BrokenPipe)));
+        assert!(!timed_out(&Err::<(), _>(zbus::Error::Unsupported)));
+        assert!(!timed_out(&Ok(())));
     }
 
     #[test]

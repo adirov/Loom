@@ -9,6 +9,7 @@ use crate::model::Value;
 use crate::values::{Result, Values};
 use loom_motion::{Curve, Preset, Timing};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const SLOTS: usize = 8;
 const LOOP: f64 = 3600.0;
@@ -299,6 +300,20 @@ pub(super) struct ShaderFrame {
     pub turn: u32,
 }
 
+/// A placed picture may be used again without sampling the shader clock.
+#[derive(Default)]
+pub struct EffectFrames(AtomicU64);
+
+impl EffectFrames {
+    pub fn presented(&self) {
+        self.0.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(super) fn shown(&self) -> u64 {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct ShaderClock {
     last: Option<f64>,
@@ -307,7 +322,6 @@ pub(super) struct ShaderClock {
     phase: f64,
     last_frame: Option<u32>,
     kick_at: Option<f64>,
-    pub shared: Option<Arc<str>>,
 }
 
 impl ShaderClock {
@@ -1362,6 +1376,8 @@ impl Shader {
         self.fills && BUILTIN_FILLS.contains(&&*self.name)
     }
 
+    pub(super) fn is_effect(&self) -> bool { !self.fills }
+
     pub(super) fn fill(&self, view: View, shell: Shell, frame: ShaderFrame, pen: &mut Pen<'_>) {
         if !self.fills {
             return;
@@ -1369,7 +1385,7 @@ impl Shader {
         let running = self.animated && !frame.reduces_motion && frame.time.is_some();
         let clock_name = self.clock.as_ref().and_then(|c| c.name.as_ref());
         let (elapsed, moving, wake) = pen
-            .shader_clock(view, clock_name)
+            .shader_clock(view, clock_name, false)
             .sample(self.clock.as_ref(), frame, running, f64::NEG_INFINITY, f64::INFINITY);
         if moving {
             pen.endless(FRAME);
@@ -1446,8 +1462,8 @@ impl Shader {
         };
         let running = moves && self.animated && !frame.reduces_motion && frame.time.is_some();
         let clock_name = self.clock.as_ref().and_then(|c| c.name.as_ref());
-        let (elapsed, moving, wake) = if moves && (running || pen.has_shader_clock(view)) {
-            pen.shader_clock(view, clock_name).sample(self.clock.as_ref(), frame, running, start, end)
+        let (elapsed, moving, wake) = if moves && (running || self.can_glide() || pen.has_shader_clock(view)) {
+            pen.shader_clock(view, clock_name, true).sample(self.clock.as_ref(), frame, running, start, end)
         } else {
             (0.0, false, None)
         };

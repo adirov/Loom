@@ -43,12 +43,6 @@ pub fn loom_assistive_stop() {
 }
 
 #[cfg(target_os = "windows")]
-#[ffi_export]
-pub fn loom_assistive_announce(window: u64, text: char_p::Ref<'_>) -> bool {
-    loom_win32_shell::assistive::announce(window, text.to_str())
-}
-
-#[cfg(target_os = "windows")]
 mod system {
     use loom_win32_shell::assistive::{AssistiveWatch, screen_reader_is_running};
     use std::sync::Mutex;
@@ -92,7 +86,6 @@ mod system {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use winsafe::HWND;
 
     static CHANGES: AtomicUsize = AtomicUsize::new(0);
 
@@ -117,13 +110,5 @@ mod tests {
         super::super::access::set_active_for_test(true);
         assert_eq!(CHANGES.load(Ordering::SeqCst), 2);
         super::super::access::set_active_for_test(false);
-    }
-
-    #[test]
-    fn announce_refuses_foreign_and_invalid_windows() {
-        let desktop = HWND::GetDesktopWindow().ptr() as u64;
-        let text = char_p::Box::try_from("Unread message".to_owned()).unwrap();
-        assert!(!loom_assistive_announce(desktop, text.as_ref()));
-        assert!(!loom_assistive_announce(0xDEAD_BEEF, text.as_ref()));
     }
 }

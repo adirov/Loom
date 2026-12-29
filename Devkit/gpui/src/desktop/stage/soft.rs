@@ -1929,9 +1929,15 @@ fn stepped(resolution: f32) -> f32 {
     ((resolution.log2() * 2.).ceil() / 2.).exp2()
 }
 
-pub(super) fn blur_picture(s: &mut super::Stage, item: super::Item, sigma: f32, output: &mut Arc<RenderImage>) -> bool {
-    let Some(group) = Group::gather(&[item], 0, &[], &[]) else { return false };
-    paint_group(s, s.frame.items.len(), group, Effect::Blur(sigma, None), Some(output))
+pub(super) fn blur_items(s: &mut super::Stage, start: usize, sigma: f32, output: &mut Arc<RenderImage>) -> Option<f32> {
+    let group = Group::gather(&s.frame.items[start..], start, &s.frame.stops, &s.layers.drawn);
+    let drawn = group.and_then(|group| {
+        let sigma = sigma.max(blur::Shape::least_sigma([group.bounds.size.width, group.bounds.size.height].map(f32::from)));
+        paint_group(s, start, group, Effect::Blur(sigma, None), Some(output)).then_some(sigma)
+    });
+    s.frame.items.truncate(start);
+    s.layers.forget(start);
+    drawn
 }
 
 fn paint_layer(s: &mut super::Stage, start: usize, effect: Effect<'_>) -> bool {

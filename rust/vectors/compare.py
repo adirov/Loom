@@ -36,10 +36,11 @@ def build():
     libraries += ["-L", out / "target" / "release", "-lloom_bridge"] + (["-lntdll", "-luserenv", "-lws2_32", "-ldbghelp"] if os.name == "nt" else [])
     sources = [crate / "compare.swift"]
     if not args.parts or "texts" in args.parts:
-        layout = out / "TextPathLayout.swift"
-        original = subprocess.check_output(["git", "show", "533ea1259:Sources/LoomCore/TextPathLayout.swift"], cwd=root)
-        layout.write_bytes(b"import LoomCore\n" + original)
-        sources.append(layout)
+        for commit, file_name in (("533ea1259", "TextPathLayout.swift"), ("9edc17f5ab", "KeyframeGeometryMath.swift")):
+            copy = out / file_name
+            original = subprocess.check_output(["git", "show", f"{commit}:Sources/LoomCore/{file_name}"], cwd=root)
+            copy.write_bytes(b"import LoomCore\n" + original)
+            sources.append(copy)
     subprocess.run([swiftc, *flags, *sources, "-module-name", "Reference", "-parse-as-library", *libraries, "-o", swift_program],
                    check=True, cwd=out)
 

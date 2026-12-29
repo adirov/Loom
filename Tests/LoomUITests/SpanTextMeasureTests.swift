@@ -71,7 +71,7 @@ final class SpanTextMeasureTests: XCTestCase {
 
     private func rendered(_ view: LoomView) throws -> TextBox {
         let element = try XCTUnwrap(view.element(id: "rendered"))
-        return try XCTUnwrap(element.textLayout as? TextBox)
+        return try XCTUnwrap(view.textBox(element))
     }
 
     func testShapedSpansKeepNumericAndPlainItems() throws {

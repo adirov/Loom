@@ -68,6 +68,10 @@ fn with<T>(ask: impl FnOnce(&Server, xproto::Window) -> Result<T, ReplyOrIdError
     SERVER.with(|server| ask(server.get_or_init(Server::connect).as_ref()?, window).ok())
 }
 
+fn with_server<T>(ask: impl FnOnce(&Server) -> Result<T, ReplyOrIdError>) -> Option<T> {
+    SERVER.with(|server| ask(server.get()?.as_ref()?).ok())
+}
+
 pub fn pressed(window: &Window) {
     PRESSED.set(match HasWindowHandle::window_handle(window).map(|handle| handle.as_raw()) {
         Ok(RawWindowHandle::Xcb(handle)) => Some(handle.window.get()),
@@ -106,12 +110,12 @@ pub fn place(spot: Spot) -> bool {
 
 pub fn free() {
     for barrier in WALLS.take().barriers {
-        with(|server, _| Ok(server.connection.xfixes_delete_pointer_barrier(barrier)?.check()?));
+        with_server(|server| Ok(server.connection.xfixes_delete_pointer_barrier(barrier)?.check()?));
     }
 }
 
 pub fn show(visible: bool) {
-    with(|server, _| {
+    with_server(|server| {
         // The server counts by client and screen, and the window may be gone.
         let asked = if visible { server.connection.xfixes_show_cursor(server.root) } else { server.connection.xfixes_hide_cursor(server.root) };
         Ok(asked?.check()?)
@@ -174,5 +178,19 @@ mod tests {
         assert_eq!(push(-900, 0).0, 0);
         let show = |server: &Server| server.connection.xfixes_show_cursor(server.root).unwrap().check();
         assert!(SERVER.with(|server| show(server.get().unwrap().as_ref().unwrap())).is_err(), "the cursor was still hidden");
+    }
+
+    #[test]
+    fn cleanup_does_not_connect_without_an_existing_server() {
+        for window in [None, Some(1)] {
+            PRESSED.set(window);
+            WALLS.set(Walls { area: None, barriers: vec![1] });
+            assert_eq!(with_server(|_| Ok(())), None);
+            free();
+            show(true);
+            assert_eq!(WALLS.take(), Walls::default());
+            assert!(SERVER.with(|server| server.get().is_none()));
+        }
+        PRESSED.set(None);
     }
 }

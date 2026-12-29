@@ -2,7 +2,8 @@
 
 use loom_vectors::{
     effect_pixels::apply,
-    geometry::Transform,
+    geometry::{Rect, Transform},
+    keyframe_mask::{Planar, mask_frames_with, pad_with},
     table::scaling_of_svg,
     text_path::{Cluster, TextPath},
     vector_effect::{VectorEffect, VectorEffectBudget, VectorShadow},
@@ -106,6 +107,76 @@ pub(crate) fn plan(
     Some(result)
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub(crate) struct LoomVectorPoint {
+    pub(crate) x: f64,
+    pub(crate) y: f64,
+}
+
+impl LoomVectorPoint {
+    fn array(self) -> [f64; 2] {
+        [self.x, self.y]
+    }
+
+    fn from_array(point: [f64; 2]) -> Self {
+        Self {
+            x: point[0],
+            y: point[1],
+        }
+    }
+}
+
+pub(crate) fn mask_frames(
+    rects: &[Rect],
+    bounds: Rect,
+    anchor: LoomVectorPoint,
+    matrices: &[Planar],
+    origin: LoomVectorPoint,
+    output: &mut [LoomVectorPoint],
+) -> bool {
+    mask_frames_with(
+        rects,
+        &bounds,
+        anchor.array(),
+        matrices,
+        origin.array(),
+        output.len(),
+        |place, point| output[place] = LoomVectorPoint::from_array(point),
+    )
+}
+
+pub(crate) fn mask_polygon(
+    rect: Rect,
+    bounds: Rect,
+    anchor: LoomVectorPoint,
+    matrix: Planar,
+    output: &mut [LoomVectorPoint],
+) -> usize {
+    let (points, count) = matrix.polygon_points(&rect, &bounds, anchor.array());
+    if output.len() < count {
+        return 0;
+    }
+    for (out, point) in output.iter_mut().zip(&points[..count]) {
+        *out = LoomVectorPoint::from_array(*point);
+    }
+    count
+}
+
+pub(crate) fn pad_vertices(
+    points: &[LoomVectorPoint],
+    origin: LoomVectorPoint,
+    output: &mut [LoomVectorPoint],
+) -> bool {
+    pad_with(
+        output.len(),
+        |place| points.get(place).map(|point| point.array()),
+        origin.array(),
+        |place, point| output[place] = LoomVectorPoint::from_array(point),
+    );
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -188,5 +259,94 @@ mod tests {
         numbers[1] = 1536.0;
         let length = 2048 * 1536 * 4;
         assert!(effect(&source[..length], &numbers, &mut large[..length]));
+    }
+
+    #[test]
+    fn keyframe_mask_frames_batch_and_reject_bad_lengths() {
+        use loom_vectors::keyframe_mask::MAX_VERTICES;
+        let bounds = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 100.0,
+            height: 50.0,
+        };
+        let rects = [
+            Rect {
+                x: 10.0,
+                y: 5.0,
+                width: 40.0,
+                height: 20.0,
+            },
+            Rect {
+                x: 200.0,
+                y: 200.0,
+                width: 10.0,
+                height: 10.0,
+            },
+        ];
+        let anchor = LoomVectorPoint { x: 50.0, y: 25.0 };
+        let origin = LoomVectorPoint { x: 0.0, y: 0.0 };
+        let mut output = [LoomVectorPoint::default(); MAX_VERTICES * 2];
+        assert!(!mask_frames(
+            &rects,
+            bounds,
+            anchor,
+            &[Planar::IDENTITY],
+            origin,
+            &mut output[..MAX_VERTICES]
+        ));
+        assert!(!mask_frames(
+            &rects,
+            bounds,
+            anchor,
+            &[],
+            origin,
+            &mut output
+        ));
+        assert!(mask_frames(
+            &rects,
+            bounds,
+            anchor,
+            &[Planar::IDENTITY],
+            origin,
+            &mut output
+        ));
+        assert_eq!(
+            output[MAX_VERTICES..],
+            [LoomVectorPoint::default(); MAX_VERTICES]
+        );
+        let mut poly = [LoomVectorPoint::default(); 19];
+        assert_eq!(
+            mask_polygon(rects[0], bounds, anchor, Planar::IDENTITY, &mut poly),
+            4
+        );
+        assert_eq!(
+            mask_polygon(rects[0], bounds, anchor, Planar::IDENTITY, &mut poly[..3]),
+            0
+        );
+        let mut padded = [LoomVectorPoint::default(); MAX_VERTICES];
+        assert!(pad_vertices(&poly[..4], origin, &mut padded));
+        assert_eq!(output[..MAX_VERTICES], padded);
+        let singular = Planar {
+            m11: 0.0,
+            ..Planar::IDENTITY
+        };
+        assert_eq!(
+            mask_polygon(rects[0], bounds, anchor, singular, &mut poly),
+            0
+        );
+        assert!(mask_frames(
+            &rects,
+            bounds,
+            anchor,
+            &[Planar::IDENTITY, singular],
+            origin,
+            &mut output
+        ));
+        assert_eq!(output[..MAX_VERTICES], padded);
+        assert_eq!(
+            output[MAX_VERTICES..],
+            [LoomVectorPoint::default(); MAX_VERTICES]
+        );
     }
 }

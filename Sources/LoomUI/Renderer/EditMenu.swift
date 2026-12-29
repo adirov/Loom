@@ -94,7 +94,7 @@ struct EditMenu {
     func accessNodes(for screen: Screen) -> [Access.Node] {
         rows.enumerated().map { index, row in
             Access.Node(element: screen.runtime.root, screen: screen, part: UInt32(index), role: .menuItem, frame: screen.placement.bounds(row.frame), label: row.title,
-                        enabled: enabled.contains(row.command), focused: selected == row.command, allowed: .press, panel: panel) { [weak screen] action, _ in
+                        enabled: enabled.contains(row.command), focused: selected == row.command, allowed: .press, panel: panel) { [weak screen] action, _, _ in
                 if action == .press { screen?.choose(row.command) }
             }
         }

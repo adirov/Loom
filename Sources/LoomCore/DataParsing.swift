@@ -17,6 +17,11 @@ public enum LoomJSON {
         return reader.read(depth: maxDepth)
     }
 
+    package static func fixtureReply(_ value: Value) -> [UInt8]? {
+        var budget = LoomJSONBudget(bytes: byteLimit, nodes: nodeLimit)
+        return budget.admits(value, depth: depthLimit) ? LoomRustPacket(value).bytes : nil
+    }
+
     package static func encode(_ value: Value) -> String? {
         var budget = LoomJSONBudget(bytes: byteLimit, nodes: nodeLimit)
         guard budget.admits(value, depth: depthLimit) else { return nil }

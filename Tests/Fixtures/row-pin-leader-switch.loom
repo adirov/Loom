@@ -1,4 +1,4 @@
 ZStack(alignment: .topLeading) {
-    for day in range(4) key day { Rect().frame(height: 20).fillWidth().rowPin(id: "d\(day)", from: day * 10, to: day * 10 + 9, line: 8) }
-    Rect().frame(height: 20).fillWidth().rowPin(id: "topic", from: 2, until: nil, line: 8, level: 1).id("topic")
+    for day in range(4) key day { Rect().fill(.accent).frame(height: 20).fillWidth().rowPin(id: "d\(day)", from: day * 10, to: day * 10 + 9, line: 8) }
+    Rect().fill(.accent).frame(height: 20).fillWidth().rowPin(id: "topic", from: 2, until: nil, line: 8, level: 1).id("topic")
 }.fillWidth().fillHeight()

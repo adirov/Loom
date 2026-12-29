@@ -15,7 +15,11 @@ final class HostFprintBus: FprintBus {
     private let statuses = HostEventObservers<(devices: Set<String>, result: String, isDone: Bool)>()
     private let losses = HostObservers()
 
-    private init() {}
+    private let send: (UInt32, String, String) -> Bool
+
+    init(send: @escaping (UInt32, String, String) -> Bool = { loom_fprint_call($0, $1, $2) }) {
+        self.send = send
+    }
 
     static func connect() -> HostFprintBus? {
         lock.withLock {
@@ -49,11 +53,25 @@ final class HostFprintBus: FprintBus {
 
     private func call(_ member: String, _ device: String = "", reply: @escaping ([String]?) -> Void) {
         let id = replies.add(reply)
-        if member != "ListEnrolledFingers" { lock.withLock { lastSteps[device] = id } }
-        if !loom_fprint_call(id, member, device) { replies.answer(id, nil) }
+        let tracksStep = member != "ListEnrolledFingers"
+        let previous = tracksStep ? lock.withLock {
+            let previous = lastSteps[device]
+            lastSteps[device] = id
+            return previous
+        } : nil
+        if !send(id, member, device) {
+            if tracksStep {
+                lock.withLock {
+                    if lastSteps[device] == id {
+                        lastSteps[device] = previous
+                    }
+                }
+            }
+            replies.answer(id, nil)
+        }
     }
 
-    private func receive(_ kind: UInt32, id: UInt32, code: UInt32, text: String) {
+    func receive(_ kind: UInt32, id: UInt32, code: UInt32, text: String) {
         switch kind {
         case 1:
             lock.withLock { texts[id, default: []].append(text) }
@@ -63,6 +81,10 @@ final class HostFprintBus: FprintBus {
         case 3:
             statuses.notify((lock.withLock { Set(lastSteps.filter { $0.value == id }.keys) }, text, code == 1))
         default:
+            lock.withLock {
+                texts.removeAll()
+                lastSteps.removeAll()
+            }
             losses.notify()
         }
     }

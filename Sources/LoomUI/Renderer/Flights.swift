@@ -79,9 +79,7 @@ public final class Flights {
     private weak var lifting: Element?
 
     var isIdle: Bool { registry.isEmpty && parked.isEmpty && posters.isEmpty }
-
     var next: Double? { isIdle ? nil : [deadlines.values.min(), registry.landings.map(\.end).min(), posters.compactMap(\.end).min(), nextPoll].compactMap { $0 }.min() }
-
     var concealed: [Element] { registry.pending.compactMap(\.concealedElement) + registry.landings.compactMap(\.record.concealedElement) }
     func airborne(in screen: Screen) -> [Element] { registry.landings.compactMap { $0.screen === screen ? $0.element : nil } }
     var held: [FlightPicture] { registry.pending.compactMap { $0.picture as? FlightPicture } }
@@ -99,6 +97,7 @@ public final class Flights {
         let record = registry.launch(launch, picture: picture, in: self, known: known, concealedElement: source)
         for page in documents.compactMap({ $0.runtime.pageSession }) { record.rememberTargets(in: page) }
         launch.conceals?.isHidden = true
+        if source != nil && !screen.top.drawing { _ = screen.hostedPage?.conceal(in: screen, flights: self, onLaunch: true) }
         if launch.parks, let picture { parked.append(Parked(record, picture)) }
         if picture == nil, let capture, screen.top.drawing {
             record.capture = { [weak screen, weak capture] in
@@ -176,7 +175,7 @@ public final class Flights {
             guard let page = screen.runtime.pageSession else { return false }
             spots = record.deliver(to: page, since: screen.clock.mediaOffset + screen.clock.advanced, visible: screen.restingRect, rect: back.bounds, point: back.apply).compactMap { id, _ in
                 var route = page.handle?.observe([.string("flightRoute"), .int(Int(truncatingIfNeeded: id))])
-                guard let node = route?.count(), let name = route?.count(), let frame = route?.rect(), let element = screen.element(Int32(node), UInt32(name)) else { return nil }
+                guard let node = route?.count(), route?.count() != nil, let frame = route?.rect(), let element = screen.hostedPage?.element(Int(truncatingIfNeeded: id), Int32(node)) else { return nil }
                 return .init(element: element, frame: frame)
             }
             #else
@@ -327,10 +326,10 @@ extension Screen {
         wakeHostedPage()
     }
 
-    func protects(around e: Element, subtree: Bool = false) -> Bool {
+    func protects(around e: Element, subtree: Bool = false, upTo stage: Screen? = nil) -> Bool {
         guard permitsCapture, !painter.showsGuarded, !e.style.preventsCapture, !runtime.hasPendingChanges, let page = (runtime.pageSession ?? session.engine.hostedSession)?.handle,
               page.observe([.string("captureAllowed"), .string(e.style.id), .bool(subtree)])?.firstFlag == true else { return true }
-        return hosting.map { $0.parent.protects(around: $0.element) } == true
+        return hosting.map { $0.parent !== stage && $0.parent.protects(around: $0.element, upTo: stage) } == true
     }
 
     func leavingOutProtected<T>(_ draw: () -> T) -> T {

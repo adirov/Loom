@@ -291,34 +291,6 @@ pub(super) fn call(
     op: u8,
     args: &[Value],
 ) -> Result<Value> {
-    if let (4 | 5, &[a @ (Int(_) | Double(_)), b @ (Int(_) | Double(_))]) = (op, args) {
-        let order = Values { constants, arena }.compare(b, a)?;
-        let wanted = if op == 4 { Ordering::Less } else { Ordering::Greater };
-        return Ok(if order == Some(wanted) { b } else { a });
-    }
-    if let (49, &[value @ (Int(_) | Double(_)), low @ (Int(_) | Double(_)), high @ (Int(_) | Double(_))]) =
-        (op, args)
-    {
-        let v = Values { constants, arena };
-        return Ok(
-            match (
-                v.compare(value, low)?,
-                v.compare(value, high)?,
-                v.compare(low, high)?,
-            ) {
-                (Some(below), Some(above), Some(bounds)) if !bounds.is_gt() => {
-                    if below.is_lt() {
-                        low
-                    } else if above.is_gt() {
-                        high
-                    } else {
-                        value
-                    }
-                }
-                _ => Null,
-            },
-        );
-    }
     if let (68, &[Record(left), Record(right)]) = (op, args) {
         if let Some(record) = arena.merged(constants, left, right)? {
             return admit(Values { constants, arena }, record);

@@ -26,11 +26,20 @@ use crate::model::Value::{self, *};
 use crate::operations::{binary, character_count};
 use crate::values::{Arena, COLLECTION_LIMIT, Error, Result, STRING_BYTES, Values};
 
+#[inline]
 pub(crate) fn cost(v: Values<'_>, op: u8, args: &[Value]) -> Result<usize> {
+    let is_plain = |value: &Value| matches!(value, Null | Bool(_) | Int(_) | Double(_));
+    if !matches!(op, 15 | 65..=67) && args.iter().all(is_plain) {
+        return Ok(0);
+    }
+    weigh(v, op, args)
+}
+
+fn weigh(v: Values<'_>, op: u8, args: &[Value]) -> Result<usize> {
     let first = args.first().copied().unwrap_or(Null);
     let size = |value| -> Result<usize> {
         Ok(match value {
-            String(id) => v.string(id)?.len() >> 5,
+            String(id) => v.string_size(id)? >> 5,
             List(range) => v.list(range)?.len() >> 4,
             Record(id) => v.record(id)?.0.len() >> 4,
             Spans(id) => v.spans(id)?.runs.len() >> 4,
@@ -42,7 +51,7 @@ pub(crate) fn cost(v: Values<'_>, op: u8, args: &[Value]) -> Result<usize> {
         6..=10 | 16 | 17 | 25..=27 => 0,
         0 => {
             if let String(id) = first {
-                v.string(id)?.len() >> 5
+                v.string_size(id)? >> 5
             } else {
                 0
             }
@@ -73,14 +82,34 @@ pub(crate) fn cost(v: Values<'_>, op: u8, args: &[Value]) -> Result<usize> {
             let pattern = v.string(*pattern)?;
             loom_regex::evaluation_cost(input.len(), pattern)
         }
-        _ => args
-            .iter()
-            .try_fold(0usize, |sum, &item| -> Result<usize> {
-                sum.checked_add(size(item)?)
-                    .ok_or(Error::Limit("builtin work"))
-            })?,
+        _ => {
+            let mut sum = 0usize;
+            for &item in args {
+                let more = match item {
+                    Null | Bool(_) | Int(_) | Double(_) => continue,
+                    String(id) => v.string_size(id)? >> 5,
+                    _ => size(item)?,
+                };
+                sum = sum.checked_add(more).ok_or(Error::Limit("builtin work"))?;
+            }
+            sum
+        }
     })
 }
+
+#[inline]
+pub(crate) fn short(
+    constants: &Constants<'_>,
+    arena: &mut Arena,
+    op: u8,
+    args: &[Value],
+) -> Result<Option<Value>> {
+    match (op, args) {
+        (2 | 3 | 32 | 33, _) => text::ascii(constants, arena, op, args),
+        _ => Ok(numeric::plain(op, args)),
+    }
+}
+
 pub(crate) fn join(
     v: Values<'_>,
     args: &[Value],
@@ -152,9 +181,9 @@ pub(crate) fn call(
         1 => match a {
             String(_) => a,
             Spans(id) => String(v.spans(id)?.text),
-            _ => arena.string(v.text(a)?)?,
+            _ => arena.written(|arena| arena.write(constants, a))?,
         },
-        6..=9 | 34..=39 => number(v, op, a, b),
+        6..=9 | 34..=39 => numeric::math(op, v.number(a), v.number(b)),
         2 | 3 | 24 | 31..=33 | 44 | 45 | 96..=100 | 105 | 108 => {
             return text::call(constants, arena, op, args);
         }
@@ -462,25 +491,6 @@ pub(crate) fn call(
         51..=54 | 62 | 64 => return wire::call(constants, arena, op, args),
         _ => return Err(Error::Builtin(op)),
     })
-}
-
-fn number(v: Values<'_>, op: u8, a: Value, b: Value) -> Value {
-    use loom_numbers::{abs, atan2, ceil, cos, floor, pow, round, sin, sqrt, tan};
-    let a = v.number(a);
-    match op {
-        6 => abs(a),
-        7 => round(a),
-        8 => floor(a),
-        9 => ceil(a),
-        34 => sin(a),
-        35 => cos(a),
-        36 => tan(a),
-        37 => atan2(a, v.number(b)),
-        38 => pow(a, v.number(b)),
-        39 => sqrt(a),
-        _ => return Null,
-    }
-    .into()
 }
 
 #[cfg(test)]

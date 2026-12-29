@@ -3,12 +3,6 @@ import LoomCore
 import LoomCoreAnimation
 
 extension LoomLayer {
-    func noteMatchedMove() {
-        guard animation(forKey: LoomNativeFollow.matchedPositionKey) != nil else { return }
-        followStamps[LoomNativeFollow.matchedPositionKey] = LoomNativeFollow.stamp()
-        followHub?.note(self)
-    }
-
     func noteFollowable(_ role: LoomNativeFollow.Role, forKey key: String) {
         switch role {
         case .still:
@@ -263,7 +257,7 @@ extension LoomView {
         while let element = x {
             if let stop, ObjectIdentifier(element) == stop { break }
             x = element.parent
-            let level = readsOpacity ? Float(element.style.opacity) : 1
+            let level = readsOpacity ? (element.renderObject as? FieldLayer)?.mediaLevel ?? Float(element.style.opacity) : 1
             guard let source = element.renderObject as? LoomLayer else {
                 levels.add(level)
                 continue

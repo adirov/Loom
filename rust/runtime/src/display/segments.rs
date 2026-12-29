@@ -360,6 +360,14 @@ impl Strip {
     }
 
     pub fn update(&mut self, titles: &SegmentTitles, time: Option<f64>) -> bool {
+        self.advance(titles, time) || self.interval().is_some()
+    }
+
+    pub fn interval(&self) -> Option<[f64; 2]> {
+        self.track.as_ref()?.interval()
+    }
+
+    pub fn advance(&mut self, titles: &SegmentTitles, time: Option<f64>) -> bool {
         let count = titles.labels.len();
         let overlaps = titles.overlapping;
         let mut index = SegmentSelection::index(titles.value, count, overlaps);
@@ -397,7 +405,7 @@ impl Strip {
             .as_mut()
             .zip(self.state.position)
             .map(|(track, target)| track.aim(target, None, false, time.unwrap_or_default()));
-        moves || self.track.as_ref().is_some_and(Track::runs)
+        moves
     }
 
     fn touch(&mut self, touch: Touch, time: Option<f64>) {
@@ -524,6 +532,22 @@ impl super::Scene {
             names.map(move |(slot, name)| SegmentIcon::resting(tab, slot, name))
         })
         .collect()
+    }
+
+    pub fn selection_playback(&self, page: &PageLayout, element: u32, layout: &Layout) -> Option<(Frame, super::Loop)> {
+        if !self.native_loops { return None; }
+        let strip = self.strips.get(page.identity(element))?;
+        let track = strip.track.as_ref()?;
+        let [start, end] = track.interval()?;
+        let offset = strip.state.scroll_offset;
+        let target = layout.pill(offset, *track.target())?;
+        let sample = |t| layout.pill(offset, track.value(start + t)).unwrap_or(target);
+        let mut tracks = super::finite::Tracks::default();
+        tracks.scalar(5, start, end - start, 1., |t| sample(t).x - target.x);
+        if layout.slots(offset).any(|r| r.width != target.width) {
+            tracks.sample(19, start, end - start, 1., |t| [sample(t).width, target.height]);
+        }
+        Some((target, tracks.play(super::LoopPart::Turn)))
     }
 
     pub fn selection_pill(

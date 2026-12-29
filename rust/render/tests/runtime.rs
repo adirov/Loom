@@ -8768,6 +8768,45 @@ ZStack {
 }
 
 #[test]
+fn the_shadow_of_a_child_keeps_moving_while_its_parent_leaves() {
+    use loom_runtime::{
+        display::Step,
+        model::SlotId,
+        page::{Page, Surface},
+        session::{Event, Input},
+    };
+    let bytes = compiled(r##"
+state moved = false
+ZStack {
+    if !moved || moved {
+        ZStack {
+            Rect().fill("#ff0000").frame(width: 20, height: 20)
+                .shadow(radius: 3, x: moved ? 12 : -4, y: moved ? -6 : 2, color: "#ffffff")
+                .animation(duration: 1, curve: "linear")
+        }.frame(width: 100, height: 60).transition("fade|fade")
+    }
+}.frame(width: 100, height: 60)
+"##);
+    let mut surface = Surface { viewport: Size { width: 100., height: 60. }, now: 0., ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    surface.now = 1.;
+    page.step(&[Event::Set(SlotId(0), Input::Bool(true))], &[], surface, &mut Room).unwrap();
+    surface.now = 1.25;
+    let moving = page.step(&[], &[], surface, &mut Room).unwrap();
+    let scene = moving.display.drawing().unwrap();
+    let slides = &scene.exits.slides;
+    let source = &scene.exits.sources[0];
+    let shadow = scene.commands.iter().position(|c| matches!(c.step, Step::Shadow { offset: [0., 0.], .. })).unwrap();
+    let part = slides.find(source.slides.clone(), shadow).expect("a moving shadow");
+    assert_eq!(slides.shadow_offset(part, 1.5), Some([4., -2.]));
+    assert_eq!(slides.shadow_offset(part, 2.), Some([12., -6.]));
+    for (other, _) in slides.places(source.slides.clone()).filter(|(index, _)| *index != part) {
+        assert_eq!(slides.shadow_offset(other, 1.5), None);
+        assert_eq!(slides.at(other, scene.exits.time, 1.5).by, [0.; 2]);
+    }
+}
+
+#[test]
 fn a_border_goes_on_to_its_new_width_and_color_while_its_view_leaves() {
     use loom_runtime::{
         display::Step,
@@ -11154,7 +11193,6 @@ Chart(
     };
     let idle_pie = pie_step(&pie_page);
     assert!(idle_pie.overlay.is_none());
-    let idle_first_tip = idle_pie.sectors[0].path.points[0];
 
     let pie_hover = [TimedInput {
         time: 0.1,
@@ -11167,17 +11205,37 @@ Chart(
     pie_page
         .step_inputs(&[], &pie_hover, Surface { now: 0.1, ..base }, &mut Room, tap)
         .unwrap();
-    let popped_pie = pie_step(&pie_page);
-    let pie_overlay = popped_pie.overlay.as_ref().expect("pie hover overlay");
+    let pop = |page: &Page| {
+        let shown = pie_step(page);
+        let ways = shown.sectors.iter().zip(&idle_pie.sectors).map(|(a, b)| {
+            let (a, b) = (a.path.points[0], b.path.points[0]);
+            (a[0] - b[0]).hypot(a[1] - b[1])
+        });
+        ways.fold(0., f64::max)
+    };
+    assert_eq!(pop(&pie_page), 0.);
+    let hovered_pie = pie_step(&pie_page);
+    let pie_overlay = hovered_pie.overlay.as_ref().expect("pie hover overlay");
     assert!(pie_overlay.crosshair.is_none());
     assert!(pie_overlay.bullets.is_empty());
     assert!(pie_overlay.tooltip.is_some());
-    let moved = popped_pie
-        .sectors
-        .iter()
-        .zip(&idle_pie.sectors)
-        .any(|(a, b)| (a.path.points[0][0] - b.path.points[0][0]).hypot(a.path.points[0][1] - b.path.points[0][1]) > 1.);
-    assert!(moved && idle_first_tip[0].is_finite());
+    let mut follow = |from: i32, inputs: &[TimedInput]| {
+        let steps = (from..from + 10).map(|step| {
+            let now = f64::from(step) * 0.05;
+            let inputs = if step == from { inputs } else { &[] };
+            pie_page.step_inputs(&[], inputs, Surface { now, ..base }, &mut Room, tap).unwrap();
+            pop(&pie_page)
+        });
+        steps.collect::<Vec<_>>()
+    };
+    let out = follow(3, &[]);
+    let full = out[9];
+    assert!(full > 1.);
+    assert!(out.windows(2).all(|pair| pair[0] <= pair[1]));
+    assert!((out[0] / full - (1. - (-0.9f64).exp())).abs() < 0.001, "{out:?}");
+    let back = follow(13, &[TimedInput { time: 0.65, event: Input::Leave }]);
+    assert_eq!((back[0], back[9]), (full, 0.), "{back:?}");
+    assert!(back.windows(2).all(|pair| pair[0] >= pair[1]));
 }
 
 #[test]
@@ -11475,6 +11533,70 @@ VStack(spacing: 0) {
     assert_eq!(restored_chart.bands.len(), 2);
     assert!(restored_chart.zoom.is_none());
     assert!(restored_preview.bars.is_empty());
+}
+
+#[test]
+fn a_zoomed_pie_strip_is_told_and_stepped_by_its_pages() {
+    use loom_runtime::{
+        access::{Role, offered_actions},
+        controls::{
+            Point,
+            actions::Tap,
+            batch::{Input, TimedInput},
+        },
+        page::{AccessAction, Page, Surface},
+    };
+    let series = r##"[
+            ["id": "a", "name": "Alpha", "color": "#2ea6ff", "values": [10, 20, 30, 40, 50, 60, 70, 80, 90, 100]],
+            ["id": "b", "name": "Beta", "color": "#ff4455", "values": [90, 80, 70, 60, 50, 40, 30, 20, 10, 0]]
+        ]"##;
+    let days = "[1704067200, 1704153600, 1704240000, 1704326400, 1704412800, 1704499200, 1704585600, 1704672000, 1704758400, 1704844800]";
+    let source = format!(
+        r##"
+VStack(spacing: 0) {{
+    Chart(type: .percent, series: {series}, x: {days}, options: ["zoomToPie": true]).frame(width: 240, height: 180)
+    ChartPreview(type: .percent, series: {series}, x: {days}, options: ["zoomToPie": true]).frame(width: 240, height: 48)
+}}.frame(width: 240, height: 228)
+"##
+    );
+    let base = Surface { viewport: Size { width: 240., height: 228. }, accessibility: true, ..Surface::default() };
+    let bytes = compiled(&source);
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], base, &mut Room).unwrap();
+    let strip = |page: &Page| {
+        let shown = page.snapshot().unwrap();
+        let row = shown.access.iter().position(|node| node.role == Role::Slider).unwrap();
+        let offered = offered_actions(shown.session, shown.layout, shown.access[row].instance).unwrap();
+        let names: Vec<_> = offered.into_iter().map(|offered| offered.name).collect();
+        (shown.revision, row as u32, names, shown.access[row].value.clone().unwrap_or_default())
+    };
+    let step = |page: &mut Page, index| {
+        let (revision, row, ..) = strip(page);
+        page.accessibility_action(revision, row, AccessAction::Chart(index), Tap::default(), &mut Room).unwrap()
+    };
+    assert_eq!(strip(&page).2, ["Shorter Period", "Longer Period", "Reset Range"]);
+
+    let day = Point { x: 120., y: 90. };
+    let open = [
+        TimedInput { time: 0.1, event: Input::ClickPress { point: day, clicks: 1 } },
+        TimedInput { time: 0.1, event: Input::Release { point: day, window_local: Some(day), cancelled: false } },
+    ];
+    page.step_inputs(&[], &open, Surface { now: 0.1, ..base }, &mut Room, |_, _, _| Tap::default()).unwrap();
+    let (_, _, names, first) = strip(&page);
+    assert_eq!(names, ["Previous", "Next"]);
+    assert_ne!(first, "0%–100%");
+
+    let mut told = vec![first.clone()];
+    while step(&mut page, 1) {
+        told.push(strip(&page).3);
+        assert!(told.len() <= 7);
+    }
+    assert_eq!(told.last().unwrap(), "86%–100%");
+    assert!(told.windows(2).all(|pair| pair[0] != pair[1]));
+    assert!(!step(&mut page, 2));
+    for _ in 1..told.len() {
+        assert!(step(&mut page, 0));
+    }
+    assert_eq!(strip(&page).3, first);
 }
 
 #[test]

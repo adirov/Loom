@@ -191,7 +191,7 @@ public extension LoomHostView {
 
     var isAnimatingKeyframes: Bool { (backing as? LoomViewLayer)?.keyframes != nil }
 
-    var isAppearing: Bool { alphaValue > 0 && (isFading || (backing as? LoomViewLayer)?.keyframes?.isOver == false) }
+    var isAppearing: Bool { alphaValue > 0 && (isFading || (backing as? LoomViewLayer)?.keyframes?.isOver == false || layer?.animationKeys()?.contains("popoverOpacity") == true) }
 
     var shownClips: (viewport: CGRect?, rounded: [LoomRoundedClip]) {
         let clips = placedClips

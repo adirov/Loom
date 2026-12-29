@@ -5,7 +5,7 @@ use loom_numbers::Number;
 
 use crate::binary::Constants;
 use crate::model::Value::{self, *};
-use crate::values::{Arena, COLLECTION_LIMIT, Error, Result, STRING_BYTES, Values};
+use crate::values::{Arena, COLLECTION_LIMIT, Error, Result, Values};
 
 impl Values<'_> {
     pub(crate) fn compare(self, a: Value, b: Value) -> Result<Option<Ordering>> {
@@ -205,6 +205,14 @@ pub(crate) fn character_count(text: &str) -> Result<i64> {
     Ok(count as i64)
 }
 
+#[inline(never)]
+fn join(constants: &Constants<'_>, arena: &mut Arena, a: Value, b: Value) -> Result<Value> {
+    arena.written(|arena| {
+        arena.write(constants, a)?;
+        arena.write(constants, b)
+    })
+}
+
 pub(crate) fn binary(
     constants: &Constants<'_>,
     arena: &mut Arena,
@@ -238,13 +246,7 @@ pub(crate) fn binary(
         Lt | Le | Gt | Ge => return Ok(Bool(op.accepts(values.compare(a, b)?))),
         And | Or | Coalesce => return Ok(if values.decides(code, a)? { a } else { b }),
         Add if matches!(a, String(_)) || matches!(b, String(_)) => {
-            let mut x = values.text(a)?;
-            let y = values.text(b)?;
-            if x.len() + y.len() > STRING_BYTES {
-                return Ok(Null);
-            }
-            x.push_str(&y);
-            return arena.string(x);
+            return join(constants, arena, a, b);
         }
         _ => {}
     }
@@ -261,6 +263,8 @@ pub(crate) fn binary(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::StringId;
+    use crate::values::STRING_BYTES;
 
     #[test]
     fn ascii_count_merges_only_adjacent_crlf_pairs() {
@@ -303,6 +307,87 @@ mod tests {
             (list, Number::Null),
         ] {
             assert_eq!(values.number(value), expected);
+        }
+    }
+
+    #[test]
+    fn joined_texts_are_the_texts_of_both_sides() {
+        let constants = Constants::default();
+        let long = STRING_BYTES - 1;
+        let (tail, wide, full) = ("y".repeat(65), "é".repeat(31), "x".repeat(63));
+        let whole = "z".repeat(long);
+        let texts = ["", "\u{301}", "\r", "\n", "añb", &wide, &full, &tail, &whole];
+        let filled = || {
+            let mut arena = Arena::default();
+            let mut parts = vec![Null, Bool(true), Int(0), Int(i64::MIN), Double(-0.0), Double(0.1), Double(1e300)];
+            parts.extend(texts.map(|text| arena.string(text.into()).unwrap()));
+            parts.push(arena.list(&[Int(1), Double(0.5), parts[8]]).unwrap());
+            (arena, parts)
+        };
+        let parts = filled().1;
+        for &a in &parts {
+            for &b in &parts {
+                if !matches!(a, String(_)) && !matches!(b, String(_)) {
+                    continue;
+                }
+                let (mut arena, mut plain) = (filled().0, filled().0);
+                let values = Values { constants: &constants, arena: &plain };
+                let expected = values.text(a).unwrap() + &values.text(b).unwrap();
+                let joined = binary(&constants, &mut arena, Add as u8, a, b).unwrap();
+                assert_eq!(joined, plain.string(expected).unwrap(), "{a:?} {b:?}");
+                assert_eq!(arena.used_bytes(), plain.used_bytes());
+                let text = |arena| Values { constants: &constants, arena }.text(joined).unwrap();
+                assert_eq!(text(&arena), text(&plain));
+            }
+        }
+        let mut arena = Arena::default();
+        for size in [long, long + 1, long + 2] {
+            let (x, y) = ("x".repeat(size - 40), "y".repeat(40));
+            let [x, y] = [x, y].map(|text| arena.string(text).unwrap());
+            let joined = binary(&constants, &mut arena, Add as u8, x, y).unwrap();
+            assert_eq!(joined == Null, size > STRING_BYTES);
+        }
+    }
+
+    #[test]
+    fn joined_texts_are_refused_only_past_the_string_limit() {
+        let constants = Constants::default();
+        let mut arena = Arena::default();
+        arena.app = true;
+        let (half, one) = ("é".repeat(STRING_BYTES / 4), "e");
+        let [half, one, list] = [
+            arena.push_text(&half).unwrap(),
+            arena.push_text(one).unwrap(),
+            arena.list(&[Int(1), Double(0.5), Null]).unwrap(),
+        ];
+        let mut add = |a, b| {
+            let made = binary(&constants, &mut arena, Add as u8, a, b).unwrap();
+            let text = Values { constants: &constants, arena: &arena }.text(made).unwrap();
+            (made, text)
+        };
+        let (whole, text) = add(half, half);
+        assert_eq!(text.len(), STRING_BYTES);
+        assert_eq!(add(whole, one).0, Null);
+        assert_eq!(add(one, whole).0, Null);
+        assert_eq!(add(whole, Null).1, text);
+        assert_eq!(add(Null, whole).1, text);
+        assert_eq!(add(one, list).1, "e[1, 0.5, ]");
+        assert_eq!(add(Int(-3), one).1, "-3e");
+        assert_eq!(add(one, Double(2.0)).1, "e2");
+    }
+
+    #[test]
+    fn a_text_that_is_not_kept_leaves_nothing_behind() {
+        let constants = Constants::default();
+        let mut arena = Arena::default();
+        arena.app = true;
+        let long = arena.push_text(&"z".repeat(STRING_BYTES - 1)).unwrap();
+        let short = arena.push_text("four").unwrap();
+        let missing = String(StringId(u32::MAX >> 2));
+        for (other, made) in [(long, Ok(Null)), (missing, Err(Error::InvalidReference))] {
+            assert_eq!(binary(&constants, &mut arena, Add as u8, short, other), made);
+            let next = arena.push_text("next").unwrap();
+            assert_eq!(Values { constants: &constants, arena: &arena }.text(next).unwrap(), "next");
         }
     }
 

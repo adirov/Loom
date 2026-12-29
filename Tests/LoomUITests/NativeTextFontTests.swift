@@ -36,7 +36,7 @@ final class NativeTextFontTests: XCTestCase {
         return (view, window)
     }
 
-    private func box(_ view: LoomView, _ id: String) throws -> TextBox { try XCTUnwrap(view.element(id: id)?.textLayout as? TextBox, id) }
+    private func box(_ view: LoomView, _ id: String) throws -> TextBox { try XCTUnwrap(view.textBox(XCTUnwrap(view.element(id: id))), id) }
 
     private func font(_ box: TextBox) throws -> String {
         let line = try XCTUnwrap(box.lines.first)

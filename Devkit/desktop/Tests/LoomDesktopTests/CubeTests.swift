@@ -33,13 +33,9 @@ final class CubeTests: XCTestCase {
     }
 
     private func drawn(_ screen: Screen, at time: Double = 0) -> [String: Side] {
-        var log: [String: Side] = [:]
-        screen.draw { name, canvas, _ in
-            log[name] = Side(t: canvas.t, alpha: canvas.alpha)
-            return true
-        }
         screen.frame(size, scale: 1, time: time)
-        return log
+        guard let art = screen.hostedPage?.presentedArt() else { XCTFail("Missing cube faces"); return [:] }
+        return art.reduce(into: [:]) { $0[$1.name] = Side(t: $1.place, alpha: $1.opacity) }
     }
 
     private func assertFlat(_ side: Side?, line: UInt = #line) throws {

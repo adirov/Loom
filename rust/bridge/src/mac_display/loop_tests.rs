@@ -1085,3 +1085,47 @@ fn native_roll_keeps_the_media_start_and_retires_the_digits_together() {
     assert_eq!(labels(), "€123");
     assert!(crate::free(display) && crate::free(page));
 }
+
+#[test]
+fn a_native_list_badge_samples_both_fades_without_retargeting_the_layers() {
+    let page = motion_tests::hosted(motion_tests::test_page(r#"
+        state swapped = false
+        ScrollView {
+            List(spacing: 0) {
+                for i in range(100) key i {
+                    ZStack {
+                        if i == 5 {
+                            ZStack {
+                                Media("badge").frame(width: 64, height: 24).opacity(swapped ? 0.5 : 1)
+                                    .animation(duration: 1, curve: "linear").id("badge")
+                            }.frame(width: 64, height: 24).opacity(swapped ? 1 : 0.5)
+                                .animation(duration: 1, curve: "linear")
+                        }
+                    }.frame(height: 40).fillWidth().opacity(0.5)
+                }.rowHeight(40)
+            }
+        }
+    "#));
+    let display = open().id;
+    let badge = || {
+        let state = crate::find::<Mutex<Presenter>>(display).unwrap();
+        let state = state.lock().unwrap();
+        state.previous.nodes.iter().find(|(_, n)| n.style.kind == 11).unwrap().1.style.args
+    };
+    present(display, page, 2., 0, accept).unwrap();
+    assert_eq!(badge()[1], 0.25);
+    motion_tests::change(page, 10., true);
+    present(display, page, 2., 0, accept).unwrap();
+    assert_eq!(tracks(display).iter().filter(|track| track[0][1] == 0.).count(), 2);
+    for (time, own, product) in [(10., 1., 0.25), (10.25, 0.875, 0.2734375),
+                                 (10.5, 0.75, 0.28125), (10.75, 0.625, 0.2734375), (11.25, 0.5, 0.25)] {
+        if time > 10. { later(page, time); }
+        present(display, page, 2., 0, accept).unwrap();
+        let media = badge();
+        assert_eq!(media[0], 0.5);
+        assert!((media[1] - product).abs() < 1e-6);
+        assert!((media[3] - own).abs() < 1e-6);
+        assert_eq!(present(display, page, 2., 0, accept), Some(0));
+    }
+    assert!(crate::free(display) && crate::free(page));
+}

@@ -293,7 +293,14 @@ impl Turn<'_, '_> {
     ) -> Result<()> {
         let (items, count) = self.ordered_items(id, node, items, scope)?;
         let instance = &self.state.instances[id as usize];
-        let window = if !self.state.search_row && self.in_list(id) {
+        let is_lazy = !self.state.search_row && self.in_list(id);
+        let drop_patched = is_lazy || (node.locals as usize) + 2 > 64;
+        let held_patched = if drop_patched {
+            self.patched.take()
+        } else {
+            None
+        };
+        let window = if is_lazy {
             let key = instance.identity;
             let requested = self.windows.remove(&key).unwrap_or_default();
             let window = match requested.before {
@@ -323,14 +330,32 @@ impl Turn<'_, '_> {
             }
         };
         let saved = scope.len();
-        if (node.locals as usize) >= saved {
-            let built = self.add_rows(id, node, items, scope, depth, window.indices());
+        let saved_patched = if (node.locals as usize) < saved {
+            self.patched.as_mut().map(|(_, patched)| {
+                let s = patched.save_scope(0, 0);
+                let keep = patched_reads::low_bits(node.locals as usize);
+                patched.whole_dirty &= keep;
+                patched.field_dirty &= keep;
+                s
+            })
+        } else {
+            None
+        };
+        let built = if (node.locals as usize) >= saved {
+            let res = self.add_rows(id, node, items, scope, depth, window.indices());
             scope.truncate(saved);
-            built
+            res
         } else {
             let mut inner = scope[..node.locals as usize].to_vec();
             self.add_rows(id, node, items, &mut inner, depth, window.indices())
+        };
+        if let (Some((_, patched)), Some(s)) = (self.patched.as_mut(), saved_patched) {
+            patched.restore_scope(s);
         }
+        if let Some(p) = held_patched {
+            self.patched = Some(p);
+        }
+        built
     }
 
     pub(super) fn add_rows(
@@ -360,11 +385,127 @@ impl Turn<'_, '_> {
             if self.keep_row(row, scope)? {
                 continue;
             }
+            if let Some((_, patched)) = self.patched.as_ref()
+                && self.ids.found_origin() != Some(patched.old_start as usize)
+            {
+                self.build_patched_row_children(index, node, row, i, children, scope, depth)?;
+                continue;
+            }
             for &child in children {
                 self.build(child, Some(row), scope, depth + 1)?;
             }
         }
         Ok(())
+    }
+
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn build_patched_row_children(
+        &mut self,
+        index: NodeId,
+        node: Node,
+        row: u32,
+        i: u32,
+        children: &[NodeId],
+        scope: &mut Vec<Value>,
+        depth: usize,
+    ) -> Result<()> {
+        let old_row = self.ids.found_origin();
+        let (p_start, p_end) = {
+            let p = &self.patched.as_ref().unwrap().1;
+            (p.old_start as usize, p.old_end as usize)
+        };
+        if old_row == Some(p_start) {
+            for &child in children {
+                self.build(child, Some(row), scope, depth + 1)?;
+            }
+            return Ok(());
+        }
+        let nested_match = old_row.filter(|&oi| {
+            oi > p_start
+                && oi < p_end
+                && self.state.instances[oi].kind == 19
+                && self.state.instances[oi].node == index
+                && self.state.instances[oi].locals.count as usize == scope.len()
+                && (node.locals as usize) + 2 <= 64
+        });
+        if let Some(old_row_inst) = nested_match {
+            let inside = |inst: &&Instance| {
+                inst.parent.is_some_and(|parent| parent as usize >= old_row_inst)
+            };
+            let old_row_end = old_row_inst
+                + 1
+                + self.state.instances[old_row_inst + 1..p_end]
+                    .iter()
+                    .take_while(inside)
+                    .count();
+            let item_local = node.locals as usize;
+            let ord_local = item_local + 1;
+            let old_inst = self.state.instances[old_row_inst];
+            let old_item = self.state.locals[old_inst.locals.start as usize + item_local];
+            let new_item = scope[item_local];
+            let ord_same = old_inst.row_index == Some(i);
+            let saved = self.patched.as_mut().unwrap().1.save_scope(item_local, 2);
+            if new_item == old_item {
+                self.patched.as_mut().unwrap().1.set_clean(item_local);
+            } else if matches!((old_item, new_item), (Value::Record(_), Value::Record(_))) {
+                let values = Values {
+                    constants: &self.doc.constants,
+                    arena: &self.state.arena,
+                };
+                let (reads, patched) = self.patched.as_mut().unwrap();
+                match patched_reads::diff_record_fields_into(
+                    reads,
+                    values,
+                    old_item,
+                    new_item,
+                    patched,
+                )? {
+                    Some((false, _, _)) => patched.set_clean(item_local),
+                    Some((true, ws, wl)) => patched.set_field(item_local, (ws, wl)),
+                    None => patched.set_whole(item_local),
+                }
+            } else {
+                let mut rem = crate::values::STRING_BYTES;
+                let same =
+                    changes::identical(self.values(), old_item, new_item, &mut rem) == Some(true);
+                let patched = &mut self.patched.as_mut().unwrap().1;
+                if same {
+                    patched.set_clean(item_local);
+                } else {
+                    patched.set_whole(item_local);
+                }
+            }
+            {
+                let patched = &mut self.patched.as_mut().unwrap().1;
+                if ord_same {
+                    patched.set_clean(ord_local);
+                } else {
+                    patched.set_whole(ord_local);
+                }
+                patched.old_start = old_row_inst as u32;
+                patched.old_end = old_row_end as u32;
+            }
+            let mut res = Ok(());
+            for &child in children {
+                if let Err(err) = self.build(child, Some(row), scope, depth + 1) {
+                    res = Err(err);
+                    break;
+                }
+            }
+            self.patched.as_mut().unwrap().1.restore_scope(saved);
+            return res;
+        }
+        let held = self.patched.take();
+        let mut res = Ok(());
+        for &child in children {
+            if let Err(err) = self.build(child, Some(row), scope, depth + 1) {
+                res = Err(err);
+                break;
+            }
+        }
+        self.patched = held;
+        res
     }
 }
 
@@ -375,6 +516,14 @@ impl Session<'_> {
 
     pub(crate) fn translation(&self, key: &str) -> Option<&str> {
         self.hosts.environment.as_deref()?.translation(key)
+    }
+
+    pub fn lazy_items(&self, node: u32) -> Option<Value> {
+        let mut lists = self.frame.lists.values().filter(|list| {
+            self.frame.instances.get(list.instance as usize).is_some_and(|item| item.node.0 == node)
+        });
+        let items = lists.next()?.items;
+        lists.next().is_none().then_some(items)
     }
 
     pub fn lazy_rows(&self, id: InstanceId) -> Option<(u32, Range<u32>)> {

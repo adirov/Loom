@@ -18,6 +18,11 @@ package struct LoomBackdropStyle {
 }
 
 extension Element {
+    func actionLocals(_ action: Int32, _ arguments: [Value]) -> [Value] {
+        if storedStyle.onTap == action, storedStyle.onChange != action, !storedStyle.tapPoint { return Array(locals) }
+        return Array(locals) + arguments
+    }
+
     package static func isBoxKey(_ key: PropKey) -> Bool {
         switch key {
         case .padding, .paddingH, .paddingV, .paddingTop, .paddingBottom, .paddingLeading, .paddingTrailing, .minWidth, .maxWidth, .minHeight, .maxHeight, .grow,
@@ -40,23 +45,7 @@ extension Element {
             for prop in props {
                 switch (prop.key, prop.value) {
                 case let (.binding, .binding(slot)): s.binding = slot
-                case let (.onChange, .action(action)): s.onChange = action
-                case let (.onRemove, .action(action)): s.onRemove = action
-                case let (.onFocus, .action(action)): s.onFocus = action
-                case let (.onTap, .action(action)): s.onTap = action
-                case let (.onHover, .action(action)): s.onHover = action
-                case let (.onLongPress, .action(action)): s.onLongPress = action
-                case let (.onMenu, .action(action)): s.onMenu = action
-                case let (.onLink, .action(action)): s.onLink = action
-                case let (.onTextAction, .action(action)): s.onTextAction = action
-                case let (.onReveal, .action(action)): s.onReveal = action
-                case let (.onSwipe, .action(action)): s.onSwipe = action
-                case let (.onScroll, .action(action)): s.onScroll = action
-                case let (.onMagnify, .action(action)): s.onMagnify = action
-                case let (.onRotate, .action(action)): s.onRotate = action
-                case let (.onAccessibilityAction, .action(action)): s.onAccessibilityAction = action
-                case let (.onAccessibilityAdjust, .action(action)): s.onAccessibilityAdjust = action
-                case let (.onAccessibilityPress, .action(action)): s.onAccessibilityPress = action
+                case let (key, .action(action)): s.action(key, action)
                 default: break
                 }
             }
@@ -101,6 +90,11 @@ extension Element {
         holder?.children = [self]
         parent = holder
         touched = true; uniformPaint = false; dirty = [.layout, .paint]
+    }
+
+    package func setMediaOpacity(_ value: CGFloat) {
+        updateStyle { $0.opacity = value }
+        styleStamp &+= 1
     }
 
     package func place(_ size: CGSize) {
@@ -162,9 +156,7 @@ extension Element {
             guard let base = reader.double(), let total = reader.double(), let estimate = reader.double(), let header = reader.double(),
                   let count = reader.count(), var positions = reader.slice(8 * count), var heights = reader.slice(8 * count) else { return false }
             if isLazy {
-                guard count == rowCount else { return false }
-                rowOffsets = (0..<count).compactMap { _ in positions.double().map { CGFloat($0) } }
-                rowHeights = (0..<count).compactMap { _ in heights.double().map { CGFloat($0) } }
+                guard count == rowCount, lazyState.adoptRows(count, positions: &positions, heights: &heights) else { return false }
                 (lazyState.listBase, totalHeight, estimatedRowHeight, estimatedHeaderHeight) = (base, total, estimate, header)
                 offsetsValid = true
             }
@@ -245,5 +237,99 @@ extension Document {
         (copy.handlers, copy.sources) = ([], [])
         for name in ["widthState", "heightState"] where meta[name] != nil { copy.meta[name] = nil }
         return copy
+    }
+}
+
+extension Style {
+    mutating func action(_ key: PropKey, _ action: Int32) {
+        switch key {
+        case .onChange: self.onChange = action
+        case .onMenu: self.onMenu = action
+        case .onLink: self.onLink = action
+        case .onTextAction: self.onTextAction = action
+        case .onDrag: self.onDrag = action
+        case .onMove: self.onMove = action
+        case .onReveal: self.onReveal = action
+        case .onLongPress: self.onLongPress = action
+        case .onSwipe: self.onSwipe = action
+        case .onRemove: self.onRemove = action
+        case .onFocus: self.onFocus = action
+        case .onHover: self.onHover = action
+        case .onScrub: self.onScrub = action
+        case .onPage: self.onPage = action
+        case .onDrop: self.onDrop = action
+        case .onDropHover: self.onDropHover = action
+        case .onAccessibilityAction: self.onAccessibilityAction = action
+        case .onAccessibilityPress: self.onAccessibilityPress = action
+        case .onAccessibilityAdjust: self.onAccessibilityAdjust = action
+        case .onDoubleTap: self.onDoubleTap = action
+        case .onMagnify: self.onMagnify = action
+        case .onRotate: self.onRotate = action
+        case .onPress: self.onPress = action
+        case .onScroll: self.onScroll = action
+        case .onLook: self.onLook = action
+        case .onZoom: self.onZoom = action
+        case .onZoomOut: self.onZoomOut = action
+        case .onAppear: self.onAppear = action
+        case .onFlight: self.onFlight = action
+        case .onDisappear: self.onDisappear = action
+        case .onChangeOf: break
+        default: self.onTap = action
+        }
+    }
+}
+
+extension LoomRustReader {
+    package mutating func target(_ document: Document, _ node: Int, _ previous: Element?, _ inspecting: Bool) -> Element? {
+        var style = Style()
+        guard document.nodes.indices.contains(node), let locals = values(),
+              let leaf = readLeaf(into: &style, keepsRounding: true, inspecting: inspecting, vectors: document.vectors) else { return nil }
+        let old = previous.flatMap { $0.node == node && $0.kind == leaf.kind ? $0 : nil }
+        return Element.hostedTarget(old, node: Int32(node), props: document.nodes[node].props, locals: locals, style: style, font: leaf.font, foreground: leaf.foreground, kind: leaf.kind)
+    }
+
+    package mutating func readTree(_ document: Document, reusing prior: [Element?] = [], visit: ((Element) -> Void)? = nil, pose: ((Element) -> Void)? = nil) -> Element? {
+        var elements: [Element] = []
+        while !self.isAtEnd {
+            guard let parent = self.count(), elements.isEmpty || elements.indices.contains(parent), let node = self.count(), let kind = self.byte(),
+                  let direction = self.byte(), let choice = self.count(), let rect = self.rect(), let size = self.count(), var target = self.slice(size),
+                  let item = target.target(document, node, prior.indices.contains(elements.count) ? prior[elements.count] : nil, true), item.kind.rawValue == kind else { return nil }
+            if !prior.isEmpty {
+                item.dropLayoutChildren()
+                item.storedChildren.removeAll(keepingCapacity: true)
+            }
+            visit?(item)
+            item.adoptRustFrame(rect, direction: direction, choice: choice, rendered: true)
+            if item.hasExtendedStyle { pose?(item) }
+            if !elements.isEmpty { item.attach(to: elements[parent]) }
+            elements.append(item)
+        }
+        return elements.first
+    }
+
+    package mutating func readLeaf(into style: inout Style, keeping kept: LoomRustSpans? = nil, keepsRounding: Bool = false, inspecting: Bool = false, vectors: [LoomVector] = []) -> (kind: NodeKind, font: FontSpec, foreground: ColorRef?)? {
+        guard let kind = byte().flatMap(NodeKind.init(rawValue:)), let own = count() else { return nil }
+        for _ in 0 ..< own {
+            guard let code = integer(2) else { return nil }
+            guard let key = PropKey(rawValue: UInt16(code)), inspecting || kind == .searchField || kind == .textField || !Element.isBoxKey(key) || (keepsRounding && key == .cornerRadius) || (kind == .media && key == .mask) || (kind == .radialProgress && key == .background) else {
+                guard skipValue() else { return nil }; continue
+            }
+            guard let v = key == .spans && kept != nil ? spans(kept!) : value() else { return nil }
+            if key == .binding { style.apply(.value, v); if kind == .text || kind == .textField || kind.isFieldInput { style.apply(.text, v) } }
+            else { style.apply(key, v, vectors: vectors) }
+        }
+        var font = style.font, foreground = style.foreground
+        while !isAtEnd {
+            guard byte().flatMap(NodeKind.init(rawValue:)) != nil, let n = count() else { return nil }
+            var ancFont = FontSpec(), ancFontSet = false, ancFg: ColorRef?
+            for _ in 0 ..< n {
+                guard let code = integer(2) else { return nil }
+                if let key = PropKey(rawValue: UInt16(code)) { guard let v = value() else { return nil }; Style.applyInherited(key, v, font: &ancFont, fontSet: &ancFontSet, foreground: &ancFg) }
+                else if !skipValue() { return nil }
+            }
+            if ancFontSet { font = font.merged(with: ancFont) }
+            if foreground == nil { foreground = ancFg }
+        }
+        return (kind, font, foreground)
     }
 }

@@ -98,7 +98,7 @@ impl Uses {
         }
     }
 
-    fn of(&mut self, doc: &Document<'_>, value: PropertyValue) -> Result<u8> {
+    pub(super) fn of(&mut self, doc: &Document<'_>, value: PropertyValue) -> Result<u8> {
         let expression = match value {
             PropertyValue::Expression(expression) => expression,
             PropertyValue::Binding(_) => return Ok(SLOTS),

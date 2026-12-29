@@ -8,6 +8,7 @@ use crate::session::{EvaluatedProperty, Instance, Session};
 use crate::values::{Error, Result};
 
 const TAP: u16 = 35;
+const ROLE: u16 = 69;
 const DISABLED: u16 = 58;
 const PRESS_COLOR: u16 = 59;
 const PATH: u16 = 80;
@@ -54,6 +55,14 @@ fn state_target<'a>(session: &'a Session<'_>, instance: &'a Instance) -> Result<
     }
 }
 
+impl crate::page::ButtonFeedback {
+    pub(crate) fn applies(self, session: &Session<'_>, kind: Kind, props: &[EvaluatedProperty]) -> Result<bool> {
+        Ok(self.enabled && (kind == Kind::Button
+            || (matches!(value(props, ROLE), Value::String(id) if session.values().string(id)? == "button")
+                && props.iter().any(|p| p.key == TAP && p.action.is_some()))))
+    }
+}
+
 impl PageLayout {
     pub fn highlighted(&self) -> Option<u32> {
         self.mounted_instance(self.pointed.colored?)
@@ -88,9 +97,14 @@ impl PageLayout {
             if ink.is_none()
                 && pointed.colored == id
                 && !values.truth(value(props, DISABLED))?
-                && let Value::String(name) = value(props, HOVER_COLOR)
             {
-                ink = self.theme.ink(values.string(name)?, false).shown();
+                if let Value::String(name) = value(props, HOVER_COLOR) {
+                    ink = self.theme.ink(values.string(name)?, false).shown();
+                } else if self.button_feedback.hover && value(props, PRESS_COLOR) == Value::Null
+                    && self.button_feedback.applies(session, kind, props)?
+                {
+                    ink = self.theme.ink("highlight", false).shown();
+                }
             }
             if let Some(ink) = ink {
                 (paint.background, paint.has_state) = (ink, true);
@@ -164,9 +178,9 @@ impl PageLayout {
             if !is_target && takes_state(session, instance)? {
                 continue;
             }
-            if properties(session, instance)?.iter().any(|p| {
+            if (is_target && self.button_feedback.hover || properties(session, instance)?.iter().any(|p| {
                 matches!(p.key, PRESS_COLOR | HOVER_COLOR | HOVER_IMAGE..=PRESS_TINT)
-            }) && !worn.contains(&index)
+            })) && !worn.contains(&index)
             {
                 worn.push(index);
             }

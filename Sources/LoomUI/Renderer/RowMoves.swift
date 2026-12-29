@@ -149,7 +149,14 @@ extension Screen {
 
     public func drawsLayer(of element: Element) -> Bool { painter.layers[ObjectIdentifier(element)]?.element === element }
 
-    public func movesItself(_ element: Element) -> Bool { painter.animations.displaces(element) }
+    public func movesItself(_ element: Element) -> Bool { movingParts([element]).contains(ObjectIdentifier(element)) }
+
+    public func movingParts(_ parts: [Element]) -> Set<ObjectIdentifier> {
+        #if LOOM_PORTABLE && !os(Android)
+        if drawsRustPage { return hostedPage?.movingParts(parts) ?? [] }
+        #endif
+        return Set(parts.filter(painter.animations.displaces).map(ObjectIdentifier.init))
+    }
 
     public func moveRow(_ row: Element, by offset: CGPoint?, fades: Bool, from height: CGFloat?, duration: Double, curve: String) {
         if offset != nil, let scroll = sequence(first: row, next: \.parent).first(where: { $0.kind.isScroll }) { painter.animations.shifts[ObjectIdentifier(scroll)]?.slid = .zero }

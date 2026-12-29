@@ -11,7 +11,6 @@ final class TransformMatrixTests: XCTestCase {
     private func open(_ body: String) throws -> Screen {
         let source = "state m = nil\nZStack { \(body) }.frame(width: 240, height: 200)"
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-        screen.inLayers["ink"] = try Screen(document: LoomCompiler.compile("Rect().fill(.red)"), title: "", size: size, state: [:])
         screen.clock.uptime = { 0 }
         return screen
     }

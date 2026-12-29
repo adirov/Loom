@@ -557,12 +557,12 @@ final class PresentedWindowsTests: XCTestCase {
             window.orderFront(nil)
             draw(try XCTUnwrap(presenter.host(of: window)))
         }
-        XCTAssertEqual(windows.map { presenter.host(of: $0)?.interfaceScale }, [2, 2, 2, 1])
-        XCTAssertEqual(windows.map(\.visibleScreenFrame), [half, half, half, screen])
+        XCTAssertEqual(windows.map { presenter.host(of: $0)?.interfaceScale }, [2, 2, 2, 2])
+        XCTAssertEqual(windows.map(\.visibleScreenFrame), [half, half, half, half])
         XCTAssertEqual(placed, [chat, picker, film].map(\.frame))
         LoomWindowScale.shared.setPercent(0)
         presenter.host(of: chat)?.workArea.size = CGSize(width: 2560, height: 1400)
-        XCTAssertEqual(windows.map { presenter.host(of: $0)?.interfaceScale }, [1.1, 1.5, 2, 1] as [CGFloat?])
+        XCTAssertEqual(windows.map { presenter.host(of: $0)?.interfaceScale }, [1.1, 1.5, 2, 1.1] as [CGFloat?])
     }
 
     func testTheMainWindowTurnsFullScreenOnce() {

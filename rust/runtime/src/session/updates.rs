@@ -102,7 +102,7 @@ impl Turn<'_, '_> {
         let recorded = crate::journal::count();
         let mut budget = std::mem::replace(&mut self.budget, Budget::for_trust(self.trust));
         self.budget.swap_calls(&mut budget);
-        let update = self.update(tree, &written).ok().flatten();
+        let update = self.update(tree, &written, &|slot| tree.slots.get(slot.0 as usize).copied()).ok().flatten();
         if update.is_none() {
             crate::journal::keep(recorded);
             self.state.arena.rewind(mark);
@@ -116,11 +116,15 @@ impl Turn<'_, '_> {
         &mut self,
         tree: &FrameState,
         written: &[SlotId],
+        before: parts::Before<'_>,
     ) -> Result<Option<Update>> {
         if written.iter().any(|&slot| tree.dependencies.rebuilds(slot)) {
             return Ok(None);
         }
-        let ids = tree.dependencies.affected_by(written);
+        let mut ids = tree.dependencies.affected_by(written);
+        if let Some(changes) = parts::Changes::new(written, before, &self.state.slots) {
+            ids.to_mut().retain(|&id| changes.reach(self.values(), &self.doc.program, tree.dependencies.consumer(id)));
+        }
         let mut update = Update {
             values: Vec::with_capacity(ids.len()),
             reads: Vec::new(),

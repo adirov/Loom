@@ -1,4 +1,4 @@
-use super::{loom_image_duration, loom_image_frame_count, loom_image_frame_starts, loom_image_state};
+use super::{frame_pictures, named_pictures::HostPicture, loom_image_duration, loom_image_frame_count, loom_image_frame_starts, loom_image_state};
 use loom_render::motion::{MediaClock, MediaEvent, MediaSource, MediaTimeline};
 use loom_render::page_images::PageImages;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -31,6 +31,19 @@ pub struct MediaPlayers {
     is_active: bool,
     moves: bool,
     generation: u64,
+    owner: u64,
+    pub never_key: bool,
+    frames: HashMap<u64, u32>,
+    shown: HashSet<u64>,
+    arrived: u64,
+}
+
+impl Drop for MediaPlayers {
+    fn drop(&mut self) {
+        if self.owner != 0 {
+            frame_pictures::close(self.owner);
+        }
+    }
 }
 
 impl MediaPlayers {
@@ -81,6 +94,38 @@ impl MediaPlayers {
         }
         self.turn += 1;
         (self.now, self.is_active, self.moves) = (now, is_active, false);
+        self.arrived = frame_pictures::arrived();
+        self.shown.clear();
+        if self.owner != 0 {
+            frame_pictures::begin(self.owner, is_active || self.never_key);
+        }
+    }
+
+    pub fn frame_picture(&mut self, element: u64, instance: u32, name: &str, [width, height]: [u32; 2], emits: bool) -> HostPicture {
+        if self.owner == 0 {
+            self.owner = frame_pictures::owner();
+            frame_pictures::begin(self.owner, self.is_active || self.never_key);
+        }
+        let (image, shown) = frame_pictures::show(self.owner, element, name, width, height);
+        if emits {
+            self.events.extend(shown.events.into_iter().map(|event| (instance, event)));
+        }
+        if self.frames.insert(element, image.id) != Some(image.id) {
+            self.generation = self.generation.wrapping_add(1);
+        }
+        self.shown.insert(element);
+        self.moves |= shown.moves;
+        image
+    }
+
+    pub fn finish_frames(&mut self) {
+        if self.owner == 0 {
+            frame_pictures::age();
+            return;
+        }
+        let shown = &self.shown;
+        self.frames.retain(|element, _| shown.contains(element));
+        frame_pictures::end(self.owner);
     }
 
     pub fn time(&mut self, element: u64, instance: u32, name: &str, image: u32, emits: bool) -> f64 {
@@ -144,7 +189,9 @@ impl MediaPlayers {
     }
 
     pub fn waits(&self, is_active: bool) -> bool {
-        !self.moves && (self.players.is_empty() || self.is_active == is_active)
+        !self.moves
+            && (self.frames.is_empty() || self.arrived == frame_pictures::arrived() && self.is_active == is_active)
+            && (self.players.is_empty() || self.is_active == is_active)
             && self.players.values().all(|p| {
                 p.turn != self.turn
                     || loom_image_state(p.image) == 1

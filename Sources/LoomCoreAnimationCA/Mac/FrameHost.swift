@@ -258,14 +258,29 @@ public enum LoomKeyframeGeometry {
         }
     }
 
+    private static func planar(_ t: CATransform3D) -> LoomPlanarMatrix {
+        LoomPlanarMatrix(
+            m11: Double(t.m11), m12: Double(t.m12), m14: Double(t.m14),
+            m21: Double(t.m21), m22: Double(t.m22), m24: Double(t.m24),
+            m41: Double(t.m41), m42: Double(t.m42), m44: Double(t.m44)
+        )
+    }
+
     public static func maskPaths(_ k: LoomKeyframes, layer l: CALayer) -> [CGPath]? {
         guard let rects = LoomKeyframeGeometryMath.maskRects(k) else { return nil }
         let poses = matrices(k, model: l.transform).flatMap { LoomKeyframeMaskPolicy.usesPoseMatrices(poseCount: $0.count, rectCount: rects.count) ? $0 : nil }
         let bounds = l.bounds
         let anchor = LoomKeyframeMaskPolicy.anchorPoint(in: bounds, normalized: l.anchorPoint)
-        return rects.enumerated().map { index, rect in
-            path(polygon(rect, bounds: bounds, anchor: anchor, transform: poses?[index] ?? l.transform), origin: bounds.origin)
+        let planars = poses?.map(planar) ?? [planar(l.transform)]
+        var paths: [CGPath] = []
+        paths.reserveCapacity(rects.count)
+        LoomKeyframeGeometryMath.forEachMaskFrame(rects, bounds: bounds, anchor: anchor, matrices: planars, origin: bounds.origin) { ring in
+            let p = CGMutablePath()
+            p.addLines(between: ring)
+            p.closeSubpath()
+            paths.append(p)
         }
+        return paths
     }
 
     public static func path(_ points: [CGPoint], origin: CGPoint) -> CGPath {
@@ -276,12 +291,7 @@ public enum LoomKeyframeGeometry {
     }
 
     public static func polygon(_ rect: CGRect, bounds: CGRect, anchor a: CGPoint, transform t: CATransform3D) -> [CGPoint] {
-        let matrix = LoomPlanarMatrix(
-            m11: Double(t.m11), m12: Double(t.m12), m14: Double(t.m14),
-            m21: Double(t.m21), m22: Double(t.m22), m24: Double(t.m24),
-            m41: Double(t.m41), m42: Double(t.m42), m44: Double(t.m44)
-        )
-        return LoomKeyframeGeometryMath.polygon(rect, bounds: bounds, anchor: a, matrix: matrix)
+        LoomKeyframeGeometryMath.polygon(rect, bounds: bounds, anchor: a, matrix: planar(t))
     }
 
     public static func mask(of layer: CALayer?) -> CAShapeLayer? {
@@ -328,13 +338,8 @@ public enum LoomKeyframeGeometry {
     }
 
     public static func conjugated(_ m: CATransform3D, scale: CGSize, pivot: CGPoint) -> CATransform3D {
-        let planar = LoomPlanarMatrix(
-            m11: Double(m.m11), m12: Double(m.m12), m14: Double(m.m14),
-            m21: Double(m.m21), m22: Double(m.m22), m24: Double(m.m24),
-            m41: Double(m.m41), m42: Double(m.m42), m44: Double(m.m44)
-        )
         let z = LoomKeyframeMaskPolicy.zRowConjugation(m31: m.m31, m32: m.m32, m34: m.m34, scale: scale, pivot: pivot)
-        let r = LoomKeyframeGeometryMath.conjugated(planar, pivot: pivot, scaleX: scale.width, scaleY: scale.height)
+        let r = LoomKeyframeGeometryMath.conjugated(planar(m), pivot: pivot, scaleX: scale.width, scaleY: scale.height)
         return CATransform3D(
             m11: CGFloat(r.m11), m12: CGFloat(r.m12), m13: 0, m14: CGFloat(r.m14),
             m21: CGFloat(r.m21), m22: CGFloat(r.m22), m23: 0, m24: CGFloat(r.m24),

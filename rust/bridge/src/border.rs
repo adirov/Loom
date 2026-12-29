@@ -4,6 +4,8 @@ use crate::audio::{self, LoomAudioBounds, LoomAudioResult};
 use crate::mac_display::fits::{self, BitmapInfo, Placement};
 use crate::mixer::{self, LoomMixerPlacement, LoomMixerPoint};
 use crate::terrain_particles as scene;
+use crate::vectors::LoomVectorPoint;
+use loom_vectors::{geometry::Rect as LoomVectorRect, keyframe_mask::Planar as LoomVectorPlanar};
 use crate::{
     DONE, FAILED, FAILED_ANSWER, LoomBridgeAnswer, REFUSED, REFUSED_ANSWER, ascii_3d, aseprite,
     asset_values::{self, LoomAssetLimits},
@@ -350,7 +352,7 @@ extern "C" fn loom_compiler_run(call: Option<crate::page::host::Call>) -> LoomBr
     guard(FAILED_ANSWER, || crate::bytes(|| {
         let host = crate::page::host::Asker::new(0, call?);
         let input = host.ask_with(0, &mut Vec::new(), |bytes| Some(bytes.to_vec()))?;
-        loom_compiler::service::request(&input, &|kind, mut request| {
+        crate::compiler::request(&input, &|kind, mut request| {
             host.ask_with(kind, &mut request, |bytes| Some(bytes.to_vec()))
         })
     }))
@@ -1017,6 +1019,66 @@ extern "C" fn loom_vector_plan(
             });
             result
         },
+    )
+}
+
+numbers!(LoomVectorPoint LoomVectorPlanar LoomVectorRect);
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_vector_mask_frames(
+    rects: *const LoomVectorRect,
+    count: usize,
+    bounds: LoomVectorRect,
+    anchor: LoomVectorPoint,
+    matrices: *const LoomVectorPlanar,
+    matrix_count: usize,
+    origin: LoomVectorPoint,
+    output: *mut LoomVectorPoint,
+    length: usize,
+) -> u32 {
+    change(
+        (rects, count),
+        (matrices, matrix_count),
+        (no_input(), 0),
+        (output, length),
+        |rects, matrices, _, output| {
+            crate::vectors::mask_frames(rects, bounds, anchor, matrices, origin, output)
+        },
+    )
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_vector_mask_polygon(
+    rect: LoomVectorRect,
+    bounds: LoomVectorRect,
+    anchor: LoomVectorPoint,
+    matrix: LoomVectorPlanar,
+    output: *mut LoomVectorPoint,
+    length: usize,
+) -> usize {
+    guard(0, || {
+        lend_written(output, length, |output| {
+            output.map_or(0, |output| {
+                crate::vectors::mask_polygon(rect, bounds, anchor, matrix, output)
+            })
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_vector_pad_vertices(
+    points: *const LoomVectorPoint,
+    count: usize,
+    origin: LoomVectorPoint,
+    output: *mut LoomVectorPoint,
+    length: usize,
+) -> u32 {
+    change(
+        (points, count),
+        (no_input(), 0),
+        (no_input(), 0),
+        (output, length),
+        |points, _, _, output| crate::vectors::pad_vertices(points, origin, output),
     )
 }
 
@@ -2642,17 +2704,7 @@ extern "C" fn loom_page_accessibility(id: u64) -> LoomBridgeAnswer {
 
 #[unsafe(no_mangle)]
 extern "C" fn loom_page_told(id: u64, sensitive: bool, x: f64, y: f64, width: f64, height: f64) -> LoomBridgeAnswer {
-    guard(FAILED_ANSWER, || crate::page::told(id, sensitive, loom_runtime::model::Frame { x, y, width, height }))
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_page_told_place(id: u64, identity: u64) -> u64 {
-    guard(u64::MAX, || crate::page::told_place(id, identity).unwrap_or(u64::MAX))
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_page_follow_told(id: u64, identity: u64, named: bool, index: u32) -> bool {
-    guard(false, || crate::page::follow_told(id, identity, (!named).then_some(index), named.then_some(index)).unwrap_or(false))
+    guard(FAILED_ANSWER, || crate::page::accessibility_in(id, sensitive, loom_runtime::model::Frame { x, y, width, height }))
 }
 
 #[unsafe(no_mangle)]
@@ -5368,7 +5420,9 @@ mod page_tests {
         let revision = crate::with_page_snapshot(page.id, |s| s.revision).unwrap();
         let activate =
             |rev| loom_page_accessibility_action(page.id, rev, 0, 0, coords.as_ptr(), coords.len());
-        assert_eq!(activate(revision - 1).state, REFUSED);
+        let stale = activate(revision - 1);
+        assert_eq!(stale.state, REFUSED);
+        assert_eq!(stale.reason, 3);
         assert_eq!(count(), loom_runtime::model::Value::Int(2));
         assert!(read(activate(revision)).starts_with(b"LPF1"));
         assert_eq!(count(), loom_runtime::model::Value::Int(3));
@@ -7562,6 +7616,9 @@ control_calls! {
     fn loom_scroll_area(scroll:bool,pager:bool,limit:f64) -> bool = false, scroll && !pager && limit>0.;
     fn loom_scroll_elastic(value:f64,limit:f64) -> f64 = 0., value-loom_motion::clamped(value,limit);
     fn loom_scroll_settle(view:scroll::Viewport) -> i8 = -1, { let mut p=view.position(); if p.horizontal {-1} else { p.settle(p.value); i8::from(p.sticks_to_bottom) } };
+    fn loom_span_place(start:f64,end:f64,height:f64,line:f64,offset:f64,scale:f64,viewport:f64,leaders:*const f64,count:usize)
+        -> loom_runtime::display::PinPlacement = loom_runtime::display::PinPlacement { leader: -1, ..Default::default() },
+        lend(leaders, count, |values| scroll::place_pin(loom_runtime::display::PinBounds { start, end, height, line }, offset, scale, viewport, values.unwrap_or_default()));
     fn loom_pin_state(held:bool,bottom:bool,sticky:bool,rtl:bool,value:f64,limit:f64,height:f64,lead:f64,top:f64,end:f64,padding:f64) -> scroll::Pin = scroll::Pin::default(), scroll::pin(held,bottom,sticky,rtl,value,limit,height,lead,top,end,padding);
     fn loom_pin_target(value:f64,before:f64,after:f64,elastic:bool,rtl:bool,old:f64,new:f64) -> f64 = value, scroll::pin_target(value,before,after,elastic,rtl,old,new);
     fn loom_pin_rows(edge:bool,held:bool) -> bool = false, !edge && !held;

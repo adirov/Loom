@@ -142,14 +142,18 @@ public final class LoomEvaluationProbe {
             let elapsed = LoomTraceClock.uptimeNanoseconds() &- start
             add(Int(expr), calls: 1, evaluations: 1, own: elapsed, total: elapsed)
             evaluationNanos &+= elapsed
-        } else if let nanos = reply.integer(8) {
+        } else { read(&reply) }
+        return result
+    }
+
+    func read(_ reply: inout LoomRustReader) {
+        if let nanos = reply.integer(8) {
             evaluationNanos &+= nanos
             while let index = reply.count(), let calls = reply.count(), let evaluations = reply.count(),
                   let own = reply.integer(8), let total = reply.integer(8) {
                 add(index, calls: calls, evaluations: evaluations, own: own, total: total)
             }
         }
-        return result
     }
 
     private func add(_ index: Int, calls: Int, evaluations: Int, own: UInt64, total: UInt64) {

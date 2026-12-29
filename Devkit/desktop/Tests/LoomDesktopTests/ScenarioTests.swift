@@ -36,9 +36,6 @@ final class ScenarioTests: XCTestCase {
                 XCTAssertEqual(scenario.height, 300)
                 XCTAssertEqual(scenario.theme, name == "dark" ? "dark" : nil)
                 let runtime = LoomRuntime(document: document, initialState: scenario.state)
-                func texts(_ element: Element) -> [String] {
-                    (element.kind == .text ? [element.style.text] : []) + element.children.flatMap(texts)
-                }
                 _ = runtime.flush()
                 XCTAssertEqual(texts(runtime.root), ["text Hi", "status ready"])
             }

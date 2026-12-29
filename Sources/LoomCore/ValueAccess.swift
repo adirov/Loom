@@ -1,30 +1,12 @@
 extension Operand {
     @inline(__always)
-    func value(_ slots: [Value], _ scope: LocalScope) -> Value {
-        var steps = 0
-        return scope.withValues { value(slots, $0, &steps) }
-    }
-
-    @inline(__always)
-    func value(_ slots: [Value], _ locals: ValueBuffer, _ steps: inout Int) -> Value {
-        value(slots, &steps) { locals.at($0) }
-    }
-
-    @inline(__always)
-    func value(_ slots: [Value], _ steps: inout Int, local: (Int) -> Value?) -> Value {
-        switch self {
-        case let .constant(v): return v
-        case let .slot(s): return s >= 0 && s < slots.count ? slots[s] : .null
-        case let .slotField(s, f):
-            guard s >= 0 && s < slots.count else { return .null }
-            let base = slots[s]
-            if let v = f.read(value: base) { return v }
-            return VM.chargedField(base, f, &steps)
-        case let .local(l): return local(l) ?? .null
-        case let .localField(l, f):
-            guard let base = local(l) else { return .null }
-            if let v = f.read(value: base) { return v }
-            return VM.chargedField(base, f, &steps)
+    func value(_ scope: LocalScope) -> Value {
+        scope.withValues { locals in
+            switch self {
+            case let .local(l): return locals.at(l) ?? .null
+            case let .localField(l, f): return locals.at(l).map { f.read(value: $0) ?? VM.field($0, f.name) } ?? .null
+            case .constant, .slot, .slotField: return .null
+            }
         }
     }
 }

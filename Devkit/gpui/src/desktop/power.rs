@@ -85,7 +85,7 @@ async fn observe(id: u64, changed: Changed) -> zbus::Result<()> {
         Err(zbus::fdo::Error::NameHasNoOwner(_)) => String::new(),
         Err(error) => return Err(error.into()),
     };
-    let mut pending = Some(request(&connection).await?);
+    let mut pending = if owner.is_empty() { None } else { Some(request(&connection).await?) };
     while let Some(message) = messages.next().await {
         let message = message?;
         let header = message.header();

@@ -544,34 +544,23 @@ public struct LoomFieldTextRuns: Equatable, Sendable {
         }
         let starts = lineStarts.map(Int64.init)
         let answer = loom_field_text_runs(text, text.utf8.count, starts, starts.count, backwards, backwards.count)
-        runs = (try? answer.bytes()).flatMap(Self.decode) ?? [
+        runs = (try? answer.bytes()).flatMap { Self.decode(LoomRustReader($0)) } ?? [
             Run(line: 0, joinsPrevious: false, isBackwards: false, bytes: 0..<0, offset: 0)
         ]
     }
 
-    private static func decode(_ data: [UInt8]) -> [Run]? {
-        var runs: [Run] = []
-        var cursor = 0
-        while cursor < data.count {
-            guard data.count - cursor >= 28 else { return nil }
-            let header = stride(from: cursor, to: cursor + 28, by: 4).map { at in
-                Int(data[at]) | Int(data[at + 1]) << 8 | Int(data[at + 2]) << 16 | Int(data[at + 3]) << 24
-            }
-            cursor += 28
-            let characters = header[5], words = header[6]
-            guard header[2] >= header[1], characters <= longestRun, words <= characters,
-                  2 * characters + words <= data.count - cursor else { return nil }
-            let charactersEnd = cursor + characters
-            let unitsEnd = charactersEnd + characters
-            let wordsEnd = unitsEnd + words
-            let flags = header[4]
-            runs.append(Run(
-                line: header[0], joinsPrevious: flags & 1 != 0, isBackwards: flags & 2 != 0,
-                bytes: header[1]..<header[2], characters: Array(data[cursor..<charactersEnd]),
-                words: Array(data[unitsEnd..<wordsEnd]), endsWithBreak: flags & 4 != 0,
-                offset: header[3], units: Array(data[charactersEnd..<unitsEnd])
-            ))
-            cursor = wordsEnd
+    package init?(reading input: inout LoomRustReader) {
+        guard let n = input.count(), let part = input.slice(n), let result = Self.decode(part) else { return nil }
+        runs = result
+    }
+
+    private static func decode(_ input: LoomRustReader) -> [Run]? {
+        var r = input, runs: [Run] = []
+        while !r.isAtEnd {
+            guard let line = r.count(), let start = r.count(), let end = r.count(), start <= end, let offset = r.count(), let flags = r.count(),
+                  let n = r.count(), n <= longestRun, let m = r.count(), m <= n, let characters = r.take(n), let units = r.take(n), let words = r.take(m) else { return nil }
+            runs.append(Run(line: line, joinsPrevious: flags & 1 != 0, isBackwards: flags & 2 != 0, bytes: start..<end, characters: characters,
+                            words: words, endsWithBreak: flags & 4 != 0, offset: offset, units: units))
         }
         return runs.isEmpty ? nil : runs
     }

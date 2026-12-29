@@ -5,6 +5,7 @@ mod counter_roll;
 mod counter_text;
 mod curve;
 mod fire_timer;
+mod frame_source;
 mod geometry;
 mod gesture;
 mod glide;
@@ -31,6 +32,10 @@ pub use fire_timer::{
     Countdown, FireTimer, FireTimerBlend, FireTimerEvents, FireTimerGeometry, FireTimerSpark,
     FireTimerSparksSimulation, FireTimerWake, PaceInput, Spark, fire_angle, fire_delay,
     fire_longitude, fire_share, spark_diameter, sparks,
+};
+pub use frame_source::{
+    FRAME_RATES, FrameAsk, FrameInfo, FrameKey, FramePixels, FrameShown, FrameStore, MAX_BATCH_FRAMES, MAX_BATCH_STEP,
+    MAX_FRAME_BYTES, MAX_FRAME_INDEX, MAX_FRAME_SIDE, MAX_KEY_BYTES, frame_key, MAX_ROW_BYTES, SHOWN_RATE, STORE_BYTES,
 };
 pub use geometry::{Insets, Point, Rect, Size};
 pub use gesture::{

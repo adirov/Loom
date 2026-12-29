@@ -92,7 +92,7 @@ final class DocumentPage: OpenedDocument {
 
     private func perform(_ id: String) {
         if id.hasPrefix(DocumentBar.section) { return Int(id.dropFirst(DocumentBar.section.count)).map { sections?.select($0) } ?? () }
-        guard let action = bar.actions.first(where: { $0.button.id == id }), action.runs, let barView, let button = barView.frame(ofElement: "navigation.action." + id) else { return }
+        guard let action = bar.actions.first(where: { $0.button.id == id }), action.runs, let barView, let button = barView.navigationActionFrame(id) else { return }
         screen.openMenus(under: barView.convert(button, to: nil)) { screen.send(action.event, action.arguments) }
     }
 

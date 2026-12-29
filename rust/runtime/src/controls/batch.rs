@@ -257,7 +257,7 @@ pub enum Input<'a> {
     Press {
         point: Point,
     },
-    MissedLayers(&'a [u64]),
+    HostPress { missed: &'a [u64], keeps_focus: bool },
     ClickPress {
         point: Point,
         clicks: u32,
@@ -638,6 +638,7 @@ pub struct Controls {
     pub(crate) pending_field: Option<usize>,
     pub(crate) tips: Option<TooltipState>,
     pub(crate) bars: super::scroll_bar::Bars,
+    pub(super) bar_scale: f64,
     bar_time: f64,
     bars_are_frozen: bool,
     holds_shift: bool,
@@ -790,6 +791,10 @@ impl Controls {
         Some((found.instance, found.point))
     }
 
+    pub fn kept_side(&self, id: crate::identity::InstanceId) -> Option<bool> {
+        self.switch_choices.iter().find(|choice| choice.id == id).map(|choice| choice.side)
+    }
+
     pub fn held_switch(&self) -> Option<(u32, Option<(bool, f64)>)> {
         let Tracking::Switch(drag, toggle) = self.press.as_ref()?.tracking else {
             return None;
@@ -846,14 +851,14 @@ impl Controls {
         scene: &mut Scene<'_>,
         events: &[TimedInput<'_>],
     ) -> &'a [Change] {
-        self.batch_with(scene, events, |_, _, _, _, _| false)
+        self.batch_with(scene, events, |_, _, _, _, _, _| false)
     }
 
     pub(super) fn batch_with(
         &mut self,
         scene: &mut Scene<'_>,
         events: &[TimedInput<'_>],
-        mut intercept: impl FnMut(&mut HitWalk, &Scene<'_>, &TimedInput<'_>, &mut LinkPress, &mut Vec<Change>) -> bool,
+        mut intercept: impl FnMut(&mut HitWalk, &Scene<'_>, &TimedInput<'_>, &mut LinkPress, &mut Vec<Change>, bool) -> bool,
     ) -> &[Change] {
         self.changes.clear();
         self.holds_shift = false;
@@ -864,6 +869,7 @@ impl Controls {
         self.bar_time = events.first().map_or(self.bar_time, |input| input.time);
         self.follow_steps(scene, events);
         let mut missed = Vec::new();
+        let mut keeps_focus = false;
         let mut is_held = false;
         for (position, input) in events.iter().enumerate() {
             is_held |= matches!(input.event, Input::MovePress { .. });
@@ -894,7 +900,7 @@ impl Controls {
             if (self.edge.is_some() || self.wheel_pulled) && self.follow_edge(scene, input) {
                 continue;
             }
-            if !rolls && intercept(&mut self.walk, scene, input, &mut self.links, &mut self.changes) {
+            if !rolls && intercept(&mut self.walk, scene, input, &mut self.links, &mut self.changes, keeps_focus) {
                 continue;
             }
             if self.follow_bar(scene, input.event) {
@@ -968,7 +974,7 @@ impl Controls {
                                 .targets
                                 .get(id as usize)
                                 .is_some_and(|t| t.control.kind != Kind::Field)
-                            && !scene.declines_focus_at(&mut self.walk, point)
+                            && !keeps_focus && !scene.declines_focus_at(&mut self.walk, point)
                         {
                             self.set_focus(None);
                         }
@@ -1387,7 +1393,9 @@ impl Controls {
                         self.drag = None;
                     }
                 }
-                Input::MissedLayers(ids) => {
+                Input::HostPress { missed: ids, keeps_focus: keep } => {
+                    keeps_focus = keep;
+                    if ids.is_empty() { continue }
                     for (i, target) in scene.targets.iter().enumerate() {
                         if ids.binary_search(&target.identity.0).is_ok()
                             && let Some(node) = scene.tree.nodes.get_mut(i)
@@ -1700,7 +1708,7 @@ impl Controls {
                                     self.turn_tokens(scene, field, -dy * lines, momentum);
                                     continue;
                                 }
-                                if intercept(&mut self.walk, scene, input, &mut self.links, &mut self.changes) {
+                                if intercept(&mut self.walk, scene, input, &mut self.links, &mut self.changes, keeps_focus) {
                                     continue;
                                 }
                                 if precise
@@ -2199,6 +2207,10 @@ impl Controls {
         }
     }
 
+    pub(crate) fn holds_thumb(&self) -> bool {
+        matches!(&self.press, Some(p) if matches!(p.tracking, Tracking::Bar(Some(_), _)))
+    }
+
     fn holds_bar(&self) -> bool {
         matches!(&self.press, Some(p) if matches!(p.tracking, Tracking::Bar(..)))
     }
@@ -2264,8 +2276,7 @@ impl Controls {
         let Some((instance, y, mut s, bar)) = scene.bar_at(&mut self.walk, point) else {
             return false;
         };
-        let length = bar.length(s.value);
-        let knob = bar.position(s.value, length);
+        let (knob, length) = bar.knob(s.value, self.bar_scale);
         let grab = match Scroller::press(y, knob, length, std::mem::take(&mut self.holds_shift), s.page_length) {
             ScrollerPress::Holds { grab, moves } => {
                 if moves {
@@ -2327,8 +2338,10 @@ impl Controls {
             let (id, point) = (*instance, *pointer);
             let local = self.walk.local_point(&scene.tree, scene.root, id, point);
             if let Some(((mut s, bar), p)) = scene.scroller(id).zip(local) {
-                let offset = bar.offset(p.y, grab, bar.length(s.value));
-                if (offset - s.value).abs() > 0.01 {
+                let (knob, length) = bar.knob(s.value, self.bar_scale);
+                let offset = bar.offset(p.y, grab, length);
+                let aligned = s.value == s.clamp(s.value) && (knob + grab * length - p.y).abs() <= 1e-6;
+                if !aligned && (offset - s.value).abs() > 0.01 {
                     s.settle(offset);
                     self.move_scroll(scene, id, s);
                 }

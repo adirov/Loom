@@ -322,6 +322,68 @@ pub(super) fn transform(op: u8, source: &str) -> Result<Cow<'_, str>> {
         _ => return Err(Error::Builtin(op)),
     })
 }
+
+pub(super) fn ascii(
+    constants: &Constants<'_>,
+    arena: &mut Arena,
+    op: u8,
+    args: &[Value],
+) -> Result<Option<Value>> {
+    let v = Values { constants, arena };
+    let &[a @ String(id), ref rest @ ..] = args else { return Ok(None) };
+    let source = v.string(id)?;
+    if !source.is_ascii() {
+        return Ok(None);
+    }
+    let size = source.len();
+    let changes = match op {
+        2 => source.bytes().any(|b| b.is_ascii_lowercase()),
+        3 => source.bytes().any(|b| b.is_ascii_uppercase()),
+        _ => {
+            let pad = match rest.get(1) {
+                None => " ",
+                Some(&String(id)) => v.string(id)?,
+                _ => return Ok(None),
+            };
+            let &[pad] = pad.as_bytes() else { return Ok(None) };
+            let width = rest.first().and_then(|&b| v.integer(b)).unwrap_or(0).clamp(0, STRING_BYTES as i64);
+            let missing = (width as usize).saturating_sub(count_graphemes(source)?);
+            if missing == 0 {
+                return Ok(Some(a));
+            }
+            if size + missing > STRING_BYTES {
+                return Ok(Some(Null));
+            }
+            let made = arena.written(|arena| {
+                if op == 33 {
+                    arena.write(constants, a)?;
+                }
+                arena.tail(missing).extend(std::iter::repeat_n(char::from(pad), missing));
+                if op == 32 {
+                    arena.write(constants, a)?;
+                }
+                Ok(())
+            });
+            return made.map(Some);
+        }
+    };
+    if !changes {
+        return Ok(Some(a));
+    }
+    let made = arena.written(|arena| {
+        arena.write(constants, a)?;
+        let text = arena.tail(0);
+        let start = text.len() - size;
+        if op == 2 {
+            text[start..].make_ascii_uppercase();
+        } else {
+            text[start..].make_ascii_lowercase();
+        }
+        Ok(())
+    });
+    made.map(Some)
+}
+
 pub(super) fn call(
     constants: &Constants<'_>,
     arena: &mut Arena,
@@ -740,6 +802,65 @@ mod tests {
             }
         }
         assert_eq!(position.div_ceil(8), matches.len());
+    }
+
+    #[test]
+    fn plain_letters_are_changed_and_padded_like_any_other_text() {
+        let whole = "z".repeat(STRING_BYTES - 1);
+        let texts = [
+            "", "a", "A", "f0", "FF", "a\r\nb", "\r", "\n", "Mixed Case, 16 b", "MIXED CASE, 16 B", "é", "aé", " ", "0", "ab", &whole,
+        ];
+        let filled = || {
+            let mut arena = Arena::default();
+            arena.app = true;
+            let mut values = texts.map(|text| arena.push_text(text).unwrap()).to_vec();
+            values.extend([Value::Null, Value::Int(7), Value::Double(-2.5), Value::Bool(true)]);
+            (arena, values)
+        };
+        let constants = Constants::of_texts(&texts);
+        let (mut arena, values) = filled();
+        let (mut plain, _) = filled();
+        let mut check = |op: u8, args: &[Value]| {
+            let made = crate::builtin_table::call(&constants, &mut arena, op, args);
+            assert_eq!(made, call(&constants, &mut plain, op, args), "{op} {args:?}");
+            assert_eq!(arena.used_bytes(), plain.used_bytes(), "{op} {args:?}");
+            if let Ok(made) = made {
+                let text = |arena| Values { constants: &constants, arena }.text(made).unwrap();
+                assert!(text(&arena) == text(&plain), "{op} {args:?}");
+            }
+        };
+        let kept = (0..texts.len() as u32).map(|at| Value::String(crate::model::StringId(at)));
+        let sources: Vec<_> = values.iter().copied().chain(kept).collect();
+        for &source in &sources {
+            for op in [2, 3] {
+                check(op, &[source]);
+                check(op, &[source]);
+                check(op, &[source, Value::Null]);
+            }
+        }
+        for &source in sources.iter().filter(|&&source| source != values[15] && source != sources[35]) {
+            for op in [32, 33] {
+                check(op, &[source]);
+                for width in [-1, 0, 1, 2, 3, 17, 40, i64::MIN] {
+                    check(op, &[source, Value::Int(width)]);
+                    for &pad in &values[..15] {
+                        check(op, &[source, Value::Int(width), pad]);
+                    }
+                    check(op, &[source, Value::Int(width), Value::Int(0)]);
+                }
+                check(op, &[source, values[13], values[13]]);
+            }
+        }
+        for op in [2, 3, 32, 33] {
+            check(op, &[]);
+            check(op, &[Value::String(crate::model::StringId(99)), Value::Int(3)]);
+        }
+        for source in [values[1], values[5], values[15]] {
+            for width in [STRING_BYTES as i64 - 1, STRING_BYTES as i64, i64::MAX] {
+                check(32, &[source, Value::Int(width), values[13]]);
+                check(33, &[source, Value::Int(width), values[13]]);
+            }
+        }
     }
 
     #[test]

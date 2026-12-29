@@ -692,6 +692,31 @@ fn a_list_change_reports_applied_positions_not_key_hints_or_a_second_copy_of_the
 }
 
 #[test]
+fn mixed_changes_report_patch_positions_until_a_row_changes_key() {
+    for container in ["List", "VStack"] {
+        let source = format!(r#"state rows = [["id": 10, "n": 0], ["id": 20, "n": 0]]
+            {container} {{ for r in rows key r.id {{ Rect().frame(width: 5, height: 5).opacity(r.n) }} }}"#);
+        let page = motion_tests::test_page(&source);
+        let patch = |field: &str, value| [vec![7, 1, 0, 0, 0], text(field)[1..].to_vec(), int(value)].concat();
+        let edit = |ops| {
+            let reply = ask(page, &[text("send"), int(1), list(&[int(7), int(0), vec![0], vec![0], ops, vec![2]])]).unwrap();
+            reply[24..].chunks_exact(4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect::<Vec<_>>()
+        };
+        let update = [vec![7, 2, 0, 0, 0], text("id")[1..].to_vec(), int(20), text("n")[1..].to_vec(), int(3)].concat();
+        assert_eq!(edit(list(&[
+            list(&[int(2), int(10), patch("n", 7), int(1)]),
+            list(&[int(4), int(10), int(1), int(1)]),
+            list(&[int(1), int(20), update, int(1)]),
+        ])), [2, 3, 0, 0, 1, 0]);
+        assert_eq!(edit(list(&[
+            list(&[int(2), int(20), patch("id", 30), int(0)]),
+            list(&[int(3), int(10), int(1)]),
+        ])), [2, 0]);
+        assert!(crate::free(page));
+    }
+}
+
+#[test]
 fn a_list_is_edited_only_when_the_page_still_holds_the_sent_one() {
     let row = |n: usize| [vec![7, 2, 0, 0, 0], text("id")[1..].to_vec(), int(n), text("text")[1..].to_vec(), text("first")].concat();
     let page = motion_tests::test_page(PAGE);
@@ -939,6 +964,15 @@ fn page_pointer_dispatches_only_the_hit_text_and_tracks_hover() {
         let release = page.send(1, at, &[vec![0], vec![1]]);
         assert!(release.windows(11).any(|b| b == b"press-event"));
         assert_eq!(value(0), text(expected));
+        if hit == 2 {
+            assert!(probe("concealed").is_none());
+            let handle = crate::find::<super::PageHandle>(page.0).unwrap();
+            let mut guard = handle.lock().unwrap();
+            let page = &mut guard.as_mut().unwrap().page;
+            let target = page.named_instance("target").unwrap() as usize;
+            let identity = page.snapshot().unwrap().session.instances()[target].identity;
+            assert!(release.ends_with(&identity.0.to_le_bytes()));
+        }
         if hit == 3 { assert_eq!(value(2), int(9)); }
         assert_eq!(value(1), int(0));
     }
@@ -1136,6 +1170,24 @@ fn page_pointer_color_picker_tracks_the_part_and_reports_changes() {
 }
 
 #[test]
+fn page_pointer_color_picker_with_padding_takes_the_color_under_the_pointer() {
+    let seen = |picker: &str, x: f64| {
+        let page = PointerPage::open(&format!(r##"
+            state seen = []
+            ZStack(alignment: .topLeading) {{ ColorPicker(color: "#2481cc"){picker}.onChange {{ seen.append(newValue) }} }}
+        "##));
+        page.send(0, [x + 20., 20.], &[int(1)]);
+        page.send(6, [x + 40., 10.], &[int(3)]);
+        page.send(1, [x + 40., 10.], &[vec![0], vec![1]]);
+        ask(page.0, &[text("read"), int(0)]).unwrap()
+    };
+    let plain = seen(".frame(width: 60, height: 80)", 0.);
+    assert!(plain.windows(7).any(|bytes| bytes[0] == b'#'));
+    assert_eq!(seen(".frame(width: 100, height: 80).padding(leading: 40)", 40.), plain);
+    assert_eq!(seen(".frame(width: 100, height: 80).padding(trailing: 40)", 0.), plain);
+}
+
+#[test]
 fn page_pointer_color_picker_stops_when_temporarily_blocked() {
     let page = PointerPage::open(r##"
         state locked = false
@@ -1185,6 +1237,30 @@ fn page_pointer_scroll_bar() {
     page.send(1, [95., 58.], &[vec![0], vec![1]]);
     assert!(page.center()[1] < start);
     page.exercise_at([95., 35.]);
+}
+
+#[test]
+fn hosted_scroll_bar_drags_use_the_displayed_thumb_at_each_scale() {
+    for (backing, offset) in [(1, 61.132075471698116), (2, 60.560747663551396)] {
+        let page = PointerPage::open(
+            r#"ScrollView { Rect().frame(width: 90, height: 240).id("target") }.fillWidth().fillHeight()"#,
+        );
+        let surface = list(&[100, 80, 2, 1, backing, 0, 0, 0].map(int));
+        ask(page.0, &[text("render"), surface, list(&[])]).unwrap();
+        let start = page.center()[1];
+        let end = [95., 46.75];
+        page.send(0, [95., 26.5], &[int(1)]);
+        page.send(6, end, &[num(3.)]);
+        page.send(1, end, &[list(&end.map(num)), vec![1]]);
+        assert_eq!(page.center()[1], start - offset, "{backing}x drag");
+        page.send(0, [95., 30.], &[int(1)]);
+        page.send(6, [95., 30.], &[num(3.)]);
+        assert_eq!(
+            page.center()[1],
+            start - offset,
+            "{backing}x stationary press"
+        );
+    }
 }
 
 fn scroll_bar_state(page: u64) -> String {
@@ -1355,6 +1431,7 @@ fn hosted_scroll_bar_inputs_match_swift() {
         let mut now = 1.;
         let surface = |t| list(&[int(400), int(450), num(t), int(1), int(1), int(if rtl { 2 } else { 0 }), vec![0], int(0)]);
         let page = recorded_page(&bytes, 2, surface(now));
+        let expected = expected.split_once(" or at 1x ").map_or(expected, |(_, scaled)| scaled);
         let expected = match expected.split_once(" or on Linux and Windows ") {
             Some((_, other)) if cfg!(any(target_os = "linux", target_os = "windows")) => other,
             Some((mac, _)) => mac,
@@ -2117,6 +2194,34 @@ fn a_host_clock_fires_only_the_live_timer_and_keeps_the_actions_in_rust() {
 }
 
 #[test]
+fn capture_requires_the_current_host_placement_even_before_the_first_frame() {
+    use loom_runtime::session::Input;
+    extern "C" fn noop(_: u64, _: u32, _: u64, _: usize) {}
+    let config = commands(&[list(&[]), vec![7, 0, 0, 0, 0], vec![0], vec![2], text("drawsPins")]);
+    let doc = motion_tests::test_document(r#"VStack {
+        Rect().frame(width: 10, height: 10).id("private").preventsCapture()
+        Rect().frame(width: 10, height: 10).id("public")
+    }"#);
+    let page = open_hosted(Some(&doc), 2, Some(&config), host::Asker::new(0, noop));
+    assert_eq!(page.state, crate::DONE);
+    let id = page.id;
+    let can = |name| super::queries::query(id, &[Input::Text("captureAllowed"), Input::Text(name), Input::Bool(true)]);
+    for width in [80, 100] {
+        let surface = list(&[width, 80, 1, 1, 1, 0, 0, 0].map(int));
+        let options = list(&[vec![1], vec![1], vec![1], int(250), int(16384), int(64), vec![1], list(&[])]);
+        ask(id, &[text("place"), surface, options, list(&[]), list(&[]), vec![1], int(0), vec![0]]).unwrap();
+        assert_ne!(can("public"), Some(vec![1]));
+        ask(id, &[text("present"), int(id as usize), int(0), vec![1]]).unwrap();
+        assert_ne!(can("public"), Some(vec![1]));
+        ask(id, &[text("present"), int(id as usize), int(0), vec![2]]).unwrap();
+        assert_eq!(can("public"), Some(vec![1]));
+        assert_eq!(can("private"), Some(vec![0]));
+        assert_eq!(can(""), Some(vec![0]));
+    }
+    assert!(crate::free(id));
+}
+
+#[test]
 fn only_presented_public_subtrees_allow_capture() {
     use loom_runtime::session::Input;
     let id = motion_tests::test_page(r#"state closed = false
@@ -2201,16 +2306,85 @@ fn projected_host_writes_compare_the_first_and_last_values_once() {
 
 #[test]
 fn placing_host_frames_does_not_repeat_the_previous_action() {
-    let page = motion_tests::test_page(r#"Rect()
-on press() { emit("sent") }"#);
+    let page = motion_tests::test_page(r#"state active = false
+Rect().opacity(active ? 1 : 0.5)
+on press() { emit("sent") }
+on animated() { withAnimation(2.007) { active = !active; emit("sent") } }"#);
     let surface = list(&[100, 80, 1, 1, 1, 0, 0, 0].map(int));
-    let emitted = |reply: Vec<u8>| reply.windows(4).filter(|value| *value == b"sent").count();
-    for _ in 0..2 {
-        let action = list(&[int(1), text("press"), list(&[])]);
-        assert_eq!(emitted(ask(page, &[text("send"), int(1), action]).unwrap()), 1);
-        let options = list(&[vec![1], vec![1], vec![1], int(250), int(16384), int(64), vec![1], list(&[])]);
-        let place = [text("place"), surface.clone(), options, list(&[]), list(&[]), vec![1], int(0), vec![0]];
-        assert_eq!(emitted(ask(page, &place).unwrap()), 0);
+    let outcome = |reply: Vec<u8>| {
+        let ms = u32::from_le_bytes(reply[..4].try_into().unwrap());
+        let emitted = reply.windows(4).filter(|value| *value == b"sent").count();
+        (ms, emitted)
+    };
+    let options = list(&[vec![1], vec![1], vec![1], int(250), int(16384), int(64), vec![1], list(&[])]);
+    let place = [text("place"), surface.clone(), options, list(&[]), list(&[]), vec![1], int(0), vec![0]];
+    let render = [text("render"), surface, list(&[])];
+    for (name, ms) in [("press", 0), ("animated", 2007), ("press", 0)] {
+        let action = list(&[int(1), text(name), list(&[])]);
+        assert_eq!(outcome(ask(page, &[text("send"), int(1), action]).unwrap()), (ms, 1));
+        for command in [&place[..], &place, &render] {
+            assert_eq!(outcome(ask(page, command).unwrap()), (ms, 0));
+        }
     }
+    assert!(crate::free(page));
+}
+
+#[test]
+fn render_tracks_host_text_names_from_surface_field_13() {
+    use loom_runtime::session::Input;
+    let document = motion_tests::test_document(r#"
+        VStack {
+            Text(spans: [["host": "msg/shown", "gen": 3, "text": "hi"]])
+            Text(spans: [["host": "msg/hidden", "gen": 1, "text": "no"]]).opacity(0)
+        }
+    "#);
+    let page = host::tests::hosted_document(&document, 1);
+    let surface = |names: Option<&[&str]>| {
+        let mut fields = vec![
+            int(320), int(240), int(1), int(1), int(1), int(0), vec![0], int(1),
+            vec![0], vec![0], list(&[]), list(&[int(0), vec![1]]), vec![0],
+        ];
+        if let Some(names) = names {
+            fields.push(list(&names.iter().map(|s| text(s)).collect::<Vec<_>>()));
+        }
+        list(&fields)
+    };
+    let needed = || -> Vec<(String, i64)> {
+        let bytes = super::queries::query(page, &[Input::Text("neededHostTexts")]).unwrap();
+        let count = u32::from_le_bytes(bytes[0..4].try_into().unwrap()) as usize;
+        let mut at = 4;
+        let mut out = Vec::with_capacity(count);
+        for _ in 0..count {
+            let len = u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+            at += 4;
+            let name = std::str::from_utf8(&bytes[at..at + len]).unwrap().to_owned();
+            at += len;
+            let gen_val = i64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+            at += 8;
+            out.push((name, gen_val));
+        }
+        assert_eq!(at, bytes.len());
+        out
+    };
+    let needs = || super::queries::query(page, &[Input::Text("needsHostTexts")]);
+
+    ask(page, &[text("render"), surface(Some(&["msg/shown", "msg/hidden", "msg/unused"])), list(&[])]).unwrap();
+    assert_eq!(needs(), Some(vec![1]));
+    assert_eq!(needed(), vec![("msg/shown".to_owned(), 3)]);
+
+    ask(page, &[text("render"), surface(None), list(&[])]).unwrap();
+    assert_eq!(needs(), Some(vec![1]));
+    assert_eq!(needed(), vec![("msg/shown".to_owned(), 3)]);
+
+    let ready = [Input::Text("msg/shown"), Input::Int(3), Input::Int(0), Input::Double(20.), Input::Double(14.), Input::Null, Input::Int(1), Input::List(&[])];
+    assert_eq!(super::queries::query(page, &[Input::Text("hostTextLayouts"), Input::List(&[Input::List(&ready)])]), Some(vec![1]));
+    assert_eq!(needs(), Some(vec![0]));
+    ask(page, &[text("render"), surface(None), list(&[]), list(&[vec![7, 0, 0, 0, 0], vec![0]])]).unwrap();
+    assert_eq!(needs(), Some(vec![1]));
+    assert_eq!(needed(), vec![("msg/shown".to_owned(), 3)]);
+
+    ask(page, &[text("render"), surface(Some(&[])), list(&[])]).unwrap();
+    assert_eq!(needs(), Some(vec![0]));
+    assert!(needed().is_empty());
     assert!(crate::free(page));
 }

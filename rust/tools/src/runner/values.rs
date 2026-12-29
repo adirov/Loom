@@ -126,7 +126,11 @@ pub fn with_inputs<T>(
     f(&inputs)
 }
 
-pub(super) fn compute(code: Vec<Instr>) -> Result<Value, String> {
+pub fn compute(code: Vec<Instr>) -> Result<Value, String> {
+    compute_in(code, Environment::default())
+}
+
+pub(super) fn compute_in(code: Vec<Instr>, environment: Environment<'_>) -> Result<Value, String> {
     let document = Document {
         title: "".into(),
         state: vec![],
@@ -150,7 +154,7 @@ pub(super) fn compute(code: Vec<Instr>) -> Result<Value, String> {
         Trust::App,
         &[],
         &[],
-        Environment::default().with_fact_host(&Formats::OPCODES, Formats::system().as_ref()),
+        environment.with_fact_host(&Formats::OPCODES, Formats::system().as_ref()),
     )
     .map_err(reason)?;
     let p = session

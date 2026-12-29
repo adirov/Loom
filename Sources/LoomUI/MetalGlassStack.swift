@@ -2,6 +2,7 @@ import Foundation
 import LoomCore
 import QuartzCore
 
+@available(macOS 10.14, *)
 struct LoomMetalGlassStack {
     let lower: LoomMetalGlassGroup
     let upper: LoomMetalGlassGroup
@@ -10,7 +11,6 @@ struct LoomMetalGlassStack {
     private let lowerPlan: LoomMetalGlassGroup.Plan
     private let upperPlan: LoomMetalGlassGroup.Plan
 
-    @available(macOS 10.14, *)
     init?(_ groups: [LoomMetalGlassGroup], root: CALayer, scale: CGFloat, gamma: Double) {
         let lensed = groups.indices.filter { groups[$0].current.contains { $0.look.contentLensing } }
         guard lensed.count > 1, let pipelines = LoomMetalGlassPipelines.shared else { return nil }

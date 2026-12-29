@@ -483,6 +483,7 @@ fn show_menu(owner: &HWND, id: u32, at: (i32, i32)) {
         return;
     }
     let Ok(mut menu) = build(&layout.nodes) else { return };
+    loom_win32_shell::menus::refresh();
     owner.SetForegroundWindow();
     let chosen = menu.TrackPopupMenu(co::TPM::RIGHTBUTTON | co::TPM::RETURNCMD | co::TPM::BOTTOMALIGN, POINT::with(at.0, at.1), owner);
     let _ = menu.DestroyMenu();
@@ -734,7 +735,8 @@ pub fn loom_notify_icon_remove(id: u32) {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use winsafe::{HDESK, guard::CloseDesktopGuard};
+    use loom_win32_shell::screen_share::{window_area, window_picture};
+    use winsafe::{EndMenu, EnumThreadWindows, GetCurrentThreadId, HDESK, guard::CloseDesktopGuard};
 
     fn entry(depth: u32, command: u32, flags: u32, title: &str) -> Entry {
         Entry { depth, command, flags, title: title.into() }
@@ -927,7 +929,7 @@ pub(super) mod tests {
     static ANSWER: Mutex<(isize, Duration)> = Mutex::new((1, Duration::ZERO));
 
     pub fn enter_hidden_desktop() -> CloseDesktopGuard {
-        let rights = co::DESKTOP_RIGHTS::READOBJECTS | co::DESKTOP_RIGHTS::WRITEOBJECTS | co::DESKTOP_RIGHTS::CREATEWINDOW | co::DESKTOP_RIGHTS::ENUMERATE;
+        let rights = co::DESKTOP_RIGHTS::READOBJECTS | co::DESKTOP_RIGHTS::WRITEOBJECTS | co::DESKTOP_RIGHTS::CREATEWINDOW | co::DESKTOP_RIGHTS::CREATEMENU | co::DESKTOP_RIGHTS::ENUMERATE;
         let desktop = HDESK::CreateDesktop("LoomTrayTests", None, rights, None).unwrap();
         desktop.SetThreadDesktop().unwrap();
         desktop
@@ -1003,6 +1005,44 @@ pub(super) mod tests {
         thread::sleep(Duration::from_millis(1300));
         assert_eq!(tray_state(), before);
         assert_eq!(before.1, 0);
+    }
+
+    static LOOKS: Mutex<Vec<Option<usize>>> = Mutex::new(Vec::new());
+
+    extern "system" fn look_at_the_menu(_: HWND, _: co::WM, _: usize, _: u32) {
+        let mut menu = None;
+        let _ = EnumThreadWindows(GetCurrentThreadId(), |window| {
+            if window.IsWindowVisible() && window.GetClassName().is_ok_and(|class| class == "#32768") {
+                menu = Some(window.ptr() as u64);
+            }
+            true
+        });
+        let picture = menu.and_then(|menu| window_area(menu).and_then(|area| window_picture(menu, area, area.size(), false)));
+        let mut looks = lock(&LOOKS);
+        looks.push(picture.map(|picture| picture.pixels.chunks_exact(4).map(|pixel| usize::from(pixel[1])).sum::<usize>() * 4 / picture.pixels.len()));
+        if looks.len() > 99 || looks.iter().flatten().count() > 4 {
+            let _ = EndMenu();
+        }
+    }
+
+    #[test]
+    fn the_menu_is_light_or_dark_like_the_app() {
+        with_taskbar(1, Duration::ZERO, |_| {
+            loom_notify_icon_item(0, 1, 0, c"Quit".into());
+            assert!(loom_notify_icon_add(1));
+            for is_dark in [true, false, true] {
+                loom_win32_shell::menus::dress(is_dark);
+                let (done, wait) = mpsc::channel();
+                assert!(on_tray(move |owner| {
+                    let looking = owner.SetTimer(9, 50, Some(look_at_the_menu)).unwrap();
+                    receive(owner, 0, 1 << 16 | co::WM::CONTEXTMENU.raw() as isize);
+                    owner.KillTimer(looking).unwrap();
+                    done.send(std::mem::take(&mut *lock(&LOOKS))).unwrap();
+                }));
+                let looks = wait.recv_timeout(WAIT * 4).unwrap();
+                assert_eq!(looks.last().copied().flatten().map(|seen| seen < 128), Some(is_dark), "{looks:?}");
+            }
+        });
     }
 
     #[test]

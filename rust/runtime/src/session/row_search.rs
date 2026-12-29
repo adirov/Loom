@@ -4,8 +4,27 @@ use std::{collections::HashSet, hash::BuildHasherDefault};
 
 const ID: u16 = 48;
 const CONDITION: u16 = 38;
-const ITEMS: u16 = 39;
+pub(super) const ITEMS: u16 = 39;
 const TEMPLATE_DEPTH: usize = 128;
+
+impl Turn<'_, '_> {
+    pub(super) fn projected_items(
+        &mut self, node: Node, displayed: Input<'_>, locals: &[Input<'_>],
+    ) -> Result<(Value, u32, Vec<Value>)> {
+        if node.kind != 16 || locals.len() > node.locals as usize { return Err(Error::InvalidReference); }
+        let mut left = crate::values::STATE_BYTES;
+        let mut import = |x: &Input<'_>| x.import(&self.doc.constants, &mut self.state.arena, &mut left, 1);
+        let mut scope = locals.iter().map(&mut import).collect::<Result<Vec<_>>>()?;
+        scope.resize(node.locals as usize, Value::Null);
+        let value = match displayed {
+            Input::Null => self.resolved(property(self.doc, &node, ITEMS).ok_or(Error::InvalidReference)?, &scope)?,
+            Input::List(_) | Input::Rows(_) => import(&displayed)?,
+            _ => return Err(Error::InvalidReference),
+        };
+        let (items, count) = self.items(value)?;
+        Ok((items, count, scope))
+    }
+}
 
 #[derive(Clone, Copy, PartialEq)]
 struct Prefix {
@@ -391,20 +410,9 @@ impl Session<'_> {
         &mut self, source: u32, id: &str, displayed: Input<'_>, locals: &[Input<'_>], built: &[u32], bind: bool,
     ) -> Result<(Option<u32>, u32)> {
         let node = *self.document.tree.node(NodeId(source)).ok_or(Error::InvalidReference)?;
-        if node.kind != 16 || locals.len() > node.locals as usize { return Err(Error::InvalidReference); }
         let built: HashSet<_> = built.iter().copied().collect();
         self.search_rows(node, id, |turn| {
-            let mut left = crate::values::STATE_BYTES;
-            let mut import = |x: &Input<'_>| x.import(&turn.doc.constants, &mut turn.state.arena, &mut left, 1);
-            let mut scope = locals.iter().map(&mut import).collect::<Result<Vec<_>>>()?;
-            scope.resize(node.locals as usize, Value::Null);
-            let value = match displayed {
-                Input::Null => turn.resolved(property(turn.doc, &node, ITEMS).ok_or(Error::InvalidReference)?, &scope)?,
-                Input::List(_) | Input::Rows(_) => import(&displayed)?,
-                _ => return Err(Error::InvalidReference),
-            };
-            let (items, count) = turn.items(value)?;
-            Ok((items, count, scope))
+            turn.projected_items(node, displayed, locals)
         }, bind, |i| built.contains(&i))
     }
 

@@ -61,7 +61,7 @@ pub(crate) fn count(text: &str) -> Option<usize> {
     if single(text) {
         return Some(length(text));
     }
-    (text.len() <= MAX_BYTES).then(|| characters(text).count())
+    (text.len() <= crate::values::STRING_BYTES).then(|| characters(text).count())
 }
 
 pub fn letter_has_one_spelling(c: char) -> bool {
@@ -553,19 +553,20 @@ mod tests {
     #[test]
     fn long_and_joining_text_keeps_its_limits() {
         let constants = Constants::default();
-        let long = "é".repeat(MAX_BYTES / 2);
-        for (source, is_known) in [
-            (long.clone(), true),
+        let long = "é".repeat(MAX_BYTES / 2 + 1);
+        for (source, contains_is_known) in [
+            (long.clone(), false),
             (long + "a", false),
             ("é\u{600}".to_owned(), true),
         ] {
             let mut arena = Arena::default();
             let source = arena.push_text(&source).unwrap();
             let part = arena.push_text("日").unwrap();
-            for args in [&[source][..], &[source, part]] {
-                let op = if args.len() == 1 { 0 } else { 11 };
-                assert_eq!(call(&constants, &mut arena, op, args).is_ok(), is_known);
-            }
+            assert!(call(&constants, &mut arena, 0, &[source]).is_ok());
+            assert_eq!(
+                call(&constants, &mut arena, 11, &[source, part]).is_ok(),
+                contains_is_known
+            );
             let part = arena.push_text("б").unwrap();
             assert_eq!(
                 call(&constants, &mut arena, 11, &[source, part]),

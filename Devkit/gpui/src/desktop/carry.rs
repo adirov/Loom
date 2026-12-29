@@ -130,11 +130,18 @@ pub fn pressed(window: &mut Window, cx: &mut App) {
 
 pub fn released(position: Point<Pixels>, window: &mut Window, cx: &mut App) -> bool {
     let is_ours = HOLD.with_borrow(|hold| hold.as_ref().is_some_and(|hold| hold.pane == panes::current()));
-    if is_ours && position == TAKEN / window.content_scale() {
+    let is_taken = position == TAKEN / window.content_scale();
+    if is_ours && is_taken {
         return true;
     }
     end(true, window, cx);
-    IS_TOLD.take()
+    let is_told = IS_TOLD.take();
+    let cancels = cfg!(target_os = "windows") && is_taken && !is_told;
+    if cancels {
+        window::cancel_press();
+        window::settle(window, cx);
+    }
+    is_told || cancels
 }
 
 pub fn closed(id: u32) {
@@ -160,6 +167,7 @@ mod tests {
     const PULLS: u32 = 20;
     const ENDS_THE_PULL: u32 = 21;
     const OF_THE_SECOND: u32 = 100;
+    const ENDS_A_TAKEN_PRESS: u32 = if cfg!(target_os = "windows") { 4 } else { 2 };
 
     thread_local! {
         static HEARD: RefCell<Vec<u32>> = RefCell::default();
@@ -428,6 +436,25 @@ mod tests {
     }
 
     #[test]
+    fn a_press_that_the_system_takes_is_cancelled_on_windows() {
+        with_window(|cx, _release| {
+            for _ in 0..2 {
+                cx.simulate_mouse_down(at(300.), MouseButton::Left, Modifiers::default());
+                cx.simulate_mouse_move(at(320.), LEFT, Modifiers::default());
+                assert_eq!(HEARD.take(), [1, 0]);
+                taken_by_the_system(cx);
+                assert_eq!(HEARD.take(), [ENDS_A_TAKEN_PRESS, 3]);
+                cx.simulate_mouse_move(at(320.), None, Modifiers::default());
+                assert_eq!(HEARD.take(), [0]);
+            }
+            cx.simulate_mouse_down(at(300.), MouseButton::Left, Modifiers::default());
+            cx.simulate_mouse_up(at(-1.), MouseButton::Left, Modifiers::default());
+            assert_eq!(HEARD.take(), [1, 2]);
+            assert_eq!(RELEASED.get(), (-1., 100.));
+        });
+    }
+
+    #[test]
     fn a_double_click_carries_a_window_that_the_app_drags() {
         with_window(|cx, _release| {
             let press = MouseDownEvent { position: at(100.), button: MouseButton::Left, click_count: 2, ..Default::default() };
@@ -445,8 +472,10 @@ mod tests {
             cx.simulate_mouse_down(at(100.), MouseButton::Left, Modifiers::default());
             assert_eq!(HEARD.take(), [1]);
             taken_by_the_system(cx);
-            assert_eq!(HEARD.take(), [2, 3]);
-            assert_eq!(RELEASED.get(), (-1., -1.));
+            assert_eq!(HEARD.take(), [ENDS_A_TAKEN_PRESS, 3]);
+            if !cfg!(target_os = "windows") {
+                assert_eq!(RELEASED.get(), (-1., -1.));
+            }
             cx.simulate_mouse_down(at(100.), MouseButton::Left, Modifiers::default());
             cx.simulate_mouse_move(at(120.), LEFT, Modifiers::default());
             cx.simulate_mouse_move(at(120.), None, Modifiers::default());

@@ -43,14 +43,14 @@ final class ShaderPassTests: XCTestCase {
 
     func testBlurTapsMatchTheDiscreteGaussian() {
         for sigma: Float in [0.6, 1, 2.5, 7, 40] {
-            let taps = LoomShaderPass.blurTaps(sigma: sigma)
+            let taps = LoomBlurKernel.taps(sigma: sigma)
             var total = taps[1]
             var i = 2
             while i < taps.count { total += 2 * taps[i + 1]; i += 2 }
             XCTAssertEqual(total, 1, accuracy: 1e-4)
             XCTAssertLessThanOrEqual(taps.count / 2, 64)
         }
-        XCTAssertEqual(LoomShaderPass.blurTaps(sigma: 0), [0, 1])
+        XCTAssertEqual(LoomBlurKernel.taps(sigma: 0), [0, 1])
     }
 
     func testPoolReusesAndStaysBounded() throws {

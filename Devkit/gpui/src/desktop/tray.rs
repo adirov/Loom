@@ -448,8 +448,20 @@ fn register() -> zbus::Result<bool> {
     }) else {
         return Ok(false);
     };
-    if fresh {
-        export(&connection, &name)?;
+    if fresh && let Err(error) = export(&connection, &name) {
+        let clear = tray(|t| {
+            if t.name.as_deref() == Some(name.as_str()) {
+                t.name = None;
+            }
+            t.name.is_none()
+        })
+        .unwrap_or(false);
+        if clear {
+            let server = connection.object_server();
+            let _ = server.remove::<Menu, _>(MENU_PATH);
+            let _ = server.remove::<Item, _>(ITEM_PATH);
+        }
+        return Err(error);
     }
     if !has_tray(&connection) {
         return Ok(false);

@@ -252,7 +252,7 @@ pub(crate) fn perform(
         }
         AccessAction::MoveBack => return shift(session, layout, instance, -1),
         AccessAction::MoveForward => return shift(session, layout, instance, 1),
-        AccessAction::Press | AccessAction::Increment | AccessAction::Decrement | AccessAction::ScrollTo(_) | AccessAction::Link(_)
+        AccessAction::Press | AccessAction::Menu(_) | AccessAction::SetSlider(_) | AccessAction::Increment | AccessAction::Decrement | AccessAction::ScrollTo(_) | AccessAction::Link(_)
         | AccessAction::Segment(_) | AccessAction::StepField(..) | AccessAction::SetField(..) | AccessAction::Token(_) | AccessAction::Reveal(_) | AccessAction::Chart(_) => {
             return Ok(false);
         }

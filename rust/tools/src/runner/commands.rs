@@ -156,7 +156,7 @@ impl Screen<'_> {
         reach: Option<super::drive::Reach>,
     ) -> Option<String> {
         let (frame, visible) = match &reach {
-            Some(reach) => (reach.frame, reach.visible),
+            Some(reach) => (reach.frame, reach.visible.is_some()),
             None => self.viewport.bounds(i),
         };
         if visible && !self.ancestors(i).any(|j| self.hidden(j)) {
@@ -325,11 +325,16 @@ impl Screen<'_> {
                 args.validate(1, &["args"])?;
                 let name = args.string(0)?;
                 let values = args.arguments()?.unwrap_or_default();
-                if !self.doc.handlers.iter().any(|h| &*h.name == name) {
+                let Some(handler) = self
+                    .doc
+                    .handlers
+                    .iter()
+                    .find(|h| loom_strings::equal(&h.name, name))
+                else {
                     return Err(format!("unknown handler {name}"));
-                }
+                };
                 with_inputs(&values.iter().collect::<Vec<_>>(), |a| {
-                    self.step(&[Event::Handler(name, a)])
+                    self.step(&[Event::Handler(&handler.name, a)])
                 })
             }
             "expect" => {
@@ -499,7 +504,7 @@ impl Screen<'_> {
                     .flat_map(|k| reveal.field(k).as_list().unwrap_or_default())
                     .filter_map(|v| v.string("id"))
                     .collect::<Vec<_>>();
-                if !options.contains(&option) {
+                if !options.iter().any(|id| loom_strings::equal(id, option)) {
                     return Err(format!(
                         "#{id} has no swipe action \"{option}\"; its actions: {}",
                         options.join(", ")

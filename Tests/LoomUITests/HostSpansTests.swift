@@ -277,7 +277,7 @@ final class HostSpansTests: HostTextTestCase {
                             initialState: ["message": LoomHostText.spans(id: "spans/caption", generation: generation, text: "Hosted caption")],
                             frame: NSRect(x: 0, y: 0, width: 300, height: 120), trust: .app, rendersInitially: false)
         view.updateNow()
-        let box = try XCTUnwrap(view.element(id: "t")?.textLayout as? TextBox)
+        let box = try XCTUnwrap(view.element(id: "t").flatMap(view.textBox))
         XCTAssertEqual(box.size, layout.size)
         XCTAssertEqual(box.lines.count, 1)
         XCTAssertTrue(box.lines[0] === layout.lines[0])

@@ -24,7 +24,7 @@ use super::remembered::{Remembered, View};
 use super::row_flight::RowLabel;
 use super::update::Scrolled;
 use super::theme::{Ink, Rgba};
-use super::shader::{SceneShader, ShaderClock, ShaderFrame};
+use super::shader::{EffectFrames, SceneShader, ShaderClock, ShaderFrame};
 use super::wallpaper::{Pattern, Pixels, Turns};
 use crate::hashing::Map;
 use crate::identity::InstanceId;
@@ -209,11 +209,20 @@ pub struct Command {
     pub step: Step,
 }
 
+// Two views may share time, but each shows its own frames.
+struct ShaderPlayback {
+    shared: Option<Arc<str>>,
+    time: ShaderClock,
+    frames: Option<Arc<EffectFrames>>,
+}
+
 #[derive(Default)]
 pub struct Scene {
+    pub session_id: u64,
     pub exits: super::ExitGroups,
     pub(super) swaps: super::Swaps,
     pub commands: Vec<Command>,
+    pin_groups: Vec<(usize, Option<u32>)>,
     pub lifted: Option<usize>,
     pub airborne: usize,
     airborne_poses: Vec<(u32, Option<(InstanceId, body::Container)>, Affine)>,
@@ -274,7 +283,7 @@ pub struct Scene {
     toggle_positions: Map<InstanceId, super::toggle::Position>,
     held_switch: Option<(InstanceId, Option<(bool, f64)>)>,
     chosen_switches: Vec<(InstanceId, bool)>,
-    clocks: Remembered<ShaderClock>,
+    clocks: Remembered<ShaderPlayback>,
     named_clocks: Map<Arc<str>, ShaderClock>,
     emissions: Remembered<super::sparks::Emission>,
     pub specks: Vec<super::Speck>,
@@ -348,8 +357,22 @@ impl Scene {
         self.pickers.begin(lives);
         self.bars.begin_with(lives, super::linear_bar::Motion::keep_playback);
         self.emissions.begin_with(|view| lives(view) && page.draws_particles(view.element), super::sparks::Emission::unseen);
-        self.clocks.begin(|view| lives(view) && page.effects.get(&view.element).is_some_and(|fx| fx.shader().is_some()));
+        self.clocks.begin_checked(|view, drawn, clock| {
+            // A drawn view can move to another element. A view that stays can lose its effect.
+            if !lives(view) { return drawn; }
+            page.effects.get(&view.element).and_then(|fx| fx.shader())
+                .is_some_and(|shader| shader.is_effect() == clock.frames.is_some())
+        });
         self.named_clocks.retain(|name, _| self.clocks.iter().any(|clock| clock.shared.as_ref() == Some(name)));
+    }
+
+    pub fn effect_frames(&self, page: &PageLayout, element: u32) -> Option<&Arc<EffectFrames>> {
+        if !page.layout.tree.is_live(element) { return None; }
+        self.clocks.get_drawn(page.identity(element))?.frames.as_ref()
+    }
+
+    pub(crate) fn shown_shader_frames(&self, id: InstanceId) -> u64 {
+        self.clocks.get(id).and_then(|clock| clock.frames.as_ref()).map_or(0, |frames| frames.shown())
     }
 
     pub(crate) fn draws_emitters(&self) -> bool { self.emissions.drawn().next().is_some() }
@@ -401,7 +424,7 @@ impl Scene {
         content
     }
 
-    pub fn hosted_glass_group(&self, session: &crate::session::Session<'_>, at: usize, glass: &super::GlassStyle) -> Option<usize> {
+    pub fn hosted_glass_group(&self, session: &crate::session::Session<'_>, page: &PageLayout, at: usize, glass: &super::GlassStyle) -> Option<usize> {
         use super::paint::key as paint;
         use crate::model::Value;
         const PRESS_COLOR: u16 = 59;
@@ -425,10 +448,12 @@ impl Scene {
             for p in item.properties.slice(session.properties())? {
                 if p.action.is_some() || p.value == Value::Null { continue; }
                 let blocked = match p.key {
-                    paint::BACKGROUND | PRESS_COLOR | HOVER_COLOR | key::CORNERS | key::KEYFRAMES | key::GRADIENT | key::SHADOW_STYLE | key::ROTATION_3D |
+                    paint::BACKGROUND | PRESS_COLOR | HOVER_COLOR | key::CORNERS | key::GRADIENT | key::SHADOW_STYLE | key::ROTATION_3D |
                     key::MASK | key::PATH_DATA | key::PARTICLES | key::REPLICATE | key::TRANSFORM | key::ANCHOR |
                     key::BLEND | key::STROKE | key::DASH | key::BORDER_SIDES | RASTERIZE | key::SHADER | key::PHYSICS |
                     key::BODY | key::CUBE | ROW_PIN | key::SCROLL_PATH => true,
+                    key::KEYFRAMES => page.effects.get(&page.element(next as usize)?)
+                        .and_then(|fx| fx.motions.as_ref()?.keyframes.as_ref()).is_some(),
                     paint::BORDER_WIDTH | key::SHADOW | paint::ROTATION | key::BLUR => session.values().double(p.value) != Some(0.),
                     paint::OPACITY | paint::SCALE | paint::SCALE_X | paint::SCALE_Y => session.values().double(p.value) != Some(1.),
                     paint::CLIP | key::MASK_CONTENT | paint::ABOVE_NATIVES | paint::BELOW_NATIVES | PAGER => session.values().truth(p.value).ok()?,
@@ -720,6 +745,7 @@ impl Scene {
         self.fins.clear();
         self.arcs.clear();
         self.commands.clear();
+        self.pin_groups.clear();
         self.lifted = None;
         self.airborne = 0;
         self.airborne_poses.clear();
@@ -932,8 +958,31 @@ pub(super) struct Pen<'a> {
     pub(super) into: &'a mut Scene,
 }
 
-#[cfg(test)]
 impl Scene {
+    pub(crate) fn scroll_pins(&mut self, offset: f64) -> bool {
+        if self.pin_groups.is_empty() { return false; }
+        for &(index, _) in &self.pin_groups {
+            let Some(Command { step: Step::Group { effect: Effect::Transform(t), .. }, .. }) = self.commands.get_mut(index) else { return false };
+            t.ty = -offset;
+        }
+        true
+    }
+
+    fn begin_pins(&mut self, element: u32, instance: u32, offset: f64) {
+        self.breaks += 1;
+        let parent = self.open.last().copied();
+        if let Some(&(index, last)) = self.pin_groups.last()
+            && last == parent
+            && let Some(Command { step: Step::Group { end, .. }, .. }) = self.commands.get(index)
+            && *end as usize == self.commands.len()
+        {
+            self.open.push(index as u32);
+        } else {
+            self.pin_groups.push((self.commands.len(), parent));
+            self.pen(element, instance).open(Effect::Transform(Affine::moved(0., -offset)));
+        }
+    }
+
     pub(super) fn pen(&mut self, element: u32, instance: u32) -> Pen<'_> {
         Pen { element, instance, unseen: false, into: self }
     }
@@ -1041,15 +1090,17 @@ impl Pen<'_> {
         self.into.clocks.get(view.id).is_some()
     }
 
-    pub(super) fn shader_clock(&mut self, view: View, name: Option<&Arc<str>>) -> &mut ShaderClock {
-        let own = self.into.clocks.of(view);
+    pub(super) fn shader_clock(&mut self, view: View, name: Option<&Arc<str>>, effect: bool) -> &mut ShaderClock {
+        let own = self.into.clocks.of_new(view, || ShaderPlayback {
+            shared: name.cloned(), time: ShaderClock::default(), frames: effect.then(Arc::default),
+        });
         if own.shared.as_ref() != name {
-            *own = ShaderClock::default();
+            own.time = ShaderClock::default();
             own.shared = name.cloned();
         }
         match name {
             Some(name) => self.into.named_clocks.entry(name.clone()).or_default(),
-            None => own,
+            None => &mut own.time,
         }
     }
 
@@ -1523,7 +1574,7 @@ impl PageLayout {
     }
 
     #[inline(always)]
-    fn shows_back(&self, e: u32, effects: &Effects) -> bool {
+    pub(crate) fn shows_back(&self, e: u32, effects: &Effects) -> bool {
         effects.one_sided && self.movers.matrix(e, Some(effects)).is_some_and(|matrix| matrix.faces_away())
     }
 
@@ -1881,6 +1932,10 @@ impl PageLayout {
 
     pub fn bends_bottom(&self, element: u32) -> bool {
         self.effects.get(&element).is_some_and(|fx| fx.bends_bottom)
+    }
+
+    pub fn moves_blur(&self, element: u32) -> bool {
+        self.movers.moves_blur(element)
     }
 
     pub fn has_path(&self, element: u32) -> bool {
@@ -2279,6 +2334,18 @@ impl Traversal<'_> {
 
     #[inline(always)]
     fn follow(&mut self, e: u32, scope: &Scope<'_>, into: &mut Scene) {
+        if self.limits.draws_pins && let Some(pins) = &self.pin_scroll {
+            let id = self.identity(e);
+            if pins.local.contains_key(&id) && !pins.fixed.contains(&id) {
+                let level = into.open.len();
+                let instance = self.instance_of(e);
+                into.begin_pins(e, instance, pins.offset);
+                let clip = Frame { x: scope.clip.x, width: scope.clip.width, ..all_source() };
+                self.compose(e, &Scope { clip, ..*scope }, into);
+                into.pen(e, instance).close(level);
+                return;
+            }
+        }
         let naps = scope.cube().is_none()
             && match self {
                 Self::Layout(page) => page.prepare_nap(e) && page.is_far(e, scope.clip, scope.origin),
@@ -2435,6 +2502,7 @@ impl Traversal<'_> {
                 && self.entrances.pose(e).is_none() && self.matching.transform(e).is_none()
                 && (self.row_flights.is_empty() || self.row_flight(e).is_none()))
             && !into.exits.dresses(e)
+            && (leaf || transparent || !self.groups_moving_row(e))
         {
             let ink = paint.foreground.or(scope.ink);
             let frame = Frame { x: own.x + scope.origin[0], y: own.y + scope.origin[1], ..own };
@@ -2701,6 +2769,7 @@ impl Traversal<'_> {
                 && (self.row_flights.is_empty() || self.row_flight(e).is_none()))
             && !self.matching.named(e)
             && !into.exits.dresses(e)
+            && (leaf || transparent || !self.groups_moving_row(e))
             && (leaf || !self.effects.has_cuts() && (transparent || !self.groups_depth(e)))
         {
             let frame = Frame { x: own.x + scope.origin[0], y: own.y + scope.origin[1], ..own };
@@ -3267,15 +3336,17 @@ impl Traversal<'_> {
                 native_shadow.as_ref().or_else(|| looped.as_ref().filter(|track| track.has(LoopPart::Shadow)))
             };
             let dresses = pen.into.exits.dresses(e);
+            let groups_row = self.groups_moving_row(e) && !self.layout.tree.children(e).is_empty();
             if paint.opacity != 1.0
                 || blur > 0.0
                 || fade.is_some()
                 || effects.is_some_and(Effects::opens_group)
                 || shadow_track.is_some()
-                || dresses
+                || dresses || groups_row
             {
                 stencil = self.open_effects(&paint, effects, shell, blur, fade, shadow_track, &mut pen);
-                if dresses && !pen.has_look() {
+                if (dresses || groups_row) && !pen.has_look() {
+                    if groups_row { pen.into.turn_origins.push((pen.into.commands.len(), [frame.x, frame.y])); }
                     pen.into.breaks += 1;
                     pen.open(Effect::Opacity(1.0));
                 }
@@ -5105,7 +5176,12 @@ impl PageLayout {
                 if let Some(widths) = self.segment_widths.get(&e).filter(|w| w.len() == titles.labels.len()) {
                     strip.place(titles, frame, self.layout.tree.n(e).has(bit::RTL), widths);
                 }
-                if strip.update(titles, self.movers.loops()) { pen.again(FRAME); }
+                let time = self.movers.loops();
+                if pen.into.native_loops {
+                    let icons = strip.advance(titles, time);
+                    if let Some([_, end]) = strip.interval() { pen.finish_at(end); }
+                    if icons { pen.again(FRAME); }
+                } else if strip.update(titles, time) { pen.again(FRAME); }
             }
             if let Some(ring) = effects.ring() {
                 let color = self.theme.color(paint.foreground.or(paint.tint), "accent");

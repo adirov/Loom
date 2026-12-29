@@ -30,6 +30,7 @@ extension Screen {
             painter.toggleDrag = nil
             return cancelled
         }
+        if drawsRustPage { hostedPointer([[.int(7)]], at: .zero, modifiers: 0) }
         painter.toggleDrag = nil
         painter.look(held).slide = nil
         painter.pressed = nil
@@ -44,7 +45,7 @@ extension Screen {
         guard let drag, drag.motion.isDragged else { return false }
         let pressed = painter.pressed
         painter.pressed = nil
-        guard let e = pressed,
+        guard !drawsRustPage, let e = pressed,
               let toggle = drag.element,
               case let .turn(side) = drag.release(in: e, value: currentValue(toggle.style) != 0,
                                                   isBusy: isBusy(e) || isBusy(toggle),

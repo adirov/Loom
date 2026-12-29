@@ -1067,6 +1067,7 @@ final class LoomMetalGlassBatch {
     }
 }
 
+@available(macOS 10.14, *)
 final class LoomMetalGlassBuffer {
     private let pipelines: LoomMetalGlassPipelines
     private var made: MTLCommandBuffer?

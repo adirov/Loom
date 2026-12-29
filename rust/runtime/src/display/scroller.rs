@@ -39,6 +39,10 @@ impl Scrollers {
 }
 
 impl PageLayout {
+    pub(crate) fn scroller_scale(&self) -> f64 {
+        if self.native_loops { self.layout.scale.max(1.) } else { 0. }
+    }
+
     pub(crate) fn follow_scrollers(&mut self, session: &Session<'_>, bars: Bars, time: f64) -> Result<()> {
         self.scrollers.now = time;
         let faded = bars.scrolled.filter(|&(id, at)| bars.shown != Some(id) && time - at < HOLD + FADE);
@@ -89,10 +93,10 @@ impl PageLayout {
             (true, false) => Scroller::TOKENS_WIDTH,
             (true, true) => Scroller::TOKENS_HOVER_WIDTH,
         };
-        let height = bar.length(position.value);
+        let (y, height) = bar.knob(position.value, self.scroller_scale());
         let knob = Frame {
             x: frame.x + frame.width - Scroller::INSET - width,
-            y: frame.y + bar.position(position.value, height),
+            y: frame.y + y,
             width,
             height,
         };

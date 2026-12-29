@@ -92,7 +92,8 @@ final class MetalGlassNumbersTests: XCTestCase {
                     expected[i][4] += fill[i] * fill[3]
                 }
             }
-            XCTAssertEqual(MetalGlassColorMatrix.yccComposite(white: white, black: black, saturation: s, fill: fill).rows, expected)
+            let t = MetalGlassColorMatrix.composite(white: white, black: black, saturation: s, fill: fill)
+            XCTAssertEqual([t.first, t.second, t.third].map { row in (0..<5).map { row[$0] } }, expected)
         }
     }
 

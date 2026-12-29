@@ -51,12 +51,12 @@ struct CompilerReply: Decodable {
             if kind == 3 { return fixture?(bytes) }
             if kind == 2 { return resources?(String(decoding: bytes, as: UTF8.self)).map { Array($0.utf8) } }
             guard kind == 1, let query = try? JSONSerialization.jsonObject(with: Data(bytes)) as? [String: Any], let path = query["path"] as? String else { return nil }
-            let reply: [String: String]
             do {
                 let module = try LoomBuiltinModules.source(path) ?? (modules ?? LoomBuiltinModules.noFiles)(path, query["importer"] as? String)
-                reply = ["id": module.id, "text": module.text]
-            } catch { reply = ["error": String(describing: error)] }
-            return (try? JSONEncoder().encode(reply)).map(Array.init)
+                let header = Array(try JSONEncoder().encode(["id": module.id, "text": module.text]))
+                if let bytes = module.bytes { return header + [10] + bytes }
+                return header
+            } catch { return try? Array(JSONEncoder().encode(["error": String(describing: error)])) }
         }
         let thread = Thread.current.threadDictionary, key = "LoomCompiler.resolve", previous = thread[key]
         thread[key] = resolve

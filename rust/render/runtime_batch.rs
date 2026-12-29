@@ -716,10 +716,15 @@ pub(super) fn draw(
         let [x, y, w, h] = placement(t.bounds(layer.frame));
         host::loom_clip_push(x, y, w, h);
         batch.hosted_depth += 1;
+        let outer = std::mem::replace(&mut batch.exit_space, origin);
         let viewport = batch.viewport.take();
         let bending = batch.bending.take();
         let answer = if let Some(scene) = page.display.drawing() {
             super::scene_batch::page(batch, page, scene, origin, opacity)
+                .and_then(|()| match batch.previous {
+                    Some(groups) if !scene.exits.samples.is_empty() => groups.draw(scene, batch, None, Some(opacity), |sample| sample.host.is_none()),
+                    _ => Ok(()),
+                })
                 .and_then(|()| super::scene_batch::front(batch, page, scene, origin, opacity))
         } else {
             layers(
@@ -735,6 +740,7 @@ pub(super) fn draw(
         };
         batch.bending = bending;
         batch.viewport = viewport;
+        batch.exit_space = outer;
         batch.hosted_depth -= 1;
         batch.host_path.pop();
         host::loom_clip_pop();

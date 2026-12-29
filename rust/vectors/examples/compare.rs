@@ -1,6 +1,6 @@
 use loom_vectors::effect_pixels;
 use loom_vectors::geometry::{Point, Rect, Transform};
-use loom_vectors::keyframe_mask::{MAX_VERTICES, Planar, padded};
+use loom_vectors::keyframe_mask::{MAX_VERTICES, Planar, mask_frames_with, pad_with};
 use loom_vectors::number::read_number;
 use loom_vectors::path::{self, ArcSegment, Path, PathSink};
 use loom_vectors::table::{self, Entry, Scaling, Table};
@@ -364,11 +364,24 @@ fn answer(kind: u8, bytes: &[u8]) -> Vec<u8> {
             let Planar { m11, m12, m14, m21, m22, m24, m41, m42, m44 } = turned;
             [m11, m12, m14, m21, m22, m24, m41, m42, m44].iter().for_each(|value| output.double(*value));
             for matrix in [matrix, turned] {
-                let polygon = matrix.polygon(&rect, &bounds, anchor);
+                let (points, count) = matrix.polygon_points(&rect, &bounds, anchor);
+                let polygon = &points[..count];
                 output.line(polygon.len());
-                output.points(&polygon);
-                output.points(&padded::<MAX_VERTICES>(&polygon, [bounds.x, bounds.y]));
-                output.points(&padded::<3>(&polygon, [bounds.x, bounds.y]));
+                output.points(polygon);
+                let mut batch = [[0.0; 2]; MAX_VERTICES];
+                assert!(mask_frames_with(
+                    &[rect],
+                    &bounds,
+                    anchor,
+                    &[matrix],
+                    [bounds.x, bounds.y],
+                    batch.len(),
+                    |i, p| { batch[i] = p }
+                ));
+                output.points(&batch);
+                let mut three = [[0.0; 2]; 3];
+                pad_with(3, |i| polygon.get(i).copied(), [bounds.x, bounds.y], |i, p| three[i] = p);
+                output.points(&three);
             }
         }
         b'w' => {

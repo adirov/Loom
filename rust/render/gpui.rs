@@ -9,7 +9,9 @@ pub use loom_render::{Frame, TableRange, list::*};
 
 pub use loom_render::runtime::{Bindings, Display, DisplayLayer, Input, Op, RuntimeFrame};
 pub use soft::with_glyphs;
+use loom_render::drawing::EffectFrames;
 use loom_render::software::{Bitmap, PaintError, PictureSource};
+use std::sync::Arc;
 
 pub struct DesktopPictures;
 
@@ -167,6 +169,7 @@ pub struct Presenter {
     swapped_media: Vec<String>,
     stage: Stage,
     scene: Option<Scene>,
+    effect_frames: Vec<Arc<EffectFrames>>,
     blocks: std::rc::Rc<text::batch::Retained>,
     last: Option<(Surface, Revision)>,
 }
@@ -331,6 +334,7 @@ impl Presenter {
             self.swapped_media = batch.swapped_media;
         }
         if let Some(recovery) = batch.recovery { self.recovery = recovery; }
+        let mut effect_frames = batch.effect_frames;
         let (sources, swapped, is_refused) = (batch.sources, batch.swapped, batch.is_refused.get());
         let turns = stage(|s| s.take_turns(is_refused));
         self.reads_below = stage(|s| s.layers.reads_below());
@@ -359,6 +363,10 @@ impl Presenter {
             let blocks = std::rc::Rc::get_mut(&mut self.blocks).unwrap();
             let shown = next.items().iter().filter_map(|item| text_handle(&item.shape));
             blocks.replace(shown.chain(self.swaps.texts()).chain(self.exits.texts()));
+            // A replicated view still shows one frame per placement of the picture.
+            effect_frames.sort_unstable_by_key(Arc::as_ptr);
+            effect_frames.dedup_by(|a, b| Arc::ptr_eq(a, b));
+            self.effect_frames = effect_frames;
             self.scene = Some(next);
             self.awaits = AWAITS_PICTURE.get();
             self.last = (!self.awaits).then_some((surface, revision));
@@ -493,6 +501,7 @@ struct Turn {
 }
 
 struct Batch<'a> {
+    effect_frames: Vec<Arc<EffectFrames>>,
     vector_revision: Option<(u64, u64)>,
     kept: Option<scene_batch::KeptWalk<'a>>,
     next_row: usize,
@@ -500,6 +509,7 @@ struct Batch<'a> {
     sources: Vec<exit_groups::Source>,
     arrivals: Vec<(usize, usize, std::rc::Rc<exit_groups::Arrival>)>,
     exit_media: std::collections::BTreeMap<usize, exit_groups::Hosted>,
+    exit_blurs: Vec<std::rc::Rc<exit_groups::HeldBlur>>,
     exit_paths: std::collections::BTreeMap<usize, std::rc::Rc<exit_groups::VectorFill>>,
     exit_drops: std::collections::BTreeMap<usize, scene_batch::Frost>,
     exit_alphas: exit_groups::Alphas,
@@ -554,6 +564,7 @@ struct Batch<'a> {
 impl<'a> Batch<'a> {
     fn new(list: DisplayList<'a>, effects: bool) -> Self {
         Self {
+            effect_frames: Vec::new(),
             #[cfg(feature = "capture")]
             retrying: false,
             vector_revision: None,
@@ -563,6 +574,7 @@ impl<'a> Batch<'a> {
             sources: Vec::new(),
             arrivals: Vec::new(),
             exit_media: Default::default(),
+            exit_blurs: Vec::new(),
             exit_paths: Default::default(),
             exit_drops: Default::default(),
             exit_alphas: Default::default(),

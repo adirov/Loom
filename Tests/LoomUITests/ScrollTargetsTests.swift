@@ -100,9 +100,10 @@ final class ScrollTargetsTests: LoomUITestCase {
 
     func testScrollerInsetsShortenOnlyTheirKnobTrack() throws {
         let view = try twoScrollView()
-        let a = try XCTUnwrap(view.scrollElement(id: "a")?.renderObject as? ScrollLayer)
-        let b = try XCTUnwrap(view.scrollElement(id: "b")?.renderObject as? ScrollLayer)
+        let a = try XCTUnwrap(view.scrollElement(id: "a").flatMap(view.scrollBar))
+        let b = try XCTUnwrap(view.scrollElement(id: "b").flatMap(view.scrollBar))
         XCTAssertEqual(a.scrollerInsets.top, 50)
+        a.showIndicator(); b.showIndicator()
         XCTAssertEqual(a.scrollerInsets.bottom, 10)
         XCTAssertEqual(b.scrollerInsets.top, 0)
         view.scrollerInsets = NSEdgeInsets(top: 7, left: 0, bottom: 3, right: 0)
@@ -231,17 +232,15 @@ final class ScrollTargetsTests: LoomUITestCase {
 
     func testAHoldOnOneScrollViewLeavesTheFastPathsOfTheOtherOpen() throws {
         let view = try twoScrollView()
-        let a = try XCTUnwrap(view.scrollElement(id: "a"))
-        let b = try XCTUnwrap(view.scrollElement(id: "b"))
-        XCTAssertFalse(view.heldBlocksFastPath(a))
-        XCTAssertFalse(view.heldBlocksFastPath(b))
+        let b = try XCTUnwrap(view.scrollElement(id: "b")), page = try XCTUnwrap(view.rustPage)
+        func holds(_ id: String) -> UInt8? { var r = page.observe([.string("holdsRow"), .string(id)]); return r?.byte() }
+        XCTAssertEqual([holds("a"), holds("b")], [0, 0])
         view.setScrollPosition(try XCTUnwrap(view.scrollPosition(of: b)), in: b, updateImmediately: false)
-        XCTAssertTrue(view.heldBlocksFastPath(b))
-        XCTAssertFalse(view.heldBlocksFastPath(a))
+        XCTAssertEqual([holds("a"), holds("b")], [0, 1])
         view.setScrollPosition(nil, in: b)
-        XCTAssertFalse(view.heldBlocksFastPath(b))
+        XCTAssertEqual([holds("a"), holds("b")], [0, 0])
         view.setScrollPosition(try XCTUnwrap(view.scrollPosition()), updateImmediately: false)
-        XCTAssertTrue(view.heldBlocksFastPath(a))
+        XCTAssertEqual([holds("a"), holds("b")], [1, 0])
     }
 
     func testScrollElementSkipsUnchosenFitsAlternativesAndRemembersMisses() throws {
@@ -281,7 +280,7 @@ final class ScrollTargetsTests: LoomUITestCase {
         let scroll = try XCTUnwrap(view.scrollElement(id: "s"))
         for undefined in [false, true] {
             view.handle("grow", [.bool(undefined)])
-            _ = view.runtime.flush()
+            view.updateNow()
             XCTAssertEqual(scroll.contentInsetTop, 0)
             XCTAssertEqual(scroll.contentInsetBottom, 0)
             XCTAssertEqual(scroll.styleScrollerInsets?.top, 0)

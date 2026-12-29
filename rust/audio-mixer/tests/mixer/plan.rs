@@ -45,11 +45,33 @@ fn a_clip_needs_whole_frames_and_a_rate() {
         (6, 3, 48_000),
         (6, 0, 48_000),
         (6, 1, 0),
+        (89_479, 1, 1),
     ];
     for (samples, channels, rate) in refused {
         let clip = Clip::new(vec![0.0; samples], channels, rate);
         assert_eq!(clip.err(), Some(BadFormat), "{samples} {channels} {rate}");
     }
+    assert_eq!(Clip::check_format(2, 48_000, 3), Ok(()));
+    assert_eq!(Clip::check_format(1, 1, 89_478), Ok(()));
+    for (channels, rate, frames) in [
+        (0, 48_000, 4),
+        (3, 48_000, 4),
+        (1, 0, 4),
+        (1, 48_000, 0),
+        (1, 1, 89_479),
+        (1, 48_000, u32::MAX as usize),
+    ] {
+        assert_eq!(
+            Clip::check_format(channels, rate, frames),
+            Err(BadFormat),
+            "{channels} {rate} {frames}"
+        );
+    }
+    #[cfg(target_pointer_width = "64")]
+    assert_eq!(
+        Clip::check_format(1, 48_000, u32::MAX as usize + 1),
+        Err(BadFormat)
+    );
 }
 
 #[test]

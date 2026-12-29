@@ -1,23 +1,14 @@
 use crate::arguments::{Arguments, OPTIONS};
 use crate::{
-    check::{Environment, Report, input_files, report_path},
+    check::{Environment, Report, input_files},
     docs::quote,
+    files::{entry_path, report_path},
 };
 use std::{
     collections::BTreeMap,
     path::{Component, Path, PathBuf},
     process::ExitCode,
 };
-
-fn check_path(path: &Path) -> std::io::Result<PathBuf> {
-    if path.is_symlink()
-        && path.is_file()
-        && let Some(name) = path.file_name()
-    {
-        return Ok(path.with_file_name(".").canonicalize()?.join(name));
-    }
-    path.canonicalize()
-}
 
 enum Input<'a> {
     Argument(&'a Path),
@@ -118,7 +109,7 @@ fn check(args: &[String], json: bool) -> Result<(bool, String), String> {
     }
     let raw = id.unwrap_or(".");
     let path =
-        check_path(Path::new(raw)).map_err(|_| format!("screen or path not found: {raw}"))?;
+        entry_path(Path::new(raw)).map_err(|_| format!("screen or path not found: {raw}"))?;
     target(
         &config.env,
         Input::Argument(Path::new(raw)),
@@ -168,7 +159,7 @@ fn repository(
         return target(
             env,
             Input::Registered(path),
-            &check_path(path).map_err(|e| e.to_string())?,
+            &entry_path(path).map_err(|e| e.to_string())?,
             fix,
             dry,
             json,
@@ -180,7 +171,7 @@ fn repository(
     let mut files = Vec::new();
     let mut names = BTreeMap::new();
     for file in screens.into_values() {
-        let path = check_path(&file).map_err(|e| e.to_string())?;
+        let path = entry_path(&file).map_err(|e| e.to_string())?;
         files.extend(named_inputs(Input::Registered(&file), &path, &mut names)?);
     }
     files.sort();

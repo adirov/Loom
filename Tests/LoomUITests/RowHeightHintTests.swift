@@ -1,17 +1,15 @@
 import AppKit
 import XCTest
-@testable import LoomCompiler
 @testable import LoomCore
 @testable import LoomUI
 
 final class RowHeightHintTests: LoomUITestCase {
-    private static func height(_ k: Int) -> Double {
-        Double(30 + (k * 37) % 90)
+    private func place(_ view: LoomView, _ keys: ClosedRange<Int>) throws {
+        view.runtime.set("rows", .list(keys.map { .record(["k": .int($0), "h": .double(Self.height($0))]) }))
+        view.updateNow(); view.rustPage?.flushPendingSync(); CATransaction.flush()
+        XCTAssertTrue(try XCTUnwrap(view.runtime.pageSession).adoptFrames(view.runtime, placed: true))
     }
-
-    private func rows(_ keys: ClosedRange<Int>) -> Value {
-        .list(keys.map { .record(["k": .int($0), "h": .double(RowHeightHintTests.height($0))]) })
-    }
+    private static func height(_ k: Int) -> Double { Double(30 + (k * 37) % 90) }
 
     private func make(hint: Bool, keys: ClosedRange<Int>) throws -> LoomView {
         let view = try loomView("""
@@ -22,30 +20,21 @@ final class RowHeightHintTests: LoomUITestCase {
             }
         }
         """, width: 300, height: 400, encoded: true)
-        if hint {
-            view.runtime.rowHeightHint = { _, item in
-                guard case let .record(r) = item, let h = r["h"]?.asDouble else { return nil }
-                return CGFloat(h)
-            }
-        }
+        if hint { view.runtime.rowHeightHint = { _, item in
+            guard case let .record(row) = item else { return nil }
+            return row["h"]?.asDouble.map { CGFloat($0) }
+        } }
         keepWindow(view, deferred: true)
-        view.runtime.set("rows", rows(keys))
-        view.updateNow()
-        CATransaction.flush()
+        try place(view, keys)
         return view
     }
 
     private func exactOffsets(_ keys: ClosedRange<Int>) -> [CGFloat] {
         var y: CGFloat = 0
-        return keys.map { k in
-            defer { y += CGFloat(RowHeightHintTests.height(k)) }
-            return y
-        }
+        return keys.map { k in defer { y += CGFloat(Self.height(k)) }; return y }
     }
 
-    private func total(_ keys: ClosedRange<Int>) -> CGFloat {
-        keys.reduce(0) { $0 + CGFloat(RowHeightHintTests.height($1)) }
-    }
+    private func total(_ keys: ClosedRange<Int>) -> CGFloat { keys.reduce(0) { $0 + CGFloat(Self.height($1)) } }
 
     func testHintedListKnowsEveryOffsetBeforeRealisingRows() throws {
         let view = try make(hint: true, keys: 1...400)
@@ -82,14 +71,10 @@ final class RowHeightHintTests: LoomUITestCase {
         let view = try make(hint: true, keys: 101...400)
         let fe = try XCTUnwrap(view.runtime.lazyForEaches.first)
         let scroll = try XCTUnwrap(view.firstScroll())
-        view.runtime.set("rows", rows(1...400))
-        view.updateNow()
-        CATransaction.flush()
+        try place(view, 1...400)
         XCTAssertEqual(fe.rowOffsets, exactOffsets(1...400))
         XCTAssertEqual(scroll.contentSize.height, total(1...400))
-        view.runtime.set("rows", rows(1...401))
-        view.updateNow()
-        CATransaction.flush()
+        try place(view, 1...401)
         XCTAssertEqual(fe.rowOffsets, exactOffsets(1...401))
         XCTAssertEqual(scroll.contentSize.height, total(1...401))
         XCTAssertEqual(scroll.scrollOffset.y, total(1...401) - 400)

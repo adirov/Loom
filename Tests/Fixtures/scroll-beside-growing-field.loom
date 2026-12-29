@@ -1,0 +1,6 @@
+state field = 40
+
+ZStack {
+    ScrollView { Rect().fillWidth().frame(height: 200) }.fillWidth().fillHeight().margin(top: 44, bottom: field + 16).id("content")
+    Rect().fillWidth().frame(height: field).alignSelf(.bottom)
+}.fillWidth().fillHeight()

@@ -243,7 +243,7 @@ pub(super) fn control(session: &mut Session<'_>, op: &str, input: Input<'_>) -> 
                 });
             }
         }
-        if activates(35) {
+        if activates(35) && !(session.instances()[index as usize].kind == 8 && activates(36)) {
             events.push(Event::ActivateWith {
                 instance: index,
                 property: 35,
@@ -422,6 +422,7 @@ struct Reference {
     frames: display_rows::Shown,
     paint: display_rows::Shown,
     access: display_rows::Shown,
+    asked: Vec<(&'static str, String)>,
 }
 
 impl Reference {
@@ -441,6 +442,9 @@ impl Reference {
                 return Err("unexpected step number".into());
             }
             if !path.starts_with('@') {
+                if let Some(kind) = ["call", "event"].into_iter().find(|&kind| kind == path) {
+                    result.asked.push((kind, value.into()));
+                }
                 continue;
             }
             match key {
@@ -576,6 +580,9 @@ struct Host<'a> {
     scrolls: Vec<ScrollRequest>,
     scrolls_pages: bool,
     now: f64,
+    asked: Vec<(&'static str, String)>,
+    made: usize,
+    awaited: BTreeMap<(u64, u8), String>,
 }
 
 impl<'a> Host<'a> {
@@ -589,8 +596,70 @@ impl<'a> Host<'a> {
         self.collect_from(session, reader, 0)
     }
 
+    fn note(&mut self, session: &Session<'_>, effect: &Effect) {
+        let values = session.values();
+        let constant = |id: u32| session.document().constants.string(session.document().functions[id as usize]).unwrap_or("");
+        let row = |name: &str, args: &[Value], first: Option<String>| {
+            let args: Vec<_> = first.into_iter().chain(args.iter().map(|&v| display_rows::value(values, v))).collect();
+            format!("[{},[{}]", display_rows::text(name), args.join(","))
+        };
+        let call = match effect {
+            Effect::Action { function, .. } if constant(*function) == "time.cancelAwaits" => return,
+            Effect::Subscribe { function, .. } if matches!(constant(*function), "theme.scale" | "theme.components") => return,
+            Effect::Action { function, args, .. } => row(constant(*function), args, None),
+            Effect::Subscribe { function, args, .. } => {
+                self.asked.push(("read", row(constant(*function), args, None)));
+                return;
+            }
+            Effect::Await { function, args, request, branch, .. } => {
+                let name = constant(*function);
+                let spelled = display_rows::text(name);
+                self.awaited.insert((*request, *branch), row("await.cancel", args, Some(spelled)));
+                row(name, args, None)
+            }
+            Effect::CancelAwait { request, branch } => match self.awaited.remove(&(*request, *branch)) {
+                Some(row) => row,
+                None => return,
+            },
+            Effect::Emit { name, args, .. } => {
+                let event = format!("{},i{}]", row(values.string(*name).unwrap_or(""), args, None), self.made);
+                self.asked.push(("event", event));
+                return;
+            }
+            _ => return,
+        };
+        self.made += 1;
+        self.asked.push(("call", call));
+    }
+
+    fn difference(&mut self, mut want: Vec<(&'static str, String)>) -> Option<String> {
+        let listed = |kind: &str, name: &str| self.calls.get(kind).is_some_and(|names| names.contains_key(name));
+        want.retain_mut(|(kind, row)| {
+            let name = plain(row[1..].split(',').next().unwrap_or(""));
+            if *kind == "call" && listed("source", &name) {
+                *kind = "read";
+            }
+            *kind != "call" || listed("action", &name) || listed("async", &name)
+        });
+        let mut got = std::mem::take(&mut self.asked);
+        for rows in [&mut want, &mut got] {
+            rows.sort_by(|a, b| a.0.cmp(b.0).then_with(|| if a.0 == "read" { a.1.cmp(&b.1) } else { std::cmp::Ordering::Equal }));
+        }
+        let at = (0..want.len().max(got.len())).find(|&i| {
+            !matches!((want.get(i), got.get(i)), (Some((a, want)), Some((b, got))) if a == b && want.starts_with(got.as_str()))
+        })?;
+        let spelled = |row: Option<&(&str, String)>| row.map_or_else(|| "nothing".into(), |(kind, row)| {
+            format!("{kind} {}", row.split_inclusive(['[', ']', ',']).map(|part| {
+                let word = part.trim_end_matches(['[', ']', ',']);
+                plain(word) + &part[word.len()..]
+            }).collect::<String>())
+        });
+        Some(format!("{at}: Swift {} Rust {}", spelled(want.get(at)), spelled(got.get(at))))
+    }
+
     fn collect_from(&mut self, session: &Session<'_>, reader: &Reader<'a>, start: usize) -> Result<()> {
         for effect in &session.effects()[start..] {
+            self.note(session, effect);
             let (function, args, kind) = match effect {
                 Effect::Subscribe { function, args, .. } => (*function, args, "source"),
                 Effect::Await { function, args, .. } => (*function, args, "async"),
@@ -613,17 +682,22 @@ impl<'a> Host<'a> {
                 .and_then(|calls| calls.get_mut(name))
                 .and_then(|queue| queue.pop_front())
             else {
-                return Err(format!("unrecorded host call {name}"));
+                if self.scrolls_pages {
+                    return Err(format!("unrecorded host call {name}"));
+                }
+                continue;
             };
             let Item::List(ids) = &reader.nodes[call.args].item else {
                 return Err("host args".into());
             };
-            if args.len() != ids.len() {
-                return Err(format!("host arity {name}"));
-            }
-            for (id, actual) in ids.iter().zip(args) {
-                compare_value(reader, *id, session.values(), *actual)
-                    .map_err(|e| format!("host arguments {name}{e}"))?;
+            if self.scrolls_pages {
+                if args.len() != ids.len() {
+                    return Err(format!("host arity {name}"));
+                }
+                for (id, actual) in ids.iter().zip(args) {
+                    compare_value(reader, *id, session.values(), *actual)
+                        .map_err(|e| format!("host arguments {name}{e}"))?;
+                }
             }
             match *effect {
                 Effect::Subscribe {
@@ -797,14 +871,14 @@ struct Report {
     drawing_sources: usize,
     pictures: Option<Pictures>,
     index: usize,
-    matched: [usize; 4],
+    matched: [usize; 5],
     first: Option<String>,
 }
 
 impl Report {
     fn record(&mut self, lane: usize, problem: Option<String>) {
         if let Some(problem) = problem {
-            let channel = ["state", "frame", "display", "access"][lane];
+            let channel = ["state", "frame", "display", "access", "calls"][lane];
             self.first.get_or_insert_with(|| {
                 format!(
                     "{}\t{channel}\t{}",
@@ -1052,12 +1126,9 @@ impl Report {
                         consumed,
                         capture.is_some(),
                         |s, viewport| {
-                            let resized = viewport.is_some_and(|(w, h)| {
-                                let next = Size { width: window(w), height: window(h) };
-                                let changed = next != size;
-                                size = next;
-                                changed
-                            });
+                            if let Some((w, h)) = viewport {
+                                size = Size { width: window(w), height: window(h) };
+                            }
                             host.collect_from(s, &reader, collected)?;
                             if at == 0 && *rtl {
                                 let doc = s.document();
@@ -1085,11 +1156,7 @@ impl Report {
                             }
                             for pass in 0..16 {
                                 let prior = s.effects().len();
-                                if capture.is_some() || resized {
-                                    s.show(&mut page, measure, size)
-                                } else {
-                                    s.arrange(&mut page, measure, size)
-                                }
+                                s.show(&mut page, measure, size)
                                 .map_err(|e| format!("layout: {e:?}"))?;
                                 host.collect_from(s, &reader, prior)?;
                                 if host.pending.first().is_some_and(|(due, _)| *due <= host.now) {
@@ -1173,6 +1240,7 @@ impl Report {
                     self.record(2, display_rows::difference(&want.paint, &paint));
                     let access = display_rows::spoken(&mut page, s);
                     self.record(3, display_rows::difference(&want.access, &access));
+                    self.record(4, host.difference(want.asked));
                     Ok(())
                 })();
                 if let Err(error) = result {
@@ -1236,7 +1304,7 @@ pub(crate) fn replay(bundle: &Path, mode: &str, hosts: &Path, scale: f64, measur
         return Err("invalid projection length".into());
     }
     if capture.is_some() { return Ok(true); }
-    let [state, frame, paint, access] = report.matched;
+    let [state, frame, paint, access, calls] = report.matched;
     if let Some(message) = &mut report.first {
         for prefix in ["UnboundFunction(", "MissingReply("] {
             if let Some((_, suffix)) = message.split_once(prefix)
@@ -1251,10 +1319,10 @@ pub(crate) fn replay(bundle: &Path, mode: &str, hosts: &Path, scale: f64, measur
         }
     }
     println!(
-        "{expected}\t{state}\t{frame}\t{paint}\t{access}\t{}",
+        "{expected}\t{state}\t{frame}\t{paint}\t{access}\t{calls}\t{}",
         report.first.as_deref().unwrap_or("")
     );
-    Ok(report.first.is_none() && report.matched == [expected; 4])
+    Ok(report.first.is_none() && report.matched == [expected; 5])
 }
 
 struct Resources<'a> {

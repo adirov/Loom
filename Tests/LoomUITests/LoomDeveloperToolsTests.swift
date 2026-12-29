@@ -227,8 +227,8 @@ final class LoomDeveloperToolsTests: XCTestCase {
         let session = try tools.makeSession(tools.compile(screen), scenario: LoomScenario(), diagnostics: journal.diagnostics)
         let runtime = session.view.runtime
         let slot = try XCTUnwrap(runtime.document.slot(named: "data"))
-        XCTAssertFalse(runtime.applyRecordFields(slot: slot, patches: [("count", .int(1))]))
-        XCTAssertTrue(runtime.applyRecordFields(slot: slot, patches: [("count", .int(2))]))
+        XCTAssertFalse(runtime.set(slot: slot, .record(["count": .int(1)])))
+        XCTAssertTrue(runtime.set(slot: slot, .record(["count": .int(2)])))
         XCTAssertEqual(journal.entries.map(\.kind), ["state"])
         XCTAssertEqual(journal.entries.first?.previous, .record(["count": .int(1)]))
         XCTAssertEqual(journal.entries.first?.value, .record(["count": .int(2)]))

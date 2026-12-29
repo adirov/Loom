@@ -21,23 +21,11 @@ public enum LoomRuntimeLimits {
     public static let actionLocals = 255
     public static let defaultAwaitTimeout = 60.0
 
-    public static func maxAwaitTimeout(for trust: LoomTrust) -> Double {
-        trust >= .app ? 3600.0 : 60.0
-    }
-
     public static func maxPendingAwaits(for trust: LoomTrust) -> Int {
         switch trust {
         case .untrusted: return 8
         case .user: return 32
         case .app: return 256
-        }
-    }
-
-    public static func awaitRate(for trust: LoomTrust) -> (rate: Double, burst: Double)? {
-        switch trust {
-        case .untrusted: return (10.0, 16.0)
-        case .user: return (30.0, 40.0)
-        case .app: return nil
         }
     }
 

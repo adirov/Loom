@@ -12,24 +12,27 @@ use crate::{
     protocol::{Fields, object},
     scenario::{Scenario, state_slot},
 };
-use loom_compiler::{Builtin, Document, PropKey, Trust as Access, libraries::FunctionKind};
+use loom_compiler::{Builtin, Document, Instr, PropKey, Trust as Access, libraries::FunctionKind};
 use loom_runtime::{
     binary::DecodeProfile,
     controls::{
+        Point,
         actions::{Actions, Tap},
         batch::{CapturedInstances, Change, Controls, Input as ControlInput, TimedInput},
         caret_places::{CaretPlaces, Letter},
         choice::ChoiceInput,
         editing::FieldActions,
+        hit::HitWalk,
         input_keys::{self, System},
         keyboard::{COMMAND, CONTROL, KeyChord, OPTION, SHIFT},
         page::ControlPage,
         reorder,
         typing::{Row, Rows, Segmented, Typed, Typing},
+        widgets::Kind as ControlKind,
     },
     display::{Display, Grid, Stage, Theme},
     document::decode,
-    environment::Environment,
+    environment::{Environment, Translations},
     host::{Binding, Effect, Kind},
     identity::InstanceId,
     journal::Recording,
@@ -41,7 +44,10 @@ use loom_runtime::{
 use std::{
     collections::BTreeMap,
     rc::Rc,
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::Instant,
 };
 
@@ -187,9 +193,17 @@ pub(super) struct Drawn {
     pub interactive: bool,
 }
 
+#[derive(Default)]
+pub(super) struct Surface {
+    pub scale: Option<f64>,
+    pub palette: Option<Vec<(String, loom_runtime::display::Rgba)>>,
+}
+
 pub(super) struct Screen<'a> {
     pub sites: &'a [super::Site],
     functions: &'a super::Functions,
+    strings: Vec<(&'a str, &'a str)>,
+    translations: &'a Arc<Translations>,
     pub viewport: Viewport<'a>,
     pub doc: &'a Document,
     pub runtime: Session<'a>,
@@ -229,6 +243,16 @@ impl Screen<'_> {
         nearest_only: bool,
         play: impl FnOnce(&mut Screen<'_>) -> Result<T, String>,
     ) -> Result<T, String> {
+        Self::run_on(p, scenario, nearest_only, Surface::default(), play)
+    }
+
+    pub(super) fn run_on<T>(
+        p: &Prepared,
+        scenario: &Scenario,
+        nearest_only: bool,
+        surface: Surface,
+        play: impl FnOnce(&mut Screen<'_>) -> Result<T, String>,
+    ) -> Result<T, String> {
         match p.fonts {
             Fonts::Fixed => Self::run_with_layout(
                 p,
@@ -236,7 +260,7 @@ impl Screen<'_> {
                 nearest_only,
                 &mut Fallback,
                 Some(Fallback),
-                None,
+                surface,
                 play,
             ),
             Fonts::Host(open) => Self::run_with_layout(
@@ -245,7 +269,7 @@ impl Screen<'_> {
                 nearest_only,
                 &mut *open(scenario),
                 None,
-                None,
+                surface,
                 play,
             ),
         }
@@ -258,7 +282,11 @@ impl Screen<'_> {
         backing: f64,
         play: impl FnOnce(&mut Screen<'_>) -> Result<T, String>,
     ) -> Result<T, String> {
-        Self::run_with_layout(p, scenario, false, host, None, Some(backing), play)
+        let surface = Surface {
+            scale: Some(backing),
+            palette: None,
+        };
+        Self::run_with_layout(p, scenario, false, host, None, surface, play)
     }
 
     fn run_with_layout<T>(
@@ -267,7 +295,7 @@ impl Screen<'_> {
         nearest_only: bool,
         host: &mut dyn LayoutHost,
         letters: Option<Fallback>,
-        backing: Option<f64>,
+        surface: Surface,
         play: impl FnOnce(&mut Screen<'_>) -> Result<T, String>,
     ) -> Result<T, String> {
         let doc = &p.compiled;
@@ -341,6 +369,10 @@ impl Screen<'_> {
                 .iter()
                 .filter_map(|(k, v)| Some((k.as_str(), v.as_str()?)))
                 .collect::<Vec<_>>();
+            let dark = scenario.theme.as_deref() == Some("dark");
+            let symbols = host
+                .symbols()
+                .map(|draws| move |name: &str| draws(name, dark));
             let environment = Environment::new(&strings, &[])
                 .map_err(reason)?
                 .with_translations(p.translations.clone())
@@ -349,8 +381,20 @@ impl Screen<'_> {
                 .with_pure_host(&mocks)
                 .with_fact_host(&Formats::OPCODES, Formats::system().as_ref())
                 .with_library_host(Formats::system().clone());
+            let environment = if let Some(draws) = &symbols {
+                environment.with_symbols(draws)
+            } else {
+                environment
+            };
             let environment = if simulate_mocks {
                 environment.with_source_host(&mocks)
+            } else {
+                environment
+            };
+            let environment = if let Some(colors) = &surface.palette {
+                environment
+                    .with_palette(colors.iter().map(|(name, rgba)| (name.as_str(), *rgba)))
+                    .map_err(reason)?
             } else {
                 environment
             };
@@ -370,10 +414,17 @@ impl Screen<'_> {
                 )
                 .map_err(reason)?
             };
+            let theme = if surface.palette.is_some() {
+                runtime.theme(dark)
+            } else {
+                Theme::standard(dark)
+            };
             let mut screen = Screen {
                 sites: &p.sites,
                 functions: &p.functions,
-                viewport: Viewport::new(doc, scenario, host, backing),
+                strings,
+                translations: &p.translations,
+                viewport: Viewport::new(doc, scenario, host, surface.scale, theme),
                 doc,
                 runtime,
                 events: vec![],
@@ -1592,14 +1643,34 @@ impl Screen<'_> {
             return Ok(None);
         }
         self.sync_control_page()?;
-        Ok(self.keyboard.as_ref().map(|controls| {
+        Ok(self.inspected_reach(index))
+    }
+    fn inspected_reach(&self, index: usize) -> Option<super::drive::Reach> {
+        self.keyboard.as_ref().map(|controls| {
             super::drive::drawn_reach(
                 self,
                 index,
                 |i| controls.page.inspected_frame(i as u32).unwrap_or_default(),
                 |_| {},
             )
-        }))
+        })
+    }
+    pub(super) fn drive_hit(&mut self, index: usize) -> Option<usize> {
+        let visible = self.inspected_reach(index)?.visible?;
+        let point = Point {
+            x: visible.x + visible.width / 2.,
+            y: visible.y + visible.height / 2.,
+        };
+        let scene = self.keyboard.as_mut()?.page.scene()?;
+        let hit = HitWalk::default().first(&scene.tree, scene.root, point, |hit| {
+            let target = &scene.targets[hit.instance as usize];
+            hit.instance as usize == index
+                || match target.control.kind {
+                    ControlKind::Field => !target.is_shut_field,
+                    _ => target.is_picker || target.control.interactive(),
+                }
+        })?;
+        Some(hit.instance as usize)
     }
     fn element(&mut self, id: &str) -> Result<Value, String> {
         let Some(i) = self.index(id) else {
@@ -1611,7 +1682,7 @@ impl Screen<'_> {
         let (frame, intersects) = self.viewport.bounds(i);
         let visible = self
             .transformed_reach(i)?
-            .map_or(intersects, |reach| reach.visible)
+            .map_or(intersects, |reach| reach.visible.is_some())
             && !self.ancestors(i).any(|n| self.hidden(n));
         let shown_text = |index| {
             if self.flag(index, PropKey::Hidden) {
@@ -1646,6 +1717,17 @@ impl Screen<'_> {
 pub(super) struct ScreenResolver<'a, 'b>(pub(super) std::cell::RefCell<&'a mut Screen<'b>>);
 
 impl Resolver for ScreenResolver<'_, '_> {
+    fn localize(
+        &self,
+        code: Vec<Instr>,
+        _: fn(Vec<Instr>) -> Result<Value, String>,
+    ) -> Result<Value, String> {
+        let screen = self.0.borrow();
+        let environment = Environment::new(&screen.strings, &[])
+            .map_err(reason)?
+            .with_translations(screen.translations.clone());
+        super::values::compute_in(code, environment)
+    }
     fn document_function(&self, name: &str) -> bool {
         self.0.borrow().function(name).is_some()
     }

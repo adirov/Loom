@@ -253,8 +253,9 @@ pub(crate) fn clip(channels: u32, rate: u32, frames: usize) -> LoomBridgeAnswer 
         |_| frames,
         || {
             let channels = channels as usize;
+            Clip::check_format(channels, rate, frames).ok()?;
             let mut samples = Vec::new();
-            let count = channels.checked_mul(frames).filter(|count| *count > 0)?;
+            let count = channels.checked_mul(frames)?;
             samples.try_reserve_exact(count).ok()?;
             Some(Sound {
                 channels,
@@ -504,9 +505,23 @@ mod tests {
         read(sound, 1, 1, Some(&mut part)).unwrap();
         assert_eq!(part, [6.0, 7.0]);
         assert_eq!(read(sound, 1, 3, Some(&mut part)), None);
-        for (channels, rate, frames) in [(0, 48_000, 4), (1, 48_000, 0), (2, 48_000, usize::MAX)] {
-            assert_ne!(clip(channels, rate, frames).state, DONE);
+        for (channels, rate, frames) in [
+            (0, 48_000, 4),
+            (3, 48_000, 4),
+            (1, 0, 4),
+            (1, 48_000, 0),
+            (1, 1, 89_479),
+            (1, 48_000, u32::MAX as usize),
+            (2, 48_000, usize::MAX),
+        ] {
+            assert_ne!(
+                clip(channels, rate, frames).state,
+                DONE,
+                "{channels} {rate} {frames}"
+            );
         }
+        #[cfg(target_pointer_width = "64")]
+        assert_ne!(clip(1, 48_000, u32::MAX as usize + 1).state, DONE);
     }
 
     #[test]

@@ -188,7 +188,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn native_text_morphs_do_not_drive_a_second_frame_clock() {
+    fn native_text_morphs_and_counters_do_not_drive_a_second_frame_clock() {
         let mut page = PageLayout::default();
         for text in ["Connecting", "Chats"] {
             page.text_morphs.update(7, text.into(), None, [0., 0., 0., 1.]);
@@ -201,6 +201,9 @@ mod tests {
         page.counters.update(8, "9");
         page.counters.update(8, "10");
         page.counters.tick(Stage::at(0.));
+        assert!(!page.content_moving());
+        assert!(page.content_cleanup().is_some_and(|end| end > 0. && end < 1.));
+        page.set_native_loops(false);
         assert!(page.content_moving());
         page.counters.tick(Stage::at(1.));
         page.text_morphs.tick(Stage::at(1.));

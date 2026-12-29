@@ -48,7 +48,7 @@ impl Session<'_> {
         if let Some(positions) = &mut self.frame.edit_positions {
             for op in ops {
                 match *op {
-                    AppliedOp::Insert(i) | AppliedOp::Remove(i) => positions.push(i),
+                    AppliedOp::Replace(i) | AppliedOp::Insert(i) | AppliedOp::Remove(i) => positions.push(i),
                     AppliedOp::Move { from, to } => positions.extend([from, to]),
                     _ => { positions.clear(); break; }
                 }
@@ -90,7 +90,7 @@ struct TrackedRow {
     dirty: bool,
 }
 
-fn reads_local(doc: &Document<'_>, value: PropertyValue, local: usize) -> Result<bool> {
+pub(super) fn reads_local(doc: &Document<'_>, value: PropertyValue, local: usize) -> Result<bool> {
     let PropertyValue::Expression(expr) = value else {
         return Ok(false);
     };
@@ -178,61 +178,87 @@ fn is_prev_field_neq(doc: &Document<'_>, item_local: u8, value: PropertyValue, s
     )
 }
 
-fn actions_read_slot(doc: &Document<'_>, slot: SlotId) -> Result<bool> {
-    let scan_args = |args: TableRange| -> Result<bool> {
-        let list = args
-            .slice(&doc.program.arguments)
-            .ok_or(Error::InvalidReference)?;
-        for &expr in list {
-            if expr_reads_slot(doc, expr, slot)? {
-                return Ok(true);
-            }
+fn op_reads(doc: &Document<'_>, op: &ActionOp, slot: Option<SlotId>, reads: impl Fn(ExprId) -> Result<bool>) -> Result<bool> {
+    let arguments = |args: TableRange| -> Result<bool> {
+        for &expr in args.slice(&doc.program.arguments).ok_or(Error::InvalidReference)? {
+            if reads(expr)? { return Ok(true); }
         }
         Ok(false)
     };
+    match *op {
+        ActionOp::Set(s, expr) | ActionOp::Append(s, expr) | ActionOp::Remove(s, expr) => {
+            Ok(Some(s) == slot || reads(expr)?)
+        }
+        ActionOp::SetField(s, idx, _, expr) | ActionOp::SetIndex(s, idx, expr) => {
+            Ok(Some(s) == slot || reads(idx)? || reads(expr)?)
+        }
+        ActionOp::Timer(_, delay, key, _, _) => Ok(reads(delay)? || key.map(reads).transpose()?.unwrap_or(false)),
+        ActionOp::CancelTimer(expr) | ActionOp::SetLocal(_, expr)
+        | ActionOp::Bind(expr) | ActionOp::If(expr, _, _) => reads(expr),
+        ActionOp::AwaitHost(ref call, _) | ActionOp::Host(ref call) => arguments(call.arguments),
+        ActionOp::AwaitGroup(_, branches, _) => {
+            for call in branches.slice(&doc.program.branches).ok_or(Error::InvalidReference)? {
+                if arguments(call.arguments)? { return Ok(true); }
+            }
+            Ok(false)
+        }
+        ActionOp::Emit(_, args) => arguments(args),
+        ActionOp::Toggle(s) => Ok(Some(s) == slot),
+        ActionOp::Animate(..) | ActionOp::Jump(_) => Ok(false),
+    }
+}
+
+fn actions_read_slot(doc: &Document<'_>, slot: SlotId) -> Result<bool> {
     for op in &doc.program.operations {
-        let touches = match *op {
-            ActionOp::Set(s, expr) | ActionOp::Append(s, expr) | ActionOp::Remove(s, expr) => {
-                s == slot || expr_reads_slot(doc, expr, slot)?
-            }
-            ActionOp::SetField(s, idx, _, expr) | ActionOp::SetIndex(s, idx, expr) => {
-                s == slot
-                    || expr_reads_slot(doc, idx, slot)?
-                    || expr_reads_slot(doc, expr, slot)?
-            }
-            ActionOp::Timer(_, delay, key, _, _) => {
-                expr_reads_slot(doc, delay, slot)?
-                    || key.is_some_and(|e| expr_reads_slot(doc, e, slot).unwrap_or(true))
-            }
-            ActionOp::CancelTimer(expr)
-            | ActionOp::SetLocal(_, expr)
-            | ActionOp::Bind(expr)
-            | ActionOp::If(expr, _, _) => expr_reads_slot(doc, expr, slot)?,
-            ActionOp::AwaitHost(ref call, _) | ActionOp::Host(ref call) => {
-                scan_args(call.arguments)?
-            }
-            ActionOp::AwaitGroup(_, branches, _) => {
-                let calls = branches
-                    .slice(&doc.program.branches)
-                    .ok_or(Error::InvalidReference)?;
-                let mut found = false;
-                for call in calls {
-                    if scan_args(call.arguments)? {
-                        found = true;
-                        break;
+        if op_reads(doc, op, Some(slot), |expr| expr_reads_slot(doc, expr, slot))? { return Ok(true); }
+    }
+    Ok(false)
+}
+
+fn action_reads_index(doc: &Document<'_>, root: ActionId, index: usize) -> Result<bool> {
+    let reads = |x| reads_local(doc, PropertyValue::Expression(x), index);
+    let mut visited = std::collections::HashSet::new();
+    let mut actions = vec![root];
+    let mut blocks = Vec::new();
+    while let Some(id) = actions.pop() {
+        if !visited.insert(id) { continue; }
+        blocks.push(doc.program.actions.get(id.0 as usize).ok_or(Error::InvalidReference)?.ops);
+        while let Some(block) = blocks.pop() {
+            for op in block.slice(&doc.program.operations).ok_or(Error::InvalidReference)? {
+                if op_reads(doc, op, None, reads)? { return Ok(true); }
+                match *op {
+                    ActionOp::SetLocal(at, _) if at as usize == index => return Ok(true),
+                    ActionOp::Animate(_, body) | ActionOp::Timer(_, _, _, _, body) => blocks.push(body),
+                    ActionOp::If(_, yes, no) => blocks.extend([yes, no]),
+                    ActionOp::AwaitHost(_, site) | ActionOp::AwaitGroup(_, _, site) => {
+                        if site.timeout.map(reads).transpose()?.unwrap_or(false) { return Ok(true); }
+                        actions.extend(site.resume);
+                        actions.extend(site.on_error);
                     }
+                    ActionOp::Jump(next) => actions.push(next),
+                    _ => (),
                 }
-                found
             }
-            ActionOp::Emit(_, args) => scan_args(args)?,
-            ActionOp::Toggle(s) => s == slot,
-            ActionOp::Animate(..) | ActionOp::Jump(_) => false,
-        };
-        if touches {
-            return Ok(true);
         }
     }
     Ok(false)
+}
+
+impl Session<'_> {
+    pub fn row_reads_index(&self, node: u32, actions: bool) -> Result<bool> {
+        let doc = &self.document;
+        let root = NodeId(node);
+        let index = doc.tree.node(root).ok_or(Error::InvalidReference)?.locals as usize + 1;
+        Ok(doc.tree.finds(root, |child| {
+            child.properties.slice(&doc.tree.properties).is_none_or(|props| props.iter().any(|prop| {
+                match prop.value {
+                    PropertyValue::Action(id) if actions => action_reads_index(doc, id, index).unwrap_or(true),
+                    value @ PropertyValue::Expression(_) if !actions => reads_local(doc, value, index).unwrap_or(true),
+                    _ => false,
+                }
+            }))
+        }))
+    }
 }
 
 fn expr_reads_slot(doc: &Document<'_>, expr: ExprId, slot: SlotId) -> Result<bool> {
@@ -1944,89 +1970,108 @@ impl Session<'_> {
 
             let row_reads = self.document.row_reads();
             let written_slot_bit = patched_reads::slot_bit(slot);
+            let motion_overridden = row_reads
+                .motion_math_fns
+                .iter()
+                .any(|&f| !self.hosts.is_standard_pure_math(&self.document, f));
             let item_local = node.locals;
 
             let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let mut turn = Turn {
-                    ids,
-                    windows: inner_windows,
-                    budget: build_budget,
-                    animation_ms: 0,
-                    action_steps: 0,
-                    handler_depth: 0,
-                    exclusive: None,
-                    prior: None,
-                    target: None,
-                    before: None,
-                    patched: None,
-                    doc: &self.document,
-                    hosts: &self.hosts,
-                    trust: self.trust,
-                    state: &mut self.frame,
+                let mut patched_buf = patched_reads::PatchedRow::new(
+                    0,
+                    0,
+                    written_slot_bit,
+                    motion_overridden,
+                    std::mem::take(&mut kept_new),
+                );
+                let (next_id, recycled, res) = {
+                    let mut patched_slot = Some(&mut patched_buf);
+                    let mut turn = Turn {
+                        ids,
+                        windows: inner_windows,
+                        budget: build_budget,
+                        animation_ms: 0,
+                        action_steps: 0,
+                        handler_depth: 0,
+                        exclusive: None,
+                        prior: None,
+                        target: None,
+                        before: None,
+                        patched: None,
+                        doc: &self.document,
+                        hosts: &self.hosts,
+                        trust: self.trust,
+                        state: &mut self.frame,
+                    };
+                    let res = (|| -> Result<()> {
+                        for &t_idx in &patched_indices {
+                            let start = turn.state.instances.len() as u32;
+                            let row_meta = &tracked[t_idx];
+                            let before_item = turn.state.instances[row_meta.old_start as usize]
+                                .locals
+                                .slice(&turn.state.locals)
+                                .and_then(|s| s.get(item_local as usize).copied());
+                            let after_item = if let Value::List(new_range) = new_list {
+                                turn.values()
+                                    .list(new_range)
+                                    .ok()
+                                    .and_then(|s| s.get(row_meta.cur_idx).copied())
+                            } else {
+                                None
+                            };
+                            let ord_shifted = row_meta.cur_idx != row_meta.old_idx;
+                            let can_patch = item_local < 64 && (!ord_shifted || item_local < 63);
+                            if can_patch
+                                && let (Some(before_item), Some(after_item)) =
+                                    (before_item, after_item)
+                                && let Some(buf) = patched_slot.as_deref_mut()
+                            {
+                                buf.reset(
+                                    row_meta.old_start,
+                                    row_meta.old_end,
+                                    written_slot_bit,
+                                );
+                                if let Some((any_diff, ws, wl)) =
+                                    patched_reads::diff_record_fields_into(
+                                        row_reads,
+                                        turn.values(),
+                                        before_item,
+                                        after_item,
+                                        buf,
+                                    )?
+                                {
+                                    if any_diff {
+                                        buf.set_field(item_local as usize, (ws, wl));
+                                    }
+                                    if ord_shifted {
+                                        buf.set_whole(item_local as usize + 1);
+                                    }
+                                    turn.patched = patched_slot.take().map(|b| (row_reads, b));
+                                }
+                            }
+                            let row_res = turn.add_rows(
+                                list_instance,
+                                node,
+                                new_list,
+                                &mut scope,
+                                depth,
+                                std::iter::once(row_meta.cur_idx as u32),
+                            );
+                            if let Some((_, buf)) = turn.patched.take() {
+                                patched_slot = Some(buf);
+                            }
+                            row_res?;
+                            new_ranges.push(start..turn.state.instances.len() as u32);
+                        }
+                        turn.budget.check_time()?;
+                        Ok(())
+                    })();
+                    turn.budget.swap_calls_with(&mut self.calls);
+                    let next_id = turn.ids.next();
+                    let recycled = turn.ids.recycle();
+                    (next_id, recycled, res)
                 };
-                let res = (|| -> Result<()> {
-                    for &t_idx in &patched_indices {
-                        let start = turn.state.instances.len() as u32;
-                        let row_meta = &tracked[t_idx];
-                        let before_item = turn.state.instances[row_meta.old_start as usize]
-                            .locals
-                            .slice(&turn.state.locals)
-                            .and_then(|s| s.get(item_local as usize).copied());
-                        let after_item = if let Value::List(new_range) = new_list {
-                            turn.values()
-                                .list(new_range)
-                                .ok()
-                                .and_then(|s| s.get(row_meta.cur_idx).copied())
-                        } else {
-                            None
-                        };
-                        let ord_shifted = row_meta.cur_idx != row_meta.old_idx;
-                        let can_patch = item_local < 64 && (!ord_shifted || item_local < 63);
-                        if can_patch
-                            && let (Some(before_item), Some(after_item)) = (before_item, after_item)
-                            && let Some(changed_fields) = patched_reads::diff_record_fields(
-                                turn.values(),
-                                before_item,
-                                after_item,
-                                row_reads,
-                            )?
-                        {
-                            turn.patched = Some(patched_reads::PatchedRow {
-                                reads: row_reads,
-                                old_start: row_meta.old_start,
-                                old_end: row_meta.old_end,
-                                written_slot_bit,
-                                alias_mask: 1u64 << item_local,
-                                changed_locals: if ord_shifted {
-                                    1u64 << (item_local + 1)
-                                } else {
-                                    0
-                                },
-                                changed_fields,
-                                after_item,
-                                kept_new: std::mem::take(&mut kept_new),
-                            });
-                        }
-                        let row_res = turn.add_rows(
-                            list_instance,
-                            node,
-                            new_list,
-                            &mut scope,
-                            depth,
-                            std::iter::once(row_meta.cur_idx as u32),
-                        );
-                        if let Some(p) = turn.patched.take() {
-                            kept_new = p.kept_new;
-                        }
-                        row_res?;
-                        new_ranges.push(start..turn.state.instances.len() as u32);
-                    }
-                    turn.budget.check_time()?;
-                    Ok(())
-                })();
-                turn.budget.swap_calls_with(&mut self.calls);
-                let next_id = turn.ids.next();
-                let recycled = turn.ids.recycle();
+                kept_new = patched_buf.kept_new;
                 res.map(|()| (next_id, recycled))
             }))
             .unwrap_or(Err(Error::PageFault));
@@ -2630,6 +2675,32 @@ mod tests {
             root: scroll,
             meta: Default::default(),
         }
+    }
+
+    #[test]
+    fn changed_ordinals_reach_actions_in_nested_blocks_and_continuations() {
+        use crate::document::{Action, Continuation};
+        let mut doc = list_doc(false);
+        let span = |start| TableRange { start, count: 1 };
+        let root = ActionId(0);
+        let next = ActionId(1);
+        doc.program.actions.extend([root, next].map(|id| Action { ops: span(id.0), exclusive: false }));
+        let site = Continuation {
+            timeout: None, result_local: None, resume: Some(root), error_local: None, on_error: Some(next),
+        };
+        doc.program.operations = vec![
+            ActionOp::AwaitGroup(false, TableRange::default(), site),
+            ActionOp::Animate(0, span(2)),
+            ActionOp::If(ExprId(2), span(3), span(4)),
+            ActionOp::Jump(root),
+            ActionOp::Bind(ExprId(2)),
+        ];
+        assert!(!action_reads_index(&doc, root, 1).unwrap());
+        doc.program.operations[4] = ActionOp::Bind(ExprId(4));
+        assert!(action_reads_index(&doc, root, 1).unwrap());
+        assert!(!action_reads_index(&doc, root, 2).unwrap());
+        doc.program.operations[4] = ActionOp::SetLocal(2, ExprId(2));
+        assert!(action_reads_index(&doc, root, 2).unwrap());
     }
 
     fn run_equivalence(cross_row: bool) {

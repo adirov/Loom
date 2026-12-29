@@ -4,24 +4,14 @@ import LoomCore
 import XCTest
 
 final class ComponentCallActionScopeTests: XCTestCase {
-    private final class Sink: LoomRuntimeDelegate {
-        var events: [(String, [Value])] = []
-        func loomRuntime(_ runtime: LoomRuntime, emitted name: String, args: [Value]) { events.append((name, args)) }
-        func loomRuntimeNeedsFlush(_ runtime: LoomRuntime) {}
-    }
-
     private func run(_ source: String, id: String, kind: (Element) -> Int32?, arguments: [Value]) throws -> [(String, [Value])] {
         let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let sink = Sink()
-        let rt = LoomRuntime(document: doc)
-        rt.delegate = sink
-        _ = rt.flush()
-        var target: Element?
-        rt.root.forEachDescendant { if target == nil, $0.style.id == id { target = $0 } }
-        let element = try XCTUnwrap(target)
-        rt.perform(action: try XCTUnwrap(kind(element)), on: element, arguments: arguments)
-        _ = rt.flush()
-        return sink.events
+        let page = LoomTestPage(document: doc)
+        var events: [(String, [Value])] = []
+        page.onEmit = { events.append(($0, $1)) }
+        let element = try XCTUnwrap(page.element(id))
+        page.perform(action: try XCTUnwrap(kind(element)), on: element, arguments: arguments)
+        return events
     }
 
     private let component = """
@@ -110,14 +100,11 @@ final class ComponentCallActionScopeTests: XCTestCase {
     }
 
     func testJointOnComponentCallKeepsTheComponentsOwnJointArguments() throws {
-        let runtime = try loomRuntime("""
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("""
         component Box(anchor) { Rect().frame(width: 4, height: 4).body(.dynamic).joint(anchor, kind: .rope) }
         VStack { Box("a").joint("b").id("box") }
-        """)
-        _ = runtime.flush()
-        var box: Element?
-        runtime.root.forEachDescendant { if $0.style.id == "box" { box = $0 } }
-        let joints = try XCTUnwrap(box?.style.joint.asList)
+        """))
+        let joints = try XCTUnwrap(runtime.element("box")?.style.joint.asList)
         let targets = joints.compactMap { joint -> String? in
             guard case let .record(fields) = joint else { return nil }
             return fields["to"]?.asString
@@ -151,11 +138,8 @@ final class ComponentCallActionScopeTests: XCTestCase {
             let document = try LoomCompiler.compile("\(header)\nstate chosen = \"\"\nVStack { \(call) }", modules: { path, _ in
                 LoomModuleSource(id: path, text: try XCTUnwrap(modules[path]))
             })
-            let runtime = LoomRuntime(document: document)
-            _ = runtime.flush()
-            var button: Element?
-            runtime.root.forEachDescendant { if $0.style.id == "pick" { button = $0 } }
-            let element = try XCTUnwrap(button)
+            let runtime = LoomTestPage(document: document)
+            let element = try XCTUnwrap(runtime.element("pick"))
             runtime.perform(action: try XCTUnwrap(element.style.onTap), on: element)
             XCTAssertEqual(runtime.value(of: "chosen"), .string("A"), header)
         }
@@ -175,14 +159,14 @@ final class ComponentCallActionScopeTests: XCTestCase {
         }
         let source = clear + local + "\n" + imported + "\nVStack { Screen(); parts.Screen(); Caption() }"
         let document = try LoomCompiler.compile(source, prelude: prelude, modules: modules)
-        XCTAssertEqual(LoomRuntime(document: document).root.children.map(\.style.text), ["local", "imported", "caption"])
+        XCTAssertEqual(LoomTestPage(document: document).root.children.map(\.style.text), ["local", "imported", "caption"])
         for body in ["Screen()", local + "\nFillScreen()", imported + "\nparts.Panel()"] {
             XCTAssertThrowsError(try LoomCompiler.compile(clear + body, prelude: prelude, modules: modules)) { error in
                 XCTAssertTrue(String(describing: error).contains("paints .background"), "\(error)")
             }
         }
         let original = try LoomCompiler.compile("Screen()", prelude: prelude)
-        XCTAssertEqual(LoomRuntime(document: original).root.style.text, "default")
+        XCTAssertEqual(LoomTestPage(document: original).root.style.text, "default")
     }
 
     func testDuplicateDocumentComponentsAreRejectedButPreludeOverridesStillWork() throws {
@@ -205,8 +189,8 @@ final class ComponentCallActionScopeTests: XCTestCase {
         }
         let prelude = try LoomCompiler.PreparedPrelude(components)
         let document = try LoomCompiler.compile("Header()", prelude: prelude)
-        XCTAssertEqual(LoomRuntime(document: document).root.style.text, "Second")
+        XCTAssertEqual(LoomTestPage(document: document).root.style.text, "Second")
         let local = try LoomCompiler.compile(#"component Header { Text("Local") }; Header()"#, prelude: prelude)
-        XCTAssertEqual(LoomRuntime(document: local).root.style.text, "Local")
+        XCTAssertEqual(LoomTestPage(document: local).root.style.text, "Local")
     }
 }

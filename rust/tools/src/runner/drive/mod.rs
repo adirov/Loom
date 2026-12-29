@@ -4,6 +4,7 @@ pub mod inspector;
 mod query;
 mod record;
 mod report;
+mod theme;
 mod tree;
 pub(super) mod validation;
 use super::{
@@ -55,11 +56,26 @@ impl From<InspectionError> for String {
     }
 }
 
+pub(crate) fn scale(args: &Arguments<'_>) -> Result<Option<f64>, String> {
+    let Some(value) = args.values.get("--scale") else {
+        return Ok(None);
+    };
+    let scale = parse_double(value)
+        .filter(|s| s.is_finite())
+        .ok_or("--scale needs 1 numbers")?;
+    if !(0.5..=4.).contains(&scale) {
+        return Err("--scale must be 0.5...4".into());
+    }
+    Ok(Some(scale))
+}
+
 fn open<T>(
     file: &Path,
     env: &Environment,
     case: &str,
     mut setup: Record,
+    scale: Option<f64>,
+    theme: Option<&str>,
     run: impl FnOnce(&mut Screen<'_>, &Scenario) -> Result<T, String>,
 ) -> Result<T, String> {
     with_prepared(file, env, |prepared, scenarios| {
@@ -76,7 +92,11 @@ fn open<T>(
         setup.remove("motion");
         scenario.apply(&setup)?;
         scenario.validate(&prepared.compiled, prepared.registry)?;
-        Screen::run(prepared, &scenario, |screen| {
+        let palette = theme
+            .map(|value| theme::load(value, &mut scenario))
+            .transpose()?;
+        let surface = super::screen::Surface { scale, palette };
+        Screen::run_on(prepared, &scenario, false, surface, |screen| {
             for action in &scenario.actions {
                 screen.action(action)?
             }
@@ -411,7 +431,7 @@ pub(super) fn inspected_rows(
         if !clips.is_empty() {
             fields.set("clippedBy", Value::list(clips))
         }
-        fields.set("visible", Value::Bool(reach.visible && !hidden));
+        fields.set("visible", Value::Bool(reach.visible.is_some() && !hidden));
         if !meets(frame.x, frame.width, bounds.width)
             || !meets(frame.y, frame.height, bounds.height)
         {
@@ -490,7 +510,7 @@ pub(super) fn inspected_rows(
 }
 pub(super) struct Reach {
     pub frame: Frame,
-    pub visible: bool,
+    pub visible: Option<Frame>,
     pub clipped_by: Option<(usize, bool)>,
 }
 
@@ -523,7 +543,7 @@ pub(super) fn drawn_reach(
     }
     Reach {
         frame,
-        visible: visible.is_some(),
+        visible,
         clipped_by,
     }
 }
@@ -570,7 +590,12 @@ fn missing(screen: &Screen<'_>, scenario: &Scenario) -> Value {
     )
 }
 
-fn target(screen: &Screen<'_>, rows: &[Row], request: &Value, key: &str) -> Result<usize, String> {
+fn target(
+    screen: &mut Screen<'_>,
+    rows: &[Row],
+    request: &Value,
+    key: &str,
+) -> Result<usize, String> {
     let path = request
         .string(key)
         .filter(|s| s.starts_with("@0"))
@@ -598,21 +623,11 @@ fn target(screen: &Screen<'_>, rows: &[Row], request: &Value, key: &str) -> Resu
     {
         return Err("busy".into());
     }
-    let (frame, _) = screen.viewport.bounds(row.index);
-    for r in rows.iter().rev().take_while(|r| r.index != row.index) {
-        if r.fields.field("tappable").is_truthy()
-            && r.fields.field("visible").is_truthy()
-            && screen.parent(r.index) == screen.parent(row.index)
-        {
-            let (above, _) = screen.viewport.bounds(r.index);
-            if above.x <= frame.x
-                && above.y <= frame.y
-                && above.x + above.width >= frame.x + frame.width
-                && above.y + above.height >= frame.y + frame.height
-            {
-                return Err("covered by another element".into());
-            }
-        }
+    if !screen
+        .drive_hit(row.index)
+        .is_some_and(|hit| screen.ancestors(hit).any(|ancestor| ancestor == row.index))
+    {
+        return Err("covered by another element".into());
     }
     Ok(row.index)
 }
@@ -692,13 +707,25 @@ pub fn serve(
     file: &Path,
     env: &Environment,
     case: &str,
+    input: impl BufRead,
+    output: impl Write,
+) -> Result<(), String> {
+    serve_desktop(file, env, case, None, None, input, output)
+}
+
+pub(crate) fn serve_desktop(
+    file: &Path,
+    env: &Environment,
+    case: &str,
+    scale: Option<f64>,
+    theme: Option<&str>,
     mut input: impl BufRead,
     mut output: impl Write,
 ) -> Result<(), String> {
     let setup = read(&mut input)?
         .and_then(|s| s.as_record().cloned())
         .unwrap_or_else(Record::empty);
-    open(file, env, case, setup, |screen, scenario| {
+    open(file, env, case, setup, scale, theme, |screen, scenario| {
         let missing = missing(screen, scenario);
         let mut previous = state(screen)?;
         let mut calls = screen.calls.len();

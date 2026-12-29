@@ -9,7 +9,6 @@ public struct MetalGlassSpring: Hashable, Sendable {
     public static let drop = MetalGlassSpring(response: 0.2378, dampingFraction: 1.049)
     public static let move = MetalGlassSpring(response: 0.3397, dampingFraction: 1.030)
     public static let flexPress = MetalGlassSpring(response: 0.235, dampingFraction: 0.644)
-    public static let platterPress = MetalGlassSpring(response: 0.13, dampingFraction: 0.56)
     public static let glowRelease = MetalGlassSpring(response: 0.50, dampingFraction: 0.98)
 
     public static func flex(width w: Double) -> MetalGlassSpring {

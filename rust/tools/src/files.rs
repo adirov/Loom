@@ -15,6 +15,21 @@ pub(crate) fn shown_path(path: &str) -> &str {
     short.unwrap_or(path)
 }
 
+pub(crate) fn report_path(path: PathBuf) -> PathBuf {
+    if cfg!(target_os = "macos")
+        && let Some(text) = path.to_str()
+    {
+        let short = shown_path(text);
+        if !short.is_ascii() {
+            return loom_strings::macos_file_name(short).into();
+        }
+        if short != text {
+            return short.into();
+        }
+    }
+    path
+}
+
 #[test]
 fn path_aliases_match_whole_directory_names() {
     for path in ["/tmp", "/var/folders/a", "/etc/example"] {
@@ -358,6 +373,35 @@ fn checking_one_id_keeps_the_same_module_and_sidecar_rules() {
     }
     assert_eq!(screens(&root, true).len(), 2);
     fs::remove_dir_all(root).unwrap();
+}
+
+pub(crate) fn entry_path(path: &Path) -> std::io::Result<PathBuf> {
+    if path.is_symlink()
+        && path.is_file()
+        && let Some(name) = path.file_name()
+    {
+        return Ok(path.with_file_name(".").canonicalize()?.join(name));
+    }
+    path.canonicalize()
+}
+
+pub(crate) fn named_screen(root: Option<&Path>, raw: &str) -> Option<PathBuf> {
+    let path = Path::new(raw);
+    let input = if cfg!(target_os = "macos")
+        && path.is_absolute()
+        && path.components().any(|part| part == Component::ParentDir)
+    {
+        path.canonicalize().or_else(|_| absolute(path))
+    } else {
+        absolute(path)
+    };
+    if let Ok(file) = input
+        && file.exists()
+    {
+        return Some(report_path(file));
+    }
+    let screens = matching_screens(root?, false, Some(raw));
+    entry_path(screens.get(raw)?).ok()
 }
 
 pub fn screen(root: Option<&Path>, raw: &str) -> Option<PathBuf> {

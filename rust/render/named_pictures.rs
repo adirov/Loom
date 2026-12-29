@@ -16,7 +16,7 @@ use loom_render::{
     stand_in::StandIn,
 };
 use safer_ffi::prelude::*;
-use std::{cell::Cell, collections::{HashMap, HashSet}, rc::Rc};
+use std::{cell::{Cell, RefCell}, collections::{HashMap, HashSet}, rc::Rc};
 
 #[derive_ReprC]
 #[repr(C)]
@@ -220,11 +220,13 @@ struct Hold {
     origin: Origin,
 }
 
+pub type StandIns = Rc<RefCell<HashSet<String>>>;
+
 #[derive(Default)]
 pub struct NamedPictures {
     session: u64,
     pub proof_appearance: Option<bool>,
-    pub stands_in: bool,
+    pub stands_in: Option<StandIns>,
     catalog: std::collections::HashMap<(bool, String), HostPicture>,
     symbols: HashMap<SymbolKey, Symbol>,
     origin: Origin,
@@ -576,11 +578,16 @@ impl NamedPictures {
         still::image_rgba(self.plain(name)?.id)
     }
 
-    pub(crate) fn texture(&mut self, name: &str, [width, height]: [f64; 2], scale: f64) -> Option<(u32, u32)> {
+    pub(crate) fn texture(&mut self, name: &str, [width, height]: [f64; 2], scale: f64, accent: u32) -> Option<(u32, u32)> {
         let hosted = Some(self.slot(name, "fill", width, height, scale, 0., 0)).filter(|image| image.id != 0);
-        let image = hosted.or_else(|| self.plain(name));
+        let mut image = hosted.or_else(|| self.plain(name));
         if image.is_none() {
-            self.missing.insert(name.to_owned());
+            if self.stands_in.is_some() {
+                self.report(name);
+                image = self.dot(Size { width, height }, scale, accent);
+            } else {
+                self.missing.insert(name.to_owned());
+            }
         }
         image.map(|HostPicture { id, .. }| {
             super::loom_image_keep(id, 0);
@@ -646,10 +653,24 @@ impl NamedPictures {
             return None;
         }
         let Frame { width, height, .. } = request.shape.frame;
-        let dot = StandIn::dot(Size { width, height }, scale, request.accent_rgba)?;
+        self.dot(Size { width, height }, scale, request.accent_rgba)
+    }
+
+    fn dot(&mut self, size: Size, scale: f64, color: u32) -> Option<HostPicture> {
+        let dot = StandIn::dot(size, scale, color)?;
         let made = still::loom_image_derive(dot.bgra.as_slice().into(), dot.width);
         self.owned.push(made);
-        Some(HostPicture { id: made.id, ticket: made.ticket, width, height, ..Default::default() })
+        Some(HostPicture { id: made.id, ticket: made.ticket, width: size.width, height: size.height, ..Default::default() })
+    }
+
+    fn report(&mut self, name: &str) {
+        let is_new = match &self.stands_in {
+            Some(names) => names.borrow_mut().insert(name.to_owned()),
+            None => self.reported.insert(name.to_owned()),
+        };
+        if is_new {
+            eprintln!("missing picture {name:?}");
+        }
     }
 
     fn resolve(
@@ -748,13 +769,13 @@ impl NamedPictures {
         }
         if image.id == 0 {
             let name = request.name.as_ref();
-            if !self.stands_in {
+            if self.stands_in.is_none() {
                 self.missing.insert(name.to_owned());
             }
-            if (self.stands_in || self.proof_appearance.is_none()) && self.reported.insert(name.to_owned()) {
-                eprintln!("missing picture {name:?}");
+            if self.stands_in.is_some() || self.proof_appearance.is_none() {
+                self.report(name);
             }
-            if self.stands_in {
+            if self.stands_in.is_some() {
                 let Some(dot) = source.and_then(|source| self.stand_in(request, scale, source)) else {
                     return Ok(None);
                 };
@@ -916,11 +937,26 @@ mod tests {
         for (key, id) in [("preview", 1), ("\x1f4069000000000000x4046800000000000\x1fpreview", 2)] {
             pictures.catalog.insert((false, key.into()), HostPicture { id, ..Default::default() });
         }
-        assert_eq!(pictures.texture("preview", [200., 45.], 2.).unwrap().0, 2);
-        assert_eq!(pictures.texture("preview", [200., 60.], 2.).unwrap().0, 1);
+        assert_eq!(pictures.texture("preview", [200., 45.], 2., 0).unwrap().0, 2);
+        assert_eq!(pictures.texture("preview", [200., 60.], 2., 0).unwrap().0, 1);
         assert!(pictures.missing.is_empty());
-        assert_eq!(pictures.texture("nowhere", [200., 60.], 2.), None);
+        assert_eq!(pictures.texture("nowhere", [200., 60.], 2., 0), None);
         assert_eq!(pictures.missing.first().unwrap(), "nowhere");
+    }
+
+    #[test]
+    fn a_texture_of_a_shot_gets_a_dot_for_a_missing_picture_and_names_it_once() {
+        let _guard = super::super::tests::exclusive();
+        let names = StandIns::default();
+        for _ in 0..2 {
+            let mut pictures = NamedPictures::default();
+            pictures.proof_appearance = Some(false);
+            pictures.stands_in = Some(names.clone());
+            let (dot, _) = pictures.texture("nowhere", [20., 6.], 2., 0x2481ccff).unwrap();
+            assert_eq!(still::image_rgba(dot).map(|(width, height, _)| [width, height]), Some([40, 12]));
+            assert!(pictures.missing.is_empty() && pictures.reported.is_empty());
+        }
+        assert_eq!(names.borrow().iter().collect::<Vec<_>>(), ["nowhere"]);
     }
 
     #[test]

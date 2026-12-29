@@ -122,11 +122,12 @@ fn repeats(command: &Command) -> bool {
     }
 }
 
-fn extras(batch: &Batch<'_>) -> [usize; 11] {
+fn extras(batch: &Batch<'_>) -> [usize; 12] {
     [
         batch.sources.len(),
         batch.arrivals.len(),
         batch.exit_media.len(),
+        batch.exit_blurs.len(),
         batch.exit_drops.len(),
         batch.exit_alphas.len(),
         batch.lenses.len(),

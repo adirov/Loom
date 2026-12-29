@@ -66,13 +66,25 @@ impl PageLayout {
         self.overscan.map(|over| (over.scroll, over.sides()))
     }
 
+    fn paint_margins(&self, scroll: Option<u32>) -> [f64; 2] {
+        self.overscan.filter(|over| Some(over.scroll) == scroll).map_or([0.; 2], Overscan::sides)
+    }
+
+    pub fn paint_rows(&self, list: u32, viewport: Size) -> Option<std::ops::Range<u32>> {
+        let mut seen = self.window(list, viewport)?;
+        let [above, below] = self.paint_margins(seen.scroll);
+        seen.top -= above;
+        seen.length += above + below;
+        Some(self.shown_rows(list, &seen))
+    }
+
     pub(crate) fn is_near_view(&self, e: u32, viewport: Size) -> bool {
         let tree = &self.layout.tree;
         let mut at = e;
         while at != NIL {
             let rows = tree.n(at).parent;
             if rows != NIL && tree.is_lazy(rows) && let Some(seen) = self.window(rows, viewport) {
-                let [above, below] = self.overscan.filter(|over| seen.scroll == Some(over.scroll)).map_or([0.; 2], |over| over.sides());
+                let [above, below] = self.paint_margins(seen.scroll);
                 let row = tree.n(at).row as usize;
                 let offsets = &tree.rows(rows).offsets;
                 let next = offsets.get(row + 1).copied().unwrap_or(f64::INFINITY);
@@ -97,7 +109,7 @@ impl PageLayout {
     }
 
     pub fn slides_freely(&self, session: &Session<'_>, scroll: u32, viewport: Size) -> Option<(Vec<u32>, [f64; 2])> {
-        let sides = self.overscan.filter(|over| over.scroll == scroll).map_or([0.; 2], Overscan::sides);
+        let sides = self.paint_margins(Some(scroll));
         let tree = &self.layout.tree;
         let offset = tree.offset(scroll).y;
         let left = tree.max_offset(scroll) - offset;
@@ -148,37 +160,48 @@ impl PageLayout {
     }
 
     pub fn can_follow_row_moves(&self, list: u32) -> bool {
-        self.is_left_out(list, true) || !self.layout.tree.is_lazy(list) || self.window(list, Size::default()).is_some_and(|w| !w.across && w.scroll.is_some())
+        self.is_left_out(list, true) || !self.layout.tree.is_lazy(list) || self.window(list, Size::default()).is_some_and(|w| w.scroll.is_some())
     }
 
-    fn rows_span(&self, e: u32) -> Option<(f64, f64)> {
+    fn rows_span(&self, e: u32, across: bool) -> Option<(f64, f64)> {
         let node = self.layout.tree.n(e);
         if !node.kind.transparent() {
             let frame = self.frame_in_page(e);
-            return Some((frame.y, frame.y + frame.height));
+            return Some(if across { (frame.x, frame.x + frame.width) } else { (frame.y, frame.y + frame.height) });
         }
-        self.layout.tree.children(e).iter().filter_map(|&kid| self.rows_span(kid)).reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+        self.layout.tree.children(e).iter().filter_map(|&kid| self.rows_span(kid, across)).reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
     }
 
-    fn placed_row(&self, row: u32) -> Option<(f64, f64, crate::model::Frame)> {
+    fn placed_row(&self, row: u32) -> Option<(f64, f64, Frame, bool)> {
         let tree = &self.layout.tree;
         let scroll = std::iter::successors(tree.host(row), |&e| tree.host(e)).find(|&e| matches!(tree.n(e).kind, Kind::Scroll | Kind::HScroll))?;
         let clip = self.frame_in_page(scroll);
-        let (start, end) = self.rows_span(row)?;
-        let top = start - clip.y;
-        (tree.n(scroll).kind == Kind::Scroll && end > start && top < clip.height && end > clip.y)
-            .then_some((top, super::window::position(tree, scroll), clip))
+        let across = tree.n(scroll).kind == Kind::HScroll;
+        let (start, end) = self.rows_span(row, across)?;
+        let (origin, length) = if across { (clip.x, clip.width) } else { (clip.y, clip.height) };
+        let position = start - origin;
+        (end > start && position < length && end > origin)
+            .then_some((position, super::window::position(tree, scroll), clip, across))
     }
 
-    pub fn visible_row_place(&self, list: u32, index: usize, row: u32) -> Option<(f64, f64, crate::model::Frame)> {
+    pub fn visible_row_place(&self, list: u32, index: usize, row: u32) -> Option<(f64, f64, Frame)> {
+        self.visible_row_motion(list, index, row).map(|(start, offset, clip, _)| (start, offset, clip))
+    }
+
+    pub fn visible_row_motion(&self, list: u32, index: usize, row: u32) -> Option<(f64, f64, Frame, bool)> {
         if self.is_left_out(list, true) { return None }
         if !self.layout.tree.is_lazy(list) { return self.placed_row(row) }
         let window = self.window(list, Size::default())?;
-        if window.across || window.scroll.is_none() { return None }
+        if window.across { return self.placed_row(row) }
         let table = self.layout.tree.rows(list);
         let top = *table.offsets.get(index)? - window.top;
         let height = super::rows::known(*table.heights.get(index)?, table.resolved_estimate());
-        (height > 0. && top < window.length && top + height > 0.).then_some((top, super::window::position(&self.layout.tree, window.scroll?), self.frame_in_page(window.scroll?)))
+        (height > 0. && top < window.length && top + height > 0.).then_some((top, super::window::position(&self.layout.tree, window.scroll?), self.frame_in_page(window.scroll?), false))
+    }
+
+    pub fn row_entry_edge(&self, list: u32, index: usize) -> Option<f64> {
+        let (top, height, length, _) = self.row_on_screen(list, index)?;
+        Some(top.max(-height).min(length))
     }
 
     pub(crate) fn row_on_screen(&self, list: u32, index: usize) -> Option<(f64, f64, f64, u32)> {

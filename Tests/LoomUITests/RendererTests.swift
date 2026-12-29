@@ -13,11 +13,11 @@ final class RendererTests: XCTestCase {
         List {
             for i in range(count) {
                 HStack(spacing: 10) {
-                    ZStack { Circle().frame(width: 36, height: 36).fill(.accent); Text("U").color(.white) }
-                    VStack(spacing: 2, alignment: .leading) { Text("Row \\(i)").font(.headline); Text(i % 2 == 0 ? "online" : "offline").color(.secondary) }
+                    ZStack { Circle().id("circle" + str(i)).frame(width: 36, height: 36).fill(.accent); Text("U").id("initial" + str(i)).color(.white) }
+                    VStack(spacing: 2, alignment: .leading) { Text("Row \\(i)").id("title" + str(i)).font(.headline); Text(i % 2 == 0 ? "online" : "offline").id("status" + str(i)).color(.secondary) }
                     Spacer()
-                    if selected == i { Image("checkmark") }
-                }.padding(8).onTap { selected = i }
+                    if selected == i { Image("checkmark").id("check" + str(i)) }
+                }.id("row" + str(i)).padding(8).onTap { selected = i }
             }
         }
     }
@@ -28,26 +28,16 @@ final class RendererTests: XCTestCase {
     }
 
     func assertVisibleRowsComplete(_ view: LoomView, file: StaticString = #filePath, line: UInt = #line) {
-        guard let scroll = view.firstScroll() else { return XCTFail("no scroll") }
-        let visible = CGRect(origin: scroll.scrollOffset, size: scroll.frame.size)
-        var checked = 0
-        func visit(_ e: Element) {
-            if e.kind == .hstack, e.layoutParent?.kind == .list, e.frame.intersects(visible) {
-                checked += 1
-                if let flat = e.renderObject as? CALayer, String(describing: type(of: flat)) == "FlatLayer" {
-                    XCTAssertNotNil(flat.superlayer, file: file, line: line)
-                    return
-                }
-                e.forEachDescendant { d in
-                    guard !d.kind.isTransparent, d.kind != .spacer, d.kind != .vstack, d.kind != .zstack else { return }
-                    let layer = d.renderObject as? CALayer
-                    XCTAssertNotNil(layer?.superlayer, "\(d.kind) \(d.style.text) in a visible row \(e.frame) has no layer; visible \(visible) rendered=\(e.rendered) touched=\(e.touched)", file: file, line: line)
-                }
+        guard let scroll = view.firstScroll(), let rows = view.rustPage?.visibleRows(in: scroll)?.range else { return XCTFail("no visible rows", file: file, line: line) }
+        let selection = view.runtime.value(of: "selected")?.asInt
+        for row in rows {
+            let ids = ["circle", "initial", "title", "status"] + (selection == row ? ["check"] : [])
+            for id in ids {
+                let name = id + String(row)
+                XCTAssertTrue(view.attachmentLayers(id: name).contains { $0.superlayer != nil }, "missing layer for \(name)", file: file, line: line)
             }
-            e.children.forEach(visit)
         }
-        visit(view.runtime.root)
-        XCTAssertGreaterThan(checked, 8, file: file, line: line)
+        XCTAssertGreaterThan(rows.count, 8, file: file, line: line)
     }
 
     func testTitledButtonsHaveTheDefaultLookAndTheirOwnModifiersWin() throws {
@@ -60,7 +50,8 @@ final class RendererTests: XCTestCase {
             Button { Text("Label") }.onTap { }.id("label")
         }
         """, width: 600, height: 100)
-        let plain = try XCTUnwrap(view.element(id: "default"))
+        XCTAssertTrue(try XCTUnwrap(view.runtime.pageSession).adoptFrames(view.runtime, placed: true))
+        let plain = try XCTUnwrap(view.runtime.root.descendant(id: "default"))
         XCTAssertEqual(plain.style.background, .token("accent"))
         XCTAssertEqual(plain.style.foreground, .token("accentText"))
         XCTAssertEqual(plain.style.cornerRadius, 8)
@@ -97,17 +88,21 @@ final class RendererTests: XCTestCase {
             pumpIdle(view)
         }
         XCTAssertLessThan(view.runtime.liveElements, 1200, "far rows are unrealized")
+        XCTAssertLessThan(view.elements(where: { _ in true }, limit: 1200).count, 1200)
+        func layers(_ root: CALayer) -> [CALayer] { [root] + (root.sublayers ?? []).flatMap(layers) }
+        let root = try XCTUnwrap(view.layer), mounted = Set(layers(root))
         let before = view.metrics.createdLayers
         set(view, "selected", .int(Int(scroll.scrollOffset.y / 52) + 2))
         assertVisibleRowsComplete(view)
         XCTAssertLessThanOrEqual(view.metrics.createdLayers - before, 12)
+        XCTAssertLessThanOrEqual(Set(layers(root)).subtracting(mounted).count, 12)
     }
 
     func testThemeSwitchRepaints() throws {
         let view = try makeView()
         view.theme = .dark
         assertVisibleRowsComplete(view)
-        XCTAssertEqual(view.layer?.sublayers?.first?.backgroundColor, LoomTheme.dark.colors["background"])
+        XCTAssertEqual(view.content.backgroundColor, LoomTheme.dark.colors["background"])
     }
 
     func testHidingLayerlessLeavesDoesNotDetach() throws {
@@ -122,23 +117,24 @@ final class RendererTests: XCTestCase {
         view.updateNow()
         let leaves = try ["spacer", "stack"].map { try XCTUnwrap(view.element(id: $0)) }
         for leaf in leaves {
-            XCTAssertTrue(leaf.rendered)
-            XCTAssertNil(leaf.renderObject)
+            XCTAssertNotNil(view.pageRect(id: leaf.style.id))
+            XCTAssertTrue(view.attachmentLayers(id: leaf.style.id).isEmpty)
             XCTAssertTrue(leaf.children.isEmpty)
         }
         let detaches = view.layerDetaches
 
         set(view, "hide", .bool(true))
 
-        XCTAssertTrue(leaves.allSatisfy { $0.style.hidden })
+        XCTAssertTrue(leaves.allSatisfy { view.element(id: $0.style.id)?.style.hidden == true })
         XCTAssertEqual(view.layerDetaches, detaches)
     }
 
     func testTapRunsAction() throws {
         let view = try makeView()
-        var row: Element?
-        view.runtime.root.forEachDescendant { if row == nil, $0.kind == .hstack, $0.style.onTap != nil { row = $0 } }
-        view.activate(row!)
+        let window = makeWindow(view)
+        defer { window.close() }
+        let frame = try XCTUnwrap(view.pageRect(id: "row0"))
+        click(view, CGPoint(x: frame.midX, y: frame.midY))
         view.updateNow()
         XCTAssertEqual(view.runtime.value(of: "selected"), .int(0))
     }
@@ -564,21 +560,22 @@ final class StructuralAnimationTests: XCTestCase {
 
 final class InsetTests: XCTestCase {
     func testScrollInsetsShiftContent() throws {
-        let view = try rendered("ScrollView { VStack { Text(\"a\") } }", width: 200, height: 200)
-        let stack = view.firstScroll()!.layoutChildren[0]
-        XCTAssertEqual(stack.frame.minY, 0)
+        let view = try rendered("ScrollView { VStack { Text(\"a\") }.id(\"stack\") }", width: 200, height: 200)
+        XCTAssertEqual(view.pageRect(id: "stack")?.minY, 0)
         view.setScrollInsets(top: 50, bottom: 10)
-        XCTAssertEqual(stack.frame.minY, 50)
-        XCTAssertEqual(view.firstScroll()!.contentSize.height, stack.frame.maxY + 10)
+        view.rustPage?.flushPendingSync()
+        let stack = try XCTUnwrap(view.pageRect(id: "stack"))
+        XCTAssertEqual(stack.minY, 50)
+        XCTAssertEqual(view.firstScroll()!.contentSize.height, stack.maxY + 10)
     }
 
     func testScrollInsetsReachANewRootScroll() throws {
-        let view = try rendered("state loading = true\nif loading { ScrollView { Text(\"wait\") } } else { ScrollView { VStack { Text(\"a\") } } }", width: 200, height: 200)
+        let view = try rendered("state loading = true\nif loading { ScrollView { Text(\"wait\") } } else { ScrollView { VStack { Text(\"a\") }.id(\"stack\") } }", width: 200, height: 200)
         view.setScrollInsets(top: 50, bottom: 10)
         set(view, "loading", .bool(false))
         let scroll = try XCTUnwrap(view.firstScroll())
         XCTAssertEqual(scroll.contentInsetTop, 50)
-        XCTAssertEqual(scroll.layoutChildren[0].frame.minY, 50)
+        XCTAssertEqual(view.pageRect(id: "stack")?.minY, 50)
         view.update(context: LoomUIContext(theme: .light, localize: { $0 }))
         view.updateNow()
         XCTAssertEqual(view.firstScroll()?.contentInsetTop, 50)

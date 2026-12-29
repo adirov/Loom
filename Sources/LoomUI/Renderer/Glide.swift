@@ -294,9 +294,6 @@ extension Screen {
         swipe.state.record(delta: Double(offset - pager.pagerOffset), at: clock.now)
         swipe.cancel = clock.schedule(scrollRouter.gestureTimeout) { [weak self] in self?.settlePage(id) }
         pageSwipes[id] = swipe
-        #if LOOM_PORTABLE && !os(Android)
-        hostedPage?.holdPager(id)
-        #endif
         pager.pagerKeep = LoomPagingState.neighbor(of: pager.selectedPage, offset: Double(offset)) ?? -1
         pager.placePager(offset: offset, width: width)
         runtime.reportPage(of: pager, position: pager.pagerPosition(width: width), animated: false)
@@ -309,7 +306,7 @@ extension Screen {
         let selected = pager.selectedPage
         let target = swipe.state.finish(selected: selected, count: pager.pageCount, disabled: pager.style.disabled, offset: pager.pagerOffset, width: swipe.width, at: clock.now)
         #if LOOM_PORTABLE && !os(Android)
-        if hostedPage?.settle() == true, target == selected { hostedPage?.holdPager(id) }
+        if hostedPage?.settle() == true, target == selected { hostedPage?.isAwake = true }
         #endif
         (pager.revealAnimationFrom, pager.pagerOffset, pager.scrollOffset.x) = (pager.scrollOffset.x, 0, pager.pagerRest(page: selected, width: swipe.width))
         if cancelled { pager.pagerKeep = -1 }

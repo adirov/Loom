@@ -12,8 +12,9 @@ final class NavigationHostTests: HeldMotionTestCase {
         var events: [String] = []
         var allowsBack = true
         var kept = (left: CGFloat(0), top: CGFloat(0))
-        var usualField: String?, takesFocus = false
+        var usualField: String?, takesFocus = false, behindHeaders = false
 
+        override var extendsBehindNavigationHeaders: Bool { behindHeaders }
         override var stake: (keepLeft: CGFloat, keepTop: () -> CGFloat) { (kept.left, { [kept] in kept.top }) }
 
         init(_ name: String, _ source: String) throws {
@@ -164,6 +165,33 @@ final class NavigationHostTests: HeldMotionTestCase {
         LoomPortableInput.shared.reducesMotion = true
         navigation.showHeader(.audio, view: bar, height: 40)
         held(40)
+    }
+
+    func testAChatHeaderTracksThePlayerBarOnTheSameClock() throws {
+        defer { LoomPortableInput.shared.reducesMotion = false }
+        root.behindHeaders = true
+        var offsets: [(CGFloat, LoomCurve?)] = []
+        root.hostedHeaderOffset = { offsets.append(($0, $1)) }
+        let bar = try Screen("Player", Self.detail).document
+        func check(_ step: TimeInterval, line: UInt = #line) {
+            pass(step)
+            XCTAssertEqual(offsets.last?.0 ?? -1, bar.shownFrame.maxY, accuracy: 1, line: line)
+            XCTAssertNil(offsets.last?.1, line: line)
+        }
+        navigation.showHeader(.audio, view: bar, height: 52)
+        for step in [0.0, 0.06, 0.06, 0.06, 0.06] { check(step) }
+        XCTAssertEqual(offsets.last?.0, 52)
+        navigation.hideHeader(.audio)
+        for step in [0.0, 0.06, 0.06, 0.06] { check(step) }
+        pass(0.06)
+        XCTAssertNil(bar.superview)
+        XCTAssertEqual(offsets.last?.0, 0)
+        LoomPortableInput.shared.reducesMotion = true
+        navigation.showHeader(.audio, view: bar, height: 52)
+        XCTAssertEqual(offsets.last?.0, 52)
+        navigation.hideHeader(.audio)
+        XCTAssertNil(bar.superview)
+        XCTAssertEqual(offsets.last?.0, 0)
     }
 
     func testTheRoomAPageLeavesAboveItselfStillTakesClicksOfThePageBelow() throws {
