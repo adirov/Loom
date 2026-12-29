@@ -874,6 +874,25 @@ final class LayerStageTests: LayerWindowTestCase {
         XCTAssertFalse(screen.awaitsFrame)
     }
 
+    func testPicturesOfOneNameKeepTheirOwnSizeAndPlace() throws {
+        let red = LoomPixelImage(width: 1, height: 1, bytesPerRow: 4, pixels: [0, 0, 255, 255])
+        let list = "ScrollView { LazyVStack(alignment: .leading, spacing: 0) { for i in range(200) key i { Media(\"film\").frame(width: 40, height: 40) } } }.fillWidth().fillHeight()"
+        let sizes = "VStack(alignment: .leading, spacing: 20) { Media(\"film\").frame(width: 40, height: 40); Media(\"film\").frame(width: 20, height: 20); Spacer() }.fillWidth().fillHeight()"
+        for (name, source, wheel, shown) in [("a list", list, -400, [5: true, 30: true, 45: true, 70: true]), ("two sizes", sizes, 0, [5: true, 30: true, 45: false, 70: true])] as [(String, String, Float, [Int: Bool])] {
+            let page = try page(source, layers: { _ in
+                let film = LoomHostedArtwork()
+                film.layer.contents = red
+                return film
+            })
+            defer { page.removeFromSuperview() }
+            try show(page)
+            for _ in 0 ..< 4 { draw() }
+            if wheel != 0 { scroll(60, 60, 0, wheel, true); draw() }
+            let shot = try XCTUnwrap(TestPNG.decode(try captureData(size, 1) { $0 < 2 }))
+            for (y, isRed) in shown { XCTAssertEqual(shot.rgb(10, y).g == 0, isRed, "\(name) \(y)") }
+        }
+    }
+
     func testAMirroredRevealClipsAViewAndItsDocument() throws {
         let frames = LoomKeyframes(values: ["maskWidth": [40, 200], "maskHeight": [40, 160], "maskRadius": [20, 0]], duration: 1, repeatCount: 0, autoreverse: false, delay: 0, timing: .named("linear"))
         let points = [(190, 130), (210, 130), (181, 111), (150, 130), (145, 85), (105, 55)]

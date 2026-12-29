@@ -1791,6 +1791,10 @@ public final class DesktopStage: LoomWindowSystem {
             guard placed.allSatisfy({ $0.appendInPlace(to: &parts) }) else { continue }
             standing.append((element, ObjectIdentifier(view), parts))
         }
+        if LoomSwiftTrial.rustOnly {
+            let named = Dictionary(grouping: standing) { Painter.source($0.element) }
+            standing.removeAll { (named[Painter.source($0.element)]?.count ?? 0) > 1 }
+        }
         inPlace[ObjectIdentifier(document)] = standing
         return Set(standing.map(\.view))
     }
