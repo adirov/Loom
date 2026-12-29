@@ -12240,3 +12240,67 @@ fn an_endless_arc_is_drawn_from_its_clock_and_the_page_can_rest_without_it() {
     page.step(&[], &[], surface(38., false), &mut Room).unwrap();
     assert!(arc(&page).unwrap().0.is_none());
 }
+
+#[test]
+fn software_chart_draws_the_prepared_plot_and_labels() {
+    use loom_render::{
+        bindings::{PageScene, Prepared}, list::{Surface as Target, TextLine}, scene_drawing::SceneDrawing,
+        software::{Glyph, GlyphMask, GlyphSource, PaintError, paint_with_text}, step_fills::{Label, StepFills},
+    };
+    use loom_runtime::{display::{Scene, Shell, Step}, page::{Page, Surface}};
+
+    struct Letters;
+    impl GlyphSource for Letters {
+        fn glyphs(&self, line: TextLine, scale: f32, draw: &mut dyn FnMut(Glyph<'_>) -> Result<(), PaintError>) -> Result<(), PaintError> {
+            assert_eq!(line.block, 7);
+            draw(GlyphMask {
+                origin: [(line.x * scale) as i32, (line.baseline * scale) as i32],
+                width: 1, coverage: &[255], rgba: [0., 0., 0., 1.],
+            }.into())
+        }
+    }
+
+    for kind in ["line", "area", "stackedArea", "bars", "stackedBars", "percent"] {
+        let bytes = compiled(&format!(r#"Chart(type: .{kind}, series: [["id": "visits", "values": [9, 3, 5]], ["id": "replies", "values": [2, 4, 3]]], x: [1, 2, 3])"#));
+        for scale in [1., 2.] {
+            let frame = Frame { width: 200., height: 160., ..Frame::default() };
+            let surface = Surface {
+                viewport: Size { width: frame.width, height: frame.height },
+                grid: Grid { factor: 1., backing: scale }, ..Surface::default()
+            };
+            let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+            let snap = page.snapshot().unwrap();
+            let scene = snap.display.drawing().unwrap();
+            let [cmd] = scene.commands.as_slice() else { panic!("expected isolated Chart") };
+            let src = cmd.chart(snap.session, snap.layout).unwrap().unwrap();
+            let drawing = StepFills::step_chart(&src, &snap, frame, |_, _, _|
+                Ok(Label { block: 7, width: 8., height: 12., ascent: 9. })
+            ).unwrap().unwrap();
+            let steps = [(cmd.instance, drawing)];
+            let page_scene = PageScene::new(&snap, Prepared { steps: &steps, ..Default::default() });
+            let runtime = page_scene.frame();
+            let prepared = steps[0].1.list();
+            assert!(!prepared.text.is_empty());
+            assert!(prepared.dashes.is_empty());
+            let software = SceneDrawing::new(scene, frame, runtime.resources, snap.display).unwrap();
+            let target = Target { width: 200., height: 160., scale: scale as f32, effects: true };
+            let target_frame = software.frame(runtime);
+            let reference = paint_with_text(target, prepared, target_frame, &Letters).unwrap();
+            assert!(reference.bgra().iter().any(|&v| v != 0));
+            let actual = paint_with_text(target, software.list(), target_frame, &Letters).unwrap();
+            assert!(actual.bgra() == reference.bgra(), "{kind} at {scale}x");
+
+            let fill = loom_runtime::display::Command {
+                step: Step::Fill { shell: Shell { frame, radii: [0.; 4], smooth: false }, color: [1.; 4] }, ..*cmd
+            };
+            let mut neighbors = Scene::default();
+            neighbors.commands = vec![fill, *cmd, fill];
+            let mixed = SceneDrawing::new(&neighbors, frame, runtime.resources, snap.display).unwrap();
+            let whole = mixed.list().whole;
+            let (first, rest) = whole.quads.split_first().unwrap();
+            let (last, chart) = rest.split_last().unwrap();
+            assert!(*first && *last && !chart.iter().any(|&v| v));
+            assert!(!whole.layers.iter().any(|&v| v));
+        }
+    }
+}

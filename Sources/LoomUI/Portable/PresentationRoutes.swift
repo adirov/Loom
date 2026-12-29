@@ -46,6 +46,11 @@ extension LoomPresentationHost {
         return hit != 0
     }
 
+    var presentedElement: (key: Int, element: Element)? {
+        guard foreground(at: .zero) != nil, let element, let key = owner?.presentationRoutes[ObjectIdentifier(element)]?.mounted?.key else { return nil }
+        return (key, element)
+    }
+
     func presentedHit(at local: CGPoint, native: (LoomView) -> LoomPlatformView?) -> LoomPlatformView? {
         guard !isHidden, bounds.contains(local) else { return nil }
         let barrier: LoomPlatformView? = blocksMisses ? self : nil

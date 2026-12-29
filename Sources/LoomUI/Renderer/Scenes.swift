@@ -117,10 +117,7 @@ final class Scenes {
 
     var isShown: Bool { shown.contains { $0.image != nil || screen.drawsRustPage && screen.fieldIsVisible($0.element) } }
     var first: SceneDriver3D? { shown.first?.driver }
-    var isRunning: Bool {
-        if screen.drawsRustPage { return screen.hostedPage?.observe([.string("sceneMotion")])?.firstFlag == true }
-        return shown.contains { $0.cancelFrames != nil }
-    }
+    var isRunning: Bool { screen.drawsRustPage || screen.runtime.pageSession != nil ? screen.hostedPage?.observe([.string("sceneMotion")])?.firstFlag == true : shown.contains { $0.cancelFrames != nil } }
 
     func install(in libraries: LoomLibraries) -> LoomLibraries {
         LoomStandardLibrary.scopedPluginQueries["g3d.keys"] = { _, origin in (origin as? Screen)?.scenes?.gameKeys.list ?? .null }

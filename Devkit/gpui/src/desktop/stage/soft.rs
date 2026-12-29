@@ -36,6 +36,37 @@ use std::{
     time::Duration,
 };
 
+fn is_painted(items: &[super::Item], stops: &[Stop], area: &Bounds<Pixels>) -> bool {
+    let holds = |bounds: Bounds<Pixels>, clip: &Bounds<Pixels>| bounds.intersect(clip).intersect(area) == *area;
+    let mut painted = vec![false];
+    for item in items {
+        match &item.shape {
+            Shape::Group(Layer::Keep { .. }, _) => painted.push(false),
+            Shape::Group(layer, _) => {
+                let Some(open) = painted.len().checked_sub(layer.reads()).filter(|open| *open > 0) else { return false };
+                painted.truncate(open);
+            }
+            Shape::Quad(bounds, radii, fill, border, _) => {
+                let is_opaque = match *fill {
+                    Fill::Solid(color) => color.a >= 1.,
+                    Fill::Gradient { start, len, .. } => stops[start as usize..start as usize + usize::from(len)].iter().all(|stop| stop.1.a >= 1.),
+                    _ => false,
+                };
+                if is_opaque && *radii == Corners::default() && *border == Edges::default() && holds(*bounds, &item.clip) {
+                    *painted.last_mut().expect("one level") = true;
+                }
+            }
+            Shape::Image(draw) => {
+                if draw.opacity >= 1. && draw.radii == Corners::default() && holds(draw.bounds.intersect(&draw.image), &item.clip) && media::is_opaque(&draw.data) {
+                    *painted.last_mut().expect("one level") = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    painted.contains(&true)
+}
+
 #[derive(Default)]
 struct FastHash(u64);
 
@@ -221,6 +252,7 @@ pub(super) struct Layers {
     flat_pixels: usize,
     turns: [bool; 2],
     read_areas: [Vec<(usize, Bounds<Pixels>)>; 2],
+    reads_unpainted: bool,
     mixed: Option<usize>,
     softened: [Vec<(u64, bool)>; 2],
     scratch_key: Vec<u32>,
@@ -290,7 +322,7 @@ impl Layers {
     }
 
     pub(super) fn reads_below(&self) -> bool {
-        !self.read_areas[0].is_empty()
+        self.reads_unpainted
     }
 
     pub(super) fn asks_again(&mut self) -> bool {
@@ -328,6 +360,7 @@ impl Layers {
         self.turns = [false, self.turns[0]];
         self.read_areas.swap(0, 1);
         self.read_areas[0].clear();
+        self.reads_unpainted = false;
         self.mixed = None;
         self.softened.swap(0, 1);
         self.softened[0].clear();
@@ -339,10 +372,12 @@ impl Layers {
         self.begin();
         (self.turns, self.softened) = Default::default();
         std::mem::swap(&mut self.read_areas, &mut page.read_areas);
+        std::mem::swap(&mut self.reads_unpainted, &mut page.reads_unpainted);
     }
 
     pub(super) fn end_step(&mut self, page: &mut Self) {
         std::mem::swap(&mut self.read_areas, &mut page.read_areas);
+        std::mem::swap(&mut self.reads_unpainted, &mut page.reads_unpainted);
     }
 
     pub(super) fn record(&mut self, holds: bool, item: usize, contours: &Rc<Contours>) {

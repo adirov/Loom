@@ -277,9 +277,10 @@ final class RustHostedPage: ElementBodies, HostTextCache {
     private func step(_ next: Surface, _ events: [Value], _ scrolls: [Value], _ names: Value? = nil, theme: (Value, Value)? = nil) -> Bool {
         guard let session, session === runtime?.pageSession else { return false }
         guard giveGradientSpaces(stepping: true) else { return false }
-        if skipsEntrances, !events.isEmpty || session.dirty {
-            skipsEntrances = false
-            _ = observe([.string("skipEntrances")])
+        if skipsEntrances, !events.isEmpty || session.dirty { skipsEntrances = false; _ = observe([.string("skipEntrances")]) }
+        if let painter = (runtime?.delegate as? Screen)?.painter, painter.followsPointer {
+            painter.followsPointer = false
+            _ = observe([.string("followPointer")])
         }
         (surface, hasStepped, concealsAgain) = (next, true, true)
         (pinTable, pinEntriesRead) = (nil, nil)

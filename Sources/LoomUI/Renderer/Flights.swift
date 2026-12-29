@@ -279,7 +279,7 @@ extension Screen {
     func canCapture(_ e: Element) -> Bool { !protects(around: e, subtree: true) && shownDocuments.values.allSatisfy { $0.canCapture($0.runtime.root) } }
 
     func wakeForPicture() {
-        if hostedPage?.hasLeavingViews != true { wakeHostedPage() }
+        for screen in documents where screen.drawsRustPage && screen.hostedPage?.hasLeavingViews != true { screen.wakeHostedPage() }
     }
 
     func captureAllowed(_ e: Element, subtree: Bool) -> Bool? {

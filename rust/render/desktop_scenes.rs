@@ -148,7 +148,7 @@ impl DesktopScenes {
                 .prepare_with_sprites(
                     snapshot,
                     scale,
-                    capture,
+                    capture || !crate::desktop::window::plays_scenes(),
                     |instance, backing| {
                         texture(snapshot, instance, [scale, backing], capture, stands_in.clone(), &mut missing.borrow_mut()).map(Some)
                     },

@@ -6,6 +6,8 @@ use loom_runtime::display::{
 };
 use loom_runtime::layout::tree::{Kind, bit};
 
+#[path = "scene_chart.rs"]
+mod scene_chart;
 #[path = "scene_controls.rs"]
 mod scene_controls;
 
@@ -1697,6 +1699,15 @@ impl SceneDrawing {
                     let first = commands.next();
                     following.extend(commands.map(|command| (at, command)));
                     first.unwrap_or_else(|| drawing.quad(Quad::default()))
+                }
+                Step::Control { kind: Kind::Chart, .. } => {
+                    if resources.previous_chart(item.instance).is_some() {
+                        return Err(Error::Effect);
+                    }
+                    drawing.chart(
+                        resources.step_fills(item.instance).ok_or(Error::Resource)?,
+                        at, scene.commands.len(), &mut following,
+                    )?
                 }
                 Step::Control { kind: Kind::Media, .. } if resources.step_fills(item.instance).is_some() => {
                     let list = resources.step_fills(item.instance).unwrap_or_default();

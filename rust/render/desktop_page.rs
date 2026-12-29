@@ -50,6 +50,7 @@ mod desktop_steps;
 
 #[derive(Default)]
 pub struct NativePage {
+    presentation: Option<Presentation>,
     background: u32,
     media_only: bool,
     background_changes: u64,
@@ -464,6 +465,8 @@ impl NativePage {
             *self = Self {
                 empty_secret_host,
                 redacting: self.redacting,
+                presentation: self.presentation,
+                media_only: self.media_only,
                 background: self.background,
                 background_changes: self.background_changes,
                 scenes: self.scenes.restarted(),
@@ -790,6 +793,28 @@ impl Placing {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct Presentation {
+    root: u64,
+    origin: [f64; 2],
+}
+
+impl Presentation {
+    fn element(self, snapshot: &Snapshot<'_, '_>) -> Option<u32> {
+        let protection = protection::inspect(snapshot, false).ok()?;
+        if protection.watched || protection.public.is_some() { return None; }
+        let instance = snapshot.layout.mounted_instance(loom_render::runtime::InstanceId(self.root))?;
+        snapshot.layout.element(instance as usize)
+    }
+
+    fn display(self, snapshot: &Snapshot<'_, '_>) -> Option<loom_render::runtime::Display> {
+        let element = self.element(snapshot)?;
+        let mut display = loom_render::runtime::Display::default();
+        display.show_texture(snapshot.layout, element, snapshot.display.surface()?.1)?;
+        Some(display)
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct DesktopPage {
     dust: std::collections::HashMap<String, loom_render::word_dust::HostedDust>,
@@ -867,6 +892,7 @@ impl DesktopPages {
     fn begin_requests(&mut self) {
         for (_, _, child) in &mut self.asked.children[..self.asked.used] {
             child.attached.clear();
+            child.presentation = None;
         }
         self.asked.begin();
         self.asked.dust.clear();
@@ -937,6 +963,25 @@ impl DesktopPages {
         self.asked.child(name, handle, background, media_only)
     }
 
+    pub(crate) fn presented_scene(&mut self, name: &str, handle: u64, root: u64, origin: [f64; 2]) {
+        let part = Presentation { root, origin };
+        if handle == 0 || !origin.into_iter().all(f64::is_finite) { return; }
+        let prior = self.asked.children[..self.asked.used].iter().position(|child| child.1 == handle);
+        if let Some(i) = prior {
+            let (key, _, page) = &self.asked.children[i];
+            if !page.media_only || child_key(key, 0).1 != name { return; }
+        }
+        if loom_bridge::with_page_snapshot(handle, |s| part.element(&s)).flatten().is_none() { return; }
+        let index = match prior {
+            Some(i) => i,
+            None if self.asked.child(name, handle, 0, false) => self.asked.used - 1,
+            None => return,
+        };
+        let child = &mut self.asked.children[index].2;
+        child.presentation = Some(part);
+        child.media_only = false;
+    }
+
     pub(crate) fn ready(&mut self, occurrence: u64) {
         self.attached.insert(occurrence);
     }
@@ -978,7 +1023,18 @@ impl DesktopPages {
         let mut changed = page.root.set_attached(&self.attached);
         for (name, handle, offered) in &asked.children[..asked.used] {
             if !page.child(name, *handle, offered.background, offered.media_only) { return Err(Error::Resource); }
-            changed |= page.children[page.used - 1].2.set_attached(&offered.attached);
+            let child = &mut page.children[page.used - 1].2;
+            if child.presentation != offered.presentation {
+                *child = NativePage {
+                    presentation: offered.presentation,
+                    background: offered.background,
+                    media_only: offered.media_only,
+                    redacting: child.redacting,
+                    ..NativePage::default()
+                };
+                changed = true;
+            }
+            changed |= child.set_attached(&offered.attached);
         }
         for name in &asked.empty[..asked.empty_used] {
             if !page.child(name, 0, 0, false) { return Err(Error::Resource); }
@@ -1075,6 +1131,7 @@ impl DesktopPages {
                     .then(|| snapshot.display.drawing().is_some_and(|d| d.exits.is_leaving()))
             }).flatten()
         };
+        if root.presentation.is_some() { return Err(Error::Resource); }
         let leaving = confirmed(handle, root).ok_or(Error::Resource)?;
         let mut picture = DesktopPage::default();
         picture.root.redacting = true;
@@ -1090,7 +1147,9 @@ impl DesktopPages {
             if source.active_children & (1 << i) == 0 || *id == handle { continue; }
             if child_key(name, handle).0 != handle { continue; }
             if confirmed(*id, child).is_none() || !picture.child(name, *id, child.background, child.media_only) { return Err(Error::Resource); }
-            picture.children[picture.used - 1].2.redacting = true;
+            let preview = &mut picture.children[picture.used - 1].2;
+            preview.redacting = true;
+            preview.presentation = child.presentation;
         }
         picture.place(handle, surface, placing, &[], Split::default())
     }
@@ -1319,7 +1378,7 @@ impl DesktopPage {
                 let id: u64 = id.parse().map_err(|_| Error::Index)?;
                 let part: usize = part.parse().map_err(|_| Error::Index)?;
                 let index = self.children.iter().position(|c| c.1 == id).ok_or(Error::Index)?;
-                if keys[index].0 != handle || !(2..32).contains(&part) || source.is_empty() {
+                if keys[index].0 != handle || self.children[index].2.media_only || !(1..32).contains(&part) || source.is_empty() {
                     return Err(Error::Index);
                 }
                 split[index] |= 1 << part;
@@ -1666,6 +1725,11 @@ fn borrow_children(
     }
     let find = |source: &str| previous.iter().find(|c| c.key == (*handle, source));
     loom_bridge::with_painted_page(*handle, |snapshot| {
+        let display;
+        let snapshot = if let Some(part) = page.presentation {
+            display = part.display(&snapshot).ok_or(Error::Resource)?;
+            Snapshot { display: &display, ..snapshot }
+        } else { snapshot };
         {
             let _child = crate::desktop::media::named_pictures::ChildImages::enter(*handle);
             page.prepare(&snapshot, |source| find(source).is_some() || empty.iter().any(|s| s == source))?;
@@ -1698,6 +1762,7 @@ fn borrow_children(
             &snapshot,
             Prepared {
                 background: page.background,
+                presented_origin: page.presentation.map_or([0.; 2], |p| p.origin),
                 hosted: &hosts,
                 grouped_media: page.exits.grouped(),
                 hosted_pictures: &page.slots,

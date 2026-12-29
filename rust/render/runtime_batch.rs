@@ -710,9 +710,10 @@ pub(super) fn draw(
         batch.spend(page.display.ops.len())?;
         loom_render::runtime::Input::Runtime(page).validate()?;
         let t = exact.unwrap_or(Affine::IDENTITY);
+        let [x, y] = page.resources.presented_origin();
         let origin = Affine {
-            tx: layer.frame.x,
-            ty: layer.frame.y,
+            tx: layer.frame.x + x,
+            ty: layer.frame.y + y,
             ..Affine::IDENTITY
         }
         .then(t);
@@ -722,7 +723,7 @@ pub(super) fn draw(
         if !raised && page.display.drawing().is_some_and(|scene| scene.airborne > 0) {
             batch.airborne.push((batch.host_path.clone(), origin));
         }
-        let color = if raised { 0 } else { page.resources.background() };
+        let color = if part.is_some_and(|slice| slice.hides(loom_render::planes::BELOW)) { 0 } else { page.resources.background() };
         if color & 255 != 0 {
             batch.spend(1)?;
             let quad = Quad { shape: BoxShape { frame: layer.frame, ..Default::default() }, color, ..Default::default() };
@@ -802,11 +803,15 @@ pub(super) fn drawing(
     nested.depth = batch.depth;
     nested.blend = batch.blend;
     nested.clips[..batch.depth].copy_from_slice(&batch.clips[..batch.depth]);
+    if matches!(list.commands, [Command::Quad(0)]) {
+        (nested.keeps_wholes, nested.opened) = (batch.keeps_wholes, batch.opened.clone());
+    }
     if let Some(t) = exact {
         nested.exact(t, list.commands, opacity)?;
     } else {
         nested.draw(list.commands, opacity)?;
     }
     batch.remaining = nested.remaining;
+    batch.wholes.append(&mut nested.wholes);
     Ok(())
 }

@@ -204,6 +204,7 @@ pub(super) struct Whole {
     pub clips: (usize, Option<gpui::Bounds<gpui::Pixels>>),
     pub opened: Option<Rc<Opened>>,
     pub look: u64,
+    pub ramp: Option<Rc<Ramp>>,
     pub inner: Option<gpui::Bounds<gpui::Pixels>>,
 }
 
@@ -211,6 +212,21 @@ pub(super) struct Opened {
     pub level: usize,
     pub area: gpui::Bounds<gpui::Pixels>,
     pub outer: Option<Rc<Opened>>,
+}
+
+pub(super) type Ramp = (f32, Vec<(f32, gpui::Hsla)>);
+
+pub(super) fn places(items: &[Item]) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::hash::DefaultHasher::new();
+    for item in items {
+        let Shape::Quad(bounds, _, fill, ..) = &item.shape else { return None };
+        std::mem::discriminant(fill).hash(&mut hash);
+        for bounds in [bounds, &item.clip] {
+            sides(bounds).map(f32::to_bits).hash(&mut hash);
+        }
+    }
+    (!items.is_empty()).then(|| hash.finish())
 }
 
 pub(super) fn look(items: &[Item]) -> Option<u64> {
@@ -260,10 +276,96 @@ fn wholes(batch: &Batch<'_>, held: Range<usize>, sweeps: &[(Range<usize>, Rc<Swe
 }
 
 fn exacts(batch: &Batch<'_>, held: Range<usize>) -> Vec<(Range<usize>, Frame)> {
-    batch.wholes.get(held).unwrap_or_default().iter().filter(|whole| whole.round.is_some()).map(|whole| (whole.items.clone(), whole.quad.shape.frame)).collect()
+    batch.wholes.get(held).unwrap_or_default().iter().filter(|whole| whole.round.is_some() && whole.ramp.is_none()).map(|whole| (whole.items.clone(), whole.quad.shape.frame)).collect()
+}
+
+fn gradient_start(held: usize, extra: usize) -> Result<u32, Error> {
+    if held.saturating_add(extra) > 1 << 20 {
+        return Err(Error::Limit);
+    }
+    Ok(held as u32)
+}
+
+fn recut(batch: &mut Batch<'_>, s: &mut super::Stage, item: &Item, around: &[super::layer::Round], is_apart: bool) -> Result<bool, Error> {
+    use super::super::Fill;
+    let Shape::Quad(bounds, radii, fill, edges, border) = &item.shape else { return Ok(false) };
+    if matches!(fill, Fill::FadeSheet { .. }) {
+        return Ok(false);
+    }
+    if !around.iter().any(|round| round.reaches(&bounds.intersect(&item.clip))) {
+        return Ok(false);
+    }
+    let scale = f64::from(s.scale);
+    let boxed = |bounds: &gpui::Bounds<gpui::Pixels>, radii: &gpui::Corners<gpui::Pixels>, curve: gpui::CornerCurve| super::BoxShape {
+        frame: Frame { x: f32::from(bounds.origin.x).into(), y: f32::from(bounds.origin.y).into(), width: f32::from(bounds.size.width).into(), height: f32::from(bounds.size.height).into() },
+        radii: [radii.top_left, radii.top_right, radii.bottom_right, radii.bottom_left].map(f32::from),
+        smooth: curve == gpui::CornerCurve::Continuous,
+    };
+    const INSIDE: u32 = 0xffffffff;
+    const LINE: u32 = 0x000000ff;
+    let quad = super::Quad { shape: boxed(bounds, radii, item.curve), color: INSIDE, border: edges.top.into(), border_color: LINE, gradient: None };
+    let whole = loom_render::clip::RoundedRect::pixels(quad.shape, scale).rect;
+    let (clips, depth, start) = (batch.clips, batch.depth, s.frame.items.len());
+    let base = if is_apart { 0 } else { depth };
+    if base + around.len() > clips.len() {
+        return Err(Error::Limit);
+    }
+    batch.depth = base;
+    for round in around {
+        batch.clips[batch.depth] = loom_render::clip::RoundedRect::pixels(boxed(&round.clip, &round.radii, round.curve), scale);
+        batch.depth += 1;
+    }
+    s.clips.push(item.clip);
+    let drawn = batch.quad(s, quad, 1.);
+    s.clips.pop();
+    (batch.clips, batch.depth) = (clips, depth);
+    drawn?;
+    let frame = &mut s.frame;
+    for piece in &mut frame.items[start..] {
+        let Shape::Quad(place, radii, old, _, old_line) = &mut piece.shape else { continue };
+        *old_line = *border;
+        *old = match (&*old, fill) {
+            (Fill::Solid(old), _) if u32::from(gpui::Rgba::from(*old)) == LINE => Fill::Solid(*border),
+            (_, &Fill::Gradient { angle, start, len }) => {
+                let place = loom_render::clip::RoundedRect::pixels(boxed(place, radii, item.curve), scale).rect;
+                let [from, size] = whole.rebase(place, angle.into());
+                let first = gradient_start(frame.stops.len(), usize::from(len))?;
+                let stops = start as usize..start as usize + usize::from(len);
+                if stops.end > frame.stops.len() {
+                    return Err(Error::Index);
+                }
+                for at in stops {
+                    let (stop, color) = frame.stops[at];
+                    frame.stops.push(((from + f64::from(stop) * size) as f32, color));
+                }
+                Fill::Gradient { angle, start: first, len }
+            }
+            _ => *fill,
+        };
+    }
+    Ok(true)
 }
 
 impl Whole {
+    fn shape(&self, batch: &mut Batch<'_>, s: &mut super::Stage) -> Result<(Shape, gpui::CornerCurve), Error> {
+        let depth = std::mem::replace(&mut batch.depth, 0);
+        let start = s.frame.items.len();
+        s.clips.push(gpui::Bounds::from_corners(gpui::point(gpui::px(-1e6), gpui::px(-1e6)), gpui::point(gpui::px(1e6), gpui::px(1e6))));
+        let drawn = batch.quad(s, super::Quad { gradient: None, color: if self.ramp.is_some() { 0xff } else { self.quad.color }, ..self.quad }, self.opacity);
+        s.clips.pop();
+        batch.depth = depth;
+        drawn?;
+        let (mut shape, curve) = s.frame.items.drain(start..).next_back().map(|item| (item.shape, item.curve)).ok_or(Error::Limit)?;
+        if let Some(ramp) = &self.ramp && let Shape::Quad(_, _, fill, ..) = &mut shape {
+            let (angle, stops) = &**ramp;
+            let start = gradient_start(s.frame.stops.len(), stops.len())?;
+            let len = u16::try_from(stops.len()).map_err(|_| Error::Limit)?;
+            *fill = super::super::Fill::Gradient { angle: *angle, start, len };
+            s.frame.stops.extend_from_slice(stops);
+        }
+        Ok((shape, curve))
+    }
+
     fn placed(&self, scale: f64, [x, y]: [f64; 2]) -> super::Quad {
         let mut quad = self.quad;
         let frame = quad.shape.frame;
@@ -590,6 +692,7 @@ pub(super) struct Source {
     effects: Effects,
     page_alpha: f64,
     wholes: Vec<Whole>,
+    uncut: Vec<Whole>,
     exact: Vec<(Range<usize>, Frame)>,
     waves: Vec<(usize, Wave)>,
     arrivals: Vec<(usize, Rc<Arrival>)>,
@@ -657,7 +760,7 @@ impl Source {
         for (part, _) in &mut self.matched {
             *part = span(part);
         }
-        for whole in &mut self.wholes {
+        for whole in self.wholes.iter_mut().chain(&mut self.uncut) {
             whole.items = span(&whole.items);
         }
         for (part, _) in &mut self.slides {
@@ -698,6 +801,7 @@ impl Source {
             self.effects = Effects::Layered;
         }
         self.wholes.extend(below.wholes);
+        self.uncut.extend(below.uncut);
         self.waves.extend(below.waves);
         self.lenses.extend(below.lenses);
         self.scales.extend(below.scales);
@@ -762,9 +866,44 @@ pub(super) struct Cut {
     frame: Frame,
     radii: [f64; 4],
     outer: gpui::Bounds<gpui::Pixels>,
+    round: Option<(super::BoxShape, bool)>,
+}
+
+struct Corners {
+    items: Range<usize>,
+    shape: super::BoxShape,
+    is_open: bool,
+}
+
+impl Corners {
+    fn round(&self, zoom: Option<(f64, [f64; 2])>, scale: f64, by: [f64; 2]) -> super::layer::Round {
+        let Frame { x, y, width, height } = self.shape.frame;
+        let (factor, center) = zoom.unwrap_or((1., [0.; 2]));
+        let place = |value: f64, axis: usize| gpui::px(((center[axis] + (value - center[axis]) * factor) * scale + by[axis]) as f32);
+        let [a, b, c, d] = self.shape.radii.map(|radius| gpui::px(radius * (factor * scale) as f32));
+        super::layer::Round {
+            clip: gpui::Bounds::from_corners(gpui::point(place(x, 0), place(y, 1)), gpui::point(place(x + width, 0), place(y + height, 1))),
+            radii: gpui::Corners { top_left: a, top_right: b, bottom_right: c, bottom_left: d },
+            curve: if self.shape.smooth { gpui::CornerCurve::Continuous } else { gpui::CornerCurve::Circular },
+        }
+    }
 }
 
 impl Cut {
+    fn corners(&self, items: &Range<usize>, slid: Option<drawing::Slid>, scale: f64) -> Option<Corners> {
+        let (mut shape, is_open) = self.round?;
+        if let Some(slid) = slid {
+            let factor = match slid.turn {
+                Some(_) => zoomed(slid)?.0,
+                None => 1.,
+            };
+            let [left, top, right, bottom] = self.sides(slid, scale).map(f64::from);
+            shape.frame = Frame { x: left, y: top, width: (right - left).max(0.), height: (bottom - top).max(0.) };
+            shape.radii = grown(slid, [self.frame.width, self.frame.height], self.radii).1.map(|radius| (radius * factor) as f32);
+        }
+        Some(Corners { items: items.clone(), shape, is_open })
+    }
+
     pub(super) fn shift(&mut self, by: usize) {
         self.items = self.items.start + by..self.items.end + by;
     }
@@ -772,6 +911,20 @@ impl Cut {
     fn holds(&self, clip: [f32; 4], scale: f64) -> bool {
         let [own, outer] = [self.sides(Default::default(), scale), sides(&self.outer)];
         (0..4).all(|at| if at < 2 { clip[at] > own[at].max(outer[at]) - 1e-3 } else { clip[at] < own[at].min(outer[at]) + 1e-3 })
+    }
+
+    fn area(&self, slid: Option<drawing::Slid>, device: f64, zoom: Option<(f64, [f64; 2])>, scale: f64, by: [f64; 2]) -> Option<gpui::Bounds<gpui::Pixels>> {
+        let slid = slid.unwrap_or_default();
+        if slid.turn.is_some() && zoomed(slid).is_none() {
+            return None;
+        }
+        let (factor, center) = zoom.unwrap_or((1., [0.; 2]));
+        let sides = self.sides(slid, device);
+        let [left, top, right, bottom] = std::array::from_fn(|at| {
+            let (side, axis) = (f64::from(sides[at]), at % 2);
+            gpui::px(((center[axis] + (side - center[axis]) * factor) * scale + by[axis]) as f32)
+        });
+        Some(gpui::Bounds::from_corners(gpui::point(left, top), gpui::point(right.max(left), bottom.max(top))))
     }
 
     fn sides(&self, slid: drawing::Slid, scale: f64) -> [f32; 4] {
@@ -980,6 +1133,7 @@ fn hold_unseen(
     let sweeps = sweeps(batch, items.clone(), &arrivals);
     let wholes = wholes(batch, first_whole..batch.wholes.len(), &sweeps, items.clone());
     let exact = exacts(batch, first_whole..batch.wholes.len());
+    let uncut = uncut(batch, first_whole..batch.wholes.len(), &cuts, items.clone());
     batch.wholes.truncate(first_whole);
     let (mut held_lenses, held_joined) = (self::lenses(batch, lenses, scene, source, items.clone()), self::joined(&batch.joined[joined..], scene, source));
     hold_turns(&slides, &mut cuts, &mut held_lenses);
@@ -988,6 +1142,7 @@ fn hold_unseen(
     batch.sources.push(Source {
         session: scene.session_id,
         wholes,
+        uncut,
         exact,
         waves: batch.waves.split_off(waves),
         arrivals,
@@ -1089,6 +1244,7 @@ pub(super) fn open(batch: &mut Batch<'_>, space: Affine, shell: drawing::Shell) 
         frame: space.bounds(shell.frame),
         radii: shell.radii.map(|radius| radius * magnitude),
         outer,
+        round: None,
     });
     Some(batch.marks.cuts.len() - 1)
 }
@@ -1096,6 +1252,7 @@ pub(super) fn open(batch: &mut Batch<'_>, space: Affine, shell: drawing::Shell) 
 pub(super) fn close(batch: &mut Batch<'_>, cut: Option<usize>) {
     if let Some(cut) = cut.and_then(|at| batch.marks.cuts.get_mut(at)) {
         cut.items.end = stage(|s| s.frame.items.len());
+        cut.round = batch.marks.round.take().filter(|_| cut.radii != [0.; 4]);
     }
 }
 
@@ -1181,7 +1338,24 @@ fn moving_cuts(
         let slide = || Some(Slide { motion: motion.clone(), part: motion.find(source.slides.clone(), cut.at)?, since: scene.exits.time, grows: true, stays: false });
         (!span.is_empty()).then(|| (span, cut.clone(), slide()))
     }).collect();
-    if cuts.iter().any(|(.., slide)| slide.is_some()) { cuts } else { Vec::new() }
+    if cuts.iter().any(|(_, cut, slide)| slide.is_some() || cut.round.is_some()) { cuts } else { Vec::new() }
+}
+
+fn uncut(batch: &Batch<'_>, held: Range<usize>, cuts: &[(Range<usize>, Cut, Option<Slide>)], items: Range<usize>) -> Vec<Whole> {
+    let is_cut = |whole: &&Whole| {
+        items.start <= whole.items.start && whole.items.end <= items.end
+            && cuts.iter().any(|(span, cut, _)| cut.round.is_some() && span.start <= whole.items.start && whole.items.end <= span.end)
+    };
+    let mut found: Vec<Whole> = stage(|s| {
+        let is_drawn = |whole: &&Whole| {
+            let items = s.frame.items.get(whole.items.clone());
+            items.and_then(if whole.ramp.is_some() { places } else { look }) == Some(whole.look)
+        };
+        batch.wholes.get(held).unwrap_or_default().iter().filter(is_cut).filter(is_drawn).cloned().collect()
+    });
+    found.sort_by_key(|whole| whole.items.start);
+    found.dedup_by_key(|whole| whole.items.start);
+    found
 }
 
 fn sweeps(batch: &Batch<'_>, items: Range<usize>, arrivals: &[(usize, Rc<Arrival>)]) -> Vec<(Range<usize>, Rc<Sweep>)> {
@@ -1229,6 +1403,7 @@ fn captured(batch: &Batch<'_>, scene: &drawing::Scene, source: &drawing::ExitSou
     Source {
         session: scene.session_id,
         exact: exacts(batch, held.clone()),
+        uncut: uncut(batch, held.clone(), &cuts, start..end),
         wholes: wholes(batch, held, &sweeps, start..end),
         waves: batch.waves.iter().filter(is_drawn).copied().collect(),
         space: batch.exit_space,
@@ -1683,6 +1858,7 @@ impl Groups {
                 // What the exits that this view hosts drew into it stays out when they go on inside its exit.
                 let frozen: Vec<Range<usize>> = source.ghosts.iter().map(|(span, _)| span.clone()).collect();
                 let next_blur = std::cell::Cell::new(0);
+                let begun = std::cell::RefCell::new(vec![None; source.cuts.len()]);
                 let mut part = |batch: &mut Batch<'_>, span: Range<usize>, opacity: f64, swept: Option<&Sweep>| {
                     let (items, record) = swept.map_or((items, record), |sweep| (&sweep.record.items[..], &sweep.record));
                     let has_edge = batch.has_edge || swept.is_some();
@@ -1716,10 +1892,27 @@ impl Groups {
                     };
                     let inner = swept.map(|_| sheets(items));
                     let sheets = inner.as_ref().unwrap_or(&sheets_here);
+                    let device = stage(|s| f64::from(s.scale));
+                    let turns = source.cuts.iter().filter(|_| geometry.is_none() && swept.is_none()).filter_map(|(items, cut, slide)| {
+                        cut.corners(items, slide.as_ref().map(|slide| slide.at(sample.time, from)), device)
+                    });
+                    let corners: Vec<_> = turns.map(|corners| (corners.round(zoom, scale, by), corners)).collect();
+                    let moves = source.cuts.iter().any(|(_, cut, slide)| cut.round.is_some() && slide.is_some());
                     let mut remaining = if swept.is_some() { 0..items.len() } else { span.clone() };
                     while let Some((drop, factor, clip, curve)) = stage(|s| {
                         for at in remaining.by_ref() {
                             let local = if swept.is_some() { (span.start + at).min(span.end - 1) } else { at };
+                            let index = source.items.start + local;
+                            for (begun, (round, corners)) in begun.borrow_mut().iter_mut().zip(&corners).rev().filter(|(_, (_, corners))| corners.is_open) {
+                                if corners.items.end <= index && let Some(start) = begun.take() {
+                                    round.apply(s, start);
+                                }
+                            }
+                            for (begun, (_, corners)) in begun.borrow_mut().iter_mut().zip(&corners) {
+                                if corners.items.start == index {
+                                    *begun = Some(s.frame.items.len());
+                                }
+                            }
                             if swept.is_none() && frozen.iter().any(|span| span.contains(&(source.items.start + local))) {
                                 continue;
                             }
@@ -1740,7 +1933,6 @@ impl Groups {
                             }
                             open(s, opening)?;
                             let Some(item) = items.get(at) else { break };
-                            let index = source.items.start + local;
                             if let Some((opacity, _)) = sheet(item) {
                                 let closing = source.dimmed(index, sample.time).1.unwrap_or(1.);
                                 let opacity = (f64::from(opacity) * closing * fold).clamp(0., 1.) as f32;
@@ -1770,8 +1962,18 @@ impl Groups {
                             let movement = slides.peek().filter(|(span, _)| geometry.is_none() && span.contains(&index));
                             let slid = movement.map(|(_, slide)| slide.at(sample.time, from));
                             let masks_only = masks.iter().any(|part| part.contains(&local));
+                            let is_inside = (slid.is_some() || moves) && corners.iter().any(|(_, corners)| corners.items.contains(&index));
+                            let is_recut = !masks_only && is_inside;
+                            let uncut = is_recut.then(|| source.uncut.partition_point(|whole| whole.items.end <= index));
+                            let uncut = uncut.and_then(|at| source.uncut.get(at)).filter(|whole| whole.items.contains(&index));
+                            if uncut.is_some_and(|whole| whole.items.start != index) {
+                                continue;
+                            }
                             let blurred = if geometry.is_none() { blur_at(&item.shape, local) } else { None };
-                            let held = blurred.as_ref().map_or(item.clip, |(blur, _)| blur.clip);
+                            let held = match (blurred, uncut.and_then(|whole| whole.clips.1)) {
+                                (Some((blur, _)), _) => blur.clip,
+                                (None, clip) => clip.unwrap_or(item.clip),
+                            };
                             let own = source.clip(index, &held, slid.unwrap_or_default(), sample.time, f64::from(s.scale))
                                 .filter(|_| geometry.is_none());
                             let within = own.unwrap_or_else(|| if repositions || transformed { source.freed(&held) } else { held });
@@ -1805,7 +2007,10 @@ impl Groups {
                                 }
                                 return Ok(Some((drop, factor, clip, item.curve)));
                             }
-                            let mut shape = copy_shape(&item.shape, record, &mut s.frame, 0, Default::default(), 1.)?;
+                            let (mut shape, curve) = match uncut {
+                                Some(whole) => whole.shape(batch, s)?,
+                                None => (copy_shape(&item.shape, record, &mut s.frame, 0, Default::default(), 1.)?, item.curve),
+                            };
                             if let Shape::Shadow(_, _, shadow) = &mut shape
                                 && let Some((_, slide)) = movement
                                 && let Some([x, y]) = slide.motion.shadow_offset(slide.part, sample.time)
@@ -1919,6 +2124,13 @@ impl Groups {
                                     source.fade(local, &mut shape, &mut s.frame.stops, factor);
                                 }
                             }
+                            let around: Vec<_> = corners.iter().filter(|(_, corners)| is_recut && corners.items.contains(&index)).map(|(round, _)| *round).collect();
+                            let fits = own.is_none() && uncut.is_none() && covers(&item.clip, &item.shape);
+                            let within_cuts = |seen: &gpui::Bounds<gpui::Pixels>| {
+                                let held = source.cuts.iter().filter(|(items, ..)| items.contains(&index));
+                                held.filter_map(|(_, cut, slide)| cut.area(slide.as_ref().map(|slide| slide.at(sample.time, from)), device, zoom, scale, by))
+                                    .fold(*seen, |clip, area| clip.intersect(&area))
+                            };
                             let mut clip = within;
                             if let Some(seen) = &seen && scales {
                                 let place = |value: f32, axis: usize| (f64::from(value) * size + [x, y][axis]) as f32;
@@ -1957,9 +2169,11 @@ impl Groups {
                                 if let Shape::Text(_, _, _, _, scale, zooms, ..) = &mut shape {
                                     *zooms = s.zooms(*scale);
                                 }
-                                clip = if geometry.is_some() || own.is_none() && covers(&item.clip, &item.shape) { *seen } else { stretched(&clip, size, place).intersect(seen) };
+                                clip = if geometry.is_some() || fits { if is_recut { within_cuts(seen) } else { *seen } } else { stretched(&clip, size, place).intersect(seen) };
+                            } else if fits && is_recut && let Some(visible) = s.visible_clip(None) {
+                                clip = within_cuts(&visible);
                             } else if let Some(seen) = &seen {
-                                clip = if geometry.is_some() || transformed && own.is_none() && covers(&item.clip, &item.shape) { *seen } else { clip.intersect(seen) };
+                                clip = if geometry.is_some() || transformed && fits { *seen } else { clip.intersect(seen) };
                             }
                             if scales && let Shape::Group(_, bounds) = &mut shape {
                                 *bounds = super::layer::whole_pixels(*bounds, s.scale).intersect(seen.as_ref().unwrap_or(bounds));
@@ -1977,6 +2191,17 @@ impl Groups {
                                     keep_region(&mut s.frame.items, region);
                                 }
                             }
+                            if !scales && is_inside && slid.is_some() && blurred.is_none()
+                                && let Shape::Group(group, bounds) = &mut shape
+                                && group.reads() == 1
+                                && let Some(visible) = s.visible_clip(None)
+                            {
+                                let region = super::layer::whole_pixels(bounds.intersect(&within_cuts(&visible)), s.scale).intersect(&visible);
+                                if !region.is_empty() {
+                                    (*bounds, clip) = (region, region);
+                                    keep_region(&mut s.frame.items, region);
+                                }
+                            }
                             if let Shape::Path(outline, _) = &mut shape
                                 && slid.and_then(|slid| slid.sides).is_some_and(|sides| sides.rests())
                             {
@@ -1985,11 +2210,10 @@ impl Groups {
                             if let Shape::Path(outline, _) = &shape {
                                 s.layers.record(s.keeps_steps(&outline.area), s.frame.items.len(), &outline.contours);
                             }
-                            s.frame.items.push(Item {
-                                clip,
-                                shape,
-                                curve: item.curve,
-                            });
+                            let drawn = Item { clip, shape, curve };
+                            if !recut(batch, s, &drawn, &around, transformed)? {
+                                s.frame.items.push(drawn);
+                            }
                         }
                         Ok::<_, Error>(None)
                     })? {
@@ -2010,6 +2234,7 @@ impl Groups {
                 let start = stage(|s| s.frame.items.len());
                 let mut replay = |batch: &mut Batch<'_>, opacity: f64| {
                     next_blur.set(0);
+                    begun.borrow_mut().fill(None);
                     for lens in &source.joined {
                         if let Some(bytes) = lens.program_at(opacity, scale, |_| by) {
                             crate::desktop::glass::loom_glass(bytes.as_slice().into());
@@ -3126,6 +3351,14 @@ mod tests {
     }
 
     #[test]
+    fn replayed_gradients_share_the_cut_stop_limit() {
+        let limit = 1 << 20;
+        assert_eq!(gradient_start(limit - 2, 2), Ok((limit - 2) as u32));
+        assert_eq!(gradient_start(limit - 1, 2), Err(Error::Limit));
+        assert_eq!(gradient_start(usize::MAX, 1), Err(Error::Limit));
+    }
+
+    #[test]
     fn adjust_opacity_scales_gradient_stops_for_quads_and_paths() {
         use super::super::super::Fill;
         let mut stops = vec![
@@ -3267,6 +3500,7 @@ mod tests {
         let mut sources = vec![Source {
             session: 0,
             wholes: Vec::new(),
+            uncut: Vec::new(),
             exact: Vec::new(),
             waves: vec![(1, Wave { id: 5, layer: 0, offset: [0.; 2], t, key: 9 })],
             space: Affine::IDENTITY,
@@ -3313,6 +3547,7 @@ mod tests {
         let source = Source {
             session: 0,
             wholes: Vec::new(),
+            uncut: Vec::new(),
             exact: Vec::new(),
             waves: Vec::new(),
             colors: Vec::new(),
@@ -3567,6 +3802,7 @@ mod tests {
             paths: Default::default(),
             drops: [(0, Frost { own, look, blur, edge: 0. })].into(),
             wholes: Vec::new(),
+            uncut: Vec::new(),
             exact: Vec::new(),
             waves: Vec::new(),
             space: Affine::IDENTITY,
@@ -3790,6 +4026,7 @@ mod tests {
         let mut source = Source {
             session: 0,
             wholes: Vec::new(),
+            uncut: Vec::new(),
             exact: Vec::new(),
             waves: Vec::new(),
             space: Affine::IDENTITY,

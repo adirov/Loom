@@ -1,4 +1,5 @@
 #if LOOM_PORTABLE
+import CLoomBridge
 import Foundation
 import LoomCore
 import LoomNavigation
@@ -117,19 +118,18 @@ public extension LoomView {
 }
 
 extension LoomView: LoomPendingRevealHost {
-    func updateForMinimalReveal() {
-        surface.wakeForReading()
-        updateIfPending()
+    func rustRevealReady(_ id: String) -> Bool? {
+        runtime.pageSession?.handle.map { loom_reveal_ready($0.id, Array(id.utf8), id.utf8.count) }
     }
+
+    func updateForMinimalReveal() { updateIfPending() }
+
     func revealMinimally(id: String, edge: LoomRevealEdge, previous: String?) {
-        keepingRows { row in
-            guard let shown = row(id), let scroll = LoomRevealFlashGeometry.scrollAncestor(shown),
-                  placing(scroll, at: restingScrollOffset(of: scroll), { LoomMinimalRevealAlignment.scroll(hiding: shown) }) != nil else { return }
-            let last = previous.flatMap(row)
-            glide(to: shown, id: id, in: scroll, isMinimal: true) { [weak last] in
-                LoomMinimalRevealAlignment(row: $0, scroll: $1, edge: edge, previous: last, presentedOffset: nil).target
-            }
-        }
+        guard let session = runtime.pageSession, let page = session.handle else { return }
+        let name = Array(id.utf8), anchor = Array((previous ?? "").utf8)
+        guard loom_scroll_enqueue(page.id, name, name.count, edge == .top ? 5 : 6, anchor, anchor.count, 0, showsGlides, true).taken else { return }
+        session.dirty = true
+        LoomHostMotion.requestFrame(in: window)
     }
 
     private func keepingRows<Result>(_ body: ((String) -> Element?) -> Result) -> Result {

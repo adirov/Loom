@@ -754,3 +754,137 @@ fn a_spark_whose_picture_never_came_is_a_dot_of_its_own_side() {
     assert_eq!(dot[(10 * 24 + 12) * 4..][..4], [0, 0, 128, 128]);
     assert_eq!([(12, 5), (12, 14), (7, 10), (16, 10)].map(|(x, y)| alpha_at(&dot, 24, x, y)), [0; 4]);
 }
+
+#[test]
+fn chart_in_a_mask_keeps_its_own_clip_and_the_outer_stencil_split() {
+    use loom_render::{Kind, list::{BoxShape, DisplayList, Error, Quad}};
+
+    struct Chart<'a>(DisplayList<'a>);
+    impl Bindings for Chart<'_> {
+        fn step_fills(&self, instance: u32) -> Option<DisplayList<'_>> {
+            (instance == 9).then_some(self.0)
+        }
+    }
+    let frame = Frame { width: 20., height: 20., ..Frame::default() };
+    let fill = Step::Fill { shell: Shell { frame, radii: [0.; 4], smooth: false }, color: [1.; 4] };
+    let mut scene = Scene::default();
+    scene.commands = [
+        Step::Group { effect: Effect::Mask { kind: MaskKind::Content, bounds: frame, operand: 0, stencil: 3 }, end: 4 },
+        fill, Step::Control { kind: Kind::Chart, frame }, fill,
+    ].map(|step| Item { element: 0, instance: 9, step }).into();
+    let commands = [Command::Group { layer: 0, children: 2 }, Command::Quad(0), Command::Quad(1)];
+    let quads = [3, 5].map(|color| Quad { shape: BoxShape { frame, ..Default::default() }, color, ..Default::default() });
+    let list = DisplayList { commands: &commands, quads: &quads, layers: &[Layer::Clip(frame)], ..Default::default() };
+    let drawn = SceneDrawing::new(&scene, frame, &Chart(list), &Display::default()).unwrap();
+    let result = drawn.list();
+    assert!(matches!(result.layers, [Layer::Mask { content: 4, .. }, Layer::Clip(_)]));
+    assert!(matches!(result.commands, [Command::Group { layer: 0, children: 5 }, Command::Quad(0),
+        Command::Group { layer: 1, children: 2 }, Command::Quad(1), Command::Quad(2), Command::Quad(3)]));
+    assert_eq!([result.quads[1].color, result.quads[2].color], [3, 5]);
+    assert!(matches!(SceneDrawing::new(&scene, frame, &(), &Display::default()), Err(Error::Resource)));
+    let invalid = Chart(DisplayList { commands: &[Command::Text(0)], ..Default::default() });
+    assert!(matches!(SceneDrawing::new(&scene, frame, &invalid, &Display::default()), Err(Error::Index)));
+}
+
+#[test]
+fn chart_prepared_tables_and_expansion_are_bounded() {
+    use loom_render::{
+        Kind, TableRange, geometry::Affine,
+        list::{BoxShape, ColorStop, DisplayList, Error, MAX_COMMANDS, Path, PathStyle, Quad},
+    };
+
+    struct Charts<'a>([DisplayList<'a>; 2]);
+    impl Bindings for Charts<'_> {
+        fn step_fills(&self, instance: u32) -> Option<DisplayList<'_>> {
+            self.0.get(instance as usize).copied()
+        }
+    }
+
+    let frame = Frame { width: 20., height: 20., ..Frame::default() };
+    let mut scene = Scene::default();
+    scene.commands = [0, 1].map(|instance| Item {
+        element: 0, instance, step: Step::Control { kind: Kind::Chart, frame },
+    }).into();
+    let command = [Command::Quad(0)];
+    let quad = [Quad::default()];
+    let regular = DisplayList { commands: &command, quads: &quad, ..Default::default() };
+    let build = |first, second| SceneDrawing::new(
+        &scene, frame, &Charts([first, second]), &Display::default(),
+    );
+    let invalid = DisplayList { quads: &[], ..regular };
+    assert!(matches!(build(invalid, regular), Err(Error::Index)));
+
+    let effect = DisplayList {
+        commands: &[Command::Group { layer: 0, children: 1 }, Command::Quad(0)],
+        layers: &[Layer::FillBlur {
+            shape: BoxShape { frame, ..Default::default() },
+            passes: TableRange { start: 0, count: 1 },
+        }],
+        shader_floats: &[1.],
+        ..regular
+    };
+    effect.validate().unwrap();
+    assert!(matches!(build(effect, regular), Err(Error::Effect)));
+
+    let path = Path {
+        verbs: TableRange { start: 0, count: 2 },
+        coordinates: TableRange { start: 0, count: 4 },
+        transform: Affine::IDENTITY,
+        style: PathStyle::Stroke {
+            width: 2., miter: 4., cap: 0, join: 0,
+            dash: TableRange { start: 0, count: 2 },
+        },
+        color: 0xff0000ff,
+        gradient: None,
+    };
+    let dashed = DisplayList {
+        commands: &[Command::Path(0)], paths: &[path], verbs: &[0, 1],
+        coordinates: &[1., 2., 12., 2.], dashes: &[2., 3.],
+        ..Default::default()
+    };
+    let dashed_again = DisplayList { dashes: &[5., 7.], ..dashed };
+    let drawing = build(dashed, dashed_again).unwrap();
+    let result = drawing.list();
+    assert!(matches!(result.commands, [Command::Path(0), Command::Path(1)]));
+    assert_eq!(result.dashes, &[2., 3., 5., 7.]);
+    for (path, start) in result.paths.iter().zip([0, 2]) {
+        let PathStyle::Stroke { dash, .. } = path.style else { panic!("expected stroke") };
+        assert_eq!((dash.start, dash.count), (start, 2));
+    }
+
+    let commands = vec![Command::Quad(0); MAX_COMMANDS / 2 + 1];
+    let many_commands = DisplayList { commands: &commands, ..regular };
+    assert!(matches!(build(many_commands, many_commands), Err(Error::Limit)));
+
+    let quads = vec![Quad::default(); MAX_COMMANDS / 2 + 1];
+    let verbs = vec![0; (1 << 19) + 1];
+    let coordinates = vec![0.; (3 << 20) + 1];
+    let dashes = vec![1.; (1 << 19) + 1];
+    let stops = vec![ColorStop { at: 0., color: 0 }; (1 << 19) + 1];
+    for list in [
+        DisplayList { quads: &quads, ..regular },
+        DisplayList { verbs: &verbs, ..regular },
+        DisplayList { coordinates: &coordinates, ..regular },
+        DisplayList { dashes: &dashes, ..regular },
+        DisplayList { stops: &stops, ..regular },
+    ] {
+        list.validate().unwrap();
+        assert!(matches!(build(list, list), Err(Error::Limit)));
+    }
+}
+
+#[test]
+fn chart_zoom_does_not_replace_the_transition_with_its_last_frame() {
+    use loom_render::{bindings::Prepared, step_fills::StepFills};
+
+    let frame = Frame { width: 20., height: 20., ..Frame::default() };
+    let mut scene = Scene::default();
+    scene.commands.push(Item { element: 0, instance: 9, step: Step::Control { kind: Kind::Chart, frame } });
+    let build = |steps: &[(u32, StepFills)]| SceneDrawing::new(
+        &scene, frame, &Prepared { steps, ..Default::default() }, &Display::default(),
+    );
+    let mut steps = [(9, StepFills::default())];
+    assert!(build(&steps).is_ok());
+    steps[0].1.transition(StepFills::default(), 0.5);
+    assert!(matches!(build(&steps), Err(Error::Effect)));
+}

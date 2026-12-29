@@ -431,10 +431,11 @@ impl Editing {
             | "insertNewlineIgnoringFieldEditor:"
             | "insertTab:"
             | "insertTabIgnoringFieldEditor:" => {
-                if permissions.editable {
-                    let tab = matches!(selector, "insertTab:" | "insertTabIgnoringFieldEditor:");
-                    edit.replace(rules, if tab { "\t" } else { "\n" }, EditKind::Typing)?;
+                if !permissions.editable {
+                    return Ok(Answer::Pass);
                 }
+                let tab = matches!(selector, "insertTab:" | "insertTabIgnoringFieldEditor:");
+                edit.replace(rules, if tab { "\t" } else { "\n" }, EditKind::Typing)?;
             }
             _ => {
                 let (unit, backward) = match selector {

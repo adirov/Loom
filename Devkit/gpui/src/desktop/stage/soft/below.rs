@@ -1,4 +1,4 @@
-use super::{Group, Held, Part, STILL_AREA, bitmap, edges, flat::{is_drawable, picture}};
+use super::{is_painted, Group, Held, Part, STILL_AREA, bitmap, edges, flat::{is_drawable, picture}};
 use crate::desktop::{
     blend::{Blend, area, soft::{Mixed, Stencils}},
     image_cache::premultiplied,
@@ -299,6 +299,9 @@ pub(in crate::desktop::stage) fn paint_below(s: &mut Stage, look: &impl Look) ->
     s.replay.lose();
     let end = if s.parts.is_open() { usize::MAX } else { s.frame.items.len() };
     s.layers.read_areas[0].push((end, area));
+    let first = s.layering.fades.last().copied().unwrap_or(0);
+    let under = s.frame.items.get(first..s.frame.items.len() - usize::from(casts_shadow(s, look)));
+    s.layers.reads_unpainted |= !under.is_some_and(|under| is_painted(under, &s.frame.stops, &area));
     let Some(pictures) = strips(area, count as usize, s.scale).map(|strip| Some((strip, read(s, strip, step, look)?))).collect::<Option<Vec<_>>>() else { return false };
     if look.opacity() < 1. && casts_shadow(s, look) {
         cut_shadow(s, look);
@@ -870,6 +873,30 @@ mod tests {
         assert_eq!(paint(2000., 2000., 0.).1.len(), 1);
         assert!(!paint(3000., 1401., 800.).0);
         assert!(!paint(8192., 4097., 0.).0);
+        reset();
+    }
+
+    #[test]
+    fn what_the_page_painted_itself_is_not_read_from_below_it() {
+        let _guard = exclusive();
+        let reads = |under: &dyn Fn()| {
+            start();
+            under();
+            assert!(drop(10., 10., 60., 60.));
+            STAGE.with_borrow(|s| s.layers.reads_below())
+        };
+        assert!(!reads(&|| quad(0., 0., 200., 200., 0xffffffff)));
+        assert!(!reads(&|| {
+            loom_group_begin(0., 0., 200., 200., false);
+            quad(0., 0., 200., 200., 0xffffffff);
+        }));
+        assert!(reads(&|| {}), "nothing is painted");
+        assert!(reads(&|| quad(0., 0., 200., 200., 0xffffff80)), "what is painted lets the views below show");
+        assert!(reads(&|| quad(0., 0., 40., 200., 0xffffffff)), "a part is painted");
+        assert!(reads(&|| {
+            quad(0., 0., 200., 200., 0xffffffff);
+            frame();
+        }), "an earlier frame's paint is gone");
         reset();
     }
 

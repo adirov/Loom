@@ -524,3 +524,22 @@ fn a_field_forgets_the_column_at_the_end_of_the_text() {
         assert_eq!(edit.caret(), expected);
     }
 }
+
+#[test]
+fn readonly_newline_and_tab_pass_through() {
+    let mut ro = ctx();
+    ro.permissions.editable = false;
+    let mut state = Editing::default();
+    let mut edit = TextEdit::new("hello", 0, true);
+    for command in [
+        "insertNewline:",
+        "insertLineBreak:",
+        "insertParagraphSeparator:",
+        "insertNewlineIgnoringFieldEditor:",
+        "insertTab:",
+        "insertTabIgnoringFieldEditor:",
+    ] {
+        assert_eq!(state.perform(&mut edit, &ro, command).unwrap(), Answer::Pass, "{command}");
+    }
+    assert_eq!(edit.text(), "hello");
+}

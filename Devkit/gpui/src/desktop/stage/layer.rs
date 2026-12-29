@@ -163,10 +163,14 @@ impl Corner {
 pub(super) struct Round {
     pub(super) clip: Bounds<Pixels>,
     pub(super) radii: Corners<Pixels>,
-    curve: CornerCurve,
+    pub(super) curve: CornerCurve,
 }
 
 impl Round {
+    pub(super) fn reaches(&self, area: &Bounds<Pixels>) -> bool {
+        Corner::all(&self.clip, &self.radii).any(|corner| corner.square.intersects(area))
+    }
+
     pub(super) fn cuts(&self, item: &Item, scale: f32) -> bool {
         sticks_out(item, &self.clip, &self.radii, self.curve, scale.max(1.))
     }

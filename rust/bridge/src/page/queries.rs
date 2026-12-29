@@ -313,6 +313,11 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 w.floats(&[mass, stiffness, damping, spring_duration, curve.duration, curve.delay])?;
             }
         }
+        [Input::Text("tabInteraction")] => {
+            let (stretch, glow, picked) = page.snapshot().ok()?.layout.tab_interaction()?;
+            w.byte(glow.map_or(0, |pressed| 1 + u8::from(pressed)) | u8::from(picked) << 2)?;
+            if let Some(target) = stretch { w.floats(&target)?; }
+        }
         [Input::Text("tabStretch")] => w.floats(&page.snapshot().ok()?.layout.tab_stretch()?)?,
         [Input::Text("tabLens"), time] => {
             if let Some((pose, moves)) = page.snapshot().ok()?.layout.tab_lens(number(time)?) {
@@ -602,7 +607,10 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             w.byte(if field { 2 } else { state })?;
         }
         [Input::Text("mediaSlots")] => super::media_slots::write(page, &[Input::Int(loom_runtime::layout::tree::Kind::Media as i64)], &mut w)?,
-        [Input::Text("mediaSlots"), Input::List(kinds), Input::Int(since), Input::Bool(controls)] => live.media.write(page, kinds, since as u64, controls, &mut w)?,
+        [Input::Text("mediaSlots"), Input::List(kinds), Input::Int(since), Input::Bool(controls), ref rest @ ..] => {
+            let presented = match rest { [] => &[], [Input::List(presented)] => *presented, _ => return None };
+            live.media.write(page, kinds, since as u64, controls, presented, &mut w)?
+        }
         [Input::Text("mediaSlots"), Input::List(kinds)] => super::media_slots::write(page, kinds, &mut w)?,
         [Input::Text("visiblePlayback"), Input::List(players), x, y, width, height, Input::Int(owner), distance] => {
             let viewport = loom_motion::Rect::new(number(x)?, number(y)?, number(width)?, number(height)?);
@@ -1313,6 +1321,10 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         }
         [Input::Text("structuralAnimation"), duration] => {
             page.set_structural_animation(number(duration)?.max(0.));
+            w.byte(1)?;
+        }
+        [Input::Text("followPointer")] => {
+            page.follow_pointer();
             w.byte(1)?;
         }
         [Input::Text("skipEntrances")] => {

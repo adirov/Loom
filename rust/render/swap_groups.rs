@@ -43,6 +43,7 @@ pub(super) struct Marks {
     pub follows_layers: bool,
     pub found: Vec<(usize, usize, usize)>,
     pub cuts: Vec<super::exit_groups::Cut>,
+    pub round: Option<(super::BoxShape, bool)>,
     pub fades: Vec<super::exit_groups::Fade>,
     /// What the exits hosted by a view drew into it, with the ids of those exits.
     pub ghosts: Vec<(Range<usize>, Vec<u64>)>,
@@ -68,7 +69,8 @@ impl Marks {
 
     pub(super) fn close_layer<T>(batch: &mut Batch<'_>, (from, start): ([usize; 4], usize), close: impl FnOnce(&mut Batch<'_>) -> T) -> T {
         let hosts = batch.marks.ghosts.len() > from[3];
-        if !(batch.marks.follows_layers || hosts) || batch.marks.count() == from {
+        let is_marked = (batch.marks.follows_layers || hosts) && batch.marks.count() != from;
+        if !is_marked && batch.wholes.last().is_none_or(|whole| whole.items.start < start) {
             return close(batch);
         }
         let look = || stage(|s| {
@@ -80,26 +82,31 @@ impl Marks {
         let closed = close(batch);
         let (left, after) = look();
         let added = after.saturating_sub(before);
-        if left < inside + added {
+        let is_whole = left >= inside + added;
+        shift_wholes(batch, start, is_whole.then_some(added));
+        if is_marked && is_whole {
+            batch.marks.shift(from, added);
+        } else if is_marked {
             batch.marks.truncate(from);
-            return closed;
         }
-        batch.marks.shift(from, added);
         closed
     }
 
-    pub(super) fn close_group(batch: &mut Batch<'_>, (from, _): ([usize; 4], usize), close: impl FnOnce() -> bool) -> bool {
+    pub(super) fn close_group(batch: &mut Batch<'_>, (from, start): ([usize; 4], usize), close: impl FnOnce() -> bool) -> bool {
         let inside = count();
         let closed = close();
         if count() != inside + 1 {
+            shift_wholes(batch, start, None);
             batch.marks.drop_layer(from);
         }
         closed
     }
 
-    pub(super) fn close_shadow(batch: &mut Batch<'_>, (from, _): ([usize; 4], usize), close: impl FnOnce() -> bool) {
+    pub(super) fn close_shadow(batch: &mut Batch<'_>, (from, start): ([usize; 4], usize), close: impl FnOnce() -> bool) {
         let inside = count();
         close();
+        let added = count().checked_sub(inside);
+        shift_wholes(batch, start, added);
         if batch.marks.follows_layers || batch.marks.ghosts.len() > from[3] {
             batch.marks.shift(from, count() - inside);
         }
@@ -208,6 +215,17 @@ enum Side {
 
 fn count() -> usize {
     stage(|s| s.frame.items.len())
+}
+
+fn shift_wholes(batch: &mut Batch<'_>, start: usize, added: Option<usize>) {
+    let first = batch.wholes.partition_point(|whole| whole.items.start < start);
+    let Some(added) = added else {
+        batch.wholes.truncate(first);
+        return;
+    };
+    for whole in &mut batch.wholes[first..] {
+        whole.items = whole.items.start + added..whole.items.end + added;
+    }
 }
 
 pub(super) fn rewind(start: usize) {
@@ -860,9 +878,7 @@ pub(super) fn draw<'a>(
     let outcome = run_body(batch);
     batch.keeps_wholes = keeping;
     let frames = capture.map(|card| card_frames(batch, held, start, card)).unwrap_or_default();
-    if !keeping {
-        batch.wholes.truncate(held);
-    }
+    batch.wholes.truncate(held);
     let _unbound = outcome?;
     let Some(now) = copied(start.min(count())..count()) else {
         return Ok(());

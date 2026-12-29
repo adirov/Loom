@@ -13,6 +13,7 @@ pub use loom_runtime::{
         wheel::Phase as WheelPhase,
     },
     display::{Display, DisplayLayer, FlightGroup, Grid, KeptRange, Op, Pose, Rgba, Speck, TextReveal, Theme},
+    identity::InstanceId,
     layout::page::PageLayout,
     layout::style::Align,
     model::SlotId,
@@ -28,6 +29,7 @@ pub struct HostedPage<'a> {
 
 pub trait Bindings {
     fn background(&self) -> u32 { 0 }
+    fn presented_origin(&self) -> [f64; 2] { [0.; 2] }
     fn dust_layers(&self) -> &[(u32, &crate::word_dust::HostedDust)] { &[] }
     fn hosted_dust(&self, instance: u32) -> Option<&crate::word_dust::HostedDust> {
         let layers = self.dust_layers();

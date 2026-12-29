@@ -40,6 +40,7 @@ pub type SegmentLabel =
 #[derive(Default)]
 pub struct Prepared<'a> {
     pub background: u32,
+    pub presented_origin: [f64; 2],
     pub dust: &'a [(u32, &'a crate::word_dust::HostedDust)],
     pub segment_label: Option<SegmentLabel>,
     pub token_fields: &'a [(u32, crate::token_field::Layer)],
@@ -80,6 +81,7 @@ impl Prepared<'_> {
 
 impl Bindings for Prepared<'_> {
     fn background(&self) -> u32 { self.background }
+    fn presented_origin(&self) -> [f64; 2] { self.presented_origin }
     fn dust_layers(&self) -> &[(u32, &crate::word_dust::HostedDust)] { self.dust }
 
     fn token_field(&self, instance: u32) -> Option<&crate::token_field::Layer> {

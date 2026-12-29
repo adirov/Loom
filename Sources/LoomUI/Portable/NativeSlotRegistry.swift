@@ -242,9 +242,9 @@ struct LoomPageSlots {
     }
 
     mutating func invalidate() { cursor = 0 }
-    mutating func update(_ page: LoomBridgeObject, _ kinds: [Value], _ document: Document, _ children: [String: LoomChildDocument], controls: Bool = false, follows: (Element) -> Bool, remove: (Element) -> Void) -> Bool? {
+    mutating func update(_ page: LoomBridgeObject, _ kinds: [Value], _ document: Document, _ children: [String: LoomChildDocument], controls: Bool = false, presented: [(key: Int, element: Element)] = [], follows: (Element) -> Bool, remove: (Element) -> Void) -> Bool? {
         let same = page === source
-        guard var data = page.observe([.string("mediaSlots"), .list(kinds), .int(same ? cursor : 0), .bool(controls)]),
+        guard var data = page.observe([.string("mediaSlots"), .list(kinds), .int(same ? cursor : 0), .bool(controls), .list(presented.map { .int($0.key) })]),
               let next = data.integer(8), let count = data.count(), let released = data.count() else { return nil }
         if same, next == cursor, count == 0, released == 0, data.isAtEnd { return false }
         if !same || released == Int(UInt32.max) {
@@ -266,7 +266,12 @@ struct LoomPageSlots {
                   let pin = r.integer(8), let frame = r.rect(), let opacity = r.double(), let flags = r.byte(), let own = r.counts(), let clips = r.count() else { return nil }
             var chain: [Element] = [], scrolls: [(Element, ArraySlice<Int>)] = [], style = Style()
             for _ in 0..<clips {
-                guard let tag = r.byte(), tag <= 2, let depth = r.count(), depth <= own.count, let rect = r.rect(), let radius = r.double(), let corners = r.value(), let path = r.value() else { return nil }
+                guard let tag = r.byte() else { return nil }
+                if tag == 3 {
+                    guard let at = r.count(), presented.indices.contains(at) else { return nil }
+                    chain.append(presented[at].element); continue
+                }
+                guard tag < 3, let depth = r.count(), depth <= own.count, let rect = r.rect(), let radius = r.double(), let corners = r.value(), let path = r.value() else { return nil }
                 let clip = Element.slotAncestor(tag == 0 ? .zstack : tag == 1 ? .hscroll : .scroll, rect, corners: corners, path: path, radius: radius, clips: tag != 1 || chain.contains { $0.kind == .scroll })
                 scrolls.append((clip, own[depth...])); chain.append(clip)
             }

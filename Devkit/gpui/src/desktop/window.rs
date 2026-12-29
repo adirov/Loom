@@ -392,6 +392,12 @@ pub fn loom_host_page_dust(name: char_p::Ref<'_>, width: f64, height: f64, color
 
 #[cfg(feature = "desktop")]
 #[ffi_export]
+pub fn loom_host_page_presented_scene(name: char_p::Ref<'_>, handle: u64, root: u64, x: f64, y: f64) {
+    RUST_PAGE.with_borrow_mut(|pages| pages.presented_scene(name.to_str(), handle, root, [x, y]))
+}
+
+#[cfg(feature = "desktop")]
+#[ffi_export]
 pub fn loom_host_page_child(name: char_p::Ref<'_>, handle: u64, background: u32, media_only: bool) -> bool {
     RUST_PAGE.with_borrow_mut(|page| page.child(name.to_str(), handle, background, media_only))
 }

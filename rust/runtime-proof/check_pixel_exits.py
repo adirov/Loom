@@ -455,6 +455,8 @@ ZStack(alignment: .topLeading) {
         ("a round border by its color", f'VStack(spacing: 2) {{ {box}.cornerRadius(9).border(step > 0 ? "#ffffff" : "#3366cc", 3).animation(0.5)\n{hint} }}'),
         ("a part by its blur", f'VStack(spacing: 2) {{ {box}.blur(step > 0 ? 5 : 1).animation(0.5)\n{hint} }}'),
         ("a round card by its blur", f'VStack(spacing: 2) {{ ZStack {{ {box} }}.frame(width: 70, height: 40).background("#336699").cornerRadius(12).clip().blur(step > 0 ? 6 : 1).animation(0.5)\n{hint} }}'),
+        ("a part of a round card by its place", f'ZStack {{ {box}.offset(x: step > 0 ? 30 : 0, y: step > 0 ? 10 : 0).animation(0.5) }}.frame(width: 90, height: 40).background("#336699").cornerRadius(14).clip()'),
+        ("a part of a round card by its size", f'ZStack(alignment: .topLeading) {{ Rect().fill("#cc6633").frame(width: step > 0 ? 86 : 30, height: 24).animation(0.5) }}.frame(width: 90, height: 40).background("#336699").cornerRadius(14).clip()'),
         ("a part by its opacity", f'VStack(spacing: 2) {{ {box}{dims}\n{hint} }}'),
         ("a part of a round card by its opacity", f'ZStack {{ {box}{dims} }}.frame(width: 90, height: 40).background("#336699").cornerRadius(14).clip()'),
     ):

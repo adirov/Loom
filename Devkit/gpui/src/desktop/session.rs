@@ -167,6 +167,16 @@ impl State {
         Some(message)
     }
 
+    fn ask(&mut self, id: u64, request: Request, send: impl FnOnce(&Message) -> zbus::Result<()>) -> bool {
+        let Some(message) = self.begin(id, request) else { return false };
+        let serial = message.primary_header().serial_num();
+        if send(&message).is_err() {
+            self.pending.remove(&serial);
+            return false;
+        }
+        true
+    }
+
     fn receive(&mut self, message: &Message) -> Vec<Outcome> {
         let header = message.header();
         let Some(sender) = header.sender().map(|name| name.as_str()) else { return Vec::new() };
@@ -278,7 +288,7 @@ fn follow(link: usize, event: Event) {
 fn ask(id: u64, request: Request) -> bool {
     let mut links = lock();
     let Some(link) = &mut links[request.service().link()] else { return false };
-    link.state.begin(id, request).is_some_and(|message| link.connection.send(&message).is_ok())
+    link.state.ask(id, request, |message| link.connection.send(message))
 }
 
 #[ffi_export]
@@ -528,5 +538,46 @@ mod tests {
             state.lost(),
             [Outcome::Running(Service::Login, false), Outcome::Running(Service::ScreenSaver, false), Outcome::Answered(5, UNKNOWN, UNKNOWN)]
         );
+    }
+
+    #[test]
+    fn a_failed_send_removes_the_pending_call() {
+        let mut state = connected();
+        let mut kept = None;
+        assert!(state.ask(1, Request::Read(Service::ScreenSaver), |message| {
+            kept = Some(message.clone());
+            Ok(())
+        }));
+        let kept = kept.unwrap();
+        let mut failed = None;
+        assert!(!state.ask(2, Request::Read(Service::Login), |message| {
+            failed = Some(message.clone());
+            Err(zbus::Error::Failure("disconnected".into()))
+        }));
+        let failed = failed.unwrap();
+        assert_eq!(state.pending.keys().copied().collect::<Vec<_>>(), [kept.primary_header().serial_num()]);
+        assert_eq!(reply(&mut state, OWNER, &failed, &HashMap::<&str, Value>::new()), []);
+        assert_eq!(reply(&mut state, OWNER, &kept, &true), [Outcome::Answered(1, 1, UNKNOWN)]);
+        assert!(state.pending.is_empty());
+
+        let mut disconnected = connected();
+        assert!(!disconnected.ask(3, Request::DelaySleep, |_| Err(zbus::Error::Failure("disconnected".into()))));
+        assert!(disconnected.pending.is_empty());
+        assert_eq!(
+            disconnected.lost(),
+            [Outcome::Running(Service::Login, false), Outcome::Running(Service::ScreenSaver, false), Outcome::Running(Service::Display, false)]
+        );
+    }
+
+    #[test]
+    fn a_missing_service_does_not_send_or_record_a_call() {
+        let mut state = State::default();
+        let mut sent = false;
+        assert!(!state.ask(1, Request::Read(Service::Login), |_| {
+            sent = true;
+            Ok(())
+        }));
+        assert!(!sent);
+        assert!(state.pending.is_empty());
     }
 }

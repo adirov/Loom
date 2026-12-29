@@ -632,6 +632,13 @@ impl PageLayout {
         tabs.stretch_spring.filter(|_| tabs.stretch.runs()).map(Spring::curve)
     }
 
+    pub fn tab_interaction(&self) -> Option<(Option<[f64; 4]>, Option<bool>, bool)> {
+        let tabs = self.tabs.group.as_ref()?;
+        let target = *tabs.stretch.target();
+        let stretch = (target != UNPRESSED || tabs.stretch.runs()).then_some(target);
+        Some((stretch, tabs.glow.as_ref().map(Press::is_pressed), tabs.bar.state.reordering().is_some()))
+    }
+
     pub fn tab_stretch(&self) -> Option<[f64; 4]> {
         let tabs = self.tabs.group.as_ref()?;
         Some(tabs.stretch.value(tabs.now))

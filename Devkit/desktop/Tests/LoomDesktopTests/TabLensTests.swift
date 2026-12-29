@@ -245,38 +245,40 @@ final class TabLensTests: XCTestCase {
         }
     }
 
+    private func interaction(_ screen: Screen) throws -> (target: LoomGlassStretch?, glow: Bool?, picked: Bool) {
+        var reply = try XCTUnwrap(screen.hostedPage?.observe([.string("tabInteraction")]))
+        let flags = try XCTUnwrap(reply.byte()), glow = flags & 3
+        let target = reply.isAtEnd ? nil : try LoomGlassStretch(scaleX: XCTUnwrap(reply.double()), scaleY: XCTUnwrap(reply.double()), tx: XCTUnwrap(reply.double()), ty: XCTUnwrap(reply.double()))
+        return (target, glow == 0 ? nil : glow == 2, flags & 4 != 0)
+    }
+
     func testAnElasticBarStretchesWithTheFingerAndSpringsBack() throws {
         for hasLens in [true, false] {
             TabGroup.lensEnabled = { hasLens }
-            let screen = try open(Self.elastic + Self.bar), bar = try XCTUnwrap(screen.element(withId: "tabs")), painter = screen.painter
-            func stretch() -> LoomGlassStretch? {
-                painter.externalGlassPresses[ObjectIdentifier(bar)].map { LoomGlassStretch(scaleX: $0.target.m11, scaleY: $0.target.m22, tx: $0.target.m41, ty: $0.target.m42) }
-            }
+            let screen = try open(Self.elastic + Self.bar), _ = try XCTUnwrap(screen.element(withId: "tabs"))
             func pulled(_ shift: Double) -> LoomGlassStretch {
                 let start = CGPoint(x: 4 + 49, y: 24), point = CGPoint(x: 4 + 49 + shift, y: 24), bar = CGSize(width: 400, height: 48)
                 return hasLens ? LoomGlassTouchPlan.barStretch(size: bar, start: start, point: point) : LoomGlassTouchPlan.stretch(size: bar, tracking: true, delta: CGPoint(x: shift, y: 0))
             }
             press(screen, item(0))
-            XCTAssertEqual(stretch(), pulled(0))
+            XCTAssertEqual(try interaction(screen).target, pulled(0))
             frame(screen, after: 0.2)
-            XCTAssertNotNil(painter.wake)
+            XCTAssertNotNil(screen.hostedPage?.nextWake)
             drag(screen, item(0, -40))
-            XCTAssertEqual(stretch(), pulled(hasLens ? 0 : -40), "a glass bar first lifts, then follows")
+            XCTAssertEqual(try interaction(screen).target, pulled(hasLens ? 0 : -40), "a glass bar first lifts, then follows")
             frame(screen, after: 0.6)
             drag(screen, item(0, -41))
-            XCTAssertEqual(stretch(), pulled(-41))
-            XCTAssertEqual(painter.swells[ObjectIdentifier(bar)]?.press.pressed, hasLens ? true : nil)
+            XCTAssertEqual(try interaction(screen).target, pulled(-41))
+            XCTAssertEqual(try interaction(screen).glow, hasLens ? true : nil)
             release(screen, item(0, -41))
-            XCTAssertEqual(stretch(), .identity)
-            frame(screen, after: 3)
-            screen.frame(size, scale: 2, time: time)
-            XCTAssertNil(stretch())
-            XCTAssertNil(painter.swells[ObjectIdentifier(bar)])
-            XCTAssertNil(painter.wake)
+            XCTAssertEqual(try interaction(screen).target, .identity)
+            frame(screen, after: 3); frame(screen, after: 0)
+            XCTAssertNil(try interaction(screen).target)
+            XCTAssertNil(try interaction(screen).glow)
+            XCTAssertNil(screen.hostedPage?.nextWake)
         }
-        let still = try open()
-        press(still, item(0))
-        XCTAssertTrue(still.painter.externalGlassPresses.isEmpty, "only a bar that asks for it stretches")
+        let still = try open(); press(still, item(0))
+        XCTAssertNil(try interaction(still).target, "only a bar that asks for it stretches")
     }
 
     func testTheBarUsesTheSpringsOfItsLens() throws {
@@ -315,23 +317,21 @@ final class TabLensTests: XCTestCase {
     func testAnElasticBarStretchesWithoutGlassToo() throws {
         for hasLens in [true, false] {
             TabGroup.lensEnabled = { hasLens }
-            let screen = try open(Self.elastic + Self.plain), bar = try XCTUnwrap(screen.element(withId: "tabs"))
-            press(screen, item(0))
-            frame(screen, after: 1)
-            XCTAssertGreaterThan(try XCTUnwrap(screen.painter.externalGlassPose(bar, size: bar.layerFrame.size)).a, 1)
+            let screen = try open(Self.elastic + Self.plain), _ = try XCTUnwrap(screen.element(withId: "tabs"))
+            press(screen, item(0)); frame(screen, after: 1)
+            var stretch = screen.hostedPage?.observe([.string("tabStretch")])
+            XCTAssertGreaterThan(try XCTUnwrap(stretch?.double()), 1)
         }
     }
 
     func testAnElasticBarLetsGoWhenATabIsPicked() throws {
-        let screen = try open(Self.elastic + Self.bar, group(1, reorder: true)), bar = try XCTUnwrap(screen.element(withId: "tabs"))
-        press(screen, item(0))
-        try play(screen, 1)
-        XCTAssertNotNil(screen.painter.externalGlassPose(bar, size: bar.layerFrame.size))
-        drag(screen, item(1))
-        try play(screen, 3)
-        XCTAssertEqual(screen.painter.tabs?.isReordering, true)
-        XCTAssertNil(screen.painter.externalGlassPose(bar, size: bar.layerFrame.size))
-        XCTAssertNil(screen.painter.swells[ObjectIdentifier(bar)])
+        let screen = try open(Self.elastic + Self.bar, group(1, reorder: true)), _ = try XCTUnwrap(screen.element(withId: "tabs"))
+        press(screen, item(0)); try play(screen, 1)
+        XCTAssertNotNil(try interaction(screen).target)
+        drag(screen, item(1)); try play(screen, 3)
+        XCTAssertEqual(try interaction(screen).picked, true)
+        XCTAssertNil(try interaction(screen).target)
+        XCTAssertNil(try interaction(screen).glow)
     }
 
     func testAPressThatTurnsTheLensOnLiftsItToo() throws {

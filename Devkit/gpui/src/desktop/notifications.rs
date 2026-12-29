@@ -11,6 +11,7 @@ use zbus::{
     zvariant::Value,
 };
 
+const BUS: &str = "org.freedesktop.DBus";
 const SERVICE: &str = "org.freedesktop.Notifications";
 const PATH: &str = "/org/freedesktop/Notifications";
 const BODY_LIMIT: usize = 1 << 20;
@@ -124,13 +125,21 @@ impl Call {
     }
 }
 
+fn is_genuine(kind: Type, sender: &str, owner: &str) -> bool {
+    !sender.is_empty() && (sender == owner || kind == Type::Error && sender == BUS)
+}
+
 fn receive(event: Event, message: &Message) {
     let header = message.header();
     let sender = header.sender().map(|name| name.as_str()).unwrap_or_default();
-    match message.message_type() {
-        kind @ (Type::MethodReturn | Type::Error) => {
+    let kind = message.message_type();
+    match kind {
+        Type::MethodReturn | Type::Error => {
             let reply = (kind == Type::MethodReturn).then_some(message);
-            match header.reply_serial().and_then(|serial| notifications(|n| n.pending.take(serial)).flatten()) {
+            let answer = header.reply_serial().and_then(|serial| {
+                notifications(|n| is_genuine(kind, sender, &n.owner).then(|| n.pending.take(serial)).flatten()).flatten()
+            });
+            match answer {
                 Some(bus::Answer::OnTime(call)) => call.finish(event, reply),
                 Some(bus::Answer::Late(Call::Capabilities(id))) => {
                     let Some(names) = reply.and_then(capabilities) else { return };
@@ -149,7 +158,7 @@ fn receive(event: Event, message: &Message) {
             }
         }
         Type::Signal => match (header.interface().map(|name| name.as_str()), header.member().map(|name| name.as_str())) {
-            (Some(SERVICE), Some(member)) if notifications(|n| n.owner == sender) == Some(true) => match signal(member, message) {
+            (Some(SERVICE), Some(member)) if notifications(|n| is_genuine(kind, sender, &n.owner)) == Some(true) => match signal(member, message) {
                 Some(Signal::Closed(id)) => {
                     notifications(|n| n.alerts.close(id));
                     emit(event, 4, id, 0, "");
@@ -166,7 +175,7 @@ fn receive(event: Event, message: &Message) {
                 Some(Signal::Replied(id, reply)) => emit(event, 6, id, 0, &reply),
                 None => {}
             },
-            (Some("org.freedesktop.DBus"), Some("NameOwnerChanged")) if sender == "org.freedesktop.DBus" => {
+            (Some(BUS), Some("NameOwnerChanged")) if sender == BUS => {
                 if let Ok((name, old, new)) = message.body().deserialize::<(String, String, String)>()
                     && name == SERVICE
                 {
@@ -195,7 +204,7 @@ fn connect(connection: Connection, event: Event) -> zbus::Result<()> {
     let bus = DBusProxy::new(&connection)?;
     let rules = [
         format!("type='signal',sender='{SERVICE}',path='{PATH}',interface='{SERVICE}'"),
-        format!("type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='{SERVICE}'"),
+        format!("type='signal',sender='{BUS}',interface='{BUS}',member='NameOwnerChanged',arg0='{SERVICE}'"),
     ];
     for rule in &rules {
         bus.add_match_rule(rule.as_str().try_into()?)?;
@@ -337,5 +346,16 @@ mod tests {
         assert_eq!(capabilities(&message("A", &vec!["body", "actions"])), Some(vec!["body".into(), "actions".into()]));
         assert_eq!(capabilities(&message("A", &vec!["body"; COUNT_LIMIT + 1])), None);
         assert_eq!(capabilities(&message("A", &7u32)), None);
+    }
+
+    #[test]
+    fn only_the_service_and_bus_errors_are_genuine() {
+        for kind in [Type::MethodReturn, Type::Error, Type::Signal] {
+            assert!(is_genuine(kind, ":1.7", ":1.7"));
+            assert!(!is_genuine(kind, ":1.99", ":1.7"));
+            assert!(!is_genuine(kind, "", ""));
+            assert_eq!(is_genuine(kind, BUS, ":1.7"), kind == Type::Error);
+            assert_eq!(is_genuine(kind, BUS, ""), kind == Type::Error);
+        }
     }
 }

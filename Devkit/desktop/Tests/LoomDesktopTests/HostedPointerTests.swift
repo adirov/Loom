@@ -584,6 +584,20 @@ final class HostedPointerTests: HostedStageTestCase {
         XCTAssertEqual(heard, ["page hover true"])
     }
 
+    func testRowsMovedByAnAnimatedInsertUnderARestingPointerHearTheirHover() throws {
+        let page = try show("""
+        state items = [1, 2, 3, 4, 5]
+        on go() { withAnimation(0.3) { items = [0] + items } }
+        List(spacing: 0) { for i in items key i { Rect().frame(width: 400, height: 50).onHover { emit("hover", i, hovering) } } }.frame(width: 400, height: 300, alignment: .topLeading)
+        """, [:])
+        XCTAssertEqual(move(50, 125), ["page hover 3 true"])
+        XCTAssertTrue((page.surface as? Screen)?.drawsRustPage == true)
+        heard = []
+        _ = page.handle("go", [])
+        draw(10)
+        XCTAssertEqual(heard, ["page hover 3 false", "page hover 2 true"])
+    }
+
     func testARestingPointerOverAHostedViewAsksForNoFrames() throws {
         try show(Self.row, ["kid": Self.plain])
         _ = move(50, 50)

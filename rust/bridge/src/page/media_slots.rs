@@ -18,6 +18,13 @@ struct Ancestry {
     shift: [f64; 2],
     scrolls: Vec<u32>,
     clips: Vec<Clip>,
+    host: Option<Host>,
+}
+
+struct Host {
+    inside: [f64; 2],
+    owner: u32,
+    index: u32,
 }
 
 struct Clip {
@@ -89,20 +96,38 @@ fn shows_ancestor(page: &mut Page<'_>, at: u32, name: &str, mut visible: Rect, s
     Some(found && visible.width() > 0. && visible.height() > 0.)
 }
 
-fn ancestry(page: &Snapshot<'_, '_>, at: usize) -> Option<Ancestry> {
+fn presenter(session: &Session<'_>, at: usize, presented: &[Input<'_>]) -> Option<(usize, u32)> {
+    if presented.is_empty() { return None }
+    let instances = session.instances();
+    let index = |i: u32| {
+        let id = instances.get(i as usize)?.identity.0;
+        presented.iter().position(|key| matches!(key, Input::Int(key) if *key as u64 == id))
+    };
+    std::iter::successors(instances.get(at)?.parent, |&i| instances.get(i as usize)?.parent)
+        .filter_map(|i| Some((i as usize, index(i)? as u32))).last()
+}
+
+fn ancestry(page: &Snapshot<'_, '_>, at: usize) -> Option<Ancestry> { ancestry_within(page, at, &[]) }
+
+fn ancestry_within(page: &Snapshot<'_, '_>, at: usize, presented: &[Input<'_>]) -> Option<Ancestry> {
     let session = page.session;
     let instances = session.instances();
     instances.get(at)?;
     let values = session.values();
     let stays = text(session, at, 29).is_some_and(|key| !key.is_empty() && text(session, at, 48) == Some(key));
     let mut found = Ancestry { opacity: 1., ..Default::default() };
+    let presenter = presenter(session, at, presented);
     let mut next = Some(at);
     while let Some(i) = next {
+        if let Some((_, index)) = presenter.filter(|p| p.0 == i) {
+            found.host = Some(Host { inside: found.shift, owner: i as u32, index });
+        }
         let parent = instances.get(i)?;
         let props = parent.properties.slice(session.properties())?;
         let (mut clips, mut corners, mut path, mut radius) = (false, Value::Null, Value::Null, 0.);
         let mut opacity = 1.;
         for p in props {
+            if found.host.is_some() && !matches!(p.key, 58 | 69 | 73 | 78 | 97 | 201 | 237 | 259) { continue }
             let number = || values.double(p.value);
             match p.key {
                 22 => opacity = number()?,
@@ -152,6 +177,10 @@ fn ancestry(page: &Snapshot<'_, '_>, at: usize) -> Option<Ancestry> {
                 73 if !stays && i != at && p.value != Value::Null => return None,
                 _ => {}
             }
+        }
+        if found.host.is_some() {
+            next = parent.parent.map(|n| n as usize);
+            continue;
         }
         let (inside, mut shown) = (found.shift, opacity);
         if let Some(e) = page.layout.element(i) {
@@ -244,7 +273,7 @@ pub(super) struct Changes {
 }
 
 impl Changes {
-    pub(super) fn write(&mut self, page: &mut Page<'_>, kinds: &[Input<'_>], since: u64, controls: bool, w: &mut Writer) -> Option<()> {
+    pub(super) fn write(&mut self, page: &mut Page<'_>, kinds: &[Input<'_>], since: u64, controls: bool, presented: &[Input<'_>], w: &mut Writer) -> Option<()> {
         let order = ordered(page, kinds, controls)?;
         let snapshot = page.snapshot().ok()?;
         let instances = snapshot.session.instances();
@@ -268,7 +297,7 @@ impl Changes {
             let id = page.snapshot().ok()?.session.instances().get(at as usize)?.identity.0;
             scratch.0.clear();
             scratch.count(rank)?;
-            record(page, at, controls, &mut scratch)?;
+            record(page, at, controls, presented, &mut scratch)?;
             total = total.checked_add(scratch.0.len())?;
             if total > 32 << 20 { return None }
             if reset || self.records.get(&id) != Some(&scratch.0) {
@@ -299,16 +328,16 @@ impl Changes {
 pub(super) fn write(page: &mut Page<'_>, kinds: &[Input<'_>], w: &mut Writer) -> Option<()> {
     let order = ordered(page, kinds, false)?;
     w.count(order.len())?;
-    for at in order { record(page, at, false, w)?; }
+    for at in order { record(page, at, false, &[], w)?; }
     Some(())
 }
 
-fn record(page: &mut Page<'_>, at: u32, controls: bool, w: &mut Writer) -> Option<()> {
+fn record(page: &mut Page<'_>, at: u32, controls: bool, presented: &[Input<'_>], w: &mut Writer) -> Option<()> {
     let at = at as usize;
     let item = page.snapshot().ok()?.session.instances().get(at)?;
     w.byte(item.kind)?; w.put(&item.identity.0.to_le_bytes())?;
     if !controls && item.kind == Kind::TextField as u8 { return Some(()) }
-    let mut found = ancestry(&page.snapshot().ok()?, at)?;
+    let mut found = ancestry_within(&page.snapshot().ok()?, at, presented)?;
     let layout = page.snapshot().ok()?.layout;
     let cube = if controls && item.kind == Kind::Media as u8 && !found.raised && found.scrolls.is_empty() {
         layout.cube_container(layout.element(at)?).and_then(|(container, side)| Some((layout.instance(container)?, side)))
@@ -363,7 +392,13 @@ fn record(page: &mut Page<'_>, at: u32, controls: bool, w: &mut Writer) -> Optio
         }
     }
     let mut clips = found.clips.iter().map(|clip| inspect(page, clip.owner)).collect::<Option<Vec<_>>>()?;
-    let mut origin = [0., 0.];
+    let mut origin = match &found.host {
+        Some(host) => {
+            let frame = inspect(page, host.owner)?;
+            [frame.x + found.shift[0] - host.inside[0], frame.y + found.shift[1] - host.inside[1]]
+        }
+        None => [0., 0.],
+    };
     for (clip, rect) in found.clips.iter().zip(&mut clips).rev() {
         rect.x += found.shift[0] - clip.inside[0];
         rect.y += found.shift[1] - clip.inside[1];
@@ -395,13 +430,14 @@ fn record(page: &mut Page<'_>, at: u32, controls: bool, w: &mut Writer) -> Optio
     )?;
     w.count(found.scrolls.len())?;
     for scroll in found.scrolls { w.u32(scroll)?; }
-    w.count(clips.len())?;
+    w.count(clips.len() + usize::from(found.host.is_some()))?;
     for (clip, frame) in found.clips.iter().zip(clips) {
         w.byte(clip.kind)?; w.u32(clip.depth)?;
         w.floats(&[frame.x, frame.y, frame.width, frame.height, clip.radius])?;
         w.value(session.values(), clip.corners, 0)?;
         w.value(session.values(), clip.path, 0)?;
     }
+    if let Some(host) = found.host { w.byte(3)?; w.u32(host.index)?; }
     if let Some(t) = transform { w.floats(&[t.tx, t.ty, t.a, t.d])?; }
     if let Some(m) = matrix { w.floats(&m.0)?; }
     if slides { w.floats(&found.shift)?; }
@@ -445,6 +481,39 @@ fn hidden_controls_leave_the_other_platform_slots_live() {
         }
         assert!(crate::free(id));
     }
+}
+
+#[test]
+fn a_slot_in_a_presented_element_is_placed_inside_it() {
+    use super::{motion_tests::test_page, queries};
+    let id = test_page(r#"ZStack(alignment: .topLeading) {
+        ZStack(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) {
+                Media("page").frame(width: 100, height: 60).margin(leading: 20, top: 30)
+            }.frame(width: 200, height: 120).opacity(0.5).id("inner")
+        }.frame(width: 200, height: 120).margin(leading: 50, top: 40).id("window")
+    }.opacity(0.5).clip()"#);
+    let key = |name| {
+        let handle = super::find::<super::PageHandle>(id).unwrap();
+        let mut guard = handle.lock().unwrap();
+        let page = &mut guard.as_mut().unwrap().page;
+        let at = page.named_instance(name).unwrap();
+        Input::Int(page.snapshot().unwrap().session.instances()[at as usize].identity.0 as i64)
+    };
+    let (window, inner) = (key("window"), key("inner"));
+    let kinds = [Input::Int(Kind::Media as i64)];
+    let slot = |presented: &[Input<'_>], place: [f64; 5], chain: &[u8]| {
+        let request = [Input::Text("mediaSlots"), Input::List(&kinds), Input::Int(0), Input::Bool(true), Input::List(presented)];
+        let sent = queries::query(id, &request).unwrap();
+        let place = place.map(f64::to_le_bytes).concat();
+        let at = sent.windows(place.len()).position(|bytes| bytes == place).unwrap() + place.len() + 1 + 4;
+        assert_eq!(&sent[at..][..chain.len()], chain);
+    };
+    slot(&[], [70., 70., 100., 60., 0.25], &[1, 0, 0, 0, 0]);
+    slot(&[window], [20., 30., 100., 60., 0.5], &[1, 0, 0, 0, 3, 0, 0, 0, 0]);
+    slot(&[inner], [20., 30., 100., 60., 1.], &[1, 0, 0, 0, 3, 0, 0, 0, 0]);
+    slot(&[inner, window], [20., 30., 100., 60., 0.5], &[1, 0, 0, 0, 3, 1, 0, 0, 0]);
+    assert!(crate::free(id));
 }
 
 #[test]

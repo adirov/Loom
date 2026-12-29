@@ -1,7 +1,7 @@
 use super::super::{self as host, MAX_ITEMS};
 use super::{
     Batch, BoxShape, CornerCurve, Error, Fill, Frame, Item, LoomSpeck, Quad, Shape, Stage,
-    corners, exit_groups::{Whole, look}, faded, placement, rect, stage, transform,
+    corners, exit_groups::{Ramp, Whole, look, places}, faded, placement, rect, stage, transform,
 };
 use gpui::{Bounds, Pixels, px, rgba};
 use loom_render::{
@@ -414,12 +414,23 @@ impl<'b> Batch<'b> {
         Ok(())
     }
 
+    fn ramp(&self, quad: Quad, opacity: f64) -> Option<std::rc::Rc<Ramp>> {
+        let gradient = quad.gradient?;
+        let stops = gradient.stops.slice(self.list.stops).filter(|stops| stops.len() > 1)?;
+        let stops = stops.iter().map(|stop| (stop.at, rgba(faded(stop.color, opacity)).into())).collect();
+        Some(std::rc::Rc::new((gradient.angle, stops)))
+    }
+
     fn remember(&mut self, stage: &Stage, start: usize, quad: Quad, opacity: f64) {
-        if self.keeps_wholes
-            && quad.gradient.is_none()
-            && self.blend.is_none()
-            && let Some(look) = look(&stage.frame.items[start..])
-        {
+        if !self.keeps_wholes || self.blend.is_some() {
+            return;
+        }
+        let (items, ramp) = (&stage.frame.items[start..], self.ramp(quad, opacity));
+        let look = match quad.gradient {
+            None => look(items),
+            Some(_) => ramp.as_ref().and_then(|_| places(items)),
+        };
+        if let Some(look) = look {
             self.wholes.push(Whole {
                 items: start..stage.frame.items.len(),
                 quad,
@@ -429,6 +440,7 @@ impl<'b> Batch<'b> {
                 clips: (stage.clips.len(), stage.clips.last().copied()),
                 opened: self.opened.clone(),
                 look,
+                ramp,
                 inner: None,
             });
         }
