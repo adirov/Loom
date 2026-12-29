@@ -1759,6 +1759,45 @@ fn docs_reference_loads_theme_vocabulary_from_overrides_and_profile() {
 }
 
 #[test]
+fn pages_of_the_tools_take_the_first_theme_of_the_overrides_or_the_project() {
+    let repo = Repo::new("page-theme");
+    let source = "VStack {\n    Text(\"Tea\").foreground(.accent)\n    Text(\"Cup\")\n}";
+    fs::write(repo.0.join("overrides/shop.empty.loom"), source).unwrap();
+    let profile = r#"{"name":"Shop","libraries":[],"tooling":{"themeDirectory":"look"}}"#;
+    fs::write(repo.0.join("profile.json"), profile).unwrap();
+    for (folder, color) in [("look", "#010101"), ("overrides/theme", "#020202")] {
+        fs::create_dir_all(repo.0.join(folder)).unwrap();
+        let theme = |color| format!(r#"{{"colors":{{"accent":"{color}"}},"isDark":true}}"#);
+        let themes = format!(
+            r#"{{"order":["Own","Day"],"Day":{},"Own":{}}}"#,
+            theme("#030303"),
+            theme(color)
+        );
+        fs::write(repo.0.join(folder).join("themes.json"), themes).unwrap();
+        let tree = repo.tool("tree", r#"{"screen":"shop.empty"}"#);
+        let rows = tree.field("elements").as_list().unwrap();
+        let inks = [1, 2].map(|row| rows[row].field("style").string("foreground").unwrap());
+        assert_eq!(inks, [&format!("{color}FF"), "#FFFFFFFF"]);
+    }
+}
+
+#[test]
+fn a_task_checks_the_light_and_the_dark_page_in_the_theme_of_that_kind() {
+    let repo = Repo::new("task-themes");
+    let screens = repo.0.join("packages/Shop/Sources/ShopUI/Loom");
+    fs::write(screens.join("shop.price.loom"), "Text(\"Tea\").id(\"tea\")\n").unwrap();
+    fs::write(screens.join("shop.price.budget.json"), TASK_LIMITS).unwrap();
+    fs::create_dir_all(repo.0.join("overrides/theme")).unwrap();
+    let themes = r##"{"order":["Paper","Ink"],
+        "Paper":{"colors":{"text":"#000000"},"isDark":false},
+        "Ink":{"colors":{"text":"#ffffff"},"isDark":true}}"##;
+    fs::write(repo.0.join("overrides/theme/themes.json"), themes).unwrap();
+    let args = r#"{"screen":"shop.price","goal":"contrast","budget":1}"#;
+    let answer = repo.tool("task", args);
+    assert_eq!(answer.string("stop"), Some("satisfied"), "{answer:?}");
+}
+
+#[test]
 fn task_installs_winning_fix_on_utf8_bom_screen() {
     let repo = Repo::new("task-install-utf8-bom");
     let screens = repo.0.join("packages/Shop/Sources/ShopUI/Loom");

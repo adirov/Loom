@@ -182,3 +182,11 @@ fn a_move_is_one_step_to_undo() {
     moved.undo();
     assert_eq!((moved.text(), moved.selection()), ("one two three", 0..4));
 }
+
+#[test]
+fn flattened_and_affix_replace_bare_carriage_returns() {
+    assert_eq!(flattened("a\rb"), "a b");
+    assert_eq!(flattened("a\r\nb\nc"), "a b c");
+    assert_eq!(crate::controls::field_label::affix("a\rb", false), "a b");
+    assert_eq!(crate::controls::field_label::affix("a\rb", true), "a\rb");
+}

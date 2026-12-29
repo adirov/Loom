@@ -40,6 +40,14 @@ final class TextEditorKeysTests: XCTestCase {
         XCTAssertNil(command("a", [.command, .option], on: .windows))
     }
 
+    func testShortcutsUseOneUnmodifiedLetter() {
+        func shortcut(_ text: String?) -> String? {
+            TextEditorKeys.command(for: InputEventStub(.keyDown, key: 0, characters: text, modifiers: .command))
+        }
+        for text in [nil, "a\0", "aa", "á", ""] { XCTAssertNil(shortcut(text)) }
+        XCTAssertEqual(shortcut("C"), "copy:")
+    }
+
     func testWindowsParagraphKeysCrossTheBreakAndKeepTheAnchor() throws {
         let editor = GridEditor("😀a\ntwo\n\nlast", columns: 2)
         let down = try XCTUnwrap(command("down", .command, on: .windows))

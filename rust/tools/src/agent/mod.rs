@@ -1386,12 +1386,25 @@ pub(crate) fn command_with_captures(
                 }
             }
         }
-        let host = Host {
+        let mut host = Host {
             config,
             overrides,
             changes,
             bundled,
         };
+        if let Some(folder) = host.theme_directory() {
+            host.config.env.themes = crate::theme_export::themes(&folder).into();
+        }
+        let themes = host.config.env.themes.clone();
+        let shown = |is_dark| match name {
+            "loom_budget" => None,
+            "loom_task" => themes.iter().find(|(_, theme)| theme.is_dark == is_dark),
+            _ => themes.first(),
+        };
+        host.config.env.themes = [("light", false), ("dark", true)]
+            .into_iter()
+            .filter_map(|(name, is_dark)| Some((name.to_owned(), shown(is_dark)?.1.clone())))
+            .collect();
         if name == "loom_previews" {
             host.previews(&args, &mut previews)
         } else if name == "loom_render" {

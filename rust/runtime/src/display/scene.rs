@@ -638,8 +638,7 @@ impl Scene {
     }
 
     pub(crate) fn is_behind(&self, layout: &PageLayout) -> bool {
-        let numbered = |[serial, revision, _, _, passes]: [u64; 5]| [serial, revision, passes];
-        self.shown.is_some_and(|(stamp, ..)| numbered(stamp) != numbered(layout.stamp()))
+        self.shown.is_some_and(|(stamp, ..)| stamp[..2] != layout.stamp()[..2])
     }
 
     pub fn window_active(&self) -> Option<bool> {
@@ -1458,7 +1457,7 @@ impl PageLayout {
         }
         into.cleanup = self.entrances.cleanup().into_iter().chain(self.matching.cleanup()).chain(self.content_cleanup()).reduce(f64::min);
         if stage.is_some() {
-            self.begin_motion([viewport.width, viewport.height]);
+            self.begin_motion([viewport.width, viewport.height], grid);
         }
         self.begin_naps(stage);
         self.tilts.begin();
@@ -4464,7 +4463,11 @@ impl Traversal<'_> {
         };
         let inner_pinned = inner.pinned();
         let chosen = scope.chosen();
-        if !copied && !has_tabs && !slides && picked.is_none() && inner_pinned.is_empty() && chosen.is_none() {
+        let list = matches!(kind, Kind::Scroll | Kind::List);
+        if !copied && !has_tabs && !slides && picked.is_none() && inner_pinned.is_empty() && chosen.is_none()
+            && (!list || self.lists_children(e))
+        {
+            into.listed += usize::from(list);
             for at in seen {
                 let child = self.layout.tree.id(kids, at);
                 if !self.paints[child as usize].masks {

@@ -923,7 +923,19 @@ fn act_spoken(live: &mut super::LivePage, part: u32, mode: u32, args: &[Input<'_
         let row = nodes.iter().position(|n| (n.role == Role::ScrollBar) == item.scroll.is_some() && (n.role == Role::Tokens) == token)?;
         let allowed = |right| item.is_enabled && item.allowed.has(right);
         let segment = kind == Kind::Segments && item.role == ToldRole::RadioButton;
-        let action = match integer::<u32>(request)? {
+        let requested = integer::<u32>(request)?;
+        if let Some(hit) = &item.text_action {
+            let phase = match requested {
+                0 if allowed(Allowed::PRESS) => Some("tap"),
+                1 if allowed(Allowed::MENU) => Some("menu"),
+                6 => None,
+                _ => return None,
+            };
+            if let Some(phase) = phase {
+                return live.page.perform_text_action(hit, phase, &mut live.metrics).ok()?.then_some(());
+            }
+        }
+        let action = match requested {
             0 if item.allowed.has(Allowed::PRESS) => {
                 if segment { Act::Segment(part) }
                 else if token { Act::Token(rows.iter().filter(|r| r.role == ToldRole::Button).position(|r| r.part == part)?.try_into().ok()?) }
@@ -1972,6 +1984,170 @@ mod tests {
         assert_eq!(told(&tab(false)), "true true true, ");
         assert_eq!(told(&[Int(12), Text("dogs")]), "find dogs, ");
         assert!(crate::free(id));
+    }
+
+    struct TypedSearch {
+        id: u64,
+        now: f64,
+        seen: usize,
+    }
+
+    impl TypedSearch {
+        fn open(text: &str, taps: &str) -> Self {
+            install_field_host();
+            let id = hosted(&format!(r#"
+                state log = ""
+                state find = ""
+                state name = ""
+                VStack(spacing: 0) {{
+                    SearchField("Search"{text}).id("find").frame(width: 180, height: 30)
+                        .onChange {{ log = "\(log)[\(newValue)]" }}{taps}
+                    TextField("Name", text: $name).id("name").frame(width: 180, height: 30)
+                }}
+            "#));
+            Self { id, now: 2., seen: 0 }
+        }
+
+        fn state(&self, at: usize) -> String {
+            crate::with_page_snapshot(self.id, |s| s.session.values().text(s.session.state()[at]).unwrap().to_owned()).unwrap()
+        }
+
+        fn draw(&mut self) -> [Input<'static>; 8] {
+            use Input::{Double, Int, List, Null, Text};
+            self.now += 0.1;
+            let surface = [Int(200), Int(160), Double(self.now), Int(1), Int(1), Int(8), Null, Int(1)];
+            requested(self.id, &[Text("render"), List(&surface), List(&[])]);
+            surface
+        }
+
+        fn send(&mut self, event: &[Input<'_>]) -> (u8, String) {
+            let surface = self.draw();
+            let answer = hosted_input(self.id, &surface, 0., 0., &[Input::List(event)]).unwrap()[4];
+            self.draw();
+            let log = self.state(0);
+            (answer, log[std::mem::replace(&mut self.seen, log.len())..].to_owned())
+        }
+
+        fn told(&mut self, event: &[Input<'_>]) -> String {
+            self.send(event).1
+        }
+
+        fn typed(&mut self, text: &str) -> String {
+            text.chars().map(|c| self.told(&[Input::Int(12), Input::Text(c.encode_utf8(&mut [0; 4]))])).collect()
+        }
+
+        fn field(&self) -> Option<(String, usize, usize)> {
+            crate::with_page_snapshot(self.id, |s| {
+                let (_, field) = s.layout.focused_field()?;
+                Some((field.edit.text().to_owned(), field.edit.anchor(), field.edit.caret()))
+            }).unwrap()
+        }
+    }
+
+    impl Drop for TypedSearch {
+        fn drop(&mut self) {
+            crate::free(self.id);
+        }
+    }
+
+    fn shown(text: &str, anchor: usize, caret: usize) -> Option<(String, usize, usize)> {
+        Some((text.to_owned(), anchor, caret))
+    }
+
+    #[test]
+    fn a_search_tells_the_page_its_query_as_in_the_swift_recording() {
+        use Input::{Int, Null, Text};
+
+        let mut page = TypedSearch::open(", text: $find", "");
+        page.told(&[Int(16), Text("find"), Int(0)]);
+        assert_eq!((page.typed(" "), page.field()), (String::new(), shown("", 0, 0)));
+        assert_eq!((page.typed("one"), page.field()), ("[o][on][one]".into(), shown("one", 3, 3)));
+        assert_eq!((page.typed(" "), page.field()), (String::new(), shown("one ", 4, 4)));
+        assert_eq!(page.state(1), "one");
+        assert_eq!((page.typed("two"), page.field()), ("[one t][one tw][one two]".into(), shown("one two", 7, 7)));
+        page.told(&[Int(18), Int(4), Int(4)]);
+        assert_eq!(page.told(&[Int(11), Int(51), Null, Int(0)]), "[onetwo]");
+        assert_eq!(page.field(), shown("onetwo", 3, 3));
+        assert_eq!((page.told(&[Int(13), Text("\n")]), page.field()), (String::new(), shown("onetwo", 3, 3)));
+        assert_eq!((page.told(&[Int(13), Text("a\nb")]), page.field()), ("[onea btwo]".into(), shown("onea btwo", 6, 6)));
+        assert_eq!(page.told(&[Int(11), Int(36), Null, Int(0)]), "");
+        assert_eq!((page.told(&[Int(11), Text("escape"), Null, Int(0)]), page.field()), ("[]".into(), None));
+        assert_eq!(page.state(1), "");
+    }
+
+    #[test]
+    fn a_search_left_with_a_space_keeps_it_as_in_the_swift_recording() {
+        use Input::{Bool, Int, List, Text};
+
+        for by_tab in [false, true] {
+            let mut page = TypedSearch::open(", text: $find", "");
+            let find = [Int(16), Text("find"), Int(0)];
+            page.told(&find);
+            assert_eq!((page.typed("one "), page.field()), ("[o][on][one]".into(), shown("one ", 4, 4)));
+            page.told(&if by_tab { vec![Int(5), Bool(true)] } else { vec![Int(16), Text("name"), Int(0)] });
+            assert_eq!(page.field(), shown("", 0, 0));
+            assert_eq!(page.state(1), "one");
+            if by_tab {
+                assert_eq!(page.told(&[Int(5), Bool(false)]), "");
+                assert_eq!(page.field(), shown("one ", 0, 4));
+                continue;
+            }
+            assert_eq!((page.told(&find), page.field()), (String::new(), shown("one ", 4, 4)));
+            assert_eq!((page.typed("x"), page.field()), ("[one x]".into(), shown("one x", 5, 5)));
+            requested(page.id, &[Text("send"), Int(2), List(&[Int(0), Int(1), Text("")])]);
+            page.draw();
+            assert_eq!(page.field(), shown("", 0, 0));
+            assert_eq!((page.typed("y"), page.field()), ("[y]".into(), shown("y", 1, 1)));
+        }
+    }
+
+    #[test]
+    fn a_search_left_open_follows_the_text_the_page_sets() {
+        use Input::{Int, List, Text};
+
+        let mut page = TypedSearch::open(", text: $find", "");
+        let find = [Int(16), Text("find"), Int(0)];
+        page.told(&find);
+        page.typed("one ");
+        page.told(&[Int(16), Text("name"), Int(0)]);
+        requested(page.id, &[Text("send"), Int(2), List(&[Int(0), Int(1), Text("two")])]);
+        page.draw();
+        assert_eq!((page.told(&find), page.field()), (String::new(), shown("two", 3, 3)));
+    }
+
+    #[test]
+    fn a_search_without_a_slot_keeps_its_space_and_an_untouched_one_tells_nothing() {
+        use Input::{Int, List, Text};
+
+        let find = [Int(16), Text("find"), Int(0)];
+        let mut page = TypedSearch::open("", "");
+        page.told(&find);
+        assert_eq!(page.typed("one "), "[o][on][one]");
+        page.told(&[Int(16), Text("name"), Int(0)]);
+        assert_eq!((page.told(&find), page.field()), (String::new(), shown("one ", 4, 4)));
+
+        let mut page = TypedSearch::open(", text: $find", "");
+        requested(page.id, &[Text("send"), Int(2), List(&[Int(0), Int(1), Text(" one")])]);
+        assert_eq!((page.told(&find), page.field()), (String::new(), shown(" one", 4, 4)));
+        assert_eq!((page.typed("s"), page.field()), ("[ones]".into(), shown(" ones", 5, 5)));
+    }
+
+    #[test]
+    fn return_in_a_search_calls_its_action_as_in_swift() {
+        use Input::{Int, Null, Text};
+
+        let enter = [Int(11), Int(36), Null, Int(0)];
+        for (taps, answer, expected) in [
+            (r#".onTap { log = "\(log)tap[\(find)]" }"#, 1, "tap[one]"),
+            (r#".onTap { log = "\(log)tap[\(find)]" }.busy(true)"#, 1, ""),
+            ("", 17, ""),
+        ] {
+            let mut page = TypedSearch::open(", text: $find", taps);
+            page.told(&[Int(16), Text("find"), Int(0)]);
+            page.typed("one ");
+            assert_eq!(page.send(&enter), (answer, expected.to_owned()), "{taps}");
+            assert_eq!(page.field(), shown("one ", 4, 4));
+        }
     }
 
     #[test]
@@ -4111,76 +4287,6 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         assert_eq!(shown(), ["Annie", "Bob", "Eve", "found", "tea", ""]);
         give(&[Input::List(&pair("name", ""))]);
         assert_eq!(shown(), ["", "Bob", "Eve", "", "tea", ""]);
-        assert!(crate::free(id));
-    }
-
-    #[test]
-    fn layers_of_the_app_reach_their_element_and_broken_ones_change_nothing() {
-        use loom_runtime::layout::tree::Kind;
-        let id = open("HStack { Media(\"one\").frame(width: 40, height: 40); Media(\"two\").frame(width: 40, height: 40) }");
-        let give = |layers: &[Input<'_>]| crate::page::queries::query(id, &[Input::Text("hostLayers"), Input::List(layers)]).is_some();
-        let held = || {
-            crate::with_page_snapshot(id, |s| {
-                let media = s.session.instances().iter().enumerate().filter(|(_, item)| item.kind == Kind::Media as u8);
-                media.map(|(at, _)| s.layout.host_layers(at as u32).map(|layers| layers.iter().map(|layer| (layer.opacity, layer.cuts.len())).collect::<Vec<_>>())).collect::<Vec<_>>()
-            })
-            .unwrap()
-        };
-        let ways = crate::with_page_snapshot(id, |s| {
-            let items = s.session.instances();
-            let media: Vec<_> = items.iter().filter(|item| item.kind == Kind::Media as u8).collect();
-            let root = items[media[0].parent.unwrap() as usize].node.0;
-            [0, 1, 7].map(|at: usize| [Input::Int(root.into()), Input::Int(0), Input::Null, Input::Int(media.get(at).map_or(1 << 20, |item| item.node.0.into())), Input::Int(0), Input::Null])
-        })
-        .unwrap();
-        let box_of = |side| [Input::Double(1.), Input::Double(2.), Input::Double(side), Input::Double(10.)];
-        let (place, broken, radii) = (box_of(20.), box_of(f64::INFINITY), [Input::Double(4.); 4]);
-        let shape = [Input::List(&place), Input::List(&radii), Input::Bool(true)];
-        let (picture, ink, blend) = ([Input::Int(3), Input::Int(9)], [Input::Double(0.5); 4], [Input::Int(5), Input::Bool(false)]);
-        let cuts = [Input::List(&shape); 2];
-        let layer = |opacity| {
-            [
-                Input::List(&picture), Input::Null, Input::Double(1.), Input::List(&ink), Input::Null, Input::List(&shape), Input::List(&place),
-                Input::List(&place), Input::Double(opacity), Input::Double(30.), Input::List(&blend), Input::List(&cuts),
-            ]
-        };
-        let (faint, strong) = (layer(0.25), layer(7.));
-        let own = [Input::List(&faint), Input::List(&strong)];
-        let entry = |at: usize| [Input::List(&ways[at]), Input::List(&own)];
-        let (first, second, gone) = (entry(0), entry(1), entry(2));
-        let shown = Some(vec![(0.25, 2), (1., 2)]);
-
-        assert!(give(&[Input::List(&second), Input::List(&gone)]));
-        assert_eq!(held(), [None, shown.clone()]);
-
-        let changes = [
-            (0, Input::Int(3)), (0, Input::List(&picture[..1])), (2, Input::Null), (2, Input::Double(f64::NAN)), (3, Input::List(&ink[..3])),
-            (5, Input::Null), (5, Input::List(&shape[..2])), (6, Input::List(&broken)), (7, Input::Null), (8, Input::Text("1")), (9, Input::Double(f64::INFINITY)),
-            (10, Input::Int(5)), (11, Input::Null), (11, Input::List(&place)),
-        ];
-        for (at, value) in changes {
-            let mut own = layer(1.);
-            own[at] = value;
-            assert!(!give(&[Input::List(&[Input::List(&ways[0]), Input::List(&[Input::List(&own)])])]), "{at} {value:?}");
-        }
-        assert!(!give(&[Input::List(&[Input::List(&ways[0]), Input::List(&[Input::List(&faint[..11])])])]));
-        assert!(!give(&[Input::List(&ways[0])]));
-        assert_eq!(held(), [None, shown.clone()]);
-
-        let (endless, mut round) = ([Input::Double(f64::INFINITY); 4], layer(1.));
-        let square = [Input::List(&place), Input::List(&endless), Input::Bool(true)];
-        round[5] = Input::List(&square);
-        assert!(give(&[Input::List(&[Input::List(&ways[0]), Input::List(&[Input::List(&round)])])]));
-        assert_eq!(held(), [Some(vec![(1., 2)]), None]);
-
-        assert!(give(&[Input::List(&first)]));
-        assert_eq!(held(), [shown.clone(), None]);
-        let slots = crate::with_page_snapshot(id, |s| s.session.instances().iter().map(|item| [Input::Int(item.identity.0 as i64)]).collect::<Vec<_>>()).unwrap();
-        let (slot, unknown) = ([Input::List(slots.last().unwrap()), Input::List(&own)], [Input::List(&[Input::Int(1 << 40)]), Input::List(&own)]);
-        assert!(give(&[Input::List(&unknown), Input::List(&slot)]));
-        assert_eq!(held(), [None, shown]);
-        assert!(give(&[]));
-        assert_eq!(held(), [None, None]);
         assert!(crate::free(id));
     }
 

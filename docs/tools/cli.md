@@ -81,6 +81,8 @@ This build uses the same scenario and output arguments as the standalone Rust co
 
 In this build `tree`, `query`, `validate`, `inspect`, `run`, `budget` and `test` measure text with the same fonts, and so do `text.measure`, `text.size`, `text.drawingSize`, `text.lines`, `text.clusters`, `text.frames`, `text.containerSize`, `text.font` and `text.ink` in a page. In these commands a page's `symbolAvailable` is true for the symbols this build can draw.
 
+Commands that open a page show it in the project's exported theme. The folder is the `tooling.themeDirectory` of the profile, or `tools/loom/theme` for a profile named Telegram, inside `--repo` (a Telegram profile also finds the checkout around the current folder). They take the colors of the theme named Day or Light, or Night or Dark in a scenario with `theme("dark")`. The desktop-tools build also lays out and measures text in the theme's text styles; the plain build only reports their fonts. A color the theme doesn't name keeps its standard value. `<file> --drive` doesn't read the project's theme, only the one given with `--theme`. The agent tools `loom_tree`, `loom_query`, `loom_why` and `loom_diff` take the first theme of the overrides folder or of the project, `loom_task` the first light and the first dark one, and `loom_budget` the standard theme.
+
 Set `LOOM_SHOT_TREE=1` to write the captured element tree to `<output>.json` and its layout findings to `<output>.layout`. This also works with `--all`, with two reports beside each PNG.
 
 A desktop-tools build of `loom-tools` can put several variants on one labeled PNG sheet. Pass a screen path, or a component like `@Badge` from the catalog in `--profile`, followed by a variant array or JSON file and a PNG destination.

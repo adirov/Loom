@@ -11,9 +11,8 @@ extension Screen {
 
         public init(_ screen: Screen) {
             view = LoomReloadState(screen.runtime)
-            field = screen.painter.field.flatMap { field in
-                field.element.flatMap(LoomFocusTraversal.fieldId).map { ($0, field.edit.selection) }
-            }
+            let input = screen.rustFieldElement ?? screen.painter.field?.element
+            field = input.flatMap(LoomFocusTraversal.fieldId).flatMap { id in screen.fieldSelection.map { (id, $0) } }
         }
     }
 

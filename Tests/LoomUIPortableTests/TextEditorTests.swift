@@ -51,6 +51,23 @@ final class TextEditorTests: XCTestCase {
         XCTAssertEqual(editor.string, "aaaaa")
     }
 
+    func testRemovingAnEditorReleasesOnlyItsUndoActions() {
+        let stack = TextEditorUndoStack(), editor = GridEditor()
+        var owner: NSObject? = NSObject()
+        weak var held = owner
+        var performed = false
+        stack.beginUndoGrouping()
+        stack.register(for: editor) { [owner] _ in XCTFail(String(describing: owner)) }
+        stack.register { performed = true }
+        stack.endUndoGrouping()
+        owner = nil
+        XCTAssertNotNil(held)
+        stack.removeActions(of: editor)
+        XCTAssertNil(held)
+        stack.undo()
+        XCTAssertTrue(performed)
+    }
+
     func testHistoryCanBeLockedAndReportsAppliedSteps() {
         let editor = GridEditor()
         editor.type("one")
@@ -251,6 +268,17 @@ final class TextEditorTests: XCTestCase {
         XCTAssertEqual(editor.selection, NSRange(2))
         editor.send("redo:")
         XCTAssertEqual(editor.string, "ab\u{4EEE}\u{540D}")
+    }
+
+    func testPasteCommitsAComposedMarkBeforeThePasteStep() {
+        let editor = GridEditor("ab")
+        editor.mark("e\u{301}", selecting: .none, replacing: NSRange(1))
+        XCTAssertTrue(editor.insertPasted(NSAttributedString(string: "!")))
+        XCTAssertEqual(editor.string, "ae\u{301}!b")
+        editor.send("undo:")
+        XCTAssertEqual(editor.string, "ae\u{301}b")
+        editor.send("undo:")
+        XCTAssertEqual(editor.string, "ab")
     }
 
     func testAnEmptyMarkCancelsAndARefusedCommitRestoresTheText() {

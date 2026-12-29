@@ -1,5 +1,6 @@
 use super::{Screen, Value};
 use loom_compiler::PropKey;
+use loom_runtime::host::TextStyles;
 
 pub struct Font {
     pub style: Option<String>,
@@ -23,7 +24,7 @@ fn has_features(value: &Value) -> bool {
 }
 
 impl Font {
-    pub fn of(screen: &Screen, index: usize) -> Self {
+    pub fn of<'a>(screen: &Screen<'a>, index: usize) -> Self {
         let (mut style, mut size, mut weight) = (None, None, None);
         let (mut design, mut spacing) = (None, None);
         let limited = |v: &Value| {
@@ -44,7 +45,12 @@ impl Font {
                 _ => spacing = value.is_truthy().then(|| value.text()),
             }
         }
-        let (points, base) = match style.as_deref() {
+        let of_theme = |styles: &'a TextStyles| {
+            let own = style.as_deref().and_then(|name| styles.get(name));
+            let font = own.or_else(|| styles.get("body"));
+            font.map_or((13., "regular"), |(size, weight)| (*size, weight))
+        };
+        let standard = || match style.as_deref() {
             Some("largeTitle") => (26., "bold"),
             Some("title") => (20., "semibold"),
             Some("title2") => (17., "semibold"),
@@ -54,6 +60,7 @@ impl Font {
             Some("footnote") => (10., "regular"),
             _ => (13., "regular"),
         };
+        let (points, base) = screen.styles.map_or_else(standard, of_theme);
         const OTHERS: [PropKey; 3] = [
             PropKey::FontFeatures,
             PropKey::LineHeight,

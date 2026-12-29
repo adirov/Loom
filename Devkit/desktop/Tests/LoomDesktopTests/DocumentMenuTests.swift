@@ -294,7 +294,7 @@ final class DocumentMenuTests: DocumentMenuCase {
         }
         """)
         try tap("name")
-        let session = try XCTUnwrap(top?.painter.field?.session)
+        let session = try XCTUnwrap(top?.editorSession)
         type("a", session: session)
         click(CGPoint(x: 200, y: 200), button: 1)
         XCTAssertTrue(try XCTUnwrap(Desktop.stage).takesPaste())

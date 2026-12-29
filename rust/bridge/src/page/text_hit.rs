@@ -8,7 +8,7 @@ use loom_runtime::{
     session::{Input, Session},
 };
 
-fn payload(value: Input<'_>) -> Option<TextActionValue> {
+pub(super) fn payload(value: Input<'_>) -> Option<TextActionValue> {
     use TextActionValue as V;
     Some(match value {
         Input::Null => V::Null,

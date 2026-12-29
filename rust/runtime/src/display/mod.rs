@@ -29,8 +29,6 @@ pub(crate) use text_path::TextPaths;
 mod found;
 pub use found::FoundMark;
 pub(crate) use found::FoundMarks;
-mod host_layers;
-pub use host_layers::{HostLayer, HostPicture};
 mod uncover;
 pub(crate) use uncover::{Hidden, UncoveredTexts};
 mod text_roll;
@@ -210,12 +208,19 @@ impl crate::layout::page::PageLayout {
         [shown.turn.offset[0] - rest[0], shown.turn.offset[1] - rest[1]]
     }
 
+    pub fn pointer_target(&self, element: u32) -> Option<[f64; 3]> {
+        self.tilts.target_of(element)
+    }
+
     pub fn moving_opacity(&self, element: u32) -> Option<f64> {
         self.movers.shown(element).map(|shown| shown.opacity)
     }
 
     pub(crate) fn shown_opacity(&self, id: crate::identity::InstanceId, time: f64) -> Option<f64> {
         let e = self.live(id)?;
+        if let Some(opacity) = self.scroll_shift(e).and_then(|shift| shift.opacity) {
+            return Some(opacity.clamp(0., 1.));
+        }
         let shown = self.movers.keyed_opacity(&self.layout.tree, e, time).or_else(|| self.moving_opacity(e)).unwrap_or(self.paints[e as usize].opacity);
         Some(shown.clamp(0., 1.))
     }

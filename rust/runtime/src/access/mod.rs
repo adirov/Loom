@@ -84,6 +84,10 @@ pub(crate) mod key {
 }
 
 pub trait AccessHost {
+    fn hosted_actions(&self, _session: &Session<'_>, _instance: u32, _inner: crate::model::Frame) -> Vec<(String, crate::controls::text_actions::TextActionHit)> {
+        Vec::new()
+    }
+
     fn hosted_links(&self, _session: &Session<'_>, _instance: u32, _inner: crate::model::Frame) -> Vec<(String, String, crate::model::Frame)> {
         Vec::new()
     }

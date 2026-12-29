@@ -2,6 +2,7 @@
 use loom_runtime::{
     host::{
         DrawsSymbol, TextCluster, TextFacts, TextFont, TextFrame, TextQueries, TextQuery, TextRow,
+        TextStyles,
     },
     layout::{
         box_model::Size,
@@ -333,6 +334,78 @@ fn a_page_asks_the_host_which_symbols_it_draws() {
         let outline = tree(&page.words(flags), fonts).unwrap();
         assert!(outline.contains(&format!("\"{answer}\"")), "{outline}");
     }
+}
+
+struct Styled(f64);
+
+impl TextHost for Styled {
+    fn text(&mut self, _: TextItem<'_>, _: f64) -> TextAnswer {
+        let (width, height) = (self.0, 20.);
+        TextAnswer {
+            size: Size { width, height },
+            reusable: true,
+        }
+    }
+    fn text_lines(&mut self, _: TextItem<'_>, _: f64, _: &Session<'_>) -> Option<(f64, usize)> {
+        Some((self.0, 1))
+    }
+    fn image(&mut self, _: &str) -> Size {
+        Size::default()
+    }
+    fn set_text_styles(&mut self, styles: Option<&TextStyles>) {
+        self.0 = styles.map_or(1., |styles| styles["title"].0);
+    }
+}
+
+#[test]
+fn a_page_takes_the_theme_of_its_project() {
+    let page = Page::new("project");
+    let source = r#"VStack { Text("Hello").font(.title).foreground(.accent) }"#;
+    fs::write(page.0.join("page.loom"), source).unwrap();
+    let scenarios = r#"scenario "night" { theme("dark") }"#;
+    fs::write(page.0.join("page.mock.loom"), scenarios).unwrap();
+    fs::write(
+        page.0.join("profile.json"),
+        r#"{"name":"Shop","libraries":[],"tooling":{"themeDirectory":"look"}}"#,
+    )
+    .unwrap();
+    fs::create_dir_all(page.0.join("look")).unwrap();
+    let themes = r##"{"order":["Other","Day","Night"],
+        "Other":{"colors":{"accent":"#030303"},"fonts":{"title":[30,"bold"]},"isDark":false},
+        "Day":{"colors":{"":"#040404","accent":"#010101"},"fonts":{"title":[15,"medium"]},"isDark":false},
+        "Night":{"colors":{"accent":"#020202"},"fonts":{"title":[16,"medium"]},"isDark":true}}"##;
+    let folder = page.0.to_str().unwrap();
+    let project = ["--profile", folder, "--repo", folder];
+    let night = [&project[..], &["--scenario", "night"]].concat();
+    let shown = |flags: &[&str]| {
+        let words = page.words(&[flags, &["--json"]].concat());
+        let reply = tree(&words, Fonts::Host(|_| Box::new(Styled(0.)))).unwrap();
+        let report = json::parse(&reply).unwrap();
+        let text = &report.field("elements").as_list().unwrap()[1];
+        let width = text.field("frame").as_list().unwrap()[2].as_double();
+        let style = text.field("style");
+        let [font, color] = ["font", "foreground"].map(|key| style.string(key).unwrap().to_owned());
+        (width.unwrap(), font, color)
+    };
+    let standard = shown(&project[..2]);
+    assert_eq!(standard.0, 1.);
+    assert_eq!(shown(&project), standard);
+    fs::write(page.0.join("look/themes.json"), "{").unwrap();
+    assert_eq!(shown(&project), standard);
+    fs::write(page.0.join("look/themes.json"), themes).unwrap();
+    assert_eq!(shown(&project[..2]), standard);
+    let expected = [
+        (15., ".AppleSystemUIFontMedium 15.0", "#010101FF"),
+        (16., ".AppleSystemUIFontMedium 16.0", "#020202FF"),
+    ];
+    let expected = expected.map(|(width, font, color)| (width, font.into(), color.into()));
+    assert_eq!([shown(&project), shown(&night)], expected);
+    let telegram = r#"{"name":"Telegram","libraries":[]}"#;
+    fs::write(page.0.join("profile.json"), telegram).unwrap();
+    assert_eq!(shown(&project), standard);
+    fs::create_dir_all(page.0.join("tools/loom")).unwrap();
+    fs::rename(page.0.join("look"), page.0.join("tools/loom/theme")).unwrap();
+    assert_eq!([shown(&project), shown(&night)], expected);
 }
 
 #[test]

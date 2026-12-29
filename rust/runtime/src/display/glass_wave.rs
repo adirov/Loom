@@ -70,6 +70,7 @@ impl Wave {
 
 type Point = [f64; 2];
 
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Arc {
     pub start: Point,
@@ -155,19 +156,46 @@ pub struct Crest {
     pub opacity: f64,
 }
 
-impl Crest {
+#[derive(Clone, Copy)]
+pub enum WaveArea {
+    Disc { center: [f64; 2] },
+    Bar { width: f64, rest: f64, amplitude: f64 },
+}
+
+impl WaveArea {
+    pub fn arc_count(self) -> usize {
+        match self {
+            Self::Disc { .. } => DiscModel::POINT_COUNT,
+            Self::Bar { .. } => WaveModel::POINT_COUNT - 1,
+        }
+    }
+
+    pub fn parameter_count(self) -> usize {
+        match self {
+            Self::Disc { .. } => 3 * (4 * DiscModel::POINT_COUNT + 2) + 2,
+            Self::Bar { .. } => 3 * (4 * WaveModel::POINT_COUNT + 2) + 4,
+        }
+    }
+
+    pub fn crest(self, values: &[f32], index: usize, arcs: &mut [Arc]) -> Option<([f64; 2], f64)> {
+        if index >= 3 || arcs.len() != self.arc_count() || values.len() != self.parameter_count() {
+            return None;
+        }
+        Some(match self {
+            Self::Disc { .. } => self.shape::<{ DiscModel::POINT_COUNT }>(values, index, arcs),
+            Self::Bar { .. } => self.shape::<{ WaveModel::POINT_COUNT }>(values, index, arcs),
+        })
+    }
+
     fn shape<const N: usize>(
-        &mut self,
+        self,
         values: &[f32],
         index: usize,
-        frame: Frame,
-        spec: WaveSpec,
-    ) {
+        arcs: &mut [Arc],
+    ) -> ([f64; 2], f64) {
         let stride = 4 * N + 2;
-        let Some(chunk) = values.get(index * stride..(index + 1) * stride) else {
-            return;
-        };
-        let closed = spec.disc.is_some();
+        let closed = matches!(self, Self::Disc { .. });
+        let chunk = &values[index * stride..(index + 1) * stride];
         let size = f64::from(values[values.len() - 2]) * f64::from(chunk[4 * N + 1]);
         let handle = if closed {
             f64::from(values[values.len() - 1])
@@ -179,10 +207,9 @@ impl Crest {
                 std::array::from_fn(|i| {
                     let x = f64::from(chunk[offset + i * 2]);
                     let y = f64::from(chunk[offset + i * 2 + 1]);
-                    if closed {
-                        [frame.width * 0.5 + x * size, frame.height * 0.5 + y * size]
-                    } else {
-                        [x * frame.width, spec.rest + y * spec.amplitude]
+                    match self {
+                        Self::Disc { center } => [center[0] + x * size, center[1] + y * size],
+                        Self::Bar { width, rest, amplitude } => [x * width, rest + y * amplitude],
                     }
                 }),
                 handle,
@@ -190,23 +217,12 @@ impl Crest {
             )
         };
         let t = f64::from(chunk[4 * N]);
-        self.arcs.clear();
-        self.opacity = if closed {
-            wave_rules::DISC_ALPHAS[index]
-        } else {
-            wave_rules::BAR_ALPHAS[index]
+        let (mut range, opacity) = match self {
+            Self::Disc { .. } => ([f64::INFINITY, f64::NEG_INFINITY], wave_rules::DISC_ALPHAS[index]),
+            Self::Bar { width, .. } => ([0., width], wave_rules::BAR_ALPHAS[index]),
         };
-        self.range = if closed {
-            [f64::INFINITY, f64::NEG_INFINITY]
-        } else {
-            [0., frame.width]
-        };
-        for (a, b) in make(0)
-            .into_iter()
-            .zip(make(2 * N))
-            .take(if closed { N } else { N - 1 })
-        {
-            let arc = Arc {
+        for (arc, (a, b)) in arcs.iter_mut().zip(make(0).into_iter().zip(make(2 * N))) {
+            *arc = Arc {
                 start: mix(&a.start, &b.start, t),
                 out: mix(&a.out, &b.out, t),
                 into: mix(&a.into, &b.into, t),
@@ -214,10 +230,10 @@ impl Crest {
             };
             if closed {
                 let [low, high] = arc.bounds();
-                self.range = [self.range[0].min(low), self.range[1].max(high)];
+                range = [range[0].min(low), range[1].max(high)];
             }
-            self.arcs.push(arc);
         }
+        (range, opacity)
     }
 }
 
@@ -359,11 +375,16 @@ impl Motion {
         } else if let Some(values) = self.shapes.parameters(frame.width, &spec) {
             let count = if spec.flat { 1 } else { spec.crests };
             sample.crests.resize_with(count, Crest::default);
+            let area = if sample.disc {
+                WaveArea::Disc { center: [frame.width * 0.5, frame.height * 0.5] }
+            } else {
+                WaveArea::Bar { width: frame.width, rest: spec.rest, amplitude: spec.amplitude }
+            };
             for (crest, index) in sample.crests.iter_mut().zip(3 - count..3) {
-                if sample.disc {
-                    crest.shape::<{ DiscModel::POINT_COUNT }>(&values, index, frame, spec);
-                } else {
-                    crest.shape::<{ WaveModel::POINT_COUNT }>(&values, index, frame, spec);
+                crest.arcs.resize(area.arc_count(), Arc::default());
+                if let Some((range, opacity)) = area.crest(&values, index, &mut crest.arcs) {
+                    crest.range = range;
+                    crest.opacity = opacity;
                 }
             }
         }
@@ -505,5 +526,15 @@ mod tests {
             into: [4., 1.],
         };
         assert_eq!(arc.bounds(), [0., 3.]);
+        let turn = Arc {
+            start: [10., 0.],
+            out: [-10., 5.],
+            into: [30., 10.],
+            end: [10., 15.],
+        };
+        let [low, high] = turn.bounds();
+        assert!(low < 10. && high > 10.);
+        assert!((low - (10. - 10. / 3_f64.sqrt())).abs() < 1e-12);
+        assert!((high - (10. + 10. / 3_f64.sqrt())).abs() < 1e-12);
     }
 }

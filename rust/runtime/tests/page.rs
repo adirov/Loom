@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 use loom_runtime::{
     access::AccessHost,
+    display::{self, Step},
     host::Effect,
     layout::{
         box_model::Size,
@@ -9,7 +10,7 @@ use loom_runtime::{
     },
     model::{Trust, Value},
     page::{Page, Scroll, Surface},
-    session::{Event, HostRows, OpenError, Session},
+    session::{Event, HostRows, Input, OpenError, Session},
     values::Error,
 };
 
@@ -298,6 +299,40 @@ fn rows_preserve_emitted_values_and_idle_reuses_the_snapshot() {
     assert_eq!(idle.display.layers.as_ptr(), layers);
     assert_eq!(host.calls, calls);
     assert!(idle.session.effects().is_empty());
+}
+
+#[test]
+fn on_a_screen_with_another_scale_repeats_go_on_and_movements_arrive() {
+    let hex = include_str!("fixtures/view-clock.txt").lines().next().unwrap().strip_prefix("page ").unwrap();
+    let data: Vec<u8> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let places = |backings: [f64; 4]| {
+        let mut host = Host::default();
+        let mut shown = Surface { now: 1., ..surface() };
+        let mut page = Page::open_bytes(&data, Trust::App, &[], &[], shown, &mut host).unwrap();
+        page.set_scene_only(true);
+        page.step(&[Event::Handler("turn", &[Input::Int(1)])], &[], shown, &mut host).unwrap();
+        backings.into_iter().zip([1.1, 1.5, 1.7, 2.5]).map(|(backing, now)| {
+            shown.now = now;
+            shown.grid.backing = backing;
+            page.step(&[], &[], shown, &mut host).unwrap();
+            let view = page.snapshot().unwrap();
+            ["plain", "global", "inside"].map(|id| {
+                let element = view.layout.element(page.named_instance(id).unwrap() as usize).unwrap();
+                let commands = view.display.drawing().unwrap().commands.iter().filter(|command| command.element == element);
+                commands.map(|command| match command.step {
+                    Step::Group { effect: display::Effect::Transform(moved), .. } => moved.tx,
+                    Step::Fill { shell, .. } => shell.frame.x,
+                    _ => 0.,
+                }).sum::<f64>()
+            })
+        }).collect::<Vec<_>>()
+    };
+    let [same, other] = [places([1.; 4]), places([1., 2., 2., 1.])];
+    assert_eq!([same[1][0], same[2][0], same[3][0]].map(f64::round), [25., 35., 75.]);
+    assert!(same[2][2] < 40.);
+    for (same, other) in same.iter().zip(&other).skip(1) {
+        assert_eq!(other, &[same[0], same[1], 40.]);
+    }
 }
 
 #[test]

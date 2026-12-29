@@ -1,9 +1,10 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 import LoomGeometry
 
 public class LoomTextEditor: NSObject {
-    enum EditKind { case typing, deleting, other }
+    enum EditKind: UInt8 { case typing = 1, deleting, other }
 
     enum Granularity { case character, word, paragraph }
 
@@ -75,6 +76,7 @@ public class LoomTextEditor: NSObject {
     public internal(set) var markedRange = NSRange(location: NSNotFound, length: 0)
 
     let lines: TextEditorLayout
+    let historyOwner = loom_history_owner()
     let history: TextEditorHistory
     var anchor = 0
     var head = 0
@@ -268,9 +270,9 @@ public class LoomTextEditor: NSObject {
     func performInsert(_ text: String, replacing replacementRange: NSRange) {
         let typed = NSAttributedString(string: text, attributes: composition?.attributes ?? typingAttributes)
         if composition != nil {
-            let range = replacementRange.location == NSNotFound ? markedRange : clamp(replacementRange)
+            let (range, caret) = markRanges(replacementRange, inserting: typed.length, selecting: NSRange(location: typed.length, length: 0))
             mutateText { lines.replace(range, with: typed) }
-            setSelection(NSRange(location: range.location + typed.length, length: 0), user: false)
+            setSelection(caret, user: false)
             _ = finishComposition(committed: range == markedRange ? NSRange(location: range.location, length: typed.length) : nil)
             return
         }
@@ -384,13 +386,7 @@ public class LoomTextEditor: NSObject {
     func edit(_ kind: EditKind, replacing range: NSRange, with text: NSAttributedString, checks: Bool) -> Bool {
         guard isEditable else { return false }
         if checks, let shouldChangeText, !shouldChangeText(range, text) { return false }
-        let continues: Bool
-        switch kind {
-        case .typing: continues = openGroup == .typing && range.length == 0 && lastEditLocation == range.location
-        case .deleting: continues = openGroup == .deleting && text.length == 0 && (lastEditLocation == range.location || lastEditLocation == NSMaxRange(range))
-        case .other: continues = false
-        }
-        if !continues, !groupsEdits {
+        if !groupsEdits, !loom_history_continues(kind.rawValue, openGroup?.rawValue ?? 0, lastEditLocation ?? -1, range.location, range.length, text.length == 0) {
             closeUndoGroup()
             history.beginUndoGrouping()
             openGroup = kind

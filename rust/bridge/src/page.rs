@@ -9,7 +9,6 @@ mod text_hit;
 #[cfg(test)]
 mod state_tests;
 pub(crate) mod host;
-mod host_layers;
 mod input;
 pub(crate) mod interaction;
 pub use interaction::{TypingHost, set_typing_host};
@@ -183,7 +182,7 @@ fn surface(value: Input<'_>) -> Option<Surface> {
         reduces_transparency: flags & 32 != 0,
         flat_glass: flags & 65536 != 0,
         nests_glass: flags & 1024 != 0,
-        overflows_viewport: flags & 262144 != 0,
+        overflows_viewport: flags & 524288 != 0,
         button_feedback: loom_runtime::page::ButtonFeedback { enabled: flags & 16384 != 0, hover: flags & 32768 != 0 },
         inactive: flags & 64 != 0,
         app_active: flags & 512 != 0,
@@ -2774,6 +2773,29 @@ pub(crate) fn accessibility(id: u64) -> LoomBridgeAnswer {
 struct Spoken<'a>(bool, Option<&'a host::Asker>);
 
 impl AccessHost for Spoken<'_> {
+    fn hosted_actions(&self, session: &Session<'_>, instance: u32, inner: loom_runtime::model::Frame) -> Vec<(String, loom_runtime::controls::text_actions::TextActionHit)> {
+        use loom_runtime::controls::text_actions::TextActionHit;
+        let Some(asker) = self.1 else { return Vec::new() };
+        let mut request = Vec::new();
+        for number in [inner.x, inner.y, inner.width, inner.height] {
+            request.extend_from_slice(&number.to_le_bytes());
+        }
+        if host::append_text_measure(session, instance, &mut request).is_none() { return Vec::new(); }
+        asker.ask_with(host::HOSTED_ACTIONS, &mut request, |reply| packet(reply, |value| {
+            let target = session.instances().get(instance as usize)?.identity;
+            let mut actions = Vec::new();
+            for (index, &item) in list(value)?.iter().enumerate() {
+                if matches!(item, Input::Null) { continue }
+                let &[Input::Text(label), Input::Text(id), data, x, y, width, height] = list(item)? else { return None };
+                if label.is_empty() { continue }
+                let frame = loom_runtime::model::Frame { x: number(x)?, y: number(y)?, width: number(width)?, height: number(height)? };
+                if ![frame.x,frame.y,frame.width,frame.height].iter().all(|n| n.is_finite()) || frame.width < 0. || frame.height < 0. { return None }
+                actions.push((label.to_owned(), TextActionHit::new(target, index, id).with_payload(text_hit::payload(data)?).with_frame(frame)));
+            }
+            Some(actions)
+        })).unwrap_or_default()
+    }
+
     fn hosted_links(&self, session: &Session<'_>, instance: u32, inner: loom_runtime::model::Frame) -> Vec<(String, String, loom_runtime::model::Frame)> {
         let Some(asker) = self.1 else { return Vec::new() };
         let mut request = Vec::new();

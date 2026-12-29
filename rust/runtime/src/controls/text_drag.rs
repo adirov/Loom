@@ -39,10 +39,10 @@ pub struct TextDrag {
 }
 
 pub fn flattened(text: &str) -> Cow<'_, str> {
-    if !text.contains('\n') {
+    if !text.contains(['\n', '\r']) {
         return Cow::Borrowed(text);
     }
-    Cow::Owned(text.replace("\r\n", " ").replace('\n', " "))
+    Cow::Owned(text.replace("\r\n", " ").replace(['\n', '\r'], " "))
 }
 
 fn label(text: &str) -> String {

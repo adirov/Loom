@@ -422,18 +422,18 @@ final class LiveReloadTests: DocumentsCase {
         try tap("query")
         try XCTUnwrap(page).type("hello world")
         draw()
-        page?.painter.field?.edit.select(2..<7)
+        page?.fieldSelection = 2..<7
         try save("page.loom", source("New", "query"))
         XCTAssertEqual(try text("title"), "New query")
-        XCTAssertEqual(page?.painter.field?.edit.text, "hello world")
-        XCTAssertEqual(page?.painter.field?.edit.selection, 2..<7)
+        XCTAssertEqual(page.flatMap { $0.drawsRustPage ? $0.activeEditor?.text : $0.painter.field?.edit.text }, "hello world")
+        XCTAssertEqual(page?.fieldSelection, 2..<7)
         try XCTUnwrap(page).type("y")
         draw()
         XCTAssertEqual(page?.runtime.value(of: "query"), "heyorld")
 
         try save("page.loom", source("Other", "renamed"))
         XCTAssertEqual(try text("title"), "Other ")
-        XCTAssertNil(page?.painter.field)
+        XCTAssertNil(page?.editorSession)
         XCTAssertEqual(page?.runtime.value(of: "query"), "heyorld")
     }
 

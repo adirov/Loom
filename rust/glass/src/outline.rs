@@ -88,26 +88,22 @@ impl Extent {
             && c_max.y + abs_y * 1e-13 < high.y
     }
 
-    fn include_curve(
+    fn include_curve<const N: usize>(
         &mut self,
-        from: Point,
-        controls: &[Point],
+        points: [Point; N],
         weights: impl Iterator<Item = [f64; 4]>,
     ) {
-        let mut c_min = from;
-        let mut c_max = from;
-        for p in controls {
+        let mut c_min = points[0];
+        let mut c_max = points[0];
+        for p in &points[1..] {
             c_min = Point::new(swift_min(c_min.x, p.x), swift_min(c_min.y, p.y));
             c_max = Point::new(swift_max(c_max.x, p.x), swift_max(c_max.y, p.y));
         }
         if self.holds(c_min, c_max) {
             return;
         }
-        let all: Vec<Point> = std::iter::once(from)
-            .chain(controls.iter().copied())
-            .collect();
         for w in weights {
-            self.include(mix(&w[..all.len()], &all));
+            self.include(mix(&w[..N], &points));
         }
     }
 }
@@ -140,11 +136,11 @@ fn point_bounds(steps: &[Step]) -> Option<Rect> {
                 extent.include(p);
             }
             Step::Quad(a, b) => {
-                extent.include_curve(last, &[a, b], curve(false));
+                extent.include_curve([last, a, b], curve(false));
                 last = b;
             }
             Step::Cubic(a, b, c) => {
-                extent.include_curve(last, &[a, b, c], curve(true));
+                extent.include_curve([last, a, b, c], curve(true));
                 last = c;
             }
             Step::Close => (ring_has_point, last) = (false, start),

@@ -3,14 +3,18 @@ import LoomCore
 
 @_spi(LoomDesktop) public struct LoomReloadState {
     public let slots: [String: Value]
-    let row: LoomHeldRow?
+    package let row: LoomHeldRow?
     private let first: CGFloat?
     private var scrolls: [(id: String, kind: NodeKind, offset: CGFloat)] = []
 
     public init(_ runtime: LoomRuntime) {
         slots = Self.slots(of: runtime)
         let list = runtime.root.scroll { $0.kind == .scroll }
-        row = list.flatMap { LoomHeldRow(firstShownIn: $0, of: runtime) }
+        if runtime.rustOnly {
+            var r = runtime.pageSession?.handle?.observe([.string("heldRow"), .int(-1), .double(0)])
+            let offset = r?.double()
+            row = offset.flatMap { y in r?.value().map { LoomHeldRow(key: $0, offset: y) } }
+        } else { row = list.flatMap { LoomHeldRow(firstShownIn: $0, of: runtime) } }
         first = list?.scrollPosition
         runtime.root.forEachDescendant { e in
             guard e.kind.isScroll, e !== list, !e.isPager, !e.style.id.isEmpty, !e.isInactiveAlternative else { return }
@@ -21,11 +25,7 @@ import LoomCore
 
     static func slots(of runtime: LoomRuntime) -> [String: Value] {
         let secrets = runtime.secretSlotNames
-        var slots: [String: Value] = [:]
-        for slot in runtime.document.state where !secrets.contains(slot.name) {
-            if let value = runtime.value(of: slot.name) { slots[slot.name] = value }
-        }
-        return slots
+        return runtime.document.state.reduce(into: [:]) { if !secrets.contains($1.name) { $0[$1.name] = runtime.value(of: $1.name) } }
     }
 
     public func rowOffset(in runtime: LoomRuntime) -> (scroll: Element, offset: CGFloat)? {
@@ -58,9 +58,7 @@ extension LoomReloadState {
 private extension Element {
     func scroll(where matches: (Element) -> Bool) -> Element? {
         if matches(self) { return self }
-        for child in children where hostsChosenAlternative(child) {
-            if let found = child.scroll(where: matches) { return found }
-        }
+        for child in children where hostsChosenAlternative(child) { if let found = child.scroll(where: matches) { return found } }
         return nil
     }
 }

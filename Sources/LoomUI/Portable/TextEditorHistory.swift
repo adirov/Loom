@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 
 protocol TextEditorHistory: AnyObject {
@@ -18,98 +19,64 @@ protocol TextEditorHistory: AnyObject {
 }
 
 final class TextEditorUndoStack: TextEditorHistory {
-    private enum Action {
-        case edit(Held, (LoomTextEditor) -> Void)
-        case hosted(() -> Void)
-
-        func isEdit(of editor: LoomTextEditor) -> Bool {
-            guard case let .edit(held, _) = self else { return false }
-            return held.editor === editor
-        }
-
-        func run() {
-            switch self {
-            case let .edit(held, action): held.editor.map(action)
-            case let .hosted(action): action()
-            }
-        }
-    }
-
-    private struct Held { weak var editor: LoomTextEditor? }
-
-    private enum Phase {
-        case editing
-        case undoing
-        case redoing
-    }
-
-    static let limit = 100
+    static let limit = loom_history_limit()
 
     var closesPendingGroup: (() -> Void)?
     var hasPendingGroup: (() -> Bool)?
     var allowsChanges: (() -> Bool)?
     var didApply: (() -> Void)?
-    private(set) var groupingLevel = 0
-    private var phase = Phase.editing
-    private var open: [Action] = []
-    private var undone: [[Action]] = []
-    private var redone: [[Action]] = []
 
-    var isApplying: Bool { phase != .editing }
-    var canUndo: Bool { allowsChanges?() != false && (hasPendingGroup?() == true || !undone.isEmpty) }
-    var canRedo: Bool { allowsChanges?() != false && !redone.isEmpty }
+    private let id = loom_history_new()
+    private var state = LoomHistoryState()
+    private var actions: [UInt64: () -> Void] = [:]
+    private var next: UInt64 = 0
 
-    func beginUndoGrouping() { groupingLevel += 1 }
+    deinit { _ = loom_bridge_free(id) }
 
-    func endUndoGrouping() {
-        guard groupingLevel > 0 else { return }
-        groupingLevel -= 1
-        if groupingLevel == 0 { closeStep() }
-    }
+    var groupingLevel: Int { state.level }
+    var isApplying: Bool { state.applying }
+    var canUndo: Bool { allowsChanges?() != false && (hasPendingGroup?() == true || state.undo) }
+    var canRedo: Bool { allowsChanges?() != false && state.redo }
+
+    func beginUndoGrouping() { update(loom_history_group(id, true)) }
+    func endUndoGrouping() { update(loom_history_group(id, false)) }
+    func removeAllActions() { update(loom_history_remove(id, 0)) }
+    func removeActions(of editor: LoomTextEditor) { update(loom_history_remove(id, editor.historyOwner)) }
 
     func register(for editor: LoomTextEditor, _ action: @escaping (LoomTextEditor) -> Void) {
-        add(.edit(Held(editor: editor), action))
+        add(editor.historyOwner) { [weak editor] in if let editor { action(editor) } }
     }
 
-    func register(_ action: @escaping () -> Void) { add(.hosted(action)) }
+    func register(_ action: @escaping () -> Void) { add(0, action) }
 
-    private func add(_ action: Action) {
-        open.append(action)
-        if phase == .editing { redone.removeAll() }
-        if groupingLevel == 0 { closeStep() }
+    private func add(_ owner: UInt64, _ action: @escaping () -> Void) {
+        next += 1
+        actions[next] = action
+        update(loom_history_add(id, owner, next))
     }
 
-    func removeAllActions() {
-        open.removeAll()
-        undone.removeAll()
-        redone.removeAll()
+    private func update(_ result: LoomHistoryState) {
+        state = result
+        var discarded = result.discarded
+        while discarded != 0 {
+            actions.removeValue(forKey: discarded)
+            discarded = loom_history_discarded(id)
+        }
     }
 
-    func removeActions(of editor: LoomTextEditor) {
-        func others(_ step: [Action]) -> [Action] { step.filter { !$0.isEdit(of: editor) } }
-        open = others(open)
-        undone = undone.map(others).filter { !$0.isEmpty }
-        redone = redone.map(others).filter { !$0.isEmpty }
-    }
+    func undo() { apply(undo: true) }
+    func redo() { apply(undo: false) }
 
-    func undo() { apply(.undoing) { undone.popLast() } }
-    func redo() { apply(.redoing) { redone.popLast() } }
-
-    private func apply(_ next: Phase, _ step: () -> [Action]?) {
-        guard allowsChanges?() != false, phase == .editing else { return }
+    private func apply(undo: Bool) {
+        guard allowsChanges?() != false, !isApplying else { return }
         closesPendingGroup?()
-        phase = next
-        beginUndoGrouping()
-        for action in (step() ?? []).reversed() { action.run() }
-        endUndoGrouping()
-        phase = .editing
+        var step = loom_history_start(id, undo)
+        update(step)
+        while step.action != 0 {
+            actions.removeValue(forKey: step.action)?()
+            step = loom_history_next(id)
+            update(step)
+        }
         didApply?()
-    }
-
-    private func closeStep() {
-        guard !open.isEmpty else { return }
-        if phase == .undoing { redone.append(open) } else { undone.append(open) }
-        open = []
-        if undone.count > Self.limit { undone.removeFirst() }
     }
 }

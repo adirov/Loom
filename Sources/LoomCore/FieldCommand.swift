@@ -1,3 +1,5 @@
+import CLoomBridge
+
 public enum LoomFieldCommand: Equatable {
     case cancel, deleteBackward, submit
 
@@ -11,14 +13,6 @@ public enum LoomFieldCommand: Equatable {
     }
 
     package static func keyName(_ name: String) -> String? {
-        switch name {
-        case "moveUp:": return "up"
-        case "moveDown:": return "down"
-        case "insertTab:", "insertBacktab:": return "tab"
-        case "scrollPageUp:", "pageUp:": return "pageUp"
-        case "scrollPageDown:", "pageDown:": return "pageDown"
-        case "cancelOperation:": return "escape"
-        default: return nil
-        }
+        loom_field_key_name(name, name.utf8.count).map { String(cString: $0) }
     }
 }

@@ -271,8 +271,8 @@ struct LoomPageSlots {
                     guard let at = r.count(), presented.indices.contains(at) else { return nil }
                     chain.append(presented[at].element); continue
                 }
-                guard tag < 3, let depth = r.count(), depth <= own.count, let rect = r.rect(), let radius = r.double(), let corners = r.value(), let path = r.value() else { return nil }
-                let clip = Element.slotAncestor(tag == 0 ? .zstack : tag == 1 ? .hscroll : .scroll, rect, corners: corners, path: path, radius: radius, clips: tag != 1 || chain.contains { $0.kind == .scroll })
+                guard tag <= 5, let depth = r.count(), depth <= own.count, let rect = r.rect(), let radius = r.double(), let corners = r.value(), let path = r.value() else { return nil }
+                let clip = Element.slotAncestor(tag == 0 ? .zstack : tag == 2 ? .scroll : .hscroll, rect, corners: corners, path: path, radius: radius, clips: tag != 1 || chain.contains { $0.kind == .scroll }, hidden: tag == 5)
                 scrolls.append((clip, own[depth...])); chain.append(clip)
             }
             if opacity != 1 { chain.insert(.slotAncestor(.zstack, .zero, corners: .null, radius: 0, clips: false, opacity: opacity), at: 0) }

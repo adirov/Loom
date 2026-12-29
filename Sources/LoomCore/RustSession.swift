@@ -264,6 +264,7 @@ package final class LoomRustSession {
     package func setStructuralAnimation(_ seconds: Double) { _ = handle?.observe([.string("structuralAnimation"), .double(seconds)]) }
     private var cancelWake: (() -> Void)?, due = Double.infinity
     package private(set) var clock = 0.0
+    package var onAnimation: ((Double) -> Void)?
     package var windowClock: (now: () -> Double, media: () -> Double)?
     private var timers: LoomActionTimers?
     var actionError: String? {
@@ -642,6 +643,7 @@ package final class LoomRustSession {
         failure = nil
         if command.first != .string("send"), activated || !changed.isEmpty && command.dropFirst().first?.asList?.first?.asInt.map({ $0 == 0 || $0 == 1 }) == true { runtime?.countUserAction() }
         if !changed.isEmpty { dirty = true; changesFromRender = command.first == .string("render") }
+        if ms > 0 { onAnimation?(Double(ms) / 1000) }
         schedule(deadline)
         runtime?.pageChanged(changed, fields: fields, animation: Double(ms) / 1000, previous: previous)
         for action in actions { action() }

@@ -3,7 +3,7 @@ use super::{
     field::FieldError,
     keyboard::{COMMAND, CONTROL, OPTION, SHIFT},
 };
-use std::borrow::Cow;
+use std::{borrow::Cow, ffi::CStr};
 pub const OTHER_LETTER: u16 = u16::MAX - 1;
 pub fn navigation(code: u16) -> Option<&'static str> {
     Some(match code {
@@ -137,6 +137,15 @@ pub fn editor_command(
     letter: Option<&str>,
     flags: u32,
 ) -> Option<&'static str> {
+    editor_selector(platform, code, letter, flags)?.to_str().ok()
+}
+
+pub fn editor_selector(
+    platform: System,
+    code: u16,
+    letter: Option<&str>,
+    flags: u32,
+) -> Option<&'static CStr> {
     let main = flags & COMMAND != 0;
     let alt = flags & OPTION != 0;
     let shift = flags & SHIFT != 0;
@@ -147,22 +156,28 @@ pub fn editor_command(
         && let Some(letter) = letter
     {
         for (key, cmd) in [
-            ("a", "selectAll:"),
-            ("c", "copy:"),
-            ("x", "cut:"),
-            ("z", if shift { "redo:" } else { "undo:" }),
+            ("a", c"selectAll:"),
+            ("c", c"copy:"),
+            ("x", c"cut:"),
+            ("z", if shift { c"redo:" } else { c"undo:" }),
         ] {
             if letter.eq_ignore_ascii_case(key) {
                 return Some(cmd);
             }
         }
     }
+    const fn selector(bytes: &'static [u8]) -> &'static CStr {
+        match CStr::from_bytes_with_nul(bytes) {
+            Ok(name) => name,
+            Err(_) => panic!("invalid editor selector"),
+        }
+    }
     macro_rules! movement {
         ($name:literal) => {
             if shift {
-                concat!($name, "AndModifySelection:")
+                const { selector(concat!($name, "AndModifySelection:\0").as_bytes()) }
             } else {
-                concat!($name, ":")
+                const { selector(concat!($name, ":\0").as_bytes()) }
             }
         };
     }
@@ -219,26 +234,26 @@ pub fn editor_command(
         }
         Some("pageUp") => movement!("pageUp"),
         Some("pageDown") => movement!("pageDown"),
-        Some("return") if !main => "insertNewline:",
+        Some("return") if !main => c"insertNewline:",
         Some("delete") => {
             if word {
-                "deleteWordBackward:"
+                c"deleteWordBackward:"
             } else if main {
-                "deleteToBeginningOfLine:"
+                c"deleteToBeginningOfLine:"
             } else {
-                "deleteBackward:"
+                c"deleteBackward:"
             }
         }
         Some("forwardDelete") => {
             if word {
-                "deleteWordForward:"
+                c"deleteWordForward:"
             } else if main {
-                "deleteToEndOfLine:"
+                c"deleteToEndOfLine:"
             } else {
-                "deleteForward:"
+                c"deleteForward:"
             }
         }
-        _ if code == 48 && flags & (SHIFT | CONTROL | OPTION | COMMAND) == 0 => "insertTab:",
+        _ if code == 48 && flags & (SHIFT | CONTROL | OPTION | COMMAND) == 0 => c"insertTab:",
         _ => return None,
     })
 }

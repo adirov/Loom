@@ -1,4 +1,8 @@
-use crate::{Record, Value, files, json, scenario::Scenario, theme_export::hex_rgba};
+use crate::{
+    Record, Value, files, json,
+    scenario::Scenario,
+    theme_export::{hex_rgba, unpack},
+};
 use loom_runtime::display::Rgba;
 use std::path::Path;
 
@@ -18,10 +22,6 @@ fn entry(value: &Value) -> Option<(bool, &Record)> {
         .iter()
         .all(|(_, v)| v.as_str().is_some())
         .then_some((*dark, colors))
-}
-
-fn unpack(rgba: u32) -> Rgba {
-    rgba.to_be_bytes().map(|c| f64::from(c) / 255.)
 }
 
 pub(super) fn load(value: &str, scenario: &mut Scenario) -> Result<Vec<(String, Rgba)>, String> {

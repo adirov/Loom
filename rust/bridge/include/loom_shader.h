@@ -8,6 +8,22 @@ typedef LoomShaderColor (*LoomShaderSample)(uint64_t, uint32_t, float, float, bo
 typedef struct { size_t start, width, count; } LoomShaderTile;
 #define LOOM_SHADER_TILE_PIXELS 1024u
 
+typedef struct {
+    double x, y, width, height, advance, ascent, descent;
+    size_t has_ink;
+} LoomGlyphMeasure;
+typedef struct {
+    size_t source, x, y;
+    double rect[4];
+    float uv[4], size[2], offset[2];
+} LoomGlyphCell;
+typedef struct {
+    size_t count, columns, cell_width, cell_height, width, height;
+    double scale;
+} LoomGlyphGrid;
+LoomGlyphGrid loom_shader_glyph_plan(const LoomGlyphMeasure *_Nonnull input, size_t count, bool outlines,
+                                    double scale, LoomGlyphCell *_Nonnull output, size_t capacity);
+
 LoomBridgeAnswer loom_shader_program(const uint64_t *_Nonnull words, size_t count, uint8_t mode);
 LoomBridgeAnswer loom_shader_fields(uint64_t program);
 double loom_shader_work(uint64_t program);

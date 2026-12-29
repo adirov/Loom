@@ -7,6 +7,12 @@ typealias LoomShaderInstance = LoomShaderInstanceSpec
     public var size: (Float, Float)
     public var offset: (Float, Float)
 
+    public init(uv: [Float], size: (Float, Float), offset: (Float, Float)) {
+        self.uv = uv
+        self.size = size
+        self.offset = offset
+    }
+
     public static func == (a: LoomAtlasCell, b: LoomAtlasCell) -> Bool {
         a.uv == b.uv && a.size == b.size && a.offset == b.offset
     }

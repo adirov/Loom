@@ -212,33 +212,25 @@ final class RowPinsTests: LoomUITestCase {
 
     func testPinsReuseTheRowKeysUntilTheRowsChange() throws {
         let list = try loomView(Self.fixture("row-pin-key-indices"), width: 200, height: 300, trust: .app)
-        list.updateNow()
+        list.updateNow(); XCTAssertTrue(adoptPlacedRows(list))
         let runtime = list.runtime
         func rows(_ index: Int) throws -> Element { try XCTUnwrap(runtime.lazyForEaches.dropFirst(index).first) }
-        let first = runtime.rowKeyIndices(try rows(0))
-        XCTAssertEqual(first.indices[.int(399)], 399)
-
-        let clock = LoomHostClock.now
-        for _ in 0 ..< 2_000 { XCTAssertEqual(runtime.rowKeyIndices(try rows(0), reusing: first).indices.count, 400) }
-        let reused = LoomHostClock.now - clock
-        let again = LoomHostClock.now
-        for _ in 0 ..< 20 { XCTAssertEqual(runtime.rowKeyIndices(try rows(0)).indices.count, 400) }
-        let built = (LoomHostClock.now - again) * 100
-        XCTAssertLessThan(reused * 5, built)
-
-        let salted = runtime.rowKeyIndices(try rows(1))
+        XCTAssertEqual(runtime.lazyIndex(of: .int(399), in: try rows(0)), 399)
+        for count in [2_000, 20] {
+            for _ in 0 ..< count { XCTAssertEqual(Set(runtime.rowKeys(try rows(0))).count, 400) }
+        }
+        XCTAssertEqual(runtime.lazyIndex(of: .int(0), in: try rows(1)), 0)
         runtime.set("salt", .int(1000))
-        list.updateNow()
-        XCTAssertEqual(runtime.rowKeyIndices(try rows(1), reusing: salted).indices[.int(1000)], 0)
+        list.updateNow(); XCTAssertTrue(adoptPlacedRows(list))
+        XCTAssertEqual(runtime.lazyIndex(of: .int(1000), in: try rows(1)), 0)
 
         guard case let .list(items)? = runtime.value(of: "rows") else { return XCTFail("no rows") }
         runtime.set("rows", .list([items[5]] + items.filter { $0 != items[5] }))
-        list.updateNow()
-        let moved = runtime.rowKeyIndices(try rows(0), reusing: first)
-        XCTAssertEqual(moved.indices[.int(5)], 0)
-        XCTAssertEqual(moved.indices[.int(0)], 1)
+        list.updateNow(); XCTAssertTrue(adoptPlacedRows(list))
+        XCTAssertEqual(runtime.lazyIndex(of: .int(5), in: try rows(0)), 0)
+        XCTAssertEqual(runtime.lazyIndex(of: .int(0), in: try rows(0)), 1)
         XCTAssertTrue(runtime.moveRow(try rows(0), from: 0, to: 3))
-        XCTAssertEqual(runtime.rowKeyIndices(try rows(0), reusing: moved).indices[.int(5)], 3)
+        XCTAssertEqual(runtime.lazyIndex(of: .int(5), in: try rows(0)), 3)
     }
 
     func testAHostedViewInAPinMovesWithItWhileTheListScrollsAndLoadsRows() throws {

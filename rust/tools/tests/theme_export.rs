@@ -67,15 +67,18 @@ fn malformed_entries_preserve_existing_skip_and_default_semantics() {
     assert!(decode(&parse(r#"{"colors":{"bad":1}}"#)).is_none());
     let decoded = decode(&parse(
         r##"{"colors":{"valid":"#00112200","missingHash":"001122","badDigit":"#xx0022","short":"#123"},
-             "fonts":{"good":[14,"regular"],"wrongWeight":[14,2],"wrongSize":["14","regular"],"wrongCount":[13]}}"##,
+             "fonts":{"good":[14,"regular"],"tiny":[0.5,"regular"],"huge":[900,"regular"],"wrongWeight":[14,2],"wrongSize":["14","regular"],"wrongCount":[13]}}"##,
     ))
     .expect("decodes");
     assert_eq!(decoded.colors.len(), 1);
     assert_eq!(decoded.colors["valid"].0, 0x001122);
     assert_eq!(decoded.colors["valid"].1, 0.0);
     let fonts = decoded.fonts.as_ref().unwrap();
-    assert_eq!(fonts.len(), 1);
-    assert_eq!(fonts["good"].0, 14.0);
+    assert_eq!(fonts.len(), 3);
+    assert_eq!(
+        ["good", "tiny", "huge"].map(|name| fonts[name].0),
+        [14., 1., 200.]
+    );
     assert!(!decoded.is_dark);
     assert!(decode(&parse(r#"{"colors":{}}"#)).unwrap().fonts.is_none());
     assert_eq!(

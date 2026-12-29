@@ -6,7 +6,7 @@ use loom_render::{
     runtime::{Align, Size, Theme},
     text::{
         AccessHost, DrawsSymbol, EvaluatedProperty, ImageItem, InstanceId, Session, ShownText, TextAnswer, TextHost,
-        TextItem, TextLink, TextPress, TextQueries, TextSpot, Value, Values,
+        TextItem, TextLink, TextPress, TextQueries, TextSpot, TextStyles, Value, Values,
     },
 };
 use std::collections::HashMap;
@@ -211,6 +211,10 @@ impl TextHost for DesktopMeasurer {
 
     fn symbols(&self) -> Option<DrawsSymbol> {
         Some(Self::proof_draws_symbol)
+    }
+
+    fn set_text_styles(&mut self, styles: Option<&TextStyles>) {
+        super::desktop_text::set_styles(styles);
     }
 
     fn marker_width(&mut self, size: f32) -> Option<f64> {

@@ -7,7 +7,7 @@ use loom_render::{
         host_text::{HostTextEntry, HostTextLayout, HostTextPiece, HostTextStep},
     },
     runtime::{Align, packed},
-    text::{Value, for_each_run},
+    text::{TextStyles, Value, for_each_run},
 };
 use safer_ffi::prelude::*;
 
@@ -252,6 +252,7 @@ type FontSource = extern "C" fn(char_p::Raw) -> PageFont;
 type FamilySource = extern "C" fn(f64, bool);
 thread_local! {
     static FONTS: std::cell::Cell<Option<FontSource>> = const { std::cell::Cell::new(None) };
+    static STYLES: std::cell::RefCell<Option<TextStyles>> = const { std::cell::RefCell::new(None) };
     static FAMILIES: std::cell::Cell<Option<FamilySource>> = const { std::cell::Cell::new(None) };
     static TAKEN: std::cell::Cell<&'static str> = const { std::cell::Cell::new(SYSTEM) };
     static NAMES: std::cell::RefCell<Vec<&'static str>> = const { std::cell::RefCell::new(Vec::new()) };
@@ -314,6 +315,10 @@ pub(super) fn family(design: Option<&str>, weight: f32) -> &'static str {
     }
 }
 
+pub(super) fn set_styles(styles: Option<&TextStyles>) {
+    STYLES.set(styles.cloned());
+}
+
 pub(super) fn style(name: &str) -> Option<(f32, f32)> {
     if let Some(source) = FONTS.get()
         && let Ok(key) = char_p::Box::try_from(name.to_owned())
@@ -322,6 +327,10 @@ pub(super) fn style(name: &str) -> Option<(f32, f32)> {
         if (1.0..=200.0).contains(&font.size) && (1.0..=1000.0).contains(&font.weight) {
             return Some((font.size as f32, font.weight as f32));
         }
+    }
+    let of_theme = |(size, name): &(f64, String)| (*size as f32, weight(name).unwrap_or(400.));
+    if let Some(font) = STYLES.with_borrow(|styles| Some(styles.as_ref()?.get(name).map(of_theme))) {
+        return font;
     }
     Some(match name {
         "largeTitle" => (26., 700.),
@@ -854,6 +863,15 @@ fn page_styles_follow_host_metrics_when_supplied() {
     assert_eq!(style("largeTitle"), Some((26., 700.)));
     assert_eq!(style("custom"), None);
     FONTS.set(previous);
+}
+
+#[test]
+fn page_styles_follow_the_theme_of_the_project() {
+    let theme = [("title", 15., "medium"), ("row", 14., "nosuch")];
+    set_styles(Some(&theme.map(|(name, size, weight)| (name.into(), (size, weight.into()))).into()));
+    assert_eq!(["title", "row", "headline"].map(style), [Some((15., 500.)), Some((14., 400.)), None]);
+    set_styles(None);
+    assert_eq!(["title", "row"].map(style), [Some((20., 600.)), None]);
 }
 
 #[test]

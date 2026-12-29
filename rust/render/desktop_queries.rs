@@ -107,6 +107,10 @@ impl<'a> Look<'a> {
     fn font(&self, values: Values<'a>, properties: &[EvaluatedProperty]) -> Result<PageFont<'a>, Error> {
         let is_on = |name| values.truth(self.field(name)).map_err(|_| Error::Index);
         let mut font = PageFont::local(properties, values)?;
+        if font.style.is_none() {
+            font.size.get_or_insert(13.);
+            font.weight.get_or_insert("regular");
+        }
         let (mut is_monospaced, digits) = (is_on("monospaced")?, is_on("digits")?);
         if self.is_rounded {
             font.design = Some("rounded");

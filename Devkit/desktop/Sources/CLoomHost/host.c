@@ -113,6 +113,14 @@ bool loom_renderer_is_software(void) { return 0; }
 bool loom_glass(LoomGlassProgram program) { return 0; }
 LoomLabelMask loom_label_mask(const char *_Nonnull text, const char *_Nonnull family, float size, float weight, uint32_t flags, float scale, float x, float y, bool light) { return (LoomLabelMask){0}; }
 bool loom_label_mask_read(LoomMaskBuffer pixels) { return 0; }
+LoomGlyphAtlases *loom_atlases_open(size_t limit) { return NULL; }
+void loom_atlases_close(LoomGlyphAtlases *cache) {}
+size_t loom_atlases_made(const LoomGlyphAtlases *cache) { return 0; }
+size_t loom_atlases_pixels(const LoomGlyphAtlases *cache) { return 0; }
+bool loom_atlases_request(LoomGlyphAtlases *cache, uint64_t slot, int64_t turn) { return false; }
+LoomGlyphImage loom_atlases_render(LoomGlyphAtlases *cache, uint64_t slot, int64_t turn, const char *text, LoomProgramWords lengths,
+    const char *family, float size, float weight, uint32_t flags, double ascent, double descent, double scale, bool outline) { return (LoomGlyphImage){0}; }
+bool loom_atlases_read(LoomGlyphAtlases *cache, LoomHostGlyphCells cells, LoomMaskBuffer bgra) { return false; }
 void loom_shader_argument(float x, float y, float z, float w) { }
 bool loom_shader_paint(uint32_t kind, float time, float x, float y, float w, float h, float ix, float iy, float iw, float ih, float tl, float tr, float br, float bl, float opacity) { return 1; }
 uint32_t loom_program_open(LoomProgramWords words) { return 0; }

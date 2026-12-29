@@ -12,6 +12,7 @@ pub use loom_runtime::{display as drawing, layout::tree::Kind};
 pub mod extent;
 pub mod field_view;
 pub mod glass;
+pub mod glyph_atlas;
 pub mod inline;
 pub mod list;
 pub mod mask_strips;

@@ -319,6 +319,7 @@ pub trait TextHost {
     fn symbols(&self) -> Option<crate::host::DrawsSymbol> {
         None
     }
+    fn set_text_styles(&mut self, _: Option<&crate::host::TextStyles>) {}
     fn field_prompt(&mut self, _item: TextItem<'_>, _width: f64, _: &Session<'_>, _: &[EvaluatedProperty]) -> Option<TextAnswer> {
         None
     }
@@ -434,7 +435,6 @@ pub struct PageLayout {
     marked: Option<(InstanceId, MarkedText)>,
     pub(crate) found_marks: crate::display::FoundMarks,
     pub(crate) raised_in_scrolls: Vec<(InstanceId, usize)>,
-    pub(crate) host_layers: Map<InstanceId, Vec<crate::display::HostLayer>>,
     pub(crate) watched: Map<u32, crate::display::Watched>,
     pub(crate) entrances: crate::display::Entrances,
     pub(crate) partings: crate::display::Partings,
@@ -638,7 +638,6 @@ impl Default for PageLayout {
             marked: None,
             found_marks: Default::default(),
             raised_in_scrolls: Default::default(),
-            host_layers: Default::default(),
             watched: Default::default(),
             entrances: Default::default(),
             partings: Default::default(),

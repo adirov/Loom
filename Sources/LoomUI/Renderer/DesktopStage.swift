@@ -429,9 +429,11 @@ extension Screen: LoomViewSurface {
     }
 
     public var fieldSelection: Range<Int>? {
-        get { painter.field?.edit.selection }
+        get { activeEditor.map { Int(min($0.anchor, $0.caret))..<Int(max($0.anchor, $0.caret)) } ?? painter.field?.edit.selection }
         set {
-            guard let newValue, let field = painter.field, newValue.upperBound <= field.edit.length else { return }
+            guard let newValue, newValue.lowerBound >= 0 else { return }
+            if let field = activeEditor, newValue.upperBound <= field.text.utf16.count { return edit(3, session: field.session, range: newValue, text: "", selected: nil) }
+            guard let field = painter.field, newValue.upperBound <= field.edit.length else { return }
             field.edit.select(newValue)
             loom_host_redraw()
         }
@@ -1144,7 +1146,7 @@ public final class DesktopStage: LoomWindowSystem {
     private weak var pointed: LoomHostView?
     private var order: [LoomView] = []
     private var picturePass = NSObject()
-    private var inPlace: [ObjectIdentifier: [(element: Element, parts: [Placed], isSeen: Bool)]] = [:]
+    private var inPlace: [ObjectIdentifier: [(element: Element, parts: [Placed])]] = [:]
     private var shown: Value?
     private var scrolling = false
     private var gesture: LoomEventPhase = []
@@ -1469,9 +1471,16 @@ public final class DesktopStage: LoomWindowSystem {
             surface.painter.holdsContent = lifting.contains(ObjectIdentifier(view))
             surface.inLayers = [:]
             let layers = inPlace[ObjectIdentifier(view)] ?? []
-            surface.painter.layers = Dictionary(layers.map { (ObjectIdentifier($0.element), ($0.element, $0.parts.map { part($0, of: surface) }, $0.isSeen)) }, uniquingKeysWith: { $1 })
-            for layer in layers where LoomSwiftTrial.rustOnly {
-                if let child = layer.parts.first.flatMap({ surface.inLayers[$0.id] }) { surface.inLayers[Painter.source(layer.element)] = child }
+            if LoomSwiftTrial.rustOnly {
+                for (element, parts) in layers {
+                    let name = Painter.source(element), key = id + ".layer." + name
+                    if let child = parts.first?.document { surface.inLayers[name] = show(child, as: key); continue }
+                    guard let slot = before[key] ?? (try? Screen(document: screen.runtime.document, title: "", size: element.frame.size, state: [:])) else { continue }
+                    (slot.embedded, slot.images.host, slot.updates["views"]) = (screen.embedded, screen.images.host, .list(parts.map(record)))
+                    (surface.inLayers[name], hosted[key]) = (slot, slot)
+                }
+            } else {
+                surface.painter.layers = Dictionary(layers.map { (ObjectIdentifier($0.element), ($0.element, $0.parts.map { part($0, of: surface) })) }, uniquingKeysWith: { $1 })
             }
             order.append(view)
             (view.surface as? Screen)?.handsOverFocus = { [weak self] screen, back in self?.handOverFocus(from: screen, back: back) == true }
@@ -1756,11 +1765,10 @@ public final class DesktopStage: LoomWindowSystem {
         for (element, view, visible) in document.hostedLayersInPlace where !view.isHidden && view.shownMask == nil && !Self.isSunk(view) {
             var placed: [Placed] = [], parts: [Placed] = []
             collect(view.hosted, at: .zero, clip: visible, opacity: 1, into: &placed)
-            let inside = placed.flatMap(\.all), holdsPage = inside.contains { $0.document != nil }, isAlone = placed.count == 1 && placed[0].mask == nil && placed[0].document?.masksToBounds != false
-            if LoomSwiftTrial.rustOnly, element.kind != .media || holdsPage && !isAlone || inside.contains(where: { $0.dust != nil }) { continue }
+            if LoomSwiftTrial.rustOnly, element.kind != .media || placed.count != 1 || placed[0].mask != nil || placed[0].dust != nil || placed[0].document?.masksToBounds == false { continue }
             guard placed.allSatisfy({ $0.appendInPlace(to: &parts) }) else { continue }
             standing.insert(ObjectIdentifier(view))
-            inPlace[ObjectIdentifier(document), default: []].append((element, parts, !visible.isEmpty))
+            inPlace[ObjectIdentifier(document), default: []].append((element, parts))
         }
         return standing
     }
@@ -2503,8 +2511,6 @@ extension Screen {
         sessions = sessions == .max ? 1 : sessions + 1
         return sessions
     }
-
-    var fieldWithKeyboard: Field? { painter.field ?? keyboardChild?.fieldWithKeyboard }
 
     public func releaseFieldKey(_ name: String) { top.markedKeys[name] = nil }
 

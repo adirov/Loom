@@ -60,7 +60,7 @@ pub fn loom_text_private_begin(page: u64, time: f64) {
     });
 }
 
-fn shape(s: &mut State, base: &Style, text: &str) -> Option<u32> {
+fn shape(s: &mut State, system: &WindowTextSystem, base: &Style, text: &str) -> u32 {
     let span = Span {
         range: 0..text.len(),
         style: base.clone(),
@@ -69,8 +69,8 @@ fn shape(s: &mut State, base: &Style, text: &str) -> Option<u32> {
         range: span.range.clone(),
         cut: None,
     };
-    let block = Shaper::new(s.system.as_ref()?, text, &[span]).block(&[row], base, None);
-    Some(store(s, Rc::new(block)))
+    let block = Shaper::new(system, text, &[span]).block(&[row], base, None);
+    store(s, Rc::new(block))
 }
 
 impl Track {
@@ -137,13 +137,18 @@ pub fn loom_text_private_bind(page: u64, node: u32, block: u32, value: char_p::R
             }
             held.block = block;
             let mut lines = Vec::new();
+            let mut isolated = None;
             let mut push = |part: &str, x: f64, advance: f64, pose: ContentPose| {
                 let Some(handle) = held
                     .pieces
                     .get(part)
                     .copied()
                     .or_else(|| pieces.remove(part))
-                    .or_else(|| shape(s, base, part))
+                    .or_else(|| {
+                        let system = s.system.as_ref()?;
+                        let system = isolated.get_or_insert_with(|| private_layout(system));
+                        Some(shape(s, system, base, part))
+                    })
                 else {
                     return;
                 };

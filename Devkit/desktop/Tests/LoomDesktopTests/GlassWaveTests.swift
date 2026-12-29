@@ -147,21 +147,28 @@ final class GlassWaveTests: XCTestCase {
         XCTAssertEqual(wave.colors.shown, [white, white])
     }
 
-    func testCrestsJoinTheEndsOfTheBar() {
+    func testCrestsJoinTheEndsOfTheBar() throws {
         let spec = spec(["seed": .int(7)])
         var model = LoomGlassWaveModel(crests: 3, seed: 7)
         model.setLevel(1)
         for _ in 0..<40 { model.advance(by: 1.0 / 60) }
         let values = model.parameters(width: 400, spec: spec)
+        let bounds = CGRect(x: 0, y: 0, width: 400, height: 100)
         for shape in 0..<3 {
-            let arcs = GlassWave.arcs(values, shape, corners: LoomGlassWaveModel.pointCount, handle: 0.5, closed: false) { CGPoint(x: $0.x * 400, y: spec.rest + $0.y * spec.amplitude) }
+            let (arcs, ink) = try XCTUnwrap(GlassWave.crest(values, shape, in: bounds, spec: spec))
             XCTAssertEqual(arcs.count, 5)
-            XCTAssertEqual(arcs[0].start.x, 17.5, accuracy: 0.001)
-            XCTAssertEqual(arcs[0].start.y, 35, accuracy: 0.001)
-            XCTAssertEqual(arcs[4].end.x, 382.5, accuracy: 0.001)
-            XCTAssertEqual(arcs[4].end.y, 35, accuracy: 0.001)
-            for (a, b) in zip(arcs, arcs.dropFirst()) { XCTAssertEqual(a.end, b.start) }
+            XCTAssertEqual(arcs[0].start.0, 17.5, accuracy: 0.001)
+            XCTAssertEqual(arcs[0].start.1, 35, accuracy: 0.001)
+            XCTAssertEqual(arcs[4].end.0, 382.5, accuracy: 0.001)
+            XCTAssertEqual(arcs[4].end.1, 35, accuracy: 0.001)
+            for (a, b) in zip(arcs, arcs.dropFirst()) {
+                XCTAssertEqual(a.end.0, b.start.0)
+                XCTAssertEqual(a.end.1, b.start.1)
+            }
+            XCTAssertEqual(ink.opacity, LoomGlassWaveRuntimePlan.barAlphas[shape])
         }
+        XCTAssertNil(GlassWave.crest(Array(values.dropLast()), 0, in: bounds, spec: spec))
+        XCTAssertNil(GlassWave.crest(values, 3, in: bounds, spec: spec))
     }
 
     private func render(_ source: String, width: Int, height: Int, wait: Double = 0) throws -> TestPNG.Picture {
@@ -177,10 +184,16 @@ final class GlassWaveTests: XCTestCase {
         let one = try render("ZStack { GlassWave(level: 1.5, animated: false, disc: 40, crests: 1, colors: [\"#FF3B30\", \"#0A84FF\"], seed: 7).frame(width: 40, height: 40) }.frame(width: 100, height: 100).background(\"#FFFFFF\")", width: 100, height: 100)
         let three = try render("ZStack { GlassWave(level: 1.5, animated: false, disc: 40, crests: 3, colors: [\"#FF3B30\", \"#0A84FF\"], seed: 7).frame(width: 40, height: 40) }.frame(width: 100, height: 100).background(\"#FFFFFF\")", width: 100, height: 100)
         XCTAssertNotEqual(one.rgba, three.rgba)
-        let arc = GlassWave.Arc(start: CGPoint(x: 10, y: 0), out: CGPoint(x: -10, y: 5), into: CGPoint(x: 30, y: 10), end: CGPoint(x: 10, y: 15))
-        let range = arc.boundsX
-        XCTAssertLessThan(range.min, 10)
-        XCTAssertGreaterThan(range.max, 10)
+        let knots: [Float] = [1, -1, 1, 1, 0.5, 1, -0.5, 1, -1, 1, -1, -1, -0.5, -1, 0.5, -1]
+        let ring = knots + knots + [0, 1]
+        let values = ring + ring + ring + [1, 0.5]
+        let bounds = CGRect(x: 0, y: 0, width: 20, height: 20)
+        let (arcs, ink) = try XCTUnwrap(GlassWave.crest(values, 2, in: bounds, spec: spec(["disc": .int(40)])))
+        XCTAssertEqual(arcs.count, 8)
+        XCTAssertLessThan(ink.low, 10)
+        XCTAssertGreaterThan(ink.high, 10)
+        XCTAssertEqual(ink.low, 9 - 0.75 / sqrt(17.0), accuracy: 1e-12)
+        XCTAssertEqual(ink.high, 11 + 0.75 / sqrt(17.0), accuracy: 1e-12)
     }
 
     func testHalfOpacityMatchesHalfOfOpaqueWaveAndTurnsGradient() throws {

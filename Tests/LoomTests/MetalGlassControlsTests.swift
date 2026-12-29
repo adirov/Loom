@@ -52,6 +52,96 @@ final class MetalGlassControlsTests: XCTestCase {
         XCTAssertEqual(end.rect, l.pillFrames[2])
     }
 
+    func testReleaseNotifiesBeforeNextPressAndCanChangeSelection() {
+        let layout = MetalGlassSegmentedLayout(labels: ["A", "B", "C"], advances: [20, 40, 60], size: .large)
+        let lens = MetalGlassSegmentedLens(layout: layout)
+        let x = Double(layout.pillFrames[2].midX)
+        lens.latency.selectionJump = 0.001
+        var changes: [Int] = []
+        lens.onSelectionChange = { [unowned lens] index in
+            XCTAssertFalse(lens.pressing)
+            XCTAssertEqual(lens.selected, index)
+            changes.append(index)
+            lens.setSelected(1, animated: false, time: 0.101)
+        }
+        lens.mouseDown(x: x, time: 0)
+        lens.mouseUp(x: x, time: 0.1)
+        XCTAssertTrue(changes.isEmpty)
+        lens.mouseDown(x: 4, time: 0.101)
+        XCTAssertEqual(changes, [2])
+        XCTAssertTrue(lens.pressing)
+        XCTAssertEqual(lens.selected, 1)
+        XCTAssertEqual(lens.state(at: 0.101).rect, layout.pillFrames[1])
+        lens.cancel(time: 0.2)
+        XCTAssertEqual(lens.state(at: 3).rect, layout.pillFrames[1])
+        XCTAssertEqual(changes, [2])
+    }
+
+    func testFinishingAReleaseDoesNotFlushTheNextGestureInItsCallback() {
+        let layout = MetalGlassSegmentedLayout(labels: ["A", "B", "C"], advances: [20, 40, 60], size: .large)
+        let x = layout.pillFrames.map { Double($0.midX) }
+        for press in [true, false] {
+            let lens = MetalGlassSegmentedLens(layout: layout)
+            var changes: [Int] = []
+            lens.onSelectionChange = { [unowned lens] index in
+                changes.append(index)
+                guard index == 1 else { return }
+                lens.mouseDown(x: x[2], time: 0.101)
+                lens.mouseUp(x: x[2], time: 0.101)
+            }
+            lens.mouseDown(x: x[1], time: 0)
+            lens.mouseUp(x: x[1], time: 0.1)
+            if press { lens.mouseDown(x: x[0], time: 0.101) }
+            else { lens.setSelected(0, animated: false, time: 0.101) }
+            XCTAssertEqual(changes, [1])
+            XCTAssertEqual(lens.selected, press ? 1 : 0)
+            XCTAssertEqual(lens.pressing, press)
+            XCTAssertEqual(lens.state(at: 0.107).selected, 2)
+            XCTAssertEqual(changes, [1, 2])
+        }
+    }
+
+    func testReplacingLayoutClearsPendingReleaseAndUsesMeasuredFrames() {
+        let layout = MetalGlassSegmentedLayout(labels: ["A", "B", "C"], advances: [20, 40, 60], size: .large)
+        let lens = MetalGlassSegmentedLens(layout: layout, selected: 2)
+        lens.frameGrid = .init(origin: 0, period: 0.01)
+        lens.onSelectionChange = { _ in XCTFail("A replaced layout has no pending release") }
+        lens.pointerMoved(x: 5, time: 0)
+        lens.mouseDown(x: 5, time: 0)
+        lens.mouseUp(x: 5, time: 0.1)
+        var next = MetalGlassSegmentedLayout(labels: ["X", "Y"], advances: [10, 55], size: .regular)
+        next.pillFrames[1].origin.x += 3
+        lens.setLayout(next)
+        XCTAssertEqual(lens.selected, 1)
+        XCTAssertEqual(lens.releasedSelection, 0)
+        XCTAssertEqual(lens.state(at: 3).rect, next.pillFrames[1])
+        lens.mouseDown(x: 5, time: 4)
+        lens.mouseDragged(x: 45, time: 4.1)
+        XCTAssertTrue(lens.state(at: 4.2).clonesGrouped)
+        lens.setLayout(.init(labels: [], advances: [], size: .regular))
+        XCTAssertFalse(lens.pressing)
+        XCTAssertEqual(lens.state(at: 5).rect, .zero)
+        XCTAssertFalse(lens.state(at: 5).animating)
+    }
+
+    func testLivePressWaitsForDeliveredFramesAcrossAStall() {
+        let layout = MetalGlassSegmentedLayout(labels: ["A", "B"], advances: [20, 40], size: .large)
+        let lens = MetalGlassSegmentedLens(layout: layout)
+        var grid = MetalGlassSegmentedLens.FrameGrid(origin: 0, period: 0.01)
+        grid.noteFrame(target: 0.01, timestamp: 0.009)
+        lens.frameGrid = grid
+        lens.mouseDown(x: 5, time: 0.001)
+        grid.noteFrame(target: 0.05, timestamp: 0.049)
+        lens.frameGrid = grid
+        XCTAssertEqual(lens.state(at: 0.05).p, 0)
+        grid.noteFrame(target: 0.09, timestamp: 0.089)
+        lens.frameGrid = grid
+        XCTAssertEqual(lens.state(at: 0.08).p, 0)
+        grid.noteFrame(target: 0.10, timestamp: 0.099)
+        lens.frameGrid = grid
+        XCTAssertGreaterThan(lens.state(at: 0.10).p, 0)
+    }
+
     func testAPressRightAfterAReleaseLiftsTheLensAgain() {
         let l = MetalGlassSegmentedLayout(labels: ["One", "Two", "Three"], advances: [24, 25, 36], size: .extraLarge)
         let centers = l.pillFrames.map { Double($0.midX) }

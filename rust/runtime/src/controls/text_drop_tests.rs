@@ -270,3 +270,23 @@ fn failed_move_restores_selection_and_text() {
     assert_eq!(host.edit.text(), "one two");
     assert_eq!(host.edit.selection(), 4..7);
 }
+
+#[test]
+fn only_a_rejected_insert_after_removal_needs_restoration() {
+    let move_text = Transfer::new(10, Some(4..7));
+    assert!(move_text.erase && move_text.grouped);
+    assert_eq!((move_text.start, move_text.length), (4, 3));
+    let refused = move_text.reply(false);
+    assert!(refused.finished && !refused.accepted && !refused.restore);
+    let insert = move_text.reply(true);
+    assert_eq!((insert.start, insert.length), (7, 0));
+    let restore = insert.reply(false);
+    assert!(restore.restore && !restore.finished);
+    assert_eq!((restore.start, restore.length), (4, 0));
+    for success in [true, false] {
+        let done = restore.reply(success);
+        assert!(done.finished && !done.accepted);
+    }
+    let copy = Transfer::new(10, None).reply(false);
+    assert!(copy.finished && !copy.grouped && !copy.restore && !copy.accepted);
+}

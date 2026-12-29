@@ -148,6 +148,15 @@ fn shared_suffix(old: &[u16], new: &[u16]) -> usize {
     skipped + old.iter().rev().zip(new.iter().rev()).take_while(|(old, new)| old == new).count()
 }
 
+pub fn unit_window(old: &[u16], new: &[u16], committed: Option<Range<usize>>) -> Window {
+    let shorter = old.len().min(new.len());
+    let before = committed.as_ref().map_or(shorter, |r| r.start.min(shorter));
+    let prefix = shared_prefix(&old[..before], &new[..before]);
+    let after = committed.map_or(shorter, |r| new.len().saturating_sub(r.end)).min(shorter - prefix);
+    let suffix = shared_suffix(&old[old.len() - after..], &new[new.len() - after..]);
+    Window { old: prefix..old.len() - suffix, new: prefix..new.len() - suffix }
+}
+
 pub fn window(old: &[u16], new: &[u16], expand_to_space: bool) -> Window {
     window_of(&Letters::new(old), &Letters::new(new), expand_to_space)
 }
@@ -162,12 +171,13 @@ fn window_of(a: &Letters, b: &Letters, expand_to_space: bool) -> Window {
             && (old[space] == 32 || !expand_to_space && !is_word_unit(old[space]))
             && old[at - 5..at + 2].iter().chain(&new[at - 5..at + 2]).all(|unit| (32..=126).contains(unit))
     };
-    let prefix = shared_prefix(old, new);
+    let units = unit_window(old, new, None);
+    let prefix = units.old.start;
     if prefix == old.len() && prefix == new.len() {
-        return Window { old: prefix..prefix, new: prefix..prefix };
+        return units;
     }
     let longest = shorter - prefix;
-    let suffix = shared_suffix(&old[old.len() - longest..], &new[new.len() - longest..]);
+    let suffix = old.len() - units.old.end;
     let starts_at_break = prefix < shorter && {
         let block = prefix / 256 * 256..shorter.min(prefix / 256 * 256 + 256);
         let at = prefix - block.start;

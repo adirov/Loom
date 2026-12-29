@@ -55,7 +55,7 @@ final class ShaderGlyphAtlasTests: XCTestCase {
         let cells = layout.cells()
         for glyph in ["1", "8", "."] {
             let cell = try XCTUnwrap(cells.byGlyph[glyph])
-            let outline = try XCTUnwrap(LoomGlyphOutlineCell(glyph: glyph, font: font, scale: 2))
+            let outline = try XCTUnwrap(LoomGlyphAtlasLayout(outlines: [glyph], font: font, scale: 2)?.outlines.first)
             XCTAssertEqual(Double(cell.size.0), Double(outline.rect.width), accuracy: 0.001, glyph)
             XCTAssertEqual(Double(cell.size.1), Double(outline.rect.height), accuracy: 0.001, glyph)
             XCTAssertEqual(Double(cell.offset.0), Double(outline.rect.midX), accuracy: 0.001, glyph)

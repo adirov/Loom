@@ -8,6 +8,17 @@ pub enum EditKind {
     Other,
 }
 
+impl EditKind {
+    pub fn continues(self, prior: Self, end: usize, range: Range<usize>) -> bool {
+        self == prior
+            && match self {
+                Self::Typing => range == (end..end),
+                Self::Deleting => range.start == end || range.end == end,
+                Self::Other => false,
+            }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Snapshot {
     text: Arc<str>,
@@ -265,14 +276,7 @@ impl TextEdit {
         if self.group.is_some() || self.state.text == old.text {
             return;
         }
-        let continues = self.run.is_some_and(|(prior, end)| {
-            kind == prior
-                && if kind == EditKind::Typing {
-                    range == (end..end)
-                } else {
-                    range.start == end || range.end == end
-                }
-        });
+        let continues = self.run.is_some_and(|(prior, end)| kind.continues(prior, end, range));
         if !continues {
             self.commit(old);
         }

@@ -4,6 +4,7 @@ use super::{
 };
 use std::ops::Range;
 
+#[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Action {
     #[default]
@@ -13,6 +14,7 @@ pub enum Action {
     Generic,
 }
 
+#[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Offer {
     pub copy: bool,
@@ -40,7 +42,8 @@ impl Offer {
         }
     }
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct DragOffer {
     pub copy: bool,
     pub movable: bool,
@@ -84,6 +87,60 @@ pub fn follow(
 }
 pub fn removed(dragged: Option<Range<usize>>, moved: bool, length: usize) -> Option<Range<usize>> {
     dragged.filter(|r| moved && r.end <= length)
+}
+
+pub fn target(index: usize, dragged: Option<&Range<usize>>, same: bool) -> Option<usize> {
+    (!same || (dragged.is_some() && !inside(index, dragged))).then_some(index)
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Transfer {
+    pub destination: usize,
+    pub source: usize,
+    pub start: usize,
+    pub length: usize,
+    pub grouped: bool,
+    pub erase: bool,
+    pub restore: bool,
+    pub finished: bool,
+    pub accepted: bool,
+}
+
+impl Transfer {
+    pub fn new(index: usize, moving: Option<Range<usize>>) -> Self {
+        match moving {
+            Some(range) => Self {
+                destination: after_removal(index, &range),
+                source: range.start,
+                start: range.start,
+                length: range.len(),
+                grouped: true,
+                erase: true,
+                ..Self::default()
+            },
+            None => Self {
+                destination: index,
+                start: index,
+                ..Self::default()
+            },
+        }
+    }
+
+    pub fn reply(mut self, accepted: bool) -> Self {
+        if self.erase && accepted {
+            self.erase = false;
+            self.start = self.destination;
+            self.length = 0;
+        } else if self.grouped && !self.erase && !accepted && !self.restore {
+            self.restore = true;
+            self.start = self.source;
+        } else {
+            self.finished = true;
+            self.accepted = accepted && !self.restore;
+        }
+        self
+    }
 }
 
 #[derive(Debug, Default, Clone)]
@@ -247,12 +304,12 @@ impl Pointer {
         removed(self.dragged.take(), moved_away, length)
     }
     pub fn action(&mut self, index: usize, offer: Offer, same: bool) -> Action {
-        if same && (self.dragged.is_none() || inside(index, self.dragged.as_ref())) {
-            self.drop_caret = None;
-            return Action::None;
+        self.drop_caret = target(index, self.dragged.as_ref(), same);
+        if self.drop_caret.is_some() {
+            offer.action(same)
+        } else {
+            Action::None
         }
-        self.drop_caret = Some(index);
-        offer.action(same)
     }
     pub fn perform<H: DropHost>(
         &mut self,
@@ -280,26 +337,26 @@ impl Pointer {
         if same {
             self.dragged = None
         }
-        let mut at = index;
-        if let Some(range) = removed(source, action == Action::Move, host.length()) {
+        let moving = removed(source, action == Action::Move, host.length());
+        let mut step = Transfer::new(index, moving.clone());
+        if step.grouped {
             host.group(true);
-            let mut success = host.replace(range.clone(), None, true);
-            if success {
-                at = after_removal(at, &range);
-                success = host.replace(at..at, Some(&text), true);
-                if !success {
-                    host.replace(range.start..range.start, Some(&text), false);
-                    host.select(range, false);
-                }
-            }
+        }
+        while !step.finished {
+            let range = step.start..step.start + step.length;
+            let accepted = host.replace(range, (!step.erase).then_some(&text), !step.restore);
+            step = step.reply(accepted);
+        }
+        if let Some(range) = moving.filter(|_| step.restore) {
+            host.select(range, false);
+        }
+        if step.grouped {
             host.group(false);
-            if !success {
-                return false;
-            }
-        } else if !host.replace(at..at, Some(&text), true) {
+        }
+        if !step.accepted {
             return false;
         }
-        host.select(at..at.saturating_add(length), true);
+        host.select(step.destination..step.destination.saturating_add(length), true);
         host.focus();
         true
     }

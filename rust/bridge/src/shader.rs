@@ -5,6 +5,82 @@ use loom_shader_program::{Input, Kind, Machine, Program, Sampler, Value};
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct LoomGlyphMeasure {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    advance: f64,
+    ascent: f64,
+    descent: f64,
+    has_ink: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct LoomGlyphCell {
+    source: usize,
+    x: usize,
+    y: usize,
+    rect: [f64; 4],
+    uv: [f32; 4],
+    size: [f32; 2],
+    offset: [f32; 2],
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct LoomGlyphGrid {
+    count: usize,
+    columns: usize,
+    cell_width: usize,
+    cell_height: usize,
+    width: usize,
+    height: usize,
+    scale: f64,
+}
+
+pub(crate) fn glyph_plan(
+    input: &[LoomGlyphMeasure],
+    outlines: bool,
+    scale: f64,
+    output: &mut [LoomGlyphCell],
+) -> Option<LoomGlyphGrid> {
+    use loom_render::glyph_atlas::{Measurement, Plan};
+    let items = input.iter().map(|m| Measurement {
+        ink: (m.has_ink != 0).then_some([m.x, m.y, m.width, m.height]),
+        advance: m.advance,
+        ascent: m.ascent,
+        descent: m.descent,
+    });
+    let plan = Plan::new(scale, outlines, items.enumerate())?;
+    for (i, dst) in output.get_mut(..plan.entries.len())?.iter_mut().enumerate() {
+        let entry = &plan.entries[i];
+        let [x, y] = plan.position(i);
+        let cell = plan.atlas_cell(i);
+        *dst = LoomGlyphCell {
+            source: entry.value,
+            x: x + plan.origin[0],
+            y: y + plan.origin[1],
+            rect: entry.outline.unwrap_or_default(),
+            uv: cell.uv,
+            size: cell.size,
+            offset: cell.offset,
+        };
+    }
+    Some(LoomGlyphGrid {
+        count: plan.entries.len(),
+        columns: plan.columns,
+        cell_width: plan.cell[0],
+        cell_height: plan.cell[1],
+        width: plan.width(),
+        height: plan.height(),
+        scale: plan.scale,
+    })
+}
+
 type Shader = Arc<Prepared>;
 
 #[derive(Clone)]
@@ -580,6 +656,41 @@ mod tests {
     use super::*;
     use crate::free;
     use loom_shader_program::{Binary, Expr, Function, Intrinsic, Stmt, Type};
+
+    #[test]
+    fn glyph_plan_returns_original_indices_after_skipping_empty_paths() {
+        use crate::border::loom_shader_glyph_plan;
+        let mut output = [LoomGlyphCell::default(); 2];
+        let input = [
+            LoomGlyphMeasure::default(),
+            LoomGlyphMeasure {
+                x: -1.25,
+                y: -3.25,
+                width: 2.25,
+                height: 3.75,
+                has_ink: 1,
+                ..Default::default()
+            },
+        ];
+        let grid = loom_shader_glyph_plan(input.as_ptr(), 2, true, 2., output.as_mut_ptr(), 2);
+        assert_eq!([grid.count, grid.columns], [1, 1]);
+        assert_eq!([grid.width, grid.height], [12, 15]);
+        let cell = &output[0];
+        assert_eq!([cell.source, cell.x, cell.y], [1, 1, 1]);
+        assert_eq!(cell.rect, [-2.5, -4.5, 5., 6.5]);
+        assert_eq!(cell.uv, [1. / 12., 1. / 15., 10. / 12., 13. / 15.]);
+        assert_eq!(cell.size, [5., 6.5]);
+        assert_eq!(cell.offset, [0., -1.25]);
+
+        let grid = loom_shader_glyph_plan(input.as_ptr(), 2, false, 1., output.as_mut_ptr(), 2);
+        assert_eq!(grid.count, 2);
+        assert_eq!([grid.cell_width, grid.cell_height], [5, 7]);
+        assert_eq!([output[1].source, output[1].x, output[1].y], [1, 8, 2]);
+        let out = output.as_mut_ptr();
+        assert_eq!(loom_shader_glyph_plan(input.as_ptr(), 2, true, 2., out, 1).count, 0);
+        assert_eq!(loom_shader_glyph_plan(std::ptr::null(), 2, true, 2., out, 2).count, 0);
+        assert_eq!(loom_shader_glyph_plan(out.cast(), 2, true, 2., out, 2).count, 0);
+    }
 
     fn material() -> Program {
         let call = |k, x| Expr::Intrinsic(k, vec![x]);

@@ -135,6 +135,29 @@ impl<T> History<T> {
         self.past.clear();
         self.future.clear()
     }
+    pub fn start(&mut self, next: Phase) -> bool {
+        if self.phase != Phase::Editing || next == Phase::Editing {
+            return false;
+        }
+        self.phase = next;
+        self.begin();
+        if next == Phase::Undoing {
+            self.past.pop(&mut self.active)
+        } else {
+            self.future.pop(&mut self.active)
+        }
+        true
+    }
+    pub fn next_action(&mut self) -> Option<Change<T>> {
+        if let Some(item) = self.active.pop() {
+            return Some(item);
+        }
+        if self.phase != Phase::Editing {
+            self.end();
+            self.phase = Phase::Editing;
+        }
+        None
+    }
     pub fn apply(
         &mut self,
         next: Phase,
@@ -146,18 +169,12 @@ impl<T> History<T> {
             return false;
         }
         close_pending(self);
-        self.phase = next;
-        self.begin();
-        if next == Phase::Undoing {
-            self.past.pop(&mut self.active)
-        } else {
-            self.future.pop(&mut self.active)
+        if !self.start(next) {
+            return false;
         }
-        while let Some(item) = self.active.pop() {
+        while let Some(item) = self.next_action() {
             run(self, item)
         }
-        self.end();
-        self.phase = Phase::Editing;
         true
     }
 }

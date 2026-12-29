@@ -26,6 +26,7 @@ use crate::{
     fixture::{self, Block},
     protocol::{encode, object},
     scenario::{Scenario, Scenarios},
+    theme_export::Decoded,
 };
 use loom_compiler::{Document, Options, libraries::Libraries};
 use loom_runtime::environment::{Translations, asks_letters};
@@ -137,6 +138,7 @@ struct Prepared<'a> {
     registry: &'a Libraries,
     trust: loom_compiler::Trust,
     fonts: Fonts,
+    themes: Arc<[(String, Decoded)]>,
     journal: Option<std::rc::Rc<run::Log>>,
     simulate_mocks: bool,
     observer: Option<screen::Observer>,
@@ -423,6 +425,7 @@ impl<'a> Runner<'a> {
             registry,
             trust: self.env.trust,
             fonts,
+            themes: self.env.themes.clone(),
             journal: None,
             simulate_mocks: false,
             observer: None,

@@ -4,6 +4,7 @@ use std::{
     collections::{BTreeMap, HashSet},
     fs,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 pub(crate) mod localization;
@@ -397,6 +398,7 @@ pub struct Environment {
     pub prelude: Option<Prelude>,
     pub trust: Trust,
     pub fonts: Fonts,
+    pub themes: Arc<[(String, crate::theme_export::Decoded)]>,
 }
 
 impl Default for Environment {
@@ -408,6 +410,7 @@ impl Default for Environment {
             strings: Default::default(),
             trust: Trust::App,
             fonts: Fonts::Fixed,
+            themes: Arc::default(),
         }
     }
 }

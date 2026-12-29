@@ -3,7 +3,7 @@
 import CLoomHost
 import LoomAudio
 import LoomCompiler
-import LoomCore
+@testable import LoomCore
 import LoomNavigation
 @testable import LoomTools
 @_spi(LoomTools) @testable import LoomUI
@@ -115,7 +115,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         let source = "state page = 0\nZStack(alignment: .topLeading) { Rect().frame(width: 10, height: 10).opacity(page > 0 ? 0.5 : 1).animation(duration: 5)\nPager(selection: $page) { Media(\"a\").frame(width: 140, height: 100); Media(\"b\").fillWidth().fillHeight(); Media(\"c\").fillWidth().fillHeight() }.frame(width: 100, height: 100).margin(leading: 20) }.fillWidth().fillHeight()"
         let size = CGSize(width: 240, height: 100), clip = CGRect(x: 20, y: 0, width: 100, height: 100)
         #if os(Linux) || os(Windows)
-        let modes = [false, true], setRust = { (on: Bool) in self.hold(RustHostedPage.isOn, on) { RustHostedPage.isOn = $0 } }, checkRust = { (s: Screen?, on: Bool) in XCTAssertEqual(s?.drawsRustPage, on) }
+        let modes = [false, true], setRust = { (on: Bool) in self.hold(RustHostedPage.isOn, on) { RustHostedPage.isOn = $0 } }, checkRust = { (s: Screen?, on: Bool) in XCTAssertEqual(s?.drawsRustPage, on || RustHostedPage.rustOnly) }
         #else
         let modes = [false], setRust: (Bool) -> Void = { _ in }, checkRust: (Screen?, Bool) -> Void = { _, _ in }
         #endif
@@ -1357,9 +1357,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         editor.onSave = { saves += 1 }
         settle()
         let screen = try XCTUnwrap(editor.view.surface as? Screen)
-        var session: UInt32 = 0
-        screen.onFieldSync = { field, _ in session = field?.session ?? 0 }
-        func type(_ text: String) { for character in text { screen.edit(0, session: session, range: nil, text: String(character), selected: nil) } }
+        func type(_ text: String) { for character in text { screen.edit(0, session: screen.editorSession ?? 0, range: nil, text: String(character), selected: nil) } }
         press(CGPoint(x: 200, y: 300))
         XCTAssertTrue(screen.editing)
         type("VStac")
@@ -3753,7 +3751,7 @@ final class DesktopStageTests: LayerWindowTestCase {
             try press("tab")
             XCTAssertEqual(view.focused?.style.id, control)
             typeText(0, session: 0, text: "n")
-            XCTAssertEqual([view.focusedFieldId, stage.screen.fieldWithKeyboard?.edit.text], [field, "n"])
+            XCTAssertEqual([view.focusedFieldId, (view.surface as? Screen).flatMap { $0.drawsRustPage ? $0.activeEditor?.text : $0.painter.field?.edit.text }], [field, "n"])
         }
     }
 
@@ -5004,7 +5002,8 @@ final class DesktopStageTests: LayerWindowTestCase {
         screen.move(far, held: false)
         XCTAssertEqual(textEvents, ["text enter time 90", "text tap time 90", "text menu time 90", "text exit time 90"])
         textEvents = []
-        let spoken = stage.screen.accessNodes().filter { $0.element.kind == .text }
+        let identity = screen.hostedPage?.handles([hosted]).first.map { UInt64(truncatingIfNeeded: $0.id) }
+        let spoken = stage.screen.accessNodes().filter { screen.drawsRustPage ? identity != nil && $0.hostedInstance == identity && $0.screen === screen : $0.element.kind == .text }
         XCTAssertEqual(spoken.map(\.label), ["at 1:30 stop", "1:30"])
         XCTAssertEqual(spoken.map(\.role), [.text, .link])
         XCTAssertEqual(spoken.map { [$0.frame.contains(time), $0.frame.contains(far)] }, [[true, true], [true, false]])
@@ -5425,11 +5424,8 @@ final class DesktopStageTests: LayerWindowTestCase {
     func testAHostRevealsARowOnceItIsThereAndShakesAField() throws {
         let source = "state shown = false\nScrollView { VStack(spacing: 0) { Rect().frame(width: 40, height: 400) if shown { Rect().frame(width: 40, height: 40).id(\"late\") } Rect().frame(width: 40, height: 10).id(\"field\") } }.frame(width: 40, height: 100)"
         let view = try shownView(source, CGRect(x: 0, y: 0, width: 40, height: 100), context: LoomUIContext(theme: .light, localize: { $0 }))
-        let scroll = try XCTUnwrap(view.firstScroll())
-        func settle() {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
-            draw()
-        }
+        let scroll = try XCTUnwrap(view.firstScroll()), screen = try XCTUnwrap(view.surface as? Screen)
+        func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.02)); draw() }
         view.revealWhenReady(id: "late")
         settle()
         XCTAssertEqual(scroll.scrollOffset.y, 0)
@@ -5442,7 +5438,9 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(scroll.scrollOffset.y, 350)
         view.shake(id: "field", silent: true)
         settle()
-        XCTAssertFalse(try XCTUnwrap(view.surface as? Screen).painter.shakes.isEmpty)
+        func shaking(_ pending: Bool) -> Bool { screen.hostedPage?.observe([.string("shaking"), .string("field"), .bool(pending)])?.firstFlag == true }
+        XCTAssertTrue(screen.drawsRustPage ? shaking(true) : !screen.painter.shakes.isEmpty)
+        if screen.drawsRustPage { draw(after: 0.04); XCTAssertTrue(shaking(false)) }
     }
 
     func testAShakenViewSwingsOnTheStageAndBeepsOnce() throws {
@@ -5880,7 +5878,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         press(try word("guide", of: body, in: view), button: 1)
         XCTAssertEqual(menus.map(\.text), ["guide"])
         XCTAssertEqual(menus.first?.link, "https://example.com/guide")
-        XCTAssertEqual((menus.first?.linkValue as? LoomMarkdownLink)?.target, "https://example.com/guide")
+        XCTAssertEqual((menus.first?.linkValue as? LoomUI.LoomMarkdownLink)?.target, "https://example.com/guide")
         XCTAssertEqual(menus.first?.event.eventKind, .secondaryDown)
         XCTAssertEqual(view.selectedText, "guide")
         press(today, button: 1)
@@ -7142,11 +7140,13 @@ final class DesktopStageTests: LayerWindowTestCase {
         for (passed, share) in [(-1, 0), (0, 0), (0.05, 0.23223), (0.1, 0.54478), (0.25, 0.94203), (0.5, 1), (0.75, 0.94203), (0.9, 0.54478), (0.95, 0.23223), (1, 0)] {
             XCTAssertEqual(try alpha(at: passed), 0.5 * share, accuracy: 0.005, "\(passed)")
         }
+        let screen = try XCTUnwrap(view.surface as? Screen)
+        var wake: Double? { screen.drawsRustPage ? screen.hostedPage?.nextWake : painter.wake }
         draw()
-        XCTAssertEqual(try XCTUnwrap(painter.wake), 1.0 / 60, accuracy: 0.0001)
+        XCTAssertEqual(try XCTUnwrap(wake), 1.0 / 60, accuracy: 0.0001)
         draw(after: 1)
         XCTAssertTrue(painter.pulses.isEmpty)
-        XCTAssertNil(painter.wake)
+        XCTAssertNil(wake)
         XCTAssertEqual(try alpha(at: 5), 0)
     }
 

@@ -2726,6 +2726,10 @@ fn finish_block(s: &mut State, system: Rc<WindowTextSystem>, base: Style, known_
     store(s, Rc::new(block))
 }
 
+fn private_layout(system: &WindowTextSystem) -> WindowTextSystem {
+    WindowTextSystem::new(Arc::clone(system))
+}
+
 #[ffi_export]
 pub fn loom_text_private_end() -> u32 {
     let _stage = stages::enter(stages::Stage::Shaping);
@@ -2734,7 +2738,8 @@ pub fn loom_text_private_end() -> u32 {
         let spans = std::mem::take(&mut s.spans);
         let Some(base) = s.base.take().or_else(|| spans.first().map(|span| span.style.clone())) else { return 0 };
         let Some(system) = &s.system else { return 0 };
-        let mut block = Shaper::new(system, &text, &spans).block(&s.rows, &base, None);
+        let mut block = Shaper::new(&private_layout(system), &text, &spans).block(&s.rows, &base, None);
+        s.clusters.clear();
         block.source = Storage::Private(Box::new(base));
         store(s, Rc::new(block))
     })
@@ -2849,7 +2854,16 @@ pub fn loom_text_shape(text: char_p::Ref<'_>, family: char_p::Ref<'_>, size: f32
     shape_paragraph(text.to_str(), family.to_str(), size, weight, flags, kern)
 }
 
+#[ffi_export]
+pub fn loom_text_private_shape(text: char_p::Ref<'_>, family: char_p::Ref<'_>, size: f32, weight: f32, flags: u32, kern: f32) -> u32 {
+    shape_layout(text.to_str(), family.to_str(), size, weight, flags, kern, true)
+}
+
 fn shape_paragraph(text: &str, family: &str, size: f32, weight: f32, flags: u32, kern: f32) -> u32 {
+    shape_layout(text, family, size, weight, flags, kern, false)
+}
+
+fn shape_layout(text: &str, family: &str, size: f32, weight: f32, flags: u32, kern: f32, private: bool) -> u32 {
     let _stage = stages::enter(stages::Stage::Shaping);
     let Some(system) = system() else { return 0 };
     if text.is_empty() || text.len() > MAX_TEXT {
@@ -2857,7 +2871,8 @@ fn shape_paragraph(text: &str, family: &str, size: f32, weight: f32, flags: u32,
     }
     let mut style = text_style(family, size, weight, flags, 0, 0., kern);
     add_fallbacks(&mut style.font, text);
-    shape_spans(&system, text, &[Span { range: 0..text.len(), style }])
+    let layout = private.then(|| private_layout(&system));
+    shape_spans(layout.as_ref().unwrap_or(&system), text, &[Span { range: 0..text.len(), style }])
 }
 
 fn shape_spans(system: &WindowTextSystem, text: &str, spans: &[Span]) -> u32 {
@@ -3920,11 +3935,13 @@ pub mod tests {
             loom_text_line(0, 6, false, 0, 0);
             if private { loom_text_private_end() } else { loom_text_end() }
         };
+        let shaped = loom_text_private_shape(c"abcdef".into(), c".SystemUIFont".into(), 14., 400., 0, 0.);
+        assert!(shaped > 0);
         let first = make(true);
         let held = block(first).unwrap();
         STATE.with_borrow(|s| {
             assert!(s.texts.is_empty() && s.sources.is_empty() && s.recent.is_empty());
-            assert!(s.text.is_empty() && s.spans.is_empty());
+            assert!(s.text.is_empty() && s.spans.is_empty() && s.clusters.is_empty());
         });
         let public = make(false);
         let second = make(true);
@@ -3932,6 +3949,9 @@ pub mod tests {
         assert!(!Rc::ptr_eq(&held, &shared));
         assert!(!Rc::ptr_eq(&block(second).unwrap(), &shared));
         assert!(!Rc::ptr_eq(&block(second).unwrap(), &held));
+        let layout = |block: &Block| block.lines[0].segments[0].layout.clone().unwrap();
+        assert!(!Arc::ptr_eq(&layout(&held), &layout(&shared)));
+        assert!(!Arc::ptr_eq(&layout(&held), &layout(&block(second).unwrap())));
         assert_eq!(loom_text_line_width(first, 0), loom_text_line_width(public, 0));
         let piece = loom_text_piece(second, 1, 4, false);
         assert!(piece.count > 0);

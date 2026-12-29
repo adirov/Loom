@@ -55,13 +55,17 @@ enum Unit {
 }
 
 pub fn key_name(selector: &str) -> Option<&'static str> {
+    field_key_name(selector)?.to_str().ok()
+}
+
+pub fn field_key_name(selector: &str) -> Option<&'static std::ffi::CStr> {
     Some(match selector {
-        "moveUp:" => "up",
-        "moveDown:" => "down",
-        "insertTab:" | "insertBacktab:" => "tab",
-        "scrollPageUp:" | "pageUp:" => "pageUp",
-        "scrollPageDown:" | "pageDown:" => "pageDown",
-        "cancelOperation:" => "escape",
+        "moveUp:" => c"up",
+        "moveDown:" => c"down",
+        "insertTab:" | "insertBacktab:" => c"tab",
+        "scrollPageUp:" | "pageUp:" => c"pageUp",
+        "scrollPageDown:" | "pageDown:" => c"pageDown",
+        "cancelOperation:" => c"escape",
         _ => return None,
     })
 }

@@ -165,14 +165,16 @@ final class DrawnRowsTests: XCTestCase {
 
     func testAStickyHeaderHasToBeDrawn() throws {
         let rows = try column(100, ".sticky(n % 10 == 0)")
+        session.runtime.root.scrollOffset.y = 410
         settle(rows, at: 410)
         XCTAssertTrue(LoomDrawnRows.stickyHeaderIsDrawn(rows, in: screen(410)))
         XCTAssertTrue(LoomDrawnRows.canMove(rows, in: screen(410), skipsGrids: true))
         XCTAssertFalse(LoomDrawnRows.canMove(rows, in: screen(410), skipsGrids: false))
-        try XCTUnwrap(rows.lazyRows?[20]).layoutChildren.first?.rendered = false
+        let pinned = try XCTUnwrap(rows.lazyRows?[20])
+        pinned.layoutChildren.first?.rendered = false
         XCTAssertFalse(LoomDrawnRows.stickyHeaderIsDrawn(rows, in: screen(410)))
         XCTAssertFalse(LoomDrawnRows.canMove(rows, in: screen(410), skipsGrids: true))
-        let pinned = try XCTUnwrap(rows.lazyRows?[20])
+        session.runtime.root.scrollOffset.y = 710
         XCTAssertTrue(LoomDrawnRows.stickyHeaderIsDrawn(rows, in: screen(710)))
         rows.pinnedRow = (row: pinned, dy: 4)
         XCTAssertFalse(LoomDrawnRows.stickyHeaderIsDrawn(rows, in: screen(710)), "the pinned header is missing")

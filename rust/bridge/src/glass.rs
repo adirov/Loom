@@ -1,5 +1,9 @@
 #![forbid(unsafe_code)]
 
+pub(crate) mod geometry;
+pub(crate) mod lens;
+pub(crate) mod wave;
+
 use crate::{LoomBridgeAnswer, bytes};
 use loom_glass::{
     CaptureFormat, Element, Foreground, Inputs, Number, Options, Point, Rect, Rgba, Rim, Scene,

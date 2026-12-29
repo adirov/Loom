@@ -3094,16 +3094,86 @@ mod tests {
     }
 
     pub(super) fn open_page_with(document: &str, scale: f64, flags: u8) -> u64 {
+        measured_page(document, scale, flags, &[])
+    }
+
+    fn measured_page(document: &str, scale: f64, flags: u8, text_sizes: &[(i64, f64, f64, f64)]) -> u64 {
+        let int = |n: i64| [vec![3], n.to_le_bytes().to_vec()].concat();
+        let mut measurements = [vec![6], (text_sizes.len() as u32).to_le_bytes().to_vec()].concat();
+        for &(instance, available, width, height) in text_sizes {
+            measurements.extend([6, 8, 0, 0, 0]);
+            measurements.extend([int(0), int(instance), vec![5, 0, 0, 0, 0], int(0)].concat());
+            for n in [available, width, height] {
+                measurements.push(4);
+                measurements.extend(n.to_le_bytes());
+            }
+            measurements.push(2);
+        }
         let config = [
             b"LPI1\x06\x04\0\0\0\x06\x08\0\0\0".to_vec(),
             [200., 100., 10., scale, scale].iter().flat_map(|n: &f64| [vec![4], n.to_le_bytes().to_vec()].concat()).collect(),
-            [vec![3, flags], vec![0; 8], vec![3], vec![0; 8], [6, 0, 0, 0, 0].repeat(3)].concat(),
+            [vec![3, flags], vec![0; 8], vec![3], vec![0; 8], measurements, [6, 0, 0, 0, 0].repeat(2)].concat(),
         ]
         .concat();
         let document: Vec<_> = (0..document.len()).step_by(2).map(|at| u8::from_str_radix(&document[at..at + 2], 16).unwrap()).collect();
         let page = loom_bridge::loom_page_open(document.as_ptr(), document.len(), 0, config.as_ptr(), config.len());
         assert_eq!(page.state, 0);
         page.id
+    }
+
+    #[test]
+    fn a_private_counter_paints_its_rolling_digits_and_forgets_them() {
+        use gpui::{AppContext, Styled};
+        use text::private::*;
+        struct Counter(u64);
+        impl gpui::Render for Counter {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+                let page = self.0;
+                gpui::canvas(|_, _, _| {}, move |bounds, _, window: &mut Window, cx: &mut App| {
+                    window.paint_quad(gpui::fill(bounds, gpui::white()));
+                    paint(page, window, cx);
+                }).size_full()
+            }
+        }
+        let _guard = media::tests::exclusive();
+        let show = |value: &'static std::ffi::CStr| {
+            let mut cx = capture_context();
+            const COUNTER: &str = "4c4f4f4d04000600046e6578740723303066663030087068726173652e3008696e66696e6974790a746f704c656164696e6700000000010104010003110004110005020a00033c0b0003282303000003000400000500f40005031900033083000200000004030003140d000504020005050f0005040200010200000700";
+            let page = measured_page(COUNTER, 1., 0, &[(2, 180., 64., 30.), (2, 64., 64., 30.)]);
+            let window = cx.open_headless_window(size(px(200.), px(100.)), |window, cx| {
+                text::install(window.text_system().clone());
+                cx.new(|_| Counter(page))
+            }).unwrap();
+            let node = loom_bridge::with_page_snapshot(page, |s| {
+                s.session.instances().iter().find(|i| i.kind == loom_render::Kind::Text as u8).unwrap().node.0
+            }).unwrap();
+            let bind = |time, text: &'static std::ffi::CStr| {
+                text::loom_text_begin();
+                text::loom_text_span(text.into(), c".SystemUIFont".into(), 24., 400., 0, 0xff, 0., 0.);
+                text::loom_text_line(0, u32::MAX, false, 0, 0);
+                let block = text::loom_text_private_end();
+                loom_text_private_begin(page, time);
+                loom_text_private_bind(page, node, block, text.into());
+                assert_eq!(loom_text_private_end_frame(page, false), time >= 1.);
+                block
+            };
+            let first = bind(0., c"1234");
+            let next = bind(1., value);
+            let last = bind(1.05, value);
+            let mut draw = || cx.update_window(window.into(), |_, window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+                window.render_to_image().unwrap().into_bytes()
+            }).unwrap();
+            let pixels = draw();
+            loom_text_private_forget(page);
+            assert_eq!(loom_text_private_block(page, 0), 0);
+            assert!(pixels != draw());
+            for id in [first, next, last] { text::loom_text_free(id); }
+            assert!(loom_bridge::loom_bridge_free(page));
+            pixels
+        };
+        assert!(show(c"9876") != show(c" "));
     }
 
     fn frames_of_page(document: &str, shown: Shown) -> [u32; 8] {

@@ -977,6 +977,11 @@ fn a_page_measures_text_itself_with_the_letters_of_its_layout() {
         assert_eq!(widths, rows.iter().map(|row| row.width).collect::<Vec<_>>());
         assert!(frames.iter().all(|frame| frame.height == line.floor() && !frame.is_right_to_left));
         assert_eq!((frames[0].y, frames[1].y - frames[0].y), (rows[0].baseline, height));
+        let theme = [("body".to_owned(), (17., "bold".to_owned()))].into();
+        DesktopMeasurer::new(1.).set_text_styles(Some(&theme));
+        let plain = ask("text.size", Value::Null, f64::INFINITY, 0);
+        DesktopMeasurer::new(1.).set_text_styles(None);
+        assert!(matches!(plain, TextFacts::Size(size, 1) if size == [width, height]));
     });
 }
 

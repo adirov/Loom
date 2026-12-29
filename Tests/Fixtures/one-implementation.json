@@ -81,7 +81,6 @@
     "GlassPainter.swift": "glass shapes",
     "GlassPanel.swift": "panels without glass",
     "GlassRenderer.swift": "glass groups on the GPU",
-    "GlyphAtlases.swift": "letters as shader textures",
     "GrayImages.swift": "gray pictures",
     "Homography.swift": "perspective",
     "HostedAccess.swift": "what the host says about its rows and views to screen readers",

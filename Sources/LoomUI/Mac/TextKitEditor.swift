@@ -44,7 +44,7 @@ public final class LoomTextKitEditor: LoomTextEditor, LoomDocumentTextInput {
         textKit = TextKitLayout(textContainer)
         undoHistory = EditorUndoManager()
         undoHistory.groupsByEvent = false
-        undoHistory.levelsOfUndo = 100
+        undoHistory.levelsOfUndo = TextEditorUndoStack.limit
         super.init(textKit, history: undoHistory, attributes: attributes, substitutions: .init(
             quote: NSSpellChecker.isAutomaticQuoteSubstitutionEnabled,
             dash: NSSpellChecker.isAutomaticDashSubstitutionEnabled,

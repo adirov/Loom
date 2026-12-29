@@ -1,7 +1,7 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
 import CLoomHost
-import LoomCore
+@testable import LoomCore
 import XCTest
 
 final class ChildSwapTests: DesktopTextTestCase {
@@ -174,7 +174,7 @@ final class ChildSwapTests: DesktopTextTestCase {
         weak var field = screen.painter.field
         XCTAssertNotNil(field)
         turn(screen, to: 1, at: 1)
-        XCTAssertNotNil(try children(screen).old)
+        XCTAssertTrue(screen.drawsRustPage ? screen.hostedPage?.observe([.string("swappingChildren"), .string("host")])?.firstFlag == true : try children(screen).old != nil)
         XCTAssertNil(field)
         XCTAssertNil(screen.painter.field)
         screen.type("x")

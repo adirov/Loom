@@ -8,6 +8,23 @@ use crate::{Point, Rect, Size, swift_max, swift_min};
 
 const MAX_SELECTION_CHANGES: usize = 64;
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct InputTime {
+    pub time: f64,
+    pub advanced: bool,
+}
+
+impl From<f64> for InputTime {
+    fn from(time: f64) -> Self {
+        Self {
+            time,
+            advanced: false,
+        }
+    }
+}
+
+#[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Latency {
     pub press: f64,
@@ -263,6 +280,48 @@ impl SegmentedLens {
         &self.layout
     }
 
+    pub fn set_layout(&mut self, layout: SegmentedLayout, selected: Option<usize>) {
+        self.selected = selected
+            .unwrap_or(self.selected)
+            .min(layout.count().saturating_sub(1));
+        let r = rect_of(&layout, self.selected);
+        self.x = SpringValue::new(rect_ops::min_x(r), Spring::DROP);
+        self.w = SpringValue::new(rect_ops::width(r), Spring::DROP);
+        self.h = SpringValue::new(rect_ops::height(r), Spring::DROP);
+        self.p = SpringValue::new(0.0, Spring::DROP);
+        self.cy = rect_ops::mid_y(r);
+        self.pending.clear();
+        self.pressing = false;
+        self.dragging = false;
+        self.morphed = false;
+        self.press_doubled = false;
+        self.pill_stuck = false;
+        self.hover_seg = None;
+        self.hover_target = None;
+        self.hover_changes.clear();
+        self.stretch.stop();
+        let lead = self.platter.press_lead;
+        self.platter = make_platter(&layout);
+        self.platter.press_lead = lead;
+        self.layout = layout;
+    }
+
+    pub fn pressing(&self) -> bool {
+        self.pressing
+    }
+
+    pub fn press_transaction_time(&self) -> f64 {
+        self.press_tx_time
+    }
+
+    fn begin_input(&mut self, input: impl Into<InputTime>) -> InputTime {
+        let input = input.into();
+        if !input.advanced {
+            self.advance(input.time);
+        }
+        input
+    }
+
     pub fn selected(&self) -> usize {
         self.selected
     }
@@ -281,10 +340,10 @@ impl SegmentedLens {
 
     pub fn set_frame_grid(&mut self, grid: Option<FrameGrid>) {
         self.frame_grid = grid;
-        let Some(g) = self.frame_grid.clone().filter(FrameGrid::is_live) else {
+        let Some(g) = self.frame_grid.as_ref().filter(|g| g.is_live()) else {
             return;
         };
-        self.platter.follow(&g);
+        self.platter.follow(g);
         for i in 0..self.hover_changes.len() {
             self.hover_changes[i].t = self.hover_time(self.hover_changes[i].receipt);
         }
@@ -293,7 +352,7 @@ impl SegmentedLens {
         }
         for i in 0..self.pending.len() {
             if let Some(f) = self.pending[i].frame {
-                self.pending[i].t = self.start_target(&g, f.receipt, f.count, f.stall) + f.offset;
+                self.pending[i].t = self.start_target(g, f.receipt, f.count, f.stall) + f.offset;
             }
         }
         self.sort_pending();
@@ -370,16 +429,16 @@ impl SegmentedLens {
         self.sort_pending();
     }
 
-    pub fn pointer_moved(&mut self, px: f64, t: f64) -> bool {
-        self.advance(t);
+    pub fn pointer_moved(&mut self, px: f64, input: impl Into<InputTime>) -> bool {
+        let t = self.begin_input(input).time;
         let segment =
             (self.layout.count() > 0 && px >= 0.0 && px <= self.layout.control_size.width)
                 .then(|| self.layout.segment_at(px));
         self.set_hover(segment, t)
     }
 
-    pub fn pointer_exited(&mut self, t: f64) -> bool {
-        self.advance(t);
+    pub fn pointer_exited(&mut self, input: impl Into<InputTime>) -> bool {
+        let t = self.begin_input(input).time;
         self.set_hover(None, t)
     }
 
@@ -409,10 +468,14 @@ impl SegmentedLens {
         )
     }
 
-    fn advance(&mut self, t: f64) {
+    pub fn advance(&mut self, t: f64) {
         while self.hover_changes.first().is_some_and(|c| c.t <= t) {
             self.hover_seg = self.hover_changes.remove(0).segment;
         }
+        self.advance_pending(t);
+    }
+
+    pub fn advance_pending(&mut self, t: f64) {
         while self.pending.first().is_some_and(|p| p.t <= t) {
             let first = self.pending.remove(0);
             self.step_stretch(first.t);
@@ -420,13 +483,15 @@ impl SegmentedLens {
         }
     }
 
-    fn finish_release(&mut self) {
-        if let Some(release) = self
-            .pending
+    pub fn release_time(&self) -> Option<f64> {
+        self.pending
             .iter()
             .find(|p| p.seq == self.release_seq)
             .map(|p| p.t)
-        {
+    }
+
+    fn finish_release(&mut self) {
+        if let Some(release) = self.release_time() {
             self.advance(release);
         }
     }
@@ -527,12 +592,14 @@ impl SegmentedLens {
         }
     }
 
-    pub fn mouse_down(&mut self, px: f64, py: f64, t: f64) {
-        self.advance(t);
+    pub fn mouse_down(&mut self, px: f64, py: f64, input: impl Into<InputTime>) {
+        let InputTime { time: t, advanced } = self.begin_input(input);
         if self.layout.count() == 0 {
             return;
         }
-        self.finish_release();
+        if !advanced {
+            self.finish_release();
+        }
         let seg = self.layout.segment_at(px);
         self.pressing = true;
         self.press_seg = seg;
@@ -582,8 +649,8 @@ impl SegmentedLens {
         self.schedule(at, Some(frame), Action::Press { target, spring });
     }
 
-    pub fn mouse_dragged(&mut self, px: f64, py: f64, t: f64) {
-        self.advance(t);
+    pub fn mouse_dragged(&mut self, px: f64, py: f64, input: impl Into<InputTime>) {
+        let t = self.begin_input(input).time;
         if !self.pressing {
             return;
         }
@@ -640,8 +707,8 @@ impl SegmentedLens {
         );
     }
 
-    pub fn mouse_up(&mut self, px: f64, py: f64, t: f64) {
-        self.advance(t);
+    pub fn mouse_up(&mut self, px: f64, py: f64, input: impl Into<InputTime>) {
+        let t = self.begin_input(input).time;
         if !self.pressing {
             return;
         }
@@ -740,8 +807,8 @@ impl SegmentedLens {
         }
     }
 
-    pub fn cancel(&mut self, t: f64) {
-        self.advance(t);
+    pub fn cancel(&mut self, input: impl Into<InputTime>) {
+        let t = self.begin_input(input).time;
         if !self.pressing {
             return;
         }
@@ -766,12 +833,20 @@ impl SegmentedLens {
         self.release_seq = self.seq;
     }
 
-    pub fn set_selected(&mut self, i: usize, animated: bool, t: f64, frames: Option<i64>) {
-        self.advance(t);
+    pub fn set_selected(
+        &mut self,
+        i: usize,
+        animated: bool,
+        input: impl Into<InputTime>,
+        frames: Option<i64>,
+    ) {
+        let InputTime { time: t, advanced } = self.begin_input(input);
         if i >= self.layout.count() {
             return;
         }
-        self.finish_release();
+        if !advanced {
+            self.finish_release();
+        }
         self.selected = i;
         let target = self.layout.pill_frames[i];
         if animated {
@@ -793,7 +868,8 @@ impl SegmentedLens {
         }
     }
 
-    pub fn state(&mut self, t: f64) -> LensState {
+    pub fn state(&mut self, input: impl Into<InputTime>) -> LensState {
+        let t = self.begin_input(input).time;
         let mut st = self.live_state(t);
         if let Some(g) = &self.frame_grid
             && self
@@ -809,7 +885,6 @@ impl SegmentedLens {
     }
 
     fn live_state(&mut self, t: f64) -> LensState {
-        self.advance(t);
         self.step_stretch(t);
         let rate = if self.clock_quantum > 0.0 {
             (1.0 / self.clock_quantum).round()

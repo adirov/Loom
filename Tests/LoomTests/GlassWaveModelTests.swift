@@ -101,6 +101,34 @@ final class GlassWaveModelTests: XCTestCase {
         for _ in 0 ..< 1000 { XCTAssertTrue((0 ..< 1).contains(random.next())) }
     }
 
+    func testCopiedModelsAdvanceIndependentlyFromTheSameRandomState() {
+        var source = LoomGlassWaveRandom(seed: .min)
+        _ = source.next()
+        var copy = source
+        XCTAssertEqual(source.next(), copy.next())
+        let spec = LoomGlassWaveSpec()
+        var bar = LoomGlassWaveModel(seed: .max)
+        bar.advance(by: 0.6)
+        var another = bar
+        another.setLevel(1)
+        another.advance(by: 2)
+        XCTAssertEqual(bar.target, 0)
+        XCTAssertNotEqual(bar.parameters(width: 180, spec: spec), another.parameters(width: 180, spec: spec))
+        bar.setLevel(1)
+        bar.advance(by: 2)
+        XCTAssertEqual(bar.parameters(width: 180, spec: spec), another.parameters(width: 180, spec: spec))
+        var disc = LoomGlassDiscModel(seed: 0)
+        var lifted = disc
+        lifted.setActive(true)
+        lifted.advance(by: 1.5)
+        XCTAssertTrue(disc.settled)
+        XCTAssertFalse(disc.active)
+        XCTAssertNotEqual(disc.presence, lifted.presence)
+        disc.setActive(true)
+        disc.advance(by: 1.5)
+        XCTAssertEqual(disc.parameters(disc: 60, flat: false), lifted.parameters(disc: 60, flat: false))
+    }
+
     func testTheSpecReadsItsArgumentsAndTheNaturalHeight() throws {
         XCTAssertEqual(LoomGlassWaveSpec().overflow, ceil(20 * 1.7 * 0.25 * 1.3 + 16 + 2 + 18 + 0.5))
         let runtime = try loomRuntime("state l = 0.5\nGlassWave(level: l, max: 2, crests: 2, rest: 40, travel: 0, colors: [\"red\", \"#0000ff\"], seed: 3)", encoded: true)

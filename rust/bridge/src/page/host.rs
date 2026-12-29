@@ -43,6 +43,7 @@ pub(super) const SPOILER_HIT: u32 = 17;
 pub(super) const GLASS_WAVES: u32 = 18;
 pub(super) const TEXT_HIT: u32 = 19;
 pub(super) const HOSTED_LINKS: u32 = 20;
+pub(super) const HOSTED_ACTIONS: u32 = 26;
 pub(super) const FORMATTED: u32 = 21;
 const GRADIENT_COLORS: u32 = 24;
 pub(super) const LINE_CARETS: u32 = 14;

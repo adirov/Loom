@@ -85,6 +85,13 @@ impl FrameGrid {
         self.live
     }
 
+    pub fn with_samples(mut self, known: &[f64], link_times: &[f64], live: bool) -> Self {
+        self.known = known.to_vec();
+        self.link_times = link_times.to_vec();
+        self.live = live;
+        self
+    }
+
     fn known_index(&self, x: f64) -> Option<usize> {
         let tolerance = crate::swift_min(5e-4, self.period / 4.0);
         let lo = prefix_end(self.known.len(), |i| self.known[i] < x - tolerance);

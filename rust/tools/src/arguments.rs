@@ -72,19 +72,27 @@ impl<'a> Arguments<'a> {
     }
     pub fn runtime_environment(&self) -> Result<Configured, String> {
         let mut configured = self.environment()?;
+        let folder = |p: &Profile| p.theme_directory.clone();
+        let mut theme_directory = configured.profile.as_ref().and_then(folder);
+        let mut root = configured.root.clone();
         if configured
             .profile
             .as_ref()
             .is_some_and(|p| p.name == "Telegram")
         {
+            theme_directory.get_or_insert_with(|| "tools/loom/theme".into());
             let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-            if let Some(root) = configured
-                .root
-                .as_deref()
-                .or_else(|| cwd.ancestors().find(|p| p.join("Telegram-Mac").is_dir()))
-            {
+            root = root.or_else(|| {
+                let mut folders = cwd.ancestors();
+                let found = folders.find(|p| p.join("Telegram-Mac").is_dir());
+                found.map(Path::to_owned)
+            });
+            if let Some(root) = &root {
                 configured.env.strings = crate::runner::strings::telegram(root);
             }
+        }
+        if let (Some(root), Some(directory)) = (root, theme_directory) {
+            configured.env.themes = crate::theme_export::themes(&root.join(directory)).into();
         }
         Ok(configured)
     }

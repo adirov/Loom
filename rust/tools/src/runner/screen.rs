@@ -11,6 +11,7 @@ use crate::{
     Value,
     protocol::{Fields, object},
     scenario::{Scenario, state_slot},
+    theme_export,
 };
 use loom_compiler::{Builtin, Document, Instr, PropKey, Trust as Access, libraries::FunctionKind};
 use loom_runtime::{
@@ -33,7 +34,7 @@ use loom_runtime::{
     display::{Display, Grid, Stage, Theme},
     document::decode,
     environment::{Environment, Translations},
-    host::{Binding, Effect, Kind},
+    host::{Binding, Effect, Kind, TextStyles},
     identity::InstanceId,
     journal::Recording,
     layout::tree::{Kind as LayoutKind, NIL},
@@ -223,6 +224,7 @@ pub(super) struct Screen<'a> {
     time: f64,
     pub opened: std::time::Instant,
     observer: Option<Observer>,
+    pub styles: Option<&'a TextStyles>,
 }
 
 /// Called at the points where a window would redraw: once the page is open and after every mocked reply.
@@ -299,6 +301,15 @@ impl Screen<'_> {
         play: impl FnOnce(&mut Screen<'_>) -> Result<T, String>,
     ) -> Result<T, String> {
         let doc = &p.compiled;
+        let dark = scenario.theme.as_deref() == Some("dark");
+        let project = theme_export::for_appearance(&p.themes, dark);
+        let dark = match project {
+            Some(theme) if surface.palette.is_none() => theme.is_dark,
+            _ => dark,
+        };
+        let styles = project.and_then(|theme| theme.fonts.as_ref());
+        host.set_text_styles(styles);
+        let palette = surface.palette.or_else(|| Some(project?.palette()));
         let simulate_mocks = p.simulate_mocks || p.journal.is_some();
         let mut values = scenario.state.values().collect::<Vec<_>>();
         let slots = scenario
@@ -369,7 +380,6 @@ impl Screen<'_> {
                 .iter()
                 .filter_map(|(k, v)| Some((k.as_str(), v.as_str()?)))
                 .collect::<Vec<_>>();
-            let dark = scenario.theme.as_deref() == Some("dark");
             let symbols = host
                 .symbols()
                 .map(|draws| move |name: &str| draws(name, dark));
@@ -391,7 +401,7 @@ impl Screen<'_> {
             } else {
                 environment
             };
-            let environment = if let Some(colors) = &surface.palette {
+            let environment = if let Some(colors) = &palette {
                 environment
                     .with_palette(colors.iter().map(|(name, rgba)| (name.as_str(), *rgba)))
                     .map_err(reason)?
@@ -414,7 +424,7 @@ impl Screen<'_> {
                 )
                 .map_err(reason)?
             };
-            let theme = if surface.palette.is_some() {
+            let theme = if palette.is_some() {
                 runtime.theme(dark)
             } else {
                 Theme::standard(dark)
@@ -443,6 +453,7 @@ impl Screen<'_> {
                 time: 0.,
                 opened: std::time::Instant::now(),
                 observer: p.observer.clone(),
+                styles,
             };
             screen.viewport.page.nearest_rows_only = nearest_only;
             if let Some(journal) = &screen.journal {

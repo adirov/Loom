@@ -3,6 +3,7 @@ use super::depth::Depth;
 use super::effects::Effects;
 use super::keyframes::{Channel, Keyframes, Playing, Settling, TextReveal};
 use super::letters::{Moment, ShownLetters, Timeline};
+use super::list::Grid;
 use super::shader::Shader;
 use super::shader_glide::ShaderGlide;
 use super::theme::{Ink, Rgba, Theme};
@@ -1459,7 +1460,9 @@ pub(crate) struct Movers {
     pub(super) fades: bool,
     pub(super) is_turned: bool,
     size: [f64; 2],
+    grid: Grid,
     pub is_still: bool,
+    is_rescaled: bool,
     pub is_settled: bool,
     pub lending: bool,
     pub time: Option<f64>,
@@ -1495,7 +1498,7 @@ impl Movers {
         self.updates.move_on(by, moves);
     }
 
-    pub fn begin(&mut self, size: [f64; 2], effects: &super::EffectTable, tree: &mut Tree) {
+    pub fn begin(&mut self, size: [f64; 2], grid: Grid, effects: &super::EffectTable, tree: &mut Tree) {
         if self.painted < self.motions.len() {
             let paint = self.paint;
             self.motions.retain(|&e, motion| {
@@ -1525,9 +1528,11 @@ impl Movers {
         self.is_turned = false;
         self.lettered = false;
         self.paint = self.paint.wrapping_add(1);
-        self.is_still = size != self.size;
+        self.is_rescaled = grid != self.grid;
+        self.is_still = size != self.size || self.is_rescaled;
         self.is_settled = !self.lending && self.updates.is_quiet();
         self.size = size;
+        self.grid = grid;
     }
 
     pub fn keyed_path(&self, e: u32) -> Option<&Arc<str>> {
@@ -2380,13 +2385,15 @@ impl PageLayout {
                 *motion = Motion { lands, keyed, ..Motion::new(shown, traits) };
             }
         }
-        if motion.lands && lag == 0.0 {
+        if (motion.lands || self.movers.is_rescaled) && lag == 0.0 {
             let traits = full_traits.get_or_insert_with(|| {
                 traits_of(&self.layout.tree, &self.paints, &self.poses, self.pictures, e, kind, fx_opt)
             });
-            let keyed = motions.keyframes.clone().map(|landed| {
-                Box::new(KeyedMotion { landed: Some(landed), ..Default::default() })
-            });
+            let keyed = if motion.lands {
+                motions.keyframes.clone().map(|landed| Box::new(KeyedMotion { landed: Some(landed), ..Default::default() }))
+            } else {
+                motion.keyed.take()
+            };
             *motion = Motion { keyed, ..Motion::new(shown, traits) };
         }
         motion.paint = paint;
@@ -2828,23 +2835,9 @@ impl PageLayout {
         lands
     }
 
-    pub(crate) fn land_all_motions(&mut self) -> bool {
-        let elements: Vec<_> = self.movers.motions.keys().copied().collect();
-        if elements.is_empty() {
-            return false;
-        }
-        for e in elements {
-            self.movers.land(e);
-            self.entrances.land(e);
-            self.layout.tree.forget_reach(e);
-            self.repaint(e);
-        }
-        true
-    }
-
-    pub(crate) fn begin_motion(&mut self, size: [f64; 2]) {
+    pub(crate) fn begin_motion(&mut self, size: [f64; 2], grid: Grid) {
         self.movers.projected_elements.clear();
-        self.movers.begin(size, &self.effects, &mut self.layout.tree);
+        self.movers.begin(size, grid, &self.effects, &mut self.layout.tree);
     }
 }
 

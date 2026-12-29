@@ -7,6 +7,7 @@ use std::{
     time::Duration,
 };
 use zbus::{
+    MatchRule,
     blocking::{Connection, MessageIterator, connection::Builder, fdo::DBusProxy},
     message::{Message, Type},
     names::BusName,
@@ -114,30 +115,52 @@ fn completion(message: &Message, prompt: &str, owner: &str) -> Option<Option<boo
     }
 }
 
+fn with_match_rules<R, T, E>(
+    rules: &[R],
+    mut add: impl FnMut(&R) -> Result<(), E>,
+    mut remove: impl FnMut(&R) -> Result<(), E>,
+    action: impl FnOnce() -> Result<T, E>,
+) -> Result<T, E> {
+    let mut added = 0;
+    let mut result = Ok(());
+    for rule in rules {
+        if let Err(error) = add(rule) {
+            result = Err(error);
+            break;
+        }
+        added += 1;
+    }
+    let answer = result.and_then(|()| action());
+    for rule in &rules[..added] {
+        let _ = remove(rule);
+    }
+    answer
+}
+
 fn complete(connection: &Connection, prompt: &str) -> zbus::Result<bool> {
     let messages = MessageIterator::from(connection);
     let bus = DBusProxy::new(connection)?;
-    let owner = bus.get_name_owner(BusName::try_from(SERVICE)?)?;
-    let rules = [
+    let service = BusName::try_from(SERVICE)?;
+    let rule_texts = [
         format!("type='signal',sender='{SERVICE}',path='{}',interface='{PROMPT}',member='Completed'", path(prompt)?),
         format!("type='signal',sender='{BUS}',interface='{BUS}',member='NameOwnerChanged',arg0='{SERVICE}'"),
     ];
-    for rule in &rules {
-        bus.add_match_rule(rule.as_str().try_into()?)?;
-    }
-    let shown = send(connection, prompt, PROMPT, "Prompt", &"");
-    let answer = shown.and_then(|_| {
-        for message in messages {
-            if let Some(answer) = completion(&message?, prompt, owner.as_str()) {
-                return answer.ok_or_else(|| zbus::Error::Failure("The prompt has no answer".into()));
+    let rules = [MatchRule::try_from(rule_texts[0].as_str())?, MatchRule::try_from(rule_texts[1].as_str())?];
+    with_match_rules(
+        &rules,
+        |rule| bus.add_match_rule(rule.clone()).map_err(zbus::Error::from),
+        |rule| bus.remove_match_rule(rule.clone()).map_err(zbus::Error::from),
+        || {
+            let owner = bus.get_name_owner(service)?;
+            send(connection, prompt, PROMPT, "Prompt", &"")?;
+            for message in messages {
+                if let Some(answer) = completion(&message?, prompt, owner.as_str()) {
+                    return answer.ok_or_else(|| zbus::Error::Failure("The prompt has no answer".into()));
+                }
             }
-        }
-        Err(zbus::Error::Failure("The bus is gone".into()))
-    });
-    for rule in &rules {
-        let _ = bus.remove_match_rule(rule.as_str().try_into()?);
-    }
-    answer
+            Err(zbus::Error::Failure("The bus is gone".into()))
+        },
+    )
 }
 
 fn perform(connection: &Connection, operation: u32, mut arguments: Values) -> zbus::Result<Values> {
@@ -251,5 +274,107 @@ mod tests {
         let prompt = |path: &str| OwnedObjectPath::try_from(path).unwrap();
         assert_eq!(step("/item", &prompt("/")), [vec![0], b"/item".to_vec()]);
         assert_eq!(step("/item", &prompt("/prompt/1")), [vec![1], b"/prompt/1".to_vec()]);
+    }
+
+    #[test]
+    fn match_rules_remove_added_rule_when_second_add_fails() {
+        let rules = ["completed", "owner"];
+        let log = std::cell::RefCell::new(Vec::new());
+        let result: Result<(), &str> = with_match_rules(
+            &rules,
+            |rule| {
+                log.borrow_mut().push(format!("add:{rule}"));
+                if *rule == "owner" { Err("add failed") } else { Ok(()) }
+            },
+            |rule| {
+                log.borrow_mut().push(format!("remove:{rule}"));
+                Ok(())
+            },
+            || {
+                log.borrow_mut().push("action".to_string());
+                Ok(())
+            },
+        );
+        assert_eq!(result, Err("add failed"));
+        assert_eq!(log.into_inner(), vec!["add:completed", "add:owner", "remove:completed"]);
+    }
+
+    #[test]
+    fn match_rules_remove_all_added_rules_when_action_fails() {
+        let rules = ["completed", "owner"];
+        let log = std::cell::RefCell::new(Vec::new());
+        let result: Result<(), &str> = with_match_rules(
+            &rules,
+            |rule| {
+                log.borrow_mut().push(format!("add:{rule}"));
+                Ok(())
+            },
+            |rule| {
+                log.borrow_mut().push(format!("remove:{rule}"));
+                Ok(())
+            },
+            || {
+                log.borrow_mut().push("get_name_owner".to_string());
+                Err("owner failed")
+            },
+        );
+        assert_eq!(result, Err("owner failed"));
+        assert_eq!(
+            log.into_inner(),
+            vec!["add:completed", "add:owner", "get_name_owner", "remove:completed", "remove:owner"]
+        );
+    }
+
+    #[test]
+    fn match_rules_keep_removing_after_a_removal_error() {
+        let rules = ["completed", "owner"];
+        let log = std::cell::RefCell::new(Vec::new());
+        let result = with_match_rules(
+            &rules,
+            |rule| {
+                log.borrow_mut().push(format!("add:{rule}"));
+                Ok(())
+            },
+            |rule| {
+                log.borrow_mut().push(format!("remove:{rule}"));
+                if *rule == "completed" { Err("remove failed") } else { Ok(()) }
+            },
+            || {
+                log.borrow_mut().push("action".to_string());
+                Ok(true)
+            },
+        );
+        assert_eq!(result, Ok(true));
+        assert_eq!(log.into_inner(), vec!["add:completed", "add:owner", "action", "remove:completed", "remove:owner"]);
+    }
+
+    #[test]
+    fn parsed_match_rules_are_registered_before_action_and_removed_after() {
+        let texts = [
+            format!("type='signal',sender='{SERVICE}',path='/prompt/1',interface='{PROMPT}',member='Completed'"),
+            format!("type='signal',sender='{BUS}',interface='{BUS}',member='NameOwnerChanged',arg0='{SERVICE}'"),
+        ];
+        let rules = [MatchRule::try_from(texts[0].as_str()).unwrap(), MatchRule::try_from(texts[1].as_str()).unwrap()];
+        let log = std::cell::RefCell::new(Vec::new());
+        let result: zbus::Result<bool> = with_match_rules(
+            &rules,
+            |rule| {
+                log.borrow_mut().push(format!("add:{}", rule.member().unwrap()));
+                Ok(())
+            },
+            |rule| {
+                log.borrow_mut().push(format!("remove:{}", rule.member().unwrap()));
+                Ok(())
+            },
+            || {
+                log.borrow_mut().push("get_name_owner".to_string());
+                Ok(true)
+            },
+        );
+        assert!(result.unwrap());
+        assert_eq!(
+            log.into_inner(),
+            vec!["add:Completed", "add:NameOwnerChanged", "get_name_owner", "remove:Completed", "remove:NameOwnerChanged"]
+        );
     }
 }

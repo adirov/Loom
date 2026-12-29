@@ -7,9 +7,10 @@ use loom_render::{
     Kind,
     bindings::SceneEffect,
     drawing::Step,
+    glyph_atlas::{self, Measurement, Plan},
     list::TextLine,
     runtime::{Display, Grid, packed},
-    scene_pictures::{AtlasCell, FillPicture, GlyphAtlas, NamedTexture, PanelTexture, ShaderGlyphAtlas, ShownTexture},
+    scene_pictures::{FillPicture, GlyphAtlas, NamedTexture, PanelTexture, ShaderGlyphAtlas, ShownTexture},
 };
 use loom_render::{runtime::Snapshot, scene_pictures::ScenePictures};
 use std::sync::Arc;
@@ -580,16 +581,12 @@ struct InkMask {
 
 fn glyph_ink(
     glyph: &str,
-    face: super::resources::Face<'_>,
+    face: Face<'_>,
     scale: f64,
     centered: bool,
-) -> Option<(InkMask, f64)> {
-    use crate::desktop::{glass, text};
-    let clusters = text::batch::shape(glyph, face, 0.);
-    if clusters.is_empty() || clusters.iter().any(|c| c.color) {
-        return None;
-    }
-    let advance: f64 = clusters.iter().map(|c| f64::from(c.advance)).sum();
+    advance: f64,
+) -> Option<InkMask> {
+    use crate::desktop::glass;
     let start = if centered { (-advance / 2.) as f32 } else { 0. };
     let made = glass::label_mask(
         glyph,
@@ -622,38 +619,19 @@ fn glyph_ink(
     if edge.width == 0 || edge.height == 0 {
         return None;
     }
-    Some((
-        InkMask {
-            x: made.x,
-            y: made.y,
-            width: w,
-            height: h,
-            bytes,
-            bounds: [
-                f64::from(edge.x) / 8.,
-                f64::from(edge.y) / 8.,
-                f64::from(edge.width) / 8.,
-                f64::from(edge.height) / 8.,
-            ],
-        },
-        advance,
-    ))
-}
-
-fn atlas_grid(count: usize, width: usize, height: usize) -> Option<(usize, usize)> {
-    const LIMIT: usize = 2048;
-    const PIXELS: usize = 1_048_576;
-    if count == 0 || width == 0 || width > LIMIT || height == 0 || height > LIMIT {
-        return None;
-    }
-    let columns = count.min(LIMIT / width).min(16);
-    let rows = 1 + (count - 1) / columns;
-    let total_w = columns.checked_mul(width)?;
-    let total_h = rows.checked_mul(height)?;
-    if total_w > LIMIT || total_h > LIMIT || total_w.checked_mul(total_h)? > PIXELS {
-        return None;
-    }
-    Some((columns, rows))
+    Some(InkMask {
+        x: made.x,
+        y: made.y,
+        width: w,
+        height: h,
+        bytes,
+        bounds: [
+            f64::from(edge.x) / 8.,
+            f64::from(edge.y) / 8.,
+            f64::from(edge.width) / 8.,
+            f64::from(edge.height) / 8.,
+        ],
+    })
 }
 
 fn blit_ink(
@@ -709,184 +687,89 @@ fn atlas_face(spec: &ShaderGlyphAtlas, color: u32) -> Face<'static> {
     }
 }
 
-fn glyph_atlas(spec: &ShaderGlyphAtlas, raw_scale: f64) -> Option<GlyphAtlas> {
-    use crate::desktop::text;
-    use std::{collections::HashMap, sync::Arc};
-    if spec.glyphs.is_empty() || !raw_scale.is_finite() {
-        return None;
+struct Glyph {
+    index: usize,
+    name: Arc<str>,
+    ink: Option<InkMask>,
+}
+
+pub(crate) struct DesktopAtlasPlan(Plan<Glyph>);
+
+impl DesktopAtlasPlan {
+    pub(crate) fn pixels(&self) -> usize {
+        self.0.width() * self.0.height()
     }
-    let scale = raw_scale.clamp(1., 4.);
-    let face = atlas_face(spec, u32::MAX);
-    if spec.outline {
-        struct Outline {
-            glyph: Arc<str>,
-            ink: InkMask,
-            rect: [f64; 4],
-            width: usize,
-            height: usize,
-        }
-        let mut outlines = Vec::with_capacity(spec.glyphs.len());
-        let (mut max_w, mut max_h) = (1usize, 1usize);
-        for glyph in spec.glyphs.iter() {
-            let Some((ink, _)) = glyph_ink(glyph, face, scale, true) else {
-                continue;
-            };
-            let b = ink.bounds;
-            let (ix, iy, iw, ih) = (
-                b[0] - 2. / scale,
-                b[1] - 2. / scale,
-                b[2] + 4. / scale,
-                b[3] + 4. / scale,
-            );
-            let rect = [
-                (ix * scale).floor() / scale,
-                (iy * scale).floor() / scale,
-                (iw * scale + 1.).ceil() / scale,
-                (ih * scale + 1.).ceil() / scale,
-            ];
-            let mid_x = (rect[0] + rect[2] / 2.) as f32;
-            let mid_y = (rect[1] + rect[3] / 2.) as f32;
-            if !mid_x.is_finite() || !mid_y.is_finite() {
-                continue;
+
+    pub(crate) fn indices(&self) -> impl Iterator<Item = usize> + '_ {
+        self.0.entries.iter().map(|e| e.value.index)
+    }
+
+    pub(crate) fn render(self) -> GlyphAtlas {
+        let plan = self.0;
+        let (width, height) = (plan.width(), plan.height());
+        let mut alpha = vec![0_u8; width * height];
+        let (by_glyph, ordered) = plan.cells(|i, glyph| {
+            if let Some(ink) = &glyph.ink {
+                let [x, y] = plan.position(i);
+                let [left, top, ..] = plan.entries[i].outline.unwrap_or_default();
+                blit_ink(
+                    &mut alpha, width, [x, y, plan.cell[0], plan.cell[1]],
+                    [plan.origin[0] as f64 - left * plan.scale, plan.origin[1] as f64 - top * plan.scale],
+                    ink,
+                );
             }
-            let w = ((rect[2] * scale).round() as usize).max(1);
-            let h = ((rect[3] * scale).round() as usize).max(1);
-            max_w = max_w.max(w);
-            max_h = max_h.max(h);
-            outlines.push(Outline {
-                glyph: glyph.clone(),
-                ink,
-                rect,
-                width: w,
-                height: h,
-            });
-        }
-        if outlines.is_empty() || max_w > 2046 || max_h > 2046 {
-            return None;
-        }
-        let (cw, ch) = (max_w + 2, max_h + 2);
-        let (columns, rows) = atlas_grid(outlines.len(), cw, ch)?;
-        let (pixel_w, pixel_h) = (columns * cw, rows * ch);
-        let mut alpha = vec![0_u8; pixel_w * pixel_h];
-        let mut by_glyph = HashMap::with_capacity(outlines.len());
-        let mut ordered = Vec::with_capacity(outlines.len());
-        let (wf, hf) = (pixel_w as f32, pixel_h as f32);
-        for (i, item) in outlines.iter().enumerate() {
-            let cx = (i % columns) * cw;
-            let cy = (i / columns) * ch;
-            blit_ink(
-                &mut alpha,
-                pixel_w,
-                [cx, cy, cw, ch],
-                [1. - item.rect[0] * scale, 1. - item.rect[1] * scale],
-                &item.ink,
-            );
-            let cell = AtlasCell {
-                uv: [
-                    (cx + 1) as f32 / wf,
-                    (cy + 1) as f32 / hf,
-                    item.width as f32 / wf,
-                    item.height as f32 / hf,
-                ],
-                size: [item.rect[2] as f32, item.rect[3] as f32],
-                offset: [
-                    (item.rect[0] + item.rect[2] / 2.) as f32,
-                    (item.rect[1] + item.rect[3] / 2.) as f32,
-                ],
-            };
-            by_glyph.insert(item.glyph.clone(), cell.clone());
-            ordered.push(cell);
-        }
-        return Some(GlyphAtlas {
-            width: pixel_w,
-            height: pixel_h,
-            alpha: alpha.into(),
-            by_glyph,
-            ordered,
+            glyph.name.clone()
         });
+        GlyphAtlas { width, height, alpha: alpha.into(), by_glyph, ordered }
     }
-    let metrics = text::batch::metrics(face);
-    let (ascent, descent) = (f64::from(metrics.ascent), f64::from(metrics.descent));
-    if !ascent.is_finite() || !descent.is_finite() {
-        return None;
-    }
-    let (mut min_x, mut max_x, mut min_y, mut max_y) = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
-    let mut lines = Vec::with_capacity(spec.glyphs.len());
-    for glyph in spec.glyphs.iter() {
-        let got = glyph_ink(glyph, face, scale, false);
-        let advance = match &got {
-            Some((_, adv)) => *adv,
-            None => text::batch::shape(glyph, face, 0.)
-                .iter()
-                .map(|c| f64::from(c.advance))
-                .sum(),
-        };
-        if !advance.is_finite() {
-            return None;
-        }
-        let ink = got.map(|(m, _)| m);
-        if let Some(ref m) = ink {
-            let b = m.bounds;
-            min_x = min_x.min(b[0]);
-            max_x = max_x.max(advance).max(b[0] + b[2]);
-            min_y = min_y.min(-descent).min(-(b[1] + b[3]));
-            max_y = max_y.max(ascent).max(-b[1]);
+}
+
+pub(crate) fn plan_atlas(
+    glyphs: &[Arc<str>],
+    outline: bool,
+    raw_scale: f64,
+    face: Face<'_>,
+    ascent: f64,
+    descent: f64,
+) -> Option<DesktopAtlasPlan> {
+    make_atlas(glyphs, outline, raw_scale, face, Some([ascent, descent]))
+}
+
+fn glyph_atlas(spec: &ShaderGlyphAtlas, raw_scale: f64) -> Option<GlyphAtlas> {
+    let face = atlas_face(spec, u32::MAX);
+    make_atlas(&spec.glyphs, spec.outline, raw_scale, face, None).map(DesktopAtlasPlan::render)
+}
+
+fn make_atlas(
+    glyphs: &[Arc<str>],
+    outline: bool,
+    raw_scale: f64,
+    face: Face<'_>,
+    host_metrics: Option<[f64; 2]>,
+) -> Option<DesktopAtlasPlan> {
+    use crate::desktop::text;
+    let scale = glyph_atlas::scale(raw_scale)?;
+    let [ascent, descent] = host_metrics.unwrap_or_else(|| {
+        if outline { return [0., 0.] }
+        let metrics = text::batch::metrics(face);
+        [f64::from(metrics.ascent), f64::from(metrics.descent)]
+    });
+    let measured = glyphs.iter().enumerate().map(|(index, name)| {
+        let source = if host_metrics.is_some() && name.as_ref() == "\n" { " " } else { name.as_ref() };
+        let clusters = text::batch::shape(source, face, 0.);
+        let advance = clusters.iter().map(|c| f64::from(c.advance)).sum();
+        let ink = if clusters.is_empty() || clusters.iter().any(|c| c.color) {
+            None
         } else {
-            min_x = min_x.min(0.);
-            max_x = max_x.max(advance);
-            min_y = min_y.min(-descent);
-            max_y = max_y.max(ascent);
-        }
-        lines.push(ink);
-    }
-    let left = ((-min_x + 1.) * scale).ceil() as usize;
-    let top = ((max_y + 1.) * scale).ceil() as usize;
-    let right = ((max_x + 1.) * scale).ceil() as usize;
-    let bottom = ((-min_y + 1.) * scale).ceil() as usize;
-    if left.max(right).max(top).max(bottom) > 2048 {
-        return None;
-    }
-    let (cw, ch) = (left + right, top + bottom);
-    let (columns, rows) = atlas_grid(spec.glyphs.len(), cw, ch)?;
-    let (pixel_w, pixel_h) = (columns * cw, rows * ch);
-    let mut alpha = vec![0_u8; pixel_w * pixel_h];
-    for (i, ink) in lines.iter().enumerate() {
-        if let Some(ink) = ink {
-            blit_ink(
-                &mut alpha,
-                pixel_w,
-                [(i % columns) * cw, (i / columns) * ch, cw, ch],
-                [left as f64, top as f64],
-                ink,
-            );
-        }
-    }
-    let (wf, hf) = (pixel_w as f32, pixel_h as f32);
-    let size = [cw as f32 / scale as f32, ch as f32 / scale as f32];
-    let offset = [
-        size[0] / 2. - left as f32 / scale as f32,
-        size[1] / 2. - top as f32 / scale as f32,
-    ];
-    let mut by_glyph = HashMap::with_capacity(spec.glyphs.len());
-    let mut ordered = Vec::with_capacity(spec.glyphs.len());
-    for (i, glyph) in spec.glyphs.iter().enumerate() {
-        let cx = (i % columns) * cw;
-        let cy = (i / columns) * ch;
-        let cell = AtlasCell {
-            uv: [cx as f32 / wf, cy as f32 / hf, cw as f32 / wf, ch as f32 / hf],
-            size,
-            offset,
+            glyph_ink(name, face, scale, outline, advance)
         };
-        by_glyph.insert(glyph.clone(), cell.clone());
-        ordered.push(cell);
-    }
-    Some(GlyphAtlas {
-        width: pixel_w,
-        height: pixel_h,
-        alpha: alpha.into(),
-        by_glyph,
-        ordered,
-    })
+        let bounds = ink.as_ref().map(|mask| {
+            let [x, y, w, h] = mask.bounds;
+            if outline { mask.bounds } else { [x, -(y + h), w, h] }
+        });
+        (Glyph { index, name: name.clone(), ink }, Measurement { ink: bounds, advance, ascent, descent })
+    });
+    Plan::new(scale, outline, measured).map(DesktopAtlasPlan)
 }
 
 #[cfg(test)]

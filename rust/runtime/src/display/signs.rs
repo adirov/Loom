@@ -129,6 +129,11 @@ impl Signs {
 }
 
 impl PageLayout {
+    pub fn is_shaking(&self, element: u32, pending: Option<&str>) -> bool {
+        self.signs.shakes.iter().any(|&(at, cell, _)| at == element && cell.is_none())
+            || pending.is_some_and(|id| self.signs.asked.iter().any(|(name, sign)| name == id && matches!(sign, Sign::Shake { .. })))
+    }
+
     pub(crate) fn follow_signs(&mut self, session: &Session<'_>, time: f64) -> Result<()> {
         if self.signs.is_empty() {
             return Ok(());

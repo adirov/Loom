@@ -302,6 +302,10 @@ impl Tilts {
         }
     }
 
+    pub(crate) fn target_of(&self, e: u32) -> Option<[f64; 3]> {
+        self.states.get(&e).map(|state| state.target)
+    }
+
     pub(crate) fn point(&self) -> Option<[f64; 2]> {
         self.point
     }

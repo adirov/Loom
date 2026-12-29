@@ -3,10 +3,12 @@ import Foundation
 import LoomBridge
 
 struct GlassProgramWords {
-    private var words: [UInt64] = []
+    private(set) var words: [UInt64] = []
     private var pixels: [UInt8] = []
     private var list = 5
     private(set) var isSound = true
+
+    init() {}
 
     init(frame: GlassProgramFrame) {
         words.reserveCapacity(384)
@@ -197,9 +199,9 @@ struct GlassProgramWords {
         integer(plan.height)
     }
 
-    mutating func outline(_ o: GlassProgramOutline, size: (width: Int, height: Int)?) {
-        integer(o.steps.count)
-        for step in o.steps {
+    mutating func path(_ steps: [MetalGlassPathSDF.Step]) {
+        integer(steps.count)
+        for step in steps {
             switch step {
             case let .move(a): word(0); numbers(a)
             case let .line(a): word(1); numbers(a)
@@ -208,6 +210,10 @@ struct GlassProgramWords {
             case .close: word(4)
             }
         }
+    }
+
+    mutating func outline(_ o: GlassProgramOutline, size: (width: Int, height: Int)?) {
+        path(o.steps)
         numbers(four(o.box))
         numbers(four(o.rect))
         guard let size, MetalGlassFieldPasses(steps: o.localSteps, width: size.width, height: size.height).floods,

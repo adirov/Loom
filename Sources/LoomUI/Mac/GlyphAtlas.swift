@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 
@@ -85,11 +86,19 @@ struct LoomGlyphAtlas {
     }
 }
 
-typealias LoomGlyphOutlineCell = LoomGlyphOutline<CGPath>
-typealias LoomGlyphAtlasLayout = LoomGlyphAtlasPlan<LoomShapedLine, CGPath>
+struct LoomGlyphAtlasLayout {
+    let glyphs: [String]
+    let outlines: [(path: CGPath, rect: CGRect)]
+    private let lines: [LoomShapedLine]
+    private let grid: LoomGlyphGrid
+    private let placements: [LoomGlyphCell]
 
-extension LoomGlyphOutline where Path == CGPath {
-    init?(glyph: String, font: LoomFont, scale: CGFloat) {
+    var pixelWidth: Int { grid.width }
+    var pixelHeight: Int { grid.height }
+    var columns: Int { grid.columns }
+    var cellPixels: (width: Int, height: Int) { (grid.cell_width, grid.cell_height) }
+
+    private static func path(_ glyph: String, font: LoomFont) -> CGPath {
         let label = LoomCoreTextBackend.Label(glyph, font: font)
         let advance = label.size.width
         let path = CGMutablePath()
@@ -105,34 +114,76 @@ extension LoomGlyphOutline where Path == CGPath {
                 }
             }
         }
-        guard !path.isEmpty else { return nil }
-        self.init(glyph: glyph, path: path, bounds: path.boundingBoxOfPath, scale: scale)
+        return path
     }
-}
 
-extension LoomGlyphAtlasPlan where Line == LoomShapedLine, Path == CGPath {
     init?(outlines glyphs: [String], font: LoomFont, scale: CGFloat) {
-        self.init(outlines: glyphs, scale: scale) { LoomGlyphOutlineCell(glyph: $0, font: font, scale: $1) }
+        self.init(glyphs, font: font, scale: scale, outline: true)
     }
 
     init?(glyphs: [String], font: LoomFont, scale: CGFloat) {
-        self.init(glyphs: glyphs, scale: scale) { glyph in
-            let line = LoomCoreTextBackend.line(glyph, font: font, ink: .white)
-            let metrics = line.metrics
-            return (line, metrics.width, metrics.ascent, metrics.descent, line.imageBounds)
+        self.init(glyphs, font: font, scale: scale, outline: false)
+    }
+
+    private init?(_ glyphs: [String], font: LoomFont, scale: CGFloat, outline: Bool) {
+        guard !glyphs.isEmpty else { return nil }
+        var paths: [CGPath] = [], lines: [LoomShapedLine] = []
+        let input = glyphs.map { glyph in
+            var metric = LoomGlyphMeasure()
+            let ink: CGRect
+            if outline {
+                let path = Self.path(glyph, font: font)
+                paths.append(path)
+                ink = path.isEmpty ? .null : path.boundingBoxOfPath
+            } else {
+                let line = LoomCoreTextBackend.line(glyph, font: font, ink: .white)
+                lines.append(line)
+                let metrics = line.metrics
+                metric.advance = metrics.width
+                metric.ascent = metrics.ascent
+                metric.descent = metrics.descent
+                ink = line.imageBounds
+            }
+            if !ink.isNull {
+                metric.has_ink = 1
+                metric.x = ink.minX
+                metric.y = ink.minY
+                metric.width = ink.width
+                metric.height = ink.height
+            }
+            return metric
         }
+        var cells = [LoomGlyphCell](repeating: LoomGlyphCell(), count: input.count)
+        let grid = loom_shader_glyph_plan(input, input.count, outline, scale, &cells, input.count)
+        guard grid.count > 0 else { return nil }
+        cells.removeLast(input.count - grid.count)
+        self.grid = grid
+        placements = cells
+        self.glyphs = cells.map { glyphs[$0.source] }
+        self.lines = lines
+        outlines = outline ? cells.map { cell in
+            let r = cell.rect
+            return (paths[cell.source], CGRect(x: r.0, y: r.1, width: r.2, height: r.3))
+        } : []
+    }
+
+    func cells() -> (byGlyph: [String: LoomAtlasCell], ordered: [LoomAtlasCell]) {
+        let ordered = placements.map { cell in
+            LoomAtlasCell(uv: [cell.uv.0, cell.uv.1, cell.uv.2, cell.uv.3], size: cell.size, offset: cell.offset)
+        }
+        return (Dictionary(zip(glyphs, ordered), uniquingKeysWith: { $1 }), ordered)
     }
 
     func render() -> CGImage? {
         guard let ctx = LoomRasterSpace.context(width: pixelWidth, height: pixelHeight) else { return nil }
+        let scale = CGFloat(grid.scale)
         if !outlines.isEmpty {
             ctx.translateBy(x: 0, y: CGFloat(pixelHeight))
             ctx.scaleBy(x: 1, y: -1)
             ctx.setFillColor(CGColor(gray: 1, alpha: 1))
-            for (i, outline) in outlines.enumerated() {
-                let x = (i % columns) * cellPixels.width + originPixels.x, y = (i / columns) * cellPixels.height + originPixels.y
+            for (cell, outline) in zip(placements, outlines) {
                 ctx.saveGState()
-                ctx.translateBy(x: CGFloat(x), y: CGFloat(y))
+                ctx.translateBy(x: CGFloat(cell.x), y: CGFloat(cell.y))
                 ctx.scaleBy(x: scale, y: scale)
                 ctx.translateBy(x: -outline.rect.minX, y: -outline.rect.minY)
                 ctx.addPath(outline.path)
@@ -146,11 +197,8 @@ extension LoomGlyphAtlasPlan where Line == LoomShapedLine, Path == CGPath {
         ctx.setShouldSubpixelPositionFonts(true)
         ctx.textMatrix = .identity
         ctx.scaleBy(x: scale, y: scale)
-        for (i, line) in lines.enumerated() {
-            let c = i % columns, r = i / columns
-            let x = CGFloat(c * cellPixels.width + originPixels.x) / scale
-            let y = CGFloat(pixelHeight - r * cellPixels.height - originPixels.y) / scale
-            ctx.textPosition = CGPoint(x: x, y: y)
+        for (cell, line) in zip(placements, lines) {
+            ctx.textPosition = CGPoint(x: CGFloat(cell.x) / scale, y: CGFloat(pixelHeight - cell.y) / scale)
             line.draw(in: ctx)
         }
         return ctx.makeImage()

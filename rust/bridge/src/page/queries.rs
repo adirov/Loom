@@ -293,6 +293,18 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             }
         }
         [Input::Text("presentedArt")] => live.art.write(page.snapshot().ok()?, &mut w)?,
+        [Input::Text("shaking"), Input::Text(name), Input::Bool(pending)] => {
+            let s = page.snapshot().ok()?;
+            let e = s.layout.element(unique(&s, name, None, reason)? as usize)?;
+            w.byte(s.layout.is_shaking(e, pending.then_some(name)).into())?;
+        }
+        [Input::Text("swappingChildren"), Input::Text(name)] => {
+            let s = page.snapshot().ok()?;
+            let instance = unique(&s, name, None, reason)?;
+            let id = s.session.instances().get(instance as usize)?.identity;
+            let swaps = s.display.drawing()?.swaps();
+            w.byte(swaps.iter().any(|swap| swap.id == id.0 && swap.motion.is_some()).into())?;
+        }
         [Input::Text("transitioning")] => {
             let s = page.snapshot().ok()?;
             w.byte((s.layout.has_entrances() || s.display.drawing()?.exits.is_leaving()).into())?;
@@ -331,6 +343,12 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             if query == "tabMarker" {
                 if let Some(marker) = layout.tab_marker() { w.floats(&marker)?; }
             }
+        }
+        [Input::Text("pointerTarget"), Input::Text(name)] => {
+            let at = page.named_instance(name)?;
+            let snapshot = page.snapshot().ok()?;
+            if loom_runtime::controls::field_capture::protected_ancestor(snapshot.session, at as usize) { return None; }
+            w.floats(&snapshot.layout.pointer_target(snapshot.layout.element(at as usize)?)?)?;
         }
         [Input::Text("presentation"), Input::Text(name), Input::Int(total)] => {
             let at = page.named_instance(name)?;
@@ -1264,11 +1282,6 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             }
             w.byte(page.switch_side(id)?.into())?;
         }
-        [Input::Text("hostLayers"), Input::List(layers)] => {
-            let layers = super::host_layers::read(page, layers)?;
-            page.take_host_layers(layers);
-            w.byte(1)?;
-        }
         [Input::Text("watchRow"), way] => {
             let id = row_ways::rows(page, &[way])?.pop()??;
             page.watch_leaving_row(id);
@@ -1625,6 +1638,20 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         [Input::Text("requestSegment"), Input::Int(id), index] => {
             page.request_segment(instance(page, id)?, integer(index)?)?;
         }
+        [Input::Text("glassSegments"), Input::Text(id)] => {
+            let at = page.named_instance(id)?;
+            let snapshot = page.snapshot().ok()?;
+            let scene = snapshot.display.drawing()?;
+            let element = snapshot.layout.element(at as usize)?;
+            let (titles, _) = snapshot.layout.segment_titles(element)?;
+            let glass = scene.glass.iter().filter(|(_, style)| style.lens && scene.allows_lenses());
+            w.u32(glass.clone().count().try_into().ok()?)?;
+            w.byte(u8::from(loom_render::scene_lens::has_segment_size(titles) && glass.into_iter().any(|(range, _)| {
+                scene.commands.get((range.start + range.count) as usize).is_some_and(|command| {
+                    command.element == element && matches!(command.step, loom_runtime::display::Step::Control { kind: Kind::Segments, .. })
+                })
+            })))?;
+        }
         [Input::Text("segmentInteraction"), Input::Text(id)] => {
             let at = page.named_instance(id)? as usize;
             let snapshot = page.snapshot().ok()?;
@@ -1795,8 +1822,8 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 let at = snapshot.layout.mounted_instance(id)?;
                 let item = snapshot.session.instances().get(at as usize)?;
                 if !hosted_editor(item.kind) {
+                    w.u64(id.0)?;
                     w.u32(item.node.0)?;
-                    write_target(snapshot.session, at, &mut w)?;
                 }
             }
         }
@@ -1885,7 +1912,9 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         }
         [Input::Text("heldRow"), Input::Int(instance), slide] => {
             let snapshot = page.snapshot().ok()?;
-            let scroll = snapshot.layout.element(usize::try_from(instance).ok()?)?;
+            let at = if instance == -1 { page.scroll_instance(None)? as usize } else { usize::try_from(instance).ok()? };
+            if loom_runtime::controls::field_capture::protected_ancestor(snapshot.session, at) { return None; }
+            let scroll = snapshot.layout.element(at)?;
             let (id, index, y) = snapshot.layout.held_row_in_view(scroll, number(slide)?)?;
             let index = u32::try_from(index).ok()?;
             w.floats(&[y])?;
@@ -1895,7 +1924,8 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             })).ok()??;
         }
         [Input::Text("holdRow"), Input::Int(instance), key, offset, Input::Bool(once)] => {
-            page.hold_row(Some(u32::try_from(instance).ok()?), Some(key), number(offset)?, once).ok()?;
+            let at = if instance == -1 { page.scroll_instance(None)? } else { u32::try_from(instance).ok()? };
+            page.hold_row(Some(at), Some(key), number(offset)?, once).ok()?;
             w.byte(1)?;
         }
         [Input::Text("releaseRow"), Input::Int(instance)] => {

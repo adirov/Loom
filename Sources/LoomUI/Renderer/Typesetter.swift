@@ -611,7 +611,7 @@ public final class Typesetter: LoomHostLinkMeasurer, LoomSpanTextLayout {
     private(set) var secretTexts: [ObjectIdentifier: SecretText] = [:]
     private var frame = 0
     private var surfaceSession = loom_image_session()
-    var needsSweep: Bool { !waiting.isEmpty || !secrets.isEmpty }
+    var needsSweep: Bool { !waiting.isEmpty || !secrets.isEmpty || surfaceSession != loom_image_session() }
     private var waiting: [ObjectIdentifier: (element: Element, images: Set<String>)] = [:]
 
     public init(palette: Palette, images: Images) {
@@ -711,12 +711,12 @@ public final class Typesetter: LoomHostLinkMeasurer, LoomSpanTextLayout {
     fileprivate func keepStreamLayout(_ layout: StreamLayout, for key: StreamLayoutKey) { streamLayouts[key] = layout }
 
     fileprivate func split(_ spans: [Span], keeps: Bool = true) -> Split {
-        let mark = spans.hashValue
-        if let made = splits[mark]?.first(where: { $0.spans == spans }) { return made }
-        let start = spans.count > 1 ? spans[0].hashValue : nil
+        let mark = keeps ? spans.hashValue : 0
+        if keeps, let made = splits[mark]?.first(where: { $0.spans == spans }) { return made }
+        let start = keeps && spans.count > 1 ? spans[0].hashValue : nil
         let earlier = start.flatMap { starts[$0] ?? olderStarts[$0] }
         let made: Split
-        if let known = olderSplits[mark]?.first(where: { $0.spans == spans }) {
+        if keeps, let known = olderSplits[mark]?.first(where: { $0.spans == spans }) {
             made = known
         } else {
             nextSplitId &+= 1
@@ -1013,17 +1013,25 @@ public final class Typesetter: LoomHostLinkMeasurer, LoomSpanTextLayout {
         }
     }
 
-    package func hostedLinks(_ e: Element, in area: CGRect?) -> [(text: String, target: String, frame: CGRect)]? {
-        guard let hosted = hosted(e) else { return nil }
-        let origin = area.map { HostedText.origin(of: hosted.size, e, in: $0) } ?? hosted.origin(in: e)
-        return hosted.links.compactMap { link in
-            let frame = link.frames.reduce(CGRect.null) { $0.union($1) }
-            return frame.isNull ? nil : (link.text, link.target, frame.offsetBy(dx: origin.x, dy: origin.y))
+    package func hostedParts(_ e: Element, in area: CGRect, actions: Bool) -> [Value] {
+        guard let hosted = hosted(e) else { return [] }
+        let origin = HostedText.origin(of: hosted.size, e, in: area)
+        func part(_ data: [Value], _ frames: [CGRect]) -> Value {
+            let f = frames.reduce(CGRect.null) { $0.union($1) }.offsetBy(dx: origin.x, dy: origin.y)
+            return f.isNull ? .null : .list(data + [f.minX, f.minY, f.width, f.height].map { .double(Double($0)) })
         }
+        if actions { return hosted.actions.map { part([.string($0.label()), .string($0.id), $0.payload], $0.frames) } }
+        return hosted.links.map { part([.string($0.text), .string($0.target)], $0.frames) }.filter { !$0.isNull }
     }
 
     func links(_ e: Element) -> [(text: String, target: String, frame: CGRect)] {
-        if let links = hostedLinks(e, in: nil) { return links }
+        if let hosted = hosted(e) {
+            let origin = hosted.origin(in: e)
+            return hosted.links.compactMap { link in
+                let f = link.frames.reduce(CGRect.null) { $0.union($1) }
+                return f.isNull ? nil : (link.text, link.target, f.offsetBy(dx: origin.x, dy: origin.y))
+            }
+        }
         let text = text(e), content = text.content
         guard content.hasLinks else { return [] }
         var links: [(range: NSRange, target: String)] = []

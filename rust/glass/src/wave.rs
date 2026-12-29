@@ -10,7 +10,8 @@ pub const SHADOW_BLUR: f64 = 6.0;
 pub const SHADOW_DROP: f64 = 2.0;
 pub const RIM_WIDTH: f64 = 1.0;
 
-#[derive(Clone, Debug)]
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug)]
 pub struct WaveRandom {
     state: u64,
 }

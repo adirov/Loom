@@ -878,7 +878,7 @@ impl<'doc> Page<'doc> {
         let result = self.session.show(&mut self.layout, host, size).and_then(|_| self.follow_added_tokens(host, size));
         self.layout.host_kept.clear();
         self.layout.frames_only = false;
-        self.host_changed |= self.layout.stamp() != laid;
+        self.host_changed |= self.layout.stamp()[..2] != laid[..2];
         if let Some((state, held)) = self.interaction.as_mut().zip(held) {
             state.controls.rebind(held, &mut self.session);
             state.revision = None;
@@ -2171,13 +2171,13 @@ impl<'doc> Page<'doc> {
         })
     }
 
-    pub fn is_on_hidden_page(&mut self, instance: u32) -> bool {
+    pub fn is_on_hidden_page(&mut self, instance: u32, keep_pagers: bool) -> bool {
         let mut held = instance;
         let mut next = self.session.instances().get(instance as usize).and_then(|item| item.parent);
         while let Some(at) = next {
             let (Some(owner), Some(page)) = (self.layout.element(at as usize), self.layout.element(held as usize)) else { return false };
             let tree = &mut self.layout.layout.tree;
-            if tree.is_pager(owner) && !tree.page_attached(owner, page) || tree.n(owner).kind == crate::layout::tree::Kind::Fits && tree.chosen(owner) != page {
+            if !keep_pagers && tree.is_pager(owner) && !tree.page_attached(owner, page) || tree.n(owner).kind == crate::layout::tree::Kind::Fits && tree.chosen(owner) != page {
                 return true;
             }
             if !tree.n(owner).kind.transparent() {
@@ -3720,13 +3720,6 @@ impl<'doc> Page<'doc> {
         self.layout.raised_in_scrolls = parts;
     }
 
-    pub fn take_host_layers(&mut self, layers: impl IntoIterator<Item = (crate::identity::InstanceId, Vec<crate::display::HostLayer>)>) {
-        if self.layout.take_host_layers(layers.into_iter().collect()) {
-            self.layout.redraw();
-            self.host_changed = true;
-        }
-    }
-
     pub fn mark_found(&mut self, marks: &[FoundMark]) {
         self.host_changed |= self.layout.mark_found(marks);
     }
@@ -4143,12 +4136,11 @@ impl<'doc> Page<'doc> {
         let changes = props.iter().any(|p| p.key == 36 && p.action.is_some());
         let text = self.layout.content(&self.session, instance)?.0;
         let typing = match &mut interaction.typing {
-            Some(typing) if typing.identity == identity && typing.secure() == secure => {
-                typing.follow(rules, &text).map_err(|_| Error::InvalidReference)?;
-                typing
-            }
+            Some(typing) if typing.identity == identity && typing.secure() == secure => typing,
             slot => slot.insert(Typing::field(identity, &text, multiline, limit, system, secure)),
         };
+        typing.is_search = search;
+        typing.follow(rules, &text).map_err(|_| Error::InvalidReference)?;
         typing.secret = secure || has_secret_name;
         typing.editor.edit.multiline = multiline;
         typing.editor.edit.limit = limit;
@@ -4183,7 +4175,7 @@ impl<'doc> Page<'doc> {
             return Ok(outcome);
         }
         const HOST_BUSY: u32 = 1 << 31;
-        let submits = outcome.returned && node.kind == crate::layout::tree::Kind::TextField as u8
+        let submits = outcome.returned && (search || node.kind == Kind::TextField as u8)
             && props.iter().any(|p| p.key == 35 && p.action.is_some())
             && !access::is_secret(&self.session, instance)?;
         outcome.returned &= !multiline && !submits;
@@ -4202,6 +4194,10 @@ impl<'doc> Page<'doc> {
         let report = saved.as_deref().filter(|_| has_secret_name).map(|typed| secret::Report::typed(&text, typed, edit.is_deleting()).fields());
         let value = [report.as_ref().map_or_else(|| Input::Text(saved.as_deref().unwrap_or_else(|| edit.text())), |fields| Input::Record(fields))];
         let mut events = Vec::new();
+        let kept = (search && !typing.secret).then(|| edit.text());
+        if kept.is_some_and(|kept| kept != text) {
+            self.layout.keep_draft(&self.session, instance, edit.text())?;
+        }
         if let Some(typed) = saved.as_deref() {
             match binding {
                 Some(slot) => {
@@ -4209,7 +4205,7 @@ impl<'doc> Page<'doc> {
                     events.push(Event::Set(slot, Input::Text(typed)));
                 }
                 None => {
-                    if let Some(name) = self.layout.keep_draft(&self.session, instance, typed)? {
+                    if let Some(name) = self.layout.keep_draft(&self.session, instance, kept.unwrap_or(typed))? {
                         outcome.stored = Some((Keeper::Name(name), typed.to_string()));
                     }
                 }
@@ -4758,7 +4754,6 @@ impl<'doc> Page<'doc> {
         self.layout.builds_rows_later = true;
         let environment_changed = std::mem::take(&mut self.pending_environment) || environment_changed;
         let theme_changed = surface.dark != self.surface.dark;
-        let grid_changed = self.revision != 0 && surface.grid != self.surface.grid;
         if self.revision == 0 {
             self.layout.theme = self.session.theme(surface.dark);
         } else if theme_changed || environment_changed {
@@ -4783,9 +4778,6 @@ impl<'doc> Page<'doc> {
                 let root = self.layout.root();
                 self.layout.layout.tree.invalidate_subtree(root);
             }
-        }
-        if grid_changed {
-            self.layout.land_all_motions();
         }
         let moment = Moment {
             now: surface.now,

@@ -1,10 +1,29 @@
-use loom_text_tools::{Kind, Run, Window, clusters, is_space_unit, pairs, pairs_in, window};
+use loom_text_tools::{Kind, Run, Window, clusters, is_space_unit, pairs, pairs_in, unit_window, window};
 use std::ops::Range;
 
 type Place = (usize, usize);
 
 fn units(text: &str) -> Vec<u16> {
     text.encode_utf16().collect()
+}
+
+#[test]
+fn composition_preserves_the_committed_span_even_when_only_attributes_changed() {
+    let same = units("かなかな");
+    assert_eq!(unit_window(&same, &same, Some(1..3)), Window { old: 1..3, new: 1..3 });
+    assert_eq!(unit_window(&same, &same, None), Window { old: 4..4, new: 4..4 });
+    let short = units("かな");
+    assert_eq!(unit_window(&short, &same, Some(0..2)), Window { old: 0..0, new: 0..2 });
+    assert_eq!(unit_window(&same, &short, Some(0..0)), Window { old: 0..2, new: 0..0 });
+}
+
+#[test]
+fn composition_compares_code_units_without_expanding_to_clusters() {
+    let old = units("a\u{301}🙂z");
+    let new = units("a\u{300}🙃z");
+    assert_eq!(unit_window(&old, &new, Some(2..3)), Window { old: 1..4, new: 1..4 });
+    assert_eq!(unit_window(&old, &units("a\u{301}🙃z"), None), Window { old: 3..4, new: 3..4 });
+    assert_eq!(unit_window(&[], &new, None), Window { old: 0..0, new: 0..5 });
 }
 
 fn paired(old: &[u16], new: &[u16]) -> Vec<Place> {

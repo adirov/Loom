@@ -71,7 +71,7 @@ pub(super) fn visible_playback(page: &mut Page<'_>, players: &[Input<'_>], viewp
         Some((at as u32, item.identity.0, *wanted.get(&item.identity.0)?))
     }).collect();
     for (at, key, name) in targets {
-        if !page.is_on_hidden_page(at) && shows_ancestor(page, at, name, viewport, slide) == Some(true) { w.u64(key)?; }
+        if !page.is_on_hidden_page(at, false) && shows_ancestor(page, at, name, viewport, slide) == Some(true) { w.u64(key)?; }
     }
     Some(())
 }
@@ -261,7 +261,10 @@ fn ordered(page: &mut Page<'_>, kinds: &[Input<'_>], controls: bool) -> Option<V
         snapshot.layout.element(at as usize).is_some_and(|e| !snapshot.layout.is_hidden(e))
             && is_slot(&snapshot, at as usize)
     } else { !skip(&snapshot, at as usize) });
-    order.retain(|&at| !page.is_on_hidden_page(at));
+    order.retain(|&at| {
+        let keep = controls && page.snapshot().is_ok_and(|s| s.session.instances()[at as usize].kind == Kind::Media as u8);
+        !page.is_on_hidden_page(at, keep)
+    });
     Some(order)
 }
 
@@ -338,8 +341,18 @@ fn record(page: &mut Page<'_>, at: u32, controls: bool, presented: &[Input<'_>],
     w.byte(item.kind)?; w.put(&item.identity.0.to_le_bytes())?;
     if !controls && item.kind == Kind::TextField as u8 { return Some(()) }
     let mut found = ancestry_within(&page.snapshot().ok()?, at, presented)?;
+    let media = controls && item.kind == Kind::Media as u8;
+    if media && found.clips.iter().any(|clip| clip.kind == 1) {
+        let detached = page.is_on_hidden_page(at as u32, false);
+        let layout = page.snapshot().ok()?.layout;
+        for clip in &mut found.clips {
+            if clip.kind == 1 && layout.element(clip.owner as usize).is_some_and(|e| layout.layout.tree.is_pager(e)) {
+                clip.kind = if detached { 5 } else { 4 };
+            }
+        }
+    }
     let layout = page.snapshot().ok()?.layout;
-    let cube = if controls && item.kind == Kind::Media as u8 && !found.raised && found.scrolls.is_empty() {
+    let cube = if media && !found.raised && found.scrolls.is_empty() {
         layout.cube_container(layout.element(at)?).and_then(|(container, side)| Some((layout.instance(container)?, side)))
     } else {
         None

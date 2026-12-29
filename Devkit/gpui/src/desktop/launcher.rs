@@ -2,7 +2,8 @@ use super::bus;
 use safer_ffi::prelude::*;
 use std::{
     collections::HashMap,
-    sync::{Mutex, MutexGuard, PoisonError},
+    io,
+    sync::{Mutex, MutexGuard, PoisonError, mpsc},
     thread,
 };
 use zbus::{
@@ -34,12 +35,31 @@ fn properties(count: i64) -> HashMap<&'static str, Value<'static>> {
     HashMap::from([("count", Value::from(count)), ("count-visible", Value::from(count > 0))])
 }
 
+fn start<T>(
+    slot: &Mutex<Option<T>>,
+    entry: T,
+    spawn: impl FnOnce(Box<dyn FnOnce() + Send + 'static>) -> io::Result<()>,
+    listen: impl FnOnce() + Send + 'static,
+) -> io::Result<()> {
+    let (ready, gate) = mpsc::sync_channel(1);
+    spawn(Box::new(move || {
+        if gate.recv().is_ok() {
+            listen();
+        }
+    }))?;
+    *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(entry);
+    let _ = ready.send(());
+    Ok(())
+}
+
 fn connect(connection: Connection, restarted: extern "C" fn()) -> zbus::Result<()> {
     let messages = MessageIterator::from(&connection);
     let rule = format!("type='signal',sender='{BUS}',interface='{BUS}',member='NameOwnerChanged',arg0='{LAUNCHER}'");
     DBusProxy::new(&connection)?.add_match_rule(rule.as_str().try_into()?)?;
-    *lock() = Some(connection);
-    thread::Builder::new().name("loom-launcher".into()).spawn(move || {
+    let spawn = |task: Box<dyn FnOnce() + Send + 'static>| {
+        thread::Builder::new().name("loom-launcher".into()).spawn(task).map(|_| ())
+    };
+    start(&LAUNCHERS, connection, spawn, move || {
         for message in messages {
             let Ok(message) = message else { break };
             if started(&message) {
@@ -88,5 +108,58 @@ mod tests {
     fn the_update_has_the_signature_launchers_read() {
         let message = Message::signal(PATH, INTERFACE, "Update").unwrap().build(&("application://telegram.desktop", properties(3))).unwrap();
         assert_eq!(message.header().signature().to_string_no_parens(), "sa{sv}");
+    }
+
+    #[test]
+    fn start_leaves_slot_empty_and_emits_nothing_when_spawn_fails() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+
+        let slot = Mutex::new(None);
+        let emitted = Arc::new(AtomicBool::new(false));
+        let emitted_in = emitted.clone();
+        let result = start(
+            &slot,
+            (),
+            |_| Err(io::Error::new(io::ErrorKind::WouldBlock, "spawn failed")),
+            move || {
+                emitted_in.store(true, Ordering::SeqCst);
+            },
+        );
+        assert!(result.is_err());
+        assert!(slot.lock().unwrap().is_none());
+        assert!(!emitted.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn start_installs_slot_before_reader_emits_any_event() {
+        use std::time::Duration;
+
+        static SLOT: Mutex<Option<()>> = Mutex::new(None);
+        *SLOT.lock().unwrap() = None;
+        let (started_tx, started_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        let result = start(
+            &SLOT,
+            (),
+            |task| {
+                thread::spawn(move || {
+                    started_tx.send(()).unwrap();
+                    task();
+                });
+                started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                thread::sleep(Duration::from_millis(20));
+                Ok(())
+            },
+            move || {
+                let installed = SLOT.lock().unwrap().is_some();
+                done_tx.send((installed, true)).unwrap();
+            },
+        );
+        assert!(result.is_ok());
+        assert_eq!(done_rx.recv_timeout(Duration::from_secs(5)), Ok((true, true)));
+        assert!(SLOT.lock().unwrap().is_some());
     }
 }

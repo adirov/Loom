@@ -3,10 +3,31 @@
 
 #include "loom_bridge.h"
 
+const char *_Nullable loom_editor_command(bool mac, bool windows, uint16_t code, uint8_t letter, uint32_t flags);
+const char *_Nullable loom_field_key_name(const char *_Nonnull selector, size_t length);
+
 intptr_t loom_text_glyph_count(const uint8_t *_Nonnull text, size_t length);
 uint32_t loom_text_links(const uint16_t *_Nonnull text, size_t length, uint32_t *_Nonnull answer, size_t count);
 size_t loom_text_link_batch(const uint16_t *_Nonnull text, size_t length, size_t start, void *_Nonnull answer, size_t count);
 bool loom_text_has_complete_link_tail(const uint16_t *_Nonnull text, size_t length, size_t start, size_t end);
+
+typedef struct { bool copy, move, generic; } LoomDropOffer;
+typedef struct { bool copy, move, remove; } LoomDragOffer;
+typedef struct {
+    size_t destination, source, start, length;
+    bool grouped, erase, restore, finished, accepted;
+} LoomDropTransfer;
+LoomDropOffer loom_drop_local(uint32_t flags);
+LoomDragOffer loom_drag_offer(bool within, bool editable);
+uint8_t loom_drop_action(bool copy, bool move, bool generic, bool same);
+bool loom_drop_inside(size_t index, intptr_t start, size_t count);
+intptr_t loom_drop_target(size_t index, intptr_t start, size_t count, bool same);
+bool loom_drop_removed(intptr_t start, size_t count, bool moved, size_t length);
+size_t loom_drop_after(size_t index, size_t start, size_t count);
+intptr_t loom_drop_follow(size_t start, size_t count, size_t location, size_t length, intptr_t delta);
+LoomDropTransfer loom_drop_begin(size_t index, intptr_t start, size_t count, bool moving, size_t length);
+LoomDropTransfer loom_drop_reply(LoomDropTransfer step, bool accepted);
+bool loom_text_service(bool sends, bool send_ok, bool returns, bool return_ok, bool selected, bool editable);
 
 typedef struct { size_t left, top, width, height, bytes; } LoomTextMask;
 LoomTextMask loom_text_mask(uint8_t *_Nonnull data, size_t length, size_t width, size_t height, size_t stride, bool colored);
@@ -73,9 +94,28 @@ size_t loom_text_piece_spans(const LoomPieceGlyph *_Nonnull glyphs, size_t count
 typedef struct { double x, y, width, height; } LoomPieceClip;
 LoomPieceClip loom_text_piece_clip(double left, double right, double edge, double origin, double scale, double offset, double inverse, bool underline, double y, double height);
 
+typedef struct {
+    uint64_t action, discarded;
+    size_t level;
+    bool applying, undo, redo;
+} LoomHistoryState;
+size_t loom_history_limit(void);
+uint64_t loom_history_owner(void);
+uint64_t loom_history_new(void);
+bool loom_history_continues(uint8_t kind, uint8_t prior, intptr_t end, size_t start, size_t length, bool empty);
+LoomHistoryState loom_history_group(uint64_t id, bool begin);
+LoomHistoryState loom_history_add(uint64_t id, uint64_t owner, uint64_t action);
+LoomHistoryState loom_history_remove(uint64_t id, uint64_t owner);
+LoomHistoryState loom_history_start(uint64_t id, bool undo);
+LoomHistoryState loom_history_next(uint64_t id);
+uint64_t loom_history_discarded(uint64_t id);
+
 typedef struct { size_t old_start, old_end, new_start, new_end; } LoomTextWindow;
 
 LoomTextWindow loom_text_window(const uint16_t *_Nonnull old, size_t old_count, const uint16_t *_Nonnull next, size_t new_count, bool spaces);
+LoomTextWindow loom_text_commit_window(const uint16_t *_Nonnull old, size_t old_count, const uint16_t *_Nonnull next, size_t new_count, size_t start, size_t length);
+LoomTextWindow loom_text_mark_ranges(size_t total, intptr_t start, intptr_t length, size_t fallback, size_t count,
+                                    size_t inserted, intptr_t clause, intptr_t span);
 uint32_t loom_text_pairs(const uint16_t *_Nonnull old, size_t old_count, const uint16_t *_Nonnull next, size_t new_count, LoomTextWindow window, bool whole, uint32_t *_Nonnull matches, size_t count);
 
 typedef struct {

@@ -1,15 +1,17 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 
 extension LoomTextEditor {
+    func markRanges(_ requested: NSRange, inserting count: Int, selecting clause: NSRange) -> (NSRange, NSRange) {
+        let fallback = markedRange.location == NSNotFound ? selection : markedRange
+        let r = loom_text_mark_ranges(length, requested.location, requested.length, fallback.location, fallback.length, count, clause.location, clause.length)
+        return (NSRange(r.old_start..<r.old_end), NSRange(r.new_start..<r.new_end))
+    }
+
     public func mark(_ text: String, selecting selectedRange: NSRange, replacing replacementRange: NSRange) {
         guard isEditable, allowsInputChanges?() != false else { return }
-        let range: NSRange
-        if replacementRange.location != NSNotFound {
-            range = clamp(replacementRange)
-        } else {
-            range = markedRange.location != NSNotFound ? markedRange : selection
-        }
+        let (range, clause) = markRanges(replacementRange, inserting: text.utf16.count, selecting: selectedRange)
         if text.isEmpty {
             if composition != nil {
                 cancelComposition()
@@ -27,11 +29,10 @@ extension LoomTextEditor {
         let marked = NSAttributedString(string: text, attributes: composition?.attributes ?? typingAttributes)
         mutateText { lines.replace(range, with: marked) }
         markedRange = NSRange(location: range.location, length: marked.length)
-        let location = selectedRange.location == NSNotFound ? marked.length : min(max(0, selectedRange.location), marked.length)
-        let length = min(max(0, selectedRange.length), marked.length - location)
-        anchor = markedRange.location + location
-        head = anchor + length
-        applyMarkedPresentation(clause: NSRange(location: anchor, length: length))
+        (anchor, head) = (clause.location, NSMaxRange(clause))
+        lines.clearUnderlines()
+        lines.underline(markedRange, .marked)
+        if clause.length > 0 { lines.underline(clause, .clause) }
         textDidChange()
         selectionDidChange()
     }
@@ -64,22 +65,14 @@ extension LoomTextEditor {
         composition = nil
         markedRange = NSRange(location: NSNotFound, length: 0)
         lines.clearUnderlines()
-        let final = characters
-        let initial = original.text.string as NSString
-        var prefix = 0
-        let shortest = min(final.length, initial.length)
         let mark = original.singleRange ? committed : nil
-        let prefixLimit = min(shortest, mark?.location ?? shortest)
-        while prefix < prefixLimit, final.character(at: prefix) == initial.character(at: prefix) { prefix += 1 }
-        var suffix = 0
-        let suffixLimit = min(shortest - prefix, mark.map { final.length - NSMaxRange($0) } ?? shortest)
-        while suffix < suffixLimit, final.character(at: final.length - 1 - suffix) == initial.character(at: initial.length - 1 - suffix) { suffix += 1 }
-        let changed = NSRange(location: prefix, length: final.length - prefix - suffix)
-        let replaced = original.text.attributedSubstring(from: NSRange(location: prefix, length: initial.length - prefix - suffix))
+        let old = Array(original.text.string.utf16), new = Array(lines.text.string.utf16)
+        let w = loom_text_commit_window(old, old.count, new, new.count, mark?.location ?? NSNotFound, mark?.length ?? 0)
+        let removed = NSRange(w.old_start..<w.old_end), changed = NSRange(w.new_start..<w.new_end)
+        let replaced = original.text.attributedSubstring(from: removed)
         let replacement = lines.text.attributedSubstring(from: changed)
         let hasChanges = !replaced.isEqual(to: replacement)
         if hasChanges, let shouldChangeText {
-            let removed = NSRange(location: prefix, length: replaced.length)
             let composed = (anchor, head)
             mutateText { lines.replace(changed, with: replaced) }
             anchor = original.selection.location
@@ -119,13 +112,6 @@ extension LoomTextEditor {
         head = NSMaxRange(original.selection)
         textDidChange()
         selectionDidChange()
-    }
-
-    func applyMarkedPresentation(clause: NSRange) {
-        lines.clearUnderlines()
-        guard markedRange.location != NSNotFound, markedRange.length > 0 else { return }
-        lines.underline(markedRange, .marked)
-        if clause.length > 0 { lines.underline(clause, .clause) }
     }
 
     func processEdit(range: NSRange, delta: Int, characters charactersChanged: Bool, attributes: Bool, report: () -> Void = {}) {

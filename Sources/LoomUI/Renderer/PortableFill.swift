@@ -1,6 +1,68 @@
+import CLoomHost
 import Foundation
 import LoomCore
 @_spi(LoomDesktop) import LoomUI
+
+final class GlyphAtlas: Equatable {
+    let cells = LoomShaderAtlas()
+    let texture: InstanceTexture
+
+    init?(_ image: LoomGlyphImage, glyphs: [String], cache: OpaquePointer) {
+        guard image.count > 0 else { return nil }
+        var entries = [LoomHostGlyphCell](repeating: .init(), count: image.count)
+        var bgra = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        guard loom_atlases_copy(cache, &entries, entries.count, &bgra, bgra.count),
+              let texture = InstanceTexture(width: image.width, height: image.height, bgra: bgra) else { return nil }
+        self.texture = texture
+        for item in entries {
+            let cell = LoomAtlasCell(uv: [item.x, item.y, item.w, item.h], size: (item.width, item.height), offset: (item.dx, item.dy))
+            cells.glyphCells[glyphs[item.index]] = cell
+            cells.orderedCells.append(cell)
+        }
+    }
+
+    static func == (a: GlyphAtlas, b: GlyphAtlas) -> Bool { a === b }
+}
+
+final class GlyphAtlases {
+    private struct Key: Hashable {
+        let glyphs: [String]
+        let face: Face
+        let outline: Bool
+        let scale: CGFloat
+    }
+
+    private let cache: OpaquePointer?
+    private var textures: [Key: (slot: UInt64, atlas: GlyphAtlas?)] = [:]
+    var made: Int { cache.map { loom_atlases_made($0) } ?? 0 }
+    var pixels: Int { cache.map { loom_atlases_pixels($0) } ?? 0 }
+
+    init(mostPixels: Int = 2 * 1_048_576) { cache = loom_atlases_open(max(0, mostPixels)) }
+    deinit { if let cache { loom_atlases_close(cache) } }
+
+    func atlas(_ spec: LoomGlyphAtlasSpec, scale: CGFloat, in painter: Painter) -> GlyphAtlas? {
+        atlas(spec, face: painter.palette.face(spec.font), scale: scale, shaper: painter.type.shaper, turn: painter.turn)
+    }
+
+    func atlas(_ spec: LoomGlyphAtlasSpec, face: Face, scale: CGFloat, shaper: HostTextShaper, turn: Int) -> GlyphAtlas? {
+        guard let cache, scale.isFinite else { return nil }
+        let key = Key(glyphs: spec.glyphs, face: face, outline: spec.outline, scale: scale)
+        let known = textures[key], slot = known?.slot ?? 0
+        guard loom_atlases_request(cache, slot, Int64(turn)) else { return known?.atlas }
+        let image = shaper.withFonts(for: face) {
+            let metrics = shaper.metrics(face)
+            return loom_atlases_make(cache, slot, Int64(turn), HostTextShaper.plain(spec.glyphs.joined()),
+                                     spec.glyphs.map { UInt32($0.utf8.count) }, spec.glyphs.count,
+                                     face.family, Float(face.size), Float(face.weight), face.flags,
+                                     metrics.ascent, metrics.descent, Double(scale), spec.outline)
+        }
+        guard image.slot != 0 else { return nil }
+        if image.evicted != 0 { textures = textures.filter { $0.value.slot & image.evicted == 0 } }
+        let atlas = GlyphAtlas(image, glyphs: spec.glyphs, cache: cache)
+        textures[key] = (image.slot, atlas)
+        return atlas
+    }
+}
 
 final class PortableFills {
     static let movingSide = 1024.0

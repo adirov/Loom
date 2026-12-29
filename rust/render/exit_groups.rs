@@ -967,10 +967,7 @@ pub(super) fn walk(
     mut draw: impl FnMut(&mut Batch<'_>, Range<usize>) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let ghosts = batch.previous;
-    if batch.hosted_depth != 0
-        || (scene.exits.sources.is_empty()
-            && ghosts.is_none_or(|_| scene.exits.samples.is_empty()))
-    {
+    if scene.exits.sources.is_empty() && ghosts.is_none_or(|_| scene.exits.samples.is_empty()) {
         let outer = batch.scope.take();
         let drawn = draw(batch, scope);
         batch.scope = outer;
@@ -1060,7 +1057,7 @@ fn sliced<Draw: FnMut(&mut Batch<'_>, Range<usize>) -> Result<(), Error>>(
         }
     }
     batch.keeps_wholes = keeps_wholes;
-    if !batch.exit_space.straight() {
+    if batch.exit_space.inverse().is_none() {
         return Ok(());
     }
     let boundary = |cut: usize| cuts.binary_search(&cut).ok().and_then(|at| boundaries.get(at)).ok_or(Error::Group);
@@ -2369,7 +2366,7 @@ fn end_fade(start: usize, mix: Option<(u8, bool)>, opacity: f32) -> bool {
 }
 
 fn placed(from: Affine, pose: Pose, [x, y]: [f64; 2], to: Affine) -> Affine {
-    let inner = Affine { a: 1. / from.a, d: 1. / from.d, tx: -from.tx / from.a, ty: -from.ty / from.d, ..Affine::IDENTITY };
+    let inner = from.inverse().unwrap_or(Affine::IDENTITY);
     let pose = Affine {
         a: pose.scale,
         d: pose.scale,

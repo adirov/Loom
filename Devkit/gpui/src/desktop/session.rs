@@ -226,8 +226,22 @@ impl State {
         if before == after {
             return Vec::new();
         }
-        let (stopped, started) = (before.map(|_| Outcome::Running(service, false)), after.map(|_| Outcome::Running(service, true)));
-        stopped.into_iter().chain(started).collect()
+        let mut outcomes = Vec::new();
+        if before.is_some() {
+            outcomes.push(Outcome::Running(service, false));
+            self.pending.retain(|_, call| {
+                if call.request.service() == service {
+                    outcomes.push(Outcome::Answered(call.id, UNKNOWN, UNKNOWN));
+                    false
+                } else {
+                    true
+                }
+            });
+        }
+        if after.is_some() {
+            outcomes.push(Outcome::Running(service, true));
+        }
+        outcomes
     }
 
     fn lost(self) -> Vec<Outcome> {
@@ -578,6 +592,75 @@ mod tests {
             Ok(())
         }));
         assert!(!sent);
+        assert!(state.pending.is_empty());
+    }
+
+    #[test]
+    fn a_service_change_answers_only_its_pending_calls() {
+        let mut state = connected();
+        let login_read = state.begin(1, Request::Read(Service::Login)).unwrap();
+        let delay_sleep = state.begin(2, Request::DelaySleep).unwrap();
+        let saver_read = state.begin(3, Request::Read(Service::ScreenSaver)).unwrap();
+        let display_read = state.begin(4, Request::Read(Service::Display)).unwrap();
+
+        let stopped = change_owner(&mut state, BUS, LOGIND, "");
+        assert_eq!(stopped.first(), Some(&Outcome::Running(Service::Login, false)));
+        let mut answered = stopped[1..]
+            .iter()
+            .map(|outcome| match outcome {
+                Outcome::Answered(id, first, second) => (*id, *first, *second),
+                other => panic!("unexpected outcome: {other:?}"),
+            })
+            .collect::<Vec<_>>();
+        answered.sort_unstable();
+        assert_eq!(answered, [(1, UNKNOWN, UNKNOWN), (2, UNKNOWN, UNKNOWN)]);
+        assert_eq!(reply(&mut state, OWNER, &login_read, &HashMap::<&str, Value>::new()), []);
+        assert_eq!(refuse(&mut state, BUS, &delay_sleep), []);
+        assert_eq!(state.pending.len(), 2);
+
+        let restarted = change_owner(&mut state, BUS, MUTTER, STRANGER);
+        assert_eq!(
+            restarted,
+            [Outcome::Running(Service::Display, false), Outcome::Answered(4, UNKNOWN, UNKNOWN), Outcome::Running(Service::Display, true)]
+        );
+        assert_eq!(reply(&mut state, OWNER, &display_read, &Value::I32(1)), []);
+        assert_eq!(state.pending.keys().copied().collect::<Vec<_>>(), [saver_read.primary_header().serial_num()]);
+
+        let next_display = state.begin(5, Request::Read(Service::Display)).unwrap();
+        assert_eq!(next_display.header().destination().unwrap().to_string(), STRANGER);
+        assert_eq!(reply(&mut state, OWNER, &saver_read, &true), [Outcome::Answered(3, 1, UNKNOWN)]);
+        assert_eq!(reply(&mut state, STRANGER, &next_display, &Value::I32(2)), [Outcome::Answered(5, 2, UNKNOWN)]);
+        assert!(state.pending.is_empty());
+    }
+
+    #[test]
+    fn a_screen_saver_switch_answers_only_its_old_owner_calls() {
+        let mut state = connected();
+        let common = state.begin(1, Request::Read(Service::ScreenSaver)).unwrap();
+        assert_eq!(
+            change_owner(&mut state, BUS, GNOME_SAVER, STRANGER),
+            [
+                Outcome::Running(Service::ScreenSaver, false),
+                Outcome::Answered(1, UNKNOWN, UNKNOWN),
+                Outcome::Running(Service::ScreenSaver, true),
+            ]
+        );
+        assert_eq!(reply(&mut state, OWNER, &common, &true), []);
+        assert!(state.pending.is_empty());
+
+        let gnome = state.begin(2, Request::Read(Service::ScreenSaver)).unwrap();
+        assert_eq!(change_owner(&mut state, BUS, COMMON_SAVER, ""), []);
+        assert_eq!(state.pending.keys().copied().collect::<Vec<_>>(), [gnome.primary_header().serial_num()]);
+        assert_eq!(change_owner(&mut state, BUS, COMMON_SAVER, OWNER), []);
+        assert_eq!(
+            change_owner(&mut state, BUS, GNOME_SAVER, ""),
+            [
+                Outcome::Running(Service::ScreenSaver, false),
+                Outcome::Answered(2, UNKNOWN, UNKNOWN),
+                Outcome::Running(Service::ScreenSaver, true),
+            ]
+        );
+        assert_eq!(reply(&mut state, STRANGER, &gnome, &true), []);
         assert!(state.pending.is_empty());
     }
 }

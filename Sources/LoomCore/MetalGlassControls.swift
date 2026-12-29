@@ -1,4 +1,6 @@
+import CLoomBridge
 import Foundation
+import LoomBridge
 import LoomGeometry
 
 public struct MetalGlassSpring: Hashable, Sendable {
@@ -701,46 +703,6 @@ public final class MetalGlassSegmentedLens {
         }
     }
 
-    public var frameGrid: FrameGrid? {
-        didSet {
-            guard let g = frameGrid, g.live else { return }
-            platter.follow(g)
-            for i in hoverChanges.indices { hoverChanges[i].t = hoverTime(hoverChanges[i].receipt) }
-            guard pending.contains(where: { $0.frame != nil }) else { return }
-            for i in pending.indices {
-                if let f = pending[i].frame { pending[i].t = startTarget(g, after: f.receipt, frames: f.count, stall: f.stall) + f.offset }
-            }
-            sortPending()
-        }
-    }
-
-    struct FrameStart {
-        var receipt: Double
-        var count: Int
-        var offset = 0.0
-        var stall = 0
-    }
-
-    func sortPending() {
-        pending.sort { $0.t != $1.t ? $0.t < $1.t : $0.seq < $1.seq }
-    }
-
-    func dragStart(_ t: Double) -> Double {
-        guard let g = frameGrid, g.live else { return t }
-        return g.lastTarget(notAfter: t) ?? t
-    }
-
-    public var countsDeliveredFrames = true
-
-    func startTarget(_ g: FrameGrid, after t: Double, frames n: Int, stall: Int = 0) -> Double {
-        let shown = g.target(after: t, frames: n + stall)
-        return countsDeliveredFrames ? max(shown, g.deliveredTarget(after: t, frames: n)) : shown
-    }
-
-    func transactionTime(_ t: Double, frames n: Int, stall: Int = 0, fallback: Double) -> Double {
-        frameGrid.map { startTarget($0, after: t, frames: n, stall: stall) } ?? (t + fallback)
-    }
-
     public struct State: Sendable {
         public var rect: CGRect
         public var p: Double
@@ -763,399 +725,160 @@ public final class MetalGlassSegmentedLens {
         }
     }
 
+    private let model: LoomBridgeObject
     public private(set) var layout: MetalGlassSegmentedLayout
-    public private(set) var selected: Int
-    public var latency = Latency()
-    public var clockQuantum = 1.0 / 300
+    public var selected: Int { model.use(loom_glass_lens_status).selected }
+    public var pressing: Bool { model.use(loom_glass_lens_status).pressing }
+    public var releasedSelection: Int? {
+        let released = model.use(loom_glass_lens_status).released
+        return released < 0 ? nil : released
+    }
+    var pressTxTime: Double { model.use(loom_glass_lens_status).press_time }
     public var onSelectionChange: ((Int) -> Void)?
+    public var platterPresentationLead: Double { frameGrid?.period ?? 1.0 / 160 }
 
-    var x: MetalGlassSpringValue, w: MetalGlassSpringValue, h: MetalGlassSpringValue, p: MetalGlassSpringValue
-    var cy: Double
-    var platter: MetalGlassPress
-    var pending: [(t: Double, seq: Int, frame: FrameStart?, apply: (MetalGlassSegmentedLens, Double) -> Void)] = []
-    var seq = 0
-    var releaseSeq = 0
-    public private(set) var pressing = false
-    public private(set) var releasedSelection: Int?
-    var pressSeg = 0
-    var pressX = 0.0
-    var pressTxTime = -Double.infinity
-    var pressSpring = MetalGlassSpring.lift
-    var dragging = false
-    var dragOffset = 0.0
-    var morphed = false
-    var trackWidth = 0.0
-    var lastDrag: (t: Double, c: Double)?
-    var pillDoubled: Bool { pressDoubled || pillStuck || (hoverSeg != nil && hoverSeg == selected) }
-    var pressDoubled = false
-    var pillStuck = false
-    var hoverSeg: Int?
-    var hoverTarget: Int?
-    var hoverChanges: [(t: Double, receipt: Double, seg: Int?)] = []
-    public var hoverFrames = 1
-    public var pillStaysAfterFlexDrop = true
-    var clonesGrouped = false
-    var stretch = MetalGlassLensStretch()
-    public var stretchEnabled = true
-    var stallTargets: [Double] = []
-    public var settleEpsilon = 0.265
-    public var sizeSettleEpsilon: Double?
-    public var liftSettleEpsilon = 0.28
-
-    var pressSlot = CGRect(x: 0, y: 0, width: 1, height: 1)
-
-    func stepStretch(to t: Double) {
-        stretch.step(to: t, grid: frameGrid) { s in self.x.direct ? self.x.value(at: s) : nil }
+    public var frameGrid: FrameGrid? {
+        didSet {
+            model.use { id in
+                guard let g = frameGrid else { return loom_glass_lens_clear_grid(id) }
+                let grid = LoomLensGrid(origin: g.origin, period: g.period, callback_window: g.callbackWindow,
+                                        start_offset: g.startOffset, live: g.live)
+                loom_glass_lens_grid(id, grid, g.known, g.known.count, g.linkTimes, g.linkTimes.count)
+            }
+        }
     }
 
-    func startStretch(at t: Double) {
-        guard stretchEnabled, !stretch.active else { return }
-        stretch.start(at: t, position: x.value(at: t), slot: pressSlot, grid: frameGrid)
+    public var latency = Latency() {
+        didSet {
+            let l = latency
+            let value = LoomLensLatency(
+                press: l.press, release_in_flight: l.releaseInFlight, release_settled: l.releaseSettled,
+                release_settled_other: l.releaseSettledOther, release_after_drag: l.releaseAfterDrag, drag: l.drag,
+                animated_selection: l.animatedSelection, animated_selection_frames: Int64(l.animatedSelectionFrames),
+                selection_jump: l.selectionJump, press_frames: Int64(l.pressFrames), release_in_flight_frames: Int64(l.releaseInFlightFrames),
+                release_idle_frames: Int64(l.releaseIdleFrames), release_running_frames: Int64(l.releaseRunningFrames),
+                release_after_drag_frames: Int64(l.releaseAfterDragFrames), release_stall_frames: Int64(l.releaseStallFrames),
+                press_settle_epsilon: l.pressSettleEpsilon, press_animation_end_lift: l.pressAnimationEndLift,
+                press_animation_end_move: l.pressAnimationEndMove, press_animation_end_wide_move: l.pressAnimationEndWideMove,
+                wide_width_change: l.wideWidthChange)
+            model.use { loom_glass_lens_latency($0, value) }
+        }
+    }
+
+    public var countsDeliveredFrames = true { didSet { configure() } }
+    public var clockQuantum = 1.0 / 300 { didSet { configure() } }
+    public var hoverFrames = 1 { didSet { configure() } }
+    public var pillStaysAfterFlexDrop = true { didSet { configure() } }
+    public var stretchEnabled = true { didSet { configure() } }
+    public var settleEpsilon = 0.265 { didSet { configure() } }
+    public var sizeSettleEpsilon: Double? { didSet { configure() } }
+    public var liftSettleEpsilon = 0.28 { didSet { configure() } }
+
+    private func configure() {
+        let options = LoomLensOptions(quantum: clockQuantum, settle: settleEpsilon, size_settle: sizeSettleEpsilon ?? 0,
+                                      lift_settle: liftSettleEpsilon, hover_frames: Int64(hoverFrames), has_size_settle: sizeSettleEpsilon != nil,
+                                      counts_delivered: countsDeliveredFrames, stays_after_drop: pillStaysAfterFlexDrop, stretch: stretchEnabled)
+        model.use { loom_glass_lens_configure($0, options) }
     }
 
     public init(layout: MetalGlassSegmentedLayout, selected: Int = 0) {
         self.layout = layout
-        let s = max(0, min(selected, layout.count - 1))
-        self.selected = s
-        let r = layout.pillFrames.isEmpty ? .zero : layout.pillFrames[s]
-        x = MetalGlassSpringValue(r.minX)
-        w = MetalGlassSpringValue(r.width)
-        h = MetalGlassSpringValue(r.height)
-        p = MetalGlassSpringValue(0)
-        cy = r.midY
-        platter = MetalGlassSegmentedLens.makePlatter(layout)
-    }
-
-    static func makePlatter(_ l: MetalGlassSegmentedLayout) -> MetalGlassPress {
-        let w = l.controlSize.width
-        let gw = MetalGlassPress.glowLevels(width: w)
-        var platter = MetalGlassPress(pressedScale: MetalGlassPress.pressedScale(width: w, height: l.size.height),
-                                      glowLevel: gw.little, bigGlowLevel: gw.big, pressSpring: .flex(width: w), releaseSpring: .flex(width: w))
-        platter.glowBaseSize = min(90, 1.5 * l.size.height)
-        platter.releaseCutoff = MetalGlassPress.releaseCutoff(width: w)
-        return platter
-    }
-
-    public var platterPresentationLead: Double { frameGrid?.period ?? 1.0 / 160 }
-
-    func schedule(_ t: Double, frame: FrameStart? = nil, _ f: @escaping (MetalGlassSegmentedLens, Double) -> Void) {
-        seq += 1
-        pending.append((t, seq, frame, f))
-        sortPending()
-    }
-
-    @discardableResult
-    public func pointerMoved(x px: Double, time t: Double) -> Bool {
-        advance(to: t)
-        return setHover(layout.count > 0 && px >= 0 && px <= layout.controlSize.width ? layout.segment(atX: px) : nil, time: t)
-    }
-
-    @discardableResult
-    public func pointerExited(time t: Double) -> Bool {
-        advance(to: t)
-        return setHover(nil, time: t)
-    }
-
-    func setHover(_ seg: Int?, time t: Double) -> Bool {
-        guard seg != hoverTarget else { return false }
-        hoverTarget = seg
-        hoverChanges.append((hoverTime(t), t, seg))
-        return true
-    }
-
-    func hoverTime(_ t: Double) -> Double {
-        max(t, frameGrid.map { $0.target(after: t, frames: hoverFrames) - $0.period - 1e-4 } ?? (t + Double(hoverFrames) / 160))
-    }
-
-    func advance(to t: Double) {
-        while let first = hoverChanges.first, first.t <= t {
-            hoverChanges.removeFirst()
-            hoverSeg = first.seg
-        }
-        while let first = pending.first, first.t <= t {
-            pending.removeFirst()
-            stepStretch(to: first.t)
-            first.apply(self, first.t)
-        }
-    }
-
-    func finishRelease() {
-        guard let release = pending.first(where: { $0.seq == releaseSeq }) else { return }
-        advance(to: release.t)
-    }
-
-    func retargetRect(_ r: CGRect, spring s: MetalGlassSpring, at t: Double) {
-        x.retarget(r.minX, spring: s, at: t, quantum: clockQuantum)
-        w.retarget(r.width, spring: s, at: t, quantum: clockQuantum)
-        h.retarget(r.height, spring: s, at: t, quantum: clockQuantum)
-        guard settleEpsilon > 0 else { return }
-        let ex = s != .move ? liftSettleEpsilon : settleEpsilon
-        let sizeEpsilon = sizeSettleEpsilon ?? 2 * ex
-        x.end(after: x.settleTime(eps: ex))
-        let size = max(w.settleTime(eps: sizeEpsilon), h.settleTime(eps: sizeEpsilon))
-        w.end(after: size)
-        h.end(after: size)
-    }
-
-    public func mouseDown(x px: Double, y py: Double = 0, time t: Double) {
-        advance(to: t)
-        guard layout.count > 0 else { return }
-        finishRelease()
-        let seg = layout.segment(atX: px)
-        pressing = true
-        pressSeg = seg
-        pressX = px
-        dragging = false
-        morphed = false
-        lastDrag = nil
-        clonesGrouped = false
-        stretch.stop()
-        platter.frameGrid = frameGrid
-        platter.press(at: CGPoint(x: px, y: py), time: t)
-        let sel = selected
-        let target = layout.lifted(layout.pressedFrame(seg, selected: sel))
-        let spring: MetalGlassSpring = seg == sel ? .lift : .move
-        trackWidth = target.width
-        pressSlot = layout.slotFrame(seg).offsetBy(dx: -target.minX, dy: 0)
-        if seg == sel {
-            let tr = frameGrid.map { $0.target(after: t, frames: 0) - $0.period } ?? (t - 0.0006)
-            let offset = -(frameGrid?.period ?? 0) - 1e-4
-            schedule(tr - 1e-4, frame: FrameStart(receipt: t, count: 0, offset: offset)) { m, _ in m.pressDoubled = true }
-        }
-        pressSpring = spring
-        schedule(transactionTime(t, frames: latency.pressFrames, fallback: latency.press), frame: FrameStart(receipt: t, count: latency.pressFrames)) { m, ts in
-            m.retargetRect(target, spring: spring, at: ts)
-            m.p.retarget(1, spring: spring, at: ts, quantum: m.clockQuantum)
-            m.pressTxTime = ts
-        }
-    }
-
-    public func mouseDragged(x px: Double, y py: Double = 0, time t: Double) {
-        advance(to: t)
-        guard pressing else { return }
-        if hoverTarget != nil { pointerMoved(x: px, time: t) }
-        platter.drag(to: CGPoint(x: px, y: py), time: t)
-        let cw = layout.controlSize.width
-        if !dragging {
-            dragging = true
-            let lens = layout.lifted(layout.pressedFrame(pressSeg, selected: selected))
-            dragOffset = lens.midX - pressX
-        }
-        let ts = t + latency.drag
-        let tw = trackWidth
-        schedule(ts) { m, _ in m.clonesGrouped = true }
-        if px > cw + 10 || px < -10 {
-            if !morphed {
-                morphed = true
-                let end = px > cw ? layout.count - 1 : 0
-                let target = layout.lifted(layout.pressedFrame(end, selected: selected))
-                schedule(ts) { m, tt in
-                    m.startStretch(at: tt)
-                    m.retargetRect(target, spring: .move, at: m.dragStart(tt))
-                }
-            }
-            return
-        }
-        let wasMorphed = morphed
-        morphed = false
-        var c = (px * 2).rounded() / 2 + dragOffset
-        let lo = layout.lifted(layout.pressedFrame(0, selected: selected)).minX
-        let hi = layout.lifted(layout.pressedFrame(layout.count - 1, selected: selected)).maxX
-        let cmin = lo + tw / 2, cmax = max(cmin, hi - tw / 2)
-        c = min(max(c, cmin), cmax)
-        let v: Double
-        if let ld = lastDrag, t > ld.t { v = (c - ld.c) / (t - ld.t) } else { v = 0 }
-        lastDrag = (t, c)
-        let cc = c
-        schedule(ts) { m, tt in
-            if wasMorphed { m.w.retarget(tw, spring: .move, at: m.dragStart(tt), quantum: m.clockQuantum) }
-            let wn = m.w.value(at: tt)
-            m.startStretch(at: tt)
-            m.x.set(cc - wn / 2, velocity: v, at: tt)
-        }
-    }
-
-    public func mouseUp(x px: Double, y py: Double = 0, time t: Double) {
-        advance(to: t)
-        guard pressing else { return }
-        if hoverTarget != nil { pointerMoved(x: px, time: t) }
-        pressing = false
-        platter.frameGrid = frameGrid
-        platter.endPress(at: CGPoint(x: px, y: py), time: t)
-        let flexDropped = platter.droppedOnRelease && pillStaysAfterFlexDrop && hoverTarget != nil
-        let newSel: Int
-        let spring: MetalGlassSpring
-        let txAt: Double
-        let frames: Int
-        var stall = latency.releaseStallFrames
-        var inFlight = false
-        let wasDragging = dragging
-        defer {
-            if let g = frameGrid {
-                stallTargets.removeAll { $0 < t - 1 }
-                if inFlight || wasDragging { stallTargets.append(g.target(after: t, frames: 2)) }
-                else { stallTargets += [g.target(after: t, frames: 1), g.target(after: t, frames: 2)] }
-            }
-        }
-        if dragging {
-            let c = lastDrag?.c ?? px
-            newSel = morphed ? (px > layout.controlSize.width ? layout.count - 1 : 0) : layout.segment(atX: c)
-            spring = .move
-            frames = latency.releaseAfterDragFrames
-            txAt = transactionTime(t, frames: frames, stall: stall, fallback: latency.releaseAfterDrag)
-        } else {
-            newSel = pressSeg
-            spring = .drop
-            let age = t - (pending.isEmpty ? pressTxTime : transactionTime(t, frames: latency.pressFrames, fallback: latency.press))
-            let pEnd = pressSpring.settleTime(d0: -1, v0: 0, eps: latency.pressSettleEpsilon)
-            let wide = abs(layout.pillFrames[pressSeg].width - layout.pillFrames[selected].width) > latency.wideWidthChange
-            let animEnd = pressSpring == .lift ? latency.pressAnimationEndLift : (wide ? latency.pressAnimationEndWideMove : latency.pressAnimationEndMove)
-            if age < pEnd {
-                inFlight = true
-                frames = latency.releaseInFlightFrames
-                stall = 0
-                txAt = transactionTime(t, frames: frames, fallback: latency.releaseInFlight)
-            } else if age < animEnd {
-                frames = latency.releaseRunningFrames
-                txAt = transactionTime(t, frames: frames, stall: stall, fallback: latency.releaseSettledOther)
-            } else {
-                frames = latency.releaseIdleFrames
-                txAt = transactionTime(t, frames: frames, stall: stall, fallback: latency.releaseSettled)
-            }
-        }
-        let target = layout.pillFrames[newSel]
-        releasedSelection = newSel
-        schedule(txAt, frame: FrameStart(receipt: t, count: frames, stall: stall)) { m, ts in
-            m.pending.removeAll()
-            if m.x.direct {
-                let xv = m.x.value(at: ts)
-                m.x = MetalGlassSpringValue(xv)
-                m.x.set(xv, velocity: 0, at: ts)
-                m.x.direct = false
-            }
-            m.pressDoubled = false
-            m.pillStuck = flexDropped
-            m.stretch.release(at: ts, spring: .move, quantum: m.clockQuantum, grid: m.frameGrid)
-            m.retargetRect(target, spring: spring, at: ts)
-            m.p.retarget(0, spring: spring, at: ts, quantum: m.clockQuantum)
-            if m.selected != newSel {
-                m.selected = newSel
-                m.onSelectionChange?(newSel)
-            }
-        }
-        releaseSeq = seq
-        dragging = false
-        morphed = false
-    }
-
-    public func cancel(time t: Double) {
-        advance(to: t)
-        guard pressing else { return }
-        pressing = false
-        dragging = false
-        morphed = false
-        platter.frameGrid = frameGrid
-        platter.endPress(at: platter.pointer, time: t)
-        let target = layout.pillFrames[selected]
-        let frames = latency.releaseInFlightFrames
-        schedule(transactionTime(t, frames: frames, fallback: latency.releaseInFlight), frame: FrameStart(receipt: t, count: frames)) { m, ts in
-            m.pending.removeAll()
-            m.pressDoubled = false
-            m.x.direct = false
-            m.retargetRect(target, spring: .drop, at: ts)
-            m.p.retarget(0, spring: .drop, at: ts, quantum: m.clockQuantum)
-        }
-        releaseSeq = seq
-    }
-
-    public func setSelected(_ i: Int, animated: Bool, time t: Double, frames: Int? = nil) {
-        advance(to: t)
-        guard i >= 0, i < layout.count else { return }
-        finishRelease()
-        selected = i
-        let r = layout.pillFrames[i]
-        if animated {
-            let fallback = latency.animatedSelection
-            let start = frames.map { transactionTime(t, frames: $0, fallback: fallback) } ?? (t + fallback)
-            schedule(start, frame: frames.map { FrameStart(receipt: t, count: $0) }) { m, ts in m.retargetRect(r, spring: .move, at: ts) }
-        } else {
-            schedule(t + latency.selectionJump) { m, _ in
-                m.x = MetalGlassSpringValue(r.minX)
-                m.w = MetalGlassSpringValue(r.width)
-                m.h = MetalGlassSpringValue(r.height)
-            }
-        }
+        let pills = layout.lensPills
+        let answer = loom_glass_lens_new(layout.lensLayout(selected), pills, pills.count)
+        guard let model = try? LoomBridgeObject(answer) else { preconditionFailure() }
+        self.model = model
     }
 
     public func setLayout(_ l: MetalGlassSegmentedLayout, selected s: Int? = nil) {
         layout = l
-        selected = max(0, min(s ?? selected, l.count - 1))
-        let r = l.pillFrames.isEmpty ? .zero : l.pillFrames[selected]
-        x = MetalGlassSpringValue(r.minX)
-        w = MetalGlassSpringValue(r.width)
-        h = MetalGlassSpringValue(r.height)
-        p = MetalGlassSpringValue(0)
-        cy = r.midY
-        pending.removeAll()
-        pressing = false
-        dragging = false
-        morphed = false
-        pressDoubled = false
-        pillStuck = false
-        hoverSeg = nil
-        hoverTarget = nil
-        hoverChanges.removeAll()
-        stretch.stop()
-        let lead = platter.pressLead
-        platter = MetalGlassSegmentedLens.makePlatter(l)
-        platter.pressLead = lead
+        let pills = l.lensPills
+        model.use { loom_glass_lens_layout($0, l.lensLayout(s), pills, pills.count) }
+    }
+
+    private func advance(_ id: UInt64, to time: Double) {
+        var resume = false
+        while true {
+            let change = loom_glass_lens_advance(id, time, resume)
+            guard change >= 0 else { return }
+            onSelectionChange?(change)
+            resume = true
+        }
+    }
+
+    private func input<T>(at time: Double, finishRelease: @autoclosure () -> Bool = false,
+                          _ perform: (UInt64, LoomLensInputTime) -> T) -> T {
+        model.use { id in
+            let observed = onSelectionChange != nil
+            if observed {
+                advance(id, to: time)
+                if finishRelease() {
+                    let release = loom_glass_lens_release_time(id)
+                    if !release.isNaN { advance(id, to: release) }
+                }
+            }
+            return perform(id, LoomLensInputTime(time: time, advanced: observed))
+        }
+    }
+
+    @discardableResult
+    public func pointerMoved(x px: Double, time t: Double) -> Bool {
+        input(at: t) { loom_glass_lens_move($0, px, $1) }
+    }
+
+    @discardableResult
+    public func pointerExited(time t: Double) -> Bool {
+        input(at: t) { loom_glass_lens_exit($0, $1) }
+    }
+
+    public func mouseDown(x px: Double, y py: Double = 0, time t: Double) {
+        input(at: t, finishRelease: layout.count > 0) { loom_glass_lens_down($0, px, py, $1) }
+    }
+
+    public func mouseDragged(x px: Double, y py: Double = 0, time t: Double) {
+        input(at: t) { loom_glass_lens_drag($0, px, py, $1) }
+    }
+
+    public func mouseUp(x px: Double, y py: Double = 0, time t: Double) {
+        input(at: t) { loom_glass_lens_up($0, px, py, $1) }
+    }
+
+    public func cancel(time t: Double) {
+        input(at: t) { loom_glass_lens_cancel($0, $1) }
+    }
+
+    public func setSelected(_ i: Int, animated: Bool, time t: Double, frames: Int? = nil) {
+        input(at: t, finishRelease: layout.labels.indices.contains(i)) {
+            loom_glass_lens_select($0, i, animated, $1, Int64(frames ?? 0), frames != nil)
+        }
     }
 
     public func state(at t: Double) -> State {
-        var st = liveState(at: t)
-        if let g = frameGrid, stallTargets.contains(where: { abs($0 - g.period - t) < g.period / 2 }) {
-            st.platter = platter.state(at: t + platterPresentationLead - g.period)
-        }
-        return st
+        let s = input(at: t) { loom_glass_lens_state($0, $1) }
+        var press = MetalGlassPress.State(scale: s.scale, glowCenter: CGPoint(x: s.glow_x, y: s.glow_y), glowSize: s.glow_size,
+                                          glowOpacity: s.opacity, bigGlowOpacity: s.big_opacity, active: s.active)
+        press.glowBaseSize = s.glow_base
+        press.glowLimit = s.glow_limit
+        press.glowIsWhite = s.white
+        var state = State(rect: CGRect(x: s.x, y: s.y, width: s.width, height: s.height), p: s.p, lifted: s.lifted,
+                          selected: s.selected, platter: press, animating: s.animating)
+        state.pillLayers = s.layers
+        state.clonesGrouped = s.grouped
+        state.lensScale = CGSize(width: s.stretch_x, height: s.stretch_y)
+        return state
+    }
+}
+
+private extension MetalGlassSegmentedLayout {
+    func lensLayout(_ selected: Int?) -> LoomLensLayout {
+        LoomLensLayout(width: Double(controlSize.width), height: Double(controlSize.height), selected: selected ?? 0,
+                       size: size == .extraLarge ? 0 : (size == .large ? 1 : 2), has_selection: selected != nil)
     }
 
-    func liveState(at t: Double) -> State {
-        advance(to: t)
-        stepStretch(to: t)
-        let rate = clockQuantum > 0 ? (1 / clockQuantum).rounded() : 0
-        let n = { (s: MetalGlassSpringValue) -> Int? in rate > 0 ? self.frameGrid?.linkSteps(from: s.startTime, to: t, rate: rate) : nil }
-        var xv = x.value(at: t, steps: n(x)), wv = w.value(at: t, steps: n(w)), hv = h.value(at: t, steps: n(h))
-        let pRaw = p.value(at: t, steps: n(p))
-        let pv = min(1, max(0, pRaw))
-        let dropping = p.target == 0
-        if settleEpsilon == 0 && dropping && pRaw < 0.052 && !pressing {
-            let dx = abs(xv - x.target), dw = abs(wv - w.target), dh = abs(hv - h.target)
-            if max(dx, dw, dh) < 0.62 {
-                xv = x.target
-                wv = w.target
-                hv = h.target
-            }
+    var lensPills: [LoomLensPill] {
+        pillFrames.prefix(count).enumerated().map { i, frame in
+            LoomLensPill(x: Double(frame.origin.x), y: Double(frame.origin.y), width: Double(frame.size.width), height: Double(frame.size.height),
+                         advance: advances.indices.contains(i) ? advances[i] : 0, text_width: textWidths.indices.contains(i) ? textWidths[i] : 0)
         }
-        let lifted = pressing || !pending.isEmpty || !dropping || pRaw >= 6e-4
-        let yh = settleEpsilon > 0 && !h.direct ? (x.ended(at: t, steps: n(x)) ? h.target : h.rawValue(at: t, steps: n(h))) : hv
-        var rect = CGRect(x: xv, y: cy - yh / 2, width: wv, height: hv)
-        var lensScale = CGSize(width: 1, height: 1)
-        let now = lifted && stretch.active ? stretch.values(at: t, grid: frameGrid, steps: frameGrid?.live == true ? n : nil) : (delta: 0, offset: 0)
-        if !lifted { stretch.stop() }
-        let stretched = now.delta != 0 || now.offset != 0
-        if stretched, wv > 1 {
-            let sx = 1 + now.delta / stretch.slot.width, sy = 1 - now.delta / stretch.slot.height
-            rect = CGRect(x: xv - now.offset, y: cy - hv * sy / 2, width: wv * sx, height: hv * sy)
-            lensScale = CGSize(width: sx, height: sy)
-        }
-        let pl = platter.state(at: t + platterPresentationLead)
-        let moving = !pending.isEmpty || !hoverChanges.isEmpty || pressing || stretched || !(x.isSettled(at: t) && w.isSettled(at: t) && h.isSettled(at: t)) || pRaw >= 6e-4 || pl.active
-        var st = State(rect: rect, p: lifted ? pv : 0, lifted: lifted, selected: selected, platter: pl, animating: moving)
-        st.pillLayers = pillDoubled ? 2 : 1
-        if !lifted { clonesGrouped = false }
-        st.clonesGrouped = lifted && clonesGrouped
-        st.lensScale = lensScale
-        return st
     }
 }
 

@@ -186,13 +186,13 @@ final class HostTextShaper: LoomTextShaper {
 
     private func paragraph(_ key: Paragraph) -> [LoomGlyphCluster] {
         guard !key.text.isEmpty else { return [] }
-        return paragraphs.clusters(for: key, remember: remembers) { shape(key) }
+        return remembers ? paragraphs.clusters(for: key, remember: true) { shape(key) } : shape(key)
     }
 
     private func shape(_ key: Paragraph) -> [LoomGlyphCluster] {
         let cut = cuts[key.face]
         return withFonts(for: cut.face) {
-            let count = loom_text_shape(Self.plain(key.text), cut.face.family, Float(cut.face.size), Float(cut.face.weight), Self.flags(cut), Float(key.kern))
+            let count = (remembers ? loom_text_shape : loom_text_private_shape)(Self.plain(key.text), cut.face.family, Float(cut.face.size), Float(cut.face.weight), Self.flags(cut), Float(key.kern))
             return (0..<count).map { index in
                 let cluster = loom_text_cluster(index)
                 return LoomGlyphCluster(range: NSRange(location: Int(cluster.start), length: Int(cluster.length)), advance: CGFloat(cluster.advance), hasColor: cluster.color)
@@ -200,7 +200,7 @@ final class HostTextShaper: LoomTextShaper {
         }
     }
 
-    private func withFonts<T>(for face: Face, _ body: () -> T) -> T {
+    func withFonts<T>(for face: Face, _ body: () -> T) -> T {
         let borrows = loom_ink_begin()
         defer { if borrows { loom_ink_end() } }
         if let tags = LoomFontFeatures.tags(of: face.features) { loom_text_features(UInt32(face.features), tags) }

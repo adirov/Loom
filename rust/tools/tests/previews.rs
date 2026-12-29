@@ -367,6 +367,21 @@ fn cli_renders_and_reports_edited_variants_from_one_source() {
             .starts_with(b"\x89PNG\r\n\x1a\n")
     );
 
+    let root = folder.to_str().unwrap();
+    let profile = r#"{"name":"Shop","libraries":[],"tooling":{"themeDirectory":"."}}"#;
+    fs::write(folder.join("profile.json"), profile).unwrap();
+    let themes = r##"{"order":["Day"],"Day":{"colors":{"background":"#ff0000"},"isDark":false}}"##;
+    fs::write(folder.join("themes.json"), themes).unwrap();
+    let options = ["--repo", root, "--profile", root].map(str::to_owned);
+    let mut backgrounds = Vec::new();
+    let _ = command_with_host(&[&args[..], &options].concat(), |shot| {
+        backgrounds.extend(shot.background());
+        shot.preview_raster(&mut host, |_, _| {
+            PictureLayer::covering(Frame::default()).map_err(|error| format!("{error:?}"))
+        })
+    });
+    assert_eq!(backgrounds.first(), Some(&[1., 0., 0., 1.]));
+
     let prelude = folder.join("prelude.png");
     let prelude_source = "component Badge() { Rect() }";
     fs::write(&prelude, prelude_source).unwrap();

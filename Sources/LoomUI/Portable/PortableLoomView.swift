@@ -1391,7 +1391,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
 
     private func onDetachedPage(_ element: Element) -> Bool {
-        runtime.hasPagers && sequence(first: element, next: \.layoutParent).contains { e in e.layoutParent.map { $0.isPager && !$0.pageAttached(e) } == true }
+        runtime.hasPagers && sequence(first: element, next: \.layoutParent).contains { e in e.kind == .hscroll && e.style.hidden || e.layoutParent.map { $0.isPager && !$0.pageAttached(e) } == true }
     }
 
     public var slotsLag: Bool {
@@ -1444,7 +1444,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         var page = element
         for ancestor in hostedPath(of: element).dropFirst() {
             if ancestor.kind == .scroll { slid = .zero }
-            if ancestor.isPager, !ancestor.pageAttached(page) { return (.null, []) }
+            if ancestor.isPager && !ancestor.pageAttached(page) || ancestor.kind == .hscroll && ancestor.style.hidden { return (.null, []) }
             let clip = HostedClipPlan.clip(of: ancestor, viewports: inStrips)
             if ancestor.kind == .scroll || ancestor.isPager || clip != nil {
                 let bounds = place(of: ancestor).offsetBy(dx: slid.x, dy: slid.y)

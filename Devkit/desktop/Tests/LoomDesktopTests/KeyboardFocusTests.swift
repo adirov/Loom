@@ -1,20 +1,21 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
-import LoomCore
+@testable import LoomCore
 import XCTest
 
 final class KeyboardFocusTests: DesktopTextTestCase {
     override var size: CGSize { CGSize(width: 200, height: 100) }
     override var holdsClock: Bool { true }
 
-    private func press(_ screen: Screen, _ keys: String...) -> [String] {
+    private func press(_ screen: Screen, _ keys: String..., step: Double = 0) -> [String] {
         events = []
         for key in keys {
             let parts = key.split(separator: "+").map(String.init)
             let modifiers: UInt32 = parts.count > 1 ? 1 : 0
             if screen.editing || !screen.takes(parts[parts.count - 1], modifiers: modifiers) { screen.key(parts[parts.count - 1], modifiers: modifiers) }
-            screen.frame(size, scale: 1, time: 0)
+            time += step
+            screen.frame(step == 0 ? size : screen.size, scale: 1, time: step == 0 ? 0 : time)
         }
         return events
     }
@@ -297,15 +298,10 @@ final class KeyboardFocusTests: DesktopTextTestCase {
     }
 
     func testGlassControlsTakeTheSameKeys() throws {
-        let supported = GlassSetting.supported
-        GlassSetting.requested = .gpui
-        GlassSetting.supported = { true }
-        defer {
-            GlassSetting.requested = nil
-            GlassSetting.supported = supported
-        }
+        hold(GlassSetting.requested, .gpui) { GlassSetting.requested = $0 }
+        hold(GlassSetting.supported, { true }) { GlassSetting.supported = $0 }
         let size = CGSize(width: 400, height: 300)
-        let screen = try Screen(document: LoomCompiler.compile("""
+        let screen = try make("""
         state on = false
         state step = 0
         state tab = 1
@@ -315,40 +311,29 @@ final class KeyboardFocusTests: DesktopTextTestCase {
             Segments(titles: ["One", "Two", "Three"], binding: $tab, glassSize: "xl").onTap { emit("tab", tab) }.id("tabs")
             ZStack {}.frame(width: 80, height: 40).glass(radius: 20, interactive: true).onTap { emit("glass") }.id("glass")
         }.frame(width: 400, height: 300)
-        """), title: "", size: size, state: [:])
+        """, size: size)
         var sent = 0
-        screen.painter.glass.send = { _ in
-            sent += 1
-            return true
-        }
+        screen.painter.glass.send = { _ in sent += 1; return true }
         screen.painter.glassLabels.rasterize = { text, _, _, _ in GlassLabel(advance: Double(text.count) * 7) }
-        screen.hear { name, args in self.events.append(([name] + args.map(\.text)).joined(separator: " ")) }
-        var time = 0.0
-        func press(_ keys: String...) -> [String] {
-            events = []
-            for key in keys {
-                if !screen.takes(key, modifiers: 0) { screen.key(key, modifiers: 0) }
-                time += 1
-                screen.frame(size, scale: 1, time: time)
-            }
-            return events
-        }
         screen.frame(size, scale: 1, time: 0)
-        XCTAssertGreaterThan(sent, 0)
-        XCTAssertEqual(press("tab", "space", "enter"), ["switch true", "switch false"])
-        XCTAssertEqual(press("tab", "right", "right", "left"), ["step 1", "step 2", "step 1"])
-        XCTAssertEqual(press("tab", "space", "right"), ["tab 2"])
+        func lenses() -> LoomRustReader? { screen.hostedPage?.observe([.string("glassSegments"), .string("tabs")]) }
+        var rendered = lenses()
+        XCTAssertGreaterThan(screen.drawsRustPage ? try XCTUnwrap(rendered?.count()) : sent, 0)
+        XCTAssertEqual(press(screen, "tab", "space", "enter", step: 1), ["switch true", "switch false"])
+        XCTAssertEqual(press(screen, "tab", "right", "right", "left", step: 1), ["step 1", "step 2", "step 1"])
+        XCTAssertEqual(press(screen, "tab", "space", "right", step: 1), ["tab 2"])
         let tabs = try XCTUnwrap(screen.focused)
-        XCTAssertNotNil(screen.painter.glassControl(tabs))
+        rendered = lenses()
+        XCTAssertTrue(screen.drawsRustPage ? rendered?.count() != nil && rendered?.byte() == 1 : screen.painter.glassControl(tabs) != nil)
         XCTAssertEqual(screen.accessNodes().filter(\.focused).map(\.label), ["Three"])
         let ring = try XCTUnwrap(screen.focusRing).frame, control = screen.window(tabs).bounds(CGRect(origin: .zero, size: tabs.frame.size))
         XCTAssertEqual(ring, control.insetBy(dx: -3, dy: -3))
-        XCTAssertEqual(press("tab", "space"), ["glass"])
+        XCTAssertEqual(press(screen, "tab", "space", step: 1), ["glass"])
         XCTAssertNil(screen.glassPull)
         XCTAssertTrue(screen.painter.swells.isEmpty)
         let segment = CGPoint(x: control.midX, y: control.midY)
         screen.down(segment, button: 0, clicks: 1, modifiers: 0)
-        XCTAssertNotNil(screen.segmenting)
+        XCTAssertTrue(screen.drawsRustPage ? screen.hostedPage?.observe([.string("segmentInteraction"), .string("tabs")])?.firstFlag == true : screen.segmenting != nil)
         XCTAssertNil(screen.focused)
         screen.up(segment, button: 0, clicks: 1, modifiers: 0)
     }
@@ -529,12 +514,10 @@ final class KeyboardFocusTests: DesktopTextTestCase {
 
     func testLeftAndRightChooseASegmentAndStopAtTheEnds() throws {
         for rightToLeft in [false, true] {
-            let screen = try Screen(document: LoomCompiler.compile("""
+            let screen = try open("""
             state tab = 0
             Segments(titles: ["One", "Two", "Three"], binding: $tab).onChange { emit("pick", newValue) }
-            """), title: "", size: size, state: [:], rightToLeft: rightToLeft)
-            screen.hear { [unowned self] name, args in events.append(([name] + args.map(\.text)).joined(separator: " ")) }
-            screen.frame(size, scale: 1, time: 0)
+            """, rightToLeft: rightToLeft)
             let forward = rightToLeft ? "left" : "right", back = rightToLeft ? "right" : "left"
             XCTAssertEqual(press(screen, "tab", back), [], "\(rightToLeft)")
             XCTAssertEqual(press(screen, forward, forward, forward), ["pick 1", "pick 2"], "\(rightToLeft)")

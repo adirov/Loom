@@ -5,6 +5,7 @@
 //! writer (`export::pretty_with`, `protocol::printed`, `loom_strings::key_order`).
 
 use crate::{Record, Value, export::pretty_with, json, protocol::printed};
+use loom_runtime::{display::Rgba, host::TextStyles};
 use loom_strings::key_order;
 use std::{
     collections::BTreeMap,
@@ -22,8 +23,23 @@ const MAX_METADATA_DEPTH: usize = 24;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Decoded {
     pub colors: BTreeMap<String, (u32, f64)>,
-    pub fonts: Option<BTreeMap<String, (f64, String)>>,
+    pub fonts: Option<TextStyles>,
     pub is_dark: bool,
+}
+
+impl Decoded {
+    pub fn palette(&self) -> Vec<(String, Rgba)> {
+        let color = |(name, &(rgb, alpha)): (&String, &(u32, f64))| {
+            let [_, red, green, blue] = unpack(rgb);
+            (name.clone(), [red, green, blue, alpha])
+        };
+        let named = self.colors.iter().filter(|(name, _)| !name.is_empty());
+        named.map(color).collect()
+    }
+}
+
+pub(crate) fn unpack(rgba: u32) -> Rgba {
+    rgba.to_be_bytes().map(|c| f64::from(c) / 255.)
 }
 
 /// `#rrggbbaa` from 0...1 components; alpha defaults to 1. Nil below three components.
@@ -102,7 +118,7 @@ pub fn decode(exported: &Record) -> Option<Decoded> {
                 if let [size, weight] = items
                     && let (Some(size), Some(weight)) = (number(size), weight.as_str())
                 {
-                    out.insert(name.to_string(), (size, weight.to_string()));
+                    out.insert(name.to_string(), (size.clamp(1., 200.), weight.to_string()));
                 }
             }
             Some(out)
@@ -224,6 +240,18 @@ fn read_metadata(path: &Path) -> Option<Value> {
     }
     let bytes = fs::read(path).ok()?;
     json::read(&bytes, MAX_METADATA_NODES, MAX_METADATA_DEPTH, false)
+}
+
+pub fn for_appearance(themes: &[(String, Decoded)], is_dark: bool) -> Option<&Decoded> {
+    let names = if is_dark {
+        ["dark", "night"]
+    } else {
+        ["light", "day"]
+    };
+    let mut named = themes
+        .iter()
+        .filter(|(name, _)| names.contains(&name.to_lowercase().as_str()));
+    named.next().map(|(_, theme)| theme)
 }
 
 /// Decodable themes from `themes.json` in `order`, skipping malformed ones.

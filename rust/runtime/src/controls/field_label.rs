@@ -37,8 +37,8 @@ pub(super) fn dots(count: usize) -> Result<String> {
 }
 
 pub(crate) fn affix(text: &str, multiple_lines: bool) -> std::borrow::Cow<'_, str> {
-    if !multiple_lines && text.contains('\n') {
-        text.replace("\r\n", " ").replace('\n', " ").into()
+    if !multiple_lines && text.contains(['\n', '\r']) {
+        text.replace("\r\n", " ").replace(['\n', '\r'], " ").into()
     } else {
         text.into()
     }

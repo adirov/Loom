@@ -7,6 +7,7 @@ mod audio;
 mod border;
 mod charts;
 mod compiler;
+mod editor_history;
 mod grid_path;
 mod language_server;
 mod mac_display;

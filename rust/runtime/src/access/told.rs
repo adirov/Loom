@@ -56,6 +56,7 @@ pub struct Told {
     pub value: String,
     pub help: String,
     pub link: Option<String>,
+    pub text_action: Option<Box<crate::controls::text_actions::TextActionHit>>,
     pub media: Option<String>,
     pub is_enabled: bool,
     pub is_focused: bool,
@@ -340,7 +341,7 @@ impl<P: ToldPlaces> Teller<'_, '_, P> {
         }
         let Some(role) = self.role(node, kind)? else { return Ok(false) };
         if kind == Kind::Text {
-            if acts(self.session, instance, ON_TEXT_ACTION)? {
+            if acts(self.session, instance, ON_TEXT_ACTION)? && (!self.is_trusted() || crate::controls::field_capture::protected_ancestor(self.session, instance as usize)) {
                 return Ok(false);
             }
             if node.link.is_none() {
@@ -399,7 +400,25 @@ impl<P: ToldPlaces> Teller<'_, '_, P> {
             self.wait(&mut row, kind);
         }
         if kind == Kind::Text && role == ToldRole::Text && self.is_trusted() && row.link.is_none() {
+            let enabled = row.is_enabled;
             self.tell_hosted_links(node, row, rows)?;
+            if acts(self.session, instance, ON_TEXT_ACTION)? {
+                for (label, hit) in self.host.hosted_actions(self.session, instance, self.inner(node)) {
+                    let Ok(index) = u32::try_from(hit.index) else { continue };
+                    if index >= 1 << 31 { continue }
+                    rows.push(Told {
+                        instance,
+                        part: (1 << 31) | index,
+                        role: ToldRole::Link,
+                        frame: self.part_frame(instance, Some(hit.frame))?,
+                        label,
+                        is_enabled: enabled,
+                        allowed: if enabled { Allowed(Allowed::REVEAL.0 | Allowed::PRESS.0 | Allowed::MENU.0) } else { Allowed::REVEAL },
+                        text_action: Some(Box::new(hit)),
+                        ..Told::default()
+                    });
+                }
+            }
         } else {
             rows.push(row);
         }

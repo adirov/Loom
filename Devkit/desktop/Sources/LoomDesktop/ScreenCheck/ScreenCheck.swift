@@ -251,13 +251,15 @@ enum ScreenCheck {
             screen.clock.uptime = { [unowned self] in time }
             pictures.hold(screen.images)
             for kind in kinds { kind.start(screen) }
+            screen.observePageAnimations { [weak self] duration in self?.animate(duration) }
             let announce = screen.session.flushed
             screen.session.flushed = { [unowned self] result, animation in
                 announce?(result, animation)
-                let duration = max(result.animation, animation)
-                if duration > 0 { animated = max(animated, time + duration) }
+                animate(max(result.animation, animation))
             }
         }
+
+        private func animate(_ duration: Double) { if duration > 0 { animated = max(animated, time + duration) } }
 
         private static func turns(_ step: String, width: CGFloat) -> [Turn] {
             func rest(_ count: Int) -> [Turn] { Array(repeating: .rest, count: count) }
@@ -274,17 +276,14 @@ enum ScreenCheck {
             }
         }
 
-        func redraw() {
-            screen.frame(size, scale: scale, time: time)
-        }
+        func redraw() { screen.frame(size, scale: scale, time: time) }
 
         func advance() -> Bool {
             guard index < turns.count else { return false }
             let (step, turn) = turns[index]
             var changed = CheckFrame.Changes()
             switch turn {
-            case .rest:
-                break
+            case .rest: break
             case .scroll(let distance):
                 if index == 0 || list?.parent == nil { list = scroller() }
                 if let list { changed.scrolled[ObjectIdentifier(list)] = screen.scrollFixture(list, by: distance) }
@@ -311,9 +310,7 @@ enum ScreenCheck {
             return true
         }
 
-        func finish() {
-            for kind in kinds { findings += kind.finish() }
-        }
+        func finish() { for kind in kinds { findings += kind.finish() } }
 
         private func rowsChanged() -> Bool {
             guard screen.runtime.changeCount != changes else { return false }

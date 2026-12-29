@@ -71,7 +71,7 @@ use loom_render::{clip::RoundedRect, planes::{self, CONTENT, Part}};
 
 #[path = "desktop_page.rs"]
 mod desktop_page;
-pub(crate) use desktop_page::{DesktopPages, Placing, Split};
+pub(crate) use desktop_page::{DesktopPages, Placing, Split, plan_atlas};
 #[cfg(all(test, feature = "capture"))]
 use desktop_page::DesktopPage;
 #[cfg(any(feature = "capture", feature = "desktop-tools"))]

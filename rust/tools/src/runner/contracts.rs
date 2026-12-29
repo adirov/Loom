@@ -150,6 +150,7 @@ fn run<T>(
         modules: Default::default(),
         prelude: None,
         fonts: Fonts::Fixed,
+        themes: Default::default(),
     };
     let options = Options {
         libraries: &env.libraries,

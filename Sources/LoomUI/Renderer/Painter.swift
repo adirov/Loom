@@ -70,9 +70,7 @@ public final class Painter {
         if hidden {
             concealed.append(Concealed(element: e))
             if !externalGlassPresses.isEmpty {
-                externalGlassPresses = externalGlassPresses.filter { _, press in
-                    press.element.map { !below(e, $0) } == true
-                }
+                externalGlassPresses = externalGlassPresses.filter { $0.value.element.map { !below(e, $0) } == true }
             }
         }
         if hidden != wasHidden { rows.removeAll() }
@@ -82,8 +80,9 @@ public final class Painter {
     func canPressGlass(_ element: Element, in root: Element) -> Bool {
         guard !element.kind.isTransparent, element.kind != .segments, !element.frame.isEmpty else { return false }
         var current = element
+        let screen = document.hasScrollPaths ? followed?.runtime.delegate as? Screen : nil
         while true {
-            guard !current.style.hidden, scrollPaths?.shift(of: current, look(current).scrollPath, on: .zero)?.opacity ?? Double(current.style.opacity) > 0,
+            guard !current.style.hidden, screen?.pathOpacity(current) ?? scrollPaths?.shift(of: current, look(current).scrollPath, on: .zero)?.opacity ?? Double(current.style.opacity) > 0,
                   !concealed.contains(where: { $0.element === current }) else { return false }
             if current === root { return true }
             guard let parent = current.parent, parent.children.contains(where: { $0 === current }),
@@ -183,7 +182,7 @@ public final class Painter {
     public var watch: DrawingWatch?
     var lively: Set<ObjectIdentifier> = []
     private var documentOnly = false
-    var layers: [ObjectIdentifier: (element: Element?, parts: [LayerPart], isSeen: Bool)] = [:]
+    var layers: [ObjectIdentifier: (element: Element?, parts: [LayerPart])] = [:]
     var dusts: [String: LayerPart] = [:]
     var artworks: [String: UInt32] = [:]
     var rowsShown = 0

@@ -8,12 +8,13 @@ use super::{
     field::{EditKind, FieldEditor, FieldError, Grapheme},
     field_display::FieldSpot,
     field_spot::contains,
-    text_drag::{Landing, TextDrag, dropped},
+    text_drag::{Landing, TextDrag, dropped, flattened},
     field_drag::FieldDrag,
     input_keys::{System, editor_command, navigation},
     key_entry::Action,
     keyboard::{COMMAND, OPTION, SHIFT},
     pickers::TimeValue,
+    search,
 };
 use crate::{identity::InstanceId, model::Frame};
 use std::{borrow::Cow, ops::Range};
@@ -340,6 +341,7 @@ pub struct Typing {
     pub editor: FieldEditor,
     pub drag: FieldDrag,
     pub(crate) secret: bool,
+    pub(crate) is_search: bool,
     held_text: Option<HeldText>,
     pub synced: SyncedText,
     editing: Editing,
@@ -367,6 +369,7 @@ impl Typing {
             editor: FieldEditor::new(text, multiline, limit, 1),
             drag: FieldDrag::default(),
             secret: secure,
+            is_search: false,
             held_text: None,
             synced: SyncedText { text: if secure { String::new() } else { text.to_owned() } },
             editing,
@@ -383,6 +386,10 @@ impl Typing {
                 self.editor.edit.reset(text);
                 self.editing.reset_selection();
             }
+        } else if self.is_search && self.editor.edit.marked().is_none()
+            && (self.editor.edit.text() == text || search::query(self.editor.edit.text()) == text)
+        {
+            search::query(text).clone_into(&mut self.synced.text);
         } else if self.editor.edit.marked().is_none() && self.synced.receive(rules, &mut self.editor, text)? {
             self.editing.reset_selection();
             self.keep_side();
@@ -461,7 +468,7 @@ impl Typing {
         drag.aim(Landing { field: self.identity, spot: FieldSpot { offset, ..drag.pressed() } });
         if drag.landing().is_none() { return Ok(false) }
         let edit = &mut self.editor.edit;
-        let Some(next) = dropped(edit, rules, drag.text(), offset, drag.moved(), false)? else { return Ok(false) };
+        let Some(next) = dropped(edit, rules, drag.text(), offset, drag.moved(), self.is_search)? else { return Ok(false) };
         *edit = next;
         Ok(true)
     }
@@ -498,19 +505,24 @@ impl Typing {
             self.drag.show_caret();
         }
         let (secure, secret) = (self.secure(), self.secret);
+        let (selection, empty) = (self.editor.edit.selection(), self.editor.edit.text().is_empty());
+        let accepts = |text: &str| text.is_empty() || !self.is_search || search::accepts(Some(text), selection.clone(), empty);
+        let line = |text: &'t str| if self.is_search { flattened(text) } else { Cow::Borrowed(text) };
         let unit = |offset| if secure { self.editor.edit.utf16_for_character(rules, offset) } else { Ok(offset) };
         match input {
             Typed::Marked { .. } | Typed::Replace { marked: Some(_), .. } if secret => {}
+            Typed::Text(text) | Typed::Paste(text) | Typed::Replace { text, marked: None, .. } if !accepts(text) => {}
             Typed::Text(text) | Typed::Paste(text) => {
+                let text = line(text);
                 let pasted = matches!(input, Typed::Paste(_));
                 let edit = &mut self.editor.edit;
                 if text.is_empty() {
                     edit.cancel();
                 } else if pasted {
-                    let text = edit.paste_text(rules, text)?;
+                    let text = edit.paste_text(rules, &text)?;
                     edit.replace(rules, &text, EditKind::Other)?;
                 } else {
-                    edit.replace(rules, text, EditKind::Typing)?;
+                    edit.replace(rules, &text, EditKind::Typing)?;
                 }
                 self.editing.reset_selection();
             }
@@ -520,11 +532,12 @@ impl Typing {
             }
             Typed::Replace { range: [from, to], text, marked } => {
                 let range = Some(unit(from)?..unit(to)?);
+                let line = line(text);
                 let edit = &mut self.editor.edit;
                 match marked {
                     Some([start, end]) => edit.mark_range(range, text, Some(start..end)),
                     None => {
-                        edit.replace_range(rules, range, text, EditKind::Typing)?;
+                        edit.replace_range(rules, range, &line, EditKind::Typing)?;
                     }
                 }
                 self.editing.reset_selection();

@@ -213,9 +213,9 @@ extension Element {
 
     package func adoptSlot(_ rect: CGRect, under above: Element?) { frame = rect; rendered = true; parent = above }
 
-    package static func slotAncestor(_ kind: NodeKind, _ rect: CGRect, corners: Value, path: Value = .null, radius: CGFloat, clips: Bool, opacity: CGFloat = 1) -> Element {
+    package static func slotAncestor(_ kind: NodeKind, _ rect: CGRect, corners: Value, path: Value = .null, radius: CGFloat, clips: Bool, opacity: CGFloat = 1, hidden: Bool = false) -> Element {
         let element = Element(node: 0, kind: kind, scope: .empty)
-        element.updateStyle { ($0.clip, $0.corners, $0.cornerRadius, $0.opacity, $0.mask) = (clips, corners, radius, opacity, path == .null ? .null : .record(["path": path])) }
+        element.updateStyle { ($0.hidden, $0.clip, $0.corners, $0.cornerRadius, $0.opacity, $0.mask) = (hidden, clips, corners, radius, opacity, path == .null ? .null : .record(["path": path])) }
         element.frame = rect
         return element
     }

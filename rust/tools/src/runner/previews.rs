@@ -9,6 +9,7 @@ use crate::{
     elements, files, json,
     protocol::{Fields, encode, object},
     scenario::{Scenario, Scenarios},
+    theme_export,
 };
 use loom_render::picture_layer::PictureLayer;
 use loom_runtime::{display::Theme, model::Frame};
@@ -93,12 +94,14 @@ pub fn command_with_host(
     let mut pictures = Vec::with_capacity(candidates.len());
     let mut entries = Vec::with_capacity(candidates.len());
     let mut pages = HashMap::new();
-    let light = Theme::standard(false)
-        .token("background")
-        .map(|channel| channel as f32);
-    let dark = Theme::standard(true)
-        .token("background")
-        .map(|channel| channel as f32);
+    let [light, dark] = [false, true].map(|is_dark| {
+        let project = theme_export::for_appearance(&env.themes, is_dark);
+        let mut colors = project.map(|theme| theme.palette()).unwrap_or_default();
+        colors.retain(|(name, _)| name == "background");
+        let own = colors.pop().map(|(_, color)| color);
+        own.unwrap_or_else(|| Theme::standard(is_dark).token("background"))
+            .map(|channel| channel as f32)
+    });
     for candidate in &candidates {
         let page = match pages.entry(candidate.source.as_str()) {
             Entry::Occupied(entry) => entry.into_mut(),

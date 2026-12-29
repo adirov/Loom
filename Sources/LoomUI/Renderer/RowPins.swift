@@ -7,8 +7,7 @@ final class RowPins {
         let start: Double
         let duration: Double
         let curve: LoomTimingCurve
-        let progress: [CGFloat]
-        let values: [CGFloat]
+        let progress: [CGFloat], values: [CGFloat]
 
         func value(at time: Double) -> CGFloat {
             let now = CGFloat(curve.value(at: (time - start) / duration))
@@ -81,7 +80,8 @@ final class RowPins {
            old.offset != scroll.scrollOffset.y, (!screen.runtime.hasHandler("rowPinRows") || window.moved(over: rows, at: scroll.scrollOffset.y, viewport: old.height) == nil),
            page.slidePins([.string("scrollPins"), .double(scroll.scrollOffset.y)], state) {
             let now = LoomRowPinScrollView(scroll: scroll, rows: rows)
-            moved = true; seen = now
+            (moved, seen) = (true, now)
+            source?.hostedPage?.isAwake = true
             if !noteScroll(now, screen) { return true }
             guard again() else { return false }
         }
