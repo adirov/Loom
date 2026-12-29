@@ -460,6 +460,11 @@ pub struct Contact {
 }
 
 impl Contact {
+    pub(crate) fn endpoints(&self) -> [[f32; 4]; 2] {
+        let [x, y, z] = self.a;
+        [[x, y, z, self.radius], [x, y + self.axis, z, 0.]]
+    }
+
     pub fn new(a: [f32; 3], b: [f32; 3], radius: f32) -> Self {
         let axis = b[1] - a[1];
         let reach = axis * 0.5 + radius * 5.;
@@ -539,6 +544,11 @@ pub struct Clouds {
 }
 
 impl Clouds {
+    pub(crate) fn uniforms(&self) -> [[f32; 4]; 2] {
+        let edge = self.width * 0.5;
+        [[1. - self.low - edge, self.scale, (edge - 0.02) / 0.28, self.darkness], [self.drift[0], self.drift[1], 0., 0.]]
+    }
+
     pub fn new([coverage, scale, softness, darkness]: [f32; 4], drift: [f32; 2]) -> Self {
         let edge = 0.02 + 0.28 * softness;
         Self { drift, scale: scale.max(0.5), darkness, low: 1. - coverage - edge, width: 2. * edge }

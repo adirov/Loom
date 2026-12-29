@@ -14,7 +14,7 @@ extension Screen {
         let previous = horizontal ? list.scrollOffset.x : list.scrollOffset.y
         let upper = horizontal ? max(0, list.contentSize.width - list.frame.width) : list.maxScrollOffset
         let next = max(0, min(upper, previous + distance))
-        apply(ScrollStep(targetID: list.style.id, axis: horizontal ? .horizontal : .vertical, newOffset: next, consumed: next - previous), to: list)
+        apply(next, to: list)
         return horizontal ? CGPoint(x: next - previous, y: 0) : CGPoint(x: 0, y: next - previous)
     }
 }

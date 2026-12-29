@@ -1049,6 +1049,7 @@ static inline bool loom_write_bytes(uint32_t format, const uint8_t *_Nonnull dat
 #if defined(__linux__) && !defined(__ANDROID__)
 bool loom_webkit_start(const char *_Nonnull path, uint64_t generation, void (*_Nonnull event)(uint64_t generation, uint32_t kind, uint32_t page, const char *_Nonnull text));
 bool loom_webkit_send(const char *_Nonnull command);
+uint32_t loom_webkit_stage(const char *_Nonnull name);
 void loom_webkit_open(uint32_t page);
 void loom_webkit_close(uint32_t page);
 bool loom_webkit_show(uint32_t page, uint32_t image);

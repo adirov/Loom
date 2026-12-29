@@ -4,15 +4,30 @@ import LoomCore
 final class LoomInkPage {
     let document: Document
     private let session: LoomRustSession?
+    private let hasParticles: Bool
+    private var emitters = [ObjectIdentifier: Int]()
+
+    func emission(_ element: Element) -> (handle: UInt64, instance: Int)? {
+        guard let index = emitters[ObjectIdentifier(element)], let handle = session?.handle?.id else { return nil }
+        return (handle, index)
+    }
+
     private(set) var root = Element.hostedLeaf(kind: .spacer, style: Style(), font: FontSpec(), foreground: nil, size: .zero)
     init(_ document: Document, _ trust: LoomTrust, _ text: TextMeasurer) {
         self.document = document
+        hasParticles = document.uses(.particles) || document.nodes.contains { $0.kind == .particles }
         session = LoomRustSession(document, trust, .standard, measurementEnvironment: DefaultEnvironment(), text: text, settings: LoomRustSession.initialSurface)
     }
     @discardableResult func place(_ state: [String: Value], _ size: CGSize, scale: CGFloat, resources: Int) -> Bool {
         let writes: [Value] = state.compactMap { name, value in document.slot(named: name).map { .list([.int($0), value]) } }
         let surface: [Value] = [.double(size.width), .double(size.height), .int(0), .int(1), .double(scale), .int(0), .null, .int(resources)]
-        guard var reply = session?.request([.string("placedTree"), .list(surface), .list(writes)]), let placed = reply.readTree(document) else { return false }
+        var index = 0, sources = [ObjectIdentifier: Int]()
+        let visit: ((Element) -> Void)? = hasParticles ? { item in
+            if item.kind == .particles || !item.style.particles.isNull { sources[ObjectIdentifier(item)] = index }
+            index += 1
+        } : nil
+        guard var reply = session?.request([.string("placedTree"), .list(surface), .list(writes)]), let placed = reply.readTree(document, visit: visit) else { return false }
+        emitters = sources
         root = placed
         return true
     }

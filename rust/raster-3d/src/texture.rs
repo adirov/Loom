@@ -91,6 +91,7 @@ pub(crate) struct Page {
 
 #[derive(Clone, Debug)]
 pub struct Texture {
+    pub(crate) id: u64,
     pages: Arc<[Page]>,
     opaque: bool,
     has_opaque: bool,
@@ -125,7 +126,7 @@ impl Texture {
                 pages.push(page.reduced()?);
             }
         }
-        Ok(Self { pages: pages.into(), opaque, has_opaque })
+        Ok(Self { id: crate::metal::next_resource(), pages: pages.into(), opaque, has_opaque })
     }
 
     pub fn width(&self) -> usize {

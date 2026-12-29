@@ -155,7 +155,7 @@ final class HostedTabGroupTests: LayerWindowTestCase {
         (GlassSetting.requested, GlassSetting.supported, GlassSetting.systemReducesTransparency) = (.gpui, { true }, false)
         var answer = false
         LoomTabGroup.lensEnabled = { answer }
-        let hosted = try open(), tabs = try XCTUnwrap(hosted.screen.painter.tabs)
+        let hosted = try open(), tabs = try XCTUnwrap(hosted.screen.hostedPage)
         func click(_ index: Int) {
             press(item(index))
             release(item(index))
@@ -166,8 +166,8 @@ final class HostedTabGroupTests: LayerWindowTestCase {
         XCTAssertTrue(tabs.hasLens)
         press(item(1))
         for _ in 0 ..< 180 { show(after: 1.0 / 60) }
-        XCTAssertEqual(tabs.look(at: hosted.screen.clock.now)?.lift, 1)
-        XCTAssertEqual(tabs.look(at: hosted.screen.clock.now)?.frame, slot(1).insetBy(dx: -8, dy: -8))
+        XCTAssertEqual(tabs.tabLens(at: hosted.screen.clock.now)?.lift, 1)
+        XCTAssertEqual(tabs.tabLens(at: hosted.screen.clock.now)?.frame, slot(1).insetBy(dx: -8, dy: -8))
         release(item(1))
         GlassSetting.supported = { false }
         click(2)
@@ -191,6 +191,18 @@ final class HostedTabGroupTests: LayerWindowTestCase {
         drag(item(2))
         release(item(2))
         XCTAssertEqual(takeEvents(), ["preview0", "preview2", "drop2", "preview-1"])
+    }
+
+    func testTheMarkerLandsOnAComputerThatHasRunForLong() throws {
+        (LoomTabGroup.now, LoomTabGroup.eventTime) = ({ [unowned self] in time + 5000 }, { [unowned self] in time + 5000 })
+        let hosted = try open()
+        press(item(0))
+        drag(item(3))
+        release(item(3))
+        XCTAssertEqual(takeEvents(), ["preview0", "preview3", "drop3", "preview-1"])
+        show(after: 1)
+        XCTAssertEqual(try marker(hosted), slot(3))
+        XCTAssertEqual(hosted.screen.hostedPage?.tabMarker()?.moves, false)
     }
 
     func testTheReducedMotionOfTheAppMovesTheMarkerAtOnce() throws {

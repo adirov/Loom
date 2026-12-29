@@ -137,9 +137,9 @@ final class RustHostedPinsTests: XCTestCase {
     }
 
     func testPinnedViewsFollowAListThatRustScrolls() throws {
-        let was = (Screen.rustWheel, Screen.rollsWheel)
-        defer { (Screen.rustWheel, Screen.rollsWheel) = was }
-        (Screen.rustWheel, Screen.rollsWheel) = (true, false)
+        let was = Screen.rollsWheel
+        defer { Screen.rollsWheel = was }
+        Screen.rollsWheel = false
         func film(rust: Bool, scale: Double, pinsInRust: Bool = false) throws -> [Data] {
             let (page, rows, over) = try screens(list, pins, rust: rust, rightToLeft: scale == 2)
             over.pinRows(to: rows)

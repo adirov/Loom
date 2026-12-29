@@ -265,6 +265,9 @@ fn apply_cleaned<'s>(
         if !valid_filter_value(&lower, value) {
             continue;
         }
+        if lower == "stroke-linejoin" && !is_stroke_linejoin(value) {
+            continue;
+        }
         let lower: Text<'s> = match lower {
             Cow::Borrowed(name) => keep(name),
             Cow::Owned(name) => Text::from(name),
@@ -841,7 +844,10 @@ fn write(winners: &[(Rc<[Declaration]>, usize)], element: &mut Element) {
             let name = declaration[..colon]
                 .trim_matches([' ', '\t', '\n', '\r', '\u{c}'])
                 .to_ascii_lowercase();
-            if (is_paint_property(&name) && !is_paint(value)) || !valid_filter_value(&name, value) {
+            if (is_paint_property(&name) && !is_paint(value))
+                || !valid_filter_value(&name, value)
+                || (name == "stroke-linejoin" && !is_stroke_linejoin(value))
+            {
                 return None;
             }
             Some(name)

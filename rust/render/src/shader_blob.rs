@@ -4,7 +4,7 @@ pub fn lengths(shape: [f32; 4], stack: [f32; 4], detail: f64, time: f32) -> Vec<
     let [seed, count, radius, wave] = shape;
     let knots = (positive(count, 12.) as usize).clamp(3, 32);
     let steps = ((detail.min(512.) / knots as f64) as usize).max(4);
-    let layers = (positive(stack[0], 2.) as usize).clamp(1, 4);
+    let layers = layer_count(stack[0]);
     let inset = positive(stack[1], 0.1);
     let random = |salt: f32| {
         let x = (seed * 12.9898 + salt * 78.233).sin() * 43_758.547;
@@ -82,6 +82,52 @@ pub fn opacity(depth: usize, alpha: f64, ink: f64) -> f64 {
     }
 }
 
+pub fn layer_count(count: f32) -> usize {
+    (positive(count, 2.) as usize).clamp(1, 4)
+}
+
+pub fn layer_alpha(alpha: f32) -> f64 {
+    f64::from(positive(alpha, 0.35).min(1.))
+}
+
+pub struct Outlines {
+    samples: Vec<[f32; 4]>,
+    layers: usize,
+    size: [f64; 2],
+    radii: [f64; 4],
+}
+
+impl Outlines {
+    pub fn new(shape: [f32; 4], stack: [f32; 4], time: f32, size: [f64; 2], radii: [f64; 4]) -> Self {
+        let detail = if radii == [0.; 4] { 7. } else { 28. };
+        let samples = lengths(shape, stack, detail * size[0].max(size[1]).sqrt(), time);
+        let layers = (0..4).take_while(|&depth| samples.iter().any(|sample| sample[depth] > 0.)).count();
+        Self { samples, layers, size, radii }
+    }
+
+    pub fn vertices(&self) -> usize { self.samples.len() }
+
+    pub fn layers(&self) -> usize {
+        self.layers
+    }
+
+    pub fn trace(&self, mut put: impl FnMut(usize, usize, [f64; 2])) {
+        let layers = self.layers();
+        let rounded = self.radii != [0.; 4];
+        for (i, sample) in self.samples.iter().enumerate() {
+            let angle = std::f64::consts::TAU * i as f64 / self.samples.len() as f64;
+            let (x, y) = (angle.cos(), angle.sin());
+            for (depth, &length) in sample[..layers].iter().enumerate() {
+                let point = [
+                    self.size[0] * (0.5 + f64::from(length) * x),
+                    self.size[1] * (0.5 - f64::from(length) * y),
+                ];
+                put(depth, i, if rounded { hold(point, self.size, self.radii) } else { point });
+            }
+        }
+    }
+}
+
 pub struct BlobLayer {
     pub color: [f64; 4],
     pub verbs: Vec<u8>,
@@ -102,45 +148,22 @@ pub fn layers(
     } else {
         [1.; 4]
     };
-    let alpha = f64::from(positive(arguments[2][2], 0.35).min(1.));
-    let rounded = radii != [0.; 4];
-    let detail = if rounded { 28. } else { 7. };
-    let samples = lengths(
-        arguments[1],
-        arguments[2],
-        detail * frame.width.max(frame.height).sqrt(),
-        time,
-    );
-    let mut result = Vec::new();
-    for depth in 0..4 {
-        if !samples.iter().any(|sample| sample[depth] > 0.) {
-            break;
-        }
-        let mut verbs = Vec::with_capacity(samples.len() + 1);
-        let mut coordinates = Vec::with_capacity(samples.len() * 2);
-        for (i, sample) in samples.iter().enumerate() {
-            let angle = std::f64::consts::TAU * i as f64 / samples.len() as f64;
-            let length = f64::from(sample[depth]);
-            let point = [
-                frame.width * (0.5 + length * angle.cos()),
-                frame.height * (0.5 - length * angle.sin()),
-            ];
-            let [dx, dy] = if rounded {
-                hold(point, [frame.width, frame.height], radii)
-            } else {
-                point
-            };
-            verbs.push(if i == 0 { 0 } else { 1 });
-            coordinates.push((frame.x + dx) as f32);
-            coordinates.push((frame.y + dy) as f32);
-        }
-        verbs.push(4);
-        result.push(BlobLayer {
+    let alpha = layer_alpha(arguments[2][2]);
+    let outlines = Outlines::new(arguments[1], arguments[2], time, [frame.width, frame.height], radii);
+    let n = outlines.vertices();
+    let mut result: Vec<_> = (0..outlines.layers()).map(|depth| {
+        let mut verbs = vec![1; n + 1];
+        verbs[0] = 0;
+        verbs[n] = 4;
+        BlobLayer {
             color: [r, g, b, opacity(depth, alpha, a)],
             verbs,
-            coordinates,
-        });
-    }
+            coordinates: Vec::with_capacity(n * 2),
+        }
+    }).collect();
+    outlines.trace(|depth, _, [dx, dy]| {
+        result[depth].coordinates.extend([(frame.x + dx) as f32, (frame.y + dy) as f32]);
+    });
     result
 }
 

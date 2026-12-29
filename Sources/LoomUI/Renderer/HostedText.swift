@@ -227,7 +227,7 @@ extension Painter {
 
     func draw(_ text: HostedText, at origin: CGPoint, ink base: Ink, _ c: Canvas, tiles: [HostedText.Tile]? = nil) {
         if let tiles {
-            for tile in tiles { _ = c.image(recorded(tile.picture.id), tile.frame, picture: tile.frame, Radii(), time: 0, tint: nil) }
+            for tile in tiles { _ = c.image(tile.picture.id, tile.frame, picture: tile.frame, Radii(), time: 0, tint: nil) }
         } else {
             text.draw(on: c, at: origin, type: type, current: base)
         }

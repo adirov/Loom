@@ -55,7 +55,7 @@ final class TabGroupTests: ScreenTestCase {
 
     private func wake(_ screen: Screen) -> Double? { screen.drawsRustPage ? screen.hostedPage?.nextWake : screen.painter.wake }
 
-    private func shownMarker(_ screen: Screen, at time: Double) throws -> TabGroup.Marker { try XCTUnwrap(screen.drawsRustPage ? screen.hostedPage?.tabMarker() : screen.painter.tabs?.marker(at: time)) }
+    private func shownMarker(_ screen: Screen, at time: Double) throws -> TabGroup.Marker { try XCTUnwrap(screen.hostedPage?.tabMarker()) }
 
     private func marker(_ screen: Screen, at time: Double) throws -> CGRect {
         frame(screen, at: time, local: false)
@@ -138,12 +138,12 @@ final class TabGroupTests: ScreenTestCase {
         let screen = try open()
         screen.runtime.set("shown", .bool(false))
         screen.frame(size, scale: 2, time: 1)
-        XCTAssertEqual(screen.drawsRustPage ? screen.hostedPage?.tabMarker() == nil : screen.painter.tabs?.isEmpty, true)
+        XCTAssertEqual(screen.hostedPage?.tabMarker() == nil, true)
         screen.runtime.set("shown", .bool(true))
         screen.runtime.set("group", group(2))
         XCTAssertEqual(try marker(screen, at: 2), slot(2))
         XCTAssertNil(wake(screen))
-        XCTAssertNil(try open(Self.bar.replacingOccurrences(of: "meta tabGroup = \"tabs\"\n", with: "")).painter.tabs)
+        XCTAssertNil(try open(Self.bar.replacingOccurrences(of: "meta tabGroup = \"tabs\"\n", with: "")).hostedPage?.tabMarker())
     }
 
     func testAClickPreviewsThenSelects() throws {

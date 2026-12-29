@@ -126,6 +126,78 @@ pub fn loom_panel_draws() -> u64 {
     { 0 }
 }
 
+#[derive_ReprC]
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct LoomPanelSpark {
+    pub cell: usize,
+    pub x: f64,
+    pub y: f64,
+    pub scale: f64,
+    pub turn: f64,
+    pub red: f64,
+    pub green: f64,
+    pub blue: f64,
+    pub alpha: f64,
+}
+
+#[derive_ReprC]
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct LoomPanelCell {
+    pub end: usize,
+    pub side: f64,
+}
+
+#[derive_ReprC]
+#[repr(C)]
+#[derive(Default)]
+pub struct LoomPanelEmission {
+    pub cells: usize,
+    pub sparks: usize,
+    pub bytes: usize,
+    pub tints: u32,
+    pub sprite: bool,
+    pub additive: bool,
+}
+
+#[ffi_export]
+pub fn loom_panel_emission(
+    handle: u64,
+    instance: usize,
+    mut cells: c_slice::Mut<'_, LoomPanelCell>,
+    mut sparks: c_slice::Mut<'_, LoomPanelSpark>,
+    mut names: c_slice::Mut<'_, u8>,
+) -> LoomPanelEmission {
+    loom_bridge::with_painted_page(handle, |page| {
+        let element = page.layout.element(instance)?;
+        let scene = page.display.drawing()?;
+        let (_, _, points) = scene.particles(page.layout, element)?;
+        let (additive, textures) = scene.particle_textures(page.layout, element)?;
+        let frame = LoomPanelEmission {
+            cells: textures.len(),
+            sparks: points.len(),
+            bytes: textures.iter().map(|(name, _)| name.len()).sum(),
+            tints: page.layout.particle_tints(element)?,
+            sprite: page.layout.sprite_particles(element),
+            additive,
+        };
+        if frame.cells <= cells.len() && frame.sparks <= sparks.len() && frame.bytes <= names.len() {
+            let mut start = 0;
+            for (out, (name, side)) in cells.iter_mut().zip(textures) {
+                let end = start + name.len();
+                names[start..end].copy_from_slice(name.as_bytes());
+                *out = LoomPanelCell { end, side };
+                start = end;
+            }
+            for (out, [cell, x, y, scale, turn, red, green, blue, alpha]) in sparks.iter_mut().zip(points) {
+                *out = LoomPanelSpark { cell: cell as usize, x, y, scale, turn, red, green, blue, alpha };
+            }
+        }
+        Some(frame)
+    }).flatten().unwrap_or_default()
+}
+
 #[derive(Default)]
 pub(in crate::desktop::stage) struct KeptPanel(Layers);
 

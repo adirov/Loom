@@ -5,23 +5,24 @@ import LoomBridge
 package struct LoomRustScroll {
     package struct Row { package let node: Int32, index: Int, place: CGFloat }
     package let instance: Int, node: Int32, offset: CGPoint, content: CGSize, size: CGSize
-    package private(set) var row: Row?
+    package private(set) var row: Row?, lead: CGFloat = 0
     package var isPulled: Bool {
         func beyond(_ offset: CGFloat, _ content: CGFloat, _ size: CGFloat) -> Bool { offset < 0 || offset > max(0, content - size) }
         return beyond(offset.x, content.width, size.width) || beyond(offset.y, content.height, size.height)
     }
 
-    package static func read(motion bytes: [UInt8]) -> (flags: UInt8, deadline: Double, scrolls: [LoomRustScroll])? {
-        readHostMotion(bytes).map { ($0.flags, $0.deadline, $0.scrolls) }
-    }
-
-    package static func readHostMotion(_ bytes: [UInt8]) -> (flags: UInt8, deadline: Double, scrolls: [LoomRustScroll], needsHostTexts: Bool)? {
+    package static func read(motion bytes: [UInt8]) -> (flags: UInt8, deadline: Double, scrolls: [LoomRustScroll], needsHostTexts: Bool)? {
         var reader = LoomRustReader(bytes)
         guard let flags = reader.byte(), let deadline = reader.double() else { return nil }
         var scrolls: [LoomRustScroll] = [], needsHostTexts = false
         while !reader.isAtEnd {
             guard let instance = reader.count() else { return nil }
             if instance == UInt32.max - 1 { needsHostTexts = true; continue }
+            if instance == UInt32.max - 2 {
+                guard !scrolls.isEmpty, let lead = reader.double() else { return nil }
+                scrolls[scrolls.count - 1].lead = lead
+                continue
+            }
             guard let node = reader.integer(4).map({ Int32(truncatingIfNeeded: $0) }) else { return nil }
             if instance == UInt32.max {
                 guard !scrolls.isEmpty, let index = reader.count(), let place = reader.double() else { return nil }
@@ -38,7 +39,7 @@ package struct LoomRustScroll {
 package struct LoomRustPlace {
     package private(set) weak var element: Element?, rows: Element?
     package var instance: Int
-    package let offset: CGPoint, row: LoomRustScroll.Row?, count: Int, content: CGSize, size: CGSize
+    package let offset: CGPoint, lead: CGFloat, row: LoomRustScroll.Row?, count: Int, content: CGSize, size: CGSize
     package var bounce: CGFloat { element.map { $0.rendered && $0.kind == .scroll ? $0.overscroll : 0 } ?? 0 }
 
     package var pull: CGFloat { offset.y - min(max(0, offset.y), max(0, content.height - size.height)) }
@@ -48,7 +49,7 @@ package struct LoomRustPlace {
     package init(_ element: Element, _ scroll: LoomRustScroll, in runtime: LoomRustSession, deferred: Bool = false) {
         let lists = deferred ? [] : scroll.row.map { row in runtime.lazyForEaches.filter { $0.node == row.node && $0.verticalListPlace?.scroll === element } } ?? []
         (self.element, rows, count) = (element, lists.count == 1 ? lists[0] : nil, lists.first?.rowCount ?? 0)
-        (instance, offset, row, content, size) = (scroll.instance, scroll.offset, scroll.row, scroll.content, scroll.size)
+        (instance, offset, lead, row, content, size) = (scroll.instance, scroll.offset, scroll.lead, scroll.row, scroll.content, scroll.size)
         guard element.kind == .scroll, runtime.document.nodes.indices.contains(Int(scroll.node)), runtime.document.nodes[Int(scroll.node)].props.contains(where: {
             if case .expr = $0.value { return Self.scrollStyle.contains($0.key) }
             return false
@@ -86,7 +87,7 @@ package struct LoomRustPlace {
     package func adopt() {
         guard let element, element.rendered, element.kind != .hscroll else { return }
         let target = element.scrollPosition
-        _ = element.adoptRustScroll(content: content, size: size, offset: offset)
+        _ = element.adoptRustScroll(content: content, size: size, offset: offset, lead: lead)
         element.settleScroll(at: target)
     }
 }

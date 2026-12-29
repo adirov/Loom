@@ -3,6 +3,12 @@ import XCTest
 @testable import LoomCore
 
 final class RecordTests: XCTestCase {
+    func testShapeReusePreservesCanonicallyEquivalentKeyBytes() {
+        let plain = LoomRecord(pairs: [("K", 1)])
+        XCTAssertFalse(plain.shape === LoomRecord(["K": 1]).shape)
+        XCTAssertFalse(plain.shape === LoomRecord(pairs: [("K", 1)]).shape)
+    }
+
     func testEveryConstructionPathSharesOneShapeAndCompares() {
         let a: Value = .record(["b": 2, "a": 1])
         let b: Value = ["a": 1, "b": 2]

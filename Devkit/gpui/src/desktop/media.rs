@@ -511,15 +511,12 @@ impl Media {
     }
 
     fn hold(&mut self, Decoded { pixels, reduced }: Decoded, still_images: &mut StillImages, retired: &mut Vec<Arc<RenderImage>>) {
-        if self.pixels.as_ref().is_some_and(|held| (held.width, held.height) != (pixels.width, pixels.height)) {
-            self.retire(retired);
-        }
+        self.retire(retired);
         let pixels = if self.frames == 1 { still_images.intern(pixels) } else { pixels };
         self.replace_pixels(pixels);
         self.reduced = reduced;
         self.reducing = false;
         self.stamp = next_stamp();
-        retired.extend(self.prepared.drain().map(|(_, image)| image));
         self.used.clear();
     }
 
@@ -2527,6 +2524,49 @@ pub mod tests {
         assert_unit_opacity_scene(|opacity| {
             loom_image_paint(id, 0., 0., 0., 16., 16., 0., 0., 16., 16., 0., 0., 0., 0., 0, opacity, 1.)
         });
+        reset();
+        stage::reset();
+    }
+
+    #[test]
+    fn hold_retires_soft_and_texture_caches_for_same_size_replacement() {
+        let _guard = exclusive();
+        reset();
+        stage::reset();
+        let mut still_images = StillImages::default();
+        let pixels = Pixmap::from_rgba(2, 1, vec![200, 100, 50, 255, 200, 100, 50, 255]);
+        let media = Media { frames: 1, size: (2, 1), whole: true, pixels, content: next_stamp(), ..Media::default() };
+        let index = STORE.with_borrow_mut(|s| {
+            s.items.push(media);
+            s.items.len() - 1
+        });
+        let id = index as u32 + 1;
+        let blur = || soft::loom_image_blur(id, 0., 0., 0., 64., 32., 0., 0., 64., 32., 0., 0., 64., 32., 0., 0., 0., 0., 5., 0, 1.);
+        let paint = || pattern::loom_pattern_paint(id, 1, false, 0., 0., 64., 32., 0., 0., 64., 32., 1, 0., 0., 0., 0., 1.);
+        assert!(blur() && paint());
+        let (old_soft, old_texture) = (blurred(id), pattern::texture_id(id).unwrap());
+        assert_eq!(old_soft.len(), 1);
+
+        let replacement = Decoded {
+            pixels: Pixmap::from_rgba(2, 1, vec![10, 20, 240, 255, 10, 20, 240, 255]).unwrap(),
+            reduced: None,
+        };
+        let retired = STORE.with_borrow_mut(|s| {
+            let mut retired = Vec::new();
+            s.items[index].hold(replacement, &mut still_images, &mut retired);
+            retired
+        });
+        assert!(retired.iter().any(|image| image.id == old_soft[0]));
+        STORE.with_borrow(|s| {
+            let media = &s.items[index];
+            assert!(media.soft.is_empty());
+            assert!(media.texture.is_none());
+        });
+
+        assert!(blur() && paint());
+        let (new_soft, new_texture) = (blurred(id), pattern::texture_id(id).unwrap());
+        assert_ne!(new_soft[0], old_soft[0]);
+        assert_ne!(new_texture, old_texture);
         reset();
         stage::reset();
     }

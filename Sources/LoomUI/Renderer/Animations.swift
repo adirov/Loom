@@ -733,7 +733,6 @@ final class Animations {
         var stamp: UInt32?
         var lent = false
         var lands = false
-        var played: Rest?
         var shownOpacity: Double?
         var arrival: Int?
         var center: Track<CGPoint>, size: Track<CGSize>, opacity: Track<Double>, turn: Track<Turn>
@@ -961,8 +960,6 @@ final class Animations {
         (update, left, shifts, carriers) = (nil, [:], [:], [])
     }
 
-    var isChanging: Bool { update != nil }
-
     func displaces(_ e: Element) -> Bool { lending && (!left.isEmpty && left[ObjectIdentifier(e)] != nil || moves(e)) }
 
     func moves(_ e: Element) -> Bool { found(e).map { $0.center.running || $0.size.running || $0.turn.running } ?? false }
@@ -977,7 +974,7 @@ final class Animations {
     func land(_ e: Element) {
         left[ObjectIdentifier(e)] = nil
         guard let motion = motions[ObjectIdentifier(e)] else { return }
-        (motion.lands, motion.rest, motion.played) = (true, nil, nil)
+        (motion.lands, motion.rest) = (true, nil)
     }
 
     func forget(_ e: Element) {
@@ -1052,15 +1049,8 @@ final class Animations {
         return true
     }
 
-    func cycles(_ e: Element, _ rest: Rest) -> Bool {
-        guard timed.isEmpty, let motion = motion(of: e), motion.played == rest, motion.frames != nil, motion.settling == nil, !motion.running else { return false }
-        keep(motion)
-        return true
-    }
-
-    func play(_ e: Element, _ rest: Rest, opacity: Double) {
+    func play(_ e: Element, opacity: Double) {
         guard let motion = found(e) else { return }
-        motion.played = rest
         if lag == 0 { motion.shownOpacity = opacity }
     }
 

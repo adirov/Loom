@@ -98,7 +98,7 @@ fn plane_of(root: u64, planes: usize) -> usize {
     if plane < planes { plane } else { 0 }
 }
 
-fn parts(id: u64, former: &Tree, planes: usize, parents: &mut Map<u64, u64>) -> Vec<Part> {
+fn parts(id: u64, former: &Tree, planes: usize, parents: &mut Map<u64, u64>, samples: &[ExitSample], carried: &mut Set<u64>) -> Vec<Part> {
     let left = former.left.iter().filter(|left| left.id == id);
     let mut parts: Vec<_> = left
         .map(|left| Part { plane: left.plane, around: left.around, nodes: left.nodes.clone().collect(), is_new: false, holder: None })
@@ -112,8 +112,15 @@ fn parts(id: u64, former: &Tree, planes: usize, parents: &mut Map<u64, u64>) -> 
     while !former.left.is_empty()
         && let Some(&node) = nodes.get(at)
     {
-        let held = former.left.iter().filter(|left| left.holder == former.nodes[node].0);
-        nodes.extend(held.flat_map(|left| left.nodes.clone()));
+        for left in former.left.iter().filter(|left| left.holder == former.nodes[node].0) {
+            if samples.iter().any(|sample| sample.id == left.id) {
+                if former.nodes[node].1.looped.is_none() {
+                    continue;
+                }
+                carried.insert(left.id);
+            }
+            nodes.extend(left.nodes.clone());
+        }
         at += 1;
     }
     if parents.is_empty() {
@@ -139,19 +146,20 @@ fn parts(id: u64, former: &Tree, planes: usize, parents: &mut Map<u64, u64>) -> 
 
 impl<'a> Leaving<'a> {
     pub(super) fn of(scene: &'a Scene, former: &Tree, planes: usize) -> Self {
-        let mut parents = Map::default();
+        let (mut parents, mut carried) = (Map::default(), Set::default());
         let spaces = if scene.exits.samples.is_empty() { Vec::new() } else { scene.exits.spaces(&scene.commands[..scene.body()]) };
         let mut leaves: Vec<_> = scene
             .exits
             .samples
             .iter()
             .filter_map(|sample| {
-                let parts = parts(sample.id, former, planes, &mut parents);
+                let parts = parts(sample.id, former, planes, &mut parents, &scene.exits.samples, &mut carried);
                 let (at, spot, space) = spot(sample, scene, &spaces);
                 let entered = former.entered.iter().find(|entered| entered.0 == sample.id).map(|entered| entered.1);
                 (!parts.is_empty()).then_some(Leaf { at, spot, space, sample, entered, parts, exits: &scene.exits })
             })
             .collect();
+        leaves.retain(|leaf| !carried.contains(&leaf.sample.id));
         leaves.sort_by_key(|leaf| (leaf.at, leaf.spot.order()));
         Self { leaves, next: 0 }
     }

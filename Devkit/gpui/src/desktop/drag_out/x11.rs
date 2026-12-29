@@ -345,11 +345,7 @@ impl Source {
                         });
                         drag.moved(target, spot).into_iter().for_each(|word| self.say(word, time));
                     }
-                    let end = match step {
-                        Step::Released { .. } => drag.released(Instant::now()),
-                        Step::Cancelled => drag.cancelled(),
-                        Step::Idle | Step::Moved => None,
-                    };
+                    let end = finish_step(&mut drag, &mut own, step, Instant::now());
                     end.into_iter().for_each(|word| self.say(word, time));
                 }
                 Event::PropertyNotify(e) if e.state == Property::DELETE => {
@@ -402,6 +398,18 @@ fn spot(surface: &Surface, at: Point<Pixels>) -> Spot {
     let scale = surface.scale_factor();
     let place = |value: Pixels| (f32::from(value) * scale).round() as i16;
     (place(at.x), place(at.y))
+}
+
+fn finish_step(drag: &mut Drag, own: &mut Option<Owned>, step: Step, now: Instant) -> Option<(Target, Word)> {
+    match step {
+        Step::Released { .. } => drag.released(now),
+        Step::Cancelled if drag.dropped => None,
+        Step::Cancelled => {
+            *own = None;
+            drag.cancelled()
+        }
+        Step::Idle | Step::Moved => None,
+    }
 }
 
 fn step(step: Step) {
@@ -553,6 +561,34 @@ mod tests {
         }));
         assert_eq!(calls, [DESKTOP.window, DESKTOP.receiver]);
         assert_eq!(partial_watched, HashSet::from([DESKTOP.window]));
+    }
+
+    #[test]
+    fn cancelling_clears_ownership_only_before_a_drop() {
+        let now = Instant::now();
+        let owned = || Some(Owned { contents: Vec::new(), time: 1 });
+
+        let (mut drag, mut own) = (Drag::default(), owned());
+        drag.moved(Some(CHAT), (2, 2));
+        assert_eq!(finish_step(&mut drag, &mut own, Step::Cancelled, now), Some((CHAT, Word::Leave)));
+        assert!(own.is_none());
+        assert_eq!(drag.target, None);
+        assert!(!drag.dropped);
+
+        let (mut drag, mut own) = (Drag::default(), owned());
+        assert_eq!(finish_step(&mut drag, &mut own, Step::Cancelled, now), None);
+        assert!(own.is_none());
+
+        let (mut drag, mut own) = (Drag::default(), owned());
+        drag.moved(Some(CHAT), (2, 2));
+        drag.answered(CHAT.window, true, now);
+        assert_eq!(finish_step(&mut drag, &mut own, Step::Released { at: (2, 2), again: false }, now), Some((CHAT, Word::Drop)));
+        assert_eq!(finish_step(&mut drag, &mut own, Step::Cancelled, now), None);
+        assert!(own.is_some());
+        assert!(drag.dropped);
+        assert_eq!(drag.target, Some(CHAT));
+        assert!(drag.finished(CHAT.window));
+        assert_eq!(drag.target, None);
     }
 
     #[test]

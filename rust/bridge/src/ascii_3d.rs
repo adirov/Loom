@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+pub(crate) mod tilt;
+
 use crate::{LoomBridgeAnswer, find, keep, read};
 use loom_ascii_3d::{
     Analyzer, Cell, Composer, Config, Frame, Glyphs, Grid, Image, MAX_FINE_CELLS, Masks,

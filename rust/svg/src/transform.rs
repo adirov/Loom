@@ -26,8 +26,7 @@ pub(crate) const ANGLE_UNITS: [(&str, f64); 4] = [
     ("turn", 360.0),
 ];
 
-fn unit(scanner: &mut Scanner, font_size: f64, root_font_size: f64) -> f64 {
-    let before = scanner.at;
+fn length_unit(scanner: &mut Scanner, font_size: f64, root_font_size: f64) -> f64 {
     let length_units = [
         ("px", 1.0),
         ("pt", 4.0 / 3.0),
@@ -40,12 +39,7 @@ fn unit(scanner: &mut Scanner, font_size: f64, root_font_size: f64) -> f64 {
         ("em", font_size),
         ("ex", font_size * 0.5),
     ];
-    let scale = scanner.unit(&length_units);
-    if scanner.at == before {
-        scanner.unit(&ANGLE_UNITS)
-    } else {
-        scale
-    }
+    scanner.unit(&length_units)
 }
 
 pub(crate) fn parse(raw: &str) -> Option<Transform> {
@@ -78,10 +72,10 @@ pub(crate) fn parse_with_font(raw: &str, font_size: f64, root_font_size: f64) ->
                 let value = scanner.number_here()?;
                 let value = if unitless {
                     value
-                } else if name == b"rotate" && count == 0 {
+                } else if matches!(name, b"skewX" | b"skewY") || (name == b"rotate" && count == 0) {
                     value * scanner.unit(&ANGLE_UNITS)
                 } else {
-                    value * unit(&mut scanner, font_size, root_font_size)
+                    value * length_unit(&mut scanner, font_size, root_font_size)
                 };
                 if count < v.len() {
                     v[count] = value;
@@ -295,5 +289,17 @@ mod tests {
     fn rotate_rejects_length_unit() {
         assert!(parse("rotate(90px)").is_none());
         assert!(parse("rotate(90deg)").is_some());
+    }
+
+    #[test]
+    fn skew_and_translation_reject_mismatched_units() {
+        assert!(parse("skewX(10px)").is_none());
+        assert!(parse("skewY(2em)").is_none());
+        assert!(parse("translate(10deg)").is_none());
+        assert!(parse("translateX(1rad)").is_none());
+        assert!(parse("translateY(1turn)").is_none());
+        assert!(parse("rotate(90, 10deg, 20rad)").is_none());
+        assert!(parse("skewX(20deg)").is_some());
+        assert!(parse("translate(1em)").is_some());
     }
 }

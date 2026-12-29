@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 import LoomGeometry
@@ -136,15 +137,7 @@ extension GlyphAtlas3D {
     static let ascii: [UInt32] = (0..<UInt32(count)).map { UInt32(first) + $0 }
 
     static func bytes(glyphs: Int) -> Int {
-        let w = slot.x, h = slot.y
-        var total = 0, lw = w, lh = h
-        while true {
-            total += lw * lh
-            if lw == 1 && lh == 1 { break }
-            lw = max(1, lw / 2)
-            lh = max(1, lh / 2)
-        }
-        return total * glyphs * weights
+        loom_glyph_level_bytes() * glyphs * weights
     }
 
     static func face(size: CGFloat, weight: Int) -> GlyphFace3D {

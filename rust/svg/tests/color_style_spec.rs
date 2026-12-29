@@ -48,3 +48,15 @@ fn stroke_linecap_initial_resets_inherited_round() {
         0
     );
 }
+
+#[test]
+fn stroke_linejoin_initial_resets_inherited_round() {
+    assert_eq!(
+        rect(
+            "svg{stroke:red;stroke-linejoin:round}rect{stroke-linejoin:initial}",
+            ""
+        )
+        .join,
+        0
+    );
+}

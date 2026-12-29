@@ -4,12 +4,11 @@
 
 use super::{PaintError, Painter};
 use crate::{
-    Frame,
-    geometry::{Affine, Edges},
-    list::{Command, Error},
+    geometry::Edges,
+    list::Command,
     picture_layer::PictureLayer,
 };
-use loom_pixels::{Area, Image};
+use loom_pixels::Area;
 
 type Rgb = [f32; 3];
 
@@ -152,6 +151,15 @@ fn level(value: f32) -> u8 {
     (value.clamp(0., 1.) * 255. + 0.5) as u8
 }
 
+fn blend_pixel(mode: u32, linear: bool, below: [u8; 4], drawn: [u8; 4]) -> [u8; 4] {
+    if drawn[3] == 0 {
+        return below;
+    }
+    let read = |pixel: [u8; 4]| pixel.map(|channel| f32::from(channel) / 255.);
+    let pixel = mix(mode, linear, read(below), read(drawn), 1.).map(level);
+    if pixel[3] == 0 { [0; 4] } else { pixel }
+}
+
 impl Painter<'_> {
     /// `Layer::Blend`: the children are drawn on a clear layer and mixed into
     /// the picture, inside the clip.
@@ -174,35 +182,68 @@ impl Painter<'_> {
         if children.is_empty() || !part.positive() {
             return self.draw(image, children, Edges::default());
         }
-        let (layer, _) = self.isolated(image, children)?;
-        let width = (area.columns.end - area.columns.start) as usize;
-        let height = (area.rows.end - area.rows.start) as usize;
-        let mut out = image.bgra().to_vec();
-        let drawn = layer.bgra();
-        let read = |bytes: &[u8]| -> [f32; 4] { std::array::from_fn(|i| f32::from(bytes[i]) / 255.) };
-        for y in part.top as i64..part.bottom as i64 {
-            for x in part.left as i64..part.right as i64 {
-                let at = ((y - area.rows.start) as usize * width + (x - area.columns.start) as usize) * 4;
-                let result = mix(mode, linear, read(&out[at..at + 4]), read(&drawn[at..at + 4]), 1.);
-                for channel in 0..4 {
-                    out[at + channel] = level(result[channel]);
-                }
-            }
-        }
-        let pixels = Image::new(&out, width, height, width * 4).ok_or(Error::Geometry)?;
-        let mut made = image.empty();
-        let frame = Frame {
-            x: whole.left,
-            y: whole.top,
-            width: whole.right - whole.left,
-            height: whole.bottom - whole.top,
-        };
-        made.draw_pixels(pixels, frame, Affine::IDENTITY, true, None, None)?;
+        let (mut layer, _) = self.isolated(image, children)?;
         let replaced = Area {
             columns: part.left as i64..part.right as i64,
             rows: part.top as i64..part.bottom as i64,
         };
-        image.ink().canvas_mut().replace(&replaced, made.ink().canvas());
+        image.ink().canvas_mut().combine_pixels(&replaced, layer.ink().canvas(), |below, drawn| {
+            blend_pixel(mode, linear, below, drawn)
+        });
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Frame, geometry::Affine};
+    use loom_pixels::Image;
+
+    #[test]
+    fn combining_blended_pixels_matches_the_old_intermediate_image() {
+        const W: usize = 65;
+        const H: usize = 31;
+        let frame = Frame { x: -7., y: 11., width: W as f64, height: H as f64 };
+        let mut state = 0x97f13bade0360e88u64;
+        let mut produce = || {
+            (0..W * H).flat_map(|_| {
+                state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+                let bytes = state.to_le_bytes();
+                let alpha = bytes[3];
+                [0, 0, 0, alpha]
+            }).collect::<Vec<_>>()
+        };
+        let mut under = produce();
+        let mut above = produce();
+        for (i, pixel) in under.chunks_exact_mut(4).chain(above.chunks_exact_mut(4)).enumerate() {
+            pixel[0] = ((i * 13) % (usize::from(pixel[3]) + 1)) as u8;
+            pixel[1] = ((i * 29) % (usize::from(pixel[3]) + 1)) as u8;
+            pixel[2] = ((i * 41) % (usize::from(pixel[3]) + 1)) as u8;
+        }
+        let area = Area { columns: -5..51, rows: 13..39 };
+        for mode in 1..=19 {
+            for linear in [false, true] {
+                let mut base = PictureLayer::covering(frame).unwrap();
+                let mut source = base.empty();
+                assert!(base.ink().canvas_mut().replace_bytes(&under));
+                assert!(source.ink().canvas_mut().replace_bytes(&above));
+                let mut before = under.clone();
+                for y in area.rows.clone() {
+                    for x in area.columns.clone() {
+                        let at = ((y - 11) as usize * W + (x + 7) as usize) * 4;
+                        let read = |bytes: &[u8]| -> [f32;4] { std::array::from_fn(|i| f32::from(bytes[i]) / 255.) };
+                        let result = mix(mode, linear, read(&before[at..at + 4]), read(&above[at..at + 4]), 1.);
+                        for i in 0..4 { before[at + i] = level(result[i]); }
+                    }
+                }
+                let mut made = base.empty();
+                made.draw_pixels(Image::new(&before, W, H, W * 4).unwrap(), frame, Affine::IDENTITY, true, None, None).unwrap();
+                let mut expected = base.clone();
+                expected.ink().canvas_mut().replace(&area, made.ink().canvas());
+                base.ink().canvas_mut().combine_pixels(&area, source.ink().canvas(), |a,b| blend_pixel(mode, linear, a, b));
+                assert_eq!(base.bgra(), expected.bgra(), "mode {mode}, linear {linear}");
+            }
+        }
     }
 }

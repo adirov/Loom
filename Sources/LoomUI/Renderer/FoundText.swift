@@ -58,7 +58,6 @@ extension Painter {
     func mark(_ marks: [FoundMark]) {
         guard !marks.isEmpty || !found.isEmpty else { return }
         found = Dictionary(grouping: marks.filter { $0.element != nil }) { ObjectIdentifier($0.element!) }
-        rows.removeAll()
     }
 
     func paintFound(_ e: Element, _ c: Canvas) {

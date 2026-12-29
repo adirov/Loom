@@ -45,17 +45,14 @@ impl Glyph {
     pub const WIDTH: usize = 40;
     pub const HEIGHT: usize = 64;
 
-    pub fn new(alpha: &[u8]) -> Result<Self, Error> {
+    pub const ALPHA_BYTES: usize = 3411;
+
+    fn levels(alpha: &[u8], mut visit: impl FnMut(usize, usize, usize, &[u8])) -> Result<(), Error> {
         let mut pixels: [u8; 2560] = alpha.try_into().map_err(|_| Error::InvalidTexture)?;
-        let mut texels = Vec::with_capacity(3411);
-        for (w, h, _) in LEVELS {
-            for y in 0..h {
-                for x in 0..w {
-                    let a = y * w + x;
-                    let b = y * w + (x + 1).min(w - 1);
-                    let below = if y + 1 < h { w } else { 0 };
-                    texels.push([pixels[a], pixels[b], pixels[a + below], pixels[b + below]]);
-                }
+        for (w, h, start) in LEVELS {
+            visit(w, h, start, &pixels[..w * h]);
+            if h == 1 {
+                break;
             }
             let down = if h > 1 { w } else { 0 };
             for y in 0..(h / 2).max(1) {
@@ -70,6 +67,29 @@ impl Glyph {
                 }
             }
         }
+        Ok(())
+    }
+
+    pub fn alpha_levels(alpha: &[u8], output: &mut [u8]) -> bool {
+        output.len() == Self::ALPHA_BYTES
+            && Self::levels(alpha, |w, h, start, pixels| {
+                output[start..start + w * h].copy_from_slice(pixels);
+            })
+            .is_ok()
+    }
+
+    pub fn new(alpha: &[u8]) -> Result<Self, Error> {
+        let mut texels = Vec::with_capacity(Self::ALPHA_BYTES);
+        Self::levels(alpha, |w, h, _, pixels| {
+            for y in 0..h {
+                for x in 0..w {
+                    let a = y * w + x;
+                    let b = y * w + (x + 1).min(w - 1);
+                    let below = if y + 1 < h { w } else { 0 };
+                    texels.push([pixels[a], pixels[b], pixels[a + below], pixels[b + below]]);
+                }
+            }
+        })?;
         Ok(Self(Arc::new(Mask { texels: texels.into_boxed_slice(), spans: Default::default() })))
     }
 
@@ -409,5 +429,26 @@ impl<'a> GlyphTriangle<'a> {
             }
         }
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Glyph;
+
+    #[test]
+    fn glyph_uploads_keep_every_rounded_level_of_the_mask() {
+        let source = [0, 255].repeat(Glyph::WIDTH * Glyph::HEIGHT / 2);
+        let mut bytes = vec![7; Glyph::ALPHA_BYTES];
+        assert!(!Glyph::alpha_levels(&source[1..], &mut bytes));
+        assert!(!Glyph::alpha_levels(&source, &mut bytes[1..]));
+        assert!(bytes.iter().all(|&v| v == 7));
+        assert!(Glyph::alpha_levels(&source, &mut bytes));
+        let (full, levels) = bytes.split_at(source.len());
+        assert_eq!(full, source);
+        assert_eq!(levels.len(), 640 + 160 + 40 + 8 + 2 + 1);
+        assert!(levels.iter().all(|&v| v == 128));
+        let glyph = Glyph::new(&source).unwrap();
+        assert!(bytes.iter().zip(glyph.0.texels.iter()).all(|(&v, pixel)| v == pixel[0]));
     }
 }

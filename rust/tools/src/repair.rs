@@ -263,6 +263,14 @@ impl Change {
                 folder.display()
             ));
         }
+        let parent = target.parent().ok_or("missing target directory")?;
+        if fs::metadata(parent)
+            .map_err(|e| e.to_string())?
+            .permissions()
+            .readonly()
+        {
+            return Err(format!("{} is read-only", parent.display()));
+        }
         let stale = "it changed during the check";
         let same = || fs::read(&target).is_ok_and(|v| v == self.before.as_bytes());
         if !same() {

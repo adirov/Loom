@@ -9,6 +9,11 @@ typedef struct { LoomPickerHSV color; uint32_t shown, result; uint8_t part; } Lo
 typedef struct { LoomControlRect plane, bar; } LoomPickerLayout;
 typedef struct { LoomVectorPoint points[2][3]; } LoomPickerTriangles;
 
+typedef struct { uint8_t digits[7]; } LoomPickerHex;
+
+LoomPickerHSV loom_picker_unpack(uint32_t rgb);
+uint32_t loom_picker_pack(LoomPickerHSV color);
+LoomPickerHex loom_picker_hex(uint32_t rgb);
 LoomPickerSelection loom_picker_new(void);
 LoomPickerSelection loom_picker_show(LoomPickerSelection state, uint32_t rgb);
 LoomPickerSelection loom_picker_press(LoomPickerSelection state, double x, double y, double width, double height, bool has_pointer, LoomControlRect pointer);

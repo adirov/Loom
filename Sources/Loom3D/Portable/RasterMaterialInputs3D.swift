@@ -37,7 +37,7 @@ final class RasterMaterialInputs3D: MaterialInputs3D {
                 lacksSpace = false
             }
             image = next
-            sampler = next.map { RasterSampler3D($0, spec, decodes: false) }
+            sampler = next.map { RasterSampler3D($0, spec) }
         }
 
         func sample(_ uv: SIMD2<Float>, _ lod: Float?) -> F4 {

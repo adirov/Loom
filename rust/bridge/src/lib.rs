@@ -1,7 +1,6 @@
 #![deny(unsafe_code)]
 
 mod ascii_3d;
-mod aseprite;
 mod asset_values;
 mod audio;
 mod border;

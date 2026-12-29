@@ -52,7 +52,6 @@ struct WallpaperPattern {
 
 extension Painter {
     func paint(_ wallpaper: Wallpaper, _ e: Element, _ c: Canvas, _ bounds: CGRect, _ radii: Radii) {
-        spoil()
         let frame = CGRect(origin: bounds.origin, size: LoomWallpaperLayout.canvas(wallpaper.canvas, screen: screen) ?? bounds.size)
         let inks = wallpaper.inks
         let visible = bounds.intersection(frame)
@@ -100,9 +99,8 @@ extension Painter {
     private func picture(of pattern: WallpaperPattern, in frame: CGSize) -> (id: UInt32?, size: CGSize)? {
         if let image = pattern.picture { return picture(of: image) }
         if images.hostHandles(pattern.name) {
-            spoil()
             guard let shown = images.host?(pattern.name, pattern.args.size ?? frame) else { return nil }
-            if let next = shown.next { expect(next) }
+            if let next = shown.next { pace(next) }
             return (shown.id, shown.size)
         }
         guard let art = images.art(pattern.name), !images.loading(pattern.name), let size = images.size(pattern.name) else { return nil }

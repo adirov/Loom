@@ -165,91 +165,34 @@ final class ShaderTime {
     }
 }
 
-private extension Radii {
-    func hold(_ p: CGPoint, in size: CGSize) -> CGPoint {
-        let w = Double(size.width) / 2, h = Double(size.height) / 2, x = Double(p.x) - w, y = Double(p.y) - h
-        let far = hypot(x, y)
-        guard far > 0 else { return p }
-        let radius = y < 0 ? (x < 0 ? tl : tr) : (x < 0 ? bl : br), dx = abs(x) / far, dy = abs(y) / far, cx = w - radius, cy = h - radius
-        var edge = min(w / dx, h / dy)
-        if edge * dx > cx, edge * dy > cy {
-            let along = dx * cx + dy * cy
-            edge = along + max(0, along * along - cx * cx - cy * cy + radius * radius).squareRoot()
-        }
-        return edge < far ? CGPoint(x: w + x / far * edge, y: h + y / far * edge) : p
-    }
-}
-
 struct ShaderBlob {
     let ink: Ink
-    let layers: Int
-    private let seed: Float
-    private let knots: Int
-    private let radius: Float
-    private let wave: Float
-    private let inset: Float
-    private let alpha: Double
+    private let shape: SIMD4<Float>
+    private let stack: SIMD4<Float>
 
     init(_ arguments: ShaderArguments) {
-        func positive(_ value: Float, _ fallback: Float) -> Float { value > 0 ? value : fallback }
-        let shape = arguments.values[1], stack = arguments.values[2]
         ink = arguments.ink(0) ?? Ink(1, 1, 1)
-        seed = shape.x
-        knots = min(32, max(3, Int(positive(shape.y, 12))))
-        radius = positive(shape.z, 0.45)
-        wave = positive(shape.w, 0.05)
-        layers = min(4, max(1, Int(positive(stack.x, 2))))
-        inset = positive(stack.y, 0.1)
-        alpha = Double(min(1, positive(stack.z, 0.35)))
+        shape = arguments.values[1]
+        stack = arguments.values[2]
     }
 
-    private func random(_ salt: Float) -> Float {
-        let x = sin(seed * 12.9898 + salt * 78.233) * 43758.5453
-        return x - x.rounded(.down)
-    }
-
-    private func reaches(_ layer: Int, _ time: Float) -> [Float] {
-        let waves = (0..<3).map { i in
-            let salt = Float(layer * 16 + i)
-            return (height: (0.1 + 0.2 * random(salt)) * 0.3, pace: 2 / ((0.4 + 0.1 * random(salt + 8)) * 0.3))
-        }
-        return (0..<knots).map { knot in
-            radius + wave * waves.reduce(0) { $0 + $1.height * sin($1.pace * Float(knot) + 0.3 * $1.pace * time) }
-        }
-    }
-
-    private func lengths(_ layer: Int, _ steps: Int, _ time: Float) -> [Double] {
-        let scale = max(0, 1 - Float(layer) * inset), reaches = reaches(layer, time)
-        return (0..<knots * steps).map { i in
-            let knot = i / steps, t = Float(i % steps) / Float(steps)
-            func reach(_ offset: Int) -> Float { reaches[(knot + offset + knots) % knots] }
-            let (a, b, c, d) = (reach(-1), reach(0), reach(1), reach(2))
-            let bend = 2 * a - 5 * b + 4 * c - d, twist = 3 * b - a - 3 * c + d
-            return Double(max(0, b + 0.5 * t * (c - a + t * (bend + t * twist))) * scale)
-        }
-    }
+    var layers: Int { loom_blob_layers(stack.x) }
 
     func outlines(in size: CGSize, _ radii: Radii = Radii(), at time: Float) -> [[CGPoint]] {
-        let detail: CGFloat = radii.isZero ? 7 : 28
-        let steps = max(4, Int(min(512, detail * max(size.width, size.height).squareRoot()) / CGFloat(knots)))
-        var lengths = (0..<layers).map { self.lengths($0, steps, time) }
-        for i in 0..<knots * steps {
-            for (depth, length) in lengths.map({ $0[i] }).sorted(by: >).enumerated() { lengths[depth][i] = length }
-        }
-        return lengths.filter { $0.contains { $0 > 0 } }.map { lengths in
-            lengths.enumerated().map { i, length in
-                let angle = 2 * Double.pi * Double(i) / Double(knots * steps)
-                let point = CGPoint(x: size.width * CGFloat(0.5 + length * cos(angle)), y: size.height * CGFloat(0.5 - length * sin(angle)))
-                return radii.isZero ? point : radii.hold(point, in: size)
+        loom_shader_argument(shape.x, shape.y, shape.z, shape.w)
+        loom_shader_argument(stack.x, stack.y, stack.z, stack.w)
+        var points = [Double](repeating: 0, count: 4096)
+        let result = loom_blob_outline_copy(size.width, size.height, radii.tl, radii.tr, radii.br, radii.bl, time, &points, points.count)
+        guard result.layers <= 4, result.vertices <= 512 else { return [] }
+        return (0..<result.layers).map { layer in
+            (0..<result.vertices).map { vertex in
+                let start = 1024 * layer + 2 * vertex
+                return CGPoint(x: points[start], y: points[start + 1])
             }
         }
     }
 
-    func opacity(_ depth: Int, _ opacity: Double) -> Double {
-        func covered(_ layers: Int) -> Double { ink.a * opacity * (1 - pow(1 - alpha, Double(layers))) }
-        let below = covered(depth)
-        return below < 1 ? (covered(depth + 1) - below) / (1 - below) : 0
-    }
+    func opacity(_ depth: Int, _ opacity: Double) -> Double { loom_blob_opacity(depth, stack.z, ink.a * opacity) }
 
     func paint(_ c: Canvas, _ bounds: CGRect, _ radii: Radii, at time: Float) {
         c.clipping(bounds, Radii()) { c in

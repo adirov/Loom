@@ -18,6 +18,7 @@ pub(crate) struct Resampler<'a> {
 
 enum Way {
     Copied,
+    Contiguous { first: usize },
     Mixed { across: Vec<u16>, down: Vec<u16> },
     Summed { across: Shares, down: Shares, unsure: f32 },
 }
@@ -46,7 +47,11 @@ pub(crate) struct Band {
 impl<'a> Resampler<'a> {
     pub fn new(image: Image<'a>, columns: Taps, rows: Taps) -> Self {
         let way = if columns.is_copied() && rows.is_copied() {
-            Way::Copied
+            if let Some(first) = columns.first.first().copied().filter(|_| columns.first.windows(2).all(|pair| pair[1] == pair[0] + 1)) {
+                Way::Contiguous { first }
+            } else {
+                Way::Copied
+            }
         } else if let (Some(across), Some(down)) = (columns.sixteenths(), rows.sixteenths()) {
             Way::Mixed { across, down }
         } else {
@@ -89,10 +94,17 @@ impl<'a> Resampler<'a> {
         band.line.resize(self.width().next_multiple_of(LANES), [0; 4]);
         match &self.way {
             Way::Copied => self.copy(band, y),
+            Way::Contiguous { first } => self.copy_contiguous(band, y, *first),
             Way::Mixed { across, down } => self.mix(band, y, across, down[y]),
             Way::Summed { across, down, unsure } => self.sum(band, y, across, down.of(y), *unsure),
         }
         &band.line[columns]
+    }
+
+    fn copy_contiguous(&self, band: &mut Band, y: usize, first: usize) {
+        let source = &self.image.row(self.rows.first[y])[first..][..self.width()];
+        band.line[..source.len()].copy_from_slice(source);
+        under_alphas(&mut band.line);
     }
 
     fn copy(&self, band: &mut Band, y: usize) {
@@ -429,6 +441,27 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn copied_rows_keep_cropped_and_discontinuous_columns() {
+        let pixels = noise(32, 12, 12, 7);
+        let image = Image::new(&pixels, 32, 12, 140).unwrap();
+        for selected in [vec![3, 4, 5, 6, 7], vec![21, 8, 8, 30, 1], vec![19]] {
+            let mut columns = Taps::default();
+            for &column in &selected {
+                columns.add(column as f64 + 0.5, 1.0, 32, Quality::Low);
+            }
+            let mut expected = Vec::new();
+            for y in 0..12 {
+                for &x in &selected {
+                    expected.extend(image.row(y)[x]);
+                }
+            }
+            let resampler = Resampler::new(image, columns, taps(12, 12, Quality::Low));
+            assert!(matches!(resampler.way, Way::Copied | Way::Contiguous { .. }));
+            assert_eq!(resampler.whole(), expected);
         }
     }
 

@@ -706,6 +706,13 @@ impl PageLayout {
         Some(([f.x, f.y, f.width, f.height, shown.size[0], shown.size[1], shown.optics, shown.lift], moves))
     }
 
+    pub fn picked_tab_lens(&self, time: f64) -> Option<[f64; 7]> {
+        let tabs = self.tabs.group.as_ref()?;
+        let (shown, _) = tabs.picked_lens.clone()?.look(time);
+        let f = shown.frame;
+        Some([f.x, f.y, f.width, f.height, shown.optics, shown.lift, f64::from(*tabs.pill.target() > 0.)])
+    }
+
     pub fn tab_marker(&self) -> Option<[f64; 13]> {
         let tabs = self.tabs.group.as_ref().filter(|tabs| !tabs.items.is_empty())?;
         let now = tabs.now;

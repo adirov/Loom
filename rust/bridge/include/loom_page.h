@@ -3,6 +3,10 @@
 
 #include "loom_bridge.h"
 
+bool loom_page_scene_native(uint64_t page, bool enabled);
+LoomBridgeAnswer loom_page_scene_frame(uint64_t page, uint64_t identity, uint64_t previous);
+LoomBridgeAnswer loom_page_scene_resource(uint64_t page, uint64_t identity, uint64_t generation, size_t index, uint32_t slot);
+LoomBridgeAnswer loom_page_model_pixels(uint64_t page, float w, float h, size_t width, size_t height, const uint8_t *_Nonnull data, size_t length);
 LoomBridgeAnswer loom_page_fill(uint64_t arguments, const uint8_t *_Nonnull strings, size_t length);
 LoomBridgeAnswer loom_page_compile_plan(uint64_t name_length, const uint8_t *_Nonnull plan, size_t length);
 LoomBridgeAnswer loom_page_schema(const uint8_t *_Nonnull document, size_t length, uint32_t trust);
@@ -47,6 +51,12 @@ bool loom_document_valid_name(const char *_Nonnull name, size_t count, size_t li
 int64_t loom_document_validate(const int32_t *_Nonnull input, size_t count, int32_t root, size_t limit);
 uint32_t loom_document_branches(const int32_t *_Nonnull input, size_t count, uint8_t *_Nonnull output, size_t capacity);
 uint32_t loom_document_secrets(const int32_t *_Nonnull input, size_t count, uint8_t *_Nonnull output, size_t capacity);
+typedef struct { size_t linear, shared, orders, slots; } LoomShapePolicy;
+typedef struct { uint32_t next; uint8_t slot; bool shared, remember; } LoomShapePlan;
+LoomShapePolicy loom_shape_policy(void);
+LoomShapePlan loom_shape_plan(size_t count, size_t stored, uint32_t next);
+size_t loom_shape_recent(size_t count);
+size_t loom_shape_pair_slot(size_t occupied, uint32_t id);
 size_t loom_list_patch_limit(size_t old_count, size_t new_count);
 uint32_t loom_list_subsequence(const intptr_t *_Nonnull input, size_t count, intptr_t *_Nonnull output, size_t capacity);
 uint32_t loom_list_placements(const intptr_t *_Nonnull removed, size_t count, const intptr_t *_Nonnull pairs, size_t length, intptr_t *_Nonnull output, size_t capacity);

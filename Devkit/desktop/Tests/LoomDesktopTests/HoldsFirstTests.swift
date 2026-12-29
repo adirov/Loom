@@ -186,7 +186,7 @@ final class HoldsFirstTests: XCTestCase {
         let steps = arrive(Self.red) + arrive(Self.green) + [.sets("hold", .bool(false))]
         for (step, held, free) in [(count * 2, "red", "red"), (count * 4, "red", "green"), (count * 4 + 1, "green", "green")] {
             let stage = try Stage(source, steps), picture = try picture(stage, step)
-            XCTAssertGreaterThan(stage.screen.painter.replayed, 0)
+            XCTAssertGreaterThan(stage.screen.replayedRows, 0)
             for row in 0..<count {
                 XCTAssertEqual(name(picture, 20, row * 40 + 20), held, "row \(row) after \(step)")
                 XCTAssertEqual(name(picture, 60, row * 40 + 20), free, "row \(row) after \(step)")
@@ -201,7 +201,7 @@ final class HoldsFirstTests: XCTestCase {
             let replayed = try (8...10).map { count -> Int in
                 let stage = try Stage(source, steps)
                 _ = try picture(stage, count)
-                return stage.screen.painter.replayed
+                return stage.screen.replayedRows
             }
             XCTAssertEqual([replayed[1] - replayed[0], replayed[2] - replayed[1]], [3, last], "\(modifier) \(replayed)")
         }

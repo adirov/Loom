@@ -183,6 +183,19 @@ final class HostedWheelTests: HostedStageTestCase {
         XCTAssertEqual(list.scrollOffset.y, 20)
     }
 
+    func testAStationaryPointerOverANewRowKeepsThePagesGesture() throws {
+        let page = try self.page(["r0": "Text(\"row\")", "*": Self.list]), list = try XCTUnwrap(hosted["r1"]?.element(id: "list"))
+        for _ in 0..<6 { wheel(-20) }
+        mouse(0, 100, 100, 0, 0, 0)
+        wheel(-20)
+        XCTAssertEqual(page.scrollOffset.y, 140)
+        XCTAssertEqual(list.scrollOffset.y, 0)
+        lift()
+        wheel(-20)
+        XCTAssertEqual(page.scrollOffset.y, 140)
+        XCTAssertEqual(list.scrollOffset.y, 20)
+    }
+
     private func mixed(_ first: String) throws -> (page: Element, list: Element) {
         let view = try load("ScrollView { VStack(spacing: 0) { \(first).fillWidth().frame(height: 120); Rect().fillWidth().frame(height: 60); Media(\"list\").fillWidth().frame(height: 300); Rect().fillWidth().frame(height: 900) } }.fillWidth().fillHeight().id(\"page\")", ["text": "Text(\"row\")", "list": Self.list])
         show(view, asPage: true)

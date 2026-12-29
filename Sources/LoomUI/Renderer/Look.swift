@@ -64,7 +64,6 @@ public final class Look {
     let isFrameOnly: Bool
     let hasStateColor: Bool
     let hasMatrix: Bool
-    let repeats: Bool
     let turnsExactly: Bool
     private let posed: Bool
     private let rounded: Bool
@@ -134,7 +133,6 @@ public final class Look {
         rounded = s.cornerRadius != 0 || !s.corners.isNull
         let isSimple = path == nil && s.gradient.fields?["space"] == nil && blur == 0 && blend == nil && !guarded && !hasParticleOverlay && !isShaded && !groups && !cuts && !scrolls && s.rotation3D.isNull && !hasMatrix
             && s.ripple == nil && s.checkmark.isEmpty && s.scrub == nil && !s.contentMode.hasPrefix("viewport") && s.secretText.isEmpty
-        repeats = isSimple && scrollPath == nil && s.replicate.isNull && s.mask.asString != "content" && (backdrop.isNull || GlassLook.isBaked(backdrop))
         turnsExactly = isSimple && !hasMask && backdrop.isNull && shadow == nil && !holdsBody && (s.pathData.isEmpty ? isFrameOnly : !draws && !e.hasChildren && !clips)
     }
 

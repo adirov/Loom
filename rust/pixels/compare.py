@@ -24,7 +24,7 @@ build = ["swift", "build", "-c", "release", "--package-path", package, "--scratc
          "--target", "LoomUI", "-Xswiftc", "-enable-testing"]
 subprocess.run(build, check=True, env=env)
 products = Path(subprocess.run([*build, "--show-bin-path"], check=True, env=env, capture_output=True, text=True).stdout.strip())
-unused = ("LoomCompiler", "LoomTiledImport", "LoomAsepriteImport", "loom")
+unused = ("LoomCompiler", "LoomTiledImport", "loom")
 library = Path(env.get("LOOM_RUST_LIBRARY", package / "rust" / "target" / "release"))
 system = ["ws2_32", "userenv", "ntdll", "bcrypt", "dbghelp"] if os.name == "nt" else []
 objects = [path for path in [*products.glob("*.o"), *products.glob("*.objlib/*.o"), *products.glob("*.build/**/*.o")]

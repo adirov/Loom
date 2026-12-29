@@ -14,6 +14,7 @@ pub struct Hosted {
     layer: Layer,
     labels: crate::desktop::text::batch::Retained,
     clips: Vec<RoundedRect>,
+    basis: Option<Affine>,
 }
 
 #[derive_ReprC]
@@ -46,9 +47,12 @@ pub struct LoomChipColors {
 
 #[ffi_export]
 pub fn loom_tokens_open() -> Option<repr_c::Box<Opaque<Hosted>>> {
-    static ENABLED: std::sync::LazyLock<bool> =
-        std::sync::LazyLock::new(|| std::env::var("TG_RUST_TOKENS").as_deref() == Ok("1"));
-    ENABLED.then(|| Box::new(Hosted::default()).into())
+    Some(Box::new(Hosted::default()).into())
+}
+
+#[ffi_export]
+pub fn loom_tokens_basis(field: &mut Opaque<Hosted>, a: f64, b: f64, c: f64, d: f64) {
+    field.basis = Some(Affine { a, b, c, d, ..Affine::IDENTITY });
 }
 
 #[ffi_export]
@@ -165,12 +169,13 @@ pub fn loom_tokens_paint(
     batch.clips[..batch.depth].copy_from_slice(&field.clips);
     field.clips.clear();
     let transform = Affine {
-        a: zoom,
-        d: zoom,
         tx: x,
         ty: y,
-        ..Affine::IDENTITY
+        ..field.basis.take().unwrap_or(Affine { a: zoom, d: zoom, ..Affine::IDENTITY })
     };
+    if !transform.is_finite() {
+        return false;
+    }
     let drawn = batch.tokens(&field.layer, Some(transform), opacity);
     drawn.is_ok() && field.layer.field.moving()
 }

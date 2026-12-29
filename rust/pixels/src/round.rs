@@ -97,10 +97,16 @@ impl Round {
             start..(high as i64).clamp(start, columns.end)
         };
         if self.continuous && self.radius() > 0.0 && self.corners.contains(&true) {
-            // The curve is not a circle: every pixel that the box touches is evaluated, and the
-            // scaled distance is shorter than the true one by up to the square root of two.
             let outer = within([2.0 * soft + slack[0], 2.0 * soft + slack[1]]);
-            return [inside(outer.0.floor() - 1.0, outer.1.ceil() + 2.0), columns.start..columns.start];
+            let deep = most(2.0 * self.radius(), soft);
+            let down = if inverse.is_upright() && self.corners == [true; 4] { 2.0 * soft } else { -deep };
+            let inner = if self.unit > 0.0 {
+                let (low, high) = within([-deep - slack[0], down - slack[1]]);
+                inside(low.ceil() + 1.0, high.floor())
+            } else {
+                columns.start..columns.start
+            };
+            return [inside(outer.0.floor() - 1.0, outer.1.ceil() + 2.0), inner];
         }
         let soft = if self.radius() > 0.0 {
             soft * std::f64::consts::SQRT_2
@@ -205,7 +211,20 @@ pub(crate) fn shaped(area: &Area, inverse: &Place, shapes: &[&Round], value: imp
         let mut ends = [0i64; 10];
         let count = shapes.len();
         let end_count = count * 4 + 2;
+        let repeats = inverse.is_upright() && count > 0 && shapes.iter().all(|shape| {
+            shape.continuous && shape.corners == [true; 4] && shape.unit > 0.0 && shape.radius() > 0.0
+        });
+        let mut same_row = false;
         for row in area.rows.clone() {
+            let same = repeats && shapes.iter().all(|shape| {
+                let down = (inverse.center(0, row)[1] - shape.middle[1]).abs() - shape.size[1] / 2.0;
+                down <= -most(2.0 * shape.radius(), 0.5 / shape.unit)
+            });
+            if same && same_row {
+                result.repeat_row();
+                continue;
+            }
+            same_row = same;
             let mut cursor = 0;
             for (slot, shape) in reaches[..count].iter_mut().zip(shapes) {
                 *slot = shape.reach(inverse, row, columns);
@@ -267,6 +286,33 @@ pub(crate) fn shaped(area: &Area, inverse: &Place, shapes: &[&Round], value: imp
 #[cfg(test)]
 mod tests {
     use super::{Area, Place, Round, Runs, shaped};
+
+    #[test]
+    fn continuous_rect_spans_match_every_pixel_including_fractional_edges() {
+        let area = Area { columns: -8..340, rows: -6..110 };
+        for radius in [0.1, 5., 24., 32.] {
+            for corners in [[true; 4], [true, false, false, true]] {
+                for unit in [0.25, 1., 2.] {
+                    for inverse in [
+                        Place { a: 1., b: 0., c: 0., d: 1., tx: 0.3125, ty: -0.375 },
+                        Place { a: -1., b: 0., c: 0., d: 1., tx: 328., ty: 0.125 },
+                        Place { a: 0.95, b: 0.05, c: -0.05, d: 0.95, tx: 3.2, ty: -1. },
+                    ] {
+                        let round = Round { middle: [164., 50.], size: [320., 96.], radius, corners, unit, continuous: true };
+                        let value = |point| round.coverage(point);
+                        let mut expected = Runs::new(area.rows.start);
+                        for row in area.rows.clone() {
+                            for col in area.columns.clone() {
+                                expected.add(col, col + 1, value(inverse.center(col, row)));
+                            }
+                            expected.end_row();
+                        }
+                        assert_eq!(shaped(&area, &inverse, &[&round], value), expected, "{round:?} {inverse:?}");
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn runs_of_a_row_are_equal_to_its_pixels_one_by_one() {

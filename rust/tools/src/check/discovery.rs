@@ -15,6 +15,15 @@ pub fn sidecar_screen(path: &Path) -> PathBuf {
     path.with_extension("").with_extension("loom")
 }
 
+#[cfg(any(windows, test))]
+fn skip_entry(attributes: u32, symlink: bool) -> bool {
+    const HIDDEN: u32 = 0x2;
+    const DIRECTORY: u32 = 0x10;
+    const REPARSE: u32 = 0x400;
+    attributes & HIDDEN != 0
+        || attributes & REPARSE != 0 && (!symlink || attributes & DIRECTORY != 0)
+}
+
 pub fn input_files(path: &Path) -> Result<Vec<PathBuf>, String> {
     if path.is_file() {
         let mut found = vec![path.to_owned()];
@@ -42,8 +51,7 @@ pub fn input_files(path: &Path) -> Result<Vec<PathBuf>, String> {
             #[cfg(windows)]
             if entry.metadata().is_ok_and(|m| {
                 use std::os::windows::fs::MetadataExt;
-                const HIDDEN_OR_REPARSE: u32 = 0x2 | 0x400;
-                m.file_attributes() & HIDDEN_OR_REPARSE != 0
+                skip_entry(m.file_attributes(), m.file_type().is_symlink())
             }) {
                 continue;
             }
@@ -110,6 +118,17 @@ pub fn groups(mut paths: &[PathBuf], fix: bool) -> impl Iterator<Item = &[PathBu
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn file_links_reach_the_write_boundary_but_directory_links_are_not_walked() {
+        assert!(!skip_entry(0x400, true));
+        assert!(skip_entry(0x410, true));
+        assert!(skip_entry(0x410, false));
+        assert!(skip_entry(0x400, false));
+        assert!(skip_entry(0x402, true));
+        assert!(skip_entry(0x2, false));
+        assert!(!skip_entry(0x10, false));
+    }
+
     #[test]
     fn screen_groups_keep_sidecars_with_their_screen() {
         let files = [

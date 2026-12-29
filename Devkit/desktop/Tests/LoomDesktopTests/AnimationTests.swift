@@ -34,7 +34,7 @@ extension Screen {
         draw(time, on.map { ["on": .bool($0)] } ?? [:])
         return presented
     }
-    func scroll(_ e: Element, to offset: CGFloat) { apply(ScrollStep(to: offset, of: e), to: e) }
+    func scroll(_ e: Element, to offset: CGFloat) { apply(offset, to: e) }
 }
 
 final class AnimationTests: ScreenTestCase {

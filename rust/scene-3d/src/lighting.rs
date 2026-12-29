@@ -168,7 +168,7 @@ pub fn illuminate(light: &mut Light, lamps: impl Iterator<Item = (Lamp, V)>, lin
     let mut ambient = false;
     for (lamp, position) in lamps {
         let c = scale(
-            rgb(lamp.color),
+            if linear { xyz(self::linear(lamp.color)) } else { rgb(lamp.color) },
             lamp.intensity.clamp(0., if linear { 10000. } else { 100. }),
         );
         match lamp.kind {
@@ -195,8 +195,9 @@ pub fn illuminate(light: &mut Light, lamps: impl Iterator<Item = (Lamp, V)>, lin
     }
     let fallback = sun.is_none() && !ambient && light.points.is_empty();
     if fallback {
-        light.sun = [0.75; 3];
-        light.ambient = [0.45; 3]
+        let defaults = if linear { Light::linear_default() } else { Light::default() };
+        light.sun = defaults.sun;
+        light.ambient = defaults.ambient;
     }
     !linear && sun.unwrap_or(fallback)
 }

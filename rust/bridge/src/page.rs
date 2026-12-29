@@ -2157,7 +2157,11 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
             let x = slides.iter().find(|(strip, _)| *strip == e).map_or(offset.x, |slide| slide.1);
             w.floats(&[x, offset.y, content.width, content.height, frame.width, frame.height])?;
             let row = snapshot.layout.row_in_view(e);
-            let shift = layout.tree.scroll(e).map_or(0., |s| s.anchor_shift);
+            let (shift, lead) = layout.tree.scroll(e).map_or((0., 0.), |s| (s.anchor_shift, s.lead));
+            if lead != 0. {
+                w.u32(u32::MAX - 2)?;
+                w.floats(&[lead])?;
+            }
             if row.is_some() || shift != 0. {
                 live.scrolls.anchors.insert(instance.identity, ScrollAnchor { origin: offset.y, shift, row, placed: None });
             }
@@ -3631,6 +3635,37 @@ HStack {{
         check(id, 1);
         assert!(crate::free(id));
         assert_eq!(request_scroll(id, request, None, true), None);
+    }
+
+    #[test]
+    fn bottom_spacer_motion_preserves_the_row_origin_across_the_viewport_edge() {
+        let page = test_page(r#"
+state gap = 40
+ZStack(alignment: .topLeading) {
+    ScrollView(anchor: .bottom) {
+        VStack(spacing: 0) {
+            Rect().frame(width: 100, height: 176).fill(.accent).id("rows")
+            Spacer().frame(height: gap)
+        }
+    }.frame(width: 100, height: 240).id("view")
+}"#);
+        for (i, gap) in [40, 56, 72, 88, 72, 56, 40].into_iter().enumerate() {
+            change_slot(page, 1. + i as f64 * 0.06, Input::Int(gap));
+            let answer = motion(page);
+            let bytes = crate::find::<Vec<u8>>(answer.id).unwrap();
+            let (scroll, rest) = bytes[9..].split_at(56);
+            let y = f64::from_le_bytes(scroll[16..24].try_into().unwrap());
+            let lead = if rest.is_empty() {
+                0.
+            } else {
+                assert_eq!(rest[..4], (u32::MAX - 2).to_le_bytes());
+                f64::from_le_bytes(rest[4..].try_into().unwrap())
+            };
+            assert_eq!(lead - y, 64. - gap as f64);
+            assert_eq!(rect(page, "rows").y - rect(page, "view").y, lead - y);
+            assert!(crate::free(answer.id));
+        }
+        assert!(crate::free(page));
     }
 
     #[test]

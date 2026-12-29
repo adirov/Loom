@@ -8,8 +8,6 @@ final class ScrollBar {
     private(set) weak var shown: Element?
     private(set) weak var held: Element?
     private(set) var isPressed = false
-    private var grab: CGFloat = 0
-    var pointer = CGPoint.zero
     var isFrozen = false
 
     struct Hits {
@@ -55,19 +53,14 @@ final class ScrollBar {
         return shown
     }
 
-    func press(at p: CGPoint, jumps: Bool, in screen: Screen) -> (element: Element, offset: CGFloat)? {
+    func press(in screen: Screen) -> Element? {
         release()
-        guard let (e, track, at) = target(at: p, in: screen) else { return nil }
-        let step = loom_bar_down(track.indicator(nil), at.y, 0, screen.painter.scale, jumps, e.pageDistance)
-        (isPressed, pointer) = (true, p)
-        if step.holds { (held, grab) = (e, step.grab) }
-        return (e, step.scroll ? e.clampedScrollOffset(step.offset) : e.scrollOffset.y)
-    }
-
-    func offset(at y: CGFloat, scale: CGFloat) -> CGFloat? {
-        guard let held, let track = Track(held) else { return nil }
-        let offset = CGFloat(loom_bar_drag(track.indicator(nil), y, 0, scale, grab))
-        return abs(offset - held.scrollOffset.y) > 0.01 ? offset : nil
+        guard screen.drawsRustPage, var reply = screen.runtime.request([.string("pressedBar")], observing: true),
+              let id = reply.integer(8), let node = reply.count(), let grabs = reply.byte(),
+              let e = screen.runtime.projectedElement(instance: id), e.node == Int32(truncatingIfNeeded: node) else { return nil }
+        isPressed = true
+        held = grabs != 0 ? e : nil
+        return e
     }
 
     func letGo() { held = nil }

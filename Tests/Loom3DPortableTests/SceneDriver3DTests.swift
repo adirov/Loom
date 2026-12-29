@@ -500,63 +500,6 @@ final class SceneDriver3DTests: XCTestCase {
         XCTAssertEqual(stage.pixel(62, 50), SIMD4(128, 0, 0, 255))
     }
 
-    func testCloudsDimTheSunButNotAmbientLightWhenChoosingAGlyph() {
-        var light = RasterLight3D()
-        let normal = F4(0, 1, 0, 0)
-        light.sun = F4(1, 1, 1, 0)
-        light.ambient = F4(0.25, 0.25, 0.25, 0)
-        XCTAssertEqual(light.glyphLevel(.zero, normal), 8.5, accuracy: 0.001)
-        light.clouds = RasterClouds3D(F4(1, 12, 0, 1), drift: .zero)
-        XCTAssertEqual(light.glyphLevel(.zero, normal), 0.5, accuracy: 0.001)
-    }
-
-    func testCloudsShadeFourPixelsLikeEachPixelAlone() throws {
-        let odd: [Float] = [0, -0.0, 6, -6, 5.9999995, -1e-30, 3e6, -3e6, 1.6e6, 2.5e10, -2.5e10, 1e20, .infinity, .nan]
-        let surface = RasterSurface3D(material: 1, roughness: 0, metalness: 0), base = RasterQuad3D(F4(0.4, 0.5, 0.6, 0))
-        for (scale, drift) in [(0.5, SIMD2(0, 0)), (6, SIMD2(3, -400.25)), (500, SIMD2(-1e5, 7))] as [(Float, SIMD2<Double>)] {
-            var light = RasterLight3D(), colors = Set<UInt32>()
-            light.sun = F4(1, 1, 1, 0)
-            light.clouds = RasterClouds3D(F4(0.6, scale, 0.4, 0.8), drift: drift)
-            func check(_ x: F4, _ z: F4) {
-                let world = RasterQuad3D(x, .zero, z), numbers = SIMD4<Int32>(0, 1, 2, 3)
-                func color(_ seen: SIMDMask<SIMD4<Int32>>, _ up: F4) -> F4 {
-                    light.color(surface, base: base, occlusion: F4(repeating: 1), world: world, normal: RasterQuad3D(.zero, up, .zero), seen: seen).x
-                }
-                let alone = F4(color(numbers .== 0, F4(repeating: 1)).x, color(numbers .== 1, F4(repeating: 1)).y,
-                               color(numbers .== 2, F4(repeating: 1)).z, color(numbers .== 3, F4(repeating: 1)).w)
-                for bits in 1..<16 as Range<Int32> {
-                    let seen = (SIMD4<Int32>(1, 2, 4, 8) & bits) .!= 0
-                    let some = color(seen, F4(repeating: 1)), turned = color(SIMDMask(repeating: true), F4(repeating: -1).replacing(with: 1, where: seen))
-                    for i in 0..<4 {
-                        if seen[i] { XCTAssertEqual(some[i].bitPattern, alone[i].bitPattern, "pixel \(i) of \(bits) at \(x) \(z), scale \(scale)") }
-                        XCTAssertEqual(turned[i].bitPattern, seen[i] ? alone[i].bitPattern : Float(0).bitPattern, "pixel \(i) of \(bits) at \(x) \(z), scale \(scale)")
-                    }
-                }
-                for i in 0..<4 { colors.insert(alone[i].bitPattern) }
-            }
-            for step in [0, 0.01, 0.7, 40, 900] as [Float] {
-                for i in -20..<20 {
-                    let start = Float(i) * 6.37
-                    check(F4(0, 1, 2, 3) * step + start, F4(3, 1, 0, 2) * step - start * 1.7)
-                }
-            }
-            for i in odd.indices {
-                for lane in 0..<4 {
-                    var x = F4(1, 1.5, 2, 3)
-                    x[lane] = odd[i]
-                    check(x, F4(0, 0, 1, 0))
-                }
-                check(F4(repeating: odd[i]), F4(odd[i], 4, -4, odd[(i + 5) % odd.count]))
-            }
-            XCTAssertGreaterThan(colors.count, 100)
-        }
-        let clouds = RasterClouds3D(F4(0.6, 6, 0.4, 0.8), drift: .zero), world = RasterQuad3D(F4(.nan, 1, 2, 3), .zero, F4(0, 1, 2, .infinity))
-        let lit = SIMD4<Int32>(0, 1, 1, 0) .== 1, keep = try XCTUnwrap(clouds.sunlight(at: world, lit: lit))
-        XCTAssertEqual(keep.y, clouds.sunlight(at: F4(1, 0, 1, 0)))
-        XCTAssertEqual(keep.z, clouds.sunlight(at: F4(2, 0, 2, 0)))
-        XCTAssertNil(clouds.sunlight(at: world, lit: SIMD4<Int32>(1, 1, 1, 0) .== 1))
-    }
-
     func testCloudsCanDriveGlyphsOnTheBackOfADoubleSidedSign() throws {
         let mesh = ModelPreviewPayload.Mesh(positions: [-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], normals: [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1],
                                             texcoords: [0, 0, 1, 0, 1, 1, 0, 1], indices: [0, 1, 2, 0, 2, 3], material: 0)

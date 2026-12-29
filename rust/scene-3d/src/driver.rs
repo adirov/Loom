@@ -2,7 +2,27 @@ use super::*;
 use loom_raster_3d::Light;
 pub type GlyphMask = fn(char, [usize; 2], bool) -> Option<Vec<u8>>;
 
+struct Playback {
+    asset: u32,
+    spec: Play,
+    player: Option<Box<dyn ModelPlayer>>,
+}
+
+struct Posing<'a, P> {
+    external: &'a mut P,
+    changes: &'a [(Id, Bounds)],
+}
+
+impl<P: ModelPoses> ModelPoses for Posing<'_, P> {
+    fn evaluate(&mut self, dt: f32, models: &[(Id, u32)], changes: &mut Vec<(Id, Bounds)>) {
+        self.external.evaluate(dt, models, changes);
+        changes.extend_from_slice(self.changes);
+    }
+}
+
 pub struct Driver {
+    playing: std::collections::HashMap<u64, Playback>,
+    pose_changes: Vec<(Id, Bounds)>,
     pub scene: Scene,
     pub(crate) ascii: Option<AsciiStyle>,
     pub(crate) ascii_nodes: std::collections::HashMap<u64, u8>,
@@ -46,6 +66,7 @@ pub struct Frame<'a> {
     pub light: &'a Light,
     pub picture: &'a loom_raster_3d::Scene,
     pub ascii: Option<AsciiFrame<'a>>,
+    pub glyph_scalars: &'a [char],
     pub tick: Option<f64>,
     pub lively: bool,
     pub reads_time: bool,
@@ -58,9 +79,30 @@ pub struct AsciiFrame<'a> {
 }
 
 impl Driver {
+    pub(crate) fn play(&mut self, key: u64, request: Option<(u32, Play)>) {
+        let Some((asset, spec)) = request else {
+            if self.playing.remove(&key).is_some() { self.picture.changed_material.push(key); }
+            return;
+        };
+        if let Some(current) = self.playing.get_mut(&key).filter(|p| p.asset == asset) {
+            if current.spec != spec {
+                current.spec = spec;
+                if let Some(player) = &mut current.player { player.configure(&current.spec); }
+            }
+        } else {
+            self.playing.insert(key, Playback { asset, spec, player: None });
+        }
+    }
+
+    pub(crate) fn retain_players(&mut self, keep: impl Fn(&u64) -> bool) {
+        self.playing.retain(|k, _| keep(k));
+    }
+
     pub const MAX_SCENES: usize = 4;
     pub fn new(trust: Trust) -> Self {
         Self {
+            playing: Default::default(),
+            pose_changes: Vec::new(),
             deformables: Default::default(),
             materials: Default::default(),
             sprites: Default::default(),
@@ -124,6 +166,9 @@ impl Driver {
             if std::sync::Arc::ptr_eq(current, new) {
                 return Ok(());
             }
+        }
+        for track in self.playing.values_mut().filter(|track| track.asset == id) {
+            track.player = None;
         }
         self.picture.model(id, resource.as_deref());
         self.scene
@@ -218,9 +263,25 @@ impl Driver {
             physics.walk(&self.walks);
         }
         self.time += step;
-        let snapshot = self
-            .scene
-            .evaluate(self.time, step as f32, commands, physics, poses);
+        self.pose_changes.clear();
+        let mut animating = false;
+        for (&key, track) in &mut self.playing {
+            let Some(id) = self.scene.authored(key) else { continue };
+            if track.player.is_none() {
+                let Some(rig) = self.resources.get(&track.asset).and_then(|r| r.animation.clone()) else { continue };
+                let mut player = rig.player();
+                player.configure(&track.spec);
+                track.player = Some(player);
+            }
+            if let Some(player) = &mut track.player {
+                if let Some(bounds) = player.advance(step as f32) {
+                    self.pose_changes.push((id, bounds));
+                }
+                animating |= player.moving();
+            }
+        }
+        let mut poses = Posing { external: poses, changes: &self.pose_changes };
+        let snapshot = self.scene.evaluate(self.time, step as f32, commands, physics, &mut poses);
         let c = self.config.effective(60.);
         if let Some((key, offset, smoothing)) = self.follow_instance {
             let id = key.and_then(|k| snapshot.authored(k)).unwrap_or(Id {
@@ -239,10 +300,17 @@ impl Driver {
         self.phases
             .advance(self.time, self.wind, c.gust, c.atmosphere.velocity);
         if self.picture.scene.view.linear != c.linear {
-            self.picture.changed_gloss.extend(self.picture.gloss.keys().copied());
+            self.picture.changed_material.extend(self.picture.gloss.keys().copied());
             self.picture.scene.view.linear = c.linear;
         }
         self.picture.sync(&snapshot);
+        for (&key, track) in &self.playing {
+            if let Some(id) = snapshot.authored(key)
+                && let Some(asset) = self.resources.get(&track.asset)
+                && let Some(skin) = track.player.as_ref().and_then(|p| p.skin()) {
+                self.picture.pose(id.index as usize, asset, skin);
+            }
+        }
         let deforming = self.deformables.paint(&snapshot, &mut self.picture, self.trust, step);
         let sprites_active = self.picture.animating_sprites(&snapshot);
         let picture = &mut self.picture.scene;
@@ -321,7 +389,10 @@ impl Driver {
             style.config.animates_without_nodes()
                 || (style.config.animate && self.ascii_nodes.values().any(|n| matches!(n, 1 | 2)))
         });
-        let lively = ascii_moves
+        let animated_letters = !picture.view.linear && !picture.view.ascii && picture.detail.glyphs.iter().any(|g| g.live.rate > 0.);
+        let lively = animating
+            || animated_letters
+            || ascii_moves
             || deforming
             || particles_active
             || snapshot.moving
@@ -334,7 +405,7 @@ impl Driver {
             || !detail.particles.is_empty()
             || !detail.emitters.is_empty()
             || !self.sprites.is_empty()
-            || picture.instances.iter().any(|item| item.surface.glyph.is_some())
+            || animated_letters
             || self.materials.values().any(|program| program.reads_time());
         self.panels.compose(&snapshot, size, layout, picture);
         let ascii = self.ascii.as_ref().filter(|_| picture.view.ascii).and_then(|style| {
@@ -355,6 +426,7 @@ impl Driver {
         });
         Frame {
             ascii,
+            glyph_scalars: &self.glyphs,
             panels: &self.panels.views,
             snapshot,
             light: &picture.view.light,

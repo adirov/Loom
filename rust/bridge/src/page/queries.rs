@@ -1023,6 +1023,14 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             });
             super::swipes::write_keys(&mut w, active.collect())?;
         }
+        [Input::Text("pressedBar")] => {
+            if let Some(at) = page.pressed_scroll_bar() {
+                let item = page.session().instances().get(at as usize)?;
+                w.u64(item.identity.0)?;
+                w.u32(item.node.0)?;
+                w.byte(page.holds_scroll_thumb().into())?;
+            }
+        }
         [Input::Text("activation")] => {
             if let Some((id, node)) = live.activation.take() {
                 w.put(&id.to_le_bytes())?;

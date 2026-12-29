@@ -23,7 +23,6 @@ loom-model-poses = { path = "../model-poses" }
 loom-motion = { path = "../motion" }
 loom-game = { path = "../game" }
 loom-ascii-3d = { path = "../ascii-3d" }
-loom-aseprite-import = { path = "../aseprite-import" }
 loom-physics-2d = { path = "../physics-2d" }
 loom-physics-ffi = { path = "../physics-ffi" }
 loom-regex = { path = "../regex" }

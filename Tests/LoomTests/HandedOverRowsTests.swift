@@ -26,7 +26,7 @@ final class HandedOverRowsTests: XCTestCase {
     func testTheHostLetsGoOfTheRowsItHandedOver() throws {
         for count in [255, 256, 3000] {
             weak var text: LoomParsedSpans?
-            let page = try autoreleasepool {
+            let opened = try autoreleasepool {
                 let rows = rows(count)
                 if case let .record(last) = rows[count - 1], case let .spans(spans)? = last["text"] { text = spans }
                 XCTAssertNotNil(text)
@@ -35,7 +35,7 @@ final class HandedOverRowsTests: XCTestCase {
             let deadline = Date().addingTimeInterval(20)
             while text != nil, Date() < deadline { Thread.sleep(forTimeInterval: 0.001) }
             XCTAssertNil(text, "\(count) rows")
-            withExtendedLifetime(page) {}
+            withExtendedLifetime(opened) {}
         }
     }
 }

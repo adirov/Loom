@@ -168,6 +168,22 @@ fn stale_or_outside_changes_are_rejected() {
     );
     assert_eq!(fs::read_to_string(&file).unwrap(), "new text");
 }
+#[test]
+fn a_read_only_directory_blocks_the_repair_even_if_the_os_allows_renames() {
+    let dir = Folder::new();
+    let file = dir.write("outside.loom", FADE);
+    let original = fs::metadata(&dir.0).unwrap().permissions();
+    let mut permissions = original.clone();
+    permissions.set_readonly(true);
+    fs::set_permissions(&dir.0, permissions).unwrap();
+    let report = Environment::default().run(&file, true, false);
+    fs::set_permissions(&dir.0, original).unwrap();
+    let report = report.unwrap();
+    assert!(!report.ok());
+    assert!(report.text(true, false).contains("read-only"));
+    assert_eq!(fs::read_to_string(file).unwrap(), FADE);
+}
+
 #[cfg(unix)]
 #[test]
 fn links_out_of_the_folder_and_read_only_folders_refuse_changes() {

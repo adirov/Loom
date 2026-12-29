@@ -69,8 +69,6 @@ struct RasterLight3D {
     var shadow: RasterShadow3D?
     var contacts = ContactShadows3D()
     var shadows = SceneShadows3D()
-    var clouds: RasterClouds3D?
-    var sunClouds: RasterClouds3D? { sun == .zero ? nil : clouds }
     var mist: Float = 0
     var fogs: Bool { fogDepth > 0 || mist > 0 }
     var fogStart: Float = 0
@@ -86,7 +84,6 @@ struct RasterLight3D {
         let n = Self.unit(normal), facing = max(0, Self.dot(n, towardsSun))
         var visibility: Float = 1
         if let shadow, facing > 0 { visibility = shadow.visibility(F3(world.x, world.y, world.z), F3(n.x, n.y, n.z)) }
-        if let clouds = sunClouds, facing > 0 { visibility *= clouds.sunlight(at: world) }
         let weights = F4(0.3, 0.5, 0.2, 0)
         return 8 * facing * visibility * min(Self.dot(sun, weights), 2) + 2 * Self.dot(ambient, weights)
     }
@@ -94,7 +91,7 @@ struct RasterLight3D {
     func isUniform(_ surface: RasterSurface3D) -> Bool {
         guard surface.texture < 0, surface.normalMap < 0, surface.finishMap < 0, surface.finish < 0, surface.shader < 0 else { return false }
         if surface.kind == RasterSurface3D.unlit { return true }
-        return surface.kind == 1 && sunClouds == nil && points.isEmpty && contacts.count == 0 && (shadow == nil || !surface.receives)
+        return surface.kind == 1 && points.isEmpty && contacts.count == 0 && (shadow == nil || !surface.receives)
     }
 
     @inline(__always)
@@ -163,15 +160,6 @@ struct RasterLight3D {
             let t = F4(repeating: 1).replacing(with: steep, where: steep .< 1)
             ambientKeep = shadows.ambient + (1 - shadows.ambient) * visibility * t * t * (3 - 2 * t)
             sunKeep = 1 - shadows.strength * (1 - visibility)
-        }
-        if let clouds = sunClouds {
-            func isLit(_ i: Int) -> Bool { seen[i] && facing[i] > 0 }
-            let lit = seen .& (facing .> 0)
-            if isLit(1), isLit(2), isLit(0) || isLit(3), let keep = clouds.sunlight(at: world, lit: lit) {
-                sunKeep.replace(with: sunKeep * keep, where: lit)
-            } else {
-                for i in 0..<4 where isLit(i) { sunKeep[i] *= clouds.sunlight(at: F4(world[i], 0)) }
-            }
         }
         var contact = F4(repeating: 1)
         if contacts.count > 0 {

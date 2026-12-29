@@ -249,7 +249,7 @@ final class LinearRaster3DTests: XCTestCase {
         let picture = try Self.picture(2) { x, _ in x == 0 ? SIMD4(255, 0, 0, 255) : SIMD4(0, 255, 0, 255) }
         func sample(_ u: Float, wrap: String, filter: String = "linear") throws -> F4 {
             let map = GlossMap3D(.record(LoomRecord(["asset": .string("a"), "wrap": .string(wrap), "filter": .string(filter)])))
-            return RasterSampler3D(picture, try XCTUnwrap(map.picture), decodes: false).sample(SIMD2(u, 0.5))
+            return RasterSampler3D(picture, try XCTUnwrap(map.picture)).sample(SIMD2(u, 0.5))
         }
         let red = F4(1, 0, 0, 1), green = F4(0, 1, 0, 1), both = F4(0.5, 0.5, 0, 1)
         for (wrap, colors) in [("clamp", [red, red, both, green, green]), ("repeat", [red, both, both, both, red]), ("mirror", [green, red, both, green, green])] {

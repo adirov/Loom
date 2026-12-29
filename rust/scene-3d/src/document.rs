@@ -326,6 +326,56 @@ impl DocumentScene {
         }
         found
     }
+    pub fn tilt_shift(session: &Session<'_>, index: usize, scale: f32) -> Option<[f32; 4]> {
+        let props = session.instances().get(index)?.properties.slice(session.properties())?;
+        let r = Record::new(session.values(), property(props, key::SCENE3D));
+        let &[focus, band, blur] = r.list("tiltShift")? else { return None };
+        let focus = r.number(Some(focus), 0.5).clamp(0., 1.);
+        let band = r.number(Some(band), 0.1).clamp(0., 0.5);
+        let blur = r.number(Some(blur), 0.).clamp(0., 24.);
+        (blur > 0. && (focus > band || focus + band < 1.)).then_some([focus, band, blur, scale])
+    }
+
+    pub fn supports_native(session: &Session<'_>) -> bool {
+        let mut count = 0;
+        let mut glyphs = 0;
+        let mut linear = false;
+        for n in session.instances() {
+            let Some(props) = n.properties.slice(session.properties()) else { continue };
+            let config = property(props, key::SCENE3D);
+            if config != Value::Null {
+                let r = Record::new(session.values(), config);
+                count += 1;
+                linear |= r.boolean("linear", false);
+                if count > Driver::MAX_SCENES || r.ascii_style().is_some() {
+                    return false;
+                }
+            }
+            let value = property(props, key::NODE3D);
+            if value == Value::Null { continue; }
+            let node = Record::new(session.values(), value);
+            match node.text("kind") {
+                Some("mesh" | "voxels" | "terrain") => {
+                    let material = Record::new(node.values, node.get("material").unwrap_or(Value::Null));
+                    match material.text("case").or_else(|| node.text("material")) {
+                        Some("shader" | "gloss" | "water") => return false,
+                        Some("glyphs") => glyphs += 1,
+                        _ => (),
+                    }
+                }
+                Some("model") => {
+                    if ["material", "mix", "locomotion", "events", "part", "lookAt", "ik", "spring"]
+                        .iter().any(|k| node.get(k).is_some()) {
+                        return false;
+                    }
+                }
+                Some("group" | "light" | "navgrid") => (),
+                _ => return false,
+            }
+        }
+        count > 0 && glyphs <= 128 && (!linear || glyphs == 0)
+    }
+
     pub fn visit_files(session: &Session<'_>, mut request: impl FnMut(&str, bool)) {
         for n in session.instances() {
             let Some(props) = n.properties.slice(session.properties()) else { continue };
@@ -605,10 +655,12 @@ impl DocumentScene {
         self.driver.clouds.remove(&element.key);
         self.driver.materials.remove(&element.key);
         if self.driver.picture.gloss.remove(&element.key).is_some() {
-            self.driver.picture.changed_gloss.push(element.key);
+            self.driver.picture.changed_material.push(element.key);
         }
         self.driver.sprites.remove(&element.key);
-        match r.text("kind").unwrap_or("group") {
+        let kind = r.text("kind").unwrap_or("group");
+        if kind != "model" { self.driver.play(element.key, None); }
+        match kind {
             "sprites" => {
                 let r = Record::new(r.values, r.get("sprites").unwrap_or(Value::Null));
                 if let Some(spec) =
@@ -659,6 +711,19 @@ impl DocumentScene {
                             .map_err(|_| DocumentError::InvalidGeometry)?,
                     );
                 }
+                let requested = item.model.and_then(|asset| {
+                    let spec = Record::new(r.values, r.get("play")?);
+                    let clip = spec.text("clip").or_else(|| r.text("play"))?;
+                    Some((asset, Play {
+                        clip: clip.to_owned(),
+                        looped: spec.boolean("loop", true),
+                        blend: spec.float("blend", 0.),
+                        speed: r.float("speed", spec.float("speed", 1.)),
+                        start: r.get("time").or_else(|| spec.get("time")).map(|v| r.number(Some(v), 0.)),
+                        stopped: r.boolean("stop", false),
+                    }))
+                });
+                self.driver.play(element.key, requested);
             }
             kind @ ("voxels" | "mesh" | "terrain") => {
                 let geometry = if kind == "voxels" {
@@ -698,7 +763,7 @@ impl DocumentScene {
                     self.driver.lettering.insert(element.key, glyphs::material(mat, &mut self.driver.glyphs));
                 } else if kind == "gloss" {
                     self.driver.picture.gloss.insert(element.key, gloss::Material::read(mat));
-                    self.driver.picture.changed_gloss.push(element.key);
+                    self.driver.picture.changed_material.push(element.key);
                 } else if kind == "water" {
                     return Err(DocumentError::Unsupported(kind.to_owned()));
                 }
@@ -1102,6 +1167,7 @@ impl DocumentScene {
             bodies.forms.retain(|k, _| next.contains_key(k));
             bodies.specs.retain(|k, _| next.contains_key(k));
             self.driver.deformables.retain(&next);
+            self.driver.retain_players(|key| next.contains_key(key));
             self.driver.ascii_nodes.retain(|k, _| next.contains_key(k));
             self.driver.materials.retain(|k, _| next.contains_key(k));
             self.driver.picture.gloss.retain(|k, _| next.contains_key(k));

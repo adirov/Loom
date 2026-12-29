@@ -53,7 +53,7 @@ def build(out, scratch, tools):
     code = "\n".join((crate / file).read_text(encoding="utf-8") for file in ["reference.swift", "checks.swift"]) + "\n" + fixtures()
     (out / "main.swift").write_text(code, encoding="utf-8")
     modules = ["LoomCompiler", "LoomCore", "LoomCoreAnimation", "LoomGeometry", "LoomGame", "LoomSIMD",
-               "LoomPortableSIMD", "LoomWireBytes", "LoomTiledImport", "LoomAsepriteImport", "LoomBridge"]
+               "LoomPortableSIMD", "LoomWireBytes", "LoomTiledImport", "LoomBridge"]
     objects = []
     for name in modules:
         folder = products / (name + suffix + ".build")

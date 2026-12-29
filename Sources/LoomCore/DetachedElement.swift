@@ -219,10 +219,9 @@ extension Element {
         return element
     }
 
-    package func adoptRustScroll(content: CGSize, size: CGSize, offset: CGPoint) -> (moved: Bool, resized: Bool) {
+    package func adoptRustScroll(content: CGSize, size: CGSize, offset: CGPoint, lead: CGFloat = 0) -> (moved: Bool, resized: Bool) {
         let bounce = kind == .scroll ? overscroll : 0, old = (scrollOffset, contentSize)
-        rendered = true; frame.size = size; contentSize = content
-        if content.height > size.height { contentLead = 0 }
+        rendered = true; frame.size = size; contentSize = content; contentLead = lead
         if loomRustControls { scrollOffset = CGPoint(x: offset.x, y: loom_slide_adopt(offset.y, bounce, kind == .scroll)) }
         else { scrollOffset = kind == .scroll ? CGPoint(x: offset.x, y: offset.y + bounce) : offset }
         if kind == .scroll { sticksToBottom = isAtBottom }; return (scrollOffset != old.0, contentSize != old.1)

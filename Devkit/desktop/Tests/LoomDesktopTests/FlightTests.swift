@@ -233,9 +233,6 @@ final class FlightTests: XCTestCase {
                 .onFlight { got = got + [mergeRecord(landing, ["k": k])] }
         } } }.frame(width: 400, height: 300, alignment: .topLeading)
         """
-        let was = Screen.rustWheel
-        Screen.rustWheel = true
-        defer { Screen.rustWheel = was }
         for list in [plain, scrolled] {
             let isLong = list == scrolled, first = isLong ? Array(1...60) : [1]
             let second = isLong ? Array(1...27) + [101] + Array(28...60) : [1, 2]

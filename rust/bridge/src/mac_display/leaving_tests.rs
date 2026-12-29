@@ -38,8 +38,14 @@ impl Shown {
     }
 
     fn set(&self, seconds: f64, shown: bool) {
+        self.switch(0, seconds, shown);
+    }
+
+    fn switch(&self, state: u8, seconds: f64, on: bool) {
         const TIME: usize = 32;
-        let mut packet = motion_tests::packet(Some(shown), None);
+        const STATE: usize = 111;
+        let mut packet = motion_tests::packet(Some(on), None);
+        packet[STATE] = state;
         packet[TIME] = 4;
         packet[TIME + 1..TIME + 9].copy_from_slice(&(self.start + seconds).to_le_bytes());
         assert_eq!(step(self.page, Some(&packet), Output::Advance).state, crate::DONE);
@@ -237,6 +243,34 @@ fn a_parent_that_leaves_takes_a_child_that_was_leaving_with_it() {
     shown.set(1., false);
     shown.at(1.5);
     assert_eq!((shown.colored(0.2).len(), shown.colored(1.).len(), shown.holders().len()), (1, 1, 1));
+}
+
+#[test]
+fn a_child_that_leaves_longer_than_its_parent_has_one_layer() {
+    for exit in ["fade/3/linear", "shrink/3/linear", "slideLeft/3/linear"] {
+        let child = format!(r#"if inner {{ {}.transition("|{exit}") }}"#, red("ff"));
+        let source = format!(r#"state inner = true
+            VStack {{ if shown {{ ZStack {{ {child} {} }}.transition("|fade/1/linear") }} {} }}"#, red("33"), red("66"));
+        let shown = page(&source);
+        shown.switch(1, 1., false);
+        shown.at(1.2);
+        assert_eq!((shown.colored(1.).len(), shown.holders().len()), (1, 1), "{exit}");
+        let layer = shown.colored(1.)[0];
+        let child_id = crate::with_page_snapshot(shown.page, |s| s.display.drawing().unwrap().exits.samples[0].id).unwrap();
+        shown.set(1.5, false);
+        for time in [1.6, 2., 2.4, 2.6, 3., 5.] {
+            shown.at(time);
+            shown.tree(|_, ids| assert_eq!(ids.iter().collect::<std::collections::HashSet<_>>().len(), ids.len(), "{exit} at {time}"));
+            let removed: Vec<_> = SENT.with_borrow(|sent| sent.iter().filter(|sent| sent.0 == 4).map(|sent| sent.1).collect());
+            shown.tree(|_, ids| assert!(removed.iter().all(|id| !ids.contains(id)), "{exit} at {time}"));
+            assert_eq!(shown.colored(0.2).len(), usize::from(time < 2.5), "{exit} at {time}");
+            let leaving = crate::with_page_snapshot(shown.page, |s| {
+                s.display.drawing().unwrap().exits.samples.iter().any(|sample| sample.id == child_id)
+            }).unwrap();
+            assert_eq!(shown.colored(1.), leaving.then_some(layer).into_iter().collect::<Vec<_>>(), "{exit} at {time}");
+        }
+        assert_eq!((shown.colored(1.).len(), shown.holders().len()), (0, 0), "{exit}");
+    }
 }
 
 #[test]

@@ -17,7 +17,7 @@ impl Mesh {
         }
         Self::validate(&vertices, &indices)?;
         let cards = bindings.iter().any(|b| b.card != [0; 2]);
-        Ok(Self(Arc::new(MeshData { vertices, indices, model: Some(bindings), cards, flat_color: None }), None))
+        Ok(Self(Arc::new(MeshData { id: crate::metal::next_resource(), center: Default::default(), vertices, indices, model: Some(bindings), cards, flat_color: None }), None))
     }
     pub fn posed(&self, pose: Arc<[Matrix]>) -> Result<Self, Error> {
         if pose.len() > 256 || self.0.model.is_none() {

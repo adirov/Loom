@@ -22,9 +22,7 @@ extension Typesetter.Placed {
 extension Painter {
     func emoji(_ items: [InlineEmoji.Item], of e: Element, at origin: CGPoint, tint: Ink?) -> [InlineEmoji.Picture?] {
         guard !items.isEmpty, let pictures = mountEmoji?(items, e, origin, tint ?? state(of: e)?.tint) else { return [] }
-        let shown = pictures()
-        recording?.emoji.append((pictures, shown))
-        return shown
+        return pictures()
     }
 
     func emoji(in placed: Typesetter.Placed, of e: Element) -> InlineEmoji? {
@@ -41,7 +39,7 @@ extension Painter {
 
     func draw(_ emoji: InlineEmoji.Picture?, named name: String, of e: Element, _ c: Canvas, _ rect: CGRect) {
         if let emoji {
-            if emoji.id != 0 { _ = c.image(recorded(emoji.id), emoji.frame, picture: emoji.frame, Radii(), time: time, tint: nil) }
+            if emoji.id != 0 { _ = c.image(emoji.id, emoji.frame, picture: emoji.frame, Radii(), time: time, tint: nil) }
         } else if name.contains(":"), images.holds(name) {
             draw(name, c, rect, Radii(), mode: "stretch", current: palette.ink(e.effectiveForeground, "text"), tint: nil)
         }

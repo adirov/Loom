@@ -507,4 +507,88 @@ mod tests {
         }
         assert!(shown > 4000, "{shown}");
     }
+
+    fn byte(value: f32) -> u8 {
+        (gloss::encoded(value).min(1.) * 255. + 0.5) as u8
+    }
+
+    #[test]
+    fn every_byte_starts_at_the_same_light_as_the_curve() {
+        let check = |bits| {
+            let value = f32::from_bits(bits);
+            let code = byte(value);
+            assert_eq!(gloss::encode([value; 3], 7), [code, code, code, 7]);
+        };
+        for code in 1..=255 {
+            let (mut low, mut high) = (0, 1f32.to_bits());
+            while low + 1 < high {
+                let mid = (low + high) / 2;
+                if byte(f32::from_bits(mid)) < code {
+                    low = mid;
+                } else {
+                    high = mid;
+                }
+            }
+            for bits in high - 40..=high + 40 {
+                check(bits);
+            }
+        }
+        for bits in (0..=4f32.to_bits()).step_by(65_521) {
+            check(bits);
+        }
+        for bits in [f32::MAX.to_bits(), f32::INFINITY.to_bits(), 1] {
+            check(bits);
+        }
+    }
+
+    #[test]
+    fn sprite_blends_match_the_channel_formula() {
+        let mut state = 7u64;
+        let mut random = || {
+            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (state ^ (state >> 29)) as u32
+        };
+        for additive in [false, true] {
+            for linear in [false, true] {
+                let emitter = Emitter {
+                    sprite: Texture::sprite(1, 1, vec![255; 4]).unwrap(),
+                    place: [0.; 4],
+                    motion: [0.; 4],
+                    color: [1.; 4],
+                    extra: [0., 1., 1., 0.],
+                    additive,
+                    facing: None,
+                };
+                let brush = Brush {
+                    emission: &Emission::new(&emitter, linear).unwrap(),
+                    weight: [0.; 3],
+                    steps: [[0.; 3]; 2],
+                    u: [0.; 3],
+                    v: [0.; 3],
+                    level: 0,
+                };
+                for round in 0..4_000 {
+                    let alpha = if round % 7 == 0 { 1. } else { random() as f32 / u32::MAX as f32 };
+                    let mut source = [alpha; 4];
+                    let mut target = [255; 4];
+                    if round % 5 != 0 {
+                        for c in &mut source[..3] {
+                            *c = random() as f32 / u32::MAX as f32;
+                        }
+                        target = random().to_le_bytes();
+                    }
+                    let keep = if additive { 1. } else { 1. - alpha };
+                    let expected = std::array::from_fn(|i| {
+                        let over = f32::from(target[i]);
+                        if linear && i < 3 {
+                            byte(source[i] + gloss::linear(over / 255.) * keep)
+                        } else {
+                            (source[i] * 255. + over * keep + 0.5) as u8
+                        }
+                    });
+                    assert_eq!(brush.blend(source, u32::from_le_bytes(target)).to_le_bytes(), expected);
+                }
+            }
+        }
+    }
 }

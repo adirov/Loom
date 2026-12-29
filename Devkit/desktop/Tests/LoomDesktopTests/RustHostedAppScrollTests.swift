@@ -15,7 +15,6 @@ final class RustHostedAppScrollTests: DesktopStageTestCase {
         super.setUp()
         hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
         hold(RustHostedPage.isOn, true) { RustHostedPage.isOn = $0 }
-        hold(Screen.rustWheel, true) { Screen.rustWheel = $0 }
         hold(Screen.rollsWheel, false) { Screen.rollsWheel = $0 }
         hold(LoomStandardLibrary.reduceMotionOverride, false) { LoomStandardLibrary.reduceMotionOverride = $0 }
     }

@@ -5,6 +5,22 @@ import LoomCompiler
 @testable import LoomCore
 import XCTest
 
+extension RustHostedPage {
+    func tabLens(at time: Double) -> ThumbLens.Look? {
+        guard var lens = observe([.string("tabLens"), .double(time)]), let frame = lens.rect(), let size = lens.size(),
+              let optics = lens.double(), let lift = lens.double(), let moves = lens.byte() else { return nil }
+        return (frame, size, optics, lift, moves == 1)
+    }
+
+    var hasLens: Bool { observe([.string("tabLens"), .double(0)])?.isAtEnd == false }
+
+    func pickedLook(at time: Double) -> (frame: CGRect, optics: Double, lift: Double, showsLens: Bool)? {
+        var values = [Double](repeating: 0, count: 7)
+        guard let handle, loom_tab_pickup_copy(handle, time, &values, values.count) else { return nil }
+        return (CGRect(x: values[0], y: values[1], width: values[2], height: values[3]), values[4], values[5], values[6] != 0)
+    }
+}
+
 final class TabLensTests: XCTestCase {
     private let size = CGSize(width: 440, height: 100)
     private var time = 0.0
@@ -66,12 +82,11 @@ final class TabLensTests: XCTestCase {
         return screen
     }
 
-    private func look(_ screen: Screen) throws -> TabLens.Look {
-        var lens = try XCTUnwrap(screen.hostedPage?.observe([.string("tabLens"), .double(time)]))
-        return try TabLens.Look(frame: XCTUnwrap(lens.rect()), size: XCTUnwrap(lens.size()), optics: XCTUnwrap(lens.double()), lift: XCTUnwrap(lens.double()), moves: XCTUnwrap(lens.byte()) == 1)
+    private func look(_ screen: Screen) throws -> ThumbLens.Look {
+        try XCTUnwrap(screen.hostedPage?.tabLens(at: time))
     }
 
-    @discardableResult private func play(_ screen: Screen, _ seconds: Double, _ check: (TabLens.Look) -> Void = { _ in }) throws -> TabLens.Look {
+    @discardableResult private func play(_ screen: Screen, _ seconds: Double, _ check: (ThumbLens.Look) -> Void = { _ in }) throws -> ThumbLens.Look {
         let start = time
         for step in 1 ... max(1, Int((seconds * 60).rounded())) {
             time = start + Double(step) / 60
@@ -91,7 +106,7 @@ final class TabLensTests: XCTestCase {
     private func assertRests(_ screen: Screen, on index: Int, line: UInt = #line) throws {
         let look = try look(screen)
         XCTAssertEqual(look.frame, slot(index), line: line)
-        XCTAssertFalse(look.isRaised, line: line)
+        XCTAssertLessThanOrEqual(look.optics, 0.001, line: line)
         XCTAssertFalse(look.moves, line: line)
         XCTAssertEqual(screen.hostedPage?.isMoving, false, "a bar at rest asks for no frames", line: line)
     }
@@ -106,8 +121,8 @@ final class TabLensTests: XCTestCase {
             (GlassSetting.requested, GlassSetting.supported, GlassSetting.systemReducesTransparency) = (wanted, { supported }, reduced)
             let screen = try open()
             press(screen, item(1))
-            XCTAssertEqual(screen.painter.tabs?.hasLens, name == "all agree", name)
-            XCTAssertEqual(screen.painter.tabs?.look(at: 0) != nil, name == "all agree", name)
+            XCTAssertEqual(screen.hostedPage?.hasLens, name == "all agree", name)
+            XCTAssertEqual(screen.hostedPage?.tabLens(at: 0) != nil, name == "all agree", name)
         }
     }
 
@@ -196,7 +211,7 @@ final class TabLensTests: XCTestCase {
     }
 
     func testAPickedTabCarriesALensOfItsOwn() throws {
-        let screen = try open(Self.bar, group(1, reorder: true)), tabs = try XCTUnwrap(screen.painter.tabs)
+        let screen = try open(Self.bar, group(1, reorder: true)), tabs = try XCTUnwrap(screen.hostedPage)
         press(screen, item(0))
         try play(screen, 1)
         XCTAssertNil(tabs.pickedLook(at: time))
@@ -205,8 +220,8 @@ final class TabLensTests: XCTestCase {
         var picked = try XCTUnwrap(tabs.pickedLook(at: time))
         XCTAssertEqual(picked.frame, slot(1).offsetBy(dx: 30, dy: 0).insetBy(dx: -8, dy: -8))
         XCTAssertEqual([picked.optics, picked.lift], [1, 1])
-        XCTAssertFalse(tabs.showsLens)
-        XCTAssertEqual(tabs.marker(at: time).pill, 0, "the lens of the selected tab waits until the picked one has landed")
+        XCTAssertFalse(picked.showsLens)
+        XCTAssertEqual(try XCTUnwrap(tabs.tabMarker()).pill, 0, "the lens of the selected tab waits until the picked one has landed")
         XCTAssertNil(screen.painter.wake)
         release(screen, item(1, 30))
         XCTAssertEqual(log(screen), "m01;")
@@ -216,7 +231,7 @@ final class TabLensTests: XCTestCase {
         XCTAssertLessThan(picked.frame.width, 98 + 16)
         try play(screen, 3)
         XCTAssertNil(tabs.pickedLook(at: time))
-        XCTAssertEqual(tabs.marker(at: time).pill, 1)
+        XCTAssertEqual(try XCTUnwrap(tabs.tabMarker()).pill, 1)
         try assertRests(screen, on: 1)
     }
 
@@ -364,7 +379,7 @@ final class TabLensTests: XCTestCase {
         for (name, value) in [("group", group(1, hidden: true)), ("gone", .bool(true))] {
             let screen = try open(source)
             weak var icon: Element?
-            icon = try XCTUnwrap(screen.painter.tabs).icons.first
+            icon = screen.element(withId: "tabs.icon.a")
             XCTAssertNotNil(icon, name)
             screen.runtime.set(name, value)
             screen.runtime.set("tabs", .list([]))
@@ -379,8 +394,8 @@ final class TabLensTests: XCTestCase {
         for wish in [true, false] {
             TabGroup.lensEnabled = { wish }
             let screen = try open("meta tabGroupOverlap = 10\n" + Self.bar, group(2))
-            XCTAssertEqual(screen.painter.tabs?.marker(at: 0).frame, layout.itemFrames[2])
-            XCTAssertEqual(screen.painter.tabs?.look(at: 0)?.frame, wish ? layout.itemFrames[2] : nil)
+            XCTAssertEqual(screen.hostedPage?.tabMarker()?.frame, layout.itemFrames[2])
+            XCTAssertEqual(screen.hostedPage?.tabLens(at: 0)?.frame, wish ? layout.itemFrames[2] : nil)
         }
     }
 
@@ -510,11 +525,12 @@ final class TabLensTests: XCTestCase {
         ]
         for (name, source) in sources {
             XCTAssertNotEqual(source, Self.bar, name)
-            let screen = try open(Self.inks + source), row = try XCTUnwrap(screen.element(withId: "tabs.items"))
-            let icons = try XCTUnwrap(screen.painter.tabs).icons
+            let screen = try open(Self.inks + source), page = try XCTUnwrap(screen.hostedPage)
+            let icons = ["a", "b", "c", "d"].compactMap { screen.element(withId: "tabs.icon." + $0) }
             XCTAssertEqual(icons.count, 4, name)
             for icon in icons {
-                let drawn = screen.layer(icon).apply(.zero), inked = screen.painter.placement(of: icon, in: row).then(screen.layer(row)).apply(icon.layerFrame.origin)
+                var frame = try XCTUnwrap(page.observe([.string("rect"), .string(icon.style.id), .bool(true)]))
+                let drawn = screen.layer(icon).apply(.zero), inked = icon.layerFrame(in: try XCTUnwrap(frame.rect())).origin
                 XCTAssertEqual(inked.x, drawn.x, accuracy: 0.01, name)
                 XCTAssertEqual(inked.y, drawn.y, accuracy: 0.01, name)
             }

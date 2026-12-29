@@ -506,6 +506,12 @@ final class ListOpsCoreTests: XCTestCase {
             LoomListMerge.diffUpdateOp(key: .int(1), old: baseRec, new: halfChanged, at: 0),
             .update(key: .int(1), record: halfChanged, at: 0)
         )
+        let wide = LoomShape.of((0..<70).map(String.init))
+        let before = LoomRecord(shape: wide, values: Array(repeating: .null, count: wide.count))
+        let edits = [wide.keys[63]: Value.int(1), wide.keys[64]: .int(2), wide.keys[69]: .int(3)]
+        let after = before.merging(edits)
+        XCTAssertEqual(LoomListMerge.diffUpdateOp(key: 1, old: .record(before), new: .record(after), at: 0),
+                       .patch(key: 1, fields: edits, at: 0))
         let smallerShape = LoomShape.of(sorted: ["id", "text"])
         let shrunk: Value = .record(LoomRecord(shape: smallerShape, values: [.int(1), .string("a")]))
         XCTAssertEqual(

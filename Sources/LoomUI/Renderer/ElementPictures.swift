@@ -32,7 +32,6 @@ final class ElementPictures {
     var openCount: Int { pictures.count }
 
     func texture(_ id: String, isReduced: Bool, for consumer: Element, scale: Double, in painter: Painter) -> (texture: UInt32, moves: Bool, isRefused: Bool) {
-        painter.spoil()
         var root = consumer
         while let parent = root.parent { root = parent }
         guard let source = LoomElementTexture.source(id, for: consumer, in: root), !source.kind.isTransparent,

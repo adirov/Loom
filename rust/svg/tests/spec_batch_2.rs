@@ -25,6 +25,19 @@ fn fill_initial_resets_inherited_color() {
 }
 
 #[test]
+fn stroke_initial_resets_inherited_color() {
+    let svg = "<svg viewBox='0 0 10 10'><style>svg{stroke:red}rect{stroke:initial}</style><rect width='4' height='4'/></svg>";
+    let compiled = compile(svg, &Limits::APP).unwrap();
+    let node = compiled.vector.nodes.into_iter().find(|n| !n.group).unwrap();
+    assert_eq!(node.stroke, loom_svg::vector::Paint::None);
+    assert!(
+        compiled.warnings.is_empty(),
+        "unexpected warnings: {:?}",
+        compiled.warnings
+    );
+}
+
+#[test]
 fn zero_width_space_is_part_of_property_name() {
     assert_eq!(
         rect("rect{fill\u{200b}:red}", "").fill,

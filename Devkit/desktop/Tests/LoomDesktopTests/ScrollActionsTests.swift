@@ -401,7 +401,7 @@ final class ScrollActionsTests: ScreenTestCase {
         let list = try XCTUnwrap(find(screen, "list"))
         XCTAssertTrue(screen.runtime.handle("move", []))
         screen.frame(size, scale: 1, time: 1)
-        screen.apply(ScrollStep(targetID: "list", axis: .vertical, newOffset: 32, consumed: 32), to: list)
+        screen.apply(32, to: list)
         screen.frame(size, scale: 1, time: 2)
         XCTAssertEqual(list.scrollOffset.y, 32)
     }

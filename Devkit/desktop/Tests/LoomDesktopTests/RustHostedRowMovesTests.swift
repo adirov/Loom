@@ -146,7 +146,6 @@ final class RustHostedRowMovesTests: XCTestCase {
 
     private func scrolledPicture(_ list: String, keyed: Bool, _ steps: [String], after count: Int, rust: Bool) throws -> (picture: Data, held: Bool) {
         hold(RustHostedPage.isOn, rust) { RustHostedPage.isOn = $0 }
-        hold(Screen.rustWheel, true) { Screen.rustWheel = $0 }
         let source = """
         state rows = []
         ScrollView { \(list)(spacing: 3) { for i in rows\(keyed ? " key i" : "") { ZStack { }.frame(width: 160, height: 30).background("#\\(i % 80 + 10)\\(i % 7 + 20)a0").id("row-\\(i)") } } }.frame(width: 200, height: 240).background("#ffffff")

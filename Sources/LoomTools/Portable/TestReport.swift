@@ -28,7 +28,7 @@ public struct LoomTestReport: Encodable {
 
 extension LoomTestReport {
     static func testFiles(_ path: URL) throws -> [URL] {
-        let data = try LoomToolRequest.run("testFiles", ["path": LoomPortableCheck.followingLink(path).path])
+        let data = try LoomToolRequest.run("testFiles", ["path": path.path])
         return try JSONDecoder().decode([String].self, from: data).map { URL(fileURLWithPath: $0) }
     }
 

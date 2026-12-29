@@ -1,7 +1,7 @@
 use crate::{scroll::ControlRect, vectors::LoomVectorPoint};
 use loom_runtime::controls::{
     Point,
-    pickers::{ColorGeometry, ColorPart, ColorPicker, Hsv},
+    pickers::{ColorComponents, ColorGeometry, ColorPart, ColorPicker, Hsv},
 };
 use loom_runtime::display::PickerRGB;
 
@@ -11,6 +11,22 @@ pub struct Color {
     hue: f64,
     saturation: f64,
     brightness: f64,
+}
+
+impl Color {
+    pub fn unpack(rgb: u32) -> Self {
+        PickerRGB.unpack(rgb).into()
+    }
+
+    pub fn pack(self) -> u32 {
+        PickerRGB.pack(self.into())
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Hex {
+    pub digits: [u8; 7],
 }
 
 impl From<Color> for Hsv {

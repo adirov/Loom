@@ -90,11 +90,9 @@ final class ShaderTextures {
             if let next = host?.next { painter.pace(next) }
             guard let image = host?.id ?? painter.images.picture(name) else {
                 isLoading = true
-                painter.spoil()
                 return 0
             }
             _ = loom_image_keep(image, 0)
-            painter.recordPicture(image, hosted: host.map { _ in (name, wanted, "fill") })
             if host?.next != nil { movesPictures = true }
             let key = Key.image(image, loom_image_stamp(image), isReduced: input.mipmapped)
             var isRead = true
@@ -109,7 +107,6 @@ final class ShaderTextures {
             }
             if !isRead {
                 isLoading = true
-                painter.spoil()
                 if let last, let old = held[last]?.texture {
                     held[last]?.turn = painter.turn
                     return old

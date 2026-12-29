@@ -230,6 +230,16 @@ fn is_paste(down: bool, modifiers: Modifiers, key: &str) -> bool {
     down && modifiers.control && !modifiers.shift && !modifiers.alt && !modifiers.platform && key == "v"
 }
 
+fn stage_code(name: &str) -> u32 {
+    match name {
+        "started" => 0,
+        "redirected" => 1,
+        "committed" => 2,
+        "finished" => 3,
+        _ => 4,
+    }
+}
+
 pub fn takes(key: &Keystroke, down: bool, held: bool, cx: &App) -> bool {
     let Some((_, page)) = FOCUS.get().filter(|(window, _)| *window == panes::current()) else { return false };
     if HELD.get() == Some(page) {
@@ -255,6 +265,11 @@ pub fn loom_webkit_start(path: char_p::Ref<'_>, generation: u64, event: extern "
 pub fn loom_webkit_send(command: char_p::Ref<'_>) -> bool {
     let command = command.to_str();
     command_length(command.len()).is_some() && lock(&ENGINE).as_ref().is_some_and(|engine| engine.send(command.to_owned()).is_ok())
+}
+
+#[ffi_export]
+pub fn loom_webkit_stage(name: char_p::Ref<'_>) -> u32 {
+    stage_code(name.to_str())
 }
 
 #[ffi_export]
@@ -335,6 +350,16 @@ mod tests {
         assert!(!is_paste(true, Modifiers::alt(), "v"));
         assert!(!is_paste(false, ctrl, "v"));
         assert!(!is_paste(true, ctrl, "c"));
+    }
+
+    #[test]
+    fn lifecycle_stage_codes_keep_unknown_events_out() {
+        assert_eq!(stage_code("started"), 0);
+        assert_eq!(stage_code("redirected"), 1);
+        assert_eq!(stage_code("committed"), 2);
+        assert_eq!(stage_code("finished"), 3);
+        assert_eq!(stage_code("progress"), 4);
+        assert_eq!(stage_code(""), 4);
     }
 
     #[test]

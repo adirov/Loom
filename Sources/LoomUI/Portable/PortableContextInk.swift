@@ -9,6 +9,8 @@ public struct LoomInkScene {
     public let frame: CGRect
     public let theme: LoomTheme
     public let labels: [String: LoomCoreTextBackend.Label]
+    let page: LoomInkPage
+    package func emission(_ element: Element) -> (handle: UInt64, instance: Int)? { page.emission(element) }
 }
 
 public protocol LoomInkBackend: LoomPictureBackend {
@@ -34,7 +36,7 @@ public final class LoomContextInk {
     private var inkBackend: LoomInkBackend? { LoomPictureBackends.current as? LoomInkBackend }
 
     var scene: LoomInkScene {
-        LoomInkScene(document: page.document, root: page.root, frame: CGRect(origin: .zero, size: size), theme: measurer.theme, labels: labels)
+        LoomInkScene(document: page.document, root: page.root, frame: CGRect(origin: .zero, size: size), theme: measurer.theme, labels: labels, page: page)
     }
 
     public func attachmentImage() -> LoomImage? { renderedImage(scale: 2).map { LoomImage($0, size: size) } }

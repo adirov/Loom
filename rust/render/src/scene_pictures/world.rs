@@ -12,6 +12,7 @@ pub(super) struct World(pub Mutex<Live>);
 
 pub(super) struct Live {
     pub document: Box<DocumentScene>,
+    pub draw: Option<Box<loom_raster_3d::metal::Draw>>,
     pub clock: SceneClock,
     pub size: [f32; 2],
     pub moved: bool,

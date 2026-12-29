@@ -105,10 +105,6 @@ public enum LoomPortableCheck {
         return paths.mapValues { URL(fileURLWithPath: $0) }
     }
 
-    static func followingLink(_ folder: URL) -> URL {
-        (try? FileManager.default.destinationOfSymbolicLink(atPath: folder.path)) == nil ? folder : folder.resolvedFile
-    }
-
     public static func resolveScreen(_ value: String, root: URL?, currentDirectory: URL) throws -> URL {
         let path = URL(fileURLWithPath: value, relativeTo: currentDirectory).standardizedFile
         if FileManager.default.fileExists(atPath: path.path) { return path }
@@ -117,7 +113,7 @@ public enum LoomPortableCheck {
     }
 
     public static func checkFiles(_ path: URL?, root: URL?, currentDirectory: URL) throws -> [URL] {
-        var request = ["directory": followingLink(path ?? currentDirectory).path]
+        var request = ["directory": (path ?? currentDirectory).path]
         if path == nil { request["repository"] = root?.path }
         let data = try LoomToolRequest.run("checkFiles", request)
         return try JSONDecoder().decode([String].self, from: data).map { URL(fileURLWithPath: $0) }

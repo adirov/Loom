@@ -157,11 +157,16 @@ final class FoundTextTests: DesktopTextTestCase {
         let screen = try screen("ScrollView { List(spacing: 0) { for i in range(0, 4) key i { HStack { Text(\"row \\(i)\").id(\"row_\\(i)\") }.frame(height: 20) } } }")
         let row = try XCTUnwrap(screen.element(withId: "row_1")), ink = Ink(1, 0, 0, 0.4)
         for time in 1...3 { screen.frame(CGSize(width: 400, height: 100), scale: 1, time: Double(time)) }
+        func picture(_ time: Double) throws -> Data {
+            try paintedData(screen.size) { scale in screen.frame(screen.size, scale: scale, time: time) }
+        }
+        let plain = try picture(4)
         screen.painter.mark([FoundMark(element: row, rects: [CGRect(x: 0, y: 0, width: 10, height: 10)], ink: ink)])
-        XCTAssertTrue(screen.painter.rows.isEmpty)
+        XCTAssertNotEqual(try picture(5), plain)
         XCTAssertEqual(screen.painter.found.count, 1)
         screen.painter.mark([])
         XCTAssertTrue(screen.painter.found.isEmpty)
+        XCTAssertEqual(try picture(6), plain)
     }
 
     private final class Pictures: LoomImageSource {

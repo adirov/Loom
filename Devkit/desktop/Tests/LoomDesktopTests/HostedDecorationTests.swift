@@ -1,6 +1,7 @@
 #if os(Linux) || os(Windows)
 @testable import LoomDesktop
 @testable import LoomRenderer
+import CLoomHost
 import LoomCompiler
 import LoomCore
 @_spi(LoomTools) import LoomUI
@@ -211,8 +212,9 @@ final class HostedDecorationTests: DesktopStageTextTestCase {
             screen.type.hostedText = { _ in hosted }
             screen.painter.reusesRows = reusesRows
             XCTAssertTrue(try Desktop.run(screen, Options(["rows.loom", "--scale", "1"] + (0 ..< 6).flatMap { _ in ["--scroll", "50,50,0,-7"] } + ["--shot", file.path])))
-            XCTAssertEqual(screen.painter.rows.values.contains { !$0.pictures.isEmpty }, reusesRows)
-            return (try Data(contentsOf: file), screen.painter.replayed)
+            let handle = try XCTUnwrap(screen.hostedPage?.handle)
+            XCTAssertEqual(loom_host_page_kept_picture(handle, 0).count > 0, reusesRows)
+            return (try Data(contentsOf: file), screen.replayedRows)
         }
         let painted = try feed(reusesRows: false), replayed = try feed(reusesRows: true), shown = try XCTUnwrap(TestPNG.decode(painted.picture)).rgba
         XCTAssertEqual(painted.replayed, 0)

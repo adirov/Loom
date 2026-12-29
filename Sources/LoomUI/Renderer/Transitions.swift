@@ -183,8 +183,6 @@ final class Transitions {
         return motion.pose(at: time)
     }
 
-    func changes(_ e: Element) -> Bool { !isEmpty && (pose(e) != nil || hosts.contains(ObjectIdentifier(e))) }
-
     func drop(_ e: Element) { moving[ObjectIdentifier(e)] = nil }
 
     func lifts(_ e: Element) -> Bool { !lifted.isEmpty && lifted.contains(ObjectIdentifier(e)) }

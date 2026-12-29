@@ -13,9 +13,7 @@ public struct LoomHSV: Equatable {
     }
 
     public init(packed: UInt32) {
-        func part(_ shift: UInt32) -> Double { Double(packed >> shift & 0xff) / 255 }
-        let color = LoomHSBColor(red: part(16), green: part(8), blue: part(0))
-        self.init(hue: CGFloat(color.hue), saturation: CGFloat(color.saturation), brightness: CGFloat(color.brightness))
+        self = loom_picker_unpack(packed).hsv
     }
 
     public var rgb: (red: CGFloat, green: CGFloat, blue: CGFloat) {
@@ -24,16 +22,14 @@ public struct LoomHSV: Equatable {
     }
 
     public var packed: UInt32 {
-        let color = rgb
-        func byte(_ part: CGFloat) -> UInt32 { UInt32((max(0, min(1, part)) * 255).rounded()) }
-        return byte(color.red) << 16 | byte(color.green) << 8 | byte(color.blue)
+        loom_picker_pack(.init(self))
     }
 
     public var hex: String { Self.hex(packed) }
 
     fileprivate static func hex(_ packed: UInt32) -> String {
-        let digits = String(packed, radix: 16)
-        return "#" + String(repeating: "0", count: 6 - digits.count) + digits
+        let d = loom_picker_hex(packed).digits
+        return String(decoding: [d.0, d.1, d.2, d.3, d.4, d.5, d.6], as: UTF8.self)
     }
 
     public static func packed(_ text: String) -> UInt32? {

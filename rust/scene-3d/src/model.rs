@@ -5,6 +5,7 @@ use std::collections::HashMap;
 pub trait ModelPoses {
     fn evaluate(&mut self, dt: f32, models: &[(Id, u32)], changes: &mut Vec<(Id, Bounds)>);
 }
+#[derive(Default)]
 pub struct Rest;
 impl ModelPoses for Rest {
     fn evaluate(&mut self, _: f32, _: &[(Id, u32)], _: &mut Vec<(Id, Bounds)>) {}
@@ -409,6 +410,22 @@ pub struct Part {
     pub bounds: Bounds,
 }
 impl ModelAsset<'_> {
+    pub fn take_rig(&mut self) -> Result<ModelAsset<'static>, Error> {
+        let empty = Skeleton::new(&[]).map_err(|_| Error::Malformed)?;
+        Ok(ModelAsset {
+            skeleton: std::mem::replace(&mut self.skeleton, empty),
+            by_name: std::mem::take(&mut self.by_name).into_iter()
+                .map(|(key, id)| (std::borrow::Cow::Owned(key.into_owned()), id)).collect(),
+            bounds: self.bounds,
+            clip_names: vec![],
+            joint_names: vec![],
+            materials: vec![],
+            textures: vec![],
+            meshes: vec![],
+            triangles: 0,
+        })
+    }
+
     pub fn skeleton(&self) -> &Skeleton {
         &self.skeleton
     }

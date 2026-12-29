@@ -543,6 +543,7 @@ pub struct Session<'a> {
     last_list_edit: Option<patch_rows::ListRevision>,
     document: Arc<Document<'a>>,
     hosts: Hosts<'a>,
+    native_3d: std::sync::atomic::AtomicBool,
     live_sources: bool,
     source_floor: u64,
     trust: Trust,
@@ -1752,6 +1753,7 @@ impl<'a> Session<'a> {
             last_list_edit: None,
             source_floor: 0,
             hosts,
+            native_3d: Default::default(),
             live_sources,
             next_identity,
             document,
@@ -1835,6 +1837,18 @@ impl<'a> Session<'a> {
         self.hosts.scene_keys.get_or_init(Default::default).lock().ok()
     }
 
+    pub fn set_native_3d(&self, enabled: bool) {
+        self.native_3d.store(enabled, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn native_3d(&self) -> bool {
+        self.native_3d.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub fn mounted_scene(&self, identity: u64) -> Option<std::sync::Arc<dyn crate::host::SceneHost>> {
+        self.hosts.scene_for(Some(identity)).ok()?
+    }
+
     pub fn opening_scene(&self, identity: u64) -> Option<std::sync::Arc<dyn crate::host::SceneHost>> {
         self.hosts.opening_scene(identity)
     }
@@ -1885,7 +1899,7 @@ impl<'a> Session<'a> {
     }
 
     pub(crate) fn pointer_in_scene(&self, identity: u64, point: [f64; 2], phase: u32) -> Option<(String, [f64; 3])> {
-        self.hosts.scene_for(Some(identity)).ok()??.pointer(point, phase)
+        self.mounted_scene(identity)?.pointer(point, phase)
     }
 
     pub fn scene_pointer(&self, point: [f64; 2], phase: u32) -> Option<(String, [f64; 3])> {

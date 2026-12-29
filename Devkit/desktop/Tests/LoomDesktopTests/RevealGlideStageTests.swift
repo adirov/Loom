@@ -183,9 +183,9 @@ final class RevealGlideStageTests: DesktopStageTestCase {
     }
 
     func testAJumpOfTheHostAndARevealStartWhereRustLeftTheListAsInSwift() throws {
-        let kept = (Screen.rustWheel, Screen.rollsWheel)
-        defer { (Screen.rustWheel, Screen.rollsWheel) = kept }
-        (Screen.rustWheel, Screen.rollsWheel) = (true, false)
+        let kept = Screen.rollsWheel
+        defer { Screen.rollsWheel = kept }
+        Screen.rollsWheel = false
         typealias Act = (LoomView, Screen, Element) -> Void
         let p = CGPoint(x: 30, y: 60), rest: Act = { _, _, _ in }, lift: Act = { _, screen, _ in _ = screen.lift() }
         func wheel(_ dy: Double) -> Act { { _, screen, _ in _ = screen.scroll(p, dx: 0, dy: dy, precise: true) } }

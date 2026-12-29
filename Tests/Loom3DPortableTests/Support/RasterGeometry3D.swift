@@ -55,7 +55,6 @@ struct RasterFrame3D {
         }
         light.fogColor = F4(view.fogColor, 0)
         light.mist = view.atmosphere.mist
-        if view.atmosphere.casts { light.clouds = RasterClouds3D(view.atmosphere.clouds, drift: view.phases.clouds) }
         if let fog = view.fog {
             light.fogStart = fog.near
             light.fogDepth = max(fog.far - fog.near, 1e-3)

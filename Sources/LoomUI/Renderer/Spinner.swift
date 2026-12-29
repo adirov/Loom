@@ -63,6 +63,6 @@ extension Painter {
             isPlayed = (pause.isPaused || loom_path_cycle_part(colors, first, count, now, SpinnerDrawing.stepInterval)) && isPlayed
             loom_path_stroke(colors[first + phase], Float(segment.width * c.t.magnitude), 1, 1)
         }
-        if isPlayed { spoil() } else { again(DesktopSpinner.wake(at: now)) }
+        if !isPlayed { again(DesktopSpinner.wake(at: now)) }
     }
 }

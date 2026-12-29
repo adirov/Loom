@@ -40,7 +40,6 @@ final class RustHostedPageTests: XCTestCase {
     override func setUp() {
         super.setUp()
         hold(RustHostedPage.isOn, true) { RustHostedPage.isOn = $0 }
-        hold(Screen.rustWheel, true) { Screen.rustWheel = $0 }
         hold(Screen.rustKeys, true) { Screen.rustKeys = $0 }
         hold(Screen.copy, Screen.copy) { Screen.copy = $0 }
     }

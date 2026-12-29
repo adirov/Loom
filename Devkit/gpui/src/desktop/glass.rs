@@ -580,6 +580,18 @@ pub(crate) fn cached_lens_totals() -> (usize, usize) {
 }
 
 #[ffi_export]
+pub fn loom_tab_pickup(handle: u64, time: f64, mut values: c_slice::Mut<'_, f64>) -> bool {
+    if !time.is_finite() || values.len() != 7 {
+        return false;
+    }
+    let Some(Some(lens)) = loom_bridge::with_page_snapshot(handle, |page| page.layout.picked_tab_lens(time)) else {
+        return false;
+    };
+    values.copy_from_slice(&lens);
+    true
+}
+
+#[ffi_export]
 pub fn loom_glass(program: c_slice::Ref<'_, u8>) -> bool {
     let Some(glass) = PROGRAMS.with_borrow_mut(|cache| cache.resolve(&program)) else {
         eprintln!("Loom glass: rejected a program of {} bytes", program.len());

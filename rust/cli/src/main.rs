@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use std::{
-    env,
+    env, io,
     process::{self, Command, ExitCode},
 };
 
@@ -22,18 +22,23 @@ fn uses_runtime(args: &[String]) -> bool {
         )
 }
 
-fn runtime(args: &[String]) -> ExitCode {
-    let status = env::current_exe().and_then(|path| {
-        let companion = path.with_file_name(format!("loomc-runtime{}", env::consts::EXE_SUFFIX));
-        Command::new(companion).args(args).status()
-    });
-    match status {
-        Ok(status) => process::exit(status.code().unwrap_or(1)),
-        Err(error) => {
-            eprintln!("loomc-runtime: {error}");
-            ExitCode::FAILURE
-        }
+fn tools(args: &[String]) -> ExitCode {
+    loom_tools::driver::with_deep_stack(|| loom_tools::run(args))
+}
+
+fn runtime(args: &[String]) -> io::Result<ExitCode> {
+    let companion =
+        env::current_exe()?.with_file_name(format!("loomc-runtime{}", env::consts::EXE_SUFFIX));
+    if args.first().is_some_and(|cmd| cmd == "budget")
+        && !loom_tools::driver::drives_file(args)
+        && companion
+            .symlink_metadata()
+            .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+    {
+        return Ok(tools(args));
     }
+    let status = Command::new(companion).args(args).status()?;
+    process::exit(status.code().unwrap_or(1))
 }
 
 fn main() -> ExitCode {
@@ -57,9 +62,12 @@ fn main() -> ExitCode {
     } else if loom_tools::fuzz::handles(&args) {
         loom_tools::fuzz::run(&args)
     } else if uses_runtime(&args) {
-        runtime(&args)
+        runtime(&args).unwrap_or_else(|error| {
+            eprintln!("loomc-runtime: {error}");
+            ExitCode::FAILURE
+        })
     } else if loom_tools::handles(&args) {
-        loom_tools::driver::with_deep_stack(|| loom_tools::run(&args))
+        tools(&args)
     } else {
         loom_compiler::command::run_checked(args, loom_tools::driver::validate_bundled)
     }

@@ -138,6 +138,15 @@ impl Canvas {
         });
     }
 
+    pub fn combine_pixels(&mut self, area: &Area, other: &Self, mix: impl Fn([u8; 4], [u8; 4]) -> [u8; 4] + Sync) {
+        self.change_with(&other.part(area), 8, |(), row, first, line| {
+            let other = other.line(row, &(first..first + line.len() as i64));
+            for (pixel, &source) in line.iter_mut().zip(other) {
+                *pixel = mix(*pixel, source);
+            }
+        });
+    }
+
     pub fn fill(&mut self, source: [f32; 4], coverage: &Runs) {
         if !(source[3] > 0.0 && coverage.is_sound()) {
             return;
@@ -631,6 +640,24 @@ mod tests {
             let source = times(table[index(i)], value);
             if source[3] > 0.0 {
                 *pixel = over(source, *pixel);
+            }
+        }
+    }
+
+    #[test]
+    fn combining_pixels_is_clipped_to_both_canvas_origins() {
+        use super::{Area, Canvas};
+        let mut base = Canvas::new(-4, 2, 8, 6).unwrap();
+        let mut over = Canvas::new(-2, 0, 3, 5).unwrap();
+        assert!(base.replace_bytes(&[12; 8 * 6 * 4]));
+        assert!(over.replace_bytes(&[41; 3 * 5 * 4]));
+        base.combine_pixels(&Area { columns: -1..4, rows: 1..4 }, &over, |a, b| {
+            std::array::from_fn(|i| a[i] + b[i])
+        });
+        for row in 2..8 {
+            for col in -4..4 {
+                let expected = if (-1..1).contains(&col) && (2..4).contains(&row) { 53 } else { 12 };
+                assert_eq!(base.line(row, &(col..col + 1)), &[[expected; 4]]);
             }
         }
     }

@@ -12,6 +12,26 @@ final class DocumentPictureTests: DesktopStageTestCase {
         return ink
     }
 
+    func testTokenChipsFollowAnAffineTransformInPictures() throws {
+        let size = CGSize(width: 220, height: 92)
+        for scale in 1...2 {
+            let stage = try PaintStage("""
+            state query = ""
+            TokenField("Find", text: $query, tokens: [["id": 1, "title": "A"], ["id": 2, "title": "Hello"]])
+                .frame(width: 176, height: 60).transform(matrix: [0.9, 0.14, -0.1, 0.8, 5, 4])
+            """, size)
+            let data = try captureData(size, Double(scale), frame: { scale in
+                stage.painter.scale = CGFloat(scale)
+                stage.frame(1)
+            })
+            let picture = try XCTUnwrap(TestPNG.decode(data))
+            let chip = picture.rgb(30 * scale, 11 * scale)
+            let outside = picture.rgb(10 * scale, 11 * scale)
+            XCTAssertGreaterThan(chip.b - chip.r, 100)
+            XCTAssertLessThan(abs(outside.b - outside.r), 10)
+        }
+    }
+
     func testPicturesMeasureTheirOwnTextOnAnyThread() throws {
         let lock = NSLock()
         var all: [[CGSize]] = []
@@ -129,6 +149,20 @@ final class DocumentPictureTests: DesktopStageTestCase {
         XCTAssertTrue(ink.attachmentImage()?.cgImage?.pixels == expected.pixels)
         XCTAssertTrue(expected.pixels.contains(255))
         XCTAssertTrue(try XCTUnwrap(empty.cgImage).pixels.allSatisfy { $0 == 0 })
+    }
+
+    func testADocumentPictureReadsBothParticleSources() throws {
+        let page = try ink("""
+        HStack(spacing: 0) {
+            Particles(birthRate: 1, lifetime: 2, size: 8, color: "#ff0000").frame(width: 20, height: 20)
+            Rect().fill("#0000ff").frame(width: 20, height: 20).particles(birthRate: 1, lifetime: 2, size: 8, color: "#00ff00")
+        }
+        """)
+        let image = try XCTUnwrap(page.renderedImage(scale: 2))
+        XCTAssertEqual(pixel(image, 20, 20), [0, 0, 255, 255])
+        XCTAssertEqual(pixel(image, 60, 20), [0, 255, 0, 255])
+        XCTAssertEqual(pixel(image, 42, 2), [255, 0, 0, 255])
+        XCTAssertEqual(pixel(image, 2, 2), [0, 0, 0, 0])
     }
 
     func testADocumentBecomesAPicture() throws {

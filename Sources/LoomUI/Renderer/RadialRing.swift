@@ -166,6 +166,6 @@ extension Painter {
         }
 
         if !holed() { whole(c) }
-        if !rests { again(1.0 / 60) } else if ring.turns(at: time) { spoil() }
+        if !rests { again(1.0 / 60) }
     }
 }

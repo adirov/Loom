@@ -50,7 +50,7 @@ extension Painter {
     func setExternalGlassPress(_ element: Element, to target: LoomTransform3D, timing: LoomCurve?, forwarded: Bool = false) {
         let key = ObjectIdentifier(element)
         let held = externalGlassPresses[key].flatMap { $0.element === element && $0.id == element.style.id ? $0 : nil }
-        let target = reducesMotion && element !== tabs?.group ? .identity : target
+        let target = reducesMotion ? .identity : target
         let timing = reducesMotion ? nil : timing
         if let held, held.forwarded == forwarded, held.target == target, timing != nil { return }
         if held == nil, target.isIdentity { return }
@@ -70,7 +70,7 @@ extension Painter {
         externalGlassPressTime = GlassClock.now()
         var moving = false
         externalGlassPresses = externalGlassPresses.filter { _, press in
-            guard let element = press.element, element.style.id == press.id, element === tabs?.group || canPressGlass(element, in: root) else { return false }
+            guard let element = press.element, element.style.id == press.id, canPressGlass(element, in: root) else { return false }
             let moves = !reducesMotion && press.isMoving(at: externalGlassPressTime)
             if moves && (!forwardedOnly || press.forwarded) { moving = true }
             return moves || !press.target.isIdentity

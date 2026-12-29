@@ -110,6 +110,45 @@ pub fn loom_shader_argument(x: f32, y: f32, z: f32, w: f32) {
 }
 
 #[ffi_export]
+pub fn loom_blob_layers(count: f32) -> usize {
+    loom_render::shader_blob::layer_count(count)
+}
+
+#[ffi_export]
+pub fn loom_blob_opacity(depth: usize, alpha: f32, ink: f64) -> f64 {
+    use loom_render::shader_blob::{layer_alpha, opacity};
+    if depth < 4 { opacity(depth, layer_alpha(alpha), ink) } else { 0. }
+}
+
+#[derive_ReprC]
+#[repr(C)]
+#[derive(Default)]
+pub struct LoomBlobOutline {
+    pub vertices: usize,
+    pub layers: usize,
+}
+
+#[ffi_export]
+pub fn loom_blob_outline(
+    width: f64, height: f64, tl: f64, tr: f64, br: f64, bl: f64,
+    time: f32, mut points: c_slice::Mut<'_, f64>,
+) -> LoomBlobOutline {
+    let input = arguments();
+    if !time.is_finite() || !width.is_finite() || !height.is_finite() || points.len() < 4096 {
+        return LoomBlobOutline::default();
+    }
+    let outlines = loom_render::shader_blob::Outlines::new(input[0], input[1], time, [width, height], [tl, tr, br, bl]);
+    if outlines.vertices() > 512 || outlines.layers() > 4 {
+        return LoomBlobOutline::default();
+    }
+    outlines.trace(|depth, vertex, point| {
+        let start = depth * 1024 + vertex * 2;
+        points[start..start + 2].copy_from_slice(&point);
+    });
+    LoomBlobOutline { vertices: outlines.vertices(), layers: outlines.layers() }
+}
+
+#[ffi_export]
 pub fn loom_shader_paint(
     kind: u32,
     time: f32,

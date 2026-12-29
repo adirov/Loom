@@ -172,3 +172,64 @@ fn patch_limits_preserve_whole_record_updates() {
         assert_eq!(patch_limit(count + 1, count), 0);
     }
 }
+
+const SHARED_FIELDS: usize = 64;
+const SMALL_FIELDS: usize = 12;
+const ORDERS: usize = 16;
+const WAYS: usize = 16;
+
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct ShapePolicy {
+    linear: usize,
+    shared: usize,
+    orders: usize,
+    slots: usize,
+}
+
+pub(crate) fn shape_policy() -> ShapePolicy {
+    ShapePolicy { linear: SMALL_FIELDS, shared: SHARED_FIELDS, orders: ORDERS, slots: WAYS * 2 }
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct ShapePlan {
+    next: u32,
+    slot: u8,
+    shared: bool,
+    remember: bool,
+}
+
+#[inline]
+pub(crate) fn recent_slot(count: usize) -> usize {
+    (count % WAYS) + usize::from(count > SHARED_FIELDS) * WAYS
+}
+
+pub(crate) fn shape_plan(count: usize, size: usize, next: u32) -> ShapePlan {
+    let shared = count <= SHARED_FIELDS;
+    ShapePlan {
+        next: next.wrapping_add(1).max(2),
+        slot: recent_slot(count) as u8,
+        shared,
+        remember: shared && size < 1 << 14,
+    }
+}
+
+pub(crate) fn pair_slot(occupied: usize, id: u32) -> usize {
+    if occupied < ORDERS { occupied } else { id as usize % ORDERS }
+}
+
+#[test]
+fn recent_shapes_are_separate_from_persistent_small_shapes() {
+    let small = shape_plan(64, 16383, u32::MAX);
+    assert!(small.shared && small.remember);
+    assert_eq!(small.next, 2);
+    let full = shape_plan(64, 16384, 100);
+    assert!(full.shared && !full.remember);
+    assert_eq!(full.next, 101);
+    let large = shape_plan(80, 0, 2);
+    assert!(!large.shared && !large.remember);
+    assert_ne!(large.slot, small.slot);
+    assert_eq!(pair_slot(15, 19), 15);
+    assert_eq!(pair_slot(16, 19), 3);
+}

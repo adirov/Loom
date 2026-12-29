@@ -131,3 +131,26 @@ fn testInvalidCoordinatesAndExtremeFootprintsAreSafe() {
     assert_eq!(b.level([f32::MAX, 0.], [0.; 2]), 1);
     check(b.sample([0., 0.], 0), [1., 0., 0., 1.])
 }
+
+#[test]
+fn a_white_picture_shows_the_tint_itself() {
+    let white = sprite(1, 1, vec![128; 4]).unwrap();
+    for tint in [[0.25, 1., 3., 1.], [1., 0., 1e30, 0.5], [-1., 0.002, 0.9, 7.]] as [V4; 3] {
+        let alpha = 128. / 255. * tint[3].min(1.);
+        for linear in [false, true] {
+            let channel = |c: f32| {
+                let v = c.max(0.);
+                let light = if linear || v == 1. {
+                    v
+                } else if v <= 0.0031308 {
+                    v * 12.92
+                } else {
+                    1.055 * v.powf(1. / 2.4) - 0.055
+                };
+                (light * alpha).min(1.)
+            };
+            let brush = paint_sprite(&white, SINGLE, tint, linear).unwrap();
+            assert_eq!(brush.sample(CENTER, 0), [channel(tint[0]), channel(tint[1]), channel(tint[2]), alpha]);
+        }
+    }
+}

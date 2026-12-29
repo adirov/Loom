@@ -7,7 +7,7 @@ use crate::terrain_particles as scene;
 use crate::vectors::LoomVectorPoint;
 use loom_vectors::{geometry::Rect as LoomVectorRect, keyframe_mask::Planar as LoomVectorPlanar};
 use crate::{
-    DONE, FAILED, FAILED_ANSWER, LoomBridgeAnswer, REFUSED, REFUSED_ANSWER, ascii_3d, aseprite,
+    DONE, FAILED, FAILED_ANSWER, LoomBridgeAnswer, REFUSED, REFUSED_ANSWER, ascii_3d,
     asset_values::{self, LoomAssetLimits},
     charts, clock, find, free, glass, gltf,
     grid_path::{self, LoomGridPath, LoomGridQuestion},
@@ -2459,6 +2459,31 @@ extern "C" fn loom_tiled_read(
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn loom_tilt_focus(center: f32, band: f32, blur: f32) -> ascii_3d::tilt::Focus {
+    guard(ascii_3d::tilt::Focus::default(), || ascii_3d::tilt::Focus::new(center, band, blur))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_tilt_ramp(focus: ascii_3d::tilt::Focus, y: f32) -> f32 {
+    guard(0., || focus.ramp(y))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_tilt_rows(focus: ascii_3d::tilt::Focus, height: isize) -> ascii_3d::tilt::Rows {
+    guard(ascii_3d::tilt::Rows::default(), || focus.rows(height))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_tilt_level(sigma: f32) -> f32 {
+    guard(0., || ascii_3d::tilt::level(sigma))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_tilt_count(sigma: f32, width: isize, height: isize) -> isize {
+    guard(0, || ascii_3d::tilt::count(sigma, width, height))
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn loom_ascii_3d_new() -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, ascii_3d::make)
 }
@@ -2471,6 +2496,16 @@ extern "C" fn loom_ascii_3d_bytes(id: u64) -> usize {
 #[unsafe(no_mangle)]
 extern "C" fn loom_ascii_3d_display(linear: f32) -> u8 {
     guard(0, || loom_ascii_3d::display_byte(linear))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_glyph_level_bytes() -> usize {
+    guard(0, || loom_raster_3d::Glyph::ALPHA_BYTES)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_glyph_levels(alpha: *const u8, count: usize, output: *mut u8, length: usize) -> u32 {
+    fill(alpha, count, output, length, loom_raster_3d::Glyph::alpha_levels)
 }
 
 #[unsafe(no_mangle)]
@@ -2990,6 +3025,42 @@ extern "C" fn loom_ca_hold(handle: u64, identity: u64, holds: bool) -> u64 {
 #[unsafe(no_mangle)]
 extern "C" fn loom_ca_letters(handle: u64, page: u64, node: u32, ordinal: u32) -> u64 {
     guard(0, || crate::mac_display::letters(handle, page, node, ordinal).unwrap_or(0))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_page_scene_native(id: u64, enabled: bool) -> bool {
+    guard(false, || {
+        crate::page::with_page_snapshot(id, |s| loom_render::scene_pictures::metal::select(s.session, enabled)).unwrap_or(false)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_page_scene_frame(id: u64, identity: u64, previous: u64) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || crate::bytes(|| {
+        crate::page::with_page_snapshot(id, |s| {
+            loom_render::scene_pictures::metal::read(s.session, identity, |draw| {
+                Some(if draw.generation() == previous { Vec::new() } else { draw.bytes().to_vec() })
+            })
+        })?
+    }))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_page_scene_resource(id: u64, identity: u64, generation: u64, index: usize, slot: u32) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || crate::bytes(|| {
+        crate::page::with_page_snapshot(id, |s| {
+            loom_render::scene_pictures::metal::read(s.session, identity, |draw| draw.resource(generation, index, slot))
+        })?
+    }))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_page_model_pixels(id: u64, w: f32, h: f32, width: usize, height: usize, data: *const u8, length: usize) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || lend(data, length, |payload| crate::bytes(|| {
+        crate::page::with_page_snapshot(id, |s| {
+            loom_render::scene_pictures::model_pixels(&s, [w, h], [width, height], payload?)
+        })?
+    })))
 }
 
 #[unsafe(no_mangle)]
@@ -8503,44 +8574,6 @@ extern "C" fn loom_reel_released(numbers: *mut u64, count: usize) -> usize {
     guard(0, || lend_mut(numbers, count, |numbers| numbers.map(reels::released).unwrap_or_default()))
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn loom_aseprite_read(source: *const u8, length: usize) -> LoomBridgeAnswer {
-    guard(FAILED_ANSWER, || lend(source, length, aseprite::read))
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_aseprite_frames(
-    source: *const u8,
-    length: usize,
-    held: u64,
-) -> LoomBridgeAnswer {
-    guard(FAILED_ANSWER, || {
-        lend(source, length, |source| aseprite::compose(source, held))
-    })
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_aseprite_frame(id: u64, index: usize, pixels: *mut u8, length: usize) -> bool {
-    guard(false, || {
-        lend_written(pixels, length, |pixels| aseprite::frame(id, index, pixels))
-    })
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_aseprite_sheet(
-    source: *const u8,
-    length: usize,
-    held: u64,
-    numbers: *const u64,
-    count: usize,
-) -> LoomBridgeAnswer {
-    guard(FAILED_ANSWER, || {
-        lend(source, length, |source| {
-            lend(numbers, count, |numbers| aseprite::pack(source, held, numbers))
-        })
-    })
-}
-
 #[cfg(test)]
 mod spelling_tests {
     use super::*;
@@ -8975,6 +9008,10 @@ control_calls! {
     fn loom_document_validate(input:*const i32,count:usize,root:i32,limit:usize) -> i64 = 1, lend(input,count,|data| data.map_or(1,|d|crate::page::document::validate(d,root,limit)));
     fn loom_document_branches(input:*const i32,count:usize,output:*mut u8,capacity:usize) -> u32 = FAILED, fill(input,count,output,capacity,crate::page::document::branches);
     fn loom_document_secrets(input:*const i32,count:usize,output:*mut u8,capacity:usize) -> u32 = FAILED, fill(input,count,output,capacity,crate::page::document::secrets);
+    fn loom_shape_policy() -> crate::page::merge::ShapePolicy = Default::default(), crate::page::merge::shape_policy();
+    fn loom_shape_plan(count:usize,size:usize,next:u32) -> crate::page::merge::ShapePlan = Default::default(), crate::page::merge::shape_plan(count,size,next);
+    fn loom_shape_recent(count:usize) -> usize = 0, crate::page::merge::recent_slot(count);
+    fn loom_shape_pair_slot(occupied:usize,id:u32) -> usize = 0, crate::page::merge::pair_slot(occupied,id);
     fn loom_list_patch_limit(old:usize,new:usize) -> usize = 0, crate::page::merge::patch_limit(old,new);
     fn loom_list_subsequence(input:*const isize,count:usize,output:*mut isize,capacity:usize) -> u32 = FAILED, fill(input,count,output,capacity,crate::page::merge::subsequence);
     fn loom_list_placements(removed:*const isize,count:usize,pairs:*const isize,length:usize,output:*mut isize,capacity:usize) -> u32 = FAILED, fill_from_two((removed,count),(pairs,length),(output,capacity),crate::page::merge::placements);
@@ -9458,6 +9495,61 @@ extern "C" fn loom_glide_read(id: u64, times: *mut f64, offsets: *mut f64, count
     })
 }
 
+mod glass_touch {
+    use super::guard;
+    use loom_runtime::controls::{Point, tab_feedback::Stretch};
+
+    #[repr(C)]
+    struct Pull {
+        scale_x: f64,
+        scale_y: f64,
+        tx: f64,
+        ty: f64,
+    }
+
+    const REST: Pull = Pull { scale_x: 1., scale_y: 1., tx: 0., ty: 0. };
+
+    fn pull(stretch: Stretch) -> Pull {
+        Pull {
+            scale_x: stretch.scale.x,
+            scale_y: stretch.scale.y,
+            tx: stretch.translation.x,
+            ty: stretch.translation.y,
+        }
+    }
+
+    control_calls! {
+        fn loom_glass_touch_stretch(width:f64, height:f64, x:f64, y:f64, lift:f64) -> Pull = REST,
+            pull(Stretch::tracking(Point { x: width, y: height }, Point { x, y }, lift));
+        fn loom_glass_bar_stretch(width:f64, height:f64, start_x:f64, start_y:f64, x:f64, y:f64) -> Pull = REST,
+            pull(Stretch::bar(Point { x: width, y: height }, Point { x: start_x, y: start_y }, Point { x, y }));
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::{loom_glass_bar_stretch, loom_glass_touch_stretch};
+
+        #[test]
+        fn a_still_touch_lifts_evenly_and_a_sideways_drag_widens() {
+            let still = loom_glass_touch_stretch(200., 50., 0., 0., 4.);
+            assert_eq!([still.scale_x, still.scale_y, still.tx, still.ty], [1.02, 1.02, 0., 0.]);
+            let right = loom_glass_touch_stretch(200., 50., 40., 0., 4.);
+            assert!(right.scale_x > 1.02 && right.scale_y < 1.02 && right.tx > 0. && right.ty == 0.);
+            let down = loom_glass_touch_stretch(200., 50., 0., 40., 4.);
+            assert!(down.scale_x < 1.02 && down.scale_y > 1.02 && down.tx == 0. && down.ty > 0.);
+        }
+
+        #[test]
+        fn a_bar_pull_moves_toward_the_pointer() {
+            let rest = loom_glass_bar_stretch(354., 62., 53., 31., 53., 31.);
+            let lift = 1. + (16. - 12. * (18. / 116.)) / 354.;
+            assert_eq!([rest.scale_x, rest.scale_y, rest.tx, rest.ty], [lift, lift, 0., 0.]);
+            let left = loom_glass_bar_stretch(354., 62., 53., 31., 13., 31.);
+            assert!(left.scale_x > rest.scale_x && left.scale_y < rest.scale_y && left.tx < 0. && left.ty == 0.);
+        }
+    }
+}
+
 use loom_glass::{
     Point as GlassPoint, Rect as GlassRect, Size as GlassSize,
     press::{Press as GlassPress, PressDisplay, PressMotion, PressState, PressTiming},
@@ -9576,6 +9668,9 @@ control_calls! {
 use crate::color_picker;
 
 control_calls! {
+    fn loom_picker_unpack(rgb:u32) -> color_picker::Color = Default::default(), color_picker::Color::unpack(rgb);
+    fn loom_picker_pack(color:color_picker::Color) -> u32 = 0, color.pack();
+    fn loom_picker_hex(rgb:u32) -> color_picker::Hex = Default::default(), color_picker::Hex { digits: pickers::hex(rgb) };
     fn loom_picker_new() -> color_picker::Selection = color_picker::Selection::new(), color_picker::Selection::new();
     fn loom_picker_show(state:color_picker::Selection,rgb:u32) -> color_picker::Selection = state, state.show(rgb);
     fn loom_picker_press(state:color_picker::Selection,x:f64,y:f64,width:f64,height:f64,has_pointer:bool,pointer:ControlRect) -> color_picker::Selection = state, state.press(x,y,width,height,has_pointer.then_some(pointer));

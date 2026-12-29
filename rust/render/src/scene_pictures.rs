@@ -18,10 +18,14 @@ use loom_runtime::{
     values::Values,
 };
 pub use loom_scene_3d::{Emitter, EmitterSpec, Instance as EmitterInstance, Terrain, demo_model, Submesh};
-pub use loom_scene_3d::{AtlasCell, FillPicture, GlyphAtlas, ModelLibrary, ModelResource, DocumentScene, Trust};
+pub type ModelLibrary = loom_scene_3d::Assets<loom_model_poses::Model<'static>>;
+pub use loom_scene_3d::{AtlasCell, FillPicture, GlyphAtlas, ModelResource, DocumentScene, Trust};
 use loom_scene_3d::{Driver, FillPictures, NoPhysics, Rest};
 use std::sync::{Arc, Mutex};
 mod world;
+pub mod metal;
+mod preview;
+pub use preview::model_pixels;
 mod ascii;
 pub use ascii::GlyphMask;
 use world::{Live, World};
@@ -191,6 +195,7 @@ fn new_scene(session: &Session<'_>) -> Live {
     };
     Live {
         document: new_document(trust),
+        draw: None,
         clock: SceneClock { last: 0., interval: 0. },
         size: [0.; 2],
         moved: false,
@@ -215,6 +220,7 @@ pub fn opening_scene(session: &Session<'_>, instance: usize, frame: Frame) -> Op
 }
 
 struct Retained {
+    visible: bool,
     inputs: SceneInputs,
     drawn: Option<Drawn>,
     identity: u64,
@@ -250,6 +256,7 @@ pub struct ScenePictures {
     revision: Option<(Revision, u64)>,
     session: Option<u64>,
     has_scene3d: bool,
+    native_3d: bool,
     fills_active: bool,
     awaits: bool,
     sharpens: bool,
@@ -406,13 +413,18 @@ impl ScenePictures {
         mut named_texture: impl FnMut(NamedTexture<'_>) -> Result<Option<ShownTexture>, Error>,
     ) -> Result<bool, Error> {
         let stamp = (Revision::from(snapshot), scale.to_bits());
-        if self.revision == Some(stamp) && !self.refining() && !self.needs_draw() {
+        let native = snapshot.session.native_3d() && !capture;
+        if self.revision == Some(stamp) && self.native_3d == native && !self.refining() && !self.needs_draw() {
             return Ok(false);
         }
         self.revision = None;
         self.awaits = false;
         self.sharpens = false;
         self.images.clear();
+        self.native_3d = native;
+        for state in &mut self.retained {
+            state.visible = false;
+        }
         if self.session != Some(snapshot.session_id) {
             self.retained.clear();
             self.fills = Default::default();
@@ -558,6 +570,7 @@ impl ScenePictures {
                         live.origin = origin;
                     }
                     self.retained.push(Retained {
+                        visible: false,
                         inputs: SceneInputs::default(),
                         alone: false,
                         drawn: None,
@@ -572,7 +585,16 @@ impl ScenePictures {
                     self.retained.len() - 1
                 });
                 let state = &mut self.retained[i];
+                state.visible = true;
                 let mut world = state.world.0.lock().map_err(|_| Error::Resource)?;
+                let world = &mut *world;
+                if native && state.drawn.take().is_some() {
+                    state.raster = Renderer::default();
+                    state.ascii = None;
+                }
+                if !native {
+                    world.draw = None;
+                }
                 let size = [frame.width as f32, frame.height as f32];
                 for (name, model) in self.models.iter().skip(state.models) {
                     world.document.model_resource(name, Some(model.clone())).map_err(|_| Error::Resource)?;
@@ -671,6 +693,26 @@ impl ScenePictures {
                 state.alone = independent && !drawn.snapshot.has_bodies() && !drawn.picture.view.ascii && !drawn.reads_time &&
                     !["tick", "fixedTick", "animationEvent", "hover3d", "contact3d", "collision3d"].iter().any(|h| snapshot.session.has_handler(h));
                 let is_same = is_same && (elapsed == 0. || !lively);
+                if native {
+                    let picture = drawn.picture;
+                    let motion = picture.view.clouds_moving && picture.view.light.clouds.is_some()
+                        || picture.detail.grass.iter().any(|field| field.sway != 0.);
+                    world.lively = lively || motion;
+                    world.raster_motion = motion;
+                    if is_same && world.draw.is_some() && !has_other_sprites && !drawn.reads_time {
+                        return Ok(());
+                    }
+                    let tilt = DocumentScene::tilt_shift(snapshot.session, cmd.instance as usize, width as f32 / size[0]);
+                    world.draw.get_or_insert_with(Default::default)
+                        .encode_with_glyphs(picture, [width, height], tilt, drawn.glyph_scalars)
+                        .map_err(|_| Error::Resource)?;
+                    world.clock.painted(now, self.draw_seconds.unwrap_or_else(|| start.elapsed().as_secs_f64()), capture);
+                    state.inputs.0.clear();
+                    if is_captured || self.scratch.capture(snapshot, cmd.instance as usize).is_some() {
+                        std::mem::swap(&mut state.inputs, &mut self.scratch);
+                    }
+                    return Ok(());
+                }
                 let refine = is_same && state.raster.refining() && !drawn.picture.view.ascii;
                 let time = drawn.picture.detail.time;
                 let kept = state.drawn.as_ref().filter(|old| {
@@ -731,17 +773,7 @@ impl ScenePictures {
                 if let Some(error) = failure { return Err(error); }
             }
         }
-        if !self.retained.is_empty() {
-            self.retained.retain(|r| {
-                self.images.iter().any(|i| {
-                    snapshot
-                        .session
-                        .instances()
-                        .get(i.instance as usize)
-                        .is_some_and(|v| v.identity.0 == r.identity)
-                })
-            });
-        }
+        self.retained.retain(|r| r.visible);
         if let Some((first, others)) = self.retained.split_first() {
             let hosts = self.retained.iter().map(|state| {
                 (state.identity, Arc::downgrade(&state.world) as std::sync::Weak<dyn loom_runtime::host::SceneHost>)

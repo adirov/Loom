@@ -122,10 +122,6 @@ final class ShaderInstances {
             let ticking = clock.sample(spec.clock, running: running, in: painter)
             let seconds = LoomShaderSpec.seconds(from: clock.seconds, still: spec.still, moving: own && spec.animated || transitioning)
             let host = asset?.asset.flatMap { painter.images.host?($0, bounds.size) }
-            if let name = asset?.asset {
-                if let host { painter.recordPicture(host.id, hosted: (name, bounds.size, "fill")) }
-                else { painter.spoil() }
-            }
             if let next = host?.next { painter.pace(next) }
             let atlas = glyphs.flatMap { painter.portableFills.atlases.atlas($0, scale: CGFloat(c.scale), in: painter) }
             let image = host?.id ?? asset?.asset.flatMap { painter.images.picture($0) }
@@ -135,7 +131,6 @@ final class ShaderInstances {
                                                       for: e, size: bounds.size, magnitude: Double(c.t.magnitude * c.scale), arguments: arguments,
                                                       time: seconds, moving: ticking || transitioning || painter.tilts.movesShader(of: e) || motion.isMoving || host?.next != nil || !inputs.isEmpty && textures.movesPictures, turn: turn)
             if let picture = drawn.picture { c.pixels(picture.bgra, width: picture.width, bounds, picture: bounds, radii) }
-            else { painter.spoil() }
             return drawn.waits || ticking || transitioning || motion.isMoving && !painter.animations.stands(e)
         }
         let ink = arguments.ink(0) ?? Ink(1, 1, 1)

@@ -97,6 +97,18 @@ final class LinearPipelines3D {
         return emitters[key]
     }
 
+    typealias Map = (texture: MTLTexture, sampler: MTLSamplerState)
+
+    func bindMaps(_ enc: MTLRenderCommandEncoder, metal: Metal3D, base: Map?, glow: Map?, relief: MTLTexture?, finish: MTLTexture?) {
+        for (i, map) in [base, glow].enumerated() {
+            enc.setFragmentTexture(map.map { i == 0 ? decoded($0.texture) : $0.texture } ?? metal.whiteTexture, index: i)
+            enc.setFragmentSamplerState(map?.sampler ?? metal.linearSampler, index: i)
+        }
+        enc.setFragmentTexture(relief ?? metal.whiteTexture, index: 2)
+        enc.setFragmentTexture(finish ?? metal.whiteTexture, index: 3)
+        enc.setFragmentSamplerState(metal.repeatSampler ?? metal.linearSampler, index: 2)
+    }
+
     func decoded(_ texture: MTLTexture) -> MTLTexture {
         if let view = views.object(forKey: texture) as? MTLTexture { return view }
         let format: MTLPixelFormat
@@ -290,9 +302,8 @@ extension SceneRenderer {
         guard inFlight.wait(timeout: .now()) == .success else { stats.skipped += 1; return false }
         guard let commands = metal.queue.makeCommandBuffer() else { inFlight.signal(); return false }
         texturesPending = false
-        let decoded = MTLClearColor(red: Self.decoded(clear.red), green: Self.decoded(clear.green), blue: Self.decoded(clear.blue), alpha: clear.alpha)
         var calls = 0, triangles = 0, culled = 0
-        if let enc = commands.makeRenderCommandEncoder(descriptor: colorPass(target.texture, decoded)) {
+        if let enc = commands.makeRenderCommandEncoder(descriptor: colorPass(target.texture, Self.linearClear(clear))) {
             var frame = LinearUniforms3D(uniforms, lights: SceneLights3D(scene.authoredNodes))
             enc.setDepthStencilState(metal.depthLess)
             enc.setFrontFacing(.counterClockwise)
@@ -311,7 +322,10 @@ extension SceneRenderer {
     static let inlineEmitterInstances = 64
     static let inlineEmitterDraws = 64
 
-    private static func decoded(_ c: Double) -> Double { Double(SceneLight3D.linear(Float(c))) }
+    static func linearClear(_ color: MTLClearColor) -> MTLClearColor {
+        func decode(_ c: Double) -> Double { Double(SceneLight3D.linear(Float(c))) }
+        return MTLClearColorMake(decode(color.red), decode(color.green), decode(color.blue), color.alpha)
+    }
 
     private func drawSurface(_ n: Node3D, scene: Scene3DModel, pipelines: LinearPipelines3D, encoder enc: MTLRenderCommandEncoder, triangleCap: Int, triangles: inout Int, calls: inout Int) {
         let maps = n.materialInputs as? LoomMaterialTextures
@@ -325,13 +339,7 @@ extension SceneRenderer {
             enc.setVertexBuffer(vertices, offset: 0, index: 0)
             enc.setVertexBytes(&surface, length: MemoryLayout<GlossUniforms3D>.stride, index: 1)
             enc.setFragmentBytes(&surface, length: MemoryLayout<GlossUniforms3D>.stride, index: 0)
-            for (i, map) in [base, glow].enumerated() {
-                enc.setFragmentTexture(map.map { i == 0 ? pipelines.decoded($0.texture) : $0.texture } ?? metal.whiteTexture, index: i)
-                enc.setFragmentSamplerState(map?.sampler ?? metal.linearSampler, index: i)
-            }
-            enc.setFragmentTexture(relief ?? metal.whiteTexture, index: 2)
-            enc.setFragmentTexture(finish ?? metal.whiteTexture, index: 3)
-            enc.setFragmentSamplerState(metal.repeatSampler ?? metal.linearSampler, index: 2)
+            pipelines.bindMaps(enc, metal: metal, base: base, glow: glow, relief: relief, finish: finish)
             enc.drawIndexedPrimitives(type: .triangle, indexCount: count, indexType: type, indexBuffer: indices, indexBufferOffset: start * 4, instanceCount: 1)
             triangles += count / 3
             calls += 1

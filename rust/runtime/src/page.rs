@@ -2418,6 +2418,10 @@ impl<'doc> Page<'doc> {
         Some(self.layout.indicator_strength(self.layout.live(id)?))
     }
 
+    pub fn pressed_scroll_bar(&self) -> Option<u32> {
+        self.interaction.as_ref()?.controls.pressed_bar()
+    }
+
     pub fn holds_scroll_thumb(&self) -> bool {
         self.interaction.as_ref().is_some_and(|i| i.controls.holds_thumb())
     }
@@ -2862,7 +2866,7 @@ impl<'doc> Page<'doc> {
     ) -> Result<Option<crate::controls::hit::Hit>> {
         self.sync_controls()?;
         let view = &mut self.interaction.as_mut().ok_or(Error::PageFault)?.view;
-        view.with_hit_poses(transforms, |scene| {
+        view.with_hit_poses(&self.layout, transforms, |scene| {
             Self::text_target(scene, point, |at, target| accepts(&self.session, at, target))
         }).ok_or(Error::PageFault)
     }
@@ -2907,7 +2911,7 @@ impl<'doc> Page<'doc> {
     pub fn transformed_hits_at(&mut self, point: Point, transforms: &[(u32, [f64; 9])]) -> Result<Vec<crate::controls::hit::Hit>> {
         self.sync_controls()?;
         let view = &mut self.interaction.as_mut().ok_or(Error::PageFault)?.view;
-        view.with_hit_poses(transforms, |scene| {
+        view.with_hit_poses(&self.layout, transforms, |scene| {
             let mut hits = Vec::new();
             crate::controls::hit::HitWalk::default().first(&scene.tree, scene.root, point, |hit| {
                 hits.push(hit);

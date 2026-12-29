@@ -55,7 +55,7 @@ private final class HostWebHistoryItem: PlatformWebHistoryItem {
 
 public final class HostWebPage: LinuxWebPage {
     private static let step = 40.0
-    private static let steps: [String: LinuxWebStage] = ["started": .started, "redirected": .redirected, "committed": .committed, "finished": .finished]
+    private static let steps: [LinuxWebStage?] = [.started, .redirected, .committed, .finished, nil]
 
     public private(set) var picture: UInt32?
     public private(set) var cursor: UInt32 = 0
@@ -387,7 +387,7 @@ public final class HostWebPage: LinuxWebPage {
 
     private func event(_ name: String, _ values: [String: Any]) -> LinuxWebEvent? {
         let text = values["text"] as? String ?? "", address = values["url"] as? String ?? ""
-        if let step = Self.steps[name] { return .load(step) }
+        if let step = Self.steps[Int(loom_webkit_stage(name))] { return .load(step) }
         switch name {
         case "address": return .address(address)
         case "decide": return .navigation(LinuxWebNavigation(url: address, isLink: values["link"] as? Bool ?? false, isNewWindow: values["window"] as? Bool ?? false), reply(values) { $0 })

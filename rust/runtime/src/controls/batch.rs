@@ -2241,6 +2241,10 @@ impl Controls {
         }
     }
 
+    pub(crate) fn pressed_bar(&self) -> Option<u32> {
+        self.press.as_ref().filter(|_| self.holds_bar()).map(|press| press.instance)
+    }
+
     pub(crate) fn holds_thumb(&self) -> bool {
         matches!(&self.press, Some(p) if matches!(p.tracking, Tracking::Bar(Some(_), _)))
     }

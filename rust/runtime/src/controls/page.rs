@@ -2634,9 +2634,9 @@ impl ControlPage {
         })
     }
 
-    pub(crate) fn with_hit_poses<T>(&mut self, transforms: &[(u32, [f64; 9])], query: impl FnOnce(&Scene<'_>) -> T) -> Option<T> {
+    pub(crate) fn with_hit_poses<T>(&mut self, page: &PageLayout, transforms: &[(u32, [f64; 9])], query: impl FnOnce(&Scene<'_>) -> T) -> Option<T> {
         let start = self.poses.len();
-        let mut saved = Vec::with_capacity(transforms.len());
+        let mut saved = Vec::with_capacity(transforms.len() + page.row_flights.len());
         for &(at, [xx, xy, xw, yx, yy, yw, tx, ty, tw]) in transforms {
             let Some(node) = self.nodes.get_mut(at as usize) else { continue };
             let f = node.frame;
@@ -2645,6 +2645,16 @@ impl ControlPage {
             node.pose = Some(self.poses.len() as u32);
             node.plugin_pose = true;
             self.poses.push(ProjectivePose { center, xx, xy, xw, yx, yy, yw, tx, ty, tw });
+        }
+        for row in &page.row_flights {
+            let at = page.instance_of(row.element());
+            let Some(node) = self.nodes.get_mut(at as usize) else { continue };
+            let shift = crate::display::Pose { offset: [row.offset(), 0.], ..Default::default() };
+            let pose = super::pose::matrix(shift, Point::default());
+            let shown = node.pose.map_or(pose, |index| super::pose::compose(self.poses[index as usize], pose));
+            saved.push((at, node.pose, node.plugin_pose));
+            node.pose = Some(self.poses.len() as u32);
+            self.poses.push(shown);
         }
         let result = self.scene().as_ref().map(query);
         self.poses.truncate(start);

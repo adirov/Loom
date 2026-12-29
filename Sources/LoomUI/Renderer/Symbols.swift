@@ -88,7 +88,6 @@ extension Painter {
             picture = CGRect(x: place.minX, y: place.maxY - pixels.height * k, width: pixels.width * k, height: pixels.height * k)
             target = picture
         }
-        defer { recordPicture(symbol.id, tint: ink) }
         let corners = placement.clips && fillsPixels ? radii : Radii()
         return blur > 0 && c.blurred(symbol.id, target, picture: picture, radius: blur, time: 0, tint: ink) || c.image(symbol.id, target, picture: picture, corners, time: 0, tint: ink)
     }

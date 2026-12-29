@@ -56,7 +56,7 @@ final class ThumbLensTests: DesktopTextTestCase {
 
     private func lifted(_ thumb: CGRect) -> CGRect { thumb.insetBy(dx: -7, dy: -4) }
 
-    private func assertMoves(_ look: (Double) -> TabLens.Look?, from: CGRect, to: CGRect, lift: (Double, Double), shares: [(steps: Double, share: Double)], since start: Double, line: UInt = #line) throws {
+    private func assertMoves(_ look: (Double) -> ThumbLens.Look?, from: CGRect, to: CGRect, lift: (Double, Double), shares: [(steps: Double, share: Double)], since start: Double, line: UInt = #line) throws {
         for (steps, share) in shares {
             let shown = try XCTUnwrap(look(start + steps / 300), line: line)
             XCTAssertTrue(shown.moves, line: line)

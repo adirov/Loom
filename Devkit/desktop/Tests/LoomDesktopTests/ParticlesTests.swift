@@ -47,10 +47,10 @@ final class ParticlesTests: XCTestCase {
     }
 
     func testSlowParticlesAskForFewerFramesThanFastOnes() throws {
-        XCTAssertEqual(try paced("birthRate: 6, lifetime: 1.5, velocity: 0.1, scale: 0.05, scaleRange: 0.02"), Particles.slowFrame)
-        XCTAssertEqual(try paced("birthRate: 6, lifetime: 1.5, velocity: 60"), Particles.frame)
-        XCTAssertEqual(try paced("birthRate: 6, lifetime: 1.5, velocity: 0, yAcceleration: 200"), Particles.frame)
-        XCTAssertEqual(try paced("birthRate: 6, lifetime: 0.3, velocity: 0"), Particles.frame)
+        XCTAssertEqual(try paced("birthRate: 6, lifetime: 1.5, velocity: 0.1, scale: 0.05, scaleRange: 0.02"), 1.0 / 30)
+        XCTAssertEqual(try paced("birthRate: 6, lifetime: 1.5, velocity: 60"), 1.0 / 60)
+        XCTAssertEqual(try paced("birthRate: 6, lifetime: 1.5, velocity: 0, yAcceleration: 200"), 1.0 / 60)
+        XCTAssertEqual(try paced("birthRate: 6, lifetime: 0.3, velocity: 0"), 1.0 / 60)
     }
 
     func testParticlesOutsideTheWindowAskForNoFrames() throws {
@@ -58,8 +58,8 @@ final class ParticlesTests: XCTestCase {
     }
 
     func testParticlesThatFlyInFromOutsideKeepMoving() throws {
-        XCTAssertEqual(try paced("birthRate: 6, lifetime: 20, velocity: 200, direction: 180", x: 110), Particles.frame)
-        XCTAssertEqual(try paced("x: -2, birthRate: 6, lifetime: 1.5, velocity: 0.1, scale: 0.05", x: 110), Particles.slowFrame)
+        XCTAssertEqual(try paced("birthRate: 6, lifetime: 20, velocity: 200, direction: 180", x: 110), 1.0 / 60)
+        XCTAssertEqual(try paced("x: -2, birthRate: 6, lifetime: 1.5, velocity: 0.1, scale: 0.05", x: 110), 1.0 / 30)
     }
 
     func testParticlesThatComeBackMoveAtOnceAndAFinishedBurstStaysOver() throws {
@@ -69,11 +69,11 @@ final class ParticlesTests: XCTestCase {
             on move(to) { x = to }
             ZStack { Particles(\(burst ? "duration: 0.5, " : "")birthRate: 10, lifetime: 1, velocity: 1, scale: 0.05).frame(width: 40, height: 40).offset(x: x, y: 0) }
             """)
-            XCTAssertEqual(screen.hostedPage?.nextWake, Particles.slowFrame)
+            XCTAssertEqual(screen.hostedPage?.nextWake, 1.0 / 30)
             for (time, x) in [(0.1, away), (3, 0)] {
                 XCTAssertTrue(screen.send("move", [.int(x)]))
                 screen.frame(size, scale: 1, time: time)
-                XCTAssertEqual(screen.hostedPage?.nextWake, x == 0 && !burst ? Particles.slowFrame : nil, "\(burst) \(away) \(time)")
+                XCTAssertEqual(screen.hostedPage?.nextWake, x == 0 && !burst ? 1.0 / 30 : nil, "\(burst) \(away) \(time)")
             }
             XCTAssertEqual(try XCTUnwrap(screen.hostedPage?.particles()).sparks.isEmpty, burst)
         }
@@ -256,8 +256,8 @@ final class ParticlesTests: XCTestCase {
             try step(screen, Double(turn) / 2)
         }
         let particles = try step(screen, 1650)
-        XCTAssertEqual(particles.runs, Particles.bursts)
-        XCTAssertLessThanOrEqual(particles.sources, Int(Particles.most))
+        XCTAssertEqual(particles.runs, 64)
+        XCTAssertLessThanOrEqual(particles.sources, 1500)
         XCTAssertFalse(particles.sparks.isEmpty)
     }
 
@@ -304,7 +304,7 @@ final class ParticlesTests: XCTestCase {
     func testTheLiveParticleCountIsBounded() throws {
         let sparks = try step(try open("birthRate: 100000, lifetime: 10"), 20).sparks
         XCTAssertGreaterThan(sparks.count, 0)
-        XCTAssertLessThanOrEqual(Double(sparks.count), Particles.most)
+        XCTAssertLessThanOrEqual(Double(sparks.count), 1500)
     }
 
     func testFadedSparksLeaveRoomForTheNextBurst() throws {
@@ -362,7 +362,7 @@ final class ParticlesTests: XCTestCase {
         XCTAssertEqual(first.y, 40.5, accuracy: 1e-8)
         XCTAssertEqual(first.turn, -.pi / 2, accuracy: 1e-8)
         XCTAssertEqual(try step(screen, 1).sparks, [first])
-        XCTAssertEqual(screen.hostedPage?.nextWake, Particles.frame)
+        XCTAssertEqual(screen.hostedPage?.nextWake, 1.0 / 60)
         XCTAssertTrue(try step(screen, 1.5).sparks.isEmpty)
         XCTAssertNil(screen.hostedPage?.nextWake)
     }
@@ -513,7 +513,7 @@ final class ParticlesTests: XCTestCase {
 
     func testSpriteLimitsDiscardExpiredBirthsAndRejectMalformedInput() throws {
         let options = #"engine: "spritekit", birthRate: 9999999, lifetime: 1, velocity: 0, count: 9999999"#
-        for (trust, sample, end, count) in [(LoomTrust.untrusted, 50.0, 102.0, 300), (.app, 600, .greatestFiniteMagnitude, Int(Particles.most))] {
+        for (trust, sample, end, count) in [(LoomTrust.untrusted, 50.0, 102.0, 300), (.app, 600, .greatestFiniteMagnitude, 1500)] {
             let page = try open(options, trust: trust)
             XCTAssertTrue(try more(page, 0))
             XCTAssertTrue(try more(page, sample))
@@ -557,7 +557,7 @@ final class ParticlesTests: XCTestCase {
         }
         """)
         XCTAssertTrue(try step(scene, 0).sparks.isEmpty)
-        XCTAssertEqual(scene.hostedPage?.nextWake, Particles.frame)
+        XCTAssertEqual(scene.hostedPage?.nextWake, 1.0 / 60)
         let spark = try XCTUnwrap(step(scene, 0.5).sparks.first)
         XCTAssertEqual(spark.ink, Ink(rgb: 0x800080))
         XCTAssertTrue((10...20).contains(hypot(spark.x - 50, spark.y - 50)))
@@ -567,7 +567,7 @@ final class ParticlesTests: XCTestCase {
         XCTAssertTrue(try step(scene, 12).sparks.isEmpty)
         XCTAssertTrue(scene.send("restart"))
         XCTAssertTrue(try step(scene, 12).sparks.isEmpty)
-        XCTAssertEqual(scene.hostedPage?.nextWake, Particles.frame)
+        XCTAssertEqual(scene.hostedPage?.nextWake, 1.0 / 60)
         XCTAssertEqual(try step(scene, 12.5).sparks, [spark])
         XCTAssertTrue(try step(scene, 0).sparks.isEmpty)
         XCTAssertEqual(try step(scene, 0.5).sparks, [spark])

@@ -124,10 +124,10 @@ final class LateImageTests: ScreenTestCase {
         var copied: [Int] = []
         let picture = try shot(screen, steps: 9) { step in
             screen.change(0) { $0.set("step", .int(step)) }
-            copied.append(screen.painter.replayed)
+            copied.append(screen.replayedRows)
             if step == 5 { act() }
         }
-        return (picture, (zip(copied.dropFirst(), copied).map { $0 - $1 } + [screen.painter.replayed - (copied.last ?? 0)]))
+        return (picture, (zip(copied.dropFirst(), copied).map { $0 - $1 } + [screen.replayedRows - (copied.last ?? 0)]))
     }
 
     func testOnlyTheRowOfALatePictureIsPaintedAgain() throws {
@@ -322,9 +322,13 @@ final class LateImageTests: ScreenTestCase {
 
     func testARowThatIsRecordedLeavesNoListBehind() throws {
         (watched, album) = (["late:1"], ["late:1": sharp])
-        let screen = try screen(rows("Image(\"late:1\").frame(width: 24, height: 24)"))
-        XCTAssertGreaterThan(try copies(screen) {}.copies.max() ?? 0, 0)
-        XCTAssertNil(screen.images.recorded)
+        weak var images: Images?
+        do {
+            let screen = try screen(rows("Image(\"late:1\").frame(width: 24, height: 24)"))
+            images = screen.images
+            XCTAssertGreaterThan(try copies(screen) {}.copies.max() ?? 0, 0)
+        }
+        XCTAssertNil(images)
     }
 
     func testAPictureLetGoNextToItsAnnouncementStaysWhileItIsShown() throws {

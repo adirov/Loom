@@ -1,3 +1,6 @@
+use crate::{Player, Scratch};
+use loom_scene_3d::{AnimationSource, AssetError, ModelBuilder, ModelPlayer, ModelResource, Play, Rest};
+use std::sync::Arc;
 use crate::bones::{Bones, BoundPart, Reaches};
 use crate::bounds::{Bounds, Ext, high, magnitude};
 use crate::clip::Clip;
@@ -263,4 +266,70 @@ impl SkinBounds {
             most_weight: self.most,
         }
     }
+}
+
+impl ModelBuilder for Model<'static> {
+    fn build(payload: &payload::Model<'_>, trust: Trust) -> Result<Arc<ModelResource>, AssetError> {
+        if payload.clips().is_empty() || payload.joints().is_empty() || payload.joints().len() > 256 || !payload.morph_clips().is_empty() {
+            return Rest::build(payload, trust);
+        }
+        let Model { mut asset, morphs, clips, clip_names, bones, layout, bind_bounds, bounds } =
+            Model::new(payload, trust).map_err(AssetError::Payload)?;
+        let rig = Model {
+            asset: asset.take_rig().map_err(AssetError::Payload)?,
+            morphs, clips, clip_names, bones, layout, bind_bounds, bounds,
+        };
+        let mut resource = ModelResource::prepare(asset, trust).map_err(AssetError::Raster)?;
+        let unique = Arc::get_mut(&mut resource).ok_or(AssetError::Missing)?;
+        unique.animation = Some(Arc::new(rig));
+        Ok(resource)
+    }
+}
+
+struct Playback {
+    model: Arc<Model<'static>>,
+    player: Player,
+    scratch: Scratch,
+    skin: Option<Arc<[Mat4]>>,
+}
+
+impl AnimationSource for Model<'static> {
+    fn player(self: Arc<Self>) -> Box<dyn ModelPlayer> {
+        Box::new(Playback {
+            player: Player::new(&self),
+            model: self,
+            scratch: Scratch::default(),
+            skin: None,
+        })
+    }
+}
+
+impl ModelPlayer for Playback {
+    fn configure(&mut self, spec: &Play) {
+        let model = &*self.model;
+        if let Some(clip) = model.clip(&spec.clip) {
+            if self.player.clip() != Some(clip) || self.player.is_looped() != spec.looped || !self.player.is_playing() {
+                self.player.play(model, clip, spec.looped, spec.blend, Some(spec.speed), spec.start);
+            } else {
+                self.player.set_speed(spec.speed);
+                if let Some(time) = spec.start { self.player.set_time(model, time); }
+            }
+        } else {
+            self.player.stop();
+        }
+        if spec.stopped { self.player.stop(); }
+    }
+
+    fn advance(&mut self, dt: f32) -> Option<Bounds> {
+        let model = &*self.model;
+        self.player.advance(model, dt);
+        if !self.player.is_dirty() { return None; }
+        let skin = self.skin.get_or_insert_with(|| vec![[[0.; 4]; 4]; model.bind().len()].into());
+        self.player.evaluate(model, &mut self.scratch, Arc::make_mut(skin));
+        model.posed_bounds(skin, |_| false)
+    }
+
+    fn moving(&self) -> bool { self.player.is_active(&*self.model) }
+
+    fn skin(&self) -> Option<&Arc<[Mat4]>> { self.skin.as_ref() }
 }

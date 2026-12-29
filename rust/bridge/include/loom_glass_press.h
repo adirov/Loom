@@ -63,6 +63,11 @@ LoomPressPoint loom_glass_press_shadow(double side);
 LoomPressSize loom_glass_lens_source(LoomPressRect lens, double scale);
 LoomPressSize loom_glass_tab_source(LoomPressRect lens, LoomPressSize stretch, LoomPressSize canvas, double scale);
 
+typedef struct { double scaleX, scaleY, tx, ty; } LoomGlassTouchStretch;
+
+LoomGlassTouchStretch loom_glass_touch_stretch(double width, double height, double x, double y, double lift);
+LoomGlassTouchStretch loom_glass_bar_stretch(double width, double height, double start_x, double start_y, double x, double y);
+
 typedef struct { LoomPressRect frame; double textWidth, next; } LoomSegmentPill;
 typedef struct {
     double height, inset, padding, gap, pillHeight, liftX, liftY, displacement;

@@ -9,6 +9,7 @@ publish = false
 [dependencies]
 loom-ascii-3d = { path = "../ascii-3d" }
 loom-glass = { path = "../glass" }
+loom-model-poses = { path = "../model-poses" }
 loom-scene-3d = { path = "../scene-3d" }
 loom-raster-3d = { path = "../raster-3d" }
 loom-motion = { path = "../motion" }

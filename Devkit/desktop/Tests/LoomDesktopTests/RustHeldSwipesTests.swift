@@ -57,7 +57,6 @@ final class RustHeldSwipesTests: XCTestCase {
 
     private func compare(_ source: String, _ acts: [Act], pictures: [Int], drawn: Int? = nil, scales: [Double] = [1], directions: [Bool] = [false], prepare: @escaping (Screen) -> Void = { _ in }, line: UInt = #line) throws {
         hold(RustHostedPage.isOn, true) { RustHostedPage.isOn = $0 }
-        hold(Screen.rustWheel, true) { Screen.rustWheel = $0 }
         hold(Screen.reportsLift, true) { Screen.reportsLift = $0 }
         let size = CGSize(width: 300, height: 300), swift = try Self.swift.get()
         for (scale, rightToLeft) in scales.flatMap({ scale in directions.map { (scale, $0) } }) {

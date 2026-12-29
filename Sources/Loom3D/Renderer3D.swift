@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 import LoomModelPayload
@@ -388,8 +389,15 @@ final class Metal3D {
                              terrain: make("loom3dTerrainVertex", "loom3dTerrainFragmentGlyph"), grass: make("loom3dGrassVertex", "loom3dGrassFragment"))
         }
         if pipelines == nil { NSLog("Loom3D: the glyph material shaders don't compile, so glyph materials draw as lambert") }
-        var vignette: MTLRenderPipelineState?
-        if let v = library.makeFunction(name: "loom3dVignetteVertex"), let f = library.makeFunction(name: "loom3dVignetteFragment") {
+        return GlyphResources(atlas: atlas, pipelines: pipelines, grassGBuffer: make("loom3dGrassVertex", "loom3dGrassFragmentG", gbuffer: true), vignette: vignette,
+                              particles: make("loom3dParticlesVertex", "loom3dGrassFragment"), particlesGBuffer: make("loom3dParticlesVertex", "loom3dGrassFragmentG", gbuffer: true),
+                              shadowCutout: makeShadow("loom3dShadowVertexGlyph"), shadowCutoutModel: makeShadow("loom3dModelShadowVertexGlyph"))
+    }
+
+    private let vignettes = SceneResource<ObjectIdentifier, MTLRenderPipelineState>()
+    var vignette: MTLRenderPipelineState? {
+        vignettes.get(ObjectIdentifier(device), wait: true, retry: false) { [library, device] in
+            guard let v = library.makeFunction(name: "loom3dVignetteVertex"), let f = library.makeFunction(name: "loom3dVignetteFragment") else { return nil }
             let d = MTLRenderPipelineDescriptor()
             d.vertexFunction = v
             d.fragmentFunction = f
@@ -401,12 +409,10 @@ final class Metal3D {
             d.colorAttachments[0].destinationAlphaBlendFactor = .one
             d.depthAttachmentPixelFormat = .depth32Float
             d.rasterSampleCount = Metal3D.sampleCount
-            vignette = try? device.makeRenderPipelineState(descriptor: d)
+            return try? device.makeRenderPipelineState(descriptor: d)
         }
-        return GlyphResources(atlas: atlas, pipelines: pipelines, grassGBuffer: make("loom3dGrassVertex", "loom3dGrassFragmentG", gbuffer: true), vignette: vignette,
-                              particles: make("loom3dParticlesVertex", "loom3dGrassFragment"), particlesGBuffer: make("loom3dParticlesVertex", "loom3dGrassFragmentG", gbuffer: true),
-                              shadowCutout: makeShadow("loom3dShadowVertexGlyph"), shadowCutoutModel: makeShadow("loom3dModelShadowVertexGlyph"))
     }
+
     lazy var linearSampler = device.sceneSampler()
     lazy var repeatSampler = device.sceneSampler(.repeat, .repeat)
     private var modelSamplers: [UInt32: MTLSamplerState] = [:]
@@ -1836,12 +1842,8 @@ final class TiltShiftPipelines {
             return nil
         }
         guard let vertex = library.makeFunction(name: "loom3dTiltShiftVertex"),
-              let downFragment = library.makeFunction(name: "loom3dTiltShiftDown"),
+              let down = library.pipeline("loom3dTiltShiftVertex", "loom3dTiltShiftDown", depth: false),
               let upFragment = library.makeFunction(name: "loom3dTiltShiftUp") else { return nil }
-        let downDescriptor = MTLRenderPipelineDescriptor()
-        downDescriptor.vertexFunction = vertex
-        downDescriptor.fragmentFunction = downFragment
-        downDescriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
         let upDescriptor = MTLRenderPipelineDescriptor()
         upDescriptor.vertexFunction = vertex
         upDescriptor.fragmentFunction = upFragment
@@ -1852,8 +1854,7 @@ final class TiltShiftPipelines {
         blend.destinationRGBBlendFactor = .oneMinusSourceAlpha
         blend.sourceAlphaBlendFactor = .zero
         blend.destinationAlphaBlendFactor = .one
-        guard let down = try? device.makeRenderPipelineState(descriptor: downDescriptor),
-              let up = try? device.makeRenderPipelineState(descriptor: upDescriptor) else { return nil }
+        guard let up = try? device.makeRenderPipelineState(descriptor: upDescriptor) else { return nil }
         self.down = down
         self.up = up
     }
@@ -2229,27 +2230,15 @@ final class SceneRenderer {
         shadowSize = size
     }
 
-    func ensureCapacity(_ n: Int) -> Bool {
-        guard n > instanceCapacity || buffers.isEmpty else { return true }
-        let c = max(n, instanceCapacity * 2, 256)
-        let length = SceneRenderer.uniformBytes + c * SceneRenderer.instanceStride
-        let made = (0..<SceneRenderer.framesInFlight).compactMap { _ in metal.device.makeBuffer(length: length, options: .storageModeShared) }
-        guard made.count == SceneRenderer.framesInFlight else { return false }
+    private func reserve(_ buffers: inout [MTLBuffer], capacity: inout Int, count: Int, stride: Int, offset: Int = 0, limit: Int = .max) -> Bool {
+        guard count <= limit else { return false }
+        guard count > capacity || buffers.isEmpty else { return true }
+        let target = min(limit, max(count, capacity * 2, 256))
+        let length = offset + target * stride
+        let made = (0..<Self.framesInFlight).compactMap { _ in metal.device.makeBuffer(length: length, options: .storageModeShared) }
+        guard made.count == Self.framesInFlight else { return false }
         buffers = made
-        instanceCapacity = c
-        return true
-    }
-
-    func ensureBoneCapacity(_ n: Int) -> Bool {
-        guard n > 0 else { return true }
-        guard n <= Self.maxBoneMatrices else { return false }
-        guard n > boneCapacity || boneBuffers.isEmpty else { return true }
-        let c = min(Self.maxBoneMatrices, max(n, boneCapacity * 2, 256))
-        let length = c * SceneRenderer.boneStride
-        let made = (0..<SceneRenderer.framesInFlight).compactMap { _ in metal.device.makeBuffer(length: length, options: .storageModeShared) }
-        guard made.count == SceneRenderer.framesInFlight else { return false }
-        boneBuffers = made
-        boneCapacity = c
+        capacity = target
         return true
     }
 
@@ -2359,7 +2348,7 @@ final class SceneRenderer {
         return true
     }
 
-    private func bindFrame(_ enc: MTLRenderCommandEncoder, buffer: MTLBuffer? = nil, bones: MTLBuffer? = nil, uniforms: [UInt32] = [], shadow: Bool = false) {
+    private func bindFrame(_ enc: MTLRenderCommandEncoder, buffer: MTLBuffer? = nil, bones: MTLBuffer? = nil, uniforms: [UInt32] = [], shadow: Bool = false, linear: Bool = false) {
         enc.setDepthStencilState(metal.depthLess)
         enc.setFrontFacing(.counterClockwise)
         if let buffer {
@@ -2367,21 +2356,30 @@ final class SceneRenderer {
             enc.setVertexBuffer(bones ?? buffer, offset: 0, index: 3)
             if !shadow { enc.setFragmentBuffer(buffer, offset: 0, index: 0) }
         } else {
-            enc.setVertexBytes(uniforms, length: Self.uniformBytes, index: 2)
-            if !shadow { enc.setFragmentBytes(uniforms, length: Self.uniformBytes, index: 0) }
+            enc.setVertexBytes(uniforms, length: uniforms.count * 4, index: 2)
+            if !shadow { enc.setFragmentBytes(uniforms, length: uniforms.count * 4, index: linear ? 1 : 0) }
         }
         if shadow {
             enc.setDepthBias(2, slopeScale: 2.5, clamp: 0.02)
-        } else {
+        } else if !linear {
             enc.setFragmentTexture(shadowMap, index: 0)
             enc.setFragmentSamplerState(metal.compareSampler, index: 0)
         }
     }
 
+    private func vignette(_ enc: MTLRenderCommandEncoder, pipeline: MTLRenderPipelineState?) -> Int {
+        guard let pipeline, let depth = metal.ignoreDepth else { return 0 }
+        enc.setRenderPipelineState(pipeline)
+        enc.setDepthStencilState(depth)
+        enc.setCullMode(.none)
+        enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        return 1
+    }
+
     func drawNative(_ frame: [UInt32], resource: (UInt64, Int, UInt32) -> [UInt32]?, snapshot: MTLTexture? = nil) -> Bool {
         let first = 8 + Self.uniformBytes / 4
-        guard frame.count >= first, frame.count <= 1 << 26, frame[5] & ~28 == 0,
-              let msaaColor, msaaDepth != nil, msaaColor.pixelFormat == .bgra8Unorm,
+        guard frame.count >= first, frame.count <= 1 << 26, frame[5] & ~62 == 0,
+              let msaaColor, msaaDepth != nil, msaaColor.pixelFormat == (frame[5] & 2 != 0 ? .bgra8Unorm_srgb : .bgra8Unorm),
               frame[2] == msaaColor.width, frame[3] == msaaColor.height else { return false }
         let count = Int(frame[6]), joints = Int(frame[7]), mapped = frame[5] & 4 != 0
         let bones = first + count * 20, descriptors = bones + joints * 16
@@ -2389,7 +2387,11 @@ final class SceneRenderer {
         let blends = frame[5] & 8 != 0, emission = frame[5] & 16 != 0
         guard frame.count >= alpha, !blends || frame.count > alpha else { return false }
         let glow = alpha + (blends ? 1 + Int(frame[alpha]) : 0)
-        guard frame.count == glow + (emission ? count * 8 : 0) else { return false }
+        let tilt = glow + (emission ? count * 8 : 0), shifted = frame[5] & 32 != 0
+        let gloss = tilt + (shifted ? 4 : 0), linear = frame[5] & 2 != 0
+        let pipes = linear ? LinearPipelines3D.shared(metal.device) : nil
+        guard frame.count == gloss + (linear ? 40 * count : 0), !shifted || !layer.framebufferOnly,
+              !linear || pipes != nil && !shifted else { return false }
         func id(_ offset: Int) -> UInt64 { UInt64(frame[offset]) | UInt64(frame[offset + 1]) << 32 }
         let generation = id(0)
         var visible: [UInt64: (vertices: MTLBuffer, indices: MTLBuffer)] = [:]
@@ -2439,7 +2441,7 @@ final class SceneRenderer {
         }
         nativeMeshes = visible
         nativeTextures = mapped || emission ? textures : [:]
-        let shadows = Float(bitPattern: frame[8 + 9 * 4 + 3]) > 0.5
+        let shadows = !linear && Float(bitPattern: frame[8 + 9 * 4 + 3]) > 0.5
         if shadows {
             let size = Float(bitPattern: frame[8 + 13 * 4 + 3])
             guard size > 0, size <= 4096 else { return false }
@@ -2449,14 +2451,14 @@ final class SceneRenderer {
         guard let target = nextTarget(snapshot), target.texture.width == msaaColor.width, target.texture.height == msaaColor.height,
               target.texture.pixelFormat == pixelFormat, target.texture.sampleCount == 1,
               let commands = metal.queue.makeCommandBuffer(), inFlight.wait(timeout: .now()) == .success else { return false }
-        let uniforms = Array(frame[8..<first])
+        let uniforms = Array(frame[8..<(linear ? 8 + MemoryLayout<LinearUniforms3D>.stride / 4 : first)])
         let matrices = Array(frame[bones..<descriptors])
         let jointBuffer = matrices.count > 1024 ? metal.device.makeBuffer(bytes: matrices, length: matrices.count * 4, options: .storageModeShared) : nil
         var calls = 0
         func encode(_ pass: MTLRenderPassDescriptor, shadow: Bool) -> Bool {
             guard let enc = commands.makeRenderCommandEncoder(descriptor: pass) else { return false }
             defer { enc.endEncoding() }
-            bindFrame(enc, uniforms: uniforms, shadow: shadow)
+            bindFrame(enc, uniforms: uniforms, shadow: shadow, linear: linear)
             if let jointBuffer { enc.setVertexBuffer(jointBuffer, offset: 0, index: 3) }
             else if !matrices.isEmpty {
                 guard matrices.count <= 1024 else { return false }
@@ -2466,7 +2468,18 @@ final class SceneRenderer {
                 let d = descriptors + i * 8, flags = frame[d + 5], coverage = flags & 3
                 let g = visible[id(d)]!
                 let cull = flags & 12 == 4
-                if frame[d + 2] == 20 {
+                if let pipes {
+                    let offset = gloss + i * 40
+                    let material = Array(frame[offset..<(offset + 40)])
+                    enc.setRenderPipelineState(frame[d + 2] == 20 ? pipes.mesh : pipes.model)
+                    enc.setVertexBytes(material, length: MemoryLayout<GlossUniforms3D>.stride, index: 1)
+                    enc.setFragmentBytes(material, length: MemoryLayout<GlossUniforms3D>.stride, index: 0)
+                    func map(_ slot: Int) -> LinearPipelines3D.Map? {
+                        guard let texture = textures[textureID(i, slot)], let sampler = metal.repeatSampler else { return nil }
+                        return (texture, sampler)
+                    }
+                    pipes.bindMaps(enc, metal: metal, base: map(0), glow: map(3), relief: textures[textureID(i, 1)], finish: textures[textureID(i, 2)])
+                } else if frame[d + 2] == 20 {
                     enc.setRenderPipelineState(shadow ? metal.shadow : metal.main)
                 } else {
                     let solid = shadow ? metal.modelShadow : metal.modelMain
@@ -2491,8 +2504,8 @@ final class SceneRenderer {
                     }
                 }
                 enc.setVertexBuffer(g.vertices, offset: 0, index: 0)
-                if joints == 0 { enc.setVertexBuffer(g.vertices, offset: 0, index: 3) }
-                enc.setVertexBytes(Array(frame[(first + i * 20)..<(first + (i + count) * 20)]), length: count * Self.instanceStride, index: 1)
+                if !linear && joints == 0 { enc.setVertexBuffer(g.vertices, offset: 0, index: 3) }
+                if !linear { enc.setVertexBytes(Array(frame[(first + i * 20)..<(first + (i + count) * 20)]), length: count * Self.instanceStride, index: 1) }
                 func emit(_ cull: MTLCullMode) {
                     enc.setCullMode(cull)
                     enc.drawIndexedPrimitives(type: .triangle, indexCount: g.indices.length / 4, indexType: .uint32, indexBuffer: g.indices, indexBufferOffset: 0, instanceCount: count)
@@ -2506,28 +2519,37 @@ final class SceneRenderer {
             while i < count {
                 let d = descriptors + i * 8
                 var end = i + 1
-                if frame[d + 2] == 20 {
+                if !linear, frame[d + 2] == 20 {
                     while end < count && (end - i + 1) * Self.instanceStride <= 4096 && id(descriptors + end * 8) == id(d) && frame[descriptors + end * 8 + 5] == frame[d + 5] { end += 1 }
                 }
                 guard draw(i, count: end - i, clear: false) else { return false }
                 i = end
             }
-            if !shadow && blends {
+            if !linear && !shadow && blends {
                 guard let depth = metal.depthRead else { return false }
                 enc.setDepthStencilState(depth)
                 for index in frame[(alpha + 1)..<glow] {
                     guard index < count, frame[descriptors + Int(index) * 8 + 5] & 3 == 2, draw(Int(index), count: 1, clear: true) else { return false }
                 }
             }
+            if !linear, !shadow, Float(bitPattern: frame[8 + 22 * 4 + 1]) > 0 {
+                calls += vignette(enc, pipeline: metal.vignette)
+            }
             return true
         }
         shadowPass.depthAttachment.texture = shadowMap
         shadowPass.depthAttachment.loadAction = .clear
         let c = ScenePluginPolicy.premultipliedClearRGBA(packedBGRA: frame[4])
-        let color = colorPass(target.texture, MTLClearColorMake(c.r, c.g, c.b, c.a))
+        let clear = MTLClearColorMake(c.r, c.g, c.b, c.a)
+        let color = colorPass(target.texture, linear ? Self.linearClear(clear) : clear)
         guard !shadows || encode(shadowPass, shadow: true), encode(color, shadow: false) else {
             inFlight.signal()
             return false
+        }
+        if shifted, let sampler = metal.linearSampler {
+            let effect = TiltShift3D(focus: Float(bitPattern: frame[tilt]), band: Float(bitPattern: frame[tilt + 1]), blur: Float(bitPattern: frame[tilt + 2]))
+            let input = TiltShiftFrame(effect: effect, pixelsPerPoint: Float(bitPattern: frame[tilt + 3]))
+            calls += tiltShiftPass.encode(commands, target: target.texture, frame: input, device: metal.device, sampler: sampler, wait: true)
         }
         return finish(commands, target: target.drawable, calls: calls, instances: count, triangles: triangles)
     }
@@ -2633,8 +2655,9 @@ final class SceneRenderer {
         }
 
         let neededInstances = visible + totalModelInstances + panels.count
-        guard ensureCapacity(max(neededInstances, scene.authoredNodes.count + panels.count)) else { return false }
-        guard ensureBoneCapacity(totalBones) else { return false }
+        let needed = max(neededInstances, scene.authoredNodes.count + panels.count)
+        guard reserve(&buffers, capacity: &instanceCapacity, count: needed, stride: Self.instanceStride, offset: Self.uniformBytes),
+              totalBones == 0 || reserve(&boneBuffers, capacity: &boneCapacity, count: totalBones, stride: Self.boneStride, limit: Self.maxBoneMatrices) else { return false }
         guard inFlight.wait(timeout: .now()) == .success else { stats.skipped += 1; return false }
         let slot = frame % buffers.count
         let buffer = buffers[slot]
@@ -2996,13 +3019,9 @@ final class SceneRenderer {
                 texturesPending = false
                 calls += drawEmitters(scene, frame: LinearUniforms3D(uniforms, lights: SceneLights3D([])), pipelines: pipelines, encoder: enc, linear: false)
             }
-            if vignette, let pipeline = glyphResources?.vignette, let depth = metal.ignoreDepth {
-                enc.setRenderPipelineState(pipeline)
-                enc.setDepthStencilState(depth)
-                enc.setCullMode(.none)
+            if vignette {
                 enc.setFragmentBuffer(buffer, offset: 0, index: 0)
-                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-                calls += 1
+                calls += self.vignette(enc, pipeline: glyphResources?.vignette)
             }
             if asciiRenderer == nil { calls += drawSprites(enc, scene, front: true, target: target) }
             enc.endEncoding()
@@ -3081,24 +3100,16 @@ final class GlyphAtlas3D {
         guard let texture = device.makeTexture(descriptor: d) else { return nil }
         guard let sampler = device.sceneSampler(mip: .linear, anisotropy: 4) else { return nil }
         guard let slices = Self.draw(scalars) else { return nil }
+        let length = loom_glyph_level_bytes()
+        var pixels = [UInt8](repeating: 0, count: length)
         for (slice, drawn) in slices.enumerated() {
-            var pixels = drawn
-            var lw = w, lh = h
+            guard loom_glyph_levels(drawn, drawn.count, &pixels, length) == LOOM_BRIDGE_DONE else { return nil }
+            var offset = 0
             for level in 0..<levels {
-                texture.replace(region: MTLRegionMake2D(0, 0, lw, lh), mipmapLevel: level, slice: slice, withBytes: pixels, bytesPerRow: lw, bytesPerImage: lw * lh)
-                guard level + 1 < levels else { break }
-                let nw = max(1, lw / 2), nh = max(1, lh / 2)
-                var next = [UInt8](repeating: 0, count: nw * nh)
-                for y in 0..<nh {
-                    for x in 0..<nw {
-                        let x0 = min(lw - 1, x * 2), x1 = min(lw - 1, x * 2 + 1), y0 = min(lh - 1, y * 2), y1 = min(lh - 1, y * 2 + 1)
-                        let sum = Int(pixels[y0 * lw + x0]) + Int(pixels[y0 * lw + x1]) + Int(pixels[y1 * lw + x0]) + Int(pixels[y1 * lw + x1])
-                        next[y * nw + x] = UInt8((sum + 2) / 4)
-                    }
-                }
-                pixels = next
-                lw = nw
-                lh = nh
+                let lw = max(1, w >> level), lh = max(1, h >> level)
+                let bytes = level == 0 ? drawn : Array(pixels[offset..<(offset + lw * lh)])
+                texture.replace(region: MTLRegionMake2D(0, 0, lw, lh), mipmapLevel: level, slice: slice, withBytes: bytes, bytesPerRow: lw, bytesPerImage: lw * lh)
+                offset += lw * lh
             }
         }
         self.texture = texture

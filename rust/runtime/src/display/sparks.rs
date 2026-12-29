@@ -128,6 +128,14 @@ impl Random {
     }
 }
 
+impl crate::layout::page::PageLayout {
+    pub fn particle_tints(&self, element: u32) -> Option<u32> {
+        let emitter = self.effects.get(&element)?.emitter()?;
+        let base = self.theme.color(self.paints.get(element as usize)?.foreground, "white");
+        Some((0..emitter.cells.len().min(32)).fold(0, |mask, i| mask | (u32::from(emitter.is_tinted(i, base)) << i)))
+    }
+}
+
 impl Emitter {
     pub(super) fn read(
         fields: &Fields<'_>,

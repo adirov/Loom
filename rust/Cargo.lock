@@ -39,7 +39,6 @@ version = "0.1.0"
 dependencies = [
  "loom-animation-clock",
  "loom-ascii-3d",
- "loom-aseprite-import",
  "loom-asset-values",
  "loom-audio-mixer",
  "loom-audio-payload",
@@ -206,6 +205,7 @@ dependencies = [
  "loom-ascii-3d",
  "loom-compiler",
  "loom-glass",
+ "loom-model-poses",
  "loom-motion",
  "loom-pixels",
  "loom-raster-3d",

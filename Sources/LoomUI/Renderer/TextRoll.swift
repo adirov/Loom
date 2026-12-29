@@ -107,7 +107,6 @@ extension Painter {
             progress = shown
             if !animations.stands(e) { again(1.0 / 60) }
         }
-        spoil()
         draw(placed, e, c, roll: (roll, progress))
         return true
     }

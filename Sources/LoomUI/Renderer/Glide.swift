@@ -29,9 +29,9 @@ struct GlideOwner {
 
     init(screen: Screen) { (self.screen, kind) = (screen, .screen) }
 
-    init?(of id: String?, in elements: [String: Element], field: Field?) {
-        if let field { (self.field, kind) = (field, .field); return }
-        guard let id, let e = elements[id], !e.isPager else { return nil }
+    init?(_ e: Element, editor: Field?) {
+        if let editor, editor.element === e { (field, kind) = (editor, .field); return }
+        guard !e.isPager else { return nil }
         (element, kind) = (e, e.kind == .segments ? .titles : .scroll)
     }
 
@@ -49,7 +49,7 @@ struct WheelPath {
     var holdsRust = false
 
     private var steps: [Step] = []
-    private var last: (point: CGPoint, time: Double)?
+    private(set) var last: (point: CGPoint, time: Double)?
 
     var capturesScroll: Bool { owner != nil || holdsRust || taker?.wheelPath.capturesScroll == true }
 
@@ -80,7 +80,6 @@ extension Screen {
     public func cancelScroll() {
         Self.touchedScroll = nil
         endScrollGesture(.cancelled)
-        releaseEdge()
         scrollRouter.reset()
         titleWheel = TitleWheel()
         endRustWheel(16)
@@ -89,6 +88,13 @@ extension Screen {
         painter.swipes.lift(cancelled: true)
         for id in Array(pageSwipes.keys) { settlePage(id, cancelled: true) }
         for child in nested.values { child.cancelScroll() }
+    }
+
+    func stretchEdge(_ p: CGPoint, by delta: Double, vertical: Bool) {
+        if glideOwner == nil, let target = wheelPath.screens.last ?? child(p) {
+            return target.stretchEdge(target.local(p), by: delta, vertical: vertical)
+        }
+        _ = stretchRustPage(p, by: delta, vertical: vertical)
     }
 
     func liftScroll(velocity: CGPoint = .zero) -> Bool {
@@ -266,10 +272,11 @@ extension Screen {
             layoutChanges()
             step = reach()
         }
-        scrollLive(ScrollStep(to: CGFloat(step.offset), of: e), on: e, precise: true)
+        scrollLive(CGFloat(step.offset), on: e, precise: true)
         if !wheel, !step.moves {
             endLiveScroll()
-            bounceEdge(e, at: p, by: delta, since: owner.time)
+            stretchEdge(p, by: delta, vertical: vertical)
+            endRustWheel(8)
         }
         hoverAfterScroll(p)
         return step.moves
@@ -312,10 +319,10 @@ extension Screen {
 extension Screen {
     public static var rollsWheel = false
 
-    func turn(_ step: ScrollStep, on e: Element, at p: CGPoint) {
-        guard Self.rollsWheel, !reducesMotion, step.axis == .vertical, e.kind == .scroll else { return scrollLive(step, on: e, precise: false) }
+    func turn(_ offset: CGFloat, on e: Element, at p: CGPoint) {
+        guard Self.rollsWheel, !reducesMotion, e.kind == .scroll else { return scrollLive(offset, on: e, precise: false) }
         let previous = wheelRoll.flatMap { $0.element === e ? $0.roll : nil }
-        let step = loom_wheel_add(previous ?? .init(), step.newOffset - e.scrollOffset.y, clock.now)
+        let step = loom_wheel_add(previous ?? .init(), offset - e.scrollOffset.y, clock.now)
         wheelRoll = (e, p, step.roll)
         if !step.continues { rollWheel() }
     }
@@ -328,7 +335,7 @@ extension Screen {
         let view = LoomScrollViewport(value: e.scrollOffset.y, limit: e.maxScrollOffset, length: e.frame.height, leading: e.contentInsetTop, trailing: e.contentInsetBottom, horizontal: false)
         let step = loom_wheel_advance(roll, view, clock.now, scale)
         if step.offset != e.scrollOffset.y {
-            scrollLive(ScrollStep(to: step.offset, of: e), on: e, precise: false)
+            scrollLive(step.offset, on: e, precise: false)
             hoverAfterScroll(p)
         }
         wheelRoll = step.continues ? (e, p, step.roll) : nil

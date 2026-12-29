@@ -65,14 +65,14 @@ public struct LoomProfileReport: Encodable {
 
         let profiler = LoomProfiler()
         let profiled = try autoreleasepool { try hooks.make(nil, profiler) }
-        var functions = [profiler.report(document, label: "open")]
+        let openFunctions = profiler.report(document, label: "open")
         try profiled.playScenario()
         profiler.reset()
         try profiled.set(update)
-        functions.append(profiler.report(document, label: "update"))
+        let updateFunctions = profiler.report(document, label: "update")
         profiler.reset()
         _ = scroll(profiled)
-        functions.append(profiler.report(document, label: "scroll"))
+        let scrollFunctions = profiler.report(document, label: "scroll")
         let faults = profiler.faults
         profiled.runtime.profiler = nil
 
@@ -85,25 +85,25 @@ public struct LoomProfileReport: Encodable {
             return (value, instructions, (LoomHostClock.now - start) * 1000, Int((hooks.memoryKB() - memoryBefore) * 1024))
         }
 
-        func phase<T>(_ phaseName: String, _ session: Session, _ measured: (value: T, instructions: UInt64?, milliseconds: Double, memoryDeltaBytes: Int),
-                      _ trace: ([String: Int], [String: Int], [String: Int]), beforeEvaluations: Int, beforeFrames: Int = 0, distance: Double = 0) -> Phase {
+        func phase<T>(_ report: LoomProfiler.Report, _ session: Session, _ measured: (value: T, instructions: UInt64?, milliseconds: Double, memoryDeltaBytes: Int),
+                      _ trace: ([String: Int], [String: Int], [String: Int]), beforeFrames: Int = 0, distance: Double = 0) -> Phase {
             let counts = hooks.counts(session)
-            return Phase(name: phaseName, instructions: measured.instructions, milliseconds: measured.milliseconds, memoryDeltaBytes: measured.memoryDeltaBytes,
-                         layers: counts.layers, flatLayers: counts.flat, evaluations: session.runtime.stats.evaluations - beforeEvaluations,
+            return Phase(name: report.label, instructions: measured.instructions, milliseconds: measured.milliseconds, memoryDeltaBytes: measured.memoryDeltaBytes,
+                         layers: counts.layers, flatLayers: counts.flat, evaluations: report.evaluations,
                          renderPasses: hooks.renderPasses(session) &- beforeFrames, elementEvaluations: trace.0, dirtyCauses: trace.1, renderCauses: trace.2, scrollDistance: distance)
         }
 
         let opened = try sample { try hooks.make(nil, nil) }, session = opened.value
-        let openPhase = phase("open", session, opened, openTrace, beforeEvaluations: 0)
+        let openPhase = phase(openFunctions, session, opened, openTrace)
         try session.playScenario()
-        let beforeUpdateEvaluations = session.runtime.stats.evaluations, beforeUpdateFrames = hooks.renderPasses(session)
+        let beforeUpdateFrames = hooks.renderPasses(session)
         let updated = try sample { try session.set(update) }
-        let updatePhase = phase("update", session, updated, updateTrace, beforeEvaluations: beforeUpdateEvaluations, beforeFrames: beforeUpdateFrames)
-        let beforeScrollEvaluations = session.runtime.stats.evaluations, beforeScrollFrames = hooks.renderPasses(session)
+        let updatePhase = phase(updateFunctions, session, updated, updateTrace, beforeFrames: beforeUpdateFrames)
+        let beforeScrollFrames = hooks.renderPasses(session)
         let scrolled = sample { scroll(session) }
-        let scrollPhase = phase("scroll", session, scrolled, scrollTrace, beforeEvaluations: beforeScrollEvaluations, beforeFrames: beforeScrollFrames, distance: scrolled.value)
+        let scrollPhase = phase(scrollFunctions, session, scrolled, scrollTrace, beforeFrames: beforeScrollFrames, distance: scrolled.value)
         return LoomProfileReport(scenario: name, instrumentationAvailable: LoomDiagnostics.isAvailable, updateSlots: update.keys.sorted(),
-                                 phases: [openPhase, updatePhase, scrollPhase], functions: functions, faults: faults)
+                                 phases: [openPhase, updatePhase, scrollPhase], functions: [openFunctions, updateFunctions, scrollFunctions], faults: faults)
     }
 }
 

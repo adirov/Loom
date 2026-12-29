@@ -6,8 +6,8 @@ import tempfile
 
 from bench import comparison, difference, documents, pages, plain
 
-PHASE = re.compile(r"^(\w+)  \S+ instructions  [\d.]+ ms  \d+ (?:layers|elements) \(\d+ flat\)  \d+ evaluations  [-+]\d+ KiB$", re.M)
-TABLE = re.compile(r"^(\w+): \d+ evaluations, \d+ function calls, [\d.]+ ms evaluating$", re.M)
+PHASE = re.compile(r"^(\w+)  \S+ instructions  [\d.]+ ms  \d+ (?:layers|elements) \(\d+ flat\)  (\d+) evaluations  (?:[-+]\d+|n/a) KiB$", re.M)
+TABLE = re.compile(r"^(\w+): (\d+) evaluations, \d+ function calls, [\d.]+ ms evaluating$", re.M)
 ROW = re.compile(r"  [ \d.]{9}  [ \d.]{9}  [ \d]{7}  [ \d]{5}  \S")
 SYSTEM = re.compile(r'Error Domain=NSCocoaErrorDomain Code=256 .*?Is a directory\\?"\}\}|Is a directory \(os error \d+\)')
 HEADER = "      self ms   total ms    calls  evals  name"
@@ -17,8 +17,8 @@ OWN = {
     "work.loom": '''state count = 3
 state names = ["b", "a", "c"]
 func double(n) = n * 2
-func sum(n) = n < 1 ? 0 : double(n) + sum(n - 1)
-component Line(name, n) { Text("\\(name) \\(sum(n))") }
+func recursiveSum(n) = n < 1 ? 0 : double(n) + recursiveSum(n - 1)
+component Line(name, n) { Text("\\(name) \\(recursiveSum(n))") }
 VStack {
     Text(str(names.map(n => n + "!")))
     Text(str(names.sortBy(n => n)))
@@ -66,17 +66,31 @@ def outline(data):
     return {**data, "phases": phases, "functions": tables, "instrumentationAvailable": False}
 
 
-def problems(swift, rust):
+def counts_match(phases, tables):
+    return phases == tables and [name for name, _ in phases] == ["open", "update", "scroll"]
+
+
+def problems(swift, rust, recursive=False):
     found = []
     first, second = outline(swift), outline(rust)
     found += [f"{key}: {first.get(key)} {second.get(key)}" for key in sorted({*first, *second}) if first.get(key) != second.get(key)]
     if any("instructions" in phase for phase in rust["phases"]):
         found.append("a counter without a source")
+    for side, report in (("Swift", swift), ("Rust", rust)):
+        phases = [(phase["name"], phase["evaluations"]) for phase in report["phases"]]
+        tables = [(table["label"], table["evaluations"]) for table in report["functions"]]
+        if not counts_match(phases, tables):
+            found.append(f"{side}: expected matching open, update and scroll counts, got {phases} and {tables}")
+        for table in report["functions"]:
+            name, entries = table["label"], table["rows"]
+            if table["evaluations"] != sum(row["evaluations"] for row in entries):
+                found.append(f"{side} {name}: a table that leaves evaluations out")
+            if recursive and name in ("open", "update"):
+                if not any(row["name"] == "recursiveSum" and row["kind"] == "function" and row["calls"] > 0 for row in entries):
+                    found.append(f"{side} {name}: missing recursiveSum calls")
     for phase, table in zip(rust["phases"], rust["functions"]):
-        if phase["evaluations"] != table["evaluations"] or phase["milliseconds"] < (1e-3 if phase["name"] == "open" else 0):
+        if phase["milliseconds"] < (1e-3 if phase["name"] == "open" else 0):
             found.append(f'{phase["name"]}: numbers that do not fit')
-        if table["evaluations"] != sum(row["evaluations"] for row in table["rows"]):
-            found.append(f'{phase["name"]}: a table that leaves evaluations out')
         if any(row["selfMs"] > row["totalMs"] + 1e-9 for row in table["rows"]):
             found.append(f'{phase["name"]}: own time above total time')
     return found
@@ -101,9 +115,10 @@ def main():
                 answers.append((done.returncode, done.stdout, done.stderr))
             total += 1
             both = answers[0][0] == answers[1][0] == 0
+            recursive = args[:1] == ["work.loom"]
             if both and "--json" in args:
                 swift, rust = [json.loads(answer[1]) for answer in answers]
-                found = problems(swift, rust)
+                found = problems(swift, rust, recursive)
                 mine, theirs = rows(rust), rows(swift)
                 measured += 1
                 for first, second in zip(swift["phases"], rust["phases"]):
@@ -118,6 +133,13 @@ def main():
                 found += [f"{name}: kind" for name in mine.keys() & theirs.keys() if mine[name]["kind"] != theirs[name]["kind"]]
             else:
                 found = [f"{name}: {difference(a, b)}" for name, a, b in zip(["exit", "stdout", "stderr"], *[(code, shape(out), said(err)) for code, out, err in answers]) if a != b]
+                if recursive and not both:
+                    found.append("work.loom must produce a profile")
+                if both:
+                    for side, (_, out, _) in zip(("Swift", "Rust"), answers):
+                        text = said(out)
+                        if not counts_match(PHASE.findall(text), TABLE.findall(text)):
+                            found.append(f"{side}: expected matching open, update and scroll counts")
             if found:
                 print([Path(arg).name for arg in args], *found, sep="\n  ", flush=True)
             else:

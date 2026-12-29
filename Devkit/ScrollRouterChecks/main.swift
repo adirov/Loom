@@ -1,4 +1,21 @@
+import CLoomBridge
 import Foundation
+
+private typealias Sample = (id: String, row: LoomChainTarget)
+private typealias Response = (lockedAxis: ScrollAxis, steps: [(targetID: String, newOffset: Double, consumed: Double)], unconsumed: Double)
+
+private func sample(id: String, axis: ScrollAxis, offset: Double, maxOffset: Double) -> Sample {
+    (id, LoomChainTarget(offset: offset, limit: maxOffset, consumed: 0, horizontal: axis == .horizontal, redirects: false, mirrored: false))
+}
+
+private extension ScrollRouter where ID == String {
+    mutating func route(chain: [Sample], dx: Double, dy: Double, precise: Bool, time: Double) -> Response {
+        var rows = chain.map(\.row)
+        let result = route(&rows, dx: dx, dy: dy, precise: precise, time: time) { chain[$0].id }
+        let steps = rows.indices.filter { rows[$0].consumed != 0 }.map { (chain[$0].id, rows[$0].offset, rows[$0].consumed) }
+        return (result.horizontal ? .horizontal : .vertical, steps, result.remaining)
+    }
+}
 
 private struct CaseResult {
     let name: String
@@ -19,10 +36,10 @@ private struct CaseResult {
 
 private func checkAxisLockAndDiagonal() -> CaseResult {
     var r = CaseResult(name: "axis_lock_diagonal")
-    var router = ScrollRouter()
+    var router = ScrollRouter<String>()
     var chain = [
-        ScrollTarget(id: "tabs", axis: .horizontal, offset: 0, maxOffset: 300),
-        ScrollTarget(id: "feed", axis: .vertical, offset: 0, maxOffset: 1000),
+        sample(id: "tabs", axis: .horizontal, offset: 0, maxOffset: 300),
+        sample(id: "feed", axis: .vertical, offset: 0, maxOffset: 1000),
     ]
 
     // Start precise horizontal gesture on tab strip
@@ -32,7 +49,7 @@ private func checkAxisLockAndDiagonal() -> CaseResult {
     r.checkApprox(s1.steps.first?.newOffset ?? -1, 30, "tabs offset after first step")
 
     // Diagonal follow-up with larger |dy| must stay locked to horizontal
-    chain[0].offset = 30
+    chain[0].row.offset = 30
     let s2 = router.route(chain: chain, dx: -10, dy: -40, precise: true, time: 0.016)
     r.check(s2.lockedAxis == .horizontal, "expected axis lock to stay horizontal during gesture")
     r.check(s2.steps.first?.targetID == "tabs", "expected tabs to remain owner")
@@ -47,16 +64,16 @@ private func checkAxisLockAndDiagonal() -> CaseResult {
 
 private func checkGestureStartsWithoutOverflow() -> CaseResult {
     var r = CaseResult(name: "gesture_starts_without_overflow")
-    var router = ScrollRouter()
-    let tabs = ScrollTarget(id: "tabs", axis: .horizontal, offset: 0, maxOffset: 0)
-    let list = ScrollTarget(id: "list", axis: .vertical, offset: 30, maxOffset: 500)
+    var router = ScrollRouter<String>()
+    let tabs = sample(id: "tabs", axis: .horizontal, offset: 0, maxOffset: 0)
+    let list = sample(id: "list", axis: .vertical, offset: 30, maxOffset: 500)
     let across = router.route(chain: [tabs, list], dx: -8, dy: 0, precise: true, time: 0)
     r.check(across.steps.isEmpty && across.unconsumed == 8, "fitting tabs leave horizontal movement unused")
     r.check(router.lockedAxis == nil && router.ownerID == nil, "fitting tabs cannot capture a gesture")
     let down = router.route(chain: [tabs, list], dx: -1, dy: -12, precise: true, time: 0.016)
     r.check(router.ownerID == "list" && down.steps.first?.newOffset == 42, "the list takes the first vertical movement")
 
-    let strip = ScrollTarget(id: "tabs", axis: .horizontal, offset: 0, maxOffset: 150)
+    let strip = sample(id: "tabs", axis: .horizontal, offset: 0, maxOffset: 150)
     _ = router.route(chain: [strip], dx: 0, dy: -6, precise: true, time: 1)
     let sideways = router.route(chain: [strip], dx: -9, dy: 0, precise: true, time: 1.016)
     r.check(router.ownerID == "tabs" && sideways.steps.first?.newOffset == 9, "a missing vertical target cannot block the strip")
@@ -69,31 +86,31 @@ private func checkGestureStartsWithoutOverflow() -> CaseResult {
 
 private func checkDefaultStripWheel() -> CaseResult {
     var r = CaseResult(name: "default_strip_wheel")
-    var router = ScrollRouter()
-    var strip = ScrollTarget(id: "strip", axis: .horizontal, offset: 0, maxOffset: 80)
-    strip.mapsVerticalWheel = true
-    let list = ScrollTarget(id: "list", axis: .vertical, offset: 0, maxOffset: 500)
+    var router = ScrollRouter<String>()
+    var strip = sample(id: "strip", axis: .horizontal, offset: 0, maxOffset: 80)
+    strip.row.redirects = true
+    let list = sample(id: "list", axis: .vertical, offset: 0, maxOffset: 500)
     let wheel = router.route(chain: [strip, list], dx: 0, dy: -40, precise: false, time: 0)
     r.check(wheel.steps.count == 1 && wheel.steps.first?.targetID == "strip", "the strip takes the wheel")
     r.checkApprox(wheel.steps.first?.newOffset ?? -1, 40, "wheel moves the strip")
-    strip.offset = 40
+    strip.row.offset = 40
     let diagonal = router.route(chain: [strip], dx: 50, dy: -10, precise: true, time: 1)
     r.checkApprox(diagonal.steps.first?.newOffset ?? -1, 50, "vertical delta takes precedence")
-    strip.offset = 50
+    strip.row.offset = 50
     let edge = router.route(chain: [strip, list], dx: 0, dy: -70, precise: true, time: 1.01)
     r.check(edge.steps.count == 1 && edge.steps.first?.newOffset == 80, "no spill into the list")
-    strip.offset = 80
+    strip.row.offset = 80
     let reverse = router.route(chain: [strip], dx: 20, dy: 0, precise: true, time: 1.02)
     r.checkApprox(reverse.steps.first?.newOffset ?? -1, 60, "horizontal delta still works")
 
-    var inner = ScrollTarget(id: "inner", axis: .horizontal, offset: 0, maxOffset: 80)
-    inner.mapsVerticalWheel = true
-    strip.offset = 60
+    var inner = sample(id: "inner", axis: .horizontal, offset: 0, maxOffset: 80)
+    inner.row.redirects = true
+    strip.row.offset = 60
     let nested = router.route(chain: [inner, strip], dx: 0, dy: 10, precise: true, time: 1.03)
     r.check(nested.steps.first?.targetID == "strip" && nested.steps.first?.newOffset == 50, "the outer strip keeps its gesture")
 
-    var fitting = ScrollTarget(id: "strip", axis: .horizontal, offset: 0, maxOffset: 0)
-    fitting.mapsVerticalWheel = true
+    var fitting = sample(id: "strip", axis: .horizontal, offset: 0, maxOffset: 0)
+    fitting.row.redirects = true
     let start = router.route(chain: [fitting, list], dx: 0, dy: -10, precise: true, time: 2)
     r.check(start.steps.first?.targetID == "list", "a fitting strip yields to its list")
     let continued = router.route(chain: [strip, list], dx: 0, dy: -10, precise: true, time: 2.01)
@@ -104,19 +121,19 @@ private func checkDefaultStripWheel() -> CaseResult {
 private func checkRemoval(_ axis: ScrollAxis) -> CaseResult {
     let strip = axis == .horizontal
     var r = CaseResult(name: strip ? "removed_wheel_strip_handoff" : "removed_child_and_reset")
-    var router = ScrollRouter()
-    var child = ScrollTarget(id: "child", axis: axis, offset: 0, maxOffset: strip ? 100 : 200)
-    var parent = ScrollTarget(id: "parent", axis: axis, offset: strip ? 10 : 0, maxOffset: strip ? 200 : 800)
-    child.mapsVerticalWheel = strip
-    parent.mapsVerticalWheel = strip
+    var router = ScrollRouter<String>()
+    var child = sample(id: "child", axis: axis, offset: 0, maxOffset: strip ? 100 : 200)
+    var parent = sample(id: "parent", axis: axis, offset: strip ? 10 : 0, maxOffset: strip ? 200 : 800)
+    child.row.redirects = strip
+    parent.row.redirects = strip
     var rest = [parent]
-    if strip { rest.append(ScrollTarget(id: "list", axis: .vertical, offset: 0, maxOffset: 500)) }
+    if strip { rest.append(sample(id: "list", axis: .vertical, offset: 0, maxOffset: 500)) }
     let initial = router.route(chain: [child] + rest, dx: 0, dy: -20, precise: true, time: 0)
     r.check(initial.steps.first?.targetID == "child" && router.ownerID == "child", "child should capture the wheel")
     let next = router.route(chain: rest, dx: 0, dy: -30, precise: true, time: 0.016)
     r.check(next.lockedAxis == axis, "the gesture keeps its axis")
     r.check(next.steps.count == 1 && next.steps.first?.targetID == "parent", "parent should receive the first wheel event after removal")
-    r.checkApprox(next.steps.first?.newOffset ?? -1, parent.offset + 30, "parent offset")
+    r.checkApprox(next.steps.first?.newOffset ?? -1, parent.row.offset + 30, "parent offset")
     r.checkApprox(next.steps.first?.consumed ?? -1, 30, "parent consumption")
     r.check(router.ownerID == "parent", "capture should transfer to parent")
     router.reset()
@@ -124,11 +141,11 @@ private func checkRemoval(_ axis: ScrollAxis) -> CaseResult {
     return r
 }
 
-private func handoff(from offset: Double, outer: Double, dy: Double, precise: Bool) -> ScrollRouteResult {
-    var router = ScrollRouter()
+private func handoff(from offset: Double, outer: Double, dy: Double, precise: Bool) -> Response {
+    var router = ScrollRouter<String>()
     let chain = [
-        ScrollTarget(id: "inner", axis: .vertical, offset: offset, maxOffset: 100),
-        ScrollTarget(id: "outer", axis: .vertical, offset: outer, maxOffset: 500),
+        sample(id: "inner", axis: .vertical, offset: offset, maxOffset: 100),
+        sample(id: "outer", axis: .vertical, offset: outer, maxOffset: 500),
     ]
     return router.route(chain: chain, dx: 0, dy: dy, precise: precise, time: 0)
 }
@@ -160,31 +177,31 @@ private func checkShrunkTargetHandoff() -> CaseResult {
 
 private func checkLostHorizontalOwner() -> CaseResult {
     var r = CaseResult(name: "lost_horizontal_owner")
-    let tabs = ScrollTarget(id: "tabs", axis: .horizontal, offset: 40, maxOffset: 300)
-    let fitting = ScrollTarget(id: "tabs", axis: .horizontal, offset: 0, maxOffset: 0)
-    let pager = ScrollTarget(id: "pager", axis: .horizontal, offset: 0, maxOffset: 400)
-    let list = ScrollTarget(id: "list", axis: .vertical, offset: 40, maxOffset: 500)
+    let tabs = sample(id: "tabs", axis: .horizontal, offset: 40, maxOffset: 300)
+    let fitting = sample(id: "tabs", axis: .horizontal, offset: 0, maxOffset: 0)
+    let pager = sample(id: "pager", axis: .horizontal, offset: 0, maxOffset: 400)
+    let list = sample(id: "list", axis: .vertical, offset: 40, maxOffset: 500)
 
     for (name, rest) in [("removed", [list]), ("fitting", [fitting, list]), ("removed over pages", [list, pager]), ("fitting over pages", [fitting, list, pager])] {
-        var router = ScrollRouter()
+        var router = ScrollRouter<String>()
         _ = router.route(chain: [tabs] + rest.filter { $0.id != "tabs" }, dx: -8, dy: 0, precise: true, time: 0)
         r.check(router.ownerID == "tabs" && router.lockedAxis == .horizontal, "\(name): the tabs take the gesture")
         var moved = list
         for step in 1...3 {
             let result = router.route(chain: rest.map { $0.id == "list" ? moved : $0 }, dx: -1, dy: -12, precise: true, time: Double(step) * 0.016)
             r.check(result.steps.count == 1 && result.steps.first?.targetID == "list" && router.ownerID == "list", "\(name): the list takes step \(step)")
-            moved.offset = result.steps.first?.newOffset ?? moved.offset
+            moved.row.offset = result.steps.first?.newOffset ?? moved.row.offset
         }
-        r.checkApprox(moved.offset, 76, "\(name): list offset")
+        r.checkApprox(moved.row.offset, 76, "\(name): list offset")
     }
 
-    var sideways = ScrollRouter()
+    var sideways = ScrollRouter<String>()
     _ = sideways.route(chain: [tabs, list, pager], dx: -8, dy: 0, precise: true, time: 0)
     let page = sideways.route(chain: [list, pager], dx: -9, dy: -4, precise: true, time: 0.016)
     r.check(page.steps.first?.targetID == "pager" && sideways.ownerID == "pager", "sideways movement goes on in the pages")
 
-    var edge = ScrollRouter()
-    _ = edge.route(chain: [ScrollTarget(id: "tabs", axis: .horizontal, offset: 0, maxOffset: 300), list], dx: 8, dy: 0, precise: true, time: 0)
+    var edge = ScrollRouter<String>()
+    _ = edge.route(chain: [sample(id: "tabs", axis: .horizontal, offset: 0, maxOffset: 300), list], dx: 8, dy: 0, precise: true, time: 0)
     r.check(edge.lockedAxis == .horizontal && edge.ownerID == nil, "tabs at their edge keep the axis without moving")
     let freed = edge.route(chain: [list], dx: 0, dy: -12, precise: true, time: 0.016)
     r.check(freed.steps.first?.targetID == "list", "removing the tabs at their edge frees the axis")
@@ -193,23 +210,23 @@ private func checkLostHorizontalOwner() -> CaseResult {
 
 private func checkLostVerticalOwner() -> CaseResult {
     var r = CaseResult(name: "lost_vertical_owner")
-    let inner = ScrollTarget(id: "inner", axis: .vertical, offset: 0, maxOffset: 100)
-    let outer = ScrollTarget(id: "outer", axis: .vertical, offset: 0, maxOffset: 500)
-    let tabs = ScrollTarget(id: "tabs", axis: .horizontal, offset: 0, maxOffset: 300)
+    let inner = sample(id: "inner", axis: .vertical, offset: 0, maxOffset: 100)
+    let outer = sample(id: "outer", axis: .vertical, offset: 0, maxOffset: 500)
+    let tabs = sample(id: "tabs", axis: .horizontal, offset: 0, maxOffset: 300)
 
-    var nested = ScrollRouter()
+    var nested = ScrollRouter<String>()
     _ = nested.route(chain: [inner, outer, tabs], dx: 0, dy: -12, precise: true, time: 0)
     let drift = nested.route(chain: [outer, tabs], dx: -3, dy: -2, precise: true, time: 0.016)
     r.check(drift.steps.count == 1 && drift.steps.first?.targetID == "outer" && drift.steps.first?.newOffset == 2, "the outer list goes on through sideways drift")
 
-    var router = ScrollRouter()
+    var router = ScrollRouter<String>()
     _ = router.route(chain: [inner, tabs], dx: 0, dy: -12, precise: true, time: 0)
     let sideways = router.route(chain: [tabs], dx: -9, dy: -1, precise: true, time: 0.016)
     r.check(sideways.steps.first?.targetID == "tabs" && router.lockedAxis == .horizontal, "the tabs take the sideways movement")
 
-    let short = ScrollTarget(id: "short", axis: .vertical, offset: 0, maxOffset: 0)
-    var elastic = ScrollRouter()
-    (elastic.lockedAxis, elastic.ownerID, elastic.lastEventTime) = (.vertical, "short", 0)
+    let short = sample(id: "short", axis: .vertical, offset: 0, maxOffset: 0)
+    var elastic = ScrollRouter<String>()
+    elastic.hold("short", along: .vertical, at: 0)
     let returned = elastic.route(chain: [short, tabs], dx: -6, dy: -1, precise: true, time: 0.016)
     r.check(returned.steps.isEmpty && elastic.lockedAxis == .vertical && elastic.ownerID == "short", "a short list that was stretched keeps its gesture")
     return r
@@ -218,7 +235,7 @@ private func checkLostVerticalOwner() -> CaseResult {
 private func checkReplayWithResizesAndRemovals() -> CaseResult {
     var r = CaseResult(name: "replay_resizes_and_removals")
     for scale in [1.0, 2.0] {
-        var router = ScrollRouter()
+        var router = ScrollRouter<String>()
         var offsets = ["tabs": 0.0, "list": 0.0]
         var expected = offsets
         var times: [Double] = []
@@ -230,8 +247,8 @@ private func checkReplayWithResizesAndRemovals() -> CaseResult {
             let removed = lost && gesture % 3 == 1
             let forward = gesture % 20 < 10
             if step == 4, lost { offsets["tabs"] = 0; expected["tabs"] = 0 }
-            var chain = [ScrollTarget(id: "list", axis: .vertical, offset: offsets["list"]!, maxOffset: 200)]
-            if !removed { chain.insert(ScrollTarget(id: "tabs", axis: .horizontal, offset: offsets["tabs"]!, maxOffset: lost ? 0 : 5_000), at: 0) }
+            var chain = [sample(id: "list", axis: .vertical, offset: offsets["list"]!, maxOffset: 200)]
+            if !removed { chain.insert(sample(id: "tabs", axis: .horizontal, offset: offsets["tabs"]!, maxOffset: lost ? 0 : 5_000), at: 0) }
             let dx = step < 4 ? -8 / scale : -1 / scale
             let dy = step < 4 ? -1 / scale : (forward ? -12 : 12) / scale
             let time = Double(gesture) + Double(step) * 0.016
@@ -263,15 +280,15 @@ private func checkReplayWithResizesAndRemovals() -> CaseResult {
 
 private func checkPaginationAndPaging() -> CaseResult {
     var r = CaseResult(name: "pagination_and_paging")
-    r.checkApprox(ScrollRouter.pageOffset(offset: 0, maxOffset: 1000, viewportHeight: 500, direction: 1), 450, "page down")
-    r.checkApprox(ScrollRouter.pageOffset(offset: 100, maxOffset: 1000, viewportHeight: 500, direction: -1), 0, "page up clamps at 0")
-    r.checkApprox(ScrollRouter.pageOffset(offset: 800, maxOffset: 1000, viewportHeight: 500, direction: 1), 1000, "page down clamps at max")
+    r.checkApprox(loom_chain_page(0, 1000, 500, 1), 450, "page down")
+    r.checkApprox(loom_chain_page(100, 1000, 500, -1), 0, "page up clamps at 0")
+    r.checkApprox(loom_chain_page(800, 1000, 500, 1), 1000, "page down clamps at max")
     return r
 }
 
 private func checkHighVolumeReplayLatency() -> CaseResult {
     var r = CaseResult(name: "replay_10000_events")
-    var router = ScrollRouter()
+    var router = ScrollRouter<String>()
     var innerOffset = 0.0
     var outerOffset = 0.0
     var maxStepNs: UInt64 = 0
@@ -282,8 +299,8 @@ private func checkHighVolumeReplayLatency() -> CaseResult {
         let t = Double(i) * 0.008
         let dy = (i % 50 < 25) ? -12.0 : 12.0
         let chain = [
-            ScrollTarget(id: "inner", axis: .vertical, offset: innerOffset, maxOffset: 200),
-            ScrollTarget(id: "outer", axis: .vertical, offset: outerOffset, maxOffset: 2000),
+            sample(id: "inner", axis: .vertical, offset: innerOffset, maxOffset: 200),
+            sample(id: "outer", axis: .vertical, offset: outerOffset, maxOffset: 2000),
         ]
         let t0 = DispatchTime.now().uptimeNanoseconds
         let res = router.route(chain: chain, dx: -1.0, dy: dy, precise: true, time: t)

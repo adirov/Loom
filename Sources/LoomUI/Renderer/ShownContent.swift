@@ -40,8 +40,6 @@ final class ShownContent {
 
     var isEmptied: Bool { text?.placed.string.isEmpty == true }
 
-    func keep(turn: Int) { self.turn = turn }
-
     func hosted(turn: Int) -> HostedText? { turn == self.turn ? hosted?.placed.hosted : nil }
 
     func forgetUndrawnText(turn: Int) -> Bool {

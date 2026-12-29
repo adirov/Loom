@@ -10,17 +10,37 @@ fn is_url(raw: &str) -> bool {
     text::lowercased(raw).contains("url(")
 }
 
+fn url_reference(raw: &str) -> Option<&str> {
+    let raw = text::trimmed(raw);
+    if !text::starts_with(&text::lowercased(raw), "url(") {
+        return None;
+    }
+    let inner = text::trimmed(raw.get(text::offset(raw, 4)..)?);
+    if let Some((_, quote @ ("\"" | "'"))) = text::clusters(inner).next() {
+        let q = quote.as_bytes()[0];
+        let bytes = inner.as_bytes();
+        let mut at = 1;
+        while at < bytes.len() {
+            let b = bytes[at];
+            if b == b'\\' && at + 1 < bytes.len() {
+                at += 2;
+                continue;
+            }
+            if b == q {
+                let rest = text::trimmed(&inner[at + 1..]);
+                return text::starts_with(rest, ")").then_some(&inner[1..at]);
+            }
+            at += 1;
+        }
+        return None;
+    }
+    let close = text::find_char(inner, ')')?;
+    Some(text::trimmed(inner.get(..close).unwrap_or("")))
+}
+
 impl<'a> Builder<'a> {
     pub fn reference(&mut self, raw: Option<&str>, kind: &str) -> Option<usize> {
-        let raw = text::trimmed(raw?);
-        if !text::starts_with(&text::lowercased(raw), "url(") {
-            return None;
-        }
-        let close = text::find_char(raw, ')')?;
-        let mut reference = text::trimmed(raw.get(text::offset(raw, 4)..close).unwrap_or(""));
-        if text::starts_with(reference, "\"") || text::starts_with(reference, "'") {
-            reference = text::drop_ends(reference);
-        }
+        let reference = url_reference(raw?)?;
         if !text::starts_with(reference, "#") {
             self.warn("external references are ignored");
             return None;
@@ -265,5 +285,60 @@ impl<'a> Builder<'a> {
             _ => {}
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Limits, compile};
+
+    fn clip_width(clip_path: &str) -> Option<f32> {
+        let svg = format!(
+            concat!(
+                r#"<svg viewBox="0 0 10 10"><defs>"#,
+                r#"<clipPath id="clip"><rect width="2" height="2"/></clipPath>"#,
+                r#"<clipPath id="clip1"><rect width="5" height="5"/></clipPath>"#,
+                r#"<clipPath id="clip)1"><rect width="7" height="7"/></clipPath>"#,
+                r#"</defs><rect width="10" height="10" clip-path={}/></svg>"#
+            ),
+            clip_path
+        );
+        let vector = compile(&svg, &Limits::APP).unwrap().vector;
+        let node = vector.nodes.iter().find(|n| !n.group).unwrap();
+        if node.clip < 0 {
+            return None;
+        }
+        let clip = &vector.clips[node.clip as usize];
+        let clip_node = &vector.clip_nodes[clip.start as usize];
+        let mut max_x = 0.0f32;
+        vector.steps(clip_node, |_, points| {
+            for pair in points.chunks_exact(2) {
+                max_x = max_x.max(pair[0]);
+            }
+        });
+        Some(max_x)
+    }
+
+    #[test]
+    fn unclosed_and_mismatched_quotes_in_clip_url_are_rejected() {
+        assert_eq!(clip_width(r##"'url("#clip1)'"##), None);
+        assert_eq!(clip_width(r##"'url("#clip1&apos;)'"##), None);
+        assert_eq!(clip_width(r##""url('#clip1&quot;)""##), None);
+        assert_eq!(clip_width(r##""url('#clip1)""##), None);
+        assert_eq!(clip_width(r##"'url("#clip1" extra)'"##), None);
+        assert_eq!(clip_width(r##"'url(")'"##), None);
+        assert_eq!(clip_width(r##"'url("#clip1"'"##), None);
+        assert_eq!(clip_width(r##"'url("#clip1\")'"##), None);
+        assert_eq!(clip_width(r##"'url("")'"##), None);
+    }
+
+    #[test]
+    fn valid_quoted_clip_urls_resolve_including_parenthesis() {
+        assert_eq!(clip_width(r##"'url("#clip1")'"##), Some(5.0));
+        assert_eq!(clip_width(r##""url('#clip1')""##), Some(5.0));
+        assert_eq!(clip_width(r##"'url(  "#clip1"  )'"##), Some(5.0));
+        assert_eq!(clip_width(r##""url(#clip1)""##), Some(5.0));
+        assert_eq!(clip_width(r##"'url("#clip)1")'"##), Some(7.0));
+        assert_eq!(clip_width(r##""url('#clip)1')""##), Some(7.0));
     }
 }

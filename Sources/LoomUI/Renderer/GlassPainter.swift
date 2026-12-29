@@ -71,7 +71,7 @@ extension Painter {
         if let inheritedPress { shown = shown.then(inheritedPress) }
         let rect = shown.bounds(bounds)
         var made = GlassMember(element: e, rect: rect, look: look, press: press)
-        if external != nil || inheritedPress != nil, e !== tabs?.group {
+        if external != nil || inheritedPress != nil {
             let x = (external?.a ?? 1) * (inheritedPress?.a ?? 1), y = (external?.d ?? 1) * (inheritedPress?.d ?? 1), size = (x * y).squareRoot()
             made.stretch = abs(x - y) < 1e-6 ? nil : CGSize(width: x / size, height: y / size)
             made.origin = (inheritedPress.map { base.then($0) } ?? base).bounds(bounds).origin
@@ -253,7 +253,7 @@ extension Painter {
         return segmentsLayout(e).slots
     }
 
-    func drawsLens(_ lens: (glass: TabLens.Look, thumb: Double, moves: Bool), of e: Element, _ c: Canvas, at frame: CGRect) -> Bool {
+    func drawsLens(_ lens: (glass: ThumbLens.Look, thumb: Double, moves: Bool), of e: Element, _ c: Canvas, at frame: CGRect) -> Bool {
         if lens.moves { again(Painter.glassFrame) }
         var c = c, frame = frame
         if e.style.flipsForRightToLeft, c.place.isMirrored {

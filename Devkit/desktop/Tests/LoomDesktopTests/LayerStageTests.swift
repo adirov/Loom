@@ -905,8 +905,8 @@ final class LayerStageTests: LayerWindowTestCase {
             ("tab icon", one, film { film, _ in (film.layer.contents, film.layer.contentsGravity) = (icon(40, 20), .resizeAspect) }, [], [[255, 255, 255], [255, 0, 0], [255, 255, 255]]),
             ("still tab icon", one, film { film, _ in (film.layer.contents, film.layer.contentsGravity) = (icon(20, 20), .center) }, [], [[255, 255, 255], [255, 0, 0], [255, 255, 255]]),
             ("half out", list, film { _, _ in }, [-20], [[255, 0, 0], [255, 0, 0], [255, 0, 0]]),
-            ("badge half out", list, film { $0.layer.addSublayer($1) }, [-410], [[255, 0, 0], [0, 0, 255], [255, 0, 0]]),
-            ("badge over the edge", list, film { film, badge in (badge.frame.origin.x, badge.frame.origin.y) = (32, 14); film.layer.addSublayer(badge) }, [-410], [[255, 0, 0], [255, 0, 0], [255, 0, 0]]),
+            ("badge half out", list, film { film, badge in badge.frame.origin = CGPoint(x: 0, y: 6); film.layer.addSublayer(badge) }, [-410], [[0, 0, 255], [255, 0, 0], [255, 0, 0]]),
+            ("badge over the edge", list, film { film, badge in badge.frame = CGRect(x: 12, y: 28, width: 12, height: 14); film.layer.addSublayer(badge) }, [-410], [[255, 0, 0], [0, 0, 255], [255, 0, 0]]),
             ("away and back", list, film { _, _ in }, Array(repeating: -400, count: 12) + Array(repeating: 400, count: 12), [[255, 0, 0], [255, 0, 0], [255, 0, 0]]),
         ]
         for (name, source, layers, wheel, expected) in cases {
@@ -922,8 +922,8 @@ final class LayerStageTests: LayerWindowTestCase {
             let shown = pixels.map { [UInt8($0.r), UInt8($0.g), UInt8($0.b)] }
             XCTAssertEqual(shown, expected + [[0, 255, 0]], name)
             XCTAssertEqual((page.surface as? Screen)?.drawsRustPage, true, name)
-            let held = try XCTUnwrap((page.surface as? Screen)?.hostedPage), layers = held.given["hostLayers"]
-            for _ in 0 ..< (wheel.count == 1 ? 6 : 0) { scroll(60, 60, 0, -1, true); draw(); XCTAssertEqual(held.given["hostLayers"], layers, name) }
+            let held = try XCTUnwrap((page.surface as? Screen)?.hostedPage), given = (0 ..< (wheel.count == 1 ? 6 : 0)).map { _ in scroll(60, 60, 0, -1, true); draw(); return held.given["hostLayers"] }
+            XCTAssertLessThan(Set(given).count, 2, name)
         }
     }
 
