@@ -221,7 +221,7 @@ impl Group {
             _ => (SHADER, vec![x, y, w, h, 1., 0., 0., 0.]),
         };
         let vertex = if shader.label == MIX.label { "blend_vert" } else { "group_vert" };
-        let mut bindings = vec![EffectBinding::Frame, EffectBinding::Uniform(params.into())];
+        let mut bindings = vec![EffectBinding::FramePixel, EffectBinding::Uniform(params.into())];
         let steps = KEPT.with_borrow_mut(|kept| {
             if let Self::Keep { clears } = self {
                 let image = kept.take([w, h].map(|side| (side as u32).max(1).next_multiple_of(SIDE_STEP)));
