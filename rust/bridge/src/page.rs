@@ -8,6 +8,8 @@ pub(crate) mod document;
 pub(crate) mod style;
 pub(crate) mod expression;
 pub(crate) mod spans;
+mod effects;
+pub use effects::effect_seen;
 mod frame;
 pub(crate) mod fonts;
 pub(crate) mod keyframes;
@@ -17,7 +19,6 @@ mod text_hit;
 #[cfg(test)]
 mod state_tests;
 pub(crate) mod host;
-mod host_layers;
 mod input;
 pub(crate) mod interaction;
 pub use interaction::{TypingHost, set_typing_host};
@@ -83,6 +84,7 @@ struct LivePage {
     swipe_calls: Vec<swipes::Call>,
     key_calls: Vec<swipes::KeyCall>,
     activation: Option<(u64, u32)>,
+    told: Option<(u64, u64, bool)>,
     spoken_step: Option<interaction::SpokenStep>,
     media: media_slots::Changes,
     element_scratch: Vec<u8>,
@@ -92,6 +94,12 @@ struct LivePage {
     page: Page<'static>,
     surface: Surface,
     shown: (f64, f64),
+}
+
+impl Drop for LivePage {
+    fn drop(&mut self) {
+        effects::close(&mut self.page);
+    }
 }
 
 #[repr(u32)]
@@ -156,6 +164,7 @@ impl LivePage {
             swipe_calls: Vec::new(),
             key_calls: Vec::new(),
             activation: None,
+            told: None,
             spoken_step: None,
             media: Default::default(),
             element_scratch: Vec::new(),
@@ -2883,7 +2892,11 @@ fn read_access(id: u64, reads_sensitive: bool, area: loom_runtime::model::Frame,
         page.ensure_display().ok()?;
         let asker = live.metrics.hosted.as_ref().map(|host| host.asker);
         let (nodes, rows) = page.told_nodes(&Spoken(reads_sensitive, asker.as_ref()), area, &mut live.metrics, None).ok()??;
-        frame::told(&rows, &nodes, page.snapshot().ok()?, scoped)
+        let snapshot = page.snapshot().ok()?;
+        let reading = (snapshot.revision, snapshot.session.revision(), reads_sensitive);
+        let bytes = frame::told(&rows, &nodes, snapshot, scoped)?;
+        live.told = Some(reading);
+        Some(bytes)
     })
 }
 
@@ -3024,6 +3037,7 @@ pub(crate) fn step(id: u64, commands: Option<&[u8]>, output: Output) -> LoomBrid
                 let mut events = inputs
                     .iter()
                     .copied()
+                    .filter(|&value| !effects::hears(&live.page, value))
                     .map(|value| event(value, &mut batches))
                     .collect::<Option<Vec<_>>>()?;
                 let scrolls = list(*scrolls)?
@@ -3091,8 +3105,7 @@ fn perform(
     if let Some(point) = live.page.typing().and_then(|typing| typing.drag.take_scroll(surface.now)) {
         interaction::select_to(live, point, surface);
     }
-    let snap = live
-        .page
+    live.page
         .step(events, scrolls, surface, &mut live.metrics)
         .map_err(|error| {
             if let Some(asker) = asker {
@@ -3100,6 +3113,8 @@ fn perform(
             }
         })
         .ok()?;
+    effects::sync(&mut live.page);
+    let snap = live.page.snapshot().ok()?;
     if live.metrics.missing {
         if let Some(asker) = asker {
             asker.refuse("a text or a picture was not measured".into());

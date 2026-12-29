@@ -73,6 +73,22 @@ impl Grid {
         [[x, 0., 0., 0.], [0., y, 0., 0.], [0., 0., 1., 0.], [x - 1., 1. - y, 0., 1.]]
     }
 
+    pub fn detail_rect(view: &[[f32; 4]; 4], low: [f32; 3], high: [f32; 3]) -> Option<[f32; 4]> {
+        let mut rect = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+        for corner in 0..8 {
+            let point = |axis: usize| if corner & (1 << axis) == 0 { low[axis] } else { high[axis] };
+            let clip = |i: usize| view[0][i] * point(0) + view[1][i] * point(1) + view[2][i] * point(2) + view[3][i];
+            let w = clip(3);
+            if !w.is_finite() || w <= 1e-3 {
+                return None;
+            }
+            let x = (clip(0) / w + 1.) * 0.5;
+            let y = (1. - clip(1) / w) * 0.5;
+            rect = [rect[0].min(x), rect[1].min(y), rect[2].max(x), rect[3].max(y)];
+        }
+        (rect[2] > 0. && rect[3] > 0. && rect[0] < 1. && rect[1] < 1.).then_some(rect)
+    }
+
     pub fn fine_rects(&self, target: [usize; 2], rects: &[[f32; 4]], out: &mut [[f32; 4]; MAX_FINE_RECTS]) -> usize {
         let [w, h] = self.cell;
         let [cols, rows] = self.size;

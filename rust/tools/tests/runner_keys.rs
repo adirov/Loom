@@ -413,3 +413,103 @@ VStack {
     fs::remove_dir_all(dir).unwrap();
     assert_eq!(report.summary(), "12 passed, 0 failed", "{}", report.json());
 }
+
+#[test]
+fn leaving_a_field_reports_its_own_row_once() {
+    let dir = temp_dir("leaving");
+    let path = dir.join("fields.loom");
+    fs::write(
+        &path,
+        r#"state rows = [["id":"first", "label":"A"], ["id":"second", "label":"B"], ["id":"third", "label":"C"]]
+state hidden = false
+state button = true
+state removeOnFocus = false
+state left = ""
+state text = ""
+func manyRows() = map(range(48), i => ["id": i, "label": "Item \(i)"])
+VStack {
+    Text("Active: \(focusedField)").id("active")
+    ScrollView {
+        LazyVStack(spacing: 0) {
+            for row in rows key row.id {
+                TextField(row.label, text: $text).frame(width: 200, height: 40).id("\(row.id)").onFocus {
+                    emit("field", row.id, focused)
+                    if !focused { left = row.label } else if removeOnFocus { rows = [] }
+                }
+            }
+        }
+    }.frame(width: 200, height: 120).id("feed").hidden(hidden)
+    if button { Button("Ok") { emit("ok") }.id("ok") }
+    TextField("Final", text: $text).id("final")
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        r#"test "a move keeps focus but removal releases the old row" {
+    focus("second")
+    set(rows: [rows[1], rows[0], rows[2]])
+    expect(left == "" && element("active").text == "Active: second")
+    set(rows: [rows[1], rows[2]])
+    expect(left == "B" && element("active").text == "Active: ")
+    focus("third")
+    type("third", "Hi")
+    expect(text == "Hi" && element("active").text == "Active: third")
+    expectEvent("field", args: ["second", false])
+    expectEvent("field", args: ["third", false], count: 0)
+}
+test "a removed field reports the latest data for its key" {
+    focus("second")
+    set(rows: [["id":"second", "label":"Updated"], rows[0]])
+    expect(left == "" && element("active").text == "Active: second")
+    set(rows: [])
+    expect(left == "Updated" && element("active").text == "Active: ")
+    expectEvent("field", args: ["second", false])
+}
+test "a hidden parent releases its field" {
+    focus("first")
+    set(hidden: true)
+    expect(left == "A" && element("active").text == "Active: ")
+    set(hidden: false)
+    expectEvent("field", args: ["first", false])
+}
+test "the focus action removes its own row" {
+    set(removeOnFocus: true)
+    focus("second")
+    expect(left == "B" && element("active").text == "Active: ")
+    expectEvent("field", args: ["second", true])
+    expectEvent("field", args: ["second", false])
+}
+test "leaving the realized window" {
+    set(rows: manyRows())
+    focus("0")
+    scroll(40, id: "feed")
+    expect(!element("0").visible && element("0").exists)
+    expectEvent("field", args: [0, false], count: 0)
+    scroll(10000, id: "feed")
+    expect(!element("0").exists)
+    expect(element("active").text == "Active: ")
+    scroll(-10000, id: "feed")
+    focus("0")
+    type("0", "Hi")
+    expect(text == "Hi")
+    expectEvent("field", args: [0, true], count: 2)
+    expectEvent("field", args: [0, false])
+}
+test "a removed button is not a field" {
+    focus("third")
+    key("tab")
+    expect(element("active").text == "Active: ")
+    expectEvent("field", args: ["third", false])
+    set(button: false)
+    focus("final")
+    expectEvent("field", args: ["third", false])
+}
+"#,
+    )
+    .unwrap();
+    let report = runner::run(&dir, &Environment::default(), None, None).unwrap();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(report.summary(), "6 passed, 0 failed", "{}", report.json());
+}

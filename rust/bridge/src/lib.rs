@@ -25,7 +25,7 @@ pub use loom_runtime::{
     },
     identity::InstanceId,
 };
-pub use page::{TypingHost, page_presented, page_shown, page_wait, set_typing_host, with_page_snapshot, with_painted_page, with_presented_page};
+pub use page::{TypingHost, effect_seen, page_presented, page_shown, page_wait, set_typing_host, with_page_snapshot, with_painted_page, with_presented_page};
 mod morph;
 mod physics_2d;
 mod pixels;
@@ -36,8 +36,10 @@ mod raster;
 mod regex;
 mod signatures;
 mod split;
+mod segments;
 mod step_slider;
 mod shader;
+mod shapes;
 mod spelling;
 mod text_morph;
 mod text_tools;

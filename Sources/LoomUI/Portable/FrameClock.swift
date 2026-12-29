@@ -211,13 +211,16 @@ final class LoomFrameClock {
 
     private var topRate: Float { LoomFrameClockPolicy.topRate(cap: LoomFramePacing.topRate, screenRate: screenRate) }
 
+    var prioritizesScrollFrames = false
+    private var nativeScroll: Bool { prioritizesScrollFrames && wantsFast && !LoomFramePacing.lowPower }
+
     var divisor: Int {
         LoomFrameClockPolicy.divisor(
             screenRate: screenRate,
             pacedScreenRate: LoomFramePacing.pacedScreenRate,
             fixedDivisor: LoomFramePacing.mode.divisor(top: Double(topRate)),
             systemCapped: LoomFramePacing.systemCapped,
-            pacerDivisor: pacer.divisor
+            pacerDivisor: nativeScroll ? 1 : pacer.divisor
         )
     }
 
@@ -245,7 +248,7 @@ final class LoomFrameClock {
         let paced = pacedRate
         rateDivisor = paced == nil ? 1 : divisor
         paces = LoomFrameClockPolicy.shouldPace(
-            isAutoMode: LoomFramePacing.mode == .auto,
+            isAutoMode: LoomFramePacing.mode == .auto && !nativeScroll,
             screenRate: screenRate,
             pacedScreenRate: LoomFramePacing.pacedScreenRate,
             requestedRate: requestedRate,

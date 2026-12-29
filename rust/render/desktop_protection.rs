@@ -156,6 +156,7 @@ pub(super) fn snapshot<'a, 'd>(
         display: filtered.unwrap_or(s.display),
         tooltip: if filtered.is_some() { None } else { s.tooltip },
         edit_menus: if filtered.is_some() { [None, None] } else { s.edit_menus },
+        effects: if filtered.is_some() { &[] } else { s.effects },
         ..*s
     }
 }

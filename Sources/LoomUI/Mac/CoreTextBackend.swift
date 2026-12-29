@@ -559,26 +559,22 @@ extension TextBox {
 
     func forEachFindGlyph(revealed: Bool, color: CGColor, budget: inout Int, _ visit: (LoomFindGlyph) -> Void) {
         func spend(_ count: Int) -> Bool {
-            budget = loomRustControls ? max(-1, loom_find_balance(budget, count)) : (count <= budget ? budget - count : -1)
+            budget = max(-1, loom_find_balance(budget, count))
             return budget >= 0
         }
-        func range(of run: CTRun) -> Range<Int> { let r = run.characterRange; return r.location..<NSMaxRange(r) }
         func runs(of line: CTLine) -> [CTRun] { (CTLineGetGlyphRuns(line) as? [CTRun] ?? []).filter { CTRunGetGlyphCount($0) > 0 } }
-        var truncatedEnds: [Int: Int] = [:], samples: [LoomFindInk] = [], groups: [LoomFindRun] = []
+        var samples: [LoomFindInk] = [], groups: [LoomFindRun] = []
         if let source = truncationSource {
             guard spend(CTLineGetGlyphCount(source)) else { return }
             for run in runs(of: source) {
-                if loomRustControls {
-                    let starts = run.stringIndices
-                    groups.append(.init(count: starts.count, upper: NSMaxRange(run.characterRange), line: -1, x: 0, y: 0, ascent: 0, descent: 0))
-                    samples += starts.map { .init(start: $0, x: 0, y: 0, advance: 0) }
-                } else { truncatedEnds.merge(LoomGlyphClusters.ends(of: run.stringIndices, in: range(of: run))) { $1 } }
+                let starts = run.stringIndices
+                groups.append(.init(count: starts.count, upper: NSMaxRange(run.characterRange), line: -1, x: 0, y: 0, ascent: 0, descent: 0))
+                samples += starts.map { .init(start: $0, x: 0, y: 0, advance: 0) }
             }
         }
         let excluded = emojis.map(\.range) + images.map(\.range) + (revealed ? [] : spoilers)
-        let source = loomRustControls ? nil : LoomFindGlyphSource(string, without: excluded)
         defer {
-            if loomRustControls, !samples.isEmpty {
+            if !samples.isEmpty {
                 let hidden = excluded.map { LoomShownRange(start: $0.location, end: NSMaxRange($0)) }, text = Array((string as String).utf16)
                 var glyphs = Array(repeating: LoomFindGlyph(), count: samples.count)
                 let count = loom_find_ink(text, text.count, hidden, hidden.count, groups, groups.count, samples, samples.count, &glyphs, samples.count)
@@ -598,17 +594,9 @@ extension TextBox {
                 CTRunGetAdvances(run, CFRange(location: 0, length: count), &advances)
                 var ascent: CGFloat = 0, descent: CGFloat = 0
                 CTRunGetTypographicBounds(run, CFRange(location: 0, length: count), &ascent, &descent, nil)
-                guard let source else {
-                    let origin = origins[lineIndex]
-                    groups.append(.init(count: starts.count, upper: NSMaxRange(run.characterRange), line: lineIndex, x: origin.x, y: origin.y, ascent: ascent, descent: descent))
-                    for (i, start) in starts.enumerated() { samples.append(.init(start: start, x: positions[i].x, y: positions[i].y, advance: advances[i].width)) }
-                    continue
-                }
-                let clusters = LoomGlyphClusters(starts, in: range(of: run))
-                for (i, start) in starts.enumerated() {
-                    let ink = LoomFindGlyphSource.Ink(position: positions[i], advance: advances[i].width, ascent: ascent, descent: descent)
-                    if let glyph = source.glyph(from: start, to: truncatedEnds[start] ?? clusters.end(ofGlyph: i), ink: ink, origin: origins[lineIndex], line: lineIndex) { visit(glyph) }
-                }
+                let origin = origins[lineIndex]
+                groups.append(.init(count: starts.count, upper: NSMaxRange(run.characterRange), line: lineIndex, x: origin.x, y: origin.y, ascent: ascent, descent: descent))
+                for (i, start) in starts.enumerated() { samples.append(.init(start: start, x: positions[i].x, y: positions[i].y, advance: advances[i].width)) }
             }
         }
     }

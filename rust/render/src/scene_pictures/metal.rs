@@ -3,7 +3,11 @@ use loom_raster_3d::metal::Draw;
 use std::sync::Arc;
 
 pub fn select(session: &Session<'_>, enabled: bool) -> bool {
-    let accepted = !enabled || super::DocumentScene::supports_native(session);
+    select_passes(session, enabled, false)
+}
+
+pub fn select_passes(session: &Session<'_>, enabled: bool, ascii: bool) -> bool {
+    let accepted = !enabled || super::DocumentScene::supports_native(session, ascii);
     session.set_native_3d(accepted && enabled);
     accepted
 }

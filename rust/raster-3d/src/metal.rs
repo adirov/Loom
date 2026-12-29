@@ -350,6 +350,36 @@ impl Draw {
         Ok(())
     }
 
+    pub fn ascii(
+        &mut self, grid: [[usize; 2]; 3], fog: u32, scene: &Scene, rects: &[[f32; 4]],
+        level: usize, style: impl FnOnce(&mut Vec<u8>),
+    ) -> Result<(), Error> {
+        let sets = &scene.ascii_sets;
+        let count = if sets.count > 1 { sets.count } else { 0 };
+        if rects.len() > 32 || !(2..=4).contains(&level) {
+            return Err(Error::Limit);
+        }
+        let space = 388 + (rects.len() + count * 2) * 16;
+        if self.bytes.len() > MAX_BUFFER - space || grid.iter().flatten().any(|&v| !(1..=crate::MAX_SIDE).contains(&v)) {
+            return Err(Error::Limit);
+        }
+        self.bytes.try_reserve(space).map_err(|_| Error::Limit)?;
+        self.bytes.extend(grid.into_iter().flatten().flat_map(|v| (v as u32).to_le_bytes()));
+        self.bytes.extend(fog.to_le_bytes());
+        self.bytes.extend((scene.detail.time as f32).to_le_bytes());
+        let header = (level << 16 | rects.len() << 8 | count) as u32;
+        self.bytes.extend(header.to_le_bytes());
+        for vectors in [rects, &sets.sets[..count], &sets.tints[..count]] {
+            floats(&mut self.bytes, vectors.iter().flatten().copied());
+        }
+        style(&mut self.bytes);
+        if self.bytes.len() > MAX_BUFFER {
+            self.bytes.clear();
+            return Err(Error::Limit);
+        }
+        Ok(())
+    }
+
     pub fn generation(&self) -> u64 {
         self.generation
     }

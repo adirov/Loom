@@ -5,9 +5,15 @@ fn color(value: u32, w: f32) -> [f32; 4] {
     [r, g, b, w]
 }
 
-fn lab(value: u32) -> [f32; 3] {
-    let Rgb(l, a, b) = Rgb::packed(value).linear().lab();
+pub fn oklab([r, g, b]: [f32; 3], linear: bool) -> [f32; 3] {
+    let rgb = Rgb(r, g, b);
+    let Rgb(l, a, b) = (if linear { rgb } else { rgb.linear() }).lab();
     [l, a, b]
+}
+
+fn lab(value: u32) -> [f32; 3] {
+    let Rgb(r, g, b) = Rgb::packed(value);
+    oklab([r, g, b], false)
 }
 
 impl Frame<'_> {

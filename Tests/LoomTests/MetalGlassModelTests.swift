@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 @testable import LoomCore
 import XCTest
@@ -29,18 +30,18 @@ final class MetalGlassModelTests: XCTestCase {
     }
 
     func testHalfRoundingMatchesBinary16() {
-        XCTAssertEqual(MetalGlassHalf.round(1), 1)
-        XCTAssertEqual(MetalGlassHalf.round(0.1), 0.0999755859375)
-        XCTAssertEqual(MetalGlassHalf.round(-0.3), -0.300048828125)
-        XCTAssertEqual(MetalGlassHalf.round(2049), 2048)
-        XCTAssertEqual(MetalGlassHalf.round(2051), 2052)
-        XCTAssertEqual(MetalGlassHalf.round(65504), 65504)
-        XCTAssertEqual(MetalGlassHalf.round(65519), 65504)
-        XCTAssertEqual(MetalGlassHalf.round(65520), .infinity)
-        XCTAssertEqual(MetalGlassHalf.round(1e-8), 0)
-        XCTAssertEqual(MetalGlassHalf.round(3e-8), 5.960464477539063e-08)
-        XCTAssertEqual(MetalGlassHalf.round(1.0e-5), 1.0013580322265625e-05)
-        XCTAssertEqual(MetalGlassHalf.round(0), 0)
+        XCTAssertEqual(loom_glass_half(1), 1)
+        XCTAssertEqual(loom_glass_half(0.1), 0.0999755859375)
+        XCTAssertEqual(loom_glass_half(-0.3), -0.300048828125)
+        XCTAssertEqual(loom_glass_half(2049), 2048)
+        XCTAssertEqual(loom_glass_half(2051), 2052)
+        XCTAssertEqual(loom_glass_half(65504), 65504)
+        XCTAssertEqual(loom_glass_half(65519), 65504)
+        XCTAssertEqual(loom_glass_half(65520), .infinity)
+        XCTAssertEqual(loom_glass_half(1e-8), 0)
+        XCTAssertEqual(loom_glass_half(3e-8), 5.960464477539063e-08)
+        XCTAssertEqual(loom_glass_half(1.0e-5), 1.0013580322265625e-05)
+        XCTAssertEqual(loom_glass_half(0), 0)
     }
 
     func testRecipeSaturatesSizeRampsAndKeepsSubduedRules() {
@@ -147,15 +148,19 @@ final class MetalGlassModelTests: XCTestCase {
 
     func testPackerFlagsAndHalfFields() {
         let scene = MetalGlassRecipe().scene(elements: [([100, 75, 200, 150], 12)])
-        let flags = MetalGlassPacker.flags(scene.inputs)
-        XCTAssertEqual(flags.name, "all")
+        var words = GlassProgramWords(uniformCapacity: 96)
+        words.inputs(scene.inputs)
+        let flags = words.uniforms(LOOM_GLASS_FLAGS, count: 3)
+        var name = [UInt8](repeating: 0, count: 16)
+        let length = loom_glass_variant(flags[0] != 0, flags[1] != 0, flags[2] != 0, &name, name.count)
+        XCTAssertEqual(String(decoding: name.prefix(length), as: UTF8.self), "all")
         let u = MetalGlassPacker.pack(scene: scene, capture: MetalGlassPyramidPlan(scene: scene).geometry)
         XCTAssertEqual(u.count, MetalGlassUniforms.count)
-        for k in MetalGlassUniforms.face_cm0..<(MetalGlassUniforms.shadow_cm0 + 12) { XCTAssertEqual(u[k], MetalGlassHalf.round(u[k])) }
+        for k in MetalGlassUniforms["face_cm0"]..<(MetalGlassUniforms["shadow_cm0"] + 12) { XCTAssertEqual(u[k], loom_glass_half(u[k])) }
         XCTAssertEqual(u[MetalGlassUniforms.element_count], 1)
         XCTAssertEqual(u[MetalGlassUniforms.elements], 200)
         XCTAssertEqual(u[MetalGlassUniforms.elements + 1], 150)
-        XCTAssertEqual(Double(u[MetalGlassUniforms.clamp_limit]), pow(1.06961, 1 / 2.2), accuracy: 1e-6)
+        XCTAssertEqual(Double(u[MetalGlassUniforms["clamp_limit"]]), pow(1.06961, 1 / 2.2), accuracy: 1e-6)
     }
 
     func testPackingStopsAtSixteenWithoutReadingUnrelatedSceneOptions() {
@@ -172,7 +177,7 @@ final class MetalGlassModelTests: XCTestCase {
         XCTAssertEqual(values[U.element_count], 16)
         XCTAssertEqual(values[U.elements + 15 * U.elementStride], 51)
         XCTAssertEqual(Array(values[U.elements + 2...U.elements + 3]), [2, 0.75])
-        XCTAssertEqual(Array(values[U.shape_xform..<U.backdrop_clarity]), [5, 6, 1, 1.125])
+        XCTAssertEqual(Array(values[U["shape_xform"]..<U["backdrop_clarity"]]), [5, 6, 1, 1.125])
         scene.elements.append(MetalGlassElement(frame: [], cornerRadius: 1))
         scene.rim?.matrix = []
         scene.inputs.colors["FaceColorMatrixFillColor"] = [0.5]
@@ -188,7 +193,7 @@ final class MetalGlassModelTests: XCTestCase {
         XCTAssertEqual(values.count, 36)
         XCTAssertEqual(Array(values[..<2]), [-0.125, 1.125])
         XCTAssertTrue(values[2..<20].allSatisfy { $0 == 0 })
-        XCTAssertEqual(values[20], MetalGlassHalf.round(Float(tint.clamp)))
+        XCTAssertEqual(values[20], loom_glass_half(Float(tint.clamp)))
         XCTAssertEqual(Array(values[22..<28]), [4, 7, 7, 0.25, 0.25, 0.25])
         XCTAssertEqual(values[33], 1)
         var rim = MetalGlassRim()
@@ -224,8 +229,8 @@ final class MetalGlassModelTests: XCTestCase {
         let plain = MetalGlassPacker.pack(scene: scene, capture: geometry)
         scene.inputs["BackdropClarity"] = 0.5
         let clear = MetalGlassPacker.pack(scene: scene, capture: geometry)
-        XCTAssertEqual(plain.indices.filter { plain[$0] != clear[$0] }, [MetalGlassUniforms.backdrop_clarity])
-        XCTAssertEqual(clear[MetalGlassUniforms.backdrop_clarity], 0.5)
+        XCTAssertEqual(plain.indices.filter { plain[$0] != clear[$0] }, [MetalGlassUniforms["backdrop_clarity"]])
+        XCTAssertEqual(clear[MetalGlassUniforms["backdrop_clarity"]], 0.5)
         XCTAssertFalse(MetalGlassPyramidPlan(scene: scene).noBaseMip)
     }
 

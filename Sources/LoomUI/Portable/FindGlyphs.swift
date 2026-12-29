@@ -1,25 +1,5 @@
 import Foundation
 
-struct LoomGlyphClusters {
-    private let indices: [Int], end: Int, ends: [Int: Int]?
-
-    init(_ indices: [Int], in run: Range<Int>) {
-        (self.indices, end) = (indices, run.upperBound)
-        let isOrdered = indices.allSatisfy(run.contains) && zip(indices, indices.dropFirst()).allSatisfy { $0 < $1 }
-        ends = isOrdered ? nil : Self.ends(of: indices, in: run)
-    }
-
-    func end(ofGlyph index: Int) -> Int? {
-        if let ends { return ends[indices[index]] }
-        return index + 1 < indices.count ? indices[index + 1] : end
-    }
-
-    static func ends(of indices: [Int], in run: Range<Int>) -> [Int: Int] {
-        let boundaries = Set(indices + [run.upperBound]).sorted()
-        return Dictionary(uniqueKeysWithValues: zip(boundaries, boundaries.dropFirst()))
-    }
-}
-
 struct LoomFindGlyphSource {
     struct Ink { let position: CGPoint, advance: CGFloat, ascent: CGFloat, descent: CGFloat }
 

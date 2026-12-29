@@ -149,17 +149,16 @@ impl<'a> PagePaint<'a> {
         {
             return Err(Error::Index);
         }
-        let props = self.properties(layer)?;
-        let name = self.shown_image_name(layout, layer)?;
-        let mode = self.text(last(props, 126))?;
+        let name_key = layout.state_image(layer.element).unwrap_or(29);
+        let [name, mode, clip, sampling, tint, symbol, gray, colors, first] =
+            image_properties(self.properties(layer)?, name_key);
+        let name = self.text(name)?;
+        let mode = self.text(mode)?;
         let placement = crate::placement::Placement::parse(&mode).unwrap_or_default();
         let paint = layout.paint(layer.element);
         let foreground = foreground(layout, layer.element);
         let packed = |color| crate::runtime::packed(color, 1.);
-        let clip = self
-            .values
-            .truth(last(props, 42))
-            .map_err(|_| Error::Index)?;
+        let clip = self.values.truth(clip).map_err(|_| Error::Index)?;
         let shape = if clip || placement.clips() {
             self.corners(layout, &DisplayLayer { frame, ..*layer })?
         } else {
@@ -168,7 +167,7 @@ impl<'a> PagePaint<'a> {
                 ..Default::default()
             }
         };
-        let sampling = crate::sampling::Sampling::from(self.text(last(props, 251))?.as_ref());
+        let sampling = crate::sampling::Sampling::from(self.text(sampling)?.as_ref());
         Ok(ImageRequest {
             identity: instance.identity,
             name,
@@ -179,19 +178,16 @@ impl<'a> PagePaint<'a> {
             tint_rgba: paint.tint.shown().map(|ink| packed(layout.theme.rgba(ink))),
             accent_rgba: packed(layout.theme.color(foreground, "accent")),
             current_rgba: packed(layout.theme.color(foreground, "text")),
-            tint: last(props, 50),
-            symbol: last(props, 270),
-            grayscale: self
-                .values
-                .truth(last(props, 281))
-                .map_err(|_| Error::Index)?,
+            tint,
+            symbol,
+            grayscale: self.values.truth(gray).map_err(|_| Error::Index)?,
             inline_emoji: false,
-            original_colors: self.text(last(props, 282))? == "original",
+            original_colors: self.text(colors)? == "original",
             asked: layout.asked_size(layer.element),
             optional: false,
             bitmap: false,
             placeholder_gradient: None,
-            first: self.values.truth(last(props, 280)).map_err(|_| Error::Index)?.then_some(First::Shown),
+            first: self.values.truth(first).map_err(|_| Error::Index)?.then_some(First::Shown),
         })
     }
 
@@ -599,6 +595,28 @@ pub fn checkmark_name<'a>(values: Values<'a>, props: &[EvaluatedProperty]) -> Op
     values.string(id).ok().filter(|name| !name.is_empty())
 }
 
+fn image_properties(props: &[EvaluatedProperty], name_key: u16) -> [Value; 9] {
+    let mut values = [Value::Null; 9];
+    for property in props.iter().filter(|p| p.action.is_none()) {
+        if property.key == name_key {
+            values[0] = property.value;
+        }
+        let index = match property.key {
+            126 => 1,
+            42 => 2,
+            251 => 3,
+            50 => 4,
+            270 => 5,
+            281 => 6,
+            282 => 7,
+            280 => 8,
+            _ => continue,
+        };
+        values[index] = property.value;
+    }
+    values
+}
+
 fn last(props: &[EvaluatedProperty], key: u16) -> Value {
     props
         .iter()
@@ -708,6 +726,25 @@ pub(crate) fn visible_ops(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn image_properties_match_independent_last_declarations() {
+        use loom_runtime::model::ActionId;
+        let keys = [29, 177, 178, 126, 42, 251, 50, 270, 281, 282, 280, 5];
+        for start in 0..32 {
+            let props: Vec<_> = (0..start * 3).map(|i| EvaluatedProperty {
+                key: keys[(i * 7 + start) % keys.len()],
+                value: Value::Int(i as i64),
+                action: (i % 5 == 3).then_some(ActionId(0)),
+                binding: None,
+            }).collect();
+            for name_key in [29, 177, 178] {
+                let expected = [name_key, 126, 42, 251, 50, 270, 281, 282, 280]
+                    .map(|key| last(&props, key));
+                assert_eq!(image_properties(&props, name_key), expected);
+            }
+        }
+    }
+
     #[test]
     fn whole_corner_pairs_share_the_limiting_scale() {
         let frame = Frame {

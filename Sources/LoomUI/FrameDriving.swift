@@ -26,6 +26,7 @@ extension LoomView: LoomFrameDriver, LoomFramePlayback {
     func loomScrollFrames(_ tick: @escaping (Double) -> Void) -> () -> Void {
         let clock = frameClock ?? LoomFrameClock(view: self)
         frameClock = clock
+        clock.prioritizesScrollFrames = prioritizesScrollFrames
         return clock.add(maxFps: 0, fast: true, tick)
     }
 

@@ -48,8 +48,6 @@ public enum LoomGlassTouchPlan {
         return LoomGlassStretch(loom_glass_touch_stretch(Double(size.width), Double(size.height), Double(delta.x), Double(delta.y), lift))
     }
 
-    static let barLiftDuration = 0.45
-
     static func barLift(height: Double) -> Double { 16 - 12 * min(1, max(0, (height - 44) / 116)) }
 
     static func barStretch(size: CGSize, start: CGPoint, point: CGPoint) -> LoomGlassStretch {

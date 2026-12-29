@@ -11,7 +11,7 @@ struct CompilerReply: Decodable {
     struct Diagnostic: Decodable {
         struct Edit: Decodable { let offset: Int, old: String, new: String }
         let message: String, line: Int, column: Int, file: String?, strict: Bool, module: Bool
-        let edits: [Edit]?, fields: [[String]]?, isEnum: Bool?
+        let edits: [Edit]?
 
         var error: CompileError {
             let fix = edits.map { LoomSourceFix($0.map { .init(offset: $0.offset, old: $0.old, new: $0.new) }) }
@@ -51,12 +51,7 @@ struct CompilerReply: Decodable {
         spent(reply.spent)
         usedFamilies(reply.families ?? [])
         if let warnings { reply.warnings?.forEach { warnings($0.error) } }
-        if let failure = reply.failure {
-            if let fields = failure.fields, let isEnum = failure.isEnum {
-                throw TypeCompletion(fields: fields.compactMap { $0.count == 2 ? ($0[0], $0[1]) : nil }, isEnum: isEnum)
-            }
-            throw failure.error
-        }
+        if let failure = reply.failure { throw failure.error }
         reply.document = Data(packet[(split + 1)...])
         return reply
     }

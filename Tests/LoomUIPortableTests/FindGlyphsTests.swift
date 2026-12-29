@@ -3,21 +3,9 @@ import Foundation
 import XCTest
 
 final class FindGlyphsTests: XCTestCase {
-    private func ends(_ indices: [Int], in run: Range<Int>) -> [Int?] {
-        let clusters = LoomGlyphClusters(indices, in: run)
-        return indices.indices.map(clusters.end(ofGlyph:))
-    }
-
     private func glyph(_ text: String, without ranges: [NSRange] = [], from start: Int, to end: Int?, x: CGFloat = 0, advance: CGFloat = 10, ascent: CGFloat = 8) -> LoomFindGlyph? {
         LoomFindGlyphSource(text as NSString, without: ranges)
             .glyph(from: start, to: end, ink: .init(position: CGPoint(x: x, y: 1), advance: advance, ascent: ascent, descent: 2), origin: CGPoint(x: 100, y: 50), line: 3)
-    }
-
-    func testAGlyphEndsWhereTheNextClusterStarts() {
-        XCTAssertEqual(ends([4, 5, 7], in: 4..<9), [5, 7, 9])
-        XCTAssertEqual(ends([7, 5, 4], in: 4..<9), [9, 7, 5])
-        XCTAssertEqual(ends([4, 4, 6], in: 4..<9), [6, 6, 9])
-        XCTAssertEqual(ends([], in: 0..<0), [])
     }
 
     func testTheRectStandsOnTheBaseline() {

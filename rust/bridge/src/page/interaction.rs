@@ -1078,7 +1078,8 @@ pub(crate) fn accessibility_action(
                 let args = list(root)?;
                 let [_, Input::Bool(sensitive), ..] = args else { return None };
                 let mut series = SpokenSeries::requested(action, row, args);
-                if revision != current && !live.spoken_step.as_ref().is_some_and(|step| {
+                let only_moved = action == 14 && live.told == Some((revision, before, *sensitive));
+                if revision != current && !only_moved && !live.spoken_step.as_ref().is_some_and(|step| {
                     step.read == revision && step.reached == current && Some(step.series) == series && step.sensitive == *sensitive
                 }) {
                     *reason = super::Reason::Stale;
@@ -2733,6 +2734,53 @@ mod tests {
         assert!(!adjust(first, 0, 0, false, 2));
         let rows = told(id, false).unwrap();
         assert_eq!(rows[0][11], rows[1][11]);
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn a_reader_presses_a_page_that_only_moved_since_it_was_told() {
+        use Input::{Bool, Int, Null, Text};
+        let id = crate::page::host::tests::hosted_surface(&test_document(r#"state count = 0
+            VStack(spacing: 0) {
+                Rect().fill(.red).frame(width: 20, height: 20).keyframes(x: [0, 40], duration: 1, repeat: true)
+                Rect().frame(width: 100, height: 20).accessibility("Add", role: "button").onTap { count = count + 1 }
+                Text("\(count)")
+            }"#), 1, 4096);
+        let later = |seconds: f64| {
+            let time = [&b"LPI0"[..], &seconds.to_le_bytes()].concat();
+            assert_eq!(crate::page::step(id, Some(&time), Output::Advance).state, crate::DONE);
+        };
+        let read = || {
+            let rows = told(id, false).unwrap();
+            let add = rows.iter().find(|row| row[12] == format!("{:?}", Text("Add"))).unwrap();
+            let revision = crate::with_page_snapshot(id, |s| s.revision).unwrap();
+            (revision, add[0].strip_prefix("Int(").unwrap().strip_suffix(')').unwrap().parse::<i64>().unwrap())
+        };
+        let press = |(revision, identity), seconds, sensitive| {
+            let data = written(&[Int(identity), Bool(sensitive), Int(0), Null, Text(""), Int(0), Int(0), Int(200), Int(100), Input::Double(seconds)]);
+            let answer = accessibility_action(id, revision, 0, 14, Some(&[b"LPI1", data.as_slice()].concat()));
+            if answer.state == crate::DONE { assert!(crate::free(answer.id)); }
+            answer.reason
+        };
+        let stale = super::super::Reason::Stale as u32;
+        later(0.05);
+        let older = read();
+        later(0.1);
+        let first = read();
+        later(0.2);
+        later(0.3);
+        assert_eq!(press(older, 0.3, false), stale);
+        assert_eq!(press(first, 0.3, true), stale);
+        assert_ne!(first.0, crate::with_page_snapshot(id, |s| s.revision).unwrap());
+        assert_eq!(press(first, 0.3, false), 0);
+        assert_eq!(press(first, 0.3, false), stale);
+        assert!(told(id, false).unwrap().iter().any(|row| row[12] == format!("{:?}", Text("1"))));
+        later(0.4);
+        assert_eq!(press(first, 0.4, false), super::super::Reason::Stale as u32);
+        let second = read();
+        later(0.5);
+        assert_eq!(press(second, 0.5, false), 0);
+        assert_eq!(press(first, 0.5, false), super::super::Reason::Stale as u32);
         assert!(crate::free(id));
     }
 
@@ -4590,6 +4638,35 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
     }
 
     #[test]
+    fn a_readers_press_opens_a_menu_at_the_pressed_button_as_a_click_does() {
+        use Input::{Bool, Double, Int, Null, Text};
+        for press in [".onTap", ".onAccessibilityPress"] {
+            let id = hosted(&format!(r#"state open = false
+                VStack(spacing: 0) {{
+                    Rect().frame(width: 200, height: 50).accessibility("Compose", role: "button"){press} {{ open = true; emit("menu") }}.id("compose")
+                    Rect().frame(width: 200, height: 50).id("other")
+                }}"#));
+            let revision = crate::with_page_snapshot(id, |s| s.revision).unwrap();
+            assert!(super::super::page_presented(id, revision));
+            let anchor = |name, scope| super::super::queries::query(id, &[Text("popoverAnchor"), Text(name), Null, Int(0), scope]);
+            let shown = anchor("compose", Null).unwrap();
+            let rows = told(id, false).unwrap();
+            let identity = rows[0][0].strip_prefix("Int(").unwrap().strip_suffix(')').unwrap().parse().unwrap();
+            let data = written(&[Int(identity), Bool(false), Int(0), Null, Text(""), Int(0), Int(0), Int(200), Int(100), Double(0.)]);
+            let answer = accessibility_action(id, revision, 0, 14, Some(&[b"LPI1", data.as_slice()].concat()));
+            assert_eq!(answer.state, crate::DONE);
+            let bytes = find::<Vec<u8>>(answer.id).unwrap();
+            assert!(bytes.windows(9).any(|w| w == b"\x83\x04\0\0\0menu"), "{press}");
+            assert!(crate::free(answer.id));
+            assert_ne!(crate::with_page_snapshot(id, |s| s.revision).unwrap(), revision);
+            assert!(anchor("compose", Null).is_none());
+            assert_eq!(anchor("compose", Text("opening")).unwrap(), shown);
+            assert!(anchor("other", Bool(true)).is_none());
+            assert!(crate::free(id));
+        }
+    }
+
+    #[test]
     fn a_menu_pick_anchors_the_named_row_around_the_pressed_button() {
         use Input::{Bool, Int, Null, Text};
         let id = open(r#"VStack(spacing: 0) {
@@ -5098,76 +5175,6 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         assert_eq!(shown(), ["Annie", "Bob", "Eve", "found", "tea", ""]);
         give(&[Input::List(&pair("name", ""))]);
         assert_eq!(shown(), ["", "Bob", "Eve", "", "tea", ""]);
-        assert!(crate::free(id));
-    }
-
-    #[test]
-    fn layers_of_the_app_reach_their_element_and_broken_ones_change_nothing() {
-        use loom_runtime::layout::tree::Kind;
-        let id = open("HStack { Media(\"one\").frame(width: 40, height: 40); Media(\"two\").frame(width: 40, height: 40) }");
-        let give = |layers: &[Input<'_>]| crate::page::queries::query(id, &[Input::Text("hostLayers"), Input::List(layers)]).is_some();
-        let held = || {
-            crate::with_page_snapshot(id, |s| {
-                let media = s.session.instances().iter().enumerate().filter(|(_, item)| item.kind == Kind::Media as u8);
-                media.map(|(at, _)| s.layout.host_layers(at as u32).map(|layers| layers.iter().map(|layer| (layer.opacity, layer.cuts.len())).collect::<Vec<_>>())).collect::<Vec<_>>()
-            })
-            .unwrap()
-        };
-        let ways = crate::with_page_snapshot(id, |s| {
-            let items = s.session.instances();
-            let media: Vec<_> = items.iter().filter(|item| item.kind == Kind::Media as u8).collect();
-            let root = items[media[0].parent.unwrap() as usize].node.0;
-            [0, 1, 7].map(|at: usize| [Input::Int(root.into()), Input::Int(0), Input::Null, Input::Int(media.get(at).map_or(1 << 20, |item| item.node.0.into())), Input::Int(0), Input::Null])
-        })
-        .unwrap();
-        let box_of = |side| [Input::Double(1.), Input::Double(2.), Input::Double(side), Input::Double(10.)];
-        let (place, broken, radii) = (box_of(20.), box_of(f64::INFINITY), [Input::Double(4.); 4]);
-        let shape = [Input::List(&place), Input::List(&radii), Input::Bool(true)];
-        let (picture, ink, blend) = ([Input::Int(3), Input::Int(9)], [Input::Double(0.5); 4], [Input::Int(5), Input::Bool(false)]);
-        let cuts = [Input::List(&shape); 2];
-        let layer = |opacity| {
-            [
-                Input::List(&picture), Input::Null, Input::Double(1.), Input::List(&ink), Input::Null, Input::List(&shape), Input::List(&place),
-                Input::List(&place), Input::Double(opacity), Input::Double(30.), Input::List(&blend), Input::List(&cuts),
-            ]
-        };
-        let (faint, strong) = (layer(0.25), layer(7.));
-        let own = [Input::List(&faint), Input::List(&strong)];
-        let entry = |at: usize| [Input::List(&ways[at]), Input::List(&own)];
-        let (first, second, gone) = (entry(0), entry(1), entry(2));
-        let shown = Some(vec![(0.25, 2), (1., 2)]);
-
-        assert!(give(&[Input::List(&second), Input::List(&gone)]));
-        assert_eq!(held(), [None, shown.clone()]);
-
-        let changes = [
-            (0, Input::Int(3)), (0, Input::List(&picture[..1])), (2, Input::Null), (2, Input::Double(f64::NAN)), (3, Input::List(&ink[..3])),
-            (5, Input::Null), (5, Input::List(&shape[..2])), (6, Input::List(&broken)), (7, Input::Null), (8, Input::Text("1")), (9, Input::Double(f64::INFINITY)),
-            (10, Input::Int(5)), (11, Input::Null), (11, Input::List(&place)),
-        ];
-        for (at, value) in changes {
-            let mut own = layer(1.);
-            own[at] = value;
-            assert!(!give(&[Input::List(&[Input::List(&ways[0]), Input::List(&[Input::List(&own)])])]), "{at} {value:?}");
-        }
-        assert!(!give(&[Input::List(&[Input::List(&ways[0]), Input::List(&[Input::List(&faint[..11])])])]));
-        assert!(!give(&[Input::List(&ways[0])]));
-        assert_eq!(held(), [None, shown.clone()]);
-
-        let (endless, mut round) = ([Input::Double(f64::INFINITY); 4], layer(1.));
-        let square = [Input::List(&place), Input::List(&endless), Input::Bool(true)];
-        round[5] = Input::List(&square);
-        assert!(give(&[Input::List(&[Input::List(&ways[0]), Input::List(&[Input::List(&round)])])]));
-        assert_eq!(held(), [Some(vec![(1., 2)]), None]);
-
-        assert!(give(&[Input::List(&first)]));
-        assert_eq!(held(), [shown.clone(), None]);
-        let slots = crate::with_page_snapshot(id, |s| s.session.instances().iter().map(|item| [Input::Int(item.identity.0 as i64)]).collect::<Vec<_>>()).unwrap();
-        let (slot, unknown) = ([Input::List(slots.last().unwrap()), Input::List(&own)], [Input::List(&[Input::Int(1 << 40)]), Input::List(&own)]);
-        assert!(give(&[Input::List(&unknown), Input::List(&slot)]));
-        assert_eq!(held(), [None, shown]);
-        assert!(give(&[]));
-        assert_eq!(held(), [None, None]);
         assert!(crate::free(id));
     }
 
@@ -6208,6 +6215,102 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
             }
             assert_eq!(steps, count, "{title}");
             assert!(crate::free(id));
+        }
+    }
+
+    #[test]
+    fn page_down_survives_the_tail_of_a_glide_but_not_a_new_scroll_or_press() {
+        use Input::{Bool, Double, Int, List, Null, Text};
+
+        let document = test_document(
+            r#"ScrollView {
+                VStack(spacing: 0) {
+                    Rect().frame(width: 200, height: 40)
+                    ScrollView { Rect().frame(width: 200, height: 200) }.frame(width: 200, height: 100)
+                    Rect().frame(width: 200, height: 400)
+                }
+            }.frame(width: 200, height: 200)"#,
+        );
+        for (y, fresh, notch, tail) in [
+            (20, [24., 6.], [24., 40.], [30., 76.]),
+            (10, [30., 0.], [64., 0.], [200., 0.]),
+        ] {
+            let wheel = |dy, phase, momentum, precise| {
+                [
+                    Int(3),
+                    Int(100),
+                    Int(y),
+                    Int(0),
+                    Int(dy),
+                    Int(phase),
+                    Int(momentum),
+                    Bool(precise),
+                    Int(0),
+                    Bool(false),
+                ]
+            };
+            let play = |last: &[Input<'_>], frame| {
+                let id = crate::page::host::tests::hosted_surface(&document, 0, 0);
+                let surface = |now| {
+                    [
+                        Int(200),
+                        Int(200),
+                        Double(now),
+                        Int(1),
+                        Int(1),
+                        Int(0),
+                        Null,
+                        Int(0),
+                    ]
+                };
+                let advance = |now| {
+                    let packet = [List(&surface(now)), List(&[]), List(&[]), List(&[])];
+                    let data = [b"LPI1", &written(&packet)[..]].concat();
+                    assert_eq!(
+                        crate::page::step(id, Some(&data), Output::Advance).state,
+                        crate::DONE
+                    );
+                };
+                let send = |now, event: &[Input<'_>]| {
+                    let reply =
+                        hosted_input(id, &surface(now), 100., y as f64, &[List(event)]).unwrap();
+                    reply.strip_prefix(b"LPU1").unwrap()[0] != 0
+                };
+                advance(0.);
+                send(0., &[Int(2), Int(100), Int(y), Null, Bool(false)]);
+                for (now, dy, phase, momentum) in [
+                    (0., -9, 0, 0),
+                    (0.01, -8, 0, 0),
+                    (0.02, 0, 8, 0),
+                    (0.04, -7, 0, 4),
+                ] {
+                    send(now, &wheel(dy, phase, momentum, true));
+                    advance(now);
+                }
+                assert!(send(0.045, &[Int(4), Text("pagedown"), Bool(false)]));
+                advance(0.045);
+                if frame {
+                    advance(0.05);
+                }
+                send(0.05, last);
+                advance(1.55);
+                let offsets = wheel_scrolls(id)
+                    .into_iter()
+                    .map(|row| row[1])
+                    .collect::<Vec<_>>();
+                assert!(crate::free(id));
+                offsets
+            };
+            assert_eq!(play(&[Int(0), Int(100), Int(y), Int(1)], false), [24., 0.]);
+            assert_eq!(play(&wheel(-6, 0, 0, true), false), fresh);
+            assert_eq!(play(&wheel(-1, 0, 0, false), false), notch);
+            for frame in [false, true] {
+                assert_eq!(
+                    play(&wheel(-6, 0, 4, true), frame),
+                    tail,
+                    "y={y}, frame={frame}"
+                );
+            }
         }
     }
 

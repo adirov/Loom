@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 
 public enum LoomSegmentsGeometry {
@@ -68,35 +69,9 @@ public enum LoomSegmentsGeometry {
     }
 
     public static func slotWidths(itemWidths: [CGFloat], availableWidth: CGFloat, paddingAllowance: CGFloat) -> [CGFloat]? {
-        if itemWidths.isEmpty { return [] }
-        let totalWidth = itemWidths.reduce(0, +)
-        if totalWidth > availableWidth + paddingAllowance { return nil }
-        let exactWidths: [CGFloat]
-        if totalWidth > availableWidth {
-            let paddingReduction = (totalWidth - availableWidth) / CGFloat(itemWidths.count)
-            exactWidths = itemWidths.map { $0 - paddingReduction }
-        } else {
-            var remainingWidth = availableWidth
-            var remainingCount = itemWidths.count
-            var commonWidth = availableWidth
-            for itemWidth in itemWidths.sorted(by: >) {
-                commonWidth = remainingWidth / CGFloat(remainingCount)
-                if itemWidth <= commonWidth { break }
-                remainingWidth -= itemWidth
-                remainingCount -= 1
-            }
-            exactWidths = itemWidths.map { max($0, commonWidth) }
-        }
-        var slotWidths: [CGFloat] = []
-        var exactEdge: CGFloat = 0
-        var edge: CGFloat = 0
-        for (index, exactWidth) in exactWidths.enumerated() {
-            exactEdge += exactWidth
-            let nextEdge = index == exactWidths.count - 1 ? availableWidth : exactEdge.rounded()
-            slotWidths.append(nextEdge - edge)
-            edge = nextEdge
-        }
-        return slotWidths
+        var widths = itemWidths.map { Double($0) }
+        guard loom_segments_fit(&widths, widths.count, availableWidth, paddingAllowance) else { return nil }
+        return widths.map { CGFloat($0) }
     }
 
     private static func recordField(_ v: Value, _ key: String) -> Value? {
@@ -120,22 +95,10 @@ public enum LoomSegmentsGeometry {
     }
 
     public static func selectionFrame(at position: CGFloat, slots: [CGRect]) -> CGRect {
-        let clamped = min(max(position, 0), CGFloat(slots.count - 1))
-        let lower = Int(clamped.rounded(.down))
-        let upper = min(lower + 1, slots.count - 1)
-        let progress = clamped - CGFloat(lower)
-        let minX = slots[lower].minX + (slots[upper].minX - slots[lower].minX) * progress
-        let width = slots[lower].width + (slots[upper].width - slots[lower].width) * progress
-        return CGRect(x: minX, y: slots[lower].minY, width: width, height: slots[lower].height)
+        LoomStepSliderGeometry.rect(loom_segments_selection(position, slots.map { LoomControlRect($0) }, slots.count))
     }
 
     public static func position(forCenterX x: CGFloat, slots: [CGRect]) -> CGFloat {
-        let direction: CGFloat = (slots.first?.midX ?? 0) > (slots.last?.midX ?? 0) ? -1 : 1
-        let centers = slots.map { $0.midX * direction }
-        let position = x * direction
-        for index in 0 ..< max(centers.count - 1, 0) where position < centers[index + 1] {
-            return CGFloat(index) + max(0, position - centers[index]) / (centers[index + 1] - centers[index])
-        }
-        return CGFloat(max(centers.count - 1, 0))
+        loom_segments_position(x, slots.map { LoomControlRect($0) }, slots.count)
     }
 }

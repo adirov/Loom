@@ -60,3 +60,19 @@ fn packed_cell_lists_use_the_same_number_and_count_checks() {
         );
     }
 }
+
+#[test]
+fn concave_polygon_shrinking_below_three_vertices_decomposes_cleanly() {
+    let bytes = concat!(
+        r#"{"width":1,"height":1,"tilewidth":16,"tileheight":16,"tilesets":[{"firstgid":1,"#,
+        r#""tilewidth":16,"tileheight":16,"tiles":[{"id":0,"properties":{"preserveConcavity":true},"#,
+        r#""objectgroup":{"objects":[{"polygon":[{"x":1000000,"y":1000000},{"x":0,"y":-1e-11},"#,
+        r#"{"x":10,"y":-10},{"x":-1,"y":-1}]}]}}]}]}"#,
+    )
+    .as_bytes();
+    let map = parse(bytes).unwrap();
+    let shapes = &map.tilesets[0].tiles[&0].shapes;
+    assert_eq!(shapes.len(), 1);
+    assert!(shapes[0].len() >= 3);
+    assert!(shapes[0].iter().flatten().all(|v| (0.0..=1.0).contains(v)));
+}

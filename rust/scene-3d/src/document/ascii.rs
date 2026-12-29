@@ -1,6 +1,13 @@
 use super::*;
 use loom_ascii_3d::Config;
 
+#[derive(Clone, Copy)]
+pub(crate) struct AsciiNode {
+    pub style: u8,
+    pub settings: [f32; 4],
+    pub tint: [f32; 4],
+}
+
 pub struct AsciiStyle {
     pub config: Config<'static>,
     pub palette: Vec<u32>,
@@ -8,13 +15,36 @@ pub struct AsciiStyle {
     pub bold: bool,
 }
 
-impl Record<'_> {
-    pub(super) fn ascii_style(self) -> Option<AsciiStyle> {
-        let value = self.get("ascii")?;
-        if !self.values.truth(value).ok()? {
+impl AsciiStyle {
+    pub fn write(&self, bytes: &mut Vec<u8>) {
+        let c = &self.config;
+        let [near, far] = c.fog.unwrap_or([f32::NAN; 2]);
+        let [start, end] = c.aerial_range.unwrap_or([f32::NAN; 2]);
+        let flags = [c.edges, c.animate, c.crisp, self.bold, c.fog.is_some(), c.aerial_range.is_some(),
+            c.fog_color.is_some(), c.background.is_some(), c.horizon.is_some(), c.outline_color.is_some()];
+        let bits = flags.into_iter().rev().fold(0u32, |bits, v| (bits << 1) | u32::from(v));
+        let colors = [c.fog_color, c.background, c.horizon, c.outline_color];
+        let values = [
+            c.cell[0], c.cell[1], c.stars, c.hue_shift, near, far, c.shade, c.exposure,
+            c.edge_threshold, c.glow, c.vignette, c.quiet, c.outline, c.focus, c.ground_dim,
+            c.aerial, start, end,
+        ];
+        bytes.extend(values.into_iter().flat_map(f32::to_le_bytes));
+        bytes.extend(colors.into_iter().flat_map(|c| c.unwrap_or_default().to_le_bytes()));
+        bytes.extend((bits | (self.palette.len() as u32) << 16).to_le_bytes());
+        bytes.extend(u32::from(c.levels).to_le_bytes());
+        for text in &self.glyphs {
+            bytes.extend((text.chars().count() as u32).to_le_bytes());
+            bytes.extend(text.chars().flat_map(|c| u32::from(c).to_le_bytes()));
+        }
+        bytes.extend(self.palette.iter().flat_map(|c| c.to_le_bytes()));
+    }
+
+    fn read(values: Values<'_>, value: Value) -> Option<Self> {
+        if !matches!(value, Value::Record(_)) && !values.truth(value).ok()? {
             return None;
         }
-        let r = Record::new(self.values, value);
+        let r = Record::new(values, value);
         if !r.boolean("enabled", true) {
             return None;
         }
@@ -28,7 +58,7 @@ impl Record<'_> {
             let v = r.list(name).filter(|v| v.len() == 2)?;
             Some([r.values.double(v[0])? as f32, r.values.double(v[1])? as f32])
         };
-        let color = |name| r.get(name).map(|value| r.color(Some(value), u32::MAX));
+        let color = |name| r.get(name).map(|value| r.packed(Some(value), 0xff000000, 0xff000000));
         c.edges = r.boolean("edges", true);
         c.crisp = r.boolean("crisp", false);
         c.animate = r.boolean("animate", true);
@@ -55,12 +85,12 @@ impl Record<'_> {
                 .filter(|a| a.len() == 2 && matches!(a[0], Value::String(_)))
             {
                 c.outline = r.number(Some(pair[1]), 1.);
-                c.outline_color = Some(r.color(Some(pair[0]), u32::MAX));
+                c.outline_color = Some(r.packed(Some(pair[0]), u32::MAX, u32::MAX));
             } else if matches!(v, Value::String(_)) {
                 c.outline = 1.;
-                c.outline_color = color("outline");
+                c.outline_color = Some(r.packed(Some(v), u32::MAX, u32::MAX));
             } else {
-                c.outline = r.float("outline", if r.boolean("outline", false) { 1. } else { 0. });
+                c.outline = r.float("outline", f32::from(matches!(v, Value::Bool(true))));
             }
         }
         let glyphs = |key, fallback, n| {
@@ -79,7 +109,7 @@ impl Record<'_> {
                 .unwrap_or_default()
                 .iter()
                 .take(16)
-                .map(|&v| r.color(Some(v), u32::MAX))
+                .map(|&v| r.packed(Some(v), u32::MAX, u32::MAX))
                 .collect(),
             glyphs: [
                 glyphs("ramp", " .:-=+*#%@", 24),
@@ -94,15 +124,37 @@ impl Record<'_> {
             bold: r.boolean("bold", false),
         })
     }
+}
 
-    pub(super) fn ascii_node(self) -> u8 {
-        match self.text("ascii") {
+impl Record<'_> {
+    pub(super) fn ascii_style(self) -> Option<AsciiStyle> {
+        AsciiStyle::read(self.values, self.get("ascii")?)
+    }
+
+    pub(super) fn ascii_node(self) -> Option<AsciiNode> {
+        let detail = self.float("asciiDetail", 1.).round().clamp(1., 4.);
+        let style = match self.text("ascii") {
             Some("water") => 1,
             Some("grass" | "foliage") => 2,
             Some("glow") => 3,
             Some("plain") => 4,
+            Some("hero") if detail >= 2. => 6,
             Some("hero") => 5,
+            _ if detail >= 2. => 7,
             _ => 0,
-        }
+        };
+        let settings = [
+            self.float("asciiExposure", 1.).clamp(0.25, 2.),
+            self.float("asciiFill", 0.).clamp(0., 1.),
+            f32::from(!self.boolean("asciiEdges", true)),
+            detail,
+        ];
+        let tint = self.get("asciiTint").map_or([0.; 4], |v| {
+            let c = self.packed(Some(v), u32::MAX, u32::MAX);
+            let rgb = [0, 8, 16].map(|i| ((c >> i) & 255u32) as f32 / 255.);
+            let [l, a, b] = loom_ascii_3d::oklab(rgb, false);
+            [l, a, b, self.float("asciiTintMix", 0.7).clamp(0., 1.)]
+        });
+        (style != 0 || settings != [1., 0., 0., 1.] || tint[3] > 0.).then_some(AsciiNode { style, settings, tint })
     }
 }

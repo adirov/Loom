@@ -87,22 +87,24 @@ final class LibraryBrowserEntryTests: XCTestCase {
             ("ca", .app, "tools"), ("caf", .app, "sample"), ("cafe", .app, "sample"),
             ("cafe\u{301}", .app, "tools"), ("", .user, "tools")
         ]
+        var scope: LoomCompletionScope?
         func results(_ search: (String, LoomTrust, String), _ state: inout LoomBrowserSearch) -> [LoomBrowserSection] {
             let (query, trust, name) = search
-            let data = LoomCompletionData(libraries: libraries, trust: trust)
+            var data = LoomCompletionData(libraries: libraries, trust: trust)
+            data.indexScope = scope
             return LoomCompletion.browserSections(source: "import \(name)", data: data, query: query, filter: .libraries, search: &state)
         }
         let expected = searches.map { search in
             var fresh = LoomBrowserSearch()
             return results(search, &fresh)
         }
-        LoomCompletionIndex.beginSession()
-        defer { LoomCompletionIndex.endSession() }
+        scope = LoomCompletionScope()
         var state = LoomBrowserSearch()
         XCTAssertEqual(searches.map { results($0, &state) }, expected)
         XCTAssertTrue(results(("miss", .app, "tools"), &state).isEmpty)
         let updated = LoomLibrary(name: "tools", summary: "Tools", functions: [LoomFunction("missing", summary: "New entry")])
-        let data = LoomCompletionData(libraries: [updated])
+        var data = LoomCompletionData(libraries: [updated])
+        data.indexScope = scope
         let found = LoomCompletion.browserSections(source: "", data: data, query: "missing", filter: .libraries, search: &state)
         XCTAssertEqual(found.flatMap(\.items).map(\.qualifiedName), ["tools.missing"])
     }
@@ -115,8 +117,7 @@ final class LibraryBrowserEntryTests: XCTestCase {
         let direct = LoomFunction("next", summary: "New direct entry")
         let replacement = LoomLibrary(name: "sample", summary: "Sample library", functions: [direct])
         var data = LoomCompletionData(libraries: [original], trust: .app)
-        LoomCompletionIndex.beginSession()
-        defer { LoomCompletionIndex.endSession() }
+        data.indexScope = LoomCompletionScope()
 
         let appSections = LoomCompletion.browserSections(source: source, data: data, filter: .libraries)
         XCTAssertEqual(appSections.map(\.items).flatMap { $0 }, original.functions.map { LoomDocCatalog.entry(for: $0, library: original) })

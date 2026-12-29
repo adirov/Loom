@@ -1,5 +1,6 @@
 mod ascii;
 pub use ascii::AsciiStyle;
+pub(super) use ascii::AsciiNode;
 mod deformed_mesh;
 mod geometry;
 pub(crate) mod gloss;
@@ -190,6 +191,9 @@ impl<'a> Record<'a> {
         spec
     }
     fn color(self, value: Option<Value>, fallback: u32) -> u32 {
+        self.packed(value, fallback, 0)
+    }
+    fn packed(self, value: Option<Value>, fallback: u32, clear: u32) -> u32 {
         let Some(value) = value else { return fallback };
         let rgb = if let Value::String(id) = value {
             let Ok(name) = self.values.string(id) else {
@@ -197,7 +201,7 @@ impl<'a> Record<'a> {
             };
             let name = name.strip_prefix('#').unwrap_or(name);
             match name {
-                "clear" => return 0,
+                "clear" => return clear,
                 "white" => 0xffffff,
                 "black" => 0,
                 "red" => 0xe5484d,
@@ -336,7 +340,9 @@ impl DocumentScene {
         (blur > 0. && (focus > band || focus + band < 1.)).then_some([focus, band, blur, scale])
     }
 
-    pub fn supports_native(session: &Session<'_>) -> bool {
+    pub fn supports_native(session: &Session<'_>, supports_ascii: bool) -> bool {
+        let mut ascii = false;
+        let mut models = false;
         let mut count = 0;
         let mut glyphs = 0;
         let mut linear = false;
@@ -347,7 +353,8 @@ impl DocumentScene {
                 let r = Record::new(session.values(), config);
                 count += 1;
                 linear |= r.boolean("linear", false);
-                if count > Driver::MAX_SCENES || r.ascii_style().is_some() {
+                ascii |= r.ascii_style().is_some();
+                if count > Driver::MAX_SCENES || (ascii && !supports_ascii) {
                     return false;
                 }
             }
@@ -364,6 +371,7 @@ impl DocumentScene {
                     }
                 }
                 Some("model") => {
+                    models = true;
                     if ["material", "mix", "locomotion", "events", "part", "lookAt", "ik", "spring"]
                         .iter().any(|k| node.get(k).is_some()) {
                         return false;
@@ -374,6 +382,7 @@ impl DocumentScene {
             }
         }
         count > 0 && glyphs <= 128 && (!linear || glyphs == 0)
+            && (!ascii || (!models && !linear && glyphs == 0))
     }
 
     pub fn visit_files(session: &Session<'_>, mut request: impl FnMut(&str, bool)) {
@@ -645,7 +654,7 @@ impl DocumentScene {
         } else {
             self.driver.scene.bodies().specs.remove(&element.key);
         }
-        if let style @ 1.. = r.ascii_node() {
+        if let Some(style) = r.ascii_node() {
             self.driver.ascii_nodes.insert(element.key, style);
         } else {
             self.driver.ascii_nodes.remove(&element.key);

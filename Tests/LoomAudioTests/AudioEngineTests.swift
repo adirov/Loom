@@ -425,7 +425,7 @@ final class AudioEngineTests: XCTestCase {
         XCTAssertEqual(session.musicVolumes, [1, 0])
         XCTAssertEqual(session.currentMusic, "a")
         session.playMusic(a, fade: 1)
-        XCTAssertNil(session.musicFade)
+        XCTAssertFalse(session.music.fading)
         session.playMusic(b, fade: 1)
         XCTAssertEqual(session.currentMusic, "b")
         _ = render(0.5)

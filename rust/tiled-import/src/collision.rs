@@ -134,7 +134,7 @@ fn polygons(points: Vec<Point>, transform: impl Fn(Point) -> Point) -> Result<Ve
         ring.reverse()
     }
     let mut pieces = Vec::new();
-    while !convex(&ring) {
+    while ring.len() >= 3 && !convex(&ring) {
         let n = ring.len();
         let i = (0..n)
             .find(|&i| ear(&ring, i))
@@ -143,7 +143,9 @@ fn polygons(points: Vec<Point>, transform: impl Fn(Point) -> Point) -> Result<Ve
         ring.remove(i);
         ring = simplify(ring);
     }
-    pieces.push(ring);
+    if ring.len() >= 3 {
+        pieces.push(ring);
+    }
     let mut result = Vec::new();
     while let Some(mut piece) = pieces.pop() {
         let mut index = 0;

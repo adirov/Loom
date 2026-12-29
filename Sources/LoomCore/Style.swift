@@ -410,7 +410,7 @@ struct Rare: StylePart {
 
 struct RareFx: StylePart {
     var contentTransition: String = ""
-    var keepsText = false
+    var textTransitionFlags: UInt8 = 0
     var gradient: Value = .null
     var shadowStyle: Value = .null
     var blur: CGFloat = 0
@@ -743,8 +743,8 @@ struct RareLayout: StylePart {
     public var linear: Value { get { self[dynamicMember: \RareControl.linear] } set { self[dynamicMember: \RareControl.linear] = newValue } }
     public var playback: Value { get { self[dynamicMember: \RareControl.playback] } set { self[dynamicMember: \RareControl.playback] = newValue } }
 
-    public var morphsText: Bool { rare?.v.fx?.v.contentTransition == "textMorph" }
-    public var keepsShownText: Bool { rare?.v.fx?.v.keepsText == true }
+    public var morphsText: Bool { (rare?.v.fx?.v.textTransitionFlags ?? 0) & 2 != 0 }
+    public var keepsShownText: Bool { (rare?.v.fx?.v.textTransitionFlags ?? 0) & 1 != 0 }
     public var motionCurve: LoomCurve? { self[dynamicMember: \Rare.animation] > 0 ? self[dynamicMember: \RareMotion.animationCurve] : nil }
     public var pushesContent: Bool {
         guard let f = rare?.v.fx, !f.v.contentTransition.isEmpty else { return false }
@@ -978,9 +978,9 @@ struct RareLayout: StylePart {
             let (duration, curve) = LoomCurve.parse(v)
             self.colorCurve = duration > 0 ? (curve ?? LoomCurve(kind: .timing("default"), duration: duration, delay: 0)) : nil
         case .contentTransition:
-            let name = v.text
-            if !name.isEmpty || !self.contentTransition.isEmpty { self.contentTransition = name }
-            self.keepsText = name.isEmpty || name == "textMorph"
+            let name = v.text, fx = ownFx()
+            fx.v.contentTransition = name
+            fx.v.textTransitionFlags = choice(key, name)
         case .placeholderLines: self.placeholderLines = Style.count(key, v)
         case .rich: self.rich = v
         case .blobs: self.blobs = v
@@ -1053,7 +1053,7 @@ struct RareLayout: StylePart {
         case .pixelSnap: self.fractionalFrame = v == .bool(false)
         case .layoutDirection:
             self.layoutDirection = choice(key, v.text)
-        case .flipsForRightToLeft: self.flipsForRightToLeft = v == .null ? false : v.isTruthy
+        case .flipsForRightToLeft: self.flipsForRightToLeft = v.isTruthy
         case .backdrop: self.backdrop = v
         case .stroke: self.stroke = v
         case .dash: self.dash = v
@@ -1071,7 +1071,7 @@ struct RareLayout: StylePart {
             }
         case .maskContent: self.maskContent = v.isTruthy
         case .preventsCapture: self.preventsCapture = v.isTruthy
-        case .backface: self.hidesBackface = v == .null ? false : !v.isTruthy
+        case .backface: self.hidesBackface = loom_style_toggle(key.rawValue, v.isNull, v.isTruthy)
         case .cube: self.cube = v
         case .compact: self.compact = v.isTruthy
         case .overlapping: self.overlapping = v.isTruthy
@@ -1094,7 +1094,7 @@ struct RareLayout: StylePart {
             }
         case .pager: self.pager = v.isTruthy
         case .elastic: elastic = LoomElastic(v)
-        case .position: self.position = v == .null ? nil : v.asDouble.flatMap { $0.isFinite ? $0 : nil }
+        case .position: self.position = v.asFiniteDouble
         case .lineWidth: self.lineWidth = v.asCoordinate
         case .knob: self.knob = Style.dimension(Style.scalar(key, v))
         case .origin: self.origin = Style.finite(v).map { Double($0) }
@@ -1124,38 +1124,43 @@ struct RareLayout: StylePart {
             self.badge = l.count == 4 ? CGRect(x: l[0], y: l[1], width: l[2], height: l[3]) : nil
         case .ceilShares: self.ceilShares = v.isTruthy
         case .aboveNatives:
-            if case let .record(r) = v {
-                self.aboveNatives = r["value"]?.isTruthy ?? true
-                self.aboveNativesInScroll = self.aboveNatives && (r["inScroll"]?.isTruthy ?? false)
-            } else {
-                self.aboveNatives = v.isTruthy
-                if self.aboveNativesInScroll { self.aboveNativesInScroll = false }
+            let flags: UInt8
+            if case let .record(r) = v { flags = loom_style_layers(r["value"]?.isTruthy ?? true, r["inScroll"]?.isTruthy ?? false) }
+            else { flags = loom_style_layers(v.isTruthy, false) }
+            if flags != 0 || rare != nil {
+                let storage = ownRare()
+                storage.v.aboveNatives = flags & 1 != 0
+                storage.v.aboveNativesInScroll = flags & 2 != 0
             }
         case .belowNatives: self.belowNatives = v.isTruthy
-        case .scrollIndicators: self.scrollIndicators = v == .null || v.isTruthy
+        case .scrollIndicators: self.scrollIndicators = loom_style_toggle(key.rawValue, v.isNull, v.isTruthy)
         case .bendsBottom: self.bendsBottom = v.isTruthy
         case .yieldsToControls: self.yieldsToControls = v.isTruthy
-        case .takesFocus: self.declinesFocus = v != .null && !v.isTruthy
+        case .takesFocus: self.declinesFocus = loom_style_toggle(key.rawValue, v.isNull, v.isTruthy)
         case .dragThreshold: self.dragThreshold = Style.dimension(Style.scalar(key, v))
         case .longPressDelay: self.longPressDelay = Style.dimension(Style.scalar(key, v)).map { Double($0) }
-        case .focusable: self.skipsTab = v != .null && !v.isTruthy
+        case .focusable: self.skipsTab = loom_style_toggle(key.rawValue, v.isNull, v.isTruthy)
         case .busy: if v.isTruthy || self.busy { self.busy = v.isTruthy }
         case .hitThrough: self.hitThrough = v.isTruthy
         case .grayscale: if v.isTruthy || self.linearGray { self.linearGray = v.isTruthy }
         case .greyTint: if v.isTruthy || self.greyTint { self.greyTint = v.isTruthy }
         case .caretColor: if v != .null || self.caretColor != nil { self.caretColor = ColorRef(v) }
         case .morphRadius:
-            let next: Value
+            let radius: Double
             switch v {
-            case .null: next = .bool(true)
-            case .int, .double: next = .double(max(0, v.asDouble ?? 0))
-            default: next = .bool(v.isTruthy)
+            case .int(let n): radius = loom_style_radius(true, Double(n), false, false)
+            case .double(let n): radius = loom_style_radius(true, n, false, false)
+            default: radius = loom_style_radius(false, 0, v.isNull, v.isTruthy)
             }
-            if next != .bool(false) || self.morphRadius != .null { self.morphRadius = next == .bool(false) ? .null : next }
-        case .windowPointerPress: if v == .null || v.isTruthy || self.windowPointerPress { self.windowPointerPress = v == .null || v.isTruthy }
+            if radius.isNaN { self.morphRadius = .bool(true) }
+            else if radius >= 0 { self.morphRadius = .double(radius) }
+            else if !self.morphRadius.isNull { self.morphRadius = .null }
+        case .windowPointerPress:
+            let enabled = loom_style_toggle(key.rawValue, v.isNull, v.isTruthy)
+            if enabled || self.windowPointerPress { self.windowPointerPress = enabled }
         case .renderingMode: self.originalColors = choice(key, v.asString ?? "") != 0
         case .holdsFirst:
-            let holds = v == .null || v.isTruthy
+            let holds = loom_style_toggle(key.rawValue, v.isNull, v.isTruthy)
             if holds || self.holdsFirst { self.holdsFirst = holds }
         case .hitShape: self.roundHit = choice(key, v.asString ?? "") != 0
         case .alignsOverflow: self.alignsOverflow = v.isTruthy

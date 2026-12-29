@@ -27,5 +27,5 @@
     }
   ],
   "name" : "effects",
-  "summary" : "One-shot overlay effects drawn above the document and its native views, public: an animation played once at an element, and a parabolic flight of a picture from one place to an element. Names go to the host's overlay effect factory (LoomView.overlayEffects); without a factory, or for a name it doesn't know, nothing is drawn and the completion event still arrives. Overlays never take clicks."
+  "summary" : "One-shot overlay effects drawn above the document and its native views, public: an animation played once at an element, and a parabolic flight of a picture from one place to an element. A name of the form frames:KEY:loop|once|still is drawn by the engine itself from the frame source (LoomFrames.source), the same on every platform, and the host is not asked: once ends with its last frame, loop and still end only by duration, so a played effect is usually written frames:KEY:once; a frames: name without one of the three modes, or with a key the source doesn't know, draws nothing and the completion event still arrives. Other names go to the host's overlay effect factory (LoomView.overlayEffects); without a factory, or for a name it doesn't know, nothing is drawn and the completion event still arrives. Overlays never take clicks."
 }

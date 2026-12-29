@@ -238,6 +238,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
     private var fieldLayers: [ObjectIdentifier: FieldLayer] = [:]
     var inputsChanged = false
     func inputLayer(_ e: Element) -> FieldLayer? { fieldLayers[ObjectIdentifier(e)] }
+    func isBusy(_ field: Element) -> Bool? { (inputLayer(field)?.editor?.asList?.last).flatMap { observe([.string("isBusy"), $0]) }?.firstFlag }
     func hostedInput(for e: Element) -> Element? {
         guard NodeKind.pageEditors.contains(e.kind), !fieldLayers.isEmpty else { return nil }
         return inputLayer(e)?.owner ?? fieldLayers.values.first { $0.owner?.kind == e.kind && $0.owner?.node == e.node && $0.owner?.locals.elementsEqual(e.locals) == true }?.owner

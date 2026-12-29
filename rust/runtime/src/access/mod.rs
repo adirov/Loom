@@ -12,8 +12,8 @@ mod time_fields;
 mod tokens;
 mod told;
 
-pub(crate) use actions::{holds, is_movable, list_and_row, moving, perform, turn, waits};
-pub use actions::{OfferedAction, identified_actions, offered_actions, visit_actions};
+pub(crate) use actions::{holds, is_movable, list_and_row, moving, perform, turn};
+pub use actions::{OfferedAction, identified_actions, offered_actions, visit_actions, waits};
 pub use allowed::{Allowed, allowed};
 pub use code_cells::{CodeCell, CodeCells, code_cells};
 pub(crate) use fields::{has_secret_name, is_secret};

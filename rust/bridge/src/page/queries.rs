@@ -980,6 +980,10 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 w.value(session.values(), value, 0)?;
             }
         }
+        [Input::Text("isBusy"), Input::Int(field)] => {
+            let at = instance(page, field)?;
+            w.put(&[loom_runtime::access::waits(page.snapshot().ok()?.session, at).ok()?.into()])?;
+        }
         [Input::Text("wheelAxis")] => {
             use loom_runtime::controls::wheel::Axis;
             w.string(match page.wheel_axis()? {
@@ -1614,11 +1618,6 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 page.turn_switch(id, side).ok()?;
             }
             w.byte(page.switch_side(id)?.into())?;
-        }
-        [Input::Text("hostLayers"), Input::List(layers)] => {
-            let layers = super::host_layers::read(page, layers)?;
-            page.take_host_layers(layers);
-            w.byte(1)?;
         }
         [Input::Text("watchRow"), way] => {
             let id = row_ways::rows(page, &[way])?.pop()??;
@@ -3222,7 +3221,7 @@ fn write_tree(
     append: impl Fn(&super::Session<'_>, u32, &mut Vec<u8>) -> Option<()>,
 ) -> Option<()> {
     let tree = &layout.layout.tree;
-    let mut lists = Map::default();
+    let mut written = Map::default();
     for (index, item) in session.instances().iter().enumerate().skip(at as usize) {
         if index as u32 != at && item.parent.is_none_or(|parent| parent < at) {
             break;
@@ -3236,7 +3235,7 @@ fn write_tree(
         write_page_frame(item, node, false, w)?;
         let start = w.0.len();
         w.u32(0)?;
-        write_locals(session, index as u32, w, Some(&mut lists))?;
+        write_locals(session, index as u32, w, Some(&mut written))?;
         append(session, index as u32, &mut w.0)?;
         close_record(&mut w.0, start)?;
     }
@@ -3250,19 +3249,24 @@ pub(super) fn write_target(session: &loom_runtime::session::Session<'_>, at: u32
 
 fn write_locals(
     session: &super::Session<'_>, at: u32, w: &mut Writer,
-    mut lists: Option<&mut Map<(u32, u32), usize>>,
+    mut written: Option<&mut Map<(bool, u32, u32), usize>>,
 ) -> Option<()> {
+    use loom_runtime::model::Value;
     let locals = session.instance_locals(at)?;
     w.count(locals.len())?;
     for &value in locals {
-        if let (Some(lists), loom_runtime::model::Value::List(range)) = (&mut lists, value) {
-            let key = (range.start, range.count);
-            if let Some(&index) = lists.get(&key) {
+        let key = match value {
+            Value::List(range) => Some((false, range.start, range.count)),
+            Value::Record(id) => Some((true, id, 0)),
+            _ => None,
+        };
+        if let (Some(written), Some(key)) = (&mut written, key) {
+            if let Some(&index) = written.get(&key) {
                 w.byte(255)?;
                 w.count(index)?;
                 continue;
             }
-            lists.insert(key, lists.len());
+            written.insert(key, written.len());
         }
         w.value(session.values(), value, 0)?;
     }
@@ -3822,6 +3826,35 @@ VStack {
             assert_eq!(field[..4], node.to_le_bytes());
             assert_ne!(field[4..8], [0; 4]);
         }
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn a_field_is_busy_with_everything_around_it() {
+        let id = test_page(r#"VStack {
+            VStack { CodeField(count: 4) }.busy(true)
+            KeyEntry(text: "1").busy(true)
+            VStack { TimePicker(time: 600) }.busy(false)
+        }"#);
+        let order = query(id, &[Input::Text("fieldOrder")]).unwrap();
+        let busy = |field| query(id, &[Input::Text("isBusy"), Input::Int(field)]);
+        let fields: Vec<_> = order.chunks(8).map(|field| busy(i64::from_le_bytes(field.try_into().unwrap())).unwrap()).collect();
+        assert_eq!(fields, [[1], [1], [0]]);
+        assert!(busy(-1).is_none());
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn the_rows_of_a_record_share_one_copy_of_it_in_the_tree() {
+        let items = (0..200).map(|i| format!(r#"["id": "{i}", "width": {i}]"#)).collect::<Vec<_>>().join(", ");
+        let id = test_page(&format!(r#"state groups = [["id": "a", "mark": "shared group", "items": [{items}]]]
+VStack {{
+    for group in groups key group.id {{
+        for item in group.items key item.id {{ ZStack {{ Rect().frame(width: item.width, height: 2) }} }}
+    }}
+}}"#));
+        let tree = query(id, &[Input::Text("elements"), Input::Null]).unwrap();
+        assert_eq!(tree.windows(12).filter(|part| part == b"shared group").count(), 2, "once in the list and once for all of its rows");
         assert!(crate::free(id));
     }
 

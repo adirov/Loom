@@ -16,7 +16,7 @@ final class GlassWarmUpTests: XCTestCase {
 
     func testWarmsEachDeviceOnceWithTheEncodedProgramOffMain() throws {
         let warmUp = LoomGlassWarmUp()
-        let bytes = Data(try XCTUnwrap(GlassProgramWarmup.program().encoded()))
+        let bytes = Data(try XCTUnwrap(GlassProgramWarmup.encoded()))
         for (registryID, expected) in [(UInt64(1), true), (1, false), (2, true)] {
             check(warmUp, result: expected) {
                 XCTAssertFalse(Thread.isMainThread)

@@ -31,30 +31,40 @@ impl Voice {
                 .find(|p| p.key == key && p.action.is_none())
                 .map(|p| p.value)
         };
-        let number = |v| values.double(v).filter(|n| n.is_finite());
-        let mut ranges = [[0., 0.], [0.7, 0.8], [0.8, 0.9]];
+        let number = |v| values.double(v).unwrap_or(f64::NAN);
+        let mut ranges = [[f64::NAN; 2]; 3];
         if let Some(Value::List(items)) = property(158)
             && items.count == 3
         {
             for (slot, pair) in ranges.iter_mut().zip(values.list(items)?) {
                 if let Value::List(parts) = *pair {
-                    let parts = values.list(parts)?;
-                    let low = parts.first().copied().and_then(number);
-                    let high = parts.get(1).copied().and_then(number);
-                    *slot = [low.unwrap_or(slot[0]), high.or(low).unwrap_or(slot[1])];
+                    for (dst, &v) in slot.iter_mut().zip(values.list(parts)?) {
+                        *dst = number(v);
+                    }
                 }
             }
         }
-        let limit = property(32)
-            .and_then(number)
-            .filter(|v| *v > 0.)
-            .unwrap_or(1.);
-        let level = (property(30).and_then(number).unwrap_or(0.) / limit).clamp(0., 1.);
-        Ok(Self {
+        Ok(Self::new(
+            property(30).map_or(0., number),
+            property(32).map_or(1., number),
+            property(143).map_or(Ok(true), |v| values.truth(v))?,
             ranges,
-            level,
-            animated: property(143).map_or(Ok(true), |v| values.truth(v))?,
-        })
+        ))
+    }
+
+    fn new(level: f64, limit: f64, animated: bool, ranges: [Point; 3]) -> Self {
+        let finite = |x: f64| x.is_finite().then_some(x);
+        let limit = finite(limit).filter(|v| *v > 0.).unwrap_or(1.);
+        let mut scales = [[0., 0.], [0.7, 0.8], [0.8, 0.9]];
+        for (slot, [low, high]) in scales.iter_mut().zip(ranges) {
+            let low = finite(low);
+            *slot = [low.unwrap_or(slot[0]), finite(high).or(low).unwrap_or(slot[1])];
+        }
+        Self {
+            ranges: scales,
+            level: (finite(level).unwrap_or(0.) / limit).clamp(0., 1.),
+            animated,
+        }
     }
 }
 
@@ -219,8 +229,7 @@ impl Motion {
                 }
             }),
             spring: self.spring.filter(|start| start.is_finite()).map(|start| {
-                let curve = self.curve();
-                (start, curve, self.spread(start + curve.duration))
+                (start, self.curve(), self.spread(1.))
             }),
         })
     }
@@ -243,10 +252,7 @@ impl Motion {
         )
     }
 
-    fn spread(&self, time: f64) -> f64 {
-        let Some(start) = self.spring else { return 1. };
-        let curve = self.curve();
-        let t = if time >= start + curve.duration { 1. } else { curve.progress(time - start) };
+    fn spread(&self, t: f64) -> f64 {
         if self.moving {
             mix(0.1, 1., t)
         } else {
@@ -316,7 +322,7 @@ impl Motion {
             }
         }
         let level = if still { 0. } else { self.level(now) };
-        let spread = self.spread(now);
+        let spread = self.spring.map_or(1., |start| self.spread(self.curve().progress(now - start)));
         let delta = (self.value - self.target).abs();
         let settling = moves
             && delta > 0.0005
@@ -349,14 +355,42 @@ impl Motion {
     }
 }
 
-pub(super) struct Sample {
+pub struct Sample {
     shapes: [Option<(f64, Option<Points>)>; 3],
     moving: bool,
 }
 
+impl VoicePlayback {
+    pub fn sampler(serial: u64) -> impl FnMut(f64, Point, f64, f64, bool, bool, [Point; 3]) -> Sample {
+        let mut motion = Motion::new(serial);
+        move |time, [width, height], level, limit, animated, still, ranges| {
+            let frame = Frame { width, height, ..Frame::default() };
+            motion.sample(Voice::new(level, limit, animated, ranges), frame, time, still)
+        }
+    }
+
+    pub fn outline(points: &[Point], emit: impl FnMut(Point, Point, Point)) {
+        curves(points, emit)
+    }
+}
+
 impl Sample {
+    pub fn wake(&self) -> f64 {
+        if self.moving { FRAME } else { 0. }
+    }
+
+    pub fn circle(&self) -> f64 {
+        self.shapes[CIRCLE].map_or(0., |(scale, _)| scale)
+    }
+
+    pub fn wave(&self, index: usize, emit: impl FnMut(Point, Point, Point)) -> Option<(f64, f64)> {
+        let (scale, points) = self.path(index)?;
+        curves(&points, emit);
+        Some((scale, band_color([1.; 4], index)[3]))
+    }
+
     fn path(&self, layer: usize) -> Option<(f64, Points)> {
-        let (scale, points) = self.shapes[layer]?;
+        let (scale, points) = (*self.shapes.get(layer)?)?;
         Some((scale, points?)).filter(|_| scale.is_finite() && scale > 0. && scale <= 1e6)
     }
 
@@ -409,36 +443,45 @@ impl Sample {
 }
 
 fn outline(points: &Points, scale: f64, frame: Frame, tracer: &mut Tracer<'_>) {
-    let angle = TAU / 8.;
-    let smooth = (4. / 3.) * (angle / 4.).tan() / (angle / 2.).sin() / 2.;
     let place = |p: Point| {
         [
             frame.width * 0.5 + p[0] * scale,
             frame.height * 0.5 + p[1] * scale,
         ]
     };
+    tracer.start(place(points[0]));
+    curves(points, |a, b, end| tracer.curve(place(a), place(b), place(end)));
+    tracer.close();
+}
+
+fn curves(points: &[Point], mut emit: impl FnMut(Point, Point, Point)) {
+    let n = points.len();
+    if n == 0 {
+        return;
+    }
+    let angle = TAU / 8.;
+    let smooth = (4. / 3.) * (angle / 4.).tan() / (angle / 2.).sin() / 2.;
     let controls = |i: usize| {
-        let prev = points[(i + 7) % 8];
+        let prev = points[if i == 0 { n - 1 } else { i - 1 }];
         let p = points[i];
-        let next = points[(i + 1) % 8];
+        let next = points[if i + 1 == n { 0 } else { i + 1 }];
         let raw = (prev[1] - next[1]).atan2(next[0] - prev[0]);
         let a = if raw < 0. { -raw } else { TAU - raw };
         let handle = |q: Point, angle: f64| {
             let dx = q[0] - p[0];
             let dy = q[1] - p[1];
             let len = smooth * (dx * dx + dy * dy).sqrt();
-            place([p[0] + len * angle.cos(), p[1] + len * angle.sin()])
+            [p[0] + len * angle.cos(), p[1] + len * angle.sin()]
         };
         (handle(prev, a + PI), handle(next, a))
     };
-    tracer.start(place(points[0]));
     let (first, mut out) = controls(0);
-    for i in 1..=8 {
-        let (end, after) = if i == 8 { (first, out) } else { controls(i) };
-        tracer.curve(out, end, place(points[i % 8]));
+    for (i, &point) in points.iter().enumerate().skip(1) {
+        let (end, after) = controls(i);
+        emit(out, end, point);
         out = after;
     }
-    tracer.close();
+    emit(out, first, points[0]);
 }
 
 #[cfg(test)]
@@ -478,6 +521,23 @@ mod tests {
         };
         assert!(model.sample(off, FRAME64, 0.6, false).moving);
         assert!(!model.sample(off, FRAME64, 1.3, false).moving);
+    }
+
+    #[test]
+    fn voice_blob_samples_elapsed_time_near_the_last_spring_tick() {
+        let mut model = Motion::new(1);
+        let voice = Voice { level: 0., ..voice() };
+        model.sample(voice, FRAME64, 0., false);
+        let off = Voice { animated: false, ..voice };
+        model.sample(off, FRAME64, 5., false);
+        let boundary = 336. / 60.;
+        let progress = model.curve().progress(boundary - 5.);
+        assert!(progress < 1.);
+        let wave = model.sample(off, FRAME64, boundary, false).shapes[0].unwrap();
+        assert_eq!(wave.0, 0.8 * mix(1., 0.1, progress));
+        let rest = model.sample(off, FRAME64, boundary + FRAME, false);
+        assert_eq!(rest.shapes[0].unwrap().0, 0.8 * mix(1., 0.1, 1.));
+        assert!(!rest.moving);
     }
 
     #[test]

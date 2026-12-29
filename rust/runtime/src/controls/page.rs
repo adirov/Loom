@@ -285,12 +285,18 @@ fn read_glass_radius(values: Values<'_>, value: Value) -> Result<Option<f64>> {
     Ok(is_glass.then(|| radius.or(corner_radius).unwrap_or(16.0)))
 }
 
+pub fn resolve_radius(number: Option<f64>, automatic: bool) -> Option<MorphRadius> {
+    match number {
+        Some(value) => Some(MorphRadius::Fixed(super::swift_max(0., value))),
+        None => automatic.then_some(MorphRadius::Auto),
+    }
+}
+
 fn read_morph_radius(values: Values<'_>, value: Value) -> Result<Option<MorphRadius>> {
     Ok(match value {
-        Value::Null => Some(MorphRadius::Auto),
-        Value::Int(i) => Some(MorphRadius::Fixed(super::swift_max(0.0, i as f64))),
-        Value::Double(d) => Some(MorphRadius::Fixed(super::swift_max(0.0, d))),
-        other => values.truth(other)?.then_some(MorphRadius::Auto),
+        Value::Int(i) => resolve_radius(Some(i as f64), false),
+        Value::Double(d) => resolve_radius(Some(d), false),
+        other => resolve_radius(None, other == Value::Null || values.truth(other)?),
     })
 }
 

@@ -188,7 +188,6 @@ impl NativePage {
             if slot.source.is_empty()
                 || snapshot.display.drawing().is_some_and(|s| !s.presents(snapshot.layout, layer.element))
                 || bound(&slot.source, snapshot.layout.identity(layer.element).0)
-                || snapshot.layout.host_layers(layer.element).is_some()
                 || frame.width == 0.
                 || frame.height == 0.
             {
@@ -345,6 +344,22 @@ impl NativePage {
         Ok(())
     }
 
+    fn play_effects(players: &mut resources::MediaPlayers, drawn: &mut Vec<super::Picture>, snapshot: &Snapshot<'_, '_>) {
+        let scale = f64::from(snapshot.layout.layout.scale);
+        for effect in snapshot.effects {
+            let pixels = |side: f64| (side * scale).round().clamp(1., 8192.) as u32;
+            let (image, has_ended, has_failed) = players.effect_picture(effect.number, &effect.name, [pixels(effect.plan.frame.width), pixels(effect.plan.frame.height)]);
+            if has_ended || has_failed {
+                loom_bridge::effect_seen(effect.number, has_ended, has_failed);
+            }
+            let frame = effect.frame_at(snapshot.seconds);
+            let picture = super::Picture { handle: image.id, time: 0., shape: super::BoxShape { frame, radii: [0.; 4], smooth: false }, image: frame, tint: None, opacity: 1., grows: 0. };
+            if image.id != 0 && picture.valid() {
+                drawn.push(picture);
+            }
+        }
+    }
+
     fn play_reels(
         mounted: &[desktop_text::InlineMedia],
         players: &mut resources::MediaPlayers,
@@ -420,6 +435,7 @@ impl NativePage {
         let visible = protection::snapshot(snapshot, self.public.as_ref());
         Self::prepare_slots(&mut self.slots, &mut self.slot_samplings, &mut self.exits, &mut self.resources.departing_pictures, &mut self.resources.departing_before, &mut self.pictures, &mut self.players, &visible, |_| Ok(()), |name, id| self.attached.contains(&id) || bound(name))
             .map_err(|_| Error::Resource)?;
+        Self::play_effects(&mut self.players, &mut self.resources.departing_pictures, &visible);
         Self::play_reels(&self.media, &mut self.players, &mut self.resources.text, &visible);
         Ok(())
     }
@@ -462,6 +478,7 @@ impl NativePage {
             return Err("protected capture".into());
         }
         Self::prepare_slots(&mut self.slots, &mut self.slot_samplings, &mut self.exits, &mut self.resources.departing_pictures, &mut self.resources.departing_before, &mut self.pictures, &mut self.players, snapshot, missing, |_, _| false)?;
+        Self::play_effects(&mut self.players, &mut self.resources.departing_pictures, snapshot);
         Self::play_reels(&self.media, &mut self.players, &mut self.resources.text, snapshot);
         self.prepare_overlays(snapshot).map_err(|error| format!("menus and tooltip: {error:?}"))?;
         Ok(self.resources.scene(
@@ -608,8 +625,6 @@ impl NativePage {
                 .begin(snapshot.session_id, &mut self.resources.token_fields);
             self.counters.begin(snapshot.session_id);
             desktop_steps::prepare(&mut self.resources.steps, &mut self.blocks, &mut self.paragraphs, &mut self.counters, &self.resources.images, snapshot).map_err(|e| ("step labels".into(), e))?;
-            loom_render::step_fills::StepFills::prepare_host_layers(&mut self.resources.steps, snapshot)
-                .map_err(|e| ("layers of the app".into(), e))?;
             if strict {
                 loom_render::step_fills::StepFills::prepare_segments(
                     &mut self.resources.steps,
@@ -1654,7 +1669,6 @@ impl DesktopPage {
                     dust.push((layer.instance, layer_dust));
                 } else if layer.opacity > 0.
                     && !slot.source.is_empty()
-                    && snapshot.layout.host_layers(layer.element).is_none()
                     && self
                         .root
                         .slots
@@ -1999,7 +2013,6 @@ fn borrow_children(
                     Err(error) => NativePage::hide_child(&mut page.reported, &snapshot, layer.instance, error),
                 }
             } else if !slot.source.is_empty()
-                && snapshot.layout.host_layers(layer.element).is_none()
                 && page
                     .slots
                     .binary_search_by_key(&layer.instance, |p| p.0)
@@ -2204,6 +2217,23 @@ mod tests {
         let scene = pages.last().unwrap().presenter.scene.as_ref().unwrap();
         assert!(scene.has_parts() && scene.arcs().is_empty());
         assert!(pages.wait(handle, time).is_finite());
+        assert!(loom_bridge::loom_bridge_free(handle));
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn a_running_effect_is_left_out_of_the_public_scene_of_a_protected_page() {
+        use crate::desktop::window::tests::open_page;
+        use loom_render::runtime::effects::{Options, Plan, Running};
+        let _guard = exclusive();
+        let handle = open_page("4c4f4f4d0400030007236666303030300723303066663030000000000004110003110005010a00033c0b00033c00020001a400020100110003110005020a00033c0b00033c000100000201020300000700", 1., false, false);
+        let plan = Plan::play(loom_render::Frame { x: 0., y: 0., width: 60., height: 60. }, &Options::default(), false).unwrap();
+        let running = [Running::new(1 << 63 | 9, "frames:fx:loop", plan, 0.)];
+        loom_bridge::with_page_snapshot(handle, |s| {
+            let own = Snapshot { effects: &running, ..s };
+            assert_eq!(protection::snapshot(&own, None).effects.len(), 1);
+            assert!(protection::snapshot(&own, Some(own.display)).effects.is_empty());
+        }).unwrap();
         assert!(loom_bridge::loom_bridge_free(handle));
     }
 

@@ -25,10 +25,11 @@ pub struct Driver {
     pose_changes: Vec<(Id, Bounds)>,
     pub scene: Scene,
     pub(crate) ascii: Option<AsciiStyle>,
-    pub(crate) ascii_nodes: std::collections::HashMap<u64, u8>,
+    pub(crate) ascii_nodes: std::collections::HashMap<u64, document::AsciiNode>,
     pub(crate) deformables: document::soft_scene::Deformables,
     pub(crate) materials: std::collections::HashMap<u64, document::material::MaterialProgram>,
     pub glyphs_available: bool,
+    pub native_surface: bool,
     pub glyph_mask: Option<GlyphMask>,
     pub(crate) glyphs: Vec<char>,
     pub(crate) grass: document::glyphs::Grass,
@@ -75,6 +76,8 @@ pub struct Frame<'a> {
 pub struct AsciiFrame<'a> {
     pub style: &'a AsciiStyle,
     pub grid: loom_ascii_3d::Grid,
+    pub rects: Vec<[f32; 4]>,
+    pub level: usize,
     pub fog: u32,
 }
 
@@ -109,6 +112,7 @@ impl Driver {
             ascii: None,
             ascii_nodes: Default::default(),
             glyphs_available: true,
+            native_surface: false,
             glyph_mask: None,
             glyphs: Vec::new(),
             grass: Default::default(),
@@ -387,7 +391,7 @@ impl Driver {
         }
         let ascii_moves = picture.view.ascii && self.ascii.as_ref().is_some_and(|style| {
             style.config.animates_without_nodes()
-                || (style.config.animate && self.ascii_nodes.values().any(|n| matches!(n, 1 | 2)))
+                || (style.config.animate && self.ascii_nodes.values().any(|n| matches!(n.style, 1 | 2)))
         });
         let animated_letters = !picture.view.linear && !picture.view.ascii && picture.detail.glyphs.iter().any(|g| g.live.rate > 0.);
         let lively = animating
@@ -412,17 +416,39 @@ impl Driver {
             let target = self.raster_size?;
             let scale = (target[0] as f32 / size[0]).min(target[1] as f32 / size[1]);
             let shadow = if picture.view.light.projection.is_some() { 4 << 20 } else { 0 };
-            let budget = self.trust.limits().texture_bytes.checked_sub(shadow)?
-                .checked_sub(target[0].checked_mul(target[1])?.checked_mul(4)?)?;
-            let grid = loom_ascii_3d::Grid::desktop(target, scale, &style.config, budget)?;
-            picture.view.view_proj = multiply(grid.projection(target), picture.view.view_proj);
+            let available = self.trust.limits().texture_bytes.checked_sub(shadow)?;
+            let frame = target[0].checked_mul(target[1])?.checked_mul(4)?;
+            let grid = if self.native_surface {
+                let budget = available.saturating_sub(frame.checked_mul(3)?).max(1 << 20);
+                loom_ascii_3d::Grid::surface(target, scale, &style.config, budget, 14)?
+            } else {
+                loom_ascii_3d::Grid::desktop(target, scale, &style.config, available.checked_sub(frame)?)?
+            };
+            let camera = picture.view.view_proj;
+            picture.view.view_proj = multiply(grid.projection(target), camera);
+            picture.ascii_sets = Default::default();
+            let mut rects = Vec::new();
+            let mut level = 2;
             for (item, slot) in picture.instances.iter_mut().zip(&self.picture.slots) {
-                item.surface.ascii_style = snapshot.at(*slot)
-                    .and_then(|(id, _)| snapshot.key(id))
-                    .and_then(|key| self.ascii_nodes.get(&key).copied())
-                    .unwrap_or_default();
+                let surface = &mut item.surface;
+                surface.ascii_style = 0;
+                surface.ascii_set = 0;
+                if self.ascii_nodes.is_empty() {
+                    continue;
+                }
+                let Some((id, placed)) = snapshot.at(*slot) else { continue };
+                let Some(node) = snapshot.key(id).and_then(|key| self.ascii_nodes.get(&key)) else { continue };
+                surface.ascii_style = node.style;
+                surface.ascii_set = picture.ascii_sets.index_node(node.settings, node.tint);
+                if node.style >= 6 && rects.len() < 32 && placed.shown
+                    && let Some(bounds) = placed.bounds
+                    && let Some(rect) = loom_ascii_3d::Grid::detail_rect(&camera, bounds.lo, bounds.hi)
+                {
+                    rects.push(rect);
+                    level = level.max(node.settings[3] as usize);
+                }
             }
-            Some(AsciiFrame {style, grid, fog: c.fog_color.unwrap_or(c.background)})
+            Some(AsciiFrame { style, grid, rects, level, fog: c.fog_color.unwrap_or(c.background) })
         });
         Frame {
             ascii,

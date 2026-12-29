@@ -76,6 +76,13 @@ fn halving_averages_all_pixels_on_an_odd_edge() {
 fn sampling_matches_individual_pixels_and_swift() {
     let reference =
         std::env::var_os("LOOM_SAMPLING_BYTES").map(|path| std::fs::read(path).unwrap());
+    let mut nearest = 0xcbf29ce484222325u64;
+    let mut stepped = nearest;
+    let record = |word: &mut u64, data: &[u8]| {
+        for &byte in data {
+            *word = (*word ^ u64::from(byte)).wrapping_mul(0x100000001b3);
+        }
+    };
     let mut offset = 0;
     let mut check = |data: &[u8]| {
         if let Some(bytes) = &reference {
@@ -108,10 +115,12 @@ fn sampling_matches_individual_pixels_and_swift() {
                     }
                 }
                 check(&out);
+                record(&mut nearest, &out);
             }
             for step in [Step::Enlarge(2), Step::Halve(1), Step::Halve(3)] {
                 let (out, _) = sample(step, pixels.clone(), [w, h]).unwrap();
                 check(&out);
+                record(&mut stepped, &out);
                 if step != Step::Halve(1) || w <= 1 || h <= 1 {
                     continue;
                 }
@@ -134,6 +143,8 @@ fn sampling_matches_individual_pixels_and_swift() {
             }
         }
     }
+    assert_eq!(nearest, 0xe04859420c161e0d);
+    assert_eq!(stepped, 0xb4af1b283eeb19cd);
     for a in [255u8, 254, 200, 128, 77, 20, 3, 2, 1, 0] {
         let levels: Vec<u8> = (0..=40)
             .step_by(if a == 255 { 1 } else { 8 })
@@ -174,6 +185,7 @@ fn sampling_matches_individual_pixels_and_swift() {
         assert!(pixels == expected, "alpha {a}");
         check(&pixels);
     }
+    assert_eq!(offset, 4_336_624);
     if let Some(bytes) = reference {
         assert_eq!(offset, bytes.len());
     }

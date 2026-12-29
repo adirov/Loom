@@ -164,13 +164,22 @@ public final class GlassProgramBuilder {
         words = GlassProgramWords(frame: frame)
     }
 
-    public var textures: [GlassProgramTexture] { finish()?.textures ?? [] }
-    public var images: [GlassProgramImage] { finish()?.images ?? [] }
-    public var steps: [GlassProgramStep] { finish()?.steps ?? [] }
+    public var steps: [(entry: GlassProgramEntry, target: GlassProgramTarget)] {
+        guard !failed, !words.isEmpty, let bytes = words.build(inspect: true), bytes.count.isMultiple(of: 4) else { return [] }
+        return stride(from: 0, to: bytes.count, by: 4).compactMap { i in
+            guard let entry = GlassProgramEntry(rawValue: UInt32(bytes[i])) else { return nil }
+            switch bytes[i + 1] {
+            case 0: return (entry, .frame)
+            case 1: return (entry, .texture(Int(bytes[i + 2]), mip: Int(bytes[i + 3])))
+            case 2: return (entry, .image)
+            default: return nil
+            }
+        }
+    }
 
-    public func finish() -> GlassProgram? {
+    public func encoded() -> [UInt8]? {
         guard case let .encoded(bytes) = result() else { return nil }
-        return GlassProgram(decoding: bytes)
+        return bytes
     }
 
     func result() -> GlassProgramDrawing.EncodeResult {

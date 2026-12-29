@@ -214,7 +214,7 @@ final class AudioMixerTests: XCTestCase {
             pass(2) { !playing(session).isEmpty }
             session.reapIdle()
             XCTAssertEqual(playing(session), ["shot", "song"])
-            XCTAssertEqual(session.decks[session.deck].began, session.engine.now, accuracy: 0.25)
+            XCTAssertEqual((session.deck == 0 ? session.music.first : session.music.second).began, session.engine.now, accuracy: 0.25)
             pass(2) {
                 session.reapIdle()
                 return playing(session).isEmpty

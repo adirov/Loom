@@ -13,6 +13,7 @@ pub use color::display_byte;
 use color::{Rgb, UNIT};
 pub use config::{Config, Glyphs};
 pub use grid::Grid;
+pub use uniforms::oklab;
 pub use image::{Composer, Image, Masks};
 
 pub const MAX_FINE_CELLS: usize = 4096;

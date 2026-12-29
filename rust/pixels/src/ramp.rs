@@ -28,10 +28,10 @@ impl Ramp {
         let Some(places) = locations else {
             return Some(Self { colors: colors.to_vec(), stops: None, start, axis, place });
         };
-        let mut pairs: Vec<(Color, f64)> = colors.iter().copied().zip(places.iter().copied()).collect();
-        if pairs.is_empty() || places.len() > colors.len() {
+        if places.len() != colors.len() || places.iter().any(|&place| !(place as f32).is_finite()) {
             return None;
         }
+        let mut pairs: Vec<(Color, f64)> = colors.iter().copied().zip(places.iter().copied()).collect();
         sort_by_place(&mut pairs, |pair| pair.1);
         let (colors, stops) = pairs.into_iter().map(|(color, place)| (color, place as f32)).unzip();
         Some(Self { colors, stops: Some(stops), start, axis, place })
@@ -102,4 +102,41 @@ impl Ramp {
 pub(crate) fn premultiplied(color: Color) -> Color {
     let alpha = color[3];
     [color[0] * alpha, color[1] * alpha, color[2] * alpha, alpha]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Ramp;
+    use crate::shape::Place;
+
+    #[test]
+    fn ramp_rejects_nonfinite_and_mismatched_stops() {
+        let colors = [[1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]];
+        let identity = Place { a: 1.0, b: 0.0, c: 0.0, d: 1.0, tx: 0.0, ty: 0.0 };
+        let bad = [
+            &[-1e308, 1e308][..],
+            &[-1e308, 0.5][..],
+            &[0.5, 1e308][..],
+            &[f64::NAN, 1.0][..],
+            &[f64::NEG_INFINITY, f64::INFINITY][..],
+            &[0.0][..],
+            &[0.0, 0.5, 1.0][..],
+            &[][..],
+        ];
+        for stops in bad {
+            assert!(Ramp::new(&colors, Some(stops), [0.0, 0.0], [10.0, 0.0], identity).is_none(), "{stops:?}");
+        }
+        let ramp = Ramp::new(&colors, Some(&[0.0, 1.0]), [0.0, 0.0], [10.0, 0.0], identity).unwrap();
+        assert!(ramp.color(5, 0).iter().all(|value| value.is_finite()));
+    }
+
+    #[test]
+    fn ramp_colors_stay_finite_for_extreme_f32_stops() {
+        let colors = [[1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]];
+        let identity = Place { a: 1.0, b: 0.0, c: 0.0, d: 1.0, tx: 0.0, ty: 0.0 };
+        let stops = [-f64::from(f32::MAX), f64::from(f32::MAX)];
+        let ramp = Ramp::new(&colors, Some(&stops), [0.0, 0.0], [10.0, 0.0], identity).unwrap();
+        assert!(ramp.color(5, 0).iter().all(|value| value.is_finite()));
+        assert!(ramp.colors(0, 0).iter().all(|value| value.is_finite()));
+    }
 }

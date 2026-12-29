@@ -293,6 +293,7 @@ impl Session<'_> {
             self.frame.views = prior;
             return Err(error);
         }
+        self.keep_overlays();
         Ok(true)
     }
 }

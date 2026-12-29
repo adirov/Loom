@@ -19,31 +19,25 @@ struct AsciiBridge3D {
 
     private mutating func render<T: BitwiseCopyable>(_ action: UInt32, _ frame: AsciiInput3D, glyphs: AsciiGlyphSet? = nil,
                                                      width: Int = 0, height: Int = 0, atlas: AsciiMasks3D? = nil, fine: AsciiMasks3D? = nil,
-                                                     parent: [AsciiCell3D] = [], detail: [AsciiCell3D] = [], into output: inout [T]) throws {
-        guard let handle, !output.isEmpty else { throw LoomBridgeError.failed }
+                                                     parent: [AsciiCell3D] = [], detail: [AsciiCell3D] = [], into output: inout [T]) -> Bool {
+        guard let handle, !output.isEmpty else { return false }
         let c = frame.config
-        var flags: UInt32 = c.edges ? 1 : 0
-        if c.animate { flags |= 2 }
-        if c.crisp { flags |= 4 }
-        if c.background != nil { flags |= 8 }
-        if c.horizon != nil { flags |= 16 }
-        if c.fogColor != nil { flags |= 32 }
-        if c.outlineColor != nil { flags |= 64 }
-        if c.fog != nil { flags |= 128 }
-        if c.aerialRange != nil { flags |= 256 }
+        let style: UInt32 = (c.edges ? 1 : 0) | (c.animate ? 2 : 0) | (c.crisp ? 4 : 0)
+        let colors: UInt32 = (c.background == nil ? 0 : 8) | (c.horizon == nil ? 0 : 16) | (c.fogColor == nil ? 0 : 32)
+        let ranges: UInt32 = (c.outlineColor == nil ? 0 : 64) | (c.fog == nil ? 0 : 128) | (c.aerialRange == nil ? 0 : 256)
         words.removeAll(keepingCapacity: true)
         words.reserveCapacity(154)
         words.append(action)
         for n in [frame.width, frame.height, frame.cols, frame.rows, frame.cellWidth, frame.cellHeight, frame.fineLevel,
                   width, height, fine?.slot.x ?? 0, fine?.slot.y ?? 0] {
-            guard let word = UInt32(exactly: n) else { throw LoomBridgeError.refused }
+            guard let word = UInt32(exactly: n) else { return false }
             words.append(word)
         }
         let shapes: UInt32 = glyphs?.counts ?? atlas?.glyphs.counts ?? 0x01010101
         let smaller: UInt32 = fine?.glyphs.counts ?? 0
         let background: UInt32 = c.background ?? 0, horizon: UInt32 = c.horizon ?? 0
         let fog: UInt32 = c.fogColor ?? 0, outline: UInt32 = c.outlineColor ?? 0
-        words.append(contentsOf: [shapes, smaller, flags, UInt32(clamping: c.levels), frame.background, frame.fogColor,
+        words.append(contentsOf: [shapes, smaller, style | colors | ranges, UInt32(clamping: c.levels), frame.background, frame.fogColor,
                                   background, horizon, fog, outline])
         let near: Float = c.fog?.x ?? 0, far: Float = c.fog?.y ?? 0
         let aerialNear: Float = c.aerialRange?.x ?? 0, aerialFar: Float = c.aerialRange?.y ?? 0
@@ -63,17 +57,12 @@ struct AsciiBridge3D {
                                  alpha, alpha.count, small, small.count, parent, parent.count * 8, detail, detail.count * 8,
                                  &output, output.count * MemoryLayout<T>.stride)
         }
-        guard state == LOOM_BRIDGE_DONE else { throw state == LOOM_BRIDGE_REFUSED ? LoomBridgeError.refused : .failed }
+        return state == LOOM_BRIDGE_DONE
     }
 
     mutating func uniforms(_ frame: AsciiInput3D, glyphs: AsciiGlyphSet, target: SIMD2<Int>) -> [F4] {
         var block = [F4](repeating: .zero, count: 55)
-        do {
-            try render(LOOM_ASCII_UNIFORMS, frame, glyphs: glyphs, width: target.x, height: target.y, into: &block)
-            return block
-        } catch {
-            return []
-        }
+        return render(LOOM_ASCII_UNIFORMS, frame, glyphs: glyphs, width: target.x, height: target.y, into: &block) ? block : []
     }
 
     mutating func draw(_ frame: AsciiInput3D, width: Int, height: Int, atlas: AsciiMasks3D, fine: AsciiMasks3D?,
@@ -81,14 +70,10 @@ struct AsciiBridge3D {
         guard (1...16384).contains(width), (1...16384).contains(height) else { return false }
         let size = width * height * 4
         if pixels.count != size { pixels = Array(repeating: 0, count: size) }
-        do {
-            try render(cells == nil ? LOOM_ASCII_DRAW : LOOM_ASCII_COMPOSE, frame, width: width, height: height,
-                       atlas: atlas, fine: fine, parent: cells?.coarse ?? [], detail: cells?.detail ?? [], into: &pixels)
-            return true
-        } catch {
-            pixels = []
-            return false
-        }
+        let drawn = render(cells == nil ? LOOM_ASCII_DRAW : LOOM_ASCII_COMPOSE, frame, width: width, height: height,
+                           atlas: atlas, fine: fine, parent: cells?.coarse ?? [], detail: cells?.detail ?? [], into: &pixels)
+        if !drawn { pixels = [] }
+        return drawn
     }
 
     mutating func cells(_ frame: AsciiInput3D, glyphs: AsciiGlyphSet, parent: [AsciiCell3D]? = nil) -> [AsciiCell3D] {
@@ -101,16 +86,13 @@ struct AsciiBridge3D {
             count = marked * frame.fineLevel * frame.fineLevel
         }
         var out = [AsciiCell3D](repeating: .zero, count: count)
-        do {
-            try render(parent == nil ? LOOM_ASCII_CELLS : LOOM_ASCII_REFINE, frame, glyphs: glyphs, parent: parent ?? [], into: &out)
-            return out
-        } catch { return [] }
+        return render(parent == nil ? LOOM_ASCII_CELLS : LOOM_ASCII_REFINE, frame, glyphs: glyphs, parent: parent ?? [], into: &out) ? out : []
     }
 
     mutating func edges(_ frame: AsciiInput3D, into output: inout [UInt8]) {
         guard frame.valid else { output = []; return }
         if output.count != frame.info.count { output = Array(repeating: 0, count: frame.info.count) }
-        do { try render(LOOM_ASCII_EDGES, frame, into: &output) } catch { output = [] }
+        if !render(LOOM_ASCII_EDGES, frame, into: &output) { output = [] }
     }
 }
 

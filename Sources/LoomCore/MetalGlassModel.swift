@@ -4,10 +4,6 @@ import LoomBridge
 
 private typealias GU = MetalGlassUniforms
 
-public enum MetalGlassHalf {
-    public static func round(_ x: Float) -> Float { loom_glass_half(x) }
-}
-
 public struct MetalGlassInputs: Hashable {
     public var numbers: MetalGlassNumbers
     private var custom: [String: [Double]]
@@ -250,7 +246,7 @@ public struct MetalGlassRecipe: Equatable {
 
     private static let inputCount = MetalGlassNumber.names.count + 17
 
-    fileprivate static func read(_ input: [Double], count: Int) -> [Double] {
+    static func read(_ input: [Double], count: Int) -> [Double] {
         var output = [Double](repeating: 0, count: count)
         precondition(loom_glass_recipe(input, input.count, &output, count) == LOOM_BRIDGE_DONE)
         return output
@@ -310,86 +306,11 @@ public enum MetalGlassUniforms {
     public static let maxElements = layout.maxElements
     public static let fields = layout.fields
     private static let offsets = Dictionary(uniqueKeysWithValues: fields)
-    public static let displacement_mat = offsets["displacement_mat"]!
-    public static let inner_refraction_amount = offsets["inner_refraction_amount"]!
-    public static let inner_refraction_inv_height = offsets["inner_refraction_inv_height"]!
-    public static let outer_refraction_amount = offsets["outer_refraction_amount"]!
-    public static let outer_refraction_inv_height = offsets["outer_refraction_inv_height"]!
-    public static let refraction_threshold0 = offsets["refraction_threshold0"]!
-    public static let refraction_threshold1 = offsets["refraction_threshold1"]!
-    public static let blur_radius = offsets["blur_radius"]!
-    public static let edge_bleed_blur_radius = offsets["edge_bleed_blur_radius"]!
-    public static let edge_bleed_amount = offsets["edge_bleed_amount"]!
-    public static let edge_bleed_inv_height = offsets["edge_bleed_inv_height"]!
-    public static let shadow_amount = offsets["shadow_amount"]!
-    public static let shadow_inv_height = offsets["shadow_inv_height"]!
-    public static let shadow_offset = offsets["shadow_offset"]!
-    public static let shadow_blur_radius = offsets["shadow_blur_radius"]!
-    public static let shadow_inv_radius = offsets["shadow_inv_radius"]!
-    public static let face_cm0 = offsets["face_cm0"]!
-    public static let bleed_cm0 = offsets["bleed_cm0"]!
-    public static let shadow_cm0 = offsets["shadow_cm0"]!
-    public static let shadow_contribution = offsets["shadow_contribution"]!
-    public static let shadow_face_opacity = offsets["shadow_face_opacity"]!
-    public static let blur_alpha0 = offsets["blur_alpha0"]!
-    public static let blur_dist0 = offsets["blur_dist0"]!
-    public static let edge_bleed_dist0 = offsets["edge_bleed_dist0"]!
-    public static let edge_bleed_dist1 = offsets["edge_bleed_dist1"]!
-    public static let edge_bleed_opacity = offsets["edge_bleed_opacity"]!
-    public static let face_opacity = offsets["face_opacity"]!
-    public static let bleed_darken = offsets["bleed_darken"]!
-    public static let shadow_dist_offset = offsets["shadow_dist_offset"]!
-    public static let shadow_opacity = offsets["shadow_opacity"]!
-    public static let refraction_opacity = offsets["refraction_opacity"]!
-    public static let holding_tone_opacity = offsets["holding_tone_opacity"]!
-    public static let sdr_shadow_dist0 = offsets["sdr_shadow_dist0"]!
-    public static let sdr_shadow_inv = offsets["sdr_shadow_inv"]!
-    public static let ring_shadow_offset = offsets["ring_shadow_offset"]!
-    public static let ring_shadow_stroke_width = offsets["ring_shadow_stroke_width"]!
-    public static let ring_shadow_radius = offsets["ring_shadow_radius"]!
-    public static let ring_shadow_opacity = offsets["ring_shadow_opacity"]!
-    public static let ring_shadow_mask = offsets["ring_shadow_mask"]!
-    public static let key_fill_highlight_dir = offsets["key_fill_highlight_dir"]!
-    public static let key_fill_highlight_height = offsets["key_fill_highlight_height"]!
-    public static let key_fill_highlight_spread = offsets["key_fill_highlight_spread"]!
-    public static let key_fill_highlight_amount = offsets["key_fill_highlight_amount"]!
-    public static let key_fill_highlight_effect_offset = offsets["key_fill_highlight_effect_offset"]!
-    public static let key_fill_highlight_color_bias = offsets["key_fill_highlight_color_bias"]!
-    public static let blur_fill_blur_radius = offsets["blur_fill_blur_radius"]!
-    public static let blur_fill_lighten_opacity = offsets["blur_fill_lighten_opacity"]!
-    public static let blur_fill_darken_opacity = offsets["blur_fill_darken_opacity"]!
-    public static let blur_fill_normal_opacity = offsets["blur_fill_normal_opacity"]!
-    public static let aberration_amount = offsets["aberration_amount"]!
-    public static let aberration_dir = offsets["aberration_dir"]!
-    public static let inv_aberration_height = offsets["inv_aberration_height"]!
-    public static let aberration_offset = offsets["aberration_offset"]!
-    public static let sdr_white_value = offsets["sdr_white_value"]!
-    public static let clamp_limit = offsets["clamp_limit"]!
-    public static let face_color_matrix_max_luma_complement = offsets["face_color_matrix_max_luma_complement"]!
-    public static let preserve_hue = offsets["preserve_hue"]!
-    public static let blur_fill_enabled = offsets["blur_fill_enabled"]!
-    public static let stroke_mode = offsets["stroke_mode"]!
-    public static let highlight_extension = offsets["highlight_extension"]!
-    public static let wants_highlight_bias_correction = offsets["wants_highlight_bias_correction"]!
-    public static let sdf_arg = offsets["sdf_arg"]!
-    public static let sdf_tr = offsets["sdf_tr"]!
-    public static let sdf_arg2 = offsets["sdf_arg2"]!
-    public static let flag_c = offsets["flag_c"]!
-    public static let flag_r = offsets["flag_r"]!
-    public static let flag_e = offsets["flag_e"]!
-    public static let edr_scale = offsets["edr_scale"]!
-    public static let shape_center = offsets["shape_center"]!
-    public static let capture_origin = offsets["capture_origin"]!
-    public static let points_to_texels = offsets["points_to_texels"]!
-    public static let device_scale = offsets["device_scale"]!
+    static subscript(field: String) -> Int { offsets[field]! }
     public static let element_count = offsets["element_count"]!
-    public static let smoothness = offsets["smoothness"]!
     public static let canvas_size = offsets["canvas_size"]!
-    public static let origin_px = offsets["origin_px"]!
     public static let elements = offsets["elements"]!
     public static let elementStride = offsets["element_stride"]!
-    public static let shape_xform = offsets["shape_xform"]!
-    public static let backdrop_clarity = offsets["backdrop_clarity"]!
 }
 
 public struct MetalGlassCapture: Hashable {
@@ -415,56 +336,7 @@ public struct MetalGlassCapture: Hashable {
     }
 }
 
-public struct MetalGlassVariant: Equatable {
-    public var c: Bool
-    public var r: Bool
-    public var e: Bool
-
-    public var name: String {
-        var bytes = [UInt8](repeating: 0, count: 16)
-        let n = loom_glass_variant(c, r, e, &bytes, bytes.count)
-        return String(decoding: bytes.prefix(n), as: UTF8.self)
-    }
-}
-
-public struct MetalGlassColorMatrix: Equatable {
-    public var rows: [[Double]]
-
-    public static let identity = MetalGlassColorMatrix(rows: [[1, 0, 0, 0, 0], [0, 1, 0, 0, 0], [0, 0, 1, 0, 0]])
-
-    public static let luma: [Double] = [0.2126, 0.7152, 0.0722]
-
-    static func composite(white: Double, black: Double, saturation: Double, fill: [Double]?)
-        -> (first: SIMD8<Double>, second: SIMD8<Double>, third: SIMD8<Double>) {
-        var input = [white, black, saturation]
-        if let fill, fill.count >= 4 { input.append(contentsOf: fill.prefix(4)) }
-        var rows = [Double](repeating: 0, count: 24)
-        guard loom_glass_composite(input, input.count, &rows, 24) == LOOM_BRIDGE_DONE else { return (.zero, .zero, .zero) }
-        return (SIMD8(rows[0..<8]), SIMD8(rows[8..<16]), SIMD8(rows[16..<24]))
-    }
-}
-
 public enum MetalGlassPacker {
-    public static func shadowVibrancyContribution(_ i: MetalGlassInputs) -> Double {
-        loom_glass_shadow_vibrancy(i.num(.shadowOpacity), i.num(.shadowVibrancyContribution))
-    }
-
-    public static func blurFillOpacities(_ i: MetalGlassInputs) -> (lighten: Double, darken: Double, normal: Double) {
-        let v = loom_glass_blur_fill(i.num(.blurFillLightenOpacity), i.num(.blurFillDarkenOpacity), i.num(.blurFillNormalOpacity))
-        return (v.lighten, v.darken, v.normal)
-    }
-
-    public static func flags(_ i: MetalGlassInputs) -> MetalGlassVariant {
-        var w = GlassProgramWords(uniformCapacity: 96)
-        w.inputs(i)
-        let v = w.uniforms(LOOM_GLASS_FLAGS, count: 3)
-        return MetalGlassVariant(c: v[0] != 0, r: v[1] != 0, e: v[2] != 0)
-    }
-
-    public static func hdrFactor(_ i: MetalGlassInputs, headroom: Double) -> Double {
-        loom_glass_hdr_scale(i.num(.maxHeadroom), headroom)
-    }
-
     public static func sdfArgs(_ e: MetalGlassElement) -> (arg: [Float], tr: [Float], arg2: [Float]) {
         var w = GlassProgramWords(uniformCapacity: 9)
         w.element(e)
@@ -563,15 +435,8 @@ public struct MetalGlassPyramidPlan: Equatable {
     public var pyramidLossyByRule: Bool { loom_glass_pyramid_lossy_by_rule(raw) }
     public var texCoordBase: [Int] { loom_glass_tex_coord_base(raw).pair }
     public var capOriginCanvas: [Int] { loom_glass_cap_origin_canvas(raw).pair }
-    public var l0OriginCanvas: [Int] { loom_glass_l0_origin_canvas(raw).pair }
     public var storedSize: [Int] { loom_glass_stored_size(raw).pair }
     public var geometry: MetalGlassCapture { MetalGlassCapture(loom_glass_geometry(raw)) }
-    public static func lossyBounds(_ b: [Int]) -> Bool { loom_glass_lossy(b[0], b[1]) }
-
-    public static func maxBlurRadiusPoints(_ i: MetalGlassInputs) -> Double {
-        let n = i.numbers
-        return loom_glass_max_blur(n.values, n.values.count, n.low, n.high)
-    }
 
     public init(scene: MetalGlassScene) {
         let opts = scene.renderOptions, n = scene.inputs.numbers

@@ -335,8 +335,8 @@ public struct ElementStyle {
     public var lineLimit: Int { element.storedStyle.lineLimit }
     public var textAlign: Align {
         let a = element.storedStyle.textAlign
-        guard element.storedDirection & Element.directionRTL != 0, !element.storedStyle.naturalTextAlignment else { return a }
-        return a == .start ? .end : (a == .end ? .start : a)
+        guard element.rightToLeft else { return a }
+        return Align(rawValue: loom_style_rtl_align(a.rawValue, element.storedStyle.naturalTextAlignment)) ?? a
     }
     public var naturalTextAlignment: Bool { element.storedStyle.naturalTextAlignment }
     public var image: String { element.storedStyle.image }
@@ -359,17 +359,10 @@ package struct PointerCensus: OptionSet {
     package static let textActions = PointerCensus(rawValue: 16)
 
     init(of e: LoomCore.Element) {
-        self = []
-        guard e.hasExtendedStyle else {
-            if e.kind == .stepSlider { insert(.cursor) }
-            return
-        }
-        if e.storedStyle.hoverColor != nil { insert(.hoverColor) }
-        if !e.storedStyle.cursor.isEmpty || e.kind == .stepSlider { insert(.cursor) }
-        if e.storedStyle.onTextAction != nil { insert(.textActions) }
-        if e.kind == .text {
-            if !e.storedStyle.markdown.isEmpty || !e.storedStyle.spans.isNull { insert(.markupText) }
-            if e.storedStyle.selectable { insert(.selectableText) }
+        guard e.hasExtendedStyle else { self = e.kind.hasCursor ? .cursor : []; return }
+        rawValue = e.withStyle {
+            loom_style_pointers(e.kind.rawValue, $0.hoverColor != nil, !$0.cursor.isEmpty,
+                                $0.onTextAction != nil, !$0.markdown.isEmpty || !$0.spans.isNull, $0.selectable)
         }
     }
 }

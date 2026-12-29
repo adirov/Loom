@@ -456,3 +456,55 @@ fn a_still_glyph_surface_uses_its_native_table_without_a_clock() {
     );
     assert_eq!(pictures.raster_bytes(), 0);
 }
+
+#[test]
+fn ascii_requires_an_explicit_consumer_and_supplies_its_grid_and_style() {
+    let bytes = compiled(
+        r##"Scene3D(shadows: false) { Mesh(.box) }.ascii(true, cell: [8, 12], palette: ["clear", "#12345600", "#ff8800"]).frame(width: 200, height: 120)"##,
+    );
+    let surface = Surface { viewport: Size { width: 200., height: 120. }, ..Surface::default() };
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+    let snap = page.snapshot().unwrap();
+    let id = snap.session.instances()[0].identity.0;
+    assert!(!metal::select(snap.session, true));
+    assert!(!snap.session.native_3d());
+    assert!(metal::select_passes(snap.session, true, true));
+    let mut pictures = ScenePictures::default();
+    pictures.prepare(&snap, 1.).unwrap();
+    let data = frame(snap.session, id).unwrap();
+    assert_eq!(word(&data, 20), 1);
+    let offset = 32 + 1024 + 112;
+    assert_eq!([0, 1, 2, 3, 4, 5].map(|i| word(&data, offset + i * 4)), [8, 12, 25, 10, 150, 80]);
+    assert_eq!(word(&data, data.len() - 12), u32::MAX);
+    assert_eq!(word(&data, data.len() - 8), 0x00563412);
+    assert_eq!(word(&data, data.len() - 4), 0xff0088ff);
+    assert!(metal::select(snap.session, false));
+    assert!(frame(snap.session, id).is_none());
+}
+
+#[test]
+fn ascii_node_exposure_and_projected_detail_are_shared_with_the_surface() {
+    let bytes = compiled(r##"
+        Scene3D(camera: .perspective(fov: 45, position: [0,0,6], target: [0,0,0]), shadows: false) {
+            Mesh(.box).size(2).ascii(.hero, detail: 3, tint: "#12ccff", tintMix: 0.25, exposure: 1.5)
+        }.ascii(true, cell: [8, 12]).frame(width: 200, height: 120)
+    "##);
+    let surface = Surface { viewport: Size { width: 200., height: 120. }, ..Surface::default() };
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+    let snap = page.snapshot().unwrap();
+    let id = snap.session.instances()[0].identity.0;
+    assert!(metal::select_passes(snap.session, true, true));
+    let mut pictures = ScenePictures::default();
+    pictures.prepare(&snap, 1.).unwrap();
+    let data = frame(snap.session, id).unwrap();
+    let params = word(&data, 1056 + 68);
+    assert_eq!(params >> 28 & 7, 6);
+    assert_eq!(params >> 26 & 3, 1);
+    let meta = 1056 + 112 + 32;
+    assert_eq!(word(&data, meta), 3 << 16 | 1 << 8 | 2);
+    let number = |i: usize| f32::from_bits(word(&data, meta + 4 + i * 4));
+    assert!(number(0) > 0. && number(0) < 0.5 && number(2) > 0.5 && number(2) < 1.);
+    assert_eq!(number(8), 1.5);
+    assert_eq!(number(11), 3.);
+    assert_eq!(number(19), 0.25);
+}

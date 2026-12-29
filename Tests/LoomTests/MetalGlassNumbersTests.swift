@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 @testable import LoomCore
 import XCTest
@@ -46,25 +47,25 @@ final class MetalGlassNumbersTests: XCTestCase {
         let u = MetalGlassPacker.pack(scene: scene, capture: MetalGlassPyramidPlan(scene: scene).geometry)
         typealias U = MetalGlassUniforms
         let places: [(Int, String)] = [
-            (U.inner_refraction_amount, "InnerRefractionAmount"), (U.outer_refraction_amount, "OuterRefractionAmount"),
-            (U.refraction_threshold0, "RefractionDistance0"), (U.refraction_threshold1, "RefractionDistance1"), (U.edge_bleed_amount, "BleedAmount"),
-            (U.shadow_amount, "ShadowAmount"), (U.shadow_contribution, "ShadowVibrancyContribution"), (U.ring_shadow_stroke_width, "RingShadowStrokeWidth"),
-            (U.ring_shadow_radius, "RingShadowBlurRadius"), (U.aberration_offset, "AberrationOffset"), (U.sdr_white_value, "SDRHoldingToneWhite"),
-            (U.blur_dist0, "BlurDistance0"), (U.blur_dist0 + 1, "BlurDistance1"), (U.blur_dist0 + 2, "BlurDistance2"), (U.blur_dist0 + 3, "BlurDistance3"),
-            (U.blur_alpha0, "BlurOpacity0"), (U.edge_bleed_dist0, "BleedDistance0"), (U.edge_bleed_dist1, "BleedDistance1"),
-            (U.edge_bleed_opacity, "BleedOpacity"), (U.face_opacity, "FaceOpacity"), (U.shadow_dist_offset, "ShadowDistanceOffset"),
-            (U.shadow_opacity, "ShadowOpacity"), (U.refraction_opacity, "RefractionOpacity"), (U.sdr_shadow_dist0, "SDRGradientDistance0"),
-            (U.ring_shadow_opacity, "RingShadowOpacity"), (U.ring_shadow_mask, "RingShadowMask"), (U.key_fill_highlight_height, "KeyFillHighlightHeight"),
-            (U.key_fill_highlight_effect_offset, "KeyFillHighlightEffectOffset"), (U.key_fill_highlight_color_bias, "KeyFillHighlightColorBias"),
-            (U.aberration_amount, "AberrationAmount"),
+            (U["inner_refraction_amount"], "InnerRefractionAmount"), (U["outer_refraction_amount"], "OuterRefractionAmount"),
+            (U["refraction_threshold0"], "RefractionDistance0"), (U["refraction_threshold1"], "RefractionDistance1"), (U["edge_bleed_amount"], "BleedAmount"),
+            (U["shadow_amount"], "ShadowAmount"), (U["shadow_contribution"], "ShadowVibrancyContribution"), (U["ring_shadow_stroke_width"], "RingShadowStrokeWidth"),
+            (U["ring_shadow_radius"], "RingShadowBlurRadius"), (U["aberration_offset"], "AberrationOffset"), (U["sdr_white_value"], "SDRHoldingToneWhite"),
+            (U["blur_dist0"], "BlurDistance0"), (U["blur_dist0"] + 1, "BlurDistance1"), (U["blur_dist0"] + 2, "BlurDistance2"), (U["blur_dist0"] + 3, "BlurDistance3"),
+            (U["blur_alpha0"], "BlurOpacity0"), (U["edge_bleed_dist0"], "BleedDistance0"), (U["edge_bleed_dist1"], "BleedDistance1"),
+            (U["edge_bleed_opacity"], "BleedOpacity"), (U["face_opacity"], "FaceOpacity"), (U["shadow_dist_offset"], "ShadowDistanceOffset"),
+            (U["shadow_opacity"], "ShadowOpacity"), (U["refraction_opacity"], "RefractionOpacity"), (U["sdr_shadow_dist0"], "SDRGradientDistance0"),
+            (U["ring_shadow_opacity"], "RingShadowOpacity"), (U["ring_shadow_mask"], "RingShadowMask"), (U["key_fill_highlight_height"], "KeyFillHighlightHeight"),
+            (U["key_fill_highlight_effect_offset"], "KeyFillHighlightEffectOffset"), (U["key_fill_highlight_color_bias"], "KeyFillHighlightColorBias"),
+            (U["aberration_amount"], "AberrationAmount"),
         ]
         for (place, name) in places {
-            let half = (U.face_cm0..<U.shadow_cm0 + 12).contains(place) || (U.blur_alpha0..<U.aberration_dir + 2).contains(place)
+            let half = (U["face_cm0"]..<U["shadow_cm0"] + 12).contains(place) || (U["blur_alpha0"]..<U["aberration_dir"] + 2).contains(place)
             let value = Float(scene.inputs.num(name))
-            XCTAssertEqual(u[place], half ? MetalGlassHalf.round(value) : value, name)
+            XCTAssertEqual(u[place], half ? loom_glass_half(value) : value, name)
         }
-        XCTAssertEqual(u[U.blur_alpha0 + 3], MetalGlassHalf.round(Float(scene.inputs.num("BlurOpacity2") - scene.inputs.num("BlurOpacity3"))))
-        XCTAssertEqual(Array(u[U.sdf_tr..<U.sdf_tr + 4]), [1, 0, 0, 1])
+        XCTAssertEqual(u[U["blur_alpha0"] + 3], loom_glass_half(Float(scene.inputs.num("BlurOpacity2") - scene.inputs.num("BlurOpacity3"))))
+        XCTAssertEqual(Array(u[U["sdf_tr"]..<U["sdf_tr"] + 4]), [1, 0, 0, 1])
     }
 
     func testColorMatricesMatchTheProductOfTheirSteps() {
@@ -92,8 +93,10 @@ final class MetalGlassNumbersTests: XCTestCase {
                     expected[i][4] += fill[i] * fill[3]
                 }
             }
-            let t = MetalGlassColorMatrix.composite(white: white, black: black, saturation: s, fill: fill)
-            XCTAssertEqual([t.first, t.second, t.third].map { row in (0..<5).map { row[$0] } }, expected)
+            let input = [white, black, s] + (fill ?? [])
+            var rows = [Double](repeating: 0, count: 24)
+            XCTAssertEqual(loom_glass_composite(input, input.count, &rows, rows.count), LOOM_BRIDGE_DONE)
+            XCTAssertEqual([0, 8, 16].map { Array(rows[$0..<($0 + 5)]) }, expected)
         }
     }
 
@@ -101,7 +104,7 @@ final class MetalGlassNumbersTests: XCTestCase {
         for k in stride(from: UInt32(0), to: .max - 65521, by: 65521) {
             let x = Float(bitPattern: k)
             guard x.isFinite else { continue }
-            let half = MetalGlassHalf.round(x), a = abs(x)
+            let half = loom_glass_half(x), a = abs(x)
             let step = a < 0x1p-14 ? 0x1p-24 : Float(sign: .plus, exponent: a.exponent - 10, significand: 1)
             let expected = (a / step).rounded(.toNearestOrEven) * step
             XCTAssertEqual(half, (x < 0 ? -1 : 1) * (expected > 65504 ? .infinity : expected), "\(x)")

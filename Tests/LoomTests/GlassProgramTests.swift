@@ -87,6 +87,13 @@ private struct Reader {
     }
 }
 
+func checkedGlassProgram(_ encoded: [UInt8]?, file: StaticString = #filePath, line: UInt = #line) throws -> GlassProgram {
+    let bytes = try XCTUnwrap(encoded, file: file, line: line)
+    let program = try Reader.program(bytes)
+    XCTAssertEqual(try XCTUnwrap(program.encoded()), bytes, file: file, line: line)
+    return program
+}
+
 private let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
 private func fixture(_ name: String) throws -> [[String: Any]] {
@@ -242,14 +249,14 @@ private func segmentedInput(lifted: Bool, p: Double, stretch: CGSize = CGSize(wi
 private func build(_ glass: GlassProgramGlass, window: Bool = false) throws -> GlassProgram {
     let b = GlassProgramBuilder(frame: window ? .window(glass.plan.rootPixels) : .crop(glass.plan))
     XCTAssertTrue(b.glass(glass))
-    return try XCTUnwrap(b.finish())
+    return try checkedGlassProgram(b.encoded())
 }
 
 private func segmentedProgram(_ input: (GlassProgramSegmented, [GlassProgramMask?]), window: Bool = false) throws -> (GlassProgram, [Int]) {
     let plan = try XCTUnwrap(input.0.plan(canvas: [320, 100], scale: 2, gamma: 2.2)).plan
     let b = GlassProgramBuilder(frame: window ? .window(plan.rootPixels) : .crop(plan))
     XCTAssertTrue(b.segmented(input.0, plan: plan, labels: input.1))
-    return (try XCTUnwrap(b.finish()), plan.originPixels)
+    return (try checkedGlassProgram(b.encoded()), plan.originPixels)
 }
 
 private func lensProgram(window: Bool = false) throws -> (GlassProgram, [Int]) {
@@ -257,7 +264,7 @@ private func lensProgram(window: Bool = false) throws -> (GlassProgram, [Int]) {
     let plan = try XCTUnwrap(GlassProgramBuilder.lensPlan(rect: rect, canvas: [320, 220], scale: 2))
     let b = GlassProgramBuilder(frame: window ? .window(plan.rootPixels) : .crop(plan))
     XCTAssertTrue(b.lens(rect: rect, canvas: [320, 220], scale: 2, progress: 0.5, dark: false, plan: plan))
-    return (try XCTUnwrap(b.finish()), plan.originPixels)
+    return (try checkedGlassProgram(b.encoded()), plan.originPixels)
 }
 
 private func samples() throws -> [(String, GlassProgram)] {
@@ -305,10 +312,9 @@ private func pipelines(_ program: GlassProgram) -> Set<String> {
     return out
 }
 
-private let warmed = pipelines(GlassProgramWarmup.program())
-
 final class GlassProgramTests: XCTestCase {
     func testWarmUpCoversEveryPipelineOfRealGlass() throws {
+        let warmed = pipelines(try checkedGlassProgram(GlassProgramWarmup.encoded()))
         var programs = try samples()
         for dark in [false, true] {
             let tinted = try capsule(dark: dark, tint: [0.2, 0.5, 1, 0.7])
@@ -328,7 +334,7 @@ final class GlassProgramTests: XCTestCase {
         }
         print("warm-up pipelines: \(warmed.count), used by \(programs.count) real programs: \(real.count)")
         print("warmed and not used by them: \(warmed.subtracting(real).sorted())")
-        XCTAssertEqual(Set(GlassProgramWarmup.program().steps.map(\.entry)), Set(GlassProgramEntry.allCases))
+        XCTAssertEqual(Set(try checkedGlassProgram(GlassProgramWarmup.encoded()).steps.map(\.entry)), Set(GlassProgramEntry.allCases))
     }
 
     func testFadingGlassKeepsItsTintAndFadesAsOnePicture() throws {
@@ -344,7 +350,7 @@ final class GlassProgramTests: XCTestCase {
     }
 
     func testTheWarmUpProgramIsValid() throws {
-        let program = GlassProgramWarmup.program()
+        let program = try checkedGlassProgram(GlassProgramWarmup.encoded())
         let bytes = try XCTUnwrap(program.encoded())
         XCTAssertEqual(try Reader.program(bytes), program)
         if let folder = ProcessInfo.processInfo.environment["GLASS_PROGRAM_DUMP"] {
@@ -416,7 +422,7 @@ final class GlassProgramTests: XCTestCase {
         rejected { $0.steps[0].target = .image }
         rejected { $0.bounds[0] = .nan }
         rejected { $0.images[0].content = .pixels([0]) }
-        XCTAssertNil(GlassProgramBuilder(frame: GlassProgramFrame(originPixels: [0, 0], size: [10, 10])).finish())
+        XCTAssertNil(GlassProgramBuilder(frame: GlassProgramFrame(originPixels: [0, 0], size: [10, 10])).encoded())
     }
 
     func testAnOutlineBlurSoftensTheGroupFieldAndTakesNewNormals() throws {
@@ -445,7 +451,7 @@ final class GlassProgramTests: XCTestCase {
         glass.shape = .path(outline, dark: dark)
         let b = GlassProgramBuilder(frame: .crop(glass.plan))
         XCTAssertFalse(b.glass(glass))
-        XCTAssertNil(b.finish())
+        XCTAssertNil(b.encoded())
     }
 
     func testSixteenPathsStayInsideTheLimits() throws {
@@ -640,6 +646,7 @@ private func compare(_ program: GlassProgram, _ effect: Any?, plan: MetalGlassPl
 
 extension GlassProgramTests {
     func testThePortingCasesMatchTheRustEffects() throws {
+        let warmed = pipelines(try checkedGlassProgram(GlassProgramWarmup.encoded()))
         let cases = try fixture("cases")
         XCTAssertEqual(cases.count, 25)
         for c in cases {
@@ -680,6 +687,7 @@ extension GlassProgramTests {
     }
 
     func testTheSegmentedControlMatchesTheRustEffects() throws {
+        let warmed = pipelines(try checkedGlassProgram(GlassProgramWarmup.encoded()))
         let cases = try fixture("segmented")
         XCTAssertEqual(cases.count, 4)
         for c in cases {
@@ -704,7 +712,7 @@ extension GlassProgramTests {
             let plan = try XCTUnwrap(input.plan(canvas: canvas, scale: scale, gamma: 2.2), id).plan
             let b = GlassProgramBuilder(frame: .window(plan.rootPixels))
             XCTAssertTrue(b.segmented(input, plan: plan, labels: masks), id)
-            let program = try XCTUnwrap(b.finish(), id)
+            let program = try checkedGlassProgram(b.encoded())
             XCTAssertEqual(pipelines(program).subtracting(warmed), [], id)
             compare(program, c["effect"], plan: plan, id)
         }

@@ -22,28 +22,11 @@ enum AsciiColor {
         UInt8(truncatingIfNeeded: ((value > 0 ? min(value, 1) : 0) * 255 + 0x1p23).bitPattern)
     }
 
-    @inline(__always)
-    static func linear(_ c: Float) -> Float { c > 0 ? pow(c, 2.2) : 0 }
+    static func oklab(_ rgb: F3) -> F3 { lab(rgb, false) }
+    static func fromLinear(_ rgb: F3) -> F3 { lab(rgb, true) }
 
-    @inline(__always)
-    static func linear(_ rgb: F3) -> F3 {
-        if rgb.x == rgb.y && rgb.y == rgb.z {
-            return F3(repeating: linear(rgb.x))
-        }
-        return F3(linear(rgb.x), linear(rgb.y), linear(rgb.z))
-    }
-
-    static func oklab(_ rgb: F3) -> F3 { fromLinear(linear(rgb)) }
-
-    @inline(__always)
-    static func fromLinear(_ rgb: F3) -> F3 {
-        if rgb == .zero { return .zero }
-        let r = rgb.x, g = rgb.y, b = rgb.z
-        let l = cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
-        let m = cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
-        let s = cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
-        return F3(0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
-                  1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
-                  0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s)
+    private static func lab(_ rgb: F3, _ linear: Bool) -> F3 {
+        let value = loom_ascii_3d_lab(rgb.x, rgb.y, rgb.z, linear)
+        return F3(value.l, value.a, value.b)
     }
 }

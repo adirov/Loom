@@ -14,7 +14,7 @@ final class GlassProgramDrawingTests: XCTestCase {
         let glass = GlassProgramGlass(plan: plan, shape: shape)
         let reference = GlassProgramBuilder(frame: frame)
         XCTAssertTrue(reference.glass(GlassProgramGlass(plan: plan)))
-        let expected = try XCTUnwrap(reference.finish()?.encoded())
+        let expected = try XCTUnwrap(checkedGlassProgram(reference.encoded()).encoded())
         var sent: [Data] = []
         var misses: [String] = []
         func draw(accept: Bool = true, _ build: (GlassProgramBuilder) -> Bool) -> Bool {

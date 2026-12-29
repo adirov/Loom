@@ -73,9 +73,3 @@ public enum LoomCompiler {
         try compileDocument(source, preparePrelude: { prelude }, libraries: libraries, trust: .app, resources: resources, modules: modules, sourceID: sourceID, theme: theme, warnings: warnings, includesSourceMap: false, moduleParseCache: moduleParseCache, usedFamilies: usedFamilies, prune: true).document
     }
 }
-
-struct TypeCompletion: Error {
-    static let marker = "@loomCompleteMember"
-    let fields: [(String, String)]
-    let isEnum: Bool
-}

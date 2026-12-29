@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod decks;
 mod fades;
 mod heads;
 mod mixing;

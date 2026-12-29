@@ -2892,6 +2892,9 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func layout(in viewport: CGSize) -> Element {
+        #if os(Android)
+        runtime.dirty = false
+        #endif
         let rows = session.rowGeneration, root = session.layout(in: viewport)
         if rows != session.rowGeneration { rowsChanged?() }
         syncInputs()

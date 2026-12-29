@@ -81,6 +81,7 @@ impl<T> FrameBuckets<T> {
     }
 
     pub(super) fn sweep(&mut self, mut retire: impl FnMut(T)) {
+        let count = self.entries.len();
         let mut i = 0;
         while i < self.entries.len() {
             if self.entries[i].painted {
@@ -89,6 +90,9 @@ impl<T> FrameBuckets<T> {
             } else {
                 retire(self.entries.swap_remove(i).value);
             }
+        }
+        if self.entries.len() == count {
+            return;
         }
         self.index.clear();
         for (slot, entry) in self.entries.iter_mut().enumerate() {
@@ -174,6 +178,36 @@ mod tests {
         assert_eq!(items, vec![(1, false), (3, false), (5, false)]);
         dropped.sort();
         assert_eq!(dropped, vec![2, 4]);
+    }
+
+    #[test]
+    fn frame_buckets_keep_the_same_chains_until_an_entry_retires() {
+        let mut buckets = FrameBuckets::default();
+        buckets.insert(7, "a");
+        buckets.insert(7, "b");
+        buckets.insert(9, "c");
+        let index = buckets.index.clone();
+        let next: Vec<_> = buckets.entries.iter().map(|entry| entry.next).collect();
+        for _ in 0..4 {
+            buckets.sweep(|_| panic!("all entries were painted"));
+            assert_eq!(buckets.index, index);
+            assert_eq!(buckets.entries.iter().map(|entry| entry.next).collect::<Vec<_>>(), next);
+            for (hash, name) in [(7, "a"), (7, "b"), (9, "c")] {
+                let (found, painted) = buckets.find_mut(hash, |&value| value == name).unwrap();
+                assert_eq!(*found, name);
+                assert!(!*painted);
+                *painted = true;
+            }
+        }
+        buckets.sweep(|_| panic!("all entries were painted"));
+        *buckets.find_mut(7, |&value| value == "b").unwrap().1 = true;
+        *buckets.find_mut(9, |&value| value == "c").unwrap().1 = true;
+        let mut retired = Vec::new();
+        buckets.sweep(|value| retired.push(value));
+        assert_eq!(retired, ["a"]);
+        assert!(buckets.find_mut(7, |&value| value == "a").is_none());
+        assert!(buckets.find_mut(7, |&value| value == "b").is_some());
+        assert!(buckets.find_mut(9, |&value| value == "c").is_some());
     }
 
     #[test]

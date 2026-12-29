@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 import LoomGeometry
@@ -70,24 +71,13 @@ public enum LoomImageTransform {
         return redrawn(image, width: Int(bounds.width), height: Int(bounds.height), transform: transform.concatenating(CGAffineTransform(translationX: -bounds.minX, y: -bounds.minY)))
     }
 
-    private static let masks = LoomImageCornerMasks()
-
-    private static func cornerMask(_ corner: LoomImageCorner, radius: Int) -> LoomImageCornerMask? {
-        masks.mask(corner, radius: radius) { disc in
-            guard let (side, _) = LoomRuntimeLimits.bitmap(width: CGFloat(radius), height: CGFloat(radius), scale: 1) else { return nil }
-            var drawing = LoomPictureDrawing(size: CGSize(width: CGFloat(side), height: CGFloat(side)), space: LoomRasterSpace.sRGB)
-            drawing.fillEllipse(disc, blend: .copy)
-            guard let raster = drawing.render()?.rasterBytes() else { return nil }
-            return LoomImageCornerMask(bytes: raster.bytes, side: side, rowBytes: raster.bytesPerRow)
-        }
-    }
-
     static func applyEffects(_ pixels: inout [UInt8], width: Int, height: Int, rowBytes: Int, scale: CGFloat, options: LoomImageOptions) {
         if options.blur > 0, let kernel = LoomImageBlur.kernelSize(radius: Double(options.blur * scale)) {
             LoomImageBlur.boxBlurARGB8888(&pixels, width: width, height: height, bytesPerRow: rowBytes, kernel: kernel, passes: 3)
         }
         if options.hasCorners {
-            LoomImageCorners.round(&pixels, width: width, height: height, rowBytes: rowBytes, options: options, scale: scale) { cornerMask($0, radius: $1) }
+            LoomPixelEffect.corners.draw(&pixels, width: width, height: height, rowBytes: rowBytes,
+                                         [scale, options.topLeft, options.topRight, options.bottomLeft, options.bottomRight])
         }
     }
 
@@ -111,5 +101,16 @@ public enum LoomImageTransform {
             bytes.append(data[start ..< start + bytesPerRow])
         }
         return bytes
+    }
+}
+
+enum LoomPixelEffect: Double {
+    case corners = 2
+    case shadow = 3
+
+    func draw(_ pixels: inout [UInt8], width: Int, height: Int, rowBytes: Int, _ parameters: [CGFloat]) {
+        let w = Double(width), h = Double(height)
+        let program = [w, h, Double(rowBytes), 0, 0, w, 0, h, 0, 0, rawValue] + parameters.map { Double($0) }
+        LoomSoftwarePasses.report(loom_pixels_draw(program, program.count, [], 0, [], 0, &pixels, pixels.count))
     }
 }

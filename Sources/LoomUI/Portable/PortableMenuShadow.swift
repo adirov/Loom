@@ -65,22 +65,10 @@ public final class LoomMenuShadowLayer: SimpleLayer {
     }
 
     private func parts(of tile: Tile, _ size: CGSize, corner: CGFloat, scale: CGFloat, kernel: Int) -> [LoomPixelImage?] {
-        let width = tile.width, height = tile.height, half = CGSize(width: size.width / 2, height: size.height / 2), start = Self.inset * scale - CGFloat(tile.clear)
-        func coverage(_ x: Int, _ y: CGFloat) -> CGFloat {
-            let across = abs(CGFloat(x) + 0.5 - start - half.width) - half.width + corner, down = abs(y + 0.5 - start - half.height) - half.height + corner
-            return min(1, max(0, 0.5 - (hypot(max(0, across), max(0, down)) + min(0, max(across, down)) - corner)))
-        }
+        let width = tile.width, height = tile.height
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
-        for y in 0..<height {
-            for x in 0..<width { pixels[(y * width + x) * 4 + 3] = UInt8((coverage(x, CGFloat(y) - drop * scale) * 255).rounded()) }
-        }
-        LoomImageBlur.boxBlurARGB8888(&pixels, width: width, height: height, bytesPerRow: width * 4, kernel: kernel)
-        for y in 0..<height {
-            for x in 0..<width {
-                let at = (y * width + x) * 4 + 3
-                pixels[at] = UInt8((CGFloat(pixels[at]) * CGFloat(strength) * (1 - coverage(x, CGFloat(y)))).rounded())
-            }
-        }
+        LoomPixelEffect.shadow.draw(&pixels, width: width, height: height, rowBytes: width * 4,
+                                    [size.width, size.height, Self.inset * scale - CGFloat(tile.clear), corner, drop * scale, CGFloat(strength), CGFloat(kernel)])
         let picture = LoomBitmap.image(pixels, width: width, height: height, bytesPerRow: width * 4, space: LoomRasterSpace.sRGB)
         let columns = [0, width / 2, width / 2 + 1, width], rows = [0, height / 2, height / 2 + 1, height]
         return Self.places.map { place in

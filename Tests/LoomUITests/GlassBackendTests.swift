@@ -83,7 +83,7 @@ final class GlassBackendTests: XCTestCase {
         descriptor.storageMode = .private
         let frame = try XCTUnwrap(device.makeTexture(descriptor: descriptor))
         let queue = try XCTUnwrap(device.makeCommandQueue())
-        let program = Data(try XCTUnwrap(GlassProgramWarmup.program().encoded()))
+        let program = Data(try XCTUnwrap(GlassProgramWarmup.encoded()))
         let done = expectation(description: "warm-up")
         LoomGlassWarmUp().start(gpui) { encoded in
             XCTAssertTrue(encoded)

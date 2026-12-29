@@ -1174,3 +1174,62 @@ fn search_keeps_the_original_clusters_and_skips_hidden_or_replaced_glyphs() {
     assert_eq!(ink(&text, &hidden, &runs, &letters[..7], &mut out), None);
     assert_eq!(ink(&text, &hidden, &runs, &letters, &mut out[..2]), None);
 }
+
+#[test]
+fn a_glyph_stands_on_the_baseline_and_ends_at_the_next_cluster() {
+    let find = |text: &str, gaps: &[(isize, isize)], starts: &[isize], upper, x, step, ascent| {
+        let text: Vec<u16> = text.encode_utf16().collect();
+        let hidden = gaps.iter().map(|&(start, end)| Exclusion { start, end });
+        let hidden: Vec<_> = hidden.collect();
+        let run = Run {
+            count: starts.len(),
+            upper,
+            line: 3,
+            x: 100.,
+            y: 50.,
+            ascent,
+            descent: 2.,
+        };
+        let letters = starts.iter().map(|&start| Ink {
+            start,
+            x,
+            y: 1.,
+            advance: step,
+        });
+        let letters: Vec<_> = letters.collect();
+        let mut out = vec![Glyph::default(); letters.len()];
+        let count = ink(&text, &hidden, &[run], &letters, &mut out).unwrap();
+        out.truncate(count);
+        out
+    };
+    let ends = |starts: &[isize]| {
+        let found = find("abcdefghi", &[], starts, 9, 0., 10., 8.);
+        let ends = found.iter().map(|g| g.start + g.length);
+        ends.collect::<Vec<_>>()
+    };
+    assert_eq!(ends(&[4, 5, 7]), [5, 7, 9]);
+    assert_eq!(ends(&[7, 5, 4]), [9, 7, 5]);
+    assert_eq!(ends(&[4, 4, 6]), [6, 6, 9]);
+    assert!(ends(&[]).is_empty());
+    let rect = |advance| {
+        let g = find("abc", &[], &[1], 2, 20., advance, 8.)[0];
+        (g.rect.x, g.rect.y, g.rect.width, g.rect.height)
+    };
+    assert_eq!(rect(10.), (120., 41., 10., 10.));
+    assert_eq!(rect(-10.), (110., 41., 10., 10.));
+    let wide = find("abc", &[], &[1], 3, 0., 10., 8.)[0];
+    assert_eq!((wide.start, wide.length, wide.line), (1, 2, 3));
+    for (start, end) in [(-1, 1), (1, 1), (2, 1), (2, 4)] {
+        assert!(find("abc", &[], &[start], end, 0., 10., 8.).is_empty());
+    }
+    assert!(find("abc", &[], &[0], 1, 0., 10., -2.).is_empty());
+    assert!(find("abc", &[], &[0], 1, f64::INFINITY, 10., 8.).is_empty());
+    let spoiler = [(2, 4), (90, 95)];
+    let shown = |start, end| find("abcdef", &spoiler, &[start], end, 0., 10., 8.).len();
+    assert_eq!(
+        [shown(0, 2), shown(1, 3), shown(3, 4), shown(4, 5)],
+        [1, 0, 0, 1]
+    );
+    let picture = |start, end| find("a\u{fffc}b", &[], &[start], end, 0., 10., 8.).len();
+    assert_eq!([picture(1, 2), picture(0, 2), picture(2, 3)], [0, 0, 1]);
+}

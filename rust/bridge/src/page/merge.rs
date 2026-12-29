@@ -233,3 +233,113 @@ fn recent_shapes_are_separate_from_persistent_small_shapes() {
     assert_eq!(pair_slot(15, 19), 15);
     assert_eq!(pair_slot(16, 19), 3);
 }
+
+pub(crate) fn lookup_strategy(inserted: usize, old_count: usize) -> u8 {
+    match inserted {
+        0 => 0,
+        _ if old_count == 0 => 0,
+        1 | 2 => 1,
+        n if n <= old_count / 32 => 2,
+        _ => 3,
+    }
+}
+
+fn moved_forward(rows: &[isize]) -> Option<(usize, usize)> {
+    let start = rows.iter().enumerate().position(|(i, &value)| value != i as isize)?;
+    let end = usize::try_from(rows[start]).ok()?;
+    if end <= start || end >= rows.len() {
+        return None;
+    }
+    let shifted = &rows[start + 1..=end];
+    if shifted.iter().enumerate().any(|(i, &id)| id != (start + i) as isize) {
+        return None;
+    }
+    let tail = &rows[end + 1..];
+    tail.iter().enumerate().all(|(i, &id)| id == (end + 1 + i) as isize).then_some((start, end))
+}
+
+pub(crate) fn retention(matched: &mut [isize], removed: &mut [isize]) -> Option<usize> {
+    let old_count = removed.len();
+    if matched.len() == old_count {
+        if let Some((to, from)) = moved_forward(matched) {
+            removed[0] = from as isize;
+            matched[to] = -2 - from as isize;
+            return Some(1);
+        }
+    }
+    if matched.iter().any(|&id| id < -1 || id >= old_count as isize) {
+        return None;
+    }
+    let present;
+    let input = if matched.contains(&-1) {
+        present = matched.iter().copied().filter(|&id| id >= 0).collect::<Vec<_>>();
+        &present[..]
+    } else {
+        &matched[..]
+    };
+    let mut result = vec![0; input.len() + 1];
+    if !subsequence(input, &mut result) {
+        return None;
+    }
+    let kept = result[0] as usize;
+    if kept == old_count {
+        return Some(0);
+    }
+    let stable = if kept == input.len() { input } else { &result[1..kept + 1] };
+    removed.fill(0);
+    for &index in stable {
+        removed[index as usize] = 1;
+    }
+    for id in matched {
+        if *id >= 0 && removed[*id as usize] == 0 {
+            *id = -2 - *id;
+        }
+    }
+    let mut count = 0;
+    for index in 0..old_count {
+        if removed[index] == 0 {
+            removed[count] = index as isize;
+            count += 1;
+        }
+    }
+    Some(count)
+}
+
+#[test]
+fn retention_marks_moves_and_preserves_all_matches_of_a_retained_key() {
+    let mut rows = [2, 0, 1, -1, 1];
+    let mut removed = [0; 4];
+    assert_eq!(retention(&mut rows, &mut removed), Some(2));
+    assert_eq!(&removed[..2], &[2, 3]);
+    assert_eq!(rows, [-4, 0, 1, -1, 1]);
+    assert_eq!(retention(&mut [0, -1, 1, 2, 3], &mut removed), Some(0));
+    assert_eq!(retention(&mut [0, 4], &mut removed), None);
+    assert_eq!(retention(&mut [], &mut removed), Some(4));
+    assert_eq!(removed, [0, 1, 2, 3]);
+    assert_eq!(lookup_strategy(0, 20), 0);
+    assert_eq!(lookup_strategy(2, 10), 1);
+    assert_eq!(lookup_strategy(3, 96), 2);
+    assert_eq!(lookup_strategy(3, 95), 3);
+}
+
+#[test]
+fn a_single_move_keeps_the_same_subsequence_as_the_general_plan() {
+    for n in 2..40 {
+        for to in 0..n - 1 {
+            for from in to + 1..n {
+                let mut rows: Vec<isize> = (0..n as isize).collect();
+                rows[to..=from].rotate_right(1);
+                let mut expected = vec![0; n + 1];
+                assert!(subsequence(&rows, &mut expected));
+                let mut removed = vec![0; n];
+                assert_eq!(retention(&mut rows, &mut removed), Some(1));
+                assert_eq!(removed[0], from as isize);
+                assert_eq!(rows[to], -2 - from as isize);
+                rows.remove(to);
+                assert_eq!(rows, expected[1..n]);
+            }
+        }
+    }
+    assert_eq!(moved_forward(&[3, 0, 1]), None);
+    assert_eq!(moved_forward(&[2, 0, 1, 1]), None);
+}

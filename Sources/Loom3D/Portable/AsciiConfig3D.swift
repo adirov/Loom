@@ -1,3 +1,4 @@
+import CLoomBridge
 import LoomCore
 
 public typealias SceneGlyph3D = (String, Int, Int, Bool) -> [UInt8]?
@@ -49,56 +50,68 @@ public struct Ascii3DConfig: Equatable {
 
     public init?(_ value: Value?) {
         guard let value else { return nil }
-        if case .bool(false) = value { return nil }
-        if case .null = value { return nil }
         guard case let .record(r) = value else {
-            if value.isTruthy { self.init() } else { return nil }
+            guard value.isTruthy else { return nil }
+            self.init()
             return
         }
-        if let enabled = r["enabled"], !enabled.isTruthy { return nil }
+        if r["enabled"]?.isTruthy == false { return nil }
         self.init()
-        if let c = r["cell"] {
-            if let list = c.asList, list.count == 2, let w = list[0].asDouble, let h = list[1].asDouble, w.isFinite, h.isFinite {
-                cell = SIMD2(Float(w).clamped(Self.cellWidth), Float(h).clamped(Self.cellHeight))
-            } else if let s = c.asDouble, s.isFinite {
-                cell = SIMD2(Float(s).clamped(Self.cellWidth), (Float(s) * 5 / 3).clamped(Self.cellHeight))
-            }
+        func number(_ key: String) -> Float { Float(r[key]?.asDouble ?? .nan) }
+        func pair(_ key: String) -> SIMD2<Float> {
+            guard let list = r[key]?.asList, list.count == 2 else { return SIMD2(repeating: .nan) }
+            return SIMD2(Float(list[0].asDouble ?? .nan), Float(list[1].asDouble ?? .nan))
         }
+        let size = pair("cell"), haze = pair("fog"), range = pair("aerialRange")
+        (outline, outlineColor) = Self.outline(r["outline"])
+        var values = [size.x, size.y, number("stars"), number("hueShift"), haze.x, haze.y,
+                      number("shade"), number("exposure"), number("edgeThreshold"), number("glow"), number("vignette"),
+                      number("quiet"), outline, number("focus"), number("groundDim"), number("aerial"), range.x, range.y, number("levels"), number("cell")]
+        guard loom_ascii_3d_normalize(&values, values.count) else { return nil }
+        apply(values)
+        levels = Int(values[18])
         if let s = r["ramp"]?.asString, !s.isEmpty { ramp = String(s.prefix(Self.maxRamp)) }
         if let e = r["edges"] { edges = e.isTruthy }
         if let s = r["edgeGlyphs"]?.asString, s.count == 4 { edgeGlyphs = s }
         if let s = r["water"]?.asString, !s.isEmpty { water = String(s.prefix(Self.maxSet)) }
         if let s = r["grass"]?.asString, !s.isEmpty { grass = String(s.prefix(Self.maxSet)) }
-        stars = Self.number(r["stars"], stars, 0...0.25)
-        if let list = r["palette"]?.asList {
-            palette = list.prefix(Self.maxPalette).map { Scene3DModel.color($0, 0xFFFF_FFFF) }
+        palette = r["palette"]?.asList?.prefix(Self.maxPalette).map { Scene3DModel.color($0, .max) } ?? []
+        fogColor = r["fogColor"].map { Scene3DModel.color($0, 0xFF00_0000) }
+        background = r["background"].map { Scene3DModel.color($0, 0xFF00_0000) }
+        horizon = r["horizon"].map { Scene3DModel.color($0, 0xFF00_0000) }
+        animate = r["animate"]?.isTruthy ?? true
+        bold = r["bold"]?.isTruthy ?? false
+        crisp = r["crisp"]?.isTruthy ?? false
+    }
+
+    private mutating func apply(_ v: [Float]) {
+        cell = SIMD2(v[0], v[1])
+        (stars, hueShift, shade, exposure, edgeThreshold, glow) = (v[2], v[3], v[6], v[7], v[8], v[9])
+        (vignette, quiet, outline, focus, groundDim, aerial) = (v[10], v[11], v[12], v[13], v[14], v[15])
+        fog = v[4].isFinite ? SIMD2(v[4], v[5]) : nil
+        aerialRange = v[16].isFinite ? SIMD2(v[16], v[17]) : nil
+    }
+
+    init?(settings words: [UInt32]) {
+        guard words.count >= 28 else { return nil }
+        let flags = words[22]
+        self.init()
+        apply(words.prefix(18).map(Float.init(bitPattern:)))
+        var rest = words.dropFirst(24)
+        func letters() -> String? {
+            guard let count = rest.popFirst(), count <= rest.count else { return nil }
+            let scalars = rest.prefix(Int(count)).compactMap(UnicodeScalar.init)
+            rest = rest.dropFirst(Int(count))
+            return String(String.UnicodeScalarView(scalars))
         }
-        hueShift = Self.number(r["hueShift"], hueShift, 0...1)
-        if let f = r["fog"]?.asList, f.count == 2, let near = f[0].asDouble, let far = f[1].asDouble, near.isFinite, far.isFinite {
-            let n = Float(near).clamped(0...100_000)
-            fog = SIMD2(n, max(n + 0.01, Float(far).clamped(0...100_000)))
-        }
-        if let c = r["fogColor"] { fogColor = Scene3DModel.color(c, 0xFF00_0000) }
-        if let c = r["background"] { background = Scene3DModel.color(c, 0xFF00_0000) }
-        if let c = r["horizon"] { horizon = Scene3DModel.color(c, 0xFF00_0000) }
-        shade = Self.number(r["shade"], shade, 0...1)
-        exposure = Self.number(r["exposure"], exposure, 0.05...8)
-        edgeThreshold = Self.number(r["edgeThreshold"], edgeThreshold, 0.02...1)
-        glow = Self.number(r["glow"], glow, 0...4)
-        vignette = Self.number(r["vignette"], vignette, 0...1)
-        if let a = r["animate"] { animate = a.isTruthy }
-        if let b = r["bold"] { bold = b.isTruthy }
-        if let c = r["crisp"] { crisp = c.isTruthy }
-        if let l = r["levels"]?.asDouble, l.isFinite { levels = l < 2 ? 0 : Int(Float(l).clamped(2...64)) }
-        quiet = Self.number(r["quiet"], quiet, 0...1)
-        (outline, outlineColor) = Self.outline(r["outline"])
-        focus = Self.number(r["focus"], focus, 0...1)
-        groundDim = Self.number(r["groundDim"], groundDim, 0...1)
-        aerial = Self.number(r["aerial"], aerial, 0...1)
-        if let f = r["aerialRange"]?.asList, f.count == 2, let near = f[0].asDouble, let far = f[1].asDouble, near.isFinite, far.isFinite {
-            let n = Float(near).clamped(0...100_000)
-            aerialRange = SIMD2(n, max(n + 0.01, Float(far).clamped(0...100_000)))
-        }
+        guard let ramp = letters(), let edges = letters(), let water = letters(), let grass = letters(), rest.count <= Self.maxPalette, rest.count == flags >> 16 else { return nil }
+        (self.ramp, edgeGlyphs, self.water, self.grass, palette) = (ramp, edges, water, grass, Array(rest))
+        (self.edges, animate, crisp, bold) = (flags & 1 != 0, flags & 2 != 0, flags & 4 != 0, flags & 8 != 0)
+        fogColor = flags & 64 != 0 ? words[18] : nil
+        background = flags & 128 != 0 ? words[19] : nil
+        horizon = flags & 256 != 0 ? words[20] : nil
+        outlineColor = flags & 512 != 0 ? words[21] : nil
+        levels = Int(words[23])
     }
 
     static func outline(_ v: Value?) -> (Float, UInt32?) {
@@ -114,11 +127,6 @@ public struct Ascii3DConfig: Equatable {
     }
 
     var asciiAerialRange: SIMD2<Float> { aerialRange ?? fog ?? SIMD2(12, 60) }
-
-    static func number(_ v: Value?, _ fallback: Float, _ range: ClosedRange<Float>) -> Float {
-        guard let d = v?.asDouble, d.isFinite else { return fallback }
-        return Float(d).clamped(range)
-    }
 }
 
 struct AsciiGlyphSet: Equatable {

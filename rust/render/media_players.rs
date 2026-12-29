@@ -118,6 +118,17 @@ impl MediaPlayers {
         image
     }
 
+    pub fn effect_picture(&mut self, number: u64, name: &str, size: [u32; 2]) -> (HostPicture, bool, bool) {
+        let before = self.events.len();
+        let image = self.frame_picture(number, 0, name, size, true);
+        let (mut has_ended, mut has_failed) = (false, false);
+        for (_, event) in self.events.drain(before..) {
+            has_ended |= matches!(event, MediaEvent::Ended { .. });
+            has_failed |= matches!(event, MediaEvent::Failed);
+        }
+        (image, has_ended, has_failed)
+    }
+
     pub fn finish_frames(&mut self) {
         if self.owner == 0 {
             frame_pictures::age();

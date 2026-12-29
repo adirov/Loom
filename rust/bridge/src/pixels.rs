@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+mod effects;
+
 use loom_pixels::{Clip, Image, Page};
 
 fn sizes<const COUNT: usize>(program: &mut &[f64]) -> Option<[usize; COUNT]> {
@@ -32,6 +34,15 @@ fn drawn(mut program: &[f64], mut bytes: &[u8], mask: &[f32], pixels: &mut [u8])
         bytes_per_row,
         is_opaque: is_opaque == 1,
     };
+    if matches!(program.first(), Some(&effects::CORNERS | &effects::SHADOW)) {
+        if [left, right, top, bottom, is_crisp, count, is_opaque] != [0, width, 0, height, 0, 0, 0]
+            || !mask.is_empty()
+            || !bytes.is_empty()
+        {
+            return None;
+        }
+        return effects::apply(&page, program, pixels);
+    }
     let clip = Clip {
         columns: left..right,
         rows: top..bottom,

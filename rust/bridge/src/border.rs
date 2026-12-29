@@ -2,7 +2,7 @@
 
 use crate::audio::{self, LoomAudioBounds, LoomAudioResult};
 use crate::mac_display::fits::{self, BitmapInfo, Placement};
-use crate::mixer::{self, LoomMixerPlacement, LoomMixerPoint};
+use crate::mixer::{self, LoomMixerPlacement, LoomMixerPoint, LoomMusicDecks};
 use crate::terrain_particles as scene;
 use crate::vectors::LoomVectorPoint;
 use loom_vectors::{geometry::Rect as LoomVectorRect, keyframe_mask::Planar as LoomVectorPlanar};
@@ -13,7 +13,7 @@ use crate::{
     grid_path::{self, LoomGridPath, LoomGridQuestion},
     nav_grid::{self, LoomNavAnswer, LoomNavFrame, LoomNavSegment},
     physics_2d::{self, LoomPhysicsBody},
-    pixels, radial, raster, read, regex, shader, signatures, spelling, split, svg, text_tools, tile_gids,
+    pixels, radial, raster, read, regex, shader, shapes, signatures, spelling, split, svg, text_tools, tile_gids,
     tiled, wire_bytes,
 };
 use loom_physics_2d::Kernels;
@@ -747,6 +747,21 @@ extern "C" fn loom_mixer_clip_read(
 #[unsafe(no_mangle)]
 extern "C" fn loom_mixer_synth(name: *const u8, length: usize) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || lend(name, length, mixer::synth))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_mixer_music(
+    music: LoomMusicDecks,
+    order: u32,
+    flag: u32,
+    now: f64,
+    time: f64,
+    duration: f64,
+    volume: f32,
+) -> LoomMusicDecks {
+    guard(music, || {
+        mixer::music(music, order, flag, now, time, duration, volume)
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -2484,6 +2499,19 @@ extern "C" fn loom_tilt_count(sigma: f32, width: isize, height: isize) -> isize 
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn loom_ascii_3d_lab(r: f32, g: f32, b: f32, linear: bool) -> ascii_3d::Lab {
+    guard(ascii_3d::Lab::default(), || {
+        let [l, a, b] = loom_ascii_3d::oklab([r, g, b], linear);
+        ascii_3d::Lab { l, a, b }
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_ascii_3d_normalize(values: *mut f32, length: usize) -> bool {
+    guard(false, || lend_written(values, length, |words| words.is_some_and(ascii_3d::normalize)))
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn loom_ascii_3d_new() -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, ascii_3d::make)
 }
@@ -2519,6 +2547,11 @@ extern "C" fn loom_ascii_3d_grid(
     fill(settings, count, output, length, |settings, output| {
         ascii_3d::grid(settings, budget, output)
     })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_ascii_3d_bounds(input: *const f32, count: usize, output: *mut f32, length: usize) -> u32 {
+    guard(FAILED, || fill(input, count, output, length, ascii_3d::bounds))
 }
 
 #[unsafe(no_mangle)]
@@ -3053,7 +3086,16 @@ extern "C" fn loom_ca_letters(handle: u64, page: u64, node: u32, ordinal: u32) -
 #[unsafe(no_mangle)]
 extern "C" fn loom_page_scene_native(id: u64, enabled: bool) -> bool {
     guard(false, || {
-        crate::page::with_page_snapshot(id, |s| loom_render::scene_pictures::metal::select(s.session, enabled)).unwrap_or(false)
+        loom_page_scene_passes(id, enabled, false)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_page_scene_passes(id: u64, enabled: bool, ascii: bool) -> bool {
+    guard(false, || {
+        crate::page::with_page_snapshot(id, |s| {
+            loom_render::scene_pictures::metal::select_passes(s.session, enabled, ascii)
+        }).unwrap_or(false)
     })
 }
 
@@ -3705,6 +3747,36 @@ pub extern "C" fn loom_physics_stateless_exec(
                 protocol::stateless_exec(input).map_or_else(|code| code, |answer| write(&answer))
             },
         )
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_radial_glyph(kind: u32, diameter: f64, inner: f64, value: f64) -> shapes::LoomRadialShape {
+    guard(Default::default(), || shapes::glyph(kind, diameter, inner, value))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_radial_flow_path(diameter: f64, x: f64, y: f64, radius: f64, output: *mut f64, length: usize) -> u32 {
+    guard(FAILED, || {
+        if length != 841 {
+            return REFUSED;
+        }
+        fill(no_input(), 0, output, length, |_, out| shapes::flow_path(diameter, x, y, radius, out))
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_blur_frames(width: f64, height: f64, shown: f64, edge: f64, top: bool) -> shapes::LoomBlurFrames {
+    guard(Default::default(), || shapes::blur_frames(width, height, shown, edge, top))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_blur_stops(output: *mut f64, length: usize) -> u32 {
+    guard(FAILED, || {
+        if length != 180 {
+            return REFUSED;
+        }
+        fill(no_input(), 0, output, length, |_, out| shapes::blur_stops(out))
     })
 }
 
@@ -9035,6 +9107,11 @@ control_calls! {
     fn loom_shape_plan(count:usize,size:usize,next:u32) -> crate::page::merge::ShapePlan = Default::default(), crate::page::merge::shape_plan(count,size,next);
     fn loom_shape_recent(count:usize) -> usize = 0, crate::page::merge::recent_slot(count);
     fn loom_shape_pair_slot(occupied:usize,id:u32) -> usize = 0, crate::page::merge::pair_slot(occupied,id);
+    fn loom_list_lookup(inserted:usize,old:usize) -> u8 = 0, crate::page::merge::lookup_strategy(inserted,old);
+    fn loom_list_retention(matched:*mut isize,count:usize,removed:*mut isize,len:usize) -> usize = 0, {
+        if overlaps(matched,count,removed,len) { return 0; }
+        lend_written(matched,count,|m|lend_written(removed,len,|r|crate::page::merge::retention(m?,r?))).unwrap_or_default()
+    };
     fn loom_list_patch_limit(old:usize,new:usize) -> usize = 0, crate::page::merge::patch_limit(old,new);
     fn loom_list_subsequence(input:*const isize,count:usize,output:*mut isize,capacity:usize) -> u32 = FAILED, fill(input,count,output,capacity,crate::page::merge::subsequence);
     fn loom_list_placements(removed:*const isize,count:usize,pairs:*const isize,length:usize,output:*mut isize,capacity:usize) -> u32 = FAILED, fill_from_two((removed,count),(pairs,length),(output,capacity),crate::page::merge::placements);
@@ -9081,6 +9158,11 @@ control_calls! {
     fn loom_format_replacing(name:*const u8,n:usize,fields:*const u8,len:usize) -> LoomBridgeAnswer = FAILED_ANSWER, code_text(name,n,FAILED_ANSWER,|s|lend(fields,len,|d|d.map_or(FAILED_ANSWER,|values|crate::page::library::replace(s,values))));
     fn loom_format_calendar(pattern:usize,missing:bool,name:*const u8,n:usize) -> u8 = 0, code_text(name,n,0,|s|crate::page::library::calendar(pattern,missing,s));
     fn loom_format_zone_field(name:*const u8,n:usize) -> u8 = 0, code_text(name,n,0,crate::page::library::zone_field);
+    fn loom_style_pointers(kind:u8,hover:bool,cursor:bool,actions:bool,markup:bool,selectable:bool) -> u8 = 0, crate::page::style::pointers(kind,hover,cursor,actions,markup,selectable);
+    fn loom_style_rtl_align(value:u8,natural:bool) -> u8 = value, crate::page::style::rtl_align(value,natural);
+    fn loom_style_toggle(key:u16,missing:bool,enabled:bool) -> bool = false, crate::page::style::toggle(key,missing,enabled);
+    fn loom_style_layers(enabled:bool,in_scroll:bool) -> u8 = 0, crate::page::style::layers(enabled,in_scroll);
+    fn loom_style_radius(numeric:bool,value:f64,missing:bool,truth:bool) -> f64 = -1.0, crate::page::style::radius(numeric,value,missing,truth);
     fn loom_style_extent(text:*const u8,len:usize) -> crate::page::style::Extent = Default::default(), code_text(text,len,Default::default(),crate::page::style::extent);
     fn loom_style_short_extent(head:u64,tail:u64,len:usize) -> crate::page::style::Extent = Default::default(), crate::page::style::short_text(head,tail,len,crate::page::style::extent);
     fn loom_style_coordinate(value:f64,length:bool) -> f64 = f64::NAN, crate::page::style::coordinate(value,length);
@@ -11885,6 +11967,36 @@ control_calls! {
     fn loom_step_drop(state:State) -> Change = state.rejected(), state.drop_commit();
     fn loom_step_report(state:State,index:isize) -> Change = state.rejected(), state.report(index);
     fn loom_step_nudge(state:State,delta:isize) -> Change = state.rejected(), state.nudge(delta);
+}
+
+use crate::segments::{self, Look};
+
+control_calls! {
+    fn loom_segments_height(look:Look) -> f64 = 0., look.height();
+    fn loom_segments_widths(look:Look,widths:*mut f64,count:usize) -> () = (),
+        lend_written(widths, count, |widths| look.widths(widths.unwrap_or_default()));
+    fn loom_segments_maximum(look:Look,labels:*const f64,count:usize) -> f64 = 0.,
+        lend(labels, count, |labels| look.maximum(labels.unwrap_or_default()));
+    fn loom_segments_slots(look:Look,labels:*const f64,count:usize,offset:f64,slots:*mut ControlRect,length:usize) -> usize = 0, {
+        if overlaps(labels, count, slots, length) { return 0; }
+        lend(labels, count, |labels| lend_written(slots, length, |slots| {
+            look.slots(labels.unwrap_or_default(), offset, slots.unwrap_or_default())
+        }))
+    };
+    fn loom_segments_hit(look:Look,x:f64,slots:*const ControlRect,count:usize) -> isize = -1,
+        lend(slots, count, |slots| look.hit(x, slots.unwrap_or_default()));
+    fn loom_segments_label(look:Look,size:LoomVectorPoint,slot:ControlRect,scale:f64) -> ControlRect = Default::default(),
+        look.label(size, slot, scale);
+    fn loom_segments_text(look:Look,size:LoomVectorPoint,label:LoomVectorPoint,scale:f64) -> ControlRect = Default::default(),
+        look.text(size, label, scale);
+    fn loom_segments_icon(look:Look,index:isize,text_width:f64,label:LoomVectorPoint,scale:f64) -> ControlRect = Default::default(),
+        look.icon(index, text_width, label, scale);
+    fn loom_segments_fit(widths:*mut f64,count:usize,space:f64,allowance:f64) -> bool = false,
+        lend_written(widths, count, |widths| segments::fit(widths.unwrap_or_default(), space, allowance));
+    fn loom_segments_selection(position:f64,slots:*const ControlRect,count:usize) -> ControlRect = Default::default(),
+        lend(slots, count, |slots| segments::selection(position, slots.unwrap_or_default()));
+    fn loom_segments_position(x:f64,slots:*const ControlRect,count:usize) -> f64 = 0.,
+        lend(slots, count, |slots| segments::position(x, slots.unwrap_or_default()));
 }
 
 use crate::time_picker::{self, ClockFields, PickerEdit};

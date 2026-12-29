@@ -100,7 +100,6 @@ final class AutomaticCompletionTests: XCTestCase {
     }
 
     func testEmbeddedEditorsKeepExactInsertionsAndPreludeLocations() throws {
-        let session = LoomCompletionSession()
         try withEditor { first, _ in
             try withEditor { second, _ in
                 let cases = [
@@ -122,7 +121,6 @@ final class AutomaticCompletionTests: XCTestCase {
                 }
             }
         }
-        withExtendedLifetime(session) {}
     }
 
     func testAttachedEditorReusesCompletionIndexUntilLanguageChangeOrDetach() throws {

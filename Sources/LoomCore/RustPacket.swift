@@ -338,7 +338,7 @@ package struct LoomRustReader {
                 return lists[index]
             }
             guard let value = reader.value() else { return nil }
-            if tag == 6 { lists.append(value) }
+            if tag == 6 || tag == 7 { lists.append(value) }
             return value
         }
     }

@@ -56,3 +56,67 @@ fn convolution_matches_a_plain_sum_on_every_size() {
         }
     }
 }
+
+#[test]
+fn constant_box_blur_preserves_channels_and_padding_even_with_large_kernels() {
+    let mut image = [12, 34, 56, 78].repeat(3);
+    image.extend([0xaa, 0xbb]);
+    image.extend([12, 34, 56, 78].repeat(3));
+    image.extend([0xcc, 0xdd]);
+    let mut padded = image.clone();
+    loom_pixels::box_blur(&mut padded, 3, 2, 14, 9, 3);
+    assert_eq!(padded, image);
+    for kernel in [8191, u32::MAX as usize] {
+        let mut pixels = vec![255; 70 * 70 * 4];
+        loom_pixels::box_blur(&mut pixels, 70, 70, 280, kernel, 3);
+        assert_eq!(pixels, [255; 70 * 70 * 4]);
+    }
+}
+
+#[test]
+fn one_pass_spreads_each_channel_symmetrically_without_touching_padding() {
+    let mut pixels = [0; 5 * 22];
+    for (y, row) in pixels.chunks_exact_mut(22).enumerate() {
+        row[20..].copy_from_slice(&[0x80 + y as u8, 0xf0 - y as u8]);
+    }
+    pixels[52..56].copy_from_slice(&[255, 128, 64, 255]);
+    loom_pixels::box_blur(&mut pixels, 5, 5, 22, 3, 1);
+    for (y, row) in pixels.chunks_exact(22).enumerate() {
+        for (x, pixel) in row.chunks_exact(4).enumerate() {
+            let inside = (1..4).contains(&x) && (1..4).contains(&y);
+            assert_eq!(pixel, if inside { [28, 14, 7, 28] } else { [0; 4] });
+        }
+        assert_eq!(row[20..], [0x80 + y as u8, 0xf0 - y as u8]);
+    }
+}
+
+#[test]
+fn three_box_passes_match_independent_clamped_sums_on_a_padded_rectangle() {
+    let mut pixels = [0; 3 * 32];
+    for (y, row) in pixels.chunks_exact_mut(32).enumerate() {
+        for (x, pixel) in row.as_chunks_mut::<4>().0.iter_mut().take(7).enumerate() {
+            *pixel = [(37, 91), (13, 53), (61, 19), (7, 113)].map(|(a, b)| (x * a + y * b) as u8);
+        }
+        for (i, byte) in row[28..].iter_mut().enumerate() {
+            *byte = (0xa0 + y * 16 + i) as u8;
+        }
+    }
+    let mut expected = pixels;
+    for horizontal in [true, false].repeat(3) {
+        let source = expected;
+        for (y, row) in expected.chunks_exact_mut(32).enumerate() {
+            for (i, byte) in row[..28].iter_mut().enumerate() {
+                let sum: usize = (0..5)
+                    .map(|tap| {
+                        let offset = |at: usize, last| (at + tap).saturating_sub(2).min(last);
+                        let (x, line) = if horizontal { (offset(i / 4, 6), y) } else { (i / 4, offset(y, 2)) };
+                        source[line * 32 + x * 4 + i % 4] as usize
+                    })
+                    .sum();
+                *byte = ((sum + 2) / 5) as u8;
+            }
+        }
+    }
+    loom_pixels::box_blur(&mut pixels, 7, 3, 32, 5, 3);
+    assert_eq!(pixels, expected);
+}

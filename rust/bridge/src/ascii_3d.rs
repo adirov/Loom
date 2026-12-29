@@ -15,6 +15,47 @@ struct Pass {
     coarse: Vec<Cell>,
 }
 
+#[derive(Default)]
+#[repr(C)]
+pub(crate) struct Lab {
+    pub(crate) l: f32,
+    pub(crate) a: f32,
+    pub(crate) b: f32,
+}
+
+pub(crate) fn normalize(v: &mut [f32]) -> bool {
+    if v.len() != 20 {
+        return false;
+    }
+    let c = Config {
+        cell: if v[19].is_finite() { Config::scalar_cell(v[19]) } else { [v[0], v[1]] },
+        stars: v[2],
+        hue_shift: v[3],
+        fog: Some([v[4], v[5]]),
+        shade: v[6],
+        exposure: v[7],
+        edge_threshold: v[8],
+        glow: v[9],
+        vignette: v[10],
+        quiet: v[11],
+        outline: v[12],
+        focus: v[13],
+        ground_dim: v[14],
+        aerial: v[15],
+        aerial_range: Some([v[16], v[17]]),
+        levels: if v[18].is_finite() { v[18] as u8 } else { 0 },
+        ..Config::default()
+    }.normalized();
+    let [near, far] = c.fog.unwrap_or([f32::NAN; 2]);
+    let [start, end] = c.aerial_range.unwrap_or([f32::NAN; 2]);
+    v[..19].copy_from_slice(&[
+        c.cell[0], c.cell[1], c.stars, c.hue_shift, near, far, c.shade, c.exposure,
+        c.edge_threshold, c.glow, c.vignette, c.quiet, c.outline, c.focus, c.ground_dim,
+        c.aerial, start, end, f32::from(c.levels),
+    ]);
+    true
+}
+
 pub(crate) fn make() -> LoomBridgeAnswer {
     keep(|_| 0, || Some(Mutex::new(Pass::default())))
 }
@@ -49,6 +90,16 @@ pub(crate) fn grid(settings: &[u32], budget: usize, output: &mut [u32]) -> bool 
     {
         *dst = src as u32;
     }
+    true
+}
+
+pub(crate) fn bounds(input: &[f32], output: &mut [f32]) -> bool {
+    let ([x, y, z, w, low, high], []) = input.as_chunks::<4>() else { return false };
+    let [l, t, r, b] = output else { return false };
+    let Some(rect) = Grid::detail_rect(&[*x, *y, *z, *w], [low[0], low[1], low[2]], [high[0], high[1], high[2]]) else {
+        return false;
+    };
+    [*l, *t, *r, *b] = rect;
     true
 }
 

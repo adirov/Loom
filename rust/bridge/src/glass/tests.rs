@@ -578,3 +578,30 @@ fn an_outline_blur_reaches_the_group_and_refuses_what_is_not_a_length() {
         assert!(program(&words(blur), &[]).is_none(), "{blur}");
     }
 }
+
+#[test]
+fn inspection_matches_the_warmup_passes_without_their_textures() {
+    use loom_glass::program::Target;
+    let size = [64, 64];
+    let mut w = command(Some(size), WARM_UP as i64);
+    let mut builder = Builder::new(Frame::window(size));
+    assert!(Command::WarmUp.run(&mut builder));
+    let steps = &builder.finish().unwrap().steps;
+    w.0.insert(0, 2);
+    let bytes = program(&w.0, &[]).unwrap();
+    assert_eq!(bytes.len(), steps.len() * 4);
+    for (pass, step) in bytes.chunks_exact(4).zip(steps) {
+        assert_eq!(pass[0], step.entry as u8);
+        assert_eq!(
+            step.target,
+            match pass[1] {
+                0 => Target::Frame,
+                1 => Target::Texture(pass[2].into(), pass[3].into()),
+                2 => Target::Image,
+                _ => panic!(),
+            }
+        );
+    }
+    w.0.pop();
+    assert!(program(&w.0, &[]).is_none());
+}

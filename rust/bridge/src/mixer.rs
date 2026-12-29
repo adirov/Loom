@@ -2,7 +2,8 @@
 
 use crate::{LAST, LoomBridgeAnswer, find, keep, with};
 use loom_audio_mixer::{
-    Clip, Control, Graph, Kind, Listener, Placement, Player, Renderer, SOUND_BYTES, Volumes, synth,
+    Clip, Control, Deck, Decks, Graph, Kind, Listener, Placement, Player, Renderer, SOUND_BYTES,
+    Volumes, synth,
 };
 use std::{
     array,
@@ -30,6 +31,112 @@ const BINAURAL: u32 = 13;
 const INTERRUPT: u32 = 14;
 
 const KINDS: [Kind; 3] = [Kind::Stereo, Kind::Spatial, Kind::Music];
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LoomMusicDeck {
+    began: f64,
+    ends: f64,
+    volume: f32,
+    active: bool,
+    looping: bool,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LoomMusicDecks {
+    first: LoomMusicDeck,
+    second: LoomMusicDeck,
+    fade_start: f64,
+    fade_length: f64,
+    offset: f64,
+    from_first: f32,
+    from_second: f32,
+    to_first: f32,
+    to_second: f32,
+    current: u32,
+    named: bool,
+    looping: bool,
+    fading: bool,
+}
+
+impl From<LoomMusicDeck> for Deck {
+    fn from(deck: LoomMusicDeck) -> Self {
+        Self {
+            active: deck.active,
+            looping: deck.looping,
+            began: deck.began,
+            ends: deck.ends,
+            volume: deck.volume,
+        }
+    }
+}
+
+impl From<Deck> for LoomMusicDeck {
+    fn from(deck: Deck) -> Self {
+        Self {
+            began: deck.began,
+            ends: deck.ends,
+            volume: deck.volume,
+            active: deck.active,
+            looping: deck.looping,
+        }
+    }
+}
+
+pub fn music(
+    music: LoomMusicDecks,
+    order: u32,
+    flag: u32,
+    now: f64,
+    time: f64,
+    duration: f64,
+    volume: f32,
+) -> LoomMusicDecks {
+    let mut decks = Decks {
+        decks: [music.first.into(), music.second.into()],
+        current: music.current,
+        named: music.named,
+        looping: music.looping,
+        fading: music.fading,
+        fade_start: music.fade_start,
+        fade_length: music.fade_length,
+        from: [music.from_first, music.from_second],
+        to: [music.to_first, music.to_second],
+    };
+    let mut offset = -1.0;
+    match order {
+        0 => decks.again(volume),
+        1 => {
+            decks.play(now, time, volume, flag != 0, duration);
+        }
+        2 => offset = decks.set_looping(flag != 0, now, duration).unwrap_or(-1.0),
+        3 => decks.stop(time, now, flag != 0),
+        4 => decks.step(now, flag != 0),
+        5 => decks.end_finished(now, flag != 0),
+        6 => decks.delay(flag as usize, time),
+        7 => decks.resume(time),
+        8 => decks.restart(now, duration),
+        _ => {}
+    }
+    let [first, second] = decks.decks;
+    let ([from_first, from_second], [to_first, to_second]) = (decks.from, decks.to);
+    LoomMusicDecks {
+        first: first.into(),
+        second: second.into(),
+        fade_start: decks.fade_start,
+        fade_length: decks.fade_length,
+        offset,
+        from_first,
+        from_second,
+        to_first,
+        to_second,
+        current: decks.current,
+        named: decks.named,
+        looping: decks.looping,
+        fading: decks.fading,
+    }
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

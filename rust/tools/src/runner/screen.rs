@@ -24,6 +24,7 @@ use loom_runtime::{
         caret_places::{CaretPlaces, Letter},
         choice::ChoiceInput,
         editing::FieldActions,
+        focus::focused_slot,
         hit::HitWalk,
         input_keys::{self, System},
         keyboard::{COMMAND, CONTROL, KeyChord, OPTION, SHIFT},
@@ -40,7 +41,7 @@ use loom_runtime::{
     layout::tree::Kind as LayoutKind,
     letters::letter_has_one_spelling,
     model::{Frame, SlotId, Trust},
-    session::{EvaluatedProperty, Event, Input, Instance, Session},
+    session::{EvaluatedProperty, Event, Input, Session},
 };
 use std::{
     collections::BTreeMap,
@@ -155,6 +156,7 @@ struct Keyboard {
     controls: Controls,
     actions: Actions,
     held: CapturedInstances,
+    revision: Option<u64>,
     typing: Option<Typing>,
 }
 
@@ -179,10 +181,12 @@ impl Keyboard {
             .get_or_insert_with(|| Typing::new(identity, text, false, 0, Self::SYSTEM))
     }
 
-    fn follow(&mut self, instances: &[Instance]) {
+    fn follow(&mut self, session: &mut Session<'_>) -> Option<InstanceId> {
         let held = std::mem::take(&mut self.held);
-        self.controls.rebind_instances(held, instances);
-        self.held = self.controls.capture_instances(instances)
+        let previous = held.focused();
+        self.controls.rebind_instances(held, session.instances());
+        self.held = self.controls.capture(session);
+        previous.filter(|_| self.controls.focus.is_none())
     }
 }
 
@@ -204,6 +208,7 @@ pub(super) struct Surface {
     pub scale: Option<f64>,
     pub palette: Option<Vec<(String, loom_runtime::display::Rgba)>>,
     pub rows: RowWindow,
+    pub suspend_sources: bool,
 }
 
 pub(super) struct Screen<'a> {
@@ -306,7 +311,7 @@ impl Screen<'_> {
         let styles = project.and_then(|theme| theme.fonts.as_ref());
         host.set_text_styles(styles);
         let palette = surface.palette.or_else(|| Some(project?.palette()));
-        let simulate_mocks = p.simulate_mocks || p.journal.is_some();
+        let simulate_mocks = !surface.suspend_sources && (p.simulate_mocks || p.journal.is_some());
         let mut values = scenario.state.values().collect::<Vec<_>>();
         let slots = scenario
             .state
@@ -463,8 +468,10 @@ impl Screen<'_> {
             let turned = slot(doc, "env.rtl")
                 .ok()
                 .filter(|_| screen.viewport.page.layout.right_to_left);
-            if let Some(slot) = turned {
+            if surface.suspend_sources || turned.is_some() {
                 screen.runtime.suspend_sources();
+            }
+            if let Some(slot) = turned {
                 screen
                     .runtime
                     .step(&[Event::Set(slot, Input::Bool(true))])
@@ -475,7 +482,7 @@ impl Screen<'_> {
             if simulate_mocks {
                 mocks.start()
             }
-            if simulate_mocks || turned.is_some() {
+            if !surface.suspend_sources && (simulate_mocks || turned.is_some()) {
                 screen.runtime.start_sources().map_err(|e| error(doc, e))?
             }
             screen.collect()?;
@@ -562,14 +569,40 @@ impl Screen<'_> {
                     self.collect()?;
                     continue;
                 }
-                if let Some(keyboard) = &mut self.keyboard {
-                    keyboard.follow(self.runtime.instances())
+                if !self.follow_focus()? {
+                    return Ok(());
                 }
-                return Ok(());
             }
             self.collect()?;
         }
         Err("too many appearance updates".into())
+    }
+    fn follow_focus(&mut self) -> Result<bool, String> {
+        let Some(keyboard) = &mut self.keyboard else {
+            return Ok(false);
+        };
+        let revision = self.runtime.revision();
+        if keyboard.revision.replace(revision) == Some(revision) {
+            return Ok(false);
+        }
+        if let Some(removed) = keyboard.follow(&mut self.runtime) {
+            keyboard.typing = None;
+            if self.active == Some(removed) {
+                self.active = None;
+            }
+            let mut events = vec![Event::LeaveFocused];
+            if let Some(slot) = focused_slot(&self.runtime).map_err(reason)? {
+                events.push(Event::Set(slot, Input::Text("")));
+            }
+            self.runtime.step(&events).map_err(|e| error(self.doc, e))?;
+            return Ok(true);
+        }
+        if let Some((i, _)) = self.focused_field()
+            && self.ancestors(i).any(|n| self.flag(n, PropKey::Hidden))
+        {
+            self.controls(ControlInput::Focus(None))?;
+        }
+        Ok(false)
     }
     fn record(&mut self) -> Result<(), String> {
         self.collect()?;

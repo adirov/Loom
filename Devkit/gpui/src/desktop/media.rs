@@ -7,7 +7,7 @@ use loom_render::software::Bitmap;
 use safer_ffi::prelude::*;
 use std::{
     cell::RefCell,
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{BinaryHeap, HashMap, HashSet, VecDeque},
     io::Write,
     ops::Range,
     sync::{
@@ -856,11 +856,20 @@ fn retire_idle(store: &mut Store) {
 
 fn shrink_unseen(store: &mut Store, budget: usize) {
     let mut kept: usize = store.items.iter().filter(|media| media.can_shrink()).map(Media::bytes).sum();
-    while kept > budget
-        && let Some((index, media)) = store.items.iter_mut().enumerate().filter(|(_, media)| media.can_shrink()).max_by_key(|(_, media)| media.idle)
-    {
+    if kept <= budget { return; }
+    let Some((index, media)) = store.items.iter_mut().enumerate().filter(|(_, media)| media.can_shrink()).max_by_key(|(_, media)| media.idle) else { return };
+    kept -= media.bytes();
+    media.fit(store.generation, index as u32);
+    if kept <= budget { return; }
+    let mut oldest: BinaryHeap<_> = store.items.iter().enumerate()
+        .filter_map(|(index, media)| media.can_shrink().then_some((media.idle, index))).collect();
+    while kept > budget && let Some((_, index)) = oldest.pop() {
+        let media = &mut store.items[index];
         kept -= media.bytes();
         media.fit(store.generation, index as u32);
+        if media.can_shrink() {
+            oldest.push((media.idle, index));
+        }
     }
 }
 
@@ -1916,6 +1925,28 @@ pub mod tests {
         let id = photo.open();
         wait_until(|| paint_wide(id, 0., f32::INFINITY));
         assert_eq!(kept(id), Some((800, 600)));
+        reset();
+    }
+
+    #[test]
+    fn shrink_unseen_preserves_oldest_and_last_tie_order() {
+        let _guard = exclusive();
+        reset();
+        let bytes = crate::budget::pixmap_bytes(8, 8);
+        STORE.with_borrow_mut(|store| {
+            for idle in [5, 9, 9, 4, 9] {
+                store.items.push(Media {
+                    pixels: Pixmap::from_rgba(8, 8, vec![0; bytes]),
+                    size: (8, 8), frames: 1, rest: 2, whole: true, idle,
+                    ..Media::default()
+                });
+            }
+            shrink_unseen(store, bytes * 5);
+            assert!(store.items.iter().all(|media| media.wanted.is_none()));
+            shrink_unseen(store, bytes * 3);
+            let requested: Vec<_> = store.items.iter().enumerate().filter_map(|(i, media)| media.wanted.is_some().then_some(i)).collect();
+            assert_eq!(requested, [2, 4]);
+        });
         reset();
     }
 

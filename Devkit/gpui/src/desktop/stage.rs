@@ -554,6 +554,10 @@ impl Scene {
             }
     }
 
+    pub(super) fn cursor_differs(&self, other: &Self) -> bool {
+        self.cursor != other.cursor
+    }
+
     fn items(&self) -> &[Item] {
         self.frame.as_deref().map_or(&[], |f| f.items.as_slice())
     }
@@ -1908,6 +1912,34 @@ mod tests {
             }
             outline
         }
+    }
+
+    #[test]
+    fn equal_visual_frames_only_need_a_cursor_comparison() {
+        reset();
+        let frame = |color| {
+            begin(rect(0., 0., 200., 200.), 1.);
+            for i in 0..32 {
+                loom_quad(0., i as f32 * 4., 10., 4., 0., 0., 0., 0., color, 0., 0);
+            }
+            end()
+        };
+        let shown = frame(0xff0000ff);
+        let mut next = frame(0xff0000ff);
+        assert!(!Rc::ptr_eq(shown.frame.as_ref().unwrap(), next.frame.as_ref().unwrap()));
+        assert!(next.looks_like(&shown));
+        assert!(!next.cursor_differs(&shown));
+        assert!(next == shown);
+        next.cursor = shown.cursor.wrapping_add(1);
+        assert!(next.looks_like(&shown));
+        assert!(next.cursor_differs(&shown));
+        assert!(next != shown);
+        let mut changed = frame(0x0000ffff);
+        changed.cursor = shown.cursor;
+        assert!(!changed.looks_like(&shown));
+        assert!(!changed.cursor_differs(&shown));
+        assert!(changed != shown);
+        reset();
     }
 
     #[test]

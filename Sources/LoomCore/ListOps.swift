@@ -106,12 +106,13 @@ public enum LoomListMerge {
                 j += 1
             }
         }
-        if inserted.count <= 2 {
+        switch loom_list_lookup(inserted.count, nl) {
+        case 1:
             for idx in inserted.indices {
                 let target = id(inserted[idx].item)
                 inserted[idx].oldIndex = (0..<nl).last { id(left[relative: $0]) == target }
             }
-        } else if inserted.count <= nl / 32 {
+        case 2:
             var matches: [ID: Int] = [:]
             matches.reserveCapacity(inserted.count * 2)
             for row in inserted { matches[id(row.item)] = -1 }
@@ -128,7 +129,7 @@ public enum LoomListMerge {
                     inserted[idx].oldIndex = old
                 }
             }
-        } else if nl > 0 {
+        case 3:
             var previousIndices: [ID: Int] = [:]
             previousIndices.reserveCapacity(nl)
             for idx in 0..<nl {
@@ -137,6 +138,7 @@ public enum LoomListMerge {
             for idx in inserted.indices {
                 inserted[idx].oldIndex = previousIndices[id(inserted[idx].item)]
             }
+        default: break
         }
         return Result(removed: removed, inserted: inserted, updated: updated)
     }
@@ -160,52 +162,48 @@ public enum LoomListMerge {
         isEqual: (T, T) -> Bool,
         allUpdated: Bool = false
     ) -> Result<T> {
-        let nl = left.count
-        let nr = right.count
+        let nl = left.count, nr = right.count
         var oldIndexById: [ID: Int] = [:]
         oldIndexById.reserveCapacity(nl)
         for i in 0..<nl { oldIndexById[id(left[relative: i])] = i }
 
-        var matchedOld = [Int](repeating: -1, count: nr)
-        var j = 0
-        var end = nr
-        var oldEnd = nl
-        if oldIndexById.count == nl {
-            while j < nl, j < nr, id(left[relative: j]) == id(right[relative: j]) {
-                matchedOld[j] = j
-                j += 1
+        var j = 0, end = nr, oldEnd = nl
+        let unique = oldIndexById.count == nl
+        if unique {
+            while j < nl, j < nr, id(left[relative: j]) == id(right[relative: j]) { j += 1 }
+            if j == nl, j == nr {
+                let updates = (0..<nr).compactMap { allUpdated || !isEqual(left[relative: $0], right[relative: $0]) ? ($0, right[relative: $0], $0) : nil }
+                return Result(removed: [], inserted: [], updated: updates)
             }
+        }
+        var matchedOld = [Int](repeating: -1, count: nr)
+        for i in 0..<j { matchedOld[i] = i }
+        if unique {
             while end > j, oldEnd > j, id(left[relative: oldEnd - 1]) == id(right[relative: end - 1]) {
                 oldEnd -= 1
                 end -= 1
                 matchedOld[end] = oldEnd
             }
         }
-        let covered = j == oldEnd && oldIndexById.count == nl
-        var hasNew = false
         for position in j..<end {
-            if let index = oldIndexById[id(right[relative: position])] { matchedOld[position] = index }
-            else { hasNew = true }
+            matchedOld[position] = oldIndexById[id(right[relative: position])] ?? -1
         }
-        let lis = covered ? [] : longestIncreasingSubsequence(hasNew ? matchedOld.filter { $0 >= 0 } : matchedOld)
-        let keepAll = covered || lis.count == nl
-        var stayOld = [Bool](repeating: false, count: keepAll ? 0 : nl)
         var removed: [Int] = []
-        if !keepAll {
-            for oldIdx in lis { stayOld[oldIdx] = true }
-            removed.reserveCapacity(nl - lis.count)
-            for idx in 0..<nl where !stayOld[idx] { removed.append(idx) }
+        if !unique || j != oldEnd {
+            removed = [Int](repeating: 0, count: nl)
+            let count = loom_list_retention(&matchedOld, nr, &removed, nl)
+            removed.removeLast(nl - count)
         }
         var inserted: [(Int, T, Int?)] = []
         var updated: [(Int, T, Int)] = []
         for j in 0..<nr {
             let oldIdx = matchedOld[j]
-            if oldIdx >= 0 && (keepAll || stayOld[oldIdx]) {
+            if oldIdx >= 0 {
                 if allUpdated || !isEqual(left[relative: oldIdx], right[relative: j]) {
                     updated.append((j, right[relative: j], oldIdx))
                 }
             } else {
-                inserted.append((j, right[relative: j], oldIdx >= 0 ? oldIdx : nil))
+                inserted.append((j, right[relative: j], oldIdx == -1 ? nil : -2 - oldIdx))
             }
         }
         return Result(removed: removed, inserted: inserted, updated: updated)

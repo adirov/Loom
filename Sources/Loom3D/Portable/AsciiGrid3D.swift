@@ -11,15 +11,11 @@ struct AsciiGrid3D {
     let sceneSize: SIMD2<Int>
     var gridPixels: SIMD2<Int> { grid &* cellPixels }
     var cellBytes: Int { grid.x * grid.y * 8 }
+}
 
+extension AsciiGrid3D {
     init(drawable: SIMD2<Int>, scale: Float, config: Ascii3DConfig, budget: Int, bytesPerPixel: Int) {
         self = Self.layout(drawable, scale, config, budget, bytesPerPixel) ?? Self(cellPixels: .zero, grid: .zero, sceneSize: .zero)
-    }
-
-    private init(cellPixels: SIMD2<Int>, grid: SIMD2<Int>, sceneSize: SIMD2<Int>) {
-        self.cellPixels = cellPixels
-        self.grid = grid
-        self.sceneSize = sceneSize
     }
 
     static func desktop(drawable: SIMD2<Int>, scale: Float, config: Ascii3DConfig, budget: Int) -> AsciiGrid3D? {
@@ -57,18 +53,11 @@ extension Scene3DModel {
         var rects: [SIMD4<Float>] = []
         var level = 2
         for n in nodes where n.hasBounds && n.shown && (n.asciiStyle == AsciiNodeStyle.heroDetail.rawValue || n.asciiStyle == AsciiNodeStyle.standardDetail.rawValue) {
-            var lo = SIMD2<Float>(repeating: .greatestFiniteMagnitude), hi = SIMD2<Float>(repeating: -.greatestFiniteMagnitude)
-            var visible = true
-            for corner in 0 ..< 8 {
-                let p = F3(corner & 1 == 0 ? n.lo.x : n.hi.x, corner & 2 == 0 ? n.lo.y : n.hi.y, corner & 4 == 0 ? n.lo.z : n.hi.z)
-                let c = viewProj * F4(p, 1)
-                guard c.w > 1e-3 else { visible = false; break }
-                let uv = SIMD2<Float>((c.x / c.w + 1) / 2, (1 - c.y / c.w) / 2)
-                lo = simd_min(lo, uv)
-                hi = simd_max(hi, uv)
-            }
-            guard visible, hi.x > 0, hi.y > 0, lo.x < 1, lo.y < 1 else { continue }
-            rects.append(SIMD4(lo.x, lo.y, hi.x, hi.y))
+            let m = viewProj.columns
+            let input = [m.0, m.1, m.2, m.3, F4(n.lo, 1), F4(n.hi, 1)]
+            var rect = F4.zero
+            guard loom_ascii_3d_bounds(input, 24, &rect, 4) == LOOM_BRIDGE_DONE else { continue }
+            rects.append(rect)
             level = max(level, Int(n.asciiDetail))
             if rects.count >= 32 { break }
         }

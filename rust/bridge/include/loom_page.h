@@ -4,6 +4,7 @@
 #include "loom_bridge.h"
 
 bool loom_page_scene_native(uint64_t page, bool enabled);
+bool loom_page_scene_passes(uint64_t page, bool enabled, bool ascii);
 LoomBridgeAnswer loom_page_scene_frame(uint64_t page, uint64_t identity, uint64_t previous);
 LoomBridgeAnswer loom_page_scene_resource(uint64_t page, uint64_t identity, uint64_t generation, size_t index, uint32_t slot);
 LoomBridgeAnswer loom_page_model_pixels(uint64_t page, float w, float h, size_t width, size_t height, const uint8_t *_Nonnull data, size_t length);
@@ -57,6 +58,8 @@ LoomShapePolicy loom_shape_policy(void);
 LoomShapePlan loom_shape_plan(size_t count, size_t stored, uint32_t next);
 size_t loom_shape_recent(size_t count);
 size_t loom_shape_pair_slot(size_t occupied, uint32_t id);
+uint8_t loom_list_lookup(size_t inserted, size_t oldCount);
+size_t loom_list_retention(intptr_t *_Nonnull matched, size_t count, intptr_t *_Nonnull removed, size_t capacity);
 size_t loom_list_patch_limit(size_t old_count, size_t new_count);
 uint32_t loom_list_subsequence(const intptr_t *_Nonnull input, size_t count, intptr_t *_Nonnull output, size_t capacity);
 uint32_t loom_list_placements(const intptr_t *_Nonnull removed, size_t count, const intptr_t *_Nonnull pairs, size_t length, intptr_t *_Nonnull output, size_t capacity);
@@ -107,6 +110,11 @@ LoomBridgeAnswer loom_format_fields(const char *_Nonnull text, size_t length);
 LoomBridgeAnswer loom_format_replacing(const char *_Nonnull text, size_t length, const uint8_t *_Nonnull fields, size_t bytes);
 uint8_t loom_format_calendar(size_t pattern, bool missing, const char *_Nonnull text, size_t length);
 uint8_t loom_format_zone_field(const char *_Nonnull text, size_t length);
+uint8_t loom_style_pointers(uint8_t kind, bool hover, bool cursor, bool actions, bool markup, bool selectable);
+uint8_t loom_style_rtl_align(uint8_t value, bool natural);
+bool loom_style_toggle(uint16_t key, bool missing, bool enabled);
+uint8_t loom_style_layers(bool enabled, bool inScroll);
+double loom_style_radius(bool numeric, double value, bool missing, bool truth);
 LoomStyleExtent loom_style_extent(const char *_Nonnull text, size_t length);
 LoomStyleExtent loom_style_short_extent(uint64_t head, uint64_t tail, size_t length);
 double loom_style_coordinate(double value, bool length);

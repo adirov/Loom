@@ -44,6 +44,7 @@ final class HostWebPageTests: XCTestCase {
         var crashCount = 0
         var stages: [LinuxWebStage] = []
         var progress: [Double] = []
+        var decide: ((Bool) -> Void)?
 
         func receive(_ event: LinuxWebEvent) {
             switch event {
@@ -54,6 +55,8 @@ final class HostWebPageTests: XCTestCase {
                 stages.append(stage)
             case let .progress(value):
                 progress.append(value)
+            case let .navigation(_, reply):
+                decide = reply
             default:
                 break
             }
@@ -128,6 +131,35 @@ final class HostWebPageTests: XCTestCase {
         let received = try waitForCommands(pageID: id, count: 3)
         let keys = received.filter { $0["do"] as? String == "key" }
         XCTAssertEqual(keys.compactMap { $0["key"] as? String }, ["b"])
+    }
+
+    func testACrashedPageIsSilentUntilItLoadsAgain() throws {
+        let page = try loggedPage(pane: nil, client: client)
+        page.receive("crashed", [:])
+        page.receive("finished", [:])
+        XCTAssertEqual(client.stages, [])
+
+        page.reload()
+        page.receive("decide", ["question": 3, "url": "https://example.com"])
+        try XCTUnwrap(client.decide)(true)
+        page.receive("started", [:])
+        page.receive("finished", [:])
+        XCTAssertEqual(client.stages, [.started, .finished])
+        XCTAssertEqual(client.crashCount, 1)
+        XCTAssertEqual(try waitForCommands(pageID: page.id, count: 3).compactMap { $0["do"] as? String }, ["open", "reload", "answer"])
+    }
+
+    func testAnAnswerFromBeforeARestartIsDropped() throws {
+        let page = try loggedPage(pane: nil, client: client)
+        page.receive("decide", ["question": 1, "url": "https://example.com"])
+        let old = try XCTUnwrap(client.decide)
+        Self.stopCommandLogger()
+        try startCommandLogger()
+        page.receive("started", [:])
+        old(true)
+        page.receive("decide", ["question": 2, "url": "https://example.com"])
+        try XCTUnwrap(client.decide)(true)
+        XCTAssertEqual(try waitForCommands(pageID: page.id, count: 1).compactMap { $0["question"] as? Int }, [2])
     }
 
     func testEndAfterCloseDoesNotReleaseZeroID() {

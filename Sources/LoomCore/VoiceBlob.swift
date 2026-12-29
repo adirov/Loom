@@ -1,49 +1,5 @@
+import CLoomBridge
 import Foundation
-import LoomCoreAnimation
-
-public struct LoomVoiceBlobRandom {
-    private var state: UInt64
-
-    public init(seed: UInt64 = .random(in: 1 ... .max)) { state = seed | 1 }
-
-    mutating func next(_ n: UInt32) -> UInt32 {
-        state ^= state >> 12
-        state ^= state << 25
-        state ^= state >> 27
-        return UInt32(truncatingIfNeeded: (state &* 2685821657736338717) >> 32) % n
-    }
-}
-
-public struct LoomVoiceBlobConfig: Equatable {
-    public let minScale, maxScale, minSpeed, maxSpeed, minRandomness, maxRandomness: CGFloat
-    public let isCircle: Bool
-    public let opacity: CGFloat
-
-    static func circle(_ range: (CGFloat, CGFloat)) -> LoomVoiceBlobConfig {
-        LoomVoiceBlobConfig(minScale: range.0, maxScale: range.1, minSpeed: 0.2, maxSpeed: 0.6, minRandomness: 0.1, maxRandomness: 0.5, isCircle: true, opacity: 1)
-    }
-
-    static func wave(_ range: (CGFloat, CGFloat), opacity: CGFloat) -> LoomVoiceBlobConfig {
-        LoomVoiceBlobConfig(minScale: range.0, maxScale: range.1, minSpeed: 1.5, maxSpeed: 7, minRandomness: 1, maxRandomness: 1, isCircle: false, opacity: opacity)
-    }
-
-    public static func backToFront(_ blobs: Value) -> [LoomVoiceBlobConfig] {
-        var ranges: [(CGFloat, CGFloat)] = [(0, 0), (0.7, 0.8), (0.8, 0.9)]
-        if let list = blobs.asList, list.count == 3 {
-            ranges = zip(list, ranges).map { item, fallback in
-                let pair = item.asList ?? []
-                let low = pair.first?.asDouble.map { CGFloat($0) }
-                let high = pair.dropFirst().first?.asDouble.map { CGFloat($0) }
-                return (low ?? fallback.0, high ?? low ?? fallback.1)
-            }
-        }
-        return [.wave(ranges[2], opacity: 0.15), .wave(ranges[1], opacity: 0.3), .circle(ranges[0])]
-    }
-
-    public var isVisible: Bool { maxScale > 0 || minScale > 0 }
-
-    public func scale(_ level: CGFloat) -> CGFloat { minScale + (maxScale - minScale) * level }
-}
 
 public struct LoomVoiceBlobOutline: Equatable {
     public struct Curve: Equatable {
@@ -52,318 +8,80 @@ public struct LoomVoiceBlobOutline: Equatable {
 
     public let start: CGPoint
     public let curves: [Curve]
+
+    init(_ values: ArraySlice<Double>) {
+        func point(_ i: Int) -> CGPoint { CGPoint(x: values[i], y: values[i + 1]) }
+        start = values.isEmpty ? .zero : point(values.endIndex - 2)
+        curves = stride(from: values.startIndex, to: values.endIndex, by: 6).map {
+            Curve(control1: point($0), control2: point($0 + 2), end: point($0 + 4))
+        }
+    }
 }
 
 public enum LoomVoiceBlobGeometry {
-    static let pointsCount = 8
-    static let smoothness: CGFloat = {
-        let angle = (CGFloat.pi * 2) / CGFloat(pointsCount)
-        return ((4 / 3) * tan(angle / 4)) / sin(angle / 2) / 2
-    }()
-
-    static func points(randomness: CGFloat, size: CGSize, random: inout LoomVoiceBlobRandom) -> [CGPoint] {
-        let angle = (CGFloat.pi * 2) / CGFloat(pointsCount)
-        let rangeStart: CGFloat = 1 / (1 + randomness / 10)
-        let startAngle = angle * CGFloat(random.next(100)) / 100
-        return (0 ..< pointsCount).map { i in
-            let offset = (rangeStart + CGFloat(random.next(1000)) / 1000 * (1 - rangeStart)) / 2
-            let angleRandomness: CGFloat = angle * 0.1
-            let randAngle = angle + angle * ((angleRandomness * CGFloat(random.next(100)) / 100) - angleRandomness * 0.5)
-            let x = sin(startAngle + CGFloat(i) * randAngle)
-            let y = cos(startAngle + CGFloat(i) * randAngle)
-            return CGPoint(x: x * offset * size.width, y: y * offset * size.height)
-        }
-    }
-
-    private static func mix(_ p: CGPoint, _ q: CGPoint, _ t: CGFloat) -> CGPoint {
-        CGPoint(x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t)
-    }
-
     public static func lerp(_ a: [CGPoint], _ b: [CGPoint], _ t: CGFloat) -> [CGPoint] {
-        (0..<min(a.count, b.count)).map { mix(a[$0], b[$0], t) }
+        zip(a, b).map { p, q in CGPoint(x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t) }
     }
 
     public static func outline(_ points: [CGPoint]) -> LoomVoiceBlobOutline {
-        outline(count: points.count) { points[$0] }
-    }
-
-    package static func outline(from: [CGPoint], to: [CGPoint], at t: CGFloat) -> LoomVoiceBlobOutline {
-        outline(count: min(from.count, to.count)) { mix(from[$0], to[$0], t) }
-    }
-
-    private static func outline(count: Int, point: (Int) -> CGPoint) -> LoomVoiceBlobOutline {
-        guard count > 0 else { return LoomVoiceBlobOutline(start: .zero, curves: []) }
-        let first = point(0), last = point(count - 1)
-        func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat { sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)) }
-        func controls(_ prev: CGPoint, _ curr: CGPoint, _ next: CGPoint, _ inLength: CGFloat, _ outLength: CGFloat) -> (inC: CGPoint, outC: CGPoint) {
-            let raw = atan2(-next.y + prev.y, next.x - prev.x)
-            let angle = raw < 0 ? abs(raw) : 2 * .pi - raw
-            let inAngle = angle + .pi
-            return (CGPoint(x: curr.x + inLength * cos(inAngle), y: curr.y + inLength * sin(inAngle)), CGPoint(x: curr.x + outLength * cos(angle), y: curr.y + outLength * sin(angle)))
+        guard !points.isEmpty else { return LoomVoiceBlobOutline([]) }
+        let input = points.flatMap { [Double($0.x), Double($0.y)] }
+        var output = [Double](repeating: 0, count: points.count * 6)
+        guard loom_radial_frames(LOOM_RADIAL_VOICE_OUTLINE, 0, input, input.count, &output, output.count) == LOOM_BRIDGE_DONE else {
+            return LoomVoiceBlobOutline([])
         }
-        let closing = smoothness * distance(last, first)
-        var previous = first, current = count > 1 ? point(1) : first
-        var length = smoothness * distance(first, current)
-        let start = controls(last, first, current, closing, length)
-        var outgoing = start.outC
-        var curves: [LoomVoiceBlobOutline.Curve] = []
-        curves.reserveCapacity(count)
-        for i in 1..<count {
-            let next = i + 1 < count ? point(i + 1) : first
-            let nextLength = i + 1 < count ? smoothness * distance(current, next) : closing
-            let pair = controls(previous, current, next, length, nextLength)
-            curves.append(.init(control1: outgoing, control2: pair.inC, end: current))
-            (previous, current) = (current, next)
-            outgoing = pair.outC
-            length = nextLength
-        }
-        curves.append(.init(control1: outgoing, control2: start.inC, end: first))
-        return LoomVoiceBlobOutline(start: first, curves: curves)
-    }
-
-}
-
-public struct LoomVoiceBlobMorph {
-    public let config: LoomVoiceBlobConfig
-    public var size: CGSize = .zero
-    public private(set) var from: [CGPoint]?
-    public private(set) var to: [CGPoint]?
-    public private(set) var cycle: (begin: Double, duration: Double)?
-    private var speedLevel: CGFloat = 0
-
-    public init(_ config: LoomVoiceBlobConfig) { self.config = config }
-
-    public mutating func hear(_ level: CGFloat) { speedLevel = max(speedLevel, level) }
-
-    private func progress(at now: Double) -> CGFloat? {
-        guard let cycle else { return nil }
-        let t = max(0, min(1, (now - cycle.begin) / cycle.duration))
-        return CGFloat(LoomAnimationTiming.bezier(0, 0, 0.58, 1, t))
-    }
-
-    public func points(at now: Double) -> [CGPoint]? {
-        guard let from, let to, let t = progress(at: now) else { return from }
-        return LoomVoiceBlobGeometry.lerp(from, to, t)
-    }
-
-    func outline(at now: Double) -> LoomVoiceBlobOutline? {
-        guard let from else { return nil }
-        guard let to, let t = progress(at: now) else { return LoomVoiceBlobGeometry.outline(from) }
-        return LoomVoiceBlobGeometry.outline(from: from, to: to, at: t)
-    }
-
-    public mutating func start(at now: Double, random: inout LoomVoiceBlobRandom) -> Bool {
-        guard !config.isCircle, config.isVisible, size != .zero else { return false }
-        if cycle != nil { from = points(at: now) }
-        next(begin: now, random: &random)
-        return true
-    }
-
-    public mutating func stop(at now: Double) {
-        from = points(at: now)
-        to = nil
-        cycle = nil
-    }
-
-    public mutating func finishCycle(resumingAt now: Double? = nil, random: inout LoomVoiceBlobRandom) -> Bool {
-        guard let cycle else { return false }
-        from = to
-        next(begin: now ?? cycle.begin + cycle.duration, random: &random)
-        return true
-    }
-
-    private mutating func next(begin: Double, random: inout LoomVoiceBlobRandom) {
-        let randomness = config.minRandomness + (config.maxRandomness - config.minRandomness) * speedLevel
-        if from == nil { from = LoomVoiceBlobGeometry.points(randomness: randomness, size: size, random: &random) }
-        to = LoomVoiceBlobGeometry.points(randomness: randomness, size: size, random: &random)
-        cycle = (begin, Double(1 / (config.minSpeed + (config.maxSpeed - config.minSpeed) * speedLevel)))
-        speedLevel = 0
+        return LoomVoiceBlobOutline(output[...])
     }
 }
 
-public struct LoomVoiceBlobLevel {
-    public static let decay: CGFloat = 0.9
+package final class VoiceBlob {
+    static let frame = 1.0 / 60
+    private var input = [Double](repeating: .nan, count: Int(LOOM_VOICE_INPUTS))
+    private var output = [Double](repeating: 0, count: Int(LOOM_VOICE_FRAME))
+    private var ranges = Value.null
 
-    public var value: CGFloat
-    public var target: CGFloat
-    public var since: Double
-
-    public init(_ value: CGFloat = 0, to target: CGFloat = 0, since: Double = 0) {
-        self.value = value
-        self.target = target
-        self.since = since
+    package init(serial: UInt64) {
+        input[0] = 0
+        input[1] = Double(bitPattern: serial)
     }
 
-    public static func normalized(_ level: Double, max limit: Double) -> CGFloat {
-        min(1, max(CGFloat(level) / (limit > 0 ? CGFloat(limit) : 1), 0))
+    deinit {
+        if input[0].bitPattern != 0 { _ = loom_bridge_free(input[0].bitPattern) }
     }
 
-    public func current(at now: Double) -> CGFloat {
-        let k = pow(Self.decay, CGFloat(max(0, now - since) * 60))
-        return value * k + target * (1 - k)
-    }
+    package var reach: Double { output[1] }
+    package var wake: Double { output[2] }
+    package var circle: Double { output[3] }
 
-    public var settling: Double? {
-        let delta = abs(target - value)
-        return delta > 0.0005 ? Double(log(0.001 / delta) / (60 * log(Self.decay))) : nil
-    }
-}
-
-package struct VoiceBlobPlayback {
-    package private(set) var isActive = false
-    package private(set) var isPending = false
-    package private(set) var heard: CGFloat = 0
-    package private(set) var level = LoomVoiceBlobLevel()
-
-    package init() {}
-
-    package var isPlaying: Bool { isActive && !isPending }
-
-    package mutating func hear(_ value: Double, max limit: Double) -> Bool {
-        let normalized = LoomVoiceBlobLevel.normalized(value, max: limit)
-        guard normalized != heard else { return false }
-        heard = normalized
-        return true
-    }
-
-    package mutating func retarget(at now: Double) -> Bool {
-        guard isPlaying else { return false }
-        level = LoomVoiceBlobLevel(level.current(at: now), to: heard, since: now)
-        return true
-    }
-
-    package mutating func start() {
-        isActive = true
-        isPending = true
-    }
-
-    package mutating func flush(at now: Double) -> Bool {
-        guard isPending else { return false }
-        isPending = false
-        level = LoomVoiceBlobLevel(level.value, to: heard, since: now)
-        return true
-    }
-
-    package mutating func stop(at now: Double) -> Bool {
-        let played = isPlaying, rest = played ? level.current(at: now) : level.value
-        level = LoomVoiceBlobLevel(rest, to: rest, since: now)
-        isActive = false
-        isPending = false
-        return played
-    }
-
-    func isSettling(at now: Double) -> Bool {
-        guard isPlaying, let duration = level.settling else { return false }
-        return now < level.since + duration
-    }
-}
-
-public struct LoomVoiceBlobSpring {
-    public static let appear = LoomVoiceBlobSpring(mass: 5, stiffness: 900, damping: 88, duration: nil, from: 0.1, to: 1)
-    public static let disappear = LoomVoiceBlobSpring(mass: 3, stiffness: 1000, damping: 500, duration: 0.5, from: 1, to: 0.1)
-    public static let playback = 0.6
-
-    public let mass, stiffness, damping: Double
-    public let duration: Double?
-    public let from, to: CGFloat
-
-    func scale(at elapsed: Double) -> CGFloat {
-        let timing = LoomAnimationTiming(kind: .spring(mass: mass, stiffness: stiffness, damping: damping,
-                                                       springDuration: duration ?? LoomAnimationTiming.settling(mass: mass, stiffness: stiffness, damping: damping)),
-                                         duration: Self.playback, delay: 0)
-        return from + (to - from) * CGFloat(timing.progress(at: elapsed))
-    }
-}
-
-public struct LoomVoiceBlobModel {
-    public struct Shape {
-        public let outline: LoomVoiceBlobOutline?
-        public let scale: CGFloat
-        public let opacity: CGFloat
-    }
-
-    private var blobs: [LoomVoiceBlobMorph] = []
-    private var ranges: Value = .null
-    private var size: CGSize = .zero
-    private var playback = VoiceBlobPlayback()
-    private var still = false
-    private var spring: (curve: LoomVoiceBlobSpring, begin: Double)?
-    private var random: LoomVoiceBlobRandom
-
-    public init(random: LoomVoiceBlobRandom = LoomVoiceBlobRandom()) { self.random = random }
-
-    public mutating func update(level raw: Double, max limit: Double, animated: Bool, ranges: Value, size: CGSize, reduceMotion: Bool, at now: Double) {
-        if blobs.isEmpty || ranges != self.ranges {
-            self = LoomVoiceBlobModel(random: random)
+    package func update(level: Double, max: Double, animated: Bool, ranges: Value, size: CGSize, reduceMotion: Bool, at time: Double) -> Bool {
+        input[2] = Double(size.width)
+        input[3] = Double(size.height)
+        input[4] = level
+        input[5] = max
+        input[6] = animated ? 1 : 0
+        input[7] = reduceMotion ? 1 : 0
+        if ranges != self.ranges {
             self.ranges = ranges
-            blobs = LoomVoiceBlobConfig.backToFront(ranges).map(LoomVoiceBlobMorph.init)
-        }
-        let resized = size != self.size
-        if resized {
-            self.size = size
-            for i in blobs.indices { blobs[i].size = size }
-        }
-        if playback.hear(raw, max: limit) {
-            for i in blobs.indices { blobs[i].hear(playback.heard) }
-            _ = playback.retarget(at: now)
-        }
-        still = reduceMotion
-        let moves = animated && !reduceMotion
-        if moves != playback.isActive {
-            spring = (moves ? .appear : .disappear, now)
-            if moves {
-                playback.start()
-            } else {
-                _ = playback.stop(at: now)
-                for i in blobs.indices { blobs[i].stop(at: now) }
+            let list = ranges.asList ?? []
+            for i in 0..<3 {
+                let pair = list.count == 3 ? list[i].asList ?? [] : []
+                input[8 + i * 2] = pair.first?.asDouble ?? .nan
+                input[9 + i * 2] = pair.dropFirst().first?.asDouble ?? .nan
             }
         }
-        if playback.flush(at: now) || (moves && resized) {
-            for i in blobs.indices { _ = blobs[i].start(at: now, random: &random) }
-        }
-        if still { rest(shown: animated, resized: resized, now) }
-        for i in blobs.indices {
-            while let cycle = blobs[i].cycle, now >= cycle.begin + cycle.duration {
-                let late = now - cycle.begin - cycle.duration > cycle.duration
-                _ = blobs[i].finishCycle(resumingAt: late ? now : nil, random: &random)
-            }
-        }
+        return sample(time)
     }
 
-    public func shapes(at now: Double) -> [Shape] {
-        let loudness = still ? 0 : playback.level.current(at: now)
-        let spread = spring.map { $0.curve.scale(at: now - $0.begin) } ?? 1
-        var shapes: [Shape] = []
-        shapes.reserveCapacity(blobs.count)
-        for blob in blobs where blob.config.isVisible {
-            let scale = blob.config.scale(loudness)
-            if blob.config.isCircle {
-                shapes.append(Shape(outline: nil, scale: scale, opacity: blob.config.opacity))
-            } else if scale > 0, still || blob.config.scale(playback.level.target) > 0 || playback.isSettling(at: now),
-                      let outline = blob.outline(at: now) {
-                shapes.append(Shape(outline: outline, scale: scale * spread, opacity: blob.config.opacity))
-            }
-        }
-        return shapes
+    func sample(_ time: Double) -> Bool {
+        guard loom_radial_frames(LOOM_RADIAL_VOICE, time, input, input.count, &output, output.count) == LOOM_BRIDGE_DONE else { return false }
+        input[0] = output[0]
+        return true
     }
 
-    public func isMoving(at now: Double) -> Bool {
-        guard !still else { return false }
-        let bouncing = spring.map { now < $0.begin + LoomVoiceBlobSpring.playback } ?? false
-        for blob in blobs {
-            let config = blob.config
-            if (blob.cycle != nil || (bouncing && blob.from != nil)) && config.scale(playback.level.target) > 0 { return true }
-            if config.minScale != config.maxScale, config.isVisible, playback.isSettling(at: now) { return true }
-        }
-        return false
-    }
-
-    private mutating func rest(shown: Bool, resized: Bool, _ now: Double) {
-        spring = shown ? nil : (.disappear, -.infinity)
-        for i in blobs.indices where shown && (resized || blobs[i].from == nil) {
-            blobs[i] = LoomVoiceBlobMorph(blobs[i].config)
-            blobs[i].size = size
-            if blobs[i].start(at: now, random: &random) { blobs[i].stop(at: .infinity) }
+    package func waves(_ draw: (Double, Double, ArraySlice<Double>) -> Void) {
+        let length = Int(LOOM_VOICE_WAVE)
+        for i in [4, 4 + length] where output[i] > 0 {
+            draw(output[i], output[i + 1], output[(i + 2)..<(i + length)])
         }
     }
 }

@@ -45,6 +45,7 @@ pub struct Pace {
 
 impl Pace {
     pub fn new(ratio: f64, rate: f32) -> Self {
+        let ratio = if ratio.is_finite() && ratio > 0.0 { ratio } else { 0.0 };
         let rate = f64::from(rate);
         let step = (ratio * if rate.is_finite() { rate.max(0.0) } else { 1.0 }).min(FASTEST);
         Self {

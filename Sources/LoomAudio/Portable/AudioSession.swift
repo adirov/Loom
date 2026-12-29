@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 import LoomSIMD
@@ -53,8 +54,8 @@ public final class LoomAudioSession {
     private(set) var userPaused = false, gamePaused = false, hidden = false
     let graph: LoomAudioGraph
     var voices: [LoomAudioVoice] = [], decks: [LoomAudioVoice] = []
-    var deck = 0, musicName = "", musicTarget: Float = 1, musicLoop = true
-    var musicFade: (start: Double, length: Double, from: [Float], to: [Float])?
+    var musicName = ""
+    var music = LoomMusicDecks()
     var listener2D = SIMD3<Float>(0, 0, 0), listener3D = LoomAudioListener(position: .zero, forward: SIMD3(0, 0, -1), up: SIMD3(0, 1, 0))
     var serial = 0, attached = false, closed = false
     static let voiceLimit = 32
@@ -87,6 +88,7 @@ public final class LoomAudioSession {
             let now = self.engine.now
             v.began += now - waited
             v.clipEnds += now - waited
+            if let index = self.decks.firstIndex(where: { $0 === v }) { self.order(LOOM_MUSIC_DELAY, flag: UInt32(index), time: now - waited) }
             waited = now
             return true
         }
@@ -113,7 +115,7 @@ public final class LoomAudioSession {
     private func teardown() {
         closed = true
         musicName = ""
-        musicFade = nil
+        music = LoomMusicDecks()
         stats.activeVoices = 0
         defer { engine.leave(self) }
         engine.removeService(self)
@@ -316,7 +318,7 @@ public final class LoomAudioSession {
     }
 
     public var needsUpdates: Bool {
-        if musicFade != nil { return true }
+        if music.fading { return true }
         for v in voices where v.active && (v.positional || v.fading) { return true }
         return false
     }
@@ -331,11 +333,30 @@ public final class LoomAudioSession {
     private func isCurrentMusicPlaying(at now: Double) -> Bool {
         guard !musicName.isEmpty else { return false }
         guard decks.indices.contains(deck) else { return true }
-        let current = decks[deck]
-        return current.active && (current.loop || paused || current.ends > now)
+        let state = deck == 0 ? music.first : music.second
+        return state.active && (state.looping || paused || state.ends > now)
     }
 
-    var needsOutput: Bool { !closed && !paused && (musicFade != nil || hasActivity) }
+    var deck: Int { Int(music.current) }
+
+    private func order(_ order: UInt32, flag: UInt32 = 0, now: Double = 0, time: Double = 0, duration: Double = 0, volume: Float = 0) {
+        music = loom_mixer_music(music, order, flag, now, time, duration, volume)
+        for index in decks.indices {
+            let d = decks[index]
+            let state = index == 0 ? music.first : music.second
+            d.began = state.began
+            d.clipEnds = state.ends
+            if d.active && !state.active {
+                d.halt()
+                d.active = false
+                d.clip = nil
+            }
+            if d.player.volume != state.volume { d.player.volume = state.volume }
+        }
+        if !music.named { musicName = "" }
+    }
+
+    var needsOutput: Bool { !closed && !paused && (music.fading || hasActivity) }
 
     public func setListener2D(_ p: SIMD3<Float>) {
         listener2D = p
@@ -425,8 +446,7 @@ public final class LoomAudioSession {
         let vol = clamp(volume, 0, 1)
         endFinishedMusic(timelineNow)
         if musicName == clip.name, !decks.isEmpty, decks[deck].active {
-            musicTarget = vol
-            if musicFade == nil { decks[deck].player.volume = vol } else { musicFade?.to[deck] = vol }
+            order(LOOM_MUSIC_AGAIN, volume: vol)
             setMusicLoop(loop)
             return
         }
@@ -434,60 +454,30 @@ public final class LoomAudioSession {
         engine.noteBusy()
         while decks.count < Self.deckCount { _ = makeDeck() }
         let now = timelineNow
-        let next = decks[deck].active ? 1 - deck : deck
-        let incoming = decks[next]
+        musicName = clip.name
+        order(LOOM_MUSIC_PLAY, flag: loop ? 1 : 0, now: now, time: fade, duration: clip.duration, volume: vol)
+        let incoming = decks[deck]
         incoming.clip = clip
         incoming.active = true
         incoming.loop = loop
-        incoming.began = now
-        incoming.clipEnds = loop ? .infinity : now + clip.duration + 0.05
         load(incoming, clip, loop: loop)
-        var from = decks.map { $0.player.volume }
-        from[next] = 0
-        var to: [Float] = [0, 0]
-        to[next] = vol
-        deck = next
-        musicName = clip.name
-        musicTarget = vol
-        musicLoop = loop
-        if fade <= 0 {
-            for (i, d) in decks.enumerated() {
-                d.player.volume = to[i]
-                if i != next { d.halt(); d.active = false; d.clip = nil }
-            }
-            musicFade = nil
-        } else {
-            incoming.player.volume = 0
-            musicFade = (now, fade, from, to)
-        }
         if !paused { startPlayer(incoming) }
     }
 
     func setMusicLoop(_ loop: Bool) {
-        endFinishedMusic(timelineNow)
-        guard loop != musicLoop, !musicName.isEmpty, !decks.isEmpty, let clip = decks[deck].clip, clip.duration > 0 else { return }
-        let d = decks[deck]
         let now = timelineNow
-        let offset = max(0, now - d.began).truncatingRemainder(dividingBy: clip.duration)
-        musicLoop = loop
+        endFinishedMusic(now)
+        guard !decks.isEmpty, let clip = decks[deck].clip else { return }
+        order(LOOM_MUSIC_LOOP, flag: loop ? 1 : 0, now: now, duration: clip.duration)
+        guard music.offset >= 0 else { return }
+        let d = decks[deck]
         d.loop = loop
-        d.began = now - offset
-        d.clipEnds = loop ? .infinity : now + clip.duration - offset + 0.05
-        load(d, clip, loop: loop, from: offset)
+        load(d, clip, loop: loop, from: music.offset)
         if !paused { startPlayer(d) }
     }
 
     public func stopMusic(fade: Double = 1) {
-        guard decks.contains(where: { $0.active }) else { return }
-        let now = timelineNow
-        if fade > 0, musicName.isEmpty, let musicFade, musicFade.start + musicFade.length <= now + fade { return }
-        musicName = ""
-        if fade <= 0 || paused {
-            for d in decks { d.halt(); d.active = false; d.clip = nil; d.player.volume = 0 }
-            musicFade = nil
-            return
-        }
-        musicFade = (now, fade, decks.map { $0.player.volume }, [0, 0])
+        order(LOOM_MUSIC_STOP, flag: paused ? 1 : 0, now: timelineNow, time: fade)
     }
 
     public var musicVolumes: [Float] { decks.map { $0.player.volume } }
@@ -495,36 +485,11 @@ public final class LoomAudioSession {
     public var currentMusic: String { isCurrentMusicPlaying(at: timelineNow) ? musicName : "" }
 
     private func stepMusic(_ now: Double) {
-        if let fade = musicFade {
-            let k = Float(clamp((now - fade.start) / max(0.001, fade.length), 0, 1))
-            let s = k * k * (3 - 2 * k)
-            for (i, d) in decks.enumerated() where i < fade.from.count {
-                d.player.volume = fade.from[i] + (fade.to[i] - fade.from[i]) * s
-            }
-            if k >= 1 {
-                musicFade = nil
-                for (i, d) in decks.enumerated() where fade.to[i] == 0 && (i != deck || musicName.isEmpty) {
-                    d.halt()
-                    d.active = false
-                    d.clip = nil
-                }
-            }
-        }
-        endFinishedMusic(now)
+        order(LOOM_MUSIC_STEP, flag: paused ? 1 : 0, now: now)
     }
 
     private func endFinishedMusic(_ now: Double) {
-        guard !paused else { return }
-        for (i, d) in decks.enumerated() where d.active && d.ends <= now {
-            d.halt()
-            d.active = false
-            d.clip = nil
-            if i == deck { musicName = "" }
-        }
-        if let fade = musicFade, !decks.contains(where: { $0.active }) {
-            for (i, d) in decks.enumerated() { d.player.volume = fade.to[i] }
-            musicFade = nil
-        }
+        order(LOOM_MUSIC_END, flag: paused ? 1 : 0, now: now)
     }
 
     public func setUserPaused(_ value: Bool) {
@@ -569,10 +534,7 @@ public final class LoomAudioSession {
                 if v.fading { v.fadeStart += shift }
                 startPlayer(v)
             }
-            if var fade = musicFade {
-                fade.start += shift
-                musicFade = fade
-            }
+            order(LOOM_MUSIC_RESUME, time: shift)
         }
         if attached { applyVolumes() }
     }
@@ -595,9 +557,8 @@ public final class LoomAudioSession {
         }
         if !musicName.isEmpty, !decks.isEmpty, decks[deck].engineStart < start, let clip = decks[deck].clip {
             let d = decks[deck]
-            load(d, clip, loop: musicLoop)
-            d.began = now
-            d.clipEnds = musicLoop ? .infinity : now + clip.duration
+            load(d, clip, loop: music.looping)
+            order(LOOM_MUSIC_RESTART, now: now, duration: clip.duration)
             if !paused { startPlayer(d) }
         }
     }

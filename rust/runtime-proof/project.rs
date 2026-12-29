@@ -1219,6 +1219,7 @@ impl Report {
                         page.look_for_more(s).map_err(|e| format!("look for more: {e:?}"))?;
                         let tooltip = tooltips.shown(&mut page, s, host.now / 1000.)?;
                         return capture(self.index, size, &Snapshot {
+                            effects: &[],
                             seconds: host.now / 1000.0,
                             session_id: (self.index - at as usize) as u64 + 1,
                             revision: self.index as u64 + 1,

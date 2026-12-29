@@ -613,7 +613,8 @@ impl ScenePictures {
                         is_captured
                     }
                     && self.scratch.0 == state.inputs.0;
-                world.document.driver.glyphs_available = self.glyph_mask.is_some();
+                world.document.driver.native_surface = native;
+                world.document.driver.glyphs_available = native || self.glyph_mask.is_some();
                 world.document.driver.glyph_mask = self.glyph_mask;
                 world.document.driver.raster_size = Some([width, height]);
                 world.size = size;
@@ -702,10 +703,19 @@ impl ScenePictures {
                     if is_same && world.draw.is_some() && !has_other_sprites && !drawn.reads_time {
                         return Ok(());
                     }
-                    let tilt = DocumentScene::tilt_shift(snapshot.session, cmd.instance as usize, width as f32 / size[0]);
-                    world.draw.get_or_insert_with(Default::default)
-                        .encode_with_glyphs(picture, [width, height], tilt, drawn.glyph_scalars)
+                    let draw = world.draw.get_or_insert_with(Default::default);
+                    let tilt = if picture.view.ascii { None } else {
+                        DocumentScene::tilt_shift(snapshot.session, cmd.instance as usize, width as f32 / size[0])
+                    };
+                    draw.encode_with_glyphs(picture, [width, height], tilt, drawn.glyph_scalars)
                         .map_err(|_| Error::Resource)?;
+                    if picture.view.ascii {
+                        let ascii = drawn.ascii.ok_or(Error::Resource)?;
+                        let grid = ascii.grid;
+                        draw.ascii([grid.cell, grid.size, grid.scene], ascii.fog, picture, &ascii.rects, ascii.level, |bytes| {
+                            ascii.style.write(bytes)
+                        }).map_err(|_| Error::Resource)?;
+                    }
                     world.clock.painted(now, self.draw_seconds.unwrap_or_else(|| start.elapsed().as_secs_f64()), capture);
                     state.inputs.0.clear();
                     if is_captured || self.scratch.capture(snapshot, cmd.instance as usize).is_some() {

@@ -78,6 +78,52 @@ fn replays_the_last_frame_and_a_chosen_step() {
 }
 
 #[test]
+fn replay_keeps_published_source_values_and_evaluates_pure_calls() {
+    let root = folder("source-replay");
+    let file = root.join("page.loom");
+    fs::write(
+        &file,
+        r#"import api
+state label = "initial" from api.load()
+Text(api.title(label) + (env.rtl ? " RTL" : " LTR"))"#,
+    )
+    .unwrap();
+    fs::write(
+        file.with_extension("libraries.json"),
+        r#"{"name":"api","summary":"Test","functions":[
+            {"name":"api.load","kind":"source","parameters":[],"optional":0,"access":"public","summary":"Load"},
+            {"name":"api.title","kind":"pure","parameters":["id"],"optional":0,"access":"public","summary":"Title"}
+        ]}"#,
+    )
+    .unwrap();
+    fs::write(
+        file.with_extension("mock.json"),
+        r#"{"libraries":{
+            "api.load":{"value":"a","publish":[{"value":"b","delayMs":10}]},
+            "api.title":{"byArgument":{"a":"First","b":"Second"}}
+        },"scenarios":{
+            "wait":{"actions":[{"advance":100}]},
+            "rtl":{"direction":"rtl","actions":[{"advance":100}]}
+        }}"#,
+    )
+    .unwrap();
+
+    for (scenario, step, label, title) in [
+        ("wait", "0", "a", "First LTR"),
+        ("wait", "1", "b", "Second LTR"),
+        ("rtl", "0", "a", "First RTL"),
+        ("rtl", "1", "b", "Second RTL"),
+    ] {
+        let frame = run(&file, &["--scenario", scenario, "--step", step]).unwrap();
+        assert_eq!(frame.field("state").string("label"), Some(label));
+        let rows = frame.field("tree").as_list().unwrap();
+        assert_eq!(rows[0].string("text"), Some(title));
+        assert_eq!(frame.field("matched"), &Value::Bool(true));
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn anonymized_replay_masks_state_events_and_the_tree() {
     let file = page(
         "anonymous",

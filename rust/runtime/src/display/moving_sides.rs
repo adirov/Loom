@@ -1,4 +1,4 @@
-use super::{Blended, Pace, Track};
+use super::{Blended, FlatTrack, Pace, Track};
 use crate::model::Frame;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -89,6 +89,22 @@ impl Blended for Sides {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(super) struct GlideSides {
+    track: FlatTrack<Sides>,
+    insets: [f64; 4],
+}
+
+impl GlideSides {
+    pub fn change(&self, start: f64, old: [f64; 2], now: f64, new: [f64; 2]) -> SlidSides {
+        let rests = |time| self.track.start.is_none_or(|(_, pace)| pace.is_over(time, 0.));
+        let [before, after] = [(start, old), (now, new)].map(|(time, size)| {
+            if rests(time) { Sides::resting(self.insets, size) } else { self.track.value(time) }
+        });
+        SlidSides { rests: rests(now), ..SlidSides::between(before, old, after, new) }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct MovingSides {
     track: Track<Sides>,
@@ -107,14 +123,6 @@ impl MovingSides {
 
     pub fn starts(&self, now: f64) -> bool {
         self.track.start.as_deref().is_some_and(|(_, pace)| pace.start == now)
-    }
-
-    pub fn change(&self, start: f64, old: [f64; 2], now: f64, new: [f64; 2]) -> SlidSides {
-        let rests = |time| self.track.start.as_deref().is_none_or(|(_, pace)| pace.is_over(time, 0.));
-        let [before, after] = [(start, old), (now, new)].map(|(time, size)| {
-            if rests(time) { Sides::resting(self.insets, size) } else { self.track.value(time) }
-        });
-        SlidSides { rests: rests(now), ..SlidSides::between(before, old, after, new) }
     }
 
     pub fn drawn(&self, size: [f64; 2]) -> Sides {
@@ -138,6 +146,98 @@ impl MovingSides {
     }
 }
 
+#[derive(Clone, Debug)]
+pub(super) enum MotionSides {
+    Still([f64; 4]),
+    Moving(Box<MovingSides>),
+}
+
+impl MotionSides {
+    #[inline]
+    pub fn still(sides: [f64; 4]) -> Self {
+        Self::Still(sides)
+    }
+
+    #[inline]
+    pub fn runs(&self) -> bool {
+        matches!(self, Self::Moving(moving) if moving.runs())
+    }
+
+    #[inline]
+    pub fn starts(&self, now: f64) -> bool {
+        matches!(self, Self::Moving(moving) if moving.starts(now))
+    }
+
+    #[inline]
+    pub fn shown(&self) -> Option<Sides> {
+        match self {
+            Self::Still(_) => None,
+            Self::Moving(moving) => moving.shown,
+        }
+    }
+
+    #[inline]
+    pub fn drawn(&self, size: [f64; 2]) -> Sides {
+        match self {
+            Self::Still(insets) => Sides::resting(*insets, size),
+            Self::Moving(moving) => moving.drawn(size),
+        }
+    }
+
+    #[inline]
+    pub fn to_glide(&self) -> GlideSides {
+        match self {
+            Self::Still(insets) => GlideSides { track: FlatTrack::new(Sides::default()), insets: *insets },
+            Self::Moving(moving) => GlideSides { track: FlatTrack::from_track(&moving.track), insets: moving.insets },
+        }
+    }
+
+    #[inline]
+    pub fn move_on(&mut self, by: f64) {
+        if let Self::Moving(moving) = self {
+            moving.move_on(by);
+        }
+    }
+
+    #[inline]
+    pub fn look(&mut self, now: f64) {
+        if let Self::Moving(moving) = self {
+            moving.look(now);
+        }
+    }
+
+    #[inline]
+    pub fn aim(&mut self, sides: [f64; 4], prev_size: [f64; 2], size: [f64; 2], pace: Option<Pace>, keeps: bool, now: f64, tail: f64) {
+        match self {
+            Self::Still(insets) => {
+                if pace.is_none() || (*insets == sides && prev_size == size) {
+                    *insets = sides;
+                    return;
+                }
+                let prev = Sides::new(*insets, prev_size);
+                let next = Sides::new(sides, size);
+                if next == prev || next.count != prev.count {
+                    *insets = sides;
+                    return;
+                }
+                let mut moving = Box::new(MovingSides::new(*insets, prev_size));
+                moving.aim(sides, size, pace, keeps, now, tail);
+                if moving.runs() {
+                    *self = Self::Moving(moving);
+                } else {
+                    *insets = sides;
+                }
+            }
+            Self::Moving(moving) => {
+                moving.aim(sides, size, pace, keeps, now, tail);
+                if !moving.runs() {
+                    *self = Self::Still(moving.insets);
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -156,5 +256,37 @@ mod tests {
         ]);
         sides.aim([2., 0., 6., 4.], [200., 40.], pace, true, 1.5, 0.);
         assert!(!sides.runs() && sides.shown.is_none());
+    }
+
+    #[test]
+    fn motion_sides_stays_still_until_animated_and_matches_moving_sides() {
+        let pace = Some(Pace::new(loom_motion::Curve::named("linear", 1., 0.), 1.));
+        let mut motion_sides = MotionSides::still([0., 0., 6., 4.]);
+        let mut reference = MovingSides::new([0., 0., 6., 4.], [80., 90.]);
+
+        motion_sides.aim([0., 0., 6., 4.], [80., 90.], [80., 90.], pace, false, 1.0, 0.0);
+        reference.aim([0., 0., 6., 4.], [80., 90.], pace, false, 1.0, 0.0);
+        assert!(matches!(motion_sides, MotionSides::Still(_)));
+        assert!(!motion_sides.runs() && !reference.runs());
+        assert_eq!(motion_sides.drawn([80., 90.]), reference.drawn([80., 90.]));
+
+        motion_sides.aim([0., 0., 6., 4.], [80., 90.], [200., 40.], pace, false, 1.0, 0.0);
+        reference.aim([0., 0., 6., 4.], [200., 40.], pace, false, 1.0, 0.0);
+        assert!(matches!(motion_sides, MotionSides::Moving(_)));
+        assert!(motion_sides.runs());
+        motion_sides.look(1.5);
+        reference.look(1.5);
+        assert_eq!(motion_sides.shown(), reference.shown);
+        assert_eq!(motion_sides.drawn([140., 65.]), reference.drawn([140., 65.]));
+
+        let glide = motion_sides.to_glide();
+        let slid = glide.change(1.0, [80., 90.], 1.5, [140., 65.]);
+        assert!(!slid.rests());
+        assert!(slid.get(0).is_some());
+
+        motion_sides.aim([0., 0., 6., 4.], [200., 40.], [200., 40.], pace, false, 2.5, 0.0);
+        assert!(matches!(motion_sides, MotionSides::Still(_)));
+        assert!(!motion_sides.runs());
+        assert!(motion_sides.to_glide().change(2.5, [200., 40.], 3.0, [200., 40.]).rests());
     }
 }

@@ -41,10 +41,6 @@ public final class LoomPicture {
         func channel(_ index: Int) -> CGFloat { CGFloat(pixels.pixels[offset + index]) / 255 }
         return LoomColor.loomSRGB(red: channel(2), green: channel(1), blue: channel(0), alpha: 1)
     }
-
-    func rasterBytes() -> (bytes: [UInt8], width: Int, height: Int, bytesPerRow: Int)? {
-        (pixels.pixels, pixels.width, pixels.height, pixels.bytesPerRow)
-    }
 }
 
 public extension LoomPictureDrawing {

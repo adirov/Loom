@@ -51,6 +51,7 @@ pub(super) const LINE_CARETS: u32 = 14;
 const SHOWN_LETTERS: u32 = 1 << 31;
 pub(super) const CONTROL_RESOURCE: u32 = 1 << 30;
 const COPY_SHIFT: u32 = 24;
+const EFFECT: u32 = SHOWN_LETTERS | CONTROL_RESOURCE;
 const TEXT_KEY: u16 = 0;
 const INK_KEY: u16 = 18;
 const DIRECTION_KEY: u16 = 257;
@@ -665,6 +666,30 @@ pub(crate) fn lettered(instance: u32, copy: u8) -> Option<u32> {
     (instance < 1 << COPY_SHIFT && copy < 64).then_some(SHOWN_LETTERS | u32::from(copy) << COPY_SHIFT | instance)
 }
 
+pub(crate) fn effect_instance(number: u64) -> u32 {
+    EFFECT | number as u32
+}
+
+pub(super) fn effect_number(page: &Snapshot<'_, '_>, instance: u32) -> Option<u64> {
+    let effect = page.effects.iter().find(|effect| effect_instance(effect.number) == instance)?;
+    Some(effect.number)
+}
+
+fn effect_into(page: &Snapshot<'_, '_>, instance: u32, bytes: &mut Vec<u8>) -> Option<()> {
+    let effect = page.effects.iter().find(|effect| effect_instance(effect.number) == instance)?;
+    bytes.clear();
+    let mut w = Writer(std::mem::take(bytes));
+    let written = (|| {
+        w.byte(Kind::Media as u8)?;
+        w.count(1)?;
+        w.put(&29u16.to_le_bytes())?;
+        w.byte(5)?;
+        w.string(&effect.name)
+    })();
+    *bytes = w.0;
+    written
+}
+
 pub(crate) fn shown_element(page: &Snapshot<'_, '_>, instance: u32, labels: &[Vec<u8>]) -> Option<Vec<u8>> {
     let mut bytes = Vec::with_capacity(512);
     shown_element_into(page, instance, labels, &mut bytes)?;
@@ -677,6 +702,9 @@ pub(crate) fn shown_element_into(
     labels: &[Vec<u8>],
     bytes: &mut Vec<u8>,
 ) -> Option<()> {
+    if instance & EFFECT == EFFECT {
+        return effect_into(page, instance, bytes);
+    }
     if instance & (SHOWN_LETTERS | CONTROL_RESOURCE) == CONTROL_RESOURCE {
         bytes.clone_from(labels.get((instance ^ CONTROL_RESOURCE) as usize)?);
         return Some(());

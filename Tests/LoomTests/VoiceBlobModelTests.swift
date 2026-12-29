@@ -2,6 +2,30 @@ import Foundation
 @testable import LoomCore
 import XCTest
 
+private extension VoiceBlob {
+    struct Shape {
+        let scale: CGFloat
+        let opacity: Double
+        let outline: LoomVoiceBlobOutline?
+    }
+
+    func shapes(at time: Double) -> [Shape] {
+        XCTAssertTrue(sample(time))
+        var shapes: [Shape] = []
+        waves { scale, opacity, points in
+            shapes.append(Shape(scale: CGFloat(scale), opacity: opacity, outline: LoomVoiceBlobOutline(points)))
+        }
+        if circle > 0 { shapes.append(Shape(scale: CGFloat(circle), opacity: 1, outline: nil)) }
+        return shapes
+    }
+
+    func isMoving(at time: Double) -> Bool {
+        XCTAssertTrue(sample(time))
+        XCTAssertTrue(wake == 0 || wake == VoiceBlob.frame)
+        return wake > 0
+    }
+}
+
 final class VoiceBlobModelTests: XCTestCase {
     func testInterpolatedOutlinesMatchTheShorterPointList() {
         let a = [CGPoint(x: -1, y: 1), CGPoint(x: 4, y: -2), CGPoint(x: 4, y: 3), CGPoint(x: 1, y: 2)]
@@ -10,24 +34,28 @@ final class VoiceBlobModelTests: XCTestCase {
             let points = Array(a.prefix(count))
             for t: CGFloat in [0, 0.125, 0.5, 0.9, 1] {
                 let expected = LoomVoiceBlobGeometry.outline(LoomVoiceBlobGeometry.lerp(points, b, t))
-                XCTAssertEqual(LoomVoiceBlobGeometry.outline(from: points, to: b, at: t), expected)
+                let interpolated = (0..<min(count, b.count)).map { i in
+                    CGPoint(x: points[i].x + (b[i].x - points[i].x) * t, y: points[i].y + (b[i].y - points[i].y) * t)
+                }
+                XCTAssertEqual(LoomVoiceBlobGeometry.outline(interpolated), expected)
             }
         }
     }
 
     func testAnAnimatedOutlineFollowsTheMorphThroughAStop() throws {
-        var random = LoomVoiceBlobRandom(seed: 71)
-        var morph = LoomVoiceBlobMorph(LoomVoiceBlobConfig.backToFront(.null)[0])
-        XCTAssertNil(morph.outline(at: 0))
-        morph.size = CGSize(width: 64, height: 48)
-        XCTAssertTrue(morph.start(at: 1, random: &random))
+        var blob = model(71)
+        let size = CGSize(width: 64, height: 48)
+        update(&blob, 0, animated: false, size: size)
+        XCTAssertTrue(outlines(blob, 0).isEmpty)
+        update(&blob, 1, size: size)
         for t in [0.9, 1, 1.05, 1.25, 2] {
-            let points = try XCTUnwrap(morph.points(at: t))
-            XCTAssertEqual(morph.outline(at: t), LoomVoiceBlobGeometry.outline(points))
+            let shown = try XCTUnwrap(outlines(blob, t).first ?? nil)
+            let points = [shown.start] + shown.curves.dropLast().map(\.end)
+            XCTAssertEqual(shown, LoomVoiceBlobGeometry.outline(points))
         }
-        let stopped = morph.outline(at: 1.25)
-        morph.stop(at: 1.25)
-        XCTAssertEqual(morph.outline(at: 5), stopped)
+        let stopped = outlines(blob, 1.25)
+        update(&blob, 1.25, animated: false, size: size)
+        XCTAssertEqual(outlines(blob, 5), stopped)
     }
 
     func testOutlineUsesBothAdjacentLengthsAndClosesTheLastEdge() {
@@ -36,7 +64,7 @@ final class VoiceBlobModelTests: XCTestCase {
         XCTAssertEqual(outline.curves.map(\.end), [points[1], points[2], points[0]])
         for (i, curve) in outline.curves.enumerated() {
             let start = points[i], end = curve.end
-            let length = hypot(end.x - start.x, end.y - start.y) * LoomVoiceBlobGeometry.smoothness
+            let length = hypot(end.x - start.x, end.y - start.y) * (4 / 3) * tan(.pi / 16) / sin(.pi / 8) / 2
             XCTAssertEqual(hypot(curve.control1.x - start.x, curve.control1.y - start.y), length, accuracy: 1e-10)
             XCTAssertEqual(hypot(curve.control2.x - end.x, curve.control2.y - end.y), length, accuracy: 1e-10)
         }
@@ -50,24 +78,32 @@ final class VoiceBlobModelTests: XCTestCase {
     private let frame = 1.0 / 60
     private let circle = Value.list([.list([.double(0.5), .double(1)]), .list([.double(0), .double(0)]), .list([.double(0), .double(0)])])
 
-    private func model(_ seed: UInt64 = 7) -> LoomVoiceBlobModel { LoomVoiceBlobModel(random: LoomVoiceBlobRandom(seed: seed)) }
+    private func model(_ seed: UInt64 = 7) -> VoiceBlob { VoiceBlob(serial: seed) }
 
-    private func update(_ model: inout LoomVoiceBlobModel, _ time: Double, level: Double = 0, max: Double = 1, animated: Bool = true, blobs: Value = .null, size: CGSize? = nil, reduceMotion: Bool = false) {
-        model.update(level: level, max: max, animated: animated, ranges: blobs, size: size ?? self.size, reduceMotion: reduceMotion, at: time)
+    private func update(_ model: inout VoiceBlob, _ time: Double, level: Double = 0, max: Double = 1, animated: Bool = true, blobs: Value = .null, size: CGSize? = nil, reduceMotion: Bool = false) {
+        XCTAssertTrue(model.update(level: level, max: max, animated: animated, ranges: blobs, size: size ?? self.size, reduceMotion: reduceMotion, at: time))
     }
 
-    private func outlines(_ model: LoomVoiceBlobModel, _ time: Double) -> [LoomVoiceBlobOutline?] { model.shapes(at: time).map(\.outline) }
+    private func outlines(_ model: VoiceBlob, _ time: Double) -> [LoomVoiceBlobOutline?] { model.shapes(at: time).map(\.outline) }
 
     func testRangesFallBackToTheDefaults() {
-        let plain = LoomVoiceBlobConfig.backToFront(.null)
-        XCTAssertEqual(plain.map(\.minScale), [0.8, 0.7, 0])
-        XCTAssertEqual(plain.map(\.maxScale), [0.9, 0.8, 0])
-        XCTAssertEqual(plain.map(\.isCircle), [false, false, true])
-        XCTAssertEqual(plain.map(\.opacity), [0.15, 0.3, 1])
-        XCTAssertEqual(plain.map(\.isVisible), [true, true, false])
-        let partial = LoomVoiceBlobConfig.backToFront(.list([.list([.double(0.4)]), .list([]), .list([.double(0.5), .double(0.6)])]))
-        XCTAssertEqual(partial.map(\.minScale), [0.5, 0.7, 0.4])
-        XCTAssertEqual(partial.map(\.maxScale), [0.6, 0.8, 0.4])
+        func limits(_ ranges: Value) -> ([VoiceBlob.Shape], [VoiceBlob.Shape]) {
+            var blob = model()
+            update(&blob, 0, blobs: ranges)
+            let low = blob.shapes(at: 1)
+            update(&blob, 2, level: 1, blobs: ranges)
+            return (low, blob.shapes(at: 100))
+        }
+        let (plain, high) = limits(.null)
+        XCTAssertEqual(plain.map(\.scale), [0.8, 0.7])
+        XCTAssertEqual(high.map(\.scale), [0.9, 0.8])
+        XCTAssertEqual(plain.map(\.opacity), [0.15, 0.3])
+        XCTAssertTrue(plain.allSatisfy { $0.outline != nil })
+        let (partial, full) = limits(.list([.list([.double(0.4)]), .list([]), .list([.double(0.5), .double(0.6)])]))
+        XCTAssertEqual(partial.map(\.scale), [0.5, 0.7, 0.4])
+        XCTAssertEqual(full.map(\.scale), [0.6, 0.8, 0.4])
+        XCTAssertEqual(partial.map(\.opacity), [0.15, 0.3, 1])
+        XCTAssertEqual(partial.map { $0.outline == nil }, [false, false, true])
     }
 
     func testTheSameSeedAndClockGiveTheSameShapes() {

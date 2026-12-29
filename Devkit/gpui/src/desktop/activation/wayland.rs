@@ -229,6 +229,9 @@ impl Dispatch<WlSeat, ()> for State {
         }
         let (wl_seat::Event::Capabilities { capabilities: WEnum::Value(capabilities) }, Some(seat)) = (event, &mut state.seat) else { return };
         if !capabilities.contains(Capability::Pointer) {
+            if seat.pointer.is_some() {
+                state.press = None;
+            }
             seat.drop_pointer();
             state.turns = Turns::default();
         } else if seat.pointer.is_none() {
@@ -237,6 +240,9 @@ impl Dispatch<WlSeat, ()> for State {
             seat.pointer = Some(pointer);
         }
         if !capabilities.contains(Capability::Keyboard) {
+            if seat.keyboard.is_some() {
+                state.press = None;
+            }
             seat.drop_keyboard();
         } else if seat.keyboard.is_none() {
             seat.keyboard = Some(seat.seat.get_keyboard(queue, ()));
@@ -651,6 +657,37 @@ mod tests {
         desktop.click(51, ButtonState::Pressed);
         assert_eq!(desktop.shell.token().as_deref(), Some("token-1"));
         assert_eq!(desktop.asked()[0][0], 51);
+    }
+
+    #[test]
+    fn a_seat_losing_input_capabilities_discards_the_last_press() {
+        for capabilities in [1, 2] {
+            let mut desktop = Desktop::start();
+            desktop.enter();
+            if capabilities == 1 {
+                desktop.click(41, ButtonState::Pressed);
+            } else {
+                desktop.key(43, KeyState::Pressed);
+            }
+            desktop.emit(desktop.seat, wl_seat::EVT_CAPABILITIES_OPCODE, &[capabilities]);
+            assert_eq!(desktop.shell.token(), None);
+        }
+    }
+
+    #[test]
+    fn keeping_the_same_input_capabilities_preserves_a_new_press() {
+        for capabilities in [1, 2] {
+            let mut desktop = Desktop::start();
+            desktop.enter();
+            desktop.emit(desktop.seat, wl_seat::EVT_CAPABILITIES_OPCODE, &[capabilities]);
+            if capabilities == 1 {
+                desktop.click(41, ButtonState::Pressed);
+            } else {
+                desktop.key(43, KeyState::Pressed);
+            }
+            desktop.emit(desktop.seat, wl_seat::EVT_CAPABILITIES_OPCODE, &[capabilities | 4]);
+            assert_eq!(desktop.shell.token().as_deref(), Some("token-1"));
+        }
     }
 
     #[test]

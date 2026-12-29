@@ -85,7 +85,7 @@ impl Style {
     fn available(self) -> f64 {
         swift_max(0., self.size.x - self.inset() * 2.)
     }
-    fn height(self) -> f64 {
+    pub fn height(self) -> f64 {
         if self.fills_height {
             return self.size.y;
         }
@@ -126,7 +126,7 @@ impl Layout {
             );
         } else {
             self.widths.extend(labels.iter().map(|w| w + 32.));
-            fit_widths(&mut self.widths, space, &mut self.scratch);
+            fit_widths(&mut self.widths, space, 6., &mut self.scratch);
         }
         self.maximum = swift_max(0., self.widths.iter().fold(0., |a, b| a + b) - space);
     }
@@ -218,11 +218,14 @@ impl Layout {
     }
 }
 
-fn fit_widths(widths: &mut [f64], space: f64, scratch: &mut Vec<f64>) {
+pub fn fit_widths(widths: &mut [f64], space: f64, allowance: f64, scratch: &mut Vec<f64>) -> bool {
     let count = widths.len();
     let total = widths.iter().fold(0., |a, b| a + b);
-    if count == 0 || total > space + 6. {
-        return;
+    if count == 0 {
+        return true;
+    }
+    if total > space + allowance {
+        return false;
     }
     if total > space {
         let reduce = (total - space) / count as f64;
@@ -254,6 +257,21 @@ fn fit_widths(widths: &mut [f64], space: f64, scratch: &mut Vec<f64>) {
         *w = next - edge;
         edge = next;
     }
+    true
+}
+
+pub fn selection_in(slots: &[Frame], position: f64) -> Option<Frame> {
+    let last = slots.len().checked_sub(1)?;
+    let clamped = swift_min(swift_max(position, 0.), last as f64);
+    let lower = clamped.floor() as usize;
+    let a = *slots.get(lower)?;
+    let b = slots.get(lower + 1).copied().unwrap_or(a);
+    let progress = clamped - lower as f64;
+    Some(Frame {
+        x: a.x + (b.x - a.x) * progress,
+        width: a.width + (b.width - a.width) * progress,
+        ..a
+    })
 }
 
 fn pixel(value: f64, scale: f64) -> f64 {

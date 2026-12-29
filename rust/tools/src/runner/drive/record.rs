@@ -3,7 +3,7 @@
 //! The recording keeps the same things as the Swift `LoomRecordingTrace`: per frame the size, the state, the scroll offset, the
 //! inputs since the previous frame and the frame rectangles of the element rows, in a ring of at most 600 frames and 8 MiB.
 use super::{
-    Arguments, Fields, Query, Record, Row, RowWindow, Scenarios, Screen, Value, files,
+    Arguments, Fields, Query, Record, Row, RowWindow, Scenarios, Screen, Surface, Value, files,
     inspected_rows, located, state, string,
 };
 use crate::{
@@ -693,7 +693,12 @@ fn replay_page(
     } else {
         RowWindow::Nearest
     };
-    let (rows, tree) = Screen::run_rows(prepared, &replayed, window, |screen| {
+    let surface = Surface {
+        rows: window,
+        suspend_sources: true,
+        ..Surface::default()
+    };
+    let (rows, tree) = Screen::run_on(prepared, &replayed, surface, |screen| {
         if let Some(saved) = &frame.scroll {
             restore(screen, saved)?
         }

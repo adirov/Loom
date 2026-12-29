@@ -1,4 +1,5 @@
 mod appearance;
+mod overlays;
 mod view_size;
 mod changes;
 mod edits;
@@ -527,6 +528,7 @@ impl Session<'_> {
 }
 
 pub struct Session<'a> {
+    overlays: Vec<crate::page::effects::Call>,
     published_size: Option<crate::layout::box_model::Size>,
     has_appearance: bool,
     heard: crate::display::PhysicsHeard,
@@ -1745,6 +1747,7 @@ impl<'a> Session<'a> {
             settled,
             compact_at: frame.arena.compaction_threshold(),
             projecting: false,
+            overlays: Vec::new(),
             projects_changes: false,
             batches_activations: false,
             keeps_measured: false,
@@ -2237,7 +2240,9 @@ impl<'a> Session<'a> {
         }
     }
     pub fn step(&mut self, events: &[Event<'_>]) -> Result<()> {
-        self.dispatch(events, &[])
+        self.dispatch(events, &[])?;
+        self.keep_overlays();
+        Ok(())
     }
 
     pub fn step_at(&mut self, now: f64, mut events: Vec<Event<'_>>, hosted: bool, tracing: bool, track_positions: bool) -> Result<Vec<usize>> {

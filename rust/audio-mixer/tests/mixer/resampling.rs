@@ -1,5 +1,5 @@
 use crate::{Scene, level, peak, tone};
-use loom_audio_mixer::resampler::{Pace, REACH};
+use loom_audio_mixer::resampler::{FASTEST, Pace, REACH, WHOLE};
 use loom_audio_mixer::{Clip, Kind};
 use std::f64::consts::{PI, SQRT_2};
 use std::sync::Arc;
@@ -214,5 +214,32 @@ fn broken_and_extreme_rates_stay_in_range() {
             let sound = play(&clip, true, 4_800, |_| pitch);
             assert!(sound.iter().all(|value| value.abs() <= 1.5), "{pitch}");
         }
+    }
+}
+
+#[test]
+fn broken_and_extreme_ratios_stay_in_range() {
+    for ratio in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0, -0.0, 0.0] {
+        for rate in [
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            -1.0,
+            0.0,
+            1.0,
+            4.0,
+            100.0,
+        ] {
+            let pace = Pace::new(ratio, rate);
+            assert_eq!(pace.step(), 0.0, "ratio={ratio}, rate={rate}");
+            assert!(pace.step().is_sign_positive(), "ratio={ratio}, rate={rate}");
+            assert_eq!(pace.stride(), 0, "ratio={ratio}, rate={rate}");
+            assert_eq!(pace.filter().number(), 0, "ratio={ratio}, rate={rate}");
+        }
+    }
+    for ratio in [100.0, f64::MAX] {
+        let pace = Pace::new(ratio, 2.0);
+        assert_eq!(pace.step(), FASTEST, "ratio={ratio}");
+        assert_eq!(pace.stride(), FASTEST as i64 * WHOLE, "ratio={ratio}");
     }
 }

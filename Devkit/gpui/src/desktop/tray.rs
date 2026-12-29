@@ -101,7 +101,24 @@ fn replace_str(dst: &mut String, src: &str) -> bool {
     true
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pick {
+    Item(i32),
+    Ignored,
+    Missing,
+}
+
 impl Content {
+    fn pick(&self, id: i32) -> Pick {
+        if id == 0 {
+            return Pick::Ignored;
+        }
+        let Some(row) = self.rows.iter().find(|row| row.number() == id) else {
+            return Pick::Missing;
+        };
+        if row.label.is_some() && row.enabled { Pick::Item(published_id(id)) } else { Pick::Ignored }
+    }
+
     fn children(&self, parent: i32) -> impl Iterator<Item = &Row> {
         self.rows.iter().filter(move |row| row.parent == published_id(parent))
     }
@@ -286,19 +303,35 @@ impl Menu {
     }
 
     fn event(&self, id: i32, event_id: &str, _data: Value<'_>, _timestamp: u32) {
-        if event_id == "clicked" {
-            send(PICKED, published_id(id));
+        if event_id == "clicked"
+            && let Some((event, Pick::Item(picked))) = tray(|t| (t.event, t.shown.pick(id)))
+        {
+            event(PICKED, picked);
         }
     }
 
     #[zbus(out_args("id_errors"))]
     fn event_group(&self, events: Vec<(i32, String, OwnedValue, u32)>) -> Vec<i32> {
-        for (id, name, _, _) in events.into_iter().take(COUNT_LIMIT) {
-            if name == "clicked" {
-                send(PICKED, published_id(id));
+        let Some((event, picked, errors)) = tray(|t| {
+            let mut picked = Vec::new();
+            let mut errors = Vec::new();
+            for (id, name, _, _) in events.into_iter().take(COUNT_LIMIT) {
+                if name == "clicked" {
+                    match t.shown.pick(id) {
+                        Pick::Item(item) => picked.push(item),
+                        Pick::Ignored => {}
+                        Pick::Missing => errors.push(id),
+                    }
+                }
             }
+            (t.event, picked, errors)
+        }) else {
+            return Vec::new();
+        };
+        for id in picked {
+            event(PICKED, id);
         }
-        Vec::new()
+        errors
     }
 
     fn about_to_show(&self, _id: i32) -> bool {
@@ -901,5 +934,67 @@ mod tests {
         assert_eq!(changes(&owner_changed("/org/freedesktop/DBus", Some("org.freedesktop.DBus"), WATCHER, ":1.6", ""), &mut owner), &[LOST]);
         assert_eq!(owner, "");
         assert_eq!(changes(&host_signal("StatusNotifierHostRegistered", WATCHER_PATH, Some(":1.6")), &mut owner), NO_CHANGES);
+    }
+
+    static PICKED_EVENTS: Mutex<Vec<(u32, i32)>> = Mutex::new(Vec::new());
+
+    extern "C" fn record_event(kind: u32, id: i32) {
+        PICKED_EVENTS.lock().unwrap_or_else(PoisonError::into_inner).push((kind, id));
+    }
+
+    fn connected_with_events(daemon: Running, address: &str) -> Connected<'static> {
+        let one = ONE_TRAY.lock().unwrap_or_else(PoisonError::into_inner);
+        PICKED_EVENTS.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        connect(testing::client(address), record_event).unwrap();
+        Connected { daemon: Some(daemon), _one: one }
+    }
+
+    fn take_events() -> Vec<(u32, i32)> {
+        std::mem::take(&mut *PICKED_EVENTS.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    fn event_rows() -> Content {
+        Content {
+            rows: vec![
+                Row { id: 7, parent: 0, label: Some("Disabled".to_owned()), checked: false, enabled: false },
+                Row { id: 8, parent: 0, label: None, checked: false, enabled: true },
+                Row { id: 9, parent: 0, label: Some("Mute".to_owned()), checked: true, enabled: true },
+                Row { id: 10, parent: 0, label: Some("Off".to_owned()), checked: false, enabled: false },
+                Row { id: 10, parent: 0, label: Some("On".to_owned()), checked: true, enabled: true },
+            ],
+            ..Content::default()
+        }
+    }
+
+    #[test]
+    fn menu_events_only_pick_enabled_command_rows() {
+        let (daemon, address) = testing::daemon();
+        let _tray = connected_with_events(daemon, &address);
+        tray(|t| t.shown = event_rows());
+        let menu = Menu;
+        for id in [14, 16, 0, 18, 99, 9, 20] {
+            menu.event(id, "clicked", Value::U32(0), 0);
+        }
+        menu.event(19, "hovered", Value::U32(0), 0);
+        assert_eq!(take_events(), Vec::<(u32, i32)>::new());
+
+        menu.event(19, "clicked", Value::U32(0), 0);
+        menu.event(21, "clicked", Value::U32(0), 0);
+        assert_eq!(take_events(), vec![(PICKED, 9), (PICKED, 10)]);
+
+        let group = vec![
+            (14, "clicked".to_owned(), owned(0u32).unwrap(), 0),
+            (16, "clicked".to_owned(), owned(0u32).unwrap(), 0),
+            (0, "clicked".to_owned(), owned(0u32).unwrap(), 0),
+            (18, "clicked".to_owned(), owned(0u32).unwrap(), 0),
+            (99, "clicked".to_owned(), owned(0u32).unwrap(), 0),
+            (20, "clicked".to_owned(), owned(0u32).unwrap(), 0),
+            (19, "hovered".to_owned(), owned(0u32).unwrap(), 0),
+            (19, "clicked".to_owned(), owned(0u32).unwrap(), 0),
+            (21, "clicked".to_owned(), owned(0u32).unwrap(), 0),
+        ];
+        let errors = menu.event_group(group);
+        assert_eq!(take_events(), vec![(PICKED, 9), (PICKED, 10)]);
+        assert_eq!(errors, vec![18, 99]);
     }
 }

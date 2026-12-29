@@ -993,7 +993,7 @@ fn restage(window: &mut Window, cx: &mut App) {
         return window.refresh();
     }
     if scene.looks_like(&shown.scene) && !shown.waits && !field::moved() && !access::changed() {
-        if scene != shown.scene {
+        if scene.cursor_differs(&shown.scene) {
             refresh_cursor(window, cx);
         }
         SHOWN.set(Some(Shown { scene, source, ..shown }));

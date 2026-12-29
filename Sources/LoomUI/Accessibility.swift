@@ -46,8 +46,9 @@ extension LoomView {
     }
 
     func step(_ e: Element?, up: Bool) -> Bool {
-        if let e, e.kind == .stepSlider { return stepSlider(e, by: up ? 1 : -1) }
-        guard let e = e, e.takesSliderSteps, !isBusy(e) else { return false }
+        guard let e, !isBusy(e) else { return false }
+        if e.kind == .stepSlider { return stepSlider(e, by: up ? 1 : -1) }
+        guard e.takesSliderSteps else { return false }
         if let next = LoomSliderStep.value(from: e.style.value, by: up ? 1 : -1, style: e.style) { setSlider(e, next) }
         updateNow(); return true
     }
@@ -55,8 +56,8 @@ extension LoomView {
     func customActions(for e: Element) -> [LoomAccessibilityAction] {
         let moves = reorderActions(for: e)
         let list = LoomAccessibilityActions(for: e, moves: moves?.actions ?? [], charts: e.kind == .chartPreview && shownControl(e) == nil ? [] : chartSteps(for: e))
-        let actions = list.actions(controls: sliderActions(for: e) + segmentActions(for: e)) { [weak self, weak e, weak row = list.row, weak group = moves?.group] command, name in
-            guard let self, let e else { return false }
+        return list.actions(controls: sliderActions(for: e) + segmentActions(for: e)) { [weak self, weak e, weak row = list.row, weak group = moves?.group] command, name in
+            guard let self, let e, !self.isBusy(e) else { return false }
             switch command {
             case let .move(offset): return group.map { self.accessibilityMove($0, by: offset) } ?? false
             case let .swipe(id, action):
@@ -71,8 +72,6 @@ extension LoomView {
             }
             return true
         }
-        guard runtime.hasBusy else { return actions }
-        return actions.map { action in LoomAccessibilityAction(name: action.name) { [weak e] in e?.isInBusySubtree != true && action.handler() } }
     }
 
     func sliderActions(for e: Element) -> [LoomAccessibilityAction] {
@@ -92,7 +91,7 @@ extension LoomView {
         guard e.kind == .segments, currentSegment(e), !e.style.disabled, let steps = e.style.steps.asList else { return [] }
         return LoomSegmentOption.read(e.style.steps).enumerated().map { index, option in
             LoomAccessibilityAction(name: option.title) { [weak self, weak e, title = steps[index]] in
-                guard let self, let e, self.currentSegment(e), !e.style.disabled, !e.style.hidden, let titles = e.style.steps.asList, titles.indices.contains(index), titles[index] == title else { return false }
+                guard let self, let e, self.currentSegment(e), !self.isBusy(e), !e.style.disabled, !e.style.hidden, let titles = e.style.steps.asList, titles.indices.contains(index), titles[index] == title else { return false }
                 self.pickSegment(e, index, changed: index != LoomSegmentSelection.index(of: e.style.value, count: titles.count, overlapping: e.style.overlapping))
                 return true
             }

@@ -723,9 +723,10 @@ impl Actions {
                 if session.trust() == Trust::App
                     && action(properties(session, instance)?, ON_ACCESSIBILITY_PRESS).is_some() =>
             {
-                session.step(&[Event::Activate {
+                session.step(&[Event::UserActivation {
                     instance,
                     property: ON_ACCESSIBILITY_PRESS,
+                    arguments: &[],
                 }])?;
                 return Ok(true);
             }
@@ -734,7 +735,7 @@ impl Actions {
                 direction,
             } => {
                 if action(properties(session, instance)?, ON_ACCESSIBILITY_ADJUST).is_some() {
-                    session.step(&[Event::ActivateWith {
+                    session.step(&[Event::UserActivation {
                         instance,
                         property: ON_ACCESSIBILITY_ADJUST,
                         arguments: &[Input::Bool(direction > 0)],
@@ -755,7 +756,7 @@ impl Actions {
             }
             change => change,
         };
-        let dispatched = self.dispatch(session, targets, &[change], |_, _, _| tap)?;
+        let dispatched = self.dispatch_input(session, targets, &[change], true, |_, _, _| tap)?;
         self.keep_sides(controls);
         Ok(dispatched)
     }

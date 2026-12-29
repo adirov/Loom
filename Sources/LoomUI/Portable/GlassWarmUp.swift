@@ -24,7 +24,7 @@ final class LoomGlassWarmUp {
 
     private func encode(_ target: Target?) -> Bool {
         guard let target, claim(target.registryID), let warm = target.prepare(GlassProgramWarmup.side),
-              let bytes = GlassProgramWarmup.program().encoded() else { return false }
+              let bytes = GlassProgramWarmup.encoded() else { return false }
         return warm(Data(bytes))
     }
 }

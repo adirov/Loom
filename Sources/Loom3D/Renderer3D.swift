@@ -216,6 +216,7 @@ struct AsciiFrame {
     var scale: Float
     var fineRects: [SIMD4<Float>] = []
     var fineLevel = 2
+    var sets: [F4] = [], tints: [F4] = []
 }
 
 private final class SceneResource<Key: Equatable, Resource> {
@@ -2245,9 +2246,10 @@ final class SceneRenderer {
 
     private(set) var ascii: AsciiRenderer?
     private var asciiFailed = false
+    private var nativeStyle: (words: [UInt32], config: Ascii3DConfig)?
     var asciiUnavailable: Bool { asciiFailed || metal.gbufferPipelines == nil }
 
-    private func prepareAscii(_ frame: AsciiFrame?, target: SIMD2<Int>, textureCap: Int) -> AsciiRenderer? {
+    private func prepareAscii(_ frame: AsciiFrame?, target: SIMD2<Int>, textureCap: Int, layout: AsciiGrid3D? = nil) -> AsciiRenderer? {
         guard let frame, !asciiFailed, metal.gbufferPipelines != nil else {
             if frame == nil { ascii = nil }
             return nil
@@ -2258,7 +2260,7 @@ final class SceneRenderer {
         }
         guard let a = ascii else { return nil }
         let budget = max(1 << 20, textureCap - target.x * target.y * 4 * SceneRenderer.framesInFlight - shadowSize * shadowSize * 4)
-        return a.prepare(drawable: target, scale: frame.scale, config: frame.config, budget: budget) ? a : nil
+        return a.prepare(drawable: target, scale: frame.scale, config: frame.config, budget: budget, layout: layout) ? a : nil
     }
 
     func drawSprites(_ enc: MTLRenderCommandEncoder, _ scene: Scene3DModel, front: Bool, target: MTLTexture) -> Int {
@@ -2379,9 +2381,11 @@ final class SceneRenderer {
 
     func drawNative(_ frame: [UInt32], resource: (UInt64, Int, UInt32) -> [UInt32]?, snapshot: MTLTexture? = nil) -> Bool {
         let first = 8 + Self.uniformBytes / 4
-        guard frame.count >= first, frame.count <= 1 << 26, frame[5] & ~126 == 0,
-              let msaaColor, msaaDepth != nil, msaaColor.pixelFormat == (frame[5] & 2 != 0 ? .bgra8Unorm_srgb : .bgra8Unorm),
-              frame[2] == msaaColor.width, frame[3] == msaaColor.height else { return false }
+        guard !releasedOffscreen, frame.count >= first, frame.count <= 1 << 26, frame[5] & ~127 == 0 else { return false }
+        let text = frame[5] & 1 != 0
+        let size = SIMD2(Int(frame[2]), Int(frame[3]))
+        guard text || (msaaColor?.width == size.x && msaaColor?.height == size.y && msaaDepth != nil && msaaColor?.pixelFormat == pixelFormat),
+              (frame[5] & 2 != 0) == (pixelFormat == .bgra8Unorm_srgb) else { return false }
         let count = Int(frame[6]), joints = Int(frame[7]), mapped = frame[5] & 4 != 0
         let bones = first + count * 20, descriptors = bones + joints * 16
         let maps = descriptors + count * 8, alpha = maps + (mapped ? count * 8 : 0)
@@ -2393,7 +2397,33 @@ final class SceneRenderer {
         let pipes = linear ? LinearPipelines3D.shared(metal.device) : nil
         let table = gloss + (linear ? 40 * count : 0), letters = frame[5] & 64 != 0
         guard !shifted || !layer.framebufferOnly, !linear || pipes != nil && !shifted && !letters,
-              letters ? frame.count >= table + 2 : frame.count == table else { return false }
+              text ? frame.count >= table + 37 && !letters && !linear && !shifted : letters ? frame.count >= table + 2 : frame.count == table else { return false }
+        var characters: AsciiFrame?
+        if text {
+            let header = Int(frame[table + 8]), sets = header & 255, rects = header >> 8 & 255, level = header >> 16
+            let start = table + 9 + 4 * (rects + 2 * sets)
+            guard sets <= 8, rects <= 32, (2...4).contains(level), start <= frame.count else { return false }
+            func vectors(_ offset: Int, _ count: Int) -> [F4] {
+                (offset..<(offset + count)).map { i in
+                    let j = table + 9 + 4 * i
+                    return F4(Float(bitPattern: frame[j]), Float(bitPattern: frame[j + 1]), Float(bitPattern: frame[j + 2]), Float(bitPattern: frame[j + 3]))
+                }
+            }
+            let words = frame[start...]
+            if nativeStyle?.words.elementsEqual(words) != true {
+                let style = Array(words)
+                guard let config = Ascii3DConfig(settings: style) else { return false }
+                nativeStyle = (style, config)
+            }
+            guard let config = nativeStyle?.config,
+                  frame[table..<(table + 6)].allSatisfy({ (1...16384).contains($0) }) else { return false }
+            func pair(_ i: Int) -> SIMD2<Int> { SIMD2(Int(frame[table + i]), Int(frame[table + i + 1])) }
+            let layout = AsciiGrid3D(cellPixels: pair(0), grid: pair(2), sceneSize: pair(4))
+            characters = AsciiFrame(config: config, background: frame[4], fogColor: frame[table + 6], time: Float(bitPattern: frame[table + 7]), scale: 1,
+                                    fineRects: vectors(0, rects), fineLevel: level, sets: vectors(rects, sets), tints: vectors(rects + sets, sets))
+            guard prepareAscii(characters, target: size, textureCap: 0, layout: layout) != nil else { return false }
+        }
+        let cells = text ? ascii : nil
         let entries = letters ? Int(frame[table]) : 0
         var glyphs: GlyphResources?, extra: MTLTexture?
         glyphsPending = false
@@ -2429,7 +2459,7 @@ final class SceneRenderer {
             let vertices = Int(frame[d + 3]), indices = Int(frame[d + 4])
             let stride = Int(frame[d + 2]), mode = frame[d + 5] & 3
             let instance = first + i * 20
-            guard stride == 20 || stride == 64, mode != 3, stride == 64 || mode == 0,
+            guard stride == 20 || !text && stride == 64, mode != 3, stride == 64 || mode == 0,
                   frame[instance + 17] & 3 != 3 || stride == 20 && Int((frame[instance + 17] >> 8) & 127) < entries,
                   Int(frame[instance + 18]) + Int(frame[instance + 19]) <= joints,
                   vertices > 0, indices > 0, indices % 3 == 0 else { return false }
@@ -2470,7 +2500,7 @@ final class SceneRenderer {
             ensureShadowMap(Int(size))
             guard shadowMap != nil else { return false }
         }
-        guard let target = nextTarget(snapshot), target.texture.width == msaaColor.width, target.texture.height == msaaColor.height,
+        guard let target = nextTarget(snapshot), target.texture.width == size.x, target.texture.height == size.y,
               target.texture.pixelFormat == pixelFormat, target.texture.sampleCount == 1,
               let commands = metal.queue.makeCommandBuffer(), inFlight.wait(timeout: .now()) == .success else { return false }
         let uniforms = Array(frame[8..<(linear ? 8 + MemoryLayout<LinearUniforms3D>.stride / 4 : first)])
@@ -2507,7 +2537,8 @@ final class SceneRenderer {
                     guard let pipeline = shadow ? glyphs?.shadowCutout : glyphs?.pipelines?.main else { return false }
                     enc.setRenderPipelineState(pipeline)
                 } else if frame[d + 2] == 20 {
-                    enc.setRenderPipelineState(shadow ? metal.shadow : metal.main)
+                    guard let pipeline = shadow ? metal.shadow : text ? metal.gbufferPipelines?.main : metal.main else { return false }
+                    enc.setRenderPipelineState(pipeline)
                 } else {
                     let solid = shadow ? metal.modelShadow : metal.modelMain
                     let cut = shadow ? metal.modelShadowCutout : metal.modelCut
@@ -2568,10 +2599,14 @@ final class SceneRenderer {
         shadowPass.depthAttachment.loadAction = .clear
         let c = ScenePluginPolicy.premultipliedClearRGBA(packedBGRA: frame[4])
         let clear = MTLClearColorMake(c.r, c.g, c.b, c.a)
-        let color = colorPass(target.texture, linear ? Self.linearClear(clear) : clear)
+        let color = cells?.configureScenePass(clear: clear) ?? colorPass(target.texture, linear ? Self.linearClear(clear) : clear)
         guard !shadows || encode(shadowPass, shadow: true), encode(color, shadow: false) else {
             inFlight.signal()
             return false
+        }
+        if let cells, let frame = characters {
+            calls += cells.encode(commands, target: target.texture, config: frame.config, background: frame.background, fogColor: frame.fogColor, time: frame.time,
+                                  fineRects: frame.fineRects, fineLevel: frame.fineLevel, nodeSets: frame.sets, nodeTints: frame.tints)
         }
         if shifted, let sampler = metal.linearSampler {
             let effect = TiltShift3D(focus: Float(bitPattern: frame[tilt]), band: Float(bitPattern: frame[tilt + 1]), blur: Float(bitPattern: frame[tilt + 2]))
@@ -3240,9 +3275,9 @@ final class AsciiRenderer {
 
     static let sceneBytesPerPixel = 14
 
-    func prepare(drawable: SIMD2<Int>, scale: Float, config: Ascii3DConfig, budget: Int) -> Bool {
+    func prepare(drawable: SIMD2<Int>, scale: Float, config: Ascii3DConfig, budget: Int, layout: AsciiGrid3D? = nil) -> Bool {
         guard drawable.x > 0, drawable.y > 0 else { return false }
-        let layout = AsciiGrid3D(drawable: drawable, scale: scale, config: config, budget: budget, bytesPerPixel: Self.sceneBytesPerPixel)
+        let layout = layout ?? AsciiGrid3D(drawable: drawable, scale: scale, config: config, budget: budget, bytesPerPixel: Self.sceneBytesPerPixel)
         guard layout.grid.x > 0 else { return false }
         let cellPx = layout.cellPixels, cellBytes = layout.cellBytes
         let cols = layout.grid.x, rows = layout.grid.y

@@ -130,6 +130,8 @@ public final class HostWebPage: LinuxWebPage {
     }
 
     func receive(_ event: String, _ values: [String: Any]) {
+        if event == "started" { (ended, awaitingNavigationStart) = (false, false) }
+        guard !ended else { return }
         switch event {
         case "cursor": cursor = ["link": 1, "text": 2][values["shape"] as? String ?? ""] ?? 0
         case "field":
@@ -149,10 +151,6 @@ public final class HostWebPage: LinuxWebPage {
         case "message" where keys.hears(values["body"] as? String ?? ""): break
         case "crashed": end()
         default:
-            if event == "started" {
-                ended = false
-                awaitingNavigationStart = false
-            }
             if awaitingNavigationStart, event == "progress" { return }
             if event == "history" { change(history: values) }
             if pane == nil || pane?.page === self {
@@ -313,19 +311,22 @@ public final class HostWebPage: LinuxWebPage {
 
     public func load(_ url: URL, prefersCache: Bool) { load(PlatformWebRequest(url, prefersCache: prefersCache)) }
 
-    private func prepareNavigation() {
+    @discardableResult
+    private func navigate(_ action: String, _ values: [String: Any] = [:]) -> Bool {
         awaitingNavigationStart = true
         if field != nil || !composed.isEmpty {
             field = nil
             compose("")
         }
         dismissOptions()
+        let sent = send(action, values)
+        if sent { ended = false }
+        return sent
     }
 
     public func load(_ request: PlatformWebRequest) {
-        prepareNavigation()
         loadAttempt &+= 1
-        if !send("load", ["url": request.url.absoluteString, "cached": request.prefersCache, "referrer": request.referrer ?? ""]) {
+        if !navigate("load", ["url": request.url.absoluteString, "cached": request.prefersCache, "referrer": request.referrer ?? ""]) {
             HostMainQueue.async { [weak self, loadAttempt] in
                 guard let self, self.loadAttempt == loadAttempt else { return }
                 self.end()
@@ -334,9 +335,9 @@ public final class HostWebPage: LinuxWebPage {
         }
     }
 
-    public func reload() { prepareNavigation(); send("reload") }
+    public func reload() { navigate("reload") }
     public func stop() { send("stop") }
-    public func go(to item: PlatformWebHistoryItem) { if let item = item as? HostWebHistoryItem { prepareNavigation(); send("go", ["item": item.number]) } }
+    public func go(to item: PlatformWebHistoryItem) { if let item = item as? HostWebHistoryItem { navigate("go", ["item": item.number]) } }
     public func run(_ script: String, completion: @escaping (Any?) -> Void) { ask("run", ["script": script]) { completion((try? $0.get()) ?? nil) } }
 
     public func call(_ function: String, arguments: [String: Any], isolated: Bool, completion: @escaping (Result<Any?, PlatformWebScriptError>) -> Void) {
@@ -381,8 +382,8 @@ public final class HostWebPage: LinuxWebPage {
     }
 
     private func reply<Answer>(_ values: [String: Any], _ value: @escaping (Answer) -> Any) -> (Answer) -> Void {
-        let question = values["question"] as? Int ?? 0
-        return { [weak self] in self?.send("answer", ["question": question, "value": value($0)]) }
+        let question = values["question"] as? Int ?? 0, engine = HostWebEngine.shared, generation = engine.currentGeneration
+        return { [weak self] in if engine.currentGeneration == generation { self?.send("answer", ["question": question, "value": value($0)]) } }
     }
 
     private func event(_ name: String, _ values: [String: Any]) -> LinuxWebEvent? {

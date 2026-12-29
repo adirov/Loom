@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 
 public enum LoomSegmentsTransition: Equatable {
@@ -60,11 +61,17 @@ public struct LoomSegmentsLayout {
         self.fillsHeight = fillsHeight
     }
 
-    public var controlHeight: CGFloat {
-        if fillsHeight { return bounds.height }
-        let natural = compactStyle?.height ?? (compact ? LoomSegmentsGeometry.compactHeight : LoomSegmentsGeometry.height)
-        return bounds.height > 0 ? min(natural, bounds.height) : natural
+    private var look: LoomSegmentsLook {
+        LoomSegmentsLook(width: bounds.width, height: bounds.height, customHeight: Double(compactStyle?.height ?? 0),
+                         minimum: Double(compactStyle?.minimumSlotWidth ?? 0), inset: Double(compactStyle?.titleInset ?? 0),
+                         selection: Double(compactStyle?.selectionInset ?? 0), compact: compact, custom: compactStyle != nil,
+                         overlapping: overlapping, rightToLeft: rightToLeft, fillsHeight: fillsHeight)
     }
+
+    private var labelWidths: [Double] { labelSizes.map { Double($0.width) } }
+
+    public var controlHeight: CGFloat { loom_segments_height(look) }
+
     public var selectionInset: CGFloat { compactStyle?.selectionInset ?? LoomSegmentsGeometry.lensInset }
     public var slotInset: CGFloat { compactStyle == nil ? LoomSegmentsGeometry.lensInset : 0 }
     public var availableWidth: CGFloat { max(0, bounds.width - slotInset * 2) }
@@ -72,26 +79,17 @@ public struct LoomSegmentsLayout {
     public var rightToLeft: Bool { elementRightToLeft || compactStyle?.rightToLeft == true }
 
     public var slotWidths: [CGFloat] {
-        if let compactStyle { return compactStyle.slotWidths(labelSizes) }
-        let itemWidths = labelSizes.map { $0.width + LoomSegmentsGeometry.itemInset * 2 }
-        return LoomSegmentsGeometry.slotWidths(itemWidths: itemWidths, availableWidth: availableWidth,
-                                               paddingAllowance: LoomSegmentsGeometry.lensInset * 2) ?? itemWidths
+        var widths = labelWidths
+        loom_segments_widths(look, &widths, widths.count)
+        return widths.map { CGFloat($0) }
     }
 
-    public var maximumScrollOffset: CGFloat { overlapping ? 0 : max(0, slotWidths.reduce(0, +) - availableWidth) }
+    public var maximumScrollOffset: CGFloat { loom_segments_maximum(look, labelWidths, labelSizes.count) }
 
     public func slots(scrollOffset: CGFloat) -> [CGRect] {
-        if overlapping {
-            let frames = LoomSegmentsGeometry.overlappingFrames(labelWidths: labelSizes.map(\.width), height: controlHeight)
-            return rightToLeft ? frames.map { CGRect(x: bounds.width - $0.maxX, y: $0.minY, width: $0.width, height: $0.height) } : frames
-        }
-        var x = slotInset - scrollOffset
-        return slotWidths.map { width in
-            let leading = rightToLeft ? bounds.width - x - width : x
-            let slot = CGRect(x: leading, y: slotInset, width: width, height: controlHeight - slotInset * 2)
-            x += width
-            return slot
-        }
+        var slots = [LoomControlRect](repeating: LoomControlRect(), count: labelSizes.count)
+        loom_segments_slots(look, labelWidths, slots.count, scrollOffset, &slots, slots.count)
+        return slots.map(LoomStepSliderGeometry.rect)
     }
 
     public func pillFrame(at position: CGFloat, slots: [CGRect]) -> CGRect {
@@ -100,34 +98,21 @@ public struct LoomSegmentsLayout {
     }
 
     public func labelFrame(size: CGSize, slot: CGRect, scale: CGFloat) -> CGRect {
-        let scale = compactStyle == nil ? scale : 1
-        return CGRect(x: slot.minX + Self.floor((slot.width - size.width) / 2, scale: scale),
-                      y: Self.floor((bounds.height - size.height) / 2, scale: scale), width: size.width, height: size.height)
+        LoomStepSliderGeometry.rect(loom_segments_label(look, LoomVectorPoint(x: size.width, y: size.height), LoomControlRect(slot), scale))
     }
 
     public func textFrame(size: CGSize, label: CGSize, scale: CGFloat) -> CGRect {
-        CGRect(x: rightToLeft ? label.width - size.width : 0, y: Self.floor((label.height - size.height) / 2, scale: scale),
-               width: size.width, height: size.height)
+        let label = LoomVectorPoint(x: label.width, y: label.height)
+        return LoomStepSliderGeometry.rect(loom_segments_text(look, LoomVectorPoint(x: size.width, y: size.height), label, scale))
     }
 
     public func iconFrame(at index: Int, textWidth: CGFloat, label: CGSize, scale: CGFloat) -> CGRect {
-        let side = LoomSegmentsGeometry.iconSize
-        let x = LoomSegmentsGeometry.iconX(textWidth: textWidth, index: index)
-        return CGRect(x: rightToLeft ? label.width - x - side : x, y: Self.floor((label.height - side) / 2, scale: scale),
-                      width: side, height: side)
+        LoomStepSliderGeometry.rect(loom_segments_icon(look, index, textWidth, LoomVectorPoint(x: label.width, y: label.height), scale))
     }
 
     public func pressedSlot(at p: CGPoint, slots: [CGRect]) -> Int? {
-        guard !slots.isEmpty else { return nil }
-        if compactStyle != nil { return LoomSegmentsGeometry.slot(at: p.x, frames: slots) }
-        if overlapping, let nearest = LoomSegmentsGeometry.nearestSlot(to: p.x, frames: slots) { return nearest }
-        let mirrored = rightToLeft
-        return slots.firstIndex { mirrored ? p.x >= $0.minX : p.x < $0.maxX } ?? slots.count - 1
-    }
-
-    private static func floor(_ value: CGFloat, scale: CGFloat) -> CGFloat {
-        let s = max(1, scale)
-        return (value * s).rounded(.down) / s
+        let hit = loom_segments_hit(look, p.x, slots.map { LoomControlRect($0) }, slots.count)
+        return hit < 0 ? nil : hit
     }
 }
 

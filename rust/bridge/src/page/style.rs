@@ -180,6 +180,11 @@ pub(crate) fn choice(id: u16, name: &str) -> u8 {
         return 0;
     };
     match key {
+        PropKey::ContentTransition => match name {
+            "" => 1,
+            "textMorph" => 3,
+            _ => 0,
+        },
         PropKey::Align => alignment(name),
         PropKey::TextAlign => text_alignment(name),
         PropKey::LayoutDirection => loom_runtime::layout::style::direction(name),
@@ -587,4 +592,82 @@ fn realized_rows_keep_equal_indices_and_skip_an_ordered_projection() {
     assert_eq!(order, [4, 1, 2, 0, 3]);
     assert!(!order_rows(&[-1, 1, 1, 3, 4], &mut order));
     assert_eq!(order, [4, 1, 2, 0, 3]);
+}
+
+pub(crate) fn pointers(kind: u8, hover: bool, cursor: bool, actions: bool, markup: bool, selectable: bool) -> u8 {
+    let code = Kind::from_code(kind);
+    let text = code == Some(Kind::Text);
+    u8::from(hover)
+        | u8::from(cursor || code == Some(Kind::StepSlider)) << 1
+        | u8::from(text && markup) << 2
+        | u8::from(text && selectable) << 3
+        | u8::from(actions) << 4
+}
+
+pub(crate) fn rtl_align(value: u8, natural: bool) -> u8 {
+    if natural { return value; }
+    match value {
+        0 => Align::End as u8,
+        2 => Align::Start as u8,
+        _ => value,
+    }
+}
+
+#[test]
+fn pointers_separate_text_flags_from_view_actions() {
+    assert_eq!(pointers(Kind::Text as u8, true, true, true, true, true), 31);
+    assert_eq!(pointers(Kind::Rect as u8, true, true, true, true, true), 19);
+    assert_eq!(pointers(Kind::StepSlider as u8, false, false, false, false, false), 2);
+    assert_eq!(pointers(Kind::Slider as u8, false, false, false, true, true), 0);
+    for value in 0..4 {
+        assert_eq!(rtl_align(value, true), value);
+        assert_eq!(rtl_align(rtl_align(value, false), false), value);
+    }
+}
+
+pub(crate) fn toggle(id: u16, missing: bool, enabled: bool) -> bool {
+    use PropKey::*;
+    match property_key(id) {
+        Some(Backface | TakesFocus | Focusable) => !missing && !enabled,
+        Some(WindowPointerPress | HoldsFirst | ScrollIndicators) => missing || enabled,
+        _ => enabled,
+    }
+}
+
+pub(crate) fn layers(enabled: bool, in_scroll: bool) -> u8 {
+    u8::from(enabled) | (u8::from(enabled && in_scroll) << 1)
+}
+
+pub(crate) fn radius(numeric: bool, number: f64, missing: bool, truth: bool) -> f64 {
+    use loom_runtime::controls::{batch::MorphRadius, page::resolve_radius};
+    match resolve_radius(numeric.then_some(number), missing || truth) {
+        Some(MorphRadius::Fixed(value)) => value,
+        Some(MorphRadius::Auto) => f64::NAN,
+        None => -1.,
+    }
+}
+
+#[test]
+fn optional_modifiers_distinguish_missing_and_false() {
+    use PropKey::*;
+    for key in [TakesFocus, Focusable, Backface] {
+        assert!(!toggle(key as u16, true, false));
+        assert!(toggle(key as u16, false, false));
+        assert!(!toggle(key as u16, false, true));
+    }
+    for key in [WindowPointerPress, HoldsFirst, ScrollIndicators] {
+        assert!(toggle(key as u16, true, false));
+        assert!(!toggle(key as u16, false, false));
+        assert!(toggle(key as u16, false, true));
+    }
+    assert_eq!(layers(false, true), 0);
+    assert_eq!(layers(true, false), 1);
+    assert_eq!(layers(true, true), 3);
+    assert_eq!(radius(true, -1., false, true), 0.);
+    assert_eq!(radius(true, f64::NAN, false, false), 0.);
+    assert!(radius(false, 0., true, false).is_nan());
+    assert_eq!(radius(false, 0., false, false), -1.);
+    assert_eq!(choice(ContentTransition as u16, "textMorph"), 3);
+    assert_eq!(choice(ContentTransition as u16, ""), 1);
+    assert_eq!(choice(ContentTransition as u16, "morph"), 0);
 }

@@ -12,12 +12,12 @@ final class CompletionCacheTests: XCTestCase {
     }
 
     func testChangingPermissionsAndHostVocabularyRefreshesCompletions() {
-        let session = LoomCompletionSession()
-        defer { withExtendedLifetime(session) {} }
+        let scope = LoomCompletionScope()
         let library = LoomLibrary(name: "desk", summary: "", functions: [
             LoomFunction("status", access: .user, permission: "read", summary: "Status")
         ])
         var data = LoomCompletionData(images: ["page"], libraries: [library], trust: .user, grantedPermissions: [])
+        data.indexScope = scope
         func labels(_ source: String) -> [String] {
             LoomCompletion.complete(source, cursor: source.utf16.count, data: data).items.map(\.label)
         }
@@ -81,9 +81,10 @@ final class CompletionCacheTests: XCTestCase {
     }
 
     func testCompletionSymbolCacheUsesExactSourcePositionsAndRefreshesAfterEdits() throws {
-        let session = LoomCompletionSession()
+        let scope = LoomCompletionScope()
         let uncached = LoomCompletionData()
         var cached = LoomCompletionData()
+        cached.indexScope = scope
         cached.enableDocumentSymbolCaching()
 
         func stateEntry(_ source: String, data: LoomCompletionData) throws -> LoomDocEntry {
@@ -106,7 +107,6 @@ final class CompletionCacheTests: XCTestCase {
         let updated = try stateEntry(edited, data: cached)
         XCTAssertEqual(updated, try stateEntry(edited, data: uncached))
         XCTAssertEqual(updated.signature, "state picked: string")
-        withExtendedLifetime(session) {}
     }
 
     func testCompletionRespectsBlockCommentsAndRawStrings() {
@@ -150,13 +150,13 @@ final class CompletionCacheTests: XCTestCase {
     }
 
     func testAPreludeThatOnlyLooksTheSameIsReadAgain() {
-        let session = LoomCompletionSession()
+        let scope = LoomCompletionScope()
         for name in ["Caf\u{e9}", "Cafe\u{301}", "Caf\u{e9}"] {
-            let data = LoomCompletionData(prelude: "component \(name)() { Text(\"a\") }")
+            var data = LoomCompletionData(prelude: "component \(name)() { Text(\"a\") }")
+            data.indexScope = scope
             let labels = LoomCompletion.complete("Caf", cursor: 3, data: data).items.map { Array($0.label.utf8) }
             XCTAssertTrue(labels.contains(Array(name.utf8)), name)
         }
-        withExtendedLifetime(session) {}
     }
 
     func testCompletionWorksBelowAnUnclosedString() {

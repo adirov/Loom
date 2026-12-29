@@ -156,7 +156,16 @@ impl Updates {
         }
     }
 
+    #[inline(always)]
+    pub(super) fn slides_empty(&self) -> bool {
+        self.slides.is_empty()
+    }
+
+    #[inline]
     pub fn slide(&self, e: u32) -> [f64; 2] {
+        if self.slides.is_empty() {
+            return [0.0; 2];
+        }
         self.slides.get(&e).map_or([0.0; 2], |slide| slide.shown)
     }
 

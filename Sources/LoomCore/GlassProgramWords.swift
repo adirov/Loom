@@ -20,7 +20,8 @@ struct GlassProgramWords {
 
     var isEmpty: Bool { words[5] == 0 }
 
-    func build() -> [UInt8]? {
+    func build(inspect: Bool = false) -> [UInt8]? {
+        let words = inspect ? [2] + self.words : self.words
         let spare: [UInt8] = [0]
         return try? loom_glass_program(words, words.count, pixels.isEmpty ? spare : pixels, pixels.count).bytes()
     }

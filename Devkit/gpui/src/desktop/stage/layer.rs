@@ -201,7 +201,7 @@ impl Round {
             active[..count].iter().flatten().any(|corner| {
                 corner.square.intersects(&ink)
                     && !(self.curve == CornerCurve::Circular && corner.holds(&item.shape, &ink, edge))
-                    && !matches!(&item.shape, Shape::Image(draw) if corner.rounds(draw, edge / 4.))
+                    && !(self.curve == CornerCurve::Circular && matches!(&item.shape, Shape::Image(draw) if corner.rounds(draw, edge / 4.)))
             })
         })
     }
@@ -222,7 +222,7 @@ fn sticks_out(item: &Item, clip: &Bounds<Pixels>, radii: &Corners<Pixels>, curve
     Corner::all(clip, radii).any(|corner| {
         corner.square.intersects(&ink)
             && !(curve == CornerCurve::Circular && corner.holds(&item.shape, &ink, edge))
-            && !matches!(&item.shape, Shape::Image(draw) if corner.rounds(draw, edge / 4.))
+            && !(curve == CornerCurve::Circular && matches!(&item.shape, Shape::Image(draw) if corner.rounds(draw, edge / 4.)))
     })
 }
 
@@ -924,6 +924,27 @@ mod tests {
                 loom_round_end(100., 100., 80., 80., 40., 40., 40., 40., false);
                 assert_eq!(!groups().is_empty(), cuts, "{name} at {scale}");
             }
+        }
+        reset();
+    }
+
+    #[test]
+    fn a_picture_with_circular_corners_is_cut_by_a_continuous_clip() {
+        let _guard = exclusive();
+        let clip = rect(0., 0., 200., 200.);
+        let radii = corners(40., 40., 40., 40.);
+        let data = dummy_image(2, 2);
+        for (smooth, cuts) in [(false, false), (true, true)] {
+            reset();
+            begin(clip, 1.);
+            set_window_effects(true);
+            loom_clip_push(0., 0., 200., 200.);
+            loom_round_begin();
+            image(Draw::fitted(clip, radii, data.clone()));
+            let curve = if smooth { CornerCurve::Continuous } else { CornerCurve::Circular };
+            STAGE.with_borrow(|s| assert_eq!(sticks_out(s.frame.items.last().unwrap(), &clip, &radii, curve, 1.), cuts, "{smooth}"));
+            loom_round_end(0., 0., 200., 200., 40., 40., 40., 40., smooth);
+            assert_eq!(!groups().is_empty(), cuts, "{smooth}");
         }
         reset();
     }

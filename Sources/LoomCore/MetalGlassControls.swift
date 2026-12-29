@@ -67,29 +67,12 @@ public struct MetalGlassSpringValue: Hashable, Sendable {
         startVelocity = 0
     }
 
-    public func value(at t: Double) -> Double { value(at: t, steps: nil) }
-
-    public func value(at t: Double, steps n: Int?) -> Double {
-        loom_glass_spring_value(input, t, n != nil, Int64(n ?? 0))
-    }
-
-    public func rawValue(at t: Double, steps n: Int?) -> Double {
-        loom_glass_spring_raw(input, t, n != nil, Int64(n ?? 0))
-    }
-
-    public func ended(at t: Double, steps n: Int?) -> Bool {
-        loom_glass_spring_ended(input, t, n != nil, Int64(n ?? 0))
-    }
-
-    public func rawValue(at t: Double) -> Double { rawValue(at: t, steps: nil) }
-    public func ended(at t: Double) -> Bool { ended(at: t, steps: nil) }
+    public func value(at t: Double) -> Double { loom_glass_spring_value(input, t, false, 0) }
     public func velocity(at t: Double) -> Double { loom_glass_spring_velocity(input, t) }
 
     public mutating func retarget(_ newTarget: Double, spring s: MetalGlassSpring, at t: Double, quantum q: Double = 0) {
         self = Self(loom_glass_spring_retarget(input, newTarget, s.input, t, q))
     }
-
-    public mutating func end(after age: Double) { endAge = age }
 
     public func displacement(tau: Double) -> Double { loom_glass_spring_displacement(input, tau) }
 
@@ -622,48 +605,19 @@ private extension MetalGlassSegmentedLayout {
 
 public enum MetalGlassTintRule {
     public static let lumaWeights: [Double] = [0.2126, 0.7152, 0.0722]
-    public static let nonKeyMatrix: [Double] = [0.763779998, 0.214508116, 0.021711912,
-                                                0.063790202, 0.914557517, 0.021652289,
-                                                0.06374377, 0.214596272, 0.721660018]
-    public static let achromaticChroma = 3.5e-4
 
     public static func matrix(color: [Double], dark: Bool, clear: Bool, keyWindow: Bool = true) -> [Double] {
-        let c = Array(color.prefix(3)), alpha = color.count > 3 ? color[3] : 1
-        var m = [Double](repeating: 0, count: 20)
-        m[18] = alpha
-        guard c.count == 3 else { return m }
-        if !keyWindow && !clear {
-            for i in 0..<3 {
-                for j in 0..<3 { m[i * 5 + j] = nonKeyMatrix[i * 3 + j] }
-                m[i * 5 + 4] = dark ? 0.1 : -0.1
-            }
-            return m
+        let input: [Double]
+        if color.count >= 3 {
+            input = [dark ? 1 : 0, clear ? 1 : 0, keyWindow ? 1 : 0,
+                     color[0], color[1], color[2], color.count > 3 ? color[3] : 1]
+        } else {
+            input = [dark ? 1 : 0, clear ? 1 : 0, keyWindow ? 1 : 0]
         }
-        let mx = c.max() ?? 0, mn = c.min() ?? 0, l = (mx + mn) / 2
-        if mx - mn < achromaticChroma {
-            let s = 0.3125 / (1 + 0.05 * l * (1 - l))
-            for i in 0..<3 {
-                m[i * 5 + i] = s
-                m[i * 5 + 4] = s * (3.8 * l - 0.8)
-            }
-            return m
-        }
-        let d = min(l, 1 - l), sat = d > 0 ? (mx - mn) / (2 * d) : 0
-        let u = c.map { ($0 - l) * 2 / (mx - mn) }
-        func hsl(_ lv: Double, _ sv: Double) -> [Double] { u.map { min(1, max(0, lv + sv * min(lv, 1 - lv) * $0)) } }
-        let (ya, a, yb, b): (Double, [Double], Double, [Double]) = (dark && !clear)
-            ? (0.15, c, 0.75, hsl(1.1 * l, 0.95 * sat))
-            : (0.15, hsl(0.6 * l, 1.2 * sat), 1, c)
-        for i in 0..<3 {
-            let k = (b[i] - a[i]) / (yb - ya)
-            for j in 0..<3 { m[i * 5 + j] = k * lumaWeights[j] }
-            m[i * 5 + 4] = a[i] - ya * k
-        }
-        return m
+        return MetalGlassRecipe.read(input, count: 20)
     }
 
     public static func tint(color: [Double], dark: Bool, clear: Bool = false, keyWindow: Bool = true) -> MetalGlassTint {
-        MetalGlassTint(matrix: matrix(color: color, dark: dark, clear: clear, keyWindow: keyWindow),
-                       clamp: 1.2, distances: [-1, 0, 10], alphas: [1, 1, 0], fillOffset: dark ? 0 : -0.5)
+        MetalGlassTint(matrix: matrix(color: color, dark: dark, clear: clear, keyWindow: keyWindow), fillOffset: dark ? 0 : -0.5)
     }
 }

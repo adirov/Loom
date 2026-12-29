@@ -42,6 +42,12 @@ pub(crate) fn write(input: &[f64], out: &mut [f64]) -> bool {
             }
             true
         }
+        [dark, clear, key, color @ ..] if color.len() <= 4 && out.len() == 20 => {
+            out.copy_from_slice(&loom_glass::tint_rule::matrix(
+                color, *dark != 0., *clear != 0., *key != 0.,
+            ));
+            true
+        }
         [dark, alpha] if out.len() == 25 => {
             write_tint(&Recipe::system_blue_tint(*dark != 0., *alpha), out);
             true

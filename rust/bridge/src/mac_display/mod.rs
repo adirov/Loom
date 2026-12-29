@@ -1,4 +1,5 @@
 mod counters;
+pub(crate) mod effects;
 mod steps;
 mod wave;
 #[cfg(test)]
@@ -3435,6 +3436,8 @@ impl Presenter {
         recycle_vec(&mut marks, 4096);
         self.marks = marks;
         leaving.fill(scene, known, &mut tree);
+        let shield = (capture_end > 0).then_some(canvas);
+        let _ = effects::mount(s.effects, s.seconds, s.resources, shield, &mut tree, &mut reserve, &protected);
         recycle(&mut first_child);
         self.first_child = first_child;
         recycle(&mut all);

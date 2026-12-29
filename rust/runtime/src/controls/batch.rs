@@ -3181,7 +3181,7 @@ impl Controls {
             || self.hover_content.is_some() || self.pinches.iter().any(|p| p.instance.is_some())
     }
 
-    pub(crate) fn capture(&self, session: &mut crate::session::Session<'_>) -> CapturedInstances {
+    pub fn capture(&self, session: &mut crate::session::Session<'_>) -> CapturedInstances {
         if self.keeps_hovered {
             session.hold_hovered(self.hover, self.hover_point);
         }

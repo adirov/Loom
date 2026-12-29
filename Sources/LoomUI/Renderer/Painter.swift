@@ -174,11 +174,11 @@ public final class Painter {
     private(set) var rested = 0
     public var watch: DrawingWatch?
     private var documentOnly = false
-    var layers: [ObjectIdentifier: (element: Element?, parts: [LayerPart], isSeen: Bool)] = [:]
+    var layers: [ObjectIdentifier: (element: Element?, parts: [LayerPart])] = [:]
     private func layerParts(_ e: Element) -> [LayerPart]? {
         if let parts = layers[ObjectIdentifier(e)]?.parts { return parts }
         var match: [LayerPart]?
-        for (element, parts, _) in layers.values {
+        for (element, parts) in layers.values {
             guard let other = element, other.node == e.node, other.key == e.key,
                   Self.source(other) == Self.source(e), other.locals == e.locals else { continue }
             guard match == nil else { return nil }

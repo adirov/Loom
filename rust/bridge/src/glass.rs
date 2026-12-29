@@ -676,6 +676,10 @@ impl<'a> Words<'a> {
 }
 
 fn program(words: &[u64], pixels: &[u8]) -> Option<Vec<u8>> {
+    let (inspect, words) = match words {
+        [2, stream @ ..] => (true, stream),
+        _ => (false, words),
+    };
     let mut words = Words { words, pixels };
     let frame = words.optional(|words| {
         Some(Frame {
@@ -699,6 +703,21 @@ fn program(words: &[u64], pixels: &[u8]) -> Option<Vec<u8>> {
         return Some(vec![2]);
     };
     let (mut builder, mut out) = (Builder::new(frame), Vec::new());
+    if inspect {
+        use loom_glass::program::Target;
+        if !commands.iter().all(|command| command.run(&mut builder)) {
+            return None;
+        }
+        for step in &builder.finish()?.steps {
+            let (kind, texture, mip) = match step.target {
+                Target::Frame => (0, 0, 0),
+                Target::Texture(i, mip) => (1, u8::try_from(i).ok()?, u8::try_from(mip).ok()?),
+                Target::Image => (2, 0, 0),
+            };
+            out.extend([step.entry as u8, kind, texture, mip]);
+        }
+        return Some(out);
+    }
     let result = encode_result(
         &mut builder,
         frame,
