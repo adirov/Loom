@@ -26,6 +26,27 @@ fn every_answer_is_the_one_of_swift() {
 }
 
 #[test]
+fn a_question_about_a_loop_returns_only_its_first_element() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/tree/inks.loom");
+    let mut words = vec![
+        file.to_str().unwrap().to_owned(),
+        "--element".into(),
+        "@0.0".into(),
+        "--json".into(),
+    ];
+    let inspect = |words: &[String]| json::parse(&tree(words, Fonts::Fixed).unwrap()).unwrap();
+    let all = inspect(&words);
+    assert_eq!(all.field("elements").as_list().unwrap().len(), 15);
+
+    words.extend(["--question".into(), "color".into()]);
+    let answer = inspect(&words);
+    let rows = answer.field("elements").as_list().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].string("path"), Some("@0.0.0.0"));
+    assert!(rows[0].string("why").is_some());
+}
+
+#[test]
 fn a_grid_keeps_the_rows_of_the_scroll_in_its_tree() {
     let folder = std::env::temp_dir().join(format!("loom-tree-grid-{}", std::process::id()));
     fs::create_dir_all(&folder).unwrap();

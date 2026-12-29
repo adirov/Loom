@@ -95,10 +95,10 @@ final class InstanceRecordTests: XCTestCase {
     func testAtlasTintAndOpacityBlendInOrder() throws {
         let texture = try XCTUnwrap(InstanceTexture(width: 2, height: 1, bgra: [0, 0, 128, 128, 255, 0, 0, 255], columns: 2, linear: false))
         func picture(_ arguments: [SIMD4<Float>], _ records: [Value]) throws -> [UInt8] {
-            let raster = InstanceRaster(width: 2, height: 1, size: CGSize(width: 2, height: 1), fragment: nil, texture: texture, arguments: arguments, time: 0)
             let packed = LoomShaderInstanceSpec.pack(try records.map { try XCTUnwrap(LoomShaderInstanceSpec($0)) }, shown: [], atlas: LoomShaderAtlas(texture.grid))
-            for i in records.indices { raster.draw(try XCTUnwrap(LoomShaderQuad(packed, at: i))) }
-            return InstanceRaster.bgra(raster.color)
+            XCTAssertEqual(LoomShaderMachine.workload(packed, width: 2, height: 1, size: SIMD2(2, 1)).count, records.count)
+            return InstanceRaster.draw(packed, width: 2, height: 1, size: CGSize(width: 2, height: 1), fragment: nil, texture: texture,
+                                       inputs: [], arguments: arguments, time: 0, covers: true)
         }
         let one: Value = ["x": 0.5, "y": 0.5, "width": 1, "height": 1, "cell": 1], both: Value = ["x": 1, "y": 0.5, "width": 2, "height": 1, "opacity": 0.5]
         XCTAssertEqual(try picture([], [one, both]), [191, 0, 64, 255, 0, 0, 64, 64])
@@ -135,13 +135,14 @@ final class InstanceRecordTests: XCTestCase {
             for (shader, tint) in [(true, 0), (false, 0), (false, 0.5)] as [(Bool, Float)] {
                 let single = shader ? try LoomShaderMachine(program) : nil
                 single?.sampler = { _, uv, _ in sample(uv) }
-                let raster = InstanceRaster(width: width, height: height, size: size, fragment: shader ? try LoomShaderMachine(program) : nil, texture: texture,
-                                            arguments: [SIMD4(1, 0.5, 0.25, tint)], time: 0)
+                var packed = [Float]()
                 var plain = [SIMD4<Float>](repeating: .zero, count: width * height)
                 for i in 0 ..< 9 {
-                    let n = Float(i), quad = LoomShaderQuad(center: SIMD2(n * 3 + 1, 14 - n), size: SIMD2(4 + n, i == 4 ? -6 : 9.25), angle: n * 0.7, opacity: 1 - n / 12, index: i, cell: n,
-                                                          cellRect: texture.grid.rect(at: i % 2), args: SIMD4(i == 5 ? .nan : 2, 0.5, -1, 0.75))
-                    raster.draw(quad)
+                    let n = Float(i)
+                    let quad = (center: SIMD2(n * 3 + 1, 14 - n), size: SIMD2(4 + n, i == 4 ? -6 : 9.25), angle: n * 0.7, opacity: 1 - n / 12,
+                                cellRect: texture.grid.rect(at: i % 2), args: SIMD4<Float>(i == 5 ? .nan : 2, 0.5, -1, 0.75))
+                    packed += [quad.center.x, quad.center.y, quad.size.x, quad.size.y, 1, quad.angle, quad.opacity, n]
+                    for v in [quad.cellRect, quad.args, .zero] { packed += [v.x, v.y, v.z, v.w] }
                     let c = cos(quad.angle), s = sin(quad.angle)
                     for y in 0 ..< height {
                         for x in 0 ..< width {
@@ -167,7 +168,12 @@ final class InstanceRecordTests: XCTestCase {
                     }
                 }
                 XCTAssertGreaterThan(plain.filter { $0.w > 0 }.count, 300)
-                XCTAssertEqual(raster.color, plain, "shader \(shader), linear \(linear), tint \(tint)")
+                var painted = [SIMD4<Float>](repeating: .zero, count: width * height)
+                let fragment = shader ? try LoomShaderMachine(program) : nil
+                XCTAssertTrue(LoomShaderMachine.drawRecords(packed, fragment: fragment, width: width, size: SIMD2(Float(size.width), Float(size.height)),
+                                                            arguments: [SIMD4(1, 0.5, 0.25, tint)], time: 0, texture: texture.bgra, columns: texture.width,
+                                                            linear: linear, allowNonFiniteArguments: true, into: &painted))
+                XCTAssertEqual(painted, plain, "shader \(shader), linear \(linear), tint \(tint)")
             }
         }
     }
@@ -351,9 +357,16 @@ final class InstanceRecordTests: XCTestCase {
 
     func testTextureSamplingClampsAtTheEdgesAndRejectsOversizeInputs() throws {
         let texture = try XCTUnwrap(InstanceTexture(width: 2, height: 1, bgra: [0, 0, 255, 255, 255, 0, 0, 255]))
-        XCTAssertEqual(texture.sample(SIMD2(0.5, 0)), SIMD4(0.5, 0, 0.5, 1))
-        XCTAssertEqual(texture.sample(SIMD2(-10, 5)), SIMD4(1, 0, 0, 1))
-        XCTAssertEqual(texture.sample(SIMD2(.nan, 0)), .zero)
+        func sample(_ uv: SIMD2<Float>) -> SIMD4<Float> {
+            var color = [SIMD4<Float>.zero]
+            let quad: [Float] = [0.5, 0.5, 1, 1, 1, 0, 1, 0, uv.x, uv.y, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            XCTAssertTrue(LoomShaderMachine.drawRecords(quad, fragment: nil, width: 1, size: SIMD2(1, 1), arguments: [], time: 0,
+                                                        texture: texture.bgra, columns: texture.width, linear: texture.linear, into: &color))
+            return color[0]
+        }
+        XCTAssertEqual(sample(SIMD2(0.5, 0)), SIMD4(0.5, 0, 0.5, 1))
+        XCTAssertEqual(sample(SIMD2(-10, 5)), SIMD4(1, 0, 0, 1))
+        XCTAssertEqual(sample(SIMD2(.nan, 0)), .zero)
         XCTAssertFalse(InstanceTexture.accepts(width: Int.max, height: 1))
         XCTAssertFalse(InstanceTexture.accepts(width: 1024, height: 1025))
         XCTAssertNil(ShaderInstances.asset(["asset": "pair", "grid": [2, 0]]))

@@ -62,7 +62,10 @@ class LoomGameRules2D {
     var worldSize: CGSize?
     var controllers: [P2Controller] = []
     private var controllerIndices: [Int32: Int] = [:]
-    var heldKeys: Set<String> = []
+    private(set) var heldInput = LoomPlatformerInput()
+    var heldKeys: Set<String> = [] {
+        didSet { heldInput = P2Controller.input(held: heldKeys) }
+    }
     var notes: [(String, [Value])] = []
     var camera: P2Camera?, rig = LoomCameraRig()
     var cameraShown = CGPoint(x: CGFloat.nan, y: CGFloat.nan), cameraZoomShown: CGFloat = 1, cameraSizeShown = CGSize.zero

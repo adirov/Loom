@@ -380,3 +380,54 @@ fn testChunkedFieldsMatchScalarAccelerationBitForBit() {
         }
     }
 }
+
+#[test]
+fn render_buffer_has_an_exact_length_and_matches_the_scene() {
+    let mut emitter = Emitter::new(&EmitterSpec {
+        volume: true,
+        area: [2.; 3],
+        frames: [4, 2],
+        fps: 3.,
+        stretch: 0.5,
+        fields: vec![Field::new("radial", [0.; 3], [0., 1., 0.], 5., None).unwrap()],
+        ..spec(8000., 1.)
+    });
+    let mut expected = Vec::new();
+    assert!(emitter.write_instances(&mut []));
+    for count in [1, 63, 64, 65, 513, 8000] {
+        emitter.advance(1., IDENTITY, count);
+        emitter.instances_into(&mut expected);
+        assert_eq!(expected.len(), count);
+        let mut output = vec![expected[0]; count + 1];
+        assert!(!emitter.write_instances(&mut output[..count - 1]));
+        assert!(!emitter.write_instances(&mut output));
+        assert!(emitter.write_instances(&mut output[..count]));
+        for (actual, wanted) in output.iter().zip(&expected) {
+            assert_eq!(actual.place, wanted.place);
+            assert_eq!(actual.motion, wanted.motion);
+            assert_eq!(actual.color, wanted.color);
+            assert_eq!(actual.extra, wanted.extra);
+        }
+    }
+}
+
+#[test]
+fn plain_instances_match_the_scalar_calculation() {
+    let s = EmitterSpec {
+        area: [2.; 3],
+        stretch: 0.125,
+        size: [0.25, 1.5],
+        ..spec(1000., 2.)
+    };
+    let emitter = run(s, 17, IDENTITY);
+    let mut instances = Vec::new();
+    emitter.instances_into(&mut instances);
+    assert_eq!(instances.len(), emitter.len());
+    for (i, actual) in instances.iter().enumerate() {
+        let expected = emitter.spec().instance(emitter.particle(i));
+        assert_eq!(actual.place, expected.place);
+        assert_eq!(actual.motion, expected.motion);
+        assert_eq!(actual.color, expected.color);
+        assert_eq!(actual.extra, expected.extra);
+    }
+}

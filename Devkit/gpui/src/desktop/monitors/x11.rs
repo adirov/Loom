@@ -82,6 +82,30 @@ fn resolve_monitor_name<E>(atom: Atom, lookup: impl FnOnce(Atom) -> Result<Vec<u
     }
 }
 
+fn resolve_scale(
+    given: Option<&str>,
+    xft_dpi: impl FnOnce() -> Option<f64>,
+    monitors: &[MonitorInfo],
+) -> f64 {
+    let given = given.filter(|text| !text.is_empty());
+    if let Some(scale) = given
+        .and_then(|text| text.parse::<f64>().ok())
+        .filter(|s| s.is_finite() && *s > 0.)
+    {
+        return scale;
+    }
+    let force_randr = given.is_some_and(|text| text.eq_ignore_ascii_case("randr"));
+    let dpi = (!force_randr).then(xft_dpi).flatten();
+    if let Some(dpi) = dpi.filter(|d| d.is_finite() && *d > 0.) {
+        return dpi / 96.;
+    }
+    let measured = monitors
+        .iter()
+        .find(|m| m.primary && density(m).is_some())
+        .or(monitors.iter().find(|m| density(m).is_some()));
+    measured.and_then(density).unwrap_or(1.)
+}
+
 impl Screen {
     fn atom(&self, name: &str) -> Result<Atom, ReplyError> {
         Ok(self.connection.intern_atom(false, name.as_bytes())?.reply()?.atom)
@@ -98,16 +122,17 @@ impl Screen {
     }
 
     fn scale(&self, monitors: &[MonitorInfo]) -> f64 {
-        let given = env::var("GPUI_X11_SCALE_FACTOR").ok().filter(|text| !text.is_empty());
-        if let Some(scale) = given.as_ref().and_then(|text| text.parse::<f64>().ok()).filter(|s| s.is_finite() && *s > 0.) {
-            return scale;
-        }
-        let dpi = given.is_none().then(|| resource_manager::new_from_default(&*self.connection).ok()?.get_value::<f64>("Xft.dpi", "Xft.dpi").ok()?);
-        if let Some(dpi) = dpi.flatten().filter(|d| d.is_finite() && *d > 0.) {
-            return dpi / 96.;
-        }
-        let measured = monitors.iter().find(|m| m.primary && density(m).is_some()).or(monitors.iter().find(|m| density(m).is_some()));
-        measured.and_then(density).unwrap_or(1.)
+        let given = env::var("GPUI_X11_SCALE_FACTOR").ok();
+        resolve_scale(
+            given.as_deref(),
+            || {
+                resource_manager::new_from_default(&*self.connection)
+                    .ok()?
+                    .get_value::<f64>("Xft.dpi", "Xft.dpi")
+                    .ok()?
+            },
+            monitors,
+        )
     }
 
     fn refresh(&self, monitor: &MonitorInfo, modes: &[ModeInfo]) -> Result<f64, ReplyError> {
@@ -193,7 +218,10 @@ pub fn connect(changes: Changes) -> Option<Screen> {
 
 #[cfg(test)]
 mod tests {
-    use super::{LoomArea, ModeInfo, MonitorInfo, area, areas, connect, density, largest, logical, rate, resolve_monitor_name, work};
+    use super::{
+        LoomArea, ModeInfo, MonitorInfo, area, areas, connect, density, largest, logical, rate,
+        resolve_monitor_name, resolve_scale, work,
+    };
     use futures::channel::mpsc::{self, TryRecvError};
     use std::{
         thread,
@@ -297,6 +325,96 @@ mod tests {
             Err("bad atom")
         });
         assert_eq!(name, Err("bad atom"));
+    }
+
+    #[test]
+    fn valid_scale_and_randr_skip_xft_dpi() {
+        let monitor = MonitorInfo {
+            width: 3840,
+            height: 2160,
+            width_in_millimeters: 597,
+            height_in_millimeters: 336,
+            primary: true,
+            ..MonitorInfo::default()
+        };
+        let expected_density = 1.6666666666666667;
+        for (input, expected) in [
+            ("1.5", 1.5),
+            ("2", 2.),
+            ("randr", expected_density),
+            ("RANDR", expected_density),
+            ("Randr", expected_density),
+        ] {
+            let mut dpi_called = false;
+            let got = resolve_scale(
+                Some(input),
+                || {
+                    dpi_called = true;
+                    Some(192.)
+                },
+                std::slice::from_ref(&monitor),
+            );
+            assert_eq!(got, expected, "input={input}");
+            assert!(!dpi_called, "input={input} should not query Xft.dpi");
+        }
+        let got = resolve_scale(
+            Some("randr"),
+            || panic!("randr should not query Xft.dpi"),
+            &[],
+        );
+        assert_eq!(got, 1.);
+    }
+
+    #[test]
+    fn invalid_or_empty_scale_falls_back_to_xft_dpi_then_density() {
+        let one_x = MonitorInfo {
+            width: 1920,
+            height: 1080,
+            width_in_millimeters: 600,
+            height_in_millimeters: 340,
+            primary: true,
+            ..MonitorInfo::default()
+        };
+        let hi_dpi = MonitorInfo {
+            width: 3840,
+            height: 2160,
+            width_in_millimeters: 597,
+            height_in_millimeters: 336,
+            ..MonitorInfo::default()
+        };
+        for input in [
+            None,
+            Some(""),
+            Some("abc"),
+            Some("-1"),
+            Some("0"),
+            Some("NaN"),
+            Some("inf"),
+            Some("-inf"),
+        ] {
+            let mut dpi_called = false;
+            let got = resolve_scale(
+                input,
+                || {
+                    dpi_called = true;
+                    Some(192.)
+                },
+                std::slice::from_ref(&one_x),
+            );
+            assert!(dpi_called, "input={input:?} should query Xft.dpi");
+            assert_eq!(got, 2., "input={input:?}");
+        }
+        for bad_dpi in [None, Some(0.), Some(-96.), Some(f64::NAN), Some(f64::INFINITY)] {
+            assert_eq!(
+                resolve_scale(Some("abc"), || bad_dpi, &[hi_dpi.clone(), one_x.clone()]),
+                1.
+            );
+            assert_eq!(
+                resolve_scale(Some("abc"), || bad_dpi, std::slice::from_ref(&hi_dpi)),
+                1.6666666666666667
+            );
+            assert_eq!(resolve_scale(Some("abc"), || bad_dpi, &[]), 1.);
+        }
     }
 
     #[test]

@@ -7,7 +7,7 @@ import LoomNavigation
 public final class LoomRowMotion {
     public typealias Policy = LoomRowMotionPolicy
 
-    public let policy: Policy
+    public var policy: Policy
     private var depth = 0
     private var captured: [AnyHashable: LoomRowCapture] = [:]
     private var ghosts: [AnyHashable: (drawn: AnyObject?, hosted: SimpleLayer?)] = [:]
@@ -111,7 +111,7 @@ public final class LoomRowMotion {
 }
 
 private extension LoomRowMotionPolicy {
-    func timing(_ name: String) -> LoomAnimationTiming { LoomAnimationTiming(kind: .timing(name), duration: duration, delay: 0) }
+    func timing(_ name: String) -> LoomAnimationTiming { LoomCurve.timed(LoomTiming.parse(.string(name)) ?? .named(name), duration: duration, delay: 0) }
 }
 
 private extension LoomView {

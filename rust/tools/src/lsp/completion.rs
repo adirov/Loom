@@ -4,11 +4,11 @@ use super::{
         Index, Indexed, IndexedLibrary, Item, LIMIT, Pool, Search, cancel, pool, rank, ranked,
     },
     physics,
-    server::Hints,
+    Hints,
     symbols::{Scope, Symbols, is_comparison},
     units::{Tokens, Units, end, is_name, length, produced, start, trim},
 };
-use loom_compiler::{
+use crate::{
     Builtin, EachOp, Options, Prelude, Token, TokenKind, Trust, TypeCompletion,
     libraries::Libraries,
 };
@@ -16,7 +16,7 @@ use loom_strings::{canonical, equal};
 use std::{
     collections::BTreeMap,
     ops::Range,
-    rc::Rc,
+    sync::Arc,
 };
 
 const COLOR_CALLS: &[&str] = &[
@@ -94,15 +94,15 @@ const CURSORS: &[&str] = &[
     "contextualMenu",
 ];
 
-use loom_compiler::language::cursor::{Context, context, enclosing_call, receiver_call, signature_call, string_start};
+use crate::language::cursor::{Context, context, enclosing_call, receiver_call, signature_call, string_start};
 
 pub struct Help {
-    pub entry: Rc<Entry>,
+    pub entry: Arc<Entry>,
     pub active: i64,
 }
 
 pub type Resolve<'a> =
-    &'a dyn Fn(&str, Option<&str>) -> Result<loom_compiler::ModuleSource, String>;
+    &'a dyn Fn(&str, Option<&str>) -> Result<crate::ModuleSource, String>;
 
 pub struct Data<'a> {
     pub source: &'a str,
@@ -150,7 +150,7 @@ fn unique_items(pool: &mut Pool, partial: &str) -> Vec<Item> {
     pool.retain_mut(|candidate| {
         let name = canonical(&candidate.item.label).into_owned();
         if name != candidate.item.label {
-            *candidate = Rc::new(Indexed {
+            *candidate = Arc::new(Indexed {
                 item: candidate.item.clone(),
                 search: Search::new(&name),
             });
@@ -158,6 +158,20 @@ fn unique_items(pool: &mut Pool, partial: &str) -> Vec<Item> {
         seen.insert(name)
     });
     rank(pool, &canonical(partial))
+}
+
+fn theme(name: &str, font: bool) -> Item {
+    let (category, detail, description, call) = if font {
+        ("Font Styles", "font style", "Theme font style", "font")
+    } else {
+        ("Theme Colours", "theme color", "Theme colour token", "color")
+    };
+    let doc = Entry {
+        insert: Some(name.into()),
+        example: Some(format!(".{call}(.{name})")),
+        ..Entry::new(name, "token", category, format!(".{name}"), format!("{description} .{name}."))
+    };
+    Item::new(doc, "token", name).detailed(detail)
 }
 
 impl Data<'_> {
@@ -257,7 +271,8 @@ impl Data<'_> {
                 .iter()
                 .find_map(|word| head.strip_suffix(word));
             if owner.is_some_and(|s| !s.ends_with(is_name)) {
-                return vec![];
+                let points = self.hints.points.iter().filter(|e| e.access.is_none_or(|a| a <= self.trust));
+                return rank(&pool(points.map(|e| Item::new(e.clone(), "string", &e.name))), partial);
             }
         }
         let Some(call) = enclosing_call(self.units, start, false) else {
@@ -360,7 +375,17 @@ impl Data<'_> {
                 "content transition",
                 partial,
             ),
-            _ if IMAGE_CALLS.contains(&callee) => vec![],
+            _ if IMAGE_CALLS.contains(&callee) => {
+                ranked(&self.hints.images, partial, LIMIT, |s| s).into_iter().map(|s| {
+                    let name = &s.name;
+                    let entry = Entry {
+                        example: Some(format!("Image(\"{name}\")")),
+                        insert: Some(name.clone()),
+                        ..Entry::new(name, "string", "Images", format!("\"{name}\""), "Registered theme or app image.")
+                    };
+                    Item::new(entry, "string", name).detailed("image")
+                }).collect()
+            }
             _ => match self.hints.choices.get(callee) {
                 Some((choices, detail)) => values(choices, detail, partial),
                 None => vec![],
@@ -576,7 +601,7 @@ impl Data<'_> {
         let call = context.as_ref().map_or("", |c| c.callee.as_str());
         let label = context.as_ref().and_then(|c| c.label.as_deref());
         if call == "joint" && label == Some("color") {
-            return vec![];
+            return rank(&pool(self.hints.colors.iter().map(|name| theme(name, false))), partial);
         }
         if matches!(call, "body" | "body3d" | "joint" | "joint3d") {
             let kind = if label == Some("material") {
@@ -590,7 +615,7 @@ impl Data<'_> {
             return self.physics_kinds("fields", "fields", None, partial);
         }
         if COLOR_CALLS.contains(&call) {
-            return vec![];
+            return rank(&pool(self.hints.colors.iter().map(|name| theme(name, false))), partial);
         }
         let named = |names: &[&str], category: &str, detail: &str, noun: &str| {
             let items = names.iter().map(|name| {
@@ -612,6 +637,7 @@ impl Data<'_> {
                         Entry::new(name, "token", "Font Weight", format!(".{name}"), summary);
                     Item::new(entry, "token", *name).detailed("font weight")
                 });
+                let items = self.hints.fonts.iter().map(|name| theme(name, true)).chain(items);
                 return rank(&pool(items), partial);
             }
             ("weight" | "fontWeight", _) | ("symbol", Some("weight")) => {
@@ -738,11 +764,12 @@ impl Data<'_> {
         if !is_comparison && let Some(items) = self.typed_members(range) {
             return rank(&pool(items), partial);
         }
+        let colors = self.hints.colors.iter().map(|name| theme(name, false));
         let items = ALIGNMENTS.iter().map(|name| {
             let summary = format!("Alignment value .{name}.");
             plain(name, "Alignment", "value", format!(".{name}"), summary)
         });
-        rank(&pool(items), partial)
+        rank(&pool(colors.chain(items)), partial)
     }
 
     fn physics_kinds(
@@ -911,6 +938,22 @@ impl Data<'_> {
         (path.len() <= 512 && (is_file || is_known)).then_some(path)
     }
 
+    pub fn browser_modules(&self) -> Vec<Item> {
+        let mut entries = self.module_items();
+        for alias in self.symbols.aliases.keys() {
+            if let Some(items) = self.module_members(alias) {
+                entries.extend(items);
+            }
+        }
+        entries
+    }
+
+    pub fn typed_at_cursor(&self) -> Option<(Range<usize>, Vec<Item>)> {
+        let range = self.units.name_start(self.cursor)..self.cursor;
+        let items = self.typed_members(&range)?;
+        Some((range, items))
+    }
+
     fn module_members(&self, alias: &str) -> Option<Vec<Item>> {
         let tokens = &self.import_tokens()[..];
         let found = (0..tokens.len().saturating_sub(3)).find_map(|i| {
@@ -932,7 +975,7 @@ impl Data<'_> {
 
     fn load(&self, path: &str, alias: Option<&str>) -> Vec<Item> {
         const MODULE_LIMIT: usize = 1 << 20;
-        let text = loom_compiler::builtin_module(path)
+        let text = crate::builtin_module(path)
             .map(str::to_owned)
             .or_else(|| {
                 if !self.has_modules && !self.modules.contains_key(path) {
@@ -941,7 +984,7 @@ impl Data<'_> {
                 let module = (self.resolver)(path, self.source_id).ok()?;
                 (module.text.len() <= MODULE_LIMIT).then_some(module.text)
             });
-        let Some(file) = text.and_then(|text| crate::files::parse_module(&text)) else {
+        let Some(file) = text.and_then(|text| super::parse_module(&text)) else {
             return vec![];
         };
         let prefix = alias.map_or_else(String::new, |alias| format!("{alias}."));
@@ -1054,12 +1097,12 @@ impl Data<'_> {
             lints: false,
             pixels: false,
         };
-        let error = loom_compiler::compile(probe, &options).err()?;
+        let error = crate::compile(probe, &options).err()?;
         error.completion.map(|m| *m)
     }
 
     fn members_of_prefix(&self, prefix: String) -> Option<TypeCompletion> {
-        let tokens = loom_compiler::Lexer::new(&prefix, 0, 1).tokens().ok()?;
+        let tokens = crate::Lexer::new(&prefix, 0, 1).tokens().ok()?;
         let mut closers = Vec::new();
         let mut conditionals = vec![0usize];
         for (i, token) in tokens.iter().enumerate() {
@@ -1102,99 +1145,9 @@ impl Data<'_> {
     }
 
     pub fn edit(&self, item: &Item, prefix: &Range<usize>) -> (Range<usize>, String) {
-        self.whole_name(item, prefix)
+        let source = EditSource { source: self.source, units: self.units, symbols: self.symbols };
+        source.replacement(&item.label, &item.insert, item.kind, item.retriggers, prefix)
             .unwrap_or_else(|| (prefix.clone(), item.insert.clone()))
-    }
-
-    fn whole_name(&self, item: &Item, prefix: &Range<usize>) -> Option<(Range<usize>, String)> {
-        let units = self.units;
-        let cursor = prefix.end;
-        if cursor >= units.len() {
-            return None;
-        }
-        if prefix.is_empty()
-            && !(cursor > 0 && ['$', '.', '('].iter().any(|&c| units.is(cursor - 1, c)))
-        {
-            return None;
-        }
-        let mut tokens = self.edit_tokens();
-        let mut at = tokens.partition_point(|t| end(t) <= prefix.start);
-        if let Some(text) = tokens.string(at)
-            && let Some(i) = tokens[at]
-                .interpolations
-                .iter()
-                .rposition(|l| l.offset as usize <= prefix.start)
-        {
-            let part = text.split('\u{1}').nth(i + 1)?;
-            let expression = part.split('\u{2}').next().unwrap_or_default();
-            let base = tokens[at].interpolations[i].offset;
-            let inner = loom_compiler::Lexer::new(expression, base, 1).tokens_before_error();
-            at = inner.partition_point(|t| end(t) <= prefix.start);
-            tokens = inner.into()
-        }
-        let identifier = tokens.ident(at)?;
-        let name = start(&tokens[at])..end(&tokens[at]);
-        if name.start != prefix.start || name.end < cursor {
-            return None;
-        }
-        let next = tokens.symbol(at + 1);
-        let (label, insert) = (&item.label, &item.insert);
-        let short = || Some((name.clone(), label.clone()));
-        let whole = || Some((name.clone(), insert.clone()));
-        if insert == label {
-            return whole();
-        }
-        let block = " {  }";
-        let has_block = next == Some("{")
-            && matches!(
-                item.kind,
-                "view" | "component" | "modifier" | "timer" | "keyword"
-            );
-        if has_block && identifier == label {
-            return short();
-        }
-        let rest = insert.strip_prefix(label.as_str());
-        if rest.is_some_and(|s| s.starts_with('(') || s.starts_with(block)) {
-            if next == Some("(") {
-                return short();
-            }
-            return Some((
-                name,
-                insert
-                    .strip_suffix(block)
-                    .filter(|_| has_block)
-                    .unwrap_or(insert)
-                    .into(),
-            ));
-        }
-        if rest == Some(" ") {
-            return if units.is(name.end, ' ') {
-                short()
-            } else {
-                whole()
-            };
-        }
-        if rest == Some(": ") && next == Some(":") {
-            return short();
-        }
-        if item.retriggers
-            && rest == Some(".")
-            && identifier == label
-            && next == Some(".")
-            && start(&tokens[at + 1]) == name.end
-        {
-            return Some((prefix.start..name.end + 1, insert.clone()));
-        }
-        None
-    }
-
-    fn edit_tokens(&self) -> std::borrow::Cow<'_, [Token]> {
-        let tokens = &self.symbols.tokens;
-        if tokens.last().is_some_and(|t| t.kind == TokenKind::Eof) {
-            tokens.into()
-        } else {
-            produced(self.source).into()
-        }
     }
 
     pub fn help(&self, cursor: usize) -> Option<Help> {
@@ -1217,14 +1170,14 @@ impl Data<'_> {
             })
         });
         let modifier = index.modifier_docs.get(name);
-        let entry: Rc<Entry> = if let Some(entry) = local.flatten() {
+        let entry: Arc<Entry> = if let Some(entry) = local.flatten() {
             entry.into()
         } else if is_field() {
             let parameters = physics::parameters(name);
             let summary =
                 physics::kind("fields", None, name).map_or_else(String::new, |e| e.summary);
             let signature = format!(".{name}({})", Parameter::labels(&parameters));
-            Rc::new(Entry {
+            Arc::new(Entry {
                 parameters,
                 ..Entry::new(name, "enumCase", "Physics", signature, summary)
             })
@@ -1278,7 +1231,7 @@ impl Data<'_> {
         Some(exact.or(first.filter(|_| !after_await))?.entry())
     }
 
-    pub fn documentation(&self) -> Option<(Range<usize>, Rc<Entry>)> {
+    pub fn documentation(&self) -> Option<(Range<usize>, Arc<Entry>)> {
         let (units, symbols, index) = (self.units, self.symbols, self.index);
         let position = self.cursor.min(units.len().checked_sub(1)?);
         match context(units, position) {
@@ -1291,7 +1244,7 @@ impl Data<'_> {
             return None;
         }
         let word = units.text(range.clone());
-        let found = |entry: Entry| Some((range.clone(), Rc::new(entry)));
+        let found = |entry: Entry| Some((range.clone(), Arc::new(entry)));
         let has_dot = range.start > 0 && units.is(range.start - 1, '.');
         let rest = (range.end..units.len())
             .map(|i| units.text(i..i + 1))
@@ -1324,6 +1277,7 @@ impl Data<'_> {
                 .unwrap_or_else(|| format!("Parameter {word} of {owner}."));
             return found(Entry {
                 returns: parameter.ty.clone(),
+                declaration: entry.declaration.clone(),
                 ..Entry::new(&word, "field", owner, parameter.label(), summary)
             });
         }
@@ -1365,7 +1319,7 @@ impl Data<'_> {
         is_allowed.then_some((range, entry))
     }
 
-    fn text_documentation(&self, position: usize) -> Option<(Range<usize>, Rc<Entry>)> {
+    fn text_documentation(&self, position: usize) -> Option<(Range<usize>, Arc<Entry>)> {
         let units = self.units;
         let start = string_start(units, position);
         let end = (position..units.len())
@@ -1403,10 +1357,10 @@ impl Data<'_> {
         &self,
         range: Range<usize>,
         word: &str,
-    ) -> Option<(Range<usize>, Rc<Entry>)> {
+    ) -> Option<(Range<usize>, Arc<Entry>)> {
         let (units, symbols, index) = (self.units, self.symbols, self.index);
         let dot = range.start - 1;
-        let found = |entry: Entry| Some((range.clone(), Rc::new(entry)));
+        let found = |entry: Entry| Some((range.clone(), Arc::new(entry)));
         if let Some(call) = enclosing_call(units, dot, false)
             && let Some(entry) = physics::kind(&call.callee, call.label.as_deref(), word)
         {
@@ -1550,4 +1504,102 @@ fn has_types(tokens: &[Token]) -> bool {
         }
     }
     false
+}
+
+pub struct EditSource<'a> {
+    pub source: &'a str,
+    pub units: &'a Units,
+    pub symbols: &'a Symbols,
+}
+
+impl EditSource<'_> {
+    pub fn replacement(&self, label: &str, insert: &str, kind: &str, retriggers: bool, prefix: &Range<usize>) -> Option<(Range<usize>, String)> {
+        let units = self.units;
+        let cursor = prefix.end;
+        if cursor >= units.len() {
+            return None;
+        }
+        if prefix.is_empty()
+            && !(cursor > 0 && ['$', '.', '('].iter().any(|&c| units.is(cursor - 1, c)))
+        {
+            return None;
+        }
+        let mut tokens = self.edit_tokens();
+        let mut at = tokens.partition_point(|t| end(t) <= prefix.start);
+        if let Some(text) = tokens.string(at)
+            && let Some(i) = tokens[at]
+                .interpolations
+                .iter()
+                .rposition(|l| l.offset as usize <= prefix.start)
+        {
+            let part = text.split('\u{1}').nth(i + 1)?;
+            let expression = part.split('\u{2}').next().unwrap_or_default();
+            let base = tokens[at].interpolations[i].offset;
+            let inner = crate::Lexer::new(expression, base, 1).tokens_before_error();
+            at = inner.partition_point(|t| end(t) <= prefix.start);
+            tokens = inner.into()
+        }
+        let identifier = tokens.ident(at)?;
+        let name = start(&tokens[at])..end(&tokens[at]);
+        if name.start != prefix.start || name.end < cursor {
+            return None;
+        }
+        let next = tokens.symbol(at + 1);
+        let short = || Some((name.clone(), label.to_owned()));
+        let whole = || Some((name.clone(), insert.to_owned()));
+        if insert == label {
+            return whole();
+        }
+        let block = " {  }";
+        let has_block = next == Some("{")
+            && matches!(
+                kind,
+                "view" | "component" | "modifier" | "timer" | "keyword"
+            );
+        if has_block && identifier == label {
+            return short();
+        }
+        let rest = insert.strip_prefix(label);
+        if rest.is_some_and(|s| s.starts_with('(') || s.starts_with(block)) {
+            if next == Some("(") {
+                return short();
+            }
+            return Some((
+                name,
+                insert
+                    .strip_suffix(block)
+                    .filter(|_| has_block)
+                    .unwrap_or(insert)
+                    .into(),
+            ));
+        }
+        if rest == Some(" ") {
+            return if units.is(name.end, ' ') {
+                short()
+            } else {
+                whole()
+            };
+        }
+        if rest == Some(": ") && next == Some(":") {
+            return short();
+        }
+        if retriggers
+            && rest == Some(".")
+            && identifier == label
+            && next == Some(".")
+            && start(&tokens[at + 1]) == name.end
+        {
+            return Some((prefix.start..name.end + 1, insert.to_owned()));
+        }
+        None
+    }
+
+    fn edit_tokens(&self) -> std::borrow::Cow<'_, [Token]> {
+        let tokens = &self.symbols.tokens;
+        if tokens.last().is_some_and(|t| t.kind == TokenKind::Eof) {
+            tokens.into()
+        } else {
+            produced(self.source).into()
+        }
+    }
 }

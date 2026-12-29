@@ -85,18 +85,3 @@ final class LoomThemeBindings<Layer: LoomThemeBoundLayer> {
         return result
     }
 }
-
-enum LoomThemedText {
-    static func keepsLines(_ e: Element, takesColors: (Element) -> Bool) -> Bool {
-        guard e.kind == .text, !takesColors(e) else { return true }
-        e.invalidateLayout()
-        e.dirty.insert(.layout)
-        return false
-    }
-
-    static func keepsAllLines(in e: Element, takesColors: (Element) -> Bool) -> Bool {
-        var keeps = keepsLines(e, takesColors: takesColors)
-        for child in e.children where !child.style.hidden { keeps = keepsAllLines(in: child, takesColors: takesColors) && keeps }
-        return keeps
-    }
-}

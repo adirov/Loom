@@ -86,10 +86,14 @@ public struct LoomPinRows: Equatable {
     }
 
     public func rows(from top: CGFloat, to bottom: CGFloat) -> ClosedRange<Int>? {
-        guard !offsets.isEmpty, offsets.count == heights.count else { return nil }
-        let start = min(offsets.count - 1, offsets.indices.prefixEnd { origin + offsets[$0] + heights[$0] <= top })
-        let end = offsets.prefixEnd { origin + $0 < bottom } - 1
-        return start ... max(start, end)
+        range(top, bottom)
+    }
+
+    fileprivate func range(_ top: CGFloat, _ bottom: CGFloat, previous: Int? = nil, rows: ClosedRange<Int>? = nil) -> ClosedRange<Int>? {
+        guard offsets.count == heights.count else { return nil }
+        let old = LoomPinRange(first: rows?.lowerBound ?? 0, end: (rows?.upperBound ?? -1) + 1)
+        let r = loom_span_range(offsets, heights, offsets.count, origin, top, bottom, previous != nil, previous ?? 0, old)
+        return r.end > r.first ? r.first ... r.end - 1 : nil
     }
 }
 
@@ -98,10 +102,7 @@ public struct LoomRowPinWindow: Equatable {
     private var count = 0
 
     public mutating func moved(over list: LoomPinRows, at offset: CGFloat, viewport: CGFloat) -> ClosedRange<Int>? {
-        let slack = viewport / 4
-        guard let near = list.rows(from: offset - slack, to: offset + viewport + slack) else { return nil }
-        if count == list.offsets.count, let rows, rows.lowerBound <= near.lowerBound, rows.upperBound >= near.upperBound { return nil }
-        guard let wide = list.rows(from: offset - viewport, to: offset + viewport * 2) else { return nil }
+        guard let wide = list.range(offset, viewport, previous: count, rows: rows) else { return nil }
         count = list.offsets.count
         rows = wide
         return wide
@@ -240,16 +241,16 @@ public struct LoomRowPinPlan {
     }
 
     public func placement(_ item: Item, at offset: CGFloat, scale: CGFloat, glide: [CGFloat]) -> Placement {
-        let pin = item.pin.placement(offset, scale, viewport, item.leading)
-        let held = pin.held || glide.contains { isHeld(item, at: offset + $0) }
-        return Placement(pin: pin, leader: pin.leader < 0 ? nil : item.leaders[pin.leader], heldAway: held ? pin.away : nil)
+        placement(item, at: offset, scale: scale, path: glide, spot: nil)
     }
 
     public func placement(_ item: Item, at offset: CGFloat, scale: CGFloat, heldAlong path: [CGFloat], awayAt spot: CGFloat) -> Placement {
-        let base = placement(item, at: offset, scale: scale, glide: [])
-        if path.count == 1, path[0] == offset, spot == offset { return base }
-        let held = path.contains { isHeld(item, at: $0) }
-        return Placement(pin: base.pin, leader: base.leader, heldAway: held ? isAway(item, at: spot) : nil)
+        placement(item, at: offset, scale: scale, path: path, spot: spot)
+    }
+
+    private func placement(_ item: Item, at offset: CGFloat, scale: CGFloat, path: [CGFloat], spot: CGFloat?) -> Placement {
+        let pin = item.pin.placement(offset, scale, viewport, item.leading, path: path, spot: spot)
+        return Placement(pin: pin, leader: pin.leader < 0 ? nil : item.leaders[pin.leader], heldAway: pin.held ? pin.away : nil)
     }
 
     public func shift(_ placement: Placement, origin: CGFloat, own: CGFloat, rowTop: CGFloat) -> CGFloat { placement.shift + origin - own - rowTop }
@@ -258,7 +259,7 @@ public struct LoomRowPinPlan {
     public func isHeld(_ item: Item, at offset: CGFloat) -> Bool { item.pin.placement(offset, 1, viewport, item.leading).held }
 
     public func glide(_ item: Item, times: [TimeInterval], offsets: [CGFloat], from offset: CGFloat) -> (times: [TimeInterval], values: [CGFloat]) {
-        let kinks = item.leading.isEmpty ? item.pin.kinks : item.pin.kinks(below: item.leading)
+        let kinks = item.pin.kinks(below: item.leading)
         return LoomGlideFollow.keyframes(times: times, offsets: offsets, origin: offset, kinks: kinks, base: top(item, at: offset) - offset) { track in
             top(item, at: track) - track
         }
@@ -383,13 +384,8 @@ extension LoomSpanPin {
     }
 
     public func release(from start: LoomSpanPin, previousTop: CGFloat?, to endTop: CGFloat) -> (progress: [CGFloat], values: [CGFloat])? {
-        let from = previousTop ?? start.top(at: 0)
-        if abs(endTop - top(at: 0)) > 0.01 || abs(from - start.top(at: 0)) > 0.01 {
-            let distance = from - endTop
-            return abs(distance) > 0.25 ? ([0, 1], [distance, 0]) : nil
-        }
-        let motion = Self.move(from: start, to: self)
-        return motion.values.contains { abs($0) > 0.25 } ? motion : nil
+        let motion = motion(from: start, previousTop: previousTop, endTop: endTop)
+        return motion.values.isEmpty ? nil : motion
     }
 
     public func placed(at offset: CGFloat) -> LoomSpanPin {
@@ -397,23 +393,13 @@ extension LoomSpanPin {
     }
 
     public static func move(from old: LoomSpanPin, to new: LoomSpanPin) -> (progress: [CGFloat], values: [CGFloat]) {
-        func blend(_ from: CGFloat, _ to: CGFloat, _ progress: CGFloat) -> CGFloat { from + (to - from) * progress }
-        func top(_ progress: CGFloat) -> CGFloat {
-            min(blend(old.end - old.height, new.end - new.height, progress), max(blend(old.start, new.start, progress), blend(old.line, new.line, progress)))
-        }
-        func crossing(_ from: CGFloat, _ to: CGFloat) -> CGFloat? {
-            guard abs(from - to) > 0.0001 else { return nil }
-            let progress = from / (from - to)
-            return progress > 0 && progress < 1 ? progress : nil
-        }
-        let turns = [
-            crossing(old.start - old.line, new.start - new.line),
-            crossing(old.end - old.height - old.line, new.end - new.height - new.line),
-            crossing(old.start - old.end + old.height, new.start - new.end + new.height),
-        ].compactMap { $0 }.sorted()
-        let progress = [0] + turns + [1]
-        let rest = top(1)
-        return (progress, progress.map { top($0) - rest })
+        new.motion(from: old, previousTop: nil, endTop: nil)
+    }
+
+    private func motion(from old: LoomSpanPin, previousTop: CGFloat?, endTop: CGFloat?) -> (progress: [CGFloat], values: [CGFloat]) {
+        var buffer = [CGFloat](repeating: 0, count: 10)
+        let n = loom_span_motion(bounds, old.bounds, previousTop ?? 0, previousTop != nil, endTop ?? 0, endTop != nil, &buffer, buffer.count)
+        return (Array(buffer.prefix(n)), Array(buffer[5 ..< 5 + n]))
     }
 }
 

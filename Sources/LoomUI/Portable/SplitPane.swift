@@ -1,6 +1,31 @@
 import Foundation
 import LoomCore
 
+public enum LoomSplitState: Int {
+    case none = -1
+    case single = 0
+    case dual = 1
+    case triple = 2
+    case minimisize = 3
+}
+
+public typealias SplitViewState = LoomSplitState
+
+public enum LoomSplitSidebarSide: String {
+    case leading
+    case trailing
+}
+
+public struct LoomSplitProportion: Equatable {
+    public var min: CGFloat
+    public var max: CGFloat
+
+    public init(min: CGFloat, max: CGFloat) {
+        self.min = min
+        self.max = max
+    }
+}
+
 public protocol LoomSplitPane: AnyObject {
     var splitPaneSlot: LoomSplitSlot { get }
     var splitPaneIsLoaded: Bool { get }

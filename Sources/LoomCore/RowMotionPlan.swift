@@ -1,25 +1,18 @@
 import Foundation
+import CLoomBridge
 import LoomGeometry
 
 public struct LoomRowMotionPlan {
-    public var slides = false
-    public var resizes = false
-    public var fadeIn: Set<AnyHashable> = []
-    public var fadeOut: Set<AnyHashable> = []
-    public var enterOffset: [AnyHashable: CGFloat] = [:]
-    public var follows = false
+    public var slides, resizes, follows: Bool
+    public var fadeIn, fadeOut, clips: Set<AnyHashable>
+    public var enterOffset: [AnyHashable: CGFloat]
     public var anchor: AnyHashable?
-    public var clips: Set<AnyHashable> = []
 
     public init(slides: Bool = false, resizes: Bool = false, fadeIn: Set<AnyHashable> = [], fadeOut: Set<AnyHashable> = [], enterOffset: [AnyHashable: CGFloat] = [:], follows: Bool = false, anchor: AnyHashable? = nil, clips: Set<AnyHashable> = []) {
-        self.slides = slides
-        self.resizes = resizes
-        self.fadeIn = fadeIn
-        self.fadeOut = fadeOut
+        (self.slides, self.resizes, self.follows) = (slides, resizes, follows)
+        (self.fadeIn, self.fadeOut, self.clips) = (fadeIn, fadeOut, clips)
         self.enterOffset = enterOffset
-        self.follows = follows
         self.anchor = anchor
-        self.clips = clips
     }
 
     public mutating func merge(_ other: LoomRowMotionPlan) {
@@ -33,12 +26,8 @@ public struct LoomRowMotionPlan {
         clips.formUnion(other.clips)
     }
 
-    public var isEmpty: Bool {
-        !slides && !resizes && fadeIn.isEmpty && fadeOut.isEmpty && enterOffset.isEmpty
-    }
-}
+    public var isEmpty: Bool { !slides && !resizes && fadeIn.isEmpty && fadeOut.isEmpty && enterOffset.isEmpty }
 
-extension LoomRowMotionPlan {
     package var transition: Int { (slides ? 1 : 0) | (resizes ? 2 : 0) }
 }
 
@@ -60,14 +49,23 @@ public struct LoomRowMotionPolicy {
     }
 
     private static func curveName(_ name: String) -> String {
-        switch name {
-        case "linear", "easeIn", "easeOut", "easeInEaseOut": return name
-        case "easeInOut": return "easeInEaseOut"
-        default: return "default"
-        }
+        if name == "easeInOut" { return "easeInEaseOut" }
+        return ["linear", "easeIn", "easeOut", "easeInEaseOut"].contains(name) ? name : "default"
     }
 
-    package var preset: String { curveName == "easeInEaseOut" ? "easeInOut" : curveName }
+    private var travel = 0.0, last = LoomParsedCurve()
+    public var slideCurve: String?
+    package var preset: String { slideCurve ?? (curveName == "easeInEaseOut" ? "easeInOut" : curveName) }
+
+    public mutating func resize(_ motion: Value, by delta: Double, remaining: Double) -> Value {
+        guard delta != 0, case var .record(plan) = motion, let name = plan["curve"]?.asString else { return motion }
+        last = loom_curve_continue(last, travel, remaining, delta + remaining)
+        travel = delta + remaining
+        if last.kind == 0 { last = loom_curve_name(name, name.utf8.count, true) }
+        else { plan["curve"] = .string("cubic-bezier(\(last.a),\(last.b),\(last.c),\(last.d))") }
+        slideCurve = plan["curve"]?.asString
+        return .record(plan)
+    }
 
     package func entry(of id: AnyHashable, in plan: LoomRowMotionPlan, captured: Bool, hosted: Bool) -> LoomRowEntry {
         let fadesIn = plan.fadeIn.contains(id)
@@ -106,9 +104,7 @@ package struct LoomRowEntry: OptionSet {
 
     package init(rawValue: Int) { self.rawValue = rawValue }
 
-    package static let stays = LoomRowEntry(rawValue: 1)
-    package static let enters = LoomRowEntry(rawValue: 2)
-    package static let fades = LoomRowEntry(rawValue: 4)
+    package static let stays = LoomRowEntry(rawValue: 1), enters = LoomRowEntry(rawValue: 2), fades = LoomRowEntry(rawValue: 4)
 
     package func start(captured: CGRect?, target: CGRect, offset: CGFloat?, down: CGFloat) -> CGRect? {
         if contains(.stays) { return captured }

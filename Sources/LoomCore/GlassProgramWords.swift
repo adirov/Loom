@@ -325,3 +325,81 @@ struct GlassProgramWords {
         size(s.lensScale)
     }
 }
+
+extension GlassProgramWords {
+    private func model() -> [UInt8]? {
+        try? loom_glass_model(words, words.count, pixels.isEmpty ? [0] : pixels, pixels.count).bytes()
+    }
+
+    static func model(_ tag: UInt64, _ value: UInt32) -> [UInt8] {
+        var w = GlassProgramWords()
+        w.word(tag)
+        w.word(UInt64(value))
+        return w.model() ?? []
+    }
+
+    static func model(_ program: GlassProgram, _ tag: UInt64) -> [UInt8]? {
+        var w = GlassProgramWords()
+        w.word(tag)
+        w.floats(program.bounds)
+        w.integer(program.textures.count)
+        for t in program.textures { w.texture(t) }
+        w.integer(program.images.count)
+        for image in program.images {
+            w.word(image.id)
+            w.texture(image.texture)
+            switch image.content {
+            case let .pixels(data):
+                w.flag(false)
+                w.integer(data.count)
+                w.pixels += data
+            case let .steps(textures, steps):
+                w.flag(true)
+                w.integer(textures.count)
+                for t in textures { w.texture(t) }
+                w.passes(steps)
+            }
+        }
+        w.passes(program.steps)
+        return w.model()
+    }
+
+    private mutating func texture(_ texture: GlassProgramTexture) {
+        integer(texture.width); integer(texture.height); word(UInt64(texture.format.rawValue)); integer(texture.mips)
+    }
+
+    private mutating func floats(_ values: [Float]) {
+        integer(values.count)
+        for value in values { word(UInt64(value.bitPattern)) }
+    }
+
+    private mutating func passes(_ steps: [GlassProgramStep]) {
+        integer(steps.count)
+        for step in steps {
+            word(UInt64(step.shader.rawValue)); word(UInt64(step.entry.rawValue))
+            switch step.target {
+            case .frame: word(0)
+            case let .texture(i, level): word(1); integer(i); integer(level)
+            case .image: word(2)
+            }
+            switch step.action {
+            case let .compute(x, y): flag(false); integer(x); integer(y)
+            case let .draw(blend, first, count, area):
+                flag(true); word(UInt64(blend.rawValue)); integer(first); integer(count); optional(area) { $0.floats($1) }
+            }
+            integer(step.bindings.count)
+            for binding in step.bindings {
+                switch binding {
+                case .frame: word(0)
+                case let .texture(i): word(1); integer(i)
+                case let .textureMip(i, mip): word(2); integer(i); integer(mip)
+                case let .image(i): word(3); integer(i)
+                case .linearSampler: word(4)
+                case let .uniform(v): word(5); floats(v)
+                case let .storage(v): word(6); floats(v)
+                case .target: word(7)
+                }
+            }
+        }
+    }
+}

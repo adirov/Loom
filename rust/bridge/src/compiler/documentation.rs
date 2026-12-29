@@ -78,6 +78,69 @@ impl Output {
                     out.list(section.body, Self::text);
                 })
             }
+            List([Text("secondary")]) => {
+                self.list(docs::lookup::SECONDARY.iter().copied(), Self::text)
+            }
+            List([Text("section"), Text(source), Text(query), Int(limit)]) => self.text(
+                &docs::section_with_limit(source, query, (*limit).try_into().ok()?)?,
+            ),
+            List([Text("shorten"), Text(text), Int(limit)]) => {
+                self.text(&docs::clip(text, (*limit).try_into().ok()?))
+            }
+            List([Text("queryWords"), Text(text)]) => self.list(
+                docs::lookup::query_words(&text.replace("\r\n", "\n")),
+                |out, word| out.text(word),
+            ),
+            List([Text("definitions"), Text(term), List(topics), Int(limit)]) => {
+                let sources = topics.iter().filter_map(|row| match row {
+                    List([Text(name), Text(body)]) => Some((*name, *body)),
+                    _ => None,
+                });
+                self.list(
+                    docs::lookup::definitions(term, sources, (*limit).try_into().ok()?),
+                    |out, text| out.text(&text),
+                );
+            }
+            List(
+                [
+                    Text("grep"),
+                    Text(query),
+                    List(names),
+                    List(rows),
+                    Int(limit),
+                    Int(max_hits),
+                    Int(mode),
+                ],
+            ) => {
+                use docs::lookup::Miss;
+                let topics = names
+                    .iter()
+                    .filter_map(|n| match n {
+                        Text(name) => Some(*name),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                let sources = rows
+                    .iter()
+                    .filter_map(|row| match row {
+                        List([Text(name), Text(body)]) => Some((*name, *body)),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                let miss = match mode {
+                    0 => Miss::Silent,
+                    1 => Miss::Explain,
+                    _ => Miss::Only,
+                };
+                self.text(&docs::lookup::grep(
+                    query,
+                    &topics,
+                    &sources,
+                    (*limit).try_into().ok()?,
+                    (*max_hits).try_into().ok()?,
+                    miss,
+                )?);
+            }
             List([Text("clip"), Text(text), Int(limit)]) => {
                 self.text(&index_sources::clipped(text, (*limit).try_into().ok()?))
             }

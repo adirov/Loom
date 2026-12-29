@@ -70,7 +70,7 @@ final class RowMoves {
     }
 
     func add(_ e: Element, offset: CGPoint?, fades: Bool, height: CGFloat?, duration: Double, curve: String, at time: Double) {
-        let id = ObjectIdentifier(e), known = moves[id].flatMap { $0.link.element === e ? $0 : nil }, timing = LoomTimingCurve(.named(curve))
+        let id = ObjectIdentifier(e), known = moves[id].flatMap { $0.link.element === e ? $0 : nil }, timing = LoomTimingCurve(LoomTiming.parse(.string(curve)) ?? .named(curve))
         func run(from value: CGFloat, _ curve: LoomTimingCurve) -> Run { Run(from: value, start: time, duration: duration, curve: curve) }
         var slide = known?.slide, fade = known?.fade, clip = known?.clip
         if let offset { slide = max(abs(offset.x), abs(offset.y)) > 0.25 ? (offset, run(from: 1, timing)) : nil }

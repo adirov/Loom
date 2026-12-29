@@ -14,16 +14,6 @@ enum LoomPipelinePolicy {
     }
 
     static func shouldUpdateScale(current: CGFloat, next: CGFloat) -> Bool { current != next }
-
-    static func rethemePlan(currentImageScale: CGFloat?, nextImageScale: CGFloat?, keepsLayout: Bool)
-        -> (rescale: Bool, touchSubtree: Bool, invalidateAllLayout: Bool) {
-        let rescale = currentImageScale != nextImageScale
-        return (rescale, !rescale && keepsLayout, !keepsLayout)
-    }
-
-    static func shouldInvalidateThemedText(themed: Bool, hasHost: Bool, boxPaletteIdentity: Int, targetIdentity: Int) -> Bool {
-        themed && !hasHost && boxPaletteIdentity != targetIdentity
-    }
 }
 
 enum LoomPipelineMediaNotification {

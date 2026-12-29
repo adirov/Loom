@@ -1,39 +1,37 @@
-import Foundation
+import CLoomBridge
 import LoomCore
 import LoomUI
 
 enum P2Confetti {
-    static let burstCount = 80
-    static let confettiCount = 150
-    static let maxCount = 6000
-    static let defaultBurstPower: Float = 900
-    static let maxPower: Float = 5000
+    static let burstCount = loom_confetti_count(.nan, true)
+    static let confettiCount = loom_confetti_count(.nan, false)
+    static let maxCount = loom_confetti_limit(LoomTrust.app.rawValue)
+    static let defaultBurstPower = loom_confetti_power(.nan)
+    static let maxPower = loom_confetti_power(.greatestFiniteMagnitude)
     static let maxPalette = 8
 
     static func count(_ args: [Value], at index: Int, fallback: Int) -> Int {
-        Int(max(1, min(args.clampedFloat(at: index, limit: 1e9) ?? Float(fallback), Float(maxCount))))
+        loom_confetti_count(args.indices.contains(index) ? args[index].asDouble ?? .nan : .nan, fallback == burstCount)
     }
 
     static func point(_ args: [Value], at index: Int) -> Float? {
-        args.clampedFloat(at: index, limit: 1e9)
+        guard args.indices.contains(index), let value = args[index].asDouble else { return nil }
+        let p = loom_confetti_point(value)
+        return p.isFinite ? p : nil
     }
 
     static func burstPower(_ args: [Value]) -> Float {
-        max(0, min(args.clampedFloat(at: 3, limit: 1e9) ?? defaultBurstPower, maxPower))
+        loom_confetti_power(args.count > 3 ? args[3].asDouble ?? .nan : .nan)
     }
 
     static func burst(x: Float, y: Float, power: Float, random: () -> Float) -> (x: Float, y: Float, vx: Float, vy: Float) {
-        let angle = -Float.pi / 2 + (random() - 0.5) * 1.8
-        let speed = power * (0.45 + random() * 0.55)
-        return (x, y, cos(angle) * speed, sin(angle) * speed)
+        let p = loom_confetti_start(.init(x: x, y: y, power: power, burst: 1), .init(x: random(), y: random(), z: 0, w: 0))
+        return (p.x, p.y, p.z, p.w)
     }
 
     static func confetti(width: Float, random: () -> Float) -> (x: Float, y: Float, vx: Float, vy: Float) {
-        let x = random() * width
-        let y = -10 - random() * 120
-        let vx = (random() - 0.5) * 200
-        let vy = 100 + random() * 200
-        return (x, y, vx, vy)
+        let p = loom_confetti_start(.init(x: width, y: 0, power: 0, burst: 0), .init(x: random(), y: random(), z: random(), w: random()))
+        return (p.x, p.y, p.z, p.w)
     }
 
     static func palette(_ value: Value, theme: LoomTheme) -> [UInt32] {

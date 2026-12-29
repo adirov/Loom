@@ -8,7 +8,7 @@ use loom_runtime::{
         batch::{Controls, Input as Touch, TimedInput},
         page::ControlPage,
     },
-    display::{Effect, Grid, Scene, Stage, Step, TabLook, Theme},
+    display::{Effect, Grid, Scene, Stage, Step, TabLook, TabParts, Theme},
     document::decode,
     layout::{
         box_model::Size,
@@ -660,6 +660,37 @@ fn a_pressed_lens_rises_over_a_row_without_glass_and_rests_as_a_plain_pill() {
         },
         1e-6,
     );
+}
+
+#[test]
+fn a_lens_inks_what_it_covers_in_the_selected_colour_unless_it_is_whole_or_its_tab_is_picked() {
+    let bytes = document();
+    let mut bar = Bar::open(&bytes, true);
+    bar.show(0.);
+    bar.press(item(1));
+    for frame in 0..180 {
+        bar.show(f64::from(frame) / 60.);
+    }
+    let look = bar.look();
+    let shell = look.lens();
+    let half = look.frame.width.min(look.frame.height) / 2.;
+    assert_eq!((shell.frame, shell.radii, shell.smooth), (look.frame, [half; 4], true));
+    assert!(look.is_raised() && look.lift > 0.5);
+    assert_eq!(look.magnification(), 1. + 0.16 * look.lift);
+    assert_eq!(TabLook { lift: 0., ..look }.magnification(), 1.);
+    let mut parts = TabParts::default();
+    assert_eq!(parts.inks_for(&look), None);
+    parts.inks = Some([[0., 0., 0., 1.], [0., 0.5, 1., 0.5]]);
+    let [neutral, selected] = parts.inks_for(&look).unwrap();
+    assert_eq!((neutral.is_selected, selected.is_selected), (false, true));
+    assert_eq!(parts.inks_for(&TabLook { picked: true, ..look }), None);
+    assert_eq!(parts.inks_for(&TabLook { whole: true, ..look }), None);
+    let fill = Step::Fill { shell, color: [1., 0., 0., 0.5] };
+    assert_eq!(neutral.inked(fill), Some(Step::Fill { shell, color: [0., 0., 0., 0.5] }));
+    assert_eq!(selected.inked(fill), Some(Step::Fill { shell, color: [0., 0.5, 1., 0.25] }));
+    assert_eq!(selected.inked(Step::Pixels { shell, picture: 0, frame: look.frame }), None);
+    let copied = |command: &loom_runtime::display::Command| matches!(command.step, Step::Group { effect: Effect::Replica { .. }, .. });
+    assert!(!bar.scene.commands.iter().any(copied));
 }
 
 #[test]

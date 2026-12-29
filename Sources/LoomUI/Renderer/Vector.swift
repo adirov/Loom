@@ -1,3 +1,4 @@
+import CLoomBridge
 import CLoomHost
 import Foundation
 import LoomCore
@@ -93,13 +94,17 @@ extension Canvas {
     @discardableResult
     func trace(_ c: VectorContent, _ n: VectorNode, stroke: StrokeTrim? = nil, dash: StrokeDash? = nil) -> Bool {
         #if !LOOM_ANDROID_DEMO
+        let verb = Int(n.verbStart), point = Int(n.pointStart), count = min(Int(n.verbCount), c.verbs.count - verb)
+        guard verb >= 0, point >= 0, count > 0, point <= c.points.count else { return true }
+        let place = LoomPathPlace(a: t.a, b: t.b, c: t.c, d: t.d, tx: t.tx, ty: t.ty)
         if dash == nil, stroke.map({ $0.start == 0 && $0.end == 1 }) ?? true {
-            let verb = Int(n.verbStart), point = Int(n.pointStart), count = min(Int(n.verbCount), c.verbs.count - verb)
-            guard count > 0, point <= c.points.count else { return true }
-            loom_path_trace_part(c.verbs, verb, count, c.points, point, c.points.count - point, LoomPathPlace(a: t.a, b: t.b, c: t.c, d: t.d, tx: t.tx, ty: t.ty))
+            loom_path_trace_part(c.verbs, verb, count, c.points, point, c.points.count - point, place)
             return true
         }
-        #endif
+        let pattern = dash?.pattern ?? []
+        return loom_path_trim(c.verbs, c.verbs.count, c.points, c.points.count, pattern, pattern.count, verb, count, point,
+                              stroke?.start ?? 0, stroke?.end ?? 1, dash?.phase ?? 0, dash?.scale ?? 1, place)
+        #else
         var last = (x: 0.0, y: 0.0), start = last
         return c.steps(n, stroke: stroke, dash: dash) { verb, p in
             switch verb {
@@ -114,15 +119,12 @@ extension Canvas {
             }
             last = p.last ?? start
         }
+        #endif
     }
 
     func traceStroke(_ c: VectorContent, _ n: VectorNode, trim: StrokeTrim, dash: LoomStrokeDash?, unit: Double) {
         let shifted = dash.flatMap { StrokeDash($0.pattern, phase: $0.phase, scale: unit / t.magnitude) }
         let complete = trace(c, n, stroke: trim, dash: shifted)
-        if !complete {
-            loom_path_begin()
-            trace(c, n, stroke: trim)
-        }
         guard let dash, shifted == nil || !complete else { return }
         for length in dash.pattern { loom_path_dash(Float(length * unit)) }
     }
@@ -142,25 +144,8 @@ extension Canvas {
         guard bounds.width > 0, bounds.height > 0, width > 0, alpha > 0 else { return }
         let r = bounds.insetBy(dx: CGFloat(border / 2), dy: CGFloat(border / 2))
         guard r.width > 0, r.height > 0 else { return }
-        let c = radii.map { max(0, $0 - border / 2) }.clamped(r.size)
-        var content = VectorContent()
-        let x0 = Double(r.minX), y0 = Double(r.minY), x1 = Double(r.maxX), y1 = Double(r.maxY), k = 0.5522847498307936
-        func put(_ verb: VectorVerb, _ coords: Double...) {
-            content.verbs.append(verb.rawValue)
-            for v in coords { content.points.append(Float(v)) }
-        }
-        put(.move, x0 + c.tl, y0)
-        put(.line, x1 - c.tr, y0)
-        if c.tr > 0 { put(.cubic, x1 - c.tr * (1 - k), y0, x1, y0 + c.tr * (1 - k), x1, y0 + c.tr) }
-        put(.line, x1, y1 - c.br)
-        if c.br > 0 { put(.cubic, x1, y1 - c.br * (1 - k), x1 - c.br * (1 - k), y1, x1 - c.br, y1) }
-        put(.line, x0 + c.bl, y1)
-        if c.bl > 0 { put(.cubic, x0 + c.bl * (1 - k), y1, x0, y1 - c.bl * (1 - k), x0, y1 - c.bl) }
-        put(.line, x0, y0 + c.tl)
-        if c.tl > 0 { put(.cubic, x0, y0 + c.tl * (1 - k), x0 + c.tl * (1 - k), y0, x0 + c.tl, y0) }
-        put(.close)
-        var node = VectorNode()
-        node.verbCount = Int32(content.verbs.count)
+        let rect = LoomVectorRect(x: r.minX, y: r.minY, width: r.width, height: r.height)
+        let (content, node) = StrokeOutlines.shared.box(rect, radii, inset: border / 2)
         let strokeDash = dash.contains { $0 > 0 } ? LoomStrokeDash(pattern: dash, phase: phase) : nil
         loom_path_begin()
         traceStroke(content, node, trim: trim ?? StrokeTrim(start: 0, end: 1), dash: strokeDash, unit: t.magnitude)

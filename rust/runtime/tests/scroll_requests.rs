@@ -12,6 +12,7 @@ use loom_runtime::model::Trust;
 use loom_runtime::session::{Event, Input, Session};
 
 const SWIFT: &str = include_str!("fixtures/scroll-requests.txt");
+const JUMPS_FROM_THE_SHOWN_ROWS: &str = include_str!("fixtures/scroll-jumps.txt");
 const VIEWPORT: Size = Size {
     width: 300.0,
     height: 400.0,
@@ -114,8 +115,10 @@ impl Replay<'_> {
     }
 }
 
-fn differences(recorded: &str, stops: bool) -> (usize, usize) {
-    let (mut steps, mut wrong) = (0, 0);
+fn differences(recorded: &str, stops: bool) -> (usize, usize, usize) {
+    let (mut steps, mut wrong, mut jumped) = (0, 0, 0);
+    let jumps = JUMPS_FROM_THE_SHOWN_ROWS.lines();
+    let jumps: Vec<_> = jumps.map(|line| line.split_once(" or from the shown rows ").unwrap()).collect();
     for recorded in recorded.split("page 4c4f").skip(1) {
         let mut lines = recorded.lines();
         let page = bytes(&format!("4c4f{}", lines.next().unwrap()));
@@ -138,32 +141,35 @@ fn differences(recorded: &str, stops: bool) -> (usize, usize) {
                 continue;
             }
             let replay = replay.as_mut().unwrap();
-            let (step, expected) = line.split_once(" = ").unwrap();
+            let (step, swift) = line.split_once(" = ").unwrap();
+            let jump = jumps.iter().find(|(jump, _)| *jump == line);
+            jumped += usize::from(jump.is_some());
+            let expected = jump.map_or(swift, |(_, answer)| answer);
             let (acts, time) = step.rsplit_once(';').unwrap_or(("", step));
             acts.split(';').filter(|a| !a.is_empty()).for_each(|a| replay.act(a));
             let answer = replay.frame(time.parse().unwrap());
             steps += 1;
             if answer != expected {
-                assert!(!stops, "step {steps}: {step}\n rust  {answer}\n swift {expected}");
-                println!("step {steps}: {step}\n rust  {answer}\n swift {expected}");
+                assert!(!stops, "step {steps}: {step}\n rust  {answer}\n expected {expected}");
+                println!("step {steps}: {step}\n rust  {answer}\n expected {expected}");
                 wrong += 1;
                 lost = true;
             }
         }
     }
-    (steps, wrong)
+    (steps, wrong, jumped)
 }
 
 #[test]
 fn a_page_goes_where_swift_goes_for_the_same_requests() {
-    let (steps, _) = differences(SWIFT, true);
-    assert!(steps > 400);
+    let (steps, _, jumped) = differences(SWIFT, true);
+    assert_eq!((steps, jumped), (810, 11));
 }
 
 #[test]
 #[ignore = "takes a recording of the Swift reference"]
 fn a_recording_is_the_same() {
     let path = std::env::var("LOOM_SCROLLS").unwrap();
-    let (steps, wrong) = differences(&std::fs::read_to_string(path).unwrap(), false);
+    let (steps, wrong, _) = differences(&std::fs::read_to_string(path).unwrap(), false);
     println!("{steps} steps, {wrong} runs differ");
 }

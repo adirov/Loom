@@ -2,6 +2,16 @@
 #define LOOM_SCROLL_H
 #include "loom_bridge.h"
 
+typedef struct { double last, timeout; intptr_t owner; uint8_t axis; bool timed, claimed; } LoomChainState;
+typedef struct { double offset, limit, consumed; bool horizontal, redirects, mirrored; } LoomChainTarget;
+typedef struct { LoomChainState next; double remaining; bool horizontal; } LoomChainResult;
+LoomChainState loom_chain_begin(double timeout, bool claim, double time);
+uint8_t loom_chain_status(LoomChainState state, double time);
+typedef struct { LoomChainResult result; LoomChainTarget first, second; } LoomShortChain;
+LoomShortChain loom_chain_short(LoomChainState state, LoomChainTarget first, LoomChainTarget second, size_t count, double dx, double dy, bool precise, double time);
+LoomChainResult loom_chain_route(LoomChainState state, LoomChainTarget *_Nonnull targets, size_t count, double dx, double dy, bool precise, double time);
+double loom_chain_page(double offset, double limit, double viewport, double direction);
+
 typedef struct { double limit, length; bool top, bottom; } LoomScrollEdges;
 typedef struct { double x, y, rawX, rawY, time; uint64_t phase, momentum; int64_t count; } LoomWheelSample;
 typedef struct { double origin, velocity, by; bool place; } LoomWheelStep;
@@ -77,6 +87,10 @@ double loom_bar_strength(double age, double hold, double fade);
 LoomScrollPress loom_bar_press(double point, double knob, double length, bool jumps, double page);
 
 typedef struct { double x, y, width, height; } LoomControlRect;
+typedef struct { double a, b, c, d, tx, ty, width, height, scale; } LoomBendView;
+typedef struct { LoomControlRect head, edge, source; float fade; bool valid; } LoomBendPlan;
+size_t loom_scroll_bend_length(void);
+LoomBendPlan loom_scroll_bend(LoomBendView view, const double *_Nonnull clips, size_t count, float *_Nonnull geometry, size_t length);
 typedef struct { double origin, farFrom, nearFrom, trailFrom, trailUntil; bool far, mayNear, reset, bottom; } LoomJumpPlan;
 LoomJumpPlan loom_scroll_jump(double old, double shown, double target, double height, double limit, bool replacing, double position, double duration, double now);
 bool loom_scroll_settled(double offset, double target);
@@ -96,6 +110,10 @@ uint32_t loom_scroll_anchor(const uint8_t *_Nonnull name, size_t length);
 double loom_scroll_target(LoomControlRect row, LoomControlRect view, LoomControlRect content, double top, double bottom, bool horizontal, bool rtl, bool pager, uint32_t anchor, double offset);
 typedef struct { double value, limit, length, leading, trailing; bool horizontal; } LoomScrollViewport;
 typedef struct { double offset; bool done, elastic, position; } LoomGlideTick;
+typedef struct { double rest, hidden, speed, time; } LoomWheelRoll;
+typedef struct { LoomWheelRoll roll; double offset; bool continues; } LoomWheelRollStep;
+LoomWheelRollStep loom_wheel_add(LoomWheelRoll roll, double distance, double now);
+LoomWheelRollStep loom_wheel_advance(LoomWheelRoll roll, LoomScrollViewport view, double now, double scale);
 double loom_scroll_fraction(LoomScrollViewport view);
 double loom_scroll_page_percent(LoomScrollViewport view);
 double loom_scroll_page_length(LoomScrollViewport view);
@@ -152,7 +170,12 @@ double loom_scroll_elastic(double value, double limit);
 int8_t loom_scroll_settle(LoomScrollViewport view);
 typedef struct { double before, after; bool content, snapDifference, fractional; } LoomPinSpan;
 typedef struct { double top, shift; intptr_t leader; bool held, away; LoomPinSpan span; } LoomPinPlacement;
-LoomPinPlacement loom_span_place(double start, double end, double height, double line, double offset, double scale, double viewport, const double *_Nullable leaders, size_t count);
+typedef struct { double start, end, height, line; } LoomPinBounds;
+typedef struct { size_t first, end; } LoomPinRange;
+LoomPinPlacement loom_span_place(LoomPinBounds bounds, double offset, double scale, double viewport, const LoomPinBounds *_Nullable leaders, size_t count, const void *_Nullable path, size_t length, bool relative, double spot);
+LoomPinRange loom_span_range(const void *_Nullable offsets, const void *_Nullable heights, size_t count, double origin, double top, double bottom, bool window, size_t previous, LoomPinRange old);
+size_t loom_span_turns(LoomPinBounds bounds, const LoomPinBounds *_Nonnull leaders, size_t count, void *_Nonnull out, size_t length);
+size_t loom_span_motion(LoomPinBounds bounds, LoomPinBounds old, double from, bool known, double end, bool release, void *_Nonnull out, size_t length);
 typedef struct { bool edge, populated; } LoomPinState;
 LoomPinState loom_pin_state(bool held, bool bottom, bool sticky, bool rtl, double value, double limit, double height, double lead, double top, double end, double padding);
 double loom_pin_target(double value, double before, double after, bool elastic, bool rtl, double oldY, double newY);
@@ -238,6 +261,7 @@ uint8_t loom_glide_attached(bool rendered, bool live, bool layer, bool issued, b
 typedef struct { double value, remaining; bool active; } LoomLiveFlight;
 LoomLiveFlight loom_scroll_displayed(double old, double residual, double start, double duration, double now);
 double loom_scroll_jump_displacement(double old, double shown, double target, double viewport, double limit, bool replacing, double settled, double scale);
+uint64_t loom_scroll_identity(uint64_t page, size_t instance, uint32_t node);
 intptr_t loom_scroll_instance(uint64_t page, const uint8_t *_Nonnull id, size_t count, bool named);
 typedef struct { double edge; intptr_t scroll; bool taken; } LoomScrollJump;
 LoomScrollJump loom_scroll_enqueue(uint64_t page, const uint8_t *_Nonnull id, size_t count, uint8_t kind, const uint8_t *_Nonnull anchor, size_t length, double value, bool animated, bool queues);

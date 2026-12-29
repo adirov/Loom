@@ -32,6 +32,11 @@ final class CoreEfficiencyTests: XCTestCase {
             XCTAssertEqual(style.layoutDirection, UInt8(direction))
         }
         XCTAssertEqual([false, true, "off", "leading", "bottom", Value.null].map(LoomElastic.init), [.none, .both, .none, .top, .bottom, .both])
+        XCTAssertEqual(Style.percent("1100%"), 10)
+        XCTAssertNil(Style.percent("-1%"))
+        XCTAssertEqual(Style.length("fill"), .infinity)
+        XCTAssertEqual(Style.length(.double(-.infinity)), -1e7)
+        XCTAssertNil(Style.finite(.double(.infinity)))
         XCTAssertEqual(DropKinds.parse("files, images"), 3)
         XCTAssertEqual(DropKinds.parse(.list(["file", "string", 42])), 5)
         XCTAssertEqual(DropKinds.parse(.list(["file,image"])), 7)

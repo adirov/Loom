@@ -11,6 +11,10 @@ use crate::{
     scenario::{Scenario, Scenarios},
     theme_export,
 };
+use loom_code_editor::{
+    preview::{Rect, Size},
+    sheet::SheetGrid,
+};
 use loom_render::picture_layer::PictureLayer;
 use loom_runtime::{display::Theme, model::Frame};
 use loom_strings::characters;
@@ -23,12 +27,10 @@ use std::{
 mod input;
 mod sheet;
 
-const PIXEL_BUDGET: u64 = 16_000_000;
+const PIXEL_BUDGET: u64 = SheetGrid::PIXEL_BUDGET as u64;
 const MAX_TILES: usize = 12;
 const MAX_LABEL_CHARACTERS: usize = 48;
 const MAX_REPORTED_CHANGES: usize = 25;
-const GUTTER: u32 = 16;
-const ROW_GUTTER: u32 = 50;
 
 const LABEL_SOURCE: &str = r##"
 state caption = ""
@@ -375,76 +377,63 @@ impl Tile {
 pub struct SheetLayout<'a> {
     pub width: u32,
     pub height: u32,
-    columns: u32,
-    cell: Tile,
+    grid: SheetGrid,
     tiles: &'a [Tile],
 }
 
 impl<'a> SheetLayout<'a> {
     pub fn new(tiles: &'a [Tile]) -> Option<Self> {
-        if tiles.is_empty()
-            || tiles.len() > MAX_TILES
-            || tiles.iter().any(|tile| tile.width == 0 || tile.height == 0)
-        {
+        if tiles.is_empty() || tiles.len() > MAX_TILES {
             return None;
         }
-        let count = tiles.len() as u32;
-        let columns = if count == 4 { 2 } else { count.min(3) };
-        let cell = Tile {
-            width: tiles.iter().map(|tile| tile.width).max()?.clamp(290, 520),
-            height: tiles.iter().map(|tile| tile.height).max()?.min(760),
-        };
+        let mut widest = 0;
+        let mut tallest = 0;
+        for tile in tiles {
+            if tile.width == 0 || tile.height == 0 {
+                return None;
+            }
+            widest = widest.max(tile.width);
+            tallest = tallest.max(tile.height);
+        }
+        let grid = SheetGrid::new(tiles.len(), widest.into(), tallest.into())?;
         Some(Self {
-            width: columns * (cell.width + GUTTER) + GUTTER,
-            height: count.div_ceil(columns) * (cell.height + ROW_GUTTER) + 12,
-            columns,
-            cell,
+            width: u32::try_from(grid.width).ok()?,
+            height: u32::try_from(grid.height).ok()?,
+            grid,
             tiles,
         })
     }
 
-    fn origin(&self, index: usize) -> Option<(u32, u32)> {
-        self.tiles.get(index)?;
-        let index = index as u32;
-        Some((
-            GUTTER + index % self.columns * (self.cell.width + GUTTER),
-            self.height - index / self.columns * (self.cell.height + ROW_GUTTER),
-        ))
+    fn frame(&self, rect: Rect) -> Frame {
+        let Rect {
+            x,
+            y,
+            width,
+            height,
+        } = self.grid.top_down(rect);
+        Frame {
+            x,
+            y,
+            width,
+            height,
+        }
     }
 
     pub fn label(&self, index: usize) -> Option<Frame> {
-        let (x, top) = self.origin(index)?;
-        Some(Frame {
-            x: f64::from(x),
-            y: f64::from(self.height - (top - 13)),
-            width: f64::from(self.cell.width),
-            height: 18.,
-        })
+        self.tiles.get(index)?;
+        Some(self.frame(self.grid.label(index as i64)))
     }
 
     pub fn picture(&self, index: usize) -> Option<Frame> {
-        let (x, top) = self.origin(index)?;
-        let tile = self.tiles[index];
-        let cell_width = f64::from(self.cell.width);
-        let scale = (cell_width / f64::from(tile.width))
-            .min(f64::from(self.cell.height) / f64::from(tile.height))
-            .min(1.);
-        let width = f64::from(tile.width) * scale;
-        let height = f64::from(tile.height) * scale;
-        let bottom_up_y = f64::from(top - 40) - height;
-        Some(Frame {
-            x: f64::from(x) + (cell_width - width) / 2.,
-            y: f64::from(self.height) - (bottom_up_y + height),
-            width,
-            height,
-        })
+        let tile = self.tiles.get(index)?;
+        let size = Size::new(tile.width.into(), tile.height.into());
+        Some(self.frame(self.grid.picture(index as i64, size)))
     }
 
     pub fn fits(width: f64, height: f64, scale: f64, after: &[Tile]) -> bool {
-        let area = width * height * scale * scale;
-        let free = after.iter().try_fold(PIXEL_BUDGET, |budget, tile| {
-            budget.checked_sub(u64::from(tile.width) * u64::from(tile.height))
+        let used = after.iter().try_fold(0i64, |sum, tile| {
+            sum.checked_add(i64::from(tile.width).checked_mul(i64::from(tile.height))?)
         });
-        area.is_finite() && area > 0. && free.is_some_and(|budget| area <= budget as f64)
+        used.is_some_and(|pixels| SheetGrid::fits(Size::new(width, height), scale, pixels))
     }
 }

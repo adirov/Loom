@@ -20,7 +20,7 @@ final class LiveStubsBuildTests: XCTestCase {
         let stubs = try String(contentsOf: sources.appendingPathComponent("LoomTools/LiveStubs.swift"), encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
         XCTAssertTrue(stubs.hasPrefix("#if DEBUG\n"))
         XCTAssertTrue(stubs.hasSuffix("#endif"))
-        for file in ["LoomCore/Library.swift", "LoomCore/Runtime.swift"] {
+        for file in ["LoomCore/Library.swift", "LoomCore/RustSession.swift"] {
             let lines = try String(contentsOf: sources.appendingPathComponent(file), encoding: .utf8).components(separatedBy: "\n")
             let stubLines = Self.lines(lines, matching: ["stubs", "fillingStubs"])
             XCTAssertFalse(stubLines.isEmpty, file)

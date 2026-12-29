@@ -1295,6 +1295,218 @@ mod tests {
         assert_eq!(replay_wheels(code, cases, WheelTrace::Glides), [(28, 243, 87); 2]);
     }
 
+    struct JumpFrame {
+        first: (usize, f64),
+        second: Option<(usize, f64)>,
+        touch: Option<bool>,
+        momentum: Option<bool>,
+    }
+
+    enum JumpControl {
+        WithoutFlick,
+        WithoutJump,
+    }
+
+    fn replay_jump(recording: &str, control: JumpControl) -> (usize, Vec<JumpFrame>, Vec<JumpFrame>) {
+        use crate::page::{host, open_hosted, request_scroll, step};
+        use Input::{Bool, Double, Int, List, Null, Text};
+        use loom_compiler::{Record, Value, json::parse};
+        use loom_runtime::controls::paging::Fling;
+
+        extern "C" fn no_text(_: u64, _: u32, _: u64, _: usize) {}
+
+        fn at(event: &Record) -> f64 {
+            event.get("at").unwrap().as_double().unwrap()
+        }
+
+        fn play(page: &Record, events: &[&Record], frames: usize, lists: usize) -> Vec<JumpFrame> {
+            let [width, height] = ["width", "height"].map(|side| page.get(side).unwrap().as_double().unwrap());
+            let source = page.get("loom").unwrap().as_list().unwrap();
+            let document =
+                test_document(&source.iter().map(|line| line.as_str().unwrap()).collect::<Vec<_>>().join("\n"));
+            let heights = page.get("heights").unwrap().as_list().unwrap();
+            let rows: Vec<_> = (0..page.get("rows").unwrap().as_int().unwrap())
+                .map(|id| {
+                    let height = heights[id as usize % heights.len()].as_int().unwrap();
+                    [("id", Int(id)), ("height", Int(height)), ("color", Text("#000000"))]
+                })
+                .collect();
+            let items: Vec<_> = rows.iter().map(|row| Input::Record(row)).collect();
+            let surface = |now| [Double(width), Double(height), Double(now), Int(1), Int(1), Int(0), Null, Int(0)];
+            let start = 1000.;
+            let slots = [List(&[Int(0), List(&items)])];
+            let mut opening = frame::Writer(b"LPI1".to_vec());
+            let config = [List(&surface(start)), List(&[]), List(&slots), Input::Record(&[]), Null];
+            library::input(&mut opening, List(&config)).unwrap();
+
+            let page = open_hosted(Some(&document), 2, Some(&opening.0), host::Asker::new(0, no_text));
+            assert_eq!(page.state, crate::DONE);
+            let id = page.id;
+            let (x, y) = (width / 2., height / 2.);
+            let advance = |now| {
+                let fields = [List(&surface(now)), List(&[]), List(&[]), List(&[])];
+                let packet = [b"LPI1", &written(&fields)[..]].concat();
+                assert_eq!(step(id, Some(&packet), Output::Advance).state, crate::DONE);
+            };
+            let send = |now, x, y, events: &[Input<'_>]| {
+                let reply = hosted_input(id, &surface(now), x, y, events).unwrap();
+                let consumed = reply.strip_prefix(b"LPU1").unwrap()[0] != 0;
+                let mut changes = &reply[5..];
+                let looks = count(&mut changes);
+                (consumed, changes.len() > 5 * looks)
+            };
+            let bounces = List(&[Int(23), Bool(true)]);
+            let rests = List(&[Int(24), Bool(false)]);
+            let wheel = |now, dy, phase, momentum, speed| {
+                let rules = List(&[Int(9), Bool(true), Bool(false)]);
+                let velocity = List(&[Int(22), Int(0), Double(speed)]);
+                let (px, py, dy) = (Double(x), Double(y), Double(dy));
+                let (phase, momentum) = (Int(phase), Int(momentum));
+                let turn = List(&[Int(3), px, py, Int(0), dy, phase, momentum, Bool(true), Int(0), Bool(false)]);
+                if speed == 0. {
+                    send(now, x, y, &[rules, rests, bounces, turn])
+                } else {
+                    send(now, x, y, &[rules, rests, bounces, velocity, turn])
+                }
+            };
+            let mut fling = Fling::default();
+            let mut wheel_frame = false;
+            let mut positions = Vec::new();
+            let mut pending = events;
+            for frame in 0..=frames {
+                let time = frame as f64 / 60.;
+                let mut touch = None;
+                while let Some((&event, rest)) = pending.split_first() {
+                    if at(event) >= time - 0.001 {
+                        break;
+                    }
+                    pending = rest;
+                    let now = start + at(event);
+                    let text = |key| event.get(key).and_then(Value::as_str);
+                    match (text("kind").unwrap(), text("phase")) {
+                        ("jump", _) => {
+                            let target = text("target").unwrap();
+                            let request = match text("edge") {
+                                Some(edge) => crate::scroll::request(target, 0, edge, 0., false),
+                                None => crate::scroll::request(target, 4, "", 1., false),
+                            };
+                            assert!(request_scroll(id, request.unwrap(), None, true).unwrap().taken);
+                            advance(now);
+                        }
+                        ("touch", Some("ended")) => {
+                            wheel_frame = true;
+                            let before = wheel_scrolls(id);
+                            let (consumed, moved) = wheel(now, 0., 8, 0, -fling.velocity(now).y);
+                            touch = Some(consumed);
+                            let after = wheel_scrolls(id);
+                            assert_eq!(before.len(), lists);
+                            let turned = moved && before.iter().zip(&after).any(|(a, b)| a[..2] != b[..2]);
+                            let pulled = wheel_scroll_pulled(after, lists);
+                            if consumed || turned || pulled {
+                                fling.stop();
+                            } else {
+                                fling.start(now, 1.);
+                            }
+                        }
+                        ("touch", Some("began" | "changed")) => {
+                            wheel_frame = true;
+                            let dy = -event.get("by").unwrap().as_double().unwrap();
+                            fling.track(Point { x: 0., y: dy }, now);
+                            touch = Some(wheel(now, dy, 0, 0, 0.).0);
+                        }
+                        other => panic!("{other:?}"),
+                    }
+                }
+                let now = start + time;
+                let mut momentum = None;
+                if let Some(delta) = fling.step(now).filter(|delta| delta.y != 0.) {
+                    wheel_frame = true;
+                    let consumed = wheel(now, delta.y, 0, 4, 0.).0;
+                    momentum = Some(consumed);
+                    if !consumed {
+                        fling.stop();
+                    }
+                }
+                advance(now);
+                if wheel_frame {
+                    wheel_frame = send(now, 0., 0., &[bounces, rests, List(&[Int(10)])]).0;
+                }
+                let position = crate::with_page_snapshot(id, |s| {
+                    let root = s.layout.root();
+                    let at = |scroll| {
+                        let (_, row, place) = s.layout.row_in_view(scroll).unwrap();
+                        (row, place)
+                    };
+                    let (first, second) = if lists == 1 {
+                        (at(root), None)
+                    } else {
+                        let [left, right] = s.layout.layout.tree.children(root) else { panic!() };
+                        (at(*left), Some(at(*right)))
+                    };
+                    JumpFrame { first, second, touch, momentum }
+                });
+                positions.push(position.unwrap());
+            }
+            assert!(pending.is_empty());
+            assert_eq!(positions.len(), frames + 1);
+            assert!(crate::free(id));
+            positions
+        }
+
+        let tape = parse(recording).unwrap();
+        let tape = tape.as_record().unwrap();
+        let page = tape.get("page").unwrap().as_record().unwrap();
+        let frames = tape.get("frames").unwrap().as_int().unwrap() as usize;
+        let mut events: Vec<_> =
+            tape.get("events").unwrap().as_list().unwrap().iter().map(|event| event.as_record().unwrap()).collect();
+        let is_jump = |event: &&Record| event.get("kind").unwrap().as_str() == Some("jump");
+        let jump = events.iter().position(is_jump).unwrap();
+        let landed = (at(events[jump]) * 60.).round() as usize + 1;
+        let lists = match control {
+            JumpControl::WithoutFlick => 1,
+            JumpControl::WithoutJump => 2,
+        };
+        let moving = play(page, &events, frames, lists);
+        let control = match control {
+            JumpControl::WithoutFlick => &events[jump..],
+            JumpControl::WithoutJump => {
+                events.retain(|event| !is_jump(event));
+                &events[..]
+            }
+        };
+        (landed, moving, play(page, control, frames, lists))
+    }
+
+    #[test]
+    fn a_jump_ends_the_movement_of_its_list_as_in_swift() {
+        for recording in [
+            include_str!("../../../../Tests/Fixtures/events/scroll-jump.json"),
+            include_str!("../../../../Tests/Fixtures/events/scroll-jump-to-a-message.json"),
+            include_str!("../../../../Tests/Fixtures/events/scroll-jump-from-a-bounce.json"),
+        ] {
+            let (landed, moving, resting) = replay_jump(recording, JumpControl::WithoutFlick);
+            assert_ne!(moving[landed - 2].first, moving[landed - 1].first, "{recording}");
+            for frame in landed..moving.len() {
+                assert_eq!(moving[frame].first, resting[frame].first, "{recording}, frame {frame}");
+            }
+            assert_ne!(moving[landed].first, moving.last().unwrap().first, "{recording}");
+        }
+    }
+
+    #[test]
+    fn a_jump_in_another_list_leaves_a_glide_alone_as_in_swift() {
+        let recording = include_str!("../../../../Tests/Fixtures/events/scroll-jump-in-another-list.json");
+        let (landed, moving, without) = replay_jump(recording, JumpControl::WithoutJump);
+        assert_eq!(moving[landed].second, Some((150, 0.)));
+        assert_eq!(without[landed].second, Some((0, 0.)));
+        assert_eq!(without[landed].momentum, Some(true));
+        assert_ne!(without[landed - 1].first, without[landed].first);
+        for frame in 0..moving.len() {
+            let (a, b) = (&moving[frame], &without[frame]);
+            assert_eq!((a.first, a.touch, a.momentum), (b.first, b.touch, b.momentum), "frame {frame}");
+        }
+    }
+
     #[test]
     fn hosted_wheel_rolls_in_pixels_at_the_current_page_density() {
         use Input::{Bool, Double, Int, List, Null};
@@ -1370,9 +1582,8 @@ mod tests {
         scrolls
     }
 
-    fn wheel_scroll_pulled(id: u64) -> bool {
-        let scrolls = wheel_scrolls(id);
-        assert_eq!(scrolls.len(), 4);
+    fn wheel_scroll_pulled(scrolls: Vec<[f64; 6]>, expected: usize) -> bool {
+        assert_eq!(scrolls.len(), expected);
         let beyond = |offset: f64, content: f64, size: f64| offset < 0. || offset > (content - size).max(0.);
         scrolls.into_iter().any(|[x, y, width, height, frame_width, frame_height]| {
             beyond(x, width, frame_width) || beyond(y, height, frame_height)
@@ -1432,7 +1643,7 @@ mod tests {
                         let y = if matches!(trace, WheelTrace::Titles) { 15. } else { 0. };
                         wheel(y, 0., 0., 8, 0, true);
                         if matches!(trace, WheelTrace::Glides) {
-                            pulled = Some(wheel_scroll_pulled(id));
+                            pulled = Some(wheel_scroll_pulled(wheel_scrolls(id), 4));
                         }
                     }
                     ["cancel"] => {
@@ -2628,6 +2839,32 @@ mod tests {
         let reply = read();
         let undo = reply.len() - 36;
         assert_eq!(&reply[undo..undo + 4], &1u32.to_le_bytes());
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn escape_restores_the_text_and_selection_replaced_by_preedit() {
+        use Input::{Int, Null, Text};
+        install_field_host();
+        let id = open(
+            r#"state draft = "a😀b"
+            TextField(text: $draft).frame(width: 120, height: 28)"#,
+        );
+        let read = || super::super::queries::query(id, &[Text("editing")]).unwrap();
+        asked(id, &[Int(16), Int(0)]);
+        asked(id, &[Int(18), Int(3), Int(1)]);
+        let selected = read();
+        asked(id, &[Int(14), Text("한"), Int(1), Int(1)]);
+        assert_ne!(read(), selected);
+        asked(id, &[Int(11), Text("escape"), Null, Int(0)]);
+        crate::with_page_snapshot(id, |s| {
+            assert_eq!(
+                s.session.values().text(s.session.state()[0]).unwrap(),
+                "a😀b"
+            );
+        })
+        .unwrap();
+        assert_eq!(read(), selected);
         assert!(crate::free(id));
     }
 
@@ -5488,6 +5725,61 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
     fn host_focus_shows_the_start_of_a_control_taller_than_the_view() {
         reveals_focus_at(88, 120.);
         reveals_focus_at(150, 120.);
+    }
+
+    #[test]
+    fn tab_reveal_keeps_a_tall_target_inside_both_scroll_views() {
+        use Input::{Bool, Int, List, Null, Text};
+        let id = open(r#"ScrollView { VStack(spacing: 0) {
+            Rect().frame(height: 100)
+            ScrollView { VStack(spacing: 0) {
+                Rect().frame(height: 50)
+                TextField("Tall").frame(width: 120, height: 200)
+                TextField("Next").frame(width: 120, height: 180)
+            } }.contentInsets(top: 10, bottom: 10).frame(height: 100).fillWidth()
+            Rect().frame(height: 180)
+        } }.contentInsets(top: 10, bottom: 10).fillWidth().fillHeight()"#);
+        let tab = |forward, from| {
+            crate::page::queries::query(id, &[Text("tabStop"), Bool(forward), from]).unwrap()
+        };
+        let tall = tab(true, Null);
+        let last = tab(false, Null);
+        assert_eq!(tall.len(), 44);
+        let identity = |row: &[u8]| i64::from_le_bytes(row[12..20].try_into().unwrap());
+        assert_ne!(identity(&tall), identity(&last));
+        assert_eq!(tab(false, Int(identity(&last))), tall);
+        assert_eq!(tab(true, Null), tall);
+
+        let index = |at| u32::from_le_bytes(tall[at..at + 4].try_into().unwrap());
+        let distance = |at| f64::from_le_bytes(tall[at..at + 8].try_into().unwrap());
+        let (inner, outer) = (index(20), index(32));
+        assert_eq!((distance(24), distance(36)), (50., 110.));
+        let offsets = || crate::with_page_snapshot(id, |s| {
+            assert_eq!(s.layout.root(), outer);
+            (s.layout.layout.offset(inner).y, s.layout.layout.offset(outer).y)
+        }).unwrap();
+        assert_eq!(offsets(), (0., 0.));
+
+        let way = crate::with_page_snapshot(id, |s| {
+            let items = s.session.instances();
+            let mut step = Some(index(8));
+            let mut path = Vec::new();
+            while let Some(i) = step {
+                let item = &items[i as usize];
+                path.push([Int(item.node.0 as i64), Int(0), Null]);
+                step = item.parent;
+            }
+            path.into_iter().rev().flatten().collect::<Vec<_>>()
+        }).unwrap();
+        let surface = [200, 100, 0, 1, 1, 4, 1, 1].map(Int);
+        let mut packet = b"LPI1".to_vec();
+        packet.extend(written(&[List(&surface), List(&[]), List(&[Int(0); 3]), List(&[List(&[Int(19), List(&way)])])]));
+        let answer = dispatch(id, Some(&packet));
+        assert_eq!(answer.state, crate::DONE);
+        assert!(crate::free(answer.id));
+        assert_eq!(offsets(), (50., 110.));
+        assert_eq!(tab(true, Null).len(), 20);
+        assert!(crate::free(id));
     }
 
     fn reveals_focus_at(height: i64, expected: f64) {

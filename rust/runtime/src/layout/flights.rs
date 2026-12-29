@@ -50,7 +50,6 @@ pub(super) struct Flights {
     focused: Option<InstanceId>,
     pressed_host: Option<InstanceId>,
     pub built: bool,
-    jumped: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -238,10 +237,6 @@ impl PageLayout {
         self.glide(scroll, ScrollRequest { id, aim, animated: true });
     }
 
-    pub(crate) fn take_jump(&mut self) -> bool {
-        std::mem::take(&mut self.flights.jumped)
-    }
-
     pub fn cancel_scroll(&mut self, scroll: u32) {
         let id = self.identity(scroll);
         for motion in self.flights.moving.iter().filter(|m| m.scroll == id && m.flash) {
@@ -324,13 +319,24 @@ impl PageLayout {
         viewport: Size,
         moment: Moment,
     ) -> Result<Moved> {
+        self.move_scrolls_with_jumps(session, host, viewport, moment, |_| {})
+    }
+
+    pub(crate) fn move_scrolls_with_jumps<H: TextHost>(
+        &mut self,
+        session: &mut Session<'_>,
+        host: &mut H,
+        viewport: Size,
+        moment: Moment,
+        jumped: impl FnMut(InstanceId),
+    ) -> Result<Moved> {
         if !self.is_moving() {
             return Ok(Moved::default());
         }
         self.keep_targets();
         session.project(|session| {
             let mut mover = Mover { session, host, viewport, moment, turns: Vec::new(), strips: Vec::new() };
-            let result = mover.answer(self).and_then(|()| mover.advance(self));
+            let result = mover.answer(self, jumped).and_then(|()| mover.advance(self));
             self.rested = None;
             result.map(|()| Moved {
                 moves_on: !self.flights.moving.is_empty(),
@@ -689,7 +695,7 @@ impl<H: TextHost> Mover<'_, '_, H> {
         }
     }
 
-    fn answer(&mut self, page: &mut PageLayout) -> Result<()> {
+    fn answer(&mut self, page: &mut PageLayout, mut jumped: impl FnMut(InstanceId)) -> Result<()> {
         if !page.flights.pending.is_empty() && page.awaits_rows() {
             page.open_rows(f64::INFINITY);
             self.lay_out(page)?;
@@ -735,7 +741,7 @@ impl<H: TextHost> Mover<'_, '_, H> {
                 continue;
             }
             page.cancel_scroll(to.scroll);
-            page.flights.jumped = true;
+            jumped(scroll);
             let (mut from, mut to_bottom) = (current, false);
             let mut timing = curve(up);
             let mut delayed = false;

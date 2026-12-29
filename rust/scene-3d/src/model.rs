@@ -189,17 +189,7 @@ impl Submesh<'_> {
         if n > limits.vertices || indices.len() > limits.triangles * 3 {
             return Err(Error::LimitExceeded);
         }
-        let sequential = indices.len() == n
-            && indices
-                .iter()
-                .enumerate()
-                .fold(0u32, |difference, (i, &index)| {
-                    difference | (index ^ i as u32)
-                })
-                == 0;
-        if indices.len() % 3 != 0 || (!sequential && indices.iter().any(|i| *i as usize >= n)) {
-            return Err(Error::Malformed);
-        }
+        let sequential = triangle_order(&indices, n)?;
         let mut bounds = Bounds {
             lo: [f32::MAX; 3],
             hi: [-f32::MAX; 3],
@@ -226,8 +216,7 @@ impl Submesh<'_> {
                 }
             }
         } else {
-            normals = smooth(&positions, &indices, sequential)
-                .unwrap_or_else(|| precise(&positions, &indices))
+            normals = generated_normals(&positions, &indices, sequential)
         }
         Ok(Self {
             parts: vec![],
@@ -246,6 +235,34 @@ impl Submesh<'_> {
         })
     }
 }
+fn triangle_order(indices: &[u32], n: usize) -> Result<bool, Error> {
+    let sequential = indices.len() == n
+        && indices
+            .iter()
+            .enumerate()
+            .fold(0u32, |difference, (i, &index)| {
+                difference | (index ^ i as u32)
+            })
+            == 0;
+    if indices.len() % 3 != 0 || (!sequential && indices.iter().any(|i| *i as usize >= n)) {
+        return Err(Error::Malformed);
+    }
+    Ok(sequential)
+}
+
+pub fn mesh_normals(positions: &[V], indices: &[u32]) -> Result<Vec<V>, Error> {
+    let limits = Trust::App.payload_limits();
+    if positions.len() > limits.vertices || indices.len() > limits.triangles * 3 {
+        return Err(Error::LimitExceeded);
+    }
+    let sequential = triangle_order(indices, positions.len())?;
+    Ok(generated_normals(positions, indices, sequential))
+}
+
+fn generated_normals(positions: &[V], indices: &[u32], sequential: bool) -> Vec<V> {
+    smooth(positions, indices, sequential).unwrap_or_else(|| precise(positions, indices))
+}
+
 fn smooth(p: &[V], indices: &[u32], sequential: bool) -> Option<Vec<V>> {
     if sequential {
         let mut normals = Vec::with_capacity(p.len());

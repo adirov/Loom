@@ -217,7 +217,16 @@ pub fn replay(name: &str, perform: impl FnMut(&Event) -> State) -> Replay {
     replay_only(name, |_| true, perform)
 }
 
-pub fn replay_only(name: &str, compared: impl Fn(&str) -> bool, mut perform: impl FnMut(&Event) -> State) -> Replay {
+pub fn replay_only(name: &str, compared: impl Fn(&str) -> bool, perform: impl FnMut(&Event) -> State) -> Replay {
+    replay_with(name, compared, |_, _| None, perform)
+}
+
+pub fn replay_with(
+    name: &str,
+    compared: impl Fn(&str) -> bool,
+    expected: impl Fn(&str, &Event) -> Option<State>,
+    mut perform: impl FnMut(&Event) -> State,
+) -> Replay {
     let mut result = Replay::default();
     let answers = read(name, "txt");
     let mut answers = answers.lines().filter(|line| !line.is_empty()).peekable();
@@ -275,7 +284,8 @@ pub fn replay_only(name: &str, compared: impl Fn(&str) -> bool, mut perform: imp
         }
         result.states += 1;
         event.measured.clone_from(&measured);
-        let sides = compare(&recorded, &perform(&event));
+        let frame = expected(&sequence, &event);
+        let sides = compare(frame.as_ref().unwrap_or(&recorded), &perform(&event));
         let new = sides.each_ref().map(|side| {
             let mut lines = side.clone();
             lines.retain(|line| line.starts_with('!') || !standing.contains(line));

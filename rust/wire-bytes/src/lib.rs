@@ -5,6 +5,8 @@ mod checksum;
 mod copy;
 pub mod document;
 mod inflate;
+mod png;
+pub use png::encode as encode_png;
 pub mod json;
 pub mod sha256;
 mod xxhash64;

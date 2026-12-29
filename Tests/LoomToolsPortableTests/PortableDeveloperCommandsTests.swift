@@ -6,26 +6,6 @@ import LoomUI
 import XCTest
 
 final class PortableDeveloperCommandsTests: XCTestCase {
-    func testQuotedPrefixesAreFoundAsBySearchingTheText() {
-        let names = ["a\"", "ab\"", "K\"", "a.b\"", "lib.", "a;", "é\"", "\"", "", "ba"]
-        let pieces = ["\"", "\"", "a", "b", "K", "\u{212A}", ".", "lib", ";", "\u{37E}", "`", "é", "e\u{301}", "\u{301}", "\u{200D}", "\u{FE0F}", "\u{600}", "Ж", "👩‍👧", "\r\n", "\n", "\0"]
-        let search = LoomPortableFind.QuotedPrefixes(names)
-        var state: UInt64 = 1747
-        func next(_ limit: Int) -> Int {
-            state = state &* 6364136223846793005 &+ 1442695040888963407
-            return Int((state >> 33) % UInt64(limit))
-        }
-        var found = 0
-        for round in 0..<20_000 {
-            let kinds = round.isMultiple(of: 2) ? pieces.filter { $0.utf8.allSatisfy { $0 < 128 } } : pieces
-            let source = (0..<next(12)).map { _ in kinds[next(kinds.count)] }.joined()
-            let expected = names.map { source.contains("\"" + $0) }
-            XCTAssertEqual(search.found(in: source), expected, source.debugDescription)
-            found += expected.filter { $0 }.count
-        }
-        XCTAssertGreaterThan(found, 5_000)
-    }
-
     func testHelpListsGraphDiffFindAndAST() {
         let result = LoomPortableCommandLine.run(["loomc", "help"])
         XCTAssertEqual(result.exitCode, 0)

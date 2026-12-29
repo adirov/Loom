@@ -23,7 +23,7 @@ use loom_runtime::{
     session::{Event as Call, Input},
 };
 use loom_tools::Value;
-use recording::{Event, State, compile, number, quoted, replay, unexpected};
+use recording::{Difference, Event, State, compile, number, quoted, replay_with, unexpected};
 
 struct Host;
 
@@ -232,6 +232,13 @@ impl Player {
         SlotId(found.unwrap() as u32)
     }
 
+    fn offset(&self, name: &str) -> f64 {
+        let shown = self.page.snapshot().unwrap();
+        let mut elements = (0..shown.session.instances().len()).filter_map(|i| shown.layout.element(i));
+        let found = elements.find(|&element| shown.layout.id(shown.session, element) == name);
+        found.map_or(0., |element| shown.layout.layout.offset(element).y)
+    }
+
     fn colored(&self) -> Option<String> {
         let shown = self.page.snapshot().unwrap();
         let commands = &shown.display.drawing().unwrap().commands;
@@ -257,9 +264,9 @@ impl Player {
     }
 }
 
-fn play(name: &str, known: &str, look: impl Fn(&Player, &mut State)) {
+fn play(name: &str, mut look: impl FnMut(&Player, &mut State)) -> Vec<Difference> {
     let mut player = None;
-    let result = replay(name, |event| {
+    let result = replay_with(name, |_| true, glide_state, |event| {
         if event.kind == "open" {
             player = Some(Player::open(event));
         }
@@ -275,21 +282,89 @@ fn play(name: &str, known: &str, look: impl Fn(&Player, &mut State)) {
         state
     });
     println!("{} sequences, {} states", result.sequences, result.states);
-    let unexpected = unexpected(name, &result.differences, known);
+    result.differences
+}
+
+fn assert_equal(name: &str, differences: &[Difference], known: &str) {
+    let unexpected = unexpected(name, differences, known);
     assert!(unexpected.is_empty(), "{}", unexpected.join("\n\n"));
 }
 
 #[test]
 fn a_tooltip_opens_and_closes_as_in_the_recording_of_swift() {
-    play("tooltips", include_str!("known.txt"), |_, _| ());
+    let differences = play("tooltips", |_, _| ());
+    assert_equal("tooltips", &differences, include_str!("known.txt"));
 }
 
 #[test]
 fn a_page_that_moves_under_a_resting_pointer_answers_as_in_the_recording_of_swift() {
-    play("resting", "", |player, state| {
+    let differences = play("resting", |player, state| {
         let color = player.colored();
         state.values.extend(color.map(|name| ("color".to_owned(), quoted(&name))));
     });
+    assert_equal("resting", &differences, "");
+}
+
+const GLIDES: [(&str, [f64; 15]); 2] = [
+    ("resting: the list glides by itself while a tip is open", [
+        67.68, 67.73, 67.78, 67.83, 67.88, 67.93, 67.98, 68.03, 68.08, 68.13, 68.18, 68.23, 68.28, 68.78, 69.88,
+    ]),
+    ("resting: the list glides by itself while a tip waits", [
+        79.3, 79.35, 79.4, 79.45, 79.5, 79.55, 79.6, 79.65, 79.7, 79.75, 79.8, 79.85, 79.9, 80.4, 81.5,
+    ]),
+];
+
+fn glide_state(sequence: &str, event: &Event) -> Option<State> {
+    let (_, times) = GLIDES.iter().find(|(name, _)| *name == sequence)?;
+    let i = times.iter().position(|&time| time == event.at)?;
+    let color = quoted(GLIDE[i].1);
+    let mut state = State::default();
+    state.values.push(("color".into(), color.clone()));
+    let visible = if sequence.ends_with("waits") { i == GLIDE.len() - 1 } else { i != 1 };
+    if visible {
+        state.values.push(("tip".into(), color));
+        state.values.push(("at".into(), "20 330".into()));
+    }
+    Some(state)
+}
+
+const GLIDE: [(&str, &str); 15] = [
+    ("0.000000", "Row 2"),
+    ("45.569073", "Row 2"),
+    ("88.764748", "Row 5"),
+    ("108.614749", "Row 6"),
+    ("116.143864", "Row 6"),
+    ("118.751625", "Row 6"),
+    ("119.608043", "Row 6"),
+    ("120.000000", "Row 6"),
+    ("120.000000", "Row 6"),
+    ("120.000000", "Row 6"),
+    ("120.000000", "Row 6"),
+    ("120.000000", "Row 6"),
+    ("120.000000", "Row 6"),
+    ("120.000000", "Row 6"),
+    ("120.000000", "Row 6"),
+];
+
+#[test]
+fn a_glide_over_one_to_two_screens_starts_from_the_shown_rows_and_the_tip_follows_the_row_under_the_pointer() {
+    let mut frames = Vec::new();
+    play("resting", |player, state| {
+        let tip = player.page.tooltip().map(|tip| tip.text.to_owned());
+        let offset = format!("{:.6}", player.offset("list"));
+        frames.push((player.surface.now, offset, player.colored(), tip, state.happened.len()));
+    });
+    let row = |name: &str| Some(name.to_owned());
+    for (name, times) in GLIDES {
+        let waits = name.ends_with("waits");
+        let frames: Vec<_> = frames.iter().skip_while(|frame| frame.0 < times[0]).take(GLIDE.len()).collect();
+        assert_eq!(frames.len(), GLIDE.len());
+        for (i, (frame, (offset, color))) in frames.iter().zip(GLIDE).enumerate() {
+            let shows = if waits { i == GLIDE.len() - 1 } else { i != 1 };
+            let expected = (times[i], offset.to_owned(), row(color), row(color).filter(|_| shows), 0);
+            assert_eq!(**frame, expected, "{name}");
+        }
+    }
 }
 
 #[test]

@@ -144,8 +144,7 @@ final class GameCoreTests: Loom2DTestCase {
         let q = V2(x, y) / p.config.scale
         p.world.setTransform(p.bodies[i].id, position: q, angle: 0)
         if let c = p.game.controllerIndex(p.bodies[i].id) {
-            p.game.controllers[c].state.position = q
-            p.game.controllers[c].state.velocity = .zero
+            p.game.controllers[c].velocity(0, 0, scale: p.config.scale, add: false)
         }
     }
 

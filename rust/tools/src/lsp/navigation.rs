@@ -270,6 +270,9 @@ impl<'a> Navigation<'a> {
     }
     fn place(&self, doc: &Document, r: &Reference) -> Option<(Document, Declaration)> {
         let names = doc.open.names();
+        if r.qualification == Qualification::Event {
+            return names.resolve(r).map(|d| (doc.clone(), d.clone()));
+        }
         if let Some(owner) = r.owner.as_deref() {
             let path = &names
                 .imports
@@ -278,7 +281,7 @@ impl<'a> Navigation<'a> {
                 .path;
             return self
                 .module(path, doc.path.as_deref())
-                .and_then(|m| Self::exported(m, &r.name));
+                .and_then(|m| Self::exported(m, r));
         }
         let local = names.resolve(r).and_then(|d| {
             if d.range == r.range || names.imports.is_empty() {
@@ -312,7 +315,7 @@ impl<'a> Navigation<'a> {
         for i in names.imports.iter().filter(|i| i.alias.is_none()) {
             if let Some(p) = self
                 .module(&i.path, doc.path.as_deref())
-                .and_then(|m| Self::exported(m, &r.name))
+                .and_then(|m| Self::exported(m, r))
             {
                 return Some(p);
             }
@@ -324,7 +327,7 @@ impl<'a> Navigation<'a> {
                 path: None,
                 open: open.clone(),
             },
-            &r.name,
+            r,
         )
     }
     fn is_view_or_type(&self, doc: &Document, alias: &Reference) -> bool {
@@ -339,8 +342,8 @@ impl<'a> Navigation<'a> {
             .and_then(|member| self.place(doc, member))
             .is_some_and(|(_, d)| matches!(d.kind, Kind::Component | Kind::Type | Kind::Enum))
     }
-    fn exported(doc: Document, name: &str) -> Option<(Document, Declaration)> {
-        let d = doc.open.names().exported(name)?.clone();
+    fn exported(doc: Document, r: &Reference) -> Option<(Document, Declaration)> {
+        let d = doc.open.names().exported_for(r)?.clone();
         Some((doc, d))
     }
     fn location(doc: &Document, r: &std::ops::Range<usize>) -> Value {
@@ -407,7 +410,7 @@ impl<'a> Navigation<'a> {
             }
         };
         add(&target);
-        if d.depth == 0 && d.kind != Kind::Import {
+        if d.depth == 0 && !matches!(d.kind, Kind::Import | Kind::Handler) {
             let name = canonical(&d.name);
             let ascii = name.is_ascii();
             let literal = name

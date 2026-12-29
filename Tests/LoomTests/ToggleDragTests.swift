@@ -82,22 +82,12 @@ final class ToggleDragTests: XCTestCase {
         XCTAssertFalse(d.turns(to: d.side, from: false))
     }
 
-    func testSwitchSpringLightTrackAndFrames() {
+    func testLightTrackAndFrames() {
         XCTAssertTrue(LoomToggleDrag.clampsLightTrack(red: 1, green: 1, blue: 1))
         XCTAssertTrue(LoomToggleDrag.clampsLightTrack(red: 0.9, green: 0.9, blue: 0.85))
         XCTAssertFalse(LoomToggleDrag.clampsLightTrack(red: 0.8, green: 0.8, blue: 0.8))
         XCTAssertFalse(LoomToggleDrag.clampsLightTrack(red: 1, green: 0.85, blue: 0.85))
         XCTAssertFalse(LoomToggleDrag.clampsLightTrack(red: 0.2, green: 0.56, blue: 0.92))
-
-        let start = LoomToggleDrag.sampleSpring(from: CGPoint(x: 10, y: 12), to: CGPoint(x: 24, y: 12), initialVelocity: 0, elapsed: 0)
-        XCTAssertEqual(start.position.x, 10, accuracy: 1e-9)
-        XCTAssertEqual(start.velocity.x, 0, accuracy: 1e-9)
-        let middle = LoomToggleDrag.sampleSpring(from: CGPoint(x: 10, y: 12), to: CGPoint(x: 24, y: 12), initialVelocity: 0, elapsed: 0.1)
-        XCTAssertGreaterThan(middle.position.x, 12)
-        XCTAssertLessThan(middle.position.x, 22)
-        XCTAssertGreaterThan(middle.velocity.x, 0)
-        let settled = LoomToggleDrag.sampleSpring(from: CGPoint(x: 10, y: 12), to: CGPoint(x: 24, y: 12), initialVelocity: 0, elapsed: 1.5)
-        XCTAssertEqual(settled.position.x, 24, accuracy: 1e-3)
 
         let track = LoomToggleDrag.trackFrame(in: CGRect(x: 0, y: 0, width: 44, height: 24), unit: 1)
         XCTAssertEqual(track, CGRect(x: 0, y: 2, width: 44, height: 20))

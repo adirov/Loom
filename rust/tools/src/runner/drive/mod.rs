@@ -10,12 +10,12 @@ pub(super) mod validation;
 use super::{
     Environment, Prepared, Screen, compiled, compiled_with_observer, prepare,
     screen::{Drawn, RowWindow, Surface},
-    sites,
+    shot, sites,
     values::export,
 };
 use crate::{
     Record, Value,
-    arguments::Arguments,
+    arguments::{Arguments, Configured},
     files, json,
     protocol::{Fields, encode, object, printed},
     scenario::{Scenario, Scenarios},
@@ -33,7 +33,7 @@ pub use record::command as record;
 pub use report::Finding;
 use std::{
     io::{BufRead, Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
 pub(crate) use tree::{Query, TOKENS};
 pub use tree::{command as tree, tool as tree_tool};
@@ -402,7 +402,7 @@ pub(super) fn inspected_rows(
         let shown = active && place.selected && !place.closed && !is_transparent(kind);
         let (path, depth, hidden) = (place.path.clone(), place.depth, place.hidden);
         place.depth += usize::from(shown);
-        place.closed |= !active || shown && query.question.is_some();
+        place.closed |= !active;
         tree.push(place);
         if !shown {
             continue;
@@ -519,6 +519,9 @@ pub(super) fn inspected_rows(
         };
         remaining = rest;
         result.push(Row { index: i, fields });
+        if query.question.is_some() {
+            break;
+        }
     }
     Ok(result)
 }
@@ -724,21 +727,84 @@ pub fn serve(
     input: impl BufRead,
     output: impl Write,
 ) -> Result<(), String> {
-    serve_desktop(file, env, case, None, None, input, output)
+    serve_desktop(file, env, case, Desktop::default(), input, output)
+}
+
+#[derive(Default)]
+pub(crate) struct Desktop<'a> {
+    scale: Option<f64>,
+    theme: Option<&'a str>,
+    output: Option<PathBuf>,
+    paint: Option<&'a shot::Paint<'a>>,
+}
+
+impl<'a> Desktop<'a> {
+    pub(crate) fn new(
+        file: &Path,
+        parsed: &Arguments<'a>,
+        setup: &Configured,
+        paint: Option<&'a shot::Paint<'a>>,
+    ) -> Result<Self, String> {
+        let output = if let Some(destination) = parsed.values.get("--out") {
+            let path = shot::output_path(destination)?;
+            let mut protected = shot::protected_inputs(Some(file), parsed, setup);
+            for key in ["--strings", "--theme", "--icons"] {
+                if let Some(input) = parsed.values.get(key)
+                    && let Ok(input) = Path::new(input).canonicalize()
+                {
+                    protected.push(input);
+                }
+            }
+            shot::check_output(&path, &protected)?;
+            if !path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+            {
+                return Err("--out requires a PNG path".into());
+            }
+            Some(path)
+        } else {
+            None
+        };
+        Ok(Self {
+            scale: scale(parsed)?,
+            theme: parsed.values.get("--theme").copied(),
+            output,
+            paint,
+        })
+    }
+
+    fn finish(&self, screen: &mut Screen<'_>) -> Result<(), String> {
+        let Some(path) = &self.output else {
+            return Ok(());
+        };
+        let png = if let Some(paint) = self.paint {
+            let (_, image) = shot::rasterize_screen(screen, 1., None, paint)?;
+            shot::encode_picture(&image).ok_or("could not encode screenshot PNG")?
+        } else {
+            shot::capture_screen(screen, 1., None)
+                .map_err(|error| match error {
+                    shot::CaptureError::EmptyArea => "empty screenshot".to_string(),
+                    shot::CaptureError::Failed(message) => message,
+                })?
+                .2
+        };
+        shot::write_png(path, &png)
+    }
 }
 
 pub(crate) fn serve_desktop(
     file: &Path,
     env: &Environment,
     case: &str,
-    scale: Option<f64>,
-    theme: Option<&str>,
+    desktop: Desktop<'_>,
     mut input: impl BufRead,
     mut output: impl Write,
 ) -> Result<(), String> {
     let setup = read(&mut input)?
         .and_then(|s| s.as_record().cloned())
         .unwrap_or_else(Record::empty);
+    let Desktop { scale, theme, .. } = desktop;
     open(file, env, case, setup, scale, theme, |screen, scenario| {
         let missing = missing(screen, scenario);
         let mut previous = state(screen)?;
@@ -793,7 +859,7 @@ pub(crate) fn serve_desktop(
                 .and_then(|_| output.flush())
                 .map_err(|e| e.to_string())?;
             let Some(step) = read(&mut input)? else {
-                return Ok(());
+                return desktop.finish(screen);
             };
             previous = current;
             calls = screen.calls.len();

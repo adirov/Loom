@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 import LoomSIMD
@@ -65,13 +66,10 @@ extension LoomPhysicsSimulation {
         guard let target = worlds.first(where: { $0.container === container }),
               let particles = target.particles,
               particles.count > 0 else { return [] }
-        var samples: [P2ParticleSample] = []
-        samples.reserveCapacity(particles.count)
-        for i in 0..<particles.count { samples.append(particles.sample(i)) }
-        return samples
+        return particles.samples()
     }
 
-    func emitParticles(_ n: Int, colors: [UInt32] = [], _ make: (Int) -> (x: Float, y: Float, vx: Float, vy: Float)) {
+    func emitParticles(_ n: Int, colors: [UInt32] = [], start: LoomConfettiEmission) {
         guard let host, canEmitParticles() else { return }
         if host.effectBudget != nil, !admitRun() { return }
         let limit = Loom2D.particleLimit(trust: host.trust, budget: host.effectBudget)
@@ -83,7 +81,7 @@ extension LoomPhysicsSimulation {
         }
         guard room > 0 else { return }
         let p = particles ?? P2Particles(limit: limit)
-        p.spawn(room, colors: colors, random: { self.random() }, make)
+        p.emit(room, colors: colors, start: start, seed: &rng)
         stats.particles = p.count
         guard p.count > 0 else {
             particles = nil
@@ -118,15 +116,10 @@ extension LoomPhysicsSimulation {
             let n = P2Confetti.count(args, at: 2, fallback: P2Confetti.burstCount)
             let power = P2Confetti.burstPower(args)
             let colors = P2Confetti.palette(args.count > 4 ? args[4] : .null, theme: host.physicsTheme)
-            emitParticles(n, colors: colors) { _ in
-                P2Confetti.burst(x: x, y: y, power: power, random: { self.random() })
-            }
+            emitParticles(n, colors: colors, start: .init(x: x, y: y, power: power, burst: 1))
         case "p2d.confetti":
             let n = P2Confetti.count(args, at: 0, fallback: P2Confetti.confettiCount)
-            let w = Float(containerSize.width)
-            emitParticles(n) { _ in
-                P2Confetti.confetti(width: w, random: { self.random() })
-            }
+            emitParticles(n, start: .init(x: Float(containerSize.width), y: 0, power: 0, burst: 0))
         default:
             return false
         }

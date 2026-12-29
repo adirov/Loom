@@ -34,6 +34,9 @@ typedef struct { uint32_t status; size_t edits, dirty; } LoomTerrainSculptResult
 
 typedef struct { LoomBridgeAnswer data; bool edited; } LoomTerrainEditedPage;
 
+float loom_terrain_height(LoomTerrainNoise noise, float x, float z);
+uint32_t loom_terrain_color(LoomTerrainGrid grid, const LoomTerrainStop *_Nonnull stops, size_t stop_count,
+                            const float *_Nonnull heights, size_t count, float height, float up);
 uint32_t loom_terrain_make_heights(LoomTerrainNoise noise, uint32_t width, uint32_t depth, float cell,
                                    float *_Nonnull output, size_t length);
 LoomTerrainSculptResult loom_terrain_sculpt(LoomTerrainGrid grid, LoomTerrainBrush brush,
@@ -115,9 +118,93 @@ typedef struct {
     float w;
 } LoomRigQuaternion;
 
+LoomRigQuaternion loom_terrain_contact(LoomTerrainGrid grid, const float *_Nonnull heights, size_t count,
+                                       LoomRigVector origin, LoomRigVector direction, bool ray);
+
 typedef struct {
     LoomRigQuaternion columns[4];
 } LoomRigMatrix;
+
+typedef struct {
+    size_t count;
+    uint32_t active;
+} LoomEmitterState;
+
+typedef struct {
+    LoomBridgeAnswer image;
+    LoomEmitterState state;
+    LoomRigVector facing;
+    uint32_t fixed_facing, additive;
+} LoomEmitterInfo;
+
+typedef struct {
+    LoomRigQuaternion place, motion, color, extra;
+} LoomEmitterInstance;
+
+typedef struct { size_t count, capacity; uint64_t seed; } LoomConfettiBatch;
+typedef struct { float x, y, power; uint32_t burst; } LoomConfettiEmission;
+typedef struct { float px, py, vx, vy, draws[8]; } LoomConfettiSeed;
+typedef struct {
+    float px, py, vx, vy, angle, spin, phase, flipSpeed, life, maxLife, halfW, halfH;
+    uint32_t rgb, shape;
+} LoomConfettiParticle;
+typedef struct {
+    float px, py, axx, axy, ayx, ayy;
+    uint32_t color, shape;
+} LoomConfettiInstance;
+typedef struct {
+    float px, py, axx, axy, ayx, ayy;
+    uint32_t rgb;
+    float alpha;
+    uint32_t shape;
+} LoomConfettiSample;
+
+LoomBridgeAnswer loom_confetti_open(void);
+size_t loom_confetti_limit(uint8_t trust);
+size_t loom_confetti_count(double value, bool burst);
+float loom_confetti_power(double value);
+float loom_confetti_point(double value);
+LoomRigQuaternion loom_confetti_start(LoomConfettiEmission emission, LoomRigQuaternion draws);
+LoomConfettiBatch loom_confetti_emit(uint64_t id, size_t count, size_t limit, const uint32_t *_Nonnull colors,
+                                    size_t color_count, LoomConfettiEmission emission, uint64_t seed);
+LoomConfettiBatch loom_confetti_spawn(uint64_t id, size_t limit, const uint32_t *_Nonnull colors, size_t color_count,
+                                     const LoomConfettiSeed *_Nonnull seeds, size_t count);
+LoomConfettiBatch loom_confetti_step(uint64_t id, float dt, float x, float y, float floor);
+LoomConfettiBatch loom_confetti_clear(uint64_t id);
+LoomConfettiParticle loom_confetti_particle(uint64_t id, size_t index);
+uint32_t loom_confetti_instances(uint64_t id, LoomConfettiInstance *_Nonnull output, size_t count);
+uint32_t loom_confetti_samples(uint64_t id, LoomConfettiSample *_Nonnull output, size_t count);
+
+typedef struct {
+    float x, y, z, height;
+    uint32_t color, glyph;
+} LoomGrassCard;
+
+typedef struct {
+    LoomBridgeAnswer blades;
+    LoomRigVector lo, hi;
+    float sway, radius;
+    uint32_t weight;
+} LoomGrassField;
+
+typedef struct {
+    size_t count;
+    double end;
+} LoomDustState;
+
+size_t loom_grass_budget(uint8_t trust);
+LoomGrassField loom_grass_field(const uint8_t *input, size_t length, const uint8_t *glyphs, size_t count, size_t budget);
+uint32_t loom_grass_blades(uint64_t id, LoomGrassCard *output, size_t count);
+LoomBridgeAnswer loom_dust_open(void);
+LoomDustState loom_dust_spawn(uint64_t id, LoomRigVector point, uint32_t color, double time);
+size_t loom_dust_cards(uint64_t id, double time, LoomGrassCard *output, size_t count);
+
+LoomBridgeAnswer loom_emitter_open(void);
+LoomEmitterInfo loom_emitter_update(uint64_t id, const uint8_t *_Nonnull input, size_t length);
+size_t loom_emitter_budget(uint8_t trust);
+LoomEmitterState loom_emitter_advance(uint64_t id, float seconds, LoomRigMatrix world, size_t budget);
+uint32_t loom_emitter_instances(uint64_t id, LoomEmitterInstance *_Nonnull output, size_t count);
+LoomRigQuaternion loom_emitter_sample(uint64_t id, size_t index, uint32_t velocity);
 
 typedef struct {
     LoomRigVector translation;

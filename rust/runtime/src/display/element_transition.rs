@@ -220,8 +220,12 @@ impl Entrances {
         self.at(e, self.time)
     }
 
+    #[inline]
     fn at(&self, e: u32, time: f64) -> Option<Pose> {
-        let own = self.active.get(&e).map(|moving| moving.pose(time));
+        let own = if self.active.is_empty() { None } else { self.active.get(&e).map(|moving| moving.pose(time)) };
+        if self.slides.is_empty() {
+            return own;
+        }
         match self.slides.get(&e) {
             Some(slide) => slide.pose(own, time),
             None => own,
@@ -506,34 +510,54 @@ pub struct Departure {
 
 impl Departure {
     fn stays(&self, page: &PageLayout, e: u32) -> bool {
+        if !self.settled || self.element != page.identity(e) {
+            return false;
+        }
+        if !page.entrances.active.is_empty() && page.entrances.active.contains_key(&e) {
+            return false;
+        }
         let tree = &page.layout.tree;
-        let (node, f) = (tree.n(e), tree.n(e).frame);
-        let m = page.effects.get(&e).and_then(|fx| fx.motions.as_ref());
-        self.settled && !page.entrances.active.contains_key(&e) && self.element == page.identity(e) && match &self.style {
+        let node = tree.n(e);
+        match &self.style {
             ExitStyle::Fade(own) => {
-                let explicit = page.entrances.styles.get(&e);
+                let explicit = page.entrances.has_style(e).then(|| page.entrances.styles.get(&e)).flatten();
                 if explicit.and_then(|style| sides(style).1).is_some() {
                     return false;
                 }
                 let explicit_fade = explicit.is_some_and(|s| matches!(s.as_ref(), "fade" | "opacity"));
-                let current_own = m.and_then(|m| m.curve).filter(|_| explicit_fade);
+                let current_own = if explicit_fade {
+                    page.effects.get(&e).and_then(|fx| fx.motions.as_ref()).and_then(|m| m.curve)
+                } else {
+                    None
+                };
+                if *own != current_own
+                    || self.owner != self.element
+                    || self.lifts
+                    || (current_own.is_none() && page.structural_animation <= 0. && !page.animates)
+                {
+                    return false;
+                }
                 let parent = node.parent;
                 let current_branch = (current_own.is_some() && parent != NIL && tree.n(parent).kind.transparent())
                     .then(|| (parent, page.identity(parent).0));
-                *own == current_own
-                    && self.owner == self.element
-                    && !self.lifts
-                    && self.branch == current_branch
-                    && (current_own.is_some() || page.structural_animation > 0. || page.animates)
+                self.branch == current_branch
             }
             ExitStyle::OnlyMoved => page.is_dropped_row(e),
-            ExitStyle::Side(text, c) => page.entrances.styles.get(&e).is_some_and(|style| sides(style).1 == Some(&**text))
-                && c.own == m.and_then(|m| m.curve)
-                && c.animation == m.map_or(0., |m| m.duration)
-                && c.blur_limit == page.limits.blur
-                && c.frame == Rect::new(f.x, f.y, f.width, f.height)
-                && c.mirrored == node.has(bit::MIRRORED)
-                && c.container_width == tree.host(e).map(|h| tree.n(h).frame.width),
+            ExitStyle::Side(text, c) => {
+                let f = node.frame;
+                if c.blur_limit != page.limits.blur
+                    || c.mirrored != node.has(bit::MIRRORED)
+                    || c.frame != Rect::new(f.x, f.y, f.width, f.height)
+                    || !page.entrances.has_style(e)
+                {
+                    return false;
+                }
+                let m = page.effects.get(&e).and_then(|fx| fx.motions.as_ref());
+                c.own == m.and_then(|m| m.curve)
+                    && c.animation == m.map_or(0., |m| m.duration)
+                    && page.entrances.styles.get(&e).is_some_and(|style| sides(style).1 == Some(&**text))
+                    && c.container_width == tree.host(e).map(|h| tree.n(h).frame.width)
+            }
         }
     }
 

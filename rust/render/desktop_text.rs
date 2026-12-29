@@ -4,19 +4,14 @@ use loom_render::{
     list::TextLine,
     page_text::{
         OUTSET, TextBackground, TextOutput, TextPart, TextRequest,
-        host_text::{HostTextEntry, HostTextLayout, HostTextPiece, HostTextStep},
+        host_text::{self, HostTextEntry, HostTextLayout, HostTextPiece, HostTextStep},
     },
     runtime::{Align, packed},
     text::{TextStyles, Value, for_each_run},
 };
 use safer_ffi::prelude::*;
 
-pub(super) fn shape_host_text(
-    layout: &HostTextLayout,
-    request: &TextRequest<'_>,
-    output: &mut TextOutput<'_>,
-    blocks: &mut Vec<resources::ShapedText>,
-) -> Result<bool, Error> {
+fn place_host_text(layout: &HostTextLayout, request: &TextRequest<'_>, output: &mut TextOutput<'_>) -> [f64; 2] {
     let room = (request.inner.width - layout.size.width).max(0.);
     let lead = match request.alignment {
         Align::Center => room / 2.,
@@ -47,6 +42,122 @@ pub(super) fn shape_host_text(
             }));
         }
     }
+    origin
+}
+
+fn host_face(piece: &HostTextPiece, default_color: u32) -> resources::Face<'_> {
+    let mut flags = piece.flags;
+    if !piece.font.features.is_empty() {
+        let tags: Vec<&str> = piece
+            .font
+            .features
+            .split(',')
+            .map(str::trim)
+            .filter(|t| t.len() == 4 && t.bytes().all(|b| b.is_ascii_alphanumeric()))
+            .take(64)
+            .collect();
+        if !tags.is_empty() {
+            flags |= crate::desktop::text::batch::feature_set(&tags) << 16;
+        }
+    }
+    resources::Face {
+        family: if piece.font.family.is_empty() {
+            ".SystemUIFont"
+        } else {
+            &piece.font.family
+        },
+        size: piece.font.size as f32,
+        weight: piece.font.weight as f32,
+        flags,
+        color: piece.color.map_or(default_color, |c| packed(c, 1.)),
+    }
+}
+
+pub(super) struct HostLetters<'a> {
+    pub text: String,
+    pub block: resources::ShapedText,
+    pub spans: Vec<resources::Span<'a>>,
+    pub lines: Vec<usize>,
+    pub starts: Vec<usize>,
+}
+
+pub(super) fn host_letters<'a>(
+    layout: &'a HostTextLayout,
+    request: &TextRequest<'_>,
+    output: &mut TextOutput<'_>,
+) -> Result<Option<HostLetters<'a>>, Error> {
+    if request.marked.is_some() {
+        return Ok(None);
+    }
+    let mut pieces = Vec::with_capacity(layout.steps.len());
+    for step in &layout.steps {
+        let HostTextStep::Letters(piece) = step else {
+            return Ok(None);
+        };
+        if piece.text.contains(['\n', '\r', '\0']) {
+            return Ok(None);
+        }
+        if !piece.text.is_empty() {
+            pieces.push(piece);
+        }
+    }
+    if pieces.is_empty() || pieces.iter().map(|piece| piece.text.len() + 1).sum::<usize>() > host_text::MAX_TEXT_BYTES {
+        return Ok(None);
+    }
+    let (origin, color) = (place_host_text(layout, request, output), packed(request.color, 1.));
+    let is_right_to_left = |piece: &HostTextPiece| loom_render::drawing::contains_right_to_left(&piece.text);
+    let (mut text, mut source) = (String::new(), String::new());
+    let (mut spans, mut rows, mut lines, mut starts) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for (index, piece) in pieces.iter().enumerate() {
+        let last = index.checked_sub(1).map(|last| pieces[last]);
+        if last.is_some_and(|last| is_right_to_left(last) || is_right_to_left(piece)) {
+            text.push(' ');
+        }
+        let is_last = index + 1 == pieces.len();
+        let start = u32::try_from(source.len()).map_err(|_| Error::Limit)?;
+        let count = u32::try_from(piece.text.len()).map_err(|_| Error::Limit)?;
+        starts.push(text.len());
+        text.push_str(&piece.text);
+        source.push_str(&piece.text);
+        if !is_last {
+            source.push('\n');
+        }
+        rows.push(resources::Row { bytes: TableRange { start, count }, cut: None });
+        spans.push(resources::Span {
+            bytes: TableRange { start, count: count + u32::from(!is_last) },
+            face: host_face(piece, color),
+            gap: 0.,
+            kern: piece.kern as f32,
+            attachment: None,
+        });
+        let line = lines.last().map_or(0, |line| line + usize::from(last.is_some_and(|last| last.baseline != piece.baseline)));
+        lines.push(line);
+    }
+    let block = resources::ShapedText::prepare(&source, spans[0].face, &spans, &rows)?;
+    for (line, piece) in (0..).zip(&pieces) {
+        output.line(TextLine {
+            block: block.handle(),
+            line,
+            x: (origin[0] + piece.x) as f32,
+            baseline: (origin[1] + piece.baseline) as f32,
+            scale: 1.,
+            opacity: 1.,
+            tint: None,
+        })?;
+    }
+    for ((span, row), &start) in spans.iter_mut().zip(&rows).zip(&starts) {
+        span.bytes = TableRange { start: start as u32, count: row.bytes.count };
+    }
+    Ok(Some(HostLetters { text, block, spans, lines, starts }))
+}
+
+pub(super) fn shape_host_text(
+    layout: &HostTextLayout,
+    request: &TextRequest<'_>,
+    output: &mut TextOutput<'_>,
+    blocks: &mut Vec<resources::ShapedText>,
+) -> Result<bool, Error> {
+    let origin = place_host_text(layout, request, output);
     let default_color = packed(request.color, 1.);
     let mut seen_letters = false;
     let mut seen_post_fill = false;
@@ -95,32 +206,7 @@ pub(super) fn shape_host_text(
         } else {
             std::borrow::Cow::Borrowed(raw)
         };
-        let mut flags = piece.flags;
-        if !piece.font.features.is_empty() {
-            let tags: Vec<&str> = piece
-                .font
-                .features
-                .split(',')
-                .map(str::trim)
-                .filter(|t| t.len() == 4 && t.bytes().all(|b| b.is_ascii_alphanumeric()))
-                .take(64)
-                .collect();
-            if !tags.is_empty() {
-                flags |= crate::desktop::text::batch::feature_set(&tags) << 16;
-            }
-        }
-        let color = piece.color.map_or(default_color, |c| packed(c, 1.));
-        let face = resources::Face {
-            family: if piece.font.family.is_empty() {
-                ".SystemUIFont"
-            } else {
-                &piece.font.family
-            },
-            size: piece.font.size as f32,
-            weight: piece.font.weight as f32,
-            flags,
-            color,
-        };
+        let face = host_face(piece, default_color);
         let bytes = TableRange {
             start: 0,
             count: u32::try_from(clean.len()).map_err(|_| Error::Limit)?,
@@ -417,9 +503,21 @@ pub(super) struct InlineMedia {
     tint: u32,
     items: Vec<(char_p::Box, Frame, bool)>,
     frames: Vec<Option<MediaFrame>>,
+    reels: Vec<Reel>,
+}
+
+pub(super) struct Reel {
+    pub at: usize,
+    pub name: String,
+    pub frame: Frame,
+    pub ink: u32,
 }
 
 impl InlineMedia {
+    pub(super) fn reels(&self) -> (u64, &[Reel]) {
+        (self.identity, &self.reels)
+    }
+
     fn ask(&self, source: MediaSource) -> Vec<Option<MediaFrame>> {
         let count = self.items.len();
         let previous = ANSWERS.replace(vec![None; count]);
@@ -431,7 +529,7 @@ impl InlineMedia {
     }
 
     pub(super) fn changed(&self) -> bool {
-        MEDIA.get().is_none_or(|source| self.ask(source) != self.frames)
+        !self.items.is_empty() && MEDIA.get().is_none_or(|source| self.ask(source) != self.frames)
     }
 
     pub(super) fn resolve(
@@ -444,6 +542,20 @@ impl InlineMedia {
         output: &mut TextOutput<'_>,
     ) -> Result<(), Error> {
         if requests.len() != pictures.len() || requests.len() > loom_render::list::MAX_COMMANDS { return Err(Error::Limit); }
+        let mut media = Self { identity: request.identity.0, tint, items: Vec::new(), frames: Vec::new(), reels: Vec::new() };
+        let (mut others, mut asked) = (Vec::new(), Vec::new());
+        for (image, &picture) in requests.into_iter().zip(pictures.iter()) {
+            if !image.name.starts_with("frames:") {
+                others.push(picture);
+                asked.push(image);
+            } else if picture.opacity > 0. {
+                let frame = picture.shape.frame;
+                let at = output.next_attachment();
+                output.emoji(picture)?;
+                media.reels.push(Reel { at, name: image.name.into_owned(), frame: Frame { x: frame.x, y: frame.y, width: frame.width, height: frame.height }, ink: image.current_rgba });
+            }
+        }
+        let (pictures, requests) = (&mut others, asked);
         let mut frames = vec![None; pictures.len()];
         if let Some(source) = MEDIA.get().filter(|_| !pictures.is_empty()) {
             let items = requests.iter().zip(pictures.iter()).map(|(image, picture)| {
@@ -453,11 +565,13 @@ impl InlineMedia {
                 Some((name, item, picture.opacity <= 0.))
             }).collect::<Option<_>>();
             if let Some(items) = items {
-                let mut media = Self { identity: request.identity.0, tint, items, frames: Vec::new() };
+                media.items = items;
                 frames = media.ask(source);
                 media.frames = frames.clone();
-                mounted.push(media);
             }
+        }
+        if !media.items.is_empty() || !media.reels.is_empty() {
+            mounted.push(media);
         }
         let missing = requests.into_iter().zip(&frames).filter_map(|(request, frame)| frame.is_none().then_some(request)).collect();
         let mut answers = loom_render::page_images::PageImages::resolve_inline(missing, resolve)?.into_iter();

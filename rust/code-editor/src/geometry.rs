@@ -12,6 +12,13 @@ pub struct Size {
     pub height: f64,
 }
 
+impl Size {
+    pub const ZERO: Size = Size { width: 0.0, height: 0.0 };
+    pub fn new(width: f64, height: f64) -> Self {
+        Size { width, height }
+    }
+}
+
 /// `CGRect`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rect {

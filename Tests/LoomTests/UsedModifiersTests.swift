@@ -165,6 +165,13 @@ final class UsedModifiersTests: XCTestCase {
         XCTAssertEqual(document.tooltipNodes, [0, 1, 2])
     }
 
+    func testSecureBindingsAreRecomputedAfterEdits() {
+        var doc = Document(state: [StateSlot(name: "x", initial: .null)], nodes: [Node(kind: .textField, props: [Prop(.binding, .binding(0)), Prop(.secure, .expr(0))])])
+        XCTAssertEqual(doc.secretSlots, [0])
+        doc.nodes[0].props[1].value = .constant(false)
+        XCTAssertTrue(doc.secretSlots.isEmpty)
+    }
+
     func testSharedAndDetachedBranchesFollowTheRoot() {
         let leaf = Node(kind: .text, props: [Prop(.tooltip, .constant("help")), Prop(.onDisappear, .action(0))])
         var doc = Document(nodes: [leaf, Node(kind: .list, children: [0]), Node(kind: .group, children: [0]), Node(kind: .vstack, children: [1, 2])], root: 3)

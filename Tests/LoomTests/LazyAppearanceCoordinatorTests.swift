@@ -4,7 +4,7 @@ import LoomCompiler
 import XCTest
 
 final class LazyAppearanceCoordinatorTests: XCTestCase {
-    func testDisabledDocumentNeverSchedules() throws {
+    func testDisabledDocumentNeverFlushes() throws {
         let runtime = try loomRuntime("""
         VStack {
             Text("Static")
@@ -12,12 +12,11 @@ final class LazyAppearanceCoordinatorTests: XCTestCase {
         """, trust: .app)
         let coordinator = LoomLazyAppearanceCoordinator(runtime: runtime)
         XCTAssertFalse(coordinator.enabled)
-        XCTAssertFalse(coordinator.requestSchedule())
         let passes = coordinator.flush(updating: false, switches: LoomHostLayout(measurer: FixedMeasurer()).alternativeSwitchCount) {}
         XCTAssertEqual(passes, 0)
     }
 
-    func testScheduleCoalescingAndUpdatingAndFlushingGuards() throws {
+    func testUpdatingAndFlushingGuards() throws {
         let runtime = try loomRuntime("""
         state items = []
         state shown = 0
@@ -31,10 +30,6 @@ final class LazyAppearanceCoordinatorTests: XCTestCase {
         """, trust: .app)
         let coordinator = LoomLazyAppearanceCoordinator(runtime: runtime)
         XCTAssertTrue(coordinator.enabled)
-        XCTAssertTrue(coordinator.requestSchedule())
-        XCTAssertFalse(coordinator.requestSchedule())
-        coordinator.finishSchedule()
-        XCTAssertTrue(coordinator.requestSchedule())
 
         var updated = 0
         let engine = LoomHostLayout(measurer: FixedMeasurer())

@@ -6,7 +6,7 @@ use crate::{
     runner::strings,
 };
 use loom_compiler::{Lexer, TokenKind};
-use loom_strings::{canonical, order};
+use loom_strings::canonical;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fs,
@@ -60,65 +60,9 @@ impl Quoted {
     }
 }
 
-pub(crate) fn matching<'a>(
-    query: &str,
-    table: &'a HashMap<String, String>,
-    limit: usize,
-) -> Vec<(&'a str, &'a str)> {
-    let compact = canonical(&query.to_lowercase()).into_owned();
-    let words: Vec<_> = compact
-        .split([' ', '.'])
-        .filter(|s| !s.is_empty())
-        .collect();
-    if words.is_empty() || limit == 0 {
-        return vec![];
-    }
-    let mut strong = 0;
-    let mut matches = vec![];
-    'entry: for (name, text) in table {
-        let lower = name.to_lowercase();
-        let key = canonical(&lower);
-        let prefix = key.starts_with(&compact);
-        let mut value = None;
-        for &word in &words {
-            if !key.contains(word) {
-                if strong >= limit && !prefix {
-                    continue 'entry;
-                }
-                let body =
-                    value.get_or_insert_with(|| canonical(&text.to_lowercase()).into_owned());
-                if !body.contains(word) {
-                    continue 'entry;
-                }
-            }
-        }
-        let rank = if prefix {
-            0
-        } else if value.is_none() {
-            1
-        } else {
-            2
-        };
-        if rank < 2 {
-            strong += 1
-        }
-        matches.push((
-            rank,
-            canonical(name).chars().count(),
-            name.as_str(),
-            text.as_str(),
-        ))
-    }
-    let by_rank = |a: &(usize, usize, &str, &str), b: &(usize, usize, &str, &str)| {
-        (a.0, a.1).cmp(&(b.0, b.1)).then_with(|| order(a.2, b.2))
-    };
-    if matches.len() > limit {
-        matches.select_nth_unstable_by(limit, by_rank);
-        matches.truncate(limit)
-    }
-    matches.sort_unstable_by(by_rank);
-    matches.into_iter().map(|(_, _, k, v)| (k, v)).collect()
-}
+mod matching;
+pub use matching::matching;
+
 fn plural(source: &str, base: &str) -> bool {
     source.match_indices("l10nPlural").any(|(offset, name)| {
         if source[..offset]
@@ -222,6 +166,31 @@ pub fn find(
     host_paths: &[&str],
     json: bool,
 ) -> Result<(String, bool), String> {
+    search(root, query, table, host_paths, if json { Format::Json } else { Format::Text })
+}
+
+pub fn hosted(
+    root: &Path,
+    query: &str,
+    table: &HashMap<String, String>,
+    host_paths: &[&str],
+) -> Result<String, String> {
+    search(root, query, table, host_paths, Format::Hosted).map(|(report, _)| report)
+}
+
+enum Format {
+    Text,
+    Json,
+    Hosted,
+}
+
+fn search(
+    root: &Path,
+    query: &str,
+    table: &HashMap<String, String>,
+    host_paths: &[&str],
+    format: Format,
+) -> Result<(String, bool), String> {
     let found = matching(query, table, 15);
     let ok = !found.is_empty();
     let mut screens = vec![];
@@ -244,7 +213,10 @@ pub fn find(
         );
         let mut packages = BTreeMap::<PathBuf, Vec<usize>>::new();
         for (id, file) in files::screens(root, true) {
-            let Ok(source) = fs::read_to_string(&file) else {
+            let Some(source) = fs::read(&file)
+                .ok()
+                .and_then(|bytes| files::module_text(bytes).ok())
+            else {
                 continue;
             };
             let hits = quoted.found(&source);
@@ -304,8 +276,8 @@ pub fn find(
     let mut matches = vec![];
     for (i, (key, text)) in found.into_iter().enumerate() {
         let linked = screens.iter().filter(|s| s.keys.contains(&i));
-        if json {
-            let rows = linked
+        if !matches!(format, Format::Text) {
+            let rows = linked.clone()
                 .map(|s| {
                     object([
                         ("id", Value::string(&s.id)),
@@ -321,7 +293,8 @@ pub fn find(
                 ("text", Value::string(text)),
                 ("screens", Value::list(rows)),
             ]))
-        } else {
+        }
+        if !matches!(format, Format::Json) {
             lines.push(format!("{key} — {text}"));
             for s in linked {
                 lines.push(format!("  {}", s.file));
@@ -334,15 +307,15 @@ pub fn find(
             }
         }
     }
-    let text = if json {
-        encode(&object([
+    let message = || if ok { lines.join("\n") } else { "No localization matches".into() };
+    let text = match format {
+        Format::Text => message(),
+        Format::Json => encode(&object([("matches", Value::list(matches)), ("ok", Value::Bool(ok))])),
+        Format::Hosted => encode(&object([
             ("matches", Value::list(matches)),
             ("ok", Value::Bool(ok)),
-        ]))
-    } else if ok {
-        lines.join("\n")
-    } else {
-        "No localization matches".into()
+            ("message", Value::string(&message())),
+        ])),
     };
     Ok((text, ok))
 }

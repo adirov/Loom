@@ -111,8 +111,4 @@ enum LoomMaterialEdge {
         default: self = .template
         }
     }
-
-    static func masksLayer(_ backdrop: Value) -> Bool {
-        LoomMaterialEdge(backdrop) == .layer
-    }
 }

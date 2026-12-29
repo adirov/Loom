@@ -920,15 +920,15 @@ struct DetailCase {
             data.count(image.width)
             data.count(image.height)
             for p in image.texels { data.append(contentsOf: [p.x, p.y, p.z, p.w]) }
-            data.count(emitter.spec.blend == .additive ? 1 : 0)
-            data.count(emitter.spec.facing == nil ? 0 : 1)
-            if let n = emitter.spec.facing { data.vector(n) }
-            data.count(emitter.particles.count)
-            for instance in emitter.instances(emitter.particles.indices) {
-                data.vector(instance.place)
-                data.vector(instance.motion)
-                data.vector(instance.color)
-                data.vector(instance.extra)
+            data.count(emitter.additive ? 1 : 0)
+            data.count(emitter.facing == nil ? 0 : 1)
+            if let n = emitter.facing { data.vector(n) }
+            data.count(emitter.count)
+            for instance in emitter.instances() {
+                data.vector(instance.place.vector)
+                data.vector(instance.motion.vector)
+                data.vector(instance.color.vector)
+                data.vector(instance.extra.vector)
             }
         }
     }
@@ -990,19 +990,16 @@ func details() -> [Picture] {
             }
         }
         if mode == 3 {
-            var spec = EmitterSpec3D(nil)
-            spec.image = "spark"
-            spec.seed = UInt32(i + 1)
-            (spec.columns, spec.rows, spec.fps) = (2, 1, 3)
-            (spec.rate, spec.life, spec.velocity) = (21, SIMD2(1, 3), SIMD2(0.5, 2))
-            spec.area = F3(3, 1, 2)
-            spec.angle = SIMD2(-1, 1)
-            spec.size = SIMD2(0.12, 0.55)
-            spec.stretch = variable % 2 == 0 ? 0 : 0.47
-            spec.facing = variable % 3 == 0 ? simd_normalize(F3(0.7, 0.2, 1)) : nil
-            spec.blend = variable % 4 >= 2 ? .additive : .alpha
-            spec.color = random.word() | 0x8000_0000
-            let emitter = Emitter3D(spec)
+            let color = random.word() | 0x8000_0000
+            var spec: [String: Value] = [
+                "image": .string("spark"), "seed": .int(i + 1), "frames": .list([.int(2), .int(1)]), "fps": .int(3),
+                "rate": .int(21), "life": .list([.int(1), .int(3)]), "velocity": .list([.double(0.5), .int(2)]),
+                "area": .list([.int(3), .int(1), .int(2)]), "angle": .list([.double(-180 / Double(Float.pi)), .double(180 / Double(Float.pi))]),
+                "size": .list([.double(0.12), .double(0.55)]), "stretch": .double(variable % 2 == 0 ? 0 : 0.47),
+                "blend": .string(variable % 4 >= 2 ? "additive" : "alpha"), "color": .string(String(format: "#%08x", color.byteSwapped))
+            ]
+            if variable % 3 == 0 { spec["facing"] = .list([.double(0.7), .double(0.2), .int(1)]) }
+            let emitter = Emitter3D(.record(LoomRecord(spec)))
             emitter.advance(0.5, world: M3D.identity, budget: 16)
             let source = node()
             source.emitter = emitter

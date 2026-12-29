@@ -15,6 +15,8 @@ final class HostWebEngine {
             HostWebEngine.shared.handleEvent(kind, page, String(cString: text), generation: generation)
         }
     }
+    var sendCommand: (String) -> Bool = { loom_webkit_send($0) }
+    var closeSheet: (UInt32) -> Void = { loom_webkit_close($0) }
 
     var currentGeneration: UInt64 {
         lock.lock()
@@ -76,7 +78,14 @@ final class HostWebEngine {
         pages[id] = page
         lock.unlock()
         loom_webkit_open(id)
-        send("open", page: id, options)
+        if !send("open", page: id, options) {
+            lock.lock()
+            if pages[id] === page {
+                pages.removeValue(forKey: id)
+            }
+            lock.unlock()
+            closeSheet(id)
+        }
         return id
     }
 
@@ -86,7 +95,7 @@ final class HostWebEngine {
         lock.unlock()
         guard removed != nil else { return }
         send("close", page: page)
-        loom_webkit_close(page)
+        closeSheet(page)
     }
 
     @discardableResult
@@ -95,7 +104,7 @@ final class HostWebEngine {
         command["do"] = action
         command["page"] = Int(page)
         guard isRunning, JSONSerialization.isValidJSONObject(command), let data = try? JSONSerialization.data(withJSONObject: command) else { return false }
-        return loom_webkit_send(String(decoding: data, as: UTF8.self))
+        return sendCommand(String(decoding: data, as: UTF8.self))
     }
 
     func type(_ page: UInt32, flags: UInt32, name: String, text: String) {

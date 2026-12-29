@@ -128,9 +128,13 @@ final class ThemeWallpaperTests: OpenStageTestCase {
     }
 
     func testASplitShowsItsWallpaper() throws {
-        let split = LoomSplit(frame: CGRect(origin: .zero, size: size))
-        split.wallpaper = .gradient(colors, rotation: 0)
+        let split = LoomSplit(frame: CGRect(origin: .zero, size: size)), empty = try shot(split.view)
         split.wallpaperPhase = 3
-        XCTAssertEqual(try shot(split.view), try shot(view(.light, ", colors: \(list(4)), phase: 3")))
+        for count in [4, 2] {
+            split.wallpaper = .gradient(Array(colors.prefix(count)), rotation: 0)
+            XCTAssertEqual(try shot(split.view), try shot(view(.light, ", colors: \(list(count)), phase: 3")), "\(count) colors")
+        }
+        split.wallpaper = nil
+        XCTAssertEqual(try shot(split.view), empty)
     }
 }

@@ -12,12 +12,4 @@ public enum LoomButtonStatePlan {
     public static func skipsBackgroundForControl(isSlider: Bool, isProgress: Bool, isStepSlider: Bool) -> Bool {
         isSlider || isProgress || isStepSlider
     }
-
-    public static func isInteractiveTarget(isButton: Bool, hasOnTap: Bool) -> Bool {
-        isButton || hasOnTap
-    }
-
-    public static func shouldPrepareState(hasStateContent: Bool, layerHasState: Bool) -> Bool {
-        hasStateContent || layerHasState
-    }
 }

@@ -230,6 +230,7 @@ mod import_tests;
 mod meshopt_tests;
 mod skin;
 mod slerp;
-#[cfg(test)]
 mod testing;
+mod robot;
+pub use robot::robot;
 mod texture;

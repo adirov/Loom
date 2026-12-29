@@ -1,7 +1,8 @@
 //! `EditorDesignPalette` of `EditorWindowPortable.swift`.
 use std::collections::BTreeMap;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
 pub struct ColorValue {
     pub hex: u32,
     pub alpha: f64,
@@ -24,6 +25,16 @@ const fn pick(dark: bool, on_dark: ColorValue, on_light: ColorValue) -> ColorVal
 macro_rules! colors {
     ($($name:ident: $dark:expr, $light:expr;)*) => {
         $(pub const fn $name(dark: bool) -> ColorValue { pick(dark, $dark, $light) })*
+
+        #[repr(C)]
+        #[derive(Clone, Copy, Default)]
+        pub struct Palette {
+            $(pub $name: ColorValue,)*
+        }
+
+        pub fn palette(dark: bool) -> Palette {
+            Palette { $($name: $name(dark),)* }
+        }
     };
 }
 

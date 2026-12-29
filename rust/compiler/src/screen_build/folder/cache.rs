@@ -17,11 +17,11 @@ fn record<const N: usize>(fields: [(&str, Value); N]) -> Value {
 }
 
 impl Input {
-    fn value(&self) -> Value {
+    pub fn value(&self) -> Value {
         record([("path", self.path.as_str().into()), ("hash", self.hash.as_str().into()), ("size", self.size.into())])
     }
 
-    fn decode(value: &Value) -> Option<Self> {
+    pub fn decode(value: &Value) -> Option<Self> {
         let record = value.as_record()?;
         let Value::Int(size) = record.get("size")? else { return None };
         Some(Self {
@@ -143,7 +143,7 @@ impl CacheRecord {
     }
 }
 
-pub(super) fn prelude_inputs(identity: &str, prelude: Option<&Prelude>) -> (String, HashMap<String, Input>) {
+pub fn prelude_inputs(identity: &str, prelude: Option<&Prelude>) -> (String, HashMap<String, Input>) {
     let mut inputs = HashMap::new();
     let mut sections = prelude.into_iter().flat_map(Prelude::build_sections);
     let core = sections.next().map_or("", |(_, text)| text);

@@ -741,6 +741,62 @@ pub struct SyntaxScan {
 }
 
 impl SyntaxScan {
+    pub fn edited(
+        source: &str,
+        previous: Option<(&str, &[Token], &[(u64, u32)])>,
+    ) -> Option<(Vec<Token>, Vec<(u64, u32)>)> {
+        let mut start = 0;
+        let mut line = 1;
+        let mut offset = 0;
+        let mut points = Vec::new();
+        let mut tokens = Vec::new();
+        if let Some((old, prior, restarts)) = previous.filter(|p| !p.2.is_empty()) {
+            let common = old
+                .bytes()
+                .zip(source.bytes())
+                .take_while(|(a, b)| a == b)
+                .count();
+            let mut prefix = common;
+            while !source.is_char_boundary(prefix) {
+                prefix -= 1;
+            }
+            let units = source[..prefix].encode_utf16().count() as u64;
+            let n = restarts.partition_point(|p| p.0 <= units);
+            if n > 0 {
+                (offset, line) = restarts[n - 1];
+                let mut consumed = 0;
+                start = source
+                    .char_indices()
+                    .find_map(|(i, c)| {
+                        if consumed == offset {
+                            return Some(i);
+                        }
+                        consumed += c.len_utf16() as u64;
+                        None
+                    })
+                    .unwrap_or(source.len());
+                let count = prior.partition_point(|t| t.loc.offset < offset);
+                tokens.extend_from_slice(&prior[..count]);
+                points.extend_from_slice(&restarts[..n]);
+            }
+        }
+        let mut lexer = Lexer::new(&source[start..], offset, line);
+        lexer.last_restart = points.last().map(|p| p.0);
+        lexer.restart_points = Some(points);
+        let mut tail = lexer.tokens().ok()?;
+        if tokens.is_empty() {
+            tokens = tail;
+        } else {
+            tokens.append(&mut tail);
+        }
+        let points = if lexer.unclosed_comment.is_some() {
+            Vec::new()
+        } else {
+            lexer.restart_points?
+        };
+        Some((tokens, points))
+    }
+
     pub(crate) fn strict(source: &str, points: bool) -> (Self, Vec<Location>, Option<CompileError>) {
         let mut lexer = Lexer::new(source, 0, 1);
         lexer.restart_points = points.then(Vec::new);

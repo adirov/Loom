@@ -214,9 +214,9 @@ impl Film {
                 let frame = fast.frames.get(fast.index)?;
                 let payload = &fast.data[frame.offset..frame.offset + frame.len];
                 let canvas_w = self.size.width as usize;
+                let canvas_h = self.size.height as usize;
                 let (fx, fy, fw, fh) = (frame.x, frame.y, frame.width, frame.height);
-                let full_size =
-                    fx == 0 && fy == 0 && fw == canvas_w && fh == self.size.height as usize;
+                let full_size = fx == 0 && fy == 0 && fw == canvas_w && fh == canvas_h;
                 let direct = !frame.blend && full_size;
                 let decoded = if direct {
                     decode_anmf(payload, [fw, fh], &mut fast.canvas)
@@ -245,7 +245,7 @@ impl Film {
                 }
                 if let Some([px, py, pw, ph]) = fast.prev_dispose.take() {
                     if !direct {
-                        if full_size {
+                        if px == 0 && py == 0 && pw == canvas_w && ph == canvas_h {
                             fast.canvas.fill(0);
                         } else {
                             for row in py..py + ph {
@@ -813,5 +813,64 @@ mod tests {
         }
         let slow = frame(&mut rng, [1, 1], 500);
         assert!(animation(&file([1, 1], &vec![slow; MAX_FRAMES + 1], &mut rng)).is_none());
+    }
+
+    #[test]
+    fn partial_prev_dispose_before_full_blended_frame_preserves_canvas() {
+        let size = [6, 4];
+        let full_w = size[0];
+        let full_h = size[1];
+        let patch = [2, 2, 2, 2];
+
+        let make_frame = |x: usize, y: usize, w: usize, h: usize, pixel: [u8; 4], flags: u8| {
+            let pixels = pixel.repeat(w * h);
+            let data = encode(&pixels, w, h, ColorType::Rgba8, EncoderParams::default());
+            let place = [x / 2, y / 2, w - 1, h - 1, 40].map(short);
+            chunk(b"ANMF", &[place.as_flattened(), &[flags], &data].concat())
+        };
+
+        let frames = [
+            make_frame(0, 0, full_w, full_h, [0, 0, 255, 255], 2),
+            make_frame(patch[0], patch[1], patch[2], patch[3], [255, 0, 0, 255], 3),
+            make_frame(0, 0, full_w, full_h, [0, 255, 0, 128], 0),
+        ];
+
+        let header = [
+            &[2u8 | (1 << 4), 0, 0, 0][..],
+            [full_w - 1, full_h - 1].map(short).as_flattened(),
+        ]
+        .concat();
+        let mut body = [&b"WEBP"[..], &chunk(b"VP8X", &header)].concat();
+        body.extend(chunk(b"ANIM", &[0; 6]));
+        body.extend(frames.concat());
+        let data = chunk(b"RIFF", &body);
+
+        let mut fast = Film::new(&data).unwrap();
+        assert!(matches!(fast.decoder, Decoder::Fast(_)));
+
+        let blue = [0, 0, 255, 255];
+        let red = [255, 0, 0, 255];
+        let green = [0, 255, 0, 128];
+        let mut blended = blue;
+        blend_pixel(&mut blended, green);
+        assert_eq!(blended[3], 255);
+        assert!(blended[2] > 0);
+
+        let (_, frame0) = fast.read().unwrap();
+        let (_, frame1) = fast.read().unwrap();
+        let (_, frame2) = fast.read().unwrap();
+
+        for y in 0..full_h {
+            for x in 0..full_w {
+                let in_patch = (patch[0]..patch[0] + patch[2]).contains(&x)
+                    && (patch[1]..patch[1] + patch[3]).contains(&y);
+                let off = (y * full_w + x) * 4;
+                assert_eq!(&frame0[off..off + 4], &blue, "frame 0 ({x}, {y})");
+                let expected1 = if in_patch { red } else { blue };
+                assert_eq!(&frame1[off..off + 4], &expected1, "frame 1 ({x}, {y})");
+                let expected2 = if in_patch { green } else { blended };
+                assert_eq!(&frame2[off..off + 4], &expected2, "frame 2 ({x}, {y})");
+            }
+        }
     }
 }

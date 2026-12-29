@@ -291,6 +291,30 @@ impl<'a> PagePaint<'a> {
         drawing: &crate::drawing::Scene,
         include_held: bool,
         wanted: impl Fn(Kind) -> bool,
+        visit: impl FnMut(usize, Kind, DisplayLayer, crate::geometry::Affine, f64, bool, bool) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        self.walk_controls(layout, drawing, include_held, false, wanted, visit)
+    }
+
+    pub fn visit_texts(
+        &self,
+        layout: &PageLayout,
+        drawing: &crate::drawing::Scene,
+        mut visit: impl FnMut(DisplayLayer, crate::geometry::Affine, f64),
+    ) -> Result<(), Error> {
+        self.walk_controls(layout, drawing, false, true, |kind| kind == Kind::Text, |_, _, layer, transform, opacity, _, _| {
+            visit(layer, transform, opacity);
+            Ok(())
+        })
+    }
+
+    fn walk_controls(
+        &self,
+        layout: &PageLayout,
+        drawing: &crate::drawing::Scene,
+        include_held: bool,
+        texts: bool,
+        wanted: impl Fn(Kind) -> bool,
         mut visit: impl FnMut(usize, Kind, DisplayLayer, crate::geometry::Affine, f64, bool, bool) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let mut transform = crate::geometry::Affine::IDENTITY;
@@ -315,6 +339,9 @@ impl<'a> PagePaint<'a> {
                     if wanted(Kind::Image) && self.instances.get(command.instance as usize).is_some_and(|item| item.kind == Kind::Image as u8) =>
                 {
                     crate::drawing::Step::Control { kind: Kind::Image, frame }
+                }
+                crate::drawing::Step::Content(crate::runtime::Op::Text { frame, .. }) if texts => {
+                    crate::drawing::Step::Control { kind: Kind::Text, frame }
                 }
                 step => step,
             };

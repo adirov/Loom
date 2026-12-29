@@ -1,4 +1,5 @@
 mod editor;
+pub use editor::token_values;
 mod fixtures;
 use crate::{
     CompileError, Compiled, DocumentFunction, ModuleSource, Options, Prelude, Record, SourceMap, SourceSite,
@@ -112,7 +113,7 @@ fn encode(value: &Value) -> Vec<u8> {
     text.into_bytes()
 }
 
-fn module(ask: Ask, path: &str, importer: Option<&str>) -> Result<(ModuleSource, Option<Vec<u8>>), String> {
+pub fn module(ask: Ask, path: &str, importer: Option<&str>) -> Result<(ModuleSource, Option<Vec<u8>>), String> {
     let input = record([("path", path.into()), ("importer", optional(importer))]);
     let failure = || format!("cannot resolve {path}");
     let mut bytes = ask(1, encode(&input)).ok_or_else(failure)?;
@@ -131,7 +132,7 @@ thread_local! {
     static PRELUDES: RefCell<Vec<(String, Rc<Prelude>)>> = const { RefCell::new(Vec::new()) };
 }
 
-fn prelude(source: &str) -> Result<Rc<Prelude>, CompileError> {
+pub fn prelude(source: &str) -> Result<Rc<Prelude>, CompileError> {
     PRELUDES.with_borrow_mut(|cache| {
         if let Some(i) = cache.iter().position(|(text, _)| text == source) {
             let item = cache.remove(i);
@@ -150,7 +151,7 @@ fn prelude(source: &str) -> Result<Rc<Prelude>, CompileError> {
     })
 }
 
-fn libraries(data: Option<&Value>) -> Result<Libraries, CompileError> {
+pub fn libraries(data: Option<&Value>) -> Result<Libraries, CompileError> {
     let Some(data) = data else { return Ok(Libraries::standard()) };
     let mut out = Libraries::default();
     for item in data.as_list().ok_or_else(|| CompileError::new("invalid libraries", 1, 1))? {

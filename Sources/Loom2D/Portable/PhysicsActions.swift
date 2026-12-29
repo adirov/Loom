@@ -155,13 +155,11 @@ extension LoomPhysicsSimulation {
         guard ["p2d.input", "p2d.velocity", "p2d.push"].contains(name) else { return false }
         guard let i = args.first?.asString.flatMap({ body(named: $0) }).flatMap({ game.controllerIndex(bodies[$0].id) }) else { return name == "p2d.input" }
         if name == "p2d.input" {
-            game.controllers[i].input = LoomPlatformerInput(move: max(-1, min(1, args.finiteFloat(at: 1) ?? 0)), jump: args.count > 2 && args[2].isTruthy, down: args.count > 3 && args[3].isTruthy)
+            game.controllers[i].input = LoomPlatformerInput(move: args.finiteFloat(at: 1) ?? 0, jump: args.count > 2 && args[2].isTruthy, down: args.count > 3 && args[3].isTruthy)
             world.wake(game.controllers[i].body)
         } else {
             guard let x = args.finiteFloat(at: 1), let y = args.finiteFloat(at: 2) else { return false }
-            let v = V2(max(-20_000, min(20_000, x)), max(-20_000, min(20_000, y))) / config.scale
-            game.controllers[i].state.velocity = name == "p2d.push" ? game.controllers[i].state.velocity + v : v
-            if game.controllers[i].state.velocity.y < 0 { game.controllers[i].state.grounded = false }
+            game.controllers[i].velocity(x, y, scale: config.scale, add: name == "p2d.push")
         }
         startIfNeeded()
         return true

@@ -49,7 +49,7 @@ final class OutdatedRowsTests: XCTestCase {
         let (view, window, scroll, list) = try make()
         defer { window.close() }
         let before = rows(list), away = far(list, scroll, view), offset = scroll.scrollOffset.y, height = list.rowOffsets.last
-        XCTAssertGreaterThanOrEqual(away.count, OutdatedRows.minimum)
+        XCTAssertGreaterThanOrEqual(away.count, 8)
         view.runtime.set("query", .string("b"))
         view.updateNow()
         let after = rows(list)
@@ -77,7 +77,7 @@ final class OutdatedRowsTests: XCTestCase {
         let (view, window, scroll, list) = try make("Rect().frame(width: 10 + other, height: 10)", text: "row \\(n)")
         defer { window.close() }
         let away = far(list, scroll, view)
-        XCTAssertGreaterThanOrEqual(away.count, OutdatedRows.minimum)
+        XCTAssertGreaterThanOrEqual(away.count, 8)
         view.runtime.set("other", .int(4))
         view.updateNow()
         XCTAssertTrue(away.isSubset(of: rows(list).keys))
@@ -88,7 +88,7 @@ final class OutdatedRowsTests: XCTestCase {
             let (view, window, scroll, list) = try make(extra, modifier: modifier)
             defer { window.close() }
             let away = far(list, scroll, view)
-            XCTAssertGreaterThanOrEqual(away.count, OutdatedRows.minimum)
+            XCTAssertGreaterThanOrEqual(away.count, 8)
             view.runtime.set("query", .string("b"))
             view.updateNow()
             XCTAssertTrue(away.isSubset(of: rows(list).keys), extra + modifier)

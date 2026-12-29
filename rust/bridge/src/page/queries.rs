@@ -268,10 +268,15 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         }
         return Some(w.0);
     }
-    if let [Input::Text("advanceScrolls"), now, Input::Bool(reduces_motion)] = *request {
+    if let [Input::Text("advanceScrolls"), now, Input::Bool(reduces_motion), ref owner] = *request {
         let time = number(now).filter(|t| t.is_finite())?;
-        let moves = live.page.advance_host_scrolls(&mut live.metrics, time, reduces_motion).ok()?;
-        return Some(vec![u8::from(moves)]);
+        let owner = match owner {
+            Input::Int(id) => Some(loom_runtime::identity::InstanceId(*id as u64)),
+            Input::Null => None,
+            _ => return None,
+        };
+        let (moves, jumped) = live.page.advance_host_scrolls(&mut live.metrics, time, reduces_motion, owner).ok()?;
+        return Some(vec![u8::from(moves), u8::from(jumped)]);
     }
     if let [Input::Text("scrollFlight"), Input::Int(owner), ref rest @ ..] = *request {
         let id = loom_runtime::identity::InstanceId(owner as u64);
@@ -2046,8 +2051,22 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         }
         [Input::Text("pointer"), x, y, Input::Bool(buttons)] => {
             let point = Point { x: number(x)?, y: number(y)? };
-            w.byte(page.host_shapes_pointer(point).ok()?.into())?;
-            w.u32(page.cursor_kind_at(point, buttons).ok()?.unwrap_or(u32::MAX))?;
+            let (_, hit) = live.pointer_target(point, false, false)?;
+            let text = hit.as_ref().and_then(super::text_hit::TextHit::cursor);
+            let action = hit.as_ref().and_then(super::text_hit::TextHit::action);
+            let previous = live.page.hovered_text_action();
+            let changed = action.map_or(previous.is_some(), |a| !a.is_same(previous));
+            let cursor = match text {
+                Some(name) => Some(loom_runtime::controls::hover::cursor_kind(name)),
+                None => live.page.cursor_kind_at(point, buttons).ok()?,
+            };
+            let (look, tooltip) = live.page.pointer_look(point).ok()?;
+            w.byte(u8::from(!look.held && (look.changed || changed)) | (u8::from(text.is_some()) << 1))?;
+            w.u32(cursor.unwrap_or(u32::MAX))?;
+            for id in [look.color, look.content, look.tooltip.map(|t| t.0)] {
+                w.u64(id.map_or(u64::MAX, |id| id.0))?;
+            }
+            w.string(tooltip)?;
         }
         [Input::Text(kind @ ("textTarget" | "selectableTarget" | "markupTarget")), ref args @ ..] => {
             let (at, point) = match args {
@@ -4405,6 +4424,64 @@ ScrollView { List { for i in range(100) key i { SearchField("Name", text: $query
         assert_eq!(f64::from_le_bytes(tail[8..].try_into().unwrap()), 10.0);
         assert!(crate::free(id));
     }
+}
+
+#[test]
+fn resting_pointer_uses_the_presented_row_without_opening_another() {
+    use super::{Output, motion_tests, request_scroll, step, with_page_snapshot};
+    use loom_runtime::layout::request::{Aim, ScrollRequest};
+    let id = motion_tests::test_page(r#"ScrollView {
+        List(spacing: 0) {
+            for i in range(10000) key i {
+                Rect().frame(height: 30).fillWidth().tooltip(str(i)).hoverColor(.red).cursor("pointingHand")
+            }
+        }
+    }.fillWidth().fillHeight().id("feed")"#);
+    let read = |y| query(id, &[Input::Text("pointer"), Input::Int(40), Input::Int(y), Input::Bool(true)]).unwrap();
+    let visible = || with_page_snapshot(id, |s| {
+        let mounted = s.session.instances().iter().map(|i| i.identity.0).collect::<Vec<_>>();
+        (s.revision, mounted, s.session.evaluations(), s.session.row_updates())
+    }).unwrap();
+    let mut last = None;
+    for row in [0, 1, 19, 801, 9021] {
+        if row != 0 {
+            request_scroll(id, ScrollRequest { id: "feed".into(), aim: Aim::Offset(30. * row as f64), animated: false }, None, true).unwrap();
+            assert_eq!(step(id, Some(&motion_tests::packet(None, None)), Output::Advance).state, crate::DONE);
+        }
+        let before = visible();
+        assert!(before.1.len() < 200);
+        let answer = read(45);
+        let identity = u64::from_le_bytes(answer[5..13].try_into().unwrap());
+        assert_ne!(last, Some(identity));
+        last = Some(identity);
+        assert!(before.1.contains(&identity));
+        assert_eq!(&answer[5..13], &answer[21..29]);
+        assert_eq!(&answer[33..], (row + 1).to_string().as_bytes());
+        assert_eq!(u32::from_le_bytes(answer[1..5].try_into().unwrap()), loom_runtime::controls::hover::cursor_kind("pointingHand"));
+        assert_eq!(read(45), answer);
+        assert_eq!(&read(-1)[5..29], &[255; 24]);
+        assert_eq!(visible(), before);
+    }
+    assert!(crate::free(id));
+}
+
+#[test]
+fn a_press_keeps_the_next_row_from_lighting_or_showing_a_tip() {
+    use super::motion_tests;
+    let id = motion_tests::test_page(r#"VStack(spacing: 0) {
+        Rect().frame(height: 60).fillWidth().hoverColor(.red).tooltip("new")
+        Rect().fillHeight().fillWidth().onTap {}
+    }.fillWidth().fillHeight()"#);
+    let look = || query(id, &[Input::Text("pointer"), Input::Int(30), Input::Int(20), Input::Bool(false)]).unwrap();
+    assert_eq!(&look()[33..], b"new");
+    motion_tests::touch(id, 0.1, true);
+    let answer = look();
+    assert_eq!(answer[0], 0);
+    assert_eq!(&answer[5..29], &[255; 24]);
+    assert!(answer[33..].is_empty());
+    motion_tests::touch(id, 0.2, false);
+    assert_eq!(&look()[33..], b"new");
+    assert!(crate::free(id));
 }
 
 #[test]

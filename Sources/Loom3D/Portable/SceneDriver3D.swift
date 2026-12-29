@@ -134,7 +134,7 @@ public final class SceneDriver3D {
     private var animatingSprites: Bool {
         !sprites.isEmpty && scene.emitterNodes.contains { node in
             guard node.shown, let emitter = node.emitter, emitter.isActive else { return false }
-            return sprites[emitter.spec.image] != nil
+            return sprites[emitter.image] != nil
         }
     }
 
@@ -321,8 +321,8 @@ public final class SceneDriver3D {
             return image
         }
         for node in scene.emitterNodes where node.shown {
-            guard let emitter = node.emitter, emitter.isActive || !emitter.particles.isEmpty else { continue }
-            _ = load(emitter.spec.image)
+            guard let emitter = node.emitter, emitter.isActive || emitter.count > 0 else { continue }
+            _ = load(emitter.image)
         }
         if view.linear {
             for node in scene.nodes where node.shown {

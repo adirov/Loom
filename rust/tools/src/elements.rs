@@ -208,30 +208,35 @@ pub fn compare(before: &[Value], after: &[Value], points: f64, color: i64, limit
     Value::list(result)
 }
 
-pub fn command(args: &[String]) -> Result<String, String> {
-    let parsed = Arguments::parse("diff", args, &["--repo", "--points", "--color"], &[])?;
-    parsed.require("diff", 2..=2)?;
-    let points = parse_double(parsed.values.get("--points").copied().unwrap_or("0"))
+pub fn diff_files(before: &Path, after: &Path, points: &str, color: &str) -> Result<Value, String> {
+    let points = parse_double(points)
         .filter(|n| n.is_finite() && *n >= 0.)
         .ok_or("--points takes a finite nonnegative number")?;
-    let color = parsed
-        .values
-        .get("--color")
-        .copied()
-        .unwrap_or("0")
+    let color = color
         .parse::<i64>()
         .ok()
         .filter(|n| *n >= 0)
         .ok_or("--color takes a nonnegative integer")?;
-    let a = read(Path::new(parsed.words[0]))?;
-    let b = read(Path::new(parsed.words[1]))?;
-    let changes = compare(
+    let a = read(before)?;
+    let b = read(after)?;
+    Ok(compare(
         a.as_list().unwrap(),
         b.as_list().unwrap(),
         points,
         color,
         80,
-    );
+    ))
+}
+
+pub fn command(args: &[String]) -> Result<String, String> {
+    let parsed = Arguments::parse("diff", args, &["--repo", "--points", "--color"], &[])?;
+    parsed.require("diff", 2..=2)?;
+    let changes = diff_files(
+        Path::new(parsed.words[0]),
+        Path::new(parsed.words[1]),
+        parsed.values.get("--points").copied().unwrap_or("0"),
+        parsed.values.get("--color").copied().unwrap_or("0"),
+    )?;
     Ok(if parsed.json {
         encode(&object([("changes", changes), ("ok", Value::Bool(true))]))
     } else {

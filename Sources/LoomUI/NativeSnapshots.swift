@@ -88,7 +88,7 @@ extension LoomView {
         var active = false
         var playing = false
         for id in request.ids {
-            guard let element = element(id: id), LoomSnapshotRequest.allows(element, for: media),
+            guard let element = element(id: id), LoomElementTexture.permits(element, for: media),
                   runtime.pageSession?.handle?.observe([.string("captureAllowed"), .string(id), .bool(true)])?.firstFlag == true,
                   let layer = attachmentLayer(id: id) else { continue }
             let frame = rect(of: element)

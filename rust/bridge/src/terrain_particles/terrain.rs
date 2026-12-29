@@ -1,3 +1,5 @@
+use super::rig::{LoomRigQuaternion, LoomRigVector};
+use loom_render::scene_pictures::Terrain;
 use loom_terrain_particles::Mesh;
 use loom_terrain_particles::terrain::{
     Brush, ColorStop, Grid, GridParams, MAX_CELLS, MAX_COLOR_STOPS, Noise, sculpt_changes,
@@ -121,6 +123,49 @@ impl From<TileEntry> for LoomTerrainEntry {
     }
 }
 
+impl From<LoomTerrainNoise> for Noise {
+    fn from(value: LoomTerrainNoise) -> Self {
+        Self {
+            seed: value.seed,
+            amplitude: value.amplitude,
+            scale: value.scale,
+            octaves: value.octaves as usize,
+        }
+    }
+}
+
+pub fn height(noise: LoomTerrainNoise, x: f32, z: f32) -> f32 {
+    Noise::from(noise).height(x, z).unwrap_or_default()
+}
+
+#[inline(always)]
+pub fn contact(
+    grid: LoomTerrainGrid,
+    heights: &[f32],
+    origin: LoomRigVector,
+    direction: Option<LoomRigVector>,
+) -> Option<LoomRigQuaternion> {
+    if grid.blocks > 1 {
+        return None;
+    }
+    let terrain = Terrain::borrow_samples(grid.params(&[]), heights).ok()?;
+    let (distance, [x, y, z]) = match direction {
+        Some(d) => terrain.ray(origin.into(), d.into()),
+        None => terrain.surface(origin.x, origin.z),
+    }?;
+    Some([x, y, z, distance].into())
+}
+
+pub fn color(
+    grid: LoomTerrainGrid,
+    stops: &[LoomTerrainStop],
+    heights: &[f32],
+    height: f32,
+    up: f32,
+) -> Option<u32> {
+    Some(grid.borrow(stops, heights)?.color(height, up))
+}
+
 pub(crate) fn make_heights(
     noise: LoomTerrainNoise,
     width: u32,
@@ -128,12 +173,7 @@ pub(crate) fn make_heights(
     cell: f32,
     output: &mut [f32],
 ) -> bool {
-    let noise = Noise {
-        seed: noise.seed,
-        amplitude: noise.amplitude,
-        scale: noise.scale,
-        octaves: noise.octaves as usize,
-    };
+    let noise = Noise::from(noise);
     let (width, depth) = (width as usize, depth as usize);
     if output.len() <= PARALLEL_SAMPLES {
         return noise.heights(width, depth, cell, output).is_ok();
@@ -365,6 +405,23 @@ mod tests {
             has_steep: 0,
             steep: 0,
         }
+    }
+
+    #[test]
+    fn contacts_read_only_the_samples_on_the_path() {
+        let grid = input(2, 2, false);
+        let mut heights = [1.; 9];
+        let origin = LoomRigVector::from([0., 7., 0.]);
+        let down = LoomRigVector::from([0., -1., 0.]);
+        heights[0] = f32::NAN;
+        assert!(contact(grid, &heights[..8], origin, Some(down)).is_none());
+        let hit = contact(grid, &heights, origin, Some(down)).unwrap();
+        assert_eq!([hit.x, hit.y, hit.z, hit.w], [0., 1., 0., 6.]);
+        let hit = contact(grid, &heights, origin, None).unwrap();
+        assert_eq!([hit.x, hit.y, hit.z, hit.w], [0., 1., 0., 1.]);
+        heights[4] = f32::INFINITY;
+        assert!(contact(grid, &heights, origin, Some(down)).is_none());
+        assert!(contact(grid, &heights, origin, None).is_none());
     }
 
     fn assert_entry(actual: LoomTerrainEntry, expected: TileEntry, length: usize, packed: bool) {

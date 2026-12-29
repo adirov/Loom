@@ -634,6 +634,9 @@ pub(super) fn draw(
                     range.into_iter().try_for_each(|at| {
                         let _clip = clipped(at);
                         let mut image = images[at];
+                        if image.handle == 0 && image.tint.is_none() {
+                            return Ok(());
+                        }
                         if let Some(t) = exact {
                             if !t.straight() {
                                 return Err(Error::Effect);

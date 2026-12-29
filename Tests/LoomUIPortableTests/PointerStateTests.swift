@@ -22,7 +22,6 @@ final class PointerStateTests: XCTestCase {
         XCTAssertEqual(state.pitch, 2, accuracy: 1e-9)
         XCTAssertEqual(state.yaw, 3, accuracy: 1e-9)
 
-        XCTAssertEqual(LoomPointerHostPlan.untrustedMaxFPS, 30)
         XCTAssertTrue(LoomPointerTransformsPlan.shouldClearBackground(hadColors: true, hasColors: false))
         XCTAssertFalse(LoomPointerTransformsPlan.shouldClearBackground(hadColors: true, hasColors: true))
     }

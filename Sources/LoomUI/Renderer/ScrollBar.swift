@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 
@@ -57,20 +58,15 @@ final class ScrollBar {
     func press(at p: CGPoint, jumps: Bool, in screen: Screen) -> (element: Element, offset: CGFloat)? {
         release()
         guard let (e, track, at) = target(at: p, in: screen) else { return nil }
-        let knob = track.knob
+        let step = loom_bar_down(track.indicator(nil), at.y, 0, screen.painter.scale, jumps, e.pageDistance)
         (isPressed, pointer) = (true, p)
-        switch LoomScrollerPress(at: at.y, knob: knob.minY, length: knob.height, jumps: jumps, page: e.pageDistance) {
-        case let .holds(fraction, moves):
-            (held, grab) = (e, fraction)
-            return (e, moves ? track.offset(at: at.y, grab: fraction) : e.scrollOffset.y)
-        case let .pages(distance):
-            return (e, e.clampedScrollOffset(e.scrollOffset.y + distance))
-        }
+        if step.holds { (held, grab) = (e, step.grab) }
+        return (e, step.scroll ? e.clampedScrollOffset(step.offset) : e.scrollOffset.y)
     }
 
-    func offset(at y: CGFloat) -> CGFloat? {
+    func offset(at y: CGFloat, scale: CGFloat) -> CGFloat? {
         guard let held, let track = Track(held) else { return nil }
-        let offset = track.offset(at: y, grab: grab)
+        let offset = CGFloat(loom_bar_drag(track.indicator(nil), y, 0, scale, grab))
         return abs(offset - held.scrollOffset.y) > 0.01 ? offset : nil
     }
 

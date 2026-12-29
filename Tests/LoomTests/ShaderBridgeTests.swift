@@ -93,6 +93,28 @@ final class ShaderBridgeTests: XCTestCase {
         XCTAssertEqual(layer.allocatedPixels, 0)
     }
 
+    func testAtlasUsesBgraFilteringAndPremultipliedTint() {
+        var quad: [Float] = [0.5, 0.5, 1, 1, 1, 0, 1, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0]
+        let texture: [UInt8] = [0, 0, 255, 255, 255, 0, 0, 255]
+        let work = LoomShaderMachine.workload(quad, width: 1, height: 1, size: SIMD2(1, 1))
+        XCTAssertEqual(work.count, 1)
+        XCTAssertEqual(work.boxes, 1)
+        XCTAssertEqual(work.covered, 1)
+        func paint(_ linear: Bool, _ ink: [SIMD4<Float>] = []) -> [UInt8] {
+            var color = [SIMD4<Float>.zero]
+            XCTAssertTrue(LoomShaderMachine.drawRecords(quad, fragment: nil, width: 1, size: SIMD2(1, 1), arguments: ink, time: 0,
+                                                        texture: texture, columns: 2, linear: linear, into: &color))
+            return LoomShaderMachine.bgra(color)
+        }
+        XCTAssertEqual(paint(false), [255, 0, 0, 255])
+        XCTAssertEqual(paint(true), [128, 0, 128, 255])
+        quad[6] = 0.5
+        XCTAssertEqual(paint(true, [SIMD4(0, 1, 0, 0.5)]), [0, 64, 0, 64])
+        quad[5] = .nan
+        XCTAssertEqual(paint(true), [0, 0, 0, 0])
+        XCTAssertEqual(LoomShaderMachine.bgra([SIMD4(1, 0, 0, 0.5)], covers: false), [0, 0, 255, 128])
+    }
+
     func testPackedInstancesUseTheirCellAndBlendInOrder() throws {
         let source = "LOOM_INSTANCE(s) { return half4(instance.cellUV, instance.index, 0.5); }"
         let m = try LoomShaderMachine(LoomShaderLanguage.compile(source, name: "s"))

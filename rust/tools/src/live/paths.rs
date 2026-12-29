@@ -1,5 +1,6 @@
 //! The few `URL` path operations the live registry uses, on plain `/`-separated strings.
 
+use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 /// A real path in the form Swift's `URL.path` has on Windows: no `\\?\` verbatim prefix, `\\?\UNC\server\share`
@@ -115,5 +116,29 @@ mod tests {
         assert_eq!(windows_form(r"C:\Loom/a\b.loom"), "C:/Loom/a/b.loom");
         assert_eq!(windows_form("/Users/me/Loom"), "/Users/me/Loom");
         assert_eq!(windows_form(""), "");
+    }
+}
+
+pub(super) fn hidden(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name.to_string_lossy().starts_with('.'))
+}
+
+pub(super) fn enumerate(directory: &Path, visit: &mut dyn FnMut(&Path, bool)) {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return;
+    };
+    let mut entries: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| !hidden(path))
+        .collect();
+    entries.sort();
+    for entry in entries {
+        let is_directory = fs::symlink_metadata(&entry).is_ok_and(|info| info.is_dir());
+        visit(&entry, is_directory);
+        if is_directory {
+            enumerate(&entry, visit);
+        }
     }
 }

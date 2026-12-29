@@ -1,3 +1,5 @@
+import CLoomBridge
+import LoomBridge
 import Foundation
 import LoomCompiler
 import LoomCore
@@ -8,18 +10,8 @@ public final class LoomMockSession {
 
     @_spi(LoomDesktop) public typealias Call = (name: String, arguments: [Value], answer: Value?, kind: String)
 
-    private struct Delivery {
-        let due: Double
-        let order: UInt64
-        let run: () -> Void
-        let timer: TimerHandle?
-
-        func precedes(_ other: Delivery) -> Bool {
-            due < other.due || (due == other.due && order < other.order)
-        }
-    }
-
     private final class TimerHandle {
+        var token: UInt64 = 0
         var cancelled = false
     }
 
@@ -30,9 +22,8 @@ public final class LoomMockSession {
 
     private(set) var calls: [Call] = []
     private(set) var errors: [String] = []
-    private var cursors: [String: Int] = [:]
-    private var pending: [Delivery] = []
-    private var nextOrder: UInt64 = 0
+    private lazy var clock = try? LoomBridgeObject(loom_mock_open())
+    private var pending: [UInt64: () -> Void] = [:]
     private(set) var time: Double = 0
     private var automatic = false
     private let recordCalls: Bool
@@ -43,9 +34,12 @@ public final class LoomMockSession {
 
     func startLiveDelivery() {
         automatic = true
-        let deliveries = pending.sorted { $0.order < $1.order }
-        pending.removeAll()
-        for delivery in deliveries { schedule(max(0, delivery.due - time), delivery.run) }
+        guard let clock else { return }
+        while !pending.isEmpty {
+            let next = loom_mock_live(clock.id)
+            guard let work = pending.removeValue(forKey: next.token) else { break }
+            schedule(max(0, next.time - time), work)
+        }
     }
 
     @_spi(LoomDesktop) public func libraries(_ registry: LoomLibraries, document: Document, responses: [String: Value]) -> LoomLibraries {
@@ -140,15 +134,14 @@ public final class LoomMockSession {
         defer { record(name, kind, arguments, answer: selected) }
         guard var value = script else { missing?(name); return nil }
         if case let .record(record) = value, let sequence = record["sequence"] {
-            let index = cursors[name, default: 0]
-            guard let replies = sequence.asList, index < replies.count else {
-                if delivery != nil { return sequence.asList?.last.map(Self.parse) }
-                errors.append("\(name): mock responses exhausted at call \(index + 1)")
+            let replies = sequence.asList ?? []
+            let next = clock.map { loom_mock_pick($0.id, name, name.utf8.count, replies.count, delivery == nil ? 0 : 1) } ?? 0
+            guard next > 0 else {
+                if delivery == nil { errors.append("\(name): mock responses exhausted at call \(replies.count + 1)") }
                 return nil
             }
-            value = replies[index]
+            value = replies[next - 1]
             selected = value
-            cursors[name] = index + 1
         } else if let table = value.fixtureFields?["byArgument"]?.fixtureFields {
             selected = table[arguments.first?.text ?? ""]
             return selected.map(Self.parse)
@@ -173,7 +166,7 @@ public final class LoomMockSession {
 
     private func delay(_ value: Value?, _ name: String) -> Double? {
         let delay = value.map { $0.asDouble ?? .nan } ?? 0
-        guard (0...3_600_000).contains(delay) else {
+        guard loom_mock_end(0, delay).isFinite else {
             errors.append("\(name): delayMs is out of range")
             return nil
         }
@@ -197,8 +190,9 @@ public final class LoomMockSession {
         armTimer(handle, interval: (seconds * 1e9).rounded() / 1e6, repeats: kind == .every, fire: fire)
         return { [weak self] in
             handle.cancelled = true
-            if let self, let index = self.pending.firstIndex(where: { $0.timer === handle }) {
-                _ = self.removeDelivery(at: index)
+            if let self, let clock = self.clock {
+                loom_mock_cancel(clock.id, handle.token)
+                self.pending[handle.token] = nil
             }
         }
     }
@@ -217,51 +211,25 @@ public final class LoomMockSession {
     }
 
     private func enqueue(_ delay: Double, timer: TimerHandle? = nil, run: @escaping () -> Void) {
-        pending.append(Delivery(due: time + delay, order: nextOrder, run: run, timer: timer))
-        nextOrder += 1
-        siftUp(from: pending.count - 1)
-    }
-
-    private func siftUp(from index: Int) {
-        var index = index
-        while index > 0 {
-            let parent = (index - 1) / 2
-            guard pending[index].precedes(pending[parent]) else { return }
-            pending.swapAt(index, parent)
-            index = parent
-        }
-    }
-
-    private func removeDelivery(at index: Int) -> Delivery {
-        pending.swapAt(index, pending.count - 1)
-        let removed = pending.removeLast()
-        guard index < pending.count else { return removed }
-        if index > 0, pending[index].precedes(pending[(index - 1) / 2]) {
-            siftUp(from: index)
-            return removed
-        }
-        var parent = index
-        while parent < pending.count / 2 {
-            let left = parent * 2 + 1
-            let right = left + 1
-            let child = right < pending.count && pending[right].precedes(pending[left]) ? right : left
-            guard pending[child].precedes(pending[parent]) else { break }
-            pending.swapAt(parent, child)
-            parent = child
-        }
-        return removed
+        guard let clock else { return }
+        let token = loom_mock_schedule(clock.id, time + delay)
+        pending[token] = run
+        timer?.token = token
     }
 
     func advance(_ milliseconds: Double, settle: () -> Void) throws {
-        guard (0...3_600_000).contains(milliseconds) else { throw LoomToolError("advance requires milliseconds between 0 and 3600000") }
-        let end = time + milliseconds
-        var remaining = 10_000
-        while let next = pending.first, next.due <= end {
-            guard remaining > 0 else { throw LoomToolError("mock delivery limit exceeded: more than 10000 replies and timer firings in one advance; advance in smaller steps or slow the every(…) timer") }
-            remaining -= 1
-            let delivery = removeDelivery(at: 0)
-            time = delivery.due
-            delivery.run()
+        let end = loom_mock_end(time, milliseconds)
+        guard end.isFinite else { throw LoomToolError("advance requires milliseconds between 0 and 3600000") }
+        var delivered = 0
+        while !pending.isEmpty, let clock {
+            let next = loom_mock_next(clock.id, end, delivered)
+            if next.token == 0 { break }
+            guard let run = pending.removeValue(forKey: next.token) else {
+                throw LoomToolError("mock delivery limit exceeded: more than 10000 replies and timer firings in one advance; advance in smaller steps or slow the every(…) timer")
+            }
+            delivered += 1
+            time = next.time
+            run()
             settle()
         }
         time = end

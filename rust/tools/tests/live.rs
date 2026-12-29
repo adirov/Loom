@@ -1,5 +1,4 @@
 #![forbid(unsafe_code)]
-//! `Tests/LoomToolsPortableTests/LiveChangePortableTests.swift`, test for test.
 
 mod support;
 
@@ -291,7 +290,7 @@ fn recompiles_sources_and_dependents_or_everything_known() {
 
 mod registry {
     use super::support::Folder;
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::fs;
     use std::path::Path;
     use std::rc::Rc;
@@ -351,6 +350,22 @@ mod registry {
             .join(format!("packages/App/Sources/App/{id}.loom"))
             .to_string_lossy()
             .into_owned()
+    }
+
+    #[test]
+    fn checkout_index_omits_shared_prelude_and_ambiguous_ids() {
+        let root = checkout();
+        for id in ["core", "screen", "shared", "screen.mock", "screen.test"] {
+            fs::write(screen(&root, id), "").unwrap();
+        }
+        fs::create_dir_all(root.join("packages/Other/Sources")).unwrap();
+        fs::write(root.join("packages/Other/Sources/shared.loom"), "").unwrap();
+        let rules = loom_tools::live::LiveRules {
+            prelude_path: Some(screen(&root, "core")),
+            ..Default::default()
+        };
+        let paths = rules.index_sources(&root);
+        assert_eq!(paths.keys().map(String::as_str).collect::<Vec<_>>(), ["screen"]);
     }
 
     fn start(root: &Path) -> (LiveRegistry<Script>, Script) {
@@ -423,6 +438,65 @@ mod registry {
         fs::write(&module, "m2").unwrap();
         deliver(&mut registry, &[module], false);
         assert_eq!(registry.compilations("home"), 2);
+    }
+
+    #[test]
+    fn polling_imports_does_not_compile_the_directory_as_screens() {
+        let root = checkout();
+        let module = screen(&root, "parts");
+        let later = screen(&root, "later");
+        fs::write(screen(&root, "home"), "import ./parts.loom").unwrap();
+        fs::write(&module, "one").unwrap();
+        fs::write(&later, "old").unwrap();
+        let (mut registry, _) = start(&root);
+        registry.register("home", &root.join("bundle.loom"));
+        registry.poll(Duration::ZERO);
+        registry.run_due(Duration::from_secs(1));
+        assert_eq!(registry.compilations("home"), 1);
+        assert_eq!(registry.compilations("parts"), 0);
+        assert_eq!(registry.compilations("later"), 0);
+
+        fs::write(&module, "updated").unwrap();
+        fs::write(&later, "newer").unwrap();
+        registry.poll(Duration::from_secs(2));
+        registry.run_due(Duration::from_secs(3));
+        assert_eq!(registry.compilations("home"), 2);
+        assert_eq!(registry.compilations("parts"), 0);
+        assert_eq!(registry.compilations("later"), 0);
+        registry.register("later", &root.join("later.loom"));
+        let opened = registry.revisions.snapshot("later").unwrap();
+        assert_eq!(opened.compiled.as_deref(), Some(&b"newer"[..]));
+    }
+
+    #[test]
+    fn source_observers_get_the_edit_without_requesting_a_document() {
+        let root = checkout();
+        let file = screen(&root, "preview");
+        fs::write(&file, "first").unwrap();
+        let (mut registry, _) = start(&root);
+        let edits = Rc::new(Cell::new(0));
+        let out = edits.clone();
+        let _source = registry.observe_source("preview", move || out.set(out.get() + 1));
+        let paths = std::slice::from_ref(&file);
+        deliver(&mut registry, paths, false);
+        assert_eq!(edits.get(), 1);
+        assert_eq!(registry.compilations("preview"), 0);
+
+        let screen = registry.revisions.subscribe("preview", || {});
+        fs::write(&file, "second").unwrap();
+        deliver(&mut registry, paths, false);
+        assert_eq!(edits.get(), 2);
+        assert_eq!(registry.compilations("preview"), 1);
+
+        drop(screen);
+        fs::remove_file(&file).unwrap();
+        deliver(&mut registry, paths, false);
+        let removed = registry.revisions.snapshot("preview").unwrap();
+        assert!(!removed.has_document());
+        fs::write(&file, "third").unwrap();
+        deliver(&mut registry, paths, false);
+        let restored = registry.revisions.snapshot("preview").unwrap();
+        assert_eq!(restored.compiled.as_deref(), Some(&b"third"[..]));
     }
 
     #[test]

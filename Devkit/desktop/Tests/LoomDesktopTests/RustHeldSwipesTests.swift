@@ -11,7 +11,7 @@ final class RustHeldSwipesTests: XCTestCase {
     private typealias Act = (Screen) -> Void
     private let rest: Act = { _ in }
     private let lift: Act = { _ = $0.lift() }
-    private let back: Act = { $0.scrollActions.glide($0.runtime.root, to: .offset(0)) }
+    private let back: Act = { $0.scrollActions.glide($0.runtime.root, by: -$0.runtime.root.scrollPosition, animated: true, in: $0) }
     private let night: Act = { screen in do { screen.wear(try Palette(file: nil, name: "Night")) } catch { XCTFail("\(error)") } }
     private let drag = ".onSwipeDrag(leading: true, trailing: true) { log = log + phase + str(translation) + \",\" }.offset(x: log == \"\" ? 0 : 20)"
     private let view = ".onSwipe { log = log + str(i) + str(direction) + \",\" }"

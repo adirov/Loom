@@ -792,6 +792,106 @@ mod tests {
     }
 
     #[test]
+    fn a_hosted_tab_bar_inks_its_icons_around_the_lens_and_again_inside_it() {
+        use loom_runtime::display::{Effect, MaskKind, MaskOperand, Outline, Scene, Step};
+        let source = r##"meta tabGroup = "tabs"
+            meta tabGroupState = "group"
+            meta tabGroupElasticSelection = true
+            meta tabGroupInk = "text"
+            meta tabGroupSelectedInk = "accent"
+            state group = ["selected": 0, "reorder": false, "hidden": false]
+            ZStack(alignment: .topLeading) { ZStack(alignment: .topLeading) {
+                ZStack(alignment: .topLeading) {
+                    for i in range(4) key i {
+                        ZStack(alignment: .topLeading) {
+                            ZStack(alignment: .topLeading) { Rect().fill("#808080").frame(width: 20, height: 20) }
+                                .frame(width: 20, height: 20).margin(leading: 27, top: 10).id("tabs.icon." + str(i))
+                        }.frame(width: 74, height: 40).margin(leading: 4 + i * 74, top: 4).background("#00000000").id("tabs.item." + str(i))
+                            .accessibility(str(i), role: "radioButton", value: i == 0)
+                    }
+                }.id("tabs.items").frame(width: 304, height: 48)
+            }.id("tabs").frame(width: 304, height: 48).glass(radius: 24).accessibility("Tabs", role: "tabGroup") }.frame(width: 320, height: 100)"##;
+        let [gray, text, accent] = [[128. / 255.; 3], [0.; 3], [0x24, 0x81, 0xcc].map(|part| f64::from(part) / 255.)];
+        let fills = |scene: &Scene, range: std::ops::Range<usize>, ink: [f64; 3]| {
+            let icons = scene.commands[range].iter().filter_map(|command| match command.step {
+                Step::Fill { shell, color } if shell.frame.width == 20. && color[..3] == ink && color[3] == 1. => Some(shell.frame.x),
+                _ => None,
+            });
+            icons.collect::<Vec<_>>()
+        };
+        let copies = |scene: &Scene| {
+            let groups = scene.commands.iter().enumerate().filter_map(|(at, command)| match command.step {
+                Step::Group { effect: Effect::Replica { .. }, end } => Some(at..end as usize),
+                _ => None,
+            });
+            groups.collect::<Vec<_>>()
+        };
+        let check_hole = |scene: &Scene, outside: &std::ops::Range<usize>, inset: f64| {
+            let [look] = scene.tabs[..] else { panic!("one lens") };
+            let Step::Group { effect: Effect::Mask { kind: MaskKind::Path, bounds, operand, .. }, end } = scene.commands[outside.start + 1].step else {
+                panic!("the copy around the lens is masked")
+            };
+            let Some(MaskOperand::Path { data, even_odd: true, .. }) = scene.masks.get(operand as usize) else { panic!("the mask is a path with a hole") };
+            assert_eq!((bounds, end as usize), (look.reach(), outside.end));
+            let hole = Outline::Text(data).with_prefix(|_, points, whole| {
+                assert!(whole);
+                let span = |axis: usize| points[4..].iter().fold([f64::MAX, f64::MIN], |[low, high], point| [low.min(point[axis]), high.max(point[axis])]);
+                let ([left, right], [top, bottom]) = (span(0), span(1));
+                [left + bounds.x, top + bounds.y, right - left, bottom - top]
+            });
+            let lens = look.frame;
+            for (found, wanted) in hole.unwrap().into_iter().zip([lens.x + inset, lens.y + inset, lens.width - 2. * inset, lens.height - 2. * inset]) {
+                assert!((found - wanted).abs() < 1e-6, "{found} {wanted}");
+            }
+        };
+        let translucent = source.replace("\"accent\"", "\"#2481cc80\"");
+        let half = crate::page::host::tests::hosted_surface(&test_document(&translucent), 1, 0);
+        let hosted = crate::page::host::tests::hosted_surface(&test_document(source), 1, 0);
+        let drawn = crate::page::motion_tests::test_page(source);
+        for id in [hosted, drawn, half] {
+            let time = [b"LPI0".as_slice(), &0.1f64.to_le_bytes()].concat();
+            assert_eq!(crate::page::step(id, Some(&time), crate::page::Output::Advance).state, crate::DONE);
+        }
+        let mut presenter = Presenter::default();
+        let tree = crate::page::with_display(hosted, |s, labels| {
+            let mut own = Scene::default();
+            let scene = s.layout.native_display_scene(s.display, &mut own).unwrap();
+            let [outside, inside] = &copies(scene)[..] else { panic!("two copies of the icons: {:?}", copies(scene)) };
+            assert_eq!((outside.end, inside.end), (inside.start, scene.commands.len()));
+            let [look] = scene.tabs[..] else { panic!("one lens") };
+            check_hole(scene, outside, 1.);
+            let Step::Group { effect: Effect::Clip(clip), end } = scene.commands[inside.start + 1].step else { panic!("the copy is clipped") };
+            assert_eq!((clip, end as usize), (look.lens(), inside.end));
+            let around = fills(scene, outside.clone(), text);
+            assert_eq!(around.len(), 4);
+            assert_eq!(fills(scene, inside.clone(), accent), around);
+            assert_eq!(fills(scene, 0..outside.start, text), [0.; 0]);
+            assert_eq!(fills(scene, 0..inside.end, gray), [0.; 0]);
+            let shown = scene.commands[..outside.start].iter().filter(|command| matches!(command.step, Step::Fill { shell, color } if shell.frame.width == 20. && color[3] > 0.));
+            assert_eq!(shown.count(), 0);
+            assert!(clip.frame.x < around[0] && clip.frame.x + clip.frame.width > around[0] + 20. && clip.frame.x + clip.frame.width < around[1]);
+            presenter.collect_frame(s, 2., &mut None, Some(labels))
+        }).flatten().unwrap();
+        assert_eq!(tree.nodes.iter().filter(|(_, n)| n.style.kind == 6 && n.style.flags == 64).count(), 2);
+        assert_eq!(tree.nodes.iter().filter(|(_, n)| n.style.kind == 21 && n.style.flags == 6 && n.path.len() > 8).count(), 1);
+        crate::page::with_display(half, |s, _| {
+            let mut own = Scene::default();
+            let scene = s.layout.native_display_scene(s.display, &mut own).unwrap();
+            let [outside, _] = &copies(scene)[..] else { panic!("two copies") };
+            check_hole(scene, outside, 0.);
+        }).unwrap();
+        crate::free(half);
+        crate::free(hosted);
+        crate::page::with_display(drawn, |s, _| {
+            let scene = s.display.drawing().unwrap();
+            assert_eq!(scene.tabs.len(), 1);
+            assert_eq!(copies(scene), []);
+            assert_eq!(fills(scene, 0..scene.commands.len(), gray).len(), 4);
+        }).unwrap();
+        crate::free(drawn);
+    }
+
+    #[test]
     fn glass_segments_place_gift_pictures_beside_the_label_in_both_directions() {
         for direction in ["leftToRight", "rightToLeft"] {
             let document = test_document(&format!(

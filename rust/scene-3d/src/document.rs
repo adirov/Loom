@@ -21,6 +21,12 @@ use loom_terrain_particles::{Mesh, primitives::Primitive};
 pub use navigation::GameAnswer;
 use std::collections::HashMap;
 
+impl EmitterSpec {
+    pub fn from_value(values: Values<'_>, value: Value) -> Self {
+        Record::new(values, value).emitter()
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Record<'a> {
     values: Values<'a>,

@@ -1,33 +1,6 @@
 import Foundation
 import LoomCore
 
-enum LoomCulling {
-    @inline(__always) static func isCandidate(_ e: Element) -> Bool {
-        let parent = e.layoutParentKind
-        return parent == .list || parent == .hlist || parent == .scroll || parent == .hscroll
-    }
-
-    @inline(__always) static func touches(_ frame: CGRect, _ visible: CGRect) -> Bool {
-        frame.origin.x <= visible.origin.x + visible.size.width && visible.origin.x <= frame.origin.x + frame.size.width
-            && frame.origin.y <= visible.origin.y + visible.size.height && visible.origin.y <= frame.origin.y + frame.size.height
-    }
-
-    @inline(__always) static func placesChildren(_ e: Element) -> Bool {
-        switch e.kind {
-        case .vstack, .hstack, .grid, .wrap: return true
-        default: return false
-        }
-    }
-
-    @inline(never) static func cullsChildren(_ e: Element, in visible: CGRect, chained: Bool) -> Bool {
-        let frame = e.frame
-        if frame.origin.x >= visible.origin.x && frame.origin.y >= visible.origin.y
-            && frame.origin.x + frame.size.width <= visible.origin.x + visible.size.width
-            && frame.origin.y + frame.size.height <= visible.origin.y + visible.size.height { return false }
-        return (chained || e.layoutParentKind?.isScroll == true) && e.style.drawsInFrame
-    }
-}
-
 struct LoomPlainViews {
     static let largestTree = 64
 
@@ -72,33 +45,5 @@ struct LoomPlainViews {
 
     private static func bits(_ kinds: Set<NodeKind>) -> UInt64 {
         kinds.reduce(0) { $0 | UInt64(1) << $1.rawValue }
-    }
-}
-
-enum LoomStillViews {
-    static func mayRest(_ e: Element) -> Bool {
-        switch e.kind {
-        case .vstack, .hstack, .zstack, .text, .image, .spacer, .divider, .rect, .circle, .grid, .wrap, .svg, .button, .conditional, .forEach, .group, .bind, .radialProgress, .progress:
-            break
-        case .media:
-            if e.renderObject == nil { return false }
-        default:
-            return false
-        }
-        if e.hasDynamicRows { return false }
-        guard e.hasExtendedStyle else { return true }
-        let s = e.style
-        return !(s.aboveNatives || s.belowNatives || s.zIndex != 0 || s.cube != .null || s.glassGroup >= 0 || s.hasSurface || s.maskContent
-            || !s.blend.isEmpty || s.mask != .null)
-    }
-
-    static func childrenRest(_ e: Element) -> Bool {
-        let children = e.children
-        var i = 0
-        while i < children.count {
-            if !children[i].walkStatic { return false }
-            i += 1
-        }
-        return true
     }
 }

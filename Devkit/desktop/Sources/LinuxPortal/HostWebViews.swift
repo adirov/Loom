@@ -40,17 +40,18 @@ public final class HostWebViews: LinuxWebHost {
         return page
     }
 
-    private func options(_ setup: PlatformWebViewSetup) -> [String: Any] {
+    func options(_ setup: PlatformWebViewSetup) -> [String: Any] {
         let store: String
         switch setup.store {
         case .shared: store = "shared"
         case .ephemeral: store = "private"
         case let .profile(id): store = id.uuidString.lowercased()
         }
+        let message = (try? JSONSerialization.data(withJSONObject: setup.messageName, options: .fragmentsAllowed)).map { String(decoding: $0, as: UTF8.self) } ?? "\"\""
         return [
             "folder": folder, "store": store, "message": setup.messageName, "schemes": setup.loaders.keys.map { $0.lowercased() }.sorted(),
             "inspectable": setup.isInspectable, "transparent": setup.isTransparent,
-            "scripts": [["source": HostPageKeys.script(channel: "window.webkit.messageHandlers[\"\(setup.messageName)\"]"), "end": false, "main": false]]
+            "scripts": [["source": HostPageKeys.script(channel: "window.webkit.messageHandlers[\(message)]"), "end": false, "main": false]]
                 + setup.scripts.map { ["source": $0.source, "end": $0.time == .documentEnd, "main": $0.mainFrameOnly] },
         ]
     }

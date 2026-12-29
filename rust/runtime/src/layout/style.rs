@@ -115,7 +115,7 @@ impl Input<'_> {
         }
     }
 
-    fn percent(self) -> f64 {
+    pub fn percent(self) -> f64 {
         match self {
             Input::Text(t) => match t.strip_suffix('%').and_then(crate::number::parse_double) {
                 Some(n) if n.is_finite() && n >= 0.0 => n.min(1000.0) / 100.0,

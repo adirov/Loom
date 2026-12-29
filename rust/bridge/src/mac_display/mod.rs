@@ -58,6 +58,13 @@ impl Style {
     fn rect(&mut self, r: Frame) {
         self.frame = [r.x, r.y, r.width, r.height];
     }
+    fn resize(&mut self, motion: Option<(f64, [f64; 4])>) {
+        if let Some((duration, points)) = motion {
+            self.flags |= RESIZE_FROM_BOTTOM;
+            self.color = points;
+            if self.kind == 40 { self.radii[1] = duration; } else { self.args[5] = duration; }
+        }
+    }
     fn control(&mut self, frame: Frame, kind: u8) {
         self.kind = 13;
         self.rect(frame);
@@ -707,6 +714,8 @@ fn uniform_radius(radii: [f64; 4]) -> Option<f64> {
     Some(value)
 }
 
+const RESIZE_FROM_BOTTOM: u32 = 1 << 10;
+const BOTTOM_CONTENT: u32 = 1 << 12;
 const ANIMATED_TEXT: u32 = 1 << 11;
 const TEXT_EDITS: u32 = 12;
 const LIFT_ROOT: u64 = u64::MAX - 130;
@@ -1582,10 +1591,12 @@ impl Presenter {
                 _ if panel.is_some() => {
                     style.kind = 40;
                     style.rect(snap_frame(panel?.frame));
+                    style.resize(s.layout.bottom_resize(cmd.element));
                     node.resource = s.resources;
                     if let Some(&(stop, glass)) = surface && glass.lens && s.layout.nests_glass {
                         if let Some(radius) = glass.radius {
-                            (style.flags, style.args[4]) = (2, radius);
+                            style.flags |= 2;
+                            style.args[4] = radius;
                         }
                         let grouped = containers.iter().zip(&scene.glass_groups)
                             .any(|(&(owner, ..), (range, _))| owner == usize::MAX && i < (range.start + range.count) as usize);
@@ -2266,6 +2277,7 @@ impl Presenter {
                             }
                             style.kind = 4;
                             style.shell(placed);
+                            style.resize(s.layout.bottom_resize(cmd.element));
                             if let Some((_, color, hard)) = clip_fill.take().filter(|(index, ..)| *index == i) {
                                 if drawn_corners {
                                     style.flags = 16 | u32::from(hard) << 2;
@@ -2478,6 +2490,13 @@ impl Presenter {
                             if let Some((turns, [x, y])) = scene.loop_at(i) {
                                 let (x, y) = (x + dx, y + dy);
                                 (style.frame[0], style.frame[1]) = (x, y);
+                                let (id, owner) = &tree.nodes[parent];
+                                if owner.style.kind == 4 && owner.style.flags & RESIZE_FROM_BOTTOM != 0
+                                    && s.layout.element(owner.instance as usize).is_some_and(|clip| s.layout.bottom_follower(clip, cmd.element))
+                                {
+                                    style.flags |= RESIZE_FROM_BOTTOM;
+                                    style.radii[1] = *id as f64;
+                                }
                                 node.looped = Some(Box::new((turns.clone(), LoopPart::Turn)));
                             } else if prop_value(85) != Value::Null {
                                 let unit = Frame { x: 0., y: 0., width: 1., height: 1. };
@@ -3285,6 +3304,13 @@ impl Presenter {
                 }
             }
             let owner = &mut tree.nodes.get_mut(parent)?.1;
+            if owner.style.kind == 4 && owner.style.flags & RESIZE_FROM_BOTTOM != 0 {
+                if node.style.kind != 6 || node.style.flags & RESIZE_FROM_BOTTOM == 0 {
+                    owner.style.flags &= !BOTTOM_CONTENT;
+                } else if owner.children.is_empty() {
+                    owner.style.flags |= BOTTOM_CONTENT;
+                }
+            }
             if owner.children.capacity() == 0
                 && let Some(buf) = tree.child_lists.pop()
             {

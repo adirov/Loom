@@ -38,32 +38,18 @@ public struct LoomHoverTargets {
 
     public mutating func take(_ e: Element, at local: CGPoint, hasFeedback: (Element) -> Bool = { _ in false },
                               changesContent: (Element) -> Bool, hasGlass: (Element) -> Bool) {
+        func answer(_ question: Questions) -> Target {
+            open.remove(question)
+            return (e, local)
+        }
         let style = e.style
-        if open.contains(.chart), e.kind == .chart || e.kind == .pieChart {
-            chart = (e, local)
-            open.remove(.chart)
-        }
+        if open.contains(.chart), e.kind == .chart || e.kind == .pieChart { chart = answer(.chart) }
         guard !open.isEmpty, !style.disabled else { return }
-        if open.contains(.action), style.onHover != nil {
-            action = (e, local)
-            open.remove(.action)
-        }
-        if open.contains(.color), style.hoverColor != nil || hasFeedback(e) {
-            color = (e, local)
-            open.remove(.color)
-        }
-        if open.contains(.content), changesContent(e) {
-            content = (e, local)
-            open.remove(.content)
-        }
-        if open.contains(.scrub), e.kind == .slider, style.onScrub != nil {
-            scrub = (e, local)
-            open.remove(.scrub)
-        }
-        if open.contains(.segments), e.kind == .segments, hasGlass(e) {
-            segments = (e, local)
-            open.remove(.segments)
-        }
+        if open.contains(.action), style.onHover != nil { action = answer(.action) }
+        if open.contains(.color), style.hoverColor != nil || hasFeedback(e) { color = answer(.color) }
+        if open.contains(.content), changesContent(e) { content = answer(.content) }
+        if open.contains(.scrub), e.kind == .slider, style.onScrub != nil { scrub = answer(.scrub) }
+        if open.contains(.segments), e.kind == .segments, hasGlass(e) { segments = answer(.segments) }
     }
 
     public mutating func drop(where isBusy: (Element) -> Bool) {

@@ -189,6 +189,11 @@ void loom_path_trace(LoomVerbs verbs, LoomPoints points, LoomPathPlace place);
 static inline void loom_path_trace_part(const uint8_t *_Nonnull verbs, size_t verb, size_t verb_count, const float *_Nonnull points, size_t point, size_t point_count, LoomPathPlace place) {
     loom_path_trace((LoomVerbs){verbs + verb, verb_count}, (LoomPoints){points + point, point_count}, place);
 }
+typedef struct { const double *_Nonnull data; size_t length; } LoomPathDash;
+bool loom_path_cut(LoomVerbs verbs, LoomPoints points, LoomPathDash dash, size_t verb, size_t count, size_t point, double start, double end, double phase, double scale, LoomPathPlace place);
+static inline bool loom_path_trim(const uint8_t *_Nonnull verbs, size_t n, const float *_Nonnull points, size_t m, const double *_Nonnull dash, size_t d, size_t verb, size_t count, size_t point, double start, double end, double phase, double scale, LoomPathPlace place) {
+    return loom_path_cut((LoomVerbs){verbs, n}, (LoomPoints){points, m}, (LoomPathDash){dash, d}, verb, count, point, start, end, phase, scale, place);
+}
 void loom_path_dash(float length);
 void loom_path_miter(float limit);
 void loom_path_fill(uint32_t color, bool even_odd);

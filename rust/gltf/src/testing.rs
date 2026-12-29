@@ -1,4 +1,6 @@
+#[cfg(test)]
 use super::{Options, Result, encoded_payload};
+#[cfg(test)]
 use loom_model_payload::Limits;
 
 #[derive(Clone)]
@@ -22,13 +24,17 @@ pub struct Writer {
     pub scene_nodes: Vec<usize>,
     pub extra: Vec<String>,
     pub bin: Vec<u8>,
+    bounds: std::collections::BTreeMap<usize, String>,
+    pub targets: std::collections::BTreeMap<usize, u32>,
 }
 
 pub fn components(kind: &str) -> usize {
     match kind {
         "VEC2" => 2,
         "VEC3" => 3,
-        "VEC4" => 4,
+        "VEC4" | "MAT2" => 4,
+        "MAT3" => 9,
+        "MAT4" => 16,
         _ => 1,
     }
 }
@@ -64,7 +70,7 @@ impl Writer {
         self.views.len() - 1
     }
 
-    fn accessor(
+    pub(crate) fn accessor(
         &mut self,
         bytes: &[u8],
         component: usize,
@@ -81,6 +87,29 @@ impl Writer {
         self.accessors.len() - 1
     }
 
+    pub fn bounded(&mut self, values: &[f32], kind: &'static str) -> usize {
+        let index = self.floats(values, kind);
+        let width = components(kind);
+        let mut lo = vec![f32::MAX; width];
+        let mut hi = vec![f32::MIN; width];
+        for row in values.chunks_exact(width) {
+            for (i, &v) in row.iter().enumerate() {
+                lo[i] = lo[i].min(v);
+                hi[i] = hi[i].max(v);
+            }
+        }
+        self.targets.insert(self.views.len() - 1, 34962);
+        self.bounds.insert(
+            index,
+            format!(
+                r#","min":{},"max":{}"#,
+                list(&lo.into_iter().map(f64::from).collect::<Vec<_>>()),
+                list(&hi.into_iter().map(f64::from).collect::<Vec<_>>())
+            ),
+        );
+        index
+    }
+
     pub fn floats(&mut self, values: &[f32], kind: &'static str) -> usize {
         let bytes: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
         self.accessor(&bytes, 5126, values.len(), kind)
@@ -91,6 +120,7 @@ impl Writer {
         self.accessor(&bytes, 5123, values.len(), "SCALAR")
     }
 
+    #[cfg(test)]
     pub fn triangle(indices: bool) -> Self {
         let mut w = Self::default();
         let positions = w.floats(&[0., 0., 0., 1., 0., 0., 0., 1., 0., 1., 1., 0.], "VEC3");
@@ -108,19 +138,26 @@ impl Writer {
     }
 
     pub fn document(&self, uri: bool) -> String {
+        let generator = if self.targets.is_empty() {
+            ""
+        } else {
+            r#","generator":"Loom GLTFWriter""#
+        };
         let mut out = format!(
-            r#"{{"asset":{{"version":"2.0"}},"scene":0,"scenes":[{{"nodes":{}}}]"#,
+            r#"{{"asset":{{"version":"2.0"{generator}}},"scene":0,"scenes":[{{"nodes":{}}}]"#,
             list(&self.scene_nodes)
         );
         let accessors: Vec<_> = self
             .accessors
             .iter()
-            .map(|a| {
+            .enumerate()
+            .map(|(i, a)| {
+                let bounds = self.bounds.get(&i).map_or("", String::as_str);
                 let view = a
                     .view
                     .map_or(String::new(), |v| format!(r#""bufferView":{v},"#));
                 format!(
-                    r#"{{{view}"componentType":{},"count":{},"type":"{}"}}"#,
+                    r#"{{{view}"componentType":{},"count":{},"type":"{}"{bounds}}}"#,
                     a.component, a.count, a.kind
                 )
             })
@@ -128,7 +165,14 @@ impl Writer {
         let views: Vec<_> = self
             .views
             .iter()
-            .map(|(at, len)| format!(r#"{{"buffer":0,"byteOffset":{at},"byteLength":{len}}}"#))
+            .enumerate()
+            .map(|(i, (at, len))| {
+                let target = self
+                    .targets
+                    .get(&i)
+                    .map_or_else(String::new, |t| format!(r#","target":{t}"#));
+                format!(r#"{{"buffer":0,"byteOffset":{at},"byteLength":{len}{target}}}"#)
+            })
             .collect();
         for (key, values) in [
             ("nodes", &self.nodes),
@@ -182,10 +226,12 @@ impl Writer {
     }
 }
 
+#[cfg(test)]
 pub fn standard() -> Options {
     Limits::STANDARD.into()
 }
 
+#[cfg(test)]
 pub fn payload(data: &[u8]) -> Result<Vec<u8>> {
     encoded_payload(data, standard(), None)
 }

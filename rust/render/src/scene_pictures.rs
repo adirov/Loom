@@ -6,7 +6,8 @@ use crate::{
     turns::OpenTurns,
 };
 use loom_raster_3d::Renderer;
-pub use loom_raster_3d::Texture as PanelTexture;
+pub use loom_raster_3d::{GrassBlade, Texture as PanelTexture};
+pub use loom_scene_3d::{Dust, Meadow};
 pub use loom_runtime::display::ShaderGlyphAtlas;
 use loom_runtime::{
     display::{Effect, ShaderTexture, Step, TextureFilter, TextureSource},
@@ -15,6 +16,7 @@ use loom_runtime::{
     session::Session,
     values::Values,
 };
+pub use loom_scene_3d::{Emitter, EmitterSpec, Instance as EmitterInstance, Terrain, demo_model, mesh_normals};
 pub use loom_scene_3d::{AtlasCell, FillPicture, GlyphAtlas, ModelLibrary, ModelResource, DocumentScene, Trust};
 use loom_scene_3d::{Driver, FillPictures, NoPhysics, Rest};
 use std::sync::{Arc, Mutex};

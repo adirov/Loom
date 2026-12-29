@@ -56,10 +56,7 @@ final class MaterialPolicyTests: XCTestCase {
 
     func testTheEdgeFieldSelectsWhatMasksTheLayer() {
         XCTAssertEqual(LoomMaterialEdge(.null), .template)
-        XCTAssertFalse(LoomMaterialEdge.masksLayer(.null))
         XCTAssertEqual(LoomMaterialEdge(.record(["edge": .string("material")])), .material)
-        XCTAssertFalse(LoomMaterialEdge.masksLayer(.record(["edge": .string("material")])))
         XCTAssertEqual(LoomMaterialEdge(.record(["edge": .string("layer")])), .layer)
-        XCTAssertTrue(LoomMaterialEdge.masksLayer(.record(["edge": .string("layer")])))
     }
 }

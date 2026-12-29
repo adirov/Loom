@@ -1,5 +1,4 @@
 import Foundation
-import LoomCompiler
 import LoomUI
 
 enum LoomScreenWorkers {
@@ -71,24 +70,5 @@ enum LoomScreenWorkers {
             next += 1
             return (next - 1, transform, items[next - 1])
         }
-    }
-}
-
-final class LoomSharedPrelude {
-    private let source: String
-    private let lock = NSLock()
-    private var prepared: Result<LoomCompiler.PreparedPrelude, Error>?
-
-    init(_ source: String) {
-        self.source = source
-    }
-
-    func get() throws -> LoomCompiler.PreparedPrelude {
-        lock.lock()
-        defer { lock.unlock() }
-        if let prepared { return try prepared.get() }
-        let built = Result { try LoomCompiler.PreparedPrelude(source) }
-        prepared = built
-        return try built.get()
     }
 }

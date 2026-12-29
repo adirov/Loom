@@ -5,7 +5,6 @@ import XCTest
 
 final class RenderCullingTests: XCTestCase {
     private var session: LoomLayoutSession!
-    private let screen = CGRect(x: 0, y: 1000, width: 200, height: 400)
 
     private func load(_ source: String) throws {
         session = LoomLayoutSession(document: try LoomCompiler.compile(source), measurer: ZeroTextMeasurer(), visibleRowsOnly: true)
@@ -46,59 +45,6 @@ final class RenderCullingTests: XCTestCase {
             XCTAssertEqual(Flattener.hasFlatKinds(row), !on)
             session.engine.placePage(session.runtime, in: CGSize(width: 200, height: 400), realizedRowsOnly: true)
         }
-    }
-
-    func testRowsOfListsAndContentOfScrollsAreAskedForTheirPlace() throws {
-        try load("""
-        state on = true
-        VStack(spacing: 0) {
-            ScrollView { VStack { Rect().frame(width: 10, height: 10).id("inner") }.id("content") }.frame(width: 200, height: 50).id("scroll")
-            ScrollView { if on { Rect().frame(width: 10, height: 10).id("shown") } }.frame(width: 200, height: 50)
-            ScrollView { List { for n in range(1) key n { HStack { Rect().frame(width: 10, height: 10).id("dot") }.id("row") } }.id("list") }.frame(width: 200, height: 50)
-            ScrollView(.horizontal) { HList { for n in range(1) key n { Rect().frame(width: 10, height: 10).id("cell") } }.id("line") }.frame(width: 200, height: 50)
-        }.id("root")
-        """)
-        for id in ["content", "shown", "list", "row", "line", "cell"] { XCTAssertTrue(LoomCulling.isCandidate(try view(id)), id) }
-        for id in ["root", "scroll", "inner", "dot"] { XCTAssertFalse(LoomCulling.isCandidate(try view(id)), id) }
-    }
-
-    func testAFrameThatEndsAtTheScreenEdgeTouchesIt() {
-        func touches(_ x: CGFloat, _ y: CGFloat) -> Bool { LoomCulling.touches(CGRect(x: x, y: y, width: 50, height: 20), screen) }
-        XCTAssertTrue(touches(0, 1100))
-        XCTAssertTrue(touches(200, 1100))
-        XCTAssertFalse(touches(200.5, 1100))
-        XCTAssertTrue(touches(-50, 1100))
-        XCTAssertFalse(touches(-50.5, 1100))
-        XCTAssertTrue(touches(0, 1400))
-        XCTAssertFalse(touches(0, 1400.5))
-        XCTAssertTrue(touches(0, 980))
-        XCTAssertFalse(touches(0, 979.5))
-    }
-
-    func testAContainerCullsItsChildrenOnceItLeavesTheScreen() throws {
-        try load("""
-        ScrollView { VStack(spacing: 0) {
-            HStack(spacing: 0) { Rect().frame(width: 100, height: 300) }.id("line")
-            Rect().frame(width: 200, height: 700)
-        }.id("column") }
-        """)
-        let column = try view("column"), line = try view("line")
-        XCTAssertEqual(column.frame, CGRect(x: 0, y: 0, width: 200, height: 1000))
-        func culls(_ e: Element, _ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat, chained: Bool = false) -> Bool {
-            LoomCulling.cullsChildren(e, in: CGRect(x: x, y: y, width: width, height: height), chained: chained)
-        }
-        XCTAssertTrue(culls(column, 0, 0, 200, 400))
-        XCTAssertFalse(culls(column, 0, 0, 200, 1000), "all of it is on the screen")
-        XCTAssertTrue(culls(column, 0, 0, 200, 999))
-        XCTAssertTrue(culls(column, 0, 1, 200, 1000))
-        XCTAssertTrue(culls(column, 1, 0, 200, 1000))
-        XCTAssertTrue(culls(column, 0, 0, 199, 1000))
-        XCTAssertFalse(culls(line, 0, 100, 200, 400), "its own container does not cull")
-        XCTAssertTrue(culls(line, 0, 100, 200, 400, chained: true))
-        line.storedStyle.offsetX = 4
-        XCTAssertFalse(culls(line, 0, 100, 200, 400, chained: true), "it is drawn outside its frame")
-        let kinds = NodeKind.allCases.filter { LoomCulling.placesChildren(bare($0)) }
-        XCTAssertEqual(kinds, [.vstack, .hstack, .grid, .wrap])
     }
 
     func testViewsThatHoldOthersOrANativeControlAreNotPlain() {
@@ -150,74 +96,5 @@ final class RenderCullingTests: XCTestCase {
         XCTAssertEqual(row.flatKinds, 2)
         row.cullPlain = 0
         XCTAssertEqual(row.flatKinds, 0)
-    }
-
-    func testOnlyViewsThatNothingChangesFromOutsideMayRest() throws {
-        let resting = NodeKind.allCases.filter { LoomStillViews.mayRest(bare($0)) }
-        XCTAssertEqual(Set(resting), [.vstack, .hstack, .zstack, .text, .image, .spacer, .divider, .rect, .circle, .grid, .wrap, .svg, .button, .conditional, .forEach,
-                                      .group, .bind, .radialProgress, .progress])
-        let media = bare(.media)
-        media.renderObject = runtimeStandIn
-        XCTAssertTrue(LoomStillViews.mayRest(media))
-        let changes: [(String, (inout Style) -> Void)] = [
-            ("above", { $0.aboveNatives = true }), ("below", { $0.belowNatives = true }), ("order", { $0.zIndex = -1 }), ("cube", { $0.cube = .int(1) }),
-            ("glass", { $0.glassGroup = 0 }), ("surface", { $0.backdrop = .string("glass") }), ("masking", { $0.maskContent = true }),
-            ("blend", { $0.blend = "multiply" }), ("mask", { $0.mask = .string("content") }),
-        ]
-        for (name, change) in changes {
-            let e = bare(.vstack)
-            e.updateStyle(change)
-            XCTAssertFalse(LoomStillViews.mayRest(e), name)
-        }
-        let tilted = bare(.vstack)
-        tilted.updateStyle { $0.rotation = 4 }
-        XCTAssertTrue(LoomStillViews.mayRest(tilted))
-        try load("ScrollView { List { for n in range(3) key n { Rect().frame(width: 10, height: 10) } } }")
-        XCTAssertFalse(LoomStillViews.mayRest(try XCTUnwrap(session.runtime.lazyForEaches.first)))
-    }
-
-    private let runtimeStandIn = NSObject()
-
-    func testAViewRestsWhenAllItsChildrenDo() {
-        let children = [bare(.rect), bare(.text), bare(.rect)], row = bare(.hstack, children)
-        XCTAssertFalse(LoomStillViews.childrenRest(row))
-        for child in children { child.walkStatic = true }
-        XCTAssertTrue(LoomStillViews.childrenRest(row))
-        children[2].walkStatic = false
-        XCTAssertFalse(LoomStillViews.childrenRest(row))
-        XCTAssertTrue(LoomStillViews.childrenRest(bare(.rect)))
-    }
-
-    func testAScrolledColumnDrawsWhatIsNearAndKeepsItForAWhile() throws {
-        let cells = (0..<40).map { "HStack(spacing: 0) { Rect().frame(width: 100, height: 50).id(\"a\($0)\") Rect().frame(width: 100, height: 50).id(\"b\($0)\") }.id(\"r\($0)\")" }
-        try load("ScrollView { VStack(spacing: 0) { Rect().frame(width: 200, height: 10) \(cells.joined(separator: "\n")) }.id(\"column\") }.id(\"scroll\")")
-        let views = LoomPlainViews(hosting: []), column = try view("column")
-        let rows = try (0..<40).map { try view("r\($0)") }
-        var visits = 0
-        func drop(_ e: Element) { e.forEachInSubtree { $0.rendered = false } }
-        func walk(_ e: Element, in visible: CGRect, culls: Bool) {
-            if LoomCulling.isCandidate(e) || (culls && !LoomCulling.touches(e.frame, visible) && views.isPlain(e)) {
-                guard e.frame.intersects(visible.insetBy(dx: -300, dy: -300)) else { return drop(e) }
-                if !e.rendered && !e.frame.intersects(visible.insetBy(dx: -100, dy: -100)) { return }
-            }
-            visits += 1
-            e.rendered = true
-            let inside = LoomCulling.placesChildren(e) && LoomCulling.cullsChildren(e, in: visible, chained: culls)
-            for child in e.children { walk(child, in: visible.offsetBy(dx: -e.frame.minX, dy: -e.frame.minY), culls: inside) }
-        }
-        drop(column)
-        var expected = Set<Int>()
-        for y: CGFloat in [0, 120, 270, 900, 1000, 1320, 1600, 1200, 600, 0] {
-            let visible = CGRect(x: 0, y: y, width: 200, height: 400)
-            visits = 0
-            walk(column, in: visible, culls: false)
-            for (index, row) in rows.enumerated() {
-                let gap = max(row.frame.minY - visible.maxY, visible.minY - row.frame.maxY)
-                if gap < 100 || (gap < 300 && expected.contains(index)) { expected.insert(index) } else { expected.remove(index) }
-            }
-            XCTAssertEqual(Set(rows.indices.filter { rows[$0].rendered }), expected, "\(y)")
-            if y == 0 { XCTAssertEqual(visits, 2 + 3 * expected.count) }
-        }
-        XCTAssertEqual(expected, Set(0..<14))
     }
 }

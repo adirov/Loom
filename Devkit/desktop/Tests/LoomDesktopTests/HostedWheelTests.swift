@@ -112,8 +112,10 @@ final class HostedWheelTests: HostedStageTestCase {
         defer { screen.asksForFrame = asks }
         var frames = 0
         screen.asksForFrame = { frames += 1 }
+        let reads = screen.runtime.stats.treeReads
         for step in 1...40 {
             scroll(100, 100, 0, -6, true)
+            XCTAssertEqual(screen.runtime.stats.treeReads, reads)
             XCTAssertEqual(page.scrollOffset.y, CGFloat(step * 6))
             XCTAssertEqual(frames, step)
         }

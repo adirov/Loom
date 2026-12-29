@@ -77,6 +77,25 @@ impl Target {
     fn is(&self, window: Window) -> bool {
         [self.window, self.receiver].contains(&window)
     }
+
+    fn watch(
+        self,
+        previous: Option<Target>,
+        watched: &mut HashSet<Window>,
+        mut watch: impl FnMut(Window) -> bool,
+    ) -> bool {
+        if Some(self) == previous {
+            return true;
+        }
+        let receiver = (self.receiver != self.window).then_some(self.receiver);
+        for window in std::iter::once(self.window).chain(receiver) {
+            if !watch(window) {
+                return false;
+            }
+            watched.insert(window);
+        }
+        true
+    }
 }
 
 impl Drag {
@@ -319,8 +338,11 @@ impl Source {
                     }
                     if matches!(step, Step::Moved | Step::Released { .. }) {
                         let (target, spot) = self.below(origin, step).unwrap_or_default();
-                        let target = target.filter(|target| Some(*target) == drag.target || self.watch(target.window, events));
-                        watched.extend(target.map(|target| target.window));
+                        let target = target.filter(|target| {
+                            target.watch(drag.target, &mut watched, |window| {
+                                self.watch(window, events)
+                            })
+                        });
                         drag.moved(target, spot).into_iter().for_each(|word| self.say(word, time));
                     }
                     let end = match step {
@@ -475,6 +497,62 @@ mod tests {
         assert_eq!(drag.released(now), Some((CHAT, Word::Drop)));
         assert!(!drag.finished(DESKTOP.window) && drag.finished(CHAT.window));
         assert_eq!(drag.target, None);
+    }
+
+    #[test]
+    fn a_proxy_receiver_is_watched_for_destruction() {
+        let mut watched = HashSet::new();
+        let mut calls = Vec::new();
+        assert!(DESKTOP.watch(None, &mut watched, |window| {
+            calls.push(window);
+            true
+        }));
+        assert_eq!(calls, [DESKTOP.window, DESKTOP.receiver]);
+        assert!(watched.contains(&DESKTOP.window) && watched.contains(&DESKTOP.receiver));
+
+        let mut drag = Drag::default();
+        let now = Instant::now();
+        drag.moved(Some(DESKTOP), (2, 2));
+        drag.answered(DESKTOP.receiver, true, now);
+        assert_eq!(drag.released(now), Some((DESKTOP, Word::Drop)));
+        assert!(watched.contains(&DESKTOP.receiver) && drag.lost(DESKTOP.receiver));
+        assert_eq!(drag.target, None);
+
+        calls.clear();
+        assert!(DESKTOP.watch(Some(DESKTOP), &mut watched, |window| {
+            calls.push(window);
+            true
+        }));
+        assert!(calls.is_empty());
+
+        let moved_proxy = Target {
+            receiver: 12,
+            ..DESKTOP
+        };
+        assert!(moved_proxy.watch(Some(DESKTOP), &mut watched, |window| {
+            calls.push(window);
+            true
+        }));
+        assert_eq!(calls, [DESKTOP.window, 12]);
+        assert!(watched.contains(&12));
+
+        let mut direct_watched = HashSet::new();
+        calls.clear();
+        assert!(CHAT.watch(None, &mut direct_watched, |window| {
+            calls.push(window);
+            true
+        }));
+        assert_eq!(calls, [CHAT.window]);
+        assert_eq!(direct_watched, HashSet::from([CHAT.window]));
+
+        let mut partial_watched = HashSet::new();
+        calls.clear();
+        assert!(!DESKTOP.watch(None, &mut partial_watched, |window| {
+            calls.push(window);
+            window != DESKTOP.receiver
+        }));
+        assert_eq!(calls, [DESKTOP.window, DESKTOP.receiver]);
+        assert_eq!(partial_watched, HashSet::from([DESKTOP.window]));
     }
 
     #[test]

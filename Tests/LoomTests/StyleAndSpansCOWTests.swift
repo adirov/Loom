@@ -2,6 +2,30 @@ import XCTest
 @testable import LoomCore
 
 final class StyleAndSpansCOWTests: XCTestCase {
+    func testStyledMarkdownKeepsUTF16RangesAndCanonicalAttributes() throws {
+        let rows: Value = .list([
+            .record(["text": .string("🙂**a**"), "color": .string("text"), "italic": .bool(true)]),
+            .record(["text": .string("[b](target)"), "strike": .bool(true)]),
+        ])
+        let text = LoomSpans.parse(rows, markdown: LoomRichMarkdown.mode, boldInk: nil)
+        XCTAssertEqual(text.string, "🙂ab")
+        XCTAssertEqual(text.runs.map(\.range), [NSRange(location: 0, length: 2), NSRange(location: 2, length: 1), NSRange(location: 3, length: 1)])
+        let bold = try XCTUnwrap(text.runs.first { $0.weight == "bold" })
+        XCTAssertEqual(bold.color?.string, "text")
+        XCTAssertTrue(bold.italic)
+        let link = try XCTUnwrap(text.runs.last)
+        XCTAssertEqual(link.link, "target")
+        XCTAssertTrue(link.strike)
+        let styled = LoomSpans.parse(.list([.record(["text": .string("abc"), "size": .int(300), "kern": .int(-200),
+                                                    "backgroundPadding": .int(24), "name": .string("Fixture"), "style": .string("title")])]))
+        let run = try XCTUnwrap(styled.runs.first)
+        XCTAssertEqual(run.size, 200)
+        XCTAssertEqual(run.kern, -100)
+        XCTAssertEqual(run.backgroundPadding, 16)
+        XCTAssertEqual(run.fontName, "Fixture")
+        XCTAssertEqual(run.style, "title")
+    }
+
     func testStyleRareBoxesUniqueInPlaceMutationPreservesIdentity() throws {
         var style = Style()
         XCTAssertNil(style.rare)

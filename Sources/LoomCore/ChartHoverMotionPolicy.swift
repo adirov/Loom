@@ -6,12 +6,6 @@ package enum ChartPieHoverPolicy {
     }
 }
 
-package enum ChartHoverClearPolicy {
-    package static func redrawPlot(_ type: ChartType) -> Bool {
-        type.isBar || type == .pie
-    }
-}
-
 package enum ChartMotionTickPolicy {
     case settle, startTicking, snap
 

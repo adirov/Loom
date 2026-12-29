@@ -1,4 +1,5 @@
-use super::swift::{Rect, double_description};
+use super::swift::Rect;
+pub use crate::editor_window::literal;
 use crate::Value;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -25,53 +26,6 @@ pub struct TreeRow {
     pub frame: Rect,
     pub layers: i64,
     pub flags: String,
-}
-
-/// The Swift `Value.literal`: Loom source text of a value, records by sorted key. A long list has no elements here and reads as `[]`.
-pub fn literal(value: &Value) -> String {
-    match value {
-        Value::Null => "nil".into(),
-        Value::Bool(b) => b.to_string(),
-        Value::Int(i) => i.to_string(),
-        Value::Double(d) => plain_decimal(*d),
-        Value::String(s) => quoted(s),
-        Value::List(items) => format!("[{}]", items.iter().map(literal).collect::<Vec<_>>().join(", ")),
-        Value::Record(record) if record.is_empty() => "[:]".into(),
-        Value::Record(record) => {
-            let mut pairs: Vec<_> = record.iter().collect();
-            pairs.sort_by(|a, b| a.0.cmp(b.0));
-            format!("[{}]", pairs.into_iter().map(|(k, v)| format!("{}: {}", quoted(k), literal(v))).collect::<Vec<_>>().join(", "))
-        }
-        Value::LongList(_) => "[]".into(),
-    }
-}
-
-fn plain_decimal(number: f64) -> String {
-    let text = double_description(number);
-    let Some((mantissa, exponent)) = text.split_once('e') else { return text };
-    let Ok(exponent) = exponent.parse::<i64>() else { return text };
-    let sign = if number < 0.0 { "-" } else { "" };
-    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
-    if exponent <= 0 {
-        return format!("{sign}0.{}{digits}", "0".repeat((-exponent - 1).max(0) as usize));
-    }
-    format!("{sign}{digits}{}.0", "0".repeat((exponent + 1 - digits.chars().count() as i64).max(0) as usize))
-}
-
-fn quoted(text: &str) -> String {
-    let mut out = String::from("\"");
-    for c in text.chars() {
-        match c {
-            '\\' | '"' => {
-                out.push('\\');
-                out.push(c)
-            }
-            '\n' => out.push_str("\\n"),
-            _ => out.push(c),
-        }
-    }
-    out.push('"');
-    out
 }
 
 pub struct EventLog {

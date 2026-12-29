@@ -1,3 +1,5 @@
+pub mod host;
+
 use super::effects::{Shades, in_order};
 use super::letters::{self, Fall, Letters, Moment, ShownLetters, Timeline};
 use super::theme::{Ink, Rgba, Theme};
@@ -334,12 +336,7 @@ impl Keyframes {
             Some(Value::List(range)) => values.list(range).ok(),
             _ => None,
         };
-        let alias = |name: &'static str| match name {
-            "lineDashPhase" => "dashPhase",
-            "foreground" => "color",
-            _ => name,
-        };
-        let frames = |name| field(&found, name).map_or_else(|| list(alias(name)), |_| list(name));
+        let frames = |name| host::frames(values, &found, name);
         let mut count = 0;
         let mut numbers = Vec::new();
         let mut masks = Vec::new();
@@ -354,15 +351,7 @@ impl Keyframes {
             count = texts.len();
         }
         for name in NAMES {
-            let given = || -> Option<Vec<f64>> {
-                Some(frames(name)?.iter().take(MOST_FRAMES).filter_map(|&v| values.double(v)).collect())
-            };
-            let fallen = fall.as_mut().and_then(|fall| match name {
-                "opacity" => Some(std::mem::take(&mut fall.opacity)),
-                "y" => Some(std::mem::take(&mut fall.y)),
-                _ => None,
-            });
-            let Some(played) = fallen.or_else(given) else { continue };
+            let Some(played) = host::numbers(values, &found, name, &mut fall) else { continue };
             if played.len() < 2 {
                 continue;
             }
@@ -401,12 +390,10 @@ impl Keyframes {
                 shades |= matches!(name, "gradientColors" | "gradientStops");
             }
         }
-        let has = |name: &str| field(&found, name).is_some_and(|value| value != Value::Null);
         let mut drives_control = false;
         if let Some(params) = field(&found, "params").and_then(|params| fields(values, params)) {
             for (_, value) in params {
-                let frames = letters::list(values, Some(value)).unwrap_or_default().iter().take(MOST_FRAMES);
-                let kept = frames.filter_map(|&v| values.double(v)).filter(|v| v.is_finite()).count();
+                let kept = host::parameters(values, value).count();
                 if kept >= 2 {
                     count = count.max(kept);
                     drives_control = true;
@@ -414,46 +401,16 @@ impl Keyframes {
             }
         }
         drives_control |= list("events").unwrap_or_default().iter().take(MOST_FRAMES).any(|&event| {
-            fields(values, event).is_some_and(|event| field(&event, "name").is_some_and(|name| text(values, name).is_some()))
+            host::event(values, event).is_some()
         });
         let timeline = field(&found, "timeline").and_then(|timeline| Timeline::read(values, timeline));
         if count == 0 && !drives_control && timeline.is_none() {
             return None;
         }
-        let number = |name: &str| field(&found, name).and_then(|value| values.double(value));
-        let finite = |name: &str| number(name).filter(|v| v.is_finite() && *v > 0.0);
-        let curve = |name: &str| field(&found, name).and_then(|value| timing(values, value));
-        let times = fall
-            .as_mut()
-            .map(|fall| std::mem::take(&mut fall.times))
-            .or_else(|| list("times").map(|list| list.iter().filter_map(|&v| values.double(v)).collect::<Vec<_>>()));
-        let since = finite("since");
-        let phase = field(&found, "phase").and_then(|value| text(values, value));
-        let bound = |v: f64, low: f64, high: f64| if v.is_nan() { high } else { v.clamp(low, high) };
-        let mut options = KeyframeOptions {
-            times: times
-                .filter(|times| times.len() == count)
-                .map(|times| times.iter().map(|&t| bound(t, 0.0, 1.0)).collect()),
-            duration: bound(number("duration").unwrap_or(1.0), 0.01, 60.0),
-            repeat_count: match field(&found, "repeat") {
-                Some(Value::Bool(true)) => f32::INFINITY,
-                Some(Value::Bool(false)) | None => 0.0,
-                Some(value) => values.double(value).unwrap_or(0.0).clamp(0.0, 1e6) as f32,
-            },
-            autoreverse: field(&found, "autoreverse").is_some_and(|value| truthy(values, value)),
-            delay: number("delay").filter(|delay| *delay > 0.0).unwrap_or(0.0),
-            timing: curve("curve").unwrap_or(Timing::LINEAR),
-            curves: list("curves").map_or(Vec::new(), |list| {
-                let each = list.iter().take(MOST_FRAMES);
-                each.map(|&value| timing(values, value).unwrap_or(Timing::LINEAR)).collect()
-            }),
-            since,
-            is_global: since.is_none() && phase == Some("global"),
-            offset: finite("offset").map_or(0.0, |offset| offset.min(3600.0)),
-        };
+        let (mut options, settle) = host::options(values, &found, &mut fall, count);
         let turns = list("matrix").unwrap_or_default().iter().take(MOST_FRAMES);
         let turns: Vec<_> = turns.filter_map(|&frame| matrix(values, frame)).collect();
-        let settle = finite("settle").map_or(0.0, |settle| settle.min(60.0).min(limits.duration));
+        let settle = settle.min(limits.duration);
         let is_sampled = limits.samples
             && field(&found, "sampled").is_some_and(|value| truthy(values, value))
             && (options.since.is_some() || options.delay == 0.0)
@@ -461,12 +418,7 @@ impl Keyframes {
             && settle == 0.0
             && turns.len() < 2;
         limits.options(&mut options);
-        let own_curve = |name: &'static str| {
-            curve(&format!("{name}Curve")).or_else(|| match alias(name) {
-                other if other != name && !has(&format!("{name}Curve")) => curve(&format!("{other}Curve")),
-                _ => None,
-            })
-        };
+        let own_curve = |name| host::own_curve(values, &found, name);
         let segments = |name, count| Segments::new(count, &options, own_curve(name));
         let overshoot = |curve: Timing| {
             let [_, a, _, b] = curve.control_points();
@@ -577,7 +529,9 @@ impl Keyframes {
         Some(Self {
             simple_tracks: plain && letters.is_none() && timeline.is_none() && !is_sampled,
             follows: is_sampled && options.repeat_count == 0.0 && !options.autoreverse,
-            keeps_awake: ["params", "events", "copies", "timeline"].into_iter().any(has),
+            keeps_awake: ["params", "events", "copies", "timeline"].into_iter().any(|key| {
+                field(&found, key).is_some_and(|value| value != Value::Null)
+            }),
             letters: letters.map(Box::new),
             timeline: timeline.map(Box::new),
             is_sampled,

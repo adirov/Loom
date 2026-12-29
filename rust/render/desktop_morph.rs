@@ -77,6 +77,13 @@ struct Run {
     has_marks: bool,
     outset: f64,
     clip: Option<Frame>,
+    host: Option<Host>,
+}
+
+pub(super) struct Host {
+    pub view: Frame,
+    pub lines: Vec<usize>,
+    pub starts: Vec<usize>,
 }
 
 #[derive(Default)]
@@ -105,10 +112,6 @@ pub(super) fn font(face: Face<'_>, gap: f32, kern: f32) -> u64 {
     hasher.finish()
 }
 
-fn table(bytes: &Range<usize>) -> TableRange {
-    TableRange { start: bytes.start as u32, count: bytes.len() as u32 }
-}
-
 impl Run {
     fn blank(face: Face<'_>, next: &Self, color: Option<Rgba>) -> Result<Self, Error> {
         let face = Face {
@@ -135,6 +138,7 @@ impl Run {
             has_marks: false,
             outset: next.outset,
             clip: Some(Frame::default()),
+            host: None,
         })
     }
 
@@ -187,11 +191,33 @@ impl Run {
     }
 
     fn row(&self, line: usize) -> Range<usize> {
-        text::line_bytes(self.block.handle(), line as u32)
+        let bytes = text::line_bytes(self.block.handle(), line as u32);
+        self.host.as_ref().map_or(bytes.clone(), |host| host.starts[line]..host.starts[line] + bytes.len())
+    }
+
+    fn shaped(&self, bytes: &Range<usize>) -> TableRange {
+        let place = |byte: usize| {
+            self.host.as_ref().map_or(byte, |host| {
+                let row = host.starts.partition_point(|&start| start <= byte) - 1;
+                byte - host.starts[row] + text::line_bytes(self.block.handle(), row as u32).start
+            })
+        };
+        let start = place(bytes.start);
+        TableRange { start: start as u32, count: (place(bytes.end - 1) + 1 - start) as u32 }
     }
 
     fn rows(&self) -> Vec<Range<usize>> {
         (0..self.lines.len()).map(|line| self.row(line)).collect()
+    }
+
+    fn visual(&self, row: usize) -> usize {
+        self.host.as_ref().map_or(row, |host| host.lines[row])
+    }
+
+    fn bands(&self, rows: Range<usize>) -> Vec<Range<usize>> {
+        let rows: Vec<_> = rows.collect();
+        let lines: Vec<_> = rows.chunk_by(|&a, &b| self.visual(a) == self.visual(b)).collect();
+        band_groups(0..lines.len()).map(|band| lines[band.start][0]..lines[band.end - 1][0] + lines[band.end - 1].len()).collect()
     }
 
     fn line_of(&self, byte: usize) -> usize {
@@ -205,7 +231,8 @@ impl Run {
 
     fn start_of(&self, bytes: &Range<usize>, line: usize) -> Option<([f64; 2], f64)> {
         let (id, row) = (self.block.handle(), line as u32);
-        let [from, to] = [bytes.start as u32, bytes.end as u32];
+        let TableRange { start: from, count } = self.shaped(bytes);
+        let to = from + count;
         let [x, y] = self.start(line);
         if !text::loom_text_right_to_left(id, row) {
             return Some(([x + f64::from(text::loom_text_x(id, row, from)), y], 0.));
@@ -235,15 +262,16 @@ impl Run {
             while look + 1 < self.looks.len() && self.looks[look].end <= bytes.start {
                 look += 1;
             }
-            let piece = self.block.piece(table(&bytes), false)?;
+            let shaped = self.shaped(&bytes);
+            let piece = self.block.piece(shaped, false)?;
             if bytes.end > self.row(line).end || piece.first_line().is_none() {
                 continue;
             }
-            let extent = text::loom_text_extent(id, line as u32, bytes.start as u32, bytes.end as u32);
+            let extent = text::loom_text_extent(id, line as u32, shaped.start, shaped.start + shaped.count);
             let [x, baseline] = self.start(line);
             side.letters.push(Letter {
                 bytes,
-                line,
+                line: self.visual(line),
                 left: x + f64::from(extent.left),
                 width: f64::from(extent.right) - f64::from(extent.left),
                 center: baseline + (descent - ascent) / 2.,
@@ -257,7 +285,7 @@ impl Run {
     }
 
     fn pieces(&self, letters: &[Letter]) -> Result<Vec<TextPiece>, Error> {
-        letters.iter().map(|letter| self.block.piece(table(&letter.bytes), false)).collect()
+        letters.iter().map(|letter| self.block.piece(self.shaped(&letter.bytes), false)).collect()
     }
 
     fn is_laid_like(&self, other: &Self) -> bool {
@@ -412,7 +440,8 @@ impl Moving {
         }
         let changed = if keeps { changed_lines(&source.rows(), &target.rows(), [&edit.old, &edit.new]) } else { all };
         let parts = kept_lines(&source, target, &changed, change.shift);
-        let [old, new] = changed.map(|lines| band_groups(lines).collect::<Vec<_>>());
+        let [a, b] = changed;
+        let (old, new) = (source.bands(a), target.bands(b));
         let morph = Morph::lines(old.len(), new.len(), &parts, change);
         let kept = parts.into_iter().map(|part| part.bytes).collect();
         done(source, morph, Drawn::Lines { old, new, kept })
@@ -521,7 +550,7 @@ impl Label {
     fn draw(&mut self, sample: Option<TextMorph>, output: &mut TextOutput<'_>) -> Result<(), Error> {
         self.moving = self.moving.take().filter(|moving| sample.is_some_and(|sample| sample.elapsed < moving.morph.duration()));
         if let Some((moving, sample)) = self.moving.as_ref().zip(sample) {
-            output.set_clip(moving.clip(&self.target));
+            output.set_clip(self.target.host.as_ref().map(|host| host.view).or_else(|| moving.clip(&self.target)));
             return moving.draw(&self.target, sample.elapsed, output);
         }
         self.stream = self.stream.take().filter(|stream| sample.is_some_and(|sample| sample.elapsed < stream.lasts()));
@@ -603,6 +632,7 @@ impl Labels {
         (block, titles): (ShapedText, Vec<ShapedText>),
         spans: &[Span<'_>],
         laid: Option<(&TextFastKey, &[u8])>,
+        host: Option<Host>,
         output: &mut TextOutput<'_>,
     ) -> Result<Option<f64>, Error> {
         let key = request.identity.0;
@@ -636,6 +666,7 @@ impl Labels {
             looks: spans.iter().map(look).collect(),
             face: font(face, 0., 0.),
             tint: request.span_values.is_plain(request.spans).map_err(|_| Error::Resource)?.then_some(face.color),
+            host,
             splits: is_plain && only_letters,
             streams: is_streamed,
             starts: matches!(request.alignment, Align::Start | Align::Stretch),
@@ -648,7 +679,7 @@ impl Labels {
         };
         let turn = self.turn;
         let mut last = self.entries.remove(&key).filter(|label| label.turn + 1 == turn).map(Label::settled);
-        if let Some(sample) = sample.filter(|sample| last.is_none() && sample.was_blank && sample.elapsed == 0.) {
+        if let Some(sample) = sample.filter(|sample| last.is_none() && target.host.is_none() && sample.was_blank && sample.elapsed == 0.) {
             let target = Run::blank(face, &target, sample.blank_color)?;
             last = Some(Label { turn, target, by: [0.; 2], moving: None, stream: None, kept: None });
         }
@@ -661,6 +692,8 @@ impl Labels {
             return Ok(Some(lasts));
         }
         let moving = match (last, sample) {
+            (Some(last), _) if last.target.host.is_some() != target.host.is_some() => None,
+            (_, Some(sample)) if sample.only_fades && target.host.is_some() => None,
             (Some(last), Some(sample)) if last.target.value != target.value => {
                 Some(Box::new(Moving::begin(last, &target, sample, moves)?))
             }
@@ -771,6 +804,7 @@ mod tests {
             local: Frame::default(),
             outset: 0.,
             clip: Some(Frame::default()),
+            host: None,
         }
     }
 
@@ -854,6 +888,7 @@ mod tests {
                         false,
                         (block, Vec::new()),
                         &[],
+                        None,
                         None,
                         output,
                     )?;

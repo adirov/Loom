@@ -5,9 +5,47 @@ use super::{
 };
 use crate::{Value, check::Environment, files, fixture, profile};
 use loom_compiler::{CompileError, Options};
-use std::{collections::BTreeMap, path::Path, rc::Rc};
+use loom_wire_bytes::xxhash64;
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
-pub(super) type Found = BTreeMap<String, Vec<Value>>;
+#[derive(Default)]
+pub(super) struct Report {
+    pub revision: Option<u64>,
+    pub issues: Vec<Value>,
+    saved: Option<Box<(PathBuf, u64)>>,
+}
+
+pub(super) type Found = BTreeMap<String, Report>;
+
+pub(super) fn single(uri: String, issues: Vec<Value>) -> Found {
+    let report = Report {
+        issues,
+        ..Report::default()
+    };
+    BTreeMap::from([(uri, report)])
+}
+
+pub(super) fn refresh_saved(reports: &mut BTreeMap<String, Found>) {
+    let mut current = BTreeMap::new();
+    for (uri, report) in reports.values_mut().flatten() {
+        let Some((path, saved)) = report.saved.as_deref() else {
+            continue;
+        };
+        let actual = current.entry(uri).or_insert_with(|| {
+            if path.canonicalize().ok()? != *path {
+                return None;
+            }
+            Some(xxhash64(&files::bytes(path, 1 << 20, true).ok()?))
+        });
+        if actual.as_ref() != Some(saved) {
+            *report = Report::default();
+        }
+    }
+}
 
 pub(super) fn issue(text: &Text, error: &CompileError, is_error: bool) -> Value {
     let mut units = 0;
@@ -165,7 +203,7 @@ pub(super) fn check(
     if let Some(e) = manifest_error {
         errors.insert(0, e)
     }
-    let mut found = BTreeMap::from([(uri.into(), vec![])]);
+    let mut found = single(uri.into(), vec![]);
     let mut closed: BTreeMap<String, Text> = BTreeMap::new();
     for (severity, e) in errors.into_iter().take(500) {
         let target = e
@@ -179,7 +217,14 @@ pub(super) fn check(
             } else {
                 let u = navigation::uri(target);
                 let text = closed.entry(u.clone()).or_insert_with(|| {
-                    let body = files::bytes(target, 1 << 20, true)
+                    let bytes = files::bytes(target, 1 << 20, true);
+                    if target.is_absolute()
+                        && let Ok(data) = &bytes
+                    {
+                        found.entry(u.clone()).or_default().saved =
+                            Some(Box::new((target.to_owned(), xxhash64(data))));
+                    }
+                    let body = bytes
                         .and_then(files::module_text)
                         .unwrap_or_else(|_| source.into());
                     Text::new(body)
@@ -192,6 +237,7 @@ pub(super) fn check(
         found
             .entry(uri)
             .or_default()
+            .issues
             .push(issue(text, &e, severity))
     }
     (found, stops)

@@ -61,17 +61,39 @@ impl Memory {
     }
 
     pub(super) fn stir(&mut self, page: &PageLayout) {
-        self.stirs = self.stirs.wrapping_add(1).max(1);
+        if self.stirs >= u32::MAX - 2 {
+            self.stirs = 0;
+            for known in &mut self.known {
+                known.stirred = 0;
+            }
+        }
+        self.stirs += 2;
+        let own = self.stirs | 1;
+        let tree = &page.layout.tree;
         for mut e in page.movers.gliding() {
-            while e != NIL && let Some(known) = self.known.get_mut(e as usize) && known.stirred != self.stirs {
+            if let Some(known) = self.known.get_mut(e as usize) {
+                let was = known.stirred & !1 == self.stirs;
+                known.stirred = own;
+                if was {
+                    continue;
+                }
+            }
+            e = tree.n(e).parent;
+            while e != NIL && let Some(known) = self.known.get_mut(e as usize) && known.stirred & !1 != self.stirs {
                 known.stirred = self.stirs;
-                e = page.layout.tree.n(e).parent;
+                e = tree.n(e).parent;
             }
         }
     }
 
+    #[inline(always)]
     pub(super) fn is_stirred(&self, e: u32) -> bool {
-        self.known.get(e as usize).is_some_and(|known| known.stirred == self.stirs)
+        self.known.get(e as usize).is_some_and(|known| known.stirred & !1 == self.stirs)
+    }
+
+    #[inline(always)]
+    pub(super) fn is_gliding(&self, e: u32) -> bool {
+        self.known.get(e as usize).is_some_and(|known| known.stirred == (self.stirs | 1))
     }
 
     #[inline(always)]
@@ -88,6 +110,7 @@ impl Memory {
                 break known.owner;
             }
             if page.owns_exit(at) {
+                self.known[at as usize] = Known { round: self.round, host: stop, owner: at, ..self.known[at as usize] };
                 break at;
             }
             at = tree.n(at).parent;

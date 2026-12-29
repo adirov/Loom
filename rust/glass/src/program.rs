@@ -4,54 +4,35 @@ pub const MAX_TEXTURES: usize = 64;
 pub const MAX_IMAGES: usize = 64;
 pub const MAX_STEPS: usize = 256;
 pub const MAX_BYTES: i64 = 64 << 20;
-const MAX_BINDINGS: usize = 16;
-const MAX_VALUES: usize = 1 << 16;
+pub const MAX_BINDINGS: usize = 16;
+pub const MAX_VALUES: usize = 1 << 16;
 const MAX_DRAW: i64 = 1024;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum Shader {
-    Body = 1,
-    Overlay,
-    Controls,
-    Pyramid8,
-    Pyramid16,
-    Sdf,
-    Opacity,
-    Flood,
+macro_rules! tagged {
+    ($name:ident, $initial:literal, $first:ident, $($rest:ident,)*) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        #[repr(u32)]
+        pub enum $name {
+            $first = $initial,
+            $($rest,)*
+        }
+
+        impl $name {
+            pub fn read(tag: u64) -> Option<Self> {
+                let index = usize::try_from(tag.checked_sub($initial)?).ok()?;
+                [Self::$first, $(Self::$rest,)*].get(index).copied()
+            }
+        }
+    };
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum Entry {
-    GlassFrag = 1,
-    TintFrag,
-    RimFrag,
-    VibrantFrag,
-    GroupFrag,
-    OverFrag,
-    ClipFrag,
-    DisplaceFrag,
-    ForegroundFrag,
-    Capture,
-    CopyBase,
-    CopyBlur,
-    Downsample,
-    PathCS,
-    BlurCS,
-    GradientsCS,
-    RoundedCS,
-    ClearCS,
-    UnionCS,
-    BorderCS,
-    KeepFrag,
-    MixFrag,
-    FloodInitCS,
-    FloodJumpCS,
-    FloodFieldCS,
-    SoftenCS,
-    NormalsCS,
-}
+tagged!(Shader, 1,
+    Body, Overlay, Controls, Pyramid8, Pyramid16, Sdf, Opacity, Flood,
+);
+
+tagged!(Entry, 1,
+    GlassFrag, TintFrag, RimFrag, VibrantFrag, GroupFrag, OverFrag, ClipFrag, DisplaceFrag, ForegroundFrag, Capture, CopyBase, CopyBlur, Downsample, PathCS, BlurCS, GradientsCS, RoundedCS, ClearCS, UnionCS, BorderCS, KeepFrag, MixFrag, FloodInitCS, FloodJumpCS, FloodFieldCS, SoftenCS, NormalsCS,
+);
 
 impl Entry {
     pub fn name(self) -> &'static str {
@@ -87,14 +68,9 @@ impl Entry {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum Format {
-    Rgba8Unorm = 0,
-    Rgba16Float = 1,
-    R32Float = 2,
-    R8Unorm = 3,
-}
+tagged!(Format, 0,
+    Rgba8Unorm, Rgba16Float, R32Float, R8Unorm,
+);
 
 impl Format {
     pub fn bytes_per_texel(self) -> i64 {
@@ -186,12 +162,9 @@ enum Bound {
     Target,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum Blend {
-    Replace = 0,
-    SourceOver = 1,
-}
+tagged!(Blend, 0,
+    Replace, SourceOver,
+);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {

@@ -1,3 +1,5 @@
+import CLoomBridge
+import LoomBridge
 import Foundation
 import LoomCore
 import LoomSIMD
@@ -199,19 +201,10 @@ final class GlyphCodes3D {
     }
 }
 
-struct GrassCard {
-    var x: Float
-    var y: Float
-    var z: Float
-    var height: Float
-    var color: UInt32
-    var glyph: UInt32
-}
+typealias GrassCard = LoomGrassCard
 
 final class GlyphGrass3D {
     static let defaultGlyphs = "/\\|"
-    static let defaultColors: [UInt32] = [0x4A8A5F, 0x5AA37A, 0x40734C]
-    static let maxShapes = 64
     let spec: Value
     let cards: [GrassCard]
     let lo: F3
@@ -225,153 +218,57 @@ final class GlyphGrass3D {
     let glyphCount: Int
     var upload: AnyObject?
 
-    static func cardBudget(_ trust: LoomTrust) -> Int {
-        switch trust {
-        case .untrusted: return 20_000
-        case .user: return 80_000
-        case .app: return 250_000
-        }
-    }
+    static func cardBudget(_ trust: LoomTrust) -> Int { loom_grass_budget(trust.rawValue) }
 
     init(spec: Value, budget: Int, codes: GlyphCodes3D = .ascii) {
         self.spec = spec
         let r: LoomRecord
         if case let .record(rec) = spec { r = rec } else { r = LoomRecord([:]) }
-        let area = r["area"]?.asList ?? []
-        let width = Scene3DModel.float(area.first, 10).clamped(0.1...1000)
-        let depth = Scene3DModel.float(area.count > 1 ? area[1] : area.first, width).clamped(0.1...1000)
-        let density = Scene3DModel.float(r["density"], 8).clamped(0...400)
-        let height = Scene3DModel.float(r["height"], 0.35).clamped(0.02...10)
-        sway = Scene3DModel.float(r["sway"], 1).clamped(0...4)
-        weight = GlyphMaterial3D.weights[r["weight"]?.asString ?? "regular"] ?? 0
         push = (r["push"]?.asList ?? []).compactMap { $0.asString }.filter { !$0.isEmpty }.prefix(4).map { String($0.prefix(200)) }
-        pushRadius = Scene3DModel.float(r["pushRadius"], 1).clamped(0.1...10)
         live = LiveGlyphs3D(r["live"])
-        let patches = Scene3DModel.float(r["patches"], 0.35).clamped(0...0.95)
-        let seed = UInt32(truncatingIfNeeded: Int(Scene3DModel.float(r["seed"], 1)))
         var glyphs = codes.codes(r["glyphs"]?.asString ?? Self.defaultGlyphs).filter { $0 > 32 }
         if glyphs.isEmpty { glyphs = Array(Self.defaultGlyphs.utf8) }
         var packed = SIMD4<UInt32>(repeating: 0)
         for (k, g) in glyphs.prefix(16).enumerated() { packed[k >> 2] |= UInt32(g) << UInt32((k & 3) * 8) }
         liveCodes = packed
         glyphCount = min(16, glyphs.count)
-        var colors = (r["colors"]?.asList ?? []).prefix(8).map { Scene3DModel.color($0, 0xFF5F_8A4A) }
-        if colors.isEmpty { colors = Self.defaultColors.map { Scene3DModel.color(.int(Int($0)), 0xFF5F_8A4A) } }
-        let holes: [F3] = (r["holes"]?.asList ?? []).prefix(Self.maxShapes).compactMap { v in
-            guard let l = v.asList, l.count >= 3 else { return nil }
-            return F3(Scene3DModel.float(l[0], 0), Scene3DModel.float(l[1], 0), max(0, Scene3DModel.float(l[2], 0)))
-        }
-        let paths: [(SIMD2<Float>, SIMD2<Float>, Float)] = (r["paths"]?.asList ?? []).prefix(Self.maxShapes).compactMap { v in
-            guard let l = v.asList, l.count >= 5 else { return nil }
-            return (SIMD2(Scene3DModel.float(l[0], 0), Scene3DModel.float(l[1], 0)), SIMD2(Scene3DModel.float(l[2], 0), Scene3DModel.float(l[3], 0)), max(0, Scene3DModel.float(l[4], 0)))
-        }
-        let cap = max(0, budget)
-        var step = density > 0 ? 1 / density.squareRoot() : 0
-        if step > 0, Double(width / step) * Double(depth / step) > Double(cap) * 4 {
-            step = (width * depth / Float(cap * 4)).squareRoot()
-        }
-        var out: [GrassCard] = []
-        if step > 0, cap > 0 {
-            let nx = Int(width / step), nz = Int(depth / step)
-            out.reserveCapacity(min(cap, nx * nz))
-            func hash(_ x: Int, _ z: Int, _ salt: UInt32) -> UInt32 {
-                var h = UInt32(truncatingIfNeeded: x) &* 0x8DA6_B343 &+ UInt32(truncatingIfNeeded: z) &* 0xD816_3841 &+ (seed ^ salt) &* 0xCB1A_B31F
-                h ^= h >> 15; h = h &* 0x2C1B_3C6D; h ^= h >> 12; h = h &* 0x297A_2D39; h ^= h >> 15
-                return h
-            }
-            func unit(_ h: UInt32) -> Float { Float(h & 0xFFFF) / 65535 }
-            func noise(_ x: Float, _ z: Float) -> Float {
-                let ix = Int(x.rounded(.down)), iz = Int(z.rounded(.down))
-                let fx = x - Float(ix), fz = z - Float(iz)
-                let sx = fx * fx * (3 - 2 * fx), sz = fz * fz * (3 - 2 * fz)
-                let a = unit(hash(ix, iz, 77)), b = unit(hash(ix + 1, iz, 77)), c = unit(hash(ix, iz + 1, 77)), d = unit(hash(ix + 1, iz + 1, 77))
-                return (a + (b - a) * sx) + ((c + (d - c) * sx) - (a + (b - a) * sx)) * sz
-            }
-            outer: for iz in 0..<nz {
-                for ix in 0..<nx {
-                    let h = hash(ix, iz, 1)
-                    let x = -width / 2 + (Float(ix) + unit(h)) * step
-                    let z = -depth / 2 + (Float(iz) + unit(h >> 16)) * step
-                    let edge = 0.85 + 0.3 * unit(hash(ix, iz, 5))
-                    if patches > 0, noise(x / 3, z / 3) * 0.7 + noise(x / 1.1 + 31, z / 1.1 + 17) * 0.3 < patches { continue }
-                    if holes.contains(where: { simd_length(SIMD2(x - $0.x, z - $0.y)) < $0.z * edge }) { continue }
-                    if paths.contains(where: { a, b, w in
-                        let p = SIMD2(x, z), ab = b - a
-                        let t = simd_dot(ab, ab) > 0 ? (simd_dot(p - a, ab) / simd_dot(ab, ab)).clamped(0...1) : 0
-                        return simd_length(p - (a + ab * t)) < w / 2 * edge
-                    }) { continue }
-                    let g = hash(ix, iz, 9)
-                    let tint = 0.8 + 0.35 * unit(g >> 16)
-                    let base = colors[Int(g >> 8) % colors.count]
-                    let shaded = UInt32(min(255, Float(base & 255) * tint)) | UInt32(min(255, Float((base >> 8) & 255) * tint)) << 8 | UInt32(min(255, Float((base >> 16) & 255) * tint)) << 16 | 0xFF00_0000
-                    out.append(GrassCard(x: x, y: 0, z: z, height: height * (0.65 + 0.7 * unit(hash(ix, iz, 3))), color: shaded,
-                                         glyph: UInt32(glyphs[Int(g & 0xFF) % glyphs.count]) | (g & 0xFF00_0000)))
-                    if out.count >= cap { break outer }
-                }
-            }
+        let bytes = LoomRustPacket(spec).bytes
+        let field = loom_grass_field(bytes, bytes.count, glyphs, glyphs.count, max(0, budget))
+        lo = field.lo.vector
+        hi = field.hi.vector
+        sway = field.sway
+        weight = Int(field.weight)
+        pushRadius = field.radius
+        var out = [GrassCard](repeating: .init(), count: field.blades.length)
+        if let handle = try? LoomBridgeObject(field.blades) {
+            let count = out.count
+            _ = handle.use { loom_grass_blades($0, &out, count) }
         }
         cards = out
-        lo = F3(-width / 2 - height, 0, -depth / 2 - height)
-        hi = F3(width / 2 + height, height * 1.4, depth / 2 + height)
     }
 }
 
 final class DustPuffs3D {
-    struct Particle {
-        var origin: F3
-        var velocity: F3
-        var born: Double
-        var life: Float
-        var size: Float
-        var glyph: UInt8
-        var color: UInt32
-    }
-
-    static let capacity = 384
-    static let perPuff = 6
-    static let glyphs = Array(".:'o*~".utf8)
-    private(set) var particles: [Particle] = []
-    private var next = 0
-    private var spawned: UInt32 = 0
-    private(set) var lastDeath: Double = -1
+    private var handle: LoomBridgeObject?
+    private var state = LoomDustState()
+    var count: Int { state.count }
 
     func spawn(at point: F3, color: UInt32, time: Double) {
-        for k in 0..<Self.perPuff {
-            spawned &+= 1
-            var h = spawned &* 0x9E37_79B9
-            h ^= h >> 15; h = h &* 0x2C1B_3C6D; h ^= h >> 12
-            func unit(_ shift: UInt32) -> Float { Float((h >> shift) & 0xFF) / 255 }
-            let angle = (Float(k) + unit(0) * 0.8) * (2 * .pi / Float(Self.perPuff))
-            let speed = 0.35 + unit(8) * 0.35
-            let p = Particle(origin: point + F3(cos(angle), 0, sin(angle)) * 0.06,
-                             velocity: F3(cos(angle) * speed, 0.45 + unit(16) * 0.35, sin(angle) * speed),
-                             born: time, life: 0.45 + unit(24) * 0.3, size: 0.13 + unit(4) * 0.08,
-                             glyph: Self.glyphs[Int(h % UInt32(Self.glyphs.count))], color: color)
-            if particles.count < Self.capacity {
-                particles.append(p)
-            } else {
-                particles[next] = p
-                next = (next + 1) % Self.capacity
-            }
-            lastDeath = max(lastDeath, time + Double(p.life))
-        }
+        if handle == nil { handle = try? LoomBridgeObject(loom_dust_open()) }
+        guard let handle else { return }
+        state = handle.use { loom_dust_spawn($0, .init(point), color, time) }
     }
 
-    func alive(at time: Double) -> Bool { !particles.isEmpty && time < lastDeath }
+    func alive(at time: Double) -> Bool { count > 0 && time < state.end }
 
     func cards(at time: Double, into out: inout [GrassCard]) {
-        out.removeAll(keepingCapacity: true)
-        guard alive(at: time) else { return }
-        for p in particles {
-            let t = Float(time - p.born)
-            guard t >= 0, t < p.life else { continue }
-            let k = t / p.life
-            let size = p.size * (1 - k * k)
-            guard size > 0.015 else { continue }
-            let spread = (1 - exp(-3 * t)) / 3
-            let pos = p.origin + F3(p.velocity.x * spread, p.velocity.y * t - 0.9 * t * t, p.velocity.z * spread)
-            out.append(GrassCard(x: pos.x, y: max(p.origin.y, pos.y) - size * 0.3, z: pos.z, height: size, color: p.color, glyph: UInt32(p.glyph)))
+        guard let handle, alive(at: time) else {
+            out.removeAll(keepingCapacity: true)
+            return
         }
+        if count > out.count { out.append(contentsOf: repeatElement(GrassCard(), count: count - out.count)) }
+        let written = handle.use { loom_dust_cards($0, time, &out, count) }
+        out.removeLast(out.count - written)
     }
 }
 

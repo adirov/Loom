@@ -9,6 +9,14 @@ use loom_runtime::{
     },
 };
 
+pub(crate) fn extent(text: &str, percent: bool) -> f64 {
+    if percent { Input::Text(text).percent() } else { Input::Text(text).length() }
+}
+
+pub(crate) fn coordinate(value: f64, length: bool) -> f64 {
+    if length { Input::Double(value).length() } else { Input::Double(value).finite() }
+}
+
 pub(crate) fn node(text: &str) -> u8 {
     NodeKind::named(text).map_or(u8::MAX, |kind| kind as u8)
 }

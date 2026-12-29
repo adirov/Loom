@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     Value,
-    fixture::{self, Step},
+    fixture::Step,
     protocol::Fields,
     scenario,
 };
@@ -38,21 +38,9 @@ impl<'a> Args<'a> {
             named: BTreeMap::new(),
         }
     }
-    pub fn validate(&self, count: usize, labels: &[&str]) -> Result<(), String> {
-        if self.pos.len() == count && self.named.keys().all(|k| labels.contains(&k.as_str())) {
-            return Ok(());
-        }
-        let extra = if labels.is_empty() {
-            String::new()
-        } else {
-            let mut names = labels.to_vec();
-            names.sort();
-            format!(" and optional {}", names.join(", "))
-        };
-        Err(format!(
-            "{} expects {count} positional arguments{extra}",
-            self.name
-        ))
+    pub fn validate(&self, unary: bool) -> Result<(), String> {
+        let keys = self.named.keys().map(String::as_str).collect::<Vec<_>>();
+        super::steps::validate(self.name, self.pos.len(), &keys, unary)
     }
     pub fn string(&self, i: usize) -> Result<&str, String> {
         self.pos
@@ -309,20 +297,15 @@ impl Screen<'_> {
         Ok(())
     }
     fn perform(&mut self, args: Args<'_>, target: Option<usize>) -> Result<(), String> {
+        args.validate(false)?;
         match args.name {
             "set" => {
-                args.validate(
-                    0,
-                    &args.named.keys().map(String::as_str).collect::<Vec<_>>(),
-                )?;
                 self.set(&args.named)
             }
             "advance" => {
-                args.validate(1, &[])?;
                 self.advance(args.number(0)?)
             }
             "handle" => {
-                args.validate(1, &["args"])?;
                 let name = args.string(0)?;
                 let values = args.arguments()?.unwrap_or_default();
                 let Some(handler) = self
@@ -338,7 +321,6 @@ impl Screen<'_> {
                 })
             }
             "expect" => {
-                args.validate(1, &[])?;
                 if args.pos[0].is_truthy() {
                     Ok(())
                 } else {
@@ -346,7 +328,6 @@ impl Screen<'_> {
                 }
             }
             "expectEvent" | "expectCall" => {
-                args.validate(1, &["args", "count"])?;
                 let name = args.string(0)?;
                 let source = if args.name == "expectEvent" {
                     &self.events
@@ -360,21 +341,9 @@ impl Screen<'_> {
                         loom_strings::equal(n, name) && values.is_none_or(|a| same_arguments(a, v))
                     })
                     .count();
-                let expected = match args.named.get("count") {
-                    None => 1,
-                    Some(Value::Int(n)) if *n >= 0 => *n,
-                    _ => return Err("count must be a non-negative integer".into()),
-                };
-                if count as i64 != expected {
-                    return Err(format!(
-                        "{} {name}: expected {expected}, got {count}",
-                        args.name
-                    ));
-                }
-                Ok(())
+                super::steps::expect_count(args.name, name, args.named.get("count").unwrap_or(&Value::Int(1)), count)
             }
             "tap" | "menu" => {
-                args.validate(1, &["x", "y"])?;
                 let id = args.string(0)?;
                 let menu = args.name == "menu";
                 let verb = if menu { "open the menu of" } else { "tap" };
@@ -412,7 +381,6 @@ impl Screen<'_> {
                 }
             }
             "type" => {
-                args.validate(2, &[])?;
                 let id = args.string(0)?;
                 let i = match target {
                     Some(i) => i,
@@ -446,7 +414,6 @@ impl Screen<'_> {
                 Ok(())
             }
             "select" => {
-                args.validate(2, &[])?;
                 let id = args.string(0)?;
                 let i = match target {
                     Some(i) => i,
@@ -465,28 +432,13 @@ impl Screen<'_> {
                     .property(i, PropKey::Steps)
                     .and_then(|v| v.as_list().map(<[_]>::len))
                     .unwrap_or(0);
-                if index.fract() != 0.
-                    || index < 0.
-                    || index >= i64::MAX as f64
-                    || count > 0 && index >= count as f64
-                {
-                    let suffix = if count > 0 {
-                        format!("; it has {count} segments, from 0")
-                    } else {
-                        String::new()
-                    };
-                    return Err(format!(
-                        "cannot select in #{id}: index {} is out of range{suffix}",
-                        args.pos[1].text()
-                    ));
-                }
+                super::steps::select_index(id, index, count, || args.pos[1].text())?;
                 if !self.select(i, index as usize)? {
                     return Err(format!("cannot select in #{id}: it is disabled or busy"));
                 }
                 Ok(())
             }
             "swipe" => {
-                args.validate(2, &[])?;
                 let id = args.string(0)?;
                 let option = args.string(1)?;
                 let i = match target {
@@ -516,7 +468,6 @@ impl Screen<'_> {
                 self.activate(row, PropKey::OnReveal, &[Value::string(option)])
             }
             "focus" => {
-                args.validate(1, &[])?;
                 let id = args.string(0)?;
                 let i = match target {
                     Some(i) => i,
@@ -528,12 +479,10 @@ impl Screen<'_> {
                 self.focus(i)
             }
             "key" => {
-                args.validate(1, &[])?;
                 self.key(args.string(0)?)
             }
             "scroll" => {
                 let absolute = args.named.get("to");
-                args.validate(usize::from(absolute.is_none()), &["id", "to"])?;
                 let target = match args.named.get("id") {
                     Some(id) => id.as_str().and_then(|id| self.index(id)),
                     None => (0..self.runtime.instances().len()).find(|&i| {
@@ -566,14 +515,7 @@ impl Screen<'_> {
                     .or_else(|| args.pos.get(1))
                     .and_then(Value::as_finite_double)
                     .filter(|v| v.fract() == 0. && v.abs() < 1e9);
-                let Some(index) = index.filter(|_| {
-                    args.pos.len() == if args.named.contains_key("to") { 1 } else { 2 }
-                        && args.named.keys().all(|k| k == "to")
-                }) else {
-                    return Err(
-                        "move takes a row id and its new index: move(\"row-id\", to: 2)".into(),
-                    );
-                };
+                let index = index.ok_or(super::steps::BAD_MOVE)?;
                 let id = args.string(0)?;
                 let i = match target {
                     Some(i) => i,
@@ -581,10 +523,7 @@ impl Screen<'_> {
                 };
                 self.move_row(i, id, index as i64)
             }
-            other => Err(format!(
-                "unknown test command {other}; commands: {}",
-                fixture::COMMANDS.join(", ")
-            )),
+            _ => unreachable!(),
         }
     }
 }
@@ -642,7 +581,7 @@ Text(count).id("count")
                 let action = json::parse(raw).unwrap();
                 screen.action(&action).unwrap();
             }
-            screen.command(&fixture::parse("test \"t\" { expect(count == 4) }", "test").unwrap()[0].steps[0])
+            screen.command(&crate::fixture::parse("test \"t\" { expect(count == 4) }", "test").unwrap()[0].steps[0])
         })
         .unwrap();
     }

@@ -98,82 +98,120 @@ fn shapes<const N: usize>(r: Record<'_>, name: &str) -> Vec<[f32; N]> {
         .collect()
 }
 
-fn blades(r: Record<'_>, cap: usize, table: &mut Vec<char>) -> Vec<GrassBlade> {
-    let area = r.list("area").unwrap_or_default();
-    let width = r.number(area.first().copied(), 10.).clamp(0.1, 1000.);
-    let depth = r.number(area.get(1).copied(), width).clamp(0.1, 1000.);
-    let density = r.float("density", 8.).clamp(0., 400.);
-    if cap == 0 || density == 0. {
-        return Vec::new();
+pub struct Meadow {
+    pub lo: V,
+    pub hi: V,
+    pub radius: f32,
+    pub sway: f32,
+    pub weight: u8,
+    pub blades: Vec<GrassBlade>,
+}
+
+impl Meadow {
+    pub fn read(values: Values<'_>, value: Value, codes: &[u8], budget: usize) -> Self {
+        Self::new(
+            Record::new(values, value),
+            budget.min(Trust::App.detail_limits().grass),
+            codes,
+        )
     }
-    let step = (1. / density.sqrt()).max((width * depth / (4 * cap) as f32).sqrt());
-    let (nx, nz) = ((width / step) as i32, (depth / step) as i32);
-    let mut out = Vec::with_capacity(cap.min((nx * nz) as usize));
-    let height = r.float("height", 0.35).clamp(0.02, 10.);
-    let patches = r.float("patches", 0.35).clamp(0., 0.95);
-    let s = Scatter(r.float("seed", 1.) as i64 as u32);
-    let mut glyphs = particles::codes(r.text("glyphs").unwrap_or(r"/\|"), table);
-    if glyphs.is_empty() {
-        glyphs = br"/\|".to_vec();
+
+    fn new(r: Record<'_>, cap: usize, glyphs: &[u8]) -> Self {
+        let area = r.list("area").unwrap_or_default();
+        let width = r.number(area.first().copied(), 10.).clamp(0.1, 1000.);
+        let depth = r.number(area.get(1).copied(), width).clamp(0.1, 1000.);
+        let height = r.float("height", 0.35).clamp(0.02, 10.);
+        let mut meadow = Self {
+            lo: [-width / 2. - height, 0., -depth / 2. - height],
+            hi: [width / 2. + height, height * 1.4, depth / 2. + height],
+            radius: r.float("pushRadius", 1.).clamp(0.1, 10.),
+            sway: r.float("sway", 1.).clamp(0., 4.),
+            weight: weight(r),
+            blades: Vec::new(),
+        };
+        meadow.scatter(r, cap, glyphs, width, depth, height);
+        meadow
     }
-    let mut colors: Vec<_> = r
-        .list("colors")
-        .unwrap_or_default()
-        .iter()
-        .take(8)
-        .map(|&v| r.color(Some(v), 0xff5f8a4a))
-        .collect();
-    if colors.is_empty() {
-        colors.extend([0xff5f8a4a, 0xff7aa35a, 0xff4c7340]);
-    }
-    let holes = shapes::<3>(r, "holes");
-    let paths = shapes::<5>(r, "paths");
-    for iz in 0..nz {
-        for ix in 0..nx {
-            let h = s.hash(ix, iz, 1);
-            let x = -width / 2. + (ix as f32 + unit(h)) * step;
-            let z = -depth / 2. + (iz as f32 + unit(h >> 16)) * step;
-            if patches > 0.
-                && s.noise(x / 3., z / 3.) * 0.7 + s.noise(x / 1.1 + 31., z / 1.1 + 17.) * 0.3
-                    < patches
-            {
-                continue;
-            }
-            let edge = 0.85 + 0.3 * unit(s.hash(ix, iz, 5));
-            let inside =
-                |dx: f32, dz: f32, radius: f32| dx * dx + dz * dz < (radius.max(0.) * edge).powi(2);
-            if holes.iter().any(|&[a, b, r]| inside(x - a, z - b, r)) {
-                continue;
-            }
-            if paths.iter().any(|&[a, b, c, d, w]| {
-                let (dx, dz) = (c - a, d - b);
-                let length = dx * dx + dz * dz;
-                let t = if length > 0. {
-                    (((x - a) * dx + (z - b) * dz) / length).clamp(0., 1.)
-                } else {
-                    0.
+
+    fn scatter(
+        &mut self,
+        r: Record<'_>,
+        cap: usize,
+        glyphs: &[u8],
+        width: f32,
+        depth: f32,
+        height: f32,
+    ) {
+        let density = r.float("density", 8.).clamp(0., 400.);
+        if cap == 0 || density == 0. {
+            return;
+        }
+        let step = (1. / density.sqrt()).max((width * depth / (4 * cap) as f32).sqrt());
+        let (nx, nz) = ((width / step) as i32, (depth / step) as i32);
+        self.blades.reserve(cap.min((nx * nz) as usize));
+        let patches = r.float("patches", 0.35).clamp(0., 0.95);
+        let s = Scatter(r.float("seed", 1.) as i64 as u32);
+        let glyphs = if glyphs.is_empty() { br"/\|" } else { glyphs };
+        let mut colors: Vec<_> = r
+            .list("colors")
+            .unwrap_or_default()
+            .iter()
+            .take(8)
+            .map(|&v| r.color(Some(v), 0xff5f8a4a))
+            .collect();
+        if colors.is_empty() {
+            colors.extend([0xff5f8a4a, 0xff7aa35a, 0xff4c7340]);
+        }
+        let holes = shapes::<3>(r, "holes");
+        let paths = shapes::<5>(r, "paths");
+        for iz in 0..nz {
+            for ix in 0..nx {
+                let h = s.hash(ix, iz, 1);
+                let x = -width / 2. + (ix as f32 + unit(h)) * step;
+                let z = -depth / 2. + (iz as f32 + unit(h >> 16)) * step;
+                if patches > 0.
+                    && s.noise(x / 3., z / 3.) * 0.7 + s.noise(x / 1.1 + 31., z / 1.1 + 17.) * 0.3
+                        < patches
+                {
+                    continue;
+                }
+                let edge = 0.85 + 0.3 * unit(s.hash(ix, iz, 5));
+                let inside = |dx: f32, dz: f32, radius: f32| {
+                    dx * dx + dz * dz < (radius.max(0.) * edge).powi(2)
                 };
-                inside(x - (a + dx * t), z - (b + dz * t), w / 2.)
-            }) {
-                continue;
-            }
-            let g = s.hash(ix, iz, 9);
-            let tint = 0.8 + 0.35 * unit(g >> 16);
-            let color = colors[(g >> 8) as usize % colors.len()];
-            let channel =
-                |shift: u32| ((((color >> shift) & 255) as f32 * tint).min(255.) as u32) << shift;
-            out.push(GrassBlade {
-                root: [x, 0., z],
-                height: height * (0.65 + 0.7 * unit(s.hash(ix, iz, 3))),
-                glyph: u32::from(glyphs[(g & 255) as usize % glyphs.len()]) | (g & 0xff000000),
-                color: channel(0) | channel(8) | channel(16) | 0xff000000,
-            });
-            if out.len() == cap {
-                return out;
+                if holes.iter().any(|&[a, b, r]| inside(x - a, z - b, r)) {
+                    continue;
+                }
+                if paths.iter().any(|&[a, b, c, d, w]| {
+                    let (dx, dz) = (c - a, d - b);
+                    let length = dx * dx + dz * dz;
+                    let t = if length > 0. {
+                        (((x - a) * dx + (z - b) * dz) / length).clamp(0., 1.)
+                    } else {
+                        0.
+                    };
+                    inside(x - (a + dx * t), z - (b + dz * t), w / 2.)
+                }) {
+                    continue;
+                }
+                let g = s.hash(ix, iz, 9);
+                let tint = 0.8 + 0.35 * unit(g >> 16);
+                let color = colors[(g >> 8) as usize % colors.len()];
+                let channel = |shift: u32| {
+                    ((((color >> shift) & 255) as f32 * tint).min(255.) as u32) << shift
+                };
+                self.blades.push(GrassBlade {
+                    root: [x, 0., z],
+                    height: height * (0.65 + 0.7 * unit(s.hash(ix, iz, 3))),
+                    glyph: u32::from(glyphs[(g & 255) as usize % glyphs.len()]) | (g & 0xff000000),
+                    color: channel(0) | channel(8) | channel(16) | 0xff000000,
+                });
+                if self.blades.len() == cap {
+                    return;
+                }
             }
         }
     }
-    out
 }
 
 #[derive(Default)]
@@ -208,10 +246,16 @@ impl Grass {
             .map(|(_, f)| f.blades.len())
             .sum::<usize>();
         let spec = Record::new(r.values, r.get("grass").unwrap_or(Value::Null));
+        let remaining = limit.saturating_sub(used);
+        if remaining == 0 || spec.float("density", 8.) <= 0. {
+            return;
+        }
+        let codes = particles::codes(spec.text("glyphs").unwrap_or(r"/\|"), table);
+        let meadow = Meadow::new(spec, remaining, &codes);
         let field = GrassField {
-            blades: blades(spec, limit.saturating_sub(used), table),
-            sway: spec.float("sway", 1.).clamp(0., 4.),
-            weight: weight(spec),
+            blades: meadow.blades,
+            sway: meadow.sway,
+            weight: meadow.weight,
             live: live(spec),
             receives: r.boolean("receiveShadow", true),
             ..GrassField::default()

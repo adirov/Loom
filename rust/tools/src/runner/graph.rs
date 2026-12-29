@@ -135,7 +135,7 @@ fn compile(file: &Path, config: &Configured) -> Result<Edges, String> {
 
 type Usage = Option<Vec<&'static str>>;
 fn scan(
-    parsed: &Arguments,
+    prepare: &(impl Fn() -> Result<Configured, String> + Sync),
     config: &Configured,
     pages: &[&Path],
     query: &str,
@@ -183,7 +183,7 @@ fn scan(
             handles.push(
                 std::thread::Builder::new()
                     .stack_size(16 << 20)
-                    .spawn_scoped(scope, || parsed.environment().map(|config| worker(&config)))
+                    .spawn_scoped(scope, || prepare().map(|config| worker(&config)))
                     .map_err(|e| e.to_string())?,
             );
         }
@@ -246,6 +246,61 @@ pub(crate) fn slice<'a>(
     files: &BTreeMap<String, std::path::PathBuf>,
     page: Page,
 ) -> Result<Value, String> {
+    query_page(
+        parsed.json,
+        &|| parsed.environment(),
+        configure,
+        files,
+        page,
+    )
+}
+
+pub fn hosted(
+    query: &str,
+    root: &Path,
+    contracts: &[String],
+    limit: i64,
+    offset: i64,
+    environment: impl Fn() -> Result<crate::check::Environment, String> + Sync,
+) -> Result<Value, String> {
+    let configure = || {
+        let mut profile = crate::profile::Profile::default();
+        for name in contracts {
+            profile
+                .contracts
+                .insert(name.to_owned(), object([("name", Value::string(name))]));
+        }
+        Ok(Configured {
+            env: environment()?,
+            profile: Some(profile),
+            profile_inputs: Vec::new(),
+            prelude: None,
+            root: Some(root.to_path_buf()),
+        })
+    };
+    let config = configure()?;
+    let files = files::screens(root, true);
+    let workers = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .min(6);
+    let page = Page {
+        query,
+        limit: limit.min(200),
+        offset,
+        workers,
+        batch: files.len(),
+        allow_overrides: false,
+    };
+    query_page(false, &configure, || Ok(&config), &files, page)
+}
+
+fn query_page<'a>(
+    json: bool,
+    prepare: &(impl Fn() -> Result<Configured, String> + Sync),
+    configure: impl FnOnce() -> Result<&'a Configured, String>,
+    files: &BTreeMap<String, std::path::PathBuf>,
+    page: Page<'_>,
+) -> Result<Value, String> {
     let Page {
         query,
         limit,
@@ -261,7 +316,7 @@ pub(crate) fn slice<'a>(
     let limit = limit as usize;
     let offset = offset as usize;
     let mut output = Record::empty();
-    if parsed.json {
+    if json {
         output.set("ok", Value::Bool(true))
     }
     let screen = files.get(query).or_else(|| {
@@ -308,7 +363,7 @@ pub(crate) fn slice<'a>(
             Vec::new()
         } else {
             match configure() {
-                Ok(config) => scan(parsed, config, &pages, query, limit, workers)?,
+                Ok(config) => scan(prepare, config, &pages, query, limit, workers)?,
                 Err(_) => vec![None; pages.len()],
             }
         };

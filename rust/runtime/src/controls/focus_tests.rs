@@ -189,6 +189,44 @@ impl Fixture {
 }
 
 #[test]
+fn revealing_nested_focus_preserves_fractional_scroll_geometry() {
+    use super::scroll::ScrollPosition;
+
+    let mut fixture = Fixture::default();
+    let mut scene = fixture.scene();
+    for (index, value) in [(0, 90.), (1, 0.1)] {
+        scene.tree.nodes[index].frame.height = 100.;
+        scene.tree.nodes[index].scroll_offset = Some(Point { x: 0., y: value });
+        scene.targets[index].scroll = Some(ScrollPosition {
+            value,
+            furthest: 200.,
+            viewport: 100.,
+            page_length: 76.,
+            horizontal: false,
+            sticks_to_bottom: false,
+        });
+    }
+    scene.targets[0].insets = [10., 10.];
+    scene.tree.nodes[1].frame.y = 100.;
+    scene.tree.nodes[2].parent = Some(1);
+    scene.tree.nodes[2].frame.y = 16.;
+    scene.tree.nodes[2].frame.height = 200.;
+    scene.targets[2].control.kind = Kind::Field;
+
+    let [(inner, _)] = scene.tab_reveal(2)[..] else {
+        panic!("expected only the inner scroll view to move");
+    };
+    assert_eq!(inner, 1);
+    assert_eq!(scene.tree.nodes[1].scroll_offset.unwrap().y, 0.1);
+
+    let mut controls = Controls::default();
+    let events = [Input::Focus(Some(2)), Input::RevealFocus].map(|event| TimedInput { time: 0., event });
+    controls.batch(&mut scene, &events);
+    assert_eq!(scene.targets[0].scroll.unwrap().value, 90.);
+    assert_eq!(scene.focus_frame(2).unwrap().y, 10.);
+}
+
+#[test]
 fn old_view_before_new_on_move() {
     let mut f = Fixture::default();
     assert_eq!(

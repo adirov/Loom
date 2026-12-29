@@ -36,7 +36,7 @@ public enum LoomContractTests {
                                 elements: { view.elements(where: { _ in true }, limit: .max) }, setOnEmit: { view.onEmit = $0 })
     }
 
-    public struct Outcome {
+    public struct Outcome: Decodable {
         public var failures = [String]()
         public var fired = Set<String>()
         public var frames = [String: [Double]]()
@@ -53,36 +53,10 @@ public enum LoomContractTests {
         #endif
     }
 
-    private static func checkSizes(
-        _ contract: LoomComponentContract,
-        elements: [Element],
-        compile: (String) throws -> Document,
-        makeHost: (Document) throws -> LoomContractHost = viewHost
-    ) throws -> [String] {
-        guard !contract.sizes.isEmpty else { return [] }
-        let rules = contract.sizes.sorted { $0.key < $1.key }.flatMap { id, values in
-            values.sorted { $0.key < $1.key }.map { (id, $0.key, $0.value) }
-        }
-        let probes = rules.enumerated().map { i, rule in "Text(str(\(rule.2))).id(\"size.\(i)\")" }.joined(separator: "\n")
-        let source = "component SampleBounds(" + contract.parameters.joined(separator: ", ") + ") { VStack {\n" + probes + "\n} }\nSampleBounds(" + contract.sample + ")"
-        let host = try makeHost(try compile(source))
-        host.runtime.developerTimerClock = { _, _, _ in nil }
-        host.update()
-        let sizes = host.elements()
-        var issues = [String]()
-        for (index, rule) in rules.enumerated() {
-            let (id, key, expression) = rule
-            guard let element = elements.first(where: { $0.style.id == id }),
-                  let raw = sizes.first(where: { $0.style.id == "size.\(index)" })?.style.text,
-                  let expected = Double(raw), expected.isFinite else {
-                issues.append("size \(id).\(key) could not evaluate \(expression)")
-                continue
-            }
-            let actual = Double(key.lowercased().contains("height") ? element.frame.height : element.frame.width)
-            let valid = key.hasPrefix("min") ? actual >= expected - 0.01 : key.hasPrefix("max") ? actual <= expected + 0.01 : abs(actual - expected) < 0.01
-            if !valid { issues.append("size \(id).\(key) measured \(actual), expected \(expected)") }
-        }
-        return issues
+    private static func request(_ contract: LoomComponentContract, _ fields: [String: Any]) throws -> Data {
+        var request = fields
+        request["contract"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(contract))
+        return try LoomToolRequest.run("contracts", request)
     }
 
     public static func check(
@@ -94,12 +68,11 @@ public enum LoomContractTests {
         var result = try exercise(contract, compile: compile, makeHost: makeHost)
         guard let reference, !result.failures.isEmpty else { return result }
         let builtin = try exercise(contract, compile: reference, makeHost: makeHost)
-        let known = Set(builtin.failures)
-        let common = result.failures.filter {
-            known.contains($0) && ($0.hasPrefix("event ") || $0.hasPrefix(contract.name + " emits "))
-        }
-        result.conditional = common
-        result.failures.removeAll { common.contains($0) }
+        struct Comparison: Decodable { let failures, conditional: [String] }
+        let data = try request(contract, ["failures": result.failures, "reference": builtin.failures])
+        let comparison = try JSONDecoder().decode(Comparison.self, from: data)
+        result.failures = comparison.failures
+        result.conditional = comparison.conditional
         return result
     }
 
@@ -108,23 +81,12 @@ public enum LoomContractTests {
         compile: (String) throws -> Document,
         makeHost: (Document) throws -> LoomContractHost = viewHost
     ) throws -> Outcome {
-        var outcome = Outcome()
-        for sample in [contract.sample] + contract.variants {
+        let samples = try ([contract.sample] + contract.variants).map { sample in
             var variant = contract
             variant.sample = sample
-            let probe = try runSample(variant, compile: compile, makeHost: makeHost)
-            outcome.failures += probe.failures
-            outcome.frames.merge(probe.frames) { first, _ in first }
-            outcome.fired.formUnion(probe.fired)
-            outcome.roles.formUnion(probe.roles)
-            outcome.events.formUnion(probe.events)
+            return try measure(variant, compile, makeHost)
         }
-        for id in contract.ids where outcome.frames[id] == nil { outcome.failures.append("missing id " + id) }
-        for role in contract.roles where !outcome.roles.contains(role) { outcome.failures.append("missing role " + role) }
-        for name in contract.events.keys.sorted() where !outcome.fired.contains(name) {
-            outcome.failures.append((outcome.events.contains(name) ? "event did not fire " : "event missing ") + name)
-        }
-        return outcome
+        return try JSONDecoder().decode(Outcome.self, from: request(contract, ["samples": samples, "complete": true]))
     }
 
     public static func runSample(
@@ -132,52 +94,59 @@ public enum LoomContractTests {
         compile: (String) throws -> Document,
         makeHost: (Document) throws -> LoomContractHost = viewHost
     ) throws -> Outcome {
+        let sample = try measure(contract, compile, makeHost)
+        return try JSONDecoder().decode(Outcome.self, from: request(contract, ["samples": [sample]]))
+    }
+
+    private static func measure(_ contract: LoomComponentContract, _ compile: (String) throws -> Document,
+                                _ makeHost: (Document) throws -> LoomContractHost) throws -> [String: Any] {
         let (probe, slots) = try LoomComponentContracts.probe(contract)
         let call = contract.name + "(" + contract.sample + ")"
         let document = try compile(String(probe.dropLast(call.count)) + "VStack(spacing: 0) {\n" + call + "\nSpacer()\n}")
-        var result = Outcome()
         var structural = contract
         structural.ids = []
         structural.roles = []
-        if let issue = structural.violation(in: document, sampleState: slots) { result.failures.append(issue) }
+        var result = [String: Any]()
+        result["issue"] = structural.violation(in: document, sampleState: slots)
         let host = try makeHost(document)
         host.runtime.developerTimerClock = { _, _, _ in nil }
         host.update()
         let elements = host.elements()
-        for id in contract.ids {
-            if let e = elements.first(where: { $0.style.id == id }) {
-                result.frames[id] = [e.frame.minX, e.frame.minY, e.frame.width, e.frame.height].map(Double.init)
+        let events = LoomScreenContract(document).events.keys
+        result["events"] = Array(events)
+        result["elements"] = elements.map { element -> [Any] in
+            let f = element.frame
+            let frame = [f.minX, f.minY, f.width, f.height].map(Double.init)
+            return [element.style.id, element.style.accessibilityRole, element.kind == .button, frame.allSatisfy(\.isFinite) ? frame : []]
+        }
+        var actions = [(Element, Int32, PropKey)]()
+        var visited = Set<Int32>()
+        for element in elements where !events.isEmpty && document.nodes.indices.contains(Int(element.node)) {
+            for prop in document.nodes[Int(element.node)].props {
+                guard case let .action(index) = prop.value, visited.insert(index).inserted else { continue }
+                actions.append((element, index, prop.key))
             }
         }
-        result.roles = Set(elements.map { $0.style.accessibilityRole })
-        if elements.contains(where: { $0.kind == .button && $0.style.accessibilityRole.isEmpty }) { result.roles.insert("button") }
-        result.failures += try checkSizes(contract, elements: elements, compile: compile, makeHost: makeHost)
-        result.events = Set(LoomScreenContract(document).events.keys)
-        if !result.events.isEmpty {
-            host.setOnEmit { name, args in
-                if contract.events[name]?.contains(args.count) == true { result.fired.insert(name) }
-                else { result.failures.append("unexpected event \(name)/\(args.count)") }
+        var emitted = [[Any]]()
+        if !actions.isEmpty || !contract.sizes.isEmpty {
+            let data = try request(contract, ["actions": actions.map { $0.2.rawValue }])
+            let plan = try LoomRecordFields(LoomJSON.decodeUTF8(data, maxBytes: 64 << 20, maxNodes: 2_000_000))
+            if let source = try plan.optionalText("source") {
+                let sizes = try makeHost(compile(source))
+                sizes.runtime.developerTimerClock = { _, _, _ in nil }
+                sizes.update()
+                result["sizes"] = Dictionary(sizes.elements().map { ($0.style.id, $0.style.text) }, uniquingKeysWith: { first, _ in first })
             }
-            var visited = Set<Int32>()
-            for element in elements where document.nodes.indices.contains(Int(element.node)) {
-                for prop in document.nodes[Int(element.node)].props {
-                    guard case let .action(index) = prop.value, visited.insert(index).inserted else { continue }
-                    let inputs: [[Value]]
-                    switch prop.key {
-                    case .onScrub: inputs = ["start", "move", "end"].map { [.string($0), .double(0.5)] }
-                    case .onPress, .onHover: inputs = [true, false].map { [.bool($0), .int(1), .int(1)] }
-                    case .onDrag: inputs = ["start", "move", "end"].map { [.string($0)] + Array(repeating: .int(1), count: 10) }
-                    default: inputs = [[.int(1), .int(1), .int(1)]]
-                    }
-                    for input in inputs { host.runtime.perform(action: index, on: element, arguments: input, directInput: true) }
-                }
+            let inputs = try plan.list("inputs") { try LoomRecordFields.list($0) { try LoomRecordFields.list($0) { $0 } } }
+            guard inputs.count == actions.count else { throw LoomRecordFields.Mismatch() }
+            host.setOnEmit { name, args in emitted.append([name, args.count]) }
+            for ((element, index, _), calls) in zip(actions, inputs) {
+                for input in calls { host.runtime.perform(action: index, on: element, arguments: input, directInput: true) }
             }
             host.setOnEmit(nil)
         }
-        if let error = host.runtime.lastActionError { result.failures.append(error) }
-        if elements.contains(where: { !$0.frame.width.isFinite || !$0.frame.height.isFinite || !$0.frame.minX.isFinite || !$0.frame.minY.isFinite }) {
-            result.failures.append("nonfinite frame")
-        }
+        result["emitted"] = emitted
+        result["error"] = host.runtime.lastActionError
         return result
     }
 

@@ -202,22 +202,49 @@ def projected(text):
     return reply
 
 
+def reply_problem(text):
+    if not text.strip():
+        return "empty recording reply"
+    try:
+        reply = json.loads(text)
+    except ValueError as error:
+        return f"invalid recording JSON: {error}"
+    if not isinstance(reply, dict):
+        return "recording reply is not an object"
+    frames = reply.get("frames")
+    if type(frames) is not int or frames <= 0:
+        return "recording reply must have a positive frame count"
+    tree = reply.get("tree")
+    if not isinstance(tree, list) or any(not isinstance(row, dict) or not isinstance(row.get("kind"), str) for row in tree):
+        return "recording reply must have a tree of rows with kinds"
+    return None
+
+
 def judge(swift, rust, library, cwd, case):
     page, scenario, options, exact = case
     first, second = commands(swift, rust, page, scenario, options)
     a, b = run(first, cwd, library), run(second, cwd, library)
     if a[0] == 0 and b[0] == 0:
+        a_problem, b_problem = reply_problem(a[1]), reply_problem(b[1])
+        if a_problem or b_problem:
+            return case, False, False, (a_problem or a[1], b_problem or b[1]), exact
         if exact:
             same = CLOCK.sub('"ms":0', a[1]) == CLOCK.sub('"ms":0', b[1])
         else:
             same = projected(a[1]) == projected(b[1])
-        return case, same, a[1] != "", (a[1], b[1]), exact
+        return case, same, True, (a[1], b[1]), exact
     # a failure: Swift prints "LoomDesktop: message" to the standard error, the Rust loomc prints "message"
     message = a[2].strip().removeprefix("LoomDesktop: ")
     if message == "--width must be 1...4096":  # the desktop checks the width where it reads its options, the loomc in the recording
         message = "Invalid width"
-    same = a[0] != 0 and b[0] != 0 and a[1] == b[1] == "" and message == b[2].strip()
-    return case, same, False, (message, b[2].strip()), True
+    other = b[2].strip()
+    required = page in ("shapes", "words", "mocks") and scenario == "none" and not options
+    same = not required and a[0] > 0 and b[0] > 0 and a[1] == b[1] == "" and bool(message) and message == other
+    if not same:
+        reason = "required recording failed" if required else "invalid or different refusal"
+        message = f"{reason}; exit {a[0]}: {message or a[1]}"
+        other = f"{reason}; exit {b[0]}: {other or b[1]}"
+    return case, same, False, (message, other), True
 
 
 def compare(work, swift, rust, library):
@@ -229,7 +256,7 @@ def compare(work, swift, rust, library):
         for case, same, replied, outputs, exact in pool.map(lambda c: judge(swift, rust, library, folder, c), jobs):
             total += 1
             equal += same
-            errors += not replied
+            errors += same and not replied
             if replied:
                 exact_total += exact
                 exact_equal += exact and same
@@ -240,7 +267,9 @@ def compare(work, swift, rust, library):
         f"{equal}/{total} identical replies or errors; {exact_equal}/{exact_total} of the replies compared as bytes; "
         f"{errors} refusals compared by message; {frames} recorded frames"
     )
-    return equal == total
+    if not frames:
+        print("No successful recording frames")
+    return equal == total and frames > 0
 
 
 if __name__ == "__main__":

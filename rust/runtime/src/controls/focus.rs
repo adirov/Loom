@@ -271,4 +271,22 @@ impl Scene<'_> {
             child = parent;
         }
     }
+
+    pub(crate) fn tab_reveal(&mut self, id: u32) -> Vec<(u32, f64)> {
+        let mut steps = Vec::new();
+        let mut offsets = Vec::new();
+        self.reveal_focus(id, |scene, instance, delta| {
+            steps.push((instance, delta));
+            if let Some(mut position) = scene.targets[instance as usize].scroll
+                && position.move_by(delta)
+                && let Some(offset) = scene.set_scroll_offset(instance, position)
+            {
+                offsets.push(offset);
+            }
+        });
+        for (instance, offset) in offsets {
+            self.tree.nodes[instance as usize].scroll_offset = offset;
+        }
+        steps
+    }
 }

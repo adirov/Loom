@@ -328,7 +328,7 @@ fn unpack(packed: &[u8], code_bits: usize, area: usize, out: &mut Vec<u8>, lzw: 
                             | (u64::from(last_entry as u8) << 48)
                     };
                     next += 1;
-                    if next == limit_code && bits < MAX_CODE_BITS {
+                    if next >= limit_code && bits < MAX_CODE_BITS {
                         bits += 1;
                         mask = (1 << bits) - 1;
                         limit_code = 1 << bits;
@@ -372,7 +372,7 @@ fn unpack(packed: &[u8], code_bits: usize, area: usize, out: &mut Vec<u8>, lzw: 
                         | (u64::from(last_entry as u8) << 48)
                 };
                 next += 1;
-                if next == limit_code && bits < MAX_CODE_BITS {
+                if next >= limit_code && bits < MAX_CODE_BITS {
                     bits += 1;
                     mask = (1 << bits) - 1;
                     limit_code = 1 << bits;
@@ -404,7 +404,7 @@ fn unpack(packed: &[u8], code_bits: usize, area: usize, out: &mut Vec<u8>, lzw: 
                 u64::from(first_byte)
             };
             next += 1;
-            if next == limit_code && bits < MAX_CODE_BITS {
+            if next >= limit_code && bits < MAX_CODE_BITS {
                 bits += 1;
                 mask = (1 << bits) - 1;
                 limit_code = 1 << bits;
@@ -1221,5 +1221,113 @@ mod tests {
         let data = one.file();
         let expected = one.composed();
         assert_plays(&decode(&data[..data.len() - 1]).unwrap(), &expected);
+    }
+
+    #[test]
+    fn code_bits_one_grows_code_width_like_reference() {
+        fn push_bits(out: &mut Vec<u8>, acc: &mut u32, used: &mut u32, code: u16, bits: u32) {
+            *acc |= u32::from(code) << *used;
+            *used += bits;
+            while *used >= 8 {
+                out.push(*acc as u8);
+                *acc >>= 8;
+                *used -= 8;
+            }
+        }
+
+        fn encode_lzw_one(codes: &[(u16, u32)]) -> Vec<u8> {
+            let (mut out, mut acc, mut used) = (Vec::new(), 0u32, 0u32);
+            for &(code, bits) in codes {
+                push_bits(&mut out, &mut acc, &mut used, code, bits);
+            }
+            if used > 0 {
+                out.push(acc as u8);
+            }
+            out
+        }
+
+        fn build_gif(width: u16, height: u16, code_bits: u8, frames: &[Vec<u8>]) -> Vec<u8> {
+            let mut data = Vec::new();
+            data.extend_from_slice(b"GIF89a");
+            data.extend_from_slice(&width.to_le_bytes());
+            data.extend_from_slice(&height.to_le_bytes());
+            data.extend_from_slice(&[0x80, 0, 0]);
+            data.extend_from_slice(&[0, 0, 0, 255, 255, 255]);
+            for packed in frames {
+                data.push(IMAGE);
+                data.extend_from_slice(&[0, 0, 0, 0]);
+                data.extend_from_slice(&width.to_le_bytes());
+                data.extend_from_slice(&height.to_le_bytes());
+                data.extend_from_slice(&[0, code_bits]);
+                for chunk in packed.chunks(255) {
+                    data.push(chunk.len() as u8);
+                    data.extend_from_slice(chunk);
+                }
+                data.push(0);
+            }
+            data.push(0x3b);
+            data
+        }
+
+        let first = encode_lzw_one(&[
+            (2, 2),
+            (0, 2),
+            (1, 2),
+            (4, 3),
+            (5, 3),
+            (6, 3),
+            (8, 4),
+            (7, 4),
+            (8, 4),
+            (2, 4),
+            (1, 2),
+            (0, 2),
+            (4, 3),
+            (5, 3),
+            (6, 3),
+            (7, 4),
+            (3, 4),
+        ]);
+        let second = encode_lzw_one(&[
+            (0, 2),
+            (0, 2),
+            (4, 3),
+            (6, 3),
+            (7, 3),
+            (8, 4),
+            (9, 4),
+            (10, 4),
+            (1, 4),
+            (0, 4),
+            (1, 4),
+            (3, 4),
+        ]);
+        let data = build_gif(8, 4, 1, &[first.clone(), second]);
+        let expected = reference(&data);
+        assert_eq!(expected.len(), 2);
+        let media = decode(&data).unwrap();
+        assert_eq!(media.starts.len(), 2);
+        for (&at, pixels) in media.starts.iter().zip(&expected) {
+            let (_, _, taken) = media.take(at as f64 / 1e6, u32::MAX).unwrap();
+            assert_eq!(taken, *pixels, "{at}");
+        }
+        let uncached = decode(&data).unwrap();
+        if let Source::Gif(gif) = &uncached.source {
+            gif.0.lock().unwrap().kept = None;
+        }
+        for (&at, pixels) in uncached.starts.iter().zip(&expected) {
+            let (_, _, taken) = uncached.take(at as f64 / 1e6, u32::MAX).unwrap();
+            assert_eq!(taken, *pixels, "uncached {at}");
+        }
+        assert!(decode(&build_gif(8, 4, 0, std::slice::from_ref(&first))).is_none());
+        assert!(
+            decode(&build_gif(
+                8,
+                4,
+                MAX_CODE_BITS as u8,
+                std::slice::from_ref(&first)
+            ))
+            .is_none()
+        );
     }
 }

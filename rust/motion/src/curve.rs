@@ -221,6 +221,7 @@ pub(crate) fn spring_response(omega: f64, damping: f64, time: f64) -> (f64, f64)
     (decay * (cosine + damping * omega / turn * sine), decay * sine / turn)
 }
 
+#[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SpringCurve {
     omega: f64,
@@ -238,9 +239,14 @@ impl SpringCurve {
         Self { omega, damping, fall: -damping * omega, turn, lean: damping * omega / turn }
     }
 
+    pub fn duration(mass: f64, stiffness: f64, damping: f64) -> f64 {
+        let ratio = damping / (2.0 * (mass * stiffness).sqrt());
+        (1000.0 * (1.0 + ratio / (1.0 - ratio * ratio).sqrt())).ln() * 2.0 * mass / damping
+    }
+
     pub fn settling_in(mass: f64, stiffness: f64, damping: f64, duration: f64) -> Self {
         let ratio = damping / (2.0 * (mass * stiffness).sqrt());
-        let settling = (1000.0 * (1.0 + ratio / (1.0 - ratio * ratio).sqrt())).ln() * 2.0 * mass / damping;
+        let settling = Self::duration(mass, stiffness, damping);
         Self::new((stiffness / mass).sqrt() * settling / duration, ratio)
     }
 
@@ -266,16 +272,21 @@ impl SpringCurve {
         (self.fall * time).exp() * (cosine + self.lean * sine)
     }
 
-    pub fn impulse(&self, time: f64) -> f64 {
-        if !(time.is_finite() && self.damping < 1.0 && self.turn > 0.0) {
-            return 0.0;
+    pub fn impulse_peak(&self) -> (f64, f64) {
+        if !(self.damping < 1.0 && self.turn > 0.0) {
+            return (0.0, 0.0);
         }
         let peak = (self.turn / (self.damping * self.omega)).atan() / self.turn;
-        let scale = (self.turn * peak).sin();
-        if scale == 0.0 {
-            return 0.0;
-        }
+        (peak, (self.turn * peak).sin())
+    }
+
+    pub fn impulse_at(&self, time: f64, (peak, scale): (f64, f64)) -> f64 {
+        if !time.is_finite() || scale == 0.0 { return 0.0; }
         (self.fall * (time - peak)).exp() * (self.turn * time).sin() / scale
+    }
+
+    pub fn impulse(&self, time: f64) -> f64 {
+        self.impulse_at(time, self.impulse_peak())
     }
 
     pub fn settling_time(&self, distance: f64, tolerance: f64, rate: f64, limit: f64) -> f64 {

@@ -1434,6 +1434,7 @@ fn full_app_turns_share_unchanged_lists_and_recover_after_rollback_and_compactio
         .unwrap();
     assert_eq!(rows(&page).as_ptr(), start);
     for i in 2..8 {
+        let chunk = i.to_string().repeat(1 << 20);
         page.step(&[
             Event::Clock(i as f64),
             Event::Set(SlotId(0), Input::Text(&chunk)),

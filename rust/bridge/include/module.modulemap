@@ -47,6 +47,7 @@ module CLoomBridge {
     header "loom_menu.h"
     header "loom_surface_menu.h"
     header "loom_navigation.h"
+    header "loom_split.h"
     header "loom_access.h"
     header "loom_shown_text.h"
     header "loom_glass_press.h"

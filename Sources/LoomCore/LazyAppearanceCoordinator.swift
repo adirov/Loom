@@ -7,21 +7,10 @@ package final class LoomLazyAppearanceCoordinator {
     package let enabled: Bool
     package lazy var appearances = LoomAppearanceTracker()
     package var flushing = false
-    package var scheduled = false
 
     package init(runtime: LoomRustSession) {
         self.runtime = runtime
         enabled = runtime.document.hasAppearanceHandlers
-    }
-
-    package func requestSchedule() -> Bool {
-        guard enabled, !scheduled else { return false }
-        scheduled = true
-        return true
-    }
-
-    package func finishSchedule() {
-        scheduled = false
     }
 
     @discardableResult

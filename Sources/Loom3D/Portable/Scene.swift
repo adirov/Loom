@@ -460,14 +460,14 @@ public final class Scene3DModel {
 
     func stepEmitters(_ dt: Float) {
         if emittersDirty {
-            emitterNodes = Array(nodes.lazy.filter { $0.kind == .emitter }.prefix(EmitterSpec3D.maxEmitters))
+            emitterNodes = Array(nodes.lazy.filter { $0.kind == .emitter }.prefix(Emitter3D.maxEmitters))
             emittersDirty = false
         }
-        var left = EmitterSpec3D.budget(trust)
+        var left = Emitter3D.budget(trust)
         for n in emitterNodes where n.shown {
             guard let emitter = n.emitter else { continue }
             emitter.advance(dt, world: n.world, budget: left)
-            left = max(0, left - emitter.particles.count)
+            left = max(0, left - emitter.count)
         }
     }
 
@@ -801,9 +801,13 @@ public final class Scene3DModel {
             }
         case "emitter":
             n.become(.emitter)
-            let spec = EmitterSpec3D(r["emitter"])
-            if let emitter = n.emitter { emitter.update(spec) } else { n.emitter = Emitter3D(spec); emittersDirty = true }
-            n.emitterTexture = spec.texture
+            if let emitter = n.emitter {
+                emitter.update(r["emitter"])
+            } else {
+                n.emitter = Emitter3D(r["emitter"])
+                emittersDirty = true
+            }
+            n.emitterTexture = n.emitter?.texture
             if n.emitterTexture != nil { usesMaterialShaders = true }
         case "grass":
             n.become(.grass)

@@ -215,7 +215,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
     private var drawn: [UInt64: Drawn] = [:], elementBytes = [UInt8](repeating: 0, count: 4096), isWorking = false, waiting: (reason: LoomRustTimes.Reason, swift: Double)?
     private var places: [LoomRustPlace] = [], slid: Int?, shown: CGFloat = 0
     private(set) var isLive = false, hasFailed = false, hasBusy = false
-    var reducesMotion = LoomAccessibilityDisplay.reduceMotion() { didSet { if reducesMotion != oldValue { surfaceChanged(); drawn.values.forEach { ($0.layer as? TextLayer)?.layoutAttachments() } } } }
+    var reducesMotion = LoomAccessibilityDisplay.reduceMotion() { didSet { if holdsTab { view.cancelPressForReorder() }; if reducesMotion != oldValue { surfaceChanged(); drawn.values.forEach { ($0.layer as? TextLayer)?.layoutAttachments() } } } }
     var shownContent: CALayer? { isLive ? root : nil }
     private var isTicking = false
     private weak var adopted: CALayer?
@@ -838,7 +838,8 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
     private func currentSurface() -> Surface {
         Surface(size: view.bounds.size, scale: view.themeScale, flags: (view.appliedTheme.isDark ? 1 : 0) | (view.isRightToLeftLayout ? 2 : 0)
                 | (reducesMotion ? 4 : 0) | 16 | LoomView.buttonFeedbackFlags | (view.renderer.dustFrozen ? 64 : 0) | (LoomMetalGlass.usable ? 1024 : 0)
-                | (LoomControlLens.enabled() && LoomLensLayers.available ? 1048576 : 0),
+                | (LoomControlLens.enabled() && LoomLensLayers.available ? 1048576 : 0)
+                | (view.runtime.document.meta["tabGroup"] == nil ? 0 : (LoomTabGroup.lensEnabled() ? 0 : 2048) | (LoomTabGroup.reduceMotion() == reducesMotion ? 0 : 131072)),
                 resources: (resources &+ view.appliedTheme.identity &+ view.layoutEngine.mediaGeneration) & Int.max, top: view.scrollInsets?.top ?? 0, bottom: (view.scrollInsets?.bottom ?? 0) + view.footerInset, hasInsets: view.scrollInsets != nil || view.footerInset > 0)
     }
 
@@ -2547,7 +2548,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         }
         moveRows()
         lift(lifted, on: page.id)
-        flashArrival(); showBounce(); view.plugin(LoomTabGroupPlugin.self)?.show(in: self); showRoutes(); showPinned(); placeFields(inRust: true); placeHostedLayers()
+        flashArrival(); showBounce(); showRoutes(); showPinned(); placeFields(inRust: true); placeHostedLayers()
         paintSwift(opacity: 0); paintBackground(shown: true)
         if !isLive { LoomRustFallbacks.noteLive(runtime.document.rustSignature) }
         view.readNativeState(page)

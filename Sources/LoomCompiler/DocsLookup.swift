@@ -52,7 +52,7 @@ extension LoomDocs {
         }
         if first == "grep", words.count > 1 {
             let text = words.dropFirst().joined(separator: " ")
-            return grep(text, limit: limit, maxHits: 40, explainMiss: true)
+            return grep(text, limit: limit, maxHits: 40, miss: .explain)
         }
         let part = words.count == 2 ? Int(words[1]) : nil
         if words.count == 1 || part != nil {
@@ -97,81 +97,23 @@ extension LoomDocs {
         return clip(found.map { "\($0.topic) topic\n\n\($0.text)" }.joined(separator: "\n\n"), limit)
     }
 
-    static let secondaryPages: Set<String> = ["recipes", "screen-recipes", "agents", "shaders", "specialised", "physics", "scene3d", "glyphs3d", "emitters3d", "game", "audio"]
-
-    static func words(_ text: String) -> [String] {
-        text.lowercased().split(whereSeparator: { !($0.isLetter || $0.isNumber) }).map(String.init)
-    }
+    static let secondaryPages: Set<String> = {
+        var reply = Documentation.request("secondary")
+        return Set(reply.items(minimum: 4) { $0.text() } ?? [])
+    }()
 
     public static func definitions(_ term: String, maxHits: Int = 4) -> [String] {
-        let lowered = term.lowercased()
-        let isWord = !lowered.isEmpty && lowered.allSatisfy { $0.isLetter || $0.isNumber }
-        let forms: Set<String> = isWord ? [lowered, lowered.hasSuffix("s") ? String(lowered.dropLast()) : lowered + "s"] : []
-        let required = isWord && lowered.hasSuffix("s") ? String(lowered.dropLast()) : lowered
-        let filterASCII = required.utf8.count > 1 && term.utf8.allSatisfy { $0 < 128 }
-        let code = ["`\(term)(", "`\(term)`", "`\(term) ", "`.\(term)(", "`.\(term)`"]
-        func hasCode(_ text: Substring) -> Bool { code.contains { text.contains($0) } }
-        var hits: [(score: Int, order: Int, text: String)] = []
-        for topic in pages {
-            let penalty = secondaryPages.contains(topic) ? 40 : 0
-            for section in sections(topic) {
-                let place = "\(topic) topic, \(section.heading)"
-                let bareHeading = section.heading.replacingOccurrences(of: "`", with: "").lowercased()
-                if bareHeading == lowered || (!forms.isEmpty && words(section.heading).contains(where: forms.contains)) {
-                    hits.append((100 - penalty, hits.count, "\(place)\n\n\(clip(section.text, 1500))"))
-                    continue
-                }
-                var fence = false
-                var tableHeader: String?
-                var best: (score: Int, text: String)?
-                for line in section.lines {
-                    if line.hasPrefix("```") { fence.toggle() }
-                    guard !fence else { continue }
-                    if !line.hasPrefix("|") {
-                        tableHeader = nil
-                    } else if tableHeader == nil {
-                        tableHeader = line
-                        continue
-                    }
-                    if filterASCII, line.utf8.allSatisfy({ $0 < 128 }), !line.lowercased().contains(required) { continue }
-                    var score = 0
-                    var text = line
-                    let lead = line.trimmingCharacters(in: .whitespaces).drop { $0 == "-" || $0 == " " }
-                    if let header = tableHeader {
-                        guard line.hasPrefix("| ") else { continue }
-                        let first = (line.split(separator: "|", omittingEmptySubsequences: true).first ?? "").drop { $0 == " " }
-                        if code.contains(where: { first.hasPrefix($0) }) { score = 85 } else if hasCode(first) { score = 72 } else if !forms.isEmpty, words(String(first)).contains(where: forms.contains) { score = 70 }
-                        text = [header, "|---|---|", line].joined(separator: "\n")
-                    } else if lead.hasPrefix("**"), let close = lead.dropFirst(2).range(of: "**") {
-                        let bold = lead.dropFirst(2)[..<close.lowerBound]
-                        if hasCode(bold) { score = 90 } else if !forms.isEmpty, words(String(bold)).contains(where: forms.contains) { score = 85 } else if hasCode(lead) { score = 78 }
-                    } else if hasCode(lead.prefix(term.count + 2)) {
-                        score = 75
-                    } else if penalty == 0, hasCode(lead) {
-                        score = 50
-                    }
-                    score -= penalty
-                    if score >= 50, score > (best?.score ?? 0) { best = (score, text.trimmingCharacters(in: .whitespaces)) }
-                }
-                if let best { hits.append((best.score, hits.count, "\(place)\n\n\(best.text)")) }
-            }
+        let rows: [Value] = pages.compactMap { name in
+            page(name).map { .list([.string(name), .string($0)]) }
         }
-        return hits.sorted { ($0.score, -$0.order) > ($1.score, -$1.order) }.prefix(maxHits).map(\.text)
+        var reply = Documentation.request("definitions", [.string(term), .list(rows), .int(max(0, maxHits))])
+        return reply.items(minimum: 4) { $0.text() } ?? []
     }
 
     public static func section(_ topic: String, _ query: String, markdown: String? = nil, limit: Int = 4000) -> String? {
-        let all = sections(topic, markdown: markdown)
-        let q = query.lowercased()
-        var found = all.indices.filter { all[$0].names.contains(query) || all[$0].heading.lowercased() == q }
-        if found.isEmpty { found = all.indices.filter { all[$0].heading.lowercased().contains(q) } }
-        guard !found.isEmpty else { return nil }
-        var printedEnd = 0
-        return clip(found.compactMap { index -> String? in
-            guard index >= printedEnd else { return nil }
-            let deeper = all[(index + 1)...].prefix { $0.level > all[index].level }
-            printedEnd = deeper.endIndex
-            return ([all[index].text] + deeper.map(\.text)).joined(separator: "\n\n")
-        }.joined(separator: "\n\n"), limit)
+        guard let source = markdown ?? page(topic) else { return nil }
+        var reply = Documentation.request("section", [.string(source), .string(query), .int(max(0, limit))])
+        return reply.text()
     }
 
     public static let unavailableHeading = "What a document cannot see or do"
@@ -199,71 +141,26 @@ extension LoomDocs {
     }
 
     private static func queryWords(_ text: String) -> [String] {
-        text.split { $0.isWhitespace && $0 != "\r" }.map(String.init)
-    }
-
-    static func terms(_ text: String) -> [String] {
-        queryWords(text.lowercased())
+        var reply = Documentation.request("queryWords", [.string(text)])
+        return reply.items(minimum: 4) { $0.text() } ?? []
     }
 
     public static func search(_ text: String, limit: Int = 4000, maxHits: Int = 40) -> String? {
-        grep(text, limit: limit, maxHits: maxHits, explainMiss: false)
+        grep(text, limit: limit, maxHits: maxHits, miss: .silent)
     }
 
-    private static func grep(_ text: String, limit: Int, maxHits: Int, explainMiss: Bool) -> String? {
-        let words = terms(text)
-        guard let needle = words.first else { return nil }
-        var hits: [String] = []
-        var total = 0
-        let topics = searchTopics
-        for (topic, body) in topics {
-            var heading = ""
-            var fence = false
-            for line in LoomDocText.markdownLines(body) {
-                if line.hasPrefix("```") { fence.toggle() }
-                if !fence, let level = headingLevel(line) { heading = String(line.dropFirst(level + 1)) }
-                let lowered = line.lowercased()
-                guard words.allSatisfy({ lowered.contains($0) }) else { continue }
-                total += 1
-                guard hits.count < maxHits else { continue }
-                hits.append("\(topic) › \(heading): \(excerpt(line, needle))")
-            }
-        }
-        if total == 0, words.count > 1 {
-            for (topic, body) in topics {
-                for section in sections(topic, markdown: body) {
-                    let lowered = section.text.lowercased()
-                    guard words.allSatisfy({ lowered.contains($0) }) else { continue }
-                    total += 1
-                    guard hits.count < maxHits else { continue }
-                    hits.append("\(topic) › \(section.heading): every word is in this section, not on one line; read it with `loomc docs \(topic) \(section.heading)`")
-                }
-            }
-        }
-        guard total > 0 else { return explainMiss ? noMatches(words, in: topics) : nil }
-        if total > hits.count { hits.append("… \(total - hits.count) more; add a word or read a topic") }
-        return clip(hits.joined(separator: "\n"), limit)
+    private enum Miss: Int { case silent, explain, only }
+
+    private static func grep(_ text: String, limit: Int, maxHits: Int, miss: Miss) -> String? {
+        let sources = queryWords(text).count > (miss == .only ? 1 : 0) ? searchTopics : []
+        let rows: [Value] = sources.map { .list([.string($0.topic), .string($0.text)]) }
+        var reply = Documentation.request("grep", [.string(text), .list(topics.map(Value.string)), .list(rows),
+                                                   .int(max(0, limit)), .int(max(0, maxHits)), .int(miss.rawValue)])
+        return reply.text()
     }
 
     public static func noMatches(_ text: String) -> String {
-        noMatches(terms(text), in: searchTopics)
-    }
-
-    private static func noMatches(_ words: [String], in sources: @autoclosure () -> [(topic: String, text: String)]) -> String {
-        var lines = ["No line or section of the docs mentions \(words.count == 1 ? "" : "all of ")\(words.joined(separator: ", "))."]
-        if words.count > 1 {
-            var counts = Array(repeating: 0, count: words.count)
-            for (_, body) in sources() {
-                for line in LoomDocText.markdownLines(body.lowercased()) {
-                    for i in words.indices where line.contains(words[i]) { counts[i] += 1 }
-                }
-            }
-            for (word, count) in zip(words, counts) {
-                lines.append("- \(word): \(count == 0 ? "no lines" : "\(count) lines; `loomc docs search \(word)`")")
-            }
-        }
-        lines.append("Try fewer or other words in English, a view or modifier name (`loomc docs ScrollView`), or a topic: \(topics.joined(separator: ", ")).")
-        return lines.joined(separator: "\n")
+        grep(text, limit: 0, maxHits: 0, miss: .only) ?? ""
     }
 
     static func headingLevel(_ line: String) -> Int? {
@@ -272,28 +169,11 @@ extension LoomDocs {
         return hashes
     }
 
-    static func excerpt(_ line: String, _ needle: String, width: Int = 150) -> String {
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        guard trimmed.count > width, let r = trimmed.lowercased().range(of: needle) else { return trimmed }
-        let at = trimmed.lowercased().distance(from: trimmed.lowercased().startIndex, to: r.lowerBound)
-        let start = max(0, min(at - width / 3, trimmed.count - width))
-        let s = trimmed.index(trimmed.startIndex, offsetBy: start)
-        let e = trimmed.index(s, offsetBy: min(width, trimmed.distance(from: s, to: trimmed.endIndex)))
-        return (start > 0 ? "…" : "") + trimmed[s..<e] + (e < trimmed.endIndex ? "…" : "")
-    }
-
     static func clip(_ text: String, _ limit: Int) -> String {
         guard limit > 0 else { return "" }
         guard text.utf8.count > limit else { return text }
-        let notice = "\n\n… cut at \(limit) bytes; read the whole topic with `loomc docs <topic>`"
-        let suffix = notice.utf8.count < limit ? notice : ""
-        var remaining = limit - suffix.utf8.count
-        var cut = text.prefix { character in
-            remaining -= character.utf8.count
-            return remaining >= 0
-        }
-        if let newline = cut.lastIndex(where: \.isNewline) { cut = cut[..<newline] }
-        return cut + suffix
+        var reply = Documentation.request("shorten", [.string(text), .int(limit)])
+        return reply.text() ?? ""
     }
 }
 

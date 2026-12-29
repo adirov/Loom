@@ -107,7 +107,7 @@ extension LoomPhysicsSimulation {
     }
 
     func stepControllers(_ h: Float) {
-        let held = P2Controller.input(held: game.heldKeys)
+        let held = game.heldInput
         for i in game.controllers.indices where world.isValid(game.controllers[i].body) {
             game.controllers[i].step(h, held: held, in: world)
             let c = game.controllers[i]

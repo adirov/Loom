@@ -53,8 +53,12 @@ uint32_t loom_shader_sprites(uint64_t fragment, uint64_t placer, size_t count, s
                              float x, float y, float time, const void *_Nonnull args, size_t length,
                              uint64_t layer, void *_Nullable output, size_t floats, LoomShaderSample _Nullable sample, uint64_t context);
 
+typedef struct { size_t count; double boxes, covered; } LoomShaderWork;
+LoomShaderWork loom_shader_workload(const float *_Nonnull packed, size_t length, size_t width, size_t height, float x, float y);
+uint32_t loom_shader_bgra(const void *_Nonnull rgba, size_t count, bool covers, uint8_t *_Nonnull bytes, size_t length);
 uint32_t loom_shader_records(uint64_t machine, float x, float y, size_t width,
                              const void *_Nonnull params, size_t count, const void *_Nonnull packed, size_t length,
+                             const uint8_t *_Nonnull texture, size_t bytes, size_t columns, bool linear, bool allow_nonfinite_args,
                              void *_Nonnull output, size_t floats, LoomShaderSample _Nullable sample, uint64_t context);
 
 #endif

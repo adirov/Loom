@@ -1,4 +1,4 @@
-use crate::alphanumerics::RANGES;
+use super::alphanumerics::RANGES;
 use loom_compiler::{Record, Value, json};
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
@@ -62,6 +62,10 @@ fn without_extension(file: &str) -> &str {
 
 /// The names of the mockups a change of the folder touches: a changed `.loom` or `.json` file names its mockup, any other changed file all of them.
 pub fn changed_names(old: &Stamps, new: &Stamps) -> BTreeSet<String> {
+    changed_entries(old, new)
+}
+
+pub fn changed_entries<T: PartialEq>(old: &HashMap<String, T>, new: &HashMap<String, T>) -> BTreeSet<String> {
     let all: BTreeSet<&String> = old.keys().chain(new.keys()).collect();
     let mut names = BTreeSet::new();
     for file in &all {

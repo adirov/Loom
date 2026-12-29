@@ -38,74 +38,85 @@ pub(super) struct Protection {
     pub(super) watched: bool,
 }
 
+#[derive(Default)]
+pub(super) struct Coverage {
+    revision: Option<(u64, u64, bool, bool)>,
+    guarded: Vec<u8>,
+    hidden: Vec<u8>,
+}
+
+impl Coverage {
+    fn update(&mut self, s: &Snapshot<'_, '_>, empty_secret_host: bool, redacting: bool) -> Result<(), Error> {
+        let key = (s.session_id, s.session.revision(), empty_secret_host, redacting);
+        if self.revision == Some(key) { return Ok(()); }
+        self.revision = None;
+        self.guarded.clear();
+        self.hidden.clear();
+        let instances = s.session.instances();
+        let properties = s.session.properties();
+        let values = s.session.values();
+        for (index, item) in instances.iter().enumerate() {
+            let props = item.properties.slice(properties).ok_or(Error::Index)?;
+            let (secret, capture) = loom_render::runtime::classification(item.kind, props, values, empty_secret_host);
+            if capture {
+                if self.guarded.is_empty() { self.guarded.resize(instances.len(), 0); }
+                self.guarded[index] = 3;
+            }
+            if secret {
+                if self.hidden.is_empty() { self.hidden.resize(instances.len(), 0); }
+                self.hidden[index] = 3;
+            }
+        }
+        if redacting && !self.hidden.is_empty() {
+            for (private, cover) in self.hidden.iter_mut().zip(&self.guarded) {
+                if *cover == 3 { *private = 3; }
+            }
+        }
+        inherit(&mut self.hidden, |i| instances[i].parent)?;
+        if redacting { inherit(&mut self.guarded, |i| instances[i].parent)?; }
+        self.revision = Some(key);
+        Ok(())
+    }
+}
+
 pub(super) fn inspect(
     s: &Snapshot<'_, '_>,
     empty_secret_host: bool,
 ) -> Result<Protection, Error> {
-    projection(s, empty_secret_host, false)
+    projection(s, empty_secret_host, false, &mut Coverage::default(), None)
 }
 
 pub(super) fn projection(
     s: &Snapshot<'_, '_>,
     empty_secret_host: bool,
     redacting: bool,
+    coverage: &mut Coverage,
+    previous: Option<&mut Display>,
 ) -> Result<Protection, Error> {
-    if !s.display.is_complete() {
-        return Err(Error::Limit);
-    }
-    let mut hidden = Vec::new();
-    let mut guarded_flags = Vec::new();
-    let instances = s.session.instances();
-    let properties = s.session.properties();
-    let values = s.session.values();
-    for (index, item) in instances.iter().enumerate() {
-        let props = item.properties.slice(properties).ok_or(Error::Index)?;
-        let (secret, capture) = loom_render::runtime::classification(item.kind, props, values, empty_secret_host);
-        if secret {
-            if hidden.is_empty() {
-                hidden.resize(instances.len(), 0);
-            }
-            hidden[index] = 3;
-        }
-        if capture {
-            if guarded_flags.is_empty() {
-                guarded_flags.resize(instances.len(), 0);
-            }
-            guarded_flags[index] = 3;
-        }
-    }
+    if !s.display.is_complete() { return Err(Error::Limit); }
+    coverage.update(s, empty_secret_host, redacting)?;
     let mut guarded = s.display.drawing().is_some_and(|drawing| drawing.guarded);
-    if !guarded && !guarded_flags.is_empty() {
-        inherit(&mut guarded_flags, |index| instances[index].parent)?;
+    if !guarded && !coverage.guarded.is_empty() && !s.display.layers.is_empty() {
+        if !redacting { inherit(&mut coverage.guarded, |i| s.session.instances()[i].parent)?; }
         for layer in &s.display.layers {
-            if layer.opacity > 0.
-                && *guarded_flags.get(layer.instance as usize).ok_or(Error::Index)? == 3
-            {
+            if layer.opacity > 0. && *coverage.guarded.get(layer.instance as usize).ok_or(Error::Index)? == 3 {
                 guarded = true;
                 break;
             }
         }
     }
-    let watched = guarded || !guarded_flags.is_empty();
-    if redacting && !guarded_flags.is_empty() {
-        if hidden.is_empty() {
-            hidden = guarded_flags;
-        } else {
-            for (hide, capture) in hidden.iter_mut().zip(guarded_flags) {
-                if capture == 3 { *hide = 3; }
-            }
-        }
-    } else if redacting && guarded && hidden.is_empty() {
-        hidden.resize(instances.len(), 0);
+    if redacting && guarded && coverage.guarded.is_empty() { return Err(Error::Resource); }
+    let hidden = if redacting && coverage.hidden.is_empty() { &coverage.guarded } else { &coverage.hidden };
+    let watched = guarded || !coverage.guarded.is_empty() || !hidden.is_empty();
+    if hidden.is_empty() {
+        return Ok(Protection { public: None, guarded, watched });
     }
-    if hidden.is_empty() && !(redacting && guarded) {
-        return Ok(Protection {
-            public: None,
-            guarded,
-            watched,
-        });
+    if s.display.layers.is_empty() && s.display.drawing().is_some() {
+        let public = s.display.project(s.layout, previous, |id| hidden.get(id as usize) == Some(&2))
+            .filter(|display| !redacting || !display.drawing().is_some_and(|scene| scene.guarded))
+            .ok_or(Error::Resource)?;
+        return Ok(Protection { public: Some(public), guarded, watched });
     }
-    inherit(&mut hidden, |index| instances[index].parent)?;
     let mut visible = Display::default();
     let mut removed = false;
     for (i, layer) in s.display.layers.iter().enumerate() {

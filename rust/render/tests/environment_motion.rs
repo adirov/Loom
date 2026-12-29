@@ -491,10 +491,7 @@ const KNOWN: &[&str] = &[
     "font step 7 90:up frames: Swift label=79,8,59,31 tail=63,16,16,16 Rust label=91,16,34,16 tail=75,16,16,16",
 ];
 
-#[test]
-fn replay_live_environment_changes() {
-    let input = include_str!("fixtures/environment-motion.txt").replace("\r\n", "\n");
-    let mut swift = include_str!("fixtures/environment-swift.txt").lines();
+fn compiled(source: &str) -> Vec<u8> {
     let options = Options {
         trust: loom_compiler::Trust::App,
         prelude: None,
@@ -504,25 +501,71 @@ fn replay_live_environment_changes() {
         lints: false,
         pixels: false,
     };
+    loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap()
+}
+
+fn viewport(header: &str) -> Size {
+    let mut sides = header.split_whitespace().skip(1).map(|side| side.parse().unwrap());
+    Size {
+        width: sides.next().unwrap(),
+        height: sides.next().unwrap(),
+    }
+}
+
+fn tells_focus(call: &&str) -> bool {
+    call.starts_with("focus(")
+}
+
+fn without_focus(mut readings: Vec<[String; 7]>) -> Vec<[String; 7]> {
+    for [_, _, calls, ..] in &mut readings {
+        let others = calls.split(' ').filter(|call| !tells_focus(call));
+        *calls = words(others.map(str::to_owned).collect());
+    }
+    readings
+}
+
+#[test]
+fn a_field_tells_its_focus_once_when_it_comes_and_once_when_it_goes() {
+    let input = include_str!("fixtures/environment-motion.txt").replace("\r\n", "\n");
+    let mut told = Vec::new();
+    for block in input.trim().split("\n\n") {
+        let (header, body) = block.split_once('\n').unwrap();
+        let mut cases = body.split("\n@ ");
+        let bytes = compiled(cases.next().unwrap());
+        for case in cases {
+            let (name, line) = case.split_once(' ').unwrap();
+            let events: Vec<_> = line.split_whitespace().collect();
+            let readings = replay(&bytes, viewport(header), name, &events);
+            for (event, [_, _, calls, ..]) in events.iter().zip(&readings) {
+                told.extend(calls.split(' ').filter(tells_focus).map(|call| format!("{name} {event} {call}")));
+            }
+        }
+    }
+    assert_eq!(
+        told,
+        [
+            "selection 10:select focus(true)",
+            "selection 150:blur focus(false)",
+            "window 10:select focus(true)",
+            "window 90:blur focus(false)",
+        ]
+    );
+}
+
+#[test]
+fn replay_live_environment_changes() {
+    let input = include_str!("fixtures/environment-motion.txt").replace("\r\n", "\n");
+    let mut swift = include_str!("fixtures/environment-swift.txt").lines();
     let mut gaps = Vec::new();
     let mut steps = 0;
     let mut pairs = 0;
     let mut unsettled = Vec::new();
     for block in input.trim().split("\n\n") {
         let (header, body) = block.split_once('\n').unwrap();
-        let mut words = header.split_whitespace();
-        let _page_name = words.next().unwrap();
-        let viewport = Size {
-            width: words.next().unwrap().parse().unwrap(),
-            height: words.next().unwrap().parse().unwrap(),
-        };
+        let viewport = viewport(header);
         let mut cases = body.split("\n@ ");
         let source = cases.next().unwrap();
-        let bytes = loom_compiler::compile(source, &options)
-            .unwrap()
-            .document
-            .encoded()
-            .unwrap();
+        let bytes = compiled(source);
         for case in cases {
             let (name, line) = case.split_once(' ').unwrap();
             assert_eq!(swift.next(), Some(name));
@@ -535,7 +578,7 @@ fn replay_live_environment_changes() {
                     row.map(answer).collect::<Vec<_>>().try_into().unwrap()
                 })
                 .collect();
-            let actual = replay(&bytes, viewport, name, &events);
+            let actual = without_focus(replay(&bytes, viewport, name, &events));
             let found = differences(name, &events, &expected, &actual);
             if !found.is_empty() {
                 println!("{name}: {line}\n{}", found.join("\n"));

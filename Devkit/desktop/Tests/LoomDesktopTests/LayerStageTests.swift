@@ -923,6 +923,32 @@ final class LayerStageTests: LayerWindowTestCase {
         }
     }
 
+    func testAScrollStepGivesTheRustPageNoLayerAgain() throws {
+        hold(RustHostedPage.isOn, true) { RustHostedPage.isOn = $0 }
+        let red = LoomPixelImage(width: 1, height: 1, bytesPerRow: 4, pixels: [0, 0, 255, 255])
+        for overflows in [false, true] {
+            let page = try page("ScrollView { LazyVStack(alignment: .leading, spacing: 0) { for i in range(200) key i { Media(\"film\").frame(width: 40, height: 40) } } }.scrollIndicators(false).fillWidth().fillHeight()") { _ in
+                let film = LoomHostedArtwork(), badge = SimpleLayer(frame: overflows ? CGRect(x: 30, y: 10, width: 20, height: 20) : CGRect(x: 24, y: 24, width: 12, height: 12))
+                (film.layer.contents, badge.backgroundColor) = (red, .loomSRGB(red: 0, green: 0, blue: 1, alpha: 1))
+                film.layer.addSublayer(badge)
+                return film
+            }
+            defer { page.removeFromSuperview() }
+            try show(page)
+            for _ in 0 ..< 4 { draw() }
+            scroll(60, 60, 0, -410, true)
+            for _ in 0 ..< 3 { draw() }
+            let held = try XCTUnwrap((page.surface as? Screen)?.hostedPage), layers = try XCTUnwrap(held.given["hostLayers"])
+            XCTAssertGreaterThan(layers.count, 2)
+            for _ in 0 ..< 6 {
+                scroll(60, 60, 0, -1, true)
+                draw()
+                XCTAssertEqual(held.given["hostLayers"], layers)
+            }
+            XCTAssertEqual((page.surface as? Screen)?.drawsRustPage, true)
+        }
+    }
+
     func testAMirroredRevealClipsAViewAndItsDocument() throws {
         let frames = LoomKeyframes(values: ["maskWidth": [40, 200], "maskHeight": [40, 160], "maskRadius": [20, 0]], duration: 1, repeatCount: 0, autoreverse: false, delay: 0, timing: .named("linear"))
         let points = [(190, 130), (210, 130), (181, 111), (150, 130), (145, 85), (105, 55)]

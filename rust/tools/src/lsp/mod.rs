@@ -1,8 +1,6 @@
-mod completion;
 mod diagnostics;
-use loom_compiler::language::{entries, physics, symbols, units};
+use loom_compiler::language::{completion, entries, index, symbols, units};
 pub mod frames;
-mod index;
 pub mod launch;
 pub mod names;
 pub mod navigation;

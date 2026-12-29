@@ -190,6 +190,10 @@ pub struct ScrubState {
     hover: Option<(InstanceId, f64)>,
 }
 impl ScrubState {
+    pub(super) fn has_hover(&self) -> bool {
+        self.hover.is_some()
+    }
+
     pub fn start(&mut self, element: Scrubber) -> Option<ActionId> {
         let action = element.action.filter(|_| !element.disabled)?;
         self.active = Some((element.id, action, element.row));

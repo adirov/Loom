@@ -47,6 +47,22 @@ LoomClusterBreaks loom_cluster_prepare(LoomShapedCluster *_Nonnull clusters, siz
                                        const uint16_t *_Nonnull units, size_t length, intptr_t offset,
                                        const intptr_t *_Nonnull breaks, size_t total,
                                        const LoomBreakScalar *_Nonnull fallback, size_t scalars);
+typedef struct { intptr_t end, level, paragraph; } LoomBidiPart;
+typedef struct { size_t first, end; intptr_t length; bool checkTabs; } LoomLineRange;
+intptr_t loom_cluster_unchanged(const LoomBidiPart *_Nonnull parts, size_t count, const LoomBidiPart *_Nonnull earlier, size_t total);
+bool loom_cluster_rtl(const LoomBidiPart *_Nonnull parts, size_t count, intptr_t start);
+uint32_t loom_cluster_levels(const LoomBidiPart *_Nonnull parts, size_t count, const LoomShapedCluster *_Nonnull clusters, size_t total, size_t first, intptr_t *_Nonnull out, size_t length);
+size_t loom_cluster_index(const LoomShapedCluster *_Nonnull clusters, size_t count, intptr_t start);
+LoomLineRange loom_cluster_line(const LoomShapedCluster *_Nonnull clusters, size_t count, const LoomBidiPart *_Nonnull parts, size_t total, intptr_t length, intptr_t start, double width, bool wrap);
+typedef struct {
+    double size, kern;
+    bool design, name, style, markdown, truncation, sized;
+} LoomTextFontInfo;
+size_t loom_text_span_font(const uint8_t *_Nonnull data, size_t count, bool scalar, uint32_t *_Nonnull out, size_t length);
+double loom_text_font_size(double n);
+LoomTextFontInfo loom_text_font(double n, double kern, size_t name, size_t style, size_t markdown, const uint8_t *_Nonnull design, size_t d, const uint8_t *_Nonnull truncation, size_t t);
+LoomBridgeAnswer loom_text_feature_tags(uint64_t reserved, const uint8_t *_Nonnull data, size_t count);
+LoomBridgeAnswer loom_text_weights(uint64_t options, const uint8_t *_Nonnull data, size_t count);
 LoomClusterFit loom_cluster_fit(const LoomShapedCluster *_Nonnull clusters, size_t count, size_t start,
                                 double width, bool rtl, bool wrap);
 size_t loom_cluster_retreat(const LoomShapedCluster *_Nonnull clusters, size_t count, size_t start, size_t end);

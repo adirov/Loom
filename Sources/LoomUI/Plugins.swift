@@ -117,15 +117,14 @@ extension LoomPluginLayerPose {
         if case .null = tm {} else if e.kind != .scene3D { matrix = CATransform3D(loom: tm) }
         let offsetX = pose ? s.offsetX : 0, offsetY = pose ? s.offsetY : 0, rotation = pose ? s.rotation : 0
         let sx = s.flipsForRightToLeft ? -(s.scale * s.scaleX) : s.scale * s.scaleX, sy = s.scale * s.scaleY
-        let pointer = s.pointerTransform == .null ? nil : (e.renderObject as? LoomLayer)?.surface?.pointer?.transform
-        guard pointer != nil || offsetX != 0 || offsetY != 0 || sx != 1 || sy != 1 || rotation != 0 || rotation3D != nil || matrix != nil else { return nil }
+        guard offsetX != 0 || offsetY != 0 || sx != 1 || sy != 1 || rotation != 0 || rotation3D != nil || matrix != nil else { return nil }
         var t = identity
         if offsetX != 0 || offsetY != 0 { t = CATransform3DTranslate(t, offsetX, offsetY, 0) }
         if sx != 1 || sy != 1 { t = CATransform3DScale(t, sx, sy, 1) }
         if rotation != 0 { t = CATransform3DRotate(t, rotation * .pi / 180, 0, 0, 1) }
         if let r = rotation3D { t = CATransform3DConcat(r, t) }
         if let m = matrix { t = CATransform3DConcat(m, t) }
-        return pointer.map { CATransform3DConcat(CATransform3D($0), t) } ?? t
+        return t
     }
 }
 

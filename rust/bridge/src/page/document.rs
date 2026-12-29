@@ -31,6 +31,34 @@ pub(crate) fn validate(mut input: &[i32], root: i32, limit: usize) -> i64 {
     }
 }
 
+pub(crate) fn secrets(mut input: &[i32], flags: &mut [u8]) -> bool {
+    flags.fill(0);
+    while !input.is_empty() {
+        let [code, count, rest @ ..] = input else { return false };
+        let Some(kind) = u8::try_from(*code).ok().and_then(Kind::from_code) else { return false };
+        let Some(length) = usize::try_from(*count).ok().and_then(|n| n.checked_mul(3)) else { return false };
+        let Some((props, rest)) = rest.split_at_checked(length) else { return false };
+        input = rest;
+        if kind != Kind::TextField {
+            continue;
+        }
+        let mut slot = None;
+        let mut secure = false;
+        for p in props.chunks_exact(3) {
+            if p[0] == PropKey::Binding as i32 && p[1] == 1 {
+                slot = usize::try_from(p[2]).ok();
+            }
+            if p[0] == PropKey::Secure as i32 {
+                secure |= p[1] != 0 || p[2] != 0;
+            }
+        }
+        if secure && let Some(flag) = slot.and_then(|i| flags.get_mut(i)) {
+            *flag = 1;
+        }
+    }
+    true
+}
+
 pub(crate) fn branches(input: &[i32], result: &mut [u8]) -> bool {
     let Some((&root, mut input)) = input.split_first() else { return false };
     let mut children = Vec::with_capacity(result.len());
@@ -271,4 +299,25 @@ pub(crate) fn function_uses(_: u64, source: &[u8]) -> LoomBridgeAnswer {
         }
         Some(writer.0)
     })
+}
+
+#[test]
+fn secure_bindings_include_dynamic_fields_and_skip_unbound_slots() {
+    let field = Kind::TextField as i32;
+    let text = Kind::Text as i32;
+    let key = PropKey::Binding as i32;
+    let secure = PropKey::Secure as i32;
+    let input = [
+        field, 3, key, 1, 0, secure, 0, 1, secure, 0, 0,
+        field, 2, key, 1, 1, secure, 0, 0,
+        text, 2, key, 1, 1, secure, 0, 1,
+        field, 3, key, 1, 1, secure, 2, 0, key, 1, 2,
+        field, 2, key, 1, -1, secure, 0, 1,
+        field, 2, key, 1, 3, secure, 0, 1,
+    ];
+    let mut flags = [9; 3];
+    assert!(secrets(&input, &mut flags));
+    assert_eq!(flags, [1, 0, 1]);
+    assert!(!secrets(&input[..input.len() - 1], &mut flags));
+    assert!(!secrets(&[field, -1], &mut flags));
 }

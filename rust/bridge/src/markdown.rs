@@ -53,7 +53,7 @@ impl Output<'_> {
     }
 }
 
-fn search(options: u64) -> MarkdownSearch {
+pub(crate) fn search(options: u64) -> MarkdownSearch {
     if options & 2 != 0 {
         MarkdownSearch::Unicode17
     } else if options & 4 != 0 {

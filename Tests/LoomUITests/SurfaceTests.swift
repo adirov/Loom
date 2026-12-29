@@ -512,26 +512,15 @@ final class SurfaceTests: XCTestCase {
         let view = try rendered("""
         state shown = false
         ZStack {
-            InfiniteProgress().frame(width: 30, height: 30).id("early")
-            InfiniteProgress().frame(width: 30, height: 30).id("lost")
             if shown {
-                InfiniteProgress().frame(width: 30, height: 30).id("late")
                 Circle().frame(width: 10, height: 10).keyframes(scale: [1, 0.5], duration: 1, repeat: true).transition("fade").animation(duration: 0.3, curve: "easeOut").id("d")
             }
         }
         """, width: 300, height: 300, trust: .app, encoded: true)
-        func ring(_ id: String) throws -> CAShapeLayer { try XCTUnwrap((view.element(id: id)?.renderObject as? InfiniteProgressLayer)?.shape) }
-        try ring("lost").removeAllAnimations()
         view.pausesWhenInactive = true
         let window = makeWindow(view, style: [.titled])
         view.runtime.set("shown", .bool(true))
         view.updateNow()
-        for id in ["early", "lost", "late"] {
-            let shape = try ring(id)
-            XCTAssertEqual(shape.speed, 0)
-            XCTAssertNotNil(shape.animation(forKey: "progressRotation"))
-            XCTAssertEqual(shape.timeOffset - (try XCTUnwrap(shape.animation(forKey: "progressIndefinite"))).beginTime, 0.708, accuracy: 0.001)
-        }
         let dot = try layer(view, "d")
         XCTAssertEqual(dot.speed, 0)
         XCTAssertTrue(LoomView.repeatsForever(dot))

@@ -36,6 +36,7 @@ impl Details {
     }
 }
 
+#[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct GrassBlade {
     pub root: [f32; 3],

@@ -11,7 +11,7 @@ use loom_text_tools::{TextEdits, TextMark};
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-const MAX_RUNS: usize = 512;
+pub(crate) const MAX_RUNS: usize = 512;
 
 fn read_marks<'a>(v: Values<'a>, items: &[Value]) -> Result<(Vec<u32>, Vec<TextMark<'a>>)> {
     let count = items.len().min(COLLECTION_LIMIT);

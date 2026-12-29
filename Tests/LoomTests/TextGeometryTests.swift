@@ -29,13 +29,4 @@ final class TextGeometryTests: XCTestCase {
         XCTAssertTrue(LoomStreamedText.isNumericUpdate("12:34 left", "9:05 left"))
         XCTAssertFalse(LoomStreamedText.isNumericUpdate("12 left", "12 right"))
     }
-
-    func testSolidPartsStayInsideTheRoundedRectangle() throws {
-        let rect = CGRect(x: 1, y: 2, width: 40, height: 20)
-        let parts = try XCTUnwrap(LoomFillGeometry.solidParts(of: rect, radius: 4, under: CGAffineTransform(a: 2, b: 0, c: 0, d: 2, tx: 0, ty: 0)))
-        XCTAssertEqual(parts.count, 3)
-        XCTAssertEqual(parts[0], CGRect(x: 1, y: 6, width: 40, height: 12))
-        XCTAssertTrue(parts.allSatisfy(rect.contains))
-        XCTAssertNil(LoomFillGeometry.solidParts(of: rect, radius: 4, under: CGAffineTransform(a: 1, b: 1, c: 0, d: 1, tx: 0, ty: 0)))
-    }
 }

@@ -96,6 +96,25 @@ final class TooltipTests: ScreenTestCase {
         }
     }
 
+    func testScrollingUnderAPointerNeverProjectsTheList() throws {
+        let screen = try open("""
+        ScrollView { List(spacing: 0) { for i in range(10000) key i {
+            Rect().frame(height: 30).fillWidth().tooltip(str(i)).hoverColor(.red).cursor("pointingHand")
+        } } }.fillWidth().fillHeight()
+        """, held: true)
+        let point = CGPoint(x: 50, y: 45)
+        screen.move(point, held: false)
+        let reads = screen.runtime.stats.treeReads
+        for _ in 1...12 {
+            XCTAssertTrue(screen.scroll(point, dx: 0, dy: -30, precise: true))
+            pass(screen, 1.0 / 60)
+            XCTAssertEqual(screen.runtime.stats.treeReads, reads)
+        }
+        pass(screen, 1.1)
+        XCTAssertEqual(screen.tooltip?.text, "13")
+        XCTAssertEqual(screen.runtime.stats.treeReads, reads)
+    }
+
     func testContentThatJumpsUnderARestingPointerHasTheTooltipAndTheHoverColor() throws {
         for (call, jumped, grown) in [("toOffset(\"list\", 80", "2", "2"), ("by(\"list\", 80", "2", "2"), ("to(\"row7\", \"top\"", "7", "7"), ("reveal(\"row7\", 0", "7", "7"), ("toOffset(\"page\", 20", "1", "0")] {
             let screen = try open("""

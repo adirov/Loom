@@ -57,15 +57,42 @@ VStack {
     assert!(output.status.success(), "{:?}", output);
     assert!(output.stderr.is_empty(), "{:?}", output);
     let text = std::str::from_utf8(&output.stdout).unwrap();
-    let summary = json::parse(text.lines().last().unwrap()).unwrap();
+    let mut lines = text.lines();
+    let summary = json::parse(lines.next_back().unwrap()).unwrap();
     for (key, n) in [
         ("screens", 2),
         ("cases", 6),
         ("actions", 3),
-        ("findings", 0),
+        ("findings", 4),
         ("unavailable", 2),
     ] {
         assert_eq!(summary.field(key).as_double(), Some(n as f64), "{text}");
+    }
+
+    let rows: Vec<_> = lines.map(|line| json::parse(line).unwrap()).collect();
+    assert_eq!(rows.len(), 6, "{text}");
+    for screen in ["simple.loom", "walk.loom"] {
+        assert!(
+            rows.iter().any(|row| {
+                row.field("screen").as_str() == Some(screen)
+                    && row.field("case").as_str() == Some("loading")
+                    && row.field("problem").as_str() == Some("no matching mock data or named case")
+            }),
+            "{text}"
+        );
+    }
+    for case in ["default", "long"] {
+        for element in ["@0.0.0", "@0.1.0.0"] {
+            assert!(
+                rows.iter().any(|row| {
+                    row.field("screen").as_str() == Some("walk.loom")
+                        && row.field("case").as_str() == Some(case)
+                        && row.field("element").as_str() == Some(element)
+                        && row.field("problem").as_str() == Some("contrast 4.13 below 4.5")
+                }),
+                "{text}"
+            );
+        }
     }
 
     let output = run(&["--list", "walk.loom", "--cases", "default", "--duration", "100"]);

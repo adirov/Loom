@@ -48,36 +48,70 @@ fn compile(args: &[String], validate: Validate) -> Result<u8, Box<dyn std::error
     let option = |flag: &str| args.windows(2).find(|w| w[0] == flag).map(|w| Path::new(&w[1]));
     let libraries: Vec<_> = args.windows(2).filter(|w| w[0] == "--library").map(|w| Path::new(&w[1])).collect();
     let profile = profile::load(input, option("--profile"), option("--modules"), option("--prelude"), &libraries)?;
-    let output = option("-o");
-    let count = args.iter().filter(|s| s.as_str() == "-o").count();
-    if count > 1
-        || count == 1 && output.is_none_or(|p| p.as_os_str().is_empty() || p.to_string_lossy().starts_with('-'))
-    {
-        eprintln!("-o requires exactly one output path");
-        return Ok(2);
-    }
-    let dump = args.iter().any(|s| s == "--dump");
-    let skip = args.iter().any(|s| s == "--skip-modules");
-    let out = profile.document(input, dump, skip, crate::Trust::App, true)?;
+    let sources = option("--prelude").into_iter().chain(libraries);
+    let out = compile_document(&profile, Path::new(""), input, args, sources, validate)?;
     eprint!("{}", out.stderr);
-    if let Some(bytes) = &out.bytes
-        && let Err(error) = validate(bytes)
-    {
-        eprintln!("{input}: does not decode with the bundled limits (maxDepth 128): {error}");
-        return Ok(1);
-    }
-    if let (Some(path), Some(bytes)) = (output, out.bytes) {
-        let sources = std::iter::once(Path::new(input)).chain(option("--prelude")).chain(libraries);
-        for source in sources {
-            if would_overwrite(path, source)? {
-                eprintln!("the output path would overwrite the input source");
-                return Ok(2);
-            }
-        }
-        write_output(path, &bytes).map_err(|_| format!("{}: cannot write the output", path.display()))?;
-    }
     print!("{}", out.stdout);
     Ok(out.status)
+}
+
+pub fn host_profile(
+    libraries: crate::libraries::Libraries,
+    prelude: Option<crate::Prelude>,
+    modules: impl Iterator<Item = (String, String)>,
+) -> driver::Profile {
+    let host = modules.map(|(id, text)| (id.clone(), crate::ModuleSource { id, text })).collect();
+    driver::Profile { libraries, prelude, host, performance_checks: false }
+}
+
+pub fn compile_document<'a>(
+    profile: &driver::Profile,
+    directory: &Path,
+    input: &str,
+    args: &[String],
+    sources: impl Iterator<Item = &'a Path>,
+    validate: Validate,
+) -> Result<driver::Output, Box<dyn std::error::Error>> {
+    let mut flags = args.iter().enumerate().filter(|(_, arg)| *arg == "-o");
+    let output = if let Some((index, _)) = flags.next() {
+        let Some(path) = args.get(index + 1).filter(|p| !p.is_empty() && !p.starts_with('-') && flags.next().is_none()) else {
+            return Ok(driver::Output {
+                status: 2,
+                stderr: "-o requires exactly one output path\n".into(),
+                ..Default::default()
+            });
+        };
+        Some(path)
+    } else {
+        None
+    };
+    let dump = args.iter().any(|s| s == "--dump");
+    let skip = args.iter().any(|s| s == "--skip-modules");
+    let source = directory.join(input);
+    let mut out = profile.document_at(&source, input, dump, skip, crate::Trust::App, true, None)?;
+    let mut fail = |status, reason: String| {
+        out.status = status;
+        out.stderr.push_str(&reason);
+        out.stderr.push('\n');
+        out.stdout.clear();
+    };
+    if let Some(bytes) = out.bytes.take() {
+        if let Err(error) = validate(&bytes) {
+            fail(1, format!("{input}: does not decode with the bundled limits (maxDepth 128): {error}"));
+        } else if let Some(raw) = output {
+            let path = directory.join(raw);
+            for source in std::iter::once(source).chain(sources.map(Path::to_owned)) {
+                if would_overwrite(&path, &source)? {
+                    fail(2, "the output path would overwrite the input source".into());
+                    return Ok(out);
+                }
+            }
+            if write_output(&path, &bytes).is_err() {
+                fail(1, format!("{raw}: cannot write the output"));
+            }
+        }
+    }
+    Ok(out)
 }
 
 pub fn run(args: Vec<String>) -> std::process::ExitCode {

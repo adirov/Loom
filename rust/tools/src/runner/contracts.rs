@@ -19,25 +19,7 @@ use std::{
 
 type Result<T> = std::result::Result<T, String>;
 type Events = BTreeMap<String, BTreeSet<usize>>;
-type Names = BTreeSet<String>;
-
-#[derive(Default)]
-struct Outcome {
-    failures: Vec<String>,
-    events: Names,
-    fired: Names,
-    roles: Names,
-    ids: Names,
-    frames: BTreeMap<String, [f64; 4]>,
-}
-
-fn strings<'a>(v: &'a Value, key: &str) -> impl Iterator<Item = &'a str> {
-    v.field(key)
-        .as_list()
-        .unwrap_or_default()
-        .iter()
-        .filter_map(Value::as_str)
-}
+use super::contract_rules::{self, Outcome, allows, inputs, strings};
 
 fn events(ops: &[ActionOp], result: &mut Events) {
     for op in ops {
@@ -58,13 +40,6 @@ fn events(ops: &[ActionOp], result: &mut Events) {
             _ => {}
         }
     }
-}
-
-fn allows(c: &Value, name: &str, count: usize) -> bool {
-    c.field("events")
-        .field(name)
-        .as_list()
-        .is_some_and(|a| a.iter().any(|v| *v == Value::Int(count as i64)))
 }
 
 fn violation(c: &Value, doc: &Document, slots: &[StateSlot], emits: &Events) -> Option<String> {
@@ -104,7 +79,9 @@ fn probe(c: &Value, sample: &str) -> Result<(String, Vec<StateSlot>)> {
         .string("name")
         .ok_or("contract is missing a component name")?;
     let (mut source, slots) = probe_state(sample)?;
-    source.push_str(&format!("VStack(spacing: 0) {{\n{name}({sample})\nSpacer()\n}}"));
+    source.push_str(&format!(
+        "VStack(spacing: 0) {{\n{name}({sample})\nSpacer()\n}}"
+    ));
     Ok((source, slots))
 }
 
@@ -138,6 +115,25 @@ fn probe_state(sample: &str) -> Result<(String, Vec<StateSlot>)> {
     Ok((source, state))
 }
 
+fn compile_document(
+    source: &str,
+    prelude: Option<&Prelude>,
+    libraries: &Libraries,
+) -> Result<Document> {
+    let options = Options {
+        libraries,
+        trust: Trust::User,
+        prelude,
+        resolver: None,
+        source_id: None,
+        lints: false,
+        pixels: false,
+    };
+    loom_compiler::compile(source, &options)
+        .map(|compiled| compiled.document)
+        .map_err(|error| error.to_string())
+}
+
 fn run<T>(
     source: &str,
     prelude: &Prelude,
@@ -152,18 +148,7 @@ fn run<T>(
         fonts: Fonts::Fixed,
         themes: Default::default(),
     };
-    let options = Options {
-        libraries: &env.libraries,
-        trust: env.trust,
-        prelude: Some(prelude),
-        resolver: None,
-        source_id: None,
-        lints: false,
-        pixels: false,
-    };
-    let doc = loom_compiler::compile(source, &options)
-        .map_err(|e| e.to_string())?
-        .document;
+    let doc = compile_document(source, Some(prelude), &env.libraries)?;
     let prepared = prepare(doc, &env.libraries, &env, Default::default())?;
     Screen::run(
         &prepared,
@@ -183,88 +168,27 @@ fn sizes(
     screen: &Screen,
     result: &mut Outcome,
 ) -> Result<()> {
-    let Some(sizes) = c.field("sizes").as_record() else {
-        return Ok(());
-    };
-    let rules: Vec<_> = sizes
-        .iter()
-        .flat_map(|(id, values)| {
-            values
-                .as_record()
-                .into_iter()
-                .flat_map(|entries| entries.iter())
-                .filter_map(move |(key, v)| v.as_str().map(|expr| (&**id, &**key, expr)))
-        })
-        .collect();
+    let rules = contract_rules::sizes(c);
     if rules.is_empty() {
         return Ok(());
     }
-    let params = strings(c, "parameters").collect::<Vec<_>>().join(", ");
-    let probes = rules
-        .iter()
-        .enumerate()
-        .map(|(i, (_, _, expression))| format!("Text(str({expression})).id(\"size.{i}\")"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let source = format!(
-        "component SampleBounds({params}) {{ VStack {{\n{probes}\n}} }}\nSampleBounds({sample})"
-    );
+    let source = contract_rules::bounds(c, sample, &rules);
     run(&source, prelude, |host| {
-        for (i, (id, key, expression)) in rules.iter().enumerate() {
-            let expected = host
-                .index(&format!("size.{i}"))
-                .and_then(|i| host.property(i, PropKey::Text))
-                .and_then(|s| s.as_str()?.parse::<f64>().ok())
-                .filter(|n| n.is_finite());
-            let (Some(index), Some(expected)) = (screen.index(id), expected) else {
-                result
-                    .failures
-                    .push(format!("size {id}.{key} could not evaluate {expression}"));
-                continue;
-            };
-            let frame = screen.viewport.bounds(index).0;
-            let actual = if key.to_lowercase().contains("height") {
-                frame.height
-            } else {
-                frame.width
-            };
-            let valid = if key.starts_with("min") {
-                actual >= expected - 0.01
-            } else if key.starts_with("max") {
-                actual <= expected + 0.01
-            } else {
-                (actual - expected).abs() < 0.01
-            };
-            if !valid {
-                result.failures.push(format!(
-                    "size {id}.{key} measured {actual:?}, expected {expected:?}"
-                ))
-            }
-        }
+        contract_rules::measure(
+            &mut result.failures,
+            &rules,
+            |i| {
+                host.index(&format!("size.{i}"))
+                    .and_then(|i| host.property(i, PropKey::Text))
+                    .and_then(|s| s.as_str()?.parse().ok())
+            },
+            |id| {
+                let frame = screen.viewport.bounds(screen.index(id)?).0;
+                Some((frame.width, frame.height))
+            },
+        );
         Ok(())
     })
-}
-
-fn inputs(key: PropKey) -> Vec<Vec<Value>> {
-    match key {
-        PropKey::OnScrub | PropKey::OnDrag => ["start", "move", "end"]
-            .into_iter()
-            .map(|phase| {
-                let mut args = vec![Value::string(phase)];
-                if key == PropKey::OnDrag {
-                    args.extend([1; 10].map(Value::Int))
-                } else {
-                    args.push(Value::Double(0.5))
-                }
-                args
-            })
-            .collect(),
-        PropKey::OnPress | PropKey::OnHover => [true, false]
-            .into_iter()
-            .map(|b| vec![Value::Bool(b), Value::Int(1), Value::Int(1)])
-            .collect(),
-        _ => vec![vec![Value::Int(1); 3]],
-    }
 }
 
 fn exercise(c: &Value, prelude: &Prelude) -> Result<Outcome> {
@@ -329,13 +253,7 @@ fn exercise(c: &Value, prelude: &Prelude) -> Result<Outcome> {
                 }
             }
             for (name, args) in &screen.events {
-                if allows(c, name, args.len()) {
-                    result.fired.insert(name.clone());
-                } else {
-                    result
-                        .failures
-                        .push(format!("unexpected event {name}/{}", args.len()))
-                }
+                result.emit(c, name, args.len());
             }
             if let Some(err) = last_action_error {
                 result.failures.push(err);
@@ -346,23 +264,36 @@ fn exercise(c: &Value, prelude: &Prelude) -> Result<Outcome> {
             Ok(())
         })?;
     }
-    for id in strings(c, "ids").filter(|id| !result.ids.contains(*id)) {
-        result.failures.push(format!("missing id {id}"))
-    }
-    for role in strings(c, "roles").filter(|role| !result.roles.contains(*role)) {
-        result.failures.push(format!("missing role {role}"))
-    }
-    if let Some(events) = c.field("events").as_record() {
-        for (name, _) in events.iter().filter(|(k, _)| !result.fired.contains(&***k)) {
-            let reason = if result.events.contains(&**name) {
-                "did not fire"
-            } else {
-                "missing"
-            };
-            result.failures.push(format!("event {reason} {name}"))
-        }
-    }
+    result.complete(c);
     Ok(result)
+}
+
+fn exact_empty_fallback(c: &Value, prelude: &Prelude, reference: &Prelude) -> bool {
+    if !matches!(c.field("allowsEmptyFallback"), Value::Bool(true))
+        || strings(c, "parameters").next().is_some()
+        || strings(c, "variants").next().is_some()
+        || c.string("sample") != Some("")
+    {
+        return false;
+    }
+    let Some(name) = c.string("name") else {
+        return false;
+    };
+    let Ok((source, _)) = probe_component(name, "") else {
+        return false;
+    };
+    let libraries = Libraries::default();
+    let encoded = |source, prelude| {
+        compile_document(source, prelude, &libraries)
+            .ok()
+            .and_then(|doc| doc.encoded().ok())
+    };
+    let Some(empty) = encoded("Spacer().frame(width: 0, height: 0)", None) else {
+        return false;
+    };
+    encoded(&source, Some(prelude)).is_some_and(|doc| doc == empty)
+        && (std::ptr::eq(prelude, reference)
+            || encoded(&source, Some(reference)).is_some_and(|doc| doc == empty))
 }
 
 fn compare(
@@ -380,17 +311,24 @@ fn compare(
         } else {
             Some(exercise(c, reference)?)
         };
-        let prefix = format!("{} emits ", c.string("name").unwrap_or_default());
-        current.failures.retain(|error| {
-            if (error.starts_with("event ") || error.starts_with(&prefix))
-                && base.as_ref().is_none_or(|v| v.failures.contains(error))
-            {
-                conditional.push(error.clone());
-                false
-            } else {
-                true
-            }
-        })
+        let empty_fallback = current
+            .failures
+            .iter()
+            .any(|error| error.starts_with("missing role "))
+            && exact_empty_fallback(c, prelude, reference);
+        if empty_fallback {
+            current.failures.retain(|error| {
+                !error.starts_with("missing role ")
+                    || base
+                        .as_ref()
+                        .is_some_and(|value| !value.failures.contains(error))
+            });
+        }
+        conditional = contract_rules::suppress(
+            c,
+            &mut current.failures,
+            base.as_ref().map(|v| v.failures.as_slice()),
+        );
     }
     Ok((current, conditional))
 }
@@ -533,6 +471,65 @@ mod tests {
         let (result, conditional) = compare(&catalog["Action"], &broken, Some(&broken)).unwrap();
         assert_eq!(conditional, ["event missing open"]);
         assert_eq!(result.failures.len(), 2);
+    }
+
+    #[test]
+    fn explicit_empty_fallback_preserves_visible_and_other_contract_checks() {
+        let c = catalog::decode(
+            br#"{"Close":{"family":"test","version":1,"summary":"","parameters":[],"sample":"","roles":["button"],"allowsEmptyFallback":true}}"#,
+        )
+        .unwrap();
+        let contract = &c["Close"];
+        let empty =
+            Prelude::parse("component Close() { Spacer().frame(width: 0, height: 0) }").unwrap();
+        let another_empty = Prelude::parse("component Close() { Spacer().frame(width: 0, height: 0) }\ncomponent Extra() { Text(\"unused\") }").unwrap();
+        let visible =
+            Prelude::parse(r#"component Close() { Text("Close").accessibility(role: "button") }"#)
+                .unwrap();
+        let missing = Prelude::parse(r#"component Close() { Text("Close") }"#).unwrap();
+        let nonempty =
+            Prelude::parse("component Close() { Spacer().frame(width: 44, height: 32) }").unwrap();
+        let invisible_text =
+            Prelude::parse(r#"component Close() { Text("Close").frame(width: 0, height: 0) }"#)
+                .unwrap();
+        for (active, reference, passed) in [
+            (&empty, Some(&empty), true),
+            (&another_empty, Some(&empty), true),
+            (&visible, Some(&empty), true),
+            (&missing, Some(&empty), false),
+            (&missing, Some(&missing), false),
+            (&empty, None, false),
+            (&nonempty, Some(&empty), false),
+            (&empty, Some(&visible), false),
+            (&invisible_text, Some(&empty), false),
+        ] {
+            let (result, conditional) = compare(contract, active, reference).unwrap();
+            assert_eq!(result.failures.is_empty(), passed, "{:?}", result.failures);
+            assert!(conditional.is_empty());
+        }
+        for value in [Value::Bool(false), Value::Null, Value::string("true")] {
+            let mut strict = contract.as_record().unwrap().clone();
+            strict.set("allowsEmptyFallback", value);
+            let (result, _) = compare(&Value::Record(strict), &empty, Some(&empty)).unwrap();
+            assert_eq!(result.failures, ["missing role button"]);
+        }
+        for key in ["parameters", "variants"] {
+            let mut strict = contract.as_record().unwrap().clone();
+            strict.set(
+                key,
+                Value::list(vec![Value::string(if key == "parameters" {
+                    "h = 0"
+                } else {
+                    ""
+                })]),
+            );
+            let (result, _) = compare(&Value::Record(strict), &empty, Some(&empty)).unwrap();
+            assert_eq!(result.failures, ["missing role button"]);
+        }
+        let mut with_id = contract.as_record().unwrap().clone();
+        with_id.set("ids", Value::list(vec![Value::string("required")]));
+        let (result, _) = compare(&Value::Record(with_id), &empty, Some(&empty)).unwrap();
+        assert_eq!(result.failures, ["missing id required"]);
     }
 
     #[test]

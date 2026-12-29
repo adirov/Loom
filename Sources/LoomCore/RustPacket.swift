@@ -14,6 +14,30 @@ package struct LoomRustPacket {
         } else { bytes = Self.encodeFallback(value, compact: compact) }
     }
 
+    static func compactRecord(_ value: Value) -> [UInt8] {
+        #if compiler(>=6.4) && canImport(Swift, _version: 6.4)
+        if #available(macOS 26.0, *), case let .record(record) = value {
+            var out = [UInt8](repeating: 0, count: 512), shapes: [LoomShape] = []
+            let n: Int = {
+                var span = out.mutableSpan
+                store4(0x3249_504c, into: &span, at: 0)
+                var at = putU32(UInt32(record.count), tag: 7, into: &span, at: 4)
+                for i in record.values.indices {
+                    let name = record.keys[i], key = name.utf8Span.span
+                    guard at <= span.count - key.count - 4 else { return -1 }
+                    store4(UInt32(key.count), into: &span, at: at)
+                    at = copy(key, from: 0, count: key.count, into: &span, at: at + 4)
+                    at = chunkValue(record.values[i], into: &span, at: at, shapes: &shapes)
+                    if at < 0 { return -1 }
+                }
+                return at
+            }()
+            if n >= 0 { out.removeLast(out.count - n); return out }
+        }
+        #endif
+        return encodeFallback(value, compact: true)
+    }
+
     package static func size(_ size: CGSize) -> [UInt8] {
         var bytes: [UInt8] = [0x4c, 0x50, 0x49, 0x31, 6, 2, 0, 0, 0]
         bytes.reserveCapacity(27)
@@ -268,7 +292,7 @@ package struct LoomRustReader {
 
     package mutating func byte() -> UInt8? { guard at < end else { return nil }; defer { at += 1 }; return bytes[at] }
 
-    package mutating func integer(_ size: Int) -> UInt64? {
+    @inline(__always) package mutating func integer(_ size: Int) -> UInt64? {
         guard (1...8).contains(size), size <= end - at else { return nil }
         var result: UInt64 = 0
         for index in 0 ..< size { result |= UInt64(bytes[at + index]) << (8 * UInt64(index)) }
@@ -290,6 +314,12 @@ package struct LoomRustReader {
     package mutating func rect() -> CGRect? {
         guard let x = double(), let y = double(), let width = double(), let height = double() else { return nil }
         return CGRect(x: x, y: y, width: width, height: height)
+    }
+
+    mutating func utf8() -> String? {
+        guard let count = count(), count <= end - at else { return nil }
+        defer { at += count }
+        return String(decoding: bytes[at ..< at + count], as: UTF8.self)
     }
 
     package mutating func text() -> String? {

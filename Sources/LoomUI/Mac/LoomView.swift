@@ -64,8 +64,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     weak var rowPinSource: LoomView?
     var rowPinObserver: Int?, rowPinFollowers: [LoomRowPinFollower] = [], composer: LoomTransformComposer?, hitTransforms = false
     public var onEmit: ((String, [Value]) -> Void)?
-    public var suspendsPointerTransforms = false { didSet { if suspendsPointerTransforms != oldValue { renderer.pointerTransforms?.setSuspended(suspendsPointerTransforms) } } }
-    public var freezesPointerTransforms = false { didSet { if freezesPointerTransforms != oldValue { renderer.pointerTransforms?.setFrozen(freezesPointerTransforms) } } }
     var storedMetrics = LoomMetrics()
     public private(set) var metrics: LoomMetrics { get { storedMetrics } set { storedMetrics = newValue } }
     public var renderCounters: LoomRenderCounters { var c = renderer.counters; c.textRasterized = TextRasterizer.shared.rendered; return c }
@@ -250,7 +248,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     var editedKeyFields: [LoomLayer] = []
     weak var keyEntryTracking: KeyEntryLayer?, tokenFieldTracking: LoomTokenizedView?, searchFieldTracking: LoomSearchField?
     var tokenFieldControls = 0, searchFieldControls = 0
-    private weak var hoveredSegments: SegmentsLayer?
     private(set) weak var hovered: Element?
     var dropSession: LoomDropSession?, dropRegistered = false
     public weak var hostDrop: LoomHostDropTarget? { didSet { if let types = hostDrop?.dropTypes, !types.isEmpty { registerForDraggedTypes(types) } } }
@@ -2475,7 +2472,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         guard let p, !found.isComplete else { return found }
         for (e, local) in hits(at: p) {
             found.take(e, at: local, hasFeedback: { $0.defaultHoverFeedback }, changesContent: { _ in false },
-                       hasGlass: { ($0.renderObject as? SegmentsLayer)?.native != nil })
+                       hasGlass: { _ in false })
             if found.isComplete { break }
         }
         found.drop(where: isBusy)
@@ -2483,14 +2480,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func updateHover(_ p: CGPoint?, scrolled scroll: Element? = nil) {
-        renderer.pointerTransforms?.move(to: p)
         if scroll == nil { followRustHover(p) }
         let found = hoverTargets(at: p)
         if runtime.scrubHandlers { updateScrubHover(found.scrub, at: p) }
-        let segments = found.segments?.element.renderObject as? SegmentsLayer
-        if let old = hoveredSegments, old !== segments { old.hover(at: nil) }
-        hoveredSegments = segments
-        if let segments, let p { segments.hover(at: segments.convert(p, from: content)) }
         setHovered(found.color?.element)
     }
 
@@ -2793,7 +2785,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             if hit.editor, editorMouseDown(event, point) { cancelPressForReorder(); return }
             let onText = hit.selectable && selectionMouseDown(event, point)
             pressHostedSubview(at: point)
-            if glassPull != nil || self.hit(runtime.root, point, { $0.kind == .toggle && !$0.style.disabled }) != nil { watchPress() }
+            if glassPull != nil || holdsTab || self.hit(runtime.root, point, { $0.kind == .toggle && !$0.style.disabled }) != nil { watchPress() }
             if usesNativeParagraphTextInteraction, !onText, !event.modifierFlags.contains(.shift) { window?.makeFirstResponder(nil) }
             else if window?.firstResponder !== self, onKeyboardFocus != nil || acceptsFocus && hit.focus && preservesPointerFocus?(point) != true && !preservesResponderForSelectionOnlyMenu(at: point, passiveOnly: true) { window?.makeFirstResponder(self) }
             return
@@ -3720,7 +3712,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             frameClock?.windowWillChange()
             onWindowWillChange?(newWindow)
             hostedSubviewPress?.end(in: self)
-            renderer.pointerTransforms?.reset()
             cancelPressForReorder()
             releasePointerLock()
         }
@@ -3744,7 +3735,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             endLiveResizeState(relayout: false)
             cancelReorder(revert: true); endGlassPress(animated: false); pressEnd(at: nil); cancelScrollGestures(); layerScroll?.touchedScroll = nil
             finishAllReveals(); endPaging(); stopWatchingPress()
-            plugin(LoomTabGroupPlugin.self)?.cancelSelection(animated: false)
+            if holdsTab { cancelPressForReorder() }
             clearTextSelection(); updateLinkCursor(nil); updateTextActionHover(nil)
             anchoredPopover?.close(.noneDelayed(0))
         } else if liveResize.isLeftOver(inLiveResize: inLiveResize, visibleResizeOnly: layoutEngine.visibleResizeOnly) {
@@ -3775,9 +3766,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         anchoredPopover?.close(.noneDelayed(0))
         onHostHide?()
         hostedSubviewPress?.end(in: self)
-        renderer.pointerTransforms?.reset()
         noteImageVisibility()
-        plugin(LoomTabGroupPlugin.self)?.cancelSelection(animated: false)
+        if holdsTab { cancelPressForReorder() }
         releasePointerLock()
         frameClock?.refresh()
         refreshInlinePlayback()

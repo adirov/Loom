@@ -1,7 +1,41 @@
+import LoomCore
 import XCTest
 @testable import LoomCompiler
 
 final class CompletionCacheTests: XCTestCase {
+    func testShortSignaturesKeepTheComponentLabelsAndViewHints() {
+        let data = LoomCompletionData(prelude: "component ToggleRow(title: string, on: bool = false) { Text(title) }")
+        for (source, expected) in [("ToggleRow(", "ToggleRow(title: on:)"), ("Image(", "Image(\"name\")")] {
+            XCTAssertEqual(LoomCompletion.signature(source, cursor: source.utf16.count, data: data), expected)
+        }
+        XCTAssertNil(LoomCompletion.signature("Text(1) ", cursor: 8, data: data))
+    }
+
+    func testChangingPermissionsAndHostVocabularyRefreshesCompletions() {
+        let session = LoomCompletionSession()
+        defer { withExtendedLifetime(session) {} }
+        let library = LoomLibrary(name: "desk", summary: "", functions: [
+            LoomFunction("status", access: .user, permission: "read", summary: "Status")
+        ])
+        var data = LoomCompletionData(images: ["page"], libraries: [library], trust: .user, grantedPermissions: [])
+        func labels(_ source: String) -> [String] {
+            LoomCompletion.complete(source, cursor: source.utf16.count, data: data).items.map(\.label)
+        }
+        let call = "import desk\nText(str(desk.st"
+        XCTAssertFalse(labels(call).contains("status"))
+        data.grantedPermissions = ["read"]
+        XCTAssertTrue(labels(call).contains("status"))
+        data.grantedPermissions = []
+        XCTAssertFalse(labels(call).contains("status"))
+        XCTAssertEqual(labels("Image(\"pa"), ["page"])
+        data.images = ["paper"]
+        XCTAssertEqual(labels("Image(\"pa"), ["paper"])
+        data.pluginExtensionPoints = [LoomDocEntry(name: "panel", category: "Panels", kind: .string, signature: "panel", summary: "Open a panel")]
+        XCTAssertEqual(labels("context.point == \"pa"), ["panel"])
+        data.pluginExtensionPoints = []
+        XCTAssertEqual(labels("context.point == \"pa"), [])
+    }
+
     func testSignatureHelpTracksDeclarationsAcrossEdits() throws {
         var data = LoomCompletionData()
         data.enableDocumentSymbolCaching()

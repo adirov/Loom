@@ -471,12 +471,6 @@ enum VoiceBlobFrame {
     }
 }
 
-extension FireTimerLayer.Palette {
-    static func components(_ color: CGColor) -> SIMD4<Double>? {
-        LoomNativeColors.components(color)
-    }
-}
-
 #if (DEBUG || LOOM_BENCH) && os(macOS)
 struct GPUIMirrorLayers {
     let model: CALayer

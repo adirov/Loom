@@ -60,7 +60,7 @@ impl ModelPoses for Poses<'_> {
                 bounds,
                 ..
             } = instance;
-            player.advance(model, dt);
+            player.advance(*model, dt);
             if !player.is_dirty() {
                 continue;
             }

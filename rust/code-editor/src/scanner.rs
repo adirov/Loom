@@ -142,6 +142,9 @@ fn image_call(text: &str, start: usize) -> Option<(String, usize)> {
 /// The colors a line names: `.color(.accent)`, `color: .accent` and `"#RRGGBB"`.
 pub fn color_tokens(line: &str, limit: usize) -> Vec<InlineColor> {
     let bytes = line.as_bytes();
+    if !bytes.contains(&b'.') && !bytes.contains(&b'#') {
+        return Vec::new();
+    }
     let mut found = Vec::new();
     let mut at = 0;
     while at < bytes.len() && found.len() < limit {
@@ -165,6 +168,9 @@ pub fn color_tokens(line: &str, limit: usize) -> Vec<InlineColor> {
 /// The names of the pictures a line asks for: `Image("name")` and `RowIcon(name: "name")`.
 pub fn image_calls(line: &str, limit: usize) -> Vec<String> {
     let bytes = line.as_bytes();
+    if !bytes.contains(&b'I') && !bytes.contains(&b'R') {
+        return Vec::new();
+    }
     let mut found = Vec::new();
     let mut at = 0;
     while at < bytes.len() && found.len() < limit {

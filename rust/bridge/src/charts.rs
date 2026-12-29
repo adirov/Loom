@@ -357,6 +357,32 @@ pub(crate) struct LoomChartScale {
     fraction_digits: usize,
 }
 
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct AxisCounts {
+    left: usize,
+    right: usize,
+    intervals: usize,
+}
+
+pub(crate) fn aligned(left: usize, right: usize, show_left: bool, show_right: bool) -> AxisCounts {
+    let scale = |count| VerticalScale { count, intervals: 0, ..Default::default() };
+    let (a, b) = loom_charts::align_scales(scale(left), scale(right), show_left, show_right);
+    AxisCounts { left: a.count, right: b.count, intervals: a.intervals }
+}
+
+pub(crate) fn number(kind: u8, value: f64, rate: f64) -> String {
+    match kind {
+        1 => loom_charts::scale_number(value),
+        2 => loom_charts::currency_detail(value, "TON"),
+        3 => loom_charts::usd_amount(value),
+        4 => loom_charts::usd(value, "", rate),
+        5 => loom_charts::usd(value, "TON", rate),
+        6 => loom_charts::fixed(value, rate as u8 as usize),
+        _ => loom_charts::detail_number(value),
+    }
+}
+
 pub(crate) fn scale(range: Span, height: f64, percent: bool) -> LoomChartScale {
     let scale = vertical_scale(range, height, percent);
     LoomChartScale {

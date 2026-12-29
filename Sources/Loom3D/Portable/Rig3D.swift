@@ -163,7 +163,7 @@ extension F3 {
     func clamped(lowerBound: F3, upperBound: F3) -> F3 { simd_min(simd_max(self, lowerBound), upperBound) }
 }
 
-private extension LoomRigMatrix {
+extension LoomRigMatrix {
     init(_ matrix: M4) {
         self.init(columns: (.init(matrix[0]), .init(matrix[1]), .init(matrix[2]), .init(matrix[3])))
     }

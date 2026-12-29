@@ -63,29 +63,12 @@ final class EffectGeometryTests: XCTestCase {
         XCTAssertEqual(Insets(borderSides: .null).borderRects(in: CGSize(width: 50, height: 40)), [])
     }
 
-    func testCaptureMaskBoundsUnionsPresentedFrameOnlyWhileAnimating() {
-        let bounds = CGRect(x: 10, y: 20, width: 100, height: 50)
-        let presented = CGRect(x: 0, y: 5, width: 80, height: 40)
-
-        let still = LoomEffectGeometry.captureMaskBounds(bounds: bounds, presentedBounds: presented, animating: false)
-        XCTAssertEqual(still.frame, bounds)
-        XCTAssertEqual(still.local, CGRect(x: 0, y: 0, width: 100, height: 50))
-
-        let moving = LoomEffectGeometry.captureMaskBounds(bounds: bounds, presentedBounds: presented, animating: true)
-        XCTAssertEqual(moving.frame, CGRect(x: 0, y: 5, width: 110, height: 65))
-        XCTAssertEqual(moving.local, CGRect(x: 10, y: 15, width: 100, height: 50))
-    }
-
-    func testBoundsKeyPathsAndStrokeClamping() {
+    func testBoundsKeyPaths() {
         XCTAssertTrue(LoomEffectGeometry.isBoundsKeyPath("bounds"))
         XCTAssertTrue(LoomEffectGeometry.isBoundsKeyPath("bounds.size"))
         XCTAssertTrue(LoomEffectGeometry.isBoundsKeyPath("bounds.size.width"))
         XCTAssertFalse(LoomEffectGeometry.isBoundsKeyPath("position"))
         XCTAssertFalse(LoomEffectGeometry.isBoundsKeyPath("bounds.origin.x"))
         XCTAssertFalse(LoomEffectGeometry.isBoundsKeyPath(nil))
-
-        let clamped = LoomEffectGeometry.clampedStrokeRange(start: -0.25, end: 1.5)
-        XCTAssertEqual(clamped.start, 0)
-        XCTAssertEqual(clamped.end, 1)
     }
 }

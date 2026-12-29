@@ -659,6 +659,10 @@ impl<'a> TextOutput<'a> {
         Ok(())
     }
 
+    pub fn next_attachment(&self) -> usize {
+        self.pictures.len()
+    }
+
     pub fn emoji(&mut self, picture: Picture) -> Result<(), Error> {
         self.attachment(picture)?;
         *self.emoji += 1;
@@ -787,6 +791,12 @@ pub struct TextLayer<'a> {
 }
 
 impl PageText {
+    pub fn set_attachment(&mut self, at: usize, handle: u32, tint: Option<u32>) {
+        if let Some(picture) = self.pictures.get_mut(at) {
+            (picture.handle, picture.tint) = (handle, tint);
+        }
+    }
+
     pub fn prepare(
         &mut self,
         s: &Snapshot<'_, '_>,

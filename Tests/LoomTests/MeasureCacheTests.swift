@@ -32,15 +32,6 @@ final class MeasureCacheTests: XCTestCase {
         func imageSize(_ element: Element) -> CGSize { CGSize(width: 20, height: 20) }
     }
 
-    private struct Generator {
-        var state: UInt64
-
-        mutating func next(_ upperBound: Int) -> Int {
-            state = state &* 6364136223846793005 &+ 1442695040888963407
-            return Int((state >> 33) % UInt64(upperBound))
-        }
-    }
-
     static let source = """
     state tick = 0
     state wide = false
@@ -258,7 +249,7 @@ final class MeasureCacheTests: XCTestCase {
         let widths: [CGFloat] = [120, 175.5, 260, 400]
         var size = CGSize(width: 260, height: 1200)
         engine.placePage(runtime, in: size)
-        var generator = Generator(state: 0x5eed_cafe_f00d_1234 &+ seed &* 0x9e37_79b9_7f4a_7c15)
+        var generator = RelayoutFuzzTests.Generator(state: 0x5eed_cafe_f00d_1234 &+ seed &* 0x9e37_79b9_7f4a_7c15)
         let names = ["tick", "wide", "big", "count", "label"]
         var hits = 0
         for step in 0..<600 {

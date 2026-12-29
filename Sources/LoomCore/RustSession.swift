@@ -448,7 +448,7 @@ public final class LoomRustSession {
     public package(set) var dropTargets = false
 
     public struct Stats {
-        public var elements = 0, evaluations = 0, flushes = 0, rowUpdates = 0
+        public var elements = 0, evaluations = 0, flushes = 0, rowUpdates = 0, treeReads = 0
     }
 
     private var rustCurve: LoomCurve?
@@ -961,6 +961,7 @@ public final class LoomRustSession {
 
     @discardableResult
     func readElements(projectingRows: Bool = false) -> Bool {
+        stats.treeReads &+= 1
         let since = runtime === self ? treeRevision : nil
         guard var reader = handle?.observe([.string("elements"), since.map { .int(Int(truncatingIfNeeded: $0)) } ?? .null]),
               let evaluations = reader.integer(8), let updates = reader.integer(8), let revision = reader.integer(8) else { return false }
@@ -1359,6 +1360,7 @@ public final class LoomRustSession {
             } else {
                 var value: Value? = runtime?.answer(function: name, args) ?? session.rule?.answer(name, args)
                 if value == nil { value = LoomStandardLibrary.environmentQueries[name]?(args, environment) }
+                if value == nil, LoomTextMeasure.standardQueryNames.contains(name) { value = LoomTextMeasure.query(name, args, environment: environment) }
                 if value == nil, name == "time.media" { value = .double(session.windowClock?.media() ?? LoomTraceClock.uptime()) }
                 answer = value.map { LoomRustPacket($0).bytes }
             }

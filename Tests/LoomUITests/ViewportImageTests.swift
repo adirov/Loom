@@ -50,19 +50,6 @@ final class ViewportImageTests: XCTestCase {
         XCTAssertEqual(ImageLayer.gravity("viewport 0 -30 600 860"), .resize)
     }
 
-    func testContentsRectFollowsTheContentOrientation() {
-        let attached = CGRect(x: 0, y: -30, width: 400, height: 1000)
-        let layer = CGRect(x: 40, y: 220, width: 100, height: 50)
-        let top = LoomViewportFlight.contentsRect(layerRect: layer, attached: attached, contentsFlipped: true)
-        XCTAssertEqual(top.minX, 0.1, accuracy: 1e-9)
-        XCTAssertEqual(top.width, 0.25, accuracy: 1e-9)
-        XCTAssertEqual(top.minY, 0.25, accuracy: 1e-9)
-        XCTAssertEqual(top.height, 0.05, accuracy: 1e-9)
-        let bottom = LoomViewportFlight.contentsRect(layerRect: layer, attached: attached, contentsFlipped: false)
-        XCTAssertEqual(bottom.minY, 1 - 0.25 - 0.05, accuracy: 1e-9)
-        XCTAssertEqual(bottom.height, top.height, accuracy: 1e-9)
-    }
-
     func testVouchedKeysAdmitHostValuesThatPlainHostTextRejects() throws {
         let font = NSFont.systemFont(ofSize: 13)
         let string = NSAttributedString(string: "Vouched link", attributes: [.font: font, .link: ClosureLink(action: {})])

@@ -410,7 +410,7 @@ fn write_double(d: f64, out: &mut String) {
     }
 }
 
-pub(crate) fn write_value(value: &Value, out: &mut String) {
+pub fn write_value(value: &Value, out: &mut String) {
     write_with(value, out, write_double)
 }
 

@@ -403,6 +403,48 @@ fn path_of<'a>(reply: &'a Value, id: &str) -> &'a str {
 }
 
 #[test]
+fn desktop_drive_saves_only_the_final_screen_at_one_pixel_per_point() {
+    let dir = support::Folder::new();
+    let file = dir.join("tile.loom");
+    let image = dir.join("tile.png");
+    let steps = dir.join("steps.jsonl");
+    let source = r##"meta width = 120
+meta height = 90
+state picked = false
+Rect().fill(picked ? "#266ac4" : "#dc4242").fillWidth().fillHeight().id("tile").onTap { picked = true }"##;
+    fs::write(&file, source).unwrap();
+    let run = |input: &str, output: Option<&std::path::Path>| {
+        fs::write(&steps, input).unwrap();
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_loom-tools"));
+        cmd.arg(&file).args(["--drive", "--scale", "2"]);
+        if let Some(path) = output {
+            cmd.arg("--out").arg(path);
+        }
+        cmd.stdin(fs::File::open(&steps).unwrap()).output().unwrap()
+    };
+    let tap = "{}\n{\"action\":\"tap\",\"target\":\"@0\"}\n";
+    let plain = run(tap, None);
+    assert!(plain.status.success(), "{:?}", plain.stderr);
+    let initial = run("{}\n", Some(&image));
+    assert!(initial.status.success(), "{:?}", initial.stderr);
+    let before = fs::read(&image).unwrap();
+    let replay = run(tap, Some(&image));
+    assert!(replay.status.success(), "{:?}", replay.stderr);
+    assert_eq!(replay.stdout, plain.stdout);
+    assert_eq!(replay.stderr, plain.stderr);
+    let after = fs::read(&image).unwrap();
+    assert_eq!(&after[..8], b"\x89PNG\r\n\x1a\n");
+    assert_eq!(&after[16..24], &[0, 0, 0, 120, 0, 0, 0, 90]);
+    assert_ne!(before, after);
+    assert!(!run(&format!("{tap}bad\n"), Some(&image)).status.success());
+    assert_eq!(fs::read(&image).unwrap(), after);
+    for invalid in [&file, &dir.join("absent/tile.png"), &dir.join("tile.txt")] {
+        assert!(!run("{}\n", Some(invalid)).status.success());
+    }
+    assert_eq!(fs::read_to_string(file).unwrap(), source);
+}
+
+#[test]
 fn desktop_drive_hits_the_front_control_at_the_visible_center() {
     let dir = support::Folder::new();
     let file = dir.join("cover.loom");

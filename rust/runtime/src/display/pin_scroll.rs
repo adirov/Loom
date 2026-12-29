@@ -1,3 +1,5 @@
+mod travel;
+
 use crate::identity::InstanceId;
 use std::collections::{HashMap, HashSet};
 
@@ -13,6 +15,7 @@ impl PinPosition {
     }
 }
 
+#[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct PinBounds {
     pub start: f64,

@@ -27,7 +27,7 @@ final class ModelRigTests: XCTestCase {
 
     func testModelBuildsItsSkeletonClipsAndBounds() throws {
         let asset = try Model3DAsset(id: "rig", payload: DemoRig3D.payload())
-        XCTAssertEqual(asset.skeleton?.joints.count, DemoRig3D.defs.count)
+        XCTAssertEqual(asset.skeleton?.joints.count, 26)
         XCTAssertEqual(asset.clips.map(\.name).sorted(), ["breathe", "idle", "jog", "walk"])
         XCTAssertEqual(asset.submeshes.count, 4)
         XCTAssertTrue(asset.submeshes.allSatisfy { $0.isSkinned && $0.triangles * 3 == $0.indices.count })
@@ -349,6 +349,7 @@ final class ModelRigTests: XCTestCase {
     }
 
     func testSpringChainKeepsItsBoneLengths() throws {
+        let scarf = [F3(0, 1.46, -0.1), F3(0, 1.34, -0.13), F3(0, 1.22, -0.15), F3(0, 1.1, -0.16), F3(0, 0.98, -0.17)]
         var spec = RigSpec()
         spec.springs = [RigSpring(joints: (1 ... 5).map { "scarf_\($0)" }, wind: F3(4, 0, 1))]
         let (player, rig) = try character(spec)
@@ -357,7 +358,7 @@ final class ModelRigTests: XCTestCase {
             rig.step(node: node(at: F3(sin(Float(frame) / 9), 0, 0)), player: player, dt: 1 / 60, docClip: "idle")
             for link in 1 ..< 5 {
                 let a = try pose(player, "scarf_\(link)").columns.3, b = try pose(player, "scarf_\(link + 1)").columns.3
-                let bound = DemoRig3D.defs[DemoRig3D.index("scarf_\(link + 1)")].at - DemoRig3D.defs[DemoRig3D.index("scarf_\(link)")].at
+                let bound = scarf[link] - scarf[link - 1]
                 XCTAssertEqual(simd_length(b - a), simd_length(bound), accuracy: 1e-3)
             }
         }

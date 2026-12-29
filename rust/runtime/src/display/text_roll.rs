@@ -143,7 +143,7 @@ impl TextRolls {
             let track = self.tracks.entry(element).or_default();
             if track.spec.as_ref() != spec { track.native = false; }
             track.spec = spec.cloned();
-        } else if let Some(track) = self.tracks.get_mut(&element) {
+        } else if !self.tracks.is_empty() && let Some(track) = self.tracks.get_mut(&element) {
             track.spec = None;
         }
     }

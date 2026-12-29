@@ -42,10 +42,14 @@ public struct LoomProfileReport: Encodable {
         let trace = ProfileTrace()
         let update = LoomProfileUpdate.values(document, proposed: scenario.update, state: scenario.state)
 
+        let steps = try JSONDecoder().decode([[Double]].self, from: LoomToolRequest.run("profile", [:]))
         func scroll(_ session: Session) -> Double {
             guard let target = session.firstScrollable(includeHorizontal: true) else { return 0 }
-            let before = target.scrollPosition, step = Double(before >= target.furthestScrollOffset ? -37 : 37)
-            for _ in 0..<8 { session.scroll(target, by: step); session.update() }
+            let before = target.scrollPosition
+            for step in steps[before >= target.furthestScrollOffset ? 1 : 0] {
+                session.scroll(target, by: step)
+                session.update()
+            }
             return abs(Double(target.scrollPosition - before))
         }
 
@@ -147,21 +151,18 @@ public final class ProfileTrace {
 
 public enum LoomProfileUpdate {
     public static func values(_ document: Document, proposed: [String: Value], state: [String: Value]) -> [String: Value] {
-        var update = proposed
-        if update.isEmpty && !document.state.isEmpty {
-            let protectedSlots = document.secretSlots
-            for slot in document.state where !protectedSlots.contains(document.slot(named: slot.name) ?? -1) {
-                let value = state[slot.name] ?? slot.initial
-                switch value {
-                case let .bool(value): update[slot.name] = .bool(!value)
-                case let .string(value): update[slot.name] = .string(value + " …")
-                case let .int(value) where value < Int.max: update[slot.name] = .int(value + 1)
-                default: continue
-                }
-                break
+        guard proposed.isEmpty, !document.state.isEmpty else { return proposed }
+        let secrets = document.secretSlots
+        let slots = document.state.enumerated().compactMap { index, slot -> [Any]? in
+            guard !secrets.contains(index) else { return nil }
+            let value = state[slot.name] ?? slot.initial
+            switch value {
+            case .bool, .int, .string: return [slot.name, value.json]
+            default: return nil
             }
         }
-        return update
+        guard let data = try? LoomToolRequest.run("profile", ["profile": slots]) else { return [:] }
+        return LoomJSON.decodeUTF8(data, maxBytes: data.count, maxNodes: 4)?.fixtureFields ?? [:]
     }
 }
 

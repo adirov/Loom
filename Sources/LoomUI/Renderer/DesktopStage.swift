@@ -1755,7 +1755,8 @@ public final class DesktopStage: LoomWindowSystem {
         var standing: Set<ObjectIdentifier> = []
         for (element, view, visible) in document.hostedLayersInPlace where !view.isHidden && view.shownMask == nil && !Self.isSunk(view) {
             var placed: [Placed] = [], parts: [Placed] = []
-            collect(view.hosted, at: .zero, clip: visible, opacity: 1, into: &placed)
+            let box = CGRect(origin: .zero, size: view.bounds.size), room = -(visible.width + visible.height).rounded()
+            collect(view.hosted, at: .zero, clip: visible.intersects(box) ? box.insetBy(dx: room, dy: room) : visible, opacity: 1, into: &placed)
             let inside = placed.flatMap(\.all), holdsPage = inside.contains { $0.document != nil }, isAlone = placed.count == 1 && placed[0].mask == nil && placed[0].document?.masksToBounds != false
             if LoomSwiftTrial.rustOnly, element.kind != .media || holdsPage && !isAlone || inside.contains(where: { $0.dust != nil }) { continue }
             guard placed.allSatisfy({ $0.appendInPlace(to: &parts) }) else { continue }

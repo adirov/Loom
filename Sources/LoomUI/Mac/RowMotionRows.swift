@@ -41,7 +41,7 @@ public extension LoomRowMotion {
         if view.rustDeferredLayout, slide, let scroll = view.firstScroll(), scroll.anchorsBottom,
            var content = drawnTarget(of: scroll, view: view, root: root, presented: presented, shownBy: view.scrollContentLayers(of: scroll)) {
             (wanted, content.holdsRows) = (keys(), true)
-            content.movesTogether = presented && wanted?.isEmpty == true && !content.layers.contains { $0.animation(forKey: positionKey) != nil }
+            content.movesTogether = presented && wanted?.isEmpty == true
             let origin = scroll.rowMotionOrigin
             content.frame.origin.y += origin
             if !presented, !view.rowPinFollowers.isEmpty {

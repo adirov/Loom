@@ -22,15 +22,21 @@ pub(crate) struct Picture {
     reload: Vec<Resource>,
     dirty_slots: Vec<usize>,
 }
+impl Trust {
+    pub fn detail_limits(self) -> raster::DetailLimits {
+        match self {
+            Trust::User => raster::DetailLimits::USER,
+            Trust::App => raster::DetailLimits::APP,
+            Trust::Untrusted => raster::DetailLimits::UNTRUSTED,
+        }
+    }
+}
+
 impl Picture {
     pub fn new(trust: Trust) -> Self {
         let mut scene = raster::Scene::default();
         scene.view.triangles = trust.limits().triangles;
-        scene.detail.limits = match trust {
-            Trust::User => raster::DetailLimits::USER,
-            Trust::App => raster::DetailLimits::APP,
-            Trust::Untrusted => raster::DetailLimits::UNTRUSTED,
-        };
+        scene.detail.limits = trust.detail_limits();
         Self {
             scene,
             meshes: HashMap::new(),

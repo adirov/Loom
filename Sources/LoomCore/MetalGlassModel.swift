@@ -1,17 +1,11 @@
 import CLoomBridge
 import Foundation
+import LoomBridge
 
 private typealias GU = MetalGlassUniforms
 
 public enum MetalGlassHalf {
-    public static func round(_ x: Float) -> Float {
-        guard x.isFinite, x != 0 else { return x }
-        let a = abs(x)
-        let quantum = a < 6.103515625e-05 ? 5.960464477539063e-08 : Float(bitPattern: (a.bitPattern & 0x7f80_0000) - 10 << 23)
-        let r = (a / quantum).rounded(.toNearestOrEven) * quantum
-        let v = r > 65504 ? Float.infinity : r
-        return x < 0 ? -v : v
-    }
+    public static func round(_ x: Float) -> Float { loom_glass_half(x) }
 }
 
 public struct MetalGlassInputs: Hashable {
@@ -303,125 +297,99 @@ public struct MetalGlassRecipe: Equatable {
 }
 
 public enum MetalGlassUniforms {
-    public static let displacement_mat = 0
-    public static let inner_refraction_amount = 4
-    public static let inner_refraction_inv_height = 5
-    public static let outer_refraction_amount = 6
-    public static let outer_refraction_inv_height = 7
-    public static let refraction_threshold0 = 8
-    public static let refraction_threshold1 = 9
-    public static let blur_radius = 10
-    public static let edge_bleed_blur_radius = 11
-    public static let edge_bleed_amount = 12
-    public static let edge_bleed_inv_height = 13
-    public static let shadow_amount = 14
-    public static let shadow_inv_height = 15
-    public static let shadow_offset = 16
-    public static let shadow_blur_radius = 18
-    public static let shadow_inv_radius = 19
-    public static let face_cm0 = 20
-    public static let bleed_cm0 = 32
-    public static let shadow_cm0 = 44
-    public static let shadow_contribution = 56
-    public static let shadow_face_opacity = 57
-    public static let blur_alpha0 = 58
-    public static let blur_dist0 = 62
-    public static let edge_bleed_dist0 = 66
-    public static let edge_bleed_dist1 = 67
-    public static let edge_bleed_opacity = 68
-    public static let face_opacity = 69
-    public static let bleed_darken = 70
-    public static let shadow_dist_offset = 72
-    public static let shadow_opacity = 73
-    public static let refraction_opacity = 74
-    public static let holding_tone_opacity = 75
-    public static let sdr_shadow_dist0 = 76
-    public static let sdr_shadow_inv = 77
-    public static let ring_shadow_offset = 78
-    public static let ring_shadow_stroke_width = 80
-    public static let ring_shadow_radius = 81
-    public static let ring_shadow_opacity = 82
-    public static let ring_shadow_mask = 83
-    public static let key_fill_highlight_dir = 84
-    public static let key_fill_highlight_height = 86
-    public static let key_fill_highlight_spread = 87
-    public static let key_fill_highlight_amount = 88
-    public static let key_fill_highlight_effect_offset = 89
-    public static let key_fill_highlight_color_bias = 90
-    public static let blur_fill_blur_radius = 91
-    public static let blur_fill_lighten_opacity = 92
-    public static let blur_fill_darken_opacity = 93
-    public static let blur_fill_normal_opacity = 94
-    public static let aberration_amount = 95
-    public static let aberration_dir = 96
-    public static let inv_aberration_height = 98
-    public static let aberration_offset = 99
-    public static let sdr_white_value = 100
-    public static let clamp_limit = 101
-    public static let face_color_matrix_max_luma_complement = 102
-    public static let preserve_hue = 103
-    public static let blur_fill_enabled = 104
-    public static let stroke_mode = 105
-    public static let highlight_extension = 106
-    public static let wants_highlight_bias_correction = 107
-    public static let sdf_arg = 108
-    public static let sdf_tr = 112
-    public static let sdf_arg2 = 116
-    public static let flag_c = 120
-    public static let flag_r = 121
-    public static let flag_e = 122
-    public static let edr_scale = 123
-    public static let shape_center = 124
-    public static let capture_origin = 126
-    public static let points_to_texels = 128
-    public static let device_scale = 129
-    public static let element_count = 130
-    public static let smoothness = 131
-    public static let canvas_size = 132
-    public static let origin_px = 134
-    public static let elements = 136
-    public static let elementStride = 12
-    public static let maxElements = 16
-    public static let shape_xform = elements + elementStride * maxElements
-    public static let backdrop_clarity = shape_xform + 4
-    public static let count = backdrop_clarity + 1
+    private static let layout: (count: Int, maxElements: Int, fields: [(String, Int)]) = {
+        var input = LoomRustReader((try? loom_glass_layout().bytes()) ?? [])
+        guard let count = input.count(), let max = input.count(), let fields = input.items(minimum: 8, { row -> (String, Int)? in
+            guard let name = row.utf8(), let offset = row.count() else { return nil }
+            return (name, offset)
+        }) else { preconditionFailure() }
+        return (count, max, fields)
+    }()
 
-    public static let fields: [(String, Int)] = [
-            ("displacement_mat", displacement_mat), ("inner_refraction_amount", inner_refraction_amount),
-            ("inner_refraction_inv_height", inner_refraction_inv_height), ("outer_refraction_amount", outer_refraction_amount),
-            ("outer_refraction_inv_height", outer_refraction_inv_height), ("refraction_threshold0", refraction_threshold0),
-            ("refraction_threshold1", refraction_threshold1), ("blur_radius", blur_radius),
-            ("edge_bleed_blur_radius", edge_bleed_blur_radius), ("edge_bleed_amount", edge_bleed_amount),
-            ("edge_bleed_inv_height", edge_bleed_inv_height), ("shadow_amount", shadow_amount),
-            ("shadow_inv_height", shadow_inv_height), ("shadow_offset", shadow_offset),
-            ("shadow_blur_radius", shadow_blur_radius), ("shadow_inv_radius", shadow_inv_radius),
-            ("face_cm0", face_cm0), ("bleed_cm0", bleed_cm0), ("shadow_cm0", shadow_cm0),
-            ("shadow_contribution", shadow_contribution), ("shadow_face_opacity", shadow_face_opacity),
-            ("blur_alpha0", blur_alpha0), ("blur_dist0", blur_dist0), ("edge_bleed_dist0", edge_bleed_dist0),
-            ("edge_bleed_dist1", edge_bleed_dist1), ("edge_bleed_opacity", edge_bleed_opacity),
-            ("face_opacity", face_opacity), ("bleed_darken", bleed_darken), ("shadow_dist_offset", shadow_dist_offset),
-            ("shadow_opacity", shadow_opacity), ("refraction_opacity", refraction_opacity),
-            ("holding_tone_opacity", holding_tone_opacity), ("sdr_shadow_dist0", sdr_shadow_dist0),
-            ("sdr_shadow_inv", sdr_shadow_inv), ("ring_shadow_offset", ring_shadow_offset),
-            ("ring_shadow_stroke_width", ring_shadow_stroke_width), ("ring_shadow_radius", ring_shadow_radius),
-            ("ring_shadow_opacity", ring_shadow_opacity), ("ring_shadow_mask", ring_shadow_mask),
-            ("key_fill_highlight_dir", key_fill_highlight_dir), ("key_fill_highlight_height", key_fill_highlight_height),
-            ("key_fill_highlight_spread", key_fill_highlight_spread), ("key_fill_highlight_amount", key_fill_highlight_amount),
-            ("key_fill_highlight_effect_offset", key_fill_highlight_effect_offset),
-            ("key_fill_highlight_color_bias", key_fill_highlight_color_bias), ("blur_fill_blur_radius", blur_fill_blur_radius),
-            ("blur_fill_lighten_opacity", blur_fill_lighten_opacity), ("blur_fill_darken_opacity", blur_fill_darken_opacity),
-            ("blur_fill_normal_opacity", blur_fill_normal_opacity), ("aberration_amount", aberration_amount),
-            ("aberration_dir", aberration_dir), ("inv_aberration_height", inv_aberration_height),
-            ("aberration_offset", aberration_offset), ("sdr_white_value", sdr_white_value), ("clamp_limit", clamp_limit),
-            ("face_color_matrix_max_luma_complement", face_color_matrix_max_luma_complement),
-            ("preserve_hue", preserve_hue), ("blur_fill_enabled", blur_fill_enabled), ("stroke_mode", stroke_mode),
-            ("highlight_extension", highlight_extension), ("wants_highlight_bias_correction", wants_highlight_bias_correction),
-            ("sdf_arg", sdf_arg), ("sdf_tr", sdf_tr), ("sdf_arg2", sdf_arg2), ("flag_c", flag_c), ("flag_r", flag_r),
-            ("flag_e", flag_e), ("edr_scale", edr_scale), ("shape_center", shape_center), ("capture_origin", capture_origin),
-            ("points_to_texels", points_to_texels), ("device_scale", device_scale), ("element_count", element_count),
-            ("smoothness", smoothness), ("canvas_size", canvas_size), ("origin_px", origin_px), ("elements", elements),
-            ("element_stride", elementStride), ("shape_xform", shape_xform), ("backdrop_clarity", backdrop_clarity),
-        ]
+    public static let count = layout.count
+    public static let maxElements = layout.maxElements
+    public static let fields = layout.fields
+    private static let offsets = Dictionary(uniqueKeysWithValues: fields)
+    public static let displacement_mat = offsets["displacement_mat"]!
+    public static let inner_refraction_amount = offsets["inner_refraction_amount"]!
+    public static let inner_refraction_inv_height = offsets["inner_refraction_inv_height"]!
+    public static let outer_refraction_amount = offsets["outer_refraction_amount"]!
+    public static let outer_refraction_inv_height = offsets["outer_refraction_inv_height"]!
+    public static let refraction_threshold0 = offsets["refraction_threshold0"]!
+    public static let refraction_threshold1 = offsets["refraction_threshold1"]!
+    public static let blur_radius = offsets["blur_radius"]!
+    public static let edge_bleed_blur_radius = offsets["edge_bleed_blur_radius"]!
+    public static let edge_bleed_amount = offsets["edge_bleed_amount"]!
+    public static let edge_bleed_inv_height = offsets["edge_bleed_inv_height"]!
+    public static let shadow_amount = offsets["shadow_amount"]!
+    public static let shadow_inv_height = offsets["shadow_inv_height"]!
+    public static let shadow_offset = offsets["shadow_offset"]!
+    public static let shadow_blur_radius = offsets["shadow_blur_radius"]!
+    public static let shadow_inv_radius = offsets["shadow_inv_radius"]!
+    public static let face_cm0 = offsets["face_cm0"]!
+    public static let bleed_cm0 = offsets["bleed_cm0"]!
+    public static let shadow_cm0 = offsets["shadow_cm0"]!
+    public static let shadow_contribution = offsets["shadow_contribution"]!
+    public static let shadow_face_opacity = offsets["shadow_face_opacity"]!
+    public static let blur_alpha0 = offsets["blur_alpha0"]!
+    public static let blur_dist0 = offsets["blur_dist0"]!
+    public static let edge_bleed_dist0 = offsets["edge_bleed_dist0"]!
+    public static let edge_bleed_dist1 = offsets["edge_bleed_dist1"]!
+    public static let edge_bleed_opacity = offsets["edge_bleed_opacity"]!
+    public static let face_opacity = offsets["face_opacity"]!
+    public static let bleed_darken = offsets["bleed_darken"]!
+    public static let shadow_dist_offset = offsets["shadow_dist_offset"]!
+    public static let shadow_opacity = offsets["shadow_opacity"]!
+    public static let refraction_opacity = offsets["refraction_opacity"]!
+    public static let holding_tone_opacity = offsets["holding_tone_opacity"]!
+    public static let sdr_shadow_dist0 = offsets["sdr_shadow_dist0"]!
+    public static let sdr_shadow_inv = offsets["sdr_shadow_inv"]!
+    public static let ring_shadow_offset = offsets["ring_shadow_offset"]!
+    public static let ring_shadow_stroke_width = offsets["ring_shadow_stroke_width"]!
+    public static let ring_shadow_radius = offsets["ring_shadow_radius"]!
+    public static let ring_shadow_opacity = offsets["ring_shadow_opacity"]!
+    public static let ring_shadow_mask = offsets["ring_shadow_mask"]!
+    public static let key_fill_highlight_dir = offsets["key_fill_highlight_dir"]!
+    public static let key_fill_highlight_height = offsets["key_fill_highlight_height"]!
+    public static let key_fill_highlight_spread = offsets["key_fill_highlight_spread"]!
+    public static let key_fill_highlight_amount = offsets["key_fill_highlight_amount"]!
+    public static let key_fill_highlight_effect_offset = offsets["key_fill_highlight_effect_offset"]!
+    public static let key_fill_highlight_color_bias = offsets["key_fill_highlight_color_bias"]!
+    public static let blur_fill_blur_radius = offsets["blur_fill_blur_radius"]!
+    public static let blur_fill_lighten_opacity = offsets["blur_fill_lighten_opacity"]!
+    public static let blur_fill_darken_opacity = offsets["blur_fill_darken_opacity"]!
+    public static let blur_fill_normal_opacity = offsets["blur_fill_normal_opacity"]!
+    public static let aberration_amount = offsets["aberration_amount"]!
+    public static let aberration_dir = offsets["aberration_dir"]!
+    public static let inv_aberration_height = offsets["inv_aberration_height"]!
+    public static let aberration_offset = offsets["aberration_offset"]!
+    public static let sdr_white_value = offsets["sdr_white_value"]!
+    public static let clamp_limit = offsets["clamp_limit"]!
+    public static let face_color_matrix_max_luma_complement = offsets["face_color_matrix_max_luma_complement"]!
+    public static let preserve_hue = offsets["preserve_hue"]!
+    public static let blur_fill_enabled = offsets["blur_fill_enabled"]!
+    public static let stroke_mode = offsets["stroke_mode"]!
+    public static let highlight_extension = offsets["highlight_extension"]!
+    public static let wants_highlight_bias_correction = offsets["wants_highlight_bias_correction"]!
+    public static let sdf_arg = offsets["sdf_arg"]!
+    public static let sdf_tr = offsets["sdf_tr"]!
+    public static let sdf_arg2 = offsets["sdf_arg2"]!
+    public static let flag_c = offsets["flag_c"]!
+    public static let flag_r = offsets["flag_r"]!
+    public static let flag_e = offsets["flag_e"]!
+    public static let edr_scale = offsets["edr_scale"]!
+    public static let shape_center = offsets["shape_center"]!
+    public static let capture_origin = offsets["capture_origin"]!
+    public static let points_to_texels = offsets["points_to_texels"]!
+    public static let device_scale = offsets["device_scale"]!
+    public static let element_count = offsets["element_count"]!
+    public static let smoothness = offsets["smoothness"]!
+    public static let canvas_size = offsets["canvas_size"]!
+    public static let origin_px = offsets["origin_px"]!
+    public static let elements = offsets["elements"]!
+    public static let elementStride = offsets["element_stride"]!
+    public static let shape_xform = offsets["shape_xform"]!
+    public static let backdrop_clarity = offsets["backdrop_clarity"]!
 }
 
 public struct MetalGlassCapture: Hashable {
@@ -453,16 +421,9 @@ public struct MetalGlassVariant: Equatable {
     public var e: Bool
 
     public var name: String {
-        switch (c, r, e) {
-        case (false, false, false): return "minimal"
-        case (true, false, false): return "c"
-        case (false, true, false): return "r"
-        case (false, false, true): return "e"
-        case (true, false, true): return "ce"
-        case (true, true, false): return "cr"
-        case (false, true, true): return "re"
-        case (true, true, true): return "all"
-        }
+        var bytes = [UInt8](repeating: 0, count: 16)
+        let n = loom_glass_variant(c, r, e, &bytes, bytes.count)
+        return String(decoding: bytes.prefix(n), as: UTF8.self)
     }
 }
 

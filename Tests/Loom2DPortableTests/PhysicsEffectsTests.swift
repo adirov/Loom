@@ -53,11 +53,11 @@ final class PhysicsEffectsTests: XCTestCase {
     func testParticleSamplePreservesRGBOrderAndFade() {
         let particles = P2Particles(limit: 4)
         particles.spawn(1, colors: [0x12AB34], random: { 0.5 }) { _ in (10, 20, 0, 0) }
-        let full = particles.sample(0)
+        let full = particles.samples()[0]
         XCTAssertEqual(full.rgb, 0x12AB34)
         XCTAssertEqual(full.alpha, 1, accuracy: 1e-6)
-        particles.step(particles.life[0] - 0.3, gravity: .zero, floor: nil)
-        let fading = particles.sample(0)
+        particles.step(particles[0].life - 0.3, gravity: .zero, floor: nil)
+        let fading = particles.samples()[0]
         XCTAssertEqual(fading.rgb, 0x12AB34)
         XCTAssertEqual(fading.alpha, 0.5, accuracy: 1e-4)
     }

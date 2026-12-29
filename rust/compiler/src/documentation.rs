@@ -5,6 +5,8 @@ pub mod search;
 #[path = "../../tools/src/docs/vocabulary.rs"]
 pub mod vocabulary;
 
+pub mod lookup;
+
 pub fn lines(text: &str) -> impl Iterator<Item = &str> {
     let mut lines = text.split('\n').peekable();
     std::iter::from_fn(move || {
@@ -222,6 +224,10 @@ pub fn clip(text: &str, limit: usize) -> String {
 }
 
 pub fn section(text: &str, query: &str) -> Option<String> {
+    section_with_limit(text, query, 4000)
+}
+
+pub fn section_with_limit(text: &str, query: &str, limit: usize) -> Option<String> {
     let all = sections(text);
     let lower = query.to_lowercase();
     let mut found: Vec<_> = all
@@ -256,5 +262,5 @@ pub fn section(text: &str, query: &str) -> Option<String> {
             end += 1
         }
     }
-    Some(clip(&out.join("\n\n"), 4000))
+    Some(clip(&out.join("\n\n"), limit))
 }

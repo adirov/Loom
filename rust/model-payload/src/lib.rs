@@ -195,6 +195,24 @@ pub struct Model<'a> {
 }
 
 impl<'a> Model<'a> {
+    pub fn rigged(
+        materials: Vec<Material<'a>>,
+        textures: Vec<Texture<'a>>,
+        meshes: Vec<Mesh<'a>>,
+        joints: Vec<Joint<'a>>,
+        clips: Vec<Clip<'a>>,
+    ) -> Self {
+        Self {
+            encoded_size: 0,
+            morph_clips: Vec::new(),
+            materials,
+            joints,
+            clips,
+            textures,
+            meshes,
+        }
+    }
+
     pub fn morph_clips(&self) -> &[MorphClip<'a>] {
         &self.morph_clips
     }

@@ -274,37 +274,7 @@ pub fn is_module(source: &str) -> bool {
     parse_module(source).is_some()
 }
 
-pub fn parse_module(source: &str) -> Option<loom_compiler::syntax::FileAst> {
-    use loom_compiler::{Lexer, Parser, syntax::Stmt};
-    let tokens = Lexer::new(source, 0, 1).tokens().ok()?;
-    let file = Parser::new(tokens, false).file(false).ok()?;
-    let is_module = file.roots.is_empty()
-        && file.handlers.is_empty()
-        && file.sources.is_empty()
-        && file.meta.is_empty()
-        && file.requirements.is_empty()
-        && file.shaders.is_empty()
-        && file.voxels.is_empty()
-        && file.game_assets.is_empty()
-        && file.title.is_empty()
-        && file
-            .state
-            .iter()
-            .all(|(name, _, _)| file.constant_names.contains(name))
-        && (!file.components.is_empty()
-            || !file.functions.is_empty()
-            || file.action_functions.values().any(|f| {
-                !f.is_async
-                    && matches!(
-                        f.body.as_slice(),
-                        [Stmt::Host(..) | Stmt::CallAction { .. }]
-                    )
-            })
-            || !file.state.is_empty()
-            || !file.types.is_empty()
-            || !file.module_imports.is_empty());
-    is_module.then_some(file)
-}
+pub use loom_compiler::language::parse_module;
 
 pub fn screens(root: &Path, exclude_modules: bool) -> std::collections::BTreeMap<String, PathBuf> {
     matching_screens(root, exclude_modules, None)

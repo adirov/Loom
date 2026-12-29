@@ -132,22 +132,18 @@ pub(super) fn secret_slots(document: &Document) -> BTreeSet<usize> {
 
 fn first_change(document: &Document, state: &BTreeMap<String, Value>) -> BTreeMap<String, Value> {
     let secrets = secret_slots(document);
-    document
+    let slots = document
         .state
         .iter()
         .enumerate()
         .filter(|(index, _)| !secrets.contains(index))
-        .find_map(|(_, slot)| {
-            let changed = match state.get(&*slot.name).unwrap_or(&slot.initial) {
-                Value::Bool(value) => Value::Bool(!value),
-                Value::String(text) => Value::string(&format!("{text} …")),
-                Value::Int(value) => Value::Int(value.checked_add(1)?),
-                _ => return None,
-            };
-            Some((slot.name.to_string(), changed))
-        })
-        .into_iter()
-        .collect()
+        .map(|(_, slot)| {
+            (
+                slot.name.as_ref(),
+                state.get(&*slot.name).unwrap_or(&slot.initial),
+            )
+        });
+    crate::scenario::profile_change(slots).into_iter().collect()
 }
 
 fn walk(
@@ -213,12 +209,7 @@ fn scroll(screen: &mut Screen<'_>, draw: &mut dyn FnMut(&mut Screen<'_>)) -> Res
     };
     let identity = nodes[at].identity;
     let before = screen.viewport.position(at);
-    let step = if before >= screen.viewport.furthest(at) {
-        -37.
-    } else {
-        37.
-    };
-    for _ in 0..8 {
+    for step in crate::scenario::profile_scroll(before >= screen.viewport.furthest(at)) {
         if let Some(e) = screen.viewport.page.element(at) {
             screen.viewport.page.follow_scroll(e, step);
         }
@@ -384,7 +375,10 @@ fn report(name: &str, scenario: &Scenario, phases: &[Phase], tables: &[Table]) -
                 ("calls".into(), count(row.count.calls)),
                 ("evaluations".into(), count(row.count.evaluations)),
                 ("selfMs".into(), Value::Double(millis(row.count.own_nanos))),
-                ("totalMs".into(), Value::Double(millis(row.count.total_nanos))),
+                (
+                    "totalMs".into(),
+                    Value::Double(millis(row.count.total_nanos)),
+                ),
             ]);
             if let Some(site) = &row.site {
                 let place = object([

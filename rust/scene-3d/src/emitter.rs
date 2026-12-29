@@ -647,6 +647,7 @@ impl EmitterSpec {
         }
     }
 }
+#[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct Instance {
     pub place: V4,
@@ -966,6 +967,22 @@ impl Emitter {
         let n = self.particles.len();
         out.clear();
         out.reserve(n);
+        self.for_each_instance(|item| out.push(item));
+    }
+    pub fn write_instances(&self, output: &mut [Instance]) -> bool {
+        if output.len() != self.len() {
+            return false;
+        }
+        let mut places = output.iter_mut();
+        self.for_each_instance(|item| {
+            if let Some(place) = places.next() {
+                *place = item;
+            }
+        });
+        places.len() == 0
+    }
+    fn for_each_instance(&self, mut write: impl FnMut(Instance)) {
+        let n = self.len();
         let s = &self.spec;
         let [fx, fy] = s.frames.map(|i| i.clamp(1, 64) as f32);
         let cells = fx * fy;
@@ -977,6 +994,20 @@ impl Emitter {
         let (vx, vy, vz) = (&p.vx[..n], &p.vy[..n], &p.vz[..n]);
         let (age, life) = (&p.age[..n], &p.life[..n]);
         let style = &p.style[..n];
+
+        if !animate && s.color_curve.is_none() && s.opacity_curve.is_none() && s.size_curve.is_none() {
+            for k in 0..n {
+                let mut color = style[k].color;
+                color[3] = color[3].clamp(0., 1.);
+                write(Instance {
+                    place: [px[k], py[k], pz[k], style[k].size.max(0.)],
+                    motion: [vx[k] * stretch, vy[k] * stretch, vz[k] * stretch, style[k].angle],
+                    color,
+                    extra: [0., fx, fy, 0.],
+                });
+            }
+            return;
+        }
 
         let mut ts = [0.0f32; TILE];
         let mut r = [0.0f32; TILE];
@@ -1050,12 +1081,14 @@ impl Emitter {
             }
             let (pxt, pyt, pzt) = (&px[base..base + len], &py[base..base + len], &pz[base..base + len]);
             let (vxt, vyt, vzt) = (&vx[base..base + len], &vy[base..base + len], &vz[base..base + len]);
-            out.extend((0..len).map(|k| Instance {
-                place: [pxt[k], pyt[k], pzt[k], sz[k]],
-                motion: [vxt[k] * stretch, vyt[k] * stretch, vzt[k] * stretch, styles[k].angle],
-                color: [r[k], g[k], b[k], a[k]],
-                extra: [fr[k], fx, fy, 0.],
-            }));
+            for k in 0..len {
+                write(Instance {
+                    place: [pxt[k], pyt[k], pzt[k], sz[k]],
+                    motion: [vxt[k] * stretch, vyt[k] * stretch, vzt[k] * stretch, styles[k].angle],
+                    color: [r[k], g[k], b[k], a[k]],
+                    extra: [fr[k], fx, fy, 0.],
+                });
+            }
             base += len;
         }
     }

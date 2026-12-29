@@ -5,7 +5,8 @@ import XCTest
 @testable import LinuxPortal
 
 final class HostWebPageTests: XCTestCase {
-    private final class Pane: HostWebPane {
+    final class Pane: HostWebPane {
+        var removed = false
         weak var page: HostWebPage?
         var onWithdraw: () -> Void = {}
         var offeredCallbacks: [(Int?) -> Void] = []
@@ -33,19 +34,25 @@ final class HostWebPageTests: XCTestCase {
         func rect(_ rect: CGRect, toHost target: PlatformHost?) -> CGRect { rect }
         func rect(_ rect: CGRect, fromHost source: PlatformHost?) -> CGRect { rect }
         func attachSlot(_ slot: PlatformHost, below sibling: PlatformHost?) {}
-        func removeFromSuperview() {}
+        func removeFromSuperview() { removed = true }
         func deliver(_ event: PlatformInputEvent) {}
         func observeLayout(_ changed: @escaping () -> Void) -> PlatformObservation { PlatformBlockObservation {} }
     }
 
-    private final class Client: LinuxWebPageClient {
+    final class Client: LinuxWebPageClient {
         var onCrashed: () -> Void = {}
         var crashCount = 0
+        var stages: [LinuxWebStage] = []
 
         func receive(_ event: LinuxWebEvent) {
-            if case .crashed = event {
+            switch event {
+            case .crashed:
                 crashCount += 1
                 onCrashed()
+            case let .load(stage):
+                stages.append(stage)
+            default:
+                break
             }
         }
     }
@@ -79,18 +86,23 @@ final class HostWebPageTests: XCTestCase {
         XCTAssertEqual(client.crashCount, 1)
     }
 
-    func testCrashEventReleasesFocusAndHold() {
-        let pane = Pane()
-        let client = Client()
-        var releasedFocus: [UInt32] = []
-        var releasedHold: [UInt32] = []
-        let page = HostWebPage(
+    private var releasedFocus: [UInt32] = []
+    private var releasedHold: [UInt32] = []
+
+    private func trackingReleases(pane: Pane?, client: Client) -> HostWebPage {
+        HostWebPage(
             [:],
             pane: pane,
             client: client,
-            releaseFocus: { releasedFocus.append($0) },
-            releaseHold: { releasedHold.append($0) }
+            releaseFocus: { [weak self] in self?.releasedFocus.append($0) },
+            releaseHold: { [weak self] in self?.releasedHold.append($0) }
         )
+    }
+
+    func testCrashEventReleasesFocusAndHold() {
+        let pane = Pane()
+        let client = Client()
+        let page = trackingReleases(pane: pane, client: client)
         defer { page.close() }
 
         page.receive("crashed", ["event": "crashed", "page": Int(page.id)])
@@ -100,18 +112,26 @@ final class HostWebPageTests: XCTestCase {
         XCTAssertEqual(client.crashCount, 1)
     }
 
+    func testInputAfterEndIsIgnoredUntilAStartedEvent() throws {
+        try startCommandLogger()
+        let page = HostWebPage([:], pane: nil, client: Client())
+        let id = page.id
+
+        page.end()
+        page.key("a", text: "a", flags: 16)
+        page.receive("started", [:])
+        page.key("b", text: "b", flags: 16)
+        page.close()
+
+        let received = try waitForCommands(pageID: id, count: 3)
+        let keys = received.filter { $0["do"] as? String == "key" }
+        XCTAssertEqual(keys.compactMap { $0["key"] as? String }, ["b"])
+    }
+
     func testEndAfterCloseDoesNotReleaseZeroID() {
         let pane = Pane()
         let client = Client()
-        var releasedFocus: [UInt32] = []
-        var releasedHold: [UInt32] = []
-        let page = HostWebPage(
-            [:],
-            pane: pane,
-            client: client,
-            releaseFocus: { releasedFocus.append($0) },
-            releaseHold: { releasedHold.append($0) }
-        )
+        let page = trackingReleases(pane: pane, client: client)
 
         page.close()
         page.end()
@@ -229,46 +249,34 @@ final class HostWebPageTests: XCTestCase {
         return received
     }
 
-    func testUnfocusClearsHeldLeftButtonSoSubsequentMoveIsNotHeld() throws {
+    private func assertPointer(_ command: [String: Any], kind: Int, button: Int, held: Bool, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(command["do"] as? String, "pointer", file: file, line: line)
+        XCTAssertEqual(command["kind"] as? Int, kind, file: file, line: line)
+        XCTAssertEqual(command["button"] as? Int, button, file: file, line: line)
+        XCTAssertEqual(command["held"] as? Bool, held, file: file, line: line)
+    }
+
+    private func checkUnfocus(button: UInt32, expected: Int, from: CGPoint, to: CGPoint) throws {
         try startCommandLogger()
         let page = HostWebPage([:], pane: nil, client: Client())
         defer { page.close() }
-        page.mouse(1, at: CGPoint(x: 10, y: 20), button: 0, clicks: 1, modifiers: 0)
+        page.mouse(1, at: from, button: button, clicks: 1, modifiers: 0)
         page.unfocus()
-        page.mouse(0, at: CGPoint(x: 30, y: 40), button: 0, clicks: 0, modifiers: 0)
+        page.mouse(0, at: to, button: 0, clicks: 0, modifiers: 0)
         let received = try waitForCommands(pageID: page.id, count: 4)
         guard received.count >= 4 else { return }
-        XCTAssertEqual(received[1]["do"] as? String, "pointer")
-        XCTAssertEqual(received[1]["kind"] as? Int, 1)
-        XCTAssertEqual(received[1]["button"] as? Int, 1)
-        XCTAssertEqual(received[1]["held"] as? Bool, true)
+        assertPointer(received[1], kind: 1, button: expected, held: true)
         XCTAssertEqual(received[2]["do"] as? String, "focus")
         XCTAssertEqual(received[2]["value"] as? Bool, false)
-        XCTAssertEqual(received[3]["do"] as? String, "pointer")
-        XCTAssertEqual(received[3]["kind"] as? Int, 0)
-        XCTAssertEqual(received[3]["button"] as? Int, 1)
-        XCTAssertEqual(received[3]["held"] as? Bool, false)
+        assertPointer(received[3], kind: 0, button: 1, held: false)
+    }
+
+    func testUnfocusClearsHeldLeftButtonSoSubsequentMoveIsNotHeld() throws {
+        try checkUnfocus(button: 0, expected: 1, from: CGPoint(x: 10, y: 20), to: CGPoint(x: 30, y: 40))
     }
 
     func testUnfocusClearsHeldRightButtonAndResetsButtonOnMove() throws {
-        try startCommandLogger()
-        let page = HostWebPage([:], pane: nil, client: Client())
-        defer { page.close() }
-        page.mouse(1, at: CGPoint(x: 12, y: 24), button: 1, clicks: 1, modifiers: 0)
-        page.unfocus()
-        page.mouse(0, at: CGPoint(x: 32, y: 44), button: 0, clicks: 0, modifiers: 0)
-        let received = try waitForCommands(pageID: page.id, count: 4)
-        guard received.count >= 4 else { return }
-        XCTAssertEqual(received[1]["do"] as? String, "pointer")
-        XCTAssertEqual(received[1]["kind"] as? Int, 1)
-        XCTAssertEqual(received[1]["button"] as? Int, 3)
-        XCTAssertEqual(received[1]["held"] as? Bool, true)
-        XCTAssertEqual(received[2]["do"] as? String, "focus")
-        XCTAssertEqual(received[2]["value"] as? Bool, false)
-        XCTAssertEqual(received[3]["do"] as? String, "pointer")
-        XCTAssertEqual(received[3]["kind"] as? Int, 0)
-        XCTAssertEqual(received[3]["button"] as? Int, 1)
-        XCTAssertEqual(received[3]["held"] as? Bool, false)
+        try checkUnfocus(button: 1, expected: 3, from: CGPoint(x: 12, y: 24), to: CGPoint(x: 32, y: 44))
     }
 
     func testMouseMoveStaysHeldUntilReleaseWithoutUnfocus() throws {
@@ -281,13 +289,10 @@ final class HostWebPageTests: XCTestCase {
         page.mouse(0, at: CGPoint(x: 25, y: 26), button: 0, clicks: 0, modifiers: 0)
         let received = try waitForCommands(pageID: page.id, count: 5)
         guard received.count >= 5 else { return }
-        XCTAssertEqual(received[1]["held"] as? Bool, true)
-        XCTAssertEqual(received[2]["kind"] as? Int, 0)
-        XCTAssertEqual(received[2]["held"] as? Bool, true)
-        XCTAssertEqual(received[3]["kind"] as? Int, 2)
-        XCTAssertEqual(received[3]["held"] as? Bool, true)
-        XCTAssertEqual(received[4]["kind"] as? Int, 0)
-        XCTAssertEqual(received[4]["held"] as? Bool, false)
+        assertPointer(received[1], kind: 1, button: 1, held: true)
+        assertPointer(received[2], kind: 0, button: 1, held: true)
+        assertPointer(received[3], kind: 2, button: 1, held: true)
+        assertPointer(received[4], kind: 0, button: 1, held: false)
     }
 
     func testEndClearsHeldButtonSoSubsequentMoveIsNotHeld() throws {
@@ -299,14 +304,8 @@ final class HostWebPageTests: XCTestCase {
         page.mouse(0, at: CGPoint(x: 30, y: 40), button: 0, clicks: 0, modifiers: 0)
         let received = try waitForCommands(pageID: page.id, count: 3)
         guard received.count >= 3 else { return }
-        XCTAssertEqual(received[1]["do"] as? String, "pointer")
-        XCTAssertEqual(received[1]["kind"] as? Int, 1)
-        XCTAssertEqual(received[1]["button"] as? Int, 3)
-        XCTAssertEqual(received[1]["held"] as? Bool, true)
-        XCTAssertEqual(received[2]["do"] as? String, "pointer")
-        XCTAssertEqual(received[2]["kind"] as? Int, 0)
-        XCTAssertEqual(received[2]["button"] as? Int, 1)
-        XCTAssertEqual(received[2]["held"] as? Bool, false)
+        assertPointer(received[1], kind: 1, button: 3, held: true)
+        assertPointer(received[2], kind: 0, button: 1, held: false)
     }
 
     func testHideClearsHeldButtonSoSubsequentMoveIsNotHeld() throws {
@@ -322,23 +321,16 @@ final class HostWebPageTests: XCTestCase {
         page.mouse(0, at: CGPoint(x: 30, y: 40), button: 0, clicks: 0, modifiers: 0)
         let received = try waitForCommands(pageID: page.id, count: 6)
         guard received.count >= 6 else { return }
-        XCTAssertEqual(received[2]["do"] as? String, "pointer")
-        XCTAssertEqual(received[2]["kind"] as? Int, 1)
-        XCTAssertEqual(received[2]["button"] as? Int, 3)
-        XCTAssertEqual(received[2]["held"] as? Bool, true)
+        assertPointer(received[2], kind: 1, button: 3, held: true)
         XCTAssertEqual(received[3]["do"] as? String, "hide")
         XCTAssertEqual(received[4]["do"] as? String, "size")
-        XCTAssertEqual(received[5]["do"] as? String, "pointer")
-        XCTAssertEqual(received[5]["kind"] as? Int, 0)
-        XCTAssertEqual(received[5]["button"] as? Int, 1)
-        XCTAssertEqual(received[5]["held"] as? Bool, false)
+        assertPointer(received[5], kind: 0, button: 1, held: false)
     }
 
     func testReplacingOpenOptionsIgnoresSynchronousAndDelayedStaleCallbacks() throws {
         try startCommandLogger()
         let pane = Pane()
-        var releasedHold: [UInt32] = []
-        let page = HostWebPage([:], pane: pane, client: Client(), releaseHold: { releasedHold.append($0) })
+        let page = trackingReleases(pane: pane, client: Client())
         defer { page.close() }
 
         page.receive("options", ["entries": [["title": "First"], ["title": "Second"]]])
@@ -363,8 +355,7 @@ final class HostWebPageTests: XCTestCase {
     func testReplacingPastePromptDeniesOnceAndKeepsTheNewHold() throws {
         try startCommandLogger()
         let pane = Pane()
-        var releasedHold: [UInt32] = []
-        let page = HostWebPage([:], pane: pane, client: Client(), releaseHold: { releasedHold.append($0) })
+        let page = trackingReleases(pane: pane, client: Client())
         defer { page.close() }
 
         page.receive("paste", ["question": 7])
@@ -391,8 +382,7 @@ final class HostWebPageTests: XCTestCase {
     func testOutOfRangeOptionIndexCancelsWithoutCrashing() throws {
         try startCommandLogger()
         let pane = Pane()
-        var releasedHold: [UInt32] = []
-        let page = HostWebPage([:], pane: pane, client: Client(), releaseHold: { releasedHold.append($0) })
+        let page = trackingReleases(pane: pane, client: Client())
         defer { page.close() }
 
         page.receive("options", ["entries": [["title": "One"], ["title": "Two"]]])
@@ -480,15 +470,7 @@ final class HostWebPageTests: XCTestCase {
     func testEndDoesNotReenterWhileFailingAPendingAnswer() throws {
         try startCommandLogger()
         let client = Client()
-        var releasedFocus: [UInt32] = []
-        var releasedHold: [UInt32] = []
-        let page = HostWebPage(
-            [:],
-            pane: nil,
-            client: client,
-            releaseFocus: { releasedFocus.append($0) },
-            releaseHold: { releasedHold.append($0) }
-        )
+        let page = trackingReleases(pane: nil, client: client)
         defer { page.close() }
 
         page.call("pending", arguments: [:], isolated: false) { _ in page.end() }
@@ -517,16 +499,8 @@ final class HostWebPageTests: XCTestCase {
     func testEndReleasesPendingAnswersOnlyOnce() throws {
         try startCommandLogger()
         let client = Client()
-        var releasedFocus: [UInt32] = []
-        var releasedHold: [UInt32] = []
         var failures = 0
-        let page = HostWebPage(
-            [:],
-            pane: nil,
-            client: client,
-            releaseFocus: { releasedFocus.append($0) },
-            releaseHold: { releasedHold.append($0) }
-        )
+        let page = trackingReleases(pane: nil, client: client)
         defer { page.close() }
 
         page.call("pending", arguments: [:], isolated: false) { _ in failures += 1 }
@@ -541,8 +515,7 @@ final class HostWebPageTests: XCTestCase {
 
     func testReentrantCloseDuringWithdrawDoesNotOfferNewMenu() {
         let pane = Pane()
-        var releasedHold: [UInt32] = []
-        let page = HostWebPage([:], pane: pane, client: Client(), releaseHold: { releasedHold.append($0) })
+        let page = trackingReleases(pane: pane, client: Client())
         page.receive("options", ["entries": [["title": "Old"]]])
         pane.onWithdraw = { [weak pane] in
             pane?.onWithdraw = {}

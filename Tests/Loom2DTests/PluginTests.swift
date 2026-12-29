@@ -55,7 +55,7 @@ final class PluginTests: Loom2DTestCase {
             XCTAssertNotNil(layer.superlayer)
             XCTAssertTrue(p.stats.running)
             run(p, seconds: 0.5)
-            let ys = (0..<p.particles!.count).map { p.particles!.py[$0] }
+            let ys = (0..<p.particles!.count).map { p.particles![$0].py }
             XCTAssertLessThan(ys.min() ?? 0, 300, "pieces fly up first")
             if forceLayers { XCTAssertEqual(layer.sublayers?.count, P2LayerParticleRenderer.maxLayers) }
             run(p, seconds: 5)

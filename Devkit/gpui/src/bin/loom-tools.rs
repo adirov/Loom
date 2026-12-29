@@ -23,9 +23,16 @@ fn main() -> ExitCode {
 
 fn run() -> ExitCode {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
-    loom_tools::driver::run_with_captures(
+    loom_tools::driver::run_with_desktop(
         &args,
-        |command| with_glyphs(|_| command(Fonts::Host(fonts))),
+        |command| {
+            with_glyphs(|glyphs| {
+                command(
+                    Fonts::Host(fonts),
+                    Some(&|surface, snapshot| paint(surface, snapshot, glyphs, None)),
+                )
+            })
+        },
         |args| {
             shot::command_with_host(args, |shot| {
                 hosted(shot, |shot, host, glyphs| {

@@ -225,6 +225,24 @@ impl Display {
         size
     }
 
+    pub fn project(&self, layout: &PageLayout, previous: Option<&mut Self>, includes: impl Fn(u32) -> bool) -> Option<Self> {
+        if !self.scene_only { return None; }
+        let source = self.drawing()?;
+        let mut drawing = blank_scene();
+        drawing.session_id = source.session_id;
+        if let Some(last) = previous.and_then(Self::drawing_mut) {
+            drawing.commands = std::mem::take(&mut last.commands);
+            drawing.commands.clear();
+        }
+        if !source.copy_visible(&mut drawing, &includes)
+            && (!layout.project_scene(self, &mut drawing, Some(&includes))
+                || drawing.commands.iter().chain(&drawing.entering_media).any(|item| !includes(item.instance)))
+        {
+            return None;
+        }
+        Some(Self { drawing: Some(drawing), shown: self.shown, presenting: self.presenting, ..Self::default() })
+    }
+
     pub fn drawing(&self) -> Option<&super::Scene> {
         self.drawing.as_deref()
     }
@@ -597,7 +615,7 @@ impl PageLayout {
                 let node = self.layout.tree.n(e);
                 node.kids.count != 0 && self.posed(e, node.frame).is_some()
             });
-            if self.outline.is_none() && self.host_layers.is_empty() && self.row_flights.is_empty() && self.row_drag.is_none() && !self.answers.shows() && self.signs.is_empty() && self.concealed.is_empty() && !self.scrollers.shows() && self.search_turns.is_empty() && self.tabs.element().is_none() && !self.text_morphing() && !self.counters_moving() && self.watched.is_empty() && !self.has_exit_styles() && !drawing.as_ref().is_some_and(|s| s.exits.holds_items()) && self.effects.is_empty() && !transformed_container && into.flights.iter().all(|group| group.opacity == 1. && group.blur == 0.) && !into.layers.iter().enumerate().any(|(at, layer)| {
+            if self.outline.is_none() && self.host_layers.is_empty() && self.row_flights.is_empty() && self.row_drag.is_none() && !self.answers.shows() && self.signs.is_empty() && self.concealed.is_empty() && !self.scrollers.shows() && self.search_turns.is_empty() && self.tabs.element().is_none() && !self.text_morphing() && !self.counters_moving() && self.watched.is_empty() && (into.exits == super::Exits::Skipped || !self.has_exit_styles()) && !drawing.as_ref().is_some_and(|s| s.exits.holds_items()) && self.effects.is_empty() && !transformed_container && into.flights.iter().all(|group| group.opacity == 1. && group.blur == 0.) && !into.layers.iter().enumerate().any(|(at, layer)| {
                 let node = self.layout.tree.n(layer.element);
                 let paint = &self.paints[layer.element as usize];
                 matches!(node.kind, Kind::CodeField | Kind::StepSlider | Kind::TimePicker | Kind::Spinner | Kind::Scene3D | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend)

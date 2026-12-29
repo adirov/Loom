@@ -189,7 +189,7 @@ impl Painter<'_> {
             }
             return Ok(Some(items.end));
         }
-        let inks = self.scene.tab_parts.inks.map(|colors| {
+        let inks = self.scene.tab_parts.inks_for(&look).map(|inks| {
             let reach = Edges::frame(look.reach());
             let bounds = if !look.is_raised() && self.scene.commands[items.clone()].iter().all(|c| {
                 matches!(c.step, Step::Fill { .. } | Step::Shade { .. } | Step::Pixels { .. } | Step::Pattern { .. })
@@ -198,10 +198,7 @@ impl Painter<'_> {
             } else {
                 reach
             };
-            [false, true].map(|is_selected| {
-                let area = if is_selected { bounds.intersect(Edges::frame(look.frame)) } else { bounds };
-                (TabInk { color: colors[usize::from(is_selected)], is_selected }, area)
-            })
+            inks.map(|ink| (ink, if ink.is_selected { bounds.intersect(Edges::frame(look.frame)) } else { bounds }))
         });
         let plain = Pass {
             icons: if inks.is_some() { Icons::Skipped } else { Icons::Shown },
@@ -301,7 +298,7 @@ impl Painter<'_> {
     ) -> Result<bool, Error> {
         body(self, batch)?;
         host::loom_group_next();
-        unclipped(batch, |batch| fill(batch, Canvas { alpha: 1., ..canvas }, lens_shape(look.frame), BLACK))?;
+        unclipped(batch, |batch| fill(batch, Canvas { alpha: 1., ..canvas }, shape(look.lens()), BLACK))?;
         Ok(host::loom_group_end(2, 1.))
     }
 
@@ -311,7 +308,7 @@ impl Painter<'_> {
 
     fn tab_inside(&mut self, batch: &mut Batch<'_>, items: Range<usize>, canvas: Canvas, look: &TabLook, pass: Pass) -> Result<(), Error> {
         let mixing = Canvas { mixing: true, ..canvas };
-        clipped(batch, mixing, lens_shape(look.frame), |batch| self.tab_row(batch, items, canvas, pass))
+        clipped(batch, mixing, shape(look.lens()), |batch| self.tab_row(batch, items, canvas, pass))
     }
 
     fn tab_row(&mut self, batch: &mut Batch<'_>, items: Range<usize>, canvas: Canvas, pass: Pass) -> Result<(), Error> {
@@ -414,12 +411,4 @@ impl Painter<'_> {
 
 fn square(frame: Frame) -> Shell {
     Shell { frame, radii: [0.; 4], smooth: false }
-}
-
-fn lens_shape(frame: Frame) -> BoxShape {
-    BoxShape {
-        frame,
-        radii: [frame.width.min(frame.height) as f32 / 2.; 4],
-        smooth: true,
-    }
 }

@@ -55,28 +55,6 @@ public struct LoomFlightLaunch {
     public var wait: Double { loom_flight_wait(timeout) }
 }
 
-public struct LoomFlightTarget {
-    public let hold: Double, standsIn: Bool
-    private let inset: CGRect?
-
-    package init(_ value: Value) {
-        guard case let .record(fields) = value else { (hold, standsIn, inset) = (0.5, false, nil); return }
-        hold = loom_flight_hold(fields["hold"]?.asDouble ?? .nan)
-        standsIn = fields["standIn"]?.isTruthy == true
-        let sides = fields["content"]?.asList?.map { $0.asDouble ?? .nan } ?? []
-        let rect = loom_flight_inset(sides, sides.count)
-        inset = rect.width == 0 ? nil : rect.flightFrame
-    }
-
-    package func content(in frame: CGRect) -> CGRect {
-        loom_flight_content(.init(inset ?? .zero), .init(frame)).flightFrame
-    }
-    package static func crop(_ frame: CGRect, in bounds: CGRect) -> CGRect? {
-        let crop = loom_flight_crop(.init(frame), .init(bounds))
-        return crop.width == 0 ? nil : crop.flightFrame
-    }
-}
-
 extension Element {
     public var layoutFrameInRoot: CGRect { frameInRoot(from: frame, countsPins: false) }
 

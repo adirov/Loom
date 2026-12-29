@@ -163,19 +163,6 @@ final class FlightRegistryTests: XCTestCase {
         XCTAssertEqual(top, CGRect(x: scroll.frame.minX, y: scroll.frame.minY + 90, width: 50, height: 90))
     }
 
-    func testTargetOptionsAreClampedAndChecked() {
-        func target(_ fields: [String: Value]) -> LoomFlightTarget { LoomFlightTarget(.record(LoomRecord(fields))) }
-        XCTAssertEqual([LoomFlightTarget(.string("send")), target([:]), target(["hold": .double(.nan)])].map(\.hold), [0.5, 0.5, 0.5])
-        XCTAssertEqual([target(["hold": .double(-1)]), target(["hold": .int(2)]), target(["hold": .double(9)])].map(\.hold), [0, 2, 5])
-        XCTAssertFalse(LoomFlightTarget(.string("send")).standsIn || target(["standIn": .bool(false)]).standsIn)
-        XCTAssertTrue(target(["standIn": .bool(true)]).standsIn)
-        let frame = CGRect(x: 10, y: 20, width: 100, height: 50)
-        XCTAssertEqual(target(["content": [5, -4, 30, 20]]).content(in: frame), CGRect(x: 15, y: 16, width: 30, height: 20))
-        for sides: Value in [[5, 4, 30], [5, 4, 0, 20], [5, 4, 30, -1], [5, "a", 30, 20], .list([5, .double(.infinity), 30, 20]), "all"] {
-            XCTAssertEqual(target(["content": sides]).content(in: frame), frame)
-        }
-    }
-
     func testADropFadesAndScalesOnlyWhenAsked() {
         XCTAssertEqual(LoomFlightDrop.fade.tracks, [.init(keyPath: "opacity", to: 0, curve: LoomCurve(kind: .timing("easeInOut"), duration: 0.15, delay: 0))])
         let shrink = LoomFlightDrop.shrink(to: 0.1, duration: 0.3, fadeDuration: 0.18), spring = LoomCurve.Kind.spring(mass: 3, stiffness: 1000, damping: 500, springDuration: 0.5)
@@ -265,7 +252,6 @@ final class FlightRegistryTests: XCTestCase {
         _ = registry.launch(launch, in: window, known: [], at: 7).deliver(to: page, since: 7, visible: CGRect(x: 0, y: 0, width: 200, height: 300), rect: { $0 }, point: { $0 })
         let arrivals = try XCTUnwrap(receiver.value(of: "got")?.asList)
         XCTAssertEqual(arrivals.count, 2)
-        let union = CGRect(x: 100, y: 55, width: 40, height: 65)
         func box(_ x: Double, _ y: Double, _ w: Double, _ h: Double) -> Value {
             .record(LoomRecord(["x": .double(x), "y": .double(y), "w": .double(w), "h": .double(h)]))
         }
@@ -280,9 +266,6 @@ final class FlightRegistryTests: XCTestCase {
         XCTAssertEqual(landing["index"], .int(1))
         XCTAssertEqual(landing["id"], .string("send"))
         XCTAssertEqual(try LoomRecordFields(arrivals.first)["content"], box(4, 5, 20, 10))
-        XCTAssertEqual(LoomFlightTarget.crop(CGRect(x: 90, y: 55, width: 30, height: 13), in: union), CGRect(x: 0, y: 0, width: 0.5, height: 0.2))
-        XCTAssertNil(LoomFlightTarget.crop(CGRect(x: 0, y: 55, width: 100, height: 13), in: union))
-        XCTAssertNil(LoomFlightTarget.crop(CGRect(x: 0, y: 0, width: 1, height: 1), in: .null))
     }
 
     func testAConcealedElementShowsAfterItsLastFlightAndTargetsMergeUniquely() throws {

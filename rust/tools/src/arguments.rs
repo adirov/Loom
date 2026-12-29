@@ -51,6 +51,100 @@ impl<'a> Arguments<'a> {
         }
         Ok(parsed)
     }
+    pub fn for_host(
+        command: &str,
+        args: &'a [String],
+        program: &str,
+        flags: &[&str],
+        usage: bool,
+    ) -> Result<(Self, bool), String> {
+        let mut options = vec!["--repo"];
+        let mut switches = flags.to_vec();
+        let extra: &[&str] = match command {
+            "new" | "previews" => &[],
+            "check" => {
+                switches.extend(["--dry-run", "--fix"]);
+                &OPTIONS[1..]
+            }
+            "tool" | "tools" | "docs" => {
+                if command == "docs" {
+                    switches.push("--help");
+                    options.push("--out");
+                }
+                &["--profile", "--prelude", "--library", "--overrides"]
+            }
+            "contract-test" => &["--profile", "--contracts", "--prelude", "--reference"],
+            "diff" => &["--points", "--color"],
+            "find" => &["--profile"],
+            "task" => &["--tokens", "--element", "--variants"],
+            "record" => &[
+                "--step",
+                "--scenario",
+                "--width",
+                "--element",
+                "--anonymize",
+            ],
+            "budget" | "validate" | "query" => {
+                options.extend(["--scenario", "--profile", "--prelude", "--library"]);
+                match command {
+                    "query" => &["--tokens", "--width"],
+                    "validate" => &["--inset", "--width"],
+                    _ => &[],
+                }
+            }
+            _ => {
+                options.extend(&OPTIONS[1..]);
+                match command {
+                    "graph" => &["--limit", "--offset"],
+                    "ast" => &["--output"],
+                    "bench" => &["--runs", "--fixture", "--snapshots", "--output"],
+                    "test" => &["--scenario", "--filter"],
+                    "tree" => &[
+                        "--scenario",
+                        "--element",
+                        "--question",
+                        "--tokens",
+                        "--width",
+                    ],
+                    "profile" => &["--scenario", "--top"],
+                    "run" => &["--scenario", "--journal"],
+                    "shot" => {
+                        switches.extend(["--dark", "--rtl"]);
+                        &["--scenario", "--all"]
+                    }
+                    _ => return Err(format!("unknown command {command}. Run {program} help.")),
+                }
+            }
+        };
+        options.extend(extra);
+        let parsed = Self::parse(command, args, &options, &switches)
+            .map_err(|e| e.replacen(" for loomc ", &format!(" for {program} "), 1))?;
+        let range = match command {
+            "check" | "contract-test" => 0..=1,
+            "tools" => 0..=0,
+            "new" | "tool" => 1..=2,
+            "previews" | "task" => 3..=3,
+            "ast" | "diff" | "query" => 2..=2,
+            "shot" if !parsed.values.contains_key("--all") => 2..=2,
+            "bench" | "find" | "docs" => 0..=usize::MAX,
+            _ => 1..=1,
+        };
+        if !range.contains(&parsed.words.len()) {
+            return match command {
+                "new" if usage => Ok((parsed, true)),
+                "tool" | "tools" => Ok((parsed, true)),
+                "contract-test" => Err("Expected at most one component name".into()),
+                _ => Err(format!(
+                    "wrong number of arguments for {program} {command}. Run {program} help."
+                )),
+            };
+        }
+        if parsed.flags.contains("--dry-run") && !parsed.flags.contains("--fix") {
+            return Err("--dry-run needs --fix".into());
+        }
+        Ok((parsed, false))
+    }
+
     pub(crate) fn number(&self, name: &str) -> Result<Option<f64>, String> {
         self.values
             .get(name)

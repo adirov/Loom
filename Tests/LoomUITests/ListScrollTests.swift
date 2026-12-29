@@ -114,20 +114,6 @@ final class ListScrollTests: XCTestCase {
         XCTAssertEqual(rowLayers(view)[index], original)
     }
 
-    func testRealizedRowsRestartTheCreatedSpanFromTheCreateBand() throws {
-        let (view, window) = try make((0..<200).map { ($0, 44) }, spacing: 0)
-        defer { window.close() }
-        let scroll = try XCTUnwrap(view.firstScroll())
-        let rows = try XCTUnwrap(view.runtime.lazyForEaches.first)
-        view.scroll(scroll, by: 1)
-        rows.createdSpan = -10_000...10_000
-        let next = rows.createdRange.upperBound + 20
-        XCTAssertNotNil(view.runtime.realize(rows, row: next))
-        view.scroll(scroll, by: 1)
-        let span = try XCTUnwrap(rows.createdSpan)
-        XCTAssertLessThanOrEqual(span.upperBound - span.lowerBound, scroll.frame.height + 2 * view.renderer.createMargin + 1)
-    }
-
     func testLayerBackedListKeepsIndividualTextLayers() throws {
         let source = try Self.fixture("list-scroll-painted-text")
         let document = try LoomCompiler.compile(source)

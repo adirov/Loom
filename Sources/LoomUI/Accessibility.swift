@@ -71,10 +71,6 @@ extension LoomView {
             }
             return true
         }
-        return availableActions(actions, for: e)
-    }
-
-    func availableActions(_ actions: [LoomAccessibilityAction], for e: Element) -> [LoomAccessibilityAction] {
         guard runtime.hasBusy else { return actions }
         return actions.map { action in LoomAccessibilityAction(name: action.name) { [weak e] in e?.isInBusySubtree != true && action.handler() } }
     }
@@ -87,13 +83,17 @@ extension LoomView {
         ]
     }
 
+    private func currentSegment(_ e: Element) -> Bool {
+        guard let page = rustPage, let key = page.lentIdentity(e) else { return isAttached(e) }
+        return e.style.id.isEmpty ? page.lends(e) : page.lendRow([.string(e.style.id), .int(Int(truncatingIfNeeded: key))]) === e
+    }
+
     func segmentActions(for e: Element) -> [LoomAccessibilityAction] {
-        guard e.kind == .segments, !e.style.disabled else { return [] }
-        let options = LoomSegmentOption.read(e.style.steps)
-        return (e.style.steps.asList ?? []).enumerated().map { index, title in
-            LoomAccessibilityAction(name: options[index].title) { [weak self, weak e] in
-                guard let self, let e, !e.style.disabled, !e.style.hidden, let titles = e.style.steps.asList, titles.indices.contains(index), titles[index] == title else { return false }
-                self.pickSegment(e, index, changed: index != LoomSegmentSelection.index(of: e.style.value, count: options.count, overlapping: e.style.overlapping))
+        guard e.kind == .segments, currentSegment(e), !e.style.disabled, let steps = e.style.steps.asList else { return [] }
+        return LoomSegmentOption.read(e.style.steps).enumerated().map { index, option in
+            LoomAccessibilityAction(name: option.title) { [weak self, weak e, title = steps[index]] in
+                guard let self, let e, self.currentSegment(e), !e.style.disabled, !e.style.hidden, let titles = e.style.steps.asList, titles.indices.contains(index), titles[index] == title else { return false }
+                self.pickSegment(e, index, changed: index != LoomSegmentSelection.index(of: e.style.value, count: titles.count, overlapping: e.style.overlapping))
                 return true
             }
         }

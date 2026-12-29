@@ -5,18 +5,6 @@ public enum LoomKeyframeSizes {
         (value - model) * anchor
     }
 
-    public static func circleRadius(width: Double, height: Double) -> Double {
-        max(0, min(width, height)) / 2
-    }
-
-    public static func circleRadii(_ widths: [Double]?, _ heights: [Double]?, size: CGSize) -> [Double]? {
-        guard widths != nil || heights != nil else { return nil }
-        if let widths, let heights, widths.count != heights.count { return nil }
-        return (0..<(widths?.count ?? heights?.count ?? 0)).map { index in
-            circleRadius(width: widths?[index] ?? Double(size.width), height: heights?[index] ?? Double(size.height))
-        }
-    }
-
     public static func frame(_ model: CGRect, width: Double?, height: Double?, anchor: CGPoint, movesAnchor: Bool) -> CGRect {
         func side(_ value: Double?, _ origin: CGFloat, _ length: CGFloat, _ anchor: CGFloat) -> (origin: CGFloat, length: CGFloat) {
             guard let value else { return (origin, length) }

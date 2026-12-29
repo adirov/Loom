@@ -1371,12 +1371,10 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertFalse(editor.text.contains("//"), editor.text)
         try press("s", 18)
         XCTAssertEqual(saves, 1)
-        try press("f", 18)
-        settle()
+        try pressAndSettle("f", 18)
         type("text")
         XCTAssertEqual(editor.view.runtime.value(of: "found"), "1 of 1")
-        try press("escape")
-        settle()
+        try pressAndSettle("escape")
         type("Rect")
         XCTAssertTrue(editor.text.hasPrefix("Rect(\"a\")"), editor.text)
     }
@@ -1429,6 +1427,11 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(navigation.controller.barTitle, "second")
     }
 
+    private func pressAndSettle(_ name: String, _ modifiers: UInt32 = 0) throws {
+        try press(name, modifiers)
+        settle()
+    }
+
     private func pressMouse(_ button: UInt32, at p: CGPoint = CGPoint(x: 5, y: 5)) {
         for kind: UInt32 in 1...2 { mouse(kind, Float(p.x), Float(p.y), button, 1, 0) }
         settle()
@@ -1458,8 +1461,7 @@ final class DesktopStageTests: LayerWindowTestCase {
     func testCtrlBracketAndAltLeftGoBack() throws {
         for (name, modifiers) in [("[", UInt32(18)), ("left", 4)] {
             try openSecond()
-            try press(name, modifiers)
-            settle()
+            try pressAndSettle(name, modifiers)
             XCTAssertEqual(navigation.controller.barTitle, "Chats", name)
         }
     }
@@ -1476,8 +1478,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertTrue(screen.focus(on: "name"))
         try press("left", 4)
         typeText(0, session: 0, text: "a")
-        try press("[", 18)
-        settle()
+        try pressAndSettle("[", 18)
         XCTAssertEqual(screen.painter.field?.edit.text, "a")
         XCTAssertEqual(navigation.controller.barTitle, "Field", "Ctrl+[ stays while a text is written")
         press(try screen.tapPoint("name"), button: 1)
@@ -1520,8 +1521,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         try drag("toggle", 14, 0) { screen.painter.toggleDrag != nil }
         try drag("a", 0, 60) { screen.reorder?.drag.isActive == true }
         XCTAssertEqual([page.document.runtime.value(of: "on"), page.document.runtime.value(of: "moves")], [.bool(false), .int(0)])
-        try press("escape")
-        settle()
+        try pressAndSettle("escape")
         XCTAssertTrue(navigation.controller === root)
     }
 
@@ -1609,8 +1609,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         let root = try startList()
         try click("first", in: root.document)
         settle()
-        try press("escape")
-        settle()
+        try pressAndSettle("escape")
         XCTAssertTrue(navigation.controller === root)
 
         try click("first", in: root.document)
@@ -6439,7 +6438,6 @@ final class DesktopStageTests: LayerWindowTestCase {
         let chrome = "state shown = true\non searchChrome(value, animated) { }\nHStack(spacing: 0) { Media(\"search.editor\").fillWidth().height(30); if shown { Rect().frame(width: 20, height: 20).accessibility(role: \"none\").id(\"search-clear\") } }"
         let (field, presentation) = try shownSearchField(chrome, origin: CGPoint(x: 40, y: 20))
         func clear() -> Access.Node? { stage.screen.accessNodes().first { $0.label == "Clear" } }
-        field.focus()
         field.setString("ab")
         settle()
         XCTAssertNil(clear())
@@ -6460,25 +6458,29 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertNil(clear())
     }
 
-    private func shownSearchField(_ chrome: String = "state chrome = null\non searchChrome(value, animated) { chrome = value }\non searchResize(animated) { }\non searchPointerDown(x, y) { }\non searchPointerUp(x, y) { }\nMedia(\"search.editor\").fillWidth().fillHeight().id(\"editor\")", origin: CGPoint = .zero) throws -> (LoomSearchField, LoomView) {
+    private func shownSearchField(_ chrome: String = "state chrome = null\non searchChrome(value, animated) { chrome = value }\non searchResize(animated) { }\non searchPointerDown(x, y) { }\non searchPointerUp(x, y) { }\nMedia(\"search.editor\").fillWidth().fillHeight().id(\"editor\")", origin: CGPoint = .zero, onEditCommand: ((LoomFieldCommand) -> Bool)? = nil) throws -> (LoomSearchField, LoomView) {
         let image = try XCTUnwrap(LoomBitmap.image([UInt8](repeating: 255, count: 16), width: 2, height: 2, bytesPerRow: 8, space: LoomRasterSpace.sRGB))
         let field = LoomSearchField(frame: CGRect(x: 0, y: 0, width: 200, height: 30),
                                     style: .init(background: .clear, searchImage: image, clearImage: image, placeholder: "Search", textColor: .black, placeholderColor: .black))
         let presentation = field.makeLoomPresentation(document: try LoomCompiler.compile(chrome))
         presentation.frame = CGRect(origin: origin, size: CGSize(width: 200, height: 30))
         try show(presentation)
+        field.onEditCommand = onEditCommand
+        field.focus()
         return (field, presentation)
     }
 
-    func testTheCommandKeysOfASearchFieldReachItsApp() throws {
+    func testLettersTypedInTheWindowAreTheQueryOfTheFocusedSearchField() throws {
         let (field, _) = try shownSearchField()
-        func press(_ name: String, _ modifiers: UInt32 = 0) throws {
-            try self.press(name, modifiers)
-            settle()
-        }
+        settle()
+        for letter in ["l", "a", "b"] { typeText(0, session: 0, text: letter) }
+        settle()
+        XCTAssertEqual(field.query, "lab")
+    }
+
+    func testTheCommandKeysOfASearchFieldReachItsApp() throws {
         var asked: [LoomFieldCommand] = [], takesThem = true
-        field.onEditCommand = { asked.append($0); return takesThem }
-        field.focus()
+        let (field, _) = try shownSearchField { asked.append($0); return takesThem }
         settle()
         let typed = try XCTUnwrap((field.textInput as? LoomViewInput)?.view?.surface as? Screen)
         typed.type(" ")
@@ -6490,25 +6492,25 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual([field.query, typed.painter.field?.edit.text], ["a", "a "])
         field.setString("ab")
         settle()
-        try press("end")
-        for name in ["backspace", "enter", "escape"] { try press(name) }
+        try pressAndSettle("end")
+        for name in ["backspace", "enter", "escape"] { try pressAndSettle(name) }
         XCTAssertEqual(asked, [.deleteBackward, .submit, .cancel])
         XCTAssertEqual([field.query, field.state == .focus ? "focus" : "none"], ["ab", "focus"])
         takesThem = false
-        try press("backspace")
+        try pressAndSettle("backspace")
         XCTAssertEqual(field.query, "a")
-        try press("backspace", 4)
-        try press("backspace", 8 | 16)
+        try pressAndSettle("backspace", 4)
+        try pressAndSettle("backspace", 8 | 16)
         XCTAssertEqual(asked, [.deleteBackward, .submit, .cancel, .deleteBackward])
         let editor = try XCTUnwrap((field.textInput as? LoomViewInput)?.view?.surface as? Screen)
         XCTAssertTrue(editor.imeSetComposingText("ni", cursor: 1, session: try XCTUnwrap(editor.painter.field?.editor.sessionID)))
         settle()
-        try press("escape")
+        try pressAndSettle("escape")
         XCTAssertEqual(asked.count, 4)
         XCTAssertEqual(field.state, .focus)
         field.setString("ab")
         settle()
-        try press("escape")
+        try pressAndSettle("escape")
         XCTAssertEqual(asked.last, .cancel)
         XCTAssertEqual(field.query, "")
         XCTAssertEqual(field.state, .none)
@@ -6518,7 +6520,6 @@ final class DesktopStageTests: LayerWindowTestCase {
     func testTheTextOfASearchFieldStartsAtTheEdgeItsFirstLetterAsksFor() throws {
         defer { LoomView.setInterfaceRightToLeft(false) }
         let (field, _) = try shownSearchField()
-        field.focus()
         settle()
         let editor = try XCTUnwrap((field.textInput as? LoomViewInput)?.view?.surface as? Screen)
         for rightToLeft in [false, true] {
@@ -7366,8 +7367,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertTrue(stage.screen.nestedScreens.contains { $0 === info.document.surface })
         Desktop.leave = { XCTFail("the app is left while a page can go back") }
         defer { Desktop.leave = nil }
-        try press("escape")
-        settle()
+        try pressAndSettle("escape")
         XCTAssertTrue(navigation.controller === settings)
         XCTAssertEqual(info.events, ["shown", "hidden"])
     }

@@ -15,8 +15,10 @@ use std::sync::Arc;
 
 const CORNER_RADIUS: u16 = 19;
 const IMAGE: u16 = 29;
+const MARKDOWN: u16 = 67;
 const MATCHED_GEOMETRY: u16 = 73;
 const SVG: u16 = 112;
+const SPANS: u16 = 125;
 const IMAGE_FADE: u16 = 127;
 const TEXT_MORPH: u16 = 149;
 const POINTER_COLOR: u16 = 250;
@@ -63,6 +65,7 @@ pub(super) struct FastDescribed {
     pub(super) has_text_morph: bool,
     pub(super) has_watched_key: bool,
     pub(super) has_image_fade: bool,
+    pub(super) has_hidden_words: bool,
     pub(super) dynamic_layer: bool,
     pub(super) name: u32,
     pub(super) target: u32,
@@ -78,6 +81,7 @@ struct NodeTemplate {
     has_text_morph: bool,
     has_watched_key: bool,
     has_image_fade: bool,
+    has_hidden_words: bool,
     dynamic_layer: bool,
     content_hasher: WordHasher,
     content_hash: u64,
@@ -348,6 +352,7 @@ fn build_template(
     let mut has_text_morph = false;
     let mut has_watched_key = false;
     let mut has_image_fade = false;
+    let mut has_hidden_words = false;
     let mut effects_dynamic = false;
     let mut fx_text_check = false;
     let mut has_any_dynamic = false;
@@ -398,6 +403,9 @@ fn build_template(
                     if kind == Kind::Text {
                         has_text_morph = true;
                     }
+                }
+                if kind == Kind::Text && matches!(prop.key, SPANS | MARKDOWN) {
+                    has_hidden_words = true;
                 }
                 if kind == Kind::Image && prop.key == IMAGE_FADE {
                     has_image_fade = true;
@@ -520,6 +528,9 @@ fn build_template(
                     if kind == Kind::Text {
                         has_text_morph = true;
                     }
+                }
+                if kind == Kind::Text && matches!(prop.key, SPANS | MARKDOWN) {
+                    has_hidden_words = true;
                 }
                 if kind == Kind::Image && prop.key == IMAGE_FADE {
                     has_image_fade = true;
@@ -666,6 +677,7 @@ fn build_template(
         has_text_morph,
         has_watched_key,
         has_image_fade,
+        has_hidden_words,
         dynamic_layer,
         content_hasher,
         content_hash,
@@ -939,6 +951,7 @@ fn eval_template(
             has_text_morph: t.has_text_morph,
             has_watched_key: t.has_watched_key,
             has_image_fade: t.has_image_fade,
+            has_hidden_words: t.has_hidden_words,
             dynamic_layer: t.dynamic_layer,
             name: t.name,
             target: t.target,
@@ -983,6 +996,7 @@ fn eval_template(
             has_text_morph: t.has_text_morph,
             has_watched_key: t.has_watched_key,
             has_image_fade: t.has_image_fade,
+            has_hidden_words: t.has_hidden_words,
             dynamic_layer: t.dynamic_layer,
             name: t.name,
             target: t.target,
@@ -1106,6 +1120,7 @@ fn eval_template(
         has_text_morph: t.has_text_morph,
         has_watched_key: t.has_watched_key,
         has_image_fade: t.has_image_fade,
+        has_hidden_words: t.has_hidden_words,
         dynamic_layer: t.dynamic_layer,
         name,
         target,
@@ -1538,6 +1553,79 @@ mod tests {
         ));
         let key_size = templates.fx_scratch.len();
         assert_eq!(templates.fx_keys.len(), key_size * DYN_EFFECTS_CAP);
+        templates.clear(&mut tree);
+    }
+
+    #[test]
+    fn has_hidden_words_tracks_spans_and_markdown_on_text() {
+        use crate::binary::DecodeProfile;
+        use crate::document::decode;
+        use crate::model::{Node, NodeTable, Property, SlotId, TableRange, Trust};
+
+        let data = parse_hex(include_str!("../../tests/fixtures/nested-lists.txt").trim_end());
+        let mut doc = decode(&data, DecodeProfile::Bundled).unwrap();
+        (doc.handlers, doc.sources, doc.root) = (Vec::new(), Vec::new(), NodeId(0));
+        doc.tree = NodeTable {
+            nodes: vec![
+                Node {
+                    kind: Kind::Text as u8,
+                    locals: 0,
+                    properties: TableRange { start: 0, count: 1 },
+                    children: TableRange { start: 0, count: 0 },
+                },
+                Node {
+                    kind: Kind::Text as u8,
+                    locals: 0,
+                    properties: TableRange { start: 1, count: 1 },
+                    children: TableRange { start: 0, count: 0 },
+                },
+                Node {
+                    kind: Kind::Text as u8,
+                    locals: 0,
+                    properties: TableRange { start: 2, count: 1 },
+                    children: TableRange { start: 0, count: 0 },
+                },
+                Node {
+                    kind: Kind::Rect as u8,
+                    locals: 0,
+                    properties: TableRange { start: 1, count: 1 },
+                    children: TableRange { start: 0, count: 0 },
+                },
+            ],
+            children: Vec::new(),
+            properties: vec![
+                Property { key: TEXT, value: PropertyValue::Binding(SlotId(0)) },
+                Property { key: SPANS, value: PropertyValue::Binding(SlotId(0)) },
+                Property { key: MARKDOWN, value: PropertyValue::Binding(SlotId(0)) },
+            ],
+        };
+        let session = Session::open(doc, Trust::App).unwrap();
+        let (mut theme, mut inks) = (Theme::standard(false), Vec::new());
+        let (mut tree, mut templates) = (Tree::default(), NodeTemplates::default());
+        let limits = &MotionLimits::TRUSTED;
+        let plain_props = [EvaluatedProperty { key: TEXT, value: Value::Null, action: None, binding: None }];
+        let spans_props = [EvaluatedProperty { key: SPANS, value: Value::Null, action: None, binding: None }];
+        let md_props = [EvaluatedProperty { key: MARKDOWN, value: Value::Null, action: None, binding: None }];
+        let plain = templates
+            .describe_fast(&session, &mut theme, &mut inks, &mut tree, NodeId(0), Kind::Text, &plain_props, limits)
+            .unwrap()
+            .unwrap();
+        let with_spans = templates
+            .describe_fast(&session, &mut theme, &mut inks, &mut tree, NodeId(1), Kind::Text, &spans_props, limits)
+            .unwrap()
+            .unwrap();
+        let with_md = templates
+            .describe_fast(&session, &mut theme, &mut inks, &mut tree, NodeId(2), Kind::Text, &md_props, limits)
+            .unwrap()
+            .unwrap();
+        let rect_spans = templates
+            .describe_fast(&session, &mut theme, &mut inks, &mut tree, NodeId(3), Kind::Rect, &spans_props, limits)
+            .unwrap()
+            .unwrap();
+        assert!(!plain.has_hidden_words);
+        assert!(with_spans.has_hidden_words);
+        assert!(with_md.has_hidden_words);
+        assert!(!rect_spans.has_hidden_words);
         templates.clear(&mut tree);
     }
 }

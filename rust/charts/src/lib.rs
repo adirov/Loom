@@ -15,7 +15,7 @@ mod tooltip;
 mod types;
 
 pub use data::{ChartData, Samples, Series};
-pub use number::{currency_detail, detail_number, scale_number, usd};
+pub use number::{currency_detail, detail_number, fixed, scale_number, usd, usd_amount};
 pub use pie::{PieCircle, PieSlice, SlicePlace, cut_pie, hit_angles, hit_pie, pie_slices, weight_at, zoom_window};
 pub use pie_model::{
     CountUp, Hover, Life, PARTICLE_COUNT, PARTICLE_DELAY, PARTICLE_INSTANCES, PARTICLE_LEAD, PIE_SIDE, PieCount,

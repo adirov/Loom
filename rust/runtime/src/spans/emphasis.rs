@@ -365,6 +365,10 @@ impl Output {
     }
 }
 
+pub fn inline_style(style: u8) -> (bool, bool, bool, bool, bool) {
+    (style & BOLD != 0, style & ITALIC != 0, style & STRIKE != 0, style & SPOILER != 0, style & CODE != 0)
+}
+
 pub fn rich_markdown(text: &str) -> Result<RichMarkdown> {
     if text.len() > crate::values::STRING_BYTES {
         return Err(Error::Limit("rich markdown text"));

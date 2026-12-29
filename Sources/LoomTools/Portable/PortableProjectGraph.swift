@@ -84,15 +84,16 @@ public struct LoomProjectGraph {
         limit: Int = 80,
         offset: Int = 0
     ) throws -> [String: Any] {
-        let files = LoomPortableCheck.repositoryScreens(root: root)
-        let baseRegistry = providedRegistry ?? LoomPortableCheck.buildRegistry(profile: profile, libraries: libraries)
-        let prelude = LoomSharedPrelude(profile.prelude ?? "")
-        return try slice(query, screens: Array(files.keys), contracts: profile.contractNames,
-                         offset: offset, limit: min(200, limit), batch: files.count,
-                         workers: LoomScreenWorkers.available) { id in
-            guard let file = files[id] else { throw LoomToolError("Missing screen " + id) }
-            let registry = try LoomPortableCheck.fixtureRegistry(for: file, base: baseRegistry)
-            return try LoomPortableCheck.compileScreen(file, prelude: try prelude.get(), registry: registry, trust: trust, theme: theme)
-        }
+        let registry = providedRegistry ?? LoomPortableCheck.buildRegistry(profile: profile, libraries: libraries)
+        var request = try LoomToolRequest.environment(registry, prelude: profile.prelude)
+        request["query"] = query
+        request["directory"] = root.path
+        request["trust"] = trust.name
+        request["contracts"] = Array(profile.contractNames)
+        request["limit"] = limit
+        request["offset"] = offset
+        let data = try LoomToolRequest.run("graph", request)
+        guard let graph = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw LoomToolError("invalid graph") }
+        return graph
     }
 }

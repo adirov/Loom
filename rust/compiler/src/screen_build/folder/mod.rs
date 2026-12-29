@@ -3,7 +3,8 @@ mod files;
 
 use super::{CompiledScreen, ScreenHeader, cache_inputs};
 use crate::command::driver::{Profile, source_identifier};
-use cache::{CacheRecord, prelude_inputs};
+use cache::CacheRecord;
+pub use cache::prelude_inputs;
 use std::{collections::HashMap, fs, io, path::Path};
 
 #[derive(Default, Debug)]
@@ -105,61 +106,72 @@ impl Profile {
         identity: &str,
         validate: impl Fn(&[u8]) -> Result<(), String>,
     ) -> FolderResult {
-        let mut result = FolderResult::default();
-        let report = |path: &Path, e: io::Error| format!("{}: error: {e}", path.display());
-        let build = || -> Result<_, String> {
-            for target in [output, cache] {
-                if files::overlaps(source, target).map_err(|e| report(source, e))? {
-                    return Err(format!(
-                        "{}: error: build output and cache paths must not overlap the source folder",
-                        target.display()
-                    ));
-                }
-            }
-            let names = names(source).map_err(|e| report(source, e))?;
-            let locks = files::locks(output, cache).map_err(|e| report(output, e))?;
-            let (identity, prelude) = prelude_inputs(identity, self.prelude.as_ref());
-            prepare(source, output, cache, &identity, &names).map_err(|e| report(output, e))?;
-            Ok((names, prelude, locks))
-        };
-        let (names, prelude, _locks) = match build() {
-            Ok(prepared) => prepared,
-            Err(error) => {
-                result.errors.push(error);
-                return result;
-            }
-        };
-        for name in names {
-            let Some(id) = name.strip_suffix(".loom") else { continue };
-            if id.ends_with(".test") || id.ends_with(".mock") {
-                continue;
-            }
-            result.sources += 1;
-            let file = source.join(&name);
-            let record = cache.join(format!("{id}.inputs"));
-            let binary = cache.join(format!("{id}.loomb"));
-            let target = output.join(format!("{id}.loomb"));
-            if let Some(header) = cached(&record, &file, &binary, &target, &prelude) {
-                result.screens.extend(header);
-                continue;
-            }
-            let compiled = files::remove(&record)
-                .map_err(|e| report(&record, e))
-                .and_then(|_| self.compile_screen(&file, &validate));
-            match compiled {
-                Ok(compiled) => {
-                    result.compiled.push(name);
-                    match save(compiled, &record, &binary, &target, &prelude) {
-                        Ok(header) => result.screens.extend(header),
-                        Err(e) => result.errors.push(report(output, e)),
-                    }
-                }
-                Err(e) => result.errors.push(e),
-            }
-        }
-        if let Err(e) = files::write(&output.join("screens.json"), &ScreenHeader::manifest(&result.screens)) {
-            result.errors.push(report(output, e));
-        }
-        result
+        let (identity, prelude) = prelude_inputs(identity, self.prelude.as_ref());
+        build_with(source, output, cache, &identity, &prelude, |file| self.compile_screen(file, &validate))
     }
+}
+
+pub fn build_with(
+    source: &Path,
+    output: &Path,
+    cache: &Path,
+    identity: &str,
+    prelude: &HashMap<String, super::Input>,
+    mut compile: impl FnMut(&Path) -> Result<CompiledScreen, String>,
+) -> FolderResult {
+    let mut result = FolderResult::default();
+    let report = |path: &Path, e: io::Error| format!("{}: error: {e}", path.display());
+    let build = || -> Result<_, String> {
+        for target in [output, cache] {
+            if files::overlaps(source, target).map_err(|e| report(source, e))? {
+                return Err(format!(
+                    "{}: error: build output and cache paths must not overlap the source folder",
+                    target.display()
+                ));
+            }
+        }
+        let names = names(source).map_err(|e| report(source, e))?;
+        let locks = files::locks(output, cache).map_err(|e| report(output, e))?;
+        prepare(source, output, cache, identity, &names).map_err(|e| report(output, e))?;
+        Ok((names, locks))
+    };
+    let (names, _locks) = match build() {
+        Ok(prepared) => prepared,
+        Err(error) => {
+            result.errors.push(error);
+            return result;
+        }
+    };
+    for name in names {
+        let Some(id) = name.strip_suffix(".loom") else { continue };
+        if id.ends_with(".test") || id.ends_with(".mock") {
+            continue;
+        }
+        result.sources += 1;
+        let file = source.join(&name);
+        let record = cache.join(format!("{id}.inputs"));
+        let binary = cache.join(format!("{id}.loomb"));
+        let target = output.join(format!("{id}.loomb"));
+        if let Some(header) = cached(&record, &file, &binary, &target, prelude) {
+            result.screens.extend(header);
+            continue;
+        }
+        let compiled = files::remove(&record)
+            .map_err(|e| report(&record, e))
+            .and_then(|_| compile(&file));
+        match compiled {
+            Ok(compiled) => {
+                result.compiled.push(name);
+                match save(compiled, &record, &binary, &target, prelude) {
+                    Ok(header) => result.screens.extend(header),
+                    Err(e) => result.errors.push(report(output, e)),
+                }
+            }
+            Err(e) => result.errors.push(e),
+        }
+    }
+    if let Err(e) = files::write(&output.join("screens.json"), &ScreenHeader::manifest(&result.screens)) {
+        result.errors.push(report(output, e));
+    }
+    result
 }

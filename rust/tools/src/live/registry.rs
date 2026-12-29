@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use super::paths::{
-    delete_extension, directory_of, file_name, native, path_text, resolved_file,
+    delete_extension, directory_of, enumerate, file_name, native, path_text, resolved_file,
 };
 use super::revisions::{LiveRevisions, Subscription};
 use super::rules::{LiveChange, LiveRules};
@@ -565,43 +565,7 @@ impl<C: Compiler> LiveRegistry<C> {
     }
 
     fn index_sources(&mut self) {
-        let packages = self.root.join("packages");
-        let mut indexed: BTreeMap<String, String> = BTreeMap::new();
-        let mut ambiguous = BTreeSet::new();
-        let mut entries: Vec<PathBuf> = fs::read_dir(&packages)
-            .map(|entries| {
-                entries
-                    .flatten()
-                    .map(|entry| entry.path())
-                    .filter(|path| !hidden(path))
-                    .collect()
-            })
-            .unwrap_or_default();
-        entries.sort();
-        for package in entries {
-            enumerate(&package.join("Sources"), &mut |file, _| {
-                let name = file
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                let path = path_text(file);
-                if name.ends_with(".loom")
-                    && name.len() > ".loom".len()
-                    && !name.ends_with(".test.loom")
-                    && !name.ends_with(".mock.loom")
-                    && !self.rules.is_prelude_family(&path)
-                {
-                    let id = file_name(&delete_extension(&path)).to_string();
-                    if indexed.insert(id.clone(), path).is_some() {
-                        ambiguous.insert(id);
-                    }
-                }
-            });
-        }
-        for id in ambiguous {
-            indexed.remove(&id);
-        }
-        self.paths = indexed;
+        self.paths = self.rules.index_sources(&self.root);
     }
 
     fn reload_prelude(&mut self) {
@@ -731,12 +695,13 @@ impl<C: Compiler> LiveRegistry<C> {
             .cloned()
             .collect();
         for id in order {
-            let path = self.source_url(&id).map(PathBuf::from);
             let bundled = self.registered.get(&id).cloned();
-            let has_snapshot = self
-                .revisions
-                .snapshot(&id)
-                .is_some_and(|snapshot| snapshot.has_document());
+            let snapshot = self.revisions.snapshot(&id);
+            if bundled.is_none() && snapshot.is_none() && !observed.contains(&id) {
+                continue;
+            }
+            let has_snapshot = snapshot.is_some_and(|snapshot| snapshot.has_document());
+            let path = self.source_url(&id).map(PathBuf::from);
             let Some(path) = path.filter(|path| path.exists()) else {
                 self.previous_inputs.remove(&id);
                 if has_snapshot {
@@ -908,31 +873,6 @@ fn current_modules(recorded: &BTreeMap<String, Vec<u8>>) -> BTreeMap<String, Vec
         .keys()
         .filter_map(|path| fs::read(path).ok().map(|bytes| (path.clone(), bytes)))
         .collect()
-}
-
-fn hidden(path: &Path) -> bool {
-    path.file_name()
-        .is_some_and(|name| name.to_string_lossy().starts_with('.'))
-}
-
-/// `FileManager.enumerator(skipsHiddenFiles)`: every entry below the directory, symbolic links not followed.
-fn enumerate(directory: &Path, visit: &mut dyn FnMut(&Path, bool)) {
-    let Ok(entries) = fs::read_dir(directory) else {
-        return;
-    };
-    let mut entries: Vec<PathBuf> = entries
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| !hidden(path))
-        .collect();
-    entries.sort();
-    for entry in entries {
-        let is_directory = fs::symlink_metadata(&entry).is_ok_and(|info| info.is_dir());
-        visit(&entry, is_directory);
-        if is_directory {
-            enumerate(&entry, visit);
-        }
-    }
 }
 
 fn join(root: &Path, relative: &str) -> String {

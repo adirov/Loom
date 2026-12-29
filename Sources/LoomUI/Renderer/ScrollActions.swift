@@ -4,6 +4,7 @@ import LoomCore
 import LoomGeometry
 
 final class ScrollActions {
+    private weak var movingPage: LoomRustSession?
     private var requests: [LoomScrollRequest] = []
 
     func install(in libraries: LoomLibraries, for document: Document) -> LoomLibraries {
@@ -20,8 +21,6 @@ final class ScrollActions {
     }
 
     var isIdle: Bool { requests.isEmpty }
-
-    private weak var movingPage: LoomRustSession?
 
     func cancel(_ scroll: Element, keyedOnly: Bool = false) {
         if let movingPage, let id = scroll.scrollInstance {
@@ -64,13 +63,14 @@ final class ScrollActions {
     }
 
     #if !LOOM_NO_SWIFT_ENGINE
-    var continues: Bool { movingPage?.dirty == false && requests.isEmpty }
-
+    var continues: Bool { movingPage?.dirty == false && isIdle }
     func update(_ screen: Screen, time: Double) -> Bool {
         guard movingPage != nil || !isIdle, let page = screen.runtime.pageSession else { return false }
         submit(screen)
-        guard var reply = page.request([.string("advanceScrolls"), .double(time), .bool(screen.reducesMotion)], observing: true),
-              let moves = reply.byte(), page.adoptFrames(page, placed: true) else { movingPage = nil; return false }
+        let owner = screen.glideOwner?.element?.scrollInstance.map { Value.int(Int(truncatingIfNeeded: $0)) }
+        guard var reply = page.request([.string("advanceScrolls"), .double(time), .bool(screen.reducesMotion), owner ?? .null], observing: true),
+              let moves = reply.byte(), let jumped = reply.byte(), page.adoptFrames(page, placed: true) else { movingPage = nil; return false }
+        if jumped == 1 { screen.endGlide() }
         movingPage = moves == 1 ? page : nil
         return movingPage != nil
     }

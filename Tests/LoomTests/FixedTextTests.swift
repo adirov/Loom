@@ -4,7 +4,7 @@ import XCTest
 final class FixedTextTests: XCTestCase {
     private func check(_ value: Double, file: StaticString = #filePath, line: UInt = #line) {
         for digits in 0 ... 10 {
-            XCTAssertEqual(FixedText.string(value, digits: digits), String(format: "%.\(digits)f", value), "\(value) with \(digits) digits", file: file, line: line)
+            XCTAssertEqual(ChartMath.fixed(value, digits: digits), String(format: "%.\(digits)f", value), "\(value) with \(digits) digits", file: file, line: line)
         }
     }
 
@@ -18,9 +18,9 @@ final class FixedTextTests: XCTestCase {
             check(value)
             check(-value)
         }
-        XCTAssertEqual(FixedText.string(2.5, digits: 0), "2")
-        XCTAssertEqual(FixedText.string(-0.04, digits: 1), "-0.0")
-        XCTAssertEqual(FixedText.string(7.007, digits: 3), "7.007")
+        XCTAssertEqual(ChartMath.fixed(2.5, digits: 0), "2")
+        XCTAssertEqual(ChartMath.fixed(-0.04, digits: 1), "-0.0")
+        XCTAssertEqual(ChartMath.fixed(7.007, digits: 3), "7.007")
     }
 
     func testRandomNumbersMatchTheSystemFormat() {

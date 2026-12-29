@@ -500,20 +500,6 @@ extension LoomLensLayers {
         move.toValue = to
         return move
     }
-
-    static func pop(_ layer: CALayer, from: Float, to: Float, duration: TimeInterval) {
-        let alpha = CABasicAnimation("opacity", from: from, to: to)
-        let scale = CABasicAnimation("transform.scale", from: from == 0 ? 0.01 : 1, to: to == 0 ? 0.01 : 1)
-        let group = CAAnimationGroup()
-        group.animations = [alpha, scale]
-        group.duration = duration
-        group.isRemovedOnCompletion = true
-        layer.add(group, forKey: "pop")
-    }
-
-    static func fadeContents(of layer: CALayer, duration: TimeInterval) {
-        layer.add(CATransition(.container("fade", animation: duration, rightToLeft: false)), forKey: kCATransition)
-    }
 }
 
 extension SegmentsLayer {
@@ -523,6 +509,5 @@ extension SegmentsLayer {
         return a
     }
 
-    var labelLayers: [CALayer] { labels.map(\.layer) }
     var selectionLayer: CALayer { stage.selection }
 }

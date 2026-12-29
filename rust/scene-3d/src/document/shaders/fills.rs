@@ -542,33 +542,6 @@ fn pack_instances(instances: &[ShaderInstance], atlas: Option<&GlyphAtlas>) -> (
     (packed, quads)
 }
 
-fn instance_pixels(quads: &[Quad], width: usize, height: usize, size: [f64; 2]) -> (f64, f64) {
-    let scale = [width as f32 / size[0] as f32, height as f32 / size[1] as f32];
-    let (mut boxes, mut covered) = (0., 0.);
-    for quad in quads {
-        let Some([xs, ys]) = quad.bounds(width, height, scale) else {
-            continue;
-        };
-        let pixels = (xs.len() * ys.len()) as f64;
-        let w = f64::from((quad.size[0] * scale[0]).abs());
-        let h = f64::from((quad.size[1] * scale[1]).abs());
-        boxes += pixels;
-        covered += pixels.min(w * h + w + h + 1.);
-    }
-    (boxes, covered)
-}
-
-fn blend_premultiplied(src: [f32; 4], dst: &mut [f32; 4]) {
-    if !src.iter().all(|v| v.is_finite()) {
-        return;
-    }
-    let s = src.map(|v| v.clamp(0., 1.));
-    let keep = 1. - s[3];
-    for i in 0..4 {
-        dst[i] = (s[i] + dst[i] * keep).clamp(0., 1.);
-    }
-}
-
 fn sampled(
     shader: &SceneShader,
     pictures: &FillPictures,
@@ -884,7 +857,7 @@ impl DocumentFills {
             let (mut width, mut height) = (side(size[0], fit), side(size[1], fit));
             let expected = |fit: f64| known.map(|work| work.pixel * (fit / work.fit).max(1.));
             let cost = |w: usize, h: usize, fit: f64| -> f64 {
-                let (boxes, covered) = instance_pixels(&quads, w, h, size);
+                let (_, boxes, covered) = Quad::workload(quads.iter().copied(), w, h, size.map(|s| s as f32));
                 let passes = expected(fit).unwrap_or(chain).min(chain).max(chain * RECORD_BUDGET / MOST_CHAIN_WORK);
                 (w * h) as f64 * (1. + passes) + quads.len() as f64 * RECORD_WORK + boxes * BOX_WORK + covered * weight
             };
@@ -968,43 +941,13 @@ impl DocumentFills {
                 }
             }
         } else {
-            let ink = shader.arguments[0];
-            let tint = [ink[0] * ink[3], ink[1] * ink[3], ink[2] * ink[3], ink[3]];
-            let density = [width as f32 / size32[0], height as f32 / size32[1]];
-            for quad in quads {
-                let Some([xs, ys]) = quad.bounds(width, height, density) else {
-                    continue;
-                };
-                let (c, s) = (quad.angle.cos(), quad.angle.sin());
-                for y in ys {
-                    let py = (y as f32 + 0.5) / density[1];
-                    let dy = py - quad.center[1];
-                    for x in xs.clone() {
-                        let px = (x as f32 + 0.5) / density[0];
-                        let dx = px - quad.center[0];
-                        let u = (dx * c + dy * s) / quad.size[0] + 0.5;
-                        let v = (dy * c - dx * s) / quad.size[1] + 0.5;
-                        if (0.0..1.0).contains(&u) && (0.0..1.0).contains(&v) {
-                            let uv = [
-                                quad.cell_rect[0] + u * quad.cell_rect[2],
-                                quad.cell_rect[1] + v * quad.cell_rect[3],
-                            ];
-                            let texel = match atlas {
-                                Some(glyphs) => glyphs.sample(uv),
-                                None => sampled(shader, pictures, None, Image::Input0, uv, Detail::Level(0.)),
-                            };
-                            let base = if tint[3] > 0. {
-                                tint.map(|ch| ch * texel[3])
-                            } else {
-                                texel
-                            };
-                            blend_premultiplied(
-                                base.map(|ch| ch * quad.opacity),
-                                &mut color[y * width + x],
-                            );
-                        }
-                    }
+            if !Quad::textured(quads.iter().copied(), width, size32, shader.arguments[0], &mut color, |uv| {
+                match atlas {
+                    Some(glyphs) => glyphs.sample(uv),
+                    None => sampled(shader, pictures, None, Image::Input0, uv, Detail::Level(0.)),
                 }
+            }) {
+                return None;
             }
         }
         let byte = |v: f32| (v.clamp(0., 1.) * 255. + 0.5) as u8;

@@ -413,6 +413,13 @@ func texts(_ view: LoomView) -> [String] {
     return out
 }
 
+func segmentInteraction(_ view: LoomView, _ id: String = "tabs") throws -> (tracking: Bool, lifted: Bool, offset: Double, limit: Double) {
+    let page = try XCTUnwrap(view.rustPage)
+    page.flushPendingSync()
+    var state = try XCTUnwrap(page.observe([.string("segmentInteraction"), .string(id)]))
+    return try (XCTUnwrap(state.byte()) != 0, XCTUnwrap(state.byte()) != 0, XCTUnwrap(state.double()), XCTUnwrap(state.double()))
+}
+
 func segmentSelection(_ view: LoomView, _ id: String = "tabs") throws -> (index: Int?, frame: CGRect?, moving: Bool) {
     let page = try XCTUnwrap(view.rustPage)
     page.flushPendingSync()

@@ -692,6 +692,60 @@ fn pill_slides_from_visible_selection_and_tracks_fractional_positions_immediatel
 }
 
 #[test]
+fn replacing_the_layout_before_following_titles_still_cancels_a_press_on_shrink() {
+    for (counts, holds) in [(&[2][..], false), (&[3], true), (&[4], true), (&[4, 3], false)] {
+        let mut titles = SegmentTitles {
+            labels: vec!["One".into(), "Two".into(), "Three".into()],
+            ..Default::default()
+        };
+        let frame = Frame { width: 400., height: 40., ..Default::default() };
+        let mut strip = Strip::default();
+        strip.place(&titles, frame, false, &[24.; 3]);
+        strip.update(&titles, None);
+        let point = Point { x: 200., y: 20. };
+        strip.touch(Touch::Press(point), None);
+        assert!(strip.state.tracking());
+        titles.labels[2] = "Renamed".into();
+        for &count in counts {
+            titles.labels.resize(count, "New".into());
+            strip.place(&titles, frame, false, &[24.; 4][..count]);
+            strip.update(&titles, None);
+        }
+        assert_eq!(strip.state.tracking(), holds, "{counts:?}");
+        assert_eq!(strip.position, Some(if holds { 1. } else { 0. }));
+        strip.touch(Touch::Release(point), None);
+        assert_eq!(strip.state.choice.index, Some(usize::from(holds)));
+    }
+}
+
+#[test]
+fn releasing_a_removed_title_leaves_the_fractional_pill_at_rest() {
+    let mut titles = SegmentTitles {
+        labels: vec!["All".into(), "Missed".into(), "Outgoing".into()],
+        position: Some(0.5),
+        ..Default::default()
+    };
+    let frame = Frame { width: 400., height: 40., ..Default::default() };
+    let mut strip = Strip::default();
+    strip.place(&titles, frame, false, &[24.; 3]);
+    strip.update(&titles, Some(1.));
+    let point = Point { x: 330., y: 20. };
+    strip.touch(Touch::Press(point), Some(1.));
+    assert!(strip.state.tracking());
+    assert_eq!(strip.state.position, Some(2.));
+    titles.labels.pop();
+    strip.place(&titles, frame, false, &[24.; 2]);
+    strip.update(&titles, Some(1.1));
+    strip.touch(Touch::Release(point), Some(1.1));
+    assert!(!strip.update(&titles, Some(1.1)));
+    assert_eq!(strip.state.choice.index, Some(0));
+    assert_eq!(strip.position, Some(0.5));
+    assert_eq!(strip.interval(), None);
+    assert!(!strip.update(&titles, Some(2.1)));
+    assert_eq!(strip.position, Some(0.5));
+}
+
+#[test]
 fn narrow_strip_reveals_the_selection_then_clamps_when_resized() {
     let mut titles = SegmentTitles {
         labels: vec!["Item".into(); 6],

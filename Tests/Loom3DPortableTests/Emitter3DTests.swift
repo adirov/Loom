@@ -4,6 +4,12 @@ import LoomCore
 import LoomSIMD
 import XCTest
 
+extension Emitter3D {
+    var particles: [(position: F3, velocity: F3, age: Float, life: Float)] {
+        (0..<count).map { sample($0)! }
+    }
+}
+
 final class Emitter3DTests: XCTestCase {
     private func stage(_ arguments: String, states: String = "", placed: String = "", trust: LoomTrust = .app) throws -> SceneStage {
         try SceneStage(nodes: "Emitter3D(image: \"spark\", \(arguments))\(placed).id(\"sparks\")", states: states, trust: trust)
@@ -77,30 +83,30 @@ final class Emitter3DTests: XCTestCase {
         XCTAssertGreaterThan(try inside("volume").filter { $0 }.count, 250)
     }
 
-    func testAVortexTurnsParticlesAroundItsAxisAndARadialFieldPushesThemAway() throws {
-        let vortex = try XCTUnwrap(EmitterField3D(.record(LoomRecord(["kind": .string("vortex"), "strength": .double(2), "axis": .list([.double(0), .double(1), .double(0)])]))))
-        let turned = vortex.acceleration(F3(3, 0, 0))
-        XCTAssertEqual(turned.x, 0, accuracy: 1e-5)
-        XCTAssertEqual(turned.z, -6, accuracy: 1e-5)
-        XCTAssertEqual(vortex.acceleration(.zero), .zero)
-        let radial = try XCTUnwrap(EmitterField3D(.record(LoomRecord(["kind": .string("radial"), "strength": .double(4), "size": .list([.double(6), .double(6), .double(6)])]))))
-        XCTAssertEqual(radial.acceleration(F3(0, 2, 0)).y, 1, accuracy: 1e-5)
-        XCTAssertEqual(radial.acceleration(F3(0, 4, 0)), .zero, "outside its box a field does nothing")
-        XCTAssertNil(EmitterField3D(.record(LoomRecord(["kind": .string("magnet")]))))
-    }
-
     func testCurvesAndSheetsShapeTheDrawnInstance() throws {
-        let stage = try stage("rate: 1, life: 4, size: 2, intensity: 0.5, color: \"#ffffff\", sizeCurve: [[0, 0], [0.5, 1], [1, 0]], opacityCurve: [[0, 1], [1, 0]], frames: [4, 2], fps: 3, stretch: 0.5, velocity: 2")
+        let stage = try stage("rate: 1, life: 4, size: 2, intensity: 0.5, color: \"#ffffff\", sizeCurve: [[0, 0], [0.5, 1], [1, 0]], opacityCurve: [[0, 1], [1, 0]], frames: [4, 2], fps: 3, stretch: 0.5, velocity: 2", placed: ".position([1, 0, 3])")
+        stage.run(1.5, rate: 60)
         let emitter = try emitter(stage)
-        func instance(_ age: Float) -> EmitterInstance3D {
-            emitter.spec.instance(EmitterParticle3D(position: F3(1, 2, 3), velocity: F3(0, 2, 0), color: F4(1, 1, 1, 1), age: age, life: 4, size: 2, intensity: 0.5, angle: 0))
-        }
-        XCTAssertEqual(instance(1).place, F4(1, 2, 3, 1))
-        XCTAssertEqual(instance(2).place.w, 2, accuracy: 1e-5)
-        XCTAssertEqual(instance(1).color, F4(0.5, 0.5, 0.5, 0.75))
-        XCTAssertEqual(instance(1).motion.y, 1, accuracy: 1e-5)
-        XCTAssertEqual(instance(0.5).extra, F4(1.5, 4, 2, 0))
-        XCTAssertEqual(instance(3).extra.x, 1, accuracy: 1e-4, "the sheet starts again after its last cell")
+        let first = try XCTUnwrap(emitter.instances().first)
+        XCTAssertEqual(first.extra.x, 1.5, accuracy: 1e-4)
+        XCTAssertEqual(first.extra.y, 4)
+        XCTAssertEqual(first.extra.z, 2)
+        XCTAssertEqual(first.extra.w, 0)
+        stage.run(0.5, rate: 60)
+        let second = try XCTUnwrap(emitter.instances().first)
+        XCTAssertEqual(second.place.x, 1)
+        XCTAssertEqual(second.place.y, 2, accuracy: 1e-5)
+        XCTAssertEqual(second.place.z, 3)
+        XCTAssertEqual(second.place.w, 1, accuracy: 1e-5)
+        XCTAssertEqual(second.color.x, 0.5)
+        XCTAssertEqual(second.color.y, 0.5)
+        XCTAssertEqual(second.color.z, 0.5)
+        XCTAssertEqual(second.color.w, 0.75, accuracy: 1e-5)
+        XCTAssertEqual(second.motion.y, 1, accuracy: 1e-5)
+        stage.run(1, rate: 60)
+        XCTAssertEqual(try XCTUnwrap(emitter.instances().first).place.w, 2, accuracy: 1e-5)
+        stage.run(1, rate: 60)
+        XCTAssertEqual(try XCTUnwrap(emitter.instances().first).extra.x, 1, accuracy: 1e-4)
     }
 
     func testAPictureSlidesByItself() throws {
@@ -120,22 +126,13 @@ final class Emitter3DTests: XCTestCase {
         XCTAssertNil(GlossSlide3D(.string("left")))
     }
 
-    func testVariationStaysInRange() {
-        let base = SceneLight3D.linear(UInt32.max)
-        XCTAssertEqual(SceneLight3D.varied(base, by: F4(0, 0, 0, -5)).w, 0)
-        XCTAssertEqual(SceneLight3D.varied(base, by: F4(0, 0, 0, 5)).w, 1)
-        let turned = SceneLight3D.varied(F4(1, 0, 0, 1), by: F4(1.0 / 3, 0, 0, 0))
-        XCTAssertEqual(turned.y, 1, accuracy: 1e-4)
-        XCTAssertEqual(turned.x, 0, accuracy: 1e-4)
-    }
-
     func testShowingAnEmitterAgainSharesTheBudgetWithExistingParticles() throws {
         let crowd = try SceneStage(nodes: """
         Emitter3D(image: "spark", rate: 1000, life: 60, warmUp: 2).visible(shown).id("first")
         Emitter3D(image: "spark", rate: 1000, life: 60, warmUp: 2).id("second")
         """, states: "state shown = false", trust: .untrusted)
         crowd.scene.update()
-        let limit = EmitterSpec3D.budget(.untrusted)
+        let limit = Emitter3D.budget(.untrusted)
         XCTAssertEqual(try crowd.node("second").emitter?.particles.count, limit)
         try crowd.set("shown", true)
         crowd.scene.update()
@@ -146,25 +143,18 @@ final class Emitter3DTests: XCTestCase {
     func testBudgetsAndHostileValuesStayBounded() throws {
         let greedy = try stage("rate: 10000, life: 60, warmUp: 30", trust: .untrusted)
         greedy.scene.update()
-        XCTAssertEqual(try emitter(greedy).particles.count, EmitterSpec3D.budget(.untrusted))
+        XCTAssertEqual(try emitter(greedy).particles.count, Emitter3D.budget(.untrusted))
         let many = (0..<20).map { "Emitter3D(image: \"spark\", rate: 1000, life: 60, warmUp: 2, seed: \($0))" }.joined(separator: "\n")
         let crowd = try SceneStage(nodes: many, trust: .user)
         crowd.scene.update()
-        XCTAssertEqual(crowd.scene.emitterNodes.count, EmitterSpec3D.maxEmitters)
-        XCTAssertEqual(crowd.scene.emitterNodes.reduce(0) { $0 + ($1.emitter?.particles.count ?? 0) }, EmitterSpec3D.budget(.user))
-        let hostile = EmitterSpec3D(.record(LoomRecord([
+        XCTAssertEqual(crowd.scene.emitterNodes.count, Emitter3D.maxEmitters)
+        XCTAssertEqual(crowd.scene.emitterNodes.reduce(0) { $0 + ($1.emitter?.particles.count ?? 0) }, Emitter3D.budget(.user))
+        let emitter = Emitter3D(.record(LoomRecord([
             "image": .string(String(repeating: "x", count: 900)), "rate": .double(.infinity), "life": .double(-4), "warmUp": .double(1e9), "speed": .double(.nan),
             "frames": .list([.double(-3), .double(1e9)]), "area": .list([.double(-5), .double(.nan), .double(1e12)]), "sizeCurve": .list([.string("no"), .list([.double(2)])]),
             "colorCurve": .list((0..<40).map { .list([.double(Double($0)), .string("#ffffff")]) }), "fields": .list([.null, .record(LoomRecord(["kind": .string("vortex"), "axis": .list([.double(0), .double(0), .double(0)])]))]),
         ])))
-        XCTAssertEqual(hostile.image.count, 200)
-        XCTAssertTrue(hostile.rate.isFinite && hostile.rate <= 10_000 && hostile.speed.isFinite && hostile.warmUp <= EmitterSpec3D.maxWarmUp)
-        XCTAssertGreaterThan(hostile.life.x, 0)
-        XCTAssertEqual(hostile.columns, 1)
-        XCTAssertEqual(hostile.rows, 64)
-        XCTAssertNil(hostile.sizeCurve)
-        XCTAssertEqual(hostile.colorCurve?.times.count, EmitterCurve3D.maxKeys)
-        let emitter = Emitter3D(hostile)
+        XCTAssertEqual(emitter.image.count, 200)
         emitter.advance(0.1, world: matrix_identity_float4x4, budget: 100)
         XCTAssertLessThanOrEqual(emitter.particles.count, 100)
         XCTAssertTrue(emitter.particles.allSatisfy { $0.position.x.isFinite && $0.position.y.isFinite && $0.position.z.isFinite })

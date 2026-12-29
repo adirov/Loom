@@ -7,7 +7,10 @@ pub(crate) mod merge;
 pub(crate) mod document;
 pub(crate) mod style;
 pub(crate) mod expression;
+pub(crate) mod spans;
 mod frame;
+pub(crate) mod fonts;
+pub(crate) mod keyframes;
 pub(crate) mod flights;
 mod state;
 mod text_hit;
@@ -3190,6 +3193,56 @@ pub(crate) mod motion_tests {
         let event = if down { Input::Press { point } } else { Input::Release { point, window_local: None, cancelled: false } };
         live.page.step_inputs(&[], &[TimedInput { time, event }], live.surface, &mut live.metrics, |_, _, _| Tap::default()).unwrap();
         perform(live, live.surface, &[], &[], Output::Advance).unwrap();
+    }
+
+    #[test]
+    fn lifted_tabs_close_their_scale_before_the_next_tabs_opacity() {
+        use loom_runtime::controls::{Point, actions::Tap, batch::{Input, TimedInput}};
+        use loom_runtime::display::{Effect, Scene, Step};
+        let bytes = test_document(r##"meta tabGroup = "tabs"
+            meta tabGroupState = "group"
+            state group = ["selected": 0, "reorder": false, "hidden": false]
+            ZStack(alignment: .topLeading) { ZStack(alignment: .topLeading) {
+                ZStack(alignment: .topLeading) {
+                    for i in range(4) key i {
+                        ZStack { Rect().fill("#ff0000").frame(width: 20, height: 20) }.background("#00c000").frame(width: 74, height: 40).margin(leading: 4 + 74 * i, top: 4)
+                            .id("tabs.item." + str(i)).opacity(i == 1 ? 0.5 : 1)
+                    }
+                }.id("tabs.items").frame(width: 304, height: 48)
+            }.id("tabs").frame(width: 304, height: 48) }.fillWidth().fillHeight()"##);
+        let id = host::tests::hosted_surface(&bytes, 1, 0);
+        {
+            let handle = find::<PageHandle>(id).unwrap();
+            let mut guard = handle.lock().unwrap();
+            let live = guard.as_mut().unwrap();
+            live.surface.now = 0.1;
+            let event = Input::Press { point: Point { x: 115., y: 24. } };
+            let input = TimedInput { time: live.surface.now, event };
+            live.page.step_inputs(&[], &[input], live.surface, &mut live.metrics, |_, _, _| Tap::default()).unwrap();
+            perform(live, live.surface, &[], &[], Output::Advance).unwrap();
+        }
+        let time = [b"LPI0".as_slice(), &1.5f64.to_le_bytes()].concat();
+        assert_eq!(step(id, Some(&time), Output::Advance).state, crate::DONE);
+        with_display(id, |s, _| {
+            let mut own = Scene::default();
+            let scene = s.layout.native_display_scene(s.display, &mut own).unwrap();
+            let mut scales = 0;
+            let mut ends = Vec::new();
+            for (at, command) in scene.commands.iter().enumerate() {
+                while ends.last().is_some_and(|&end| end <= at) {
+                    ends.pop();
+                }
+                if let Step::Group { effect, end } = command.step {
+                    assert!(ends.last().is_none_or(|&parent| end as usize <= parent), "crossing group at {at}");
+                    ends.push(end as usize);
+                    if matches!(effect, Effect::Transform(t) if t.a > 1.) {
+                        scales += 1;
+                    }
+                }
+            }
+            assert_eq!(scales, 4);
+        }).unwrap();
+        crate::free(id);
     }
 
     pub(crate) fn hover(id: u64, x: f64, y: f64) {

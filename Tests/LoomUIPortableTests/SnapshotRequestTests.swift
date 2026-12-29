@@ -1,7 +1,7 @@
 import Foundation
 import LoomCompiler
 import LoomCore
-@testable import LoomUI
+@_spi(LoomDesktop) @testable import LoomUI
 import XCTest
 
 final class SnapshotRequestTests: XCTestCase {
@@ -38,7 +38,7 @@ final class SnapshotRequestTests: XCTestCase {
         _ = session.layout(in: CGSize(width: 200, height: 200))
         let media = try element("media", in: session)
         for (id, allowed) in [("plain", true), ("holdsSecret", false), ("inSecret", false), ("inHidden", false), ("media", false), ("holdsMedia", false)] {
-            XCTAssertEqual(LoomSnapshotRequest.allows(try element(id, in: session), for: media), allowed, id)
+            XCTAssertEqual(LoomElementTexture.permits(try element(id, in: session), for: media), allowed, id)
         }
     }
 }

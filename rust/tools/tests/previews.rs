@@ -265,6 +265,74 @@ fn four_tiles_form_two_columns_with_labels_above_them() {
 }
 
 #[test]
+fn preview_sheet_shares_fractional_frames_and_keeps_cli_limits() {
+    use loom_tools::preview::{Pixels, SheetLayout as PortableSheet};
+
+    let tiles = [
+        Tile {
+            width: 521,
+            height: 761,
+        },
+        Tile {
+            width: 120,
+            height: 1900,
+        },
+        Tile {
+            width: 2048,
+            height: 90,
+        },
+        Tile {
+            width: 1,
+            height: 1,
+        },
+        Tile {
+            width: 801,
+            height: 603,
+        },
+    ];
+    let portable =
+        PortableSheet::new(&tiles.map(|t| Pixels::new(t.width.into(), t.height.into()))).unwrap();
+    let sheet = SheetLayout::new(&tiles).unwrap();
+    assert_eq!(
+        (i64::from(sheet.width), i64::from(sheet.height)),
+        (portable.width, portable.height)
+    );
+    for i in 0..tiles.len() {
+        for (frame, rect) in [
+            (sheet.label(i).unwrap(), portable.top_down_label(i)),
+            (sheet.picture(i).unwrap(), portable.top_down_picture(i)),
+        ] {
+            assert_eq!(
+                [frame.x, frame.y, frame.width, frame.height].map(f64::to_bits),
+                [rect.x, rect.y, rect.width, rect.height].map(f64::to_bits),
+            );
+        }
+    }
+    assert!(sheet.label(tiles.len()).is_none());
+    assert!(SheetLayout::new(&[tiles[0]; 12]).is_some());
+    assert!(SheetLayout::new(&[tiles[0]; 13]).is_none());
+    assert!(
+        SheetLayout::new(&[Tile {
+            width: 0,
+            height: 1
+        }])
+        .is_none()
+    );
+    assert!(
+        SheetLayout::new(&[Tile {
+            width: 1,
+            height: 0
+        }])
+        .is_none()
+    );
+    let huge = Tile {
+        width: u32::MAX,
+        height: u32::MAX,
+    };
+    assert!(!SheetLayout::fits(1., 1., 1., &[huge]));
+}
+
+#[test]
 fn the_pixel_budget_includes_earlier_tiles() {
     let half = Tile {
         width: 4000,

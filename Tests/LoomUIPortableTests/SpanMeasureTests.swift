@@ -27,12 +27,20 @@ final class SpanMeasureTests: XCTestCase {
 
     private func answer(_ event: String, _ spans: [Value], font: Value = .int(13), width: Int, in runtime: LoomStateSession) throws -> [Double] {
         XCTAssertTrue(runtime.handle(event, [.list(spans), font, .int(width)]))
-        guard case let .list(items) = try XCTUnwrap(runtime.value(of: "measured")) else {
-            XCTFail("\(event) has no answer")
-            return [0, 0, 0]
-        }
+        let items = try XCTUnwrap(runtime.value(of: "measured")?.asList, "\(event) has no answer")
         return items.compactMap(\.asDouble)
     }
+
+    #if LOOM_PORTABLE
+    func testAPageWithoutARuleAnswersTheTextQueriesNobodyInstalled() throws {
+        let queries = LoomStandardLibrary.environmentQueries
+        defer { LoomStandardLibrary.environmentQueries = queries }
+        (LoomStandardLibrary.environmentQueries["text.measure"], LoomStandardLibrary.environmentQueries["text.lines"]) = (nil, nil)
+        let source = "import text\nHStack { if text.measure(\"Topic\", 13) != text.lines(\"Topic\", 13, 100) { Rect() }\n Rect().frame(width: 12, height: 8) }"
+        let page = LoomInkPage(try LoomCompiler.compile(source), .app, LoomLabelMeasurer())
+        XCTAssertTrue(page.place([:], CGSize(width: 40, height: 20), scale: 2, resources: 1))
+    }
+    #endif
 
     func testANarrowerWidthTakesMoreLines() throws {
         let runtime = try runtime(environment())

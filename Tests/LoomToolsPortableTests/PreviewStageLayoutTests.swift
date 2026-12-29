@@ -65,6 +65,13 @@ final class PreviewStageLayoutTests: XCTestCase {
         XCTAssertEqual([0, 0.5, 1.15, 9].map(PreviewStageLayout.zoom), [0.5, 0.5, 1.15, 2])
     }
 
+    func testInspectorUsesBothEdgesOfAnInvertedTargetAndRoundsHalfPoints() {
+        let target = CGRect(x: 125.5, y: 40.5, width: -25, height: -19)
+        let size = CGSize(width: 80.5, height: 16)
+        XCTAssertEqual(PreviewStageLayout.inspectorLabel(size: size, target: target, in: bounds),
+                       CGRect(x: 101, y: 47, width: 81, height: 20))
+    }
+
     func testInspectorLabelStaysInThePane() {
         let label = CGSize(width: 120, height: 16)
         XCTAssertEqual(PreviewStageLayout.inspectorLabel(size: label, target: CGRect(x: 100, y: 200, width: 50, height: 30), in: bounds), CGRect(x: 100, y: 174, width: 120, height: 20))

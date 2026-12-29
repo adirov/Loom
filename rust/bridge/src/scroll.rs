@@ -4,11 +4,102 @@ use loom_motion::{
     ScrollEvent, TrackpadGesture,
 };
 use loom_runtime::controls::{
-    Point,
+    Point, chain::{Router as Chain, Target}, wheel::Axis as ChainAxis,
     scroll::{Scroller, ScrollerPress},
     stretch::{self, Strip},
 };
 use std::sync::Mutex;
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct ChainState {
+    last: f64, timeout: f64, owner: isize, axis: u8, timed: bool, claimed: bool,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct ChainTarget {
+    offset: f64, limit: f64, consumed: f64, horizontal: bool, redirects: bool, mirrored: bool,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct ChainResult {
+    next: ChainState, remaining: f64, horizontal: bool,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct ShortChain {
+    result: ChainResult, first: ChainTarget, second: ChainTarget,
+}
+
+impl From<Chain> for ChainState {
+    fn from(chain: Chain) -> Self {
+        let last = chain.last_event();
+        Self {
+            last: last.unwrap_or_default(), timed: last.is_some(), timeout: chain.timeout(),
+            owner: chain.owner.map_or(-1, |id| id.0 as isize),
+            axis: match chain.axis { Some(ChainAxis::Horizontal) => 1, Some(ChainAxis::Vertical) => 2, None => 0 },
+            claimed: last.is_some_and(|t| chain.claimed(t)),
+        }
+    }
+}
+
+impl ChainState {
+    pub fn begin(timeout: f64, claim: bool, time: f64) -> Self {
+        let mut chain = Chain::new(timeout);
+        if claim { chain.claim(time); }
+        chain.into()
+    }
+
+    fn restore(self) -> Chain {
+        let owner = (self.owner >= 0).then_some(InstanceId(self.owner as u64));
+        let axis = match self.axis { 1 => Some(ChainAxis::Horizontal), 2 => Some(ChainAxis::Vertical), _ => None };
+        Chain::resume(self.timeout, self.timed.then_some(self.last), axis, owner, self.claimed)
+    }
+
+    pub fn status(self, time: f64) -> u8 {
+        let chain = self.restore();
+        u8::from(chain.locked(time)) | u8::from(chain.claimed(time)) << 1 | u8::from(chain.owned(InstanceId(0), time)) << 2
+    }
+
+    pub fn short(self, first: ChainTarget, second: ChainTarget, count: usize, dx: f64, dy: f64, precise: bool, time: f64) -> ShortChain {
+        let mut pair = [first, second];
+        let result = self.route(&mut pair[..count.min(2)], dx, dy, precise, time);
+        ShortChain { result, first: pair[0], second: pair[1] }
+    }
+
+    pub fn route(self, rows: &mut [ChainTarget], dx: f64, dy: f64, precise: bool, time: f64) -> ChainResult {
+        let mut chain = self.restore();
+        let heap;
+        let targets: &[Target] = match rows {
+            [] => &[],
+            [first] => &[first.target(0)],
+            [first, second] => &[first.target(0), second.target(1)],
+            _ => {
+                heap = rows.iter().enumerate().map(|(i, row)| row.target(i)).collect::<Vec<_>>();
+                &heap
+            }
+        };
+        let (axis, remaining) = chain.route(targets, Point { x: dx, y: dy }, precise, time, |step| {
+            let row = &mut rows[step.instance as usize];
+            row.offset = step.offset;
+            row.consumed = step.consumed;
+        });
+        ChainResult { next: chain.into(), remaining, horizontal: axis == ChainAxis::Horizontal }
+    }
+}
+
+impl ChainTarget {
+    fn target(self, i: usize) -> Target {
+        let axis = if self.horizontal { ChainAxis::Horizontal } else { ChainAxis::Vertical };
+        let mut target = Target::new(InstanceId(i as u64), i as u32, axis, self.offset, self.limit);
+        target.redirects = self.redirects;
+        target.mirrored = self.mirrored;
+        target
+    }
+}
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -297,6 +388,36 @@ pub struct ControlRect {
     pub y: f64,
     pub width: f64,
     pub height: f64,
+}
+
+#[repr(C)]
+pub struct BendView {
+    a: f64, b: f64, c: f64, d: f64, tx: f64, ty: f64,
+    width: f64, height: f64, scale: f64,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct BendPlan {
+    head: ControlRect, edge: ControlRect, source: ControlRect, fade: f32, pub valid: bool,
+}
+
+impl BendView {
+    pub fn plan(self, input: &[f64], geometry: &mut [f32]) -> Option<BendPlan> {
+        use loom_render::{clip::RoundedRect, geometry::{Affine, Edges as ClipEdges}, list::BoxShape, scroll_bend::ScrollBend};
+        let (rows, tail) = input.as_chunks::<8>();
+        if !tail.is_empty() || !self.scale.is_finite() || self.scale <= 0. { return None; }
+        let clips = rows.iter().map(|&[left, top, right, bottom, tl, tr, br, bl]| RoundedRect {
+            rect: ClipEdges { left, top, right, bottom }, radii: [tl, tr, br, bl], smooth: false,
+        }).collect::<Vec<_>>();
+        let transform = Affine { a: self.a, b: self.b, c: self.c, d: self.d, tx: self.tx, ty: self.ty };
+        let frame = Frame { x: 0., y: 0., width: self.width, height: self.height };
+        let bend = ScrollBend::new(transform, BoxShape { frame, ..Default::default() }, &clips, self.scale)?;
+        if geometry.len() != bend.geometry.len() || !bend.geometry.iter().all(|n| n.is_finite()) || !bend.fade.is_finite() { return None; }
+        if ![bend.head, bend.edge, bend.source].iter().all(|r| [r.x, r.y, r.x + r.width, r.y + r.height].into_iter().all(|n| (n as f32).is_finite())) { return None; }
+        geometry.copy_from_slice(&bend.geometry);
+        Some(BendPlan { head: bend.head.into(), edge: bend.edge.into(), source: bend.source.into(), fade: bend.fade, valid: true })
+    }
 }
 
 impl From<Frame> for ControlRect {
@@ -756,6 +877,29 @@ pub struct Viewport {
     horizontal: bool,
 }
 
+pub use loom_runtime::controls::scroll::WheelRoll;
+
+#[repr(C)]
+#[derive(Default)]
+pub struct RollStep {
+    roll: WheelRoll,
+    offset: f64,
+    continues: bool,
+}
+
+impl RollStep {
+    pub fn add(roll: WheelRoll, distance: f64, now: f64) -> Self {
+        let joined = roll.joined(distance);
+        Self { roll: joined.unwrap_or_else(|| WheelRoll::started(distance, now)), continues: joined.is_some(), offset: 0. }
+    }
+
+    pub fn advance(roll: WheelRoll, view: Viewport, now: f64, scale: f64) -> Self {
+        let mut position = view.position();
+        let next = roll.advance(&mut position, now, scale);
+        Self { roll: next.unwrap_or_default(), continues: next.is_some(), offset: position.value }
+    }
+}
+
 impl Viewport {
     pub fn position(self) -> ScrollPosition {
         ScrollPosition {
@@ -1163,9 +1307,13 @@ pub fn decision(target: f64, old: f64, animated: bool, duration: f64) -> ScrollD
     }
 }
 
-pub fn place_pin(bounds: loom_runtime::display::PinBounds, offset: f64, scale: f64, viewport: f64, leaders: &[f64]) -> loom_runtime::display::PinPlacement {
-    let leading = leaders.chunks_exact(4).map(|v| loom_runtime::display::PinBounds { start: v[0], end: v[1], height: v[2], line: v[3] });
-    bounds.placement(offset, scale, viewport, leading)
+pub use loom_runtime::display::{PinBounds, PinPlacement};
+
+#[repr(C)]
+#[derive(Default)]
+pub struct PinRange {
+    pub first: usize,
+    pub end: usize,
 }
 
 #[repr(C)]

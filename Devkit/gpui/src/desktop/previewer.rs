@@ -2,7 +2,8 @@ use super::{activation, bus, parent};
 use safer_ffi::prelude::*;
 use std::{
     collections::HashMap,
-    sync::{Mutex, MutexGuard, PoisonError},
+    io,
+    sync::{Mutex, MutexGuard, PoisonError, mpsc},
     thread,
     time::Duration,
 };
@@ -54,6 +55,23 @@ fn visibility(message: &Message, owner: &mut String) -> Option<bool> {
     }
 }
 
+fn start<T>(
+    slot: &Mutex<Option<T>>,
+    entry: T,
+    spawn: impl FnOnce(Box<dyn FnOnce() + Send + 'static>) -> io::Result<()>,
+    listen: impl FnOnce() + Send + 'static,
+) -> io::Result<()> {
+    let (ready, gate) = mpsc::sync_channel(1);
+    spawn(Box::new(move || {
+        if gate.recv().is_ok() {
+            listen();
+        }
+    }))?;
+    *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(entry);
+    let _ = ready.send(());
+    Ok(())
+}
+
 fn connect(connection: Connection, changed: extern "C" fn(bool)) -> zbus::Result<()> {
     let messages = MessageIterator::from(&connection);
     let bus = DBusProxy::new(&connection)?;
@@ -69,8 +87,10 @@ fn connect(connection: Connection, changed: extern "C" fn(bool)) -> zbus::Result
         Err(zbus::fdo::Error::NameHasNoOwner(_)) => String::new(),
         Err(error) => return Err(error.into()),
     };
-    *lock() = Some(connection);
-    thread::Builder::new().name("loom-previewer".into()).spawn(move || {
+    let spawn = |task: Box<dyn FnOnce() + Send + 'static>| {
+        thread::Builder::new().name("loom-previewer".into()).spawn(task).map(|_| ())
+    };
+    start(&PREVIEWER, connection, spawn, move || {
         for message in messages {
             let Ok(message) = message else { break };
             if let Some(visible) = visibility(&message, &mut owner) {
@@ -271,5 +291,57 @@ mod tests {
         service.release_name(SERVICE).unwrap();
         assert!(hide(&connection).is_ok());
         assert_eq!(calls.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn start_leaves_slot_empty_and_emits_nothing_when_spawn_fails() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+
+        let slot = Mutex::new(None);
+        let emitted = Arc::new(AtomicBool::new(false));
+        let emitted_in = emitted.clone();
+        let result = start(
+            &slot,
+            (),
+            |_| Err(io::Error::new(io::ErrorKind::WouldBlock, "spawn failed")),
+            move || {
+                emitted_in.store(true, Ordering::SeqCst);
+            },
+        );
+        assert!(result.is_err());
+        assert!(slot.lock().unwrap().is_none());
+        assert!(!emitted.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn start_installs_slot_before_listener_runs_and_clears_on_exit() {
+        static SLOT: Mutex<Option<()>> = Mutex::new(None);
+        *SLOT.lock().unwrap() = None;
+        let (started_tx, started_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        let result = start(
+            &SLOT,
+            (),
+            |task| {
+                thread::spawn(move || {
+                    started_tx.send(()).unwrap();
+                    task();
+                });
+                started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                thread::sleep(Duration::from_millis(20));
+                Ok(())
+            },
+            move || {
+                let installed = SLOT.lock().unwrap().is_some();
+                SLOT.lock().unwrap().take();
+                done_tx.send(installed).unwrap();
+            },
+        );
+        assert!(result.is_ok());
+        assert_eq!(done_rx.recv_timeout(Duration::from_secs(5)), Ok(true));
+        assert!(SLOT.lock().unwrap().is_none());
     }
 }

@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 
 public enum LoomEditorWindowStyle {
@@ -62,28 +63,28 @@ public enum LoomPreviewDevicePreset: String, CaseIterable, Equatable {
         }
     }
 
-    public var size: CGSize? {
+    var stageID: UInt8 {
         switch self {
-        case .fit: return nil
-        case .compact320: return CGSize(width: 320, height: 0)
-        case .sheet380: return CGSize(width: 380, height: 0)
-        case .panel480: return CGSize(width: 480, height: 0)
-        case .wide640: return CGSize(width: 640, height: 0)
-        case .floatingPanel: return CGSize(width: 360, height: 480)
-        case .sidePanel: return CGSize(width: 320, height: 560)
-        case .widgetCompact: return CGSize(width: 290, height: 156)
-        case .widgetLarge: return CGSize(width: 290, height: 320)
+        case .fit: return 0
+        case .compact320: return 1
+        case .sheet380: return 2
+        case .panel480: return 3
+        case .wide640: return 4
+        case .floatingPanel: return 5
+        case .sidePanel: return 6
+        case .widgetCompact: return 7
+        case .widgetLarge: return 8
         }
     }
 
+    public var size: CGSize? {
+        let device = loom_code_device(stageID)
+        return device.sized ? CGSize(width: device.width, height: device.height) : nil
+    }
+
     public var frameStyle: LoomPreviewFrameStyle {
-        switch self {
-        case .fit: return .none
-        case .compact320, .sheet380, .panel480, .wide640: return .sheet
-        case .floatingPanel: return .floatingPanel
-        case .sidePanel: return .sidePanel
-        case .widgetCompact, .widgetLarge: return .widget
-        }
+        let styles: [LoomPreviewFrameStyle] = [.none, .sheet, .floatingPanel, .sidePanel, .widget]
+        return styles[Int(loom_code_device(stageID).style)]
     }
 }
 

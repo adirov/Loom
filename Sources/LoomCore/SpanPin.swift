@@ -7,11 +7,10 @@ public struct LoomSpanPin: Equatable {
     public var height: CGFloat
     public var line: CGFloat
 
-    public var kinks: [CGFloat] { [start - line, end - height - line] }
+    var bounds: LoomPinBounds { LoomPinBounds(start: start, end: end, height: height, line: line) }
+    public var kinks: [CGFloat] { kinks(below: []) }
 
-    public func top(at offset: CGFloat) -> CGFloat {
-        min(end - height, max(start, offset + line))
-    }
+    public func top(at offset: CGFloat) -> CGFloat { placement(offset, 1, 0, []).top }
 
     public func top(at offset: CGFloat, below leading: [LoomSpanPin], viewport: CGFloat) -> CGFloat {
         stacked(at: offset, below: leading, viewport: viewport).top
@@ -22,21 +21,19 @@ public struct LoomSpanPin: Equatable {
         return (result.top, result.leader >= 0 ? result.leader : nil)
     }
 
-    func placement(_ offset: CGFloat, _ scale: CGFloat, _ viewport: CGFloat, _ leading: [LoomSpanPin]) -> LoomPinPlacement {
-        let bounds: [Double] = leading.flatMap { [Double($0.start), Double($0.end), Double($0.height), Double($0.line)] }
-        return loom_span_place(start, end, height, line, offset, scale, viewport, bounds, bounds.count)
+    func placement(_ offset: CGFloat, _ scale: CGFloat, _ viewport: CGFloat, _ leading: [LoomSpanPin],
+                   path: [CGFloat] = [], spot: CGFloat? = nil) -> LoomPinPlacement {
+        let leaders = leading.map(\.bounds)
+        return loom_span_place(bounds, offset, scale, viewport, leaders, leaders.count, path, path.count, spot == nil, spot ?? offset)
     }
 
     public func kinks(below leading: [LoomSpanPin]) -> [CGFloat] {
-        let above: Set<CGFloat> = Set(leading.map(\.height)).union([0])
-        var result = kinks
-        for other in leading {
-            let covered: CGFloat = other.line + other.height
-            result += other.kinks
-            result.append(start - covered)
-            result.append(end - height - covered)
-            for space in above { result.append(other.start - line - height - space) }
+        let leaders = leading.map(\.bounds)
+        var values = [CGFloat](repeating: 0, count: 2 + 6 * leading.count)
+        while true {
+            let n = loom_span_turns(bounds, leaders, leaders.count, &values, values.count)
+            if n <= values.count { values.removeLast(values.count - n); return values }
+            values = [CGFloat](repeating: 0, count: n)
         }
-        return result
     }
 }

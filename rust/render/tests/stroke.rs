@@ -268,3 +268,24 @@ fn with_cached_reuses_outlines_across_calls() {
     let count = StrokeOutlines::with_cached(|outlines| outlines.count());
     assert!(count >= 1);
 }
+
+#[test]
+fn traced_part_stops_at_the_next_path_even_when_cached() {
+    let mut cache = StrokeOutlines::default();
+    let mut out = Stroke::default();
+    let trim = Trim { end: 0.5, ..Default::default() };
+    let verbs = [0, 1];
+    let points = [0., 0., 80., 0., 90., 50.];
+    for _ in 0..2 {
+        assert!(cache.trace_part(&verbs, &points, trim, &mut out).unwrap());
+        assert_eq!(out.points, [0., 0., 40., 0.]);
+        assert!(cache.trace(&verbs, &points, trim, &mut out).is_err());
+        assert!(cache.trace_part(&verbs, &points[..3], trim, &mut out).is_err());
+        assert!(cache.trace_part(&[0, 5], &points, trim, &mut out).is_err());
+        assert!(cache.trace_part(&verbs, &[0., 0., f32::NAN, 0.], trim, &mut out).is_err());
+    }
+    assert_eq!(cache.count(), 1);
+    assert!(cache.trace_part(&verbs, &points[2..], trim, &mut out).unwrap());
+    assert_eq!(out.points, [80., 0., 85., 25.]);
+    assert_eq!(cache.count(), 2);
+}

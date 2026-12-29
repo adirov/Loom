@@ -209,10 +209,10 @@ final class GlyphMaterialTests: Loom3DTestCase {
             p.scene.dust.cards(at: p.scene.time, into: &cards)
             peak = max(peak, cards.count)
         }
-        XCTAssertGreaterThanOrEqual(p.scene.dust.particles.count, 3 * DustPuffs3D.perPuff, "each footstep leaves a puff")
+        XCTAssertGreaterThanOrEqual(p.scene.dust.count, 3 * 6, "each footstep leaves a puff")
         XCTAssertGreaterThan(peak, 0)
         XCTAssertEqual(view.runtime.value(of: "events")?.asInt, 0, "dust needs no document events")
-        XCTAssertTrue(cards.allSatisfy { DustPuffs3D.glyphs.contains(UInt8($0.glyph & 255)) && $0.height < 0.25 })
+        XCTAssertTrue(cards.allSatisfy { ".:'o*~".utf8.contains(UInt8($0.glyph & 255)) && $0.height < 0.25 })
         for _ in 0 ..< 120 { p.tick(1 / 60) }
         p.scene.dust.cards(at: p.scene.time, into: &cards)
         XCTAssertTrue(cards.isEmpty, "puffs fade out")

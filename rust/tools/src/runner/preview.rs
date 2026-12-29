@@ -135,26 +135,7 @@ impl<'a> Page<'a> {
             samples.push(sample);
             scrolled |= moved;
         }
-        let mut over = vec![];
-        let mut values = BTreeMap::new();
-        for (key, limit) in &budget.limits {
-            let mut numbers = samples
-                .iter()
-                .flatten()
-                .filter(|(name, _)| name == key)
-                .map(|(_, value)| *value)
-                .collect::<Vec<_>>();
-            if numbers.is_empty() {
-                over.push(format!("{key} unavailable"));
-                continue;
-            }
-            numbers.sort_by(f64::total_cmp);
-            let value = numbers[numbers.len() / 2];
-            values.insert(key.clone(), value);
-            if value > *limit {
-                over.push(format!("{key} {value:.3} > {limit:.3}"))
-            }
-        }
+        let (values, over) = crate::budget::evaluate(&budget.limits, &samples);
         Ok(Measured {
             values,
             over,

@@ -47,6 +47,7 @@ impl Parameter {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Entry {
+    pub declaration: Option<std::ops::Range<usize>>,
     pub name: String,
     pub category: String,
     pub kind: &'static str,
@@ -128,6 +129,7 @@ impl Entry {
             detail: text("detail"),
             example: value.string("example").map(str::to_owned),
             insert: value.string("insert").map(str::to_owned),
+            declaration: None,
         }
     }
 
@@ -177,7 +179,10 @@ impl Entry {
 }
 
 pub fn one_line(text: &str) -> String {
-    const LIMIT: usize = 140;
+    summary(text, 140)
+}
+
+pub fn summary(text: &str, limit: usize) -> String {
     let cleaned = text
         .replace('\n', " ")
         .replace("<br>", " ")
@@ -190,10 +195,10 @@ pub fn one_line(text: &str) -> String {
         sentence = first;
         dot = "."
     }
-    if loom_strings::characters(sentence).count() + dot.len() <= LIMIT {
+    if loom_strings::characters(sentence).count() + dot.len() <= limit {
         return format!("{sentence}{dot}");
     }
-    let cut: String = loom_strings::characters(sentence).take(LIMIT - 1).collect();
+    let cut: String = loom_strings::characters(sentence).take(limit.saturating_sub(1)).collect();
     format!("{}…", trim(&cut))
 }
 
@@ -229,26 +234,26 @@ pub struct Function {
     example: Option<String>,
 }
 
+#[derive(Clone)]
 pub struct Library {
     pub name: String,
     pub summary: String,
     pub functions: Vec<Function>,
 }
 
-fn permission(value: &Value) -> Option<String> {
-    if let Some(name) = some(value.string("permission")) {
+pub fn permission(declared: Option<&str>, summary: &str) -> Option<String> {
+    if let Some(name) = some(declared) {
         return Some(name);
     }
-    let (_, rest) = value.string("summary")?.split_once("Permission ")?;
+    let (_, rest) = summary.split_once("Permission ")?;
     let word = rest.split([' ', ',', ';', '\n']).next()?;
     some(Some(word.strip_suffix('.').unwrap_or(word)))
 }
 
-fn returns(value: &Value) -> Option<String> {
-    if let Some(ty) = some(value.string("returnType")) {
+pub fn returns(declared: Option<&str>, summary: &str) -> Option<String> {
+    if let Some(ty) = some(declared) {
         return Some(ty);
     }
-    let summary = value.string("summary")?;
     ["One result. ", "Live results. ", "One local result. "]
         .iter()
         .filter_map(|prefix| summary.strip_prefix(prefix))
@@ -269,6 +274,23 @@ impl Library {
             summary: manifest.string("summary").unwrap_or_default().into(),
             functions: functions.iter().map(|f| Function::read(f, name)).collect(),
         }
+    }
+
+    pub fn declared(manifest: &Value) -> Self {
+        let mut library = Self::read(manifest);
+        let raw = manifest.field("functions").as_list().unwrap_or_default();
+        for (function, fields) in library.functions.iter_mut().zip(raw) {
+            if let Some(name) = fields.string("name") {
+                function.name = name.into();
+            }
+            let types = fields.field("parameterDetails").as_list().unwrap_or_default();
+            if types.len() < function.parameters.len() {
+                for (parameter, item) in function.parameters.iter_mut().zip(types) {
+                    parameter.ty = item.string("type").map(str::to_owned);
+                }
+            }
+        }
+        library
     }
 
     pub fn access(&self) -> Trust {
@@ -340,6 +362,7 @@ impl Function {
         });
         let name = value.string("name").unwrap_or_default();
         let prefix = format!("{library}.");
+        let summary = value.string("summary").unwrap_or_default();
         Self {
             name: if name.starts_with(&prefix) {
                 name.into()
@@ -357,11 +380,11 @@ impl Function {
                 Some("app") => Trust::App,
                 _ => Trust::Untrusted,
             },
-            permission: permission(value),
+            permission: permission(value.string("permission"), summary),
             parameters: parameters.collect(),
             required,
-            returns: returns(value),
-            summary: value.string("summary").unwrap_or_default().into(),
+            returns: returns(value.string("returnType"), summary),
+            summary: summary.into(),
             example: some(texts("examples").next()),
         }
     }

@@ -33,27 +33,11 @@ pub(crate) fn command_with_fonts(args: &[String], fonts: Fonts) -> Result<String
     options.extend(["--runs", "--fixture", "--snapshots", "--output"]);
     let parsed = Arguments::parse("bench", args, &options, &[])?;
     let configured = parsed.runtime_environment()?.measured_with(fonts);
-    let runs = parsed.values.get("--runs").copied().unwrap_or("5");
-    let runs = runs
-        .parse::<i64>()
-        .ok()
-        .filter(|&runs| runs > 0 && !parsed.words.is_empty())
-        .ok_or("bench takes screens or folders and a positive --runs")?;
-    let mut targets = Vec::new();
-    for word in &parsed.words {
-        let word = word.trim_start_matches('@');
-        let (name, scenario) = word.split_once('@').unwrap_or((word, ""));
-        let path = files::screen(configured.root.as_deref(), name)
-            .ok_or_else(|| format!("screen or path not found: {name}"))?;
-        if path.is_dir() {
-            let mut found = Vec::new();
-            mocked(&path, &mut found);
-            found.sort_by(|a, b| a.as_os_str().cmp(b.as_os_str()));
-            targets.extend(found.into_iter().map(|file| (file, None)));
-        } else {
-            targets.push((path, (!scenario.is_empty()).then_some(scenario)));
-        }
-    }
+    let (runs, targets) = targets(
+        &parsed.words,
+        parsed.values.get("--runs").copied(),
+        |name| files::screen(configured.root.as_deref(), name),
+    )?;
     if parsed.values.contains_key("--snapshots") {
         return Err("bench draws no pictures here, so --snapshots is not available".into());
     }
@@ -82,6 +66,34 @@ pub(crate) fn command_with_fonts(args: &[String], fonts: Fonts) -> Result<String
     let mut text = String::new();
     json::write_value(&Value::Record(fields), &mut text);
     Ok(text)
+}
+
+pub fn targets<'a>(
+    words: &[&'a str],
+    runs: Option<&str>,
+    mut resolve: impl FnMut(&str) -> Option<PathBuf>,
+) -> Result<(i64, Vec<(PathBuf, Option<&'a str>)>), String> {
+    let runs = runs.unwrap_or("5");
+    let runs = runs
+        .parse::<i64>()
+        .ok()
+        .filter(|&runs| runs > 0 && !words.is_empty())
+        .ok_or("bench takes screens or folders and a positive --runs")?;
+    let mut targets = Vec::new();
+    for word in words {
+        let word = word.trim_start_matches('@');
+        let (name, scenario) = word.split_once('@').unwrap_or((word, ""));
+        let path = resolve(name).ok_or_else(|| format!("screen or path not found: {name}"))?;
+        if path.is_dir() {
+            let mut found = Vec::new();
+            mocked(&path, &mut found);
+            found.sort_by(|a, b| a.as_os_str().cmp(b.as_os_str()));
+            targets.extend(found.into_iter().map(|file| (file, None)));
+        } else {
+            targets.push((path, (!scenario.is_empty()).then_some(scenario)));
+        }
+    }
+    Ok((runs, targets))
 }
 
 fn mocked(folder: &Path, found: &mut Vec<PathBuf>) {

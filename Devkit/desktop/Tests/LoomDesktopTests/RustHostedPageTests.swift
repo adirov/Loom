@@ -1199,7 +1199,7 @@ final class RustHostedPageTests: XCTestCase {
     }
 
     func testAPageThatGoesBackToSwiftKeepsThePulledListAndTheScrollBar() throws {
-        let back: Act = { $0.scrollActions.glide($0.runtime.root, to: .offset(0)) }
+        let back: Act = { $0.scrollActions.glide($0.runtime.root, by: -$0.runtime.root.scrollPosition, animated: true, in: $0) }
         try compareScrolling([wheel(-90), rest, back, rest, rest, wheel(-60), rest], pictures: [3, 4, 5], held: 2)
         try compareScrolling([wheel(-90), wheel(90), wheel(120), back, rest, rest, rest], pictures: [4, 5], held: 2)
     }

@@ -40,16 +40,12 @@ final class CubeGeometryTests: XCTestCase {
         XCTAssertEqual(pivoted.m42, 5, accuracy: 1e-6)
     }
 
-    func testBoxOffsetAndFaceTransformMatchState() throws {
+    func testFaceTransformMatchesState() throws {
         let state = try XCTUnwrap(LoomCubeState(.record([
             "progress": .double(0.5),
             "direction": .string("left"),
             "box": .list([.double(10), .double(20), .double(100), .double(60)]),
         ])))
-        let offset = LoomCubeGeometry.boxOffset(state, center: CGPoint(x: 30, y: 40))
-        XCTAssertEqual(offset.dx, 30, accuracy: 1e-6)
-        XCTAssertEqual(offset.dy, 10, accuracy: 1e-6)
-
         let combined = LoomCubeGeometry.transform(state: state, face: 0, at: 0, in: CGRect(x: 10, y: 20, width: 100, height: 60))
         XCTAssertEqual(combined.m34, LoomCubeGeometry.perspective.m34, accuracy: 1e-9)
     }

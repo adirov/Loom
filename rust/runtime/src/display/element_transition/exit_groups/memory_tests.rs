@@ -493,3 +493,91 @@ fn leaves_from_index_tracks_sources_active_samples_and_clear() {
         assert!(!shown.scene.exits.leaves_from(host));
     }
 }
+
+#[test]
+fn skipped_exits_allow_flat_display_fast_path_with_exit_styles() {
+    let bytes = page();
+    let mut skipped_page = Shown::open(&bytes, false);
+    let mut drawn_page = Shown::open(&bytes, false);
+    skipped_page.page.structural_animation = 0.25;
+    drawn_page.page.structural_animation = 0.25;
+    assert!(skipped_page.page.has_exit_styles());
+    let mut skipped = crate::display::Display::default();
+    skipped.exits = crate::display::Exits::Skipped;
+    let mut drawn = crate::display::Display::default();
+    drawn.exits = crate::display::Exits::Drawn;
+    let grid = Grid::default();
+    skipped_page.page.display_at(Stage::at(FRAME), skipped_page.size, grid, &mut skipped);
+    drawn_page.page.display_at(Stage::at(FRAME), drawn_page.size, grid, &mut drawn);
+    assert!(skipped.drawing().is_none());
+    assert!(drawn.drawing().is_some());
+    assert_eq!(skipped.layers, drawn.layers);
+    assert_eq!(skipped.ops, drawn.ops);
+}
+
+#[test]
+fn exit_slides_keyed_and_dressed_match_fresh_rebuild() {
+    use crate::display::keyframes::Keyframes;
+    use crate::display::motion::Uneven;
+    use crate::values::{Arena, Values};
+
+    let bytes = page();
+    let constants = crate::binary::Constants::default();
+    let mut arena = Arena::default();
+    let scales = [Input::Double(0.7), Input::Double(1.15)];
+    let opacities = [Input::Double(0.4), Input::Double(1.0)];
+    let fields = [
+        ("duration", Input::Double(0.6)),
+        ("repeat", Input::Int(0)),
+        ("autoreverse", Input::Bool(true)),
+        ("scale", Input::List(&scales)),
+        ("opacity", Input::List(&opacities)),
+    ];
+    let raw_keys = Input::Record(&fields).value(&constants, &mut arena).unwrap();
+    let values = Values { constants: &constants, arena: &arena };
+    let [remembered, fresh] = [false, true].map(|forgets| {
+        let mut shown = Shown::open(&bytes, forgets);
+        shown.act(Act::Do("flip"));
+        shown.session.show(&mut shown.page, &mut Lines, shown.size).unwrap();
+        shown.draw(0.0);
+        let owner = shown.scene.exits.sources.iter().map(|s| s.element)
+            .find(|&e| shown.page.layout.n(e).kind == Kind::HStack).unwrap();
+        let child = shown.page.layout.tree.children(owner).first().copied().unwrap_or(owner);
+        let keys = std::sync::Arc::new(Keyframes::read(values, &mut shown.page.theme, raw_keys, &shown.page.limits).unwrap());
+        let model = shown.page.layout.n(owner).frame;
+        let owner_motions = Motions { duration: 0.5, ..Default::default() };
+        let child_motions = Motions { duration: 0.5, keyframes: Some(keys), ..Default::default() };
+        shown.page.effects.insert(owner, Effects { motions: Some(owner_motions), blur: 2.0, ..Default::default() }.into());
+        shown.page.effects.insert(child, Effects { motions: Some(child_motions), ..Default::default() }.into());
+        for (x, blur, time) in [(0., 2.0, 1.0), (24., 6.0, 1.1), (48., 10.0, 1.2)] {
+            shown.page.layout.tree.put(owner, Frame { x: model.x + x, ..model });
+            shown.page.effects.insert(owner, Effects { motions: Some(Motions { duration: 0.5, ..Default::default() }), blur, ..Default::default() }.into());
+            shown.page.repaint(owner);
+            shown.page.repaint(child);
+            shown.draw(time);
+        }
+        let exits = &shown.scene.exits;
+        assert!(!exits.slides.is_empty());
+        assert!(exits.memory.is_gliding(child));
+        assert!(exits.memory.is_stirred(owner));
+        let sampled: Vec<_> = exits.sources.iter().map(|s| {
+            let parts: Vec<_> = exits.slides.places(s.slides.clone()).map(|(part, at)| {
+                let uneven = exits.slides.unevenly(part).map(|u| match u {
+                    Uneven::Straight => 0u8,
+                    Uneven::Mirrored => 1,
+                    Uneven::Turned => 2,
+                });
+                (
+                    at,
+                    exits.slides.at(part, 1.2, 1.3),
+                    uneven,
+                    exits.slides.scales(part),
+                    exits.slides.owner_frame(part, s.frame, 1.2, 1.3),
+                )
+            }).collect();
+            (source(s, &exits.slides, 1.2), parts)
+        }).collect();
+        sampled
+    });
+    assert_eq!(remembered, fresh);
+}

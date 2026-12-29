@@ -8,11 +8,6 @@ public enum LoomPresentationHostPlan {
     public static let standInPollInterval = 0.05
     public static let standInFadeDuration = 0.1
 
-    public static func hitTestParentPoint(local: CGPoint, bounds: CGRect, elementFrame: CGRect, isHidden: Bool, rendered: Bool) -> CGPoint? {
-        guard !isHidden, rendered, bounds.contains(local) else { return nil }
-        return CGPoint(x: local.x + elementFrame.minX, y: local.y + elementFrame.minY)
-    }
-
     public static func originalFrame(elementFrame: CGRect, offset: CGPoint) -> CGRect {
         elementFrame.offsetBy(dx: offset.x, dy: offset.y)
     }

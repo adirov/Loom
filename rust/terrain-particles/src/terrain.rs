@@ -182,6 +182,7 @@ fn validate_sample_dimensions(width: usize, depth: usize) -> Result<(), Error> {
 }
 
 impl GridParams<'_> {
+    #[inline(always)]
     fn validate(&self, heights_len: usize) -> Result<(), Error> {
         validate_sample_dimensions(self.width, self.depth)?;
         if self.width == 0 || self.depth == 0 || heights_len != (self.width + 1) * (self.depth + 1)
@@ -226,7 +227,7 @@ impl Default for ColorBand {
     }
 }
 
-pub struct Grid<'a> {
+pub struct HeightField<'a> {
     pub(crate) width: usize,
     pub(crate) depth: usize,
     pub(crate) cell: f32,
@@ -235,6 +236,10 @@ pub struct Grid<'a> {
     pub(crate) heights: &'a [f32],
     pub(crate) heights_validated: bool,
     pub(crate) origin: [f32; 2],
+}
+
+pub struct Grid<'a> {
+    field: HeightField<'a>,
     stops: [RgbStop; MAX_COLOR_STOPS],
     stop_count: usize,
     steep: Option<[f32; 3]>,
@@ -246,18 +251,30 @@ pub struct Surface {
     pub normal: [f32; 3],
 }
 
+impl<'a> std::ops::Deref for Grid<'a> {
+    type Target = HeightField<'a>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.field
+    }
+}
+
 impl<'a> Grid<'a> {
+    pub fn into_field(self) -> HeightField<'a> {
+        self.field
+    }
+
     pub fn new(params: GridParams<'_>, heights: &'a [f32]) -> Result<Self, Error> {
         let mut grid = Self::borrow_samples(params, heights)?;
         if !heights_valid(heights) {
             return Err(Error::InvalidData);
         }
-        grid.heights_validated = true;
+        grid.field.heights_validated = true;
         Ok(grid)
     }
 
     pub fn borrow_samples(params: GridParams<'_>, heights: &'a [f32]) -> Result<Self, Error> {
-        params.validate(heights.len())?;
+        let field = HeightField::borrow(params, heights)?;
         if params.stops.len() > MAX_COLOR_STOPS
             || params
                 .stops
@@ -278,14 +295,7 @@ impl<'a> Grid<'a> {
             };
         }
         Ok(Self {
-            width: params.width,
-            depth: params.depth,
-            cell: params.cell,
-            step: params.step,
-            blocks: params.blocks,
-            heights,
-            heights_validated: false,
-            origin: params.origin(),
+            field,
             stops,
             stop_count: params.stops.len(),
             steep: params.steep.map(rgb),
@@ -302,32 +312,6 @@ impl<'a> Grid<'a> {
 
     pub fn chunk_count(&self) -> usize {
         self.chunks_x() * self.chunks_z()
-    }
-
-    pub fn raw(&self, x: usize, z: usize) -> Option<f32> {
-        (x <= self.width && z <= self.depth)
-            .then(|| self.heights[z * (self.width + 1) + x])
-            .filter(|height| height.abs() <= MAX_ELEVATION)
-    }
-
-    pub fn sample(&self, x: usize, z: usize) -> Option<f32> {
-        self.raw(x, z).map(|height| self.elevation(height))
-    }
-
-    pub(crate) fn elevation(&self, height: f32) -> f32 {
-        if self.blocks {
-            quantize(height, self.step) * self.step
-        } else {
-            height
-        }
-    }
-
-    pub(crate) fn point(&self, x: usize, height: f32, z: usize) -> [f32; 3] {
-        [
-            self.origin[0] + x as f32 * self.cell,
-            height,
-            self.origin[1] + z as f32 * self.cell,
-        ]
     }
 
     pub fn color(&self, height: f32, up: f32) -> u32 {
@@ -404,11 +388,58 @@ impl<'a> Grid<'a> {
         let [r, g, b] = color.map(|value| (value.clamp(0.0, 1.0) * 255.0 + 0.5) as i32 as u32);
         0xff00_0000 | r | g << 8 | b << 16
     }
+}
+
+impl<'a> HeightField<'a> {
+    #[inline]
+    pub fn borrow(params: GridParams<'_>, heights: &'a [f32]) -> Result<Self, Error> {
+        params.validate(heights.len())?;
+        Ok(Self {
+            width: params.width,
+            depth: params.depth,
+            cell: params.cell,
+            step: params.step,
+            blocks: params.blocks,
+            heights,
+            heights_validated: false,
+            origin: params.origin(),
+        })
+    }
+
+    #[inline]
+    pub fn raw(&self, x: usize, z: usize) -> Option<f32> {
+        (x <= self.width && z <= self.depth)
+            .then(|| self.heights[z * (self.width + 1) + x])
+            .filter(|height| height.abs() <= MAX_ELEVATION)
+    }
+
+    #[inline]
+    pub fn sample(&self, x: usize, z: usize) -> Option<f32> {
+        self.raw(x, z).map(|height| self.elevation(height))
+    }
+
+    #[inline]
+    pub(crate) fn elevation(&self, height: f32) -> f32 {
+        if self.blocks {
+            quantize(height, self.step) * self.step
+        } else {
+            height
+        }
+    }
+
+    pub(crate) fn point(&self, x: usize, height: f32, z: usize) -> [f32; 3] {
+        [
+            self.origin[0] + x as f32 * self.cell,
+            height,
+            self.origin[1] + z as f32 * self.cell,
+        ]
+    }
 
     pub fn surface(&self, x: f32, z: f32) -> Option<Surface> {
         self.surface_with_normal(x, z, normalize)
     }
 
+    #[inline(always)]
     pub fn surface_with_normal(
         &self,
         x: f32,

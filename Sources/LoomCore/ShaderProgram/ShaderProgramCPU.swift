@@ -169,16 +169,36 @@ public final class LoomShaderMachine {
         return state == LOOM_BRIDGE_DONE
     }
 
+    package static func workload(_ packed: [Float], width: Int, height: Int, size: SIMD2<Float>) -> (count: Int, boxes: Double, covered: Double) {
+        let work = loom_shader_workload(packed, packed.count, width, height, size.x, size.y)
+        return (work.count, work.boxes, work.covered)
+    }
+
+    package static func bgra(_ color: [SIMD4<Float>], covers: Bool = true) -> [UInt8] {
+        guard !color.isEmpty, color.count <= 16 << 20 else { return [] }
+        let count = color.count * 4
+        var result = [UInt8](repeating: 0, count: count)
+        return loom_shader_bgra(color, count, covers, &result, count) == LOOM_BRIDGE_DONE ? result : []
+    }
+
     package func drawRecords(_ packed: [Float], width: Int, size: SIMD2<Float>, arguments: [SIMD4<Float>], time: Float,
                              into pixels: inout [SIMD4<Float>]) -> Bool {
-        guard kind == .instance, cost.isFinite, !packed.isEmpty, packed.count.isMultiple(of: 20), packed.count / 20 <= LoomShaderCode.maxAppInstances,
+        Self.drawRecords(packed, fragment: self, width: width, size: size, arguments: arguments, time: time, into: &pixels)
+    }
+
+    package static func drawRecords(_ packed: [Float], fragment: LoomShaderMachine?, width: Int, size: SIMD2<Float>,
+                                    arguments: [SIMD4<Float>], time: Float, texture: [UInt8] = [], columns: Int = 0, linear: Bool = false, allowNonFiniteArguments: Bool = false,
+                                    into pixels: inout [SIMD4<Float>]) -> Bool {
+        guard !packed.isEmpty, packed.count.isMultiple(of: 20), packed.count / 20 <= LoomShaderCode.maxAppInstances,
               (1...16_384).contains(width), !pixels.isEmpty, pixels.count <= 16 << 20, pixels.count.isMultiple(of: width) else { return false }
         var params = [time]
         for v in arguments.prefix(8) { params.append(contentsOf: [v.x, v.y, v.z, v.w]) }
         let floats = pixels.count * 4
-        return withSampler { sample, context in
-            loom_shader_records(worker.id, size.x, size.y, width, params, params.count, packed, packed.count, &pixels, floats,
-                                sample, context) == LOOM_BRIDGE_DONE
+        func draw(_ sample: LoomShaderSample?, _ context: UInt64) -> Bool {
+            loom_shader_records(fragment?.worker.id ?? 0, size.x, size.y, width, params, params.count, packed, packed.count,
+                                texture, texture.count, columns, linear, allowNonFiniteArguments, &pixels, floats, sample, context) == LOOM_BRIDGE_DONE
         }
+        guard let fragment else { return draw(nil, 0) }
+        return fragment.kind == .instance && fragment.cost.isFinite && fragment.withSampler(draw)
     }
 }

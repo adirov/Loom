@@ -49,7 +49,7 @@ public extension LoomView {
         #if os(macOS) && !LOOM_PORTABLE
         let mounted = rustPage?.fieldOwner(id)
         #else
-        let mounted = pageSlots.mounts[id]?.element
+        let mounted = pageSlots.mounts[id]?.element ?? runtime.projectedElement(instance: id)
         #endif
         if let mounted { return (id, mounted, r) }
         guard var target = presentedPage?.observe([.string("inputTarget"), .int(index), .int(Int(truncatingIfNeeded: id))]),

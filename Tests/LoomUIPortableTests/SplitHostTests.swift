@@ -22,6 +22,7 @@ final class SplitHostTests: XCTestCase {
         var width: CGFloat = 300, reserved: CGFloat = 0, time = 0.0, resizes: [LoomLiveResizeEvent] = [], folded = false
         let splitOwnerIsCovered = false, splitOwnerNavigationMinY: CGFloat = 0
         let page = LoomView(document: LoomPlans.split, frame: CGRect(x: 0, y: 0, width: 1400, height: 300))
+        var cursors: [LoomSplitCursor] = []
 
         init(width total: CGFloat) {
             window = LoomViewWindow(size: CGSize(width: total, height: 300))
@@ -77,6 +78,8 @@ final class SplitHostTests: XCTestCase {
         func splitTrailingHost(reservedWidth: CGFloat?) -> LoomView? { page }
 
         func splitViewIsCanMinimisize() -> Bool { true }
+
+        func splitResizeCursor(at point: CGPoint) -> LoomSplitCursor? { cursors.popLast() }
 
         func splitViewShouldResize(at point: CGPoint) {
             guard split.state == .dual else { return }
@@ -187,10 +190,129 @@ final class SplitHostTests: XCTestCase {
         XCTAssertTrue(columns.folded && columns.seam(after: 0, right: true) == 90, "a slide that a resize ends is told too")
     }
 
+    func testADragThatLeavesTheWindowGoesOnWhenItComesBack() {
+        let columns = Columns(width: 1000), emit = { columns.split.view.onEmit?("drag", [.bool(false), .bool($0), .double(5), .double(100), .double($1), .double(-900)]) }
+        columns.split.clockNow = { columns.time }
+        emit(true, 0)
+        for (x, state, width) in [(-900, .minimisize, 90), (2000, .dual, 300), (2000, .dual, 620), (100, .dual, 400)] as [(Double, LoomSplitState, CGFloat)] {
+            emit(false, x)
+            XCTAssertEqual([0, 0, 9].map { columns.seam(after: $0) }.last, width, "\(x)")
+            XCTAssertEqual(columns.split.state, state, "\(x)")
+        }
+        columns.split.view.onEmit?("release", [])
+        XCTAssertEqual(columns.split.handleFrame.midX, 400)
+    }
+
+    private func narrow(_ panel: Pane) -> LoomSplit {
+        let split = LoomSplit(frame: CGRect(x: 0, y: 0, width: 700, height: 300))
+        split.setProportion(LoomSplitProportion(min: 650, max: 1250), state: .dual)
+        split.insert(pane: panel, proportion: LoomSplitProportion(min: 90, max: 90), at: 0)
+        split.setFixed(pane: panel, fixed: true)
+        split.layout()
+        return split
+    }
+
+    private func checkFixed(_ split: LoomSplit, _ panels: Int, line: UInt = #line) {
+        XCTAssertEqual(split.fixedPaneCount, panels, line: line)
+        XCTAssertEqual(split.fixedLeadingWidth, CGFloat(90 * panels), line: line)
+        split.layout()
+        XCTAssertEqual(split.state, panels == 0 ? .dual : .minimisize, line: line)
+    }
+
+    func testAReleasedFixedPanelGivesItsWidthBackInTheNextLayout() {
+        var panel: Pane? = Pane()
+        weak var released = panel
+        let split = narrow(panel!)
+        checkFixed(split, 1)
+        panel = nil
+        XCTAssertNil(released)
+        checkFixed(split, 0)
+    }
+
+    func testAPanelStaysFixedWhenItIsRemovedAndComesBack() {
+        let panel = Pane(), split = narrow(panel), comeBack = {
+            split.remove(pane: panel)
+            self.checkFixed(split, 0)
+            split.insert(pane: panel, proportion: LoomSplitProportion(min: 90, max: 90), at: 0)
+        }
+        comeBack()
+        checkFixed(split, 1)
+        split.remove(pane: panel)
+        split.setFixed(pane: panel, fixed: false)
+        split.insert(pane: panel, proportion: LoomSplitProportion(min: 90, max: 90), at: 0)
+        checkFixed(split, 0)
+        split.setSidebarAccessory(pane: panel, side: .leading, width: 90, collapsedWidth: 40)
+        split.layout()
+        XCTAssertEqual(split.fixedLeadingWidth, 40)
+        comeBack()
+        checkFixed(split, 1)
+    }
+
     func testOnlyTheDividerShowsAResizePointer() {
-        let split = Columns(width: 1000).split
+        let columns = Columns(width: 1000), split = columns.split
         XCTAssertTrue(split.isHandleActive && split.inHandle(CGPoint(x: 300, y: 100)))
         XCTAssertFalse(split.inHandle(CGPoint(x: 500, y: 100)))
+        for (side, folds, x, cursor) in [(.leading, true, 90, "resizeRight"), (.trailing, true, 910, "resizeLeft"), (.trailing, false, 700, "resizeRight")] as [(LoomSplitSidebarSide, Bool, CGFloat, LoomSplitCursor)] {
+            split.sidebarSide = side
+            folds ? split.needMinimisize() : split.needFullsize()
+            split.layout()
+            XCTAssertEqual(split.hoverCursor(at: CGPoint(x: x, y: 100)), cursor, "\(side) \(folds)")
+        }
+        columns.cursors = ["first", "second"]
+        XCTAssertEqual(split.hoverCursor(at: CGPoint(x: 700, y: 100)), "second", "the app chooses first and is asked once")
+        XCTAssertEqual(columns.cursors, ["first"])
+    }
+
+    func testThePageNamesItsPanesFromFrontToBack() {
+        let split = LoomSplit(frame: CGRect(x: 0, y: 0, width: 1000, height: 300)), list = Pane(), chat = Pane(), info = Pane()
+        func add(_ pane: Pane) { split.add(pane: pane, proportion: LoomSplitProportion(min: 100, max: 100)) }
+        add(list)
+        add(Pane())
+        add(chat)
+        for (side, shows) in [(nil, false), (info, true)] as [(Pane?, Bool)] {
+            split.setTrailing(pane: side, width: 300, minimumLeadingWidth: 380)
+            split.layout()
+            XCTAssertEqual(split.view.runtime.value(of: "view"), .record([
+                "panes": .list([.record(["slot": .string("pane:1"), "z": .int(0)]), .record(["slot": .string("pane:3"), "z": .int(-2)])]),
+                "handle": .null, "backdrop": .null, "trailing": .bool(shows)]))
+        }
+    }
+
+    func testThePageNamesTheWallpaperOnlyWhenThereIsOneAndEveryChangeOfIt() {
+        let columns = Columns(width: 1000), split = columns.split
+        func shows(_ phase: Int?, _ inverts: Bool = false, line: UInt = #line) {
+            XCTAssertEqual(split.view.runtime.value(of: "wallpaper"), phase.map { .record(["phase": .int($0), "invert": .bool(inverts)]) } ?? .null, line: line)
+            XCTAssertEqual(split.view.element(id: "wallpaper") != nil, phase != nil, line: line)
+        }
+        split.wallpaperPhase = 3
+        shows(nil)
+        for color in [0x0E1621, 0xFFFFFF] as [UInt32] {
+            columns.chat.layouts = 0
+            split.wallpaper = .color(LoomTheme.rgb(color))
+            XCTAssertEqual(split.view.theme.wallpaper, .color(LoomTheme.rgb(color)))
+            XCTAssertGreaterThan(columns.chat.layouts, 0, "another wallpaper renders again")
+            shows(3)
+        }
+        split.wallpaperInverted = true
+        shows(3, true)
+        split.wallpaperPhase = 4
+        shows(4, true)
+        split.wallpaper = nil
+        shows(nil)
+    }
+
+    func testAMotionWaitsForThePendingLayout() {
+        let columns = Columns(width: 1400), split = columns.split
+        split.clockNow = { columns.time }
+        split.setTrailing(pane: Pane(), width: 320, minimumLeadingWidth: 380, animated: true)
+        split.layout()
+        split.needsLayout = true
+        columns.time = 9
+        split.stepAnimations()
+        XCTAssertEqual(columns.chat.slot.1, 0)
+        XCTAssertTrue(split.needsLayout)
+        split.layout()
+        XCTAssertEqual(columns.chat.slot.1, 320)
     }
 
     func testTheSideOfTheListFollowsTheReadingDirection() {
@@ -213,6 +335,32 @@ final class SplitHostTests: XCTestCase {
         XCTAssertEqual(columns.chat.slot.1, 0)
         XCTAssertNil(info.splitPaneView.superview)
         XCTAssertEqual(info.events, ["shown", "hidden"])
+    }
+
+    func testASidePanelInTheChatPageKeepsToItsEdgeAtEveryWidthOfTheWindow() {
+        let columns = Columns(width: 1400), panel = Pane()
+        (columns.chat.splitPaneView.autoresizesSubviews, columns.page.autoresizingMask) = (true, [.width, .height])
+        columns.split.setTrailing(pane: panel, width: 320, minimumLeadingWidth: 380, owner: columns)
+        for width in [1400, 1250, 1530, 1450, 900, 1530] as [CGFloat] {
+            columns.split.setFrameSize(CGSize(width: width, height: 300))
+            columns.split.layoutSubtreeIfNeeded()
+            XCTAssertEqual(columns.page.frame.width, width)
+            XCTAssertEqual(panel.splitPaneView.superview?.frame, width == 900 ? nil : CGRect(x: width - 320, y: 0, width: 320, height: 300), "\(width)")
+        }
+    }
+
+    func testAReplacedSidePanelIsGoneAndTheNewOneFillsItsPlace() {
+        let columns = Columns(width: 1400), first = Pane(), second = Pane()
+        for (pane, width) in [(first, 320), (second, 400)] as [(Pane, CGFloat)] {
+            columns.split.setTrailing(pane: pane, width: width, minimumLeadingWidth: 380)
+            columns.split.layout()
+        }
+        XCTAssertNil(first.splitPaneView.superview)
+        XCTAssertEqual(first.events, ["shown", "hidden"])
+        columns.split.setTrailing(pane: second, width: 360, minimumLeadingWidth: 380)
+        columns.split.layout()
+        XCTAssertEqual(second.splitPaneView.superview?.frame, CGRect(x: 1040, y: 0, width: 360, height: 300))
+        XCTAssertEqual(second.splitPaneView.frame, CGRect(x: 0, y: 0, width: 360, height: 300))
     }
 
     func testSidePanelSearchKeepsTheKeyboardWhenOnlyThePanelStopsFitting() throws {
@@ -339,6 +487,14 @@ final class SplitHostTests: XCTestCase {
         split.isHidden = false
         XCTAssertFalse(split.view.isHidden)
         XCTAssertTrue(split.animationsVisible)
+        let alone = LoomSplit(frame: split.bounds), assumed = LoomFrameClock.assumeVisible
+        defer { LoomFrameClock.assumeVisible = assumed }
+        LoomFrameClock.assumeVisible = true
+        XCTAssertFalse(alone.animationsVisible, "a split without a window is never shown")
+        split.isHidden = true
+        XCTAssertTrue(split.animationsVisible)
+        alone.clockNow = { 0 }
+        XCTAssertTrue(alone.animationsVisible)
     }
 
     func testSectionsHostsPagesMountsAndReplacesContent() {

@@ -29,7 +29,7 @@ pub(crate) fn to_int(value: f64) -> Result<i64, Error> {
     if (-LIMIT..LIMIT).contains(&value) { Ok(value as i64) } else { Err(Error::OutOfRange) }
 }
 
-fn fixed(value: f64, digits: usize) -> String {
+pub fn fixed(value: f64, digits: usize) -> String {
     if value.is_nan() { not_a_number(value).into() } else { format!("{value:.digits$}") }
 }
 
@@ -52,20 +52,49 @@ fn trimmed(value: f64, digits: usize) -> String {
     text
 }
 
-fn grouped(value: i64) -> String {
-    use std::fmt::Write;
-    if value.unsigned_abs() < 1_000 {
-        return value.to_string();
+fn hundredths(value: f64) -> String {
+    let bits = value.to_bits();
+    let shift = 1075 - ((bits >> 52) & 0x7ff);
+    let rounded = if shift < 64 {
+        let product = (bits & ((1 << 52) - 1) | 1 << 52) * 100;
+        let integer = product >> shift;
+        let rest = product & ((1 << shift) - 1);
+        let half = 1 << (shift - 1);
+        integer + u64::from(rest > half || rest == half && integer & 1 != 0)
+    } else {
+        0
+    };
+    let mut number = rounded / 100;
+    let fraction = (rounded % 100) as u8;
+    let mut digits = [0u8; 25];
+    let mut at = digits.len();
+    if fraction > 0 {
+        if fraction % 10 != 0 {
+            at -= 1;
+            digits[at] = b'0' + fraction % 10;
+        }
+        at -= 2;
+        digits[at] = b'.';
+        digits[at + 1] = b'0' + fraction / 10;
     }
-    let mut text = String::with_capacity(26);
-    write!(text, "{value}").unwrap();
-    let mut end = text.len();
-    let sign = usize::from(value < 0);
-    while end > sign + 3 {
-        end -= 3;
-        text.insert(end, ' ');
+    let mut group = 0;
+    loop {
+        if group == 3 {
+            at -= 1;
+            digits[at] = b' ';
+            group = 0;
+        }
+        at -= 1;
+        digits[at] = b'0' + (number % 10) as u8;
+        number /= 10;
+        group += 1;
+        if number == 0 { break }
     }
-    text
+    if value.is_sign_negative() && value.abs() >= 1e-6 {
+        at -= 1;
+        digits[at] = b'-';
+    }
+    String::from_utf8(digits[at..].to_vec()).unwrap()
 }
 
 pub fn scale_number(value: f64) -> String {
@@ -91,22 +120,27 @@ pub fn detail_number(value: f64) -> String {
     if !value.is_finite() {
         return "0".into();
     }
-    if (value - value.round()).abs() < 1e-6 && value.abs() < 9e15 {
-        return grouped(value.round() as i64);
+    if value.abs() < 4_503_599_627_370_496.0 {
+        return hundredths(value);
     }
-    let text = trimmed(value, 2);
-    if !(999.0..9e15).contains(&value.abs()) {
-        return text;
+    if value.abs() >= 9e15 {
+        return trimmed(value, 2);
     }
-    let whole = text.find('.').unwrap_or(text.len());
-    text[..whole].parse().map_or_else(|_| text.clone(), |integer| grouped(integer) + &text[whole..])
+    let mut text = (value as i64).to_string();
+    let sign = usize::from(value < 0.0);
+    let mut end = text.len();
+    while end > sign + 3 {
+        end -= 3;
+        text.insert(end, ' ');
+    }
+    text
 }
 
 pub fn currency_detail(value: f64, currency: &str) -> String {
     if currency == "TON" { trimmed(value / 1_000_000_000.0, 9) } else { detail_number(value) }
 }
 
-pub(crate) fn usd_amount(converted: f64) -> String {
+pub fn usd_amount(converted: f64) -> String {
     format!("~${}", fixed(converted, if converted.abs() > 1.0 { 1 } else { 3 }))
 }
 
@@ -115,4 +149,20 @@ pub fn usd(value: f64, currency: &str, rate: f64) -> String {
         return String::new();
     }
     usd_amount(if currency == "TON" { value / 1_000_000_000.0 } else { value } * rate)
+}
+
+#[cfg(test)]
+mod detail_tests {
+    use super::{detail_number, trimmed};
+
+    #[test]
+    fn rounded_grouping_agrees_with_fixed_point() {
+        for magnitude in [0.001, 0.125, 1., 999., 1024., 9e5, 1e11, 1e13, 1e15] {
+            for i in -1100..1101 {
+                let value = magnitude * i as f64 / 8.;
+                let expected = if value.abs() < 1e-6 { "0".into() } else { trimmed(value, 2) };
+                assert_eq!(detail_number(value).replace(' ', ""), expected, "{value}");
+            }
+        }
+    }
 }

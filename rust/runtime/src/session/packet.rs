@@ -471,6 +471,18 @@ pub fn unpacked<T>(bytes: &[u8], max_values: usize, work: impl FnOnce(Input<'_>)
     .read(body, work)
 }
 
+pub fn value<T>(
+    bytes: &[u8],
+    read: impl FnOnce(crate::values::Values<'_>, crate::model::Value) -> T,
+) -> Option<T> {
+    page(bytes, |input| {
+        let constants = crate::binary::Constants::default();
+        let mut arena = crate::values::Arena::default();
+        let value = input.value(&constants, &mut arena).ok()?;
+        Some(read(crate::values::Values { constants: &constants, arena: &arena }, value))
+    })?
+}
+
 pub fn page<T>(bytes: &[u8], work: impl FnOnce(Input<'_>) -> T) -> Option<T> {
     if bytes.len() > 16 << 20 {
         return None;

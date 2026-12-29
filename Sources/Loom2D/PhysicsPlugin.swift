@@ -477,7 +477,6 @@ final class P2MetalParticleRenderer: P2ParticleRenderer {
                               height: min(16_384, max(1, floor(size.height * s))))
         if metalLayer.contentsScale != s { metalLayer.contentsScale = s }
         if metalLayer.drawableSize != drawable { metalLayer.drawableSize = drawable }
-        let n = particles.count
         guard inFlight.wait(timeout: .now()) == .success else { return }
         let waitStart = DispatchTime.now().uptimeNanoseconds
         let next = metalLayer.nextDrawable()
@@ -491,8 +490,9 @@ final class P2MetalParticleRenderer: P2ParticleRenderer {
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
         pass.colorAttachments[0].storeAction = .store
-        let instances = (0..<n).map(particles.instance)
-        if n > 0, let buffer = shared.device.makeBuffer(bytes: instances, length: n * MemoryLayout<P2ParticleInstance>.stride, options: .storageModeShared),
+        let instances = particles.instances()
+        let n = instances.count
+        if n > 0, let buffer = shared.device.makeBuffer(bytes: instances, length: n * MemoryLayout.size(ofValue: instances[0]), options: .storageModeShared),
            let encoder = commands.makeRenderCommandEncoder(descriptor: pass) {
             var viewport = SIMD2<Float>(Float(size.width), Float(size.height))
             encoder.setRenderPipelineState(shared.pipeline)
@@ -526,7 +526,8 @@ final class P2LayerParticleRenderer: P2ParticleRenderer {
     }
 
     func draw(_ particles: P2Particles, size: CGSize, scale: CGFloat) {
-        let n = min(particles.count, P2LayerParticleRenderer.maxLayers)
+        let instances = particles.instances(limit: P2LayerParticleRenderer.maxLayers)
+        let n = instances.count
         while pool.count < n {
             let l = CALayer()
             l.actions = ["position": NSNull(), "bounds": NSNull(), "transform": NSNull(), "backgroundColor": NSNull(), "opacity": NSNull(), "hidden": NSNull()]
@@ -539,13 +540,13 @@ final class P2LayerParticleRenderer: P2ParticleRenderer {
                 l.isHidden = true
                 continue
             }
-            let p = particles.instance(i)
+            let p = instances[i]
             let hw = CGFloat(hypot(p.axx, p.axy)), hh = CGFloat(hypot(p.ayx, p.ayy))
             l.isHidden = false
             l.bounds = CGRect(x: 0, y: 0, width: hw * 2, height: max(hh * 2, 0.5))
             l.position = CGPoint(x: CGFloat(p.px), y: CGFloat(p.py))
             l.transform = CATransform3DMakeRotation(CGFloat(atan2(p.axy, p.axx)), 0, 0, 1)
-            l.cornerRadius = particles.shape[i] == 1 ? hw : 0
+            l.cornerRadius = p.shape == 1 ? hw : 0
             if pool[i].shownColor != p.color {
                 let a = CGFloat(p.color >> 24) / 255
                 let scale: CGFloat = a > 0 ? 1 / (a * 255) : 0

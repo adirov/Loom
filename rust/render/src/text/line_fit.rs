@@ -187,6 +187,74 @@ pub struct Fit {
     pub check_tabs: bool,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Reading {
+    pub end: isize,
+    pub level: isize,
+    pub paragraph: isize,
+}
+
+impl Reading {
+    pub fn unchanged(now: &[Self], earlier: &[Self]) -> isize {
+        let whole = [Self { end: isize::MAX, level: 0, paragraph: 0 }];
+        let now = if now.is_empty() { &whole } else { now };
+        let earlier = if earlier.is_empty() { &whole } else { earlier };
+        let mut length = 0;
+        for (part, old) in now.iter().zip(earlier) {
+            if part.level != old.level || part.paragraph != old.paragraph { break }
+            length = part.end.min(old.end);
+            if part.end != old.end { break }
+        }
+        length
+    }
+
+    pub fn right_to_left(parts: &[Self], at: isize) -> bool {
+        parts.get(parts.partition_point(|p| p.end <= at)).is_some_and(|p| p.paragraph == 1)
+    }
+
+    pub fn levels(parts: &[Self], clusters: &[Shaped], levels: &mut [isize]) -> bool {
+        let Some(first) = clusters.first() else { return levels.is_empty() };
+        let mut part = parts.partition_point(|p| p.end <= first.location);
+        for (level, cluster) in levels.iter_mut().zip(clusters) {
+            while let Some(entry) = parts.get(part) {
+                if entry.end > cluster.location { break }
+                part += 1;
+            }
+            let Some(entry) = parts.get(part) else { return false };
+            *level = entry.level;
+        }
+        levels.len() == clusters.len()
+    }
+}
+
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+pub struct LineRange {
+    pub first: usize,
+    pub end: usize,
+    pub length: isize,
+    pub check_tabs: bool,
+}
+
+pub fn index_at(cs: &[Shaped], location: isize) -> usize {
+    cs.partition_point(|c| c.location.saturating_add(c.length) <= location)
+}
+
+pub fn line_range(cs: &[Shaped], parts: &[Reading], length: isize, start: isize, width: f64, wrap: bool) -> LineRange {
+    if start >= length || wrap && !(width > 0.) {
+        return LineRange::default();
+    }
+    let first = index_at(cs, start);
+    if first >= cs.len() {
+        return LineRange { length: if wrap { length.saturating_sub(start) } else { 0 }, ..Default::default() };
+    }
+    let Fit { end, check_tabs } = fit(cs, first, width, Reading::right_to_left(parts, start), wrap);
+    let cluster = cs[end.max(first + 1) - 1];
+    let length = cluster.location.saturating_add(cluster.length).saturating_sub(start);
+    LineRange { first, end, length, check_tabs }
+}
+
 fn scan<C: Cluster, const CONTIGUOUS: bool>(cs: &[C], start: usize, width: f64, rtl: bool, wrap: bool) -> Fit {
     let mut cursor = Cursor::default();
     let mut last_break = start;
@@ -327,6 +395,21 @@ pub fn widths(cs: &[Shaped], mut end: usize, ends: &[isize], width: f64) -> Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reading_runs_keep_utf16_boundaries_and_unshaped_tails() {
+        let parts = [Reading { end: 2, level: 0, paragraph: 0 }, Reading { end: 3, level: 1, paragraph: 1 }];
+        let cs = shaped("😀א", None);
+        let mut levels = [0; 2];
+        assert!(Reading::levels(&parts, &cs, &mut levels));
+        assert_eq!(levels, [0, 1]);
+        assert!(Reading::right_to_left(&parts, 2));
+        assert_eq!(Reading::unchanged(&parts, &[]), 2);
+        assert_eq!(line_range(&cs, &parts, 3, 0, 10., true).length, 2);
+        assert_eq!(line_range(&cs, &parts, 7, 3, 10., true).length, 4);
+        assert_eq!(line_range(&cs, &parts, 7, 3, 10., false).length, 0);
+        assert_eq!(line_range(&[], &[], 4, 1, 10., true).length, 3);
+    }
 
     fn shaped(text: &str, breaks: Option<&[isize]>) -> Vec<Shaped> {
         let units: Vec<_> = text.encode_utf16().collect();

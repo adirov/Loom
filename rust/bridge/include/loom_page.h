@@ -18,8 +18,12 @@ LoomBridgeAnswer loom_expression_reads(uint64_t execution, const uint8_t *_Nonnu
 bool loom_document_valid_name(const char *_Nonnull name, size_t count, size_t limit, bool dotted);
 int64_t loom_document_validate(const int32_t *_Nonnull input, size_t count, int32_t root, size_t limit);
 uint32_t loom_document_branches(const int32_t *_Nonnull input, size_t count, uint8_t *_Nonnull output, size_t capacity);
+uint32_t loom_document_secrets(const int32_t *_Nonnull input, size_t count, uint8_t *_Nonnull output, size_t capacity);
+size_t loom_list_patch_limit(size_t old_count, size_t new_count);
 uint32_t loom_list_subsequence(const intptr_t *_Nonnull input, size_t count, intptr_t *_Nonnull output, size_t capacity);
 uint32_t loom_list_placements(const intptr_t *_Nonnull removed, size_t count, const intptr_t *_Nonnull pairs, size_t length, intptr_t *_Nonnull output, size_t capacity);
+double loom_style_extent(const char *_Nonnull text, size_t length, bool percent);
+double loom_style_coordinate(double value, bool length);
 uint8_t loom_style_direction(const char *_Nonnull name, size_t length);
 uint8_t loom_style_text_alignment(const char *_Nonnull name, size_t length);
 uint8_t loom_style_elastic(const char *_Nonnull name, size_t length);

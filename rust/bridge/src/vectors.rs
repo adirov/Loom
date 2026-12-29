@@ -11,6 +11,73 @@ use loom_vectors::{
     vector_effect::{VectorEffect, VectorEffectBudget, VectorShadow},
 };
 
+use loom_render::stroke::{Stroke, StrokeOutlines, Trim};
+use std::sync::Mutex;
+
+#[repr(C)]
+pub struct StrokePart {
+    verb: usize,
+    count: usize,
+    point: usize,
+    start: f64,
+    end: f64,
+    phase: f64,
+    scale: f64,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct StrokeSize {
+    verbs: usize,
+    points: usize,
+    cached: usize,
+    complete: bool,
+}
+
+#[derive(Default)]
+struct Tracer {
+    outlines: StrokeOutlines,
+    path: Stroke,
+}
+
+pub(crate) fn new_tracer() -> LoomBridgeAnswer {
+    keep(|_| StrokeOutlines::CAPACITY, || Some(Mutex::new(Tracer::default())))
+}
+
+pub(crate) fn stroke_box(id: u64, frame: loom_render::Frame, inset: f64, corners: [f64; 4], verbs: &mut [u8], points: &mut [f32]) -> Option<usize> {
+    let tracer = find::<Mutex<Tracer>>(id)?;
+    let path = &mut tracer.lock().ok()?.path;
+    path.verbs.clear();
+    path.points.clear();
+    loom_render::border::stroke_contour(path, frame, corners, inset);
+    verbs.get_mut(..path.verbs.len())?.copy_from_slice(&path.verbs);
+    points.get_mut(..path.points.len())?.copy_from_slice(&path.points);
+    Some(path.verbs.len())
+}
+
+pub(crate) fn trace(
+    id: u64,
+    part: StrokePart,
+    verbs: &[u8],
+    points: &[f32],
+    dash: &[f64],
+    commands: &mut [u8],
+    coordinates: &mut [f32],
+) -> Option<StrokeSize> {
+    let verbs = verbs.get(part.verb..)?.get(..part.count)?;
+    let points = points.get(part.point..)?;
+    let trim = Trim { start: part.start, end: part.end, phase: part.phase, scale: part.scale, dash };
+    let tracer = find::<Mutex<Tracer>>(id)?;
+    let Tracer { outlines, path } = &mut *tracer.lock().ok()?;
+    let complete = outlines.trace_part(verbs, points, trim, path).ok()?;
+    let (v, p) = (path.verbs.len(), path.points.len());
+    if let (Some(verbs), Some(points)) = (commands.get_mut(..v), coordinates.get_mut(..p)) {
+        verbs.copy_from_slice(&path.verbs);
+        points.copy_from_slice(&path.points);
+    }
+    Some(StrokeSize { verbs: v, points: p, cached: outlines.count(), complete })
+}
+
 pub(crate) fn effect(source: &[u8], numbers: &[f64], output: &mut [u8]) -> bool {
     let Some(([width, height, a, b, c, d, blur, kind], shadows)) = numbers.split_first_chunk()
     else {

@@ -444,6 +444,9 @@ impl Painter<'_> {
         let pictures = |image: &mut PictureLayer, range: std::ops::Range<usize>, clip| {
             for at in range {
                 let mut picture = images[at].transformed(self.moved);
+                if picture.handle == 0 && picture.tint.is_none() {
+                    continue;
+                }
                 if !picture.valid() {
                     return Err(Error::Geometry.into());
                 }

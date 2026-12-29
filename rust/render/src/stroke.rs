@@ -74,9 +74,14 @@ struct Segment {
 }
 
 struct CurveCuts {
-    halves: [f64; 64],
+    halves: Vec<f64>,
     recent: [[f64; 2]; 32],
     next: usize,
+}
+
+impl CurveCuts {
+    const INITIAL: usize = 64;
+    const REFINED: usize = 512;
 }
 
 impl Segment {
@@ -92,7 +97,7 @@ impl Segment {
         }
         let index = *self.cuts.get_or_insert_with(|| {
             cache.push(CurveCuts {
-                halves: [-1.; 64],
+                halves: vec![-1.; CurveCuts::INITIAL],
                 recent: [[0.; 2]; 32],
                 next: 0,
             });
@@ -127,8 +132,8 @@ impl Segment {
             }
         }
         let result = t + step / 2.;
-        cuts.recent[cuts.next] = [distance, result];
-        cuts.next = (cuts.next + 1) % cuts.recent.len();
+        cuts.recent[cuts.next % cuts.recent.len()] = [distance, result];
+        cuts.next = cuts.next.wrapping_add(1);
         result
     }
 }
@@ -140,6 +145,14 @@ pub struct Trim<'a> {
     pub dash: &'a [f64],
     pub phase: f64,
     pub scale: f64,
+}
+
+impl Trim<'_> {
+    pub fn is_shifted(self) -> bool {
+        self.dash.len() <= 32
+            && self.dash.iter().all(|d| d.is_finite() && *d >= 0.)
+            && Dash::shifted(self).is_some()
+    }
 }
 
 impl Default for Trim<'_> {
@@ -391,6 +404,8 @@ impl Outline {
 #[derive(Default)]
 pub struct StrokeOutlines {
     known: HashMap<u64, Outline>,
+    last: Option<u64>,
+    refined: usize,
     cost: usize,
     verbs: usize,
 }
@@ -401,6 +416,7 @@ thread_local! {
 
 impl StrokeOutlines {
     pub const CAPACITY: usize = 4096;
+    const REFINED_LIMIT: usize = 64;
     pub fn with_cached<R>(f: impl FnOnce(&mut Self) -> R) -> R {
         CACHED_OUTLINES.with(|cell| {
             if let Ok(mut cache) = cell.try_borrow_mut() {
@@ -418,6 +434,27 @@ impl StrokeOutlines {
         &mut self,
         verbs: &[u8],
         points: &[f32],
+        trim: Trim<'_>,
+        out: &mut Stroke,
+    ) -> Result<bool, Error> {
+        self.trace_path(verbs, points, false, trim, out)
+    }
+
+    pub fn trace_part(
+        &mut self,
+        verbs: &[u8],
+        points: &[f32],
+        trim: Trim<'_>,
+        out: &mut Stroke,
+    ) -> Result<bool, Error> {
+        self.trace_path(verbs, points, true, trim, out)
+    }
+
+    fn trace_path(
+        &mut self,
+        verbs: &[u8],
+        points: &[f32],
+        trailing_points: bool,
         mut trim: Trim<'_>,
         out: &mut Stroke,
     ) -> Result<bool, Error> {
@@ -427,10 +464,20 @@ impl StrokeOutlines {
         if verbs.len() > 1 << 16 || trim.dash.len() > 32 {
             return Err(Error::Limit);
         }
-        if coordinate_count(verbs)? != points.len() {
+        let cached = self.last.and_then(|key| {
+            let last = self.known.get(&key)?;
+            let len = last.points.len();
+            (verbs == last.verbs && points.get(..len)? == last.points).then_some((key, len))
+        });
+        let n = match cached {
+            Some((_, len)) => len,
+            None => coordinate_count(verbs)?,
+        };
+        if !trailing_points && n != points.len() {
             return Err(Error::Index);
         }
-        if !points.iter().all(|p| p.is_finite())
+        let points = points.get(..n).ok_or(Error::Index)?;
+        if cached.is_none() && !points.iter().all(|p| p.is_finite())
             || !trim.dash.iter().all(|d| d.is_finite() && *d >= 0.)
             || ![trim.start, trim.end, trim.phase, trim.scale]
                 .iter()
@@ -449,36 +496,40 @@ impl StrokeOutlines {
             out.verbs.extend_from_slice(verbs);
             out.points.extend_from_slice(points);
         } else {
-            let mut h = self.known.hasher().build_hasher();
-            h.write(verbs);
-            for &p in points {
-                h.write_u32(p.to_bits())
-            }
-            let key = h.finish();
+            let key = cached.map(|(key, _)| key).unwrap_or_else(|| {
+                let mut h = self.known.hasher().build_hasher();
+                h.write(verbs);
+                for &p in points {
+                    h.write_u32(p.to_bits())
+                }
+                h.finish()
+            });
+            self.last = Some(key);
             let mut temporary;
-            let outline = if let Some(saved) = self
+            let (outline, kept) = if let Some(saved) = self
                 .known
                 .get_mut(&key)
-                .filter(|s| s.verbs == verbs && s.points == points)
+                .filter(|s| cached.is_some() || s.verbs == verbs && s.points == points)
             {
-                saved
+                (saved, true)
             } else {
                 temporary = Outline::new(verbs, points);
                 let room = temporary.segments.len() + 1;
                 if room > Self::CAPACITY || verbs.len() > Self::CAPACITY * 4 {
-                    &mut temporary
+                    (&mut temporary, false)
                 } else {
                     if self.cost + room > Self::CAPACITY
                         || self.verbs + verbs.len() > Self::CAPACITY * 4
                     {
                         self.known.clear();
                         self.cost = 0;
+                        self.refined = 0;
                         self.verbs = 0;
                     }
                     self.cost += room;
                     self.verbs += verbs.len();
                     self.known.insert(key, temporary);
-                    self.known.get_mut(&key).unwrap()
+                    (self.known.get_mut(&key).unwrap(), true)
                 }
             };
             complete = outline.emit(out, trim, shifted);
@@ -487,6 +538,16 @@ impl StrokeOutlines {
                 out.verbs.clear();
                 out.points.clear();
                 outline.emit(out, trim, None);
+            } else if kept && shifted.is_some() {
+                for cuts in &mut outline.cuts {
+                    if self.refined >= Self::REFINED_LIMIT {
+                        break;
+                    }
+                    if cuts.next >= cuts.recent.len() && cuts.halves.len() == CurveCuts::INITIAL {
+                        cuts.halves.resize(CurveCuts::REFINED, -1.);
+                        self.refined += 1;
+                    }
+                }
             }
         }
         if shifted.is_none() {
@@ -511,4 +572,27 @@ fn repeated_cuts_do_not_measure_the_curve_again() {
     assert!(MEASUREMENTS.replace(0) > 0);
     draw();
     assert_eq!(MEASUREMENTS.get(), 0);
+}
+
+#[test]
+fn dense_curves_reuse_distances_with_a_bounded_budget() {
+    let mut outlines = StrokeOutlines::default();
+    let mut path = Stroke::default();
+    let trim = Trim { dash: &[1.], phase: 0.5, ..Default::default() };
+    let points = [0., 0., 0., 100., 100., 100., 100., 0.];
+    let mut draw = |points: &[f32]| {
+        assert!(outlines.trace(&[0, 3], points, trim, &mut path).unwrap());
+        std::mem::take(&mut path.points)
+    };
+    MEASUREMENTS.set(0);
+    let first = draw(&points);
+    let cold = MEASUREMENTS.replace(0);
+    assert_eq!(first, draw(&points));
+    assert!(MEASUREMENTS.replace(0) < cold);
+    for i in 1..=StrokeOutlines::REFINED_LIMIT {
+        let mut next = points;
+        next[0] = i as f32;
+        draw(&next);
+    }
+    assert_eq!(outlines.refined, StrokeOutlines::REFINED_LIMIT);
 }

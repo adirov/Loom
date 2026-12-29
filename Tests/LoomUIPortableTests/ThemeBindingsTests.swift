@@ -13,11 +13,10 @@ final class ThemeBindingsTests: XCTestCase {
 
     private let bindings = LoomThemeBindings<Layer>()
 
-    private func element(_ kind: NodeKind, _ children: [Element] = [], hidden: Bool = false) -> Element {
+    private func element(_ kind: NodeKind, _ children: [Element] = []) -> Element {
         let element = Element(node: 0, kind: kind)
         element.children = children
         for child in children { child.parent = element }
-        element.updateStyle { $0.hidden = hidden }
         element.dirty = []
         return element
     }
@@ -115,41 +114,5 @@ final class ThemeBindingsTests: XCTestCase {
         for color in [accent, .themed(red, red), .shade(red, 0.2), .alpha(accent, 0.5), .fixed(accent, 0.2), .mix(red, accent, 0.5), .mixColors(accent, red, 0.5), .mixHSB(red, accent, 0.5)] {
             XCTAssertFalse(color.isLiteral, "\(color)")
         }
-    }
-
-    func testATextThatCannotTakeTheNewColorsIsLaidOutAgain() {
-        let text = element(.text), page = element(.vstack, [text]), shape = element(.rect)
-        page.needsLayout = false
-        page.subtreeNeedsLayout = false
-        XCTAssertTrue(LoomThemedText.keepsLines(text) { _ in true })
-        XCTAssertFalse(page.subtreeNeedsLayout)
-        XCTAssertEqual(text.dirty, [])
-        XCTAssertFalse(LoomThemedText.keepsLines(text) { _ in false })
-        XCTAssertTrue(page.subtreeNeedsLayout)
-        XCTAssertEqual(text.dirty, .layout)
-        XCTAssertTrue(LoomThemedText.keepsLines(shape) { _ in
-            XCTFail("only texts have lines")
-            return false
-        })
-    }
-
-    func testAFlatPictureAsksEveryShownTextInIt() {
-        let first = element(.text), last = element(.text), nested = element(.hstack, [element(.rect), last]), hidden = element(.text, hidden: true)
-        let below = element(.text), row = element(.hstack, [first, hidden, element(.vstack, [below], hidden: true), nested])
-        var asked: [Element] = []
-        func keepsLines(except stuck: Element?) -> Bool {
-            asked = []
-            return LoomThemedText.keepsAllLines(in: row) { text in
-                asked.append(text)
-                return text !== stuck
-            }
-        }
-        XCTAssertTrue(keepsLines(except: nil))
-        XCTAssertTrue(keepsLines(except: hidden))
-        XCTAssertFalse(keepsLines(except: first))
-        XCTAssertTrue(asked.elementsEqual([first, last], by: ===), "a later text is asked too")
-        XCTAssertEqual([first, last, hidden, below].map(\.dirty), [.layout, [], [], []])
-        XCTAssertFalse(keepsLines(except: last))
-        XCTAssertEqual(last.dirty, .layout)
     }
 }

@@ -62,14 +62,12 @@ impl<'a> Mocks<'a> {
         let script = self.scripts.get(name).copied()?;
         if let Some(sequence) = field(script, "sequence") {
             let cursor = trace.cursors.entry(name.to_owned()).or_default();
-            let entry = if let Input::List(items) = sequence {
-                items.get(*cursor)
-            } else {
-                None
+            let items = match sequence {
+                Input::List(items) => items,
+                _ => &[],
             };
-            if entry.is_some() {
-                *cursor += 1
-            } else {
+            let entry = super::deliveries::select(cursor, items.len(), false).and_then(|i| items.get(i));
+            if entry.is_none() {
                 let message = format!("{name}: mock responses exhausted at call {}", *cursor + 1);
                 trace.failure.get_or_insert(message);
             }

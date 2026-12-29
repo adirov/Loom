@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 use crate::{FAILED_ANSWER, LoomBridgeAnswer, bytes, find, keep, with};
+use loom_code_editor::preview::DevicePreset;
 use loom_code_editor::{BracketSearch, CodeBuffer, CodeChange, CodeLayout, CodeMatches, CodeTyping, Move, NsRange, Point, Syntax};
 use std::{
     any::Any,
@@ -79,6 +80,34 @@ pub struct Brackets {
     at: usize,
     depth: usize,
     step: u8,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Device {
+    width: f64,
+    height: f64,
+    style: u8,
+    sized: bool,
+}
+
+pub fn preset(index: u8) -> DevicePreset {
+    DevicePreset::ALL
+        .get(usize::from(index))
+        .copied()
+        .unwrap_or(DevicePreset::Fit)
+}
+
+pub fn device(index: u8) -> Device {
+    let preset = preset(index);
+    let size = preset.size();
+    let bounds = size.unwrap_or_default();
+    Device {
+        width: bounds.width,
+        height: bounds.height,
+        style: preset.frame_style() as u8,
+        sized: size.is_some(),
+    }
 }
 
 #[derive(Clone)]
@@ -380,6 +409,32 @@ pub fn string(id: u64, start: usize, end: usize, output: &mut [u8]) -> usize {
     on(id, |layout: &mut CodeLayout| copy_out(layout.string(start..end).bytes(), output))
 }
 
+fn scan(mut output: &mut [u8], names: impl Iterator<Item = (u8, String)>) -> bool {
+    use std::io::Write;
+    for (kind, name) in names {
+        let Ok(length) = u32::try_from(name.len()) else { return false };
+        if output.write_all(&[kind]).is_err() || output.write_all(&length.to_le_bytes()).is_err() || output.write_all(name.as_bytes()).is_err() {
+            return false;
+        }
+    }
+    output.write_all(&[0]).is_ok()
+}
+
+pub fn colors(limit: u64, input: &[u8], output: &mut [u8]) -> bool {
+    use loom_code_editor::{InlineColor, color_tokens};
+    let Ok(text) = str::from_utf8(input) else { return false };
+    let names = color_tokens(text, limit as usize).into_iter().map(|color| match color {
+        InlineColor::Token(name) => (1, name),
+        InlineColor::Hex(name) => (2, name),
+    });
+    scan(output, names)
+}
+
+pub fn images(limit: u64, input: &[u8], output: &mut [u8]) -> bool {
+    let Ok(text) = str::from_utf8(input) else { return false };
+    scan(output, loom_code_editor::image_calls(text, limit as usize).into_iter().map(|name| (1, name)))
+}
+
 pub fn matches(buffer: u64, query: &str) -> LoomBridgeAnswer {
     let made = with(buffer, |kept: &Mutex<Document>| {
         CodeMatches::new(query, &kept.lock().unwrap_or_else(PoisonError::into_inner).buffer)
@@ -405,6 +460,21 @@ pub fn ranges(id: u64, output: &mut [Span]) -> usize {
 mod tests {
     use super::*;
     use crate::{DONE, free};
+
+    #[test]
+    fn preview_device_ids_round_trip_and_unknown_ids_fit_the_pane() {
+        for expected in DevicePreset::ALL {
+            let id = expected as u8;
+            assert_eq!(preset(id), expected);
+            let info = device(id);
+            assert_eq!(info.style, expected.frame_style() as u8);
+            assert_eq!(
+                info.sized.then_some((info.width, info.height)),
+                expected.size().map(|s| (s.width, s.height))
+            );
+        }
+        assert_eq!(preset(u8::MAX), DevicePreset::Fit);
+    }
 
     #[test]
     fn a_copy_keeps_its_own_text() {
@@ -456,4 +526,130 @@ mod tests {
         assert_eq!((act(id, 5, 0, 0, false, "x").length, brackets(id, Brackets::default(), false).step), (0, 3));
         assert!([layout(id, 9.0, 1.0), matches(id, "x"), text(id, 0, 0)].iter().all(|answer| answer.state != DONE));
     }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct MapInfo {
+    lines: usize,
+    height: usize,
+    pixel_width: usize,
+    pixel_height: usize,
+    scale_x: f64,
+    scale_y: f64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct MapBar {
+    frame: Frame,
+    role: u8,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct MapLayout {
+    lines: usize,
+    width: f64,
+    height: f64,
+    scale: f64,
+    content: f64,
+}
+
+impl From<loom_code_editor::Rect> for Frame {
+    fn from(rect: loom_code_editor::Rect) -> Self {
+        Self { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+    }
+}
+
+pub fn map_info(text: &str, width: f64) -> MapInfo {
+    let raster = loom_code_editor::Raster::new(text, width);
+    MapInfo {
+        lines: raster.line_count,
+        height: raster.logical_height,
+        pixel_width: raster.pixel_width,
+        pixel_height: raster.pixel_height,
+        scale_x: raster.scale_x,
+        scale_y: raster.scale_y(),
+    }
+}
+
+pub fn map_rows(text: &str, width: f64, bars: &mut [MapBar]) -> usize {
+    let raster = loom_code_editor::Raster::new(text, width);
+    if bars.len() < raster.line_count { return 0; }
+    let mut count = 0;
+    raster.for_each_row(|rect, role| {
+        bars[count] = MapBar { frame: rect.into(), role: role as u8 };
+        count += 1;
+    });
+    count
+}
+
+impl MapLayout {
+    pub fn new(lines: usize, width: f64, height: f64) -> Self {
+        let layout = loom_code_editor::MinimapLayout::new(lines, loom_code_editor::Size { width, height });
+        Self { lines, width, height, scale: layout.scale_y, content: layout.content_height }
+    }
+
+    fn layout(self) -> loom_code_editor::MinimapLayout {
+        let bounds = loom_code_editor::Size { width: self.width, height: self.height };
+        loom_code_editor::MinimapLayout::new(self.lines, bounds)
+    }
+
+    pub fn diagnostic(self, line: usize) -> Frame {
+        self.layout().diagnostic_rect(line).map(Frame::from).unwrap_or_default()
+    }
+
+    pub fn slider(self, height: f64, rect: Frame) -> Frame {
+        self.layout().slider_rect(height, loom_code_editor::Rect::new(rect.x, rect.y, rect.width, rect.height)).into()
+    }
+
+    pub fn offset(self, y: f64, height: f64, visible: f64) -> f64 {
+        self.layout().scroll_offset(y, height, visible)
+    }
+}
+
+#[cfg(not(feature = "language-server"))]
+#[path = "../../tools/src/editor_window/palette.rs"]
+pub mod palette;
+#[cfg(feature = "language-server")]
+pub use loom_tools::editor_window as palette;
+
+pub fn chrome(dark: bool) -> LoomBridgeAnswer {
+    use loom_compiler::{Record, Value, json};
+    bytes(|| {
+        let mut colors = Record::empty();
+        for (name, color) in palette::chrome_colors(dark) {
+            let mut value = Record::empty();
+            value.set("hex", Value::Int(color.hex as i64));
+            value.set("alpha", Value::Double(color.alpha));
+            colors.set(name, Value::Record(value));
+        }
+        let mut text = String::new();
+        json::write_value(&Value::Record(colors), &mut text);
+        Some(text.into_bytes())
+    })
+}
+
+pub fn format_hex(r: f64, g: f64, b: f64, alpha: f64) -> LoomBridgeAnswer {
+    bytes(|| Some(palette::format_hex(r, g, b, alpha).into_bytes()))
+}
+
+pub const INVALID_COLOR: palette::ColorValue = palette::ColorValue::with_alpha(0, -1.);
+
+#[cfg(not(feature = "language-server"))]
+#[allow(dead_code, unused_imports)]
+#[path = "../../tools/src/preview/swift.rs"]
+pub(crate) mod swift;
+#[cfg(not(feature = "language-server"))]
+use swift::double_description;
+#[cfg(not(feature = "language-server"))]
+#[allow(dead_code)]
+#[path = "../../tools/src/editor_window/literal_prefix.rs"]
+mod literals;
+#[cfg(feature = "language-server")]
+use loom_tools::editor_window as literals;
+
+pub fn literal(limit: u64, input: &[u8]) -> LoomBridgeAnswer {
+    bytes(|| literals::packet_literal(input, limit.try_into().ok()?))
 }

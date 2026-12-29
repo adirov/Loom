@@ -552,6 +552,27 @@ public final class LoomParsedSpans: Hashable {
     }
 }
 
+private extension LoomRustReader {
+    mutating func spanRun() -> LoomRun? {
+        guard let location = count(), let length = count(), let fields = count() else { return nil }
+        var run = LoomRun(location: location, length: length)
+        run.flags = UInt32(fields & 0xfff)
+        if fields & (1 << 12) != 0 { run.weight = utf8() }
+        if fields & (1 << 13) != 0 { run.link = utf8() }
+        if fields & (1 << 14) != 0 { run.fontName = utf8() }
+        if fields & (1 << 15) != 0 { run.emoji = utf8() }
+        if fields & (1 << 16) != 0 { run.image = utf8() }
+        if fields & (1 << 17) != 0 { run.style = utf8() }
+        if fields & (1 << 18) != 0 { run.color = utf8().flatMap(ColorRef.init(string:)) }
+        if fields & (1 << 19) != 0 { run.background = utf8().flatMap(ColorRef.init(string:)) }
+        if fields & (1 << 20) != 0 { run.size = double() }
+        if fields & (1 << 21) != 0 { run.kern = double() }
+        if fields & (1 << 22) != 0 { run.backgroundPadding = double() }
+        if fields & (1 << 23) != 0 { run.quote = LoomQuote.parse(value()) }
+        return run
+    }
+}
+
 public enum LoomSpans {
     public static let maxSpans = 512
 
@@ -602,179 +623,21 @@ public enum LoomSpans {
         }
     }
 
-    private struct InlineMark: Equatable {
-        var isBold = false
-        var link: Int?
-    }
-
     public static func parse(_ spans: Value, markdown: String, boldInk: ColorRef?, linkWeight: String = "") -> LoomRichText {
-        let parsed = LoomSpans.parse(spans)
-        guard !markdown.isEmpty else { return parsed }
-        let rich = markdown == LoomRichMarkdown.mode
-        let bold = markdown != LoomMarkdown.linksOnly
-        guard LoomMarkdown.mayHoldMarkers(parsed.string, rich: rich, bold: bold) else { return parsed }
-        let singleFull = parsed.runs.count == 1 && parsed.runs[0].location == 0 && parsed.runs[0].length == parsed.string.utf16.count
-        let ns: NSString? = singleFull ? nil : (parsed.string as NSString)
-        guard parsed.runs.contains(where: { r in
-            let t = singleFull ? parsed.string : ns!.substring(with: r.range)
-            guard rich else { return LoomMarkdown.needsParsing(t, bold: bold) }
-            return LoomRichMarkdown.hasMarker(t)
-        }) else { return parsed }
-        var string = ""
-        var runs: [LoomRun] = []
-        var location = 0
-        func append(_ text: String, _ base: LoomRun, _ inner: LoomRun?) {
-            let n = text.utf16.count
-            guard n > 0 else { return }
-            var run = base
-            run.location = location
-            run.length = n
-            if let inner = inner {
-                if let w = inner.weight { run.weight = w }
-                if inner.italic { run.italic = true }
-                if inner.strike { run.strike = true }
-                if inner.spoiler { run.spoiler = true }
-                if inner.code { run.code = true; run.mono = true; run.background = run.background ?? inner.background }
-                if let l = inner.link { run.link = l }
-                if inner.weight != nil, run.link == nil, let ink = boldInk { run.color = ink }
-            }
-            string += text
-            location += n
-            runs.append(run)
-        }
-        for base in parsed.runs {
-            let t = singleFull ? parsed.string : ns!.substring(with: base.range)
-            if rich {
-                if !LoomRichMarkdown.hasMarker(t) {
-                    append(t, base, nil)
-                } else {
-                    let md = LoomRichMarkdown.parse(t)
-                    if md.runs.count == 1, md.runs[0].location == 0, md.runs[0].length == md.string.utf16.count {
-                        append(md.string, base, md.runs[0])
-                    } else {
-                        let inner = md.string as NSString
-                        for r in md.runs where NSMaxRange(r.range) <= inner.length { append(inner.substring(with: r.range), base, r) }
-                    }
-                }
-            } else if LoomMarkdown.needsParsing(t, bold: bold) {
-                let md = LoomMarkdown.parse(t, bold: bold)
-                let count = md.string.utf16.count
-                var marks = [InlineMark](repeating: InlineMark(), count: count)
-                for r in md.bold { for i in r.location..<min(NSMaxRange(r), count) { marks[i].isBold = true } }
-                for (index, l) in md.links.enumerated() { for i in l.range.location..<min(NSMaxRange(l.range), count) { marks[i] = InlineMark(isBold: linkWeight.isEmpty && marks[i].isBold, link: index) } }
-                var i = 0
-                var start = md.string.startIndex
-                while i < count {
-                    var j = i + 1
-                    while j < count, marks[j] == marks[i] { j += 1 }
-                    var mark = LoomRun(location: 0, length: 0)
-                    if marks[i].isBold { mark.weight = markdown }
-                    if let link = marks[i].link { mark.link = md.links[link].target; if !linkWeight.isEmpty { mark.weight = linkWeight } }
-                    let end = md.string.utf16.index(start, offsetBy: j - i)
-                    append(String(md.string[start..<end]), base, mark)
-                    i = j
-                    start = end
-                }
-            } else {
-                append(t, base, nil)
+        if case let .spans(parsed) = spans, markdown.isEmpty || !LoomMarkdown.mayHoldMarkers(parsed.string, rich: markdown == LoomRichMarkdown.mode, bold: markdown != LoomMarkdown.linksOnly) { return parsed.rich }
+        let input = LoomRustPacket(.list([spans, .string(markdown), boldInk.map { .string($0.string) } ?? .null, .string(linkWeight)]), compact: true).bytes
+        if let answer = try? loom_spans_parse(0, input, input.count).bytes() {
+            var reader = LoomRustReader(answer)
+            if let string = reader.utf8(), let runs = reader.items(minimum: 12, { $0.spanRun() }) {
+                if runs.isEmpty && !string.isEmpty { return LoomParsedSpans(plain: string).rich }
+                return LoomRichText(string: string, runs: runs)
             }
         }
-        return LoomRichText(string: string, runs: runs)
+        return LoomRichText(string: "", runs: [])
     }
 
     public static func parse(_ v: Value) -> LoomRichText {
-        if case let .spans(s) = v { return s.rich }
-        guard case let .list(items) = v else { return LoomRichText(string: "", runs: []) }
-        let limit = Swift.min(items.count, maxSpans)
-        guard limit > 0 else { return LoomRichText(string: "", runs: []) }
-        var string = ""
-        if limit > 1 {
-            var totalBytes = 0
-            for idx in 0..<limit {
-                if case let .record(r) = items[idx], let v = r["text"] {
-                    totalBytes += v.text.utf8.count
-                }
-            }
-            if totalBytes > 0 { string.reserveCapacity(totalBytes) }
-        }
-        var runs: [LoomRun] = []
-        runs.reserveCapacity(limit)
-        var location = 0
-        for idx in 0..<limit {
-            let item = items[idx]
-            if case let .record(r) = item {
-                let keys = r.shape.keys
-                let values = r.values
-                var t = ""
-                var run = LoomRun(location: location, length: 0)
-                var k = 0
-                let count = values.count
-                while k < count {
-                    let key = keys[k]
-                    let val = values[k]
-                    k += 1
-                    switch key.utf8.count {
-                    case 4:
-                        switch key {
-                        case "text": t = val.text
-                        case "link": if !val.isNull { let l = val.text; if !l.isEmpty { run.link = l } }
-                        case "mono": run.mono = val.isTruthy
-                        case "name": if !val.isNull { let n = val.text; if !n.isEmpty && n.utf8.count <= 128 { run.fontName = n } }
-                        case "code": run.code = val.isTruthy
-                        case "kern": if let v = val.asDouble, v.isFinite, v != 0 { run.kern = Swift.max(-100, Swift.min(100, v)) }
-                        case "size": if let s = val.asDouble, s.isFinite { run.size = Swift.max(1, Swift.min(200, s)) }
-                        case "pill": run.pill = val.isTruthy
-                        default: break
-                        }
-                    case 5:
-                        switch key {
-                        case "color": run.color = ColorRef.operand(val)
-                        case "badge": run.badge = val.isTruthy
-                        case "block": run.block = val.isTruthy
-                        case "emoji": if !val.isNull { let e = val.text; if !e.isEmpty { run.emoji = e } }
-                        case "image": if !val.isNull { let i = val.text; if !i.isEmpty { run.image = i } }
-                        case "style": if !val.isNull { let st = val.text; if !st.isEmpty, st.utf8.count <= 64 { run.style = st } }
-                        case "quote": run.quote = LoomQuote.parse(val)
-                        default: break
-                        }
-                    case 6:
-                        switch key {
-                        case "weight": if !val.isNull { run.weight = val.text }
-                        case "italic": run.italic = val.isTruthy
-                        case "strike": run.strike = val.isTruthy
-                        default: break
-                        }
-                    case 7:
-                        switch key {
-                        case "rounded": run.rounded = val.isTruthy
-                        case "spoiler": run.spoiler = val.isTruthy
-                        default: break
-                        }
-                    case 9:
-                        if key == "underline" { run.underline = val.isTruthy }
-                    case 10:
-                        if key == "background" { run.background = ColorRef(val) }
-                    case 17:
-                        if key == "backgroundPadding", let v = val.asDouble, v.isFinite { run.backgroundPadding = Swift.max(0, Swift.min(16, v)) }
-                    default: break
-                    }
-                }
-                let n = t.utf16.count
-                guard n > 0 else { continue }
-                run.length = n
-                if location == 0 { string = t } else { string += t }
-                location += n
-                runs.append(run)
-            } else {
-                let t = item == .null ? "" : item.text
-                let n = t.utf16.count
-                guard n > 0 else { continue }
-                if location == 0 { string = t } else { string += t }
-                runs.append(LoomRun(location: location, length: n))
-                location += n
-            }
-        }
-        return LoomRichText(string: string, runs: runs)
+        parse(v, markdown: "", boldInk: nil)
     }
 
     public static func isPaintOnlyHighlightChange(from old: Value, to new: Value) -> Bool {

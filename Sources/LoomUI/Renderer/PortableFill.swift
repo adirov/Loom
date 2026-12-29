@@ -243,7 +243,7 @@ final class PortableFills {
         var color = [SIMD4<Float>](repeating: .zero, count: width * height)
         guard LoomPlacedSprites.draw(fragment: fragment, placer: placer, count: count, size: SIMD2(Float(size.width), Float(size.height)),
                                      width: width, height: height, time: time, arguments: arguments.values, into: &color) else { return nil }
-        let bgra = InstanceRaster.bgra(color)
+        let bgra = LoomShaderMachine.bgra(color)
         held.key = key
         held.bgra = bgra
         computed += 1
@@ -306,17 +306,17 @@ final class PortableFills {
         let weight = Self.pixelWork + (fragment.map { max($0.cost, work(name)) } ?? 0)
         let cells = atlas?.cells ?? texture.map { LoomShaderAtlas($0.grid) }
         var packed = LoomShaderInstanceSpec.pack(targets, shown: positions, atlas: cells)
-        let quads = targets.indices.compactMap { at -> LoomShaderQuad? in
-            if atlas != nil, cells?.cell(index: targets[at].cell, glyph: targets[at].glyph) == nil {
+        var missing = 0
+        if atlas != nil {
+            for at in targets.indices where cells?.cell(index: targets[at].cell, glyph: targets[at].glyph) == nil {
                 packed[at * LoomShaderInstanceSpec.floatsPerInstance + 4] = 0
-                return nil
+                missing += 1
             }
-            return LoomShaderQuad(packed, at: at)
         }
         func cost() -> Double {
-            let pixels = InstanceRaster.pixels(quads, width: width, height: height, size: size)
+            let pixels = LoomShaderMachine.workload(packed, width: width, height: height, size: SIMD2(Float(size.width), Float(size.height)))
             let known = held.passWork.map { $0.pixel * max(1, fit / $0.fit) } ?? chain
-            return Double(width * height) * (1 + max(min(known, chain), chain * Self.recordBudget / Self.mostChainWork)) + Double(quads.count) * Self.recordWork + pixels.boxes * Self.boxWork + pixels.covered * weight
+            return Double(width * height) * (1 + max(min(known, chain), chain * Self.recordBudget / Self.mostChainWork)) + Double(max(0, pixels.count - missing)) * Self.recordWork + pixels.boxes * Self.boxWork + pixels.covered * weight
         }
         let whole = fit, least = Self.leastRecordSide / max(Double(size.width), Double(size.height))
         var spending = 0.0
@@ -332,9 +332,9 @@ final class PortableFills {
             }
         }
         func paint() -> [UInt8] {
-            let raster = InstanceRaster(width: width, height: height, size: size, fragment: fragment, texture: texture, inputs: inputs, arguments: arguments.values, time: time)
-            guard raster.draw(quads, packed: packed, size: size, arguments: arguments.values, time: time) else { return [] }
-            let bgra = InstanceRaster.bgra(raster.color, covers: steps.isEmpty)
+            let bgra = InstanceRaster.draw(packed, width: width, height: height, size: size, fragment: fragment, texture: texture,
+                                           inputs: inputs, arguments: arguments.values, time: time, covers: steps.isEmpty)
+            guard !bgra.isEmpty else { return [] }
             if steps.isEmpty { return bgra }
             var work = Double.infinity
             let run = ShaderChain(steps: steps, width: width, height: height, size: size, time: time, inputs: inputs, over: ShaderPicture(bgra: bgra, width: width))

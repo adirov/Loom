@@ -1,3 +1,8 @@
+pub(crate) fn patch_limit(old: usize, new: usize) -> usize {
+    let limit = (new.saturating_sub(1) / 2).min(12);
+    if old > new || new - old > limit { 0 } else { limit }
+}
+
 pub(crate) fn subsequence(values: &[isize], output: &mut [isize]) -> bool {
     let Some((count, result)) = output.split_first_mut() else {
         return false;
@@ -154,4 +159,16 @@ pub(crate) fn placements(removed: &[isize], inserts: &[isize], output: &mut [isi
         adjust(&mut tree, cutoff, 0, 1);
     }
     true
+}
+
+#[test]
+fn patch_limits_preserve_whole_record_updates() {
+    for count in 0..128 {
+        for changed in 1..=count {
+            let sparse = changed <= 12 && changed * 2 < count;
+            assert_eq!(changed <= patch_limit(count, count), sparse);
+            assert_eq!(changed <= patch_limit(count - changed, count), sparse);
+        }
+        assert_eq!(patch_limit(count + 1, count), 0);
+    }
 }

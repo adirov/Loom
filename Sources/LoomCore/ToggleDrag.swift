@@ -39,7 +39,6 @@ public struct LoomToggleDrag {
     public static let stretch: CGFloat = 3
     public static let lift = LoomCurve(kind: .timing("easeInOut"), duration: 0.2, delay: 0)
     public static let switchSpring = MetalGlassSpring(response: 0.47, dampingFraction: 0.7)
-    public static let switchSettlingDuration = 0.9879858824571184
     public static let trackFallbackRGB: UInt32 = 0x8a8a8a
     public static let disabledKnobAlpha = 0.6
 
@@ -50,12 +49,6 @@ public struct LoomToggleDrag {
         let maxC = max(r, g, b), minC = min(r, g, b)
         let saturation = maxC <= 0 ? 0 : (maxC - minC) / maxC
         return lightness > 0.8 && saturation < 0.1
-    }
-
-    public static func sampleSpring(from: CGPoint, to: CGPoint, initialVelocity: Double, spring: MetalGlassSpring = switchSpring, elapsed: Double) -> (position: CGPoint, velocity: CGPoint) {
-        let x = spring.evaluate(d0: Double(from.x - to.x), v0: Double(to.x - from.x) * initialVelocity, tau: elapsed)
-        let y = spring.evaluate(d0: Double(from.y - to.y), v0: Double(to.y - from.y) * initialVelocity, tau: elapsed)
-        return (CGPoint(x: to.x + CGFloat(x.d), y: to.y + CGFloat(y.d)), CGPoint(x: CGFloat(x.v), y: CGFloat(y.v)))
     }
 
     public static func trackFrame(in bounds: CGRect, unit: CGFloat) -> CGRect {

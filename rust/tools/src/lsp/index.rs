@@ -1,12 +1,10 @@
 use super::{
     entries::{Entry, Function, Kind, Library, prelude},
-    server::Host,
 };
-use crate::docs::catalog;
-use loom_compiler::Trust;
+use crate::Trust;
 use std::{
     collections::{BTreeMap, HashMap},
-    rc::Rc,
+    sync::Arc,
 };
 
 pub const LIMIT: usize = 300;
@@ -17,13 +15,13 @@ pub struct Item {
     pub insert: String,
     pub detail: String,
     pub kind: &'static str,
-    pub doc: Rc<Entry>,
+    pub doc: Arc<Entry>,
     pub is_plain: bool,
     pub retriggers: bool,
 }
 
 impl Item {
-    pub fn new(entry: impl Into<Rc<Entry>>, kind: &'static str, insert: impl Into<String>) -> Self {
+    pub fn new(entry: impl Into<Arc<Entry>>, kind: &'static str, insert: impl Into<String>) -> Self {
         let doc = entry.into();
         Self {
             label: doc.name.clone(),
@@ -58,21 +56,22 @@ impl Item {
 
 pub struct Search {
     pub name: String,
-    lower: String,
-    initials: String,
+    pub lower: String,
+    pub initials: String,
 }
 
 impl Search {
     pub fn new(name: &str) -> Self {
         let mut initials = String::new();
         let (mut after_lower, mut at_start) = (false, true);
-        for c in name.chars() {
-            if matches!(c, '_' | '.' | '-') {
+        for unit in loom_strings::characters(name) {
+            let Some(c) = unit.chars().next() else { continue };
+            if matches!(unit, "_" | "." | "-") {
                 (after_lower, at_start) = (false, true);
                 continue;
             }
             if at_start || c.is_uppercase() && after_lower {
-                initials.extend(c.to_lowercase())
+                initials.push_str(&unit.to_lowercase())
             }
             after_lower = c.is_lowercase();
             at_start = false
@@ -97,13 +96,13 @@ impl From<Item> for Indexed {
     }
 }
 
-pub type Pool = Vec<Rc<Indexed>>;
+pub type Pool = Vec<Arc<Indexed>>;
 
 pub fn pool(items: impl IntoIterator<Item = Item>) -> Pool {
-    items.into_iter().map(|i| Rc::new(i.into())).collect()
+    items.into_iter().map(|i| Arc::new(i.into())).collect()
 }
 
-pub fn rank(pool: &[Rc<Indexed>], partial: &str) -> Vec<Item> {
+pub fn rank(pool: &[Arc<Indexed>], partial: &str) -> Vec<Item> {
     let found = ranked(pool, partial, LIMIT, |i| &i.search);
     found.into_iter().map(|i| i.item.clone()).collect()
 }
@@ -118,7 +117,7 @@ pub fn ranked<'a, T>(
         return pool.iter().take(limit).collect();
     }
     let lower = partial.to_lowercase();
-    let has_initials = lower.chars().nth(1).is_some();
+    let has_initials = loom_strings::characters(&lower).nth(1).is_some();
     let mut buckets: [Vec<&T>; 5] = Default::default();
     for candidate in pool {
         let search = search(candidate);
@@ -147,7 +146,7 @@ pub struct IndexedFunction {
     pub group: Option<String>,
     pub short: Search,
     pub leaf: Search,
-    library: Rc<Library>,
+    library: Arc<Library>,
 }
 
 impl IndexedFunction {
@@ -167,19 +166,19 @@ impl IndexedFunction {
 }
 
 pub struct Group {
-    pub functions: Vec<Rc<IndexedFunction>>,
+    pub functions: Vec<Arc<IndexedFunction>>,
     pub access: Trust,
-    pub entry: Rc<Entry>,
-    pub item: Rc<Indexed>,
+    pub entry: Arc<Entry>,
+    pub item: Arc<Indexed>,
 }
 
 pub struct IndexedLibrary {
     pub name: String,
     pub access: Trust,
-    pub entry: Rc<Entry>,
-    pub import: Rc<Indexed>,
-    pub bare: Rc<Indexed>,
-    pub functions: Vec<Rc<IndexedFunction>>,
+    pub entry: Arc<Entry>,
+    pub import: Arc<Indexed>,
+    pub bare: Arc<Indexed>,
+    pub functions: Vec<Arc<IndexedFunction>>,
     pub groups: BTreeMap<String, Group>,
 }
 
@@ -191,8 +190,8 @@ impl IndexedLibrary {
 }
 
 enum Doc {
-    Entry(Rc<Entry>),
-    Function(Rc<IndexedFunction>),
+    Entry(Arc<Entry>),
+    Function(Arc<IndexedFunction>),
 }
 
 pub struct Index {
@@ -209,7 +208,7 @@ pub struct Index {
     pub types: Pool,
     pub components: Pool,
     pub libraries: BTreeMap<String, IndexedLibrary>,
-    pub modifier_docs: HashMap<String, Rc<Entry>>,
+    pub modifier_docs: HashMap<String, Arc<Entry>>,
     docs: HashMap<String, Doc>,
 }
 
@@ -428,15 +427,14 @@ pub fn cancel() -> Entry {
 }
 
 impl Index {
-    pub fn new(host: &Host, libraries: impl IntoIterator<Item = Rc<Library>>) -> Self {
+    pub fn new(name: &str, source: &str, prelude_docs: &str, libraries: impl IntoIterator<Item = Arc<Library>>, bundled: Vec<Entry>) -> Self {
         let mut docs = HashMap::new();
         let mut modifier_docs = HashMap::new();
-        let bundled = catalog::with(|c| c.entries.iter().map(Entry::bundled).collect::<Vec<_>>());
-        let mut kinds: HashMap<&str, Vec<Rc<Entry>>> = HashMap::new();
+        let mut kinds: HashMap<&str, Vec<Arc<Entry>>> = HashMap::new();
         for entry in bundled {
-            kinds.entry(entry.kind).or_default().push(Rc::new(entry))
+            kinds.entry(entry.kind).or_default().push(Arc::new(entry))
         }
-        let items = |docs: &mut HashMap<String, Doc>, entries: Vec<Rc<Entry>>, kind, wins| {
+        let items = |docs: &mut HashMap<String, Doc>, entries: Vec<Arc<Entry>>, kind, wins| {
             let items = entries.into_iter().map(|entry| {
                 if wins || !docs.contains_key(&entry.name) {
                     docs.insert(entry.name.clone(), Doc::Entry(entry.clone()));
@@ -456,7 +454,7 @@ impl Index {
         let mut span_modifiers = named(&modifiers, SPAN_MODIFIERS);
         for &(name, signature, summary) in OWN_SPAN_MODIFIERS {
             let insert = format!("{name}()");
-            let entry = Rc::new(Entry {
+            let entry = Arc::new(Entry {
                 example: Some(format!("Span(\"text\").{insert}")),
                 insert: Some(insert.clone()),
                 ..Entry::new(name, "modifier", "Modifiers · Span", signature, summary)
@@ -474,9 +472,8 @@ impl Index {
         docs.insert("cancel".into(), Doc::Entry(cancel().into()));
         let types = items(&mut docs, take("type"), "type", false);
         let keywords = items(&mut docs, take("keyword"), "keyword", false);
-        let source = host.prelude.as_deref().unwrap_or_default();
-        let entries = prelude(source, &host.name, &host.prelude_docs);
-        let entries = entries.into_iter().map(Rc::new).collect();
+        let entries = prelude(source, name, prelude_docs);
+        let entries = entries.into_iter().map(Arc::new).collect();
         let components = items(&mut docs, entries, "component", true);
         let libraries = libraries
             .into_iter()
@@ -506,7 +503,7 @@ impl Index {
         }
     }
 
-    pub fn doc(&self, name: &str) -> Option<Rc<Entry>> {
+    pub fn doc(&self, name: &str) -> Option<Arc<Entry>> {
         Some(match self.docs.get(name)? {
             Doc::Entry(entry) => entry.clone(),
             Doc::Function(function) => function.entry().into(),
@@ -515,13 +512,13 @@ impl Index {
 }
 
 impl IndexedLibrary {
-    fn new(library: &Rc<Library>, docs: &mut HashMap<String, Doc>) -> Self {
+    fn new(library: &Arc<Library>, docs: &mut HashMap<String, Doc>) -> Self {
         let name = &library.name;
-        let entry = Rc::new(library.entry());
+        let entry = Arc::new(library.entry());
         docs.insert(name.clone(), Doc::Entry(entry.clone()));
         let prefix = format!("{name}.");
         let mut functions = Vec::new();
-        let mut members: BTreeMap<String, Vec<Rc<IndexedFunction>>> = BTreeMap::new();
+        let mut members: BTreeMap<String, Vec<Arc<IndexedFunction>>> = BTreeMap::new();
         for function in library.functions.iter().cloned() {
             let short = function
                 .name
@@ -529,7 +526,7 @@ impl IndexedLibrary {
                 .unwrap_or(&function.name);
             let parts: Vec<_> = short.split('.').filter(|s| !s.is_empty()).collect();
             let group = (parts.len() > 1).then(|| parts[..parts.len() - 1].join("."));
-            let found = Rc::new(IndexedFunction {
+            let found = Arc::new(IndexedFunction {
                 short: Search::new(short),
                 leaf: Search::new(parts.last().unwrap_or(&short)),
                 group: group.clone(),
@@ -557,8 +554,8 @@ impl IndexedLibrary {
             name: name.clone(),
             access: library.access(),
             entry,
-            import: Rc::new(import.into()),
-            bare: Rc::new(bare.into()),
+            import: Arc::new(import.into()),
+            bare: Arc::new(bare.into()),
             groups: groups.collect(),
             functions,
         }
@@ -566,7 +563,7 @@ impl IndexedLibrary {
 }
 
 impl Group {
-    fn new(library: &str, group: &str, functions: Vec<Rc<IndexedFunction>>) -> Self {
+    fn new(library: &str, group: &str, functions: Vec<Arc<IndexedFunction>>) -> Self {
         let access = functions.iter().map(|f| f.function.access).min();
         let access = access.unwrap_or(Trust::Untrusted);
         let mut permissions: Vec<_> = functions
@@ -581,7 +578,7 @@ impl Group {
         let shown = names[..count.min(5)].join(", ");
         let summary = format!("{count} functions ({shown}{more})");
         let insert = format!("{group}.");
-        let entry = Rc::new(Entry {
+        let entry = Arc::new(Entry {
             access: Some(access),
             permission: (!permissions.is_empty()).then(|| permissions.join(", ")),
             detail: format!(
@@ -606,7 +603,7 @@ impl Group {
             functions,
             access,
             entry,
-            item: Rc::new(item.into()),
+            item: Arc::new(item.into()),
         }
     }
 }

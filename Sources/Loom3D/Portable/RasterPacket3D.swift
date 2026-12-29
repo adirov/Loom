@@ -413,14 +413,16 @@ extension RasterPacket3D {
         let countAt = words.count
         count(0)
         for n in scene.emitterNodes where n.shown {
-            guard let emitter = n.emitter, let sprite = sprites[emitter.spec.image] else { continue }
-            let spec = emitter.spec, texture = try sprite.rasterTexture()
-            for particle in emitter.particles {
-                let instance = spec.instance(particle)
-                guard instance.color.w > 0, instance.place.w > 0 else { continue }
-                handle(texture); count((spec.blend == .additive ? 1 : 0) + (spec.facing != nil ? 2 : 0))
-                if let facing = spec.facing { vector(facing) }
-                vector(instance.place); vector(instance.motion); vector(instance.color); vector(instance.extra)
+            guard let emitter = n.emitter, let sprite = sprites[emitter.image] else { continue }
+            let texture = try sprite.rasterTexture()
+            for instance in emitter.instances() where instance.color.w > 0 && instance.place.w > 0 {
+                handle(texture)
+                count((emitter.additive ? 1 : 0) + (emitter.facing != nil ? 2 : 0))
+                if let facing = emitter.facing { vector(facing) }
+                vector(instance.place.vector)
+                vector(instance.motion.vector)
+                vector(instance.color.vector)
+                vector(instance.extra.vector)
                 words[countAt] += 1
             }
         }

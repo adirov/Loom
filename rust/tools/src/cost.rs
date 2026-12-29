@@ -272,3 +272,94 @@ impl Cost {
         cost
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use loom_compiler::{Expr, Node, Prop, Record, Value};
+
+    fn document(nodes: Vec<Node>) -> Document {
+        Document {
+            title: "".into(),
+            state: vec![],
+            exprs: vec![Expr::new(vec![Instr::Push(Value::Int(1))])],
+            actions: vec![],
+            nodes,
+            root: 0,
+            functions: vec![],
+            handlers: vec![],
+            sources: Box::default(),
+            meta: Record::empty(),
+            extra: None,
+        }
+    }
+
+    fn text(props: Vec<Prop>) -> Node {
+        Node::new(NodeKind::Text, props, vec![])
+    }
+
+    fn blur(value: i64) -> Prop {
+        Prop::new(PropKey::Blur, PropValue::Constant(Value::Int(value)))
+    }
+
+    #[test]
+    fn layers_effects_rows_and_frames() {
+        let doc = document(vec![
+            Node::new(NodeKind::Vstack, vec![], vec![1]),
+            Node::new(NodeKind::List, vec![], vec![2]),
+            text(vec![
+                blur(2),
+                Prop::new(PropKey::Animation, PropValue::Expr(0)),
+            ]),
+        ]);
+        let cost = Cost::estimate(&doc, |_| None);
+        assert_eq!(cost.views, 3);
+        assert!(cost.layers >= 1);
+        assert_eq!(cost.blurs, 1);
+        assert!(cost.row > 0 && cost.frame > 0);
+        assert!(!cost.top.is_empty());
+        assert!(cost.top.iter().all(|c| c.value > 0));
+        assert!(cost.top.iter().any(|c| c.row > 1) || cost.row > 0);
+    }
+
+    #[test]
+    fn one_shot_events_are_not_frame_work() {
+        for key in [
+            PropKey::OnAppear,
+            PropKey::OnDisappear,
+            PropKey::OnChange,
+            PropKey::OnPress,
+        ] {
+            let doc = document(vec![text(vec![Prop::new(key, PropValue::Action(0))])]);
+            assert_eq!(Cost::estimate(&doc, |_| None).frame, 0, "{key:?}");
+        }
+    }
+
+    #[test]
+    fn opacity_does_not_contribute_a_zero_blur() {
+        let prop = Prop::new(PropKey::Opacity, PropValue::Constant(Value::Double(0.5)));
+        let cost = Cost::estimate(&document(vec![text(vec![prop])]), |_| None);
+        assert_eq!(cost.blurs, 0);
+        assert!(!cost.top.iter().any(|c| c.metric == "blurs"));
+    }
+
+    #[test]
+    fn top_is_bounded_and_numerically_ordered() {
+        let mut nodes = vec![Node::new(NodeKind::Vstack, vec![], (1..=30).collect())];
+        nodes.extend((1..=30).map(|_| text(vec![blur(1)])));
+        let cost = Cost::estimate(&document(nodes), |i| {
+            Some(Site {
+                file: "screen.loom".into(),
+                line: i as u32,
+                column: 1,
+            })
+        });
+        assert_eq!(cost.top.len(), 12);
+        assert!(cost.top.iter().map(|item| item.site.line).is_sorted());
+        assert!(
+            cost.top
+                .windows(2)
+                .all(|pair| pair[0].value >= pair[1].value)
+        );
+    }
+}

@@ -39,6 +39,10 @@ def bits(x):
 
 
 def build():
+    sys.path.insert(0, str(repo / "rust/bridge"))
+    import swift_bridge
+
+    target = out / "target"
     swiftc = os.environ.get("SWIFTC", "swiftc")
     modules = out / "modules"
     modules.mkdir(exist_ok=True)
@@ -53,12 +57,12 @@ def build():
     last = next(i for i, line in enumerate(theme) if line.startswith("public final class LoomEditorLayoutStore"))
     replay = (portable / "DemoReplay.swift").read_text().split("\n")
     start = next(i for i, line in enumerate(replay) if line.startswith("extension Value {"))
-    (out / "slices.swift").write_text("import Foundation\n" + "\n".join(theme[first:last]) + "\nimport LoomCore\n" + "\n".join(replay[start:]) + "\n")
+    (out / "slices.swift").write_text("import CLoomBridge\nimport Foundation\n" + "\n".join(theme[first:last]) + "\nimport LoomCore\n" + "\n".join(replay[start:]) + "\n")
     (out / "main.swift").write_text((here / "driver.swift").read_text())
     graphics = ["-Xfrontend", "-import-module", "-Xfrontend", "CoreGraphics"] if sys.platform == "darwin" else []
-    subprocess.run([swiftc, *graphics, "-O", "-package-name", "loom", "-suppress-warnings", "-module-cache-path", out / "cache", "-I", modules, out / "main.swift", out / "slices.swift", here / "scenario_stub.swift",
+    subprocess.run([swiftc, *graphics, *swift_bridge.include(target), "-O", "-package-name", "loom", "-suppress-warnings", "-module-cache-path", out / "cache", "-I", modules, out / "main.swift", out / "slices.swift", here / "scenario_stub.swift",
                     portable / "PreviewVariants.swift", portable / "PreviewSheetLayout.swift", portable / "PreviewStageLayout.swift", portable / "PreviewPaneModel.swift", portable / "ToolError.swift",
-                    modules / "core.o", modules / "ui.o", "-o", swift_program], check=True)
+                    modules / "core.o", modules / "ui.o", *swift_bridge.library(target), "-o", swift_program], check=True)
     subprocess.run(["cargo", "build", "--release", "--locked", "-j", "6", "--manifest-path", repo / "rust/tools/Cargo.toml", "--example", "preview_dump"],
                    env=dict(os.environ, CARGO_TARGET_DIR=str(out / "target")), check=True)
 

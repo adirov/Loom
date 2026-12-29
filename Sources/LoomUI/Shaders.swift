@@ -925,14 +925,13 @@ final class LoomShaderState {
     var trippedKey: String { "\(library ?? 0):\(name)" }
 
     @discardableResult
-    func update(_ v: Value, theme: LoomTheme, bounded: Bool = false, pointer: LoomPointerBinding? = nil, curve: LoomCurve? = nil, uniforms: [Float]? = nil) -> Bool {
+    func update(_ v: Value, theme: LoomTheme, bounded: Bool = false, curve: LoomCurve? = nil, uniforms: [Float]? = nil) -> Bool {
         let spec = LoomShaderSpec(v)
         setClock(LoomShaderClock(spec.clock))
         maxFps = spec.clampedFps
         let space = spec.fill ? LoomRasterSpace.sRGB : displaySpace
         if spec.passes != .null {
-            guard var list = LoomShaderPass.list(spec.passes, trusted: !bounded, theme: theme, space: space) else { return false }
-            if let pointer, pointer.shaderArgument != nil { _ = LoomShaderPass.inject(pointer.argument, into: &list) }
+            guard let list = LoomShaderPass.list(spec.passes, trusted: !bounded, theme: theme, space: space) else { return false }
             setPasses(list, curve: curve)
         } else if !passes.isEmpty {
             setPasses([], curve: nil)
@@ -950,10 +949,7 @@ final class LoomShaderState {
         } else if instances != nil {
             setInstances(nil, curve: nil)
         }
-        var packed = uniforms ?? LoomShaderState.pack(spec.args, theme: theme, space: space, limit: LoomShaderArguments.limit(trusted: !bounded, unlimited: true))
-        if let pointer, let index = pointer.shaderArgument {
-            LoomShaderArguments.inject(pointer.argument, at: index, into: &packed)
-        }
+        let packed = uniforms ?? LoomShaderState.pack(spec.args, theme: theme, space: space, limit: LoomShaderArguments.limit(trusted: !bounded, unlimited: true))
         if spec.name != name || packed != args || spec.fill != fill {
             if spec.animatesArgs, let curve, draws > 0, spec.name == name, spec.fill == fill {
                 argTween.begin(from: shownArgs, curve: curve)
@@ -1458,15 +1454,6 @@ final class LoomShaderState {
         }
     }
 
-    func setPointerArgument(_ index: Int, _ value: SIMD4<Float>) {
-        let passesChanged = !passes.isEmpty && LoomShaderPass.inject(value, into: &passes)
-        let argChanged = LoomShaderArguments.inject(value, at: index, into: &args)
-        guard passesChanged || argChanged else { return }
-        dynamic = true
-        needsDraw = true
-        if !animated { refresh() }
-    }
-
     func invalidateInputs() {
         needsDraw = true
         dynamic = true
@@ -1667,7 +1654,7 @@ extension LoomShaderHost {
         s.trusted = trusted
         s.host = hostView as? LoomView; s.shaderHost = self
         let curve = l.animating && !CATransaction.disableActions() ? l.curve : nil
-        if !s.update(v, theme: theme, bounded: !trusted, pointer: l.surface?.pointer, curve: curve, uniforms: trusted ? packed : nil) { l.endShading() }
+        if !s.update(v, theme: theme, bounded: !trusted, curve: curve, uniforms: trusted ? packed : nil) { l.endShading() }
     }
 }
 

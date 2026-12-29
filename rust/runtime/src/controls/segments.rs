@@ -326,6 +326,7 @@ pub struct Movement {
 struct Press {
     start: Point,
     index: usize,
+    title_count: usize,
     offset: f64,
     can_scroll: bool,
     position: f64,
@@ -402,9 +403,12 @@ impl Segments {
             self.choice.requested_id = None;
             return (true, self.cancel());
         }
-        if self.tracking() && count < self.layout.count() {
-            self.choice.followed_position = None;
-            return (false, self.cancel());
+        if let Some(press) = &mut self.tracking {
+            if count < press.title_count {
+                self.choice.followed_position = None;
+                return (false, self.cancel());
+            }
+            press.title_count = count;
         }
         (false, Change::None)
     }
@@ -559,6 +563,7 @@ impl Segments {
         self.tracking = Some(Press {
             start: p,
             index,
+            title_count: self.pressed_slots.len(),
             offset: self.scroll_offset,
             can_scroll: self.layout.maximum > 0.,
             position: index as f64,

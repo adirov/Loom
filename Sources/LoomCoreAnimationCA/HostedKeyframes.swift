@@ -320,23 +320,14 @@ extension LoomNativeMotion {
     }
 
     package static func move(_ view: NSView, to frame: CGRect, curve: LoomCurve?) {
-        guard let curve, curve.duration > 0 else {
-            view.frame = frame
-            return
-        }
+        guard let curve, curve.duration > 0 else { view.frame = frame; return }
         switch curve.kind {
         case .spring:
             view.wantsLayer = true
-            guard let layer = view.layer else {
-                view.frame = frame
-                return
-            }
+            guard let layer = view.layer else { view.frame = frame; return }
             let from = layer.presentation() ?? layer
-            let position = from.position
-            let bounds = from.bounds
-            LoomLayerTransaction.begin(animated: false)
-            view.frame = frame
-            LoomLayerTransaction.commit()
+            let position = from.position, bounds = from.bounds
+            LoomLayerTransaction.still { view.frame = frame }
             layer.add(curve.animation(keyPath: "position", from: NSValue(point: position), to: NSValue(point: layer.position)), forKey: "position")
             layer.add(curve.animation(keyPath: "bounds", from: NSValue(rect: bounds), to: NSValue(rect: layer.bounds)), forKey: "bounds")
         case let .timing(name):
@@ -391,7 +382,7 @@ public protocol LoomRowMotionHost: NSView {
 
 public extension LoomRowMotionPolicy {
     var curve: CAMediaTimingFunctionName { CAMediaTimingFunctionName(rawValue: curveName) }
-    var timing: CAMediaTimingFunction { CAMediaTimingFunction(name: curve) }
+    var timing: CAMediaTimingFunction { slideCurve.flatMap { LoomTiming.parse(.string($0)) }.map(LoomCurve.timingFunction) ?? CAMediaTimingFunction(name: curve) }
 }
 
 public final class LoomRowMotion {
@@ -404,7 +395,7 @@ public final class LoomRowMotion {
     public static let innerKey = LoomRowMotionRuntimePlan.innerKey
     package static let fadeKey = LoomRowMotionRuntimePlan.fadeKey
 
-    public let policy: Policy
+    public var policy: Policy
     public var isActive: Bool { depth > 0 }
 
     public struct Target {
@@ -510,7 +501,7 @@ public final class LoomRowMotion {
                 }
                 if fades { fadeIn(layer) }
             }
-            if let follow = target.followSlide, let distance = step.start.map({ $0.minY - destination.minY }), abs(distance) > 0.25,
+            if let follow = target.followSlide, let distance = step.start.map({ $0.minY - destination.minY }), distance != 0,
                target.layers.contains(where: { layer in drawnStart(of: layer).map { abs($0.minY - (settled(layer)?.minY ?? 0) - distance) < 0.01 } ?? true }) {
                 follow(Self.slide(from: CGPoint(x: 0, y: distance), duration: policy.duration, timing: policy.timing))
             }
@@ -609,8 +600,7 @@ public final class LoomRowMotion {
 
     private func animate(_ layer: CALayer, from old: CGRect, to new: CGRect, root: CALayer, entering: Bool, resizes: Bool) {
         guard let superlayer = layer.superlayer else { return }
-        let sign = Self.axisSign(from: root, to: superlayer)
-        let delta = (old.minY - new.minY) * sign
+        let delta = (old.minY - new.minY) * Self.axisSign(from: root, to: superlayer)
         move(layer, delta: NSMakePoint(0, delta), entering: entering)
         if resizes, !entering, layer.delegate is NSView, abs(old.height - new.height) > 0.25 {
             layer.removeAnimation(forKey: Self.boundsKey)
@@ -639,7 +629,7 @@ public final class LoomRowMotion {
     private func move(_ layer: CALayer, delta: CGPoint, entering: Bool = false) {
         layer.removeAnimation(forKey: Self.positionKey)
         layer.removeAnimation(forKey: Self.enterKey)
-        guard abs(delta.x) > 0.25 || abs(delta.y) > 0.25 else { return }
+        guard delta != .zero else { return }
         layer.add(Self.slide(from: delta, duration: policy.duration, timing: policy.timing), forKey: entering ? Self.enterKey : Self.positionKey)
     }
 

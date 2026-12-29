@@ -144,8 +144,8 @@ fn ancestry_within(page: &Snapshot<'_, '_>, at: usize, presented: &[Input<'_>]) 
                     }
                 },
                 58 if i == at => (),
-                58 => found.disabled |= values.truth(p.value).unwrap_or(true),
-                97 | 237 | 259 if values.truth(p.value).unwrap_or(true) => return None,
+                58 | 259 => found.disabled |= values.truth(p.value).unwrap_or(true),
+                97 | 237 if values.truth(p.value).unwrap_or(true) => return None,
                 79 => {
                     path = values.lookup(p.value, "path").unwrap_or(Value::Null);
                     let is_drawn = |field| values.lookup(p.value, field).is_ok_and(|v| v != Value::Null);
@@ -908,5 +908,36 @@ fn the_host_never_gets_an_unshielded_child_of_a_closed_group() {
             cursor = i64::from_le_bytes(b[..8].try_into().unwrap());
         }
     }
+    assert!(crate::free(id));
+}
+
+#[test]
+fn hosted_controls_stay_mounted_while_an_ancestor_is_busy() {
+    use super::{Output, motion_tests::{packet, test_page}, queries, step};
+    let kinds = [Input::Int(Kind::Media as i64), Input::Int(Kind::TextField as i64)];
+    let id = test_page(r#"state active = false
+        state name = "Work"
+        VStack {
+            Media("folder").frame(width: 60, height: 60)
+            TextField(text: $name).frame(width: 90, height: 24)
+        }.busy(active)"#);
+    let mut frames = Vec::new();
+    for busy in [false, true, false] {
+        assert_eq!(step(id, Some(&packet(Some(busy), None)), Output::Advance).state, crate::DONE);
+        let native = queries::query(id, &[Input::Text("native"), Input::List(&[Input::Int(Kind::Media as i64)])]);
+        assert_eq!(native, Some(vec![3]));
+        let slots = queries::query(id, &[Input::Text("mediaSlots"), Input::List(&kinds), Input::Int(0), Input::Bool(true), Input::List(&[])]).unwrap();
+        assert_eq!(slots[8..12], 2u32.to_le_bytes(), "busy {busy}");
+        let mut at = 16;
+        for _ in 0..2 {
+            let size = u32::from_le_bytes(slots[at..at + 4].try_into().unwrap()) as usize;
+            let record = &slots[at + 4..at + 4 + size];
+            assert_eq!(record[65] & 16 != 0, busy);
+            frames.push(record[25..57].to_vec());
+            at += 4 + size;
+        }
+    }
+    assert_eq!(frames[..2], frames[2..4]);
+    assert_eq!(frames[..2], frames[4..]);
     assert!(crate::free(id));
 }

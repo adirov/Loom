@@ -721,9 +721,11 @@ final class LoomDocumentFacts {
     private var tooltips = Cached<Set<Int32>?>()
     private var used = Cached<[Bool]>()
     private var flags = Cached<[UInt8]>()
+    private var secrets = Cached<Set<Int>>()
 
     func tooltipNodes(_ find: () -> Set<Int32>?) -> Set<Int32>? { lock.withLock { tooltips.get(find) } }
     func usedProps(_ find: () -> [Bool]) -> [Bool] { lock.withLock { used.get(find) } }
+    func secretSlots(_ find: () -> Set<Int>) -> Set<Int> { lock.withLock { secrets.get(find) } }
     func branches(_ find: () -> [UInt8]) -> [UInt8] { lock.withLock { flags.get(find) } }
     var tooltipScans: Int { lock.withLock { tooltips.scans } }
     var usedPropScans: Int { lock.withLock { used.scans } }
@@ -901,21 +903,25 @@ public struct Document: Hashable {
     }
 
     public var secretSlots: Set<Int> {
-        var out = Set<Int>()
-        for n in nodes where n.kind == .textField {
-            var slot: Int32?
-            var secure = false
-            for p in n.props {
-                switch (p.key, p.value) {
-                case let (.binding, .binding(s)): slot = s
-                case let (.secure, .constant(v)): secure = secure || v.isTruthy
-                case (.secure, _): secure = true
-                default: break
+        facts.facts.secretSlots {
+            guard !state.isEmpty, !nodes.isEmpty else { return [] }
+            var input: [Int32] = []
+            for node in nodes {
+                input.append(Int32(node.kind.rawValue))
+                input.append(Int32(node.props.count))
+                for prop in node.props {
+                    input.append(Int32(prop.key.rawValue))
+                    switch prop.value {
+                    case let .constant(v): input.append(0); input.append(v.isTruthy ? 1 : 0)
+                    case let .binding(slot): input.append(1); input.append(slot)
+                    default: input.append(2); input.append(0)
+                    }
                 }
             }
-            if secure, let s = slot, s >= 0, Int(s) < state.count { out.insert(Int(s)) }
+            var flags = [UInt8](repeating: 0, count: state.count)
+            guard loom_document_secrets(input, input.count, &flags, flags.count) == LOOM_BRIDGE_DONE else { return Set(state.indices) }
+            return Set(flags.indices.filter { flags[$0] != 0 })
         }
-        return out
     }
 }
 

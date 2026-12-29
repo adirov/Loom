@@ -425,7 +425,6 @@ impl<'a> HostedShot<'a> {
         paint: impl FnOnce(Surface, PageSnapshot<'_, '_>) -> Result<PictureLayer, String>,
         finish: impl FnOnce(&mut Screen<'_>, usize, PictureLayer) -> Result<T, String>,
     ) -> Result<T, String> {
-        static NEXT_ID: AtomicU64 = AtomicU64::new(0);
         let Self {
             page,
             scenario,
@@ -438,55 +437,67 @@ impl<'a> HostedShot<'a> {
             for action in &scenario.actions {
                 screen.action(action)?;
             }
-            let size = screen.viewport.size;
-            let mut surface = Surface {
-                width: size.width as f32,
-                height: size.height as f32,
-                scale: backing as f32,
-                effects: true,
-            };
-            if let Some(limit) = pixel_limit {
-                if size.width * size.height * backing * backing > limit as f64 {
-                    return Err("Preview exceeds 16 megapixels".into());
-                }
-                surface.width = preview_extent(size.width, backing);
-                surface.height = preview_extent(size.height, backing);
-            }
-            surface
-                .validate()
-                .map_err(|error| format!("invalid screenshot surface: {error:?}"))?;
-            let grid = Grid {
-                backing,
-                ..Grid::default()
-            };
-            let mut display = Display::default();
-            screen.draw_at(grid, &mut display);
-            if !display.is_complete() {
-                return Err("could not prepare complete screenshot display".into());
-            }
-            display
-                .append_field_labels(&screen.viewport.page, &screen.runtime)
-                .map_err(|error| format!("could not prepare screenshot: {error:?}"))?;
-            let session_id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-            let frame = PageSnapshot {
-                session_id,
-                seconds: screen.seconds(),
-                moves_on: false,
-                pager_turns: &[],
-                resources: 0,
-                revision: screen.runtime.revision(),
-                session: &screen.runtime,
-                layout: &screen.viewport.page,
-                display: &display,
-                access: &[],
-                viewport: size,
-                tooltip: None,
-                edit_menus: Default::default(),
-            };
-            let layers = display.layers.len();
-            finish(screen, layers, paint(surface, frame)?)
+            let (layers, image) = rasterize_screen(screen, backing, pixel_limit, paint)?;
+            finish(screen, layers, image)
         })
     }
+}
+
+pub type Paint<'a> = dyn Fn(Surface, PageSnapshot<'_, '_>) -> Result<PictureLayer, String> + 'a;
+
+pub(super) fn rasterize_screen(
+    screen: &mut Screen<'_>,
+    backing: f64,
+    pixel_limit: Option<u64>,
+    paint: impl FnOnce(Surface, PageSnapshot<'_, '_>) -> Result<PictureLayer, String>,
+) -> Result<(usize, PictureLayer), String> {
+    static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+    let size = screen.viewport.size;
+    let mut surface = Surface {
+        width: size.width as f32,
+        height: size.height as f32,
+        scale: backing as f32,
+        effects: true,
+    };
+    if let Some(limit) = pixel_limit {
+        if size.width * size.height * backing * backing > limit as f64 {
+            return Err("Preview exceeds 16 megapixels".into());
+        }
+        surface.width = preview_extent(size.width, backing);
+        surface.height = preview_extent(size.height, backing);
+    }
+    surface
+        .validate()
+        .map_err(|error| format!("invalid screenshot surface: {error:?}"))?;
+    let grid = Grid {
+        backing,
+        ..Grid::default()
+    };
+    let mut display = Display::default();
+    screen.draw_at(grid, &mut display);
+    if !display.is_complete() {
+        return Err("could not prepare complete screenshot display".into());
+    }
+    display
+        .append_field_labels(&screen.viewport.page, &screen.runtime)
+        .map_err(|error| format!("could not prepare screenshot: {error:?}"))?;
+    let session_id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let frame = PageSnapshot {
+        session_id,
+        seconds: screen.seconds(),
+        moves_on: false,
+        pager_turns: &[],
+        resources: 0,
+        revision: screen.runtime.revision(),
+        session: &screen.runtime,
+        layout: &screen.viewport.page,
+        display: &display,
+        access: &[],
+        viewport: size,
+        tooltip: None,
+        edit_menus: Default::default(),
+    };
+    Ok((display.layers.len(), paint(surface, frame)?))
 }
 
 fn preview_extent(points: f64, backing: f64) -> f32 {

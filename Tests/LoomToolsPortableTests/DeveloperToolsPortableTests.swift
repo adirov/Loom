@@ -20,6 +20,19 @@ final class DeveloperToolsPortableTests: XCTestCase {
         return Dictionary(uniqueKeysWithValues: report.tests.map { ($0.name, $0.error ?? "") })
     }
 
+    func testMockClockDeliversInOrderAndCancelsRearmedTimers() throws {
+        let session = LoomMockSession()
+        var log: [String] = []
+        let cancel = session.scheduleTimer(.every, seconds: 0.001) { log.append("repeat") }
+        _ = session.scheduleTimer(.after, seconds: 0.002) { log.append("once") }
+        try session.advance(2, settle: {})
+        cancel?()
+        try session.advance(5, settle: {})
+        XCTAssertEqual(log, ["repeat", "once", "repeat"])
+        XCTAssertEqual(session.time, 7)
+        XCTAssertThrowsError(try session.advance(.infinity, settle: {}))
+    }
+
     func testAFixtureDrivesTheScreen() throws {
         let screen = """
         state message = ""

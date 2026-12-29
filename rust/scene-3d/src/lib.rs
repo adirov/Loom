@@ -1,5 +1,10 @@
 #![forbid(unsafe_code)]
 
+mod dust;
+pub use dust::Dust;
+pub use document::glyphs::Meadow;
+mod demo;
+pub use demo::demo_model;
 mod tree;
 use loom_raster_3d::math::*;
 pub use loom_raster_3d::{IDENTITY, Matrix};

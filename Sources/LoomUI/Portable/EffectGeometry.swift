@@ -14,18 +14,8 @@ enum LoomEffectGeometry {
     static func fit(_ box: CGRect, in bounds: CGRect) -> CGAffineTransform { LoomPathPlacement.fit(box, in: bounds.size) }
     static func pathTransform(boundingBox: CGRect, in bounds: CGRect, contentMode: String) -> CGAffineTransform { LoomPathPlacement.transform(boundingBox: boundingBox, in: bounds.size, contentMode: contentMode) }
 
-    static func captureMaskBounds(bounds: CGRect, presentedBounds: CGRect?, animating: Bool) -> (frame: CGRect, local: CGRect) {
-        let frame = animating ? bounds.union(presentedBounds ?? bounds) : bounds
-        let local = CGRect(origin: CGPoint(x: bounds.minX - frame.minX, y: bounds.minY - frame.minY), size: bounds.size)
-        return (frame, local)
-    }
-
     static func isBoundsKeyPath(_ keyPath: String?) -> Bool {
         guard let keyPath else { return false }
         return keyPath == "bounds" || keyPath == "bounds.size" || keyPath.hasPrefix("bounds.size.")
-    }
-
-    static func clampedStrokeRange(start: CGFloat, end: CGFloat) -> (start: CGFloat, end: CGFloat) {
-        (max(0, min(1, start)), max(0, min(1, end)))
     }
 }

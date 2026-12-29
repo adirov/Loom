@@ -1,5 +1,5 @@
 mod folder;
-pub use folder::FolderResult;
+pub use folder::{FolderResult, build_with, prelude_inputs};
 
 use crate::{Record, Value};
 use std::collections::HashMap;
@@ -60,7 +60,7 @@ impl ScreenHeader {
         Self { id: id.into(), requires: names("requires"), libraries: names("libraries") }
     }
 
-    fn value(&self) -> Value {
+    pub fn value(&self) -> Value {
         let mut fields = vec![("id".into(), self.id.as_str().into())];
         for (key, values) in [("libraries", &self.libraries), ("requires", &self.requires)] {
             if !values.is_empty() {

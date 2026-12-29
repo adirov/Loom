@@ -137,7 +137,7 @@ ZStack { Circle().frame(width: 24, height: 24).fill("red") }
   - `suspended: true` lets the element return to rest and ignore the pointer until it is false again.
   - `frozen: true` holds the pose where it is and asks for no frames; the roll still applies. Setting it back moves the element toward the latest pointer.
   - They act on the element they are written on, so give every layer of one card the same values.
-- A host adds a roll to every binding whose `reference` has an ID with `LoomView.setPointerRoll(radians, reference: id)`: the roll adds to the yaw of bindings with a yaw and turns their perspective on fully, as a spinning object on a card sways it.
+- A host adds a roll to every binding whose `reference` has an ID with `LoomView.setPointerRoll(radians, reference: id)` on Linux and Windows: the roll adds to the yaw of bindings with a yaw and turns their perspective on fully, as a spinning object on a card sways it. On macOS, drive `roll`, `suspended` and `frozen` through document state.
   - While pointer frames run, a new roll is applied once with the next frame, together with the pose and under the `shaderFps` cap; at rest it is applied at once.
   - `LoomView.pointerState(of: id)` reads the applied pitch, yaw, hover and roll, and `observePointer` runs after every pointer frame.
   - `LoomView.suspendsPointerTransforms = true` lets every binding return to rest and ignore the pointer until it is set back, for a host that drags something over the card.

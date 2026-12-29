@@ -1,4 +1,4 @@
-use crate::folder::{MockupFolder, is_valid_name};
+use super::folder::{MockupFolder, is_valid_name};
 use std::path::PathBuf;
 
 pub const IMAGE_PREFIX: &str = "mockup:";

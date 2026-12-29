@@ -149,8 +149,13 @@ impl Arena {
         scratch
             .ends
             .extend(self.ends[mark.ends..].iter().map(|&end| end - base_text));
-        scratch.items.clear();
-        scratch.items.extend_from_slice(&self.items[mark.items..]);
+        let items = &self.items[mark.items..];
+        let items = if items.len() > MAX_SCRATCH_VEC {
+            items.to_vec()
+        } else {
+            scratch.items.extend_from_slice(items);
+            std::mem::take(&mut scratch.items)
+        };
         scratch.keys.clear();
         scratch.keys.extend_from_slice(&self.keys[mark.keys..]);
         scratch.records.clear();
@@ -169,7 +174,7 @@ impl Arena {
         let young = Young {
             text: std::mem::take(&mut scratch.text),
             ends: std::mem::take(&mut scratch.ends),
-            items: std::mem::take(&mut scratch.items),
+            items,
             keys: std::mem::take(&mut scratch.keys),
             records: std::mem::take(&mut scratch.records),
             spans,
@@ -412,7 +417,9 @@ impl Drop for Sweep<'_> {
         if let Some(mut scratch) = self.scratch.take() {
             scratch.text = std::mem::take(&mut self.young.text);
             scratch.ends = std::mem::take(&mut self.young.ends);
-            scratch.items = std::mem::take(&mut self.young.items);
+            if self.young.items.len() <= MAX_SCRATCH_VEC {
+                scratch.items = std::mem::take(&mut self.young.items);
+            }
             scratch.keys = std::mem::take(&mut self.young.keys);
             scratch.records = std::mem::take(&mut self.young.records);
             scratch.strings = std::mem::take(&mut self.strings);
@@ -1077,6 +1084,41 @@ mod tests {
         assert_eq!(items.len(), 65);
         assert_eq!(view.text(items[0]).unwrap(), "{id: 777, label: row-10}");
         assert_eq!(view.text(items[64]).unwrap(), "{id: 999, label: tail}");
+    }
+
+    #[test]
+    fn large_sweeps_leave_the_small_item_buffer_in_place() {
+        let constants = Constants::default();
+        let mut arena = Arena::default();
+        let mark = arena.mark();
+        let small = [Value::Int(1); 32];
+        let mut roots = [arena.list(&small).unwrap()];
+        arena.sweep(mark).values(&mut roots);
+        let capacity = arena.sweep_scratch.as_ref().unwrap().items.capacity();
+        assert!(capacity >= small.len() && capacity < MAX_SCRATCH_VEC);
+        let large: Vec<_> = (0..20_000).map(Value::Int).collect();
+        roots[0] = arena.list(&large).unwrap();
+        for _ in 0..3 {
+            arena.sweep(mark).values(&mut roots);
+            let spare = &arena.sweep_scratch.as_ref().unwrap().items;
+            assert!(spare.is_empty());
+            assert_eq!(spare.capacity(), capacity);
+            let Value::List(range) = roots[0] else {
+                panic!()
+            };
+            let view = Values {
+                constants: &constants,
+                arena: &arena,
+            };
+            assert_eq!(view.list(range).unwrap(), large);
+        }
+        arena.sweep(mark).values(&mut []);
+        roots[0] = arena.list(&small).unwrap();
+        arena.sweep(mark).values(&mut roots);
+        assert_eq!(
+            arena.sweep_scratch.as_ref().unwrap().items.capacity(),
+            capacity
+        );
     }
 
     #[test]

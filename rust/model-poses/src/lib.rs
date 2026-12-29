@@ -16,5 +16,5 @@ pub use clip::{Clip, interval};
 pub use loom_model_payload::Error;
 pub use model::Model;
 pub use morph::{Morph, MorphVertex, Target, Vertex};
-pub use player::{Layer, Mode, Player, Scratch, Span};
+pub use player::{ClipTimes, Durations, Layer, Mode, Player, Sample, Scratch, Span};
 pub use scene::Poses;

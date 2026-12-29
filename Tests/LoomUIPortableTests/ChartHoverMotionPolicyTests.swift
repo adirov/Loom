@@ -3,11 +3,10 @@
 import XCTest
 
 final class ChartHoverMotionPolicyTests: XCTestCase {
-    func testMotionFollowsTheOptionsAndClearingRedrawsFilledPlots() {
+    func testMotionFollowsTheOptions() {
         XCTAssertTrue(ChartPieHoverPolicy.shouldTick(animated: true, reduceMotion: false))
         XCTAssertFalse(ChartPieHoverPolicy.shouldTick(animated: true, reduceMotion: true))
         XCTAssertFalse(ChartPieHoverPolicy.shouldTick(animated: false, reduceMotion: false))
-        XCTAssertEqual(ChartType.allCases.filter(ChartHoverClearPolicy.redrawPlot), [.bars, .stackedBars, .pie])
     }
 
     func testMotionDecisionsAndStep() {

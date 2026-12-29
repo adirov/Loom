@@ -190,6 +190,8 @@ public final class LoomTypesetEditor: LoomTextEditor, LoomDocumentTextInput {
 
     override func correctTypedWord(after typed: String) { startCorrection(after: typed) }
 
+    override func slideCaret(_ offset: CGFloat, _ curve: LoomCurve) { carets.first?.slide(from: CGPoint(x: 0, y: offset), curve, completion: nil) }
+
     override func restartBlink() {
         let now = LoomHostMotion.now()
         caretVisible = true

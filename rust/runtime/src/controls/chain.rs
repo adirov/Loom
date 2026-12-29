@@ -67,6 +67,10 @@ impl Router {
             claimed: false,
         }
     }
+    pub fn resume(timeout: f64, last: Option<f64>, axis: Option<Axis>, owner: Option<InstanceId>, claimed: bool) -> Self {
+        Self { axis, owner, last, claimed, ..Self::new(timeout) }
+    }
+    pub fn last_event(&self) -> Option<f64> { self.last }
     pub fn reset(&mut self) {
         self.axis = None;
         self.owner = None;

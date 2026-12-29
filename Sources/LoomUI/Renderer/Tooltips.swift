@@ -9,6 +9,7 @@ final class Tooltips {
     static let duration = 10.0
 
     private let clock: Clock
+    private var pageTip: (id: UInt64, text: String)?
     private weak var target: AnyObject?
     private(set) var pointer: CGPoint?
     private var point: CGPoint?
@@ -19,10 +20,10 @@ final class Tooltips {
 
     init(_ clock: Clock) { self.clock = clock }
 
-    func aim(at target: AnyObject?, _ p: CGPoint?) {
-        let rests = p == pointer
-        pointer = p
-        if target != nil, target === self.target, rests || shown || cancel == nil { return }
+    func aim(at target: AnyObject?, _ p: CGPoint?, tip: (UInt64, String)? = nil) {
+        let same = target === self.target && pageTip?.id == tip?.0, rests = p == pointer
+        (pointer, pageTip) = (p, tip)
+        if target != nil, same, rests || shown || cancel == nil { return }
         point = p
         let ready = shown
         dismiss()
@@ -51,6 +52,7 @@ final class Tooltips {
     func current(in root: Element) -> (text: String, at: CGPoint)? {
         guard shown, isOver, let point else { return nil }
         #if LOOM_PORTABLE
+        if let pageTip, target != nil { return (pageTip.text, point) }
         if let tooltip = target as? LoomHostTooltips { return Optional(tooltip.text()).flatMap { $0.isEmpty ? nil : ($0, point) } }
         #endif
         guard let element = target as? Element, sequence(first: element, next: \.parent).allSatisfy({ !$0.style.hidden }), element.parent != nil || element === root, !element.style.tooltip.isEmpty else { return nil }

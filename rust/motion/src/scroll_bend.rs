@@ -101,7 +101,7 @@ static PROFILE: LazyLock<Profile> = LazyLock::new(|| {
             .0;
         let place = |at: f64| ((d * at + y) / (q * at + r), a / (q * at + r));
         profile.points.extend([place(0.), place(length)]);
-        profile.length += length;
+        profile.length = (strip + 1) as f64 * length;
         if place(length).0 >= BAND {
             break;
         }

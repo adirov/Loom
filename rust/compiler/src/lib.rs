@@ -153,7 +153,18 @@ pub fn check_with_assets(
     binary_assets: BinaryAssets<'_>,
     on_parsed: &mut dyn FnMut(),
 ) -> Result<Compiled, CompileError> {
-    codegen::compile(source, options, true, None, Some(resources), Some(binary_assets), codegen::Capture::Check(on_parsed))
+    check_with_assets_and_theme(source, options, resources, binary_assets, None, on_parsed)
+}
+
+pub fn check_with_assets_and_theme(
+    source: &str,
+    options: &Options,
+    resources: Resources<'_>,
+    binary_assets: BinaryAssets<'_>,
+    theme: Option<&ThemeVocabulary>,
+    on_parsed: &mut dyn FnMut(),
+) -> Result<Compiled, CompileError> {
+    codegen::compile(source, options, true, theme, Some(resources), Some(binary_assets), codegen::Capture::Check(on_parsed))
 }
 
 pub fn compile_with_assets(

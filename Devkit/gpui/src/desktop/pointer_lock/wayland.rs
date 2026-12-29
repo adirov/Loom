@@ -89,16 +89,18 @@ impl Dispatch<WlRegistry, ()> for State {
                 state.motions = Some((name, registry.bind(name, 1, queue, ())));
             }
             wl_registry::Event::Global { name, interface, version } if interface == WlSeat::interface().name && state.seat.is_none() => {
-                state.seat = Some((name, registry.bind(name, version.min(7), queue, ())));
+                state.seat = Some((name, registry.bind(name, version.min(wl_seat::REQ_RELEASE_SINCE), queue, ())));
             }
             wl_registry::Event::GlobalRemove { name } => {
                 if let Some((_, old)) = state.constraints.take_if(|(id, _)| *id == name) {
                     old.destroy();
                 } else if let Some((_, old)) = state.motions.take_if(|(id, _)| *id == name) {
                     old.destroy();
-                } else if state.seat.as_ref().is_some_and(|(seat, _)| *seat == name) {
+                } else if let Some((_, seat)) = state.seat.take_if(|(id, _)| *id == name) {
                     state.drop_pointer();
-                    state.seat = None;
+                    if seat.version() >= wl_seat::REQ_RELEASE_SINCE {
+                        seat.release();
+                    }
                 }
             }
             _ => {}
@@ -108,6 +110,9 @@ impl Dispatch<WlRegistry, ()> for State {
 
 impl Dispatch<WlSeat, ()> for State {
     fn event(state: &mut Self, seat: &WlSeat, event: wl_seat::Event, _: &(), _: &Connection, queue: &QueueHandle<Self>) {
+        if state.seat.as_ref().map(|(_, current)| current) != Some(seat) {
+            return;
+        }
         let wl_seat::Event::Capabilities { capabilities: WEnum::Value(capabilities) } = event else { return };
         if !capabilities.contains(Capability::Pointer) {
             state.drop_pointer();
@@ -118,11 +123,11 @@ impl Dispatch<WlSeat, ()> for State {
 }
 
 impl Dispatch<WlPointer, ()> for State {
-    fn event(state: &mut Self, _: &WlPointer, event: wl_pointer::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
-        let Some(pointer) = &mut state.pointer else { return };
+    fn event(state: &mut Self, pointer: &WlPointer, event: wl_pointer::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        let Some(current) = state.pointer.as_mut().filter(|current| &current.pointer == pointer) else { return };
         match event {
-            wl_pointer::Event::Enter { serial, surface, .. } => pointer.entered = Some((serial, surface)),
-            wl_pointer::Event::Leave { .. } => pointer.entered = None,
+            wl_pointer::Event::Enter { serial, surface, .. } => current.entered = Some((serial, surface)),
+            wl_pointer::Event::Leave { .. } => current.entered = None,
             _ => {}
         }
     }

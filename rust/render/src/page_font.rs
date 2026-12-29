@@ -5,6 +5,24 @@ use loom_runtime::{
     values::Values,
 };
 
+pub fn span_font<T: Copy>(
+    mut get: impl FnMut(&'static str) -> Option<T>,
+    rounded: bool,
+    mut assign: impl FnMut(&'static str, Option<T>),
+) {
+    for name in ["size", "weight", "design", "monospaced", "digits", "features", "name", "kern", "style"] {
+        if let Some(value) = get(name) {
+            assign(name, Some(value));
+        }
+    }
+    if let Some(mono) = get("mono") {
+        assign("monospaced", Some(mono));
+    }
+    if rounded {
+        assign("design", None);
+    }
+}
+
 pub fn weight(name: &str) -> Option<f32> {
     Some(match name {
         "ultraLight" | "ultralight" => 100.,

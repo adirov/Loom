@@ -103,9 +103,4 @@ public enum LoomCubeGeometry {
         let opacity = state.faceOpacity(index, at: progress)
         return FacePose(transform: local, opacity: opacity, isVisible: opacity > 0 && isFrontFacing(flat))
     }
-
-    public static func boxOffset(_ state: LoomCubeState, center: CGPoint) -> (dx: CGFloat, dy: CGFloat) {
-        guard let box = state.box else { return (0, 0) }
-        return (box.midX - center.x, box.midY - center.y)
-    }
 }

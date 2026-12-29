@@ -73,7 +73,7 @@ pub fn tab_ink_program(
 }
 
 pub fn tab_magnification(look: &TabLook) -> f64 {
-    lens(look, look.frame).magnification()
+    look.magnification()
 }
 
 pub fn tab_shade(look: &TabLook) -> (f64, f64, f64) {

@@ -28,14 +28,8 @@ public struct LoomTestReport: Encodable {
 
 extension LoomTestReport {
     static func testFiles(_ path: URL) throws -> [URL] {
-        var directory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: path.path, isDirectory: &directory) else { throw LoomToolError("file not found: \(path.path)") }
-        if !directory.boolValue {
-            let file = path.lastPathComponent.hasSuffix(".test.loom") ? path : path.deletingPathExtension().appendingPathExtension("test.loom")
-            guard FileManager.default.fileExists(atPath: file.path) else { throw LoomToolError("missing test file: \(file.path)") }
-            return [file]
-        }
-        return LoomPortableCheck.walk(LoomPortableCheck.followingLink(path)) { $0.lastPathComponent.hasSuffix(".test.loom") }
+        let data = try LoomToolRequest.run("testFiles", ["path": LoomPortableCheck.followingLink(path).path])
+        return try JSONDecoder().decode([String].self, from: data).map { URL(fileURLWithPath: $0) }
     }
 
     @_spi(LoomDesktop) public static func compileFixture(_ file: URL, source text: String? = nil, _ compile: (String) throws -> Document) throws -> Document {
@@ -65,7 +59,6 @@ extension LoomTestReport {
     @_spi(LoomDesktop) public static func run(_ path: URL, filter: String?, scenario selected: String?,
                            open: (URL) throws -> (LoomScenario) throws -> LoomTestScreen) throws -> LoomTestReport {
         let files = try testFiles(path)
-        guard !files.isEmpty else { throw LoomToolError("no .test.loom files in \(path.path)") }
         var results: [LoomTestReport.Result] = []
         for file in files {
             do {
@@ -104,7 +97,7 @@ extension LoomTestReport {
                     line = first.line
                     let args = try FixtureArgs(first)
                     scenario = try args.string(0)
-                    try args.validate(1)
+                    try args.validate(unary: true)
                     steps.removeFirst()
                 }
                 let screen = try open(scenarios.resolve(scenario))

@@ -163,3 +163,52 @@ fn source_scopes_trust_and_replacement_isolate_shared_models() {
     library.clear_cache();
     assert_eq!(library.cached(), (0, 0));
 }
+
+#[test]
+fn built_in_models_fit_the_preview_limits_and_retain_their_animation_tracks() {
+    use loom_model_payload::{Limits, decode};
+    let bytes = loom_scene_3d::demo_model(false);
+    let hero = decode(&bytes, Limits::UNTRUSTED).unwrap();
+    assert_eq!(hero.encoded(), bytes);
+    assert_eq!(hero.joints().len(), 13);
+    assert_eq!(hero.meshes().len(), 1);
+    assert_eq!(hero.meshes()[0].positions.rows::<3>().len(), 14 * 24);
+    assert_eq!(hero.textures()[0].rgba.len(), 64 * 64 * 4);
+    assert_eq!(
+        hero.clips().iter().map(|c| c.name).collect::<Vec<_>>(),
+        ["idle", "walk", "run", "jump"]
+    );
+    assert_eq!(hero.clips()[2].events[1].time, 0.375);
+    assert_eq!(hero.clips()[3].events[0].name, "takeoff");
+    let bytes = loom_scene_3d::demo_model(true);
+    let rig = decode(&bytes, Limits::UNTRUSTED).unwrap();
+    assert_eq!(rig.encoded(), bytes);
+    assert_eq!(rig.joints().len(), 26);
+    assert_eq!(rig.joints()[13].name, "thigh_L");
+    assert_eq!(rig.joints()[25].parent, 24);
+    assert_eq!(rig.meshes().len(), 4);
+    assert_eq!(
+        rig.meshes()
+            .iter()
+            .map(|m| m.positions.rows::<3>().len())
+            .sum::<usize>(),
+        20 * 24
+    );
+    assert_eq!(
+        rig.clips().iter().map(|c| c.name).collect::<Vec<_>>(),
+        ["walk", "jog", "idle", "breathe"]
+    );
+    for clip in rig.clips() {
+        assert_eq!(clip.tracks.len(), 26);
+        for track in &clip.tracks {
+            assert_eq!(
+                track.rotations.rows::<4>().first(),
+                track.rotations.rows::<4>().last()
+            );
+            assert_eq!(
+                track.translations.rows::<3>().first(),
+                track.translations.rows::<3>().last()
+            );
+        }
+    }
+}

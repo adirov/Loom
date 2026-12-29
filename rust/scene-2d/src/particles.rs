@@ -42,7 +42,8 @@ pub fn burst(x: f32, y: f32, power: f32, r: &mut impl FnMut() -> f32) -> [f32; 4
     let s = power * (0.45 + r() * 0.55);
     [x, y, a.cos() * s, a.sin() * s]
 }
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Particle {
     pub p: [f32; 2],
     pub v: [f32; 2],
@@ -56,7 +57,8 @@ pub struct Particle {
     pub rgb: u32,
     pub shape: u32,
 }
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Sample {
     pub p: [f32; 2],
     pub axes: [f32; 4],
@@ -249,7 +251,12 @@ pub fn palette(colors: &[Option<[f64; 3]>]) -> Vec<u32> {
 }
 impl Particle {
     pub fn color(&self) -> u32 {
-        let a = self.sample().alpha;
+        self.sample().color()
+    }
+}
+impl Sample {
+    pub fn color(&self) -> u32 {
+        let a = self.alpha;
         let [_, r, g, b] = self.rgb.to_be_bytes();
         u32::from_le_bytes([r, g, b, 255].map(|c| (f32::from(c) * a) as u8))
     }

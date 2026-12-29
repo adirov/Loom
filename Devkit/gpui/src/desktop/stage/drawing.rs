@@ -104,11 +104,22 @@ impl Drawing {
         Some(Self { map: Pixmap::new(width, height)?, groups: Vec::new(), matrix: Transform::identity(), clip: None, shade: None })
     }
 
-    fn map(&mut self) -> &mut Pixmap {
-        self.groups.iter_mut().rev().flatten().next().map_or(&mut self.map, |group| &mut group.map)
+    fn skipped(&self) -> bool {
+        matches!(self.groups.last(), Some(None))
+    }
+
+    fn map(&mut self) -> Option<&mut Pixmap> {
+        match self.groups.last_mut() {
+            None => Some(&mut self.map),
+            Some(Some(group)) => Some(&mut group.map),
+            Some(None) => None,
+        }
     }
 
     fn clip(&mut self, path: &tiny_skia::Path, rule: FillRule) {
+        if self.skipped() {
+            return;
+        }
         if self.clip.is_none() {
             self.clip = Mask::new(self.map.width(), self.map.height());
         }
@@ -118,18 +129,38 @@ impl Drawing {
     }
 
     fn open(&mut self, opacity: f32, clipped: bool) {
+        self.open_within(opacity, clipped, MAX_GROUP_PIXELS);
+    }
+
+    fn open_within(&mut self, opacity: f32, clipped: bool, limit: usize) {
+        if self.skipped() {
+            self.clip = None;
+            self.groups.push(None);
+            return;
+        }
         let (width, height) = (self.map.width(), self.map.height());
-        let mask = self.clip.take().or_else(|| if clipped { Mask::new(width, height) } else { None });
         let held = self.groups.iter().flatten().count() + 1;
-        let fits = held * width as usize * height as usize <= MAX_GROUP_PIXELS;
+        let pixels = (width as usize).saturating_mul(height as usize);
+        let fits = held.saturating_mul(pixels) <= limit;
         let map = if fits { Pixmap::new(width, height) } else { None };
-        self.groups.push(map.map(|map| Group { map, mask, opacity: opacity.clamp(0., 1.) }));
+        let Some(map) = map else {
+            self.clip = None;
+            self.groups.push(None);
+            return;
+        };
+        let mask = self.clip.take().or_else(|| if clipped { Mask::new(width, height) } else { None });
+        if clipped && mask.is_none() {
+            self.groups.push(None);
+            return;
+        }
+        self.groups.push(Some(Group { map, mask, opacity: opacity.clamp(0., 1.) }));
     }
 
     fn close(&mut self) {
         let Some(Some(group)) = self.groups.pop() else { return };
+        let Some(target) = self.map() else { return };
         let paint = PixmapPaint { opacity: group.opacity, ..PixmapPaint::default() };
-        self.map().draw_pixmap(0, 0, group.map.as_ref(), &paint, Transform::identity(), group.mask.as_ref());
+        target.draw_pixmap(0, 0, group.map.as_ref(), &paint, Transform::identity(), group.mask.as_ref());
     }
 
     fn move_group(&mut self, area: LoomDrawingArea, bgra: &mut [u8], writes: bool) -> bool {
@@ -343,7 +374,9 @@ pub fn loom_drawing_fill(color: u32, even_odd: bool) {
             && let Some(path) = soft::outline(&s.steps)
         {
             let matrix = open.matrix;
-            open.map().fill_path(&path, &paint, soft::rule(even_odd), matrix, None);
+            if let Some(map) = open.map() {
+                map.fill_path(&path, &paint, soft::rule(even_odd), matrix, None);
+            }
         }
         s.clear_stops(s.stops.len());
     });
@@ -359,7 +392,9 @@ pub fn loom_drawing_stroke(color: u32, stroke: LoomStroke) {
             let dash: Vec<f32> = s.dash.iter().map(|length| f32::from(*length)).collect();
             let style = soft::stroke(stroke.width, stroke.miter, stroke.cap, stroke.join, &dash, stroke.offset);
             let matrix = open.matrix;
-            open.map().stroke_path(&path, &paint, &style, matrix, None);
+            if let Some(map) = open.map() {
+                map.stroke_path(&path, &paint, &style, matrix, None);
+            }
         }
         s.clear_stops(s.stops.len());
     });
@@ -730,6 +765,66 @@ mod tests {
         assert!(!loom_drawing_begin(MAX_SIDE, MAX_SIDE));
         assert!(!loom_drawing_begin(0, 4));
         assert!(!loom_drawing_end(3, 0));
+    }
+
+    #[test]
+    fn a_skipped_group_does_not_leak_unclipped_drawing_or_its_clip() {
+        let at = picture(20, 10, 0, || {
+            area(0., 0., 5., 10.);
+            loom_drawing_clip(false);
+            stage(|s| {
+                if let Some(open) = &mut s.drawings.open {
+                    open.open_within(0.5, true, 0);
+                }
+            });
+            area(0., 0., 20., 10.);
+            loom_drawing_fill(RED, false);
+            path(&[(0., 5.), (20., 5.)]);
+            loom_drawing_stroke(RED, LoomStroke { width: 2., miter: 4., ..Default::default() });
+            area(10., 0., 5., 5.);
+            loom_drawing_clip(false);
+            loom_drawing_open_group(1., true);
+            area(0., 0., 20., 10.);
+            loom_drawing_fill(RED, false);
+            loom_drawing_close_group();
+            loom_drawing_close_group();
+            loom_drawing_open_group(1., false);
+            area(10., 0., 5., 5.);
+            loom_drawing_fill(BLUE, false);
+            loom_drawing_close_group();
+        });
+        assert_eq!(at(2, 2), [0; 4]);
+        assert_eq!(at(18, 5), [0; 4]);
+        assert_eq!(at(12, 2), [0, 0, 255, 255]);
+    }
+
+    #[test]
+    fn a_skipped_nested_group_leaves_its_parent_intact() {
+        let at = picture(20, 10, 0, || {
+            loom_drawing_open_group(1., false);
+            area(0., 0., 4., 4.);
+            loom_drawing_fill(RED, false);
+            area(0., 0., 5., 10.);
+            loom_drawing_clip(false);
+            stage(|s| {
+                if let Some(open) = &mut s.drawings.open {
+                    open.open_within(0.5, true, 20 * 10);
+                }
+            });
+            let mut buf = [0u8; 4];
+            let spot = LoomDrawingArea { x: 0, y: 0, width: 1, height: 1 };
+            assert!(!loom_drawing_group_read(spot, buf.as_mut_slice().into()));
+            assert!(!loom_drawing_group_write(spot, buf.as_mut_slice().into()));
+            area(6., 0., 14., 10.);
+            loom_drawing_fill(BLUE, false);
+            loom_drawing_close_group();
+            area(16., 0., 4., 4.);
+            loom_drawing_fill(BLUE, false);
+            loom_drawing_close_group();
+        });
+        assert_eq!(at(2, 2), [255, 0, 0, 255]);
+        assert_eq!(at(10, 5), [0; 4]);
+        assert_eq!(at(18, 2), [0, 0, 255, 255]);
     }
 
     #[test]

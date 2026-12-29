@@ -80,8 +80,7 @@ public final class LoomTextKitEditor: LoomTextEditor, LoomDocumentTextInput {
         if let menuProvider { return menuProvider(event) }
         guard showsStandardMenu else { return nil }
         let menu = standardMenu(for: event)
-        guard let menuConfigurator else { return menu }
-        return menuConfigurator(menu)
+        return menuConfigurator.map { $0(menu) } ?? menu
     }
 
     public func validateItem(_ item: NSValidatedUserInterfaceItem) -> Bool? {
@@ -136,6 +135,10 @@ public final class LoomTextKitEditor: LoomTextEditor, LoomDocumentTextInput {
         .group(ink(basePaint(selectionRects())) + ink(caretPaint()))
     }
 
+    override func slideCaret(_ offset: CGFloat, _ curve: LoomCurve) {
+        insertionPoint.add(curve.animation(keyPath: "position.y", from: offset, to: 0, additive: true), forKey: "position.y")
+    }
+
     override func restartBlink() {
         caretVisible = true
         insertionPoint.removeAnimation(forKey: "blink")
@@ -145,11 +148,8 @@ public final class LoomTextKitEditor: LoomTextEditor, LoomDocumentTextInput {
         guard let view else { return }
         if let base {
             let paint = LoomContextPaint.group(ink(base))
-            if let area {
-                view.setContextualPaint(paint, invalidating: area)
-            } else {
-                view.setContextualPaint(paint)
-            }
+            if let area { view.setContextualPaint(paint, invalidating: area) }
+            else { view.setContextualPaint(paint) }
         }
         guard case let .caret(place)? = caret.first, let root = view.layer, place.intersects(view.bounds) else {
             insertionPoint.removeFromSuperlayer()

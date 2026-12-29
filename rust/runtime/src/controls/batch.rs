@@ -224,6 +224,15 @@ struct PinchTarget {
     instance: Option<u32>,
 }
 
+#[derive(Default)]
+pub struct PointerLook {
+    pub held: bool,
+    pub changed: bool,
+    pub color: Option<InstanceId>,
+    pub content: Option<InstanceId>,
+    pub tooltip: Option<(InstanceId, u32)>,
+}
+
 pub struct Scene<'a> {
     pub sliders: &'a mut [SliderInput],
     pub choices: &'a [ChoiceInput],
@@ -703,6 +712,25 @@ impl Scene<'_> {
         if let Some((scroll, place)) = place {
             self.tree.nodes[scroll as usize].scroll_offset = Some(place);
         }
+    }
+
+    pub(super) fn set_scroll_offset(
+        &mut self,
+        instance: u32,
+        position: ScrollPosition,
+    ) -> Option<(u32, Option<Point>)> {
+        if self.targets[instance as usize].tokens.is_some() {
+            return None;
+        }
+        let node = self.tree.nodes.get_mut(instance as usize)?;
+        let before = node.scroll_offset;
+        let offset = node.scroll_offset.get_or_insert_default();
+        if position.horizontal {
+            offset.x = position.value;
+        } else {
+            offset.y = position.value;
+        }
+        Some((instance, before))
     }
 }
 
@@ -2857,16 +2885,7 @@ impl Controls {
         if !s.horizontal {
             self.bars.scrolled = Some((scene.targets[instance as usize].identity, self.bar_time));
         }
-        if scene.targets[instance as usize].tokens.is_none()
-            && let Some(node) = scene.tree.nodes.get_mut(instance as usize)
-        {
-            let offset = node.scroll_offset.get_or_insert_default();
-            if s.horizontal {
-                offset.x = s.value;
-            } else {
-                offset.y = s.value;
-            }
-        }
+        scene.set_scroll_offset(instance, s);
         self.changes.push(Change::Scroll {
             instance,
             offset: s.value,
@@ -3008,6 +3027,31 @@ impl Controls {
         targets
     }
 
+    pub(crate) fn pointer_look(&mut self, scene: &Scene<'_>, point: Point) -> PointerLook {
+        if !self.is_free() {
+            return PointerLook { held: true, ..Default::default() };
+        }
+        let questions = scene.targets[scene.root as usize].hover_questions.unwrap_or(u8::MAX);
+        let [action, color, content, scrub, _, _, tip] = self.hover_targets(scene, point, questions).targets;
+        let identity = |hit: super::pointer::HoverCandidate| scene.targets[hit.instance as usize].identity;
+        let changed = self.hover_changed(scene, action)
+            || color.map(|h| h.instance) != self.hover_color
+            || content.map(|h| h.instance) != self.hover_content
+            || scrub.is_some() || self.scrub.has_hover();
+        PointerLook {
+            held: false,
+            changed,
+            color: color.map(identity),
+            content: content.map(identity),
+            tooltip: tip.map(|h| (identity(h), h.instance)),
+        }
+    }
+
+    fn hover_changed(&self, scene: &Scene<'_>, next: Option<super::pointer::HoverCandidate>) -> bool {
+        self.hover_is_removed || next.map(|h| h.instance) != self.hover
+            || next.is_some_and(|h| scene.targets[h.instance as usize].hover_point && h.local != self.hover_point)
+    }
+
     pub(crate) fn hears_hover(&self, scene: &Scene<'_>) -> bool {
         self.hover.is_some()
             || self.hover_is_removed
@@ -3021,8 +3065,7 @@ impl Controls {
         let place = scene.slide(slide);
         let next = self.hover_targets(scene, p, 1).targets[0];
         scene.put_back(place);
-        next.map(|h| h.instance) != self.hover
-            || next.is_some_and(|h| scene.targets[h.instance as usize].hover_point && h.local != self.hover_point)
+        self.hover_changed(scene, next)
     }
 
     fn leave_removed(&mut self) {

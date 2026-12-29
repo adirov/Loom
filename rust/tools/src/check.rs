@@ -1,5 +1,5 @@
 use crate::{cost::Cost, docs::quote, fixture, runner::Fonts};
-use loom_compiler::{CompileError, Options, Prelude, Trust, libraries::Libraries};
+use loom_compiler::{CompileError, Options, Prelude, ThemeVocabulary, Trust, libraries::Libraries};
 use std::{
     collections::{BTreeMap, HashSet},
     fs,
@@ -127,9 +127,50 @@ impl Report {
     }
 
     pub fn json(&self) -> String {
+        self.formatted(false)
+    }
+
+    pub fn host_report(&self, fix: bool, dry: bool) -> String {
+        let edits = |issues: &[Issue]| {
+            let fixes = issues
+                .iter()
+                .map(|issue| match &issue.fix {
+                    None => "null".into(),
+                    Some(fix) => {
+                        let edits = fix
+                            .0
+                            .iter()
+                            .map(|edit| {
+                                format!(
+                                    r#"{{"offset":{},"old":{},"new":{}}}"#,
+                                    edit.offset,
+                                    quote(&edit.old),
+                                    quote(&edit.new)
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                            .join(",");
+                        format!("[{edits}]")
+                    }
+                })
+                .collect::<Vec<String>>()
+                .join(",");
+            format!("[{fixes}]")
+        };
+        format!(
+            r#"{{"message":{},"report":{},"details":{},"fixes":{},"repairs":{}}}"#,
+            quote(&self.text(fix, dry)),
+            self.json(),
+            self.formatted(true),
+            edits(&self.issues),
+            edits(&self.repaired)
+        )
+    }
+
+    fn formatted(&self, detailed: bool) -> String {
         let cost = match self.costs.len() {
             0 => String::new(),
-            1 => format!(
+            1 if !detailed => format!(
                 ",\"cost\":{}",
                 self.costs.values().next().unwrap().json(true)
             ),
@@ -143,7 +184,7 @@ impl Report {
                         .map(|(path, cost)| format!(
                             "{}:{}",
                             quote(&path.to_string_lossy()),
-                            cost.json(self.regressions.contains_key(path))
+                            cost.json(detailed || self.regressions.contains_key(path))
                         ))
                         .collect::<Vec<_>>()
                         .join(",")
@@ -155,7 +196,7 @@ impl Report {
                 return String::new();
             }
             values.sort_unstable_by(|a, b| path_order(a.0, b.0));
-            let body = if self.costs.len() == 1 {
+            let body = if !detailed && self.costs.len() == 1 {
                 values[0].1.clone()
             } else {
                 format!(
@@ -208,6 +249,12 @@ impl Report {
                 })
                 .collect(),
         );
+        if detailed {
+            return format!(
+                "{{\"checked\":{}{cost}{limits}{sources}{regressions}}}",
+                self.checked
+            );
+        }
         let (diff, repaired) = if self.repaired.is_empty() {
             (String::new(), String::new())
         } else {
@@ -338,58 +385,9 @@ impl Report {
     }
 }
 
-fn is_sidecar(path: &Path) -> bool {
-    path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
-        [".test.loom", ".mock.loom", ".mock.json"]
-            .iter()
-            .any(|suffix| n.ends_with(suffix))
-    })
-}
-
-fn sidecar_screen(path: &Path) -> PathBuf {
-    path.with_extension("").with_extension("loom")
-}
-
-pub fn input_files(path: &Path) -> Result<Vec<PathBuf>, String> {
-    if path.is_file() {
-        let mut found = vec![path.to_owned()];
-        if !is_sidecar(path) && path.extension().is_some_and(|e| e == "loom") {
-            found.extend(
-                ["test.loom", "mock.loom", "mock.json"]
-                    .map(|ext| path.with_extension(ext))
-                    .into_iter()
-                    .filter(|p| p.exists()),
-            );
-        }
-        return Ok(found);
-    }
-    let mut found = Vec::new();
-    let mut dirs = vec![path.to_owned()];
-    while let Some(dir) = dirs.pop() {
-        let entries = fs::read_dir(&dir).map_err(|e| e.to_string())?;
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            if name.starts_with('.') {
-                continue;
-            }
-            if entry.file_type().is_ok_and(|t| t.is_dir()) {
-                if !matches!(&*name, "submodules" | "third-party" | "node_modules") {
-                    dirs.push(path)
-                }
-            } else if name.ends_with(".loom") || name.ends_with(".mock.json") {
-                found.push(path)
-            }
-        }
-    }
-    found.sort();
-    if found.is_empty() {
-        Err(format!("no Loom sources in {}", path.display()))
-    } else {
-        Ok(found)
-    }
-}
+pub mod discovery;
+pub use discovery::input_files;
+use discovery::{is_sidecar, sidecar_screen, groups};
 
 pub struct Environment {
     pub strings: std::collections::HashMap<String, String>,
@@ -446,6 +444,7 @@ impl Environment {
         file: &Path,
         text: &str,
         all: &HashSet<&Path>,
+        theme: Option<&ThemeVocabulary>,
         report: &mut Report,
         previous: &mut Option<(PathBuf, loom_compiler::Document)>,
     ) -> Result<(), Issue> {
@@ -535,13 +534,14 @@ impl Environment {
             return Ok(());
         }
         *previous = None;
-        let compiled = match loom_compiler::check_with_assets(
+        let compiled = match loom_compiler::check_with_assets_and_theme(
             text,
             &options,
             &|name| crate::files::text_resource(file, name),
             &|name, importer| {
                 crate::files::module_file(root, name, importer).map(|(_, bytes)| bytes)
             },
+            theme,
             &mut || localization::check(text, file, &self.strings, report),
         ) {
             Ok(c) => c,
@@ -607,6 +607,17 @@ impl Environment {
         fix: bool,
         dry: bool,
     ) -> Result<Report, String> {
+        self.run_files_with_theme(paths, folder, fix, dry, None)
+    }
+
+    pub fn run_files_with_theme(
+        &self,
+        paths: &[PathBuf],
+        folder: &Path,
+        fix: bool,
+        dry: bool,
+        theme: Option<&ThemeVocabulary>,
+    ) -> Result<Report, String> {
         let all = paths.iter().map(PathBuf::as_path).collect();
         let mut report = Report::default();
         let mut ordered;
@@ -622,14 +633,8 @@ impl Environment {
             });
             remaining = &ordered;
         }
-        while let Some(file) = remaining.first() {
-            let end = remaining
-                .iter()
-                .skip(1)
-                .position(|p| !is_sidecar(p) || (fix && sidecar_screen(p) != *file))
-                .map_or(remaining.len(), |i| i + 1);
-            let (group, rest) = remaining.split_at(end);
-            remaining = rest;
+        for group in groups(remaining, fix) {
+            let file = &group[0];
             let source = fs::read_to_string(file);
             let examine = |override_text: Option<&str>| {
                 let mut part = Report {
@@ -658,6 +663,7 @@ impl Environment {
                                 path,
                                 s.strip_prefix('\u{feff}').unwrap_or(s),
                                 &all,
+                                theme,
                                 &mut part,
                                 &mut previous,
                             )

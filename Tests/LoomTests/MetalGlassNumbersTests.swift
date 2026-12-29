@@ -108,19 +108,18 @@ final class MetalGlassNumbersTests: XCTestCase {
         }
     }
 
-    func testUniformListsAreClampedPaddedAndWrittenInOrder() {
+    func testUniformListsAreClampedPaddedAndWrittenInOrder() throws {
         let values: [Float] = [1, -0.0, .infinity, -.infinity, .nan, 2.5]
         let padded = GlassProgramBuilder.padded(values, 8)
         XCTAssertEqual(padded.map(\.bitPattern), [Float(1), -0.0, 1e30, -1e30, .nan, 2.5, 0, 0].map(\.bitPattern))
         XCTAssertEqual(GlassProgramBuilder.padded(values, 2).map(\.bitPattern), [Float(1), -0.0].map(\.bitPattern))
-        var writer = GlassProgramWriter()
-        writer.step(GlassProgramStep(shader: .body, entry: .glassFrag, target: .frame, action: .draw(blend: .replace, first: 0, count: 3, area: nil),
-                                     bindings: [.uniform(padded), .storage(values)]))
-        var expected = GlassProgramWriter()
-        [5, 8].forEach { expected.int($0) }
-        padded.forEach { expected.float($0) }
-        [6, 6].forEach { expected.int($0) }
-        values.forEach { expected.float($0) }
-        XCTAssertEqual(Array(writer.bytes.suffix(expected.bytes.count)), expected.bytes)
+        let step = GlassProgramStep(shader: .body, entry: .glassFrag, target: .frame,
+                                    action: .draw(blend: .replace, first: 0, count: 3, area: [0, 0, 1, 1]),
+                                    bindings: [.uniform(padded), .storage(values)])
+        let program = GlassProgram(bounds: [0, 0, 1, 1], textures: [], images: [], steps: [step])
+        let encoded = try XCTUnwrap(program.encoded())
+        let words: [UInt32] = [5, 8] + padded.map(\.bitPattern) + [6, 6] + values.map(\.bitPattern)
+        let expected = words.flatMap { word in (0..<4).map { UInt8(truncatingIfNeeded: word >> ($0 * 8)) } }
+        XCTAssertEqual(Array(encoded.suffix(expected.count)), expected)
     }
 }

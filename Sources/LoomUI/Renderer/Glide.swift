@@ -1,3 +1,4 @@
+import CLoomBridge
 import CLoomHost
 import Foundation
 import LoomCore
@@ -310,29 +311,27 @@ extension Screen {
 
 extension Screen {
     public static var rollsWheel = false
-    private static let rollPace = 20.0
 
     func turn(_ step: ScrollStep, on e: Element, at p: CGPoint) {
         guard Self.rollsWheel, !reducesMotion, step.axis == .vertical, e.kind == .scroll else { return scrollLive(step, on: e, precise: false) }
-        let distance = step.newOffset - Double(e.scrollOffset.y)
-        if let roll = wheelRoll, roll.element === e, roll.rest * distance > 0 { return wheelRoll = (e, p, distance + roll.rest, distance + roll.hidden, roll.speed, roll.time) }
-        wheelRoll = (e, p, distance, distance, 0, clock.now - 1.0 / 60)
-        rollWheel()
+        let previous = wheelRoll.flatMap { $0.element === e ? $0.roll : nil }
+        let step = loom_wheel_add(previous ?? .init(), step.newOffset - e.scrollOffset.y, clock.now)
+        wheelRoll = (e, p, step.roll)
+        if !step.continues { rollWheel() }
     }
 
     @discardableResult
     public func rollWheel() -> Bool {
         let innerRolls = nested.values.reduce(rollRustWheel()) { $1.rollWheel() || $0 }
-        guard let (e, p, rest, hidden, speed, time) = wheelRoll else { return innerRolls }
+        guard let (e, p, roll) = wheelRoll else { return innerRolls }
         guard fieldIsVisible(e) else { wheelRoll = nil; return innerRolls }
-        let past = clock.now - time, bend = Self.rollPace * rest - speed, fade = exp(-Self.rollPace * past), left = (rest + bend * past) * fade
-        let part = abs(left) < 1 ? hidden : hidden - (left * scale).rounded() / scale
-        let step = GlideOwner.step(Double(e.scrollOffset.y), Double(e.maxScrollOffset), by: -part)
-        if part != 0 {
-            scrollLive(ScrollStep(to: CGFloat(step.offset), of: e), on: e, precise: false)
+        let view = LoomScrollViewport(value: e.scrollOffset.y, limit: e.maxScrollOffset, length: e.frame.height, leading: e.contentInsetTop, trailing: e.contentInsetBottom, horizontal: false)
+        let step = loom_wheel_advance(roll, view, clock.now, scale)
+        if step.offset != e.scrollOffset.y {
+            scrollLive(ScrollStep(to: step.offset, of: e), on: e, precise: false)
             hoverAfterScroll(p)
         }
-        wheelRoll = abs(left) < 1 || part != 0 && !step.moves ? nil : (e, p, left, hidden - part, Self.rollPace * left - bend * fade, clock.now)
+        wheelRoll = step.continues ? (e, p, step.roll) : nil
         return innerRolls || wheelRoll != nil
     }
 

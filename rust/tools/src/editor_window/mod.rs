@@ -15,7 +15,8 @@ pub use ink::{
     Badge, BadgeStyle, DocPage, Face, Ink, TextRun, Tint, badge, hex, hex_color, hex_rgb, spans,
     tint_of_access, tint_of_kind,
 };
-pub use literal_prefix::literal_prefix;
+use crate::preview::double_description;
+pub use literal_prefix::{literal, literal_prefix, packet_literal};
 pub use palette::*;
 pub use tree::{
     EditorTreeModel, Element, Reload, ancestors, flags, label, retained_selection, rows,

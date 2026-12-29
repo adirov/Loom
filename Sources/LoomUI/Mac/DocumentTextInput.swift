@@ -460,12 +460,6 @@ extension LoomMultilineField {
     }
 }
 
-public extension LoomSplitSidebarSide {
-    func isRight(in direction: NSUserInterfaceLayoutDirection) -> Bool {
-        isRight(rightToLeft: direction == .rightToLeft)
-    }
-}
-
 public typealias LoomSplitCursor = NSCursor
 
 extension LoomSplit.Host {

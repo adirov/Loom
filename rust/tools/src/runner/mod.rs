@@ -1,8 +1,11 @@
+pub use loom_mockups as mockups;
 pub mod ast;
 pub mod bench;
 pub mod budget;
 mod commands;
+pub mod contract_rules;
 pub mod contracts;
+pub mod deliveries;
 pub mod drive;
 pub mod profile;
 pub mod run;
@@ -13,6 +16,7 @@ mod mocks;
 pub mod preview;
 pub mod previews;
 mod screen;
+pub mod steps;
 pub mod shot;
 pub mod strings;
 pub mod values;
@@ -95,34 +99,7 @@ impl Report {
     }
 }
 
-fn test_files(path: &Path, name: &Path) -> Result<Vec<PathBuf>, String> {
-    if !path.exists() {
-        return Err(format!("file not found: {}", path.display()));
-    }
-    let is_test = |p: &Path| p.to_string_lossy().ends_with(".test.loom");
-    if path.is_file() {
-        let test = if is_test(path) {
-            path.to_owned()
-        } else {
-            path.with_extension("test.loom")
-        };
-        return if test.exists() {
-            Ok(vec![test])
-        } else {
-            Err(format!("missing test file: {}", test.display()))
-        };
-    }
-    let mut tests = match crate::check::input_files(path) {
-        Ok(files) => files,
-        Err(e) if e.starts_with("no Loom sources") => vec![],
-        Err(e) => return Err(e),
-    };
-    tests.retain(|p| is_test(p));
-    if tests.is_empty() {
-        return Err(format!("no .test.loom files in {}", name.display()));
-    }
-    Ok(tests)
-}
+use crate::check::discovery::test_files;
 
 #[derive(Clone, Default)]
 struct Site {
@@ -154,7 +131,7 @@ impl Prepared<'_> {
             test.line = step.line;
             let args = commands::Args::read(step, &expression::Constant)?;
             test.scenario = Some(args.string(0)?.into());
-            args.validate(1, &[])?;
+            args.validate(true)?;
             steps = &steps[1..];
         }
         let scenario = scenarios.resolve(test.scenario.as_deref().unwrap_or("default"))?;

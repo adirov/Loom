@@ -1,7 +1,10 @@
 #![forbid(unsafe_code)]
 
+pub(crate) mod browser;
+pub(crate) mod screens;
 pub(crate) mod documentation;
 pub(crate) mod symbols;
+pub(crate) mod completion;
 
 use crate::{LoomBridgeAnswer, bytes};
 use loom_compiler::{Record, Value, json, service};
@@ -78,6 +81,9 @@ pub(crate) fn request(
     input: &[u8],
     ask: &dyn Fn(u32, Vec<u8>) -> Option<Vec<u8>>,
 ) -> Option<Vec<u8>> {
+    if let Some(input) = input.strip_prefix(&[0]) {
+        return completion::query(input, ask);
+    }
     #[cfg(feature = "language-server")]
     {
         let host = service::FixtureHost {

@@ -383,14 +383,6 @@ final class PortableCheckTests: XCTestCase {
         XCTAssertLessThanOrEqual(LoomScreenWorkers.available, LoomScreenWorkers.limit)
     }
 
-    func testScreenGroupsKeepSidecarsWithTheirScreen() {
-        let files = ["a.loom", "a.mock.json", "a.test.loom", "b.loom", "c.loom", "c.mock.loom"].map { URL(fileURLWithPath: "/" + $0) }
-        XCTAssertEqual(LoomPortableCheck.screenGroups(files).map { $0.map(\.lastPathComponent) },
-                       [["a.loom", "a.mock.json", "a.test.loom"], ["b.loom"], ["c.loom", "c.mock.loom"]])
-        XCTAssertEqual(LoomPortableCheck.screenGroups([files[1], files[2], files[3]]).map(\.count), [2, 1])
-        XCTAssertTrue(LoomPortableCheck.screenGroups([]).isEmpty)
-    }
-
     func testCheckRejectsBadArgumentsAndUnknownOptions() throws {
         let folder = try temporaryFolder()
         let unknown = LoomPortableCommandLine.run(["loomc", "check", "--bogus"], currentDirectory: folder)

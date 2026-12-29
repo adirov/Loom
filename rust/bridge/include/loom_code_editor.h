@@ -12,6 +12,55 @@ typedef struct { size_t start, end; double x; } LoomCodePiece;
 typedef struct { double x, y, width, height; } LoomCodeFrame;
 typedef struct { size_t index, at, depth; uint8_t step; } LoomCodeBrackets;
 
+typedef struct { int64_t width, height, columns, cellWidth, cellHeight; } LoomCodeSheet;
+typedef struct { int64_t width, height; LoomCodeFrame label, picture; } LoomCodeCell;
+
+int64_t loom_code_sheet_budget(void);
+LoomCodeSheet loom_code_sheet(LoomCodeCell *_Nonnull initializedCells, size_t count);
+LoomCodeFrame loom_code_sheet_label(LoomCodeSheet grid, intptr_t index);
+LoomCodeFrame loom_code_sheet_flip(LoomCodeSheet grid, LoomCodeFrame frame);
+bool loom_code_sheet_fits(double width, double height, double scale, int64_t used);
+
+typedef struct {
+    LoomCodeFrame stage, header, body, bodyBounds, preview;
+    double corner, bodyCorner;
+} LoomCodeStage;
+typedef struct { double width, height; uint8_t style; bool sized; } LoomCodeDevice;
+
+LoomCodeDevice loom_code_device(uint8_t preset);
+LoomCodeStage loom_code_stage(double width, double height, uint8_t preset, double previewWidth, bool hasWidth, double zoom);
+double loom_code_zoom(double value);
+uint8_t loom_code_preset(double width, bool hasWidth, uint8_t current);
+LoomCodeFrame loom_code_inspector_label(double width, double x, double y, double w, double h, double boundsWidth, double boundsHeight);
+LoomCodeFrame loom_code_performance_label(double width, double boundsWidth, double boundsHeight);
+
+uint32_t loom_code_colors(uint64_t limit, const uint8_t *_Nonnull input, size_t length, uint8_t *_Nonnull output, size_t count);
+uint32_t loom_code_images(uint64_t limit, const uint8_t *_Nonnull input, size_t length, uint8_t *_Nonnull output, size_t count);
+typedef struct { size_t lines, height, pixel_width, pixel_height; double scale_x, scale_y; } LoomCodeMapInfo;
+typedef struct { LoomCodeFrame frame; uint8_t role; } LoomCodeMapBar;
+typedef struct { size_t lines; double width, height, scale, content; } LoomCodeMapLayout;
+
+typedef struct { uint32_t hex; double alpha; } LoomCodeColor;
+typedef struct {
+    LoomCodeColor chrome_background, sidebar_background, editor_background, gutter_background, canvas_background, surface, surface_strong;
+    LoomCodeColor card, separator, accent, list_selection, list_selection_text, section_header, text;
+    LoomCodeColor secondary, muted, current_line, bracket_fill, bracket_border, error, warning, success;
+} LoomCodePalette;
+
+LoomBridgeAnswer loom_code_literal(uint64_t limit, const uint8_t *_Nonnull input, size_t length);
+LoomCodePalette loom_code_palette(bool dark);
+LoomBridgeAnswer loom_code_chrome(bool dark);
+LoomCodeColor loom_code_hex(const char *_Nonnull text, size_t length);
+LoomBridgeAnswer loom_code_format_hex(double red, double green, double blue, double alpha);
+
+double loom_code_map_width(void);
+LoomCodeMapInfo loom_code_map_info(const char *_Nonnull text, size_t length, double width);
+size_t loom_code_map_rows(const char *_Nonnull text, size_t length, double width, LoomCodeMapBar *_Nonnull bars, size_t count);
+LoomCodeMapLayout loom_code_map_layout(size_t lines, double width, double height);
+LoomCodeFrame loom_code_map_diagnostic(LoomCodeMapLayout layout, size_t line);
+LoomCodeFrame loom_code_map_slider(LoomCodeMapLayout layout, double height, LoomCodeFrame visible);
+double loom_code_map_offset(LoomCodeMapLayout layout, double y, double height, double visible);
+
 LoomBridgeAnswer loom_code_copy(uint64_t id);
 
 LoomBridgeAnswer loom_code_buffer_new(uint8_t syntax, const uint8_t *_Nonnull text, size_t length);

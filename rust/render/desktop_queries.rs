@@ -18,9 +18,6 @@ const MOST_RUNS: usize = 512;
 const LINE_LIMIT: u16 = 27;
 const TRUNCATION: u16 = 139;
 const KERN: u16 = 271;
-const RUN_FIELDS: [&str; 9] =
-    ["size", "weight", "design", "monospaced", "digits", "features", "name", "kern", "style"];
-
 pub(super) fn answer(query: &TextQuery<'_>) -> Option<TextFacts> {
     facts(query).ok()
 }
@@ -66,20 +63,15 @@ impl<'a> Look<'a> {
         let mut look = self.clone();
         if let Value::Record(_) = run {
             let own = Self::new(values, run)?;
-            for name in RUN_FIELDS {
-                let value = own.field(name);
-                if value != Value::Null {
-                    look.set(name, value);
-                }
-            }
-            let mono = own.field("mono");
-            if mono != Value::Null {
-                look.set("monospaced", mono);
-            }
-            if values.truth(own.field("rounded")).map_err(|_| Error::Index)? {
-                look.set("design", Value::Null);
-                look.is_rounded = true;
-            }
+            let rounded = values.truth(own.field("rounded")).map_err(|_| Error::Index)?;
+            loom_render::page_font::span_font(
+                |name| Some(own.field(name)).filter(|v| *v != Value::Null),
+                rounded,
+                |name, value| {
+                    look.set(name, value.unwrap_or(Value::Null));
+                    if value.is_none() { look.is_rounded = true; }
+                },
+            );
             look.add(values, own.field("font"))?;
         }
         Ok(look)

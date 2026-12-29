@@ -110,6 +110,10 @@ pub fn contour(out: &mut Stroke, frame: Frame, radii: [f64; 4], arc: f64) {
     });
 }
 
+pub fn stroke_contour(out: &mut Stroke, frame: Frame, corners: [f64; 4], inset: f64) {
+    contour(out, frame, fitted_corners(frame, corners, inset, false), 0.5522847498307936);
+}
+
 impl BorderDrawing {
     pub fn prepare(
         &mut self,
@@ -238,23 +242,13 @@ impl BorderDrawing {
                     return Ok(());
                 }
                 let corners = shape.radii.map(f64::from);
-                let radii = if stroke {
-                    fitted_corners(inner, corners, inset, false)
-                } else {
-                    corners.map(|v| (v - inset).max(0.))
-                };
                 self.source.verbs.clear();
                 self.source.points.clear();
-                contour(
-                    &mut self.source,
-                    inner,
-                    radii,
-                    if stroke {
-                        0.5522847498307936
-                    } else {
-                        0.5522847498
-                    },
-                );
+                if stroke {
+                    stroke_contour(&mut self.source, inner, corners, inset);
+                } else {
+                    contour(&mut self.source, inner, corners.map(|v| (v - inset).max(0.)), 0.5522847498);
+                }
                 let [start, end] = trim.unwrap_or([0., 1.]);
                 self.intervals.truncate(32);
                 cache.trace(

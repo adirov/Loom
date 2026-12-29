@@ -141,19 +141,24 @@ public enum ChartMath {
         leftVisible: Bool,
         rightVisible: Bool
     ) -> (left: ChartVerticalScale, right: ChartVerticalScale) {
-        let count = max(leftVisible ? left.count : 0, rightVisible ? right.count : 0)
-        guard count > 0 else { return (left, right) }
-        var left = left
-        var right = right
-        left.count = leftVisible ? count : 0
-        right.count = rightVisible ? count : 0
-        left.intervals = count
-        right.intervals = count
-        return (left, right)
+        let axes = loom_charts_align(left.count, right.count, leftVisible, rightVisible)
+        guard axes.intervals > 0 else { return (left, right) }
+        var pair = (left, right)
+        (pair.0.count, pair.1.count) = (axes.left, axes.right)
+        (pair.0.intervals, pair.1.intervals) = (axes.intervals, axes.intervals)
+        return pair
     }
 
-    private static func formatUsdAmount(_ converted: Double) -> String {
-        "~$" + FixedText.string(converted, digits: abs(converted) > 1 ? 1 : 3)
+    private enum Format: UInt8 { case detail, scale, ton, converted, usd, tonUsd, fixed }
+
+    private static func number(_ value: Double, _ format: Format, parameter: Double = 1) -> String {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        let count = loom_charts_number(format.rawValue, value, parameter, &bytes, bytes.count)
+        if count > bytes.count {
+            bytes = [UInt8](repeating: 0, count: count)
+            _ = loom_charts_number(format.rawValue, value, parameter, &bytes, count)
+        }
+        return String(decoding: bytes.prefix(count), as: UTF8.self)
     }
 
     public static func verticalTicks(
@@ -167,7 +172,7 @@ public enum ChartMath {
         let axis = LoomChartValueAxis(start: scale.start, step: scale.step, lower: displayedRange.lowerBound, upper: displayedRange.upperBound, rate: rate ?? 1,
                                       fraction_digits: max(0, scale.fractionDigits), unit: isTON ? 1 : currency.isEmpty ? 0 : 2, converts: rate != nil)
         let shown = loom_charts_value_ticks(axis, &room, room.count), ticks = room[..<shown.count]
-        if rate != nil { return ticks.map { ChartYTick(value: $0.value, normalizedY: $0.place, label: formatUsdAmount($0.shown)) } }
+        if rate != nil { return ticks.map { ChartYTick(value: $0.value, normalizedY: $0.place, label: number($0.shown, .converted)) } }
         return ChartFormatters.withTickFormatter(isTON: isTON, fractionDigits: shown.fraction_digits) { formatter in
             ticks.map {
                 var label = formatter.string(from: NSNumber(value: $0.shown)) ?? ""
@@ -177,93 +182,18 @@ public enum ChartMath {
         }
     }
 
-    public static func formatScaleNumber(_ value: Double) -> String {
-        if !value.isFinite { return "0" }
-        let sign = value < 0 ? "-" : ""
-        let absVal = abs(value)
-        if absVal < 1e-6 { return "0" }
-        if absVal >= 999_950_000 {
-            return sign + trimFraction(absVal / 1_000_000_000, digits: 1) + "B"
-        }
-        if absVal >= 999_950 {
-            return sign + trimFraction(absVal / 1_000_000, digits: 1) + "M"
-        }
-        if absVal >= 999.95 {
-            return sign + trimFraction(absVal / 1_000, digits: 1) + "K"
-        }
-        if abs(absVal - absVal.rounded()) < 1e-6 {
-            return sign + String(Int64(absVal.rounded()))
-        }
-        if absVal < 1 {
-            let magnitude = trimFraction(absVal, digits: 2)
-            return magnitude == "0" ? magnitude : sign + magnitude
-        }
-        return sign + trimFraction(absVal, digits: 1)
-    }
+    static func fixed(_ value: Double, digits: Int) -> String { number(value, .fixed, parameter: Double(digits)) }
 
-    private static func formatGroupedInteger(_ value: Int64) -> String {
-        let negative = value < 0
-        var magnitude = value.magnitude
-        if magnitude < 1_000 {
-            return String(value)
-        }
-        var reversed: [UInt8] = []
-        reversed.reserveCapacity(26)
-        var group = 0
-        while magnitude > 0 {
-            if group == 3 {
-                reversed.append(32)
-                group = 0
-            }
-            reversed.append(48 &+ UInt8(magnitude % 10))
-            magnitude /= 10
-            group += 1
-        }
-        if negative { reversed.append(45) }
-        reversed.reverse()
-        return String(decoding: reversed, as: UTF8.self)
-    }
+    public static func formatScaleNumber(_ value: Double) -> String { number(value, .scale) }
 
-    public static func formatDetailNumber(_ value: Double) -> String {
-        if !value.isFinite { return "0" }
-        if abs(value - value.rounded()) < 1e-6 && abs(value) < 9e15 {
-            return formatGroupedInteger(Int64(value.rounded()))
-        }
-        let text = trimFraction(value, digits: 2)
-        let whole = text.prefix { $0 != "." }
-        guard abs(value) >= 999, abs(value) < 9e15, let integer = Int64(whole) else { return text }
-        return formatGroupedInteger(integer) + text[whole.endIndex...]
-    }
+    public static func formatDetailNumber(_ value: Double) -> String { number(value, .detail) }
 
     public static func formatCurrencyDetail(_ value: Double, currency: String) -> String {
-        if currency == "TON" {
-            return trimFraction(value / 1_000_000_000, digits: 9)
-        }
-        return formatDetailNumber(value)
+        number(value, currency == "TON" ? .ton : .detail)
     }
 
     public static func formatUsd(_ value: Double, currency: String, rate: Double) -> String {
-        guard rate > 0 && rate.isFinite else { return "" }
-        let units = currency == "TON" ? value / 1_000_000_000 : value
-        return formatUsdAmount(units * rate)
-    }
-
-    private static func trimFraction(_ value: Double, digits: Int) -> String {
-        let formatted = digits == 9 ? String(format: "%.9f", value) : FixedText.string(value, digits: digits)
-        let utf8 = formatted.utf8
-        guard utf8.contains(46) else { return formatted }
-        var end = utf8.endIndex
-        while end > utf8.startIndex {
-            let prev = utf8.index(before: end)
-            let byte = utf8[prev]
-            if byte == 48 {
-                end = prev
-            } else {
-                if byte == 46 { end = prev }
-                break
-            }
-        }
-        return end == utf8.endIndex ? formatted : String(decoding: utf8[..<end], as: UTF8.self)
+        number(value, currency == "TON" ? .tonUsd : .usd, parameter: rate)
     }
 
     public static func resolvedXFormat(_ xFormat: ChartXFormat, x: [Double], stepInterval: Double) -> ChartXFormat {

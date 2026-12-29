@@ -38,9 +38,7 @@ class LoomPageLayers: LoomHostedMediaHost, LoomSurfaceHost, LoomTextLayerHost, L
 
     func reviveAnimations() {
         for layer in revivableLayers.allObjects {
-            (layer as? InfiniteProgressLayer)?.revive()
             (layer as? BarLayer)?.linear?.revive()
-            (layer as? RadialProgressLayer)?.reviveRotation()
         }
     }
     var windowInactive = false
@@ -109,7 +107,6 @@ class LoomPageLayers: LoomHostedMediaHost, LoomSurfaceHost, LoomTextLayerHost, L
     var quietAppears = false
     var scrolls: [ObjectIdentifier: Element] = [:]
     var textSystem: TextSystem?
-    var pointerTransforms: LoomPointerTransforms?
     var scrollerInsets = NSEdgeInsets()
     weak var pressTarget: Element?
     var onPagerSettled: ((Element) -> Void)?, holdsInput: ((Element) -> Bool)?
@@ -200,11 +197,9 @@ class LoomPageLayers: LoomHostedMediaHost, LoomSurfaceHost, LoomTextLayerHost, L
     }
 
     private(set) lazy var glassWaves = NSHashTable<GlassWaveLayer>.weakObjects()
-    private(set) lazy var fireTimers = NSHashTable<FireTimerLayer>.weakObjects()
     var fireTimersVisible = false {
         didSet {
             guard fireTimersVisible != oldValue else { return }
-            for f in fireTimers.allObjects { f.visible = fireTimersVisible }
             for w in glassWaves.allObjects { w.visible = fireTimersVisible }
         }
     }
@@ -215,11 +210,6 @@ class LoomPageLayers: LoomHostedMediaHost, LoomSurfaceHost, LoomTextLayerHost, L
         w.visible = fireTimersVisible
     }
 
-    func adopt(_ f: FireTimerLayer) {
-        fireTimers.add(f)
-        f.view = hostView as? LoomView
-        f.visible = fireTimersVisible
-    }
     var mediaDust: NSHashTable<LoomMediaDustLayer>?, particleEmitters: NSHashTable<LoomEmitterLayer>?
     var dustFrozen = false {
         didSet {
@@ -494,10 +484,6 @@ extension LoomPageLayers: LoomPausedLayerStore {
     func notePaused(_ layer: LoomPausableLayer) {
         guard let layer = layer as? CALayer else { return }
         pausedLayers.add(layer)
-        if layer.superlayer is InfiniteProgressLayer, let view = hostView as? LoomView, !view.joinedWindow || view.inactivePaused,
-           let cycle = layer.animation(forKey: "progressIndefinite") {
-            layer.timeOffset = cycle.beginTime + InfiniteProgressMotion.pausedPhase
-        }
     }
 }
 

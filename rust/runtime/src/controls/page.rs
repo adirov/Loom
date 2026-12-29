@@ -294,6 +294,44 @@ fn read_morph_radius(values: Values<'_>, value: Value) -> Result<Option<MorphRad
     })
 }
 
+struct LabelWriter<'a> {
+    labels: &'a mut Vec<String>,
+    used: usize,
+}
+
+impl<'a> LabelWriter<'a> {
+    fn new(labels: &'a mut Vec<String>) -> Self {
+        Self { labels, used: 0 }
+    }
+
+    fn write(&mut self, values: Values<'_>, value: Value) -> Result<Option<u32>> {
+        let index = self.used;
+        if let Some(text) = self.labels.get_mut(index) {
+            values.write_text(value, text)?;
+            if text.is_empty() {
+                return Ok(None);
+            }
+            if text.capacity() / 4 > text.len().max(256) {
+                text.shrink_to_fit();
+            }
+        } else {
+            let text = values.text(value)?;
+            if text.is_empty() {
+                return Ok(None);
+            }
+            self.labels.push(text);
+        }
+        self.used += 1;
+        Ok(Some(index as u32))
+    }
+}
+
+impl Drop for LabelWriter<'_> {
+    fn drop(&mut self) {
+        self.labels.truncate(self.used);
+    }
+}
+
 fn read_properties(
     values: Values<'_>,
     props: &[EvaluatedProperty],
@@ -301,8 +339,8 @@ fn read_properties(
     node: &mut HitNode,
     focus: &mut FocusNode,
     target: &mut Target,
-    cursors: &mut Vec<String>,
-    tooltips: &mut Vec<String>,
+    cursors: &mut LabelWriter<'_>,
+    tooltips: &mut LabelWriter<'_>,
     allows: &mut Vec<String>,
     embed_states: &mut Vec<super::child_document::ChildValue>,
 ) -> Result<f64> {
@@ -424,28 +462,12 @@ fn read_properties(
                     super::swift_min(1000., values.double(v).unwrap_or_default()),
                 )
             }
-            181 => {
-                let text = values.text(v)?;
-                if text.is_empty() {
-                    target.cursor = None;
-                } else {
-                    cursors.push(text);
-                    target.cursor = Some((cursors.len() - 1) as u32);
-                }
-            }
+            181 => target.cursor = cursors.write(values, v)?,
             184 => target.on_drop = p.action.is_some(),
             185 => target.on_drop_hover = p.action.is_some(),
             186 => target.drop_kinds = super::drops::DropKinds::read(values, v)?,
             188 => control.vertical = values.truth(v)?,
-            189 => {
-                let text = values.text(v)?;
-                if text.is_empty() {
-                    target.tooltip = None;
-                } else {
-                    tooltips.push(text);
-                    target.tooltip = Some((tooltips.len() - 1) as u32);
-                }
-            }
+            189 => target.tooltip = tooltips.write(values, v)?,
             200 => target.on_double_tap = p.action,
             201 => {
                 node.above_natives = match v {
@@ -998,8 +1020,8 @@ impl ControlPage {
         self.own_poses.clear();
         self.focus.clear();
         self.targets.clear();
-        self.cursors.clear();
-        self.tooltips.clear();
+        let mut cursors = LabelWriter::new(&mut self.cursors);
+        let mut tooltips = LabelWriter::new(&mut self.tooltips);
         self.allows.clear();
         self.embed_states.clear();
         self.sliders.clear();
@@ -1117,8 +1139,8 @@ impl ControlPage {
                 &mut node,
                 &mut focus,
                 &mut target,
-                &mut self.cursors,
-                &mut self.tooltips,
+                &mut cursors,
+                &mut tooltips,
                 &mut self.allows,
                 &mut self.embed_states,
             )?);
@@ -1255,6 +1277,7 @@ impl ControlPage {
             self.targets.push(target);
             self.rows.push(item.row_index.unwrap_or(n.row));
         }
+        drop((cursors, tooltips));
         let mut painted = Vec::new();
         for index in 0..instances.len() {
             let e = page.element(index).ok_or(Error::InvalidReference)?;
@@ -3370,6 +3393,52 @@ mod tests {
     }
 
     #[test]
+    fn control_labels_reuse_current_entries_and_discard_the_rest() {
+        use crate::{binary::Constants, model::StringId, values::Arena};
+        let mut arena = Arena::default();
+        let next = arena.push_text("next 🐈").unwrap();
+        let empty = arena.push_text("").unwrap();
+        let constants = Constants::default();
+        let values = Values {
+            constants: &constants,
+            arena: &arena,
+        };
+        let mut labels = vec![
+            "old text here".to_owned(),
+            "old label".to_owned(),
+            "gone".to_owned(),
+        ];
+        let storage = labels[0].as_ptr();
+        {
+            let mut writer = LabelWriter::new(&mut labels);
+            assert_eq!(writer.write(values, empty), Ok(None));
+            assert_eq!(writer.write(values, next), Ok(Some(0)));
+            assert_eq!(writer.write(values, Value::Null), Ok(None));
+            assert_eq!(writer.write(values, Value::Int(42)), Ok(Some(1)));
+        }
+        assert_eq!(labels, ["next 🐈", "42"]);
+        assert_eq!(labels[0].as_ptr(), storage);
+        {
+            let mut writer = LabelWriter::new(&mut labels);
+            assert_eq!(writer.write(values, Value::Bool(true)), Ok(Some(0)));
+            assert!(
+                writer
+                    .write(values, Value::String(StringId(u32::MAX)))
+                    .is_err()
+            );
+        }
+        assert_eq!(labels, ["true"]);
+        drop(LabelWriter::new(&mut labels));
+        assert!(labels.is_empty());
+        {
+            let mut writer = LabelWriter::new(&mut labels);
+            assert_eq!(writer.write(values, empty), Ok(None));
+            assert_eq!(writer.write(values, next), Ok(Some(0)));
+        }
+        assert_eq!(labels, ["next 🐈"]);
+    }
+
+    #[test]
     fn selectable_property_truthiness_and_whole_mode_match_swift() {
         use crate::{binary::Constants, values::Arena};
         let mut arena = Arena::default();
@@ -3406,8 +3475,8 @@ mod tests {
                 &mut node,
                 &mut focus,
                 &mut target,
-                &mut Vec::new(),
-                &mut Vec::new(),
+                &mut LabelWriter::new(&mut Vec::new()),
+                &mut LabelWriter::new(&mut Vec::new()),
                 &mut Vec::new(),
                 &mut Vec::new(),
             )
@@ -3454,8 +3523,8 @@ mod tests {
                 &mut node,
                 &mut focus,
                 &mut target,
-                &mut Vec::new(),
-                &mut Vec::new(),
+                &mut LabelWriter::new(&mut Vec::new()),
+                &mut LabelWriter::new(&mut Vec::new()),
                 &mut Vec::new(),
                 &mut Vec::new(),
             )
@@ -3501,8 +3570,8 @@ mod tests {
                 &mut node,
                 &mut focus,
                 &mut target,
-                &mut Vec::new(),
-                &mut Vec::new(),
+                &mut LabelWriter::new(&mut Vec::new()),
+                &mut LabelWriter::new(&mut Vec::new()),
                 &mut Vec::new(),
                 &mut Vec::new(),
             )
@@ -3537,8 +3606,8 @@ mod tests {
                 &mut node,
                 &mut focus,
                 &mut target,
-                &mut Vec::new(),
-                &mut Vec::new(),
+                &mut LabelWriter::new(&mut Vec::new()),
+                &mut LabelWriter::new(&mut Vec::new()),
                 &mut Vec::new(),
                 &mut Vec::new(),
             )
@@ -3627,8 +3696,8 @@ mod tests {
                 &mut node,
                 &mut focus,
                 &mut target,
-                &mut Vec::new(),
-                &mut Vec::new(),
+                &mut LabelWriter::new(&mut Vec::new()),
+                &mut LabelWriter::new(&mut Vec::new()),
                 &mut Vec::new(),
                 &mut Vec::new(),
             )
@@ -3647,8 +3716,8 @@ mod tests {
                 &mut node,
                 &mut focus,
                 &mut target,
-                &mut Vec::new(),
-                &mut Vec::new(),
+                &mut LabelWriter::new(&mut Vec::new()),
+                &mut LabelWriter::new(&mut Vec::new()),
                 &mut Vec::new(),
                 &mut Vec::new(),
             )
@@ -3760,8 +3829,8 @@ mod tests {
                 &mut node,
                 &mut focus,
                 &mut target,
-                &mut Vec::new(),
-                &mut Vec::new(),
+                &mut LabelWriter::new(&mut Vec::new()),
+                &mut LabelWriter::new(&mut Vec::new()),
                 &mut Vec::new(),
                 &mut states,
             )

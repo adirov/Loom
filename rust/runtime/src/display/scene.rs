@@ -216,6 +216,25 @@ struct ShaderPlayback {
     frames: Option<Arc<EffectFrames>>,
 }
 
+struct PiePointer {
+    frame: Frame,
+    inverse: Affine,
+}
+
+impl PiePointer {
+    fn local(&self, point: Option<[f64; 2]>) -> Option<[f64; 2]> {
+        let [x, y] = point?;
+        let back = self.inverse;
+        let frame = self.frame;
+        let local = [
+            back.a * x + back.c * y + back.tx - frame.x,
+            back.b * x + back.d * y + back.ty - frame.y,
+        ];
+        ((0.0..frame.width).contains(&local[0]) && (0.0..frame.height).contains(&local[1]))
+            .then_some(local)
+    }
+}
+
 #[derive(Default)]
 pub struct Scene {
     pub session_id: u64,
@@ -272,6 +291,8 @@ pub struct Scene {
     rings: Remembered<super::infinite::Motion>,
     pub(super) strips: Remembered<super::segments::Strip>,
     pub(super) pies: Remembered<super::pie::Motion>,
+    pie_pointers: Vec<PiePointer>,
+    has_scene3d: bool,
     waves: Remembered<Box<super::glass_wave::Motion>>,
     voices: Remembered<Box<super::voice_blob::Motion>>,
     code_digits: Remembered<super::code_digits::CodeDigits>,
@@ -623,6 +644,38 @@ impl Scene {
         self.pies.get_mut(id)?.click(pie, frame, local, time)
     }
 
+    pub(super) fn copy_visible(&self, into: &mut Scene, includes: impl Fn(u32) -> bool) -> bool {
+        if self.front != 0 || self.airborne != 0 || self.lifted.is_some() || self.exits.holds_items()
+            || !self.entering_media.is_empty() || !self.swaps().is_empty() || !self.loops.is_empty()
+            || !self.glass.is_empty() || !self.glass_groups.is_empty() || !self.missing.is_empty()
+        {
+            return false;
+        }
+        into.commands.reserve(self.commands.len());
+        for (index, command) in self.commands.iter().enumerate() {
+            if includes(command.instance) {
+                match command.step {
+                    Step::Shadow { .. } | Step::Fill { .. } | Step::Content(_) | Step::Control { kind: Kind::Media, .. } => {}
+                    Step::Border { stroke, .. } if stroke.dash.count == 0 => {}
+                    Step::Group { effect: Effect::Clip(_) | Effect::Viewport(_) | Effect::Opacity(_) | Effect::Composite(_), .. } => {
+                        into.open.push(into.commands.len() as u32);
+                    }
+                    _ => return false,
+                }
+                into.commands.push(*command);
+            }
+            while let Some(&at) = into.open.last() {
+                let count = into.commands.len();
+                let Step::Group { end, .. } = &mut into.commands[at as usize].step else { return false; };
+                if *end as usize != index + 1 { break; }
+                *end = count as u32;
+                into.open.pop();
+                if count == at as usize + 1 { into.commands.pop(); }
+            }
+        }
+        into.open.is_empty()
+    }
+
     pub fn body(&self) -> usize {
         self.commands.len().saturating_sub(self.front)
     }
@@ -652,8 +705,24 @@ impl Scene {
     }
 
     pub(crate) fn is_behind(&self, layout: &PageLayout) -> bool {
-        let numbered = |[serial, revision, _, _, passes]: [u64; 5]| [serial, revision, passes];
-        self.shown.is_some_and(|(stamp, ..)| numbered(stamp) != numbered(layout.stamp()))
+        self.shown.is_some_and(|(stamp, ..)| !layout.matches_scene_layout(stamp))
+    }
+
+    pub(crate) fn pie_pointer_changed(
+        &self,
+        layout: &PageLayout,
+        previous: Option<[f64; 2]>,
+        point: Option<[f64; 2]>,
+    ) -> bool {
+        self.shown.is_none()
+            || self.is_behind(layout)
+            || self
+                .pie_pointers
+                .iter()
+                .any(|pie| pie.local(previous) != pie.local(point))
+            || self.has_scene3d
+            || self.shaders.iter().flat_map(|shader| shader.textures.iter().flatten())
+                .any(|texture| matches!(texture.source, super::TextureSource::Element(_)))
     }
 
     pub fn window_active(&self) -> Option<bool> {
@@ -769,6 +838,15 @@ impl Scene {
         }
     }
 
+    pub(super) fn repeat_group(&mut self, at: usize) -> usize {
+        let copy = self.commands.len();
+        if let Some(origin) = self.known_turn_origin(at) {
+            self.turn_origins.push((copy, origin));
+        }
+        self.commands.push(self.commands[at]);
+        copy
+    }
+
     fn clear(&mut self) {
         self.timer_wall = None;
         self.timer_events.clear();
@@ -793,6 +871,8 @@ impl Scene {
         self.exits.unseen.clear();
         self.front = 0;
         self.scrubbers.clear();
+        self.pie_pointers.clear();
+        self.has_scene3d = false;
         self.icons.clear();
         self.specks.clear();
         self.paths.clear();
@@ -837,7 +917,8 @@ impl Scene {
     }
 }
 
-struct Pass {
+struct Pass<'a> {
+    includes: Option<&'a dyn Fn(u32) -> bool>,
     stage: Option<Stage>,
     answers: super::answers::AnswerTargets,
     grid: Grid,
@@ -873,7 +954,7 @@ impl ScopeRare<'_> {
 
 #[derive(Clone, Copy)]
 struct Scope<'a> {
-    pass: &'a Pass,
+    pass: &'a Pass<'a>,
     rare: Option<&'a ScopeRare<'a>>,
     clip: Frame,
     origin: [f64; 2],
@@ -1528,7 +1609,7 @@ impl PageLayout {
             self.reaches.resize(self.paints.len(), Reach::UNKNOWN);
             let transforms = !self.poses.is_empty() || !self.watched.is_empty()
                 || self.effects.has_scroll_paths() || self.entrances.moves() || self.matching.has_transforms() || !self.row_flights.is_empty() || self.row_drag.is_some();
-            let pass = Pass { stage, answers: self.answers.targets(), grid, presenting: stage.is_some(), transforms, signs: self.signs.shows() };
+            let pass = Pass { includes: None, stage, answers: self.answers.targets(), grid, presenting: stage.is_some(), transforms, signs: self.signs.shows() };
             let scope = Scope { pass: &pass, rare: None, clip, origin: [0.0; 2], ink: Ink::NONE };
             let root = self.root();
             Traversal::Layout(self).compose(root, &scope, into);
@@ -1813,7 +1894,12 @@ impl PageLayout {
             let alpha = model.shadow.map_or(1., |shadow| self.color(shadow.ink, Named::Black)[3]);
             let plain_border = is_plain(kind) && !self.paints[e as usize].clips
                 && fx_ref.is_none_or(|fx| fx.sides().is_none() && fx.path().is_none() && !fx.strokes_border(kind) && fx.glass().is_none());
-            if self.movers.motions.get_mut(&e).is_some_and(|motion| motion.hand_over(kind, bare, stroked, &model, alpha, plain_border)) {
+            let glass = fx_ref.is_some_and(|fx| fx.glass().is_some());
+            let container = matches!(kind, Kind::ZStack | Kind::VStack | Kind::HStack)
+                && model.border <= 0. && model.fill.color.is_none() && model.shadow.is_none()
+                && (fx_ref.is_none_or(Effects::only_motions) || glass && self.layout.tree.n(e).kids.count == 0);
+            let framed = glass || self.paints[e as usize].clips;
+            if self.movers.motions.get_mut(&e).is_some_and(|motion| motion.hand_over(kind, bare, container, framed, stroked, &model, alpha, plain_border)) {
                 self.movers.projected_elements.push(e);
                 self.movers.read_time = stage.time;
                 return Some(model);
@@ -2259,7 +2345,7 @@ impl PageLayout {
         let frame = self.layout.tree.n(root).frame;
         let size = Size { width: frame.width, height: frame.height };
         let mut drawing = Scene { reduced_transparency: self.reduces_transparency, ..Scene::default() };
-        let pass = Pass { stage: None, answers: self.answers.targets(), grid, presenting: false, transforms: true, signs: self.signs.shows() };
+        let pass = Pass { includes: None, stage: None, answers: self.answers.targets(), grid, presenting: false, transforms: true, signs: self.signs.shows() };
         let scope = Scope { pass: &pass, rare: None, clip: Frame { x: 0., y: 0., ..frame }, origin: [-frame.x, -frame.y], ink: Ink::NONE };
         Traversal::Displayed(self).compose(root, &scope, &mut drawing);
         drawing.is_complete().then_some((size, drawing))
@@ -2307,7 +2393,7 @@ impl PageLayout {
         into.set_reduced_transparency(self.reduces_transparency);
         into.exits = Default::default();
         into.shown = None;
-        let pass = Pass { stage: None, answers: self.answers.targets(), grid, presenting: false, transforms: true, signs: self.signs.shows() };
+        let pass = Pass { includes: None, stage: None, answers: self.answers.targets(), grid, presenting: false, transforms: true, signs: self.signs.shows() };
         let scope = Scope { pass: &pass, rare: None, clip: Frame { x: 0., y: 0., ..frame }, origin: [-frame.x, -frame.y], ink: self.inherited_ink(source, NIL, Ink::NONE) };
         Traversal::Displayed(self).compose_layer(source, &scope, true, into);
         into.is_complete().then_some(size)
@@ -2328,6 +2414,10 @@ impl PageLayout {
     }
 
     pub fn display_scene(&self, display: &super::Display, into: &mut Scene) -> bool {
+        self.project_scene(display, into, None)
+    }
+
+    pub(super) fn project_scene(&self, display: &super::Display, into: &mut Scene, includes: Option<&dyn Fn(u32) -> bool>) -> bool {
         let Some((size, grid)) = display.surface() else { return false };
         into.clear();
         into.set_reduced_transparency(self.reduces_transparency);
@@ -2335,7 +2425,7 @@ impl PageLayout {
         into.shown = None;
         if self.root() != NIL {
             let clip = Frame { x: 0., y: 0., width: size.width, height: size.height };
-            let pass = Pass { stage: None, answers: self.answers.targets(), grid, presenting: display.presenting, transforms: true, signs: self.signs.shows() };
+            let pass = Pass { includes, stage: None, answers: self.answers.targets(), grid, presenting: display.presenting, transforms: true, signs: self.signs.shows() };
             let scope = Scope { pass: &pass, rare: None, clip, origin: [0.; 2], ink: Ink::NONE };
             Traversal::Displayed(self).compose(self.root(), &scope, into);
         }
@@ -3026,6 +3116,7 @@ impl Traversal<'_> {
 
     #[inline(never)]
     fn compose_layer_slow(&mut self, e: u32, scope: &Scope<'_>, is_alone: bool, has_effects: bool, pre_moved: PreMoved, into: &mut Scene) {
+        if scope.pass.includes.is_some_and(|includes| !includes(self.instance_of(e))) { return; }
         let grid = scope.grid();
         let node = self.layout.tree.n(e);
         let (kind, own, leaf) = (node.kind, node.frame, node.kids.count == 0);
@@ -3099,6 +3190,7 @@ impl Traversal<'_> {
         let looped = if shown.is_some() && !is_alone { self.movers.looped(e).cloned() } else { None };
         let loops = |part| looped.as_ref().is_some_and(|known| known.has(part));
         let native = shown.as_ref().filter(|_| !is_alone).and_then(|_| self.movers.playback(e));
+        let resize = native.and_then(|p| p.resize);
         let slide = native.and_then(|p| p.slide.clone());
         let native_turn = native.and_then(|p| p.turn.clone());
         let native_fade = native.and_then(|p| p.fade.clone());
@@ -3297,6 +3389,7 @@ impl Traversal<'_> {
             pen.into.exits.unseen.push(pen.into.commands.len());
             pen.open(Effect::Opacity(0.));
         }
+        if let Some((start, duration, _)) = resize { pen.finish_at(start + duration); }
         if let Some(slide) = slide {
             clip = all_source();
             pen.play(slide, [0.; 2]);
@@ -3799,8 +3892,11 @@ impl Traversal<'_> {
                 self.leave(outer);
             }
         }
-        if kind == Kind::Scene3D && shows && scope.stage().is_some() && !self.effects.is_empty() {
-            self.move_panels(e, scope, pen.into.depth + 1, &mut pen.into.wake);
+        if kind == Kind::Scene3D && shows {
+            pen.into.has_scene3d = true;
+            if scope.stage().is_some() && !self.effects.is_empty() {
+                self.move_panels(e, scope, pen.into.depth + 1, &mut pen.into.wake);
+            }
         }
         if kind != Kind::Scene3D && !leaf && !empty(next) {
             if !clips && matches!(kind, Kind::Scroll | Kind::HScroll) {
@@ -4650,6 +4746,9 @@ impl Traversal<'_> {
             }
             into.order.truncate(first);
         }
+        if has_tabs {
+            self.ink_tabs(e, into);
+        }
         if let Some(tab) = picked.filter(|&tab| self.hosts_tab(e, tab)) {
             self.show_picked_tab(e, tab, inner, into);
         }
@@ -5374,14 +5473,13 @@ impl PageLayout {
         if let Some(effects) = effects {
             if let Some(pie) = effects.pie().as_ref() {
                 let inks = super::pie::inks(paint, &self.theme);
-                let pointer = self.tilts.point().and_then(|[x, y]| {
-                    let back = scope.transform().inverse()?;
-                    let local = [
-                        back.a * x + back.c * y + back.tx - frame.x,
-                        back.b * x + back.d * y + back.ty - frame.y,
-                    ];
-                    ((0.0..frame.width).contains(&local[0]) && (0.0..frame.height).contains(&local[1]))
-                        .then_some(local)
+                let pointer = scope.transform().inverse().and_then(|inverse| {
+                    let pie = PiePointer { frame, inverse };
+                    let local = pie.local(self.tilts.point());
+                    if pen.into.shown.is_some() {
+                        pen.into.pie_pointers.push(pie);
+                    }
+                    local
                 });
                 let active = scope.stage().is_none_or(|stage| stage.active);
                 let view = self.view(e);
@@ -5804,6 +5902,7 @@ fn static_plain_layer_fast_path_matches_full_compose_and_effect_predicates() {
         || page.effects.has_scroll_paths() || page.entrances.moves() || page.matching.has_transforms() || !page.row_flights.is_empty() || page.row_drag.is_some();
     let root = page.root();
     let unstaged = Pass {
+        includes: None,
         stage: None,
         answers: page.answers.targets(),
         grid: Grid::default(),
@@ -5823,6 +5922,7 @@ fn static_plain_layer_fast_path_matches_full_compose_and_effect_predicates() {
     let mut warmed = Scene::default();
     page.scene_at(stage, viewport, Grid::default(), &mut warmed);
     let staged = Pass {
+        includes: None,
         stage: Some(stage),
         answers: page.answers.targets(),
         grid: Grid::default(),
@@ -5883,6 +5983,7 @@ fn plain_border_fast_path_matches_slow_compose() {
     let clip = Frame { x: 0., y: 0., width: viewport.width, height: viewport.height };
     let root = page.root();
     let pass = Pass {
+        includes: None,
         stage: None,
         answers: page.answers.targets(),
         grid: Grid::default(),
@@ -5981,6 +6082,7 @@ fn hint_static_gradient_sides_and_image_match_slow_compose() {
     let clip = Frame { x: 0., y: 0., width: viewport.width, height: viewport.height };
     for grid in [Grid::default(), Grid { factor: 1.0, backing: 1.5 }] {
         let pass = Pass {
+            includes: None,
             stage: None,
             answers: page.answers.targets(),
             grid,

@@ -4,7 +4,7 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
 };
-fn contents(kind: &str, name: &str) -> Result<Vec<(String, String)>, String> {
+pub fn contents(kind: &str, name: &str) -> Result<Vec<(String, String)>, String> {
     if !matches!(kind, "screen" | "component" | "plugin") {
         return Err("choose screen, component or plugin".into());
     }

@@ -83,6 +83,7 @@ mod effects;
 mod element_transition;
 pub(crate) use element_transition::Entrances;
 pub use element_transition::{Departure, ExitGroups, Exits, ExitPlacementSample, ExitSample, ExitShadowSample, ExitSource};
+pub use keyframes::host as frame_plan;
 pub use keyframes::{ExitOpacity, ExitScale, TextReveal};
 pub(crate) use element_transition::Partings;
 pub(crate) use row_moves::RowMoves;
@@ -103,6 +104,15 @@ mod glass;
 pub use glass::{GlassStyle, GlassTints, glass_fill};
 pub use mask::{MaskBand, MaskOperand};
 mod paint;
+pub mod platformer {
+    pub use loom_scene_2d::{BodyFilter, Controller, ControllerPhysics, held_input};
+}
+pub mod confetti {
+    pub use loom_scene_2d::{
+        Particle, Particles, Sample, Trust, burst, burst_power, confetti, emission_count,
+        particle_limit, particle_point, particle_random,
+    };
+}
 mod scene;
 mod scroll_path;
 mod pin_scroll;

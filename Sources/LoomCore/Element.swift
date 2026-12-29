@@ -52,7 +52,6 @@ final class ScrollState {
     weak var headerScroll: Element?
     var headerOffset: CGFloat = 0
     var renderedRange: Range<Int> = 0..<0, createdRange: Range<Int> = 0..<0
-    var createdLo: CGFloat = 0, createdHi: CGFloat = -1
     var scrollOffset: CGPoint = CGPoint.zero
     var lazyRows: [Element?]? = nil
     var realizedLo: Int = .max, realizedHi: Int = -1, realizedKnown = false
@@ -156,17 +155,6 @@ public final class Element {
     }
     public var renderedRange: Range<Int> { get { scroll?.renderedRange ?? 0..<0 } set { scrollState.renderedRange = newValue } }
     public var createdRange: Range<Int> { get { scroll?.createdRange ?? 0..<0 } set { scrollState.createdRange = newValue } }
-    public var createdSpan: ClosedRange<CGFloat>? {
-        get {
-            guard let s = scroll, s.createdLo <= s.createdHi else { return nil }
-            return s.createdLo...s.createdHi
-        }
-        set {
-            let s = scrollState
-            s.createdLo = newValue?.lowerBound ?? 0
-            s.createdHi = newValue?.upperBound ?? -1
-        }
-    }
     public var scrollOffset: CGPoint { get { scroll?.scrollOffset ?? CGPoint.zero } set { scrollState.scrollOffset = newValue } }
 
     public var lazyRows: [Element?]? {
@@ -188,17 +176,6 @@ public final class Element {
     }
 
     package func isLazyRowRealized(_ index: Int) -> Bool { scroll?.lazyRows?[index] != nil }
-
-    package func firstUnrealizedLazyRow(from start: Int, offsets: [CGFloat], limit: CGFloat, forward: Bool) -> Int {
-        guard let rows = scroll?.lazyRows else { return start }
-        var index = start
-        if forward {
-            while index < offsets.count, offsets[index] <= limit, rows[index] != nil { index += 1 }
-        } else {
-            while index >= 0, offsets[index] >= limit, rows[index] != nil { index -= 1 }
-        }
-        return index
-    }
 
     public var realizedSpan: ClosedRange<Int>? {
         guard let s = scroll, s.lazyRows != nil else { return nil }
@@ -348,7 +325,6 @@ public final class Element {
     static let touchedBit: UInt8 = 0x01
     static let renderedBit: UInt8 = 0x02
     static let measuredBit: UInt8 = 0x20
-    static let walkStaticBit: UInt8 = 0x80
 
     @inline(__always)
     func bit(_ mask: UInt8) -> Bool { storedBits & mask != 0 }
@@ -451,7 +427,6 @@ public final class Element {
     static let textPaint: UInt8 = 8
     public var touched: Bool { get { bit(Element.touchedBit) } set { setBit(Element.touchedBit, newValue) } }
     public var rendered: Bool { get { bit(Element.renderedBit) } set { setBit(Element.renderedBit, newValue) } }
-    public var walkStatic: Bool { get { bit(Element.walkStaticBit) } set { setBit(Element.walkStaticBit, newValue) } }
     public var cullPlain: UInt16 { get { storedCullPlain & ~Element.flatKindsMask } set { storedCullPlain = newValue == 0 ? 0 : storedCullPlain & Element.flatKindsMask | newValue } }
     package var flatKinds: UInt8 { get { UInt8(storedCullPlain >> 14) } set { storedCullPlain = storedCullPlain & ~Element.flatKindsMask | UInt16(newValue & 3) << 14 } }
     public var renderObject: AnyObject? { get { storedRenderObject } set { storedRenderObject = newValue } }
@@ -532,10 +507,6 @@ public final class Element {
         }
     }
     public var isLazy: Bool { lazyRows != nil }
-    package var hasDynamicRows: Bool {
-        guard let scroll else { return false }
-        return scroll.lazyRows != nil || scroll.pinnedRow != nil || scroll.pinsHeaders
-    }
     package var hasExtendedStyle: Bool { styleValue.rare != nil }
     public var rowHeightEstimate: CGFloat { estimatedRowHeight > 0 ? estimatedRowHeight : 44 }
     public var rowCount: Int { lazyRows?.count ?? 0 }

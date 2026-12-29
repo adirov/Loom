@@ -166,6 +166,14 @@ public final class P2World {
         border.ask(length) { $0.add(command); more(&$0) }
     }
 
+    func control(_ body: Int32, step: (UInt64) -> LoomControllerState) -> LoomControllerState {
+        if !border.commands.isEmpty { ask() }
+        guard !border.hasFailed, let world = border.kept else { return .init() }
+        let state = world.use(step)
+        changed(body)
+        return state
+    }
+
     func listed(_ what: P2Listing) -> LoomBridgeAnswer? {
         if !border.commands.isEmpty { ask() }
         return border.hasFailed ? nil : border.kept.map { loom_physics_2d_list($0.id, what.rawValue) }

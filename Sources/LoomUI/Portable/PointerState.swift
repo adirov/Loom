@@ -42,7 +42,3 @@ extension LoomView {
         for handler in Array(pointerObservers.values) { handler() }
     }
 }
-
-enum LoomPointerHostPlan {
-    static let untrustedMaxFPS: Double = 30
-}

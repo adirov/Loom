@@ -5,6 +5,7 @@ use std::{
     os::unix::net::UnixStream,
     sync::mpsc::{self, Receiver, Sender},
     thread,
+    time::Duration,
 };
 use wayland_client::protocol::{wl_compositor::WlCompositor, wl_display};
 use wayland_protocols::wp::{pointer_constraints::zv1::client::zwp_pointer_constraints_v1, relative_pointer::zv1::client::zwp_relative_pointer_manager_v1};
@@ -267,4 +268,173 @@ fn a_replaced_constraint_or_relative_pointer_global_destroys_the_old_one_and_use
         assert!(!desktop.take_requests().contains(&(new_id, destroy_opcode, vec![])));
         loom_pointer_unlock();
     }
+}
+
+#[test]
+fn seat_and_pointer_release_ignore_stale_and_rebind() {
+    let (client, mut server) = UnixStream::pair().unwrap();
+    server.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
+    let connection = Connection::from_socket(client).unwrap();
+    let queue = connection.new_event_queue();
+    let handle = queue.handle();
+    let registry = connection.display().get_registry(&handle, ());
+    let page_queue = connection.new_event_queue::<Page>();
+    let page_handle = page_queue.handle();
+    let compositor: WlCompositor = connection.display().get_registry(&page_handle, ()).bind(0, 6, &page_handle, ());
+    let surface_a = compositor.create_surface(&page_handle, ());
+    let surface_b = compositor.create_surface(&page_handle, ());
+    let mut state = State::default();
+    let drain = |server: &mut UnixStream| -> Vec<Request> {
+        let _ = connection.flush();
+        std::iter::from_fn(|| receive(server)).collect()
+    };
+    let _ = drain(&mut server);
+    let registry_event = |state: &mut State, event| {
+        <State as Dispatch<WlRegistry, ()>>::event(state, &registry, event, &(), &connection, &handle);
+    };
+    let seat_event = |state: &mut State, seat: &WlSeat, capabilities| {
+        <State as Dispatch<WlSeat, ()>>::event(
+            state,
+            seat,
+            wl_seat::Event::Capabilities { capabilities: WEnum::Value(capabilities) },
+            &(),
+            &connection,
+            &handle,
+        );
+    };
+    let pointer_enter = |state: &mut State, pointer: &WlPointer, serial: u32, surface: &WlSurface| {
+        <State as Dispatch<WlPointer, ()>>::event(
+            state,
+            pointer,
+            wl_pointer::Event::Enter { serial, surface: surface.clone(), surface_x: 0., surface_y: 0. },
+            &(),
+            &connection,
+            &handle,
+        );
+    };
+    let pointer_leave = |state: &mut State, pointer: &WlPointer, serial: u32, surface: &WlSurface| {
+        <State as Dispatch<WlPointer, ()>>::event(
+            state,
+            pointer,
+            wl_pointer::Event::Leave { serial, surface: surface.clone() },
+            &(),
+            &connection,
+            &handle,
+        );
+    };
+    let sent_pos = |requests: &[Request], object: u32, opcode: u16| -> Option<usize> {
+        requests.iter().position(|(target, op, _)| *target == object && *op == opcode)
+    };
+    let bound_version = |requests: &[Request], target: u32| -> Option<u32> {
+        requests.iter().find_map(|(object, opcode, args)| {
+            if *object != registry.id().protocol_id() || *opcode != wl_registry::REQ_BIND_OPCODE {
+                return None;
+            }
+            let name = *args.first()?;
+            let len = usize::try_from(*args.get(1)?).ok()?;
+            let version = *args.get(2 + len.div_ceil(4))?;
+            (name == target).then_some(version)
+        })
+    };
+
+    registry_event(&mut state, wl_registry::Event::Global { name: 1, interface: "wl_seat".into(), version: 7 });
+    let first_seat = state.seat.as_ref().unwrap().1.clone();
+    let after_bind_v7 = drain(&mut server);
+    assert_eq!(bound_version(&after_bind_v7, 1), Some(wl_seat::REQ_RELEASE_SINCE));
+    assert_eq!(first_seat.version(), wl_seat::REQ_RELEASE_SINCE);
+
+    registry_event(&mut state, wl_registry::Event::Global { name: 10, interface: "wl_seat".into(), version: 5 });
+    let after_dup = drain(&mut server);
+    assert_eq!(state.seat.as_ref().map(|(id, _)| *id), Some(1));
+    assert_eq!(bound_version(&after_dup, 10), None);
+    assert!(first_seat.is_alive());
+
+    seat_event(&mut state, &first_seat, Capability::Pointer);
+    let first_pointer = state.pointer.as_ref().unwrap().pointer.clone();
+    let after_get_ptr1 = drain(&mut server);
+    assert!(sent_pos(&after_get_ptr1, first_seat.id().protocol_id(), wl_seat::REQ_GET_POINTER_OPCODE).is_some());
+
+    pointer_enter(&mut state, &first_pointer, 11, &surface_a);
+    assert_eq!(state.pointer.as_ref().and_then(|p| p.entered.as_ref()), Some(&(11, surface_a.clone())));
+    state.is_locked = true;
+
+    registry_event(&mut state, wl_registry::Event::GlobalRemove { name: 99 });
+    assert_eq!(state.seat.as_ref().map(|(id, _)| *id), Some(1));
+    assert!(first_seat.is_alive());
+    assert!(first_pointer.is_alive());
+    assert!(state.is_locked);
+
+    registry_event(&mut state, wl_registry::Event::GlobalRemove { name: 1 });
+    let after_remove_v5 = drain(&mut server);
+    assert!(state.seat.is_none());
+    assert!(state.pointer.is_none());
+    assert!(!state.is_locked);
+    assert!(!first_pointer.is_alive());
+    assert!(!first_seat.is_alive());
+    let ptr_release_pos = sent_pos(&after_remove_v5, first_pointer.id().protocol_id(), wl_pointer::REQ_RELEASE_OPCODE).unwrap();
+    let seat_release_pos = sent_pos(&after_remove_v5, first_seat.id().protocol_id(), wl_seat::REQ_RELEASE_OPCODE).unwrap();
+    assert!(ptr_release_pos < seat_release_pos);
+
+    pointer_enter(&mut state, &first_pointer, 12, &surface_b);
+    assert!(state.pointer.is_none());
+
+    registry_event(&mut state, wl_registry::Event::Global { name: 2, interface: "wl_seat".into(), version: 4 });
+    let second_seat = state.seat.as_ref().unwrap().1.clone();
+    let after_bind_v4 = drain(&mut server);
+    assert_eq!(bound_version(&after_bind_v4, 2), Some(4));
+    assert_eq!(second_seat.version(), 4);
+
+    seat_event(&mut state, &first_seat, Capability::Pointer);
+    let after_stale_cap = drain(&mut server);
+    assert!(state.pointer.is_none());
+    assert!(sent_pos(&after_stale_cap, first_seat.id().protocol_id(), wl_seat::REQ_GET_POINTER_OPCODE).is_none());
+
+    seat_event(&mut state, &second_seat, Capability::Pointer);
+    let second_pointer = state.pointer.as_ref().unwrap().pointer.clone();
+    assert_eq!(second_pointer.version(), 4);
+
+    seat_event(&mut state, &first_seat, Capability::empty());
+    assert_eq!(state.pointer.as_ref().map(|p| &p.pointer), Some(&second_pointer));
+    assert!(second_pointer.is_alive());
+
+    pointer_enter(&mut state, &second_pointer, 21, &surface_a);
+    assert_eq!(state.pointer.as_ref().and_then(|p| p.entered.as_ref()), Some(&(21, surface_a.clone())));
+
+    pointer_leave(&mut state, &first_pointer, 22, &surface_a);
+    assert_eq!(state.pointer.as_ref().and_then(|p| p.entered.as_ref()), Some(&(21, surface_a.clone())));
+
+    pointer_enter(&mut state, &first_pointer, 23, &surface_b);
+    assert_eq!(state.pointer.as_ref().and_then(|p| p.entered.as_ref()), Some(&(21, surface_a.clone())));
+
+    pointer_leave(&mut state, &second_pointer, 24, &surface_a);
+    assert_eq!(state.pointer.as_ref().and_then(|p| p.entered.as_ref()), None);
+
+    pointer_enter(&mut state, &second_pointer, 25, &surface_b);
+    assert_eq!(state.pointer.as_ref().and_then(|p| p.entered.as_ref()), Some(&(25, surface_b.clone())));
+
+    registry_event(&mut state, wl_registry::Event::GlobalRemove { name: 1 });
+    assert_eq!(state.seat.as_ref().map(|(id, _)| *id), Some(2));
+    assert!(second_seat.is_alive());
+    assert!(second_pointer.is_alive());
+
+    registry_event(&mut state, wl_registry::Event::GlobalRemove { name: 2 });
+    let after_remove_v4 = drain(&mut server);
+    assert!(state.seat.is_none());
+    assert!(state.pointer.is_none());
+    assert!(!second_pointer.is_alive());
+    assert!(sent_pos(&after_remove_v4, second_pointer.id().protocol_id(), wl_pointer::REQ_RELEASE_OPCODE).is_some());
+    assert!(sent_pos(&after_remove_v4, second_seat.id().protocol_id(), wl_seat::REQ_RELEASE_OPCODE).is_none());
+
+    registry_event(&mut state, wl_registry::Event::Global { name: 3, interface: "wl_seat".into(), version: 2 });
+    let third_seat = state.seat.as_ref().unwrap().1.clone();
+    seat_event(&mut state, &third_seat, Capability::Pointer);
+    let third_pointer = state.pointer.as_ref().unwrap().pointer.clone();
+    assert_eq!(third_pointer.version(), 2);
+
+    registry_event(&mut state, wl_registry::Event::GlobalRemove { name: 3 });
+    let after_remove_v2 = drain(&mut server);
+    assert!(state.seat.is_none());
+    assert!(state.pointer.is_none());
+    assert!(sent_pos(&after_remove_v2, third_pointer.id().protocol_id(), wl_pointer::REQ_RELEASE_OPCODE).is_none());
+    assert!(sent_pos(&after_remove_v2, third_seat.id().protocol_id(), wl_seat::REQ_RELEASE_OPCODE).is_none());
 }

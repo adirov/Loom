@@ -90,8 +90,14 @@ fn angle_sine(angle: f32) -> f32 {
 
 impl Quad {
     pub fn unpack(packed: &[f32], index: usize) -> Option<Self> {
+        Self::record(packed, index, false)
+    }
+
+    pub fn record(packed: &[f32], index: usize, allow_nonfinite_args: bool) -> Option<Self> {
         let v = packed.as_chunks::<20>().0.get(index)?;
-        v.iter().all(|x| x.is_finite()).then(|| Self {
+        let valid = v.iter().all(|x| x.is_finite())
+            || (allow_nonfinite_args && v[..12].iter().chain(&v[16..]).all(|x| x.is_finite()));
+        valid.then(|| Self {
             center: [v[0], v[1]],
             size: [v[2] * v[4], v[3] * v[4]],
             angle: v[5],
@@ -120,6 +126,56 @@ impl Quad {
             args: [p[4], p[5], p[6], p[7]],
         })
     }
+    pub fn workload(quads: impl Iterator<Item = Self>, width: usize, height: usize, size: [f32; 2]) -> (usize, f64, f64) {
+        let scale = [width as f32 / size[0], height as f32 / size[1]];
+        let (mut count, mut boxes, mut covered) = (0, 0., 0.);
+        for quad in quads {
+            count += 1;
+            let Some([xs, ys]) = quad.bounds(width, height, scale) else { continue };
+            let pixels = xs.len() as f64 * ys.len() as f64;
+            let w = f64::from((quad.size[0] * scale[0]).abs());
+            let h = f64::from((quad.size[1] * scale[1]).abs());
+            boxes += pixels;
+            covered += pixels.min(w * h + w + h + 1.);
+        }
+        (count, boxes, covered)
+    }
+
+    pub fn textured(quads: impl Iterator<Item = Self>, width: usize, size: [f32; 2], ink: Pixel,
+                    color: &mut [Pixel], mut sample: impl FnMut([f32; 2]) -> Pixel) -> bool {
+        if width == 0 || !color.len().is_multiple_of(width) || !size.iter().all(|s| *s > 0. && s.is_finite()) {
+            return false;
+        }
+        let height = color.len() / width;
+        let tint = [ink[0] * ink[3], ink[1] * ink[3], ink[2] * ink[3], ink[3]];
+        let density = [width as f32 / size[0], height as f32 / size[1]];
+        for quad in quads {
+            let Some([xs, ys]) = quad.bounds(width, height, density) else { continue };
+            let (c, s) = (quad.angle.cos(), angle_sine(quad.angle));
+            for y in ys {
+                let py = (y as f32 + 0.5) / density[1];
+                let dy = py - quad.center[1];
+                for x in xs.clone() {
+                    let px = (x as f32 + 0.5) / density[0];
+                    let dx = px - quad.center[0];
+                    let u = (dx * c + dy * s) / quad.size[0] + 0.5;
+                    let v = (dy * c - dx * s) / quad.size[1] + 0.5;
+                    if (0.0..1.0).contains(&u) && (0.0..1.0).contains(&v) {
+                        let [left, top, w, h] = quad.cell_rect;
+                        let texel = sample([left + u * w, top + v * h]);
+                        let base = if tint[3] > 0. { tint.map(|ch| ch * texel[3]) } else { texel };
+                        let source = base.map(|ch| ch * quad.opacity);
+                        if !source.iter().all(|ch| ch.is_finite()) { continue }
+                        let source = source.map(|ch| ch.clamp(0., 1.));
+                        let dst = &mut color[y * width + x];
+                        *dst = std::array::from_fn(|i| (source[i] + dst[i] * (1. - source[3])).clamp(0., 1.));
+                    }
+                }
+            }
+        }
+        true
+    }
+
     pub fn bounds(&self, width: usize, height: usize, scale: [f32; 2]) -> Option<[Range<usize>; 2]> {
         if !self.angle.is_finite() || self.size.iter().any(|&x| !x.is_finite() || x == 0.) {
             return None;
@@ -293,6 +349,17 @@ impl Placement<'_> {
         out: &mut [Pixel],
         sampler: &mut Sampler<'_>,
     ) -> bool {
+        self.draw_records(fragment, packed, out, sampler, false)
+    }
+
+    pub fn draw_records<const N: usize>(
+        &self,
+        fragment: &mut Machine<N>,
+        packed: &[f32],
+        out: &mut [Pixel],
+        sampler: &mut Sampler<'_>,
+        allow_nonfinite_args: bool,
+    ) -> bool {
         let (w, h) = (self.width, self.height);
         if !dimensions(w, h)
             || out.len() != w * h
@@ -302,7 +369,7 @@ impl Placement<'_> {
         {
             return false;
         }
-        let quads = (0..self.count).filter_map(|index| Quad::unpack(packed, index));
+        let quads = (0..self.count).filter_map(|index| Quad::record(packed, index, allow_nonfinite_args));
         fragment.begin(w, h, self.size, self.time, self.arguments);
         self.paint(fragment, quads, true, Target::Dense(out), sampler);
         true

@@ -71,38 +71,50 @@ fn text_range(source: &str, old: &str, n: usize) -> Result<Range<usize>> {
     found.ok_or_else(absent)
 }
 
-pub fn apply(base: &str, edits: &[Value]) -> Result<String> {
-    if edits.len() > 64 {
+pub enum Change<'a> {
+    Structural(&'a str),
+    Text(Range<usize>, &'a str),
+}
+
+pub fn plan<'a>(source: &str, op: &'a Value, number: usize) -> Result<Change<'a>> {
+    if let Some(action) = string_field(op, "op") {
+        if action == "restore"
+            || op.as_record().unwrap().values().iter().any(|v| v.as_str().is_none())
+        {
+            return Err("Invalid structural edit".into());
+        }
+        return Ok(Change::Structural(action));
+    }
+    let old = string_field(op, "old")
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| format!("edit {number} has no old text"))?;
+    let range = text_range(source, old, number)?;
+    Ok(Change::Text(range, string_field(op, "new").unwrap_or("")))
+}
+
+pub fn validate_count(count: usize) -> Result<()> {
+    if count > 64 {
         return Err(
             "at most 64 edits at a time; send the whole source with loom_write_screen instead"
                 .into(),
         );
     }
+    Ok(())
+}
+
+pub fn apply(base: &str, edits: &[Value]) -> Result<String> {
+    validate_count(edits.len())?;
     let mut source = base.to_owned();
     for (i, op) in edits.iter().enumerate() {
-        if let Some(action) = string_field(op, "op") {
-            if action == "restore"
-                || op
-                    .as_record()
-                    .unwrap()
-                    .values()
-                    .iter()
-                    .any(|v| v.as_str().is_none())
-            {
-                return Err("Invalid structural edit".into());
+        match plan(&source, op, i + 1)? {
+            Change::Structural(action) => {
+                let result = Tree::parse(&source)?.edit(op, action)?;
+                if result == source || result.len() > 2 << 20 {
+                    return Err("1:1: No change or result too large".into());
+                }
+                source = result;
             }
-            let result = Tree::parse(&source)?.edit(op, action)?;
-            if result == source || result.len() > 2 << 20 {
-                return Err("1:1: No change or result too large".into());
-            }
-            source = result;
-        } else {
-            let n = i + 1;
-            let old = string_field(op, "old")
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| format!("edit {n} has no old text"))?;
-            let range = text_range(&source, old, n)?;
-            source.replace_range(range, string_field(op, "new").unwrap_or(""));
+            Change::Text(range, new) => source.replace_range(range, new),
         }
     }
     if loom_strings::equal(base, &source) {

@@ -3,24 +3,22 @@ import Foundation
 import LoomCore
 import LoomUI
 
-public enum LoomMockupPresentation: String, CaseIterable {
+private func mockupQuery<T: Decodable>(_ type: T.Type, _ action: String, _ fields: [String: Any]) -> T? {
+    var request = fields
+    request["action"] = action
+    return try? JSONDecoder().decode(type, from: LoomToolRequest.run("mockup", request))
+}
+
+public enum LoomMockupPresentation: String, CaseIterable, Decodable {
     case modal
     case page
 
     public static func resolve(flag: String?, meta: LoomRecord) -> LoomMockupPresentation {
-        if let flag, let value = LoomMockupPresentation(rawValue: flag.lowercased()) { return value }
-        switch meta["presentation"]?.asString?.lowercased() {
-        case "modal": return .modal
-        case "push", "page": return .page
-        default: return .page
-        }
+        mockupQuery(Self.self, "presentation", ["flag": flag as Any, "presentation": meta["presentation"]?.asString as Any]) ?? .page
     }
 
     public var screenPresentation: String {
-        switch self {
-        case .modal: return "modal"
-        case .page: return "push"
-        }
+        mockupQuery(String.self, "screen", ["flag": rawValue]) ?? rawValue
     }
 }
 
@@ -74,27 +72,23 @@ public final class LoomMockupFolder {
     }
 
     public static func isValidName(_ name: String) -> Bool {
-        !name.isEmpty && name.count <= 128 && !name.hasPrefix(".") && name.unicodeScalars.allSatisfy {
-            CharacterSet.alphanumerics.contains($0) || $0 == "-" || $0 == "_" || $0 == "."
-        }
+        mockupQuery(Bool.self, "valid", ["name": name]) ?? false
     }
 
-    public func list() -> [LoomMockup] {
-        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
-        return files.filter { $0.pathExtension == "loom" }
-            .map { $0.deletingPathExtension().lastPathComponent }
-            .filter(Self.isValidName)
-            .sorted()
-            .compactMap(mockup)
+    private struct Entry: Decodable {
+        let name: String
+        let source: String
+        let data: String?
     }
 
-    public func mockup(named name: String) -> LoomMockup? {
-        guard Self.isValidName(name) else { return nil }
-        let source = directory.appendingPathComponent(name + ".loom")
-        guard FileManager.default.fileExists(atPath: source.path) else { return nil }
-        let data = directory.appendingPathComponent(name + ".json")
-        return LoomMockup(name: name, source: source, data: FileManager.default.fileExists(atPath: data.path) ? data : nil)
+    private func entries(_ name: String?) -> [LoomMockup] {
+        let rows = mockupQuery([Entry].self, "list", ["directory": directory.path, "name": name as Any])
+        return (rows ?? []).map { LoomMockup(name: $0.name, source: URL(fileURLWithPath: $0.source), data: $0.data.map { URL(fileURLWithPath: $0) }) }
     }
+
+    public func list() -> [LoomMockup] { entries(nil) }
+
+    public func mockup(named name: String) -> LoomMockup? { entries(name).first }
 
     public func state(_ name: String) throws -> [String: Value] {
         guard let mockup = mockup(named: name) else { throw LoomMockupError("No mockup named \(name).") }
@@ -121,17 +115,7 @@ public final class LoomMockupFolder {
     }
 
     public static func changedNames(from old: [String: Date], to new: [String: Date]) -> Set<String> {
-        let all = Set(old.keys).union(new.keys)
-        var names = Set<String>()
-        for file in all where old[file] != new[file] {
-            switch (file as NSString).pathExtension {
-            case "loom", "json":
-                names.insert((file as NSString).deletingPathExtension)
-            default:
-                names.formUnion(all.filter { $0.hasSuffix(".loom") }.map { ($0 as NSString).deletingPathExtension })
-            }
-        }
-        return names
+        mockupQuery(Set<String>.self, "changed", ["old": old.mapValues(\.timeIntervalSinceReferenceDate), "new": new.mapValues(\.timeIntervalSinceReferenceDate)]) ?? []
     }
 
     public final class Watch {
@@ -204,11 +188,7 @@ public final class LoomMockupImages: LoomImageSource {
     }
 
     public func url(_ name: String) -> URL? {
-        guard name.hasPrefix(Self.prefix) else { return nil }
-        let file = String(name.dropFirst(Self.prefix.count))
-        guard LoomMockupFolder.isValidName(file) else { return nil }
-        let url = folder.directory.appendingPathComponent(file)
-        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        mockupQuery(String.self, "image", ["directory": folder.directory.path, "name": name]).map { URL(fileURLWithPath: $0) }
     }
 
     public func handles(_ name: String) -> Bool {

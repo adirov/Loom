@@ -12,6 +12,7 @@ pub enum Kind {
     State,
     Constant,
     Type,
+    TypeParameter,
     Enum,
     Resource,
     Handler,
@@ -28,6 +29,7 @@ impl Kind {
             Self::State | Self::Parameter | Self::Local => 13,
             Self::Constant => 14,
             Self::Type => 23,
+            Self::TypeParameter => 26,
             Self::Enum => 10,
             Self::Resource => 19,
             Self::Handler => 24,
@@ -67,6 +69,7 @@ pub struct Import {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Qualification {
     Bare,
+    Event,
     Field,
     Call,
     ViewOrType,
@@ -77,6 +80,7 @@ pub struct Reference {
     pub owner: Option<String>,
     pub(super) qualification: Qualification,
     next: Option<&'static str>,
+    type_annotation: bool,
 }
 #[derive(Default)]
 pub struct Names {
@@ -89,6 +93,7 @@ struct Piece {
     kind: TokenKind,
     range: Range<usize>,
     line: u32,
+    raw: bool,
 }
 impl Piece {
     fn bracket(symbol: &'static str, offset: usize, line: u32) -> Self {
@@ -96,6 +101,7 @@ impl Piece {
             kind: TokenKind::Symbol(symbol),
             range: offset..offset,
             line,
+            raw: false,
         }
     }
 }
@@ -122,6 +128,7 @@ fn append(pieces: &mut Vec<Piece>, tokens: Vec<Token>, depth: usize) {
                 kind: token.kind,
                 range,
                 line: token.loc.line,
+                raw: token.content_line != 0,
             })
         }
     }
@@ -134,6 +141,7 @@ struct Scan {
     blocks: Vec<(usize, usize)>,
     declared: HashSet<usize>,
     grammar: HashSet<usize>,
+    type_annotations: HashSet<usize>,
     components: HashSet<String>,
     libraries: HashSet<String>,
     fields: Vec<Range<usize>>,
@@ -149,6 +157,7 @@ impl Scan {
             kind: TokenKind::Eof,
             range: end..end,
             line: u32::MAX,
+            raw: false,
         });
         let n = pieces.len();
         Self {
@@ -159,6 +168,7 @@ impl Scan {
             blocks: vec![],
             declared: HashSet::new(),
             grammar: HashSet::new(),
+            type_annotations: HashSet::new(),
             components: HashSet::new(),
             libraries: HashSet::new(),
             fields: vec![],
@@ -339,14 +349,18 @@ impl Scan {
         }
         last
     }
+    fn block_head(&self, open: usize) -> Option<usize> {
+        let head = open.checked_sub(1)?;
+        match self.symbol(head) {
+            Some(")") => self.partners[head]?.checked_sub(1),
+            _ => Some(head),
+        }
+    }
     fn fills_slot(&self) -> bool {
-        let head = self.blocks.last().and_then(|&(open, _)| {
-            let head = open.checked_sub(1)?;
-            match self.symbol(head) {
-                Some(")") => self.partners[head]?.checked_sub(1),
-                _ => Some(head),
-            }
-        });
+        let head = self
+            .blocks
+            .last()
+            .and_then(|&(open, _)| self.block_head(open));
         head.is_some_and(|i| {
             self.word(i).is_some_and(|name| {
                 self.components.contains(name)
@@ -364,6 +378,65 @@ impl Scan {
             last += 2
         }
         last > i && self.symbol(last + 1) == Some("(")
+    }
+    fn action_block(&self, open: usize, aliases: &HashSet<String>) -> bool {
+        let Some(head) = self.block_head(open) else {
+            return false;
+        };
+        if matches!(self.symbol(head), Some("(" | "," | ":")) {
+            return self.symbol(open + 1) != Some("...");
+        }
+        if self.symbol(head.wrapping_sub(1)) == Some(".") {
+            return self.word(head) != Some("mask")
+                && self
+                    .word(head.wrapping_sub(2))
+                    .is_none_or(|owner| !aliases.contains(canonical(owner).as_ref()));
+        }
+        if self.word(head) != Some("Button") || self.symbol(head + 1) != Some("(") {
+            return false;
+        }
+        let mut arg = head + 2;
+        while arg < open - 1 {
+            if self.word(arg).is_none() || self.symbol(arg + 1) != Some(":") {
+                return true;
+            }
+            arg += 2;
+            while arg < open - 1 && self.symbol(arg) != Some(",") {
+                arg = arg.max(self.partners[arg].unwrap_or(arg)) + 1;
+            }
+            arg += 1;
+        }
+        false
+    }
+    fn event_statement(&self, i: usize) -> bool {
+        let Some(&(open, _)) = self.blocks.last() else {
+            return false;
+        };
+        self.depth[i] == self.depth[open] + 1
+            && self.symbol(i + 1) == Some("(")
+            && matches!(self.symbol(i + 3), Some("," | ")"))
+            && matches!(self.symbol(i - 1), None | Some("{" | "}" | ")" | "]"))
+            && !matches!(self.word(i - 1), Some("if" | "in" | "await"))
+            && (self.word(i - 1) != Some("return")
+                || self.pieces[i - 1].line != self.pieces[i].line)
+    }
+    fn event(&self, i: usize) -> Option<Reference> {
+        let name = self.string(i).filter(|name| !name.is_empty())?;
+        let literal = &self.pieces[i];
+        let range = if literal.raw {
+            let end = literal.range.end - 3;
+            end - name.encode_utf16().count()..end
+        } else {
+            literal.range.start + 1..literal.range.end - 1
+        };
+        Some(Reference {
+            name: name.into(),
+            range,
+            owner: None,
+            qualification: Qualification::Event,
+            type_annotation: false,
+            next: None,
+        })
     }
     fn row(&self, mut i: usize) -> Vec<usize> {
         let mut out = Vec::new();
@@ -387,6 +460,31 @@ impl Scan {
             i = i.max(self.partners[i].unwrap_or(i)) + 1;
         }
         out
+    }
+    fn type_annotation(&mut self, first: usize) -> usize {
+        let last = if self.symbol(first) == Some("[") {
+            let Some(close) = self.partners[first] else {
+                return first;
+            };
+            close
+        } else if self.word(first).is_some() {
+            if self.symbol(first + 1) == Some(".") && self.word(first + 2).is_some() {
+                first + 2
+            } else {
+                first
+            }
+        } else {
+            return first;
+        };
+        if self.symbol(last + 1) == Some("(") {
+            return first;
+        }
+        for i in first..=last {
+            if self.word(i).is_some() {
+                self.type_annotations.insert(i);
+            }
+        }
+        last + 1 + usize::from(self.symbol(last + 1) == Some("?"))
     }
     fn scoped(&mut self, indices: Vec<usize>, kind: Kind, start: usize, last: usize) {
         let scope = self.scope(start, last);
@@ -426,8 +524,29 @@ impl Scan {
             Qualification::Field
         }
     }
-    fn run(mut self) -> Names {
+    fn pure_calls(&self, source: &str) -> HashSet<usize> {
+        let mut calls = HashSet::new();
+        if (1..self.pieces.len()).any(|i| {
+            matches!(self.word(i), Some("emit" | "send")) && self.word(i - 1) == Some("func")
+        }) && let Ok(file) = loom_compiler::parse(source)
+        {
+            let functions: HashSet<_> = file.functions.iter().map(|f| &f.name).collect();
+            for f in &file.functions {
+                if let loom_compiler::syntax::Expr::Call(name, _, loc) = f.body.as_ref()
+                    && functions.contains(name)
+                {
+                    calls.insert(loc.offset as usize);
+                }
+            }
+        }
+        calls
+    }
+    fn run(mut self, source: &str) -> Names {
         self.pair();
+        let pure_calls = self.pure_calls(source);
+        let mut bodies = HashSet::new();
+        let mut aliases = HashSet::new();
+        let mut action_end = 0;
         self.components = (1..self.pieces.len())
             .filter(|&i| self.word(i - 1) == Some("component"))
             .filter_map(|i| self.word(i).map(str::to_owned))
@@ -438,6 +557,9 @@ impl Scan {
             }
             if self.symbol(i) == Some("{") {
                 let close = self.close(i);
+                if i >= action_end && (bodies.contains(&i) || self.action_block(i, &aliases)) {
+                    action_end = close;
+                }
                 self.blocks.push((i, close));
                 let found = self.row(i + 1);
                 let at = found.last().unwrap_or(&i) + 1;
@@ -487,6 +609,7 @@ impl Scan {
                         range: self.pieces[j].range.clone(),
                     });
                     if j != i + 1 {
+                        aliases.insert(canonical(self.word(i + 1).unwrap()).into_owned());
                         self.declare(
                             i + 1,
                             Kind::Import,
@@ -494,6 +617,13 @@ impl Scan {
                             None,
                         )
                     }
+                }
+                Some("emit" | "send")
+                    if i < action_end
+                        && self.event_statement(i)
+                        && !pure_calls.contains(&self.pieces[i].range.start) =>
+                {
+                    self.grammar.insert(i);
                 }
                 Some("title") if self.depth[i] == 0 && self.string(i + 1).is_some() => {
                     self.grammar.insert(i);
@@ -548,11 +678,21 @@ impl Scan {
                         continue;
                     }
                     let mut parameters = Vec::new();
+                    let mut generics = Vec::new();
                     let last = match kind {
                         Kind::Component | Kind::Function | Kind::Handler => {
                             let mut at = i + 2;
                             let limit = (self.pieces.len() - 1).min(i + 1024);
                             if self.symbol(at) == Some("<") {
+                                if kind == Kind::Function {
+                                    let found = self.row(at + 1);
+                                    if let Some(&end) = found.last()
+                                        && self.symbol(end + 1) == Some(">")
+                                        && self.symbol(end + 2) == Some("(")
+                                    {
+                                        generics = found;
+                                    }
+                                }
                                 while at < limit && self.symbol(at) != Some("(") {
                                     at += 1
                                 }
@@ -560,6 +700,9 @@ impl Scan {
                             if self.symbol(at) == Some("(") {
                                 parameters = self.arguments(at);
                                 at = self.close(at) + 1
+                            }
+                            if kind == Kind::Function && self.symbol(at) == Some("->") {
+                                at = self.type_annotation(at + 1);
                             }
                             if kind == Kind::Handler && self.symbol(at) != Some("{") {
                                 continue;
@@ -571,7 +714,12 @@ impl Scan {
                                 at += 1
                             }
                             match self.symbol(at) {
-                                Some("{") => self.close(at),
+                                Some("{") => {
+                                    if kind != Kind::Component {
+                                        bodies.insert(at);
+                                    }
+                                    self.close(at)
+                                }
                                 Some("=") => self.ends[at].saturating_sub(1),
                                 _ => at.saturating_sub(1).max(i + 1),
                             }
@@ -605,7 +753,18 @@ impl Scan {
                         start..start.max(self.pieces[last].range.end),
                         scope,
                     );
+                    if !generics.is_empty() {
+                        self.scoped(generics, Kind::TypeParameter, i + 2, last);
+                    }
+                    if matches!(kind, Kind::State | Kind::Constant)
+                        && self.symbol(i + 2) == Some(":")
+                    {
+                        self.type_annotation(i + 3);
+                    }
                     for i in parameters {
+                        if self.symbol(i + 1) == Some(":") {
+                            self.type_annotation(i + 2);
+                        }
                         self.scoped(vec![i], Kind::Parameter, self.ends[i], last)
                     }
                 }
@@ -620,17 +779,26 @@ impl Scan {
             let Some(word) = self.word(i) else { continue };
             let range = self.pieces[i].range.clone();
             let prev = self.symbol(i.wrapping_sub(1));
+            let in_fields = self.fields.get(field).is_some_and(|r| r.contains(&i));
+            let type_annotation = in_fields || self.type_annotations.contains(&i);
             let mut owner = None;
             if !self.declared.contains(&range.start) {
-                if self.grammar.contains(&i) || self.calls_library(i, word) {
+                if self.grammar.contains(&i) {
+                    if matches!(word, "emit" | "send")
+                        && let Some(event) = self.event(i + 2)
+                    {
+                        self.names.references.push(event);
+                    }
                     continue;
                 }
-                if self.fields.get(field).is_some_and(|r| r.contains(&i))
-                    && !matches!(prev, Some(":" | "[" | "(" | "."))
-                {
+                if self.calls_library(i, word) {
                     continue;
                 }
-                if self.symbol(i + 1) == Some(":")
+                if in_fields && !matches!(prev, Some(":" | "[" | "(" | ".")) {
+                    continue;
+                }
+                if !type_annotation
+                    && self.symbol(i + 1) == Some(":")
                     && (matches!(prev, Some("(" | "," | "{"))
                         || prev == Some("[") && !word.starts_with(char::is_uppercase))
                 {
@@ -654,6 +822,7 @@ impl Scan {
                 owner,
                 qualification: self.qualification(i),
                 next: self.symbol(i + 1),
+                type_annotation,
             });
         }
         self.names.declarations.sort_by_key(|d| d.range.start);
@@ -670,7 +839,7 @@ impl Scan {
 
 impl Names {
     pub fn new(source: &str) -> Self {
-        Scan::new(source).run()
+        Scan::new(source).run(source)
     }
     pub fn at(&self, offset: usize) -> Option<&Reference> {
         self.references
@@ -688,7 +857,26 @@ impl Names {
         self.named(name)
             .find(|d| d.depth == 0 && !matches!(d.kind, Kind::Handler | Kind::Import))
     }
+    pub(super) fn exported_for(&self, r: &Reference) -> Option<&Declaration> {
+        let mut declarations = self.named(&r.name).filter(|d| d.depth == 0);
+        if r.type_annotation {
+            return declarations.find(|d| matches!(d.kind, Kind::Type | Kind::Enum));
+        }
+        let is_call = r.next == Some("(");
+        declarations
+            .find(|d| {
+                if is_call {
+                    matches!(d.kind, Kind::Function | Kind::Component)
+                } else {
+                    matches!(d.kind, Kind::State | Kind::Constant)
+                }
+            })
+            .or_else(|| self.exported(&r.name))
+    }
     pub fn resolve(&self, r: &Reference) -> Option<&Declaration> {
+        if r.qualification == Qualification::Event {
+            return self.named(&r.name).find(|d| d.kind == Kind::Handler);
+        }
         if r.owner.is_some() {
             return None;
         }
@@ -696,7 +884,10 @@ impl Names {
         let is_built_in = || features::find(features::Kind::Function, &r.name).is_some();
         let fits = |d: &Declaration| match d.kind {
             Kind::Handler => false,
+            Kind::TypeParameter => r.type_annotation,
             Kind::Import => r.next == Some("."),
+            Kind::Type | Kind::Enum => true,
+            _ if r.type_annotation => false,
             Kind::State | Kind::Constant => !is_call,
             Kind::Parameter | Kind::Local => !is_call || d.is_closure || !is_built_in(),
             _ => true,
@@ -706,9 +897,13 @@ impl Names {
             let is_behind = if is_call {
                 !is_function && !d.is_closure
             } else {
-                is_function
+                is_function || !r.type_annotation && matches!(d.kind, Kind::Type | Kind::Enum)
             };
-            (is_behind, d.scope.len())
+            (
+                r.type_annotation && d.kind != Kind::TypeParameter,
+                is_behind,
+                d.scope.len(),
+            )
         };
         let mut best: Option<&Declaration> = None;
         for d in self

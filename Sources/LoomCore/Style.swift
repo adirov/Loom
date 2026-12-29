@@ -41,18 +41,33 @@ public enum ColorRef: Hashable {
     private static let lock = NSLock()
     private static var colors = [(String, ColorRef)?](repeating: nil, count: 12 * (maxMixedLength + 1))
 
-    private static func parse(_ text: String, _ mode: UInt64) -> ColorRef? {
+    @inline(__always) private static func parse(_ text: String, _ mode: UInt64) -> ColorRef? {
         let size = text.utf8.count
         guard size <= maxMixedLength else { return nil }
-        let index = (3 * size + Int(mode)) * 4 + (Int(text.utf8.last ?? 0) & 3)
+        let index = (3 * size + Int(mode)) * 4
         lock.lock()
         if let (name, color) = colors[index], name == text {
             lock.unlock()
             return color
         }
+        let found = earlier(text, index)
         lock.unlock()
+        return found ?? store(text, mode, size, index)
+    }
+
+    @inline(never) private static func earlier(_ text: String, _ index: Int) -> ColorRef? {
+        for i in (index + 1)..<(index + 4) where colors[i]?.0 == text { return colors[i]?.1 }
+        return nil
+    }
+
+    @inline(never) private static func store(_ text: String, _ mode: UInt64, _ size: Int, _ index: Int) -> ColorRef? {
         guard let value = decode(text, mode, size) else { return nil }
-        if text.utf8.allSatisfy({ $0 < 128 }) { lock.withLock { colors[index] = (text, value) } }
+        if text.utf8.allSatisfy({ $0 < 128 }) {
+            lock.withLock {
+                for i in (index + 1...index + 3).reversed() { colors[i] = colors[i - 1] }
+                colors[index] = (text, value)
+            }
+        }
         return value
     }
 
@@ -859,32 +874,24 @@ struct RareLayout: StylePart {
 
     public init() {}
 
-    mutating func applyFont(_ key: PropKey, _ v: Value) { Style.applyFont(key, v, to: &font) }
-
-    static func applyFont(_ key: PropKey, _ v: Value, to font: inout FontSpec) {
+    package static func applyInherited(_ key: PropKey, _ v: Value, font: inout FontSpec, fontSet: inout Bool, foreground: inout ColorRef?) {
         switch key {
+        case .foreground: foreground = ColorRef.operand(v); return
         case .font:
             if let size = v.asDouble, v.asString == nil { font.size = Style.fontSize(size) } else { font.style = v == .null ? nil : v.text }
         case .fontSize: font.size = v.asDouble.flatMap { Style.fontSize($0) }
         case .fontWeight: font.weight = v == .null ? nil : v.text
         case .fontDesign: font.design = FontSpec.designCode(v)
         case .fontFeatures: font.featureSet = LoomFontFeatures.set(of: v)
-        default:
+        case .monospaced:
             if v.asString == "digits" { font.monospaced = false; font.digits = true }
             else { font.monospaced = v == .null ? nil : v.isTruthy; font.digits = nil }
-        }
-    }
-
-    package static func applyInherited(_ key: PropKey, _ v: Value, font: inout FontSpec, fontSet: inout Bool, foreground: inout ColorRef?) {
-        switch key {
-        case .foreground: foreground = ColorRef.operand(v)
-        case .font, .fontSize, .fontWeight, .monospaced, .fontDesign, .fontFeatures: fontSet = true; applyFont(key, v, to: &font)
         case .lineHeight, .lineHeightPoints:
-            fontSet = true
-            let n = v.asDouble.map { CGFloat($0) }.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+            let n = v.asFiniteDouble.flatMap { $0 > 0 ? CGFloat($0) : nil }
             if key == .lineHeight { font.lineHeightMultiple = n } else { font.lineHeightPoints = n }
-        default: break
+        default: return
         }
+        fontSet = true
     }
 
     private mutating func editMargin(_ f: (inout Insets) -> Void) {
@@ -893,32 +900,24 @@ struct RareLayout: StylePart {
         self.margin = m == Insets() ? nil : m
     }
 
+    private static func dimension(_ n: Double) -> CGFloat? { n.isNaN ? nil : CGFloat(n) }
+
     static func percent(_ v: Value) -> CGFloat? {
-        guard case let .string(s) = v, s.hasSuffix("%"), let n = Double(String(s.dropLast())), n.isFinite, n >= 0 else { return nil }
-        return CGFloat(min(n, 1000)) / 100
+        guard case let .string(s) = v else { return nil }
+        return dimension(loom_style_extent(s, s.utf8.count, true))
     }
 
     static func length(_ v: Value) -> CGFloat? {
-        if case let .string(s) = v, s == "infinity" || s == "fill" || s == "inf" { return .infinity }
-        guard let d = v.asDouble, !d.isNaN else { return nil }
-        return d == .infinity ? .infinity : CGFloat(max(-LoomRuntimeLimits.coordinate, min(LoomRuntimeLimits.coordinate, d)))
+        if case let .string(s) = v { return dimension(loom_style_extent(s, s.utf8.count, false)) }
+        return v.asDouble.flatMap { dimension(loom_style_coordinate($0, true)) }
     }
 
-    static func number(_ v: Value) -> Double? {
-        guard let d = v.asDouble, !d.isNaN else { return nil }
-        return d
-    }
-
-    static func finite(_ v: Value) -> CGFloat? {
-        guard let d = v.asDouble, d.isFinite else { return nil }
-        return CGFloat(max(-LoomRuntimeLimits.coordinate, min(LoomRuntimeLimits.coordinate, d)))
-    }
+    static func number(_ v: Value) -> Double? { v.asDouble.flatMap { $0.isNaN ? nil : $0 } }
+    static func finite(_ v: Value) -> CGFloat? { v.asDouble.flatMap { dimension(loom_style_coordinate($0, false)) } }
 
     static func fontSize(_ d: Double) -> CGFloat? {
         d.isFinite ? CGFloat(max(0, min(LoomRuntimeLimits.fontSize, d))) : nil
     }
-
-    static func opacity(_ v: Value) -> CGFloat { finite(v) ?? 1 }
 
     static func applyPose(_ key: PropKey, _ v: Value, to rare: inout StyleBox<Rare>?) {
         let number = finite(v)
@@ -958,16 +957,14 @@ struct RareLayout: StylePart {
         case .maxHeight: maxHeight = Style.length(v)
         case .grow: grow = Style.finite(v) ?? (v.isTruthy ? 1 : 0)
         case .background: background = ColorRef(v)
-        case .foreground: foreground = ColorRef.operand(v)
         case .tint: self.tint = ColorRef(v)
         case .cornerRadius: cornerRadius = Style.finite(v) ?? 0
         case .borderColor: self.borderColor = ColorRef.operand(v)
         case .borderWidth: self.borderWidth = Style.finite(v) ?? 0
-        case .opacity: opacity = Style.opacity(v)
+        case .opacity: opacity = Style.finite(v) ?? 1
         case .shadow: self.shadow = Style.finite(v) ?? 0
-        case .font, .fontSize, .fontWeight, .monospaced, .fontDesign, .fontFeatures:
-            fontSet = true
-            applyFont(key, v)
+        case .foreground, .font, .fontSize, .fontWeight, .monospaced, .fontDesign, .fontFeatures, .lineHeight, .lineHeightPoints:
+            Style.applyInherited(key, v, font: &font, fontSet: &fontSet, foreground: &foreground)
         case .lineLimit: lineLimit = max(0, v.asInt ?? 0)
         case .textAlign:
             let name = v.text
@@ -1192,10 +1189,6 @@ struct RareLayout: StylePart {
         case .marginBottom: let p = Style.finite(v) ?? 0; editMargin { $0.bottom = p }
         case .marginLeading: let p = Style.finite(v) ?? 0; editMargin { $0.leading = p }
         case .marginTrailing: let p = Style.finite(v) ?? 0; editMargin { $0.trailing = p }
-        case .lineHeight, .lineHeightPoints:
-            fontSet = true
-            let n = v.asDouble.map { CGFloat($0) }.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
-            if key == .lineHeight { font.lineHeightMultiple = n } else { font.lineHeightPoints = n }
         case .corners: self.corners = v
         case .borderSides: self.borderSides = v
         case .contentInsets: self.contentInsets = v

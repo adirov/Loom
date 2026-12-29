@@ -1,6 +1,8 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
 
-use super::paths::{delete_extension, directory_of, file_name};
+use super::paths::{delete_extension, directory_of, enumerate, file_name, hidden, path_text, resolved_file};
 
 /// `LoomLiveRules`: which files of a checkout the live registry watches.
 #[derive(Clone, Debug, Default)]
@@ -12,6 +14,48 @@ pub struct LiveRules {
 }
 
 impl LiveRules {
+    pub fn index_sources(&self, root: &Path) -> BTreeMap<String, String> {
+        let packages = root.join("packages");
+        let prelude = self.prelude_path.as_deref().map(|file| resolved_file(Path::new(file)));
+        let mut indexed: BTreeMap<String, String> = BTreeMap::new();
+        let mut ambiguous = BTreeSet::new();
+        let mut entries: Vec<PathBuf> = fs::read_dir(&packages)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .map(|entry| entry.path())
+                    .filter(|path| !hidden(path))
+                    .collect()
+            })
+            .unwrap_or_default();
+        entries.sort();
+        for package in entries {
+            enumerate(&package.join("Sources"), &mut |file, _| {
+                let name = file
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let path = path_text(file);
+                if name.ends_with(".loom")
+                    && name.len() > ".loom".len()
+                    && !name.ends_with(".test.loom")
+                    && !name.ends_with(".mock.loom")
+                    && !self.is_prelude_family(&path)
+                    && prelude.as_ref().is_none_or(|core| *core != resolved_file(file))
+                {
+                    let id = file_name(&delete_extension(&path)).to_string();
+                    if indexed.insert(id.clone(), path).is_some() {
+                        ambiguous.insert(id);
+                    }
+                }
+            });
+        }
+        for id in ambiguous {
+            indexed.remove(&id);
+        }
+        indexed
+    }
+
     pub fn is_watched(&self, path: &str) -> bool {
         if self.libraries_path.as_deref() == Some(path)
             || self.theme_path.as_deref() == Some(path)

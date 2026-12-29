@@ -1242,18 +1242,26 @@ impl<'doc> Page<'doc> {
         Some((id, self.layout.mounted_instance(id)?))
     }
 
-    pub fn advance_host_scrolls(&mut self, host: &mut impl TextHost, now: f64, reduces_motion: bool) -> Result<bool> {
+    pub fn advance_host_scrolls(&mut self, host: &mut impl TextHost, now: f64, reduces_motion: bool, owner: Option<InstanceId>) -> Result<(bool, bool)> {
         self.host_changed = true;
-        self.advance_scrolls(host, self.surface.viewport, Moment { now, reduces_motion })
+        self.advance_scrolls(host, self.surface.viewport, Moment { now, reduces_motion }, owner)
     }
 
-    fn advance_scrolls(&mut self, host: &mut impl TextHost, viewport: Size, moment: Moment) -> Result<bool> {
+    fn advance_scrolls(&mut self, host: &mut impl TextHost, viewport: Size, moment: Moment, owner: Option<InstanceId>) -> Result<(bool, bool)> {
+        let mut jumped = false;
         self.session.dispatch_scrolls(&mut self.layout)?;
-        let moved = self.layout.move_scrolls(&mut self.session, host, viewport, moment)?;
+        let moved = self.layout.move_scrolls_with_jumps(&mut self.session, host, viewport, moment, |scroll| {
+            jumped |= owner == Some(scroll);
+            if let Some(interaction) = self.interaction.as_mut()
+                && interaction.controls.glide_owner() == Some(scroll)
+            {
+                interaction.controls.stop_glide();
+            }
+        })?;
         self.session.dispatch_scrolls(&mut self.layout)?;
         moved.strips.into_iter().for_each(|strip| self.slides.stop(strip));
         self.pager_turns.extend(moved.turns);
-        Ok(moved.moves_on)
+        Ok((moved.moves_on, jumped))
     }
 
     pub fn scroll_by_key(&mut self, id: InstanceId, step: f64, glides: bool) -> Option<()> {
@@ -2831,12 +2839,13 @@ impl<'doc> Page<'doc> {
         self.transformed_text_hit(point, &[], |_, _, _| true)
     }
 
-    pub fn host_shapes_pointer(&mut self, point: Point) -> Result<bool> {
-        if self.hit_where(None, point, |_, control| control.kind == crate::controls::widgets::Kind::ChartPreview)?.is_some() {
-            return Ok(true);
-        }
-        let Some(hit) = self.text_hit(point)? else { return Ok(false) };
-        Ok(self.selectable_text_at(point)?.is_some() || access::answers_pointer(&self.session, &self.layout, hit.instance)?)
+    pub fn pointer_look(&mut self, point: Point) -> Result<(crate::controls::batch::PointerLook, &str)> {
+        self.sync_controls()?;
+        let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
+        let scene = state.view.scene().ok_or(Error::PageFault)?;
+        let look = state.controls.pointer_look(&scene, point);
+        let tip = look.tooltip.map_or("", |(_, at)| state.view.tooltip_text(at));
+        Ok((look, tip))
     }
 
     pub fn transformed_text_hit(
@@ -3897,9 +3906,7 @@ impl<'doc> Page<'doc> {
         self.sync_controls()?;
         let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
         let mut scene = state.view.scene().ok_or(Error::PageFault)?;
-        let mut steps = Vec::new();
-        scene.reveal_focus(at, |_, scroll, delta| steps.push((scroll, delta)));
-        Ok(steps)
+        Ok(scene.tab_reveal(at))
     }
 
     pub fn first_editor(&mut self, after: Option<u32>) -> Result<Option<u32>> {
@@ -4430,9 +4437,6 @@ impl<'doc> Page<'doc> {
             }
             self.sync_controls()?;
             let interaction = self.interaction.as_mut().ok_or(Error::PageFault)?;
-            if self.layout.take_jump() {
-                interaction.controls.stop_glide();
-            }
             for choice in &mut interaction.view.choices {
                 choice.scroll(|instance| {
                     let id = self.session.instances().get(instance as usize)?.identity;
@@ -4477,11 +4481,12 @@ impl<'doc> Page<'doc> {
                 let mut changed = interaction.view.row_dirty || before != session.revision();
                 for input in inputs {
                     use crate::controls::batch::Input;
-                    match input.event {
-                        Input::Hover { point, .. } => changed |= self.layout.point_at(Some([point.x, point.y])),
-                        Input::LeaveLook => changed |= self.layout.point_at(None),
-                        _ => {}
-                    }
+                    let point = match input.event {
+                        Input::Hover { point, .. } => Some([point.x, point.y]),
+                        Input::LeaveLook => None,
+                        _ => continue,
+                    };
+                    changed |= self.layout.point_at_in_scene(point, self.display.drawing());
                 }
                 let mut redraws = stays;
                 let mut chosen = Vec::new();
@@ -4966,7 +4971,7 @@ impl<'doc> Page<'doc> {
         self.follow_added_tokens(host, surface.viewport)?;
         self.layout.follow_token_rooms(&self.session, self.resources, host)?;
         self.layout.place_held_rows(&mut self.session, host, surface.viewport)?;
-        self.advance_scrolls(host, surface.viewport, moment)?;
+        self.advance_scrolls(host, surface.viewport, moment, None)?;
         self.slides.start(&mut self.layout, &mut self.session, host, surface.viewport, moment)?;
         self.layout.follow_rows(&self.session, host, surface.now, surface.reduces_motion)?;
         self.layout.prepare_letters(&self.session, self.resources, host)?;

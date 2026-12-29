@@ -407,3 +407,24 @@ fn symbol_parsing_prefix_length_parts_bounds_and_gray_color() {
     assert!(PreviewSymbol::parse(&format!("symbol:{}:1:red", "x".repeat(115))).is_some());
     assert!(PreviewSymbol::parse(&format!("symbol:{}:1:red", "x".repeat(116))).is_none());
 }
+
+#[test]
+fn preview_symbol_accepts_both_hex_prefixes_and_checks_the_resulting_size() {
+    for (input, size) in [
+        ("0X8.8", 8.5),
+        ("0x8.8", 8.5),
+        ("+0X1P7", 128.0),
+        ("0X2p-1", 1.0),
+    ] {
+        let key = format!("symbol:star:{input}:gray");
+        assert_eq!(
+            PreviewSymbol::parse(&key).map(|s| s.size),
+            Some(size),
+            "{key}"
+        );
+    }
+    for input in ["0X", "0X.", "0X1p", "0X1p-1", "0X81", "-0X8.8", "0X8Z"] {
+        let key = format!("symbol:star:{input}:gray");
+        assert!(PreviewSymbol::parse(&key).is_none(), "{key}");
+    }
+}

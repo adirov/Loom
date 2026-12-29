@@ -1153,3 +1153,66 @@ fn a_native_list_badge_samples_both_fades_without_retargeting_the_layers() {
     }
     assert!(crate::free(display) && crate::free(page));
 }
+
+#[test]
+fn resizing_clip_and_glass_share_the_row_clock() {
+    use loom_runtime::session::Input;
+    let source = r#"
+state extra = 0
+ZStack(alignment: .topLeading) {
+    let h = 40 + extra
+    Rect().frame(width: 120, height: 35).fill(.accent).margin(top: 586 - extra).animation(duration: 0.2, curve: "easeOut").id("row")
+    ZStack(alignment: .topLeading) {
+        ZStack {}.frame(width: 280, height: h).glass(radius: 20, interactive: true)
+            .margin(leading: 50, top: 630 - extra).animation(duration: 0.2, curve: "easeOut").id("field")
+    }.frame(width: 420, height: 680).glassGroup(spacing: 5)
+    ZStack(alignment: .topLeading) {
+        Rect().frame(width: 34, height: 34).fill(.accent).margin(leading: 3, top: h - 37).animation(duration: 0.2, curve: "easeOut").id("photo")
+        Rect().frame(width: 20, height: 20).fill(.accent).margin(leading: 245, top: h - 30).animation(duration: 0.2, curve: "easeOut").id("smile")
+        Rect().frame(width: 32, height: 15).fill(.accent).margin(leading: 48, top: 10).id("text")
+        Rect().frame(width: 2, height: 17).fill(.accent).margin(leading: 82, top: h - 30).animation(duration: 0.2, curve: "easeOut").id("caret")
+    }.frame(width: 280, height: h).cornerRadius(20).margin(leading: 50, top: 630 - extra)
+        .clip().animation(duration: 0.2, curve: "easeOut").id("crop")
+    ZStack(alignment: .topLeading) {
+        Rect().frame(width: 32, height: 32).fill(.accent).margin(top: h - 36).animation(duration: 0.2, curve: "easeOut").id("button")
+    }.frame(width: 40, height: h).margin(leading: 340, top: 630 - extra).clip().animation(duration: 0.2, curve: "easeOut")
+}.frame(width: 420, height: 680)
+"#;
+    for native in [false, true] {
+        let page = motion_tests::nesting_page(source);
+        if native { motion_tests::hosted(page); }
+        let display = open().id;
+        present(display, page, 2., 0, accept).unwrap();
+        for (at, extra, frames) in [(10., 17, 12), (10.4, 34, 3), (10.45, 51, 12), (11., 34, 12)] {
+            motion_tests::change_slot(page, at, Input::Int(extra));
+            present(display, page, 2., 0, accept).unwrap();
+            if native {
+                resting(page, at + 0.2);
+                let state = crate::find::<Mutex<Presenter>>(display).unwrap();
+                let state = state.lock().unwrap();
+                let mut kinds = state.previous.nodes.iter()
+                    .filter(|(_, n)| n.style.flags & super::RESIZE_FROM_BOTTOM != 0)
+                    .map(|(_, n)| (n.style.kind, n.style.flags & super::BOTTOM_CONTENT != 0))
+                    .collect::<Vec<_>>();
+                kinds.sort();
+                assert_eq!(kinds, [(4, false), (4, true), (6, false), (6, false), (6, false), (6, false), (40, false)]);
+            }
+            for i in 0..=frames {
+                let t = at + f64::from(i) / 60.;
+                later(page, t);
+                let [field, clip, photo, smile, caret, text, row] = ["field", "crop", "photo", "smile", "caret", "text", "row"].map(|name| motion_tests::rect(page, name));
+                let close = |a: f64, b: f64| assert!((a - b).abs() < 0.01, "native={native}, t={t}, {a} vs {b}");
+                close(field.y + field.height, 670.);
+                close(clip.y, field.y);
+                close(photo.y, 633.);
+                close(smile.y, 640.);
+                close(motion_tests::rect(page, "button").y, 634.);
+                close(caret.y, 640.);
+                assert!(caret.y >= clip.y && caret.y + caret.height <= clip.y + clip.height);
+                close(text.y - field.y, 10.);
+                close(field.y - row.y - row.height, 9.);
+            }
+        }
+        assert!(crate::free(display) && crate::free(page));
+    }
+}

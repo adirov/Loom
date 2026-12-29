@@ -2,16 +2,7 @@
 import XCTest
 
 final class KeyframeSizesTests: XCTestCase {
-    private let size = CGSize(width: 40, height: 30)
     private let model = CGRect(x: 10, y: 20, width: 40, height: 30)
-
-    func testACircleFollowsItsShorterSide() {
-        XCTAssertEqual(LoomKeyframeSizes.circleRadii([10, 50], nil, size: size), [5, 15])
-        XCTAssertEqual(LoomKeyframeSizes.circleRadii(nil, [80], size: size), [20])
-        XCTAssertEqual(LoomKeyframeSizes.circleRadii([10, 50], [-4, 60], size: size), [0, 25])
-        XCTAssertNil(LoomKeyframeSizes.circleRadii([1, 2], [1], size: size))
-        XCTAssertNil(LoomKeyframeSizes.circleRadii(nil, nil, size: size))
-    }
 
     func testAViewGrowsFromItsLeadingAndTopEdge() {
         let half = CGPoint(x: 0.5, y: 0.5)
@@ -26,7 +17,6 @@ final class KeyframeSizesTests: XCTestCase {
 
     func testANegativeSizeIsEmpty() {
         XCTAssertEqual(LoomKeyframeSizes.frame(model, width: -8, height: nil, anchor: CGPoint(x: 0.5, y: 0.5), movesAnchor: true), CGRect(x: 10, y: 20, width: 0, height: 30))
-        XCTAssertEqual(LoomKeyframeSizes.circleRadius(width: -8, height: 5), 0)
     }
 
     func testTheEdgeOffsetIsNothingAtTheModelSize() {

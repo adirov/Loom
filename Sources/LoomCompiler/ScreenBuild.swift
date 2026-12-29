@@ -1,3 +1,5 @@
+import CLoomBridge
+import LoomBridge
 import Foundation
 import LoomCore
 
@@ -70,12 +72,7 @@ public enum LoomScreenBuild {
     }
 
     public static func digest(_ text: String) -> String {
-        var hash: UInt64 = 0xcbf29ce484222325
-        for byte in text.utf8 {
-            hash ^= UInt64(byte)
-            hash = hash &* 0x100000001b3
-        }
-        return String(hash, radix: 16)
+        String(decoding: (try? loom_screen_inputs(0, text, text.utf8.count).bytes()) ?? [], as: UTF8.self)
     }
 
     public static func identity(tool: URL, prelude: String?) -> String {
@@ -87,58 +84,44 @@ public enum LoomScreenBuild {
         return "\(path):\(size):\(modified):\(prelude.map(digest) ?? "-")" + (modules.isEmpty ? "" : ":" + digest(modules))
     }
 
-    public static func compile(file: URL, prelude: LoomCompiler.PreparedPrelude, libraries: LoomLibraries) throws -> Compiled {
-        try compile(file: file, prelude: prelude, libraries: libraries, moduleParseCache: nil)
+    private struct Reply: Decodable {
+        let error: String?
+        let inputs: [Input]?, families: [String]?, header: LoomScreenHeader?
+        let errors: [String]?, compiled: [String]?, sources: Int?, screens: [LoomScreenHeader]?
     }
 
-    private static func compile(file: URL, prelude: LoomCompiler.PreparedPrelude, libraries: LoomLibraries, moduleParseCache: ModuleParseCache?) throws -> Compiled {
-        let source: String
-        do {
-            source = try String(contentsOf: file, encoding: .utf8)
-        } catch {
-            throw Failure(description: "\(file.path): error: \(error.localizedDescription)")
+    private static func build(_ request: [String: String], prepare: () throws -> (String, LoomLibraries)) throws -> (Reply, Data?) {
+        let input = Array(try JSONEncoder().encode(request))
+        var registry: LoomLibraries?
+        let bytes = try withoutActuallyEscaping(prepare) { prepare in
+            try CompilerReply.run(input, fixture: { bytes in
+                do {
+                    if bytes.isEmpty {
+                        let (text, libraries) = try prepare()
+                        registry = libraries
+                        let names = LoomBuiltinModules.hostNames
+                        let host = Dictionary(uniqueKeysWithValues: names.compactMap { name in LoomBuiltinModules.text(name).map { (name, $0) } })
+                        return Array(try JSONSerialization.data(withJSONObject: ["prelude": text, "libraries": LoomCompiler.declarations(libraries), "host": host]))
+                    }
+                    let document = try Document(data: Data(bytes), limits: .bundled)
+                    return Array((registry?.violation(document, trust: .app) ?? "").utf8)
+                } catch {
+                    if bytes.isEmpty { return try? Array(JSONEncoder().encode(["error": String(describing: error)])) }
+                    return Array("does not decode with the bundled limits (maxDepth \(DecodeLimits.bundled.maxDepth)): \(error)".utf8)
+                }
+            }, build: true)
         }
-        let input = file.resolvedFile
-        let base = input.deletingLastPathComponent()
-        let files = moduleFiles(root: moduleRoot(from: base))
-        let svg = LoomSVG.fileResolver(base: base)
-        var inputs = [Input(path: input.path, text: source)]
-        var families: [String] = []
-        let modules: LoomModuleResolver = { path, importer in
-            let module = try files(path, importer)
-            inputs.append(Input(path: module.id, text: module.text))
-            return module
-        }
-        let resources: (String) -> String? = { name in
-            let text = svg(name)
-            inputs.append(Input(path: base.appendingPathComponent(name).path, text: text))
-            return text
-        }
-        var document: Document
-        do {
-            document = try LoomCompiler.compileForBuild(source, prelude: prelude, libraries: libraries, resources: resources, modules: modules, sourceID: input.path, moduleParseCache: moduleParseCache, usedFamilies: { families = $0 })
-        } catch let error as CompileError where error.isViewlessModule {
-            return Compiled(binary: nil, inputs: inputs, preludeFamilies: families)
-        } catch let error as CompileError {
-            throw Failure(description: "\(error.file ?? file.path):\(error.line):\(error.column): error: \(error.message)")
-        } catch {
-            throw Failure(description: "\(file.path): error: \(error)")
-        }
-        #if os(macOS) && !LOOM_WITHOUT_METAL
-        do {
-            try LoomShaderBuild.embedLibrary(&document, file: file.path)
-        } catch {
-            throw Failure(description: "\(file.path): error: \(error)")
-        }
-        #endif
-        let data = document.encoded()
-        do {
-            _ = try Document(data: data, limits: .bundled)
-        } catch {
-            throw Failure(description: "\(file.path): error: does not decode with the bundled limits (maxDepth \(DecodeLimits.bundled.maxDepth)): \(error)")
-        }
-        return Compiled(binary: data, inputs: inputs, preludeFamilies: families,
-                        header: LoomScreenHeader(id: file.deletingPathExtension().lastPathComponent, meta: document.meta))
+        guard let split = bytes.firstIndex(of: 10) else { throw LoomBridgeError.failed }
+        let reply = try JSONDecoder().decode(Reply.self, from: Data(bytes[..<split]))
+        if let error = reply.error { throw Failure(description: error) }
+        let data = bytes[(split + 1)...]
+        return (reply, data.isEmpty ? nil : Data(data))
+    }
+
+    public static func compile(file: URL, prelude: LoomCompiler.PreparedPrelude, libraries: LoomLibraries) throws -> Compiled {
+        let (reply, bytes) = try build(["file": file.path]) { (prelude.text, libraries) }
+        guard let inputs = reply.inputs, let families = reply.families else { throw LoomBridgeError.failed }
+        return Compiled(binary: bytes, inputs: inputs, preludeFamilies: families, header: reply.header)
     }
 
     public static func binary(at url: URL, profile: LoomHostProfile) throws -> Data {
@@ -151,47 +134,11 @@ public enum LoomScreenBuild {
         return binary
     }
 
-    private struct Record: Codable {
-        let inputs: [Input]
-        let module: Bool
-        let header: LoomScreenHeader?
-    }
-
     static func cacheInputs(_ inputs: [Input]) -> [Input] {
-        guard inputs.count > 2 else { return inputs }
-        var byPath: [Data: Input] = [:]
-        return inputs.filter { input in
-            byPath.updateValue(input, forKey: Data(input.path.utf8)) != input
-        }
-    }
-
-    private struct InputValidator {
-        private var verifiedBytes: [String: Data] = [:]
-        let prelude: [String: Input]
-
-        init(prelude: [String: Input]) {
-            self.prelude = prelude
-        }
-
-        mutating func matches(_ record: Record) -> Bool {
-            for (index, input) in record.inputs.enumerated() {
-                if input.path.hasPrefix(LoomScreenBuild.preludeInputPrefix) {
-                    guard prelude[input.path] == input else { return false }
-                    continue
-                }
-                let text = try? String(contentsOf: URL(fileURLWithPath: input.path, isDirectory: false), encoding: .utf8)
-                guard let text else {
-                    if Input(path: input.path, text: nil) != input { return false }
-                    continue
-                }
-                guard text.utf8.count == input.size else { return false }
-                let shareable = index > 0 && (4 * 1024...128 * 1024).contains(input.size)
-                if shareable, let previous = verifiedBytes[input.hash], previous == Data(text.utf8) { continue }
-                guard digest(text) == input.hash else { return false }
-                if shareable && verifiedBytes.count < 4 { verifiedBytes[input.hash] = Data(text.utf8) }
-            }
-            return true
-        }
+        do {
+            let bytes = Array(try JSONEncoder().encode(inputs))
+            return try JSONDecoder().decode([Input].self, from: Data(loom_screen_inputs(1, bytes, bytes.count).bytes()))
+        } catch { return [] }
     }
 
     public struct FolderResult {
@@ -201,133 +148,26 @@ public enum LoomScreenBuild {
         public var screens: [LoomScreenHeader] = []
     }
 
-    static let preludeInputPrefix = "prelude:"
-
-    static func preludeInputs(_ bundle: LoomPreludeBundle) -> [String: Input] {
-        var inputs = [preludeInputPrefix: Input(path: preludeInputPrefix, text: bundle.core)]
-        for family in bundle.families {
-            inputs[preludeInputPrefix + family.name] = Input(path: preludeInputPrefix + family.name, text: family.text)
-        }
-        return inputs
-    }
-
     public static func buildFolder(source: URL, output: URL, cache: URL, identity: String, prelude text: String, libraries: () -> LoomLibraries, log: (String) -> Void) -> FolderResult {
-        guard let bundle = LoomPreludeBundle(text) else {
-            return buildFolder(source: source, output: output, cache: cache, identity: identity + ":" + digest(text), prelude: { try LoomCompiler.PreparedPrelude(text) }, libraries: libraries, log: log)
-        }
-        return buildFolder(source: source, output: output, cache: cache, identity: identity + ":families", prelude: { try LoomCompiler.PreparedPrelude(bundle) }, preludeInputs: preludeInputs(bundle), libraries: libraries, log: log)
+        folder(source, output, cache, identity, text, log) { ("", libraries()) }
     }
 
     public static func buildFolder(source: URL, output: URL, cache: URL, identity: String, prelude: () throws -> LoomCompiler.PreparedPrelude, libraries: () -> LoomLibraries, log: (String) -> Void) -> FolderResult {
-        buildFolder(source: source, output: output, cache: cache, identity: identity, prelude: prelude, preludeInputs: [:], libraries: libraries, log: log)
+        folder(source, output, cache, identity, nil, log) { (try prelude().text, libraries()) }
     }
 
-    private static func overlapsSource(_ source: URL, with destination: URL, manager: FileManager) throws -> Bool {
-        func overlaps(_ lhs: URL, _ rhs: URL) -> Bool {
-            let a = lhs.pathComponents, b = rhs.pathComponents
-            let equal: (String, String) -> Bool = { $0.utf8.elementsEqual($1.utf8) }
-            return a.starts(with: b, by: equal) || b.starts(with: a, by: equal)
-        }
-        let folder = source.linkedFile, target = destination.linkedFile
-        if overlaps(source.standardizedFile, destination.standardizedFile) || overlaps(folder, target) { return true }
-        var existing = target
-        var isDirectory: ObjCBool = false
-        while !manager.fileExists(atPath: existing.path, isDirectory: &isDirectory) {
-            let parent = existing.deletingLastPathComponent()
-            guard parent != existing else { return false }
-            existing = parent
-        }
-        var relationship = FileManager.URLRelationship.other
-        try manager.getRelationship(&relationship, ofDirectoryAt: folder, toItemAt: existing)
-        if relationship != .other { return true }
-        guard existing == target, isDirectory.boolValue else { return false }
-        try manager.getRelationship(&relationship, ofDirectoryAt: target, toItemAt: folder)
-        return relationship != .other
-    }
-
-    private static func buildFolder(source: URL, output: URL, cache: URL, identity: String, prelude: () throws -> LoomCompiler.PreparedPrelude, preludeInputs: [String: Input], libraries: () -> LoomLibraries, log: (String) -> Void) -> FolderResult {
-        var result = FolderResult()
-        let manager = FileManager.default
-        let names: [String]
+    private static func folder(_ source: URL, _ output: URL, _ cache: URL, _ identity: String, _ text: String?, _ log: (String) -> Void,
+                               _ prepare: () throws -> (String, LoomLibraries)) -> FolderResult {
         do {
-            for destination in [output, cache] {
-                guard try !overlapsSource(source, with: destination, manager: manager) else {
-                    log("\(destination.path): error: build output and cache paths must not overlap the source folder")
-                    result.ok = false
-                    return result
-                }
-            }
-            names = try manager.contentsOfDirectory(atPath: source.path).filter { !$0.hasPrefix(".") && !$0.hasSuffix(".loomb") }.sorted()
+            var request = ["source": source.path, "output": output.path, "cache": cache.path, "identity": identity]
+            request["prelude"] = text
+            let (reply, _) = try build(request, prepare: prepare)
+            guard let errors = reply.errors, let compiled = reply.compiled, let sources = reply.sources, let screens = reply.screens else { throw LoomBridgeError.failed }
+            errors.forEach(log)
+            return FolderResult(ok: errors.isEmpty, compiled: compiled, sources: sources, screens: screens)
         } catch {
-            log("\(source.path): error: \(error.localizedDescription)")
-            result.ok = false
-            return result
+            log(String(describing: error))
+            return FolderResult(ok: false)
         }
-        let identityURL = cache.appendingPathComponent("identity", isDirectory: false)
-        if (try? String(contentsOf: identityURL, encoding: .utf8)) != identity {
-            try? manager.removeItem(at: cache)
-        }
-        do {
-            try? manager.removeItem(at: output)
-            try manager.createDirectory(at: output, withIntermediateDirectories: true)
-            try manager.createDirectory(at: cache, withIntermediateDirectories: true)
-            try identity.write(to: identityURL, atomically: true, encoding: .utf8)
-            for name in names {
-                try manager.copyItem(at: source.appendingPathComponent(name), to: output.appendingPathComponent(name))
-            }
-        } catch {
-            log("\(output.path): error: \(error.localizedDescription)")
-            result.ok = false
-            return result
-        }
-        var prepared: (prelude: LoomCompiler.PreparedPrelude, libraries: LoomLibraries)?
-        let moduleParseCache = ModuleParseCache()
-        var validator = InputValidator(prelude: preludeInputs)
-        for name in names where isCompiled(name) {
-            result.sources += 1
-            let id = String(name.dropLast(".loom".count))
-            let file = source.appendingPathComponent(name, isDirectory: false)
-            let recordURL = cache.appendingPathComponent(id + ".inputs", isDirectory: false)
-            let binaryURL = cache.appendingPathComponent(id + ".loomb", isDirectory: false)
-            if let data = try? Data(contentsOf: recordURL), let record = try? JSONDecoder().decode(Record.self, from: data),
-               record.inputs.first?.path == file.resolvedFile.path,
-               validator.matches(record) {
-                if record.module { continue }
-                if let binary = try? Data(contentsOf: binaryURL) {
-                    do {
-                        try binary.write(to: output.appendingPathComponent(id + ".loomb", isDirectory: false))
-                        result.screens += record.header.map { [$0] } ?? []
-                        continue
-                    } catch {}
-                }
-            }
-            do {
-                if prepared == nil { prepared = (try prelude(), libraries()) }
-                guard let prepared else { continue }
-                let compiled = try compile(file: file, prelude: prepared.prelude, libraries: prepared.libraries, moduleParseCache: moduleParseCache)
-                result.compiled.append(name)
-                result.screens += compiled.header.map { [$0] } ?? []
-                if let binary = compiled.binary {
-                    try binary.write(to: binaryURL)
-                    try binary.write(to: output.appendingPathComponent(id + ".loomb", isDirectory: false))
-                } else {
-                    try? manager.removeItem(at: binaryURL)
-                }
-                let used = preludeInputs.isEmpty ? [] : [""] + compiled.preludeFamilies
-                let recorded = cacheInputs(compiled.inputs) + used.compactMap { preludeInputs[preludeInputPrefix + $0] }
-                try JSONEncoder().encode(Record(inputs: recorded, module: compiled.binary == nil, header: compiled.header)).write(to: recordURL)
-            } catch {
-                try? manager.removeItem(at: recordURL)
-                log(String(describing: error))
-                result.ok = false
-            }
-        }
-        do {
-            try LoomScreenHeader.manifest(result.screens).write(to: output.appendingPathComponent(LoomScreenHeader.manifestName, isDirectory: false))
-        } catch {
-            log("\(output.path): error: \(error.localizedDescription)")
-            result.ok = false
-        }
-        return result
     }
 }

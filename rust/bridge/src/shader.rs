@@ -91,9 +91,14 @@ pub(crate) struct Grid {
 
 impl Grid {
     pub(crate) fn new(width: f64, height: f64, block: f64, limit: usize) -> Self {
-        let (columns, rows, block) = loom_runtime::display::scatter_dimensions(width, height, block, limit)
-            .unwrap_or_default();
-        Self { columns, rows, block }
+        let (columns, rows, block) =
+            loom_runtime::display::scatter_dimensions(width, height, block, limit)
+                .unwrap_or_default();
+        Self {
+            columns,
+            rows,
+            block,
+        }
     }
 }
 
@@ -102,11 +107,16 @@ pub(crate) fn metal_source(build: u64, input: &[u8]) -> LoomBridgeAnswer {
     use loom_runtime::session::{Input, packet};
     bytes(|| {
         packet::unpacked(input, 1 << 20, |request| {
-            let Input::List([Input::Text(file), Input::List(items)]) = request else { return None };
-            let blocks = items.iter().map(|item| match item {
-                Input::List([Input::Int(line), Input::Text(source)]) => Some((*line, *source)),
-                _ => None,
-            }).collect::<Option<Vec<_>>>()?;
+            let Input::List([Input::Text(file), Input::List(items)]) = request else {
+                return None;
+            };
+            let blocks = items
+                .iter()
+                .map(|item| match item {
+                    Input::List([Input::Int(line), Input::Text(source)]) => Some((*line, *source)),
+                    _ => None,
+                })
+                .collect::<Option<Vec<_>>>()?;
             let text = shader::metal_source(file, blocks.into_iter())?;
             match build {
                 0 => Some(text.into_bytes()),
@@ -126,7 +136,9 @@ pub(crate) fn metal_source(build: u64, input: &[u8]) -> LoomBridgeAnswer {
 
 pub(crate) fn metal_diagnostic(length: u64, input: &[u8]) -> LoomBridgeAnswer {
     bytes(|| {
-        let (file, log) = str::from_utf8(input).ok()?.split_at_checked(length.try_into().ok()?)?;
+        let (file, log) = str::from_utf8(input)
+            .ok()?
+            .split_at_checked(length.try_into().ok()?)?;
         let (line, column, message) = loom_compiler::shader::diagnostic(log, file)?;
         Some(format!("{line}\n{column}\n{message}").into_bytes())
     })
@@ -297,7 +309,11 @@ pub(crate) fn work(id: u64) -> Option<f64> {
 pub(crate) fn words(id: u64) -> LoomBridgeAnswer {
     bytes(|| {
         let words = find::<Shader>(id)?.program.words();
-        let words = words.unwrap_or_else(|reason| std::iter::once(0).chain(reason.bytes().map(u32::from)).collect());
+        let words = words.unwrap_or_else(|reason| {
+            std::iter::once(0)
+                .chain(reason.bytes().map(u32::from))
+                .collect()
+        });
         Some(words.into_iter().flat_map(u32::to_le_bytes).collect())
     })
 }
@@ -643,24 +659,108 @@ impl Sprites {
     }
 }
 
+fn quads(packed: &[f32], allow_nonfinite_args: bool) -> impl Iterator<Item = loom_shader_program::Quad> + '_ {
+    (0..packed.len() / 20).filter_map(move |i| loom_shader_program::Quad::record(packed, i, allow_nonfinite_args))
+}
+
+pub(crate) fn workload(
+    packed: &[f32],
+    width: usize,
+    height: usize,
+    size: [f32; 2],
+) -> (usize, f64, f64) {
+    loom_shader_program::Quad::workload(quads(packed, false), width, height, size)
+}
+
+pub(crate) struct Atlas<'a> {
+    pub allow_nonfinite_args: bool,
+    pub pixels: &'a [u8],
+    pub width: usize,
+    pub linear: bool,
+}
+
+impl Atlas<'_> {
+    fn valid(&self) -> bool {
+        (1..=2048).contains(&self.width)
+            && self.pixels.len().is_multiple_of(4 * self.width)
+            && (1..=2048).contains(&(self.pixels.len() / (4 * self.width)))
+            && self.pixels.len() <= (4 << 20)
+    }
+
+    fn sample(&self, uv: [f32; 2]) -> [f32; 4] {
+        if !uv.iter().all(|x| x.is_finite()) {
+            return [0.; 4];
+        }
+        let (width, height) = (self.width, self.pixels.len() / (self.width * 4));
+        let [x, y] = [
+            uv[0].clamp(0., 1.) * width as f32,
+            uv[1].clamp(0., 1.) * height as f32,
+        ];
+        let texel = |at: usize| {
+            let i = at * 4;
+            [
+                self.pixels[i + 2],
+                self.pixels[i + 1],
+                self.pixels[i],
+                self.pixels[i + 3],
+            ]
+            .map(|ch| f32::from(ch) / 255.)
+        };
+        if !self.linear {
+            return texel((y as usize).min(height - 1) * width + (x as usize).min(width - 1));
+        }
+        let (i, j) = ((x - 0.5).floor(), (y - 0.5).floor());
+        let (fx, fy) = (x - 0.5 - i, y - 0.5 - j);
+        let (left, right) = (i as usize, ((i + 1.) as usize).min(width - 1));
+        let (top, bottom) = (
+            j as usize * width,
+            ((j + 1.) as usize).min(height - 1) * width,
+        );
+        let a = texel(top + left);
+        let b = texel(top + right);
+        let c = texel(bottom + left);
+        let d = texel(bottom + right);
+        std::array::from_fn(|k| {
+            let upper = a[k] * (1. - fx) + b[k] * fx;
+            let lower = c[k] * (1. - fx) + d[k] * fx;
+            upper * (1. - fy) + lower * fy
+        })
+    }
+}
+
+pub(crate) fn bgra(rgba: &[f32], covers: bool, out: &mut [u8]) -> bool {
+    if !rgba.len().is_multiple_of(4) || rgba.len() != out.len() {
+        return false;
+    }
+    let byte = |v: f32| (v.clamp(0., 1.) * 255. + 0.5) as u8;
+    for (&[r, g, b, a], dst) in rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(out.as_chunks_mut::<4>().0)
+    {
+        let a = a.min(1.);
+        let most = if covers { a } else { 1. };
+        *dst = [
+            byte(b.min(most)),
+            byte(g.min(most)),
+            byte(r.min(most)),
+            byte(a),
+        ];
+    }
+    true
+}
+
 pub(crate) fn records(
     id: u64,
     size: [f32; 2],
     width: usize,
     params: &[f32],
     packed: &[f32],
+    atlas: Atlas<'_>,
     out: &mut [f32],
     sample: &mut Sampler<'_>,
 ) -> bool {
-    let Some(worker) = find::<Worker>(id) else {
-        return false;
-    };
-    let Ok(mut fragment) = worker.cpu.try_lock() else {
-        return false;
-    };
-    let Some(fragment) = fragment.eight() else {
-        return false;
-    };
     let Some((&time, args)) = params.split_first() else {
         return false;
     };
@@ -682,23 +782,42 @@ pub(crate) fn records(
     if !(1..=16384).contains(&height) || !scale.iter().all(|x| x.is_finite() && *x > 0.) {
         return false;
     }
-    let mut boxes = 0usize;
-    let mut covered = 0.;
-    for i in 0..count {
-        if let Some(q) = loom_shader_program::Quad::unpack(packed, i)
-            && let Some([x, y]) = q.bounds(width, height, scale)
-        {
-            let pixels = x.len() * y.len();
-            let w = f64::from((q.size[0] * scale[0]).abs());
-            let h = f64::from((q.size[1] * scale[1]).abs());
-            boxes = boxes.saturating_add(pixels);
-            covered += (pixels as f64).min(w * h + w + h + 1.);
-        }
-    }
-    let work = fragment.cost() * covered;
-    if boxes > MAX_PIXELS || !work.is_finite() || work > MAX_WORK {
+    let records = || quads(packed, atlas.allow_nonfinite_args);
+    let (_, boxes, covered) = loom_shader_program::Quad::workload(records(), width, height, size);
+    if boxes > MAX_PIXELS as f64 || (!atlas.pixels.is_empty() && !atlas.valid()) {
         return false;
     }
+    if id == 0 {
+        return !atlas.pixels.is_empty()
+            && loom_shader_program::Quad::textured(
+                records(),
+                width,
+                size,
+                arguments.first().copied().unwrap_or_default(),
+                pixels,
+                |uv| atlas.sample(uv),
+            );
+    }
+    let Some(worker) = find::<Worker>(id) else {
+        return false;
+    };
+    let Ok(mut fragment) = worker.cpu.try_lock() else {
+        return false;
+    };
+    let Some(fragment) = fragment.eight() else {
+        return false;
+    };
+    let work = fragment.cost() * covered;
+    if !work.is_finite() || work > MAX_WORK {
+        return false;
+    }
+    let mut read = |image, uv, detail| {
+        if !atlas.pixels.is_empty() && image == loom_shader_program::Image::Input0 {
+            atlas.sample(uv)
+        } else {
+            sample(image, uv, detail)
+        }
+    };
     Placement {
         width,
         height,
@@ -707,7 +826,7 @@ pub(crate) fn records(
         size,
         arguments,
     }
-    .records(fragment, packed, pixels, sample)
+    .draw_records(fragment, packed, pixels, &mut read, atlas.allow_nonfinite_args)
 }
 
 #[cfg(test)]
@@ -715,6 +834,13 @@ mod tests {
     use super::*;
     use crate::free;
     use loom_shader_program::{Binary, Expr, Function, Intrinsic, Stmt, Type};
+
+    #[test]
+    fn atlas_rejects_nonfinite_coordinates() {
+        let atlas = Atlas { pixels: &[0, 0, 255, 255], width: 1, linear: true, allow_nonfinite_args: false };
+        assert_eq!(atlas.sample([f32::NAN, 0.]), [0.; 4]);
+        assert_eq!(atlas.sample([0., f32::INFINITY]), [0.; 4]);
+    }
 
     #[test]
     fn glyph_plan_returns_original_indices_after_skipping_empty_paths() {
@@ -746,9 +872,18 @@ mod tests {
         assert_eq!([grid.cell_width, grid.cell_height], [5, 7]);
         assert_eq!([output[1].source, output[1].x, output[1].y], [1, 8, 2]);
         let out = output.as_mut_ptr();
-        assert_eq!(loom_shader_glyph_plan(input.as_ptr(), 2, true, 2., out, 1).count, 0);
-        assert_eq!(loom_shader_glyph_plan(std::ptr::null(), 2, true, 2., out, 2).count, 0);
-        assert_eq!(loom_shader_glyph_plan(out.cast(), 2, true, 2., out, 2).count, 0);
+        assert_eq!(
+            loom_shader_glyph_plan(input.as_ptr(), 2, true, 2., out, 1).count,
+            0
+        );
+        assert_eq!(
+            loom_shader_glyph_plan(std::ptr::null(), 2, true, 2., out, 2).count,
+            0
+        );
+        assert_eq!(
+            loom_shader_glyph_plan(out.cast(), 2, true, 2., out, 2).count,
+            0
+        );
     }
 
     fn material() -> Program {
