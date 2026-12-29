@@ -2710,6 +2710,27 @@ fn a_timer_that_its_host_scrolls_into_view_is_heard_once_after_its_row_moves() {
 }
 
 #[test]
+fn a_page_is_not_drawn_again_when_its_host_places_the_same_rows() {
+    let page = motion_tests::test_page(r##"ScrollView { LazyVStack(spacing: 0) { for row in range(400) key row {
+        ZStack { Rect().fill("#ff0000").fillWidth().fillHeight() }.frame(height: 20)
+    } } }"##);
+    let surface = list(&[100, 80, 1, 1, 1, 0, 0, 0].map(int));
+    let options = list(&[vec![1], vec![1], vec![1], int(250), int(16384), int(64), vec![1], list(&[])]);
+    let look = |s: loom_runtime::page::Snapshot<'_, 'static>| (s.session.revision(), s.revision);
+    for turn in 0..4 {
+        let shown = super::with_painted_page(page, look);
+        super::queries::query(page, &[loom_runtime::session::Input::Text("invalidateLayout")]).unwrap();
+        ask(page, &[text("place"), surface.clone(), options.clone(), list(&[]), list(&[]), vec![1], int(0), int(40)]).unwrap();
+        let painted = super::with_painted_page(page, look);
+        ask(page, &[text("render"), surface.clone(), list(&[])]).unwrap();
+        if turn > 1 {
+            assert_eq!((painted, super::with_painted_page(page, look)), (shown, shown));
+        }
+    }
+    assert!(crate::free(page));
+}
+
+#[test]
 fn render_tracks_host_text_names_from_surface_field_13() {
     use loom_runtime::session::Input;
     let document = motion_tests::test_document(r#"

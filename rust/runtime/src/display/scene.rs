@@ -638,8 +638,7 @@ impl Scene {
     }
 
     pub(crate) fn is_behind(&self, layout: &PageLayout) -> bool {
-        let numbered = |[serial, revision, _, _, passes]: [u64; 5]| [serial, revision, passes];
-        self.shown.is_some_and(|(stamp, ..)| numbered(stamp) != numbered(layout.stamp()))
+        self.shown.is_some_and(|(stamp, ..)| stamp[..2] != layout.stamp()[..2])
     }
 
     pub fn window_active(&self) -> Option<bool> {

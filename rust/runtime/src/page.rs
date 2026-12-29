@@ -878,7 +878,7 @@ impl<'doc> Page<'doc> {
         let result = self.session.show(&mut self.layout, host, size).and_then(|_| self.follow_added_tokens(host, size));
         self.layout.host_kept.clear();
         self.layout.frames_only = false;
-        self.host_changed |= self.layout.stamp() != laid;
+        self.host_changed |= self.layout.stamp()[..2] != laid[..2];
         if let Some((state, held)) = self.interaction.as_mut().zip(held) {
             state.controls.rebind(held, &mut self.session);
             state.revision = None;
