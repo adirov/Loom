@@ -89,15 +89,6 @@ public enum LoomContractTests {
         return try JSONDecoder().decode(Outcome.self, from: request(contract, ["samples": samples, "complete": true]))
     }
 
-    public static func runSample(
-        _ contract: LoomComponentContract,
-        compile: (String) throws -> Document,
-        makeHost: (Document) throws -> LoomContractHost = viewHost
-    ) throws -> Outcome {
-        let sample = try measure(contract, compile, makeHost)
-        return try JSONDecoder().decode(Outcome.self, from: request(contract, ["samples": [sample]]))
-    }
-
     private static func measure(_ contract: LoomComponentContract, _ compile: (String) throws -> Document,
                                 _ makeHost: (Document) throws -> LoomContractHost) throws -> [String: Any] {
         let (probe, slots) = try LoomComponentContracts.probe(contract)

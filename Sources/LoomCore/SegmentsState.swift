@@ -202,10 +202,6 @@ public struct LoomSegmentsState {
         choice.isSelected(id: id, at: index)
     }
 
-    public mutating func dropTracking() {
-        tracking = nil
-    }
-
     public mutating func follow(_ steps: Value, overlapping: Bool, index: Int?, count: Int) -> (restarts: Bool, change: Change) {
         let next = overlapping ? steps : .null
         defer { options = next }
